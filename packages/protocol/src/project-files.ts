@@ -1,5 +1,6 @@
 import { type Static, Type } from "typebox";
 import { ProjectIdSchema, RequestIdSchema } from "./common.ts";
+import { PathMatchRangeSchema } from "./filesystem.ts";
 
 export const MAX_FILE_PATH_BYTES = 4096;
 export const MAX_FILE_BYTES = 1024 * 1024;
@@ -32,6 +33,28 @@ export const FilesListRequestSchema = Type.Object({
 export const FilesSearchRequestSchema = Type.Object({
 	type: Type.Literal("files.search"), ...requestFields, query: Type.String({ maxLength: 256 }),
 });
+export const MAX_FILE_FIND_RECENT = 50;
+export const FilesFindRequestSchema = Type.Object({
+	type: Type.Literal("files.find"), ...requestFields, query: Type.String({ maxLength: 256 }),
+	showHidden: Type.Optional(Type.Boolean()),
+	recentPaths: Type.Optional(Type.Array(pathSchema, { maxItems: MAX_FILE_FIND_RECENT, description: "Recently opened paths, newest first, in this source." })),
+});
+export type FilesFindRequest = Static<typeof FilesFindRequestSchema>;
+export const FileFindEntrySchema = Type.Object({
+	path: pathSchema,
+	kind: Type.Union([Type.Literal("file"), Type.Literal("dir")]),
+	ranges: Type.Array(PathMatchRangeSchema, { description: "Half-open UTF-16 offsets into the relative path." }),
+});
+export type FileFindEntry = Static<typeof FileFindEntrySchema>;
+export const FilesFindResponseSchema = Type.Object({
+	type: Type.Literal("files.find"), id: RequestIdSchema,
+	entries: Type.Array(FileFindEntrySchema, { maxItems: MAX_FILE_SEARCH_RESULTS }),
+	indexedCount: Type.Integer({ minimum: 0 }),
+	matchCount: Type.Integer({ minimum: 0 }),
+	truncated: Type.Boolean({ description: "The inventory or returned results were cut at their limit." }),
+	cancelled: Type.Boolean({ description: "Superseded by another search on the connection." }),
+});
+export type FilesFindResponse = Static<typeof FilesFindResponseSchema>;
 export const FilesReadRequestSchema = Type.Object({
 	type: Type.Literal("files.read"), ...requestFields, path: pathSchema, reveal: Type.Optional(Type.Boolean()),
 });

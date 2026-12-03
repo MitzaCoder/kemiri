@@ -28,7 +28,7 @@ import {
 } from "./apps.ts";
 import {
 	CodeRootSchema, FileListEntrySchema, FilesListRequestSchema, FilesListResponseSchema,
-	FilesSearchRequestSchema, FilesSearchResponseSchema, FilesReadRequestSchema, FilesReadResponseSchema,
+	FilesSearchRequestSchema, FilesSearchResponseSchema, FilesFindRequestSchema, FilesFindResponseSchema, FileFindEntrySchema, FilesReadRequestSchema, FilesReadResponseSchema,
 	FilesWriteRequestSchema, FilesWriteResponseSchema,
 	CodeSourceSchema, CodeSourcesListRequestSchema, CodeSourcesListResponseSchema, CodeSourcesResolveRequestSchema, CodeSourcesResolveResponseSchema, CodeSourcesChangedRequestSchema, CodeSourcesChangedResponseSchema,
 } from "./project-files.ts";
@@ -1079,6 +1079,7 @@ export const ClientMessageSchema = Type.Union([
 	CodeReviewSubmitRequestSchema,
 	FilesListRequestSchema,
 	FilesSearchRequestSchema,
+	FilesFindRequestSchema,
 	FilesReadRequestSchema,
 	FilesWriteRequestSchema,
 	CodeSourcesListRequestSchema,
@@ -1251,6 +1252,7 @@ export const ResponseSchema = Type.Union([
 	CodeReviewSubmitResponseSchema,
 	FilesListResponseSchema,
 	FilesSearchResponseSchema,
+	FilesFindResponseSchema,
 	FilesReadResponseSchema,
 	FilesWriteResponseSchema,
 	CodeSourcesListResponseSchema,
@@ -1818,6 +1820,9 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	FileListEntry: FileListEntrySchema,
 	FilesListRequest: FilesListRequestSchema,
 	FilesListResponse: FilesListResponseSchema,
+	FileFindEntry: FileFindEntrySchema,
+	FilesFindRequest: FilesFindRequestSchema,
+	FilesFindResponse: FilesFindResponseSchema,
 	FilesSearchRequest: FilesSearchRequestSchema,
 	FilesSearchResponse: FilesSearchResponseSchema,
 	FilesReadRequest: FilesReadRequestSchema,

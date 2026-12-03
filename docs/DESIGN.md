@@ -3846,7 +3846,7 @@ private scratch indexes, without snapshotting or updating the checkout. Git stat
 `code.sources.resolve` accepts a single branch/bookmark name, Git commit ID or jj change ID and returns a full
 commit ID. The `revision` code root pins that ID, while `workspace` addresses a managed jj workspace on disk.
 Revision requests list and search Git trees and read blobs; they do not checkout a revision, follow tree symlinks or
-write files. Tree inventories cache up to eight revisions per repository for up to eight repositories. The same path,
+write files. Tree inventories cache up to eight revision/hidden-mode pairs per repository for up to eight repositories. The same path,
 size and sensitive-name rules apply to both kinds of root. The changed-path request returns a bounded inventory of
 paths that differ from the integration tree and the integration commit used for the comparison.
 
@@ -3858,9 +3858,24 @@ Reads follow only contained links, open regular files without following a replac
 and recheck the file descriptor before returning content. File contents are not logged.
 
 Listings use an empty path for the root, sort directories first and return at most 1,000 entries, with a truncation flag.
-Dotfiles and Git-ignored entries are hidden unless requested. Go to file ranks up to 20,000 tracked and non-ignored
-untracked paths with the task search fuzzy scorer and returns up to 50 paths. Inventories are cached for ten seconds.
-Projects without Git use a depth- and entry-bounded directory walk that skips hidden names and never follows links.
+Dotfiles and Git-ignored entries are hidden unless requested. `files-quick-open` adds `files.find` on the same
+registered roots; it depends on `project-files`. Send the query without any `:line` suffix (the app parses that),
+`showHidden`, and up to 50 recent source-relative paths, newest first. Empty text returns visible recent files only.
+Each result has a source-relative `path`, `kind` (`file` or `dir`) and half-open UTF-16 `ranges` into `path`.
+The reply includes `indexedCount`, `matchCount`, `truncated` (inventory or results cap), and `cancelled`.
+The apps still use `files.search` until their quick-open stages. Older clients get the same file-only paths envelope
+with the new rank order. Superseded searches settle with no entries (or paths for `files.search`); new clients also
+ignore late answers. Cancellation checkpoints yield during ranking and do not stop another client's shared inventory.
+
+Quick open uses the same path-aware scorer as the folder picker, with a +14 recent-file boost and +2 for files over
+folders. Ties favor shorter names and then paths. The inventory contains up to 20,000 files and 20,000 directories,
+with at most 50 matches returned. Git sources use tracked and non-ignored untracked paths and their parent folders;
+pinned revisions use Git tree entries, including directories. Git-ignored untracked files stay out even with Show
+hidden on. Tracked files remain tracked despite ignore patterns. Repository metadata is always excluded, and links
+are indexed as file names, never traversed. Git has no empty untracked directories in its inventory. Working-copy
+inventories cache prepared paths for ten seconds per canonical checkout and hidden mode, and revision inventories
+are keyed by full commit ID and hidden mode. Projects without Git use a depth- and entry-bounded directory walk,
+including empty folders, skipping hidden names unless requested and never following links. No contents are searched.
 Git calls use argument arrays and bounded output and time. Non-colocated Git-backed jj workspaces use a private
 scratch index based on their last snapshot; commands do not snapshot the workspace or alter its shared index.
 

@@ -1,3 +1,4 @@
+import { cancelledFileFind } from "./file-search.ts";
 import { isAbsolute } from "node:path";
 import type { Overview } from "@kemiri/protocol";
 import { withoutLaterBoard } from "./attention-later.ts";
@@ -257,6 +258,7 @@ export class ClientConnection {
 	readonly #features: readonly string[];
 	readonly #folderSearch?: FolderSearch;
 	#folderSearchAbort?: AbortController;
+	#fileSearchAbort?: AbortController;
 	readonly #releaseUpdates: ReleaseUpdates | undefined;
 	readonly #selfUpdate: import("./self-update.ts").SelfUpdate | undefined;
 	readonly #updateHolding: (() => boolean) | undefined;
@@ -500,6 +502,7 @@ export class ClientConnection {
 		if (this.#closed) return;
 		this.#closed = true;
 		this.#folderSearchAbort?.abort();
+		this.#fileSearchAbort?.abort();
 		this.#overviewSubscriptions.clear();
 		this.#notifications.presence.remove(this);
 		const watches = [...this.#watches.values()];
@@ -1366,8 +1369,42 @@ export class ClientConnection {
 					else this.#respond({ type: request.type, id: request.id, ...await changedCodePaths(this.#manager, request.projectId, request.root) });
 					return;
 				}
-				case "files.list":
 				case "files.search":
+				case "files.find": {
+					if (!this.#projectFiles || !this.#features.includes("project-files")) return this.#unknownRequest(request);
+					if (request.type === "files.find" && !this.#features.includes("files-quick-open")) return this.#unknownRequest(request);
+					const historical = request.root.kind === "revision";
+					if ((historical || request.root.kind === "workspace") && !this.#features.includes("code-sources")) return this.#unknownRequest(request);
+					this.#fileSearchAbort?.abort();
+					const abort = new AbortController();
+					this.#fileSearchAbort = abort;
+					const cancelled = () => {
+						if (this.#closed) return;
+						if (request.type === "files.find") this.#respond({ type: request.type, id: request.id, ...cancelledFileFind() });
+						else this.#respond({ type: request.type, id: request.id, paths: [] });
+					};
+					try {
+						const files = historical ? await revisionFiles(this.#manager, request.projectId, abort.signal) : this.#projectFiles;
+						const root = request.root.kind === "revision" ? request.root.commit : await resolveCodeRoot(this.#manager, request.projectId, request.root, abort.signal);
+						if (abort.signal.aborted) return cancelled();
+						if (request.type === "files.find") {
+							const answer = await files.find(root, request.query, { showHidden: request.showHidden, recentPaths: request.recentPaths, signal: abort.signal });
+							if (abort.signal.aborted) return cancelled();
+							this.#respond({ type: request.type, id: request.id, ...answer });
+						} else {
+							const answer = await files.search(root, request.query, abort.signal);
+							if (abort.signal.aborted) return cancelled();
+							this.#respond({ type: request.type, id: request.id, ...answer });
+						}
+					} catch (error) {
+						if (abort.signal.aborted) return cancelled();
+						throw error;
+					} finally {
+						if (this.#fileSearchAbort === abort) this.#fileSearchAbort = undefined;
+					}
+					return;
+				}
+				case "files.list":
 				case "files.read": {
 					if (!this.#projectFiles || !this.#features.includes("project-files")) return this.#unknownRequest(request);
 					const historical = request.root.kind === "revision";
@@ -1375,7 +1412,6 @@ export class ClientConnection {
 					const files = historical ? await revisionFiles(this.#manager, request.projectId) : this.#projectFiles;
 					const root = request.root.kind === "revision" ? request.root.commit : await resolveCodeRoot(this.#manager, request.projectId, request.root);
 					if (request.type === "files.list") this.#respond({ type: request.type, id: request.id, ...await files.list(root, request.path, request.showHidden) });
-					else if (request.type === "files.search") this.#respond({ type: request.type, id: request.id, ...await files.search(root, request.query) });
 					else this.#respond({ type: request.type, id: request.id, ...await files.read(root, request.path, request.reveal) });
 					return;
 				}

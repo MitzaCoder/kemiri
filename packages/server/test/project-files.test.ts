@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { LEGACY_HARNESS_FEATURES, MAX_FILE_BYTES, type CodeRoot } from "@kemiri/protocol";
+import { HARNESS_FEATURES, LEGACY_HARNESS_FEATURES, MAX_FILE_BYTES, type CodeRoot } from "@kemiri/protocol";
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -68,8 +68,55 @@ test("project files list Git-visible entries, sorting directories first without 
 		]) });
 		expect(entryNames(await list("", true))).toEqual(["ignored", "visible", ".gitignore", ".sample", ":sample.skip", "alias", "sample\nnotes.txt", "sample.skip", "sample.txt", "tracked-sample.skip"]);
 		expect(entryNames(await list("alias", true))).toEqual(["sample-notes.txt"]);
-		expect(await search("sample")).toMatchObject({ paths: ["sample\nnotes.txt", "sample.txt", "tracked-sample.skip", "visible/sample-notes.txt"] });
+		expect(await search("sample")).toMatchObject({ paths: ["sample.txt", "sample\nnotes.txt", "visible/sample-notes.txt", "tracked-sample.skip"] });
 	});
+});
+
+test("quick open finds files and derived folders, excludes ignored and metadata paths, and cancels older queries", async () => {
+	await fixture(async ({ root, client, projectId, write }) => {
+		command(root, "git", "init", "-q");
+		await write(".gitignore", "ignored/\n*.skip\n");
+		for (const dir of ["src", "src/.hidden", "ignored", ".jj"]) await mkdir(join(root, dir));
+		for (const path of ["src/task-store.ts", "src/TaskStatus.ts", "src/.hidden/task.ts", "ignored/task.ts", "task.skip", ".jj/task.ts"]) await write(path);
+		const find = (query: string, options: Record<string, unknown> = {}) => client.request({ type: "files.find", projectId, root: projectRoot, query, ...options });
+		const first = find("old");
+		const latest = find("tst", { recentPaths: ["src/TaskStatus.ts"] });
+		expect(await first).toMatchObject({ type: "files.find", cancelled: true, entries: [] });
+		expect(await latest).toMatchObject({ type: "files.find", cancelled: false, entries: [
+			{ path: "src/TaskStatus.ts", kind: "file", ranges: expect.any(Array) }, { path: "src/task-store.ts", kind: "file", ranges: expect.any(Array) },
+		] });
+		expect(await find("src")).toMatchObject({ entries: [expect.objectContaining({ path: "src", kind: "dir" })] });
+		const visible = await find("task", { showHidden: true });
+		if (visible.type !== "files.find") throw new Error("Expected quick open response");
+		expect(visible.entries.map(entry => entry.path).sort()).toEqual(["src/.hidden/task.ts", "src/TaskStatus.ts", "src/task-store.ts"].sort());
+		expect(await find("", { recentPaths: ["ignored/task.ts", "task.skip", "src/task-store.ts", "src/.hidden/task.ts", "../outside"] })).toMatchObject({ entries: [
+			{ path: "src/task-store.ts", kind: "file", ranges: [] },
+		] });
+		expect(await find("", { showHidden: true, recentPaths: ["src/.hidden/task.ts", "src/task-store.ts"] })).toMatchObject({ entries: [
+			{ path: "src/.hidden/task.ts", kind: "file", ranges: [] }, { path: "src/task-store.ts", kind: "file", ranges: [] },
+		] });
+		expect(await client.request({ type: "files.search", projectId, root: projectRoot, query: "task" })).toMatchObject({ paths: ["src/TaskStatus.ts", "src/task-store.ts"] });
+	});
+});
+
+test("quick open non-Git walk includes empty folders and follows the hidden switch", async () => {
+	await fixture(async ({ root, client, projectId, write }) => {
+		await mkdir(join(root, "empty"));
+		await mkdir(join(root, ".hidden"));
+		await write(".hidden/note.txt");
+		const find = (query: string, showHidden = false) => client.request({ type: "files.find", projectId, root: projectRoot, query, showHidden });
+		expect(await find("empty")).toMatchObject({ entries: [expect.objectContaining({ path: "empty", kind: "dir" })] });
+		expect(await find("note")).toMatchObject({ entries: [] });
+		expect(await find("note", true)).toMatchObject({ entries: [expect.objectContaining({ path: ".hidden/note.txt", kind: "file" })] });
+	});
+});
+
+test("quick open feature is optional while legacy search still works", async () => {
+	await fixture(async ({ client, projectId, write, search }) => {
+		await write("sample.txt");
+		expect(await client.request({ type: "files.find", projectId, root: projectRoot, query: "sample" })).toMatchObject(denied("unknown_request"));
+		expect(await search("sample")).toMatchObject({ paths: ["sample.txt"] });
+	}, { features: HARNESS_FEATURES.filter(feature => feature !== "files-quick-open") });
 });
 
 test("paths cannot escape a root, including through file and directory links or metadata aliases", async () => {
@@ -224,7 +271,8 @@ test("the files switch removes the hello feature and refuses every request", asy
 	expect(LEGACY_HARNESS_FEATURES).not.toContain("project-files");
 	for (const value of ["off", " false ", "0", "NO"]) expect(projectFilesEnabled({ KEMIRI_PROJECT_FILES: value })).toBe(false);
 	expect(projectFilesEnabled({})).toBe(true);
-	await fixture(async ({ list, read, search }) => {
+	await fixture(async ({ list, read, search, client, projectId }) => {
+		expect(await client.request({ type: "files.find", projectId, root: projectRoot, query: "sample" })).toMatchObject(denied("unknown_request"));
 		for (const response of [await list(), await read("sample.txt"), await search("sample")]) expect(response).toMatchObject(denied("unknown_request"));
 	}, { projectFiles: false });
 });

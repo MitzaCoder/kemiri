@@ -31,6 +31,7 @@ import type {
 	CodeRoot,
 	FilesListResponse,
 	FilesSearchResponse,
+	FilesFindResponse,
 	FilesReadResponse,
 	FilesWriteResponse,
 	FileWriteResult,
@@ -1272,6 +1273,12 @@ export class HarnessClient {
 	/** Find paths in a checkout (not their contents). Needs `project-files`. */
 	async searchFiles(projectId: string, root: CodeRoot, query: string): Promise<Omit<FilesSearchResponse, "type" | "id">> {
 		const { type: _, id: __, ...matches } = await this.#call<FilesSearchResponse>({ type: "files.search", projectId, root, query });
+		return matches;
+	}
+
+	/** Find files and folders in the chosen source. Needs `files-quick-open`. */
+	async findFiles(projectId: string, root: CodeRoot, query: string, options: { showHidden?: boolean; recentPaths?: string[] } = {}): Promise<Omit<FilesFindResponse, "type" | "id">> {
+		const { type: _, id: __, ...matches } = await this.#call<FilesFindResponse>({ type: "files.find", projectId, root, query, ...options });
 		return matches;
 	}
 

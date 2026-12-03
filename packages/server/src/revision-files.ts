@@ -1,13 +1,13 @@
-import { MAX_FILE_BYTES, MAX_FILE_LIST_ENTRIES, MAX_FILE_SEARCH_RESULTS, fuzzyPrepared, prepareFuzzy, searchFold, type FileListEntry } from "@kemiri/protocol";
+import { MAX_FILE_BYTES, MAX_FILE_LIST_ENTRIES, type FileListEntry } from "@kemiri/protocol";
 import { createHash } from "node:crypto";
 import { detectMimeType } from "./artifacts.ts";
 import { isCodePath } from "./code-path.ts";
+import { cancelledFileFind, fileSearchInventory, findFilePaths, waitForFileInventory, type FileSearchInventory, type FileSearchOptions, type SearchFilePath } from "./file-search.ts";
 import { ServerError } from "./errors.ts";
 import { gitHashPattern, type WorktreeGit } from "./git-worktree.ts";
 import { isSensitiveCodePath, type ProjectFiles } from "./project-files.ts";
 
 const MAX_TREE_BYTES = 8 * 1024 * 1024;
-const MAX_TREE_PATHS = 20_000;
 
 export function* nulRecords(bytes: Buffer): Iterable<string> {
  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -25,25 +25,31 @@ function treeEntry(record: string) {
 }
 
 /** Commit-addressed Git objects only. Never checks out or follows a tree symlink. */
-export class RevisionFiles implements Pick<ProjectFiles, "list" | "search" | "read"> {
- readonly #inventories = new Map<string, Promise<string[]>>();
+export class RevisionFiles implements Pick<ProjectFiles, "list" | "search" | "find" | "read"> {
+ readonly #inventories = new Map<string, Promise<FileSearchInventory>>();
  constructor(readonly git: WorktreeGit) {}
- #paths(commit: string) {
-  const cached = this.#inventories.get(commit);
+ #inventory(commit: string, showHidden: boolean) {
+  const key = `${commit}\0${showHidden}`;
+  const cached = this.#inventories.get(key);
   if (cached) return cached;
   if (this.#inventories.size >= 8) this.#inventories.delete(this.#inventories.keys().next().value!);
-  const paths = this.git(["ls-tree", "-r", "--name-only", "-z", commit], { maxBytes: MAX_TREE_BYTES, keepPrefix: true }).then(({stdout}) => {
-   const found: string[] = [];
-   let scanned = 0;
-   for (const path of nulRecords(stdout)) {
-    if (++scanned > MAX_TREE_PATHS) break;
-    if (isCodePath(path) && !path.split("/").some(part => part.startsWith("."))) found.push(path);
+  const inventory = (async () => {
+   if (!gitHashPattern.test(commit)) throw new ServerError("bad_request", "Expected a full commit ID");
+   try {
+    if ((await this.git(["cat-file", "-t", commit], { maxBytes: 64 })).stdout.toString().trim() !== "commit") throw new Error("Not a commit");
+   } catch { throw new ServerError("not_found", "No such commit"); }
+   const { stdout, truncated } = await this.git(["ls-tree", "-r", "-t", "-z", commit], { maxBytes: MAX_TREE_BYTES, keepPrefix: true });
+   function* paths(): Iterable<SearchFilePath> {
+    for (const record of nulRecords(stdout)) {
+     const entry = treeEntry(record);
+     if (entry) yield { path: entry.name, kind: entry.kind === "dir" ? "dir" : "file" };
+    }
    }
-   return found;
-  });
-  this.#inventories.set(commit, paths);
-  void paths.catch(() => { if (this.#inventories.get(commit) === paths) this.#inventories.delete(commit); });
-  return paths;
+   return fileSearchInventory(paths(), truncated, showHidden);
+  })();
+  this.#inventories.set(key, inventory);
+  void inventory.catch(() => { if (this.#inventories.get(key) === inventory) this.#inventories.delete(key); });
+  return inventory;
  }
  async #time(commit: string) {
   if (!gitHashPattern.test(commit)) throw new ServerError("bad_request", "Expected a full commit ID");
@@ -70,17 +76,14 @@ export class RevisionFiles implements Pick<ProjectFiles, "list" | "search" | "re
   entries.sort((a, b) => Number(b.kind === "dir") - Number(a.kind === "dir") || a.name.localeCompare(b.name));
   return { entries: entries.slice(0, MAX_FILE_LIST_ENTRIES), truncated: result.truncated || entries.length > MAX_FILE_LIST_ENTRIES };
  }
- async search(commit: string, query: string) {
-  await this.#time(commit);
-  const needle = searchFold(query).replace(/\s/g, "");
-  if (!needle) return { paths: [] };
-  const matches: { path: string; score: number }[] = [];
-  for (const path of await this.#paths(commit)) {
-   const match = fuzzyPrepared(prepareFuzzy(path), needle, false);
-   if (match) matches.push({ path, score: match.score });
-  }
-  matches.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
-  return { paths: matches.slice(0, MAX_FILE_SEARCH_RESULTS).map(match => match.path) };
+ async find(commit: string, query: string, options: FileSearchOptions = {}) {
+  if (options.signal?.aborted) return cancelledFileFind();
+  const inventory = await waitForFileInventory(this.#inventory(commit, options.showHidden === true), options.signal);
+  return inventory ? findFilePaths(inventory, query, options) : cancelledFileFind();
+ }
+ async search(commit: string, query: string, signal?: AbortSignal) {
+  const result = await this.find(commit, query, { filesOnly: true, signal });
+  return { paths: result.entries.map(entry => entry.path) };
  }
  async read(commit: string, path: string, reveal = false): ReturnType<ProjectFiles["read"]> {
   const modifiedAt = await this.#time(commit);

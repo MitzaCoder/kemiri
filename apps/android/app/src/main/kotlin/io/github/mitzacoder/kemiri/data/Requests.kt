@@ -488,6 +488,10 @@ suspend fun HarnessClient.request(value: FilesListRequest, explicitNulls: Set<St
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(FilesListRequest.serializer(), value).jsonObject, explicitNulls), FilesListResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: FilesFindRequest, explicitNulls: Set<String> = emptySet()): FilesFindResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(FilesFindRequest.serializer(), value).jsonObject, explicitNulls), FilesFindResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: FilesSearchRequest, explicitNulls: Set<String> = emptySet()): FilesSearchResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(FilesSearchRequest.serializer(), value).jsonObject, explicitNulls), FilesSearchResponse.serializer()
 )

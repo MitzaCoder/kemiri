@@ -64,6 +64,14 @@ describe("protocol schemas", () => {
 		], indexedCount: 9, matchCount: 1, building: true, truncated: false, cancelled: false })).toBe(true);
 	});
 
+	it("validates quick-open paths, sources and recent-list bounds", () => {
+		const request = { type: "files.find", id: "find", projectId: "p1", root: { kind: "project" }, query: "tst", showHidden: true, recentPaths: ["src/task-store.ts"] };
+		expect(Value.Check(ClientMessageSchema, request)).toBe(true);
+		expect(Value.Check(ClientMessageSchema, { ...request, recentPaths: Array(51).fill("sample.ts") })).toBe(false);
+		expect(Value.Check(ServerMessageSchema, { type: "files.find", id: "find", entries: [{ path: "src/tasks", kind: "dir", ranges: [{ start: 4, end: 9 }] }],
+			indexedCount: 20, matchCount: 1, truncated: false, cancelled: false })).toBe(true);
+	});
+
 	it("rejects malformed requests", () => {
 		expect(Value.Check(ClientMessageSchema, { type: "projects.add", id: "1" })).toBe(false);
 		expect(Value.Check(ClientMessageSchema, { type: "conversation.watch", id: "1", projectId: "p", min: 0 })).toBe(

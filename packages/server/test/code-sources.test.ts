@@ -56,6 +56,11 @@ test("code sources include forgotten jj workspaces and read pinned revisions wit
   expect(await client.request({ type: "code.sources.resolve", projectId, revision: changeId })).toMatchObject({ source: { root: revision } });
   expect(await client.request({ type: "files.list", projectId, root: revision, path: "src" })).toMatchObject({ entries: [expect.objectContaining({ name: "hours.txt", kind: "file", size: 7 })] });
   expect(await client.request({ type: "files.search", projectId, root: revision, query: "hours" })).toMatchObject({ paths: ["src/hours.txt"] });
+  expect(await client.request({ type: "files.find", projectId, root: revision, query: "src" })).toMatchObject({ entries: [expect.objectContaining({ path: "src", kind: "dir" })] });
+  expect(await client.request({ type: "files.find", projectId, root: revision, query: "new" })).toMatchObject({ entries: [] });
+  expect(await client.request({ type: "files.find", projectId, root: workspace, query: "new" })).toMatchObject({ entries: [expect.objectContaining({ path: "new.txt", kind: "file" })] });
+  expect(await client.request({ type: "files.find", projectId, root: revision, query: "env" })).toMatchObject({ entries: [] });
+  expect(await client.request({ type: "files.find", projectId, root: revision, query: "env", showHidden: true })).toMatchObject({ entries: [expect.objectContaining({ path: ".env.sample", kind: "file" })] });
   expect(await client.request({ type: "files.read", projectId, root: revision, path: "src/hours.txt" })).toMatchObject({ text: "Closed\n" });
   expect(await client.request({ type: "files.read", projectId, root: workspace, path: "src/hours.txt" })).toMatchObject({ text: "Weekend\n" });
   expect(await client.request({ type: "files.read", projectId, root: revision, path: ".env.sample" })).toMatchObject({ sensitive: true });

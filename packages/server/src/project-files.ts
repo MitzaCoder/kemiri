@@ -1,5 +1,5 @@
 import {
-	MAX_FILE_BYTES, MAX_FILE_LIST_ENTRIES, MAX_FILE_SEARCH_RESULTS, fuzzyPrepared, prepareFuzzy, searchFold,
+	MAX_FILE_BYTES, MAX_FILE_LIST_ENTRIES,
 	type FileListEntry, type FilesListResponse, type FilesReadResponse, type FilesSearchResponse,
 } from "@kemiri/protocol";
 import { createHash } from "node:crypto";
@@ -8,12 +8,12 @@ import { lstat, open, opendir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { detectMimeType } from "./artifacts.ts";
 import { assertCodeDescriptor, codeFileFlags, isCodePath, isVcsMetadata, pathInsideCodeRoot, resolveCodePath, sameInode, withCodeDirectory } from "./code-path.ts";
+import { cancelledFileFind, fileSearchInventory, findFilePaths, waitForFileInventory, MAX_FILE_INVENTORY_PATHS, type FileSearchInventory, type FileSearchOptions, type FileFindPayload, type SearchFilePath } from "./file-search.ts";
 import { ServerError } from "./errors.ts";
 import { serverSettings } from "./server-settings.ts";
 import { VcsCommandError } from "./task-changes.ts";
 import { findGitWorktree, jjCheckoutCommit, withScratchIndex, worktreeGit, type WorktreeGit } from "./git-worktree.ts";
 
-const MAX_SEARCH_PATHS = 20_000;
 const MAX_WALK_ENTRIES = 25_000;
 const MAX_WALK_DEPTH = 24;
 const MAX_DIRECTORY_SCAN = 20_000;
@@ -22,7 +22,6 @@ const SEARCH_CACHE_MS = 10_000;
 const MAX_CACHED_ROOTS = 8;
 const sensitiveName = /^(?:\.env.*|id_.*|\.netrc|\.npmrc)$|\.(?:pem|key)$|credentials/i;
 export const isSensitiveCodePath = (path: string) => sensitiveName.test(basename(path));
-const isHidden = (path: string) => path.split("/").some(part => part.startsWith("."));
 const compareNames = (a: string, b: string) => a < b ? -1 : a === b ? 0 : 1;
 
 export function projectFilesEnabled(env: Readonly<Record<string, string | undefined>> = serverSettings): boolean {
@@ -80,23 +79,28 @@ function fileKind(entry: Stats | Dirent): FileListEntry["kind"] | undefined {
 	return entry.isDirectory() ? "dir" : entry.isSymbolicLink() ? "link" : entry.isFile() ? "file" : undefined;
 }
 
-async function walkSearchPaths(root: string): Promise<string[]> {
-	const paths: string[] = [];
+async function walkSearchPaths(root: string, showHidden: boolean): Promise<FileSearchInventory> {
+	const paths: SearchFilePath[] = [];
 	let scanned = 0;
+	let files = 0;
+	let truncated = false;
 	async function walk(path: string, depth: number): Promise<void> {
 		await withCodeDirectory(root, join(root, path), async directory => {
 			for await (const entry of await opendir(directory)) {
-				if (scanned++ >= MAX_WALK_ENTRIES || paths.length >= MAX_SEARCH_PATHS) break;
-				if (entry.name.startsWith(".")) continue;
+				if (scanned++ >= MAX_WALK_ENTRIES || files >= MAX_FILE_INVENTORY_PATHS) { truncated = true; break; }
+				if (!showHidden && entry.name.startsWith(".")) continue;
 				const child = path ? `${path}/${entry.name}` : entry.name;
 				if (!isCodePath(child)) continue;
-				if (entry.isFile() || entry.isSymbolicLink()) paths.push(child);
-				else if (entry.isDirectory() && depth < MAX_WALK_DEPTH) {
-					const pathsBefore = paths.length;
+				if (entry.isFile() || entry.isSymbolicLink()) { paths.push({ path: child, kind: "file" }); files++; }
+				else if (entry.isDirectory()) {
+					const pathsBefore = paths.length, filesBefore = files;
+					paths.push({ path: child, kind: "dir" });
+					if (depth >= MAX_WALK_DEPTH) { truncated = true; continue; }
 					try { await walk(child, depth + 1); }
 					catch (error) {
 						// Discard names from a directory whose descriptor did not pass the final validation.
 						paths.length = pathsBefore;
+						files = filesBefore;
 						if (!(error instanceof ServerError) && !["ENOENT", "ENOTDIR", "ELOOP", "EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
 					}
 				}
@@ -104,12 +108,12 @@ async function walkSearchPaths(root: string): Promise<string[]> {
 		});
 	}
 	await walk("", 1);
-	return paths;
+	return fileSearchInventory(paths, truncated);
 }
 
 /** One short-lived inventory per canonical checkout, shared by requests rather than built on every keystroke. */
 export class ProjectFiles {
-	readonly #searchCache = new Map<string, { paths: Promise<string[]>; expiresAt: number }>();
+	readonly #searchCache = new Map<string, { inventory: Promise<FileSearchInventory>; expiresAt: number }>();
 
 	list(root: string, path: string, showHidden = false): Promise<Omit<FilesListResponse, "type" | "id">> {
 		return fileOperation(async () => {
@@ -148,46 +152,41 @@ export class ProjectFiles {
 		});
 	}
 
-	#searchPaths(root: string): Promise<string[]> {
+	#searchInventory(root: string, showHidden: boolean): Promise<FileSearchInventory> {
+		const key = `${root}\0${showHidden}`;
 		const start = Date.now();
-		const cached = this.#searchCache.get(root);
-		if (cached && cached.expiresAt > start) return cached.paths;
-		this.#searchCache.delete(root);
+		const cached = this.#searchCache.get(key);
+		if (cached && cached.expiresAt > start) return cached.inventory;
+		this.#searchCache.delete(key);
 		if (this.#searchCache.size >= MAX_CACHED_ROOTS) this.#searchCache.delete(this.#searchCache.keys().next().value!);
-		const paths = withGitWorktree(root, async git => {
-			if (!git) return walkSearchPaths(root);
-			const { stdout } = await git(["ls-files", "-co", "--exclude-standard", "-z"], { maxBytes: MAX_GIT_PATH_BYTES, keepPrefix: true });
-			const unique = new Set<string>();
-			for (const path of gitPaths(stdout)) {
-				if (path && isCodePath(path) && !isHidden(path)) unique.add(path);
-				if (unique.size >= MAX_SEARCH_PATHS) break;
+		const inventory = withGitWorktree(root, async git => {
+			if (!git) return walkSearchPaths(root, showHidden);
+			const { stdout, truncated } = await git(["ls-files", "-co", "--exclude-standard", "-z"], { maxBytes: MAX_GIT_PATH_BYTES, keepPrefix: true });
+			function* paths(): Iterable<SearchFilePath> {
+				for (const path of gitPaths(stdout)) yield { path, kind: "file" };
 			}
-			return [...unique];
+			return fileSearchInventory(paths(), truncated, showHidden);
 		});
-		const entry = { paths, expiresAt: Infinity };
-		this.#searchCache.set(root, entry);
-		void paths.then(() => { entry.expiresAt = Date.now() + SEARCH_CACHE_MS; }, () => {
-			if (this.#searchCache.get(root) === entry) this.#searchCache.delete(root);
+		const entry = { inventory, expiresAt: Infinity };
+		this.#searchCache.set(key, entry);
+		void inventory.then(() => { entry.expiresAt = Date.now() + SEARCH_CACHE_MS; }, () => {
+			if (this.#searchCache.get(key) === entry) this.#searchCache.delete(key);
 		});
-		return paths;
+		return inventory;
 	}
 
-	search(root: string, query: string): Promise<Omit<FilesSearchResponse, "type" | "id">> {
+	find(root: string, query: string, options: FileSearchOptions = {}): Promise<FileFindPayload> {
 		return fileOperation(async () => {
-			const needle = searchFold(query).replace(/\s/g, "");
-			if (!needle) return { paths: [] };
-			const matches: { path: string; score: number }[] = [];
-			const letters = needle.split("");
-			for (const path of await this.#searchPaths(root)) {
-				const folded = searchFold(path);
-				let position = -1;
-				if (!letters.every(letter => (position = folded.indexOf(letter, position + 1)) >= 0)) continue;
-				const match = fuzzyPrepared(prepareFuzzy(path), needle, false);
-				if (match) matches.push({ path, score: match.score });
-			}
-			matches.sort((a, b) => b.score - a.score || compareNames(a.path, b.path));
-			return { paths: matches.slice(0, MAX_FILE_SEARCH_RESULTS).map(match => match.path) };
+			if (options.signal?.aborted) return cancelledFileFind();
+			const inventory = await waitForFileInventory(this.#searchInventory(root, options.showHidden === true), options.signal);
+			return inventory ? findFilePaths(inventory, query, options) : cancelledFileFind();
 		});
+	}
+
+	async search(root: string, query: string, signal?: AbortSignal): Promise<Omit<FilesSearchResponse, "type" | "id">> {
+		if (!query.trim()) return { paths: [] };
+		const result = await this.find(root, query, { filesOnly: true, signal });
+		return { paths: result.entries.map(entry => entry.path) };
 	}
 
 	read(root: string, path: string, reveal = false): Promise<FileReadPayload> {

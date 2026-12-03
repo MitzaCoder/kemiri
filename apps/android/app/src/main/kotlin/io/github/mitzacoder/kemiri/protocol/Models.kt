@@ -4812,6 +4812,35 @@ data class FilesListResponse(
 )
 
 @Serializable
+data class FileFindEntry(
+    val `path`: String,
+    val `kind`: String,
+    val `ranges`: List<PathMatchRange>
+)
+
+@Serializable
+data class FilesFindRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "files.find",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `root`: CodeRoot,
+    val `query`: String,
+    val `showHidden`: Boolean? = null,
+    val `recentPaths`: List<String>? = null
+)
+
+@Serializable
+data class FilesFindResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "files.find",
+    val `id`: String,
+    val `entries`: List<FileFindEntry>,
+    val `indexedCount`: Long,
+    val `matchCount`: Long,
+    val `truncated`: Boolean,
+    val `cancelled`: Boolean
+)
+
+@Serializable
 data class FilesSearchRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "files.search",
     val `id`: String = java.util.UUID.randomUUID().toString(),

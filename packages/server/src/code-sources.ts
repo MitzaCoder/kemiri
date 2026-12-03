@@ -15,16 +15,16 @@ const MAX_CHANGED_PATHS = 20_000;
 const text = async (git: WorktreeGit, args: string[]) => (await git(args)).stdout.toString().trim();
 const revisionRoot = (commit: string): CodeRoot => ({ kind: "revision", commit });
 
-async function repository(manager: ProjectManager, projectId: string) {
+async function repository(manager: ProjectManager, projectId: string, signal?: AbortSignal) {
  const project = await manager.store.require(projectId);
- const gitDir = await gitRepository(project.path, true);
+ const gitDir = await gitRepository(project.path, true, signal);
  const git = gitDir ? worktreeGit(project.path, gitDir) : undefined;
  return { project, git, gitDir };
 }
 
 const revisionReaders = new Map<string, RevisionFiles>();
-export async function revisionFiles(manager: ProjectManager, projectId: string) {
- const { project, git, gitDir } = await repository(manager, projectId);
+export async function revisionFiles(manager: ProjectManager, projectId: string, signal?: AbortSignal) {
+ const { project, git, gitDir } = await repository(manager, projectId, signal);
  if (!git || !gitDir) throw new ServerError("not_found", "This project has no Git repository");
  const key = `${gitDir}\0${project.path}`;
  let reader = revisionReaders.get(key);
