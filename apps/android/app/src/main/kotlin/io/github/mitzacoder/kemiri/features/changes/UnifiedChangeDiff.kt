@@ -49,7 +49,9 @@ private val changeLineHeight = 19.dp
 }
 
 @Composable internal fun UnifiedChangeDiff(diff: ChangeDiff, path: String, previousPath: String?, comments: List<CodeComment>, source: CodeReviewSource,
-                                          selection: CodeAnchor?, onComment: (ChangeLine, Boolean) -> Unit, onPin: () -> Unit) {
+                                          selection: CodeAnchor?, onComment: (ChangeLine, Boolean) -> Unit, onPin: () -> Unit,
+                                          inlineAnchors: List<CodeAnchor> = emptyList(), inlineContent: @Composable (ChangeLine) -> Unit = {},
+                                          wholeLineComment: Boolean = false, header: @Composable () -> Unit = {}) {
     // Queue the destination first: it supplies both context and added lines in the unified diff.
     val after = highlightedChangeLines(diff.after, path)
     val before = highlightedChangeLines(diff.before, previousPath ?: path)
@@ -61,12 +63,13 @@ private val changeLineHeight = 19.dp
         line.before?.let { pinLines["before" to it]?.forEach { pin -> add(pin.index + 1) } }
         line.after?.let { pinLines["after" to it]?.forEach { pin -> add(pin.index + 1) } }
     }
-    val bands = remember(diff, pinLines, selection) {
-        val pinned = if (pinLines.isEmpty() && selection == null) emptySet() else buildSet {
+    val bands = remember(diff, pinLines, selection, inlineAnchors) {
+        val pinned = if (pinLines.isEmpty() && selection == null && inlineAnchors.isEmpty()) emptySet() else buildSet {
             diff.lines.forEachIndexed { i, line ->
                 if ((line.before != null && pinLines.containsKey("before" to line.before)) ||
                     (line.after != null && pinLines.containsKey("after" to line.after)) ||
-                    (selection != null && (if (selection.side == "before") line.before else line.after) == selection.startLine)) add(i)
+                    (selection != null && (if (selection.side == "before") line.before else line.after) == selection.startLine) ||
+                    inlineAnchors.any { (if (it.side == "before") line.before else line.after) == it.startLine }) add(i)
             }
         }
         diffBands(diff.lines, pinned)
@@ -78,6 +81,7 @@ private val changeLineHeight = 19.dp
         }
     }
     LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(), contentPadding = PaddingValues(bottom = 12.dp)) {
+        item { header() }
         if (diff.approximate) item { ChangesNotice("This diff was simplified because it has too many changes to align on this device.") }
         items(visibleBands, key = { it.start }) { band ->
             if (band.folded) {
@@ -88,14 +92,15 @@ private val changeLineHeight = 19.dp
                 val line = diff.lines[band.start]
                 val highlighted = if (line.after != null) after.getOrNull(line.after - 1) else before.getOrNull(line.number - 1)
                 val selected = selection?.let { (if (it.side == "before") line.before else line.after) == it.startLine } == true
-                ChangeDiffLine(line, highlighted, diff.wordMarks[band.start].orEmpty(), pins(line), selected, onComment, onPin)
+                ChangeDiffLine(line, highlighted, diff.wordMarks[band.start].orEmpty(), pins(line), selected, onComment, onPin, wholeLineComment)
+                inlineContent(line)
             }
         }
     }
 }
 
 @Composable private fun ChangeDiffLine(line: ChangeLine, highlighted: AnnotatedString?, marks: List<IntRange>, pins: List<Int>,
-                                       selected: Boolean, onComment: (ChangeLine, Boolean) -> Unit, onPin: () -> Unit) {
+                                       selected: Boolean, onComment: (ChangeLine, Boolean) -> Unit, onPin: () -> Unit, wholeLineComment: Boolean) {
     val colors = Jarvis.colors
     val accent = if (line.unchanged) Color.Transparent else if (line.after == null) colors.danger else colors.success
     val description = "${line.side.replaceFirstChar(Char::titlecase)} line ${line.number}" + when {
@@ -104,13 +109,13 @@ private val changeLineHeight = 19.dp
         else -> ", added"
     }
     ReviewCodeLine(line.number, line.text, description, highlighted, marks, line.sign, accent, pins, selected,
-        onComment = { onComment(line, it) }, onPin = onPin)
+        onComment = { onComment(line, it) }, onPin = onPin, wholeLineComment = wholeLineComment)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable internal fun ReviewCodeLine(number: Int, text: String, description: String, highlighted: AnnotatedString?,
                                        marks: List<IntRange> = emptyList(), sign: String? = null, accent: Color = Color.Transparent,
-                                       pins: List<Int> = emptyList(), selected: Boolean = false, onComment: (Boolean) -> Unit, onPin: () -> Unit) {
+                                       pins: List<Int> = emptyList(), selected: Boolean = false, onComment: (Boolean) -> Unit, onPin: () -> Unit, wholeLineComment: Boolean = false) {
     val colors = Jarvis.colors
     val primary = MaterialTheme.colorScheme.primary
     val marked = remember(highlighted, text, marks, accent) {
@@ -118,18 +123,19 @@ private val changeLineHeight = 19.dp
     }
     Row(Modifier.fillMaxWidth().heightIn(min = changeLineHeight)
         .background(if (selected) primary.copy(alpha = 0.15f) else accent.copy(alpha = if (accent == Color.Transparent) 0f else 0.10f))
+        .then(if (wholeLineComment) Modifier.combinedClickable(onClick = {}, onLongClick = { onComment(false) }) else Modifier)
         .semantics(mergeDescendants = true) {
             contentDescription = description
             if (selected) stateDescription = "Range start"
             onClick(label = "Comment on line") { onComment(false); true }
-            onLongClick(label = "Start line range") { onComment(true); true }
+            onLongClick(label = if (wholeLineComment) "Comment on line" else "Start line range") { onComment(!wholeLineComment); true }
             if (pins.isNotEmpty()) customActions = listOf(CustomAccessibilityAction(
                 "Review comments ${pins.joinToString()} on line $number", { onPin(); true },
             ))
         }, verticalAlignment = Alignment.Top) {
         // Widen the gutter instead of reserving a 48 dp vertical control on every code line.
         Text(number.toString(), Modifier.alignByBaseline().widthIn(min = 56.dp).clearAndSetSemantics {}
-            .combinedClickable(onClick = { onComment(false) }, onLongClick = { onComment(true) }),
+            .combinedClickable(onClick = { onComment(false) }, onLongClick = { onComment(!wholeLineComment) }),
             color = colors.fgMuted, style = changeCodeStyle, textAlign = TextAlign.Center)
         if (sign != null) Text(sign, Modifier.alignByBaseline().padding(end = 6.dp).clearAndSetSemantics {}, style = changeCodeStyle, color = accent)
         Text(marked, Modifier.alignByBaseline().weight(1f).padding(end = 10.dp), style = changeCodeStyle, color = colors.fg)

@@ -37,8 +37,11 @@ internal suspend fun <T> fetchChanges(read: suspend () -> T): ChangesRead<T> = t
 catch (e: CancellationException) { throw e }
 catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not read these changes.") }
 
-@Composable internal fun ChangesScreen(context: ProjectScreenContext, route: Destination.Changes, modifier: Modifier, onBack: () -> Unit) =
-    ChangesScreen(context, route.taskId, route.title, route.commitHash, null, modifier, onBack)
+@Composable internal fun ChangesScreen(context: ProjectScreenContext, route: Destination.Changes, modifier: Modifier, onBack: () -> Unit) {
+    val connection by context.backend.client.state.collectAsStateWithLifecycle()
+    if (route.commitHash == null && connection.supportsTaskReview()) TaskChangesReview(context, route, modifier, onBack)
+    else ChangesScreen(context, route.taskId, route.title, route.commitHash, null, modifier, onBack)
+}
 
 @Composable internal fun WorkingChangesScreen(context: ProjectScreenContext, route: Destination.WorkingChanges, modifier: Modifier, onBack: () -> Unit) =
     ChangesScreen(context, route.taskId, route.title, null, route.root, modifier, onBack)

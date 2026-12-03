@@ -15,6 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import io.github.mitzacoder.kemiri.features.coordinators.*
+import io.github.mitzacoder.kemiri.features.changes.supportsTaskReview
+import io.github.mitzacoder.kemiri.navigation.Destination
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mitzacoder.kemiri.features.answers.CopyToAnswers
@@ -32,6 +34,7 @@ internal fun ClassicTaskView(sheet: TaskSheetState) {
     val context = sheet.context
     val task = sheet.task
     val taskId = task.id
+    val connection by context.backend.client.state.collectAsStateWithLifecycle()
     val previousTaskId = sheet.previousTaskId
     val onDismiss = sheet.onDismiss
     val bodyState = sheet.bodyState
@@ -130,6 +133,7 @@ internal fun ClassicTaskView(sheet: TaskSheetState) {
                                     style = TaskType.xs, color = if (closure != null) colors.success else colors.fgMuted)
                             }
                             fields.goal?.let { Text(it, style = TextStyles.task, color = colors.fgMuted) }
+                            if (connection.supportsTaskReview()) OutlinedButton({ context.navigate(Destination.Changes(context.route, task.id, task.title, requestId = partPage?.requestId ?: task.requestId)) }) { Text("Review code") }
                             CopyToAnswers(context, task)
                             if (status.waitingForm) TaskWaitingForm(task.waiting, status.saving, status.workDayStart, { note, until -> status.onSet("waiting", note, until) }, status.onCancelWaiting)
                             else if (status.confirmDrop) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -37,10 +37,22 @@ import kotlinx.coroutines.delay
     val workers = projectWorkers(context, supported && connection.supports("workers"))?.value?.workers.orEmpty()
     val threads = projectThreads(context, supported && connection.supports("threads"))?.value?.threads.orEmpty().filterNot { it.archived }
     val choices = remember(workers, threads) { checkoutChoices(workers, threads) }
-    val checkout = choices.firstOrNull { it.root == route.root }?.label ?: route.root.label()
-    var rootMenu by remember { mutableStateOf(false) }
+    val sourcesSupported = connection.supports("code-sources")
+    var sourceAttempt by remember { mutableIntStateOf(0) }
+    val catalog by produceState<ChangesRead<CodeSourcesListResponse>>(ChangesRead.Loading, project, sourcesSupported, sourceAttempt) {
+        if (sourcesSupported) value = fetchChanges { client.request(CodeSourcesListRequest(projectId = project)) }
+    }
+    val sources = (catalog as? ChangesRead.Ready)?.document
+    val source = selectedCodeSource(route.diskRoot ?: route.root, sources?.sources.orEmpty())
+    val changed by produceState(emptySet<String>(), project, route.root, sourcesSupported, sourceAttempt) {
+        value = emptySet()
+        if (sourcesSupported) (fetchChanges { client.request(CodeSourcesChangedRequest(projectId = project, root = route.root)) } as? ChangesRead.Ready)?.document?.let { value = it.paths.toSet() }
+    }
+    val checkout = source?.label ?: choices.firstOrNull { it.root == route.root }?.label ?: route.root.label()
+    var rootMenu by rememberSaveable { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var showHidden by rememberSaveable { mutableStateOf(false) }
+    val changedFolders = remember(changed) { changed.flatMap { changedPath -> checkoutBreadcrumb(parentFolder(changedPath)).map { it.second } }.toSet() }
     val path = route.path
     Scaffold(modifier, topBar = {
         Column {
@@ -56,21 +68,31 @@ import kotlinx.coroutines.delay
             } else {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
-                        OutlinedButton({ rootMenu = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text(checkout, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        OutlinedButton({ rootMenu = true }, modifier = Modifier.heightIn(min = 48.dp).then(if (sourcesSupported) Modifier.fillMaxWidth() else Modifier)) {
+                            Text(if (sourcesSupported) "Looking at · $checkout" else checkout, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        DropdownMenu(rootMenu, { rootMenu = false }) {
+                        if (!sourcesSupported) DropdownMenu(rootMenu, { rootMenu = false }) {
                             choices.forEach { choice -> DropdownMenuItem(text = { Text(choice.label) }, onClick = {
                                 rootMenu = false
                                 if (choice.root != route.root) context.navigate(route.switchRoot(choice.root))
                             }) }
                         }
                     }
-                    if (connection.supports(WORKING_CHANGES) && connection.supports(PROJECT_CHANGES)) {
+                    if (!sourcesSupported && route.root !is CodeRootRevision && connection.supports(WORKING_CHANGES) && connection.supports(PROJECT_CHANGES)) {
                         TextButton({ context.navigate(Destination.WorkingChanges(route.chat, route.root, checkout, route.taskId)) }) {
                             Text("Uncommitted changes")
                         }
                     }
+                }
+                if (sourcesSupported) {
+                    source?.let { Text(sourceFacts(it, sources?.integration), Modifier.padding(horizontal = 16.dp), color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall) }
+                    val diskRoot = route.diskRoot ?: route.root.takeUnless { it is CodeRootRevision }
+                    val commit = source?.commit
+                    if (diskRoot != null && commit != null) Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(route.root !is CodeRootRevision, { context.navigate(route.copy(root = diskRoot, diskRoot = null)) }, { Text("On disk now") })
+                        FilterChip(route.root is CodeRootRevision, { context.navigate(route.copy(root = CodeRootRevision(commit = commit), diskRoot = diskRoot)) }, { Text("Last commit") })
+                    } else if (route.root is CodeRootRevision) Text("Read-only revision", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelMedium)
+                    if (route.root !is CodeRootRevision && connection.supports(WORKING_CHANGES) && connection.supports(PROJECT_CHANGES)) TextButton({ context.navigate(Destination.WorkingChanges(route.chat, route.root, checkout, route.taskId)) }, Modifier.padding(horizontal = 8.dp)) { Text("Uncommitted changes") }
                 }
                 FileBreadcrumb(route.folder, path) { folder -> if (path != null || folder != route.folder) context.navigate(route.browse(folder)) }
                 HorizontalDivider()
@@ -79,11 +101,15 @@ import kotlinx.coroutines.delay
                         Text("Show hidden", Modifier.weight(1f))
                         Switch(showHidden, { showHidden = it }, Modifier.semantics { contentDescription = "Show hidden" })
                     }
-                    FolderEntries(context, route, showHidden)
+                    FolderEntries(context, route, showHidden, changed, changedFolders)
                 } else if (!validCheckoutPath(path)) ChangesNotice("This file path is not available in the checkout.")
                 else CheckoutFileViewer(context, route, path)
             }
         }
+    }
+    if (rootMenu && sourcesSupported) CodeSourcePicker(context, catalog, route.diskRoot ?: route.root, { sourceAttempt++ }, { rootMenu = false }) {
+        rootMenu = false
+        if (it != route.root) context.navigate(route.switchRoot(it))
     }
     if (searching && supported) GoToFileSheet(context, route.root, { searching = false }) {
         searching = false
@@ -105,7 +131,7 @@ import kotlinx.coroutines.delay
     }
 }
 
-@Composable private fun FolderEntries(context: ProjectScreenContext, route: Destination.Files, showHidden: Boolean) {
+@Composable private fun FolderEntries(context: ProjectScreenContext, route: Destination.Files, showHidden: Boolean, changed: Set<String>, changedFolders: Set<String>) {
     var attempt by remember { mutableIntStateOf(0) }
     val listing by key(route.root, route.folder, showHidden, attempt) {
         produceState<ChangesRead<FilesListResponse>>(ChangesRead.Loading) {
@@ -123,7 +149,8 @@ import kotlinx.coroutines.delay
                 val next = listOf(route.folder, entry.name).filter(String::isNotEmpty).joinToString("/")
                 val directory = entry.kind == "dir"
                 val type = when (entry.kind) { "dir" -> "folder"; "link" -> "link"; else -> "file" }
-                CheckoutRow(entry.name, if (directory) "Folder" else if (entry.kind == "link") "Link" else fileBytes(entry.size), "${entry.name}, $type") {
+                val marked = next in changed || (directory && next in changedFolders)
+                CheckoutRow(entry.name, (if (directory) "Folder" else if (entry.kind == "link") "Link" else fileBytes(entry.size)) + if (marked) " · Changed here" else "", "${entry.name}, $type") {
                     if (validCheckoutPath(next)) context.navigate(if (directory) route.browse(next) else route.open(next))
                 }
             }

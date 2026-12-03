@@ -35,14 +35,15 @@ sealed interface Destination {
     @Serializable @SerialName("io.github.mitzacoder.aiki.navigation.Destination.Artifact") data class Artifact(val chat: Chat, val artifactId: String) : Destination
     /** A task's sheet over the chat it was opened from (the web's `?task=` on main's or a thread's page); back closes it. */
     @Serializable @SerialName("io.github.mitzacoder.aiki.navigation.Destination.Task") data class Task(val chat: Chat, val taskId: String, val fromTaskId: String? = null, val attentionQuestionId: String? = null) : Destination
+    @Serializable data class TaskChangesIndex(val chat: Chat) : Destination
     @Serializable @SerialName("io.github.mitzacoder.kemiri.navigation.Destination.Changes")
-    data class Changes(val chat: Chat, val taskId: String, val title: String, val commitHash: String? = null) : Destination
+    data class Changes(val chat: Chat, val taskId: String, val title: String, val commitHash: String? = null, val requestId: String? = null) : Destination
     @Serializable @SerialName("io.github.mitzacoder.kemiri.navigation.Destination.Files")
     data class Files(val chat: Chat, val root: CodeRoot = CodeRootProject(), val folder: String = "", val path: String? = null,
-                     val line: Int? = null, val taskId: String? = null) : Destination {
+                     val line: Int? = null, val taskId: String? = null, val diskRoot: CodeRoot? = null) : Destination {
         fun browse(folder: String) = copy(folder = folder, path = null, line = null)
         fun open(path: String, line: Int? = null) = copy(folder = path.substringBeforeLast('/', ""), path = path, line = line)
-        fun switchRoot(root: CodeRoot) = copy(root = root, folder = "", path = null, line = null)
+        fun switchRoot(root: CodeRoot) = copy(root = root, folder = "", path = null, line = null, diskRoot = null)
     }
     @Serializable @SerialName("io.github.mitzacoder.kemiri.navigation.Destination.WorkingChanges")
     data class WorkingChanges(val chat: Chat, val root: CodeRoot, val title: String, val taskId: String? = null) : Destination
@@ -76,6 +77,7 @@ fun Destination.chatRoute(): Destination.Chat? = when (this) {
     is Destination.ArtifactStudio -> chat.copy(highlight = null)
     is Destination.ProjectSettings -> chat.copy(highlight = null)
     is Destination.Task -> chat.copy(highlight = null)
+    is Destination.TaskChangesIndex -> chat.copy(highlight = null)
     is Destination.Changes -> chat.copy(highlight = null)
     is Destination.Files -> chat.copy(highlight = null)
     is Destination.WorkingChanges -> chat.copy(highlight = null)

@@ -3955,12 +3955,26 @@ In unified diffs, removed line numbers sit in the gutter without shifting the de
 
 ### Code view on Android: Changes and line comments
 
-On Android, the task sheet exposes **Delivery → Changes** when the backend
+On older backends, the Android task sheet exposes **Delivery → Changes** when the backend
 advertises `project-changes`. A commit row opens that commit; **Review changes** opens the task range.
 Changes is a native destination on the existing back stack, so Back returns to the originating task.
 The commit picker offers a combined diff only for contiguous ranges, and says why otherwise. The file
 sheet groups destination paths by folder and stores up to 500 Viewed marks on the device, scoped to the
 backend, project and exact commit range.
+
+With `task-change-sets`, `task-code-review` and `task-review-files`, Android's project Changes menu lists
+attributed requests and parts alongside Uncommitted changes. **Review code** on a task or part opens the
+scoped review directly. The changed-files bottom sheet groups files by contributing part with change states
+and part verdicts. **Since my review** compares version pairs and new attributed commits. A timeline sheet
+lists observed versions, earlier reviews and replies, worker and milestone entries; available old versions
+can be compared with current ones. The unified diff shows sent threads inline when their quote can be located,
+and earlier comments separately otherwise. Long-press a line (or tap its number) to write a short comment.
+Viewed marks use the exact path and content hash. The bottom verdict controls and Send review sheet save
+revision-checked drafts through the same backend record as the web, not the old device-local review store.
+An overall note is saved explicitly; failed writes keep the local draft available for retry or explicit discard
+and reload. Earlier drafts need current-version confirmation. Approval records the reviewed versions without
+closing the task; the request checklist labels code approval separately. Legacy task/commit and working-copy
+reviews keep their existing local draft and message behavior.
 
 The unified Compose diff uses compact 12 sp monospace lines with 19 sp line spacing. Long lines wrap
 and unchanged runs fold. It shows plain text first, then colours each complete side with TextMate
@@ -3977,7 +3991,12 @@ retrying an unconfirmed send without creating a second task note.
 
 On a backend advertising `project-files`, **Files** in the project header or the Changes screen opens
 an Android back-stack destination. A successful chat read also links to its checkout-relative path and
-starting line. The root picker uses the project folder, isolated worker workspaces, and background job
+starting line. On `code-sources` backends, the **Looking at** bottom sheet shows the project, active and finished workspaces,
+background jobs, branches, and folded leftover sources. Each row carries available task/step, ahead/behind,
+uncommitted and scan-time facts. Refresh reads the catalog, and Open a revision resolves a branch, commit or
+change ID through the backend. **On disk now** and **Last commit** toggle between a checkout and its pinned
+revision. Folder listings mark changed paths relative to integration. Immutable revisions do not offer working
+diffs. Older backends keep the root dropdown for the project, isolated worker workspaces and background job
 checkouts. The backend remains authoritative about whether a checkout still exists. Each folder is loaded
 as it opens. The breadcrumb, **Show hidden**, and checkout-scoped **Go to file** work without loading
 the project tree up front.

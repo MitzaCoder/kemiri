@@ -7,6 +7,7 @@ import io.github.mitzacoder.kemiri.features.apps.activeAppCount
 import io.github.mitzacoder.kemiri.features.apps.appCountLabel
 import io.github.mitzacoder.kemiri.features.coordinators.*
 
+import io.github.mitzacoder.kemiri.features.changes.supportsTaskReview
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -287,7 +288,8 @@ fun RowScope.ProjectHeaderActions(context: ProjectScreenContext, panel: Destinat
                     else -> "Project folder"
                 }
                 add(HeaderAction("working-changes", "Changes", "Changes", Lucide.Code, overflowOnly = true) {
-                    context.navigate(Destination.WorkingChanges(route, checkout, title, taskId = checkoutWorker?.taskId))
+                    if (checkout is CodeRootProject && connection.supportsTaskReview()) context.navigate(Destination.TaskChangesIndex(route))
+                    else context.navigate(Destination.WorkingChanges(route, checkout, title, taskId = checkoutWorker?.taskId))
                 })
             }
         }

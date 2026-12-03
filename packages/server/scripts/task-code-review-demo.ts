@@ -1,5 +1,5 @@
 /** Synthetic code review proof backend. All state lives in createSetup's temporary root. */
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TranscriptContext } from '@earendil-works/pi-ai';
 import { fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai/providers/faux';
@@ -74,6 +74,10 @@ jj('rebase', '-r', old, '-d', 'main'); const rewritten = jj('--ignore-working-co
 jj('edit', rewritten); await writeFile(join(root, 'web/Hours.svelte'), page(true)); jj('commit', '-m', 'feat(web): weekend hours page\n\nKemiri-Task: T3'); const latest = parent();
 await runtime.taskChanges.declareChanges([latest], ['T3'], 'worker-declaration', { runId: 'hours-web-2', threadId: 'main' });
 await runtime.taskChanges.poll();
+const workspace = await runtime.workers.createWorkspace('hours-web');
+const workspaceEdit = Bun.spawnSync(['jj', '--config=user.name="Bakery Demo"', '--config=user.email="demo@example.test"', 'new', latest], { cwd: workspace });
+if (workspaceEdit.exitCode !== 0) throw new Error(workspaceEdit.stderr.toString());
+await appendFile(join(workspace, 'web/hours.css'), '\n/* Draft spacing */\n');
 await Bun.write(output, JSON.stringify({ url: setup.server.url, projectId, pid: process.pid, root: setup.root, taskId: 'T1', partId: 'T3' }));
 console.log('Synthetic code review backend ready.');
 process.on('SIGTERM', async () => { client.close(); await setup.cleanup(); process.exit(0); });

@@ -42,6 +42,7 @@ internal fun PartsChecklist(digest: PartsDigest, proof: List<ArtifactsListRespon
                         if (task != null) Text(taskStateLabel(task), style = TaskType.meta, color = colors.taskStatus(tone))
                         task?.state.additionalRunningWork()?.let { TaskActivityView(it, maxLines = 2, inlineAge = true, stateTone = TaskStatusTone.Working) }
                         if (row.summary.isNotBlank()) Text(row.summary, style = TaskType.xs, color = colors.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        row.part.codeReview?.let { Text(if (it.verdict == "approve") "Code approved at reviewed versions" else "Code changes requested", style = TaskType.meta, color = MaterialTheme.colorScheme.primary) }
                         Text(row.counts, style = TaskType.meta, color = if (row.part.checks.failed > 0) colors.danger else colors.fgSubtle)
                     }
                     LucideGlyph(Lucide.ChevronRight, Modifier.align(Alignment.CenterVertically), size = 14.dp, tint = colors.fgSubtle)

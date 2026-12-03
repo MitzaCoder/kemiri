@@ -44,6 +44,18 @@ class FilesTest {
         assertEquals(project, preferredCheckout(null, "main"))
     }
 
+    @Test fun `catalog identifies a worker checkout and keeps the disk root when viewing its commit`() {
+        val workspace = CodeRootWorkspace(workspaceId = "fern")
+        val hash = "a".repeat(40)
+        val source = CodeSource(workspace, "Hours page", "working", workerId = "fern", taskId = "T12", step = "Check hours", commit = hash, ahead = 2, behind = 1, uncommitted = 3)
+        assertEquals(source, selectedCodeSource(worker, listOf(source)))
+        assertEquals("T12 · Check hours · +2 ahead · 1 behind · 3 uncommitted · aaaaaaaa", sourceFacts(source, null))
+        val revision = Destination.Files(chat, root = CodeRootRevision(commit = hash), diskRoot = workspace).open("src/hours.ts")
+        assertEquals(workspace, revision.diskRoot)
+        assertNull(revision.switchRoot(project).diskRoot)
+        assertEquals(revision, Json.decodeFromString<Destination>(Json.encodeToString<Destination>(revision)))
+    }
+
     @Test fun `search keys ignore blank input and keep delayed results scoped to checkout and query`() {
         assertNull(fileSearchKey(project, "   "))
         assertEquals(FileSearchRequestKey(project, "bread"), fileSearchKey(project, " bread "))

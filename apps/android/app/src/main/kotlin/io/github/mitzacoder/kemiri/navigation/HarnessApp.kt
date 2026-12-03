@@ -201,7 +201,7 @@ private fun HarnessNavigation(
     }
     val backend = sessions.firstOrNull { it.config.key == chat?.backendKey }
     val terminal = current as? Destination.Terminal
-    val codeView = current is Destination.Changes || current is Destination.WorkingChanges || current is Destination.Files
+    val codeView = current is Destination.TaskChangesIndex || current is Destination.Changes || current is Destination.WorkingChanges || current is Destination.Files
     val highlight = (current as? Destination.Chat)?.highlight
     val context = if (backend != null && chat != null) ProjectScreenContext(repository, backend, chat, navigate, highlight = highlight, goBack = if (backStack.canGoBack) ::pop else null, taskOrigin = (current as? Destination.Task)?.taskId, attentionQuestionId = (current as? Destination.Task)?.attentionQuestionId) else null
     // Only a tablet keeps the panel composed behind the task. Its saveable state survives the phone route.
@@ -406,6 +406,7 @@ private fun HarnessNavigation(
                                 else if (current.answerId == null) AnswersTab(context, { navigate(current.copy(answerId = it)) }, modifier)
                                 else AnswerPage(context, current.answerId, openAnswerList, modifier.consumeWindowInsets(padding))
                             is Destination.Artifact -> if (context != null) ArtifactScreen(context, current.artifactId, modifier, onBack = ::pop, onFullHeightChange = { htmlArtifactViewport = it }, onDiscuss = { discuss(context.route, it) }) else MissingBackend(modifier)
+                            is Destination.TaskChangesIndex -> if (context != null) io.github.mitzacoder.kemiri.features.changes.TaskChangesIndex(context, modifier.consumeWindowInsets(padding), ::pop) else MissingBackend(modifier)
                             is Destination.Changes -> if (context != null) io.github.mitzacoder.kemiri.features.changes.ChangesScreen(context, current, modifier.consumeWindowInsets(padding), ::pop) else MissingBackend(modifier)
                             is Destination.Files -> if (context != null) io.github.mitzacoder.kemiri.features.files.FilesScreen(context, current, modifier.consumeWindowInsets(padding), ::pop) else MissingBackend(modifier)
                             is Destination.WorkingChanges -> if (context != null) io.github.mitzacoder.kemiri.features.changes.WorkingChangesScreen(context, current, modifier.consumeWindowInsets(padding), ::pop) else MissingBackend(modifier)
