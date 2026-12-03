@@ -566,6 +566,50 @@ describe("a coordinator run that fails with a model error", () => {
 	});
 });
 
+describe("folder search", () => {
+	it("negotiates the feature, returns partial and ranked folder results, and cancels the superseded request", async () => {
+		const test = await setup();
+		const home = join(test.root, "home");
+		const repo = join(home, "code", "harbor");
+		await mkdir(join(repo, ".git"), { recursive: true });
+		await mkdir(join(repo, "harbor-child"));
+		await mkdir(join(home, "code", "harbor-docs"));
+		const client = await connect(test.server);
+		expect(errorOf(await client.request({ type: "filesystem.search", query: "harb" })).code).toBe("not_ready");
+		const hello = await client.hello();
+		expect(hello.type === "hello" && hello.features?.includes("filesystem-search")).toBe(true);
+		const projectId = await addProject(client, repo);
+		const warm = await client.request({ type: "filesystem.search", query: "", refresh: true });
+		if (warm.type !== "filesystem.search") throw new Error("Expected folder search response");
+		expect(warm.entries).toEqual([]);
+		expect(warm.building).toBe(true);
+		const first = client.request({ type: "filesystem.search", query: "nothing" });
+		const second = client.request({ type: "filesystem.search", query: "harb", path: join(home, "code") });
+		const cancelled = await first;
+		expect(cancelled.type === "filesystem.search" && cancelled.cancelled).toBe(true);
+		let answer = await second;
+		for (let attempts = 0; answer.type === "filesystem.search" && answer.building && attempts < 100; attempts++) {
+			await Bun.sleep(15);
+			answer = await client.request({ type: "filesystem.search", query: "harb", path: join(home, "code") });
+		}
+		if (answer.type !== "filesystem.search") throw new Error("Expected folder search response");
+		expect(answer.building).toBe(false);
+		expect(answer.truncated).toBe(false);
+		expect(answer.cancelled).toBe(false);
+		expect(answer.entries.map(entry => entry.name)).toEqual(["harbor", "harbor-docs"]);
+		expect(answer.entries[0]).toMatchObject({ path: repo, isRepo: true, isProject: true, projectId });
+		expect(answer.entries[0]!.ranges.map(range => repo.slice(range.start, range.end)).join("")).toBe("harb");
+		expect(answer.matchCount).toBe(2);
+	});
+
+	it("does not accept searches on a backend without the feature", async () => {
+		const test = await setup({ features: HARNESS_FEATURES.filter(feature => feature !== "filesystem-search") });
+		const client = await connect(test.server);
+		await greet(client);
+		expect(errorOf(await client.request({ type: "filesystem.search", query: "harb" })).code).toBe("unknown_request");
+	});
+});
+
 describe("folder listing", () => {
 	it("lists host subfolders, hides dot folders, marks repos and projects", async () => {
 		const test = await setup();

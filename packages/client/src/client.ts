@@ -74,6 +74,7 @@ import type {
 	FilesystemCreateResponse,
 	FilesystemDeleteResponse,
 	FilesystemListResponse,
+	FilesystemSearchResponse,
 	FilesystemRenameResponse,
 	InputContent,
 	LongPromptCache,
@@ -800,6 +801,11 @@ export class HarnessClient {
 			...(options.path === undefined ? {} : { path: options.path }),
 			...(options.showHidden === undefined ? {} : { showHidden: options.showHidden }),
 		});
+	}
+
+	/** Search visible folders across the backend. Empty query warms the worker; refresh on picker open. */
+	searchDirectories(query: string, options: { path?: string; refresh?: boolean } = {}): Promise<FilesystemSearchResponse> {
+		return this.#call<FilesystemSearchResponse>({ type: "filesystem.search", query, ...options });
 	}
 
 	/** Folders a typed path (absolute or `~…`) could continue to. Needs `filesystem-complete`. */

@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import type { Overview } from "@kemiri/protocol";
 import { withoutLaterBoard } from "./attention-later.ts";
 import { isOwnerQuestion, withWorkerProgress } from "./answers.ts";
@@ -67,6 +68,7 @@ import type { ArtifactUrlSigner } from "./artifacts.ts";
 import type { DraftStore } from "./drafts.ts";
 import { withTaskReference } from "./board.ts";
 import { createDirectory, deleteDirectory, renameDirectory } from "./directory-edit.ts";
+import { FolderSearch } from "./folder-search.ts";
 import { completeDirectory, listDirectory } from "./directory-listing.ts";
 import { ServerError, errorMessage } from "./errors.ts";
 import type { OAuthLoginManager } from "./logins.ts";
@@ -112,6 +114,7 @@ export type ClientConnectionOptions = {
 	userSettings?: UserSettingsStore;
 	deviceAuth?: { store: DeviceAuth; identity: Identity | undefined; localOwner?: boolean };
 	manager: ProjectManager;
+	folderSearch?: FolderSearch;
 	projectFiles: ProjectFiles | undefined;
 	fileWrites: ProjectFileWrites;
 	credentials: CredentialStore;
@@ -252,6 +255,8 @@ export class ClientConnection {
 	readonly #logins: OAuthLoginManager;
 	readonly #notifications: Notifier;
 	readonly #features: readonly string[];
+	readonly #folderSearch?: FolderSearch;
+	#folderSearchAbort?: AbortController;
 	readonly #releaseUpdates: ReleaseUpdates | undefined;
 	readonly #selfUpdate: import("./self-update.ts").SelfUpdate | undefined;
 	readonly #updateHolding: (() => boolean) | undefined;
@@ -299,6 +304,7 @@ export class ClientConnection {
 		this.#logins = options.logins;
 		this.#notifications = options.notifications;
 		this.#features = options.features;
+		this.#folderSearch = options.folderSearch;
 		this.#serverStatus = options.serverStatus;
 		this.#releaseUpdates = options.releaseUpdates;
 		this.#selfUpdate = options.selfUpdate;
@@ -493,6 +499,7 @@ export class ClientConnection {
 	close(): void {
 		if (this.#closed) return;
 		this.#closed = true;
+		this.#folderSearchAbort?.abort();
 		this.#overviewSubscriptions.clear();
 		this.#notifications.presence.remove(this);
 		const watches = [...this.#watches.values()];
@@ -626,6 +633,22 @@ export class ClientConnection {
 					this.#respond({ type: "filesystem.list", id: request.id, ...listing });
 					return;
 				}
+				case "filesystem.search": {
+					if (!this.#folderSearch || !this.#features.includes("filesystem-search")) return this.#unknownRequest(request);
+					if (request.path !== undefined && !isAbsolute(request.path)) throw new ServerError("invalid_path", "Browsed folder must be an absolute path");
+					this.#folderSearchAbort?.abort();
+					const abort = new AbortController();
+					this.#folderSearchAbort = abort;
+					try {
+						const projects = await this.#projectPaths();
+						const { type, id, ...search } = request;
+						const answer = await this.#folderSearch.search(search, projects, abort.signal);
+						if (!this.#closed) this.#respond({ type, id, ...answer });
+					} finally {
+						if (this.#folderSearchAbort === abort) this.#folderSearchAbort = undefined;
+					}
+					return;
+				}
 				case "filesystem.complete": {
 					const completion = await completeDirectory({
 						input: request.input,
@@ -637,16 +660,19 @@ export class ClientConnection {
 				}
 				case "filesystem.create": {
 					const entry = await createDirectory(request.path, request.name, await this.#editOptions());
+					this.#folderSearch?.invalidate();
 					this.#respond({ type: "filesystem.create", id: request.id, entry });
 					return;
 				}
 				case "filesystem.rename": {
 					const entry = await renameDirectory(request.path, request.name, await this.#editOptions());
+					this.#folderSearch?.invalidate();
 					this.#respond({ type: "filesystem.rename", id: request.id, entry });
 					return;
 				}
 				case "filesystem.delete": {
 					const path = await deleteDirectory(request.path, await this.#editOptions());
+					this.#folderSearch?.invalidate();
 					this.#respond({ type: "filesystem.delete", id: request.id, path });
 					return;
 				}

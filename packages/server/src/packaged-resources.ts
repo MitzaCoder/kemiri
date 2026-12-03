@@ -10,6 +10,7 @@ export type PackagedResources = {
 	photonWasm?: string;
 	photonWorker?: string;
 	boardWorker?: string;
+	folderSearchWorker?: string;
 	release?: ReleaseInfo;
  installer?: string;
 };

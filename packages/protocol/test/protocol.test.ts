@@ -56,6 +56,14 @@ describe("protocol schemas", () => {
 		expect(Value.Check(ClientMessageSchema, { type: "filesystem.list", id: "4" })).toBe(true);
 	});
 
+	it("validates fuzzy folder search requests and results", () => {
+		expect(Value.Check(ClientMessageSchema, { type: "filesystem.search", id: "s", query: "harb", refresh: true })).toBe(true);
+		expect(Value.Check(ClientMessageSchema, { type: "filesystem.search", id: "s", query: "a".repeat(257) })).toBe(false);
+		expect(Value.Check(ServerMessageSchema, { type: "filesystem.search", id: "s", entries: [
+			{ path: "/example/harbor", name: "harbor", isRepo: true, isProject: true, projectId: "p1", ranges: [{ start: 9, end: 13 }] },
+		], indexedCount: 9, matchCount: 1, building: true, truncated: false, cancelled: false })).toBe(true);
+	});
+
 	it("rejects malformed requests", () => {
 		expect(Value.Check(ClientMessageSchema, { type: "projects.add", id: "1" })).toBe(false);
 		expect(Value.Check(ClientMessageSchema, { type: "conversation.watch", id: "1", projectId: "p", min: 0 })).toBe(

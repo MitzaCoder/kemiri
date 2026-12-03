@@ -57,6 +57,36 @@ export const FilesystemListResponseSchema = Type.Object({
 });
 export type FilesystemListResponse = Static<typeof FilesystemListResponseSchema>;
 
+/** One fuzzy search match. Ranges are half-open UTF-16 offsets into the absolute path. */
+export const PathMatchRangeSchema = Type.Object({ start: Type.Integer({ minimum: 0 }), end: Type.Integer({ minimum: 0 }) });
+export type PathMatchRange = Static<typeof PathMatchRangeSchema>;
+export const FolderSearchEntrySchema = Type.Object({
+	...DirectoryEntrySchema.properties,
+	isProject: Type.Boolean(),
+	ranges: Type.Array(PathMatchRangeSchema),
+});
+export type FolderSearchEntry = Static<typeof FolderSearchEntrySchema>;
+export const FOLDER_SEARCH_RESULT_LIMIT = 100;
+export const FilesystemSearchRequestSchema = Type.Object({
+	type: Type.Literal("filesystem.search"),
+	id: RequestIdSchema,
+	query: Type.String({ maxLength: 256, description: "Fuzzy text; empty warms the index without returning matches." }),
+	path: Type.Optional(Type.String({ minLength: 1, description: "Absolute browsed directory, for ranking only." })),
+	refresh: Type.Optional(Type.Boolean({ description: "Set on picker open. Refresh if the index is older than 30 seconds." })),
+});
+export type FilesystemSearchRequest = Static<typeof FilesystemSearchRequestSchema>;
+export const FilesystemSearchResponseSchema = Type.Object({
+	type: Type.Literal("filesystem.search"),
+	id: RequestIdSchema,
+	entries: Type.Array(FolderSearchEntrySchema, { maxItems: FOLDER_SEARCH_RESULT_LIMIT }),
+	indexedCount: Type.Integer({ minimum: 0 }),
+	matchCount: Type.Integer({ minimum: 0, description: "Matches before checking that returned directories still exist." }),
+	building: Type.Boolean({ description: "The index is still being read or refreshed; repeat the query later." }),
+	truncated: Type.Boolean({ description: "The folder count limit cut the walk short." }),
+	cancelled: Type.Boolean({ description: "Superseded by a newer search on this connection. Ignore this answer." }),
+});
+export type FilesystemSearchResponse = Static<typeof FilesystemSearchResponseSchema>;
+
 /** The most matches one `filesystem.complete` answer carries. */
 export const COMPLETION_LIMIT = 30;
 

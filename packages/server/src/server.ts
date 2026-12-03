@@ -1,3 +1,4 @@
+import { FolderSearch } from "./folder-search.ts";
 import { UsageDrainInvestigation } from "./usage-drain-investigation.ts";
 import { UsageDrainProjects } from "./usage-drain-projects.ts";
 import { loopbackTarget, TailscaleServe } from "./tailscale.ts";
@@ -978,7 +979,9 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	// One-time compact summary upgrade before any socket can open the same project storage.
 	await manager.prepareAttention();
 	drainInvestigation?.start();
+	const folderSearch = new FolderSearch(options.homeDir);
 	const connectionOptions = {
+		folderSearch,
 		userSettings,
 		fileWrites: new ProjectFileWrites(),
 		projectFiles,
@@ -1448,6 +1451,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			await memory.close().catch(() => undefined);
 			for (const connection of [...connections]) connection.close();
 			connections.clear();
+			await folderSearch.close();
 			await terminals?.stop().catch(() => undefined);
 			await manager.closeAll();
 			usagePause?.close();

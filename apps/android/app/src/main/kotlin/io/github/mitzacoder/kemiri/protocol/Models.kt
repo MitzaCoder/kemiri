@@ -1004,6 +1004,45 @@ data class ProjectsListResponse(
 )
 
 @Serializable
+data class PathMatchRange(
+    val `start`: Long,
+    val `end`: Long
+)
+
+@Serializable
+data class FolderSearchEntry(
+    val `name`: String,
+    val `path`: String,
+    val `isRepo`: Boolean,
+    val `repoKind`: String? = null,
+    val `modifiedAt`: String? = null,
+    val `projectId`: String? = null,
+    val `isProject`: Boolean,
+    val `ranges`: List<PathMatchRange>
+)
+
+@Serializable
+data class FilesystemSearchRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "filesystem.search",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `query`: String,
+    val `path`: String? = null,
+    val `refresh`: Boolean? = null
+)
+
+@Serializable
+data class FilesystemSearchResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "filesystem.search",
+    val `id`: String,
+    val `entries`: List<FolderSearchEntry>,
+    val `indexedCount`: Long,
+    val `matchCount`: Long,
+    val `building`: Boolean,
+    val `truncated`: Boolean,
+    val `cancelled`: Boolean
+)
+
+@Serializable
 data class FilesystemListRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "filesystem.list",
     val `id`: String = java.util.UUID.randomUUID().toString(),

@@ -2035,6 +2035,33 @@ leftover.
   what the backend does not advertise: no completion means a typed path is only followed on Enter, no edit means no
   "New folder" and no ⋯ menu on rows. New entry fields (`repoKind`, `modifiedAt`) are optional;
   an older backend simply shows no time and a plain "repo" badge.
+- Backend-wide fuzzy search is available as `filesystem.search` behind `filesystem-search`. The folder listing and
+  completion requests are unchanged. The apps still use their existing picker in this stage. A new picker should warm
+  search on open with `{ query: "", refresh: true, path? }`, then send plain-text queries and the absolute browsed path
+  (ranking only). A missing feature means local filtering as before. Empty queries return no ranked entries; path
+  input beginning with `/` or `~` continues to use completion. Each response carries up to 100 ranked entries with
+  `isProject`, the existing `DirectoryEntry` fields and `ranges` (half-open UTF-16 indexes into the absolute `path`).
+  `indexedCount` counts indexed folders, `matchCount` counts matches before checking existence, `building` means
+  repeat the query after a short wait, and `truncated` means the index reached its folder count limit. A superseded
+  request settles with `cancelled: true` and no entries; apps must also ignore late answers to older queries.
+- `folder-search.ts` owns one lazy worker thread per backend (`folder-search-worker.ts`, bundled in binary installs).
+  It stores folder names and metadata only in memory, uses partial results on first build, keeps the old index during
+  age-based refresh, and drops the worker after ten idle minutes. Opening after 30 seconds refreshes the tree; project
+  changes and picker edits invalidate it. The next query rebuilds an invalidated index. The worker checks cancellation
+  at regular checkpoints; neither traversal nor ranking blocks the server event loop.
+- `folder-search-index.ts` walks visible folders under the backend home plus parents of projects outside home,
+  breadth-first to eight levels and 100,000 directories. It lists repos (`.git` or `.jj`) but does not enter them,
+  skips dot folders and common heavy directories, and lists directory symlinks without entering them. It skips nested
+  Linux mounts and does not descend across devices. Reads use at most 24 concurrent directory operations with a
+  two-second deadline per operation; a timed-out read retains its slot until it settles. Unreadable folders are
+  skipped, and returned paths are rechecked for existence and canonical target. No index or query is written to disk.
+- `path-search.ts` provides the reusable TypeScript scorer for later file quick open. It matches case-insensitive
+  ordered letters, with spaces separating ordered words and `/` requiring adjacent path segments. The last letter
+  must land in the entry name, not just the parent. It favors prefixes, word boundaries, contiguous runs and whole
+  names, lowers the weight of parent and context letters, and yields highlight ranges. Folder ranking adds 12 for a
+  repo, 10 beside an existing project, 5 in the browsed folder, subtracts 4 for an existing project and 2 per depth
+  below the second. Ties prefer newer modification time, shallower depth, shorter name and then path. A bounded
+  ranked heap selects the first results; stale paths are skipped in favor of the next matches.
 - Reading: entries are sorted repos first, then by name; a repo has `.git` or `.jj` (`repoKind` "jj" wins when both,
   as in a colocated checkout). Each row shows its last-modified time, short and relative. The server caps a listing at
   500 folders; sorting and the filter run in the app (`lib/folder-picker.ts`).
