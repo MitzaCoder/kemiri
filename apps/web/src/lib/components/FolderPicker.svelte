@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { projectHref } from '#lib/backends.js';
 	import BookmarkIcon from '@lucide/svelte/icons/bookmark';
 	import ClockIcon from '@lucide/svelte/icons/clock';
 	import CornerLeftUpIcon from '@lucide/svelte/icons/corner-left-up';
@@ -10,6 +12,7 @@
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import TrashIcon from '@lucide/svelte/icons/trash';
+	import XIcon from '@lucide/svelte/icons/x';
 	import { overlayScroll } from '#lib/scrollbars.js';
 	import Banner from '#lib/components/Banner.svelte';
 	import FolderActionDialog, { type FolderAction } from '#lib/components/FolderActionDialog.svelte';
@@ -32,6 +35,9 @@
 		repoLabel,
 		rowActions,
 		shortPath,
+		searchKeyAction,
+		searchPathSegments,
+		searchState,
 		sortEntries,
 		withLastFolder,
 		withoutFolder,
@@ -42,6 +48,7 @@
 	import type {
 		DirectoryEntry,
 		FilesystemCompleteResponse,
+		FilesystemSearchResponse,
 		FilesystemListResponse
 	} from '@kemiri/protocol';
 
@@ -64,8 +71,13 @@
 	let error = $state<string | undefined>(undefined);
 	let adding = $state(false);
 	let showHidden = $state(false);
-	/** The text field: a filter for this folder, or (starting with / or ~) a path to go to. */
+	/** Search (or local filter on older backends), or a path starting with / or ~. */
 	let filter = $state('');
+	let searchResponse = $state<FilesystemSearchResponse | undefined>(undefined);
+	let searchError = $state<string | undefined>(undefined);
+	let searchRetry = $state(0);
+	let selectedPath = $state<string | undefined>(undefined);
+	const searchListId = $props.id();
 	let completion = $state<(FilesystemCompleteResponse & { input: string }) | undefined>(undefined);
 	/** When the listing was read, for the relative times on its rows. */
 	let listedAt = $state(Date.now());
@@ -81,6 +93,11 @@
 
 	const canEdit = $derived(backend.supports('filesystem-edit'));
 	const canComplete = $derived(backend.supports('filesystem-complete'));
+	const canSearch = $derived(backend.supports('filesystem-search'));
+	const searchMode = $derived(canSearch && filter.trim() !== '' && !isPathInput(filter));
+	const searchRows = $derived(searchResponse?.entries ?? []);
+	const selectedIndex = $derived(Math.max(0, searchRows.findIndex((entry) => entry.path === selectedPath)));
+	const searchStatus = $derived(searchState(searchResponse, searchError));
 	const pathMode = $derived(isPathInput(filter));
 	const completionFresh = $derived(completion !== undefined && completion.input === filter);
 
@@ -184,6 +201,13 @@
 		if (await load(path)) focusField();
 	}
 
+	async function chooseSearchFolder(path: string, projectId?: string): Promise<void> {
+		if (projectId) {
+			await goto(projectHref(backend.id, projectId));
+			onclose();
+		} else await useFolder(path);
+	}
+
 	async function useFolder(path: string | undefined = listing?.path): Promise<void> {
 		if (path === undefined) return;
 		adding = true;
@@ -225,7 +249,25 @@
 
 	function onFieldKeydown(event: KeyboardEvent): void {
 		// Escape belongs to the dialog's handler below: it clears the field first, then closes.
-		if (event.key === 'Escape') return;
+		if (event.key === 'Escape' || event.isComposing) return;
+		if (searchMode && !event.shiftKey && !event.altKey && !event.metaKey && (!event.ctrlKey || event.key === 'Enter')) {
+			const result = searchKeyAction(event.key, searchRows.length, selectedIndex);
+			const entry = searchRows[selectedIndex];
+			if (result.kind !== 'none' && entry !== undefined) {
+				event.preventDefault();
+				if (adding || loading) return;
+				if (result.kind === 'select') {
+					selectedPath = searchRows[result.index]?.path;
+					void tick().then(() => document.getElementById(`${searchListId}-${result.index}`)?.scrollIntoView({ block: 'nearest' }));
+				} else if (result.kind === 'browse') void go(entry.path);
+				else void chooseSearchFolder(entry.path, entry.projectId);
+				return;
+			}
+		}
+		if (searchMode) {
+			if (event.key === 'Enter') event.preventDefault();
+			return;
+		}
 		if (event.key === 'Enter') {
 			event.preventDefault();
 			void submitField();
@@ -309,6 +351,7 @@
 	$effect(() => {
 		if (open && !wasOpen) {
 			wasOpen = true;
+			if (canSearch) void backend.client.searchDirectories('', { refresh: true }).catch(() => {});
 			showHidden = false;
 			listing = undefined;
 			error = undefined;
@@ -319,6 +362,36 @@
 		} else if (!open && wasOpen) {
 			wasOpen = false;
 		}
+	});
+
+	// Each keystroke starts a new request. Poll only the current query while the index is being read.
+	$effect(() => {
+		const query = filter.trim();
+		const path = listing?.path;
+		searchRetry;
+		searchResponse = undefined;
+		searchError = undefined;
+		selectedPath = undefined;
+		if (!open || !searchMode) return;
+		let superseded = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		async function search(): Promise<void> {
+			try {
+				const response = await backend.client.searchDirectories(query, path === undefined ? {} : { path });
+				if (superseded) return;
+				if (response.cancelled) {
+					// Another request on this connection may have overtaken even the latest query.
+					timer = setTimeout(() => void search(), 150);
+					return;
+				}
+				searchResponse = response;
+				if (response.building) timer = setTimeout(() => void search(), 150);
+			} catch (value) {
+				if (!superseded) searchError = errorText(value);
+			}
+		}
+		void search();
+		return () => { superseded = true; clearTimeout(timer); };
 	});
 
 	// A typed path asks the backend for matching folders, a moment after the last key.
@@ -339,6 +412,8 @@
 		return () => clearTimeout(timer);
 	});
 </script>
+
+{#snippet highlighted(segments: ReturnType<typeof searchPathSegments>['name'])}{#each segments as segment}{#if segment.matched}<mark class="rounded-sm bg-amber-200 text-amber-950 dark:bg-amber-500/40 dark:text-amber-100">{segment.text}</mark>{:else}{segment.text}{/if}{/each}{/snippet}
 
 {#snippet rowMenu(entry: DirectoryEntry)}
 	{@const actions = rowActions(entry, canEdit)}
@@ -395,7 +470,7 @@
 	}}
 >
 	<Dialog.Content
-		class="flex h-dvh max-h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none p-0 max-sm:top-0 max-sm:left-0 sm:max-h-[min(85dvh,720px)] sm:max-w-xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl"
+		class="flex h-dvh max-h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none p-0 max-sm:top-0 max-sm:left-0 sm:max-h-[min(85dvh,720px)] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl"
 		showCloseButton={false}
 		onOpenAutoFocus={(event) => {
 			// A phone keeps its keyboard down until the field is tapped.
@@ -428,7 +503,7 @@
 			</Dialog.Close>
 		</Dialog.Header>
 
-		<div class="flex flex-wrap items-center gap-2 px-4 pt-2 sm:px-6">
+		<div class="flex flex-wrap items-center gap-2 px-4 pt-2 sm:px-6" class:hidden={searchMode}>
 			<Button
 				variant="outline"
 				size="sm"
@@ -529,9 +604,13 @@
 				<Input
 					bind:ref={field}
 					bind:value={filter}
-					class="pl-8 font-mono"
-					placeholder="Filter, or type a path (/ or ~)"
-					aria-label="Filter folders, or type a path"
+					class="pr-9 pl-8 font-mono"
+					placeholder={canSearch ? 'Search folders, or type / or ~ for a path' : 'Filter, or type a path (/ or ~)'}
+					aria-label={canSearch ? 'Search folders, or type a path' : 'Filter folders, or type a path'}
+					role={searchMode ? 'combobox' : undefined}
+					aria-expanded={searchMode ? true : undefined}
+					aria-controls={searchMode ? searchListId : undefined}
+					aria-activedescendant={searchMode && searchRows.length ? `${searchListId}-${selectedIndex}` : undefined}
 					autocomplete="off"
 					autocapitalize="off"
 					autocorrect="off"
@@ -539,10 +618,13 @@
 					enterkeyhint="go"
 					onkeydown={onFieldKeydown}
 				/>
+				{#if filter !== ''}
+					<button type="button" class="absolute top-0 right-0 flex size-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" aria-label="Clear search" onclick={() => { filter = ''; field?.focus(); }}><XIcon class="size-4" /></button>
+				{/if}
 			</div>
 		</div>
 
-		{#if listing !== undefined}
+		{#if listing !== undefined && !searchMode}
 			<div class="relative">
 			<nav
 				use:overlayScroll={'parent'}
@@ -576,9 +658,49 @@
 			</div>
 		{/if}
 
+		{#if searchMode}
+			<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-y px-4 py-2 text-xs text-muted-foreground sm:px-6" aria-live="polite">
+				<span>{searchStatus === 'building' ? `Reading folders… ${searchResponse?.indexedCount.toLocaleString()} so far` : searchStatus === 'pending' ? 'Searching folders…' : 'Searching indexed folders'}</span>
+				{#if listing}<span class="min-w-0 truncate" title={listing.path}>Boost near {shortPath(listing.path, listing.home)}</span>{/if}
+			</div>
+			{#if searchStatus === 'building'}<div class="h-0.5 animate-pulse bg-primary/60" aria-hidden="true"></div>{/if}
+		{:else if !canSearch && !pathMode && filter.trim() !== '' && listing}
+			<p class="px-4 py-2 text-xs text-muted-foreground sm:px-6">Filtering {shortPath(listing.path, listing.home)} only. This backend cannot search everywhere yet.</p>
+		{/if}
+
 		<div class="relative flex min-h-0 flex-1 flex-col">
-		<div use:overlayScroll={'parent'} class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3 sm:px-4" aria-busy={loading}>
-			{#if listing === undefined}
+		<div use:overlayScroll={'parent'} class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3 sm:px-4" aria-busy={searchMode ? searchStatus === 'pending' : loading}>
+			{#if searchMode}
+				{#if searchStatus === 'error'}
+					<div class="flex flex-col items-start gap-3 px-3 py-3">
+						<Banner tone="error">{searchError}</Banner>
+						<Button variant="outline" size="sm" onclick={() => { searchRetry++; focusField(); }}>Retry search</Button>
+					</div>
+				{:else if searchStatus === 'empty'}
+					<p class="px-3 pt-4 text-sm">No folder matches “{filter.trim()}”.</p>
+					<p class="px-3 py-2 text-sm text-muted-foreground">Search covers visible folders under ~ and beside projects, not folders inside repos. Type / or ~ to go to any path.</p>
+				{/if}
+				<div id={searchListId} role="listbox" aria-label="Matching folders" class="flex flex-col py-1">
+					{#each searchRows as entry, index (entry.path)}
+						{@const segments = searchPathSegments(entry, listing?.home)}
+						{@const label = repoLabel(entry)}
+						{@const modified = modifiedText(entry, listedAt)}
+						<div id={`${searchListId}-${index}`} role="option" aria-selected={index === selectedIndex} class="flex min-h-12 items-center gap-2 rounded-md border-b border-border/60 px-1 py-1 sm:gap-3 {index === selectedIndex ? 'bg-primary/10 ring-1 ring-inset ring-primary/30' : ''}">
+							<button type="button" class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring sm:gap-3" title={entry.path} disabled={loading || adding} onclick={() => void go(entry.path)}>
+								<FolderIcon class="size-4 shrink-0 {entry.isRepo ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}" />
+								<span class="flex min-w-0 flex-1 flex-col">
+									<span class="truncate text-sm font-semibold">{@render highlighted(segments.name)}</span>
+									<span class="truncate text-xs text-muted-foreground">{@render highlighted(segments.parent)}</span>
+								</span>
+							</button>
+							{#if label}<Badge variant="outline" class="border-emerald-600/40 text-emerald-700 dark:border-emerald-400/40 dark:text-emerald-300">{label}</Badge>{/if}
+							{#if entry.isProject}<Badge variant="secondary">project</Badge>{/if}
+							<span class="hidden w-7 shrink-0 text-right text-xs text-muted-foreground sm:block" title={modified.title}>{modified.short}</span>
+							<Button variant="outline" size="sm" type="button" class="shrink-0 max-sm:h-9" aria-label={`${entry.isProject ? 'Open' : 'Use'} ${entry.name}`} disabled={loading || adding} onclick={() => void chooseSearchFolder(entry.path, entry.projectId)}>{entry.isProject ? 'Open' : 'Use'}</Button>
+						</div>
+					{/each}
+				</div>
+			{:else if listing === undefined}
 				<p class="px-3 py-3 text-sm text-muted-foreground">
 					{loading ? 'Loading folders…' : 'No folder loaded.'}
 				</p>
@@ -677,6 +799,16 @@
 		<Dialog.Footer
 			class="flex-row flex-wrap items-center gap-3 border-t px-4 pt-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-4"
 		>
+			{#if searchMode}
+				<div class="flex w-full flex-wrap justify-between gap-2 text-xs text-muted-foreground" aria-live="polite">
+					{#if searchResponse}
+						<span>{searchRows.length < searchResponse.matchCount ? `Showing ${searchRows.length} of ` : ''}{searchResponse.matchCount.toLocaleString()} matches · {searchResponse.indexedCount.toLocaleString()} folders searched</span>
+						{#if searchResponse.truncated}<span>Index limit reached. Some folders are not searched.</span>{/if}
+					{/if}
+					<span class="max-sm:hidden">↑ ↓ move · Enter use/open · Tab or → browse · Esc clear</span>
+					<span class="sm:hidden">Tap a folder to look inside. Use adds it; Open opens a project.</span>
+				</div>
+			{:else}
 			<div class="min-w-0 flex-1">
 				<p class="font-mono text-xs break-words text-muted-foreground">{listing?.path ?? '…'}</p>
 				{#if listing?.projectId}
@@ -690,6 +822,7 @@
 			>
 				{adding ? 'Adding…' : 'Use this folder'}
 			</Button>
+			{/if}
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

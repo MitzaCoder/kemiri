@@ -2036,9 +2036,10 @@ leftover.
   "New folder" and no ⋯ menu on rows. New entry fields (`repoKind`, `modifiedAt`) are optional;
   an older backend simply shows no time and a plain "repo" badge.
 - Backend-wide fuzzy search is available as `filesystem.search` behind `filesystem-search`. The folder listing and
-  completion requests are unchanged. The apps still use their existing picker in this stage. A new picker should warm
-  search on open with `{ query: "", refresh: true, path? }`, then send plain-text queries and the absolute browsed path
-  (ranking only). A missing feature means local filtering as before. Empty queries return no ranked entries; path
+  completion requests are unchanged. The web picker warms search on open with `{ query: "", refresh: true }`, then
+  sends plain-text queries immediately with the absolute browsed path (ranking only). It repeats the current query
+  every 150 ms while building, discarding cancelled or superseded answers. A missing feature means local filtering
+  as before, with a note about the scope. Empty queries return no ranked entries; path
   input beginning with `/` or `~` continues to use completion. Each response carries up to 100 ranked entries with
   `isProject`, the existing `DirectoryEntry` fields and `ranges` (half-open UTF-16 indexes into the absolute `path`).
   `indexedCount` counts indexed folders, `matchCount` counts matches before checking existence, `building` means
@@ -2066,13 +2067,18 @@ leftover.
 - Reading: entries are sorted repos first, then by name; a repo has `.git` or `.jj` (`repoKind` "jj" wins when both,
   as in a colocated checkout). Each row shows its last-modified time, short and relative. The server caps a listing at
   500 folders; sorting and the filter run in the app (`lib/folder-picker.ts`).
-- One text field does two jobs: plain text filters the current folder at once; text that starts with `/` or `~` is a
-  path. A path asks `filesystem.complete` (debounced) and the list shows the matching folders; Enter opens the typed
+- One text field does three jobs on the web: empty browses, plain text searches the index, and text that starts with
+  `/` or `~` is a path. Search hides browse controls and shows the ranked list, with matched letters marked on the
+  basename and shortened parent path, repo and project badges, counts, a building indicator, limit and empty notices,
+  and a retry on error. Use adds a folder; Open navigates to an existing project. On phone widths the full-screen rows
+  have two lines, at least 48px height, and no modification time. A path asks `filesystem.complete` (debounced) and
+  the list shows the matching folders; Enter opens the typed
   folder (or its only match), Tab completes the common prefix and, when that adds nothing, steps into the matches. `~` is the backend user's home, expanded by the
   server (and by the app from the listing's `home`, so an older backend works too). Completion never errors on a
   missing folder; it just returns nothing.
-- Keyboard: ArrowDown/Up move between rows (real focus, so the focus ring shows), Enter opens a folder, Backspace in an
-  empty field or on a row goes up, Escape clears the field and only then closes the dialog.
+- Keyboard: in web search, ArrowDown/Up select a result while focus stays in the field, Enter uses or opens it, and
+  Tab or Right Arrow browses into it. In browse and path modes ArrowDown/Up move real focus between rows, Enter opens
+  a folder, and Backspace in an empty field or on a row goes up. Escape clears the field and only then closes the dialog.
 - Quick places (a "Places" popover): Home, the parent folders of the backend's added projects (deduped) and recent
   picks. Recent picks and the last folder opened are kept per backend in `localStorage`
   (`aiki.folder-picker.v1`); the picker starts at the last folder and falls back to Home when it is gone.

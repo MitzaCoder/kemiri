@@ -3,7 +3,7 @@
  * how a row's actions read, the delete confirmation and what the device remembers per backend. The component
  * (`FolderPicker.svelte`) only draws this and talks to the backend.
  */
-import type { DirectoryEntry } from "@kemiri/protocol";
+import type { DirectoryEntry, FilesystemSearchResponse, FolderSearchEntry, PathMatchRange } from "@kemiri/protocol";
 import { compactRelativeTime, relativeTime } from "./relative-time.ts";
 
 /** The server's own order: numeric-aware, case-insensitive, then exact. */
@@ -74,6 +74,61 @@ export function completeInput(input: string, entries: readonly DirectoryEntry[])
 	const shared = commonPrefix(entries.map((entry) => entry.name));
 	// Matching is case-insensitive, so the shared part may differ in case from what was typed; keep the longer one.
 	return shared.length > typed.length ? `${head}${shared}` : input;
+}
+
+// --- ranked search -------------------------------------------------------------------------------------------------
+
+export type HighlightSegment = { text: string; matched: boolean };
+
+/** Slice absolute UTF-16 match ranges into a displayed part of the path. */
+export function highlightSegments(path: string, ranges: readonly PathMatchRange[], start = 0, end = path.length): HighlightSegment[] {
+	const segments: HighlightSegment[] = [];
+	let cursor = start;
+	for (const range of [...ranges].sort((a, b) => a.start - b.start)) {
+		const from = Math.max(cursor, range.start);
+		const to = Math.min(end, range.end);
+		if (to <= from) continue;
+		if (from > cursor) segments.push({ text: path.slice(cursor, from), matched: false });
+		segments.push({ text: path.slice(from, to), matched: true });
+		cursor = to;
+	}
+	if (cursor < end) segments.push({ text: path.slice(cursor, end), matched: false });
+	return segments;
+}
+
+/** The basename and the shortened parent keep their original range offsets. */
+export function searchPathSegments(entry: FolderSearchEntry, home: string | undefined): { name: HighlightSegment[]; parent: HighlightSegment[] } {
+	const slash = entry.path.lastIndexOf('/');
+	const parent = entry.path.slice(0, slash) || '/';
+	const shortened = home === undefined ? parent : shortPath(parent, home);
+	return {
+		name: highlightSegments(entry.path, entry.ranges, slash + 1),
+		parent: shortened === parent
+			? highlightSegments(entry.path, entry.ranges, 0, Math.max(1, slash))
+			: [{ text: '~', matched: false }, ...highlightSegments(entry.path, entry.ranges, parent.length - shortened.length + 1, slash)]
+	};
+}
+
+export function searchState(response: FilesystemSearchResponse | undefined, error: string | undefined): 'error' | 'pending' | 'building' | 'empty' | 'matches' {
+	if (error !== undefined) return 'error';
+	if (response === undefined) return 'pending';
+	if (response.building) return 'building';
+	return response.entries.length === 0 ? 'empty' : 'matches';
+}
+
+/** Search keeps keyboard focus in the field; its selected result changes instead. */
+export function searchKeyAction(key: string, rows: number, index: number):
+	| { kind: 'select'; index: number }
+	| { kind: 'choose' | 'browse' | 'none' } {
+	if (rows === 0) return { kind: 'none' };
+	switch (key) {
+		case 'ArrowDown': return { kind: 'select', index: Math.min(rows - 1, index + 1) };
+		case 'ArrowUp': return { kind: 'select', index: Math.max(0, index - 1) };
+		case 'Enter': return { kind: 'choose' };
+		case 'Tab':
+		case 'ArrowRight': return { kind: 'browse' };
+		default: return { kind: 'none' };
+	}
 }
 
 // --- rows ----------------------------------------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { DirectoryEntry } from "@kemiri/protocol";
+import type { DirectoryEntry, FilesystemSearchResponse, FolderSearchEntry } from "@kemiri/protocol";
 import {
 	completeInput,
 	deleteConfirmation,
@@ -8,6 +8,10 @@ import {
 	FOLDER_PICKER_STORAGE_KEY,
 	isPathInput,
 	keyAction,
+	highlightSegments,
+	searchPathSegments,
+	searchKeyAction,
+	searchState,
 	modifiedText,
 	quickPlaces,
 	readPickerMemory,
@@ -84,6 +88,44 @@ describe("typed paths", () => {
 		expect(completeInput("/h/al", names("alpha"))).toBe("/h/alpha/");
 		expect(completeInput("~/", names("alpha", "beta"))).toBe("~/");
 		expect(completeInput("/h/zz", [])).toBe("/h/zz");
+	});
+});
+
+describe("ranked search", () => {
+	test("highlights noncontiguous UTF-16 ranges and clips them to the displayed slice", () => {
+		expect(highlightSegments("/😀App", [{ start: 1, end: 3 }, { start: 4, end: 6 }], 1, 5)).toEqual([
+			{ text: "😀", matched: true }, { text: "A", matched: false }, { text: "p", matched: true },
+		]);
+	});
+
+	test("shortens home without shifting parent or basename matches", () => {
+		const match: FolderSearchEntry = { ...entry("harbor", { path: "/example/u/code/harbor" }), isProject: false, ranges: [{ start: 11, end: 13 }, { start: 16, end: 17 }, { start: 18, end: 19 }] };
+		expect(searchPathSegments(match, "/example/u")).toEqual({
+			parent: [{ text: "~", matched: false }, { text: "/", matched: false }, { text: "co", matched: true }, { text: "de", matched: false }],
+			name: [{ text: "h", matched: true }, { text: "a", matched: false }, { text: "r", matched: true }, { text: "bor", matched: false }],
+		});
+		expect(searchPathSegments({ ...match, path: "/example/u/harbor", ranges: [] }, "/example/u").parent).toEqual([{ text: "~", matched: false }]);
+		expect(searchPathSegments({ ...match, path: "/harbor", ranges: [] }, "/example/u").parent).toEqual([{ text: "/", matched: false }]);
+	});
+
+	test("arrows select without leaving the field; Enter chooses and Tab or Right browses", () => {
+		expect(searchKeyAction("ArrowDown", 3, 0)).toEqual({ kind: "select", index: 1 });
+		expect(searchKeyAction("ArrowDown", 3, 2)).toEqual({ kind: "select", index: 2 });
+		expect(searchKeyAction("ArrowUp", 3, 0)).toEqual({ kind: "select", index: 0 });
+		expect(searchKeyAction("Enter", 3, 1)).toEqual({ kind: "choose" });
+		expect(searchKeyAction("Tab", 3, 1)).toEqual({ kind: "browse" });
+		expect(searchKeyAction("ArrowRight", 3, 1)).toEqual({ kind: "browse" });
+		expect(searchKeyAction("Enter", 0, 0)).toEqual({ kind: "none" });
+		expect(searchKeyAction("x", 3, 1)).toEqual({ kind: "none" });
+	});
+
+	test("a partial empty index is building, not a definitive no-match state", () => {
+		const response: FilesystemSearchResponse = { type: "filesystem.search", id: "test", entries: [], indexedCount: 10, matchCount: 0, building: true, truncated: false, cancelled: false };
+		expect(searchState(undefined, undefined)).toBe("pending");
+		expect(searchState(response, undefined)).toBe("building");
+		expect(searchState({ ...response, building: false }, undefined)).toBe("empty");
+		expect(searchState({ ...response, building: false, entries: [{ ...entry("harbor"), ranges: [], isProject: false }] }, undefined)).toBe("matches");
+		expect(searchState(response, "disconnected")).toBe("error");
 	});
 });
 
