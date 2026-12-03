@@ -1,10 +1,12 @@
 /** Task attribution and integration facts. All VCS reads are object/ref reads, never working-copy snapshots. */
+import type { ChangeVersion } from "@kemiri/protocol";
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { childEnvironment } from "./child-environment.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
+import { readEvolution, readPatchIdentities } from "./task-change-sets.ts";
 import { afterQueuedOperation } from "./queued-operation.ts";
 
 const WORKSPACE_COMMIT_LIMIT = 512;
@@ -15,9 +17,12 @@ export type ChangeContext = { threadId?: string; conversationId?: number; runId?
 export type TaskChange = ChangeContext & {
 	taskId: string;
 	source: AttributionSource;
-	/** jj identity survives a rebase. Hashes describe only the latest observed version, not every rewrite. */
+	/** jj identity survives a rebase. Hashes describe only the latest observed version for rollback-compatible Delivery. */
 	changeId?: string;
 	commits: string[];
+	/** Optional extension: old releases continue to read commits and preserve this history. */
+	versions?: ChangeVersion[];
+	attributionConflict?: boolean;
 };
 export type AttributedCommit = { hash: string; subject: string; taskIds: string[]; changeId?: string; reverts?: string };
 export type ChangesLanded = {
@@ -58,13 +63,16 @@ export class VcsCommandError extends Error {
 
 /** Keep byte limits, argument-only execution and timeout policy shared by observation and review. */
 export function runVcsCommand(binary: "git" | "jj", args: string[], cwd: string, maxBuffer = 8 * 1024 * 1024,
-	keepOutputPrefix = false, io?: { stdin?: string; gitIndexFile?: string; acceptExitCode?: number; signal?: AbortSignal }): Promise<{ stdout: Buffer; truncated: boolean }> {
+	keepOutputPrefix = false, io?: { stdin?: string; gitIndexFile?: string; acceptExitCode?: number; signal?: AbortSignal; gitObjects?: string; gitAlternates?: string; isolatedGitConfig?: boolean }): Promise<{ stdout: Buffer; truncated: boolean }> {
 	io?.signal?.throwIfAborted();
 	const env = childEnvironment();
 	if (binary === "git") {
 		// A host-level index, gitdir, namespace, config injection or object directory must not retarget a project read.
 		for (const name of Object.keys(env)) if (name.startsWith("GIT_")) delete env[name];
 		Object.assign(env, { GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_GRAFT_FILE: "/dev/null" });
+		if (io?.gitObjects) env.GIT_OBJECT_DIRECTORY = io.gitObjects;
+		if (io?.gitAlternates) env.GIT_ALTERNATE_OBJECT_DIRECTORIES = io.gitAlternates;
+		if (io?.isolatedGitConfig) Object.assign(env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" });
 		if (io?.gitIndexFile !== undefined) env.GIT_INDEX_FILE = io.gitIndexFile;
 		args = ["--no-optional-locks", "--no-replace-objects", ...args];
 	}
@@ -175,10 +183,34 @@ export class TaskChangeObserver {
 	#stopped = false;
 	constructor(options: TaskChangeObserverOptions) { this.#options = options; }
 
-	async #ledger(): Promise<TaskChangeLedger> {
+	async #ledger(persistNormalized = false): Promise<TaskChangeLedger> {
 		const stored = await readJsonFile(this.#options.file) as TaskChangeLedger | undefined;
 		if (stored && (stored.version !== 1 || stored.projectId !== this.#options.projectId)) throw new Error("Task change ledger scope/version mismatch");
-		return stored ?? { version: 1, projectId: this.#options.projectId, repositories: {} };
+		const ledger = stored ?? { version: 1 as const, projectId: this.#options.projectId, repositories: {} };
+		let normalized = false;
+		for (const state of Object.values(ledger.repositories)) {
+			// A previous release may have replaced the latest hash. Recover versions still recorded in landing facts.
+			const historical = new Map<string, ChangeVersion[]>();
+			for (const fact of state.facts) for (const commit of [...fact.commits, ...fact.removed]) if (commit.changeId) for (const taskId of commit.taskIds) {
+				const key = `${taskId}:${commit.changeId}`;
+				const versions = historical.get(key) ?? [];
+				if (!versions.some(version => version.hash === commit.hash)) versions.push({ hash: commit.hash, firstSeen: fact.at });
+				historical.set(key, versions);
+			}
+			for (const change of state.changes) {
+				if (!change.versions) {
+					change.versions = historical.get(`${change.taskId}:${change.changeId}`) ?? [];
+					normalized = true;
+				}
+				for (const hash of change.commits) if (!change.versions.some(version => version.hash === hash)) {
+					const { threadId, conversationId, runId } = change;
+					change.versions.push({ hash, threadId, conversationId, runId });
+					normalized = true;
+				}
+			}
+		}
+		if (normalized && persistNormalized) await writeJsonFile(this.#options.file, ledger);
+		return ledger;
 	}
 	#serialize<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
 		const previous = this.#queue;
@@ -220,9 +252,41 @@ export class TaskChangeObserver {
 			return false;
 		});
 	}
-	#attribute(changes: TaskChange[], commit: { hash: string; changeId?: string }, taskIds: string[], source: AttributionSource, context: ChangeContext = {}): string[] {
-		const matches = changes.filter(change => commit.changeId ? change.changeId === commit.changeId : change.commits.includes(commit.hash));
-		const previousIds = [...new Set(matches.map(change => change.taskId))];
+	/** Rewrite links can cross jj change IDs (duplicates and squashes). Never infer a union of conflicting task sets. */
+	#inheritedTasks(changes: TaskChange[], hash: string, evolution: Map<string, string[]> | undefined): string[] {
+		const previous = new Set<string>();
+		const visit = (commit: string) => {
+			if (previous.has(commit)) return;
+			previous.add(commit);
+			for (const parent of evolution?.get(commit) ?? []) visit(parent);
+		};
+		visit(hash);
+		previous.delete(hash);
+		const taskSets = new Map<string, Set<string>>();
+		for (const change of changes) for (const version of change.versions ?? []) if (previous.has(version.hash)) {
+			const ids = taskSets.get(version.hash) ?? new Set<string>();
+			ids.add(change.taskId); taskSets.set(version.hash, ids);
+		}
+		const sets = [...taskSets.values()].map(ids => [...ids].sort());
+		if (sets.some(ids => ids.join() !== sets[0]?.join())) {
+			this.#options.log("task changes: rewrite attribution conflict; explicit trailer required");
+			return [];
+		}
+		return sets[0] ?? [];
+	}
+
+	#attribute(changes: TaskChange[], commit: { hash: string; changeId?: string }, taskIds: string[], source: AttributionSource, context: ChangeContext = {}, workspace?: string): string[] {
+		let matches = changes.filter(change => (commit.changeId && change.changeId === commit.changeId) || change.commits.includes(commit.hash) || change.versions?.some(version => version.hash === commit.hash));
+		let previousIds = [...new Set(matches.map(change => change.taskId))];
+		const disagreement = previousIds.length > 0 && taskIds.length > 0 && previousIds.slice().sort().join() !== taskIds.slice().sort().join();
+		let correctedVersions: ChangeVersion[] = [];
+		if (disagreement && source === "trailer" && matches.every(change => change.source === "workspace" || change.source === "worker-declaration")) {
+			// Portable trailers take precedence over fallback provenance, but retain a diagnostic on the change.
+			this.#options.log(`task changes: trailer corrected workspace attribution for ${commit.hash}`);
+			correctedVersions = [...new Map(matches.flatMap(change => change.versions ?? []).map(version => [version.hash, version])).values()];
+			for (const match of matches) changes.splice(changes.indexOf(match), 1);
+			matches = []; previousIds = [];
+		}
 		if (matches.some(change => change.source === "manual") || (previousIds.length && taskIds.length && previousIds.slice().sort().join() !== taskIds.slice().sort().join())) {
 			if (taskIds.length && previousIds.slice().sort().join() !== taskIds.slice().sort().join()) this.#options.log(`task changes: attribution conflict for ${commit.hash}; manual correction required`);
 			taskIds = previousIds;
@@ -230,10 +294,13 @@ export class TaskChangeObserver {
 		if (!taskIds.length) taskIds = previousIds;
 		for (const id of taskIds) {
 			const existing = matches.find(change => change.taskId === id);
+			const version: ChangeVersion = { hash: commit.hash, firstSeen: new Date((this.#options.now ?? Date.now)()).toISOString(), ...context, ...(workspace ? { workspace: basename(workspace) } : {}) };
 			if (existing) {
 				existing.commits = [commit.hash];
+				if (!existing.versions?.some(item => item.hash === commit.hash)) (existing.versions ??= []).push(version);
 				if (source === "trailer" && existing.source === "workspace") existing.source = source;
-			} else changes.push({ taskId: id, source, ...context, ...(commit.changeId ? { changeId: commit.changeId } : {}), commits: [commit.hash] });
+				if (disagreement) existing.attributionConflict = true;
+			} else changes.push({ taskId: id, source, ...context, ...(commit.changeId ? { changeId: commit.changeId } : {}), commits: [commit.hash], versions: [...correctedVersions.filter(item => item.hash !== commit.hash), correctedVersions.find(item => item.hash === commit.hash) ?? version], ...(disagreement ? { attributionConflict: true } : {}) });
 		}
 		return taskIds;
 	}
@@ -251,7 +318,7 @@ export class TaskChangeObserver {
 
 	/** No history reads on quiet polls. Initial attach/ref changes baseline without importing old history. */
 	poll(): Promise<void> { return this.#serialize(async () => {
-		const ledger = await this.#ledger();
+		const ledger = await this.#ledger(true);
 		await this.#deliver(ledger);
 		if (this.#options.integrationRef() === null) return;
 		const repo = await gitRepository(this.#options.path);
@@ -269,16 +336,43 @@ export class TaskChangeObserver {
 		if (state.tip === tip) return;
 		const known = await this.#options.taskIds();
 		const commits: AttributedCommit[] = [], removed: AttributedCommit[] = [], reverted: AttributedCommit[] = [];
+		const incoming = await this.#range(repo, state.tip, tip);
+		const signal = AbortSignal.timeout(10_000);
+		let evolution: Map<string, string[]> | undefined;
+		if (incoming.length <= WORKSPACE_COMMIT_LIMIT) {
+			try {
+				evolution = await readEvolution(this.#options.path, incoming, signal);
+				if (!evolution && state.changes.length) {
+					// A plain-Git copy may lose its trailer. Compare only the bounded set of known hashes and incoming commits.
+					const knownHashes = [...new Set(state.changes.flatMap(change => change.versions?.map(version => version.hash) ?? change.commits))];
+					const hashes = [...new Set([...incoming, ...knownHashes])];
+					if (hashes.length <= WORKSPACE_COMMIT_LIMIT) {
+						const patches = await readPatchIdentities(repo, hashes, signal);
+						const byPatch = new Map<string, string[]>();
+						for (const hash of knownHashes) {
+							const patch = patches.get(hash);
+							if (patch) {
+								const copies = byPatch.get(patch) ?? [];
+								copies.push(hash); byPatch.set(patch, copies);
+							}
+						}
+						evolution = new Map(incoming.map(hash => [hash, (byPatch.get(patches.get(hash) ?? "") ?? []).filter(previous => previous !== hash)]));
+					} else this.#options.log("task changes: patch attribution exceeds commit limit; explicit trailers still apply");
+				}
+			} catch { this.#options.log("task changes: version-link attribution unavailable; explicit trailers still apply"); }
+		}
 		const read = async (hash: string, attribute: boolean): Promise<AttributedCommit> => {
 			const commit = await this.#commit(repo, hash);
-			const explicit = this.#valid(taskTrailers(commit.message), known);
+			const declared = taskTrailers(commit.message);
+			const explicit = this.#valid(declared, known);
+			const inherited = declared.length ? explicit : this.#inheritedTasks(state.changes, hash, evolution);
 			const existing = state.changes.filter(change => change.commits.includes(hash)).map(change => change.taskId);
-			const taskIds = attribute ? this.#attribute(state.changes, commit, explicit, "trailer") : (existing.length ? existing : explicit);
+			const taskIds = attribute ? this.#attribute(state.changes, commit, inherited, declared.length ? "trailer" : "workspace") : (existing.length ? existing : explicit);
 			return { hash, subject: commit.subject, taskIds, ...(commit.changeId ? { changeId: commit.changeId } : {}), ...(commit.reverts ? { reverts: commit.reverts } : {}) };
 		};
 		// Removed hashes must be read before an incoming rewrite replaces the ledger's hashes.
 		for (const hash of await this.#range(repo, tip, state.tip)) removed.push(await read(hash, false));
-		for (const hash of await this.#range(repo, state.tip, tip)) {
+		for (const hash of incoming) {
 			const commit = await read(hash, true);
 			if (commit.reverts && await this.#resolve(repo, commit.reverts)) {
 				const original = await read(commit.reverts, false);
@@ -299,6 +393,12 @@ export class TaskChangeObserver {
 		await writeJsonFile(this.#options.file, ledger);
 		await this.#deliver(ledger);
 	}); }
+
+	/** Read all attribution rows, including shared tasks, to resolve version groups. */
+	async changeSetLedger(repo: string) {
+		const state = (await this.#ledger()).repositories[repo];
+		return { changes: state?.changes ?? [], reversions: (state?.facts ?? []).flatMap(fact => fact.commits.flatMap(commit => commit.reverts ? [{ hash: commit.hash, reverts: commit.reverts }] : [])) };
+	}
 
 	/** Each attributed hash once, with the contributing parts in request order. */
 	async attributedCommits(repo: string, taskId: string, partIds: readonly string[] = []): Promise<Map<string, string[]>> {
@@ -427,11 +527,16 @@ export class TaskChangeObserver {
 		const fallback = taskIds.length === 1 ? this.#valid(taskIds, known) : [];
 		// Exclude @ itself: uncommitted/snapshotted edits are not completed worker commits.
 		const tip = await command("jj", ["--ignore-working-copy", "log", "--no-graph", "-r", "@-", "-T", "commit_id"], path, signal);
-		for (const commit of await this.#workspaceCommits(repo, workspace.base, tip, signal)) {
+		const commits = await this.#workspaceCommits(repo, workspace.base, tip, signal);
+		const evolution = await readEvolution(path, commits.map(commit => commit.hash), signal);
+		for (const commit of commits) {
 			const declared = taskTrailers(commit.message);
 			const explicit = this.#valid(declared, known);
 			// Invalid explicit declarations must not silently become fallback attribution.
-			this.#attribute(state.changes, commit, declared.length ? explicit : fallback, declared.length ? "trailer" : "workspace", context);
+			const inherited = this.#inheritedTasks(state.changes, commit.hash, evolution);
+			const ids = declared.length ? explicit : fallback.length ? fallback : inherited;
+			if (!declared.length && fallback.length && inherited.length && inherited.sort().join() !== fallback.slice().sort().join()) this.#options.log("task changes: workspace and rewrite attribution conflict");
+			this.#attribute(state.changes, commit, ids, declared.length ? "trailer" : "workspace", context, path);
 		}
 		workspace.taskId = fallback[0];
 		workspace.context = context;
@@ -457,8 +562,14 @@ export class TaskChangeObserver {
 		for (const hash of hashes) {
 			if (!/^[0-9a-f]{40,64}$/.test(hash) || await this.#resolve(repo, hash) !== hash) throw new Error("Unknown commit in task declaration");
 			const commit = await this.#commit(repo, hash);
-			if (source === "manual") state.changes = state.changes.filter(change => commit.changeId ? change.changeId !== commit.changeId : !change.commits.includes(hash));
+			const corrected = source === "manual" ? state.changes.filter(change => (commit.changeId && change.changeId === commit.changeId) || change.commits.includes(hash)) : [];
+			if (source === "manual") state.changes = state.changes.filter(change => !corrected.includes(change));
 			this.#attribute(state.changes, commit, valid, source, context);
+			if (corrected.length) for (const change of state.changes.filter(change => change.commits.includes(hash))) {
+				const versions = new Map(corrected.flatMap(row => row.versions ?? []).map(version => [version.hash, version]));
+				for (const version of change.versions ?? []) if (!versions.has(version.hash)) versions.set(version.hash, version);
+				change.versions = [...versions.values()];
+			}
 		}
 		await writeJsonFile(this.#options.file, ledger);
 	}); }

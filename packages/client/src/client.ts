@@ -1272,14 +1272,14 @@ export class HarnessClient {
 	}
 
 	/** List changes for a task or full commit hash. A code root additionally requires `project-changes-working`. */
-	async listChanges(projectId: string, source: ChangeRequestSource): Promise<Omit<ChangesListResponse, "type" | "id">> {
-		const { type: _, id: __, ...changes } = await this.#call<ChangesListResponse>({ type: "changes.list", projectId, source });
+	async listChanges(projectId: string, source: ChangeRequestSource, changeSet?: boolean): Promise<Omit<ChangesListResponse, "type" | "id">> {
+		const { type: _, id: __, ...changes } = await this.#call<ChangesListResponse>({ type: "changes.list", projectId, source, changeSet });
 		return changes;
 	}
 
 	/** Read by listed path, including a rename's destination. For a sensitive working file, pass `reveal` explicitly. */
-	async readChangeFile(projectId: string, source: ChangeRequestSource, path: string, reveal?: boolean): Promise<Omit<ChangesFileResponse, "type" | "id">> {
-		const { type: _, id: __, ...file } = await this.#call<ChangesFileResponse>({ type: "changes.file", projectId, source, path, reveal });
+	async readChangeFile(projectId: string, source: ChangeRequestSource, path: string, reveal?: boolean, selection?: { changeSet?: boolean; versions?: import("@kemiri/protocol").ChangeVersionPair; commitHash?: string }): Promise<Omit<ChangesFileResponse, "type" | "id">> {
+		const { type: _, id: __, ...file } = await this.#call<ChangesFileResponse>({ type: "changes.file", projectId, source, path, reveal, ...selection });
 		return file;
 	}
 

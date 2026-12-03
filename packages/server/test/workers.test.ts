@@ -669,6 +669,39 @@ describe("worker isolation", () => {
 		await expect(plainRuntime.runtime.workers.createWorkspace("reader")).rejects.toThrow(/jj repository/);
 	});
 
+	workerTest("attributes committed workspace changes before admitting the worker report", async () => {
+		const test = await setup();
+		const client = await connect(test.server);
+		await greet(client);
+		const repo = join(test.root, "repo");
+		await mkdir(repo);
+		expect((await run(["jj", "git", "init"], repo)).code).toBe(0);
+		expect((await run(["jj", "commit", "-m", "Baseline"], repo)).code).toBe(0);
+		const projectId = await addProject(client, repo);
+		await configure(client, projectId);
+		const { runtime } = await test.server.manager.open(projectId);
+		await runtime.board.saveTask({ task: { title: "Record samples", description: "", acceptance: null, status: "todo", blockedBy: [], blockedReason: null, writeScopes: [] } }, "harness");
+		const route = async (request: TranscriptContext) => {
+			const { text } = lastMessage(request);
+			if (text.includes(BRIEF)) {
+				const workspace = (await runtime.workers.list()).workers[0]!.workspacePath!;
+				await writeFile(join(workspace, "samples.txt"), "committed sample\n");
+				expect((await run(["jj", "commit", "-m", "Record samples"], workspace)).code).toBe(0);
+				await writeFile(join(workspace, "draft.txt"), "not committed\n");
+				return fauxAssistantMessage("## Report\nOutcome: done, samples committed");
+			}
+			return scripted({ delegate: { text: "Start the reader.", call: { id: "reader", task: BRIEF, taskId: "T1", isolation: "workspace" } } }, request);
+		};
+		test.faux.setResponses(Array.from({ length: 60 }, () => route));
+		const view = new ViewClient(client);
+		await view.start(projectId);
+		await client.request({ type: "conversation.submit", projectId, requestId: "report", content: "Start the reader." });
+		await view.waitForView(value => sawReport(value, "samples committed"));
+		const reply = await client.request({ type: "changes.list", projectId, source: { kind: "task", taskId: "T1" }, changeSet: true });
+		expect(reply).toMatchObject({ type: "changes.list", changes: [{ subject: "Record samples", state: "waiting", versions: expect.arrayContaining([expect.objectContaining({ firstSeen: expect.any(String), workspace: expect.any(String), runId: expect.any(String) })]) }], files: [{ path: "samples.txt" }] });
+		expect((await listWorkers(client, projectId)).workers[0]?.workspacePath).not.toBeNull();
+	});
+
 	workerTest("runs an isolated worker in its workspace, then forgets it and removes the workspace", async () => {
 		const test = await setup();
 		const client = await connect(test.server);

@@ -451,6 +451,14 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 					void service.cleanupBrowser(conversationId, schedule?.isolation === "shared");
 					void service.closeOfficialAgent(conversationId);
 				}
+				if (text !== null) {
+					try {
+						const worker = await service.workerOf(conversationId);
+						if (worker?.record.workspacePath && worker.record.status !== "done" && worker.record.status !== "stopped") {
+							await service.recordWorkspaceChanges(worker.record.workspacePath, worker.record, worker.threadId, undefined, callId);
+						}
+					} catch (error) { service.log(`worker report attribution: ${errorMessage(error)}`); }
+				}
 				const owner = (await service.coordinators.conversation(runtime.conversationId)) ?? service.coordinator;
 				const body = text === null ? failureReport(workerId, failure) : reportText(workerId, text);
 				const report = body === null ? null : body + (reporter.state.checkpoint.proofSuffix ?? "");
@@ -2391,10 +2399,10 @@ export class WorkerService {
 		await Promise.allSettled(pending.map(({ done }) => done));
 	}
 
-	async recordWorkspaceChanges(path: string, record: WorkerRecord, threadId: string, signal?: AbortSignal): Promise<void> {
+	async recordWorkspaceChanges(path: string, record: WorkerRecord, threadId: string, signal?: AbortSignal, runId = record.spawnedByCallId): Promise<void> {
 		if (record.isolation !== "workspace") return;
 		await this.#options.taskChanges?.recordWorkspace(path, record.taskId && !record.workspaceReused ? [record.taskId] : [], {
-			threadId, conversationId: record.conversationId, ...(record.spawnedByCallId ? { runId: record.spawnedByCallId } : {}),
+			threadId, conversationId: record.conversationId, ...(runId ? { runId } : {}),
 		}, signal);
 	}
 

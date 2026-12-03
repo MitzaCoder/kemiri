@@ -1342,6 +1342,8 @@ export class ClientConnection {
 				case "changes.list":
 				case "changes.file": {
 					if (!this.#features.includes("project-changes")) return this.#unknownRequest(request);
+					if (request.changeSet && (!this.#features.includes("task-change-sets") || request.source.kind !== "task")) return this.#unknownRequest(request);
+					if (request.type === "changes.file" && (request.versions || request.commitHash) && !request.changeSet) throw new ServerError("bad_request", "Version and per-commit selections require a task change set");
 					if (request.source.kind === "working") {
 						if (!this.#features.includes("project-changes-working")) return this.#unknownRequest(request);
 						const root = await resolveCodeRoot(this.#manager, request.projectId, request.source.root);
@@ -1356,9 +1358,14 @@ export class ClientConnection {
 						await runtime.board.requireTask(taskId);
 						const partIds = this.#clientSupportsRequestDigest ? await this.#manager.requestPartIds(project.id, taskId) : [];
 						return runtime.taskChanges.attributedCommits(gitStore, taskId, partIds);
+					}, async (gitStore, taskId) => {
+						const { runtime } = await this.#manager.open(project.id);
+						await runtime.board.requireTask(taskId);
+						const partIds = await this.#manager.requestPartIds(project.id, taskId);
+						return { ledger: await runtime.taskChanges.changeSetLedger(gitStore), partIds };
 					});
-					if (request.type === "changes.list") this.#respond({ type: request.type, id: request.id, ...await changes.list(request.source) });
-					else this.#respond({ type: request.type, id: request.id, ...await changes.file(request.source, request.path) });
+					if (request.type === "changes.list") this.#respond({ type: request.type, id: request.id, ...await changes.list(request.source, request.changeSet) });
+					else this.#respond({ type: request.type, id: request.id, ...await changes.file(request.source, request.path, request.changeSet, request.versions, request.commitHash) });
 					return;
 				}
 				case "board.task.timeline": {

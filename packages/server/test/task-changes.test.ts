@@ -3,6 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TaskChangeObserver, taskTrailers, type ChangesLanded, type TaskChangeLedger } from "../src/task-changes.ts";
+import { ProjectChanges } from "../src/project-changes.ts";
+import { gitRepository } from "../src/task-changes.ts";
 import { removeJjWorkspace } from "../src/jj.ts";
 
 const hasGit = Boolean(Bun.which("git"));
@@ -139,6 +141,7 @@ describe.skipIf(!hasJj)("colocated jj observation and workspace provenance", () 
 		await f.observer.poll();
 		const changes = repository(await f.ledger()).changes;
 		expect(changes).toHaveLength(1); expect(changes[0]?.changeId).toBe(changeId); expect(changes[0]?.commits).toEqual([rewritten]);
+		expect(changes[0]?.versions?.map(version => version.hash)).toContain(old);
 		expect(f.facts[1]?.removed.map(commit => commit.hash)).toContain(old);
 	}, 30_000);
 	test("Git ref observation never snapshots dirty jj files or writes a jj operation", async () => {
@@ -184,3 +187,69 @@ describe.skipIf(!hasJj)("colocated jj observation and workspace provenance", () 
 		expect(changes).toHaveLength(3); expect(f.diagnostics.join()).toContain("T999");
 	}, 30_000);
 });
+
+
+test.skipIf(!hasJj)("jj rewrite history groups copies, retains versions across landing and squash, and identifies abandonment", async () => {
+	const f = await fixture(true);
+	await f.observer.poll();
+	const repo = (await gitRepository(f.root))!;
+	const base = await git(f.root, "rev-parse", "main");
+	await writeFile(join(f.root, "first.txt"), "first\n");
+	await jj(f.root, "commit", "-m", "First sample\n\nKemiri-Task: T1");
+	const first = await jj(f.root, "--ignore-working-copy", "log", "--no-graph", "-r", "@-", "-T", "commit_id");
+	await f.observer.declareChanges([first], ["T1"], "worker-declaration");
+	await jj(f.root, "duplicate", first);
+	const copy = await jj(f.root, "--ignore-working-copy", "log", "--no-graph", "-r", `description(substring:"First sample") & ~${first}`, "-T", "commit_id");
+	expect(copy).not.toBe(first);
+	await jj(f.root, "bookmark", "set", "main", "-r", copy);
+	await f.observer.poll();
+	const reader = new ProjectChanges(f.root, "refs/heads/main", (repo,id) => f.observer.attributedCommits(repo,id), async repo => ({ ledger: await f.observer.changeSetLedger(repo), partIds: [] }));
+	const source = { kind: "task" as const, taskId: "T1" };
+	const grouped = await reader.list(source, true);
+	expect(grouped.changes).toHaveLength(1);
+	expect(grouped.changes![0]).toMatchObject({ state: "on-main", selectedHash: copy });
+	expect(grouped.changes![0]!.versions.map(version => version.hash)).toEqual(expect.arrayContaining([first, copy]));
+	await jj(f.root, "new", copy);
+	await writeFile(join(f.root, "first.txt"), "second\n");
+	await jj(f.root, "commit", "-m", "Second sample\n\nKemiri-Task: T1");
+	const second = await jj(f.root, "--ignore-working-copy", "log", "--no-graph", "-r", "@-", "-T", "commit_id");
+	await f.observer.declareChanges([second], ["T1"], "worker-declaration");
+	expect((await reader.list(source, true)).changes).toHaveLength(2);
+	await jj(f.root, "squash", "--from", second, "--into", copy, "-m", "Squashed sample\n\nKemiri-Task: T1");
+	const squash = await git(f.root, "rev-parse", "main");
+	await f.observer.poll();
+	const squashed = await reader.list(source, true);
+	expect(squashed.changes).toHaveLength(2);
+	expect(squashed.commits).toHaveLength(1);
+	expect(squashed.changes?.every(change => change.selectedHash === squash && change.mergedInto === squash)).toBe(true);
+	expect(await reader.file(source, "first.txt", true, { before: copy, after: squash })).toMatchObject({ before: { text: "first\n" }, after: { text: "second\n" } });
+	await jj(f.root, "new", base);
+	await writeFile(join(f.root, "abandoned.txt"), "old attempt\n");
+	await jj(f.root, "commit", "-m", "Abandoned sample");
+	const abandoned = await jj(f.root, "--ignore-working-copy", "log", "--no-graph", "-r", "@-", "-T", "commit_id");
+	await f.observer.declareChanges([abandoned], ["T2"], "worker-declaration");
+	await jj(f.root, "abandon", abandoned);
+	expect((await reader.list({ kind: "task", taskId: "T2" }, true)).changes).toMatchObject([{ state: "abandoned" }]);
+	expect((await f.observer.changeSetLedger(repo)).changes.length).toBeGreaterThan(2);
+}, 30_000);
+
+
+test.skipIf(!hasJj)("old ledgers retain their version-one shape while recovering history on a quiet poll", async () => {
+ const f = await fixture(true);
+ await f.observer.poll();
+ await jj(f.root, "commit", "-m", "First version\n\nKemiri-Task: T1");
+ await jj(f.root, "bookmark", "set", "main", "-r", "@-");
+ await f.observer.poll();
+ const old = await git(f.root, "rev-parse", "main");
+ await jj(f.root, "describe", "-r", "main", "-m", "Second version\n\nKemiri-Task: T1");
+ await f.observer.poll();
+ const latest = await git(f.root, "rev-parse", "main");
+ const legacy = await f.ledger();
+ for (const change of repository(legacy).changes) delete change.versions;
+ await writeFile(f.file, JSON.stringify(legacy));
+ await new TaskChangeObserver(f.options).poll();
+ const migrated = await f.ledger();
+ expect(migrated.version).toBe(1);
+ expect(repository(migrated).changes[0]?.commits).toEqual([latest]);
+ expect(repository(migrated).changes[0]?.versions?.map(version => version.hash)).toEqual([old, latest]);
+}, 30_000);

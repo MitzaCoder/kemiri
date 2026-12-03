@@ -3634,8 +3634,13 @@ register the quotable region and reply focus target with the model.
 The backend observes repositories, not agent chat. `task-changes.json` beside `project.json` is an atomic,
 private, versioned project ledger, further scoped by canonical Git common-directory. It holds task/change
 attribution (`trailer`, `workspace`, `worker-declaration`, `manual`), optional thread/conversation/run,
-optional stable jj change ID and latest concrete hashes. A rewrite replaces hashes for that identity.
-Conflicting task sets produce diagnostics, never an automatic union; `declareChanges(..., "manual")`
+optional stable jj change ID and latest concrete hashes. A rewrite replaces the latest hashes for legacy
+Delivery, while the optional `versions` array retains observed hashes with first-seen time, workspace label
+and worker run context. The ledger envelope remains version 1 for rollback compatibility. On read, missing
+version arrays are normalised from the current hashes and matching historical landing facts; the next
+serialized poll or write persists the migration. Older releases still read and write the latest `commits` field.
+Conflicting task sets produce diagnostics, never an automatic union; an explicit trailer can correct workspace
+fallback, and `declareChanges(..., "manual")`
 corrects attribution after verifying objects and board IDs. Structured worker declarations have the same
 verified internal API; no new prompt-heavy tool is added. No attribution is inferred from chat hashes.
 
@@ -3665,9 +3670,10 @@ Neither is a claim about pushed or deployed code. Non-Git-backed jj adapters, pu
 remain later work; remote refs may be explicitly selected but are not labelled as pushes. Deployment feeds
 are a separate opt-in observer described below.
 
-An isolated workspace captures its initial parent before the worker runs. After forget (even if the workspace is
-kept), and before deleting its directory, committed base→tip membership is recorded, excluding the current
-working-copy commit. Storage uses the same attribution read before deleting a worker's checkout. Single-task
+An isolated workspace captures its initial parent before the worker runs. Before admitting a worker's final
+report, after forget (even if the workspace is kept), and before deleting its directory, committed base→tip
+membership is recorded, excluding the current working-copy commit. Report attribution is advisory and bounded;
+an unavailable VCS read does not prevent report delivery. The report's call ID tags newly observed versions. Storage uses the same attribution read before deleting a worker's checkout. Single-task
 workers get fallback provenance; retitled/reused, shared or multi-task work requires trailers. Missing historical
 bases never guess. Explicit invalid IDs cannot fall back. A single Git log reads messages for up to 512 commits
 and one jj revset reads their change IDs, without a subprocess per commit. Rebasing onto unrelated ancestry can
@@ -3697,9 +3703,34 @@ require an existing full SHA-1 or SHA-256 commit hash. `landed` means reachable 
 integration ref, not published or deployed. Task sources use the same current attribution as Delivery.
 
 A commit is compared with its first parent, or the empty tree for a root commit. A task gets a combined diff
-only when all its attributed commits form one unbroken first-parent chain. The range runs from the oldest
-commit's first parent to the newest commit. Otherwise the list gives the commits and a reason, but no combined
-files. Clients can request each commit with a commit source.
+only when all its attributed commits form one unbroken first-parent chain in the legacy request. The range runs
+from the oldest commit's first parent to the newest commit. Otherwise the legacy list gives the commits and a
+reason, but no combined files. Old clients can still request each commit with a commit source.
+
+The `task-change-sets` capability adds an opt-in `changeSet: true` on task-source `changes.list` and
+`changes.file`. This preserves existing client behaviour until their new task review surfaces are built.
+The list returns `changes`: a stable key, subject, state (`on-main`, `waiting`, `abandoned`, `reverted`),
+contributing request part IDs, shared attribution, versions in evolution order and the hash used for the net diff.
+Versions include known observation context and mark pruned Git objects unavailable. jj's bounded `evolog`
+reads predecessor links across change IDs, including copies. A squash shares its newest hash across its original
+changes (`mergedInto`); that hash is applied only once. Named Git commits use stable patch identity where jj
+history is absent. A same-subject match across landed and unlanded work is marked `probablySame` rather than
+asserted as a rewrite. Live visibility and integration reachability determine the state on every read. Conventional
+reverts are checked against the current integration tip, not merely historical facts. Empty changes remain in the
+change list without contributing files.
+
+New task diffs use the selected active versions in topological order. `diffMode` is `range` for one first-parent
+chain, `replayed` for a replay, or `per-commit` when replay is unavailable. Replay applies each commit's
+first-parent delta using `merge-tree --write-tree` against a private scratch Git object directory with the project
+objects as alternates and isolated Git configuration. The scratch directory is removed even on failure. Clean
+paths have one combined diff and conflicting paths, including both ends of a rename, have per-commit rows
+with `perCommit: true` and `commitHash`. Files carry the union of contributing part IDs. Pass the row's hash
+on a per-commit `changes.file`, or pass `versions: { before, after }` to compare two attributed versions of the
+same change directly as Git trees. The version comparison does not rebase either tree.
+Metadata, reachability and per-commit file lists use bounded batch reads; replay steps are necessarily sequential
+and share one 10-second task-read deadline. Requests admit at most 512 commits/versions and keep the existing
+8 MiB subprocess output and 500-file response bounds. Immutable jj predecessor edges and task diff list summaries
+have small in-memory caches. File reads recreate the scratch trees, without persisting replayed objects.
 
 The file list returns at most 500 paths with status, rename source, line counts and Git's binary classification.
 Read a rename by its destination path. Only changed, regular blobs serve text. Paths must use forward slashes,

@@ -1,17 +1,30 @@
 import {
 	MAX_CHANGE_FILES, MAX_CHANGE_PATCH_BYTES, MAX_CHANGE_PATH_BYTES, MAX_CHANGE_SIDE_BYTES,
 	type ChangeCommit, type ChangedFile, type ChangeFileSide, type ChangeSource,
-	type ChangesFileResponse, type ChangesListResponse,
+	type ChangesFileResponse, type ChangesListResponse, type ChangeVersionPair,
 } from "@kemiri/protocol";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { resolveChangeSet, type ChangeSetLedger } from "./task-change-sets.ts";
 import { ServerError } from "./errors.ts";
 import { gitIntegrationTip, gitRepository, runVcsCommand, VcsCommandError } from "./task-changes.ts";
 
 type Commit = Omit<ChangeCommit, "landed"> & { firstParent?: string };
+type TaskSelection = { ledger: ChangeSetLedger; partIds: string[] };
 type CommitRange = { base?: string; tip: string };
 type BlobSide = { mode: string; hash: string };
 type FileDelta = { file: ChangedFile; before?: BlobSide; after?: BlobSide };
 type ListPayload = Omit<ChangesListResponse, "type" | "id">;
 type FilePayload = Omit<ChangesFileResponse, "type" | "id">;
+type ResolvedChangeSet = Awaited<ReturnType<typeof resolveChangeSet>>;
+type DiffMode = NonNullable<ListPayload["diffMode"]>;
+type TaskDiffRow = { repository: GitChanges; range: CommitRange; delta: FileDelta };
+type TaskDiffSummary = { files: ChangedFile[]; truncated: boolean; diffMode: DiffMode; emptyHashes: string[] };
+// A replayed list is immutable for the selected commits and their part attribution. File reads
+// rebuild the scratch trees instead of retaining objects on disk between requests.
+const taskDiffSummaries = new Map<string, TaskDiffSummary>();
+const TASK_DIFF_CACHE_LIMIT = 64;
 
 const gitHash = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -37,7 +50,7 @@ function decodePath(bytes: Buffer): string | undefined {
 function isRegular({ mode }: BlobSide): boolean { return mode === "100644" || mode === "100755"; }
 
 /** `--raw --numstat -z` gives modes and blob IDs first, then statistics in the same file order. */
-function parseDiff(output: Buffer): FileDelta[] {
+function parseDiffRecords(output: Buffer, allowRemainder = false): { files: FileDelta[]; consumed: number } {
 	let offset = 0;
 	const field = () => {
 		const end = output.indexOf(0, offset);
@@ -76,8 +89,8 @@ function parseDiff(output: Buffer): FileDelta[] {
 			...(before ? { before } : {}), ...(after ? { after } : {}),
 		});
 	}
-	if (offset !== output.length) throw new Error("Unexpected Git diff records");
-	return files;
+	if (!allowRemainder && offset !== output.length) throw new Error("Unexpected Git diff records");
+	return { files, consumed: offset };
 }
 
 /** A combined task diff is safe only when every attributed hash is in one first-parent chain. */
@@ -94,6 +107,7 @@ function firstParentChain(commits: Commit[]): Commit[] | undefined {
 async function readChanges<T>(read: () => Promise<T>): Promise<T> {
 	try { return await read(); }
 	catch (error) {
+		if (error instanceof DOMException && error.name === "TimeoutError") throw new ServerError("harness_failed", "Git change read timed out");
 		if (!(error instanceof VcsCommandError)) throw error;
 		throw new ServerError("harness_failed", error.reason === "timeout" ? "Git change read timed out" :
 			error.reason === "output_limit" ? "Git change read exceeded its output limit" : "Git could not read this change");
@@ -102,9 +116,11 @@ async function readChanges<T>(read: () => Promise<T>): Promise<T> {
 
 export class ProjectChanges {
 	constructor(readonly projectPath: string, readonly integrationRef: string | null | undefined,
-		readonly attributedCommits: (gitStore: string, taskId: string) => Promise<ReadonlyMap<string, string[]>>) {}
+		readonly attributedCommits: (gitStore: string, taskId: string) => Promise<ReadonlyMap<string, string[]>>,
+		readonly taskSelection?: (gitStore: string, taskId: string) => Promise<TaskSelection>) {}
 
-	async list(source: ChangeSource): Promise<ListPayload> { return readChanges(async () => {
+	async list(source: ChangeSource, changeSet = false): Promise<ListPayload> { return readChanges(async () => {
+		if (source.kind === "task" && changeSet) return this.#listTaskChangeSet(source.taskId);
 		const repository = await this.#repository();
 		const { commits, range, nonContiguousReason } = await this.#selection(repository, source);
 		const integration = commits.length ? await gitIntegrationTip(args => repository.text(args), this.integrationRef) : undefined;
@@ -121,8 +137,25 @@ export class ProjectChanges {
 		};
 	}); }
 
-	async file(source: ChangeSource, path: string): Promise<FilePayload> { return readChanges(async () => {
+	async file(source: ChangeSource, path: string, changeSet = false, versions?: ChangeVersionPair, commitHash?: string): Promise<FilePayload> { return readChanges(async () => {
 		if (!validPath(path)) throw new ServerError("invalid_path", "Expected a relative repository file path");
+		if (source.kind === "task" && changeSet) {
+			if (versions) {
+				const repository = await this.#repository();
+				const selection = await this.#resolveTask(repository, source.taskId, AbortSignal.timeout(10_000));
+				const before = versions.before.toLowerCase(), after = versions.after.toLowerCase();
+				if (!selection.changes.some(change => change.versions.some(version => version.hash === before && version.available !== false) && change.versions.some(version => version.hash === after && version.available !== false))) throw new ServerError("bad_request", "Versions must belong to the same task change");
+				const range = { base: before, tip: after };
+				const delta = (await repository.files(range)).find(delta => delta.file.path === path);
+				if (!delta) throw new ServerError("not_found", "No changed file at that path");
+				return delta.file.binary ? { binary: true } : repository.file(range, delta);
+			}
+			return this.#withChangeSet(source.taskId, async (_selection, rows) => {
+				const row = rows.find(row => row.delta.file.path === path && (row.delta.file.commitHash ?? undefined) === commitHash?.toLowerCase());
+				if (!row) throw new ServerError("not_found", "No changed file at that path for this selection");
+				return row.delta.file.binary ? { binary: true } : row.repository.file(row.range, row.delta);
+			});
+		}
 		const repository = await this.#repository();
 		const { range, nonContiguousReason } = await this.#selection(repository, source);
 		if (!range) throw new ServerError("bad_request", nonContiguousReason === "no-commits" ? "This task has no commits" :
@@ -132,6 +165,138 @@ export class ProjectChanges {
 		if (delta.file.binary) return { binary: true };
 		return repository.file(range, delta);
 	}); }
+
+	async #listTaskChangeSet(taskId: string): Promise<ListPayload> {
+		const signal = AbortSignal.timeout(10_000);
+		const repository = await this.#repository();
+		const selection = await this.#resolveTask(repository, taskId, signal);
+		const cacheKey = JSON.stringify([repository.gitStore, selection.selected, selection.changes.map(change => [change.selectedHash, change.partIds])]);
+		let summary = taskDiffSummaries.get(cacheKey);
+		if (!summary) {
+			summary = await this.#withTaskDiff(repository, selection, signal, async (_selection, rows, diffMode) => ({
+				files: rows.slice(0, MAX_CHANGE_FILES).map(row => row.delta.file), truncated: rows.length > MAX_CHANGE_FILES, diffMode,
+				emptyHashes: selection.changes.flatMap(change => change.empty && change.selectedHash ? [change.selectedHash] : []),
+			}));
+			if (summary.diffMode !== "per-commit") {
+				taskDiffSummaries.set(cacheKey, summary);
+				while (taskDiffSummaries.size > TASK_DIFF_CACHE_LIMIT) taskDiffSummaries.delete(taskDiffSummaries.keys().next().value!);
+			}
+		}
+		for (const change of selection.changes) if (change.selectedHash && summary.emptyHashes.includes(change.selectedHash)) change.empty = true;
+		return {
+			changes: selection.changes,
+			commits: selection.selected.map(hash => {
+				const { firstParent: _, tree: __, reverts: ___, ...commit } = selection.commits.get(hash)!;
+				const entries = selection.changes.filter(change => change.selectedHash === hash);
+				return { ...commit, landed: entries.some(change => change.state === "on-main"), partIds: [...new Set(entries.flatMap(change => change.partIds))] };
+			}),
+			files: summary.files, truncated: summary.truncated, diffMode: summary.diffMode,
+			contiguous: summary.diffMode === "range" && selection.selected.length > 0,
+		};
+	}
+
+	async #resolveTask(repository: GitChanges, taskId: string, signal: AbortSignal) {
+		if (!this.taskSelection) throw new ServerError("bad_request", "Task change sets unavailable");
+		const { ledger, partIds } = await this.taskSelection(repository.gitStore, taskId);
+		const integration = await gitIntegrationTip(args => repository.text(args), this.integrationRef);
+		return resolveChangeSet(this.projectPath, repository.gitStore, ledger, taskId, partIds, integration?.tip, signal);
+	}
+
+	async #withChangeSet<T>(taskId: string, work: (selection: ResolvedChangeSet, rows: TaskDiffRow[], mode: DiffMode) => Promise<T>): Promise<T> {
+		const signal = AbortSignal.timeout(10_000);
+		const repository = await this.#repository();
+		const selection = await this.#resolveTask(repository, taskId, signal);
+		return this.#withTaskDiff(repository, selection, signal, work);
+	}
+
+	async #withTaskDiff<T>(repository: GitChanges, selection: ResolvedChangeSet, signal: AbortSignal,
+		work: (selection: ResolvedChangeSet, rows: TaskDiffRow[], mode: DiffMode) => Promise<T>): Promise<T> {
+		const commits = selection.selected.map(hash => selection.commits.get(hash)!);
+		if (!commits.length) return work(selection, [], "range");
+		const parts = (hash: string) => selection.changes.filter(change => change.selectedHash === hash).flatMap(change => change.partIds);
+		const perCommit: TaskDiffRow[] = [];
+		const partsByPath = new Map<string, Set<string>>();
+		// Rename chains share part provenance and conflict fallback, even if the net diff skips intermediate names.
+		const renameParents = new Map<string, string>();
+		const renameGroup = (path: string): string => {
+			let root = path;
+			while (renameParents.has(root)) root = renameParents.get(root)!;
+			while (renameParents.has(path) && path !== root) {
+				const previous = renameParents.get(path)!;
+				renameParents.set(path, root); path = previous;
+			}
+			return root;
+		};
+		const filesByCommit = await repository.commitFiles(commits, signal);
+		// Batch path provenance and conflict fallback before replay.
+		for (const commit of commits) {
+			signal.throwIfAborted();
+			const range = { base: commit.firstParent, tip: commit.hash };
+			const files = filesByCommit.get(commit.hash) ?? [];
+			for (const change of selection.changes.filter(change => change.selectedHash === commit.hash)) if (!files.length) change.empty = true;
+			for (const delta of files) {
+				delta.file.partIds = [...new Set(parts(commit.hash))];
+				if (delta.file.previousPath) {
+					const from = renameGroup(delta.file.previousPath), to = renameGroup(delta.file.path);
+					if (from !== to) renameParents.set(from, to);
+				}
+				for (const path of [delta.file.path, delta.file.previousPath].filter((path): path is string => path !== undefined)) {
+					const ids = partsByPath.get(path) ?? new Set<string>();
+					for (const part of delta.file.partIds) ids.add(part);
+					partsByPath.set(path, ids);
+				}
+				perCommit.push({ repository, range, delta });
+			}
+		}
+		const partsByRenameGroup = new Map<string, Set<string>>();
+		for (const [path, ids] of partsByPath) {
+			const group = renameGroup(path), collected = partsByRenameGroup.get(group) ?? new Set<string>();
+			for (const id of ids) collected.add(id);
+			partsByRenameGroup.set(group, collected);
+		}
+		const combined = async (reader: GitChanges, range: CommitRange, conflicts: Set<string>, mode: "range" | "replayed") => {
+			const conflictParents = new Set<string>();
+			const parents = (path: string) => path.split("/").slice(0, -1).map((_, index, segments) => segments.slice(0, index + 1).join("/"));
+			for (const conflict of conflicts) for (const parent of parents(conflict)) conflictParents.add(parent);
+			const conflictedPath = (path: string) => conflicts.has(path) || conflictParents.has(path) || parents(path).some(parent => conflicts.has(parent));
+			const conflictGroups = new Set([...partsByPath.keys()].filter(conflictedPath).map(renameGroup));
+			const touchesConflict = (file: ChangedFile) => [file.path, file.previousPath].some(path => path !== undefined && (conflictedPath(path) || conflictGroups.has(renameGroup(path))));
+			const files = await reader.files(range, signal);
+			const rows = files.filter(delta => !touchesConflict(delta.file)).map(delta => {
+				delta.file.partIds = [...new Set([...(partsByRenameGroup.get(renameGroup(delta.file.path)) ?? []), ...(partsByRenameGroup.get(renameGroup(delta.file.previousPath ?? "")) ?? [])])];
+				return { repository: reader, range, delta };
+			});
+			for (const row of perCommit) if (touchesConflict(row.delta.file)) {
+				row.delta.file.perCommit = true; row.delta.file.commitHash = row.range.tip; rows.push(row);
+			}
+			return work(selection, rows, mode);
+		};
+		const chain = firstParentChain(commits);
+		if (chain) return combined(repository, { base: chain[0]?.firstParent, tip: chain.at(-1)!.hash }, new Set(), "range");
+		const scratch = await mkdtemp(join(tmpdir(), "kemiri-change-replay-"));
+		try {
+			const format = commits[0]!.hash.length === 40 ? "sha1" : "sha256";
+			await runVcsCommand("git", ["init", "--bare", "--template=", `--object-format=${format}`, scratch], scratch, undefined, false, { signal, isolatedGitConfig: true });
+			const reader = new GitChanges(scratch, { gitObjects: join(scratch, "objects"), gitAlternates: join(repository.gitStore, "objects"), isolatedGitConfig: true });
+			const base = commits[0]!.firstParent ?? emptyTree[format];
+			let tree = base;
+			const conflicts = new Set<string>();
+			try {
+				for (const commit of commits) {
+					signal.throwIfAborted();
+					const result = await reader.mergeTree(commit.firstParent ?? emptyTree[format], tree, commit.tree, signal);
+					tree = result.tree;
+					for (const path of result.conflicts) conflicts.add(path);
+				}
+			} catch (error) {
+				signal.throwIfAborted();
+				if (!(error instanceof VcsCommandError)) throw error;
+				for (const row of perCommit) { row.delta.file.perCommit = true; row.delta.file.commitHash = row.range.tip; }
+				return await work(selection, perCommit, "per-commit");
+			}
+			return await combined(reader, { base, tip: tree }, conflicts, "replayed");
+		} finally { await rm(scratch, { recursive: true, force: true }); }
+	}
 
 	async #repository(): Promise<GitChanges> {
 		const gitStore = await gitRepository(this.projectPath, true);
@@ -161,12 +326,12 @@ export class ProjectChanges {
 }
 
 class GitChanges {
-	constructor(readonly gitStore: string) {}
+	constructor(readonly gitStore: string, readonly scratch?: { gitObjects: string; gitAlternates: string; isolatedGitConfig: boolean }) {}
 
-	#read(args: string[], maxBuffer?: number, keepOutputPrefix = false) {
+	#read(args: string[], maxBuffer?: number, keepOutputPrefix = false, signal?: AbortSignal, acceptExitCode?: number, stdin?: string) {
 		// No index or checkout is used, even for attributes. Do not let configuration turn on tracing or helpers.
 		return runVcsCommand("git", [`--git-dir=${this.gitStore}`, "-c", "core.bare=true", "-c", "core.attributesFile=/dev/null", ...args],
-			this.gitStore, maxBuffer, keepOutputPrefix);
+			this.gitStore, maxBuffer, keepOutputPrefix, { ...this.scratch, signal, acceptExitCode, stdin });
 	}
 
 	async text(args: string[]): Promise<string> { return (await this.#read(args)).stdout.toString("utf8").trimEnd(); }
@@ -197,10 +362,32 @@ class GitChanges {
 		catch (error) { if (error instanceof VcsCommandError && error.exitCode === 1) return false; throw error; }
 	}
 
-	async files({ base, tip }: CommitRange): Promise<FileDelta[]> {
+	async mergeTree(base: string, current: string, incoming: string, signal: AbortSignal) {
+		const { stdout } = await this.#read(["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", `--merge-base=${base}`, current, incoming], undefined, false, signal, 1);
+		const [tree, ...paths] = stdout.toString().trimEnd().split("\0");
+		if (!tree || !gitHash.test(tree)) throw new Error("Invalid replay tree");
+		return { tree, conflicts: paths.filter(Boolean) };
+	}
+
+	async commitFiles(commits: Commit[], signal: AbortSignal): Promise<Map<string, FileDelta[]>> {
+		const { stdout } = await this.#read(["diff-tree", "--stdin", "--root", "-r", "-M", "-l1000", "--raw", "--no-abbrev", "--numstat", "-z", ...diffOptions], undefined, false, signal, undefined,
+			commits.map(commit => commit.firstParent ? `${commit.hash} ${commit.firstParent}` : commit.hash).join("\n") + "\n");
+		const result = new Map<string, FileDelta[]>();
+		let offset = 0;
+		while (offset < stdout.length) {
+			const end = stdout.indexOf(0, offset);
+			const hash = stdout.toString("ascii", offset, end);
+			if (end < 0 || !gitHash.test(hash)) throw new Error("Invalid batch diff header");
+			const { files, consumed } = parseDiffRecords(stdout.subarray(end + 1), true);
+			result.set(hash, files); offset = end + 1 + consumed;
+		}
+		return result;
+	}
+
+	async files({ base, tip }: CommitRange, signal?: AbortSignal): Promise<FileDelta[]> {
 		const { stdout } = await this.#read(["diff-tree", "--no-commit-id", "-r", "-M", "-l1000", "--raw", "--no-abbrev", "--numstat", "-z",
-			...diffOptions, base ?? this.#emptyTree(tip), tip, "--"]);
-		return parseDiff(stdout);
+			...diffOptions, base ?? this.#emptyTree(tip), tip, "--"], undefined, false, signal);
+		return parseDiffRecords(stdout).files;
 	}
 
 	#emptyTree(tip: string): string { return tip.length === 40 ? emptyTree.sha1 : emptyTree.sha256; }

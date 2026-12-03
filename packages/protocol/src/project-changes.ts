@@ -39,21 +39,48 @@ export const ChangedFileSchema = Type.Object({
 	additions: Type.Integer({ minimum: 0 }),
 	deletions: Type.Integer({ minimum: 0 }),
 	binary: Type.Boolean(),
+	partIds: Type.Optional(Type.Array(Type.String())),
+	perCommit: Type.Optional(Type.Boolean()),
+	commitHash: Type.Optional(GitHashSchema),
 });
 export type ChangedFile = Static<typeof ChangedFileSchema>;
 
 export const ChangeFileSideSchema = Type.Object({ text: Type.String(), hash: GitHashSchema });
 export type ChangeFileSide = Static<typeof ChangeFileSideSchema>;
 
-const changeRequestFields = { id: RequestIdSchema, projectId: ProjectIdSchema, source: ChangeRequestSourceSchema };
+export const ChangeVersionSchema = Type.Object({
+	hash: GitHashSchema,
+	firstSeen: Type.Optional(Type.String()),
+	available: Type.Optional(Type.Boolean()),
+	workspace: Type.Optional(Type.String()),
+	threadId: Type.Optional(Type.String()),
+	conversationId: Type.Optional(Type.Number()),
+	runId: Type.Optional(Type.String()),
+});
+export type ChangeVersion = Static<typeof ChangeVersionSchema>;
+export const TaskChangeSetEntrySchema = Type.Object({
+	key: Type.String(), subject: Type.String(),
+	state: Type.Union([Type.Literal("on-main"), Type.Literal("waiting"), Type.Literal("abandoned"), Type.Literal("reverted")]),
+	partIds: Type.Array(Type.String()), shared: Type.Boolean(), versions: Type.Array(ChangeVersionSchema),
+	selectedHash: Type.Optional(GitHashSchema), probablySame: Type.Optional(Type.Boolean()),
+	attributionConflict: Type.Optional(Type.Boolean()),
+	mergedInto: Type.Optional(GitHashSchema), empty: Type.Optional(Type.Boolean()),
+});
+export type TaskChangeSetEntry = Static<typeof TaskChangeSetEntrySchema>;
+export const ChangeVersionPairSchema = Type.Object({ before: GitHashSchema, after: GitHashSchema });
+export type ChangeVersionPair = Static<typeof ChangeVersionPairSchema>;
+
+const changeRequestFields = { id: RequestIdSchema, projectId: ProjectIdSchema, source: ChangeRequestSourceSchema, changeSet: Type.Optional(Type.Boolean()) };
 export const ChangesListRequestSchema = Type.Object({ type: Type.Literal("changes.list"), ...changeRequestFields });
 export type ChangesListRequest = Static<typeof ChangesListRequestSchema>;
-export const ChangesFileRequestSchema = Type.Object({ type: Type.Literal("changes.file"), ...changeRequestFields, path: ChangePathSchema, reveal: Type.Optional(Type.Boolean()) });
+export const ChangesFileRequestSchema = Type.Object({ type: Type.Literal("changes.file"), ...changeRequestFields, path: ChangePathSchema, reveal: Type.Optional(Type.Boolean()), versions: Type.Optional(ChangeVersionPairSchema), commitHash: Type.Optional(GitHashSchema) });
 export type ChangesFileRequest = Static<typeof ChangesFileRequestSchema>;
 
 export const ChangesListResponseSchema = Type.Object({
 	type: Type.Literal("changes.list"), id: RequestIdSchema,
 	commits: Type.Array(ChangeCommitSchema),
+	changes: Type.Optional(Type.Array(TaskChangeSetEntrySchema)),
+	diffMode: Type.Optional(Type.Union([Type.Literal("range"), Type.Literal("replayed"), Type.Literal("per-commit")])),
 	files: Type.Array(ChangedFileSchema, { maxItems: MAX_CHANGE_FILES }),
 	truncated: Type.Boolean(),
 	baseCommit: Type.Optional(Type.Union([GitHashSchema, Type.Null()], { description: "Working sources only; null in an unborn checkout." })),

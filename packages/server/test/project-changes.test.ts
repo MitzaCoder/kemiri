@@ -302,8 +302,67 @@ test("request Changes and Delivery gather nested commits without double counting
    expect(await capable.request(delivery)).toMatchObject({ delivery: { commits: [shared, nested], integration: { landed: 2 },
     partCommits: [{ partId: "T2", commits: [shared] }, { partId: "T3", commits: [shared, nested] }],
    } });
+   expect(await capable.request({ ...changes, changeSet: true })).toMatchObject({ type: "changes.list", diffMode: "range", changes: expect.arrayContaining([{ partIds: ["T2", "T3"], shared: true }, { partIds: ["T3"], shared: false }].map(change => expect.objectContaining(change))), files: [{ path: "samples.txt", partIds: ["T2", "T3"] }] });
    expect(await capable.request({ ...changes, type: "changes.file", path: "samples.txt" })).toMatchObject({ after: { text: "Labels and cartons\n" } });
    expect(await capable.request({ ...changes, source: byTask("T2") })).toMatchObject({ commits: [{ hash: shared }] });
   } finally { capable.close(); }
  });
 }, 20_000);
+
+
+test("opt-in task change set replays separated commits and compares attributed versions", async () => {
+	await withChanges(async ({ write, git, commit, setup, projectId, client }) => {
+		await write("feature.txt", "base\n");
+		const base = commit("Baseline");
+		const { runtime } = await setup.server.manager.open(projectId);
+		await runtime.board.saveTask({ task }, "harness");
+		git("switch", "-c", "work");
+		await write("feature.txt", "first\n");
+		const first = commit("First feature");
+		await write("unrelated.txt", "not part of task\n");
+		commit("Other work");
+		await write("feature.txt", "second\n");
+		const second = commit("Second feature");
+		await runtime.taskChanges.declareChanges([first, second], ["T1"], "worker-declaration");
+		const request = { projectId, source: byTask("T1"), changeSet: true };
+		expect(await client.request({ type: "changes.list", ...request })).toMatchObject({ type: "changes.list", diffMode: "replayed", changes: [{ state: "waiting" }, { state: "waiting" }], files: [{ path: "feature.txt", additions: 1, deletions: 1 }] });
+		expect(await client.request({ type: "changes.file", ...request, path: "feature.txt" })).toMatchObject({ type: "changes.file", before: { text: "base\n" }, after: { text: "second\n" } });
+		git("switch", "main");
+		git("cherry-pick", first);
+		// Ensure cherry-pick has a distinct commit hash by amending the message.
+		git("commit", "--amend", "-m", "Copied first feature");
+		const copy = git("rev-parse", "HEAD");
+		expect(copy).not.toBe(first);
+		await runtime.taskChanges.poll();
+		const grouped = await client.request({ type: "changes.list", ...request });
+		expect(grouped).toMatchObject({ type: "changes.list", changes: [{ state: "on-main", versions: expect.arrayContaining([{ hash: first, firstSeen: expect.any(String) }, { hash: copy, firstSeen: expect.any(String) }]) }, { state: "waiting" }] });
+		expect(await client.request({ type: "changes.file", ...request, path: "feature.txt", versions: { before: base, after: copy } })).toMatchObject({ type: "error", error: { code: "bad_request" } });
+		await write("another.txt", "unrelated on integration\n");
+		commit("Advance integration");
+		git("revert", "--no-edit", copy);
+		await runtime.taskChanges.poll();
+		expect(await client.request({ type: "changes.list", ...request })).toMatchObject({ type: "changes.list", changes: [{ state: "reverted" }, { state: "waiting" }] });
+	});
+}, 30_000);
+
+test("replay conflict falls back only for affected files", async () => {
+	await withChanges(async ({ write, git, commit, setup, projectId, client }) => {
+		await write("conflict.txt", "base\n");
+		const base = commit("Baseline");
+		const { runtime } = await setup.server.manager.open(projectId);
+		await runtime.board.saveTask({ task }, "harness");
+		git("switch", "-c", "one");
+		await write("conflict.txt", "one\n");
+		const first = commit("First change");
+		git("switch", "-c", "two", base);
+		await write("conflict.txt", "two\n");
+		await write("clean.txt", "independent\n");
+		const second = commit("Second change");
+		await runtime.taskChanges.declareChanges([first, second], ["T1"], "worker-declaration");
+		const request = { projectId, source: byTask("T1"), changeSet: true };
+		const summary = await client.request({ type: "changes.list", ...request });
+		expect(summary).toMatchObject({ type: "changes.list", diffMode: "replayed", files: expect.arrayContaining([{ ...changed("clean.txt", "added", 1, 0), partIds: [] }, { ...changed("conflict.txt", "modified", 1, 1), partIds: [], perCommit: true, commitHash: first }, { ...changed("conflict.txt", "modified", 1, 1), partIds: [], perCommit: true, commitHash: second }]) });
+		expect(await client.request({ type: "changes.file", ...request, path: "conflict.txt", commitHash: second })).toMatchObject({ type: "changes.file", before: { text: "base\n" }, after: { text: "two\n" } });
+		expect(await client.request({ type: "changes.file", ...request, path: "clean.txt" })).toMatchObject({ type: "changes.file", after: { text: "independent\n" } });
+	});
+}, 30_000);
