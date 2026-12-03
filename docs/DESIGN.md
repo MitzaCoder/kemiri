@@ -3876,7 +3876,7 @@ registered roots; it depends on `project-files`. Send the query without any `:li
 `showHidden`, and up to 50 recent source-relative paths, newest first. Empty text returns visible recent files only.
 Each result has a source-relative `path`, `kind` (`file` or `dir`) and half-open UTF-16 `ranges` into `path`.
 The reply includes `indexedCount`, `matchCount`, `truncated` (inventory or results cap), and `cancelled`.
-The apps still use `files.search` until their quick-open stages. Older clients get the same file-only paths envelope
+Android uses `files.find` when advertised and falls back to `files.search`. Older clients get the same file-only paths envelope
 with the new rank order. Superseded searches settle with no entries (or paths for `files.search`); new clients also
 ignore late answers. Cancellation checkpoints yield during ranking and do not stop another client's shared inventory.
 
@@ -4081,8 +4081,18 @@ revision. The selected source also offers **Uncommitted changes** for supported 
 Folder listings mark changed paths relative to integration and begin with an up-one-folder row except at
 the root. Immutable revisions do not offer working diffs. Older backends show the simple checkout list in
 the same details sheet. The backend remains authoritative about whether a checkout still exists. Each
-folder is loaded as it opens. The header magnifier opens checkout-scoped **Go to file**, and the more menu
-holds **Show hidden** for folders. Neither requires loading the project tree up front.
+folder is loaded as it opens. The header magnifier replaces the code surface with full-screen **Go to file**,
+with focus and the keyboard up. Searches use `files.find` as text changes; replacing the query cancels the
+previous coroutine and discards its state. An empty query lists up to 50 recent files recorded in DeviceStore,
+newest first and scoped by backend, project and source. The server validates their visibility. With older
+backends the app shows local history and uses `files.search` after a short typing delay (files only, no ranges).
+The result list is lazy, with bold names, muted folders and matched UTF-16 spans in the primary color. It
+reports loading, truncation and no matches. A trailing positive `:line` is parsed locally and opens the source
+at that line, clamped to the file length; folders open in the tree. **Show hidden** is a device-local project
+preference in the more menu and applies to both listing and quick open. Neither requires loading the project
+tree up front. Changes uses the same quick open for the working source or selected commit; a task review
+without a single commit uses the project folder. The original **Changed files** review picker remains in
+More change actions, including the viewed checkboxes.
 
 Files are read-only on Android even when direct saves are enabled on the backend. Source uses the same
 compact TextMate line rows as Changes and shares its **Wrap** choice. The choice is stored on the

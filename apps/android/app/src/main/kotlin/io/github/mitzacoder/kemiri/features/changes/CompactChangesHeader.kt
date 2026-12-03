@@ -20,7 +20,7 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 
 @Composable internal fun CompactChangesHeader(title: String, subtitle: String, backLabel: String,
     back: () -> Unit, details: () -> Unit, files: () -> Unit, filesAvailable: Boolean,
-    backEnabled: Boolean = true, actionsEnabled: Boolean = true,
+    backEnabled: Boolean = true, actionsEnabled: Boolean = true, quickOpen: Boolean = false,
     menu: @Composable ColumnScope.(() -> Unit) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
@@ -35,7 +35,7 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
                 }
                 Text(subtitle, style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            JarvisIconButton(Lucide.Search, "Choose changed file", files, enabled = filesAvailable && actionsEnabled)
+            JarvisIconButton(Lucide.Search, if (quickOpen) "Go to file" else "Choose changed file", files, enabled = filesAvailable && actionsEnabled)
             Box {
                 JarvisIconButton(Lucide.MoreHorizontal, "More change actions", { expanded = true }, enabled = actionsEnabled)
                 DropdownMenu(expanded, { expanded = false }) { menu { expanded = false } }

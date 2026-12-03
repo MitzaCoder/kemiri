@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.request
+import io.github.mitzacoder.kemiri.features.files.*
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
@@ -40,6 +41,7 @@ import java.util.UUID
     var tray by rememberSaveable { mutableStateOf(false) }
     var detailsOpen by rememberSaveable { mutableStateOf(false) }
     var filesOpen by rememberSaveable { mutableStateOf(false) }
+    var searching by rememberSaveable { mutableStateOf(false) }
     var timeline by rememberSaveable { mutableStateOf(false) }
     var sinceReview by rememberSaveable { mutableStateOf(false) }
     var historyComparison by remember { mutableStateOf<ReviewComparison?>(null) }
@@ -169,11 +171,20 @@ import java.util.UUID
     val comparisonLabel = historyComparison?.title ?: if (sinceReview) "Since my review" else "All files"
     val hasDraft = draft.comments.isNotEmpty() || draft.overall.isNotBlank() || draft.verdict != "comment"
     val draftCount = "${draft.comments.size} draft${if (draft.comments.size == 1) "" else "s"}"
+    val canQuickOpen = connection.supports(PROJECT_FILES)
+    if (searching && canQuickOpen) {
+        // A multi-change review has no single revision. Use the project folder unless
+        // the selected diff belongs to an explicit commit.
+        val root = (selected?.file?.commitHash ?: selected?.comparison?.commitHash)?.let { CodeRootRevision(commit = it) } ?: CodeRootProject()
+        QuickOpenScreen(context, Destination.Files(context.route, root = root, taskId = route.taskId), root.label(), modifier, close = { searching = false })
+        return
+    }
     Scaffold(modifier, topBar = {
         CompactChangesHeader(selected?.file?.path?.substringAfterLast('/') ?: "${route.taskId} Changes",
             listOfNotNull(comparisonLabel, route.taskId, if (selected?.file?.perCommit == true) "Per commit" else null, lastVerdict).joinToString(" · "), "Back to task", back,
-            { detailsOpen = true }, { filesOpen = true }, files.isNotEmpty(), backEnabled = !busy && pendingDraft == null) { close ->
+            { detailsOpen = true }, { if (canQuickOpen) searching = true else filesOpen = true }, canQuickOpen || files.isNotEmpty(), backEnabled = !busy && pendingDraft == null, actionsEnabled = !busy && pendingDraft == null, quickOpen = canQuickOpen) { close ->
             ChangeWrapMenuItem(close)
+            if (canQuickOpen) DropdownMenuItem(text = { Text("Changed files") }, enabled = files.isNotEmpty(), onClick = { close(); filesOpen = true })
             DropdownMenuItem(text = { Text(if (hasDraft) "Review comments · $draftCount" else "Review comments") },
                 enabled = review != null && listing != null && !busy, onClick = { close(); tray = true })
             DropdownMenuItem(text = { Text("Timeline") }, onClick = { close(); timeline = true })

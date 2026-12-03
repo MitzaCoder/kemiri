@@ -58,6 +58,7 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     var tray by rememberSaveable { mutableStateOf(false) }
     var detailsOpen by rememberSaveable { mutableStateOf(false) }
     var filesOpen by rememberSaveable { mutableStateOf(false) }
+    var searching by rememberSaveable { mutableStateOf(false) }
     var editor by remember { mutableStateOf<CodeComment?>(null) }
     var extending by remember { mutableStateOf<CodeComment?>(null) }
     var chosenCommit by rememberSaveable { mutableStateOf(initialCommit) }
@@ -181,11 +182,19 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     val viewTitle = if (workingRoot != null) "Uncommitted changes" else "${taskId.orEmpty()} Changes"
     val subtitle = if (workingRoot != null) "Uncommitted · $title" else "${taskId.orEmpty()} · ${hash?.take(7) ?: "All commits"}"
     val hasReview = review.comments.isNotEmpty() || review.overall.isNotBlank() || review.attempt != null
+    val canQuickOpen = connection.supports(PROJECT_FILES)
+    if (searching && canQuickOpen) {
+        val root = workingRoot ?: hash?.let { CodeRootRevision(commit = it) } ?: CodeRootProject()
+        QuickOpenScreen(context, Destination.Files(context.route, root = root, taskId = taskId),
+            if (workingRoot != null) title else root.label(), modifier, close = { searching = false })
+        return
+    }
     Scaffold(modifier = modifier, topBar = {
         CompactChangesHeader(selected?.path?.substringAfterLast('/') ?: viewTitle, subtitle,
-            if (workingRoot == null) "Back to task" else "Back", onBack, { detailsOpen = true }, { filesOpen = true },
-            files.isNotEmpty(), backEnabled = !sending, actionsEnabled = supported && !sending) { close ->
+            if (workingRoot == null) "Back to task" else "Back", onBack, { detailsOpen = true }, { if (canQuickOpen) searching = true else filesOpen = true },
+            canQuickOpen || files.isNotEmpty(), backEnabled = !sending, actionsEnabled = supported && !sending, quickOpen = canQuickOpen) { close ->
             ChangeWrapMenuItem(close)
+            if (canQuickOpen) DropdownMenuItem(text = { Text("Changed files") }, enabled = files.isNotEmpty(), onClick = { close(); filesOpen = true })
             DropdownMenuItem(text = { Text("Review comments") }, onClick = { close(); tray = true })
             if (workingRoot != null) DropdownMenuItem(text = { Text("Refresh") }, onClick = { close(); extending = null; attempt++ })
             if (connection.supports(PROJECT_FILES)) DropdownMenuItem(text = { Text("Browse files") }, onClick = {

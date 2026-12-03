@@ -125,6 +125,7 @@ import java.util.UUID
                 }
                 val focus = route.line?.coerceIn(1, lines.size)
                 val scroll = rememberLazyListState(initialFirstVisibleItemIndex = ((focus ?: 1) - 3).coerceAtLeast(0))
+                LaunchedEffect(focus) { if (focus != null) scroll.scrollToItem((focus - 3).coerceAtLeast(0)) }
                 val codeScroll = rememberCodeLineScroll(source)
                 LazyColumn(Modifier.codeListScroll(codeScroll), state = scroll, contentPadding = PaddingValues(vertical = 8.dp)) {
                     itemsIndexed(lines, key = { index, _ -> index }) { index, text ->

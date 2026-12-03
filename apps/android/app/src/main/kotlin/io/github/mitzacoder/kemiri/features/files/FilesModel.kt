@@ -73,3 +73,20 @@ internal fun fileBytes(bytes: Long): String = when {
     bytes >= 1024 -> String.format(Locale.ROOT, "%.1f KiB", bytes / 1024.0)
     else -> "$bytes B"
 }
+
+internal data class QuickOpenQuery(val query: String, val line: Int?)
+internal fun parseQuickOpenQuery(raw: String): QuickOpenQuery {
+    val text = raw.trim()
+    val suffix = Regex(":([0-9]+)$").find(text)
+    val line = suffix?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+    return if (line != null) QuickOpenQuery(text.substring(0, suffix.range.first).trimEnd(), line)
+    else QuickOpenQuery(text, null)
+}
+
+/** The protocol uses half-open UTF-16 offsets, just like Kotlin strings. Clip at the folder/name boundary. */
+internal fun localHighlightRanges(ranges: List<PathMatchRange>, offset: Int, length: Int): List<IntRange> =
+    ranges.mapNotNull { range ->
+        val start = maxOf(offset.toLong(), range.start)
+        val end = minOf(offset.toLong() + length, range.end)
+        if (start < end) (start - offset).toInt() until (end - offset).toInt() else null
+    }

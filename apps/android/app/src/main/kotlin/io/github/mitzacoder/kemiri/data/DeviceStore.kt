@@ -8,6 +8,10 @@ import io.github.mitzacoder.kemiri.features.notifications.NotificationSettings
 import io.github.mitzacoder.kemiri.features.notifications.InAppAlertSettings
 import java.util.UUID
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.Serializable
 
 enum class ThemePalette { Jarvis, Neutral }
@@ -72,7 +76,32 @@ class DeviceStore(context: Context) {
         if (existing != null) return existing
         return DeviceSettings().also { save(it) }
     }
+    // Separate keys keep file history writes atomic and independent of settings snapshots.
+    private fun filePreferenceKey(prefix: String, vararg scope: String) = stringPreferencesKey(
+        prefix + wireJson.encodeToString(ListSerializer(String.serializer()), scope.toList()))
+    private fun recentKey(backend: String, project: String, source: String) = filePreferenceKey("recent-files-v1", backend, project, source)
+    private fun decodeRecent(raw: String?) = raw?.let {
+        runCatching { wireJson.decodeFromString(ListSerializer(String.serializer()), it) }.getOrNull()
+    }.orEmpty()
+    internal fun recentFiles(backend: String, project: String, source: String) = data.data.map {
+        decodeRecent(it[recentKey(backend, project, source)])
+    }.distinctUntilChanged()
+    internal suspend fun recordRecentFile(backend: String, project: String, source: String, path: String) {
+        val recentKey = recentKey(backend, project, source)
+        data.edit { preferences ->
+            preferences[recentKey] = wireJson.encodeToString(ListSerializer(String.serializer()),
+                newestRecentFiles(decodeRecent(preferences[recentKey]), path))
+        }
+    }
+    internal fun fileShowHidden(backend: String, project: String) = data.data.map {
+        it[filePreferenceKey("files-show-hidden-v1", backend, project)] == "true"
+    }.distinctUntilChanged()
+    internal suspend fun setFileShowHidden(backend: String, project: String, show: Boolean) {
+        data.edit { it[filePreferenceKey("files-show-hidden-v1", backend, project)] = show.toString() }
+    }
     suspend fun save(settings: DeviceSettings) {
         data.edit { it[key] = wireJson.encodeToString(DeviceSettings.serializer(), settings) }
     }
 }
+
+internal fun newestRecentFiles(previous: List<String>, path: String): List<String> = (listOf(path) + previous).distinct().take(50)

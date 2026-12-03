@@ -28,7 +28,7 @@ import io.github.mitzacoder.kemiri.ui.components.JarvisIconButton
 import io.github.mitzacoder.kemiri.ui.components.Lucide
 import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FilesScreen(context: ProjectScreenContext, route: Destination.Files, modifier: Modifier, back: () -> Unit) {
@@ -53,12 +53,14 @@ import kotlinx.coroutines.delay
     val checkout = source?.label ?: choices.firstOrNull { it.root == route.root }?.label ?: route.root.label()
     var rootMenu by rememberSaveable { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }
-    var showHidden by rememberSaveable { mutableStateOf(false) }
+    val store = rememberFilePreferences()
+    val showHidden by fileShowHidden(context, store)
+    val scope = rememberCoroutineScope()
     val changedFolders = remember(changed) { changed.flatMap { changedPath -> checkoutBreadcrumb(parentFolder(changedPath)).map { it.second } }.toSet() }
     val path = route.path
     val language = path?.let { changeLanguage(it).ifEmpty { "Plain text" } }
     val markdown = language in setOf("markdown", "md", "mdx")
-    var sourceMode by rememberSaveable(route.root, path) { mutableStateOf(!markdown || route.line != null) }
+    var sourceMode by rememberSaveable(route.root, path, route.line) { mutableStateOf(!markdown || route.line != null) }
     var tray by rememberSaveable(route.root, path) { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var reveal by remember(route.root, path) { mutableStateOf(false) }
@@ -71,6 +73,16 @@ import kotlinx.coroutines.delay
         }
     }
     val document = (read as? ChangesRead.Ready)?.document
+    LaunchedEffect(route.root, path, document != null) {
+        if (path != null && document != null) store.recordRecentFile(context.backend.config.key, project, route.root.rootKey(), path)
+    }
+    if (searching && supported) {
+        QuickOpenScreen(context, route, if (route.root is CodeRootRevision) route.root.label() else checkout, modifier, close = { searching = false }, open = { destination ->
+            if (destination.path == path && destination.line != null) sourceMode = true
+            context.navigate(destination)
+        })
+        return
+    }
     val textAvailable = document?.let(::checkoutFile) is CheckoutFile.Text
     val wrap = LocalCodeViewWrap.current
     val revision = route.root is CodeRootRevision
@@ -117,8 +129,9 @@ import kotlinx.coroutines.delay
                                 modifier = Modifier.semantics { stateDescription = if (wrap.wraps) "On" else "Off" }, leadingIcon = { Checkbox(wrap.wraps, null) }, onClick = { wrap.toggle(); more = false })
                             DropdownMenuItem(text = { Text("Review comments") }, enabled = textAvailable,
                                 onClick = { tray = true; more = false })
-                        } else DropdownMenuItem(text = { Text("Show hidden") }, modifier = Modifier.semantics { stateDescription = if (showHidden) "On" else "Off" }, leadingIcon = { Checkbox(showHidden, null) },
-                            onClick = { showHidden = !showHidden; more = false })
+                        }
+                        DropdownMenuItem(text = { Text("Show hidden") }, modifier = Modifier.semantics { stateDescription = if (showHidden) "On" else "Off" }, leadingIcon = { Checkbox(showHidden, null) },
+                            onClick = { scope.launch { store.setFileShowHidden(context.backend.config.key, project, !showHidden) }; more = false })
                     }
                 }
             }
@@ -170,10 +183,6 @@ import kotlinx.coroutines.delay
                 if (choices.none { it.root == route.root }) item { Text(checkout); selectedActions() }
             }
         }
-    }
-    if (searching && supported) GoToFileSheet(context, route.root, { searching = false }) {
-        searching = false
-        context.navigate(route.open(it))
     }
 }
 
@@ -235,32 +244,3 @@ import kotlinx.coroutines.delay
     HorizontalDivider(Modifier.padding(start = 16.dp), color = Jarvis.colors.border)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun GoToFileSheet(context: ProjectScreenContext, root: CodeRoot, close: () -> Unit, open: (String) -> Unit) {
-    var input by rememberSaveable { mutableStateOf("") }
-    val search = fileSearchKey(root, input)
-    var attempt by remember { mutableIntStateOf(0) }
-    val matches by key(search, attempt) {
-        produceState<ChangesRead<FilesSearchResponse>>(ChangesRead.Loading) {
-            if (search != null) {
-                delay(150)
-                value = fetchChanges { context.backend.client.request(FilesSearchRequest(projectId = context.route.projectId, root = search.root, query = search.query)) }
-            }
-        }
-    }
-    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text("Go to file", Modifier.padding(8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-            OutlinedTextField(input, { input = it.take(256) }, Modifier.fillMaxWidth().padding(bottom = 6.dp), label = { Text("Search this checkout") }, singleLine = true)
-            if (search == null) ChangesNotice("Type a file name or path.") else when (val read = matches) {
-                ChangesRead.Loading -> ChangesLoading()
-                is ChangesRead.Failed -> ChangesNotice(read.message) { attempt++ }
-                is ChangesRead.Ready -> LazyColumn(Modifier.heightIn(max = 440.dp)) {
-                    val paths = read.document.paths.filter(::validCheckoutPath)
-                    if (paths.isEmpty()) item { ChangesNotice("No matching files.") }
-                    items(paths, key = { it }) { path -> CheckoutRow(path.substringAfterLast('/'), parentFolder(path).ifEmpty { "Root" }, "$path, file") { open(path) } }
-                }
-            }
-        }
-    }
-}

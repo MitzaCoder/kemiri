@@ -1,6 +1,7 @@
 package io.github.mitzacoder.kemiri.files
 
 import io.github.mitzacoder.kemiri.data.TimeFormat
+import io.github.mitzacoder.kemiri.data.newestRecentFiles
 import io.github.mitzacoder.kemiri.data.localizedTimeFormatter
 import io.github.mitzacoder.kemiri.features.changes.*
 import io.github.mitzacoder.kemiri.features.files.*
@@ -62,6 +63,32 @@ class FilesTest {
         assertNotEquals(fileSearchKey(project, "bread"), fileSearchKey(worker, "bread"))
         assertNotEquals(fileSearchKey(project, "bread"), fileSearchKey(project, "rolls"))
         assertEquals(256, searchFileQuery("a".repeat(400))?.length)
+    }
+
+    @Test fun `quick open parses only a positive trailing line number`() {
+        assertEquals(QuickOpenQuery("tst", 42), parseQuickOpenQuery(" tst:42 "))
+        assertEquals(QuickOpenQuery("src:old/file", 1), parseQuickOpenQuery("src:old/file:1"))
+        assertEquals(QuickOpenQuery("", 42), parseQuickOpenQuery(":42"))
+        for (query in listOf("name:0", "name:-1", "name:42x", "name:2147483648", "name:")) {
+            assertEquals(QuickOpenQuery(query, null), parseQuickOpenQuery(query))
+        }
+        assertEquals(QuickOpenQuery("", null), parseQuickOpenQuery("  "))
+    }
+
+    @Test fun `recent file history is unique newest first and bounded to 50`() {
+        val paths = (1..50).map { "src/file$it" }
+        assertEquals(listOf("src/file20") + paths.filterNot { it == "src/file20" }, newestRecentFiles(paths, "src/file20"))
+        assertEquals(listOf("README.md") + paths.take(49), newestRecentFiles(paths, "README.md"))
+        assertEquals(listOf("README.md"), newestRecentFiles(emptyList(), "README.md"))
+    }
+
+    @Test fun `highlight ranges clip across folder and file name and use UTF-16 offsets`() {
+        val path = "src/😀task.ts"
+        val name = path.substringAfterLast('/')
+        val ranges = listOf(PathMatchRange(1, 5), PathMatchRange(6, 8), PathMatchRange(11, 999), PathMatchRange(9, 9))
+        assertEquals(listOf(1..2), localHighlightRanges(ranges, 0, 3))
+        assertEquals(listOf(0..0, 2..3, 7..8), localHighlightRanges(ranges, path.length - name.length, name.length))
+        assertEquals(listOf(0..1), localHighlightRanges(listOf(PathMatchRange(4, 6)), 4, name.length))
     }
 
     @Test fun `tool paths are made relative only to the known checkout`() {
