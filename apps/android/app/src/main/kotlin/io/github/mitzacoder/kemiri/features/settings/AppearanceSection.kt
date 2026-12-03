@@ -19,6 +19,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import io.github.mitzacoder.kemiri.ui.theme.FontSizeKind
+import io.github.mitzacoder.kemiri.ui.theme.LocalCodeSize
+import io.github.mitzacoder.kemiri.ui.theme.LocalTerminalSize
+import io.github.mitzacoder.kemiri.features.terminal.automaticTerminalFontSp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.HarnessRepository
 import io.github.mitzacoder.kemiri.data.TimeFormat
@@ -127,6 +134,17 @@ internal fun AppearanceSection(repository: HarnessRepository) {
                 }
                 Text("const answer = 42;", fontFamily = codeFontFamily, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
             }
+            SettingsRow("Code size", hint = "Source, diffs and code blocks.", control = RowControl.Wide) {
+                FontSizeStepper("Code size", FontSizeKind.Code, LocalCodeSize.current, 13, "const answer = 42;") {
+                    scope.launch { repository.setFontSize(FontSizeKind.Code, it) }
+                }
+            }
+            SettingsRow("Terminal size", hint = "Changes the terminal text and fits its rows and columns.", control = RowControl.Wide) {
+                val widthDp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value.toInt() }
+                FontSizeStepper("Terminal size", FontSizeKind.Terminal, LocalTerminalSize.current, automaticTerminalFontSp(context, widthDp), "$ echo \"Hello\"") {
+                    scope.launch { repository.setFontSize(FontSizeKind.Terminal, it) }
+                }
+            }
             if (TaskViewDesigns.entries.size > 1) {
                 val taskViewDesign = TaskViewDesigns.resolve(taskViewDesignId)
                 SettingsRow("Task view", hint = "${taskViewDesign.description} Saved on this device.", control = RowControl.Wide) {
@@ -201,5 +219,22 @@ internal fun ThemePreview(palette: ThemePalette, dark: Boolean, modifier: Modifi
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FontSizeStepper(label: String, kind: FontSizeKind, preference: Int?, automaticSize: Int, sample: String, onChange: (Int?) -> Unit) {
+    val size = preference ?: automaticSize
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { onChange((size - 1).coerceIn(kind.range)) }, enabled = size > kind.range.first,
+                modifier = Modifier.semantics { contentDescription = "Decrease $label" }) { Text("−") }
+            Text(if (preference == null) "Automatic" else "$size sp", Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            OutlinedButton(onClick = { onChange((size + 1).coerceIn(kind.range)) }, enabled = size < kind.range.last,
+                modifier = Modifier.semantics { contentDescription = "Increase $label" }) { Text("+") }
+            TextButton(onClick = { onChange(null) }, enabled = preference != null,
+                modifier = Modifier.semantics { contentDescription = "Reset $label" }) { Text("Auto") }
+        }
+        Text(sample, fontFamily = codeFontFamily, fontSize = size.sp, lineHeight = (size * 1.5f).sp, color = Jarvis.colors.fgMuted)
     }
 }

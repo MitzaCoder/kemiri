@@ -7846,6 +7846,12 @@ Auto preserves the surface defaults: CodeMirror 12.5 px desktop / 11.5 px phone,
 and terminal 13 px desktop / 12 px phone. An explicit Code size applies to source, diffs, review quotes and
 code blocks with proportional line heights; inline Markdown code stays relative to the surrounding prose.
 An explicit Terminal size changes xterm's cell measurements and refits the existing session, without recreating it.
+Android uses the same option IDs and serialized keys in DeviceStore's `settings-v1` JSON (sizes in sp).
+Auto preserves 12 sp source and diffs, 13 sp chat code, and each report's original text style. Terminal Auto
+uses the previous saved pinch size if present, otherwise 12 sp on phones / 14 sp on wider windows.
+Pinching the terminal writes the new Terminal size preference. Compose provides both sizes through composition
+locals; source and diff rows share the size and line height with their gutters, and Termux updates the attached
+view's text size and forwards the new rows and columns. Inline code stays relative to prose on both platforms.
 The sandboxed HTML artifact and supplemental report section frames receive app-owned font-face CSS with data URLs
 for the chosen code face, cached by choice, with the platform fallback if a font is unavailable. No origin or network
 permission is added to the sandbox. Author-specified CSS can still override these low-specificity defaults.

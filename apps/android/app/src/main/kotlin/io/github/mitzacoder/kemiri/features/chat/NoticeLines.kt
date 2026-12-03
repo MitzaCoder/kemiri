@@ -1,6 +1,7 @@
 package io.github.mitzacoder.kemiri.features.chat
 
 import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
+import io.github.mitzacoder.kemiri.ui.theme.withCodeSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,7 +61,7 @@ internal fun injectedInput(text: String): InjectedInput? =
 /** A notice's whole text, as written, for the opened line. */
 @Composable internal fun RawText(text: String) {
     SelectionContainer {
-        Text(text, Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), fontFamily = codeFontFamily, fontSize = 12.sp, lineHeight = 19.sp, color = Jarvis.colors.fgMuted)
+        Text(text, Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), style = androidx.compose.ui.text.TextStyle(fontFamily = codeFontFamily, fontSize = 12.sp, lineHeight = 19.sp).withCodeSize(), color = Jarvis.colors.fgMuted)
     }
 }
 

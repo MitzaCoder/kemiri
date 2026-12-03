@@ -39,6 +39,7 @@ import io.github.mitzacoder.kemiri.features.tasks.taskDetailReferences
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import io.github.mitzacoder.kemiri.ui.theme.CodeFont
 import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
+import io.github.mitzacoder.kemiri.ui.theme.withCodeSize
 import org.commonmark.node.*
 import org.commonmark.parser.Parser
 import org.commonmark.ext.gfm.tables.*
@@ -355,7 +356,7 @@ internal fun literalCopyLabel(section: LiteralSection): String = "Copy ${section
 }
 
 private val codeStyle: TextStyle
-    @Composable get() = TextStyle(fontFamily = codeFontFamily,fontSize = 13.sp,lineHeight = 19.sp)
+    @Composable get() = TextStyle(fontFamily = codeFontFamily,fontSize = 13.sp,lineHeight = 19.sp).withCodeSize()
 
 /**
  * Wrapped code: a hanging indent, and a small muted arrow in the indent of every row that continues a line, so a soft

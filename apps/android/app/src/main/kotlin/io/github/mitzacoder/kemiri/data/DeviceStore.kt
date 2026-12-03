@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerialName
 
 enum class ThemePalette { Jarvis, Neutral }
 enum class ThemeMode { System, Light, Dark }
@@ -56,6 +57,8 @@ data class DeviceSettings(
     val codeWrap: String? = null,
     /** Code font ID, shared with web `aiki.code-font.v1`; invalid IDs resolve to Iosevka. */
     val codeFont: String = "iosevka",
+    @SerialName("aiki.code-size.v1") val codeSize: String = "auto",
+    @SerialName("aiki.terminal-size.v1") val terminalSize: String = "auto",
     /** Wrap source and diff lines independently of chat code blocks. */
     val codeViewWrap: Boolean = true,
     /** One independent open/closed preference per record row, across tasks on this device. */

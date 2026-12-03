@@ -185,6 +185,13 @@ class HarnessRepository(private val store: DeviceStore, private val authStore: D
         it.copy(codeWrap = null, codeViewWrap = true, timelineNewestFirst = true, mediaSeparate = false, taskRecordFolds = emptyMap())
     }
     internal suspend fun setCodeFont(font: io.github.mitzacoder.kemiri.ui.theme.CodeFont) = update { it.copy(codeFont = font.id) }
+    internal suspend fun setFontSize(kind: io.github.mitzacoder.kemiri.ui.theme.FontSizeKind, size: Int?) = update {
+        val stored = kind.parse(size?.toString())?.toString() ?: "auto"
+        when (kind) {
+            io.github.mitzacoder.kemiri.ui.theme.FontSizeKind.Code -> it.copy(codeSize = stored)
+            io.github.mitzacoder.kemiri.ui.theme.FontSizeKind.Terminal -> it.copy(terminalSize = stored)
+        }
+    }
     suspend fun setCodeWrap(stored: String) = update { it.copy(codeWrap = stored) }
     suspend fun setCodeViewWrap(wrap: Boolean) = update { it.copy(codeViewWrap = wrap) }
     suspend fun setTimelineNewestFirst(newestFirst: Boolean) = update { it.copy(timelineNewestFirst = newestFirst) }

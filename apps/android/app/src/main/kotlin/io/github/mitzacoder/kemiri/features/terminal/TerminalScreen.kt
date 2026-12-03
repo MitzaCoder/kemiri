@@ -70,6 +70,12 @@ fun TerminalScreen(backend: BackendSession, route: Destination.Terminal, onBack:
     val primary = MaterialTheme.colorScheme.primary
     val widthDp = screenWidthDp()
     val input = remember(context) { TerminalInput(context, widthDp) }
+    val fontPreference = io.github.mitzacoder.kemiri.ui.theme.LocalTerminalSize.current
+    val setFontSize = io.github.mitzacoder.kemiri.ui.theme.LocalSetTerminalSize.current
+    SideEffect {
+        input.onFontSizeChange = setFontSize
+        input.applyFontSizePreference(fontPreference, widthDp)
+    }
     val supported = connection.supports(HarnessFeature.TERMINAL)
     val ready = connection.status == ConnectionStatus.Ready
     val project = route.projectId?.let { id -> projects.firstOrNull { it.id == id } }

@@ -25,6 +25,10 @@ import io.github.mitzacoder.kemiri.navigation.LocalProjectMute
 import io.github.mitzacoder.kemiri.navigation.connectPayloadFromUri
 import io.github.mitzacoder.kemiri.ui.theme.HarnessTheme
 import io.github.mitzacoder.kemiri.ui.theme.CodeFont
+import io.github.mitzacoder.kemiri.ui.theme.FontSizeKind
+import io.github.mitzacoder.kemiri.ui.theme.LocalCodeSize
+import io.github.mitzacoder.kemiri.ui.theme.LocalTerminalSize
+import io.github.mitzacoder.kemiri.ui.theme.LocalSetTerminalSize
 import io.github.mitzacoder.kemiri.ui.theme.LocalCodeFont
 
 class PairingIntentState : ViewModel() {
@@ -63,6 +67,8 @@ class MainActivity : ComponentActivity() {
             val (palette, mode) = theme
             val wrapPreference by repository.collectSettings { it.codeWrap }
             val codeFont by repository.collectSettings { CodeFont.parse(it.codeFont) }
+            val codeSize by repository.collectSettings { FontSizeKind.Code.parse(it.codeSize) }
+            val terminalSize by repository.collectSettings { FontSizeKind.Terminal.parse(it.terminalSize) }
             val codeViewWrapPreference by repository.collectSettings { it.codeViewWrap }
             val dark = when (mode) {
                 ThemeMode.System -> isSystemInDarkTheme()
@@ -78,7 +84,8 @@ class MainActivity : ComponentActivity() {
                 val scope = rememberCoroutineScope()
                 val codeWrap = remember(wrapPreference) { CodeWrapChoice(wrapPreference) { stored -> scope.launch { repository.setCodeWrap(stored) } } }
                 val codeViewWrap = remember(codeViewWrapPreference) { CodeViewWrapChoice(codeViewWrapPreference) { wrap -> scope.launch { repository.setCodeViewWrap(wrap) } } }
-                CompositionLocalProvider(LocalCodeFont provides codeFont, LocalCodeViewWrap provides codeViewWrap, io.github.mitzacoder.kemiri.features.chat.LocalSharedFiles provides sharedFiles, LocalNotificationCenter provides notifications, LocalProjectMute provides projectMute, LocalCodeWrap provides codeWrap) {
+                CompositionLocalProvider(LocalCodeFont provides codeFont, LocalCodeSize provides codeSize, LocalTerminalSize provides terminalSize,
+                    LocalSetTerminalSize provides { size -> scope.launch { repository.setFontSize(FontSizeKind.Terminal, size) }; Unit }, LocalCodeViewWrap provides codeViewWrap, io.github.mitzacoder.kemiri.features.chat.LocalSharedFiles provides sharedFiles, LocalNotificationCenter provides notifications, LocalProjectMute provides projectMute, LocalCodeWrap provides codeWrap) {
                     if (mcpCallbackError) androidx.compose.material3.AlertDialog(
                         onDismissRequest = { mcpCallbackError = false },
                         title = { androidx.compose.material3.Text("Sign-in could not return") },

@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
+import io.github.mitzacoder.kemiri.ui.theme.withCodeSize
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,8 +31,9 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 
 internal val changeCodeStyle: TextStyle
     @Composable get() = TextStyle(fontFamily = codeFontFamily, fontSize = 12.sp, lineHeight = 19.sp,
-    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None))
-private val changeLineHeight = 19.dp
+    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)).withCodeSize()
+private val changeLineHeight: androidx.compose.ui.unit.Dp
+    @Composable get() = with(androidx.compose.ui.platform.LocalDensity.current) { changeCodeStyle.lineHeight.toDp() }
 
 @Composable internal fun highlightedChangeLines(lines: List<String>, path: String): List<AnnotatedString> {
     val assets = LocalContext.current.assets

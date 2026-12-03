@@ -9,7 +9,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.core.content.edit
 import androidx.core.net.toUri
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
@@ -18,6 +17,11 @@ import com.termux.view.TerminalViewClient
 private const val FONT_KEY = "font-sp"
 const val MIN_TERMINAL_FONT_SP = 8
 const val MAX_TERMINAL_FONT_SP = 24
+
+/** Retain a previously pinched size while the new setting is Automatic. */
+internal fun automaticTerminalFontSp(context: Context, widthDp: Int): Int =
+    context.getSharedPreferences(TERMINAL_TABS_PREFERENCES, Context.MODE_PRIVATE)
+        .getInt(FONT_KEY, defaultTerminalFontSp(widthDp)).coerceIn(MIN_TERMINAL_FONT_SP, MAX_TERMINAL_FONT_SP)
 
 /** The font size a screen starts at: smaller on a phone so a line is a useful width. */
 fun defaultTerminalFontSp(widthDp: Int): Int = if (widthDp < 600) 12 else 14
@@ -30,13 +34,14 @@ fun terminalFontPx(context: Context, sp: Int): Int =
  * keys act on, whether something is selected and the font size.
  */
 class TerminalInput(private val context: Context, widthDp: Int) {
-    private val preferences = context.getSharedPreferences(TERMINAL_TABS_PREFERENCES, Context.MODE_PRIVATE)
+    private var fontPreference: Int? = null
+    internal var onFontSizeChange: (Int) -> Unit = {}
 
     var modifiers by mutableStateOf(Modifiers())
         private set
     /** Text is being selected in the active view (long press): the Copy button works. */
     var selecting by mutableStateOf(false)
-    var fontSp by mutableIntStateOf(preferences.getInt(FONT_KEY, defaultTerminalFontSp(widthDp)).coerceIn(MIN_TERMINAL_FONT_SP, MAX_TERMINAL_FONT_SP))
+    var fontSp by mutableIntStateOf(automaticTerminalFontSp(context, widthDp))
         private set
 
     /** The session and view the key bar types into. */
@@ -67,11 +72,17 @@ class TerminalInput(private val context: Context, widthDp: Int) {
         return true
     }
 
+    internal fun applyFontSizePreference(preference: Int?, widthDp: Int) {
+        if (fontPreference == preference) return
+        fontPreference = preference
+        fontSp = preference ?: automaticTerminalFontSp(context, widthDp)
+    }
+
     /** Pinch: a step up or down in font size once the pinch is big enough. */
     fun scale(scale: Float): Float {
         if (scale in 0.9f..1.1f) return scale
-        fontSp = (fontSp + if (scale > 1f) 1 else -1).coerceIn(MIN_TERMINAL_FONT_SP, MAX_TERMINAL_FONT_SP)
-        preferences.edit { putInt(FONT_KEY, fontSp) }
+        fontSp = (fontSp + if (scale > 1f) 1 else -1).coerceIn(9, 22)
+        onFontSizeChange(fontSp)
         return 1f
     }
 
