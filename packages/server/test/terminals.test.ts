@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
 	TERMINAL_FRAME,
 	decodeTerminalFrame,
@@ -253,15 +253,44 @@ describe("terminals with a plain shell", () => {
 
 	test("detaches every terminal when the socket goes away", async () => {
 		const setup = await plainSetup();
+		const host = setup.server.terminals!;
 		const client = await connect(setup);
-		await open(client);
-		await open(client);
-		expect(setup.server.terminals!.attachedCount).toBe(2);
-		const pids = processesMentioning("--norc");
-		expect(pids.length).toBeGreaterThanOrEqual(2);
-		client.close();
-		await until(() => setup.server.terminals!.attachedCount === 0, "the terminals to detach");
-		await until(() => pids.every((pid) => !alive(pid)), "the shells to end");
+		const otherClient = await connect(setup);
+		// Capture the real attachments rather than scanning /proc for other users' shells.
+		const opened = spyOn(host, "open");
+		try {
+			await open(client);
+			await open(client);
+			await open(otherClient);
+			const attachments = await Promise.all(opened.mock.results.filter((result) => result.type === "return").map((result) => result.value));
+			expect(attachments).toHaveLength(3);
+			expect(host.attachedCount).toBe(3);
+			const ownedAttachments = attachments.slice(0, 2);
+			const otherAttachment = attachments[2]!;
+			// Subscribe before closing the socket. The real detach promise resolves only
+			// after the subprocess exits and the host removes the attachment.
+			const detachments = ownedAttachments.map((attachment) => {
+				const detached = Promise.withResolvers<void>();
+				const detach = attachment.detach.bind(attachment);
+				const spy = spyOn(attachment, "detach").mockImplementation(() => {
+					const completion = detach();
+					detached.resolve(completion);
+					return completion;
+				});
+				return { detached: detached.promise, spy };
+			});
+			try {
+				client.close();
+				await Promise.all(detachments.map(({ detached }) => detached));
+				expect(host.attachedCount).toBe(1);
+				for (const attachment of ownedAttachments) expect(alive(attachment.pid)).toBe(false);
+				expect(alive(otherAttachment.pid)).toBe(true);
+			} finally {
+				for (const { spy } of detachments) spy.mockRestore();
+			}
+		} finally {
+			opened.mockRestore();
+		}
 	});
 
 	test("a big output arrives whole while the client acks", async () => {

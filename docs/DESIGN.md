@@ -6401,6 +6401,8 @@ here and nothing depends on xterm.js.
   initialization: Zellij 0.45.1 can panic handling a probing client's disconnect before its session state exists.
   Startup output is held behind the `terminal.open` response. Early input waits for raw mode and the first screen
   clear, including an escape sequence split across PTY chunks; readiness does not depend on screen size or byte count.
+  The socket-close integration test captures its own real attachments and awaits their detach promises (which await
+  process exit), not a host-wide process-name scan or a polling loop. Another connection's shell must remain alive.
 - **Availability and installation.** The server finds zellij through `AIKI_ZELLIJ`, then `PATH`, then
   `~/.local/bin/zellij`. The PC and the T14 already have it on the service's PATH through
   `/home/user/.local/bin` (home-manager's `programs.zellij`), but that is an accident of the PATH line:
