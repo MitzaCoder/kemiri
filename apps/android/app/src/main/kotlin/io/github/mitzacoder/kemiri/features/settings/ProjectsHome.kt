@@ -104,18 +104,7 @@ fun ProjectsHome(repository: HarnessRepository, navigate: (Destination) -> Unit,
         } }
     }
     adding?.let { backend ->
-        var error by remember(backend) { mutableStateOf<String?>(null) }
-        AlertDialog(
-            onDismissRequest = { adding = null },
-            title = { Text("Add a project to ${backend.config.name}") },
-            text = {
-                Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ProjectDirectoryBrowser(backend, { adding = null; navigate(it) }) { error = it }
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                }
-            },
-            confirmButton = { TextButton(onClick = { adding = null }) { Text("Close") } },
-        )
+        ProjectDirectoryBrowser(backend, { adding = null; navigate(it) }, onDismiss = { adding = null })
     }
 }
 

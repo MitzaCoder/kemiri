@@ -13,9 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -240,18 +238,7 @@ private fun ColumnScope.ProjectsNav(repository: HarnessRepository, current: Dest
     if (!rail && versionBackend != null) SelfUpdateControls(versionBackend, compact = true)
     Spacer(Modifier.height(if (rail) 8.dp else 16.dp))
     adding?.let { backend ->
-        var error by remember(backend) { mutableStateOf<String?>(null) }
-        AlertDialog(
-            onDismissRequest = { adding = null },
-            title = { Text("Add a project to ${backend.config.name}") },
-            text = {
-                Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ProjectDirectoryBrowser(backend, { adding = null; navigate(it) }) { error = it }
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                }
-            },
-            confirmButton = { TextButton(onClick = { adding = null }) { Text("Close") } },
-        )
+        ProjectDirectoryBrowser(backend, { adding = null; navigate(it) }, onDismiss = { adding = null })
     }
 }
 

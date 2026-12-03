@@ -2045,6 +2045,13 @@ leftover.
   `indexedCount` counts indexed folders, `matchCount` counts matches before checking existence, `building` means
   repeat the query after a short wait, and `truncated` means the index reached its folder count limit. A superseded
   request settles with `cancelled: true` and no entries; apps must also ignore late answers to older queries.
+- Android uses a full-screen `ProjectDirectoryBrowser` from Projects Home and the projects drawer/sidebar. It opens
+  with a focused search field and warms the index, cancels the previous coroutine on query changes, and polls partial
+  answers while building. A lazy ranked list shows the name and home-relative parent with UTF-16 matches marked,
+  repo/project markers, tap to Use/Open, and a separate browse-into arrow. Empty input lists the current folder with
+  parent, Home, hidden-folder and Use/Open-this-folder actions. Absolute and `~` paths use completion if supported and
+  can be browsed or used directly. A backend without search filters the current listing only. Loading, index/result
+  limits, empty matches and retryable errors stay in the picker, not in the underlying drawer.
 - `folder-search.ts` owns one lazy worker thread per backend (`folder-search-worker.ts`, bundled in binary installs).
   It stores folder names and metadata only in memory, uses partial results on first build, keeps the old index during
   age-based refresh, and drops the worker after ten idle minutes. Opening after 30 seconds refreshes the tree; project
