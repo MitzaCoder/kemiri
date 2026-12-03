@@ -2061,7 +2061,8 @@ leftover.
   names, lowers the weight of parent and context letters, and yields highlight ranges. Folder ranking adds 12 for a
   repo, 10 beside an existing project, 5 in the browsed folder, subtracts 4 for an existing project and 2 per depth
   below the second. Ties prefer newer modification time, shallower depth, shorter name and then path. A bounded
-  ranked heap selects the first results; stale paths are skipped in favor of the next matches.
+  ranked heap selects the first results; stale paths are skipped in favor of the next matches. Scores are computed
+  without allocating highlight ranges for rejected candidates; ranges are materialized only for returned entries.
 - Reading: entries are sorted repos first, then by name; a repo has `.git` or `.jj` (`repoKind` "jj" wins when both,
   as in a colocated checkout). Each row shows its last-modified time, short and relative. The server caps a listing at
   500 folders; sorting and the filter run in the app (`lib/folder-picker.ts`).

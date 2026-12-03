@@ -1,7 +1,7 @@
 import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, relative, isAbsolute, sep } from "node:path";
 import type { DirectoryEntry, FolderSearchEntry } from "@kemiri/protocol";
-import { matchPath, pathQuery, searchablePath, type SearchablePath, type MatchRange } from "./path-search.ts";
+import { matchPath, scorePath, pathQuery, searchablePath, type SearchablePath } from "./path-search.ts";
 
 export const FOLDER_INDEX_LIMIT = 100_000;
 export const FOLDER_INDEX_DEPTH = 8;
@@ -117,20 +117,21 @@ export async function buildFolderIndex(index: FolderIndex, home: string, project
 	}
 }
 
-export type RankedFolder = { folder: IndexedFolder; score: number; ranges: MatchRange[]; projectId: string | undefined };
+export type RankedFolder = { folder: IndexedFolder; score: number; projectId: string | undefined };
 
 export function rankFolder(folder: IndexedFolder, words: string[], projects: ReadonlyMap<string, string>,
 	projectParents: ReadonlySet<string>, browsingPath?: string): RankedFolder | undefined {
-	const match = matchPath(folder, words);
-	if (!match) return undefined;
+	const matchScore = scorePath(folder, words);
+	if (matchScore === undefined) return undefined;
 	const projectId = projects.get(folder.canonical) ?? projects.get(folder.path);
 	const parent = folder.parent;
-	const score = match.score + (folder.isRepo ? 12 : 0) + (projectParents.has(parent) ? 10 : 0)
+	const score = matchScore + (folder.isRepo ? 12 : 0) + (projectParents.has(parent) ? 10 : 0)
 		+ (browsingPath === parent ? 5 : 0) - (projectId ? 4 : 0) - 2 * Math.max(0, folder.depth - 2);
-	return { folder, score, ranges: match.ranges, projectId };
+	return { folder, score, projectId };
 }
 
-function toSearchEntry({ folder, ranges, projectId }: RankedFolder): FolderSearchEntry {
+function toSearchEntry({ folder, projectId }: RankedFolder, words: string[]): FolderSearchEntry {
+	const ranges = matchPath(folder, words)!.ranges;
 	const { path, name, isRepo, repoKind, modifiedAt } = folder;
 	return { path, name, isRepo, ...(repoKind ? { repoKind } : {}), ...(modifiedAt ? { modifiedAt } : {}),
 		isProject: projectId !== undefined, ...(projectId ? { projectId } : {}), ranges };
@@ -205,7 +206,7 @@ export async function searchFolderIndex(index: FolderIndex, query: string, proje
 				try { return (await stat(folder.path)).isDirectory() && (await realpath(folder.path)) === folder.canonical; }
 				catch { return false; }
 			})) : batch.map(() => true);
-			for (const [j, match] of batch.entries()) if (valid[j] && entries.length < limit) entries.push(toSearchEntry(match));
+			for (const [j, match] of batch.entries()) if (valid[j] && entries.length < limit) entries.push(toSearchEntry(match, words));
 		}
 	}
 	if (cancelled()) return undefined;
