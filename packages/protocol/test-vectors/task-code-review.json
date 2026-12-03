@@ -1,0 +1,48 @@
+[
+  {
+    "review": {
+      "scope": {
+        "kind": "part",
+        "taskId": "T12",
+        "partId": "T13"
+      },
+      "verdict": "request-changes",
+      "versions": [
+        {
+          "changeKey": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "comments": [
+        {
+          "number": 1,
+          "state": "open",
+          "path": "src/hours.ts",
+          "side": "after",
+          "startLine": 14,
+          "endLine": 14,
+          "quotedText": "  saturday: '08:00–16:00',",
+          "contentHash": "cccccccccccccccccccccccccccccccccccccccc",
+          "intent": "Change",
+          "note": "Close at 15:00 instead.",
+          "replacement": "  saturday: '08:00–15:00',"
+        },
+        {
+          "number": 2,
+          "state": "open",
+          "path": "schedule.md",
+          "side": "before",
+          "startLine": 5,
+          "endLine": 6,
+          "quotedText": "  Friday\n  Saturday",
+          "contentHash": "dddddddddddddddddddddddddddddddddddddddd",
+          "note": "Confirm which days this applies to.",
+          "outdated": true
+        }
+      ],
+      "overall": "Check the public schedule too.",
+      "requestId": "sample-review"
+    },
+    "expected": "Code review (task T12, part T13)\n\nVerdict: Request changes\n\nVersions seen:\n- aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa @ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n\nComment 1. Change · src/hours.ts · after line 14\n>   saturday: '08:00–16:00',\n\nClose at 15:00 instead.\n\nSuggested edit:\n```diff\n--- a/src/hours.ts\n+++ b/src/hours.ts\n@@ -14,1 +14,1 @@\n-  saturday: '08:00–16:00',\n+  saturday: '08:00–15:00',\n```\n\nComment 2. Note · schedule.md · before lines 5–6 · Outdated\n>   Friday\n>   Saturday\n\nConfirm which days this applies to.\n\nOverall: Check the public schedule too."
+  }
+]

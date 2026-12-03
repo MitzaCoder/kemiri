@@ -1382,6 +1382,36 @@ export class ClientConnection {
 					else this.#respond({ type: request.type, id: request.id, ...await changes.file(request.source, request.path, request.changeSet, request.versions, request.commitHash) });
 					return;
 				}
+				case "code-review.get":
+				case "code-review.saveDraft":
+				case "code-review.setViewed":
+				case "code-review.submit": {
+					if (!this.#features.includes("task-code-review")) return this.#unknownRequest(request);
+					const { runtime } = await this.#manager.open(request.projectId);
+					if (request.type === "code-review.get") {
+						this.#respond({ type: request.type, id: request.id, ...await runtime.board.codeReview(request.scope) });
+					} else if (request.type === "code-review.saveDraft") {
+						this.#respond({ type: request.type, id: request.id, ...await runtime.board.saveReviewDraft(request.scope, request.expectedRevision, request.draft) });
+					} else if (request.type === "code-review.setViewed") {
+						this.#respond({ type: request.type, id: request.id, viewed: await runtime.board.setReviewViewed(request.scope, request.mark, request.viewed) });
+					} else {
+						const project = await this.#manager.requireProject(request.projectId);
+						if (project.coordinator.model === null) throw new ServerError("no_coordinator_model", "This project has no coordinator model. Set one with projects.configure.");
+						const target = await runtime.board.reviewTarget(request.scope);
+						const conversation = await runtime.threads.conversation(target.threadId);
+						if (!this.#authorized(0, request.id)) return;
+						if (this.#updateHolding?.()) throw new Error("Kemiri is restarting for an update. Try again after reconnecting.");
+						const result = await runtime.threads.submitOwnerRecorded(conversation, async tx => {
+							const { response, text } = await runtime.board.admitCodeReview(tx, { scope: request.scope, draftRevision: request.draftRevision, requestId: request.requestId, owner: target.owner, threadId: target.threadId });
+							return { result: response, ...(text === undefined ? {} : { draft: {
+								type: "input" as const, entry: { kind: OWNER_CHAT_ENTRY, ...(runtime.board.answers ? { data: { ownerQuestion: text, taskId: target.taskId, feedbackId: response.feedback.id } } : {}) },
+								content: withTaskReference(text, target.taskId, response.feedback.id), requestId: `task-code-review:${response.feedback.id}`, whenBusy: "steer" as const,
+							} }) };
+						});
+						this.#respond({ type: request.type, id: request.id, ...result });
+					}
+					return;
+				}
 				case "board.task.timeline": {
 					if (!this.#features.includes("task-links")) return this.#unknownRequest(request);
 					const timeline = await this.#manager.boardTaskTimeline(

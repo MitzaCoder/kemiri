@@ -3843,6 +3843,7 @@ data class OverviewGetRequest(
 
 @Serializable
 data class BoardTask(
+    val `codeReview`: TaskCodeReviewState? = null,
     val `partsDigest`: PartsDigest? = null,
     val `derivedNotDone`: List<BoardTaskDerivedNotDoneItem>? = null,
     val `requestId`: String? = null,
@@ -3916,7 +3917,8 @@ data class PartsDigestPartsItem(
     val `notDoneCount`: Long,
     val `closedAt`: String? = null,
     val `closedBy`: String? = null,
-    val `dropReason`: String? = null
+    val `dropReason`: String? = null,
+    val `codeReview`: TaskCodeReviewState? = null
 )
 
 @Serializable
@@ -4474,7 +4476,8 @@ data class BoardFeedback(
     val `state`: String,
     val `note`: String?,
     val `updatedAt`: String,
-    val `changes`: List<BoardFeedbackChange>
+    val `changes`: List<BoardFeedbackChange>,
+    val `codeReview`: TaskCodeReview? = null
 )
 
 @Serializable
@@ -4939,6 +4942,187 @@ data class BoardFeedbackSetResponse(
     @kotlinx.serialization.EncodeDefault val `type`: String = "board.feedback.set",
     val `id`: String,
     val `feedback`: BoardFeedback
+)
+
+@Serializable
+data class ReviewedChangeVersion(
+    val `changeKey`: String,
+    val `hash`: String
+)
+
+@Serializable
+data class TaskCodeReviewCommentDraft(
+    val `path`: String,
+    val `side`: String,
+    val `startLine`: Long,
+    val `endLine`: Long,
+    val `quotedText`: String,
+    val `contentHash`: String,
+    val `intent`: String? = null,
+    val `note`: String,
+    val `replacement`: String? = null,
+    val `outdated`: Boolean? = null
+)
+
+@Serializable
+data class TaskCodeReviewComment(
+    val `path`: String,
+    val `side`: String,
+    val `startLine`: Long,
+    val `endLine`: Long,
+    val `quotedText`: String,
+    val `contentHash`: String,
+    val `intent`: String? = null,
+    val `note`: String,
+    val `replacement`: String? = null,
+    val `outdated`: Boolean? = null,
+    val `number`: Long,
+    val `state`: String,
+    val `reply`: String? = null
+)
+
+@Serializable
+data class TaskCodeReviewCommentReply(
+    val `number`: Long,
+    val `reply`: String
+)
+
+@Serializable
+data class TaskCodeReviewDraft(
+    val `verdict`: String,
+    val `versions`: List<ReviewedChangeVersion>,
+    val `comments`: List<TaskCodeReviewCommentDraft>,
+    val `overall`: String
+)
+
+@Serializable
+data class TaskCodeReview(
+    val `verdict`: String,
+    val `versions`: List<ReviewedChangeVersion>,
+    val `comments`: List<TaskCodeReviewComment>,
+    val `overall`: String,
+    val `scope`: TaskCodeReviewScope,
+    val `requestId`: String
+)
+
+@Serializable(with = TaskCodeReviewScopeSerializer::class)
+sealed interface TaskCodeReviewScope { val `kind`: String }
+
+/** A TaskCodeReviewScope variant this build does not know, kept as it came. */
+data class UnknownTaskCodeReviewScope(override val raw: JsonObject) : TaskCodeReviewScope, UnknownVariant {
+    override val `kind`: String get() = raw["kind"]?.jsonPrimitive?.contentOrNull.orEmpty()
+}
+
+object TaskCodeReviewScopeSerializer : UnionSerializer<TaskCodeReviewScope>("TaskCodeReviewScope", "kind", mapOf(
+    "task" to TaskCodeReviewScopeTask.serializer(),
+    "part" to TaskCodeReviewScopePart.serializer(),
+), { it.`kind` }, ::UnknownTaskCodeReviewScope)
+
+@Serializable
+data class TaskCodeReviewScopeTask(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "task",
+    val `taskId`: String
+) : TaskCodeReviewScope
+
+@Serializable
+data class TaskCodeReviewScopePart(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "part",
+    val `taskId`: String,
+    val `partId`: String
+) : TaskCodeReviewScope
+
+@Serializable
+data class TaskCodeReviewState(
+    val `verdict`: String,
+    val `feedbackId`: String,
+    val `at`: String,
+    val `versionCount`: Long,
+    val `versions`: List<ReviewedChangeVersion>
+)
+
+@Serializable
+data class TaskCodeViewedMark(
+    val `path`: String,
+    val `contentHash`: String
+)
+
+@Serializable
+data class TaskCodeReviewDraftState(
+    val `draftRevision`: Long,
+    val `draft`: TaskCodeReviewDraft?
+)
+
+@Serializable
+data class CodeReviewGetRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "code-review.get",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `scope`: TaskCodeReviewScope
+)
+
+@Serializable
+data class CodeReviewGetResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "code-review.get",
+    val `id`: String,
+    val `scope`: TaskCodeReviewScope,
+    val `draftRevision`: Long,
+    val `draft`: TaskCodeReviewDraft?,
+    val `viewed`: List<TaskCodeViewedMark>,
+    val `reviews`: List<BoardFeedback>
+)
+
+@Serializable
+data class CodeReviewSaveDraftRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "code-review.saveDraft",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `scope`: TaskCodeReviewScope,
+    val `expectedRevision`: Long,
+    val `draft`: TaskCodeReviewDraft?
+)
+
+@Serializable
+data class CodeReviewSaveDraftResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "code-review.saveDraft",
+    val `id`: String,
+    val `draftRevision`: Long,
+    val `draft`: TaskCodeReviewDraft?
+)
+
+@Serializable
+data class CodeReviewSetViewedRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "code-review.setViewed",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `scope`: TaskCodeReviewScope,
+    val `mark`: TaskCodeViewedMark,
+    val `viewed`: Boolean
+)
+
+@Serializable
+data class CodeReviewSetViewedResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "code-review.setViewed",
+    val `id`: String,
+    val `viewed`: List<TaskCodeViewedMark>
+)
+
+@Serializable
+data class CodeReviewSubmitRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "code-review.submit",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `scope`: TaskCodeReviewScope,
+    val `draftRevision`: Long,
+    val `requestId`: String
+)
+
+@Serializable
+data class CodeReviewSubmitResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "code-review.submit",
+    val `id`: String,
+    val `feedback`: BoardFeedback,
+    val `draftRevision`: Long,
+    val `draft`: TaskCodeReviewDraft?
 )
 
 @Serializable

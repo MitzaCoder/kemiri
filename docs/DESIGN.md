@@ -3851,9 +3851,43 @@ Outdated and remain sendable with their original quote.
 
 A suggestion makes only the quoted range editable in the card. It sends a fenced unified patch,
 never writes a file. Code review Markdown is pinned in `packages/protocol/test-vectors/code-review.json`.
-Existing artifact-page review Markdown remains byte-for-byte compatible. Send uses a single idempotent
-`conversation.submit` with `whenBusy: steer` and `keepDraft: true`. Task feedback goes to the coordinator;
-standalone commits stay in their opening chat. Add to chat draft uses the same handoff as artifact review.
+Existing artifact-page review Markdown remains byte-for-byte compatible. The device-local review path sends a
+single idempotent `conversation.submit` with `whenBusy: steer` and `keepDraft: true`. Task feedback goes to the
+coordinator; standalone commits stay in their opening chat. Add to chat draft uses the same handoff as artifact review.
+
+The `task-code-review` capability adds a backend review record for task changes (T523). A scope is
+`{ kind: "task", taskId }` or `{ kind: "part", taskId, partId }`, with the latter verified against the request's
+parts. A part's review belongs to that part, not to its parent request. `code-review.get` returns the scope's
+shared draft, its revision, content-hash Viewed marks and structured review feedback, newest first.
+`code-review.saveDraft` replaces the draft at `expectedRevision` (null clears it); a stale different draft is a
+conflict, while an unchanged retry is harmless. The revision survives clearing, so a late save cannot overwrite
+a newer draft on another device. `code-review.setViewed` sets or removes an exact `{ path, contentHash }` mark.
+A stale unmark does not remove a newer content hash. Drafts keep the existing 40-comment and 96 KiB limits;
+Viewed marks keep the existing 500-mark and 256 KiB bounds. These private fields live in the task's existing
+version-one history document, with missing fields read as an empty draft at revision zero and no marks.
+Neither a draft nor a Viewed mark sends feedback or changes task status.
+
+`code-review.submit` admits the saved `draftRevision` with a client-chosen `requestId`. In one durable transaction
+it creates a feedback entry, clears that draft and admits an owner input to the task's coordinator, including a
+paused coordinator's normal owner-resume path. A retry finds the existing review and leaves any newer draft alone.
+The message has the usual task/feedback reference, verdict, supplied change keys and version hashes, explicit
+`Comment N` numbers, quoted lines and fenced suggested patches. Its new Markdown is pinned in
+`packages/protocol/test-vectors/task-code-review.json`; the old vector and submission path are unchanged.
+The reviewed version refs record the submitted snapshot, not a guarantee that it is the current tip. The review
+record keeps scope, verdict (`comment`, `approve`, `request-changes`), exact anchors and file hashes, and comments
+with immutable numbers, `open` or `resolved` state and optional reply. It is an optional field on existing feedback.
+Structured code reviews do not turn unrelated open board questions into question-clarification exchanges.
+
+Approve records code approval on the selected task or part, never closes it and never gates landing. Request
+changes goes through the coordinator, who routes it to a worker. Both leave task statuses alone. The latest
+non-comment verdict, feedback ID, time and reviewed versions are carried on the task and its part digest; clients
+can compare those versions with the current change set to distinguish an earlier approval from a current one.
+The latest decisive review is retained when older ordinary feedback is trimmed. The board tool's `feedback`
+action accepts `commentReplies: [{ number, reply }]`; each nonblank reply resolves its numbered comment. Partial
+replies can be recorded while handling; marking the feedback addressed requires a note and replies for all its
+comments. Bad or repeated numbers reject the entire update. Both board and history documents retain their old
+version and optional fields, so an older release can still read and use ordinary feedback. Existing web and Android
+review editors keep the legacy behavior until the new review surfaces adopt this capability.
 
 ### Code view: project-files-write
 

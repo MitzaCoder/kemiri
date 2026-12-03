@@ -59,6 +59,7 @@ export function digestPart(task: BoardTask, state: PartState, closedBy: BoardAut
 		...(task.settledAt ? { closedAt: task.settledAt } : {}),
 		...(closedBy === undefined ? {} : { closedBy }),
 		...(dropReason === undefined ? {} : { dropReason }),
+		...(task.codeReview === undefined ? {} : { codeReview: task.codeReview }),
 	};
 }
 

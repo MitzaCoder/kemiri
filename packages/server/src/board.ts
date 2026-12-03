@@ -27,6 +27,8 @@ import { reportTextWarnings, taskTextWarnings } from "./task-text-style.ts";
 import { countChatDetailTurn, detectMissingChatDetail, missingChatDetailLabel, type ChatDetailCounts } from "./task-chat-detail.ts";
 import { splitTaskReference } from "./queued-inputs.ts";
 import { OWNER_CHAT_ENTRY, FEEDBACK_QUESTION_CHECK_PREFIX } from "./wire.ts";
+import { MAX_TASK_REVIEW_COMMENTS, TaskCodeReviewCommentReplySchema, formatTaskCodeReview, type TaskCodeReview, type TaskCodeReviewScope, type TaskCodeReviewDraft, type TaskCodeReviewCommentReply, type TaskCodeViewedMark } from "@kemiri/protocol";
+import { codeReviewTask, codeReviewDraftState, codeReviewFromDraft, saveCodeReviewDraft, setTaskCodeViewed, reviewWithReplies, sameReviewScope, type TaskCodeReviewStorage } from "./task-code-review.ts";
 /**
  * The board: the coordinator's tasks, questions for the user and decisions, kept as a durable document on the
  * coordinator conversation (`aiki.board`) so it never has to be recalled from a summary. The contract is
@@ -258,7 +260,7 @@ export function normalizeBoard<T extends BoardState>(state: T): T {
 }
 
 /** A task's snapshots, kept outside the board document so its every rewrite stays small. One document per task. */
-export type TaskHistoryState = {
+export type TaskHistoryState = TaskCodeReviewStorage & {
 	snapshots: BoardTaskSnapshot[];
 	/** Snapshot keys already saved (a tool call's, a worker report's), so a rerun after a restart saves nothing twice. */
 	keys: string[];
@@ -821,7 +823,7 @@ function unknownFeedback(taskId: string, feedbackId: string): ServerError {
 export function recordFeedback(
 	state: BoardState,
 	history: TaskHistoryState,
-	input: { taskId: string; text: string; images: number; threadId: string; key: string; now: string },
+	input: { taskId: string; text: string; images: number; threadId: string; key: string; now: string; codeReview?: TaskCodeReview },
 ): BoardFeedback {
 	const task = state.tasks.find((candidate) => candidate.id === input.taskId);
 	if (task === undefined) throw unknownTask(input.taskId);
@@ -845,10 +847,12 @@ export function recordFeedback(
 		note: null,
 		updatedAt: input.now,
 		changes: [],
+		...(input.codeReview ? { codeReview: input.codeReview } : {}),
 	};
 	entries.push(entry);
+	if (input.codeReview && input.codeReview.verdict !== "comment") task.codeReview = { verdict: input.codeReview.verdict, feedbackId: entry.id, at: input.now, versionCount: input.codeReview.versions.length, versions: input.codeReview.versions };
 	for (const question of state.questions) {
-		if (question.taskId !== task.id || question.status !== "open" || question.kind === "warning" || question.mcpApproval || question.outsideModelApproval || question.usageDrainIncident) continue;
+		if (input.codeReview || question.taskId !== task.id || question.status !== "open" || question.kind === "warning" || question.mcpApproval || question.outsideModelApproval || question.usageDrainIncident) continue;
 		clarifyQuestion(state, {
 			questionId: question.id, expectedRevision: question.revision,
 			text: entry.text || (entry.images ? "Attached images" : "Task note"), now: input.now,
@@ -858,13 +862,15 @@ export function recordFeedback(
 	keys.push({ key: input.key, id: entry.id });
 	if (keys.length > KEPT_FEEDBACK_KEYS) keys.splice(0, keys.length - KEPT_FEEDBACK_KEYS);
 	if (entries.length > KEPT_FEEDBACK) {
-		const closed = entries.findIndex((candidate) => candidate.state === "addressed" || candidate.state === "dismissed");
-		entries.splice(closed < 0 ? 0 : closed, 1);
+		// Keep the latest decisive review referenced by the part digest, even if many notes arrive later.
+		const protectedReview = task.codeReview?.feedbackId;
+		const closed = entries.findIndex(candidate => candidate.id !== protectedReview && (candidate.state === "addressed" || candidate.state === "dismissed"));
+		entries.splice(closed < 0 ? entries.findIndex(candidate => candidate.id !== protectedReview) : closed, 1);
 	}
 	task.feedback = feedbackCounts(entries);
  activityTracking(state, task.id).feedback = entries.filter(f => f.state === "open").map(f => ({ id: f.id, at: f.at }));
 	state.updatedAt = input.now;
-	noteTaskFact(state, task.id, { actor: "user", kind: "feedback", reason: `${entry.id} received`, at: input.now });
+	noteTaskFact(state, task.id, { actor: "user", kind: "feedback", reason: `${entry.id} received`, at: input.now, ...(input.codeReview?.verdict === "approve" && !input.codeReview.comments.length && !input.codeReview.overall.trim() ? { sections: [] } : {}) });
 	bumpTimeline(history, task);
 	return plain(entry);
 }
@@ -876,7 +882,7 @@ export function recordFeedback(
 export function setFeedbackState(
 	state: BoardState,
 	history: TaskHistoryState,
-	input: { taskId: string; feedbackId: string; state: BoardFeedbackState; note: string | null; by: BoardWriter; now: string },
+	input: { taskId: string; feedbackId: string; state: BoardFeedbackState; note: string | null; by: BoardWriter; now: string; commentReplies?: TaskCodeReviewCommentReply[] },
 ): { feedback: BoardFeedback; changed: boolean; before: BoardFeedbackState } {
 	const task = state.tasks.find((candidate) => candidate.id === input.taskId);
 	if (task === undefined) throw unknownTask(input.taskId);
@@ -891,10 +897,16 @@ export function setFeedbackState(
 			state.clarificationReminders?.[question.id]?.feedbackIds?.includes(entry.id));
 		if (pending.length) throw new ServerError("board_conflict", `${entry.id} is still waiting on ${pending.map(question => `${question.id} (r${question.revision})`).join(", ")}. Confirm it with reply_question, revise it with revisedText, or answer or withdraw it with resolve_question first.`);
 	}
+	const nextReview = reviewWithReplies(entry.codeReview, input.commentReplies);
+	if (input.state === "addressed" && nextReview?.comments.some(comment => comment.state !== "resolved" || !comment.reply?.trim())) {
+		throw new ServerError("bad_request", `Resolve every code review comment with a reply before marking ${entry.id} addressed.`);
+	}
+	const repliesChanged = nextReview !== entry.codeReview;
 	const before = entry.state;
 	// Leaving a state without saying why must not keep the old reason: a note belongs to the change that wrote it.
 	const nextNote = note ?? (input.state === entry.state ? entry.note : null);
-	if (input.state === entry.state && nextNote === entry.note) return { feedback: plain(entry), changed: false, before };
+	if (input.state === entry.state && nextNote === entry.note && !repliesChanged) return { feedback: plain(entry), changed: false, before };
+	if (repliesChanged && nextReview) entry.codeReview = nextReview;
 	entry.state = input.state;
 	entry.note = nextNote;
 	entry.updatedAt = input.now;
@@ -2493,6 +2505,7 @@ export function describeTask(task: BoardTask): string {
 	if ((task.related ?? []).length > 0) parts.push(`related ${(task.related ?? []).join(",")}`);
 	if (task.blockedBy.length > 0) parts.push(`after ${task.blockedBy.join(",")}`);
 	if ((task.blocks ?? []).length > 0) parts.push(`blocks ${(task.blocks ?? []).join(",")}`);
+	if (task.codeReview) parts.push(`${task.codeReview.verdict === "approve" ? "code approved by the owner" : "code review requested changes"} (${task.codeReview.feedbackId}; reviewed ${task.codeReview.at})`);
 	const waiting = (task.feedback?.open ?? 0) + (task.feedback?.handling ?? 0);
 	if (waiting > 0) parts.push(`${waiting} open feedback`);
 	if (task.waiting !== undefined) parts.push(`waiting for: ${task.waiting.note}; since ${task.waiting.since}${task.waiting.until === undefined ? "" : `; until ${task.waiting.until}`}`);
@@ -2555,7 +2568,8 @@ function describeLinks(task: BoardTask, board: Board): string[] {
 function feedbackLine(entry: BoardFeedback): string {
 	const images = entry.images === undefined ? "" : ` (+${entry.images} image${entry.images === 1 ? "" : "s"})`;
 	const note = entry.note === null ? "" : ` -> ${clip(entry.note, 200)}`;
-	return `${entry.id} [${entry.state}] ${entry.at}${entry.threadId === "main" ? "" : ` in ${entry.threadId}`}: ${clip(entry.text, 600)}${images}${note}`;
+	const review = entry.codeReview?.comments.map(comment => `  Comment ${comment.number} [${comment.state}] ${clip(comment.path.replace(/[\r\n\t]/g, " "), 200)}:${comment.startLine}: ${clip(comment.note || comment.intent || "Suggested edit", 200)}${comment.reply ? ` → ${clip(comment.reply, 200)}` : ""}`).join("\n");
+	return `${entry.id} [${entry.state}] ${entry.at}${entry.threadId === "main" ? "" : ` in ${entry.threadId}`}: ${clip(entry.text, 600)}${images}${note}${review ? `\n${review}` : ""}`;
 }
 
 /** What `show_task` adds to a task: its feedback entries and its timeline. */
@@ -3107,6 +3121,58 @@ export class BoardService {
 		return plain({ ...buildTimeline({ id: taskId }, state, history as TaskHistoryState | undefined, kinds), ...(grouped ? { groups: buildTimelineGroups({ id: taskId }, state, history as TaskHistoryState | undefined, kinds), timelineRevision: state.tasks.find(task => task.id === taskId)?.timelineRevision ?? 0 } : {}) });
 	}
 
+	/** One shared draft and set of content-hash marks per task. Review history stays on its feedback entries. */
+	async codeReview(scope: TaskCodeReviewScope) {
+		const state = await this.state();
+		const task = codeReviewTask(state.tasks, scope);
+		const history = await this.#options.harness.snapshot(TaskHistoryDoc, this.#mainId, task.id, BACKGROUND_CONTEXT) as TaskHistoryState | undefined;
+		return plain({ scope, ...codeReviewDraftState(history), viewed: history?.codeViewed ?? [], reviews: (history?.feedback ?? []).filter(entry => entry.codeReview !== undefined).slice().reverse() });
+	}
+
+	async saveReviewDraft(scope: TaskCodeReviewScope, expectedRevision: number, draft: TaskCodeReviewDraft | null) {
+		return this.#options.harness.commit(async tx => {
+			const state = await openBoard(tx, this.#mainId);
+			const task = codeReviewTask(state.tasks, scope);
+			const history = await tx.doc(TaskHistoryDoc, this.#mainId, task.id, null) as TaskHistoryState;
+			return plain(saveCodeReviewDraft(history, expectedRevision, draft));
+		}, BACKGROUND_CONTEXT);
+	}
+
+	async setReviewViewed(scope: TaskCodeReviewScope, mark: TaskCodeViewedMark, viewed: boolean) {
+		return this.#options.harness.commit(async tx => {
+			const state = await openBoard(tx, this.#mainId);
+			const task = codeReviewTask(state.tasks, scope);
+			const history = await tx.doc(TaskHistoryDoc, this.#mainId, task.id, null) as TaskHistoryState;
+			return plain(setTaskCodeViewed(history, mark, viewed));
+		}, BACKGROUND_CONTEXT);
+	}
+
+	async reviewTarget(scope: TaskCodeReviewScope) {
+		const task = codeReviewTask((await this.state()).tasks, scope);
+		const owner = task.ownerThreadId ?? null;
+		return { taskId: task.id, owner, threadId: await this.routeCoordinator(owner) };
+	}
+
+	/** Called in the same durable transaction that admits the coordinator's input. */
+	async admitCodeReview(tx: Tx, input: { scope: TaskCodeReviewScope; draftRevision: number; requestId: string; owner: string | null; threadId: string }) {
+		const state = await openBoard(tx, this.#mainId);
+		const task = codeReviewTask(state.tasks, input.scope);
+		const history = await openTaskHistory(tx, this.#mainId, task.id);
+		const previous = history.feedback?.find(entry => entry.codeReview?.requestId === input.requestId);
+		if (previous) {
+			if (!sameReviewScope(previous.codeReview!.scope, input.scope)) throw new ServerError("board_conflict", "This request ID belongs to a different code review");
+			return { response: plain({ feedback: previous, ...codeReviewDraftState(history) }), text: undefined };
+		}
+		if ((task.ownerThreadId ?? null) !== input.owner) throw new ServerError("board_conflict", "The task's coordinator changed; send the review again");
+		const review = codeReviewFromDraft(history, input.scope, input.draftRevision, input.requestId);
+		const text = formatTaskCodeReview(review);
+		const feedback = recordFeedback(state, history, { taskId: task.id, text, images: 0, threadId: input.threadId,
+			key: `task-code-review:${input.requestId}`, now: this.#iso(), codeReview: review });
+		if (feedback.codeReview?.requestId !== input.requestId) throw new ServerError("board_conflict", "This request ID belongs to a different feedback entry");
+		history.codeReviewDraft = { draftRevision: input.draftRevision + 1, draft: null };
+		return { response: plain({ feedback, ...history.codeReviewDraft }), text };
+	}
+
 	/**
 	 * Record a user's message about a task as an open feedback entry. `requestId` is the message's, so a re-sent message
 	 * finds its entry. Returns the entry; the caller puts its ID in the message's task reference.
@@ -3160,7 +3226,7 @@ export class BoardService {
 	/** A coordinator sets a feedback entry inside its tool call's own commit. */
 	async setFeedbackFor(
 		commit: <R>(change: (tx: Tx) => Promise<R>) => Promise<R>,
-		input: { taskId: string; feedbackId: string; state: BoardFeedbackState; note: string | null },
+		input: { taskId: string; feedbackId: string; state: BoardFeedbackState; note: string | null; commentReplies?: TaskCodeReviewCommentReply[] },
 		by: BoardWriter,
 	): Promise<BoardFeedback> {
 		const now = this.#iso();
@@ -4803,6 +4869,7 @@ const boardToolParameters = (answers: boolean, workingAnswers: boolean) => Type.
 		})),
 	),
 	note: Type.Optional(Type.String({ description: "feedback: what is being done, or for addressed the full answer or what changed. Write it here, not in chat. Use whole sentences, one fact per line; keep every step and answer complete and leave revision IDs to the record." })),
+	commentReplies: Type.Optional(Type.Array(TaskCodeReviewCommentReplySchema, { maxItems: MAX_TASK_REVIEW_COMMENTS, description: "feedback: for a code review, reply to each numbered comment. A nonblank reply resolves that comment. Addressed requires every comment resolved." })),
 });
 
 type BoardToolArguments = Static<ReturnType<typeof boardToolParameters>> & { answerId?: string; fromAnswer?: string };
@@ -5129,8 +5196,8 @@ function createBoardExtension(service: BoardService): Extension {
 							return toolText("Only the user dismisses feedback. Set it to handling, addressed or open.", { isError: true });
 						}
 						const entry = await service.setFeedbackFor(
-							countTaskWrite(id, [input.note], input.note?.trim() ? { feedbackId } : undefined),
-							{ taskId: id, feedbackId, state: feedbackState, note: input.note ?? null },
+							countTaskWrite(id, [input.note, ...(input.commentReplies ?? []).map(reply => reply.reply)], input.note?.trim() || input.commentReplies?.some(reply => reply.reply.trim()) ? { feedbackId } : undefined),
+							{ taskId: id, feedbackId, state: feedbackState, note: input.note ?? null, commentReplies: input.commentReplies },
 							writer,
 						);
 						const chatWarning = pointsAtChat(input.note) ? CHAT_POINTER_WARNING : "";

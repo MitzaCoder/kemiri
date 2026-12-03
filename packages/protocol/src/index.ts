@@ -36,6 +36,7 @@ import {
 	ChangeSourceSchema, ChangeRequestSourceSchema, ChangeCommitSchema, ChangedFileSchema, ChangeFileSideSchema,
 	ChangesListRequestSchema, ChangesListResponseSchema, ChangesFileRequestSchema, ChangesFileResponseSchema,
 } from "./project-changes.ts";
+import { TaskCodeReviewScopeSchema, TaskCodeReviewVerdictSchema, ReviewedChangeVersionSchema, TaskCodeReviewCommentDraftSchema, TaskCodeReviewCommentSchema, TaskCodeReviewCommentReplySchema, TaskCodeReviewDraftSchema, TaskCodeReviewSchema, TaskCodeReviewStateSchema, TaskCodeViewedMarkSchema, TaskCodeReviewDraftStateSchema } from "./task-code-review.ts";
 export * from "./user-settings.ts";
 export * from "./subscription-value.ts";
 export type { UsageWindowForecast, UsageDrainSpender } from "./subscription-usage.ts";
@@ -689,6 +690,14 @@ import {
 	BoardTaskTimelineRequestSchema,
 	type BoardFeedbackSetRequest,
 	BoardFeedbackSetRequestSchema,
+	CodeReviewGetRequestSchema,
+	CodeReviewSaveDraftRequestSchema,
+	CodeReviewSetViewedRequestSchema,
+	CodeReviewSubmitRequestSchema,
+	CodeReviewGetResponseSchema,
+	CodeReviewSaveDraftResponseSchema,
+	CodeReviewSetViewedResponseSchema,
+	CodeReviewSubmitResponseSchema,
 	type BoardTaskTimelineResponse,
 	BoardTaskTimelineResponseSchema,
 	type BoardFeedbackSetResponse,
@@ -1054,6 +1063,10 @@ export const ClientMessageSchema = Type.Union([
 	BoardTaskTimelineRequestSchema,
 	ChangesListRequestSchema,
 	ChangesFileRequestSchema,
+	CodeReviewGetRequestSchema,
+	CodeReviewSaveDraftRequestSchema,
+	CodeReviewSetViewedRequestSchema,
+	CodeReviewSubmitRequestSchema,
 	FilesListRequestSchema,
 	FilesSearchRequestSchema,
 	FilesReadRequestSchema,
@@ -1220,6 +1233,10 @@ export const ResponseSchema = Type.Union([
 	BoardTaskTimelineResponseSchema,
 	ChangesListResponseSchema,
 	ChangesFileResponseSchema,
+	CodeReviewGetResponseSchema,
+	CodeReviewSaveDraftResponseSchema,
+	CodeReviewSetViewedResponseSchema,
+	CodeReviewSubmitResponseSchema,
 	FilesListResponseSchema,
 	FilesSearchResponseSchema,
 	FilesReadResponseSchema,
@@ -1796,6 +1813,25 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	ChangesFileRequest: ChangesFileRequestSchema,
 	ChangesFileResponse: ChangesFileResponseSchema,
 	BoardFeedbackSetResponse: BoardFeedbackSetResponseSchema,
+	TaskCodeReviewScope: TaskCodeReviewScopeSchema,
+	TaskCodeReviewVerdict: TaskCodeReviewVerdictSchema,
+	ReviewedChangeVersion: ReviewedChangeVersionSchema,
+	TaskCodeReviewCommentDraft: TaskCodeReviewCommentDraftSchema,
+	TaskCodeReviewComment: TaskCodeReviewCommentSchema,
+	TaskCodeReviewCommentReply: TaskCodeReviewCommentReplySchema,
+	TaskCodeReviewDraft: TaskCodeReviewDraftSchema,
+	TaskCodeReview: TaskCodeReviewSchema,
+	TaskCodeReviewState: TaskCodeReviewStateSchema,
+	TaskCodeViewedMark: TaskCodeViewedMarkSchema,
+	TaskCodeReviewDraftState: TaskCodeReviewDraftStateSchema,
+	CodeReviewGetRequest: CodeReviewGetRequestSchema,
+	CodeReviewGetResponse: CodeReviewGetResponseSchema,
+	CodeReviewSaveDraftRequest: CodeReviewSaveDraftRequestSchema,
+	CodeReviewSaveDraftResponse: CodeReviewSaveDraftResponseSchema,
+	CodeReviewSetViewedRequest: CodeReviewSetViewedRequestSchema,
+	CodeReviewSetViewedResponse: CodeReviewSetViewedResponseSchema,
+	CodeReviewSubmitRequest: CodeReviewSubmitRequestSchema,
+	CodeReviewSubmitResponse: CodeReviewSubmitResponseSchema,
 	NotificationKind: NotificationKindSchema,
 	NotificationPreferences: NotificationPreferencesSchema,
 	PushSubscription: PushSubscriptionSchema,
@@ -2302,6 +2338,8 @@ export { ThreadStateSchema, threadState, backgroundJobCounts, type ThreadState }
 export { liveCounterLabels, livePlanProgress, LIVE_PLAN_MIN_STEPS, LIVE_PLAN_MAX_STEPS, LIVE_PLAN_STEP_MAX_CHARS, BoardLivePlanStatusSchema, BoardLivePlanStepSchema };
 
 export * from "./project-changes.ts";
+export * from "./task-code-review.ts";
+export { type CodeReviewGetRequest, CodeReviewGetRequestSchema, type CodeReviewGetResponse, CodeReviewGetResponseSchema, type CodeReviewSaveDraftRequest, CodeReviewSaveDraftRequestSchema, type CodeReviewSaveDraftResponse, CodeReviewSaveDraftResponseSchema, type CodeReviewSetViewedRequest, CodeReviewSetViewedRequestSchema, type CodeReviewSetViewedResponse, CodeReviewSetViewedResponseSchema, type CodeReviewSubmitRequest, CodeReviewSubmitRequestSchema, type CodeReviewSubmitResponse, CodeReviewSubmitResponseSchema } from "./board.ts";
 
 export * from "./project-files.ts";
 export * from "./search-fuzzy.ts";

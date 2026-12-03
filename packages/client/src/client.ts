@@ -1293,6 +1293,26 @@ export class HarnessClient {
 		return file;
 	}
 
+	/** Shared review state on a task or one of a request's parts. Requires `task-code-review`. */
+	async getCodeReview(projectId: string, scope: import("@kemiri/protocol").TaskCodeReviewScope): Promise<Omit<import("@kemiri/protocol").CodeReviewGetResponse, "type" | "id">> {
+		const { type: _, id: __, ...review } = await this.#call<import("@kemiri/protocol").CodeReviewGetResponse>({ type: "code-review.get", projectId, scope });
+		return review;
+	}
+
+	async saveCodeReviewDraft(projectId: string, scope: import("@kemiri/protocol").TaskCodeReviewScope, expectedRevision: number, draft: import("@kemiri/protocol").TaskCodeReviewDraft | null): Promise<Omit<import("@kemiri/protocol").CodeReviewSaveDraftResponse, "type" | "id">> {
+		const { type: _, id: __, ...saved } = await this.#call<import("@kemiri/protocol").CodeReviewSaveDraftResponse>({ type: "code-review.saveDraft", projectId, scope, expectedRevision, draft });
+		return saved;
+	}
+
+	async setCodeViewed(projectId: string, scope: import("@kemiri/protocol").TaskCodeReviewScope, mark: import("@kemiri/protocol").TaskCodeViewedMark, viewed: boolean): Promise<import("@kemiri/protocol").TaskCodeViewedMark[]> {
+		return (await this.#call<import("@kemiri/protocol").CodeReviewSetViewedResponse>({ type: "code-review.setViewed", projectId, scope, mark, viewed })).viewed;
+	}
+
+	async submitCodeReview(projectId: string, scope: import("@kemiri/protocol").TaskCodeReviewScope, draftRevision: number, requestId: string): Promise<Omit<import("@kemiri/protocol").CodeReviewSubmitResponse, "type" | "id">> {
+		const { type: _, id: __, ...submitted } = await this.#call<import("@kemiri/protocol").CodeReviewSubmitResponse>({ type: "code-review.submit", projectId, scope, draftRevision, requestId });
+		return submitted;
+	}
+
 	/** Set a feedback entry's state: the user dismisses or reopens it. Answers the entry as stored. Needs `task-links`. */
 	async setFeedbackState(
 		projectId: string,

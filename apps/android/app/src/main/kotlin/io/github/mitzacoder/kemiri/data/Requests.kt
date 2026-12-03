@@ -504,6 +504,22 @@ suspend fun HarnessClient.request(value: ChangesFileRequest, explicitNulls: Set<
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(ChangesFileRequest.serializer(), value).jsonObject, explicitNulls), ChangesFileResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: CodeReviewGetRequest, explicitNulls: Set<String> = emptySet()): CodeReviewGetResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(CodeReviewGetRequest.serializer(), value).jsonObject, explicitNulls), CodeReviewGetResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: CodeReviewSaveDraftRequest, explicitNulls: Set<String> = emptySet()): CodeReviewSaveDraftResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(CodeReviewSaveDraftRequest.serializer(), value).jsonObject, explicitNulls), CodeReviewSaveDraftResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: CodeReviewSetViewedRequest, explicitNulls: Set<String> = emptySet()): CodeReviewSetViewedResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(CodeReviewSetViewedRequest.serializer(), value).jsonObject, explicitNulls), CodeReviewSetViewedResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: CodeReviewSubmitRequest, explicitNulls: Set<String> = emptySet()): CodeReviewSubmitResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(CodeReviewSubmitRequest.serializer(), value).jsonObject, explicitNulls), CodeReviewSubmitResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: NotificationsConfigRequest, explicitNulls: Set<String> = emptySet()): NotificationsConfigResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(NotificationsConfigRequest.serializer(), value).jsonObject, explicitNulls), NotificationsConfigResponse.serializer()
 )

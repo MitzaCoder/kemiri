@@ -504,6 +504,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			(feature !== "code-sources" || (projectFiles !== undefined && (options.features ?? HARNESS_FEATURES).includes("project-files"))) &&
 			(feature !== "project-files-write" || (projectFiles !== undefined && (options.features ?? HARNESS_FEATURES).includes("project-files"))) &&
 			(feature !== "task-change-sets" || (options.features ?? HARNESS_FEATURES).includes("project-changes")) &&
+			(feature !== "task-code-review" || (options.features ?? HARNESS_FEATURES).includes("task-links")) &&
 			(feature !== "project-changes-working" || (projectFiles !== undefined && (options.features ?? HARNESS_FEATURES).includes("project-changes"))) &&
    (feature !== "task-live-watcher" || (options.features ?? HARNESS_FEATURES).includes("task-live")) &&
 			(feature !== "fcm-relay-v1" || (relayEndpoint !== undefined &&

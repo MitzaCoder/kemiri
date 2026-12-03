@@ -1613,20 +1613,39 @@ export class ThreadService {
 			const requestId = draft.requestId;
 			const existing = requestId ? await tx.submissionByRequest(conversation.id, requestId) : undefined;
 			if (existing) return existing.id;
-			if (record.held) {
-				const items = record.heldInputs ?? [];
-				const queued = heldText(items);
-				const peerData = heldPeerData(items, draft.content);
-				this.#clearHold(record);
-				await this.#rosterNote(tx, place.threadId, conversation.id, record.title, "resumed");
-				if (queued) return conversation.submit(tx, { ...draft, ...(peerData && draft.entry ? { entry: { ...draft.entry, data: { ...(draft.entry.data as object | undefined), ...peerData } } } : {}), whenBusy: "followUp", content: typeof draft.content === "string"
-					? typeof queued === "string" ? `${draft.content}\n\n${queued}` : [{ type: "text", text: draft.content }, ...queued]
-					: [...draft.content, ...(typeof queued === "string" ? [{ type: "text" as const, text: queued }] : queued)] });
-			}
-			return conversation.submit(tx, draft);
+			return this.#submitOwnerIn(tx, conversation, draft, place.threadId, record);
 		}, BACKGROUND_CONTEXT);
 		this.#options.harness.resume();
 		return (await this.#options.harness.submission(id, BACKGROUND_CONTEXT))!;
+	}
+
+	/** Prepare a durable owner record and its input in one commit. A replay can return the record without a new input. */
+	async submitOwnerRecorded<T>(conversation: Conversation, prepare: (tx: Tx) => Promise<{ result: T; draft?: InputSubmissionDraft }>): Promise<T> {
+		const place = this.coordinators.placeOf(conversation.id);
+		const threadId = place?.kind === "coordinator" && place.threadId !== MAIN_THREAD_ID ? place.threadId : undefined;
+		if (threadId) await this.revive(threadId);
+		const result = await this.#options.harness.commit(async tx => {
+			const record = threadId ? (await tx.doc(ThreadsDoc, this.#mainId)).threads[threadId] : undefined;
+			const prepared = await prepare(tx);
+			if (prepared.draft) await this.#submitOwnerIn(tx, conversation, prepared.draft, threadId, record);
+			return prepared.result;
+		}, BACKGROUND_CONTEXT);
+		this.#options.harness.resume();
+		return result;
+	}
+
+	async #submitOwnerIn(tx: Tx, conversation: Conversation, draft: InputSubmissionDraft, threadId: string | undefined, record: StoredThreadRecord | undefined) {
+		if (record?.held && threadId) {
+			const items = record.heldInputs ?? [];
+			const queued = heldText(items);
+			const peerData = heldPeerData(items, draft.content);
+			this.#clearHold(record);
+			await this.#rosterNote(tx, threadId, conversation.id, record.title, "resumed");
+			if (queued) return conversation.submit(tx, { ...draft, ...(peerData && draft.entry ? { entry: { ...draft.entry, data: { ...(draft.entry.data as object | undefined), ...peerData } } } : {}), whenBusy: "followUp", content: typeof draft.content === "string"
+				? typeof queued === "string" ? `${draft.content}\n\n${queued}` : [{ type: "text", text: draft.content }, ...queued]
+				: [...draft.content, ...(typeof queued === "string" ? [{ type: "text" as const, text: queued }] : queued)] });
+		}
+		return conversation.submit(tx, draft);
 	}
 
 	#clearHold(record: StoredThreadRecord): void {

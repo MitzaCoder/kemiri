@@ -26,6 +26,7 @@
  */
 import { type Static, type TSchema, Type } from "typebox";
 import { ProjectIdSchema, RequestIdSchema } from "./common.ts";
+import { MAX_TASK_VIEWED_MARKS, TaskCodeReviewSchema, TaskCodeReviewStateSchema, TaskCodeReviewDraftSchema, TaskCodeReviewDraftStateSchema, TaskCodeReviewScopeSchema, TaskCodeViewedMarkSchema } from "./task-code-review.ts";
 
 /** How the harness marks the board changes it posts to the coordinator: `[board]` followed by what changed. */
 export const BOARD_PREFIX = "[board]";
@@ -229,6 +230,7 @@ export const BoardFeedbackSchema = Type.Object({
 	note: Type.Union([Type.String(), Type.Null()], { description: "What the last change said, e.g. what addressed it." }),
 	updatedAt: Type.String(),
 	changes: Type.Array(BoardFeedbackChangeSchema, { description: "Every state change, oldest first." }),
+	codeReview: Type.Optional(TaskCodeReviewSchema),
 });
 export type BoardFeedback = Static<typeof BoardFeedbackSchema>;
 
@@ -381,6 +383,7 @@ const PartDigestSchema = Type.Object({
  closedAt: Type.Optional(Type.String()),
  closedBy: Type.Optional(BoardAuthorSchema),
  dropReason: Type.Optional(Type.String()),
+ codeReview: Type.Optional(TaskCodeReviewStateSchema),
 });
 
 export const PartsDigestSchema = Type.Object({
@@ -393,6 +396,7 @@ export const PartsDigestSchema = Type.Object({
 export type PartsDigest = Static<typeof PartsDigestSchema>;
 
 export const BoardTaskSchema = Type.Object({
+ codeReview: Type.Optional(TaskCodeReviewStateSchema),
  partsDigest: Type.Optional(PartsDigestSchema),
  derivedNotDone: Type.Optional(Type.Array(Type.Object({ partId: Type.String(), text: Type.String() }), {
   description: "request-digest: read-time Not done lines. Append to the request report for display; never write them back.",
@@ -737,6 +741,41 @@ export const BoardTaskTimelineRequestSchema = Type.Object({
 	delivery: Type.Optional(Type.Boolean({ description: "Request the change ledger and deploy outcome with task-delivery." })),
 });
 export type BoardTaskTimelineRequest = Static<typeof BoardTaskTimelineRequestSchema>;
+
+const codeReviewRequest = { id: RequestIdSchema, projectId: ProjectIdSchema, scope: TaskCodeReviewScopeSchema };
+export const CodeReviewGetRequestSchema = Type.Object({ type: Type.Literal("code-review.get"), ...codeReviewRequest });
+export type CodeReviewGetRequest = Static<typeof CodeReviewGetRequestSchema>;
+export const CodeReviewSaveDraftRequestSchema = Type.Object({
+ type: Type.Literal("code-review.saveDraft"), ...codeReviewRequest,
+ expectedRevision: Type.Integer({ minimum: 0 }), draft: Type.Union([TaskCodeReviewDraftSchema, Type.Null()]),
+});
+export type CodeReviewSaveDraftRequest = Static<typeof CodeReviewSaveDraftRequestSchema>;
+export const CodeReviewSetViewedRequestSchema = Type.Object({
+ type: Type.Literal("code-review.setViewed"), ...codeReviewRequest, mark: TaskCodeViewedMarkSchema, viewed: Type.Boolean(),
+});
+export type CodeReviewSetViewedRequest = Static<typeof CodeReviewSetViewedRequestSchema>;
+export const CodeReviewSubmitRequestSchema = Type.Object({
+ type: Type.Literal("code-review.submit"), ...codeReviewRequest,
+ draftRevision: Type.Integer({ minimum: 1 }), requestId: Type.String({ minLength: 1, maxLength: 256 }),
+});
+export type CodeReviewSubmitRequest = Static<typeof CodeReviewSubmitRequestSchema>;
+const viewedMarks = Type.Array(TaskCodeViewedMarkSchema, { maxItems: MAX_TASK_VIEWED_MARKS });
+export const CodeReviewGetResponseSchema = Type.Object({
+ type: Type.Literal("code-review.get"), id: RequestIdSchema, scope: TaskCodeReviewScopeSchema,
+ ...TaskCodeReviewDraftStateSchema.properties, viewed: viewedMarks,
+ reviews: Type.Array(BoardFeedbackSchema, { description: "Structured reviews on this scope's task, newest first." }),
+});
+export type CodeReviewGetResponse = Static<typeof CodeReviewGetResponseSchema>;
+export const CodeReviewSaveDraftResponseSchema = Type.Object({
+ type: Type.Literal("code-review.saveDraft"), id: RequestIdSchema, ...TaskCodeReviewDraftStateSchema.properties,
+});
+export type CodeReviewSaveDraftResponse = Static<typeof CodeReviewSaveDraftResponseSchema>;
+export const CodeReviewSetViewedResponseSchema = Type.Object({ type: Type.Literal("code-review.setViewed"), id: RequestIdSchema, viewed: viewedMarks });
+export type CodeReviewSetViewedResponse = Static<typeof CodeReviewSetViewedResponseSchema>;
+export const CodeReviewSubmitResponseSchema = Type.Object({
+ type: Type.Literal("code-review.submit"), id: RequestIdSchema, feedback: BoardFeedbackSchema, ...TaskCodeReviewDraftStateSchema.properties,
+});
+export type CodeReviewSubmitResponse = Static<typeof CodeReviewSubmitResponseSchema>;
 
 /** Set the state of a feedback entry (the user dismisses or reopens one). Answers the entry as stored. */
 export const BoardFeedbackSetRequestSchema = Type.Object({
