@@ -345,13 +345,41 @@ failure/count (or !), amber count, indigo news dot, working arc, plain mascot.
 Counts above nine show 9+; items only in other projects use an outlined badge.
 It is still and has no dependence on theme CSS, timers or project state. The
 caller supplies attention scope and seen state; the OS draws installed app counts
-or dots over the generated monochrome badge mark. This stage changes no app
-placement, attention counting or notifications.
+or dots over the generated monochrome badge mark. The asset stage changes no
+attention counting or notifications.
 
 `--check-states` checks the generated files byte for byte without a browser.
 Brand tests also compare table keys with the protocol and validate labels and
 resting frames. `bun scripts/generate-task-mascot-preview.ts` generates the
 self-contained 24/32 px light/dark motion and still sheet, including the tab set.
+
+### Task mascots in the web lists (T548)
+
+`TaskStateMascot` replaces the existing glyph in Tasks list rows and board cards
+at 24 px, requests with parts and the task sheet status control at 32 px, and
+expanded project sidebar rows at 20 px. Only working, clarifying, failed,
+answer needed, your steps and review use the coloured artwork; Later and archived
+override the underlying kind. Quiet states, legacy servers without task-state,
+reference chips, the parts checklist and graph keep their previous marks.
+Contextual parent/part pointers remain compact. State text remains authoritative;
+when it already names the state the picture is decorative, otherwise the SVG is
+labelled. Sidebar state uses the existing project attention order and the running
+count, without subscribing to each project's board. The narrow rail is unchanged.
+
+Appearance → Tasks → Task mascots is a per-browser switch, on by default. Its
+local preference updates other tabs and restores the original glyph and spacing
+when off. One shared IntersectionObserver tracks the glyph slots through clipped
+scroll containers. A budget of twelve covers the entire visible app, including
+sidebar, cards and sheets; stable phases reuse the graph's phase calculation.
+Only working and clarifying loop. An already-visible state transition to Needs
+you may play one arrival nudge (generated timing skips the rest interval), then
+settles; initial mounts and offscreen transitions never replay arrivals. Moving a
+row between keyed sections carries its previous visible state through that
+render only. The budget stops offscreen, hidden-tab, covered-sheet and reduced
+motion instances. It changes CSS animation attributes only on transitions and
+intersection events, not at each animation frame. No per-row timers except
+finite arrivals. The synthetic `task-mascots-demo.ts` seeds a working request,
+blocked parts, four attention states and a long list for repeatable browser proof.
 
 `bun scripts/generate-mascot-preview.ts` regenerates the standalone animated SVG
 and self-contained `assets/brand/previews/mascot-animations.html` from the master,

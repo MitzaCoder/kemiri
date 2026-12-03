@@ -29,6 +29,8 @@
 	import { openBackgroundJobLabel } from '#lib/background-job-page.js';
 	import type { ProjectThreads } from '#lib/threads.svelte.js';
 	import { backgroundJobsText } from '#lib/threads.js';
+	import TaskStateMascot from './TaskStateMascot.svelte';
+	import { projectMascotKind } from '#lib/task-mascot.js';
 	import { attentionCount, needsYouLinks, projectLaterLinks, sidebarStatus } from '#lib/sidebar-attention.js';
 	import ProjectLaterMenu from './ProjectLaterMenu.svelte';
 	import NeedsYou from '#lib/components/NeedsYou.svelte';
@@ -288,7 +290,9 @@
 									aria-current={isCurrent(backend.id, project.id) ? 'page' : undefined}
 									title={`${status.title} · ${summary.label}`}
 								>
-									<span class="status-glyph" class:working={summary.working} aria-hidden="true">{summary.glyph}</span>
+									<TaskStateMascot kind={backend.ready ? projectMascotKind(project) : undefined} identity={`project:${backend.id}:${project.id}`} size={20} decorative>
+          {#snippet fallback()}<span class="status-glyph" class:working={summary.working} aria-hidden="true">{summary.glyph}</span>{/snippet}
+         </TaskStateMascot>
 									<span class="project-label"><strong>{project.name}</strong><small>{summary.label}</small>{#if isCurrent(backend.id, project.id) && openJob}<small data-open-background-job>{openJob}</small>{/if}{#if jobsNote}<small data-background-jobs>{jobsNote}</small>{/if}</span>
 									{#if status.unread}<span class="unread-dot" aria-label="New reply since you last looked"></span>{/if}
 								</a>

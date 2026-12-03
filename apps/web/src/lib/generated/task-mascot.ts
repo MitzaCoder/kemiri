@@ -7,7 +7,9 @@ export const taskMascots = {
     "rowLoop": true,
     "quietRow": false,
     "outline": false,
-    "durationMs": 6000
+    "durationMs": 6000,
+    "arrivalMs": 0,
+    "arrivalDelayMs": 0
   },
   "clarifying": {
     "label": "Clarifying",
@@ -21,7 +23,9 @@ export const taskMascots = {
     "rowLoop": true,
     "quietRow": false,
     "outline": false,
-    "durationMs": 3500
+    "durationMs": 3500,
+    "arrivalMs": 0,
+    "arrivalDelayMs": 0
   },
   "answer_needed": {
     "label": "Answer needed",
@@ -35,7 +39,9 @@ export const taskMascots = {
     "rowLoop": true,
     "quietRow": false,
     "outline": false,
-    "durationMs": 4500
+    "durationMs": 4500,
+    "arrivalMs": 1200,
+    "arrivalDelayMs": -3300
   },
   "steps_needed": {
     "label": "Your steps",
@@ -49,7 +55,9 @@ export const taskMascots = {
     "rowLoop": true,
     "quietRow": false,
     "outline": false,
-    "durationMs": 5000
+    "durationMs": 5000,
+    "arrivalMs": 1000,
+    "arrivalDelayMs": -4000
   },
   "review": {
     "label": "Ready for review",
@@ -63,7 +71,9 @@ export const taskMascots = {
     "rowLoop": false,
     "quietRow": false,
     "outline": false,
-    "durationMs": 1300
+    "durationMs": 1300,
+    "arrivalMs": 1300,
+    "arrivalDelayMs": 0
   },
   "failed": {
     "label": "Failed",
@@ -77,7 +87,9 @@ export const taskMascots = {
     "rowLoop": false,
     "quietRow": false,
     "outline": false,
-    "durationMs": 500
+    "durationMs": 500,
+    "arrivalMs": 500,
+    "arrivalDelayMs": 0
   },
   "paused": {
     "label": "Paused",
@@ -91,7 +103,9 @@ export const taskMascots = {
     "rowLoop": false,
     "quietRow": true,
     "outline": false,
-    "durationMs": 0
+    "durationMs": 0,
+    "arrivalMs": 0,
+    "arrivalDelayMs": 0
   },
   "blocked_by_task": {
     "label": "Blocked by a task",
@@ -105,7 +119,9 @@ export const taskMascots = {
     "rowLoop": false,
     "quietRow": true,
     "outline": false,
-    "durationMs": 0
+    "durationMs": 0,
+    "arrivalMs": 0,
+    "arrivalDelayMs": 0
   },
   "waiting_outside": {
     "label": "Waiting outside",
@@ -119,7 +135,9 @@ export const taskMascots = {
     "rowLoop": false,
     "quietRow": true,
     "outline": false,
-    "durationMs": 6000
+    "durationMs": 6000,
+    "arrivalMs": 0,
+    "arrivalDelayMs": 0
   },
   "later": {
     "label": "Later",
@@ -133,7 +151,9 @@ export const taskMascots = {
     "rowLoop": false,
     "quietRow": true,
     "outline": false,
-    "durationMs": 6000
+    "durationMs": 6000,
+    "arrivalMs": 0,
+    "arrivalDelayMs": 0
   },
   "todo": {
     "label": "To do",
@@ -142,7 +162,9 @@ export const taskMascots = {
     "rowLoop": false,
     "quietRow": true,
     "outline": true,
-    "durationMs": 0
+    "durationMs": 0,
+    "arrivalMs": 0,
+    "arrivalDelayMs": 0
   },
   "done": {
     "label": "Done",
@@ -156,7 +178,9 @@ export const taskMascots = {
     "rowLoop": false,
     "quietRow": true,
     "outline": false,
-    "durationMs": 1300
+    "durationMs": 1300,
+    "arrivalMs": 0,
+    "arrivalDelayMs": 0
   },
   "dropped": {
     "label": "Dropped",
@@ -170,7 +194,9 @@ export const taskMascots = {
     "rowLoop": false,
     "quietRow": true,
     "outline": true,
-    "durationMs": 0
+    "durationMs": 0,
+    "arrivalMs": 0,
+    "arrivalDelayMs": 0
   }
 } as const;
 

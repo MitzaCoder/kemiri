@@ -77,8 +77,19 @@ export function taskGeometry(logo: string, mono: string, state: MascotState) {
  const happy = state.face === 'happy';
  return `${p.definitions}<g class="mascot-pose"><g class="mascot-leaf">${p.leaf}</g><g class="mascot-body">${p.body}<g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left">${happy?p.happy_left:p.eye_left}</g><g class="mascot-eye mascot-eye-right">${happy?p.happy_right:p.eye_right}</g></g><g class="mascot-mouth">${state.face==='round'?p.round_mouth:p.mouth}</g></g></g>`;
 }
+// A list arrival plays only the nudge, not the leading rest of the proposal's loop.
+function arrivalTiming(state: MascotState) {
+ if (state.quietRow || !state.badge || state.badge.tone === 'accent-2') return { arrivalMs: 0, arrivalDelayMs: 0 };
+ const duration = Math.max(0, ...state.tracks.map(track => track.ms));
+ const rest = state.motion === 'loop' ? Math.min(...state.tracks.map(track => {
+  const first = track.frames[0]!;
+  const changed = track.frames.findIndex(frame => frame.slice(1).some((value,i) => value !== first[i+1]));
+  return changed > 0 ? Math.round(track.frames[changed-1]![0]! * track.ms) : 0;
+ })) : 0;
+ return { arrivalMs: duration - rest, arrivalDelayMs: -rest };
+}
 export function taskMascotModule(logo: string, mono: string) {
- const pictures = Object.fromEntries(Object.entries(mascotStates).map(([kind,state])=>[kind,{label:state.label,geometry:taskGeometry(logo,mono,state), badge:state.badge && {...state.badge, glyph:badgeGlyph(state.badge.shape,'var(--tone-bg)')}, motion:state.motion,rowLoop:!!state.rowLoop,quietRow:!!state.quietRow, outline:!!state.outline, durationMs:Math.max(0,...state.tracks.map(t=>t.ms))}]));
+ const pictures = Object.fromEntries(Object.entries(mascotStates).map(([kind,state])=>[kind,{label:state.label,geometry:taskGeometry(logo,mono,state), badge:state.badge && {...state.badge, glyph:badgeGlyph(state.badge.shape,'var(--tone-bg)')}, motion:state.motion,rowLoop:!!state.rowLoop,quietRow:!!state.quietRow, outline:!!state.outline, durationMs:Math.max(0,...state.tracks.map(t=>t.ms)),...arrivalTiming(state)}]));
  return generated+`export const taskMascots = ${JSON.stringify(pictures,null,2)} as const;\n`+String.raw`
 export type TaskMascotKind = keyof typeof taskMascots;
 export function taskMascotSvg(kind: TaskMascotKind, size: number, id: string, options: { animate?: boolean; playArrival?: boolean; label?: string; decorative?: boolean } = {}): string {

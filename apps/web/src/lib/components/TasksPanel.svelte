@@ -6,6 +6,8 @@
 	import LaterGroup from './LaterGroup.svelte';
 	import { taskLaterTarget } from '#lib/attention-later.js';
 	import TaskStateLabel from './TaskStateLabel.svelte';
+	import TaskStateMascot from './TaskStateMascot.svelte';
+	import { taskMascotKind } from '#lib/task-mascot.js';
 	import TaskIdChip from './TaskIdChip.svelte';
 	import TaskActivityLine from './TaskActivityLine.svelte';
 	import { taskRowActivity } from '#lib/task-activity.js';
@@ -292,7 +294,7 @@
 					{@const waiting = waitingOn(board?.board?.questions ?? [], part.id).filter(question => !question.postponed)}
 					{@const needsYou = taskSectionOf(part, waiting.filter(questionNeedsAnswer).length) === 'needs_you'}
 					<a href={taskHref(part.id)} onclick={() => onopentask?.(part.id)} class="my-1 mr-1 ml-6 flex items-center gap-1.5 rounded-lg border border-dashed border-(--chat-border) px-2 py-1 text-xs hover:bg-(--chat-surface-2)">
-						{@render taskRowIcon(part, needsYou, waiting.some(isWarning))}
+						{@render taskRowMascot(part, needsYou, waiting.some(isWarning), 24, true, `external:${family.row.task.id}`)}
 						<span class="min-w-0 flex-1 truncate"><span class="sr-only">Part: </span>{part.title}</span>
 						<span class="text-(--chat-fg-muted)"><TaskStateLabel task={part} {tasks} /></span>
 						{#if owner}<CoordinatorMark thread={owner} compact /><span class="sr-only">Coordinator: {owner.title}</span>{/if}
@@ -361,7 +363,7 @@
 			class:task-row-jump={jumpedTask === row.task.id}
 			data-task={row.task.id}
 		>
-			{@render taskRowIcon(row.task, needsYou, warned)}
+			{@render taskRowMascot(row.task, needsYou, warned, family.canToggle || row.task.partsDigest?.total ? 32 : 24, !!attention || !!activity)}
 			<span class="flex min-w-0 flex-1 flex-col gap-0.5">
 				<a
 					href={attention?.href ?? taskHref(row.task.id)}
@@ -407,6 +409,12 @@
 			<ChevronRightIcon class="task-row-chevron mt-0.5 size-3.5 shrink-0 text-(--chat-fg-subtle)" aria-hidden="true" />
 		</div>
 	{/if}
+{/snippet}
+
+{#snippet taskRowMascot(task: TaskRow['task'], needsYou: boolean, warned: boolean, size: number, decorative: boolean, surface = 'list')}
+ <TaskStateMascot kind={taskMascotKind(task)} identity={`${surface}:${task.id}`} stamp={task.state?.since} {size} {decorative} reserveSpace>
+  {#snippet fallback()}{@render taskRowIcon(task, needsYou, warned)}{/snippet}
+ </TaskStateMascot>
 {/snippet}
 
 {#snippet taskRowIcon(task: TaskRow['task'], needsYou: boolean, warned: boolean)}
@@ -665,6 +673,7 @@
 		height: 1px;
 		background: color-mix(in oklab, var(--chat-border) 85%, transparent);
 	}
+	.task-row-item:has(> .task-row > :global([data-mascot-reserved]))::before { left: 3.375rem; }
 	.task-row {
 		transition: background-color 120ms ease;
 	}

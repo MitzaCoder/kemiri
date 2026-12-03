@@ -3,6 +3,9 @@
 	import { taskCoordinator } from '#lib/coordinators.js';
 	import CoordinatorMark from './CoordinatorMark.svelte';
 	import TaskStateLabel from './TaskStateLabel.svelte';
+	import TaskStateMascot from './TaskStateMascot.svelte';
+	import { taskMascotKind } from '#lib/task-mascot.js';
+	import { taskMascotsPreference } from '#lib/task-mascots-preference.svelte.js';
 	import TaskPartsProgress from './TaskPartsProgress.svelte';
 	import TaskIdChip from './TaskIdChip.svelte';
 	import TaskActivityLine from './TaskActivityLine.svelte';
@@ -112,6 +115,8 @@
 	data-task={task.id}
 	aria-hidden={ghost ? 'true' : undefined}
 >
+	<TaskStateMascot kind={taskMascotKind(task)} identity={`board:${task.id}${ghost ? ":ghost" : ""}`} stamp={task.state?.since} reserveSpace motionAllowed={!ghost && !lifted} decorative={ghost || !!attention || !!activity}>
+	{#snippet fallback()}
 	<span class="flex h-5 w-3.5 shrink-0 items-center justify-center" aria-hidden="true">
 		{#if needsYou && (warned || task.state?.kind === 'failed')}
 			<TriangleAlertIcon class="size-3.5 text-(--chat-warning)" />
@@ -120,9 +125,11 @@
 		{:else if needsYou && (!task.state || task.state.kind === 'answer_needed')}
 			<CircleHelpIcon class="size-3.5 text-(--accent-2)" />
 		{:else}
-			<span class="task-status-dot" class:task-card-pulse={(task.state ? !!task.state.liveWorkSince : task.status === 'in_progress') && !ghost}></span>
+			<span class="task-status-dot" class:task-card-pulse={(task.state ? !taskMascotsPreference.enabled && !!task.state.liveWorkSince : task.status === 'in_progress') && !ghost}></span>
 		{/if}
 	</span>
+	{/snippet}
+	</TaskStateMascot>
 	<div class="flex min-w-0 flex-1 flex-col gap-1">
 		<a
 			{href}

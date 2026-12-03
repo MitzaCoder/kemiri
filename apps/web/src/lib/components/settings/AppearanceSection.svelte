@@ -21,6 +21,8 @@
 	import { theme } from '#lib/themes/theme.svelte.js';
 	import { THEMES } from '#lib/themes/themes.js';
 	import { TASK_VIEW_DESIGNS } from '#lib/task-view/designs.js';
+	import Switch from './Switch.svelte';
+	import { taskMascotsPreference } from '#lib/task-mascots-preference.svelte.js';
 	import { taskViewDesignPreference } from '#lib/task-view/preference.svelte.js';
 
 	const schemeOptions = [
@@ -98,15 +100,18 @@
 			<Segmented label="Light or dark" options={schemeOptions} value={colorScheme.preference} onchange={(next) => colorScheme.set(parseColorScheme(next))} />
 		</SettingsRow>
 	</SettingsGroup>
-	{#if TASK_VIEW_DESIGNS.length > 1}
-		<SettingsGroup title="Tasks">
+	<SettingsGroup title="Tasks">
+		<SettingsRow label="Task mascots" for="task-mascots" hint="Show the candlenut where agents work or need attention. Turn off to use the status marks.">
+			<Switch id="task-mascots" checked={taskMascotsPreference.enabled} onchange={enabled => taskMascotsPreference.set(enabled)} />
+		</SettingsRow>
+		{#if TASK_VIEW_DESIGNS.length > 1}
 			<SettingsRow label="Task view" chip="This device only" for="task-view-design">
 				<select id="task-view-design" value={taskViewDesignPreference.current.id} onchange={(event) => taskViewDesignPreference.set(event.currentTarget.value)} class="min-h-11 rounded-md border border-(--chat-border) bg-(--chat-bg) px-3 text-base">
 					{#each TASK_VIEW_DESIGNS as design (design.id)}<option value={design.id}>{design.label}</option>{/each}
 				</select>
 			</SettingsRow>
-		</SettingsGroup>
-	{/if}
+		{/if}
+	</SettingsGroup>
 	<SettingsGroup title="Time">
 		<SettingsRow label="Time format" hint="Automatic follows your browser locale. Saved in this browser.">
 			<select aria-label="Time format" value={timeFormat.current} onchange={(event) => setTimeFormat(event.currentTarget.value as TimeFormat)} class="min-h-11 rounded-md border border-(--chat-border) bg-(--chat-bg) px-3 text-base">
