@@ -23,7 +23,7 @@
 	.peer-card { border: 1px solid var(--chat-border); border-inline-start: 3px solid var(--peer-color); border-radius: .65rem; padding: .55rem .75rem; background: color-mix(in srgb, var(--peer-color) 6%, var(--chat-bg)); font-size: .8125rem; }
 	.peer-card.highlighted { outline: 2px solid var(--peer-color); outline-offset: 2px; }
 	.peer-task, .peer-status { font-size: .6875rem; color: var(--chat-fg-muted); }
-	.peer-task { border: 1px solid var(--chat-border); border-radius: .3rem; padding-inline: .3rem; font-family: monospace; }
+	.peer-task { border: 1px solid var(--chat-border); border-radius: .3rem; padding-inline: .3rem; font-family: var(--font-mono); }
 	.peer-task:hover { text-decoration: underline; }
 	.awaiting { font-weight: 600; }
 </style>

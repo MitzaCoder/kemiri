@@ -1,0 +1,42 @@
+@font-face {
+	font-family: "Iosevka";
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+	src: url(/fonts/iosevka/Iosevka-Regular.woff2) format("woff2");
+}
+@font-face {
+	font-family: "Iosevka";
+	font-style: normal;
+	font-weight: 700;
+	font-display: swap;
+	src: url(/fonts/iosevka/Iosevka-Bold.woff2) format("woff2");
+}
+@font-face {
+	font-family: "Iosevka";
+	font-style: italic;
+	font-weight: 400;
+	font-display: swap;
+	src: url(/fonts/iosevka/Iosevka-Italic.woff2) format("woff2");
+}
+@font-face {
+	font-family: "Iosevka Term";
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+	src: url(/fonts/iosevka/IosevkaTerm-Regular.woff2) format("woff2");
+}
+@font-face {
+	font-family: "Iosevka Term";
+	font-style: normal;
+	font-weight: 700;
+	font-display: swap;
+	src: url(/fonts/iosevka/IosevkaTerm-Bold.woff2) format("woff2");
+}
+@font-face {
+	font-family: "Iosevka Term";
+	font-style: italic;
+	font-weight: 400;
+	font-display: swap;
+	src: url(/fonts/iosevka/IosevkaTerm-Italic.woff2) format("woff2");
+}

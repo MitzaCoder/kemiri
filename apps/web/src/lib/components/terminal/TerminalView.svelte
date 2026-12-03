@@ -8,6 +8,8 @@
 	import type { BackendConnection } from '#lib/harness.svelte.js';
 	import { KEY_BAR_ROWS, applyModifiers, arrowBytes, type KeyBarKey, type TerminalTab } from '#lib/terminal.js';
 	import { currentTerminalColors } from '#lib/terminal-theme.js';
+	import { codeFont } from '#lib/code-font.svelte.js';
+	import { loadCodeFont } from '#lib/code-font.js';
 	import { theme } from '#lib/themes/theme.svelte.js';
 	import type { TerminalSession, TerminalState } from '@kemiri/client';
 	import type { Terminal } from '@xterm/xterm';
@@ -41,7 +43,9 @@
 		onrestart: () => void;
 	} = $props();
 
-	const FONT_FAMILY = '"JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+	function terminalFontFamily(): string {
+		return getComputedStyle(document.documentElement).getPropertyValue('--font-terminal').trim();
+	}
 
 	let host = $state<HTMLDivElement | null>(null);
 	let term: Terminal | undefined;
@@ -70,11 +74,17 @@
 				import('@xterm/addon-webgl')
 			]);
 			// Measuring a font that has not loaded gives the wrong cell size, and so the wrong number of columns.
-			await document.fonts?.load(`${fontSize()}px "JetBrains Mono Variable"`).catch(() => undefined);
+			// The choice may change while a font downloads.
+			let preference = codeFont.preference;
+			await loadCodeFont(preference, fontSize(), true);
+			while (!disposed && preference !== codeFont.preference) {
+				preference = codeFont.preference;
+				await loadCodeFont(preference, fontSize(), true);
+			}
 			if (disposed || host == null) return;
 
 			const screen = new Terminal({
-				fontFamily: FONT_FAMILY,
+				fontFamily: terminalFontFamily(),
 				fontSize: fontSize(),
 				lineHeight: 1.15,
 				cursorBlink: true,
@@ -187,6 +197,19 @@
 		const observer = new MutationObserver(apply);
 		observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] });
 		return () => observer.disconnect();
+	});
+
+	// xterm caches cell measurements; change its option only once the new face is available.
+	$effect(() => {
+		const preference = codeFont.preference;
+		if (!terminalReady) return;
+		let cancelled = false;
+		void loadCodeFont(preference, fontSize(), true).then(() => {
+			if (cancelled || !term) return;
+			term.options.fontFamily = terminalFontFamily();
+			fitNow?.();
+		});
+		return () => { cancelled = true; };
 	});
 
 	// Showing a tab: fit it (it had no size while hidden) and put the cursor in it.

@@ -7711,8 +7711,30 @@ Conversation cache controls one-hour reuse and idle keep-warm for Claude, and is
 On `project-repository` computers, a project reporting `repository: false` hides Tickets and pull requests, Proof of
 screen changes and Code delivery. A direct link to a hidden group opens Advanced with a note explaining why the settings don't apply. An absent repository field hides nothing.
 
-Web Appearance saves Device, Light or Dark before first paint. Reading shows the local code wrap, timeline order and
-media comparison choices with a single reset; the controls stay inline. Notifications derives Important, Only when
+Web Appearance saves Device, Light or Dark before first paint. Reading includes a device-local Code font preference,
+plus code wrap, timeline order and media comparison choices with a single reset; the font choice is independent of
+that reset. Keep the same Code font options on Android: `iosevka` (Iosevka, default), `jetbrains-mono` (JetBrains
+Mono) and `system` (System monospace). The stored key is `aiki.code-font.v1`; missing or invalid values mean
+Iosevka. On web it is browser localStorage, applied by `app.html` before first paint and kept in sync across tabs.
+The root's `--font-mono` governs chat Markdown, task reports, tool output, diffs, CodeMirror and the artifact theme.
+`--font-terminal` maps Iosevka to Iosevka Term, JetBrains Mono to JetBrains Mono, and system to the platform
+monospace stack. Open terminals wait for normal and bold fonts before changing xterm's font and refitting the PTY;
+CodeMirror requests a geometry measurement when the preference changes and again when the face loads.
+The sandboxed HTML artifact and supplemental report section frames receive app-owned font-face CSS with data URLs
+for the chosen code face, cached by choice, with the platform fallback if a font is unavailable. No origin or network
+permission is added to the sandbox. Author-specified CSS can still override these low-specificity defaults.
+
+The six locally bundled WOFF2 files in `apps/web/static/fonts/iosevka/` come from the official
+[Iosevka v34.9.2 release](https://github.com/be5invis/Iosevka/releases/tag/v34.9.2), the unhinted WebFont archives
+`PkgWebFont-Unhinted-Iosevka-34.9.2.zip` and `PkgWebFont-Unhinted-IosevkaTerm-34.9.2.zip`, with their SIL OFL 1.1
+license. Use the corresponding TTF-Unhinted files for Android native fonts if needed: `Iosevka-Regular`,
+`Iosevka-Bold`, `Iosevka-Italic`, `IosevkaTerm-Regular`, `IosevkaTerm-Bold`, `IosevkaTerm-Italic`, weights 400/700
+normal and 400 italic (other styles use browser/platform font matching). The web files are subset with FontTools
+`pyftsubset --flavor=woff2` (default layout features, all name IDs and languages retained) to Latin, Greek, Cyrillic,
+common punctuation, currency, math, arrows, technical and box-drawing symbols, braille and Powerline ranges:
+`U+0000-024F,U+0300-036F,U+0370-052F,U+1E00-1FFF,U+2000-206F,U+2070-209F,U+20A0-20CF,U+2100-22FF,U+2300-23FF,U+2500-259F,U+25A0-27BF,U+2800-28FF,U+2B00-2BFF,U+E0A0-E0D7,U+FFFD`.
+They total 663,136 bytes; unsupported characters fall back to the device's monospace stack. JetBrains Mono uses
+web's existing local `@fontsource-variable/jetbrains-mono` package. Notifications derives Important, Only when
 I'm needed, Everything or Custom from the actual set of kinds. Individual alerts are grouped behind a closed fold,
 quiet hours save automatically, and per-computer push controls are behind Delivery details.
 With `worker-picker-project-default` the composer's picker changes the first project worker model and its thinking

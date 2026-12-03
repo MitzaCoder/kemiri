@@ -17,6 +17,7 @@
 		<link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
 		<link rel="icon" href="/favicon-16.png" type="image/png" sizes="16x16" />
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />
+		<link rel="stylesheet" href="/fonts/iosevka/fonts.css" />
 		<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
 		<script>
 			// Before the first paint: the stored theme (see src/lib/themes) and, from
@@ -29,6 +30,8 @@
 			try {
 				const stored = localStorage.getItem(THEME_KEY);
 				if (THEMES.includes(stored)) root.dataset.theme = stored;
+				const codeFont = localStorage.getItem('aiki.code-font.v1');
+				if (['iosevka', 'jetbrains-mono', 'system'].includes(codeFont)) root.dataset.codeFont = codeFont;
 				const scheme = localStorage.getItem('aiki.color-scheme.v1');
 				if (scheme === 'light' || scheme === 'dark') root.dataset.colorScheme = scheme;
 			} catch {

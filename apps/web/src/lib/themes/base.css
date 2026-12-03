@@ -12,7 +12,7 @@
 
 @theme {
 	--font-sans: "Atkinson Hyperlegible Next Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-	--font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	--font-mono: "Iosevka", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
 	/* What a task says (titles, reports, briefs, questions, decisions), a step above the chat's small print. */
 	--text-task: 0.9375rem;
@@ -44,6 +44,18 @@
 			transform: translateY(6px);
 		}
 	}
+}
+
+:root {
+	--font-terminal: "Iosevka Term", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+:root[data-code-font="jetbrains-mono"] {
+	--font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	--font-terminal: var(--font-mono);
+}
+:root[data-code-font="system"] {
+	--font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	--font-terminal: var(--font-mono);
 }
 
 @theme inline {

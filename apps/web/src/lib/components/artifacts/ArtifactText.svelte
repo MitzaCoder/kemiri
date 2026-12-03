@@ -10,7 +10,7 @@
 	import EllipsisVerticalIcon from '@lucide/svelte/icons/ellipsis-vertical';
 	import { copyText } from '#lib/clipboard.js';
 	import { harness } from '#lib/harness.svelte.js';
-	import { artifactPageDocument, readArtifactTheme, type ArtifactPageTheme } from '#lib/artifact-page.js';
+	import { artifactPageDocument, observeArtifactTheme, type ArtifactPageTheme } from '#lib/artifact-page.js';
 	import { overlayScroll } from '#lib/scrollbars.js';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import WrapTextIcon from '@lucide/svelte/icons/wrap-text';
@@ -56,17 +56,14 @@
 	const blockRequests = $derived(project === undefined || project.blockArtifactRequests === true);
 	const pageDocument = $derived(content === undefined ? '' : artifactPageDocument(content, artifactTheme, blockRequests, fullSpace, roomy));
 	onMount(() => {
-		const update = () => { artifactTheme = readArtifactTheme(); };
-		update();
-		const observer = new MutationObserver(update);
-		observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
+		const stopTheme = observeArtifactTheme(theme => { artifactTheme = theme; });
 		// Keyboard events inside an opaque-origin frame cannot bubble to the dialog.
 		const closeFromFrame = (event: MessageEvent) => {
 			if (fullSpace && event.source === frame?.contentWindow && event.data === 'kemiri:close-artifact' && !review?.cancelTransient()) onclose?.();
 		};
 		window.addEventListener('message', closeFromFrame);
 		return () => {
-			observer.disconnect();
+			stopTheme();
 			window.removeEventListener('message', closeFromFrame);
 		};
 	});

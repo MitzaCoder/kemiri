@@ -7,6 +7,8 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { colorScheme } from '#lib/themes/color-scheme.svelte.js';
 	import { parseColorScheme } from '#lib/themes/color-scheme.js';
+	import { CODE_FONT_OPTIONS, parseCodeFont } from '#lib/code-font.js';
+	import { codeFont } from '#lib/code-font.svelte.js';
 	import { codeWrap } from '#lib/code-wrap.svelte.js';
 	import { timelineOrder } from '#lib/timeline-order.svelte.js';
 	import { mediaDisplay } from '#lib/media-display.svelte.js';
@@ -116,6 +118,11 @@
 		</SettingsRow>
 	</SettingsGroup>
 	<SettingsGroup title="Reading">
+		<SettingsRow label="Code font" for="code-font" hint="Used in code, reports, artifacts and the terminal.">
+			<select id="code-font" value={codeFont.preference} onchange={(event) => codeFont.set(parseCodeFont(event.currentTarget.value))} class="min-h-11 rounded-md border border-(--chat-border) bg-(--chat-bg) px-3 text-base">
+				{#each CODE_FONT_OPTIONS as option}<option value={option.value}>{option.label}</option>{/each}
+			</select>
+		</SettingsRow>
 		<SettingsRow label="Wrap code" control="auto">
 			<span class="text-sm text-muted-foreground">{codeWrap.preference === 'wrap' ? 'Wrap lines' : codeWrap.preference === 'scroll' ? 'Scroll sideways' : 'Automatic'}</span>
 		</SettingsRow>

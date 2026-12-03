@@ -1,9 +1,26 @@
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { EditorView } from '@codemirror/view';
+import { EditorView, ViewPlugin } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
+import { loadCodeFont, parseCodeFont } from '../code-font.js';
 import { codeTokenVariables } from './palette.js';
 
-export const codeTheme = EditorView.theme({
+const measureCodeFont = ViewPlugin.fromClass(class {
+	private observer: MutationObserver;
+	private destroyed = false;
+	constructor(view: EditorView) {
+		const root = view.dom.ownerDocument.documentElement;
+		this.observer = new MutationObserver(() => {
+			view.requestMeasure();
+			void loadCodeFont(parseCodeFont(root.dataset.codeFont), 13).then(() => {
+				if (!this.destroyed) view.requestMeasure();
+			});
+		});
+		this.observer.observe(root, { attributes: true, attributeFilter: ['data-code-font'] });
+	}
+	destroy() { this.destroyed = true; this.observer.disconnect(); }
+});
+
+export const codeTheme = [measureCodeFont, EditorView.theme({
 	'&': { ...codeTokenVariables(false), height: '100%', color: 'var(--code-text)', background: '#fff' },
 	'.dark &': { ...codeTokenVariables(true), background: 'var(--chat-bg)' },
 	'&.cm-focused': { outline: '2px solid var(--accent-2)', outlineOffset: '-2px' },
@@ -25,7 +42,7 @@ export const codeTheme = EditorView.theme({
 	'&.cm-merge-a .cm-changedText, .cm-deletedText': { background: 'color-mix(in oklab, var(--chat-danger) 22%, transparent)', textDecoration: 'none' },
 	'&.cm-merge-b .cm-changedText, .cm-insertedText': { background: 'color-mix(in oklab, var(--chat-success) 22%, transparent)' },
 	'.cm-collapsedLines': { background: 'var(--chat-surface-2)', color: 'var(--chat-fg-muted)', padding: '4px 10px' },
-});
+})];
 
 export const codeHighlight = syntaxHighlighting(HighlightStyle.define([
 	{ tag: [t.comment, t.meta], color: 'var(--code-comment)' },

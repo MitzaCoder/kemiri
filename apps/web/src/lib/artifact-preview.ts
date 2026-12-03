@@ -50,7 +50,7 @@ export function sandboxedArtifactDocument(frameUrl: string, name: string, theme?
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title>
 <style>
-	${theme ? artifactThemeCss(theme) : ""}
+	${theme ? artifactThemeCss({ mode: theme.mode, tokens: theme.tokens }) : ""}
 	html, body { height: 100%; margin: 0; }
 	body { display: flex; flex-direction: column; font: 13px/1.4 system-ui, sans-serif; background: var(--tone-bg, #f4f1ea); color: var(--tone-fg, #1c1a16); }
 	.actions { position:fixed; right:12px; top:12px; z-index:2; }

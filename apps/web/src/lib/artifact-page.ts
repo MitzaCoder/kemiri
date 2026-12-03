@@ -1,3 +1,4 @@
+import { parseCodeFont, type CodeFontPreference } from "./code-font.ts";
 import { ARTIFACT_LINK_PRELUDE } from "./artifact-links.ts";
 import { ARTIFACT_REVIEW_PRELUDE } from "./artifact-review-frame.ts";
 
@@ -9,12 +10,51 @@ export const ARTIFACT_TOKEN_NAMES = [
 	"tone-primary", "tone-primary-fg", "tone-accent-1", "tone-accent-2", "tone-accent-3", "tone-accent-4", "tone-danger", "tone-success", "tone-warning", "tone-ring", "tone-radius",
 	"font-sans", "font-mono", "text-task", "text-task-sm", "spacing",
 ] as const;
-export type ArtifactPageTheme = { mode: "light" | "dark"; tokens: Record<string, string> };
+export type ArtifactPageTheme = { mode: "light" | "dark"; tokens: Record<string, string>; fontCss?: string };
 
 /** Only app-owned computed variables are copied, not arbitrary author CSS. */
 export function readArtifactTheme(root: HTMLElement = document.documentElement): ArtifactPageTheme {
 	const style = getComputedStyle(root);
 	return { mode: root.classList.contains("dark") ? "dark" : "light", tokens: Object.fromEntries(ARTIFACT_TOKEN_NAMES.map((name) => [name, style.getPropertyValue(`--${name}`).trim()])) };
+}
+
+const embeddedFonts = new Map<CodeFontPreference, string | Promise<string>>();
+
+/** Watch the host theme and embed the chosen font without granting the frame network access. */
+export function observeArtifactTheme(apply: (theme: ArtifactPageTheme) => void): () => void {
+	const root = document.documentElement;
+	let updateId = 0;
+	const update = async () => {
+		const id = ++updateId;
+		const theme = readArtifactTheme(root);
+		const preference = parseCodeFont(root.dataset.codeFont);
+		if (preference !== 'system') {
+			let loading = embeddedFonts.get(preference);
+			if (!loading) {
+				loading = import('./artifact-fonts.js').then(module => module.loadArtifactFontCss(preference));
+				embeddedFonts.set(preference, loading);
+			}
+			if (typeof loading === 'string') theme.fontCss = loading;
+			else {
+				// Apply the palette even if the selected face has not arrived yet.
+				apply(theme);
+				try {
+					const fontCss = await loading;
+					embeddedFonts.set(preference, fontCss);
+					if (id === updateId) apply({ ...theme, fontCss });
+				} catch {
+					if (embeddedFonts.get(preference) === loading) embeddedFonts.delete(preference);
+					// The system monospace fallback remains usable.
+				}
+				return;
+			}
+		}
+		if (id === updateId) apply(theme);
+	};
+	const observer = new MutationObserver(() => { void update(); });
+	observer.observe(root, { attributes: true, attributeFilter: ['class', 'data-theme', 'style', 'data-code-font'] });
+	void update();
+	return () => { updateId++; observer.disconnect(); };
 }
 
 /** Safe app-owned CSS defaults shared by the frame and its new-tab shell. */
@@ -24,7 +64,7 @@ export function artifactThemeCss(theme: ArtifactPageTheme): string {
 		const value = theme.tokens[name]?.replace(/[<>{};]/g, "");
 		return value ? `--${name}:${value};` : "";
 	}).join("");
-	return `:where(:root){${tokens}color-scheme:${theme.mode}}`;
+	return `${theme.fontCss ?? ""}:where(:root){${tokens}color-scheme:${theme.mode}}`;
 }
 
 /** First-in-head policy, low-specificity defaults, and a Print button; source/copy/download bytes stay untouched. */
@@ -34,6 +74,7 @@ export function artifactPageDocument(content: string, theme: ArtifactPageTheme, 
 ${artifactThemeCss(theme)}
 :where(body){background:var(--tone-bg);color:var(--tone-fg);font:16px/1.6 var(--font-sans,system-ui,sans-serif)}
 :where(a){color:var(--tone-primary)}
+:where(code,pre,kbd,samp){font-family:var(--font-mono,monospace)}
 #aiki-artifact-print{position:fixed;right:12px;bottom:12px;z-index:2147483647;border:1px solid var(--tone-border,#ccc);border-radius:999px;background:var(--tone-surface,#fff);color:var(--tone-fg,#111);padding:8px 16px;font:14px/1.4 system-ui;cursor:pointer;box-shadow:0 2px 12px #0002}
 @media print{#aiki-artifact-print{display:none!important}:where(body){background:white;color:black}img,video,svg{max-width:100%}pre{white-space:pre-wrap}h1,h2,h3{break-after:avoid}figure,tr{break-inside:avoid}}
 </style>

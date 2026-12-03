@@ -4,7 +4,7 @@
 	import { onMount } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
-	import { readArtifactTheme, type ArtifactPageTheme } from '#lib/artifact-page.js';
+	import { observeArtifactTheme, type ArtifactPageTheme } from '#lib/artifact-page.js';
 	import { SECTION_VIEW_FRAME_POLICY, fetchReportSectionView, sectionViewDocument, type SanitizedSectionView } from '#lib/report-section-view.js';
 
 	let { client, projectId, view }: { client: HarnessClient; projectId: string; view: ReportSectionView } = $props();
@@ -18,11 +18,7 @@
 	const srcdoc = $derived(sanitized && sectionViewDocument(sanitized, theme));
 
 	onMount(() => {
-		const update = () => { theme = readArtifactTheme(); };
-		update();
-		const observer = new MutationObserver(update);
-		observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
-		return () => observer.disconnect();
+		return observeArtifactTheme(next => { theme = next; });
 	});
 
 	$effect(() => {
