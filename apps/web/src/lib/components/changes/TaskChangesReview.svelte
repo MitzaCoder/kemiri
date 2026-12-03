@@ -17,6 +17,10 @@
  import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
  import HistoryIcon from '@lucide/svelte/icons/history';
  import ListIcon from '@lucide/svelte/icons/list';
+ import PhoneCodeHeader from '../files/PhoneCodeHeader.svelte';
+ import PhoneCodeSheet from '../files/PhoneCodeSheet.svelte';
+ import type { CodeViewAction } from '#lib/code/phone-code-actions.js';
+ import { parentFolder } from '#lib/code/files-view.js';
  import TaskReviewTray from './TaskReviewTray.svelte';
  import SavedLineComment from '../review/SavedLineComment.svelte';
 
@@ -28,6 +32,13 @@
  const source = {kind:'task' as const,taskId};
  const review = untrack(() => new TaskReviewSession(scope,backendId,projectId,client));
  const wide = new MediaQuery('(min-width: 761px)');
+ const phone = new MediaQuery('(max-width: 640px)');
+ let detailsOpen = $state(false);
+ let searchOpen = $state(false);
+ let fileQuery = $state('');
+ let phoneActions = $state<CodeViewAction[]>([]);
+ 
+
  const spacious = new MediaQuery('(min-width: 1100px)');
  const task = $derived(board?.task(taskId));
  const root = $derived(board?.task(scope.taskId));
@@ -60,6 +71,13 @@
  const groups = $derived(groupReviewFiles(rows, parts));
  const viewedCount = $derived(rows.filter(row => isFileViewed(row,review.viewed)).length);
  const display = $derived(file ? changeFileDisplay(file) : undefined);
+ const headerActions = $derived<CodeViewAction[]>([
+  ...(display?.kind === 'compare' ? phoneActions : []),
+  {label:'Review comments',disabled:!review.loaded,run:()=>{review.openTray();showTimeline=false;}},
+  ...(onfiles ? [{label:'Files',run:()=>void leave(onfiles!)}] : []),
+  {label:'All tasks',run:()=>void leave(onstart)},
+  {label:'Refresh',run:()=>revision++},
+ ]);
  const previousReview = $derived(review.latestReview?.codeReview);
  const newer = $derived(previousReview ? comparisonsSinceReview(changes,previousReview.versions) : []);
  const inactiveSinceReview = $derived(previousReview?.versions.filter(version => !changes.some(change => change.key === version.changeKey && change.selectedHash)).length ?? 0);
@@ -195,14 +213,26 @@
 
 <Dialog.Root open onOpenChange={open=>{if(!open)void leave(onclose);}}>
  <Dialog.Content showCloseButton={false} data-task-changes-review onkeydown={shortcuts} onOpenAutoFocus={event=>{opener=document.activeElement instanceof HTMLElement?document.activeElement:undefined;event.preventDefault();closeButton?.focus();}} onCloseAutoFocus={event=>{if(opener?.isConnected){event.preventDefault();opener.focus();}}} class="inset-0 flex h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none p-0 ring-0 sm:max-w-none motion-reduce:animate-none motion-reduce:transition-none">
-  <header class="review-header">
+  {#if phone.current}
+   <Dialog.Title class="sr-only">{taskId} · {title} · Changes</Dialog.Title>
+   <PhoneCodeHeader title={selected?.file.path.split('/').at(-1) ?? 'Changes'} subtitle={`${selected?.file.status ?? 'Changes'} · ${taskId}${mode==='since'?' · Since my review':mode==='compare'?' · Compared versions':''} · ${selected ? parentFolder(selected.file.path) || 'Root' : ''}`} ondetails={()=>detailsOpen=true} {detailsOpen} onsearch={()=>{fileQuery='';searchOpen=true;showTimeline=false;}} onclose={()=>void leave(onclose)} closeLabel="Close changes" actions={headerActions} bind:closeButton />
+   <PhoneCodeSheet bind:open={detailsOpen} title="Change details">
+    <p class="font-semibold">{taskId} · {title}</p>
+    <p class="muted">{scope.kind==='part'&&root?`Part of ${root.title} · `:''}{changes.length} changes · {stateCounts['on-main']} on main · {stateCounts.waiting} waiting · {stateCounts.reverted} reverted · {stateCounts.abandoned} abandoned{summaryVerdict ? ` · ${reviewStateLabel(summaryVerdict,currentVersions)}`:''}</p>
+    {#if selected}<p class="font-mono text-xs">{selected.file.previousPath?`${selected.file.previousPath} → `:''}{selected.file.path}</p><p>{selected.file.status} · {@render delta(selected)}{selected.label?` · ${selected.label}`:''}{selected.file.partIds?.length ? ` · ${selected.file.partIds.join(', ')}`:''}</p>{/if}
+    {#if parts.length}<label class="scope-picker">Review scope<select value={taskId} disabled={!!review.editor||review.busy} onchange={event=>{const id=event.currentTarget.value;detailsOpen=false;void leave(()=>onselecttask(id));}}><option value={scope.taskId}>Whole request</option>{#each parts as part (part.id)}<option value={part.id}>{part.title}</option>{/each}</select></label>{/if}
+    <div class="mode-picker" role="group" aria-label="Diff selection"><Button size="sm" variant="ghost" aria-pressed={mode==='all'} onclick={()=>{chooseMode('all');detailsOpen=false;}}>All files</Button><Button size="sm" variant="ghost" aria-pressed={mode==='since'} disabled={!previousReview||!!review.editor} onclick={()=>{chooseMode('since');detailsOpen=false;}}>Since my review{#if newer.length}<span class="new-count">{newer.length}</span>{/if}</Button></div>
+    <Button variant="outline" onclick={()=>{detailsOpen=false;review.trayOpen=false;showTimeline=true;}}><HistoryIcon size={15}/>Timeline</Button>
+   </PhoneCodeSheet>
+   <PhoneCodeSheet bind:open={searchOpen} title="Go to file"><input class="file-query" aria-label="Filter changed files" placeholder="Filter changed files…" bind:value={fileQuery}/><p class="muted">{viewedCount} of {rows.length} viewed</p>{#each groups as group (group.key)}{@const matches=group.rows.filter(row=>row.file.path.toLowerCase().includes(fileQuery.toLowerCase()))}{#if matches.length}<h3 class="font-semibold text-xs">{group.title}{#if group.partIds.length===1}<span class="muted"> · {partLabel(group.partIds[0]!)}</span>{:else if group.partIds.length>1}<span class="muted"> · Shared</span>{/if}</h3>{#each matches as row (row.key)}<div class="flex items-center gap-2"><Button variant="outline" class="flex-1 min-w-0 justify-start whitespace-normal text-left" disabled={!!review.editor} aria-current={selected?.key===row.key?'true':undefined} onclick={()=>{chooseFile(row);searchOpen=false;}}>{row.file.path}{row.label?` · ${row.label}`:''} {@render delta(row)}</Button><label class="sheet-viewed"><input type="checkbox" aria-label={`Viewed ${row.file.path}${row.label?` · ${row.label}`:''}`} checked={isFileViewed(row,review.viewed)} disabled={!row.file.contentHash||!review.loaded} onchange={event=>void toggleViewed(row,event.currentTarget)}/></label></div>{/each}{/if}{/each}</PhoneCodeSheet>
+  {:else}<header class="review-header">
    <div class="topline"><Button bind:ref={closeButton} variant="ghost" size="icon" aria-label="Close changes" onclick={()=>void leave(onclose)}><XIcon /></Button><nav class="code-tabs" aria-label="Code view">{#if onfiles}<button onclick={()=>void leave(onfiles!)}>Files</button>{/if}<span aria-current="page">Changes</span></nav><Button size="sm" variant="ghost" onclick={()=>void leave(onstart)}><ListIcon size={15}/>All tasks</Button><span class="spacer"></span><Button size="sm" variant="ghost" onclick={()=>revision++}>Refresh</Button></div>
    <div class="title-row"><div class="title-block"><div class="title"><span class="task-id-chip">{taskId}</span><Dialog.Title class="text-base font-semibold">{title}</Dialog.Title></div><p>{scope.kind==='part'&&root?`Part of ${root.title} · `:''}{listing?`${changes.length} ${changes.length===1?'change':'changes'}${stateCounts['on-main']?` · ${stateCounts['on-main']} on main`:''}${stateCounts.waiting?` · ${stateCounts.waiting} waiting`:''}${stateCounts.reverted?` · ${stateCounts.reverted} reverted`:''}${stateCounts.abandoned?` · ${stateCounts.abandoned} abandoned`:''}`:'Reading changes…'}{#if summaryVerdict}<span class="verdict-summary" data-verdict={reviewStateLabel(summaryVerdict,currentVersions)}>{' · '}{reviewStateLabel(summaryVerdict,currentVersions)}</span>{/if}</p></div>
     {#if parts.length}<label class="scope-picker"><span class="sr-only">Review scope</span><select value={taskId} disabled={!!review.editor||review.busy} onchange={event=>{const id=event.currentTarget.value;void leave(()=>onselecttask(id));}}><option value={scope.taskId}>Whole request</option>{#each parts as part (part.id)}<option value={part.id}>{part.title}</option>{/each}</select></label>{/if}
    </div>
    <div class="tools-row"><div class="mode-picker" role="group" aria-label="Diff selection"><Button size="sm" variant="ghost" aria-pressed={mode==='all'} onclick={()=>chooseMode('all')}>All files</Button><Button size="sm" variant="ghost" aria-pressed={mode==='since'} disabled={!previousReview||!!review.editor} onclick={()=>chooseMode('since')}>Since my review{#if newer.length}<span class="new-count">{newer.length}</span>{/if}</Button></div>
     <span class="spacer"></span>{#if !wide.current}<Button variant="outline" size="sm" onclick={()=>{fileListOpen=true;showTimeline=false;}}>Files · {rows.length}</Button>{/if}<Button variant="ghost" size="sm" aria-pressed={timelineOpen&&!review.trayOpen} onclick={()=>{fileListOpen=false;review.trayOpen=false;showTimeline=!timelineOpen;}}><HistoryIcon size={15}/>Timeline</Button>{#if wide.current}<div class="mode-picker" role="group" aria-label="Diff layout"><Button size="sm" variant="ghost" aria-pressed={!split} onclick={()=>split=false}>Unified</Button><Button size="sm" variant="ghost" aria-pressed={split} onclick={()=>split=true}>Split</Button></div>{/if}</div>
-  </header>
+  </header>{/if}
   <Dialog.Description class="sr-only">Review the task's attributed changes, compare versions and send a numbered review to its coordinator.</Dialog.Description>
   {#if mode==='compare'&&comparison}<p class="notice">Comparing versions of {comparison.subject} · {comparison.versions?.before.slice(0,8)} → {comparison.versions?.after.slice(0,8)}</p>{/if}
   {#if mode==='since'&&previousReview}<p class="notice">Since the review at {timeLabel(review.latestReview?.at)}. {comparedRows?`${rows.length} changed ${rows.length===1?'file':'files'}.`:'Comparing reviewed versions…'}{#if inactiveSinceReview}{' '}{inactiveSinceReview} reviewed {inactiveSinceReview===1?'change is':'changes are'} now inactive; see the change history.{/if}</p>{/if}
@@ -217,18 +247,24 @@
     {:else if !listing||mode!=='all'&&!comparedRows}<p class="empty" role="status">Reading changes…</p>
     {:else if !selected}<p class="empty" role="status">{mode==='since'?(inactiveSinceReview?'No comparable active file changes. Previously reviewed changes are now inactive.':'No file content changed in the selected versions.'):changes.length?'No active file changes in this task.':'No commits have been attributed to this task yet.'}</p>
     {:else}
-     <div class="file-header"><div class="file-path"><b>{selected.file.path}</b><p>{selected.file.previousPath?`${selected.file.previousPath} → `:''}{selectedIndex+1} of {rows.length} · {@render delta(selected)}{#if selected.label}{' · '}{selected.label}{/if}</p></div><div class="file-actions"><label><input type="checkbox" checked={isFileViewed(selected,review.viewed)} disabled={!selected.file.contentHash||!review.loaded} onchange={event=>void toggleViewed(selected!,event.currentTarget)}/>Viewed</label><Button size="icon-sm" variant="ghost" aria-label="Previous file" disabled={selectedIndex<=0||!!review.editor} onclick={()=>moveFile(-1)}><ChevronLeftIcon/></Button><Button size="icon-sm" variant="ghost" aria-label="Next file" disabled={selectedIndex>=rows.length-1||!!review.editor} onclick={()=>moveFile(1)}><ChevronRightIcon/></Button></div></div>
+     {#if phone.current}<div class="phone-file-row"><Button size="icon" variant="ghost" aria-label="Previous file" aria-keyshortcuts="Alt+[" disabled={selectedIndex<=0||!!review.editor} onclick={()=>moveFile(-1)}><ChevronLeftIcon/></Button><span>File {selectedIndex+1} of {rows.length} · {@render delta(selected)}</span><label><input type="checkbox" checked={isFileViewed(selected,review.viewed)} disabled={!selected.file.contentHash||!review.loaded} onchange={event=>void toggleViewed(selected!,event.currentTarget)}/>Viewed</label><Button size="icon" variant="ghost" aria-label="Next file" aria-keyshortcuts="Alt+]" disabled={selectedIndex>=rows.length-1||!!review.editor} onclick={()=>moveFile(1)}><ChevronRightIcon/></Button></div>{:else}<div class="file-header"><div class="file-path"><b>{selected.file.path}</b><p>{selected.file.previousPath?`${selected.file.previousPath} → `:''}{selectedIndex+1} of {rows.length} · {@render delta(selected)}{#if selected.label}{' · '}{selected.label}{/if}</p></div><div class="file-actions"><label><input type="checkbox" checked={isFileViewed(selected,review.viewed)} disabled={!selected.file.contentHash||!review.loaded} onchange={event=>void toggleViewed(selected!,event.currentTarget)}/>Viewed</label><Button size="icon-sm" variant="ghost" aria-label="Previous file" disabled={selectedIndex<=0||!!review.editor} onclick={()=>moveFile(-1)}><ChevronLeftIcon/></Button><Button size="icon-sm" variant="ghost" aria-label="Next file" disabled={selectedIndex>=rows.length-1||!!review.editor} onclick={()=>moveFile(1)}><ChevronRightIcon/></Button></div></div>{/if}
      {#if review.markProblem}<p class="notice" role="alert">{review.markProblem}</p>{/if}
      {#if outdated.length}<details class="outdated-comments"><summary>Earlier comments · {outdated.length} · Outdated lines</summary>{#each outdated as comment (comment.id)}<SavedLineComment {comment} session={review} compact/>{/each}</details>{/if}
      {#if fileProblem}<p class="empty" role="alert">{fileProblem}</p>{:else if !display}<p class="empty" role="status">Reading file…</p>{:else if display.kind==='compare'}
-      {#key selected.key}{#await loadCodeComparison()}<p class="empty">Opening diff…</p>{:then {default:CodeComparison}}<CodeComparison path={selected.file.path} layout={wide.current&&split?'split':'unified'} {lineReview} beforeLabel={selected.versions?'Reviewed version':'Before'} afterLabel={selected.versions?'Current version':'After'} before={{content:display.before,truncated:false}} after={{content:display.after,truncated:false}}/>{:catch}<p class="empty" role="alert">Could not load the diff viewer.</p>{/await}{/key}
+      {#key selected.key}{#await loadCodeComparison()}<p class="empty">Opening diff…</p>{:then {default:CodeComparison}}<CodeComparison phoneHeader bind:phoneActions path={selected.file.path} layout={wide.current&&split?'split':'unified'} {lineReview} beforeLabel={selected.versions?'Reviewed version':'Before'} afterLabel={selected.versions?'Current version':'After'} before={{content:display.before,truncated:false}} after={{content:display.after,truncated:false}}/>{:catch}<p class="empty" role="alert">Could not load the diff viewer.</p>{/await}{/key}
      {:else if display.kind==='binary'}<p class="empty">Binary or non-text file. No text diff.</p>{:else if display.kind==='patch'}<p class="notice">This file is too large to compare.{display.truncated?' Showing a truncated patch.':''}</p><pre class="plain-patch">{display.patch??'No patch available.'}</pre>{:else if display.kind==='text'}<div class="plain-sides"><pre class="plain-patch">{display.before}</pre><pre class="plain-patch">{display.after}</pre></div>{:else}<p class="empty">This file may contain sensitive material.</p>{/if}
     {/if}
    </section>
    {#if timelineOpen&&!review.trayOpen}{@render historyPanel()}{/if}
    <TaskReviewTray session={review} onsend={send} inlineEditor={!!lineReview&&review.editor?.anchor.path===selected?.file.path}/>
   </div>
-  <footer class="verdict-bar"><div class="review-status" role="status">{review.status||(!review.loaded?'Reading review…':review.saving?'Saving draft…':review.meaningful&&review.stored?'Draft saved':review.meaningful?'Unsaved draft':'Review the code at these versions')}</div><Button variant="outline" size="sm" aria-expanded={review.trayOpen} disabled={!review.loaded} onclick={()=>review.trayOpen=!review.trayOpen}>Review · {review.comments.length}</Button><Button variant="outline" size="sm" class="request-verdict" aria-pressed={review.verdict==='request-changes'} disabled={!review.loaded||!listing||!!listProblem||review.busy} onclick={()=>review.chooseVerdict('request-changes')}>Request changes</Button><Button variant="outline" size="sm" class="approve-verdict" aria-pressed={review.verdict==='approve'} disabled={!review.loaded||!listing||!!listProblem||review.busy} onclick={()=>review.chooseVerdict('approve')}>Approve</Button></footer>
+  {#if phone.current}<footer class="phone-verdict-bar verdict-bar">
+   {#if review.status || review.problem || review.meaningful && (!review.stored || review.saving)}<div class="review-status" role="status">{review.problem || review.status || (review.saving?'Saving draft…':'Unsaved draft')}</div>{/if}
+   {#if review.meaningful || review.editor}<Button variant="outline" size="sm" aria-expanded={review.trayOpen} disabled={!review.loaded} onclick={()=>review.trayOpen=!review.trayOpen}>Review · {review.comments.length}</Button>{/if}
+   <Button variant="outline" size="sm" class="request-verdict" aria-pressed={review.verdict==='request-changes'} disabled={!review.loaded||!listing||!!listProblem||review.busy} onclick={()=>review.chooseVerdict('request-changes',false)}>Request changes</Button>
+   <Button variant="outline" size="sm" class="approve-verdict" aria-pressed={review.verdict==='approve'} disabled={!review.loaded||!listing||!!listProblem||review.busy} onclick={()=>review.chooseVerdict('approve',false)}>Approve</Button>
+   {#if review.meaningful}<Button size="sm" disabled={!review.canSend} onclick={()=>void send()}>{review.busy?'Sending…':'Send review'}</Button>{/if}
+  </footer>{:else}<footer class="verdict-bar"><div class="review-status" role="status">{review.status||(!review.loaded?'Reading review…':review.saving?'Saving draft…':review.meaningful&&review.stored?'Draft saved':review.meaningful?'Unsaved draft':'Review the code at these versions')}</div><Button variant="outline" size="sm" aria-expanded={review.trayOpen} disabled={!review.loaded} onclick={()=>review.trayOpen=!review.trayOpen}>Review · {review.comments.length}</Button><Button variant="outline" size="sm" class="request-verdict" aria-pressed={review.verdict==='request-changes'} disabled={!review.loaded||!listing||!!listProblem||review.busy} onclick={()=>review.chooseVerdict('request-changes')}>Request changes</Button><Button variant="outline" size="sm" class="approve-verdict" aria-pressed={review.verdict==='approve'} disabled={!review.loaded||!listing||!!listProblem||review.busy} onclick={()=>review.chooseVerdict('approve')}>Approve</Button></footer>{/if}
  </Dialog.Content>
 </Dialog.Root>
 
@@ -338,4 +374,13 @@
  .verdict-bar :global(button){min-height:44px;flex:1;white-space:nowrap;padding-inline:7px;font-size:12px}
  .plain-sides{grid-template-columns:1fr}
  .notice{font-size:11px;padding:5px 8px}}
+ @media(max-width:640px){
+  .phone-file-row{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:0 4px;border-bottom:1px solid var(--chat-border);font-size:12px;color:var(--chat-fg-muted)}
+  .phone-file-row label{display:flex;align-items:center;gap:4px;min-height:44px}
+  .phone-file-row :global(button){min-height:44px;min-width:44px}
+  .phone-verdict-bar{gap:4px;padding-inline:5px}
+  .phone-verdict-bar :global(button){font-size:11px;padding-inline:5px;min-width:0}
+  .sheet-viewed{display:grid;place-items:center;width:44px;min-height:44px;flex:none}
+  .file-query{min-height:44px;border:1px solid var(--chat-border);border-radius:7px;padding:6px 9px;font-size:16px}
+ }
 </style>

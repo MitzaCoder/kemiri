@@ -3,8 +3,8 @@
 	import type { HarnessClient } from '@kemiri/client';
 	import type { CodeRoot } from '@kemiri/protocol';
 	import { searchCursor } from '#lib/code/files-view.js';
-	let { client, projectId, root, onselect, autocue = false }: {
-		client: HarnessClient; projectId: string; root: CodeRoot; onselect: (path: string) => void; autocue?: boolean;
+	let { client, projectId, root, onselect, autocue = false, inSheet = false }: {
+		client: HarnessClient; projectId: string; root: CodeRoot; onselect: (path: string) => void; autocue?: boolean; inSheet?: boolean;
 	} = $props();
 	let input = $state<HTMLInputElement>();
 	let query = $state('');
@@ -47,7 +47,7 @@
 		aria-keyshortcuts="Control+P Meta+P" placeholder="Go to file…" autocomplete="off" maxlength="256" oninput={() => open = true}
 		onfocus={() => open = true} onblur={() => open = false} onkeydown={key} />
 	{#if showing}
-		<div class="results">
+		<div class="results" class:in-sheet={inSheet}>
 			{#if pending || problem || !paths.length}<p role="status">{pending ? 'Searching…' : problem || 'No matching files'}</p>{/if}
 			<div id={listId} role="listbox" aria-label="Matching files">
 				{#each paths as path, index (path)}
@@ -62,6 +62,7 @@
 	.file-search { position:relative; min-width:0; }
 	input { width:100%; min-height:34px; border:1px solid var(--chat-border); border-radius:7px; padding:4px 8px; background:var(--chat-bg); font-size:13px; }
 	.results { position:absolute; inset-inline:0; z-index:8; max-height:40dvh; overflow:auto; background:var(--chat-surface); border:1px solid var(--chat-border); border-radius:7px; box-shadow:0 4px 12px #0002; }
+	.results.in-sheet { position:static; margin-top:6px; }
 	.results [role='option'], .results p { padding:7px 8px; font:12px var(--font-mono); overflow-wrap:anywhere; }
 	.results [role='option'] { cursor:pointer; }
 	.results [role='option']:hover, .results [aria-selected='true'] { background:var(--chat-surface-2); }

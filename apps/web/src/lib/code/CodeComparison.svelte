@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { EditorState, Text } from '@codemirror/state';
+	import { Compartment, EditorState, Text } from '@codemirror/state';
+	import type { CodeViewAction } from './phone-code-actions.js';
+	import { openSearchPanel } from '@codemirror/search';
 	import { untrack } from 'svelte';
 	import { commentOnVisibleCode, drawLineReview, lineReviewExtensions, reviewLineNumbers, type LineReviewTarget } from './line-review-editor.js';
 	import type { CodeSide } from './code-review.js';
@@ -12,8 +14,8 @@
 	import { readonlyCodeExtensions } from './readonly-editor.js';
 	import { comparisonState, type ComparisonText } from './artifact-comparison.js';
 
-	let { before, after, path, beforeLabel, afterLabel, layout, lineReview }: {
-		before: ComparisonText; after: ComparisonText; path: string; beforeLabel: string; afterLabel: string; layout?: 'unified' | 'split'; lineReview?: LineReviewTarget;
+	let { before, after, path, beforeLabel, afterLabel, layout, lineReview, phoneHeader = false, phoneActions = $bindable([]) }: {
+		phoneHeader?: boolean; phoneActions?: CodeViewAction[]; before: ComparisonText; after: ComparisonText; path: string; beforeLabel: string; afterLabel: string; layout?: 'unified' | 'split'; lineReview?: LineReviewTarget;
 	} = $props();
 	const wide = new MediaQuery('(min-width: 768px)');
 	let preferSplit = $state(false);
@@ -23,6 +25,8 @@
 	let editor = $state.raw<EditorView>();
 	let beforeEditor = $state.raw<EditorView>();
 	const phone = new MediaQuery('(max-width: 640px)');
+	let wrap = $state(true);
+	const wrapExtension = new Compartment();
 	let precise = $state(true);
 	let count = $state(0);
 	let navigation = $state('');
@@ -71,7 +75,7 @@
 		failed = false;
 		void loadCodeLanguage(language).then(extension => {
 			if (disposed) return;
-			const extensions = (label: string, side: CodeSide) => readonlyCodeExtensions(label, extension, [EditorView.lineWrapping, accessibleCollapse,
+			const extensions = (label: string, side: CodeSide) => readonlyCodeExtensions(label, extension, [wrapExtension.of(untrack(() => !phoneHeader || !phone.current || wrap) ? EditorView.lineWrapping : []), accessibleCollapse,
 				keymap.of([{ key: 'Alt-ArrowDown', run: goToNextChunk }, { key: 'Alt-ArrowUp', run: goToPreviousChunk }]),
 				...(target ? [lineReviewExtensions(target, side, !showSplit)] : [])], target ? reviewLineNumbers(target, side) : undefined);
 			if (showSplit) {
@@ -121,6 +125,27 @@
 		}
 		navigation = direction === 'previous' ? 'No previous change.' : 'No next change.';
 	}
+
+	function comment() {
+		const old = beforeEditor?.hasFocus || lineReview?.disabledSides?.includes('after');
+		const view = old ? beforeEditor ?? editor : editor;
+		if (view && lineReview) commentOnVisibleCode(view, lineReview, old && beforeEditor ? 'before' : 'after');
+	}
+	$effect(() => {
+		const wrapping = !phoneHeader || !phone.current || wrap;
+		for (const view of [editor, beforeEditor]) view?.dispatch({ effects: wrapExtension.reconfigure(wrapping ? EditorView.lineWrapping : []) });
+	});
+	$effect(() => {
+		if (!phoneHeader) return;
+		phoneActions = [
+			{ label: 'Wrap lines', pressed: wrap, disabled: !ready, run: () => wrap = !wrap },
+			{ label: 'Find', disabled: !ready, run: () => { if (editor) openSearchPanel(editor); } },
+			...(lineReview ? [{ label: 'Comment', disabled: !ready, shortcut: 'Alt+C', run: comment }] : []),
+			{ label: 'Previous change', disabled: !ready, run: () => goToChange('previous') },
+			{ label: 'Next change', disabled: !ready, run: () => goToChange('next') },
+		];
+		return () => { phoneActions = []; };
+	});
 </script>
 
 {#snippet plainVersions()}
@@ -141,7 +166,7 @@
 {:else if comparison === 'same' && !lineReview}
 	<p class="px-4 py-8 text-sm" role="status">{layout ? 'There are no text changes in this file.' : 'There are no text changes between these versions.'}</p>
 {:else}
-	<div class="comparison-controls" role="group" aria-label="Compare controls">
+	{#if !phoneHeader || !phone.current}<div class="comparison-controls" role="group" aria-label="Compare controls">
 		<span class="mr-auto px-1 text-xs text-(--chat-fg-muted)" role="status">{ready ? `${count} ${count === 1 ? 'change' : 'changes'}${precise ? '' : ' · approximate'}` : 'Calculating changes…'}</span>
 		{#if layout === undefined && wide.current}
 			<Button size="sm" variant="ghost" aria-pressed={!split} onclick={() => preferSplit = false}>Unified</Button>
@@ -154,7 +179,8 @@
 		}}>Comment</Button>{/if}
 		<Button size="sm" variant="ghost" disabled={!ready} onclick={() => goToChange('previous')} aria-label="Previous change" title="Previous change (Alt+↑)">↑ Previous</Button>
 		<Button size="sm" variant="ghost" disabled={!ready} onclick={() => goToChange('next')} aria-label="Next change" title="Next change (Alt+↓)">↓ Next</Button>
-	</div>
+	</div>{/if}
+	{#if phoneHeader && phone.current && ready && !precise}<p class="px-3 py-1 text-xs text-(--chat-warning)" role="status">Approximate changes</p>{/if}
 	<p class="sr-only" role="status">{navigation}</p>
 	{#if split}<div class="version-headings" aria-hidden="true"><span>{beforeLabel}</span><span>{afterLabel}</span></div>{/if}
 	<div class="comparison-content" class:split bind:this={host}></div>

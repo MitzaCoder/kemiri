@@ -10,14 +10,17 @@
  let { session, onsend, inlineEditor }: { session: TaskReviewSession; onsend: () => Promise<void>; inlineEditor: boolean } = $props();
  const phone = new MediaQuery('(max-width: 640px)');
  const choices: { value: TaskCodeReviewVerdict; label: string }[] = [{value:'comment',label:'Comment'},{value:'request-changes',label:'Request changes'},{value:'approve',label:'Approve'}];
- const canSend = $derived(session.loaded && session.currentVersionsKnown && !session.editor && !session.busy && !session.earlierDraft && !session.conflict && session.meaningful);
+
+ let panelClose = $state<HTMLButtonElement|null>(null);
+ let trayOpener: HTMLElement|undefined;
+ $effect(() => { if(phone.current && session.trayOpen && panelClose){trayOpener=document.activeElement instanceof HTMLElement?document.activeElement:undefined;panelClose.focus();} });
  let sheet = $state<HTMLElement>();
  $effect(() => { if (phone.current && session.editor && sheet) sheet.focus({preventScroll:true}); });
- async function dismiss() { await session.flush(); if (session.stored) session.trayOpen = false; }
+ async function dismiss() { await session.flush(); if (session.stored) { session.trayOpen = false; await tick(); if (phone.current) trayOpener?.focus(); } }
 </script>
 {#if session.trayOpen}
  <aside class="task-review-tray" aria-label="Review draft">
-  <header><div><h2>Review</h2><p>{session.comments.length} {session.comments.length === 1 ? 'comment' : 'comments'} · {session.saving ? 'Saving…' : session.stored ? 'Saved on the backend' : 'Unsaved changes'}</p></div><Button size="icon" variant="ghost" aria-label="Close review draft" onclick={() => void dismiss()}><XIcon /></Button></header>
+  <header><div><h2>Review</h2><p>{session.comments.length} {session.comments.length === 1 ? 'comment' : 'comments'} · {session.saving ? 'Saving…' : session.stored ? 'Saved on the backend' : 'Unsaved changes'}</p></div><Button bind:ref={panelClose} size="icon" variant="ghost" aria-label="Close review draft" onclick={() => void dismiss()}><XIcon /></Button></header>
   <div class="tray-content">
    <div class="verdicts" role="group" aria-label="Review verdict">
     {#each choices as choice}<Button variant="outline" size="sm" aria-pressed={session.verdict === choice.value} disabled={session.busy} onclick={() => session.chooseVerdict(choice.value)}>{choice.label}</Button>{/each}
@@ -33,7 +36,7 @@
   <footer>
    {#if session.problem}<p role="alert" class="text-xs text-(--chat-danger)">{session.problem}</p>{/if}
    {#if session.conflict}<Button variant="outline" onclick={() => void session.refresh(true)}>Reload shared draft</Button>{:else if session.problem && !session.stored && !session.saving}<Button variant="outline" onclick={() => void session.flush()}>Retry save</Button>{/if}
-   <Button disabled={!canSend} onclick={() => void onsend()}>{session.busy ? 'Sending…' : 'Send review'}</Button>
+   {#if !phone.current || session.meaningful}<Button disabled={!session.canSend} onclick={() => void onsend()}>{session.busy ? 'Sending…' : 'Send review'}</Button>{/if}
    <p>Goes to the task's coordinator as feedback. Nothing is sent until Send review.</p>
   </footer>
  </aside>

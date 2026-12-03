@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { beforeNavigate } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { loadCodeComparison, loadEditableCode } from '#lib/code/load-viewer.js';
 	import { beginFileSave, canEditFile, changeFileEdit, finishFileSave, guardFileNavigation, hasUnfinishedFileEdit, openFileEdit, useDiskVersion, type FileEdit } from '#lib/code/file-edit.js';
 	import { untrack } from 'svelte';
@@ -18,6 +18,9 @@
 	import GoToFile from './GoToFile.svelte';
 	import FileTree from './FileTree.svelte';
 	import CheckoutText from './CheckoutText.svelte';
+	import PhoneCodeHeader from './PhoneCodeHeader.svelte';
+	import PhoneCodeSheet from './PhoneCodeSheet.svelte';
+	import type { CodeViewAction } from '#lib/code/phone-code-actions.js';
 	import CodeSourcePicker from './CodeSourcePicker.svelte';
 
 	let { file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, linkFor, onworking, writesEnabled, ontellagent, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {} }: {
@@ -27,6 +30,9 @@
 		onclose: () => void; onworking?: () => void; writesEnabled: boolean; ontellagent: (path: string) => void; onquote?: (quote: string) => void; linkFor: (file: FileLocation) => string;
 	} = $props();
 	const phone = new MediaQuery('(max-width: 640px)');
+	let detailsOpen = $state(false);
+	let searchOpen = $state(false);
+	let phoneActions = $state<CodeViewAction[]>([]);
 	let search = $state<GoToFile>();
 	let closeButton = $state<HTMLButtonElement | null>(null);
 	let showHidden = $state(false);
@@ -136,6 +142,20 @@
 		if (path) directory = parentFolder(path);
 	});
 
+	const locationPath = $derived(file.path || directory);
+	const fileTitle = $derived(locationPath.split('/').at(-1) || projectName);
+	const sourceName = $derived(source?.label ?? choices.find(choice => codeRootKey(choice.root) === rootKey)?.label ?? rootKey);
+	const sourceState = $derived(root.kind === 'revision' ? source && source.root.kind !== 'revision' ? 'Last commit' : 'Revision' : source?.uncommitted === undefined ? 'State unavailable' : source.uncommitted === 0 ? 'Clean' : `${source.uncommitted} uncommitted`);
+	const subtitle = $derived(`${sourceState} · ${source?.taskId ? `${source.taskId} · ` : ''}${sourceName} · ${parentFolder(locationPath) || 'Root'}`);
+	const markdownAction = $derived(!edit && preview?.kind === 'text' ? phoneActions.find(action => action.label === 'Show preview' || action.label === 'Show source') : undefined);
+	const headerActions = $derived<CodeViewAction[]>([
+		...(!edit && preview?.kind === 'text' ? phoneActions.filter(action => action !== markdownAction) : []),
+		...(editable && !edit ? [{ label: 'Edit', run: startEdit }] : []),
+		{ label: 'Show hidden', pressed: showHidden, run: () => showHidden = !showHidden },
+		...(changesHref ? [{ label: 'Changes', run: () => { void goto(changesHref!); } }] : []),
+	]);
+	function showDetails() { detailsOpen = true; if (sourcesEnabled && !catalog && !sourceLoading) refreshSources(); }
+	function showSearch() { if (phone.current) searchOpen = true; else search?.focus(); }
 	const discardMessage = 'Discard unsaved changes to this file?';
 	beforeNavigate(navigation => {
 		const action = guardFileNavigation(edit, navigation.from?.url ?? new URL(location.href), navigation.to?.url, navigation.willUnload);
@@ -200,18 +220,29 @@
 	function collapse(row: FileTreeRow) { const next = new Set(expanded); next.delete(row.path); expanded = next; }
 	function shortcut(event: KeyboardEvent) {
 		if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'p') return;
-		event.preventDefault(); search?.focus();
+		event.preventDefault(); showSearch();
 	}
 	async function copyLink(line: number) {
 		copyStatus = await copyText(new URL(linkFor({ ...file, line }), location.href).href) ? 'Link copied.' : 'Could not copy the link.';
 	}
 </script>
 
+{#snippet locationDetails()}
+	<h3 class="detail-heading">Path</h3>
+	<nav class="detail-path" aria-label="File breadcrumb"><button onclick={() => { detailsOpen = false; browse(''); }}>Root</button>{#each crumbs as crumb, index}<span aria-hidden="true">/</span><button onclick={() => { detailsOpen = false; browse(crumbs.slice(0,index + 1).join('/')); }}>{crumb}</button>{/each}{#if file.path}<span aria-hidden="true">/</span><strong>{fileTitle}</strong>{/if}</nav>
+	{#if file.path}<p class="detail-facts">{language}{#if changedPaths.has(filePath)} · Changed here{/if}{result ? ` · ${formatBytes(result.size)}` : ''}{#if !editable && !edit} · Read-only{/if}</p>{/if}
+{/snippet}
+
 <Dialog.Root open onOpenChange={open => { if (!open) onclose(); }}>
 	<Dialog.Content showCloseButton={false} data-project-files onkeydown={shortcut}
-		onOpenAutoFocus={event => { event.preventDefault(); if (autofocusSearch) search?.focus(); else closeButton?.focus(); }}
+		onOpenAutoFocus={event => { event.preventDefault(); if (autofocusSearch) showSearch(); else closeButton?.focus(); }}
 		class="inset-0 flex h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none p-0 ring-0 sm:max-w-none motion-reduce:animate-none">
-		<header class="files-header">
+		{#if phone.current}
+			<Dialog.Title class="sr-only">{projectName} · Files</Dialog.Title>
+			<PhoneCodeHeader title={fileTitle} {subtitle} checkoutState={root.kind === 'revision' || source?.uncommitted === undefined ? 'neutral' : source.uncommitted ? 'dirty' : 'clean'} ondetails={showDetails} {detailsOpen} onsearch={showSearch} {onclose} closeLabel="Close files" actions={headerActions} primaryAction={markdownAction} bind:closeButton />
+			<PhoneCodeSheet bind:open={searchOpen} title="Go to file" onfocus={() => search?.focus()}><GoToFile bind:this={search} {client} {projectId} {root} inSheet onselect={path => { searchOpen = false; pick(path); }} /></PhoneCodeSheet>
+			{#if !sourcesEnabled}<PhoneCodeSheet bind:open={detailsOpen} title="Location and source">{@render locationDetails()}<h3 class="detail-heading">Looking at</h3>{#each choices as choice (codeRootKey(choice.root))}<Button variant="outline" aria-pressed={codeRootKey(choice.root) === rootKey} onclick={() => { detailsOpen = false; onselect({root:choice.root,path:''}); }}>{choice.label}</Button>{/each}{#if onworking && root.kind !== 'revision'}<Button variant="outline" onclick={() => { detailsOpen = false; onworking?.(); }}>Uncommitted changes</Button>{/if}</PhoneCodeSheet>{/if}
+		{:else}<header class="files-header">
 			<Button bind:ref={closeButton} size="icon" variant="ghost" aria-label="Close files" onclick={onclose}><X /></Button>
 			<nav aria-label="Code view" class="tabs">{#if changesHref}<a href={changesHref}>Changes</a>{/if}<span aria-current="page">Files</span></nav>
 			<Dialog.Title class="min-w-0 flex-1 truncate text-sm font-semibold">{projectName}</Dialog.Title>
@@ -221,17 +252,17 @@
 				if (choice && codeRootKey(choice.root) !== rootKey) onselect({ root: choice.root, path: '' });
 			}}>{#each choices as choice (codeRootKey(choice.root))}<option value={codeRootKey(choice.root)}>{choice.label}</option>{/each}</select></label>{/if}
 			{#if !sourcesEnabled && onworking && currentListing && !folderError}<Button size="sm" variant="outline" onclick={onworking}>Uncommitted changes</Button>{/if}
-		</header>
-		{#if sourcesEnabled}<CodeSourcePicker {root} {source} {catalog} loading={sourceLoading} problem={sourceError} refresh={refreshSources} {client} {projectId} {backendId} onpick={onSource} {onworking} />{/if}
+		</header>{/if}
+		{#if sourcesEnabled}<CodeSourcePicker compact={phone.current} bind:open={detailsOpen} details={locationDetails} {root} {source} {catalog} loading={sourceLoading} problem={sourceError} refresh={refreshSources} {client} {projectId} {backendId} onpick={onSource} {onworking} />{/if}
 		<Dialog.Description class="sr-only">Browse this checkout without changing it. Control or Command P finds a file.</Dialog.Description>
 		<div class="files-body">
-			<aside class:reading={!!file.path && phone.current} class="file-rail" aria-label="Browse checkout">
-				<div class="rail-controls">
+			{#if !phone.current || !file.path}<aside class:reading={!!file.path && phone.current} class="file-rail" aria-label="Browse checkout">
+				{#if !phone.current}<div class="rail-controls">
 					<GoToFile bind:this={search} {client} {projectId} {root} onselect={pick} autocue={autofocusSearch} />
 					{#if !file.path || !phone.current}<label class="hidden-toggle"><input type="checkbox" bind:checked={showHidden} />Show hidden</label>{/if}
-				</div>
+				</div>{/if}
 				{#if !file.path || !phone.current}
-					{#if phone.current && directory}<div class="folder-back"><Button size="sm" variant="ghost" onclick={() => directory = parentFolder(directory)}>← {parentFolder(directory).split('/').at(-1) || 'Root'}</Button><span class="truncate">{directory}</span></div>{/if}
+					{#if phone.current && directory}<div class="folder-back"><Button size="sm" variant="ghost" onclick={() => directory = parentFolder(directory)}>↑ Up one folder</Button><span class="truncate">{directory}</span></div>{/if}
 					{#if folderError}<p class="listing-note" role="alert">Could not list this folder. <button class="underline" onclick={() => void list(phone.current ? directory : '')}>Retry</button></p>
 					{:else if !currentListing}<p class="listing-note" role="status">Reading folder…</p>
 					{:else if !rows.length}<p class="listing-note">This folder is empty.</p>{/if}
@@ -239,17 +270,17 @@
 					{#if marksIncomplete}<p class="listing-note">Some changed-here marks are unavailable.</p>{/if}
 					<FileTree {changedPaths} {changedFolders} {rows} {expanded} selected={file.path} phone={phone.current} onactivate={activate} oncollapse={collapse} />
 				{/if}
-			</aside>
+			</aside>{/if}
 			{#if file.path}
 				<section class="file-content" aria-label="Open file">
-					<div class="file-heading">
-						<nav aria-label="File breadcrumb"><button onclick={() => browse('')}>Root</button>{#each crumbs as crumb, index}<span aria-hidden="true">/</span><button onclick={() => browse(crumbs.slice(0, index + 1).join('/'))}>{crumb}</button>{/each}<span aria-hidden="true">/</span><strong title={file.path}>{file.path.split('/').at(-1)}</strong></nav>
+					{#if !phone.current || edit || saved}<div class="file-heading">
+						{#if !phone.current}<nav aria-label="File breadcrumb"><button onclick={() => browse('')}>Root</button>{#each crumbs as crumb, index}<span aria-hidden="true">/</span><button onclick={() => browse(crumbs.slice(0, index + 1).join('/'))}>{crumb}</button>{/each}<span aria-hidden="true">/</span><strong title={file.path}>{file.path.split('/').at(-1)}</strong></nav>{/if}
 						<div class="file-edit-bar">
-							<p>{language}{#if changedPaths.has(filePath)} <span class="changed-file">Changed here</span>{/if}{result ? ` · ${formatBytes(result.size)}` : ''}{#if !editable && !edit} <span>Read-only</span>{/if}</p>
+							{#if !phone.current}<p>{language}{#if changedPaths.has(filePath)} <span class="changed-file">Changed here</span>{/if}{result ? ` · ${formatBytes(result.size)}` : ''}{#if !editable && !edit} <span>Read-only</span>{/if}</p>{/if}
 							{#if edit && !conflict}
 								<Button size="sm" variant="ghost" disabled={edit.kind === 'saving'} onclick={cancelEdit}>Cancel</Button>
 								<Button size="sm" disabled={!editable || (edit.kind !== 'dirty' && edit.kind !== 'error')} title="Save file (Ctrl or Command S)" aria-keyshortcuts="Control+s Meta+s" onclick={() => void save()}>{edit.kind === 'saving' ? 'Saving…' : 'Save'}</Button>
-							{:else if editable && !edit}
+							{:else if editable && !edit && !phone.current}
 								<Button size="sm" variant="outline" onclick={startEdit}>Edit</Button>
 							{/if}
 							{#if saved && (!edit || edit.kind === 'saved' || edit.kind === 'clean')}
@@ -257,7 +288,7 @@
 								<Button size="sm" variant="outline" onclick={tellAgent}>Tell the agent</Button>
 							{/if}
 						</div>
-					</div>
+					</div>{/if}
 					{#if draftError}<p class="file-edit-note" role="alert">{draftError}</p>{/if}
 					{#if conflict}
 						<div class="file-edit-conflict">
@@ -283,7 +314,7 @@
 					{:else if preview.kind === 'sensitive'}<div class="file-note"><strong>Hidden by default</strong><p>This filename may contain sensitive material.</p><Button variant="outline" onclick={() => revealedPath = file.path}>Show</Button></div>
 					{:else if preview.kind === 'binary'}<p class="file-note">Binary file · {preview.mimeType}</p>
 					{:else if preview.kind === 'too-large'}<p class="file-note">Too large to preview · {formatBytes(preview.size)}</p>
-					{:else if preview.kind === 'text'}{#key file.path}<CheckoutText {changedLines} {file} hash={preview.hash} text={preview.text} {backendId} {projectId} {taskId} {threadId} {client} markdown={language === 'markdown'} {onquote} oncopylink={line => void copyLink(line)} {onclose} />{/key}
+					{:else if preview.kind === 'text'}{#key file.path}<CheckoutText bind:phoneActions {changedLines} {file} hash={preview.hash} text={preview.text} {backendId} {projectId} {taskId} {threadId} {client} markdown={language === 'markdown'} {onquote} oncopylink={line => void copyLink(line)} {onclose} />{/key}
 					{:else}<p class="file-note">No text preview is available.</p>{/if}
 					{#if copyStatus}<p class="sr-only" role="status">{copyStatus}</p>{/if}
 				</section>
@@ -293,6 +324,10 @@
 </Dialog.Root>
 
 <style>
+	.detail-heading{font-size:12px;font-weight:650;color:var(--chat-fg-muted)}
+	.detail-path{display:flex;align-items:center;flex-wrap:wrap;gap:5px;font:12px var(--font-mono)}
+	.detail-path button{min-height:44px;text-decoration:underline;color:var(--accent-2)}
+	.detail-facts{font-size:12px;color:var(--chat-fg-muted);padding-bottom:6px}
 	.file-edit-bar, .conflict-actions { display:flex; align-items:center; flex-wrap:wrap; gap:5px 8px; }
 	.changed-file { color:var(--chat-warning); }
 	.file-edit-bar > p { margin-inline-end:auto; }

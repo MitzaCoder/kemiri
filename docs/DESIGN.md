@@ -3786,13 +3786,13 @@ The request's parts checklist shows approval at reviewed versions separately fro
 changes get version-pair diffs and newly attributed changes get their first-parent diff. Inactive reviewed changes
 are disclosed rather than presented as unchanged. Conflicting paths are explicitly labelled per commit. The
 history column groups observed versions into runs, alongside reviews, part verdicts and landing/worker facts;
-Compare versions opens a change's available previous/current pair. The phone uses a file-list and timeline sheet
+Compare versions opens a change's available previous/current pair. The phone uses a searchable file-list and timeline sheet
 instead of the desktop rails. After sending, the review keeps the selected file visible so new replies can appear
 in place.
 
 Web **Uncommitted changes** opens the working diff from an isolated worker's transcript, a
 background thread's header, or the selected checkout in Files. `?changes=working&root=<kind:id>`
-links to the checkout without exposing a machine path. The header shows the diff base and scan time,
+links to the checkout without exposing a machine path. The desktop header and phone change-details sheet show the diff base and scan time,
 including in the empty state. Refresh rereads the list and selected file; the view keeps the selection
 if that path still changed. Viewed marks are in memory only and reset if the base changes. Review
 messages identify the checkout and mark the quoted lines as uncommitted. Sensitive diffs stay hidden
@@ -3845,14 +3845,14 @@ an authorization boundary. The requests do not write files or serve downloads.
 
 The project conversation header opens Files when the backend advertises `project-files`. The code surface can
 switch back to Changes when a task or commit has changes. Files browses the project, isolated workers and
-background checkouts. On `code-sources` backends the Looking at bar opens a grouped source picker centered in the
-viewport on desktop and a bottom sheet on phone. The header, filter and revision entry stay visible around the scrolling
+background checkouts. On `code-sources` backends the desktop Looking at bar opens a grouped source picker centered in the
+viewport; the phone title opens the same picker as a bottom sheet. The header, filter and revision entry stay visible around the scrolling
 source list. It includes task/worker facts, distance and uncommitted counts with read time, branches, revision entry, and
 a folded leftover group. The picker distinguishes loading, a failed request, an empty catalog and an unmatched filter.
 Refresh rereads the catalog while retaining any previously loaded rows; browsing another root does not scan all workspaces
 again. On disk now and Last commit let a workspace be read live or at its parent revision. Changed-here
 marks identify paths and, for a text file small enough to compare, added/changed lines relative to the integration
-commit. Older backends keep the existing checkout selector. A folder is listed when opened; Show hidden requests a
+commit. Older backends use the existing checkout selector on desktop and a simple checkout list in the phone sheet. A folder is listed when opened; Show hidden requests a
 separate listing. Go to file uses server-side fuzzy search. Phone layouts drill into one folder at a time. Files and
 CodeMirror stay out of the chat page’s static imports.
 
@@ -3861,6 +3861,23 @@ path references open Files lazily; the browser does not probe paths while render
 hidden until Show is pressed. Binary and oversized files show metadata, and Markdown can switch between
 rendered text and Source. File review anchors include the checkout, path and file hash. The browser never
 writes a checkout or includes file contents in a link.
+
+At the existing 640 CSS pixel phone breakpoint, Files and the task, commit and working Changes viewers
+use one compact header (T536). The title names the file or folder; the subtitle shows the source, its
+state and the parent folder. The title opens a sheet. Files puts the full path crumbs and file facts before
+Looking at, with On disk now, Last commit and Uncommitted changes attached to the selected source.
+The magnifier opens Go to file, and the more menu holds Wrap lines, Review comments, Show hidden,
+Find, Copy source, Edit when permitted, and the other code-view tab. Markdown keeps a separate
+Preview/Source icon. The same live editor owns Find, selection, comment and wrap actions in both layouts;
+no second editor or draft is created for the menu. Desktop toolbars and rails are unchanged.
+
+Changes puts task, version, commit, scope and timeline controls in the title sheet and opens a searchable
+changed-file list from the magnifier. A slim row holds previous/next, file position and Viewed. The phone
+more menu holds Wrap lines, Review comments and the existing change navigation actions. The task review
+footer keeps Request changes and Approve visible, and adds the draft count and Send review only when
+there is review content or a verdict. Legacy and Files review bars occupy space only when there is a
+comment, an open draft, or a submission status; an empty review is still reachable from the menu.
+The phone menu, title and file navigation retain labelled keyboard-focusable controls and shortcuts.
 
 ### Code review comments and suggested edits
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+ import type { Snippet } from 'svelte';
  import type { CodeRoot, CodeSource, CodeSourcesListResponse } from '@kemiri/protocol';
  import type { HarnessClient } from '@kemiri/client';
  import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -13,16 +14,16 @@
  import { roomyDialogClass } from '#lib/dialog-layout.js';
  import { withTask } from '#lib/tasks.js';
  import { projectHref, workerHref } from '#lib/backends.js';
- let { root, source, catalog, loading, problem, refresh, client, projectId, backendId, onpick, onworking }: {
-  root: CodeRoot; source?: CodeSource; catalog?: CodeSourcesListResponse; loading: boolean; problem?: string; refresh: () => void;
+ let { root, source, catalog, loading, problem, refresh, client, projectId, backendId, onpick, onworking, compact = false, open = $bindable(false), details }: {
+  compact?: boolean; open?: boolean; details?: Snippet; root: CodeRoot; source?: CodeSource; catalog?: CodeSourcesListResponse; loading: boolean; problem?: string; refresh: () => void;
   client: HarnessClient; projectId: string; backendId: string; onpick: (source: CodeSource, root?: CodeRoot) => void; onworking?: () => void;
  } = $props();
- let open = $state(false);
  let revision = $state('');
  let resolving = $state(false);
  let revisionError = $state('');
  let filter = $state('');
  const filteredSources = $derived(filterCodeSources(catalog?.sources ?? [], filter));
+ const selectedInList = $derived(filteredSources.some(row => source ? source.label === row.label && codeRootKey(source.root) === codeRootKey(row.root) : codeRootKey(row.root) === codeRootKey(root)));
  const notice = $derived(sourceListNotice(catalog, filteredSources.length, loading, problem));
  const groups = [['project','Project'],['working','Working now'],['finished','Finished, not on main'],['background','Background jobs'],['branch','Branches and bookmarks'],['leftover','Left over']] as const;
  const title = $derived(source?.label ?? (root.kind === 'revision' ? root.commit.slice(0,12) : root.kind === 'project' ? 'Project folder' : codeRootKey(root).split(':').slice(1).join(':')));
@@ -40,36 +41,41 @@
  }
 </script>
 
-<div class="source-bar">
- <button class="source-trigger" aria-label="Looking at: {title}" aria-expanded={open} onclick={() => { open = true; if (!catalog && !loading) refresh(); }}>
+{#snippet sourceFacts()}
+ {#if !compact}<button class="source-trigger" aria-label="Looking at: {title}" aria-expanded={open} onclick={() => { open = true; if (!catalog && !loading) refresh(); }}>
   <small>Looking at</small><span>{#if root.kind === 'revision'}<GitBranch size={15} />{:else if root.kind === 'project'}<Folder size={15} />{:else}<Box size={15} />{/if}<b>{source?.taskId ? `${source.taskId} · ` : ''}{title}</b><ChevronDown size={14} /></span>
- </button>
+ </button>{/if}
  {#if source}<div class="facts"><span>{distance(source)}</span>{#if diskSource}<span>{dirty(source)}{#if source.readAt} · read {new Date(source.readAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}{/if}</span>{/if}</div>{/if}
  <div class="actions">
-  {#if onworking && root.kind !== 'revision'}<button title="View uncommitted changes in this checkout" onclick={onworking}>Changes here</button>{/if}
+  {#if onworking && root.kind !== 'revision'}<button title="View uncommitted changes in this checkout" onclick={() => { open = false; onworking?.(); }}>{compact ? 'Uncommitted changes' : 'Changes here'}</button>{/if}
   {#if source?.taskId}<a href={withTask(new URL(projectHref(backendId, projectId), 'https://example.invalid'), source.taskId)}>Open task</a>{/if}
   {#if source?.workerId && source.threadId}<a href={workerHref(backendId,projectId,source.workerId,source.threadId)}>Transcript</a>{/if}
  </div>
- {#if lastCommit && source}<div class="disk-toggle" role="group" aria-label="Workspace version"><button aria-pressed={root.kind !== 'revision'} onclick={() => onpick(source!,source!.root)}>On disk now</button><button aria-pressed={root.kind === 'revision'} onclick={() => onpick(source!,lastCommit)}>Last commit</button></div>{/if}
-</div>
+ {#if lastCommit && source}<div class="disk-toggle" role="group" aria-label="Workspace version"><button aria-pressed={root.kind !== 'revision'} onclick={() => { open = false; onpick(source!,source!.root); }}>On disk now</button><button aria-pressed={root.kind === 'revision'} onclick={() => { open = false; onpick(source!,lastCommit); }}>Last commit</button></div>{/if}
+{/snippet}
+{#if !compact}<div class="source-bar">{@render sourceFacts()}</div>{/if}
 
 <Dialog.Root bind:open>
- <Dialog.Content showCloseButton={false} overlayClass="supports-backdrop-filter:backdrop-blur-none bg-black/25" class={`${roomyDialogClass({ wide: true })} source-picker-content max-h-[min(calc(100dvh-2rem),680px)] max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:w-full max-sm:max-h-[87dvh] max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-t-2xl max-sm:rounded-b-none`} onOpenAutoFocus={event => event.preventDefault()}>
-  <header class="picker-header"><div><Dialog.Title>Looking at</Dialog.Title><Dialog.Description>Choose a checkout or read a fixed revision.</Dialog.Description></div><Button size="icon" variant="ghost" aria-label="Close source picker" onclick={() => open = false}><X /></Button></header>
+ <Dialog.Content showCloseButton={false} overlayClass="supports-backdrop-filter:backdrop-blur-none bg-black/25" class={`${roomyDialogClass({ wide: true })} source-picker-content max-h-[min(calc(100dvh-2rem),680px)] max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:w-full max-sm:max-h-[87dvh] max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-t-2xl max-sm:rounded-b-none`} onOpenAutoFocus={compact ? undefined : event => event.preventDefault()}>
+  <header class="picker-header" class:compact><div><Dialog.Title>Looking at</Dialog.Title><Dialog.Description>Choose a checkout or read a fixed revision.</Dialog.Description></div><Button size="icon" variant="ghost" aria-label="Close source picker" onclick={() => open = false}><X /></Button></header>
+  {#if compact}<div class="compact-details">{@render details?.()}</div>{/if}
   <div class="filter-row"><input aria-label="Filter sources" placeholder="Filter workspaces and branches…" bind:value={filter} /><Button size="sm" variant="outline" onclick={refresh} disabled={loading}>Refresh</Button></div>
   <div class="source-list">
    {#if notice}<p class="picker-note" role={notice.role}>{notice.message}</p>{/if}
+   {#if compact && !selectedInList}<div class="selected-source"><strong>{title}</strong>{@render sourceFacts()}</div>{/if}
    {#if catalog?.truncated}<p class="picker-note">Some source facts could not be read in time. Refresh to try again.</p>{/if}
    {#each groups as [group, label]}
     {@const rows = filteredSources.filter(row => row.group === group)}
     {#if rows.length}
      {#snippet sourceRows()}
       {#each rows as row (row.label + codeRootKey(row.root))}
-       <button class="source-row" class:chosen={source ? source.label === row.label && codeRootKey(source.root) === codeRootKey(row.root) : codeRootKey(row.root) === codeRootKey(root)} onclick={() => pick(row)}>
+       {@const chosen = source ? source.label === row.label && codeRootKey(source.root) === codeRootKey(row.root) : codeRootKey(row.root) === codeRootKey(root)}
+       <button class="source-row" class:chosen aria-pressed={compact ? chosen : undefined} onclick={() => pick(row)}>
         <span class="source-icon">{#if row.group === 'branch'}<GitBranch size={17}/>{:else if row.group === 'project'}<Folder size={17}/>{:else}<Box size={17}/>{/if}</span>
         <span class="source-name"><strong>{#if row.taskId}<span class="task-badge">{row.taskId}</span>{/if}{row.label}</strong><small>{#if row.workerId}worker {row.workerId}{row.step ? ` · ${row.step}` : ''}{:else if row.group === 'project'}Coordinator checkout{:else if row.group === 'background'}Job checkout{:else}{row.commit?.slice(0,12)}{/if}</small></span>
         <span class="row-facts"><span>{distance(row)}</span>{#if row.root.kind !== 'revision'}<small class:dirty={!!row.uncommitted}>{dirty(row)}</small>{/if}</span>
        </button>
+       {#if compact && chosen}<div class="selected-source">{@render sourceFacts()}</div>{/if}
       {/each}
      {/snippet}
      {#if group === 'leftover'}<details open={!!filter}><summary>{label} · {rows.length} workspace{rows.length === 1 ? '' : 's'}</summary>{@render sourceRows()}</details>
@@ -82,6 +88,11 @@
 </Dialog.Root>
 
 <style>
+ .picker-header.compact :global(button) { min-width:44px; min-height:44px; }
+ .compact-details { flex:none; max-height:28dvh; overflow:auto; padding:6px 16px; border-bottom:1px solid var(--chat-border); }
+ .selected-source { display:grid; gap:8px; padding:6px 10px 10px; border-bottom:1px solid var(--chat-border); }
+ .selected-source .actions { margin:0; flex-wrap:wrap; }
+ .selected-source .disk-toggle { width:fit-content; }
  .source-bar { display:flex; align-items:center; gap:8px 16px; padding:8px 12px; border-bottom:1px solid var(--chat-border); background:var(--chat-surface); flex-wrap:wrap; font-size:12px; }
  .source-trigger { display:grid; grid-template-columns:minmax(0,1fr); text-align:left; gap:2px; padding:5px 10px; border:1px solid var(--chat-border); border-radius:8px; background:var(--chat-bg); min-width:0; max-width:100%; }
  .source-trigger span { display:flex; align-items:center; gap:7px; min-width:0; } .source-trigger b { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .source-trigger :global(svg) { flex:none; }

@@ -36,6 +36,7 @@ export class TaskReviewSession extends CodeReviewSession {
   super({ kind: 'task', taskId: id }, backendId, projectId, reviewClient, id, undefined, false);
  }
  get meaningful() { return this.verdict !== 'comment' || !!this.overall.trim() || this.comments.length > 0; }
+ get canSend() { return this.loaded && this.currentVersionsKnown && !this.editor && !this.busy && !this.earlierDraft && !this.conflict && this.meaningful; }
  get earlierDraft() { return this.currentVersionsKnown && this.meaningful && reviewVersionKey(this.versions) !== reviewVersionKey(this.currentVersions); }
  get latestReview() { return this.reviews.find(entry => entry.codeReview); }
  private payload(): TaskCodeReviewDraft | null {
@@ -74,12 +75,12 @@ export class TaskReviewSession extends CodeReviewSession {
   if (!this.meaningful) this.versions = versions;
  }
  useCurrentVersions() { this.versions = this.currentVersions; this.problem = ''; }
- chooseVerdict(verdict: TaskCodeReviewVerdict) {
+ chooseVerdict(verdict: TaskCodeReviewVerdict, openTray = true) {
   if (!this.loaded || !this.currentVersionsKnown || this.busy) return;
   if (!this.meaningful) this.versions = this.currentVersions;
   this.verdict = verdict;
   this.status = '';
-  this.trayOpen = true;
+  this.trayOpen = openTray;
  }
  override start(source: CodeReviewSource, anchor: CodeAnchor, focus: () => void) {
   if (!this.loaded || !anchor.contentHash) return;
@@ -128,7 +129,7 @@ export class TaskReviewSession extends CodeReviewSession {
   return this.saveInFlight;
  }
  override async send(): Promise<void> {
-  if (!this.loaded || !this.currentVersionsKnown || this.busy || this.editor || !this.meaningful || this.earlierDraft || this.conflict) return;
+  if (!this.canSend) return;
   this.busy = true; this.problem = ''; this.status = '';
   try {
    if (!await this.flush()) return;

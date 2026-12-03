@@ -9,22 +9,29 @@
 	import LineReviewCard from './LineReviewCard.svelte';
 	import SavedLineComment from './SavedLineComment.svelte';
 
-	let { session, ondraft, onrecheck, inlineEditor = true }: { session: CodeReviewSession; ondraft: () => void; onrecheck?: () => Promise<void>; inlineEditor?: boolean } = $props();
+	let { session, ondraft, onrecheck, inlineEditor = true, compactPhone = false }: { compactPhone?: boolean; session: CodeReviewSession; ondraft: () => void; onrecheck?: () => Promise<void>; inlineEditor?: boolean } = $props();
 	const phone = new MediaQuery('(max-width: 640px)');
 	let toggle = $state<HTMLButtonElement | null>(null);
 	let panelClose = $state<HTMLButtonElement | null>(null);
 	let sheet = $state<HTMLElement>();
+	let trayOpener: HTMLElement | undefined;
 	const maySend = $derived(!session.editor && !session.busy && session.comments.length > 0);
 	const recipient = $derived(session.taskId ? `Goes to the coordinator as feedback on ${session.taskId}.` : session.recipient ? 'Goes to the chat this review was opened from.' : 'Goes to the main chat.');
 
 	async function openTray(): Promise<void> { session.openTray(); void onrecheck?.(); await tick(); panelClose?.focus(); }
-	async function closeTray(): Promise<void> { session.trayOpen = false; await tick(); toggle?.focus(); }
+	async function closeTray(): Promise<void> { session.trayOpen = false; await tick(); (toggle ?? trayOpener)?.focus(); }
+	$effect(() => {
+		if (compactPhone && phone.current && session.trayOpen && panelClose) {
+			trayOpener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+			panelClose.focus();
+		}
+	});
 	$effect(() => {
 		if (phone.current && session.editor && sheet) sheet.focus({ preventScroll: true });
 	});
 </script>
 
-<div class="review-host" class:tray={session.trayOpen}>
+<div class="review-host" class:tray={session.trayOpen} class:compact-phone={compactPhone && phone.current}>
 	{#if session.trayOpen}
 		<aside class="review-panel" aria-label="Code review tray">
 			<header><div><strong>Review</strong><p>{reviewCommentCount(session.comments.length)} · Only on this device</p></div><Button bind:ref={panelClose} variant="ghost" size="icon" aria-label="Close review tray" onclick={() => void closeTray()}><XIcon /></Button></header>
@@ -46,12 +53,14 @@
 			</footer>
 		</aside>
 	{/if}
+	{#if !compactPhone || !phone.current || session.comments.length || session.editor || session.overall.trim() || session.status || session.problem}
 	<div class="review-bar">
 		<Button bind:ref={toggle} variant="outline" aria-expanded={session.trayOpen} onclick={() => void (session.trayOpen ? closeTray() : openTray())}><MessageSquareIcon size={15} />Review · {session.comments.length}</Button>
 		{#if phone.current && !session.trayOpen && session.comments.length}<Button disabled={!maySend} onclick={() => void session.send(onrecheck)}>Send {session.comments.length}</Button>{/if}
 		{#if session.status}<span class="status" role="status">{session.status}</span>{/if}
 		{#if session.problem && !session.trayOpen && !session.editor}<span class="status text-(--chat-danger)" role="alert">{session.problem}</span>{/if}
 	</div>
+	{/if}
 	{#if phone.current && session.editor}
 		<div class="comment-scrim"></div>
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex (focus the sheet without opening the virtual keyboard) -->
@@ -75,6 +84,10 @@
 	.resume { text-align: left; color: var(--accent-2); text-decoration: underline; font-size: 12px; }
 	@media (max-width: 640px) {
 		.review-host.tray { width: 0; }
+		.compact-phone { flex:none; width:100%; }
+		.compact-phone.tray { width:100%; }
+		.compact-phone:not(.tray) .review-bar { position:static; padding:4px 8px; border-top:1px solid var(--chat-border); background:var(--chat-surface); }
+		.compact-phone.tray .review-bar { display:none; }
 		.review-panel { position: absolute; z-index: 7; inset: auto 0 0; height: min(75dvh, 36rem); border-radius: 14px 14px 0 0; border: 1px solid var(--chat-border); }
 		.review-bar, .tray .review-bar { inset: auto 8px max(8px, env(safe-area-inset-bottom)); }
 		.review-bar :global(button), .review-panel :global(button) { min-height: 44px; }

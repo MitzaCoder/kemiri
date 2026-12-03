@@ -2,6 +2,8 @@
 	import { Compartment, EditorState } from '@codemirror/state';
 	import { Decoration, EditorView } from '@codemirror/view';
 	import { openSearchPanel } from '@codemirror/search';
+	import { copyText } from '#lib/clipboard.js';
+	import type { CodeViewAction } from './phone-code-actions.js';
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { commentOnVisibleCode, drawLineReview, lineReviewExtensions, reviewLineNumbers, type LineReviewTarget } from './line-review-editor.js';
@@ -12,8 +14,8 @@
 	import { readonlyCodeExtensions } from './readonly-editor.js';
 	import { sourceOffsets, sourceSelection, type SourceReview } from './source-review.js';
 
-	let { changedLines = [], text, path, languageHint, compact = false, roomy = false, review = $bindable(), oncomment, ongeometry, lineReview, line, onquote, oncopylink }: {
-		changedLines?: number[]; text: string; path: string; languageHint?: string; compact?: boolean; roomy?: boolean; review?: SourceReview;
+	let { changedLines = [], text, path, languageHint, compact = false, roomy = false, review = $bindable(), oncomment, ongeometry, lineReview, line, onquote, oncopylink, phoneHeader = false, phoneActions = $bindable([]) }: {
+		phoneHeader?: boolean; phoneActions?: CodeViewAction[]; changedLines?: number[]; text: string; path: string; languageHint?: string; compact?: boolean; roomy?: boolean; review?: SourceReview;
 		oncomment?: () => void; ongeometry?: () => void; lineReview?: LineReviewTarget; line?: number; onquote?: (quote: string) => void; oncopylink?: (line: number) => void;
 	} = $props();
 	const phone = new MediaQuery('(max-width: 640px)');
@@ -110,10 +112,23 @@
 		view.dispatch({ effects: changedExtension.reconfigure(EditorView.decorations.of(Decoration.set(ranges, true))) });
 	});
 	$effect(() => { editor?.dispatch({ effects: wrapExtension.reconfigure(wrap ? EditorView.lineWrapping : []) }); });
+
+	$effect(() => {
+		if (!phoneHeader) return;
+		phoneActions = [
+			{ label: 'Wrap lines', pressed: wrap, run: () => wrap = !wrap },
+			{ label: 'Find', disabled: !editor, run: () => { if (editor) openSearchPanel(editor); } },
+			...(lineReview ? [{ label: 'Comment', shortcut: 'Alt+C', run: () => { if (editor && lineReview) commentOnVisibleCode(editor, lineReview, 'file'); } }] : []),
+			...(hasSelection && onquote ? [{ label: 'Quote in chat', run: () => { if (editor) onquote?.(selectedLines(editor).text); } }] : []),
+			...(hasSelection && oncopylink ? [{ label: 'Copy link', run: () => { if (editor) oncopylink?.(selectedLines(editor).line); } }] : []),
+			{ label: 'Copy source', run: () => { void copyText(text); } },
+		];
+		return () => { phoneActions = []; };
+	});
 </script>
 
 <div class="code-viewer" class:compact class:roomy>
-	<div class="code-toolbar" role="group" aria-label="Source controls">
+	{#if !phoneHeader || !phone.current}<div class="code-toolbar" role="group" aria-label="Source controls">
 		<span class="mr-auto text-xs text-(--chat-fg-muted)">{language} · Read-only</span>
 		<Button size="sm" variant="ghost" onclick={() => editor && openSearchPanel(editor)}>Find</Button>
 		<Button size="sm" variant="ghost" aria-pressed={wrap} onclick={() => wrap = !wrap}>Wrap</Button>
@@ -121,7 +136,7 @@
 		{#if hasSelection && onquote}<Button size="sm" variant="ghost" onclick={() => editor && onquote?.(selectedLines(editor).text)}>Quote in chat</Button>{/if}
 		{#if hasSelection && oncopylink}<Button size="sm" variant="ghost" onclick={() => editor && oncopylink?.(selectedLines(editor).line)}>Copy link</Button>{/if}
 		<CopyButton {text} label="Copy source" />
-	</div>
+	</div>{/if}
 	<div class="code-document" bind:this={host}></div>
 </div>
 
