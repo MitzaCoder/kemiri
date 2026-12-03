@@ -52,7 +52,7 @@
 	.line-card { display: grid; gap: 7px; padding: 12px; background: var(--chat-surface); color: var(--chat-fg); border: 1px solid var(--chat-border); border-radius: 12px; font: 13px/1.45 var(--font-sans); }
 	header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 	header span { color: var(--chat-fg-muted); text-align: right; font-size: 11px; overflow-wrap: anywhere; }
-	.line-quote, .preview pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font: 11.5px/1.4 var(--font-mono); }
+	.line-quote, .preview pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font: var(--code-size, 11.5px)/1.4 var(--font-mono); }
 	.line-quote { padding-left: 8px; border-left: 2px solid var(--accent-2); max-height: 4.5rem; overflow: auto; }
 	.preview { border: 1px solid var(--chat-border); border-radius: 6px; overflow: auto; max-height: 9rem; }
 	.preview pre { padding: 2px 6px; }
@@ -69,7 +69,7 @@
 	.primary:hover:not(:disabled) { background: var(--tone-primary); filter: brightness(1.1); }
 	.suggest { justify-self: start; }
 	textarea { display: block; width: 100%; resize: vertical; min-height: 54px; max-height: 10rem; padding: 6px 8px; border: 1px solid var(--chat-border); border-radius: 6px; background: var(--chat-bg); }
-	.replacement { font-size: 12px; }
+	.replacement { font-size: var(--code-size, 12px); }
 	.replacement textarea { margin-top: 4px; }
 	@media (max-width: 640px), (pointer: coarse) { button { min-height: 44px; } textarea { font-size: 16px; } }
 </style>

@@ -32,6 +32,14 @@
 				if (THEMES.includes(stored)) root.dataset.theme = stored;
 				const codeFont = localStorage.getItem('aiki.code-font.v1');
 				if (['iosevka', 'jetbrains-mono', 'system'].includes(codeFont)) root.dataset.codeFont = codeFont;
+				for (const [kind, min, max] of [['code', 10, 20], ['terminal', 9, 22]]) {
+					const storedSize = localStorage.getItem(`aiki.${kind}-size.v1`);
+					if (storedSize !== null && /^-?\d+$/.test(storedSize)) {
+						const size = Math.min(max, Math.max(min, Number(storedSize)));
+						root.setAttribute(`data-${kind}-size`, String(size));
+						root.style.setProperty(`--${kind}-size`, `${size}px`);
+					}
+				}
 				const scheme = localStorage.getItem('aiki.color-scheme.v1');
 				if (scheme === 'light' || scheme === 'dark') root.dataset.colorScheme = scheme;
 			} catch {

@@ -26,6 +26,6 @@
 
 <style>
 	.step-copy { margin-block-start: .4em; border: 1px solid var(--chat-border); border-radius: var(--radius-lg); background: var(--chat-surface-2); }
-	pre { margin: 0; padding: .65em .85em; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875em; tab-size: 4; }
+	pre { margin: 0; padding: .65em .85em; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--code-size, .875em); line-height: 1.65; tab-size: 4; }
 	.copy-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .5em; padding-inline: .85em .25em; border-top: 1px solid var(--chat-border); color: var(--chat-fg-muted); font-size: .875em; }
 </style>

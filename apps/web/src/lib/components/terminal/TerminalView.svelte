@@ -9,6 +9,7 @@
 	import { KEY_BAR_ROWS, applyModifiers, arrowBytes, type KeyBarKey, type TerminalTab } from '#lib/terminal.js';
 	import { currentTerminalColors } from '#lib/terminal-theme.js';
 	import { codeFont } from '#lib/code-font.svelte.js';
+	import { terminalSize } from '#lib/font-size.svelte.js';
 	import { loadCodeFont } from '#lib/code-font.js';
 	import { theme } from '#lib/themes/theme.svelte.js';
 	import type { TerminalSession, TerminalState } from '@kemiri/client';
@@ -58,7 +59,7 @@
 
 	/** Phones get a smaller type so a line is a useful width. */
 	function fontSize(): number {
-		return window.matchMedia('(max-width: 640px)').matches ? 12 : 13;
+		return terminalSize.preference ?? (window.matchMedia('(max-width: 640px)').matches ? 12 : 13);
 	}
 
 	onMount(() => {
@@ -202,11 +203,13 @@
 	// xterm caches cell measurements; change its option only once the new face is available.
 	$effect(() => {
 		const preference = codeFont.preference;
+		const size = fontSize();
 		if (!terminalReady) return;
 		let cancelled = false;
-		void loadCodeFont(preference, fontSize(), true).then(() => {
+		void loadCodeFont(preference, size, true).then(() => {
 			if (cancelled || !term) return;
 			term.options.fontFamily = terminalFontFamily();
+			term.options.fontSize = size;
 			fitNow?.();
 		});
 		return () => { cancelled = true; };

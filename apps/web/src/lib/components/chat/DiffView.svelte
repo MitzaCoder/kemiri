@@ -32,7 +32,7 @@
 </script>
 
 <div class="relative">
-<div use:overlayScroll={'parent'} class="diff overflow-x-auto font-mono text-[0.78rem] leading-[1.6]">
+<div use:overlayScroll={'parent'} class="diff overflow-x-auto font-mono text-[length:var(--code-size,0.78rem)] leading-[1.6]">
 	{#each rows as line, index (index)}
 		<div class="flex min-w-max {line.kind}">
 			<span class="w-10 shrink-0 pr-2 text-right text-(--chat-fg-subtle) select-none">{line.number}</span>

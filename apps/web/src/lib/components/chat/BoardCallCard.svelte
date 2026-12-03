@@ -118,7 +118,7 @@
 		margin: 0;
 		padding: 0.5rem 0.875rem 0.875rem;
 		font-family: var(--font-mono);
-		font-size: 0.78rem;
+		font-size: var(--code-size, 0.78rem);
 		line-height: 1.6;
 		white-space: pre-wrap;
 		word-break: break-word;

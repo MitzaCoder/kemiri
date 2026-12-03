@@ -288,7 +288,7 @@
 	padding: 0.875rem 1rem;
 	overflow-x: auto;
 	font-family: var(--font-mono);
-	font-size: 0.8125rem;
+	font-size: var(--code-size, 0.8125rem);
 	line-height: 1.65;
 	background: transparent !important;
 	tab-size: 4;

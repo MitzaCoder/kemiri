@@ -24,6 +24,10 @@
 	import UsageModal from '#lib/components/usage/UsageModal.svelte';
 	import { theme } from '#lib/themes/theme.svelte.js';
 	import type { LayoutProps } from './$types';
+	// Install device preference listeners on every route, including source-only pages.
+	import '#lib/font-size.svelte.js';
+	import '#lib/code-font.svelte.js';
+	import '#lib/themes/color-scheme.svelte.js';
 	import '../app.css';
 
 	let { children }: LayoutProps = $props();

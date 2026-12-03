@@ -320,7 +320,7 @@
  .outdated-comments summary{font-size:12px;color:var(--chat-warning);cursor:pointer}
  .outdated-comments :global(article){margin-top:6px}
  .empty{padding:20px;color:var(--chat-fg-muted);font-size:14px}
- .plain-patch{padding:12px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px var(--font-mono)}
+ .plain-patch{padding:12px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--code-size,12px) var(--font-mono)}
  .plain-sides{display:grid;grid-template-columns:1fr 1fr;overflow:auto}
  .history-scroll{min-height:0;overflow:auto;padding:6px 12px 12px}
  .change-row{padding:9px 0;border-bottom:1px solid var(--chat-border)}
@@ -342,7 +342,7 @@
  .timeline-comments{font-size:11px;margin-top:5px;color:var(--chat-fg-muted)}
  .timeline-comments summary{cursor:pointer;color:var(--accent-2)}
  .timeline-comments article{margin-top:6px;padding:5px;border:1px solid var(--chat-border);border-radius:5px}
- .timeline-comments blockquote{font:10px var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere;border-inline-start:2px solid var(--chat-border);padding-inline-start:4px;margin:4px 0}
+ .timeline-comments blockquote{font:var(--code-size,10px) var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere;border-inline-start:2px solid var(--chat-border);padding-inline-start:4px;margin:4px 0}
  .verdict-bar{background:var(--chat-surface);border-top:1px solid var(--chat-border);flex:none;display:flex;align-items:center;gap:6px;padding:8px 12px max(8px,env(safe-area-inset-bottom))}
  .review-status{flex:1;color:var(--chat-fg-muted);font-size:12px}
  .verdict-bar :global(.request-verdict[aria-pressed='true']){color:var(--chat-warning);border-color:var(--chat-warning)}

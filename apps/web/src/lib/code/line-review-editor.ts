@@ -200,7 +200,7 @@ export function lineReviewExtensions(target: LineReviewTarget, side: CodeSide, u
 			'.cm-review-pin': { position: 'absolute', zIndex: '1', insetInlineEnd: '-9px', top: '-2px', minWidth: '10px', padding: '0 2px',
 				borderRadius: '8px', font: '700 9px/11px var(--font-sans)', textAlign: 'center', color: 'var(--tone-primary-fg)', background: 'var(--tone-primary)', pointerEvents: 'none' },
 			'.cm-deletedLine:has(.cm-review-deleted-number)': { position: 'relative' },
-			'.cm-review-deleted-number': { position: 'absolute', insetInlineEnd: 'calc(100% + 1.4ch + 8px)', top: '0', minWidth: '2.4ch', height: '21px', zIndex: '201',
+			'.cm-review-deleted-number': { position: 'absolute', insetInlineEnd: 'calc(100% + 1.4ch + 8px)', top: '0', minWidth: '2.4ch', height: '1lh', zIndex: '201',
 				font: 'inherit', color: 'var(--chat-fg-muted) !important', cursor: 'pointer' },
 			'.cm-review-deleted-number .cm-review-plus': { display: 'none' },
 			'@media (hover: hover)': { '.cm-deletedLine:hover .cm-review-deleted-number .cm-review-plus, .cm-review-deleted-number:focus-visible .cm-review-plus': { display: 'block' } },

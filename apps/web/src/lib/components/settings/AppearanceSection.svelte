@@ -9,6 +9,8 @@
 	import { parseColorScheme } from '#lib/themes/color-scheme.js';
 	import { CODE_FONT_OPTIONS, parseCodeFont } from '#lib/code-font.js';
 	import { codeFont } from '#lib/code-font.svelte.js';
+	import { codeSize, terminalSize } from '#lib/font-size.svelte.js';
+	import FontSizeStepper from './FontSizeStepper.svelte';
 	import { codeWrap } from '#lib/code-wrap.svelte.js';
 	import { timelineOrder } from '#lib/timeline-order.svelte.js';
 	import { mediaDisplay } from '#lib/media-display.svelte.js';
@@ -122,6 +124,12 @@
 			<select id="code-font" value={codeFont.preference} onchange={(event) => codeFont.set(parseCodeFont(event.currentTarget.value))} class="min-h-11 rounded-md border border-(--chat-border) bg-(--chat-bg) px-3 text-base">
 				{#each CODE_FONT_OPTIONS as option}<option value={option.value}>{option.label}</option>{/each}
 			</select>
+		</SettingsRow>
+		<SettingsRow label="Code size" hint="Source, diffs and code blocks.">
+			<FontSizeStepper kind="code" label="Code size" preference={codeSize.preference} onchange={(size) => codeSize.set(size)} />
+		</SettingsRow>
+		<SettingsRow label="Terminal size" hint="Changes the terminal text and fits its rows and columns.">
+			<FontSizeStepper kind="terminal" label="Terminal size" preference={terminalSize.preference} onchange={(size) => terminalSize.set(size)} />
 		</SettingsRow>
 		<SettingsRow label="Wrap code" control="auto">
 			<span class="text-sm text-muted-foreground">{codeWrap.preference === 'wrap' ? 'Wrap lines' : codeWrap.preference === 'scroll' ? 'Scroll sideways' : 'Automatic'}</span>

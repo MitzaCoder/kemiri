@@ -15,7 +15,7 @@ const measureCodeFont = ViewPlugin.fromClass(class {
 				if (!this.destroyed) view.requestMeasure();
 			});
 		});
-		this.observer.observe(root, { attributes: true, attributeFilter: ['data-code-font'] });
+		this.observer.observe(root, { attributes: true, attributeFilter: ['data-code-font', 'data-code-size'] });
 	}
 	destroy() { this.destroyed = true; this.observer.disconnect(); }
 });
@@ -24,8 +24,8 @@ export const codeTheme = [measureCodeFont, EditorView.theme({
 	'&': { ...codeTokenVariables(false), height: '100%', color: 'var(--code-text)', background: '#fff' },
 	'.dark &': { ...codeTokenVariables(true), background: 'var(--chat-bg)' },
 	'&.cm-focused': { outline: '2px solid var(--accent-2)', outlineOffset: '-2px' },
-	'.cm-scroller': { fontFamily: 'var(--font-mono)', fontSize: '12.5px', lineHeight: '21px', overscrollBehavior: 'contain' },
-	'@media (max-width: 767px)': { '.cm-scroller': { fontSize: '11.5px' } },
+	'.cm-scroller': { fontFamily: 'var(--font-mono)', fontSize: 'var(--code-size, 12.5px)', lineHeight: 'calc(var(--code-size, 12.5px) * 1.68)', overscrollBehavior: 'contain' },
+	'@media (max-width: 767px)': { '.cm-scroller': { fontSize: 'var(--code-size, 11.5px)' } },
 	'.cm-content': { padding: '10px 0', minWidth: '0' },
 	'.cm-line': { padding: '0 10px 0 8px' },
 	'.cm-gutters': { color: 'var(--chat-fg-muted)', background: 'var(--chat-surface)', borderColor: 'var(--chat-border)' },

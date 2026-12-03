@@ -7838,6 +7838,14 @@ The root's `--font-mono` governs chat Markdown, task reports, tool output, diffs
 `--font-terminal` maps Iosevka to Iosevka Term, JetBrains Mono to JetBrains Mono, and system to the platform
 monospace stack. Open terminals wait for normal and bold fonts before changing xterm's font and refitting the PTY;
 CodeMirror requests a geometry measurement when the preference changes and again when the face loads.
+Reading also offers Code size (10–20 px) and Terminal size (9–22 px), in whole-pixel steps with a live sample
+and an Auto reset for each. The device-local keys are `aiki.code-size.v1` and `aiki.terminal-size.v1`; option IDs
+are `auto` and decimal integers in each range. Missing or invalid IDs mean Auto, and integer IDs outside the
+range clamp to its ends. Web applies both choices before first paint and synchronizes them across tabs.
+Auto preserves the surface defaults: CodeMirror 12.5 px desktop / 11.5 px phone, Markdown blocks 13 px,
+and terminal 13 px desktop / 12 px phone. An explicit Code size applies to source, diffs, review quotes and
+code blocks with proportional line heights; inline Markdown code stays relative to the surrounding prose.
+An explicit Terminal size changes xterm's cell measurements and refits the existing session, without recreating it.
 The sandboxed HTML artifact and supplemental report section frames receive app-owned font-face CSS with data URLs
 for the chosen code face, cached by choice, with the platform fallback if a font is unavailable. No origin or network
 permission is added to the sandbox. Author-specified CSS can still override these low-specificity defaults.
