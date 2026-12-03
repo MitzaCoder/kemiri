@@ -48,3 +48,15 @@ test('read state prioritizes sensitive metadata and preserves the version hash f
 	expect(formatCodeReview(source, {overall:'',comments:[{id:'one',source,anchor,note:'Check timing.'}]})).toContain(`oven.ts@${source.hash})\n\n1. Note · oven.ts · file line 2`);
 	expect(codeReviewKey('fixture','bakery',source)).toBe(codeReviewKey('fixture','bakery',{...source,hash:'b'.repeat(64)}));
 });
+
+test('workspace and immutable revision links have distinct stable roots', () => {
+ const url = new URL('https://example.invalid/project?task=T4');
+ const roots = [{kind:'workspace',workspaceId:'job/baker'}, {kind:'revision',commit:'a'.repeat(40)}] as const;
+ for (const root of roots) {
+  const file = {root, path:'src/oven.ts', line:7};
+  expect(fileFromUrl(new URL(withFile(url,file),url))).toEqual(file);
+ }
+ expect(folderKey(roots[0], '', false)).not.toBe(folderKey(roots[1], '', false));
+ expect(fileFromUrl(new URL('?file=&root=workspace:../baker',url))).toBeUndefined();
+ expect(fileFromUrl(new URL('?file=&root=revision:main',url))).toBeUndefined();
+});

@@ -2,9 +2,13 @@ import type { CodeRoot } from '@kemiri/protocol';
 
 export const PROJECT_ROOT: CodeRoot = { kind: 'project' };
 export type FileLocation = { root: CodeRoot; path: string; line?: number };
-export const codeRootKey = (root: CodeRoot): string => root.kind === 'project' ? 'project' : root.kind === 'worker' ? `worker:${root.workerId}` : `thread:${root.threadId}`;
+export const codeRootKey = (root: CodeRoot): string => root.kind === 'project' ? 'project' : root.kind === 'worker' ? `worker:${root.workerId}` : root.kind === 'thread' ? `thread:${root.threadId}` : root.kind === 'workspace' ? `workspace:${root.workspaceId}` : `revision:${root.commit}`;
 export function parseCodeRoot(value: string | null): CodeRoot | undefined {
 	if (!value || value === 'project') return PROJECT_ROOT;
+	const workspace = /^workspace:([\w-]{1,200}(?:\/[\w-]{1,200})?)$/.exec(value);
+	if (workspace) return { kind: 'workspace', workspaceId: workspace[1]! };
+	const revision = /^revision:([a-f0-9]{40}|[a-f0-9]{64})$/.exec(value);
+	if (revision) return { kind: 'revision', commit: revision[1]! };
 	const match = /^(worker|thread):([\w-]{1,200})$/.exec(value);
 	return !match ? undefined : match[1] === 'worker' ? { kind: 'worker', workerId: match[2]! } : { kind: 'thread', threadId: match[2]! };
 }

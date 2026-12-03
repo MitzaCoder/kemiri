@@ -4,7 +4,9 @@
 	import { beginFileSave, canEditFile, changeFileEdit, finishFileSave, guardFileNavigation, hasUnfinishedFileEdit, openFileEdit, useDiskVersion, type FileEdit } from '#lib/code/file-edit.js';
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import type { HarnessClient } from '@kemiri/client';
+	import { diffLines } from 'diff';
+	import type { CodeRoot, CodeSource, CodeSourcesListResponse } from '@kemiri/protocol';
+	import { ClientError, type HarnessClient } from '@kemiri/client';
 	import X from '@lucide/svelte/icons/x';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -16,8 +18,10 @@
 	import GoToFile from './GoToFile.svelte';
 	import FileTree from './FileTree.svelte';
 	import CheckoutText from './CheckoutText.svelte';
+	import CodeSourcePicker from './CodeSourcePicker.svelte';
 
-	let { file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, linkFor, onworking, writesEnabled, ontellagent }: {
+	let { file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, linkFor, onworking, writesEnabled, ontellagent, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {} }: {
+		sourcesEnabled?: boolean; source?: CodeSource; catalog?: CodeSourcesListResponse; sourceLoading?: boolean; sourceError?: string; refreshSources?: () => void; onSource?: (source: CodeSource, root?: CodeRoot) => void;
 		file: FileLocation; client: HarnessClient; backendId: string; projectId: string; projectName: string; roots: RootChoice[];
 		taskId?: string; threadId?: string; changesHref?: string; autofocusSearch?: boolean; onselect: (file: FileLocation) => void;
 		onclose: () => void; onworking?: () => void; writesEnabled: boolean; ontellagent: (path: string) => void; onquote?: (quote: string) => void; linkFor: (file: FileLocation) => string;
@@ -53,6 +57,49 @@
 	const language = $derived(codeLanguageForPath(file.path));
 	const crumbs = $derived((file.path ? parentFolder(file.path) : directory).split('/').filter(Boolean));
 	const choices = $derived(roots.some(choice => codeRootKey(choice.root) === rootKey) ? roots : [...roots, { root, label: rootKey }]);
+
+	let changedPaths = $state.raw(new Set<string>());
+	let changedFolders = $state.raw(new Set<string>());
+	let baseText = $state<string>();
+	let comparisonRoot = $state.raw<CodeRoot>();
+	let marksIncomplete = $state(false);
+	$effect(() => {
+		if (!sourcesEnabled) return;
+		const requestedRoot = root;
+		let cancelled = false;
+		changedPaths = new Set(); changedFolders = new Set(); comparisonRoot = undefined; marksIncomplete = false;
+		void client.changedCodePaths(projectId, requestedRoot).then(reply => {
+			if (cancelled) return;
+			changedPaths = new Set(reply.paths); comparisonRoot = reply.integration; marksIncomplete = reply.truncated;
+			const folders = new Set<string>();
+			for (const path of reply.paths) for (let folder = parentFolder(path); folder; folder = parentFolder(folder)) folders.add(folder);
+			changedFolders = folders;
+		}, () => { if (!cancelled) marksIncomplete = true; });
+		return () => { cancelled = true; };
+	});
+	$effect(() => {
+		baseText = undefined;
+		const path = filePath, main = comparisonRoot;
+		if (!main || !changedPaths.has(path) || preview?.kind !== 'text') return;
+		let cancelled = false;
+		void client.readFile(projectId, main, path, false).then(row => { if (!cancelled) baseText = row.text; }, error => {
+			if (!cancelled && error instanceof ClientError && error.code === 'not_found') baseText = '';
+		});
+		return () => { cancelled = true; };
+	});
+	const changedLines = $derived.by(() => {
+		if (baseText === undefined || preview?.kind !== 'text') return [];
+		const differences = diffLines(baseText, preview.text, { timeout: 80, maxEditLength: 10_000 });
+		const lines: number[] = [];
+		let line = 1;
+		for (const part of differences ?? []) {
+			if (part.removed) continue;
+			const count = part.count ?? 0;
+			if (part.added) for (let index = 0; index < count; index++) lines.push(line + index);
+			line += count;
+		}
+		return lines;
+	});
 
 	async function list(path: string) {
 		const requestedRoot = root, hidden = showHidden, key = folderKey(requestedRoot, path, hidden);
@@ -168,13 +215,14 @@
 			<Button bind:ref={closeButton} size="icon" variant="ghost" aria-label="Close files" onclick={onclose}><X /></Button>
 			<nav aria-label="Code view" class="tabs">{#if changesHref}<a href={changesHref}>Changes</a>{/if}<span aria-current="page">Files</span></nav>
 			<Dialog.Title class="min-w-0 flex-1 truncate text-sm font-semibold">{projectName}</Dialog.Title>
-			<label><span class="sr-only">Checkout root</span><select aria-label="Checkout root" value={rootKey} onchange={event => {
+			{#if !sourcesEnabled}<label><span class="sr-only">Checkout root</span><select aria-label="Checkout root" value={rootKey} onchange={event => {
 				const choice = choices.find(choice => codeRootKey(choice.root) === event.currentTarget.value);
 				event.currentTarget.value = rootKey;
 				if (choice && codeRootKey(choice.root) !== rootKey) onselect({ root: choice.root, path: '' });
-			}}>{#each choices as choice (codeRootKey(choice.root))}<option value={codeRootKey(choice.root)}>{choice.label}</option>{/each}</select></label>
-			{#if onworking && currentListing && !folderError}<Button size="sm" variant="outline" onclick={onworking}>Uncommitted changes</Button>{/if}
+			}}>{#each choices as choice (codeRootKey(choice.root))}<option value={codeRootKey(choice.root)}>{choice.label}</option>{/each}</select></label>{/if}
+			{#if !sourcesEnabled && onworking && currentListing && !folderError}<Button size="sm" variant="outline" onclick={onworking}>Uncommitted changes</Button>{/if}
 		</header>
+		{#if sourcesEnabled}<CodeSourcePicker {root} {source} {catalog} loading={sourceLoading} problem={sourceError} refresh={refreshSources} {client} {projectId} {backendId} onpick={onSource} {onworking} />{/if}
 		<Dialog.Description class="sr-only">Browse this checkout without changing it. Control or Command P finds a file.</Dialog.Description>
 		<div class="files-body">
 			<aside class:reading={!!file.path && phone.current} class="file-rail" aria-label="Browse checkout">
@@ -188,7 +236,8 @@
 					{:else if !currentListing}<p class="listing-note" role="status">Reading folder…</p>
 					{:else if !rows.length}<p class="listing-note">This folder is empty.</p>{/if}
 					{#if truncated}<p class="listing-note" role="status">Only the first 1,000 entries per folder are shown.</p>{/if}
-					<FileTree {rows} {expanded} selected={file.path} phone={phone.current} onactivate={activate} oncollapse={collapse} />
+					{#if marksIncomplete}<p class="listing-note">Some changed-here marks are unavailable.</p>{/if}
+					<FileTree {changedPaths} {changedFolders} {rows} {expanded} selected={file.path} phone={phone.current} onactivate={activate} oncollapse={collapse} />
 				{/if}
 			</aside>
 			{#if file.path}
@@ -196,7 +245,7 @@
 					<div class="file-heading">
 						<nav aria-label="File breadcrumb"><button onclick={() => browse('')}>Root</button>{#each crumbs as crumb, index}<span aria-hidden="true">/</span><button onclick={() => browse(crumbs.slice(0, index + 1).join('/'))}>{crumb}</button>{/each}<span aria-hidden="true">/</span><strong title={file.path}>{file.path.split('/').at(-1)}</strong></nav>
 						<div class="file-edit-bar">
-							<p>{language}{result ? ` · ${formatBytes(result.size)}` : ''}{#if !editable && !edit} <span>Read-only</span>{/if}</p>
+							<p>{language}{#if changedPaths.has(filePath)} <span class="changed-file">Changed here</span>{/if}{result ? ` · ${formatBytes(result.size)}` : ''}{#if !editable && !edit} <span>Read-only</span>{/if}</p>
 							{#if edit && !conflict}
 								<Button size="sm" variant="ghost" disabled={edit.kind === 'saving'} onclick={cancelEdit}>Cancel</Button>
 								<Button size="sm" disabled={!editable || (edit.kind !== 'dirty' && edit.kind !== 'error')} title="Save file (Ctrl or Command S)" aria-keyshortcuts="Control+s Meta+s" onclick={() => void save()}>{edit.kind === 'saving' ? 'Saving…' : 'Save'}</Button>
@@ -234,7 +283,7 @@
 					{:else if preview.kind === 'sensitive'}<div class="file-note"><strong>Hidden by default</strong><p>This filename may contain sensitive material.</p><Button variant="outline" onclick={() => revealedPath = file.path}>Show</Button></div>
 					{:else if preview.kind === 'binary'}<p class="file-note">Binary file · {preview.mimeType}</p>
 					{:else if preview.kind === 'too-large'}<p class="file-note">Too large to preview · {formatBytes(preview.size)}</p>
-					{:else if preview.kind === 'text'}{#key file.path}<CheckoutText {file} hash={preview.hash} text={preview.text} {backendId} {projectId} {taskId} {threadId} {client} markdown={language === 'markdown'} {onquote} oncopylink={line => void copyLink(line)} {onclose} />{/key}
+					{:else if preview.kind === 'text'}{#key file.path}<CheckoutText {changedLines} {file} hash={preview.hash} text={preview.text} {backendId} {projectId} {taskId} {threadId} {client} markdown={language === 'markdown'} {onquote} oncopylink={line => void copyLink(line)} {onclose} />{/key}
 					{:else}<p class="file-note">No text preview is available.</p>{/if}
 					{#if copyStatus}<p class="sr-only" role="status">{copyStatus}</p>{/if}
 				</section>
@@ -245,6 +294,7 @@
 
 <style>
 	.file-edit-bar, .conflict-actions { display:flex; align-items:center; flex-wrap:wrap; gap:5px 8px; }
+	.changed-file { color:var(--chat-warning); }
 	.file-edit-bar > p { margin-inline-end:auto; }
 	.file-edit-bar .saved-status { color:var(--chat-success); font-size:12px; }
 	.file-edit-conflict, .file-edit-note { padding:10px 12px; border-bottom:1px solid var(--chat-border); background:var(--chat-surface-2); font-size:13px; }

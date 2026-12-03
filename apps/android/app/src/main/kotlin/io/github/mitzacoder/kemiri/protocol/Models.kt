@@ -4634,21 +4634,19 @@ data class ChangeFileSide(
 )
 
 @Serializable
-data class FileListEntry(
-    val `name`: String,
-    val `kind`: String,
-    val `size`: Long,
-    val `modifiedAt`: String
-)
-
-@Serializable
-data class FilesListRequest(
-    @kotlinx.serialization.EncodeDefault val `type`: String = "files.list",
-    val `id`: String = java.util.UUID.randomUUID().toString(),
-    val `projectId`: String,
+data class CodeSource(
     val `root`: CodeRoot,
-    val `path`: String,
-    val `showHidden`: Boolean? = null
+    val `label`: String,
+    val `group`: String,
+    val `taskId`: String? = null,
+    val `workerId`: String? = null,
+    val `threadId`: String? = null,
+    val `step`: String? = null,
+    val `commit`: String? = null,
+    val `ahead`: Long? = null,
+    val `behind`: Long? = null,
+    val `uncommitted`: Long? = null,
+    val `readAt`: String? = null
 )
 
 @Serializable(with = CodeRootSerializer::class)
@@ -4663,6 +4661,8 @@ object CodeRootSerializer : UnionSerializer<CodeRoot>("CodeRoot", "kind", mapOf(
     "project" to CodeRootProject.serializer(),
     "worker" to CodeRootWorker.serializer(),
     "thread" to CodeRootThread.serializer(),
+    "workspace" to CodeRootWorkspace.serializer(),
+    "revision" to CodeRootRevision.serializer(),
 ), { it.`kind` }, ::UnknownCodeRoot)
 
 @Serializable
@@ -4681,6 +4681,84 @@ data class CodeRootThread(
     @kotlinx.serialization.EncodeDefault override val `kind`: String = "thread",
     val `threadId`: String
 ) : CodeRoot
+
+@Serializable
+data class CodeRootWorkspace(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "workspace",
+    val `workspaceId`: String
+) : CodeRoot
+
+@Serializable
+data class CodeRootRevision(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "revision",
+    val `commit`: String
+) : CodeRoot
+
+@Serializable
+data class CodeSourcesListRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "code.sources.list",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String
+)
+
+@Serializable
+data class CodeSourcesListResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "code.sources.list",
+    val `id`: String,
+    val `sources`: List<CodeSource>,
+    val `integration`: CodeRoot? = null,
+    val `truncated`: Boolean
+)
+
+@Serializable
+data class CodeSourcesResolveRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "code.sources.resolve",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `revision`: String
+)
+
+@Serializable
+data class CodeSourcesResolveResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "code.sources.resolve",
+    val `id`: String,
+    val `source`: CodeSource
+)
+
+@Serializable
+data class CodeSourcesChangedRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "code.sources.changed",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `root`: CodeRoot
+)
+
+@Serializable
+data class CodeSourcesChangedResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "code.sources.changed",
+    val `id`: String,
+    val `paths`: List<String>,
+    val `truncated`: Boolean,
+    val `integration`: CodeRoot? = null
+)
+
+@Serializable
+data class FileListEntry(
+    val `name`: String,
+    val `kind`: String,
+    val `size`: Long,
+    val `modifiedAt`: String
+)
+
+@Serializable
+data class FilesListRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "files.list",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `root`: CodeRoot,
+    val `path`: String,
+    val `showHidden`: Boolean? = null
+)
 
 @Serializable
 data class FilesListResponse(

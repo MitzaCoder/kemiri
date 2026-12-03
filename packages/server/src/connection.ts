@@ -4,6 +4,7 @@ import { isOwnerQuestion, withWorkerProgress } from "./answers.ts";
 import type { AppSettings } from "@kemiri/protocol";
 import { boardChanges } from "./board-delta.ts";
 import type { NotificationsAlertEvent, NotificationsResolvedEvent, ThreadsMessageEvent } from "@kemiri/protocol";
+import { changedCodePaths, listCodeSources, resolveCodeSource, revisionFiles } from "./code-sources.ts";
 import { resolveCodeRoot } from "./code-root.ts";
 import type { ProjectFileWrites } from "./project-file-writes.ts";
 import type { ProjectFiles } from "./project-files.ts";
@@ -1329,14 +1330,26 @@ export class ClientConnection {
 					} catch (error) { if (error !== disconnected) throw error; }
 					return;
 				}
+				case "code.sources.list":
+				case "code.sources.resolve":
+				case "code.sources.changed": {
+					if (!this.#features.includes("code-sources")) return this.#unknownRequest(request);
+					if (request.type === "code.sources.list") this.#respond({ type: request.type, id: request.id, ...await listCodeSources(this.#manager, request.projectId) });
+					else if (request.type === "code.sources.resolve") this.#respond({ type: request.type, id: request.id, source: await resolveCodeSource(this.#manager, request.projectId, request.revision) });
+					else this.#respond({ type: request.type, id: request.id, ...await changedCodePaths(this.#manager, request.projectId, request.root) });
+					return;
+				}
 				case "files.list":
 				case "files.search":
 				case "files.read": {
 					if (!this.#projectFiles || !this.#features.includes("project-files")) return this.#unknownRequest(request);
-					const root = await resolveCodeRoot(this.#manager, request.projectId, request.root);
-					if (request.type === "files.list") this.#respond({ type: request.type, id: request.id, ...await this.#projectFiles.list(root, request.path, request.showHidden) });
-					else if (request.type === "files.search") this.#respond({ type: request.type, id: request.id, ...await this.#projectFiles.search(root, request.query) });
-					else this.#respond({ type: request.type, id: request.id, ...await this.#projectFiles.read(root, request.path, request.reveal) });
+					const historical = request.root.kind === "revision";
+					if ((historical || request.root.kind === "workspace") && !this.#features.includes("code-sources")) return this.#unknownRequest(request);
+					const files = historical ? await revisionFiles(this.#manager, request.projectId) : this.#projectFiles;
+					const root = request.root.kind === "revision" ? request.root.commit : await resolveCodeRoot(this.#manager, request.projectId, request.root);
+					if (request.type === "files.list") this.#respond({ type: request.type, id: request.id, ...await files.list(root, request.path, request.showHidden) });
+					else if (request.type === "files.search") this.#respond({ type: request.type, id: request.id, ...await files.search(root, request.query) });
+					else this.#respond({ type: request.type, id: request.id, ...await files.read(root, request.path, request.reveal) });
 					return;
 				}
 				case "changes.list":
@@ -1346,6 +1359,7 @@ export class ClientConnection {
 					if (request.type === "changes.file" && (request.versions || request.commitHash) && !request.changeSet) throw new ServerError("bad_request", "Version and per-commit selections require a task change set");
 					if (request.source.kind === "working") {
 						if (!this.#features.includes("project-changes-working")) return this.#unknownRequest(request);
+						if (request.source.root.kind === "workspace" && !this.#features.includes("code-sources")) return this.#unknownRequest(request);
 						const root = await resolveCodeRoot(this.#manager, request.projectId, request.source.root);
 						const changes = new WorkingChanges(root);
 						if (request.type === "changes.list") this.#respond({ type: request.type, id: request.id, ...await changes.list() });

@@ -11,8 +11,8 @@
 	import Markdown from '../markdown/Markdown.svelte';
 	import CodeReviewTray from '../review/CodeReviewTray.svelte';
 	import type { CodeReviewSource } from '#lib/code/code-review.js';
-	let { file, hash, text, backendId, projectId, taskId, threadId, client, markdown, onquote, oncopylink, onclose }: {
-		file: FileLocation; hash: string; text: string; backendId: string; projectId: string; taskId?: string; threadId?: string;
+	let { changedLines = [], file, hash, text, backendId, projectId, taskId, threadId, client, markdown, onquote, oncopylink, onclose }: {
+		changedLines?: number[]; file: FileLocation; hash: string; text: string; backendId: string; projectId: string; taskId?: string; threadId?: string;
 		client: HarnessClient; markdown: boolean; onquote?: (quote: string) => void; oncopylink: (line: number) => void; onclose: () => void;
 	} = $props();
 	let sourceShown = $state(untrack(() => !markdown || !!file.line));
@@ -37,7 +37,7 @@
 		<div class="source-and-review">
 			<div class="source-editor">
 				{#await loadCodeViewer() then {default: CodeViewer}}
-					<CodeViewer {text} path={file.path} roomy {lineReview} line={file.line} {oncopylink} onquote={onquote ? (quote) => { onquote?.(quote); onclose(); } : undefined} />
+					<CodeViewer {changedLines} {text} path={file.path} roomy {lineReview} line={file.line} {oncopylink} onquote={onquote ? (quote) => { onquote?.(quote); onclose(); } : undefined} />
 				{:catch}<p class="m-5" role="alert">Could not load the source viewer.</p>{/await}
 			</div>
 			<CodeReviewTray session={review} ondraft={() => void draft()} />

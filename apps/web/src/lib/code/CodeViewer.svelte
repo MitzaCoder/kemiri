@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Compartment, EditorState } from '@codemirror/state';
-	import { EditorView } from '@codemirror/view';
+	import { Decoration, EditorView } from '@codemirror/view';
 	import { openSearchPanel } from '@codemirror/search';
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -12,8 +12,8 @@
 	import { readonlyCodeExtensions } from './readonly-editor.js';
 	import { sourceOffsets, sourceSelection, type SourceReview } from './source-review.js';
 
-	let { text, path, languageHint, compact = false, roomy = false, review = $bindable(), oncomment, ongeometry, lineReview, line, onquote, oncopylink }: {
-		text: string; path: string; languageHint?: string; compact?: boolean; roomy?: boolean; review?: SourceReview;
+	let { changedLines = [], text, path, languageHint, compact = false, roomy = false, review = $bindable(), oncomment, ongeometry, lineReview, line, onquote, oncopylink }: {
+		changedLines?: number[]; text: string; path: string; languageHint?: string; compact?: boolean; roomy?: boolean; review?: SourceReview;
 		oncomment?: () => void; ongeometry?: () => void; lineReview?: LineReviewTarget; line?: number; onquote?: (quote: string) => void; oncopylink?: (line: number) => void;
 	} = $props();
 	const phone = new MediaQuery('(max-width: 640px)');
@@ -23,6 +23,7 @@
 	let hasSelection = $state(false);
 	const wrapExtension = new Compartment();
 	const languageExtension = new Compartment();
+	const changedExtension = new Compartment();
 	function selectedLines(view: EditorView) {
 		const {from, to} = view.state.selection.main;
 		const first = view.state.doc.lineAt(from), last = view.state.doc.lineAt(to > from ? to - 1 : to);
@@ -45,6 +46,7 @@
 		const offsets = sourceOffsets(source);
 		let lastSelection: { from: number; to: number } | undefined;
 		const view = new EditorView({ parent, state: EditorState.create({ doc: source, extensions: readonlyCodeExtensions(label, languageExtension.of([]), [
+			changedExtension.of([]),
 			...(target ? [lineReviewExtensions(target, 'file')] : []),
 			wrapExtension.of(untrack(() => wrap) ? EditorView.lineWrapping : []),
 			EditorView.updateListener.of(update => {
@@ -101,6 +103,12 @@
 		target.session.comments; target.session.editor?.id; target.session.editor?.anchor; target.session.editor?.outdated;
 		untrack(() => drawLineReview(view, target, 'file', isPhone));
 	});
+	$effect(() => {
+		const view = editor, lines = changedLines;
+		if (!view) return;
+		const ranges = lines.filter(line => line > 0 && line <= view.state.doc.lines).map(line => Decoration.line({ class: 'changed-here-line' }).range(view.state.doc.line(line).from));
+		view.dispatch({ effects: changedExtension.reconfigure(EditorView.decorations.of(Decoration.set(ranges, true))) });
+	});
 	$effect(() => { editor?.dispatch({ effects: wrapExtension.reconfigure(wrap ? EditorView.lineWrapping : []) }); });
 </script>
 
@@ -118,6 +126,7 @@
 </div>
 
 <style>
+	:global(.cm-line.changed-here-line) { box-shadow:inset 3px 0 var(--chat-warning); }
 	.code-viewer { display: flex; flex-direction: column; height: min(60dvh, 36rem); min-width: 0; }
 	.code-viewer.compact { height: 16rem; }
 	.code-viewer.roomy { height: 100%; min-height: 0; }

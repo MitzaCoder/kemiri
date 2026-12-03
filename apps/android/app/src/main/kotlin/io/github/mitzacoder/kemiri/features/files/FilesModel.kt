@@ -10,11 +10,15 @@ internal fun CodeRoot.rootKey(): String = when (this) {
     is CodeRootProject -> "project"
     is CodeRootWorker -> "worker:$workerId"
     is CodeRootThread -> "thread:$threadId"
+    is CodeRootWorkspace -> "workspace:$workspaceId"
+    is CodeRootRevision -> "revision:$commit"
     else -> kind
 }
 internal fun CodeRoot.label(): String = when (this) {
     is CodeRootWorker -> "Workspace · $workerId"
     is CodeRootThread -> "Thread · $threadId"
+    is CodeRootWorkspace -> "Workspace · $workspaceId"
+    is CodeRootRevision -> "Revision · ${commit.take(12)}"
     else -> "Project folder"
 }
 internal data class CheckoutChoice(val root: CodeRoot, val label: String)

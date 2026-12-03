@@ -3782,6 +3782,23 @@ WebSocket. Set `KEMIRI_PROJECT_FILES=off` on a backend to leave the capability o
 (`0`, `false` and `no` also work). The switch also disables working-copy changes. A client names a registered project, an isolated worker with an existing workspace,
 or a background thread with an existing checkout. A shared worker or an ambiguous worker ID is not a file root.
 
+The `code-sources` capability (also disabled with `project-files`) adds `code.sources.list`,
+`code.sources.resolve` and `code.sources.changed`. Sources include managed jj workspace directories even when their
+worker record has gone, registered background checkouts, the project folder and Git branches/jj bookmarks. Workspace
+IDs are relative server-managed identifiers, not paths supplied by a client; live worker and task records supply the
+label and current step. Distances count commits on either side of the configured integration ref. Metadata scans use
+six concurrent rows, prioritize running workspaces, share distance counts for equal commits and coalesce in-flight
+requests from multiple clients. The metadata scan has a 12-second deadline.
+Unknown counts are absent rather than reported as clean. Workspace status is read against the jj parent commit using
+private scratch indexes, without snapshotting or updating the checkout. Git status uses optional locks disabled.
+
+`code.sources.resolve` accepts a single branch/bookmark name, Git commit ID or jj change ID and returns a full
+commit ID. The `revision` code root pins that ID, while `workspace` addresses a managed jj workspace on disk.
+Revision requests list and search Git trees and read blobs; they do not checkout a revision, follow tree symlinks or
+write files. Tree inventories cache up to eight revisions per repository for up to eight repositories. The same path,
+size and sensitive-name rules apply to both kinds of root. The changed-path request returns a bounded inventory of
+paths that differ from the integration tree and the integration commit used for the comparison.
+
 Paths are checkout-relative, slash-separated and limited to 4,096 UTF-8 bytes. Absolute paths, backslashes, `..`, NUL
 and `.git` or `.jj` segments are refused, including aliases into repository metadata. Files and directories are resolved
 inside the real checkout root. Linux uses descriptor-relative access and verifies the opened inode and its real path;
@@ -3805,9 +3822,14 @@ an authorization boundary. The requests do not write files or serve downloads.
 
 The project conversation header opens Files when the backend advertises `project-files`. The code surface can
 switch back to Changes when a task or commit has changes. Files browses the project, isolated workers and
-background checkouts. A folder is listed when opened; Show hidden requests a separate listing. Go to file uses
-server-side fuzzy search. Phone layouts drill into one folder at a time. Files and CodeMirror stay out of the
-chat page’s static imports.
+background checkouts. On `code-sources` backends the Looking at bar opens a grouped source picker over the tree on
+desktop and a sheet on phone. It includes task/worker facts, distance and uncommitted counts with read time, branches,
+revision entry, and a folded leftover group. Refresh rereads the catalog; browsing another root does not scan all
+workspaces again. On disk now and Last commit let a workspace be read live or at its parent revision. Changed-here
+marks identify paths and, for a text file small enough to compare, added/changed lines relative to the integration
+commit. Older backends keep the existing checkout selector. A folder is listed when opened; Show hidden requests a
+separate listing. Go to file uses server-side fuzzy search. Phone layouts drill into one folder at a time. Files and
+CodeMirror stay out of the chat page’s static imports.
 
 `?file=<path>&line=<line>&root=<root>` addresses a relative path and a named checkout. Read cards and Markdown
 path references open Files lazily; the browser does not probe paths while rendering chat. Sensitive names stay

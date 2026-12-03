@@ -1247,6 +1247,16 @@ export class HarnessClient {
 			...(response.delivery === undefined ? {} : { delivery: response.delivery }) };
 	}
 
+	async listCodeSources(projectId: string) {
+		return this.#call<import("@kemiri/protocol").CodeSourcesListResponse>({ type: "code.sources.list", projectId }, 45_000);
+	}
+	async resolveCodeSource(projectId: string, revision: string) {
+		return (await this.#call<import("@kemiri/protocol").CodeSourcesResolveResponse>({ type: "code.sources.resolve", projectId, revision })).source;
+	}
+	async changedCodePaths(projectId: string, root: CodeRoot) {
+		return this.#call<import("@kemiri/protocol").CodeSourcesChangedResponse>({ type: "code.sources.changed", projectId, root });
+	}
+
 	/** List one directory. Needs `project-files`. Use an empty path for the checkout itself. */
 	async listFiles(projectId: string, root: CodeRoot, path: string, showHidden?: boolean): Promise<Omit<FilesListResponse, "type" | "id">> {
 		const { type: _, id: __, ...listing } = await this.#call<FilesListResponse>({ type: "files.list", projectId, root, path, showHidden });

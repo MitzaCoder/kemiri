@@ -468,6 +468,18 @@ suspend fun HarnessClient.request(value: BoardFeedbackSetRequest, explicitNulls:
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(BoardFeedbackSetRequest.serializer(), value).jsonObject, explicitNulls), BoardFeedbackSetResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: CodeSourcesListRequest, explicitNulls: Set<String> = emptySet()): CodeSourcesListResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(CodeSourcesListRequest.serializer(), value).jsonObject, explicitNulls), CodeSourcesListResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: CodeSourcesResolveRequest, explicitNulls: Set<String> = emptySet()): CodeSourcesResolveResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(CodeSourcesResolveRequest.serializer(), value).jsonObject, explicitNulls), CodeSourcesResolveResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: CodeSourcesChangedRequest, explicitNulls: Set<String> = emptySet()): CodeSourcesChangedResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(CodeSourcesChangedRequest.serializer(), value).jsonObject, explicitNulls), CodeSourcesChangedResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: FilesListRequest, explicitNulls: Set<String> = emptySet()): FilesListResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(FilesListRequest.serializer(), value).jsonObject, explicitNulls), FilesListResponse.serializer()
 )

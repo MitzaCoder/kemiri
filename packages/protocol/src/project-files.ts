@@ -10,6 +10,8 @@ export const CodeRootSchema = Type.Union([
 	Type.Object({ kind: Type.Literal("project") }),
 	Type.Object({ kind: Type.Literal("worker"), workerId: Type.String({ minLength: 1 }) }),
 	Type.Object({ kind: Type.Literal("thread"), threadId: Type.String({ minLength: 1 }) }),
+	Type.Object({ kind: Type.Literal("workspace"), workspaceId: Type.String({ minLength: 1, maxLength: 401 }) }),
+	Type.Object({ kind: Type.Literal("revision"), commit: Type.String({ pattern: "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" }) }),
 ]);
 export type CodeRoot = Static<typeof CodeRootSchema>;
 
@@ -70,3 +72,29 @@ export type FilesWriteResponse = Static<typeof FilesWriteResponseSchema>;
 // Keep the discriminated payload when stripping the wire envelope.
 type WithoutEnvelope<T> = T extends unknown ? Omit<T, "type" | "id"> : never;
 export type FileWriteResult = WithoutEnvelope<FilesWriteResponse>;
+
+/** Source IDs are server-owned workspace identifiers, never client-supplied absolute paths. */
+export const CodeSourceSchema = Type.Object({
+ root: CodeRootSchema, label: Type.String(),
+ group: Type.Union([Type.Literal("project"), Type.Literal("working"), Type.Literal("finished"), Type.Literal("background"), Type.Literal("branch"), Type.Literal("leftover")]),
+ taskId: Type.Optional(Type.String()), workerId: Type.Optional(Type.String()), threadId: Type.Optional(Type.String()),
+ step: Type.Optional(Type.String()), commit: Type.Optional(Type.String()),
+ ahead: Type.Optional(Type.Integer({ minimum: 0 })), behind: Type.Optional(Type.Integer({ minimum: 0 })),
+ uncommitted: Type.Optional(Type.Integer({ minimum: 0 })), readAt: Type.Optional(Type.String()),
+});
+export type CodeSource = Static<typeof CodeSourceSchema>;
+const sourceRequest = { id: RequestIdSchema, projectId: ProjectIdSchema };
+export const CodeSourcesListRequestSchema = Type.Object({ type: Type.Literal("code.sources.list"), ...sourceRequest });
+export const CodeSourcesListResponseSchema = Type.Object({ type: Type.Literal("code.sources.list"), id: RequestIdSchema,
+ sources: Type.Array(CodeSourceSchema, { maxItems: 512 }), integration: Type.Optional(CodeRootSchema), truncated: Type.Boolean() });
+export const CodeSourcesResolveRequestSchema = Type.Object({ type: Type.Literal("code.sources.resolve"), ...sourceRequest, revision: Type.String({ minLength: 1, maxLength: 256 }) });
+export const CodeSourcesResolveResponseSchema = Type.Object({ type: Type.Literal("code.sources.resolve"), id: RequestIdSchema, source: CodeSourceSchema });
+export const CodeSourcesChangedRequestSchema = Type.Object({ type: Type.Literal("code.sources.changed"), ...sourceRequest, root: CodeRootSchema });
+export const CodeSourcesChangedResponseSchema = Type.Object({ type: Type.Literal("code.sources.changed"), id: RequestIdSchema,
+ paths: Type.Array(pathSchema, { maxItems: 20000 }), truncated: Type.Boolean(), integration: Type.Optional(CodeRootSchema) });
+export type CodeSourcesListRequest = Static<typeof CodeSourcesListRequestSchema>;
+export type CodeSourcesResolveRequest = Static<typeof CodeSourcesResolveRequestSchema>;
+export type CodeSourcesChangedRequest = Static<typeof CodeSourcesChangedRequestSchema>;
+export type CodeSourcesListResponse = Static<typeof CodeSourcesListResponseSchema>;
+export type CodeSourcesResolveResponse = Static<typeof CodeSourcesResolveResponseSchema>;
+export type CodeSourcesChangedResponse = Static<typeof CodeSourcesChangedResponseSchema>;

@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { openWorkingChanges } from '#lib/code/working-changes-navigation.js';
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import type { BackendConnection } from '#lib/harness.svelte.js';
-	import type { WorkerSummary, ThreadSummary } from '@kemiri/protocol';
+	import type { WorkerSummary, ThreadSummary, CodeSource, CodeSourcesListResponse, CodeRoot } from '@kemiri/protocol';
 	import { fileFromUrl, codeRootKey, withFile } from '#lib/code/file-location.js';
 	import { closeFiles, selectFileLocation, type FilesNavigation } from '#lib/code/files-navigation.svelte.js';
 	import { directEditDraft, fileWritesEnabled } from '#lib/code/file-edit.js';
@@ -21,6 +22,38 @@
 	const taskId = $derived(taskFromUrl(page.url) ?? undefined);
 	const writesEnabled = $derived(fileWritesEnabled(backend.features, backend.projects.find(project => project.id === projectId)?.allowFileWrites));
 	const roots = $derived(fileRootChoices(projectName, workers, threads));
+	const sourcesEnabled = $derived(backend.features?.includes('code-sources') === true);
+	let catalog = $state.raw<CodeSourcesListResponse>();
+	let sourceLoading = $state(false);
+	let sourceError = $state('');
+	let selectedSource = $state.raw<CodeSource>();
+	let catalogGeneration = 0;
+	let catalogProject = '';
+	async function refreshSources() {
+		const generation = ++catalogGeneration;
+		sourceLoading = true; sourceError = '';
+		try { const result = await backend.client.listCodeSources(projectId); if (generation === catalogGeneration) catalog = result; }
+		catch (error) { if (generation === catalogGeneration) sourceError = error instanceof Error ? error.message : 'Could not read sources.'; }
+		finally { if (generation === catalogGeneration) sourceLoading = false; }
+	}
+	$effect(() => {
+		const key = `${backend.id}:${projectId}`;
+		if (key !== catalogProject) { catalogProject = key; ++catalogGeneration; catalog = undefined; selectedSource = undefined; sourceLoading = false; sourceError = ''; }
+		if (!sourcesEnabled || !file) { ++catalogGeneration; catalog = undefined; selectedSource = undefined; sourceLoading = false; sourceError = ''; return; }
+		// Load once per opening, not whenever a file or root is selected.
+		if (!untrack(() => catalog || sourceLoading || sourceError)) void refreshSources();
+	});
+	const source = $derived.by(() => {
+		if (!file) return;
+		const root = file.root;
+		const key = codeRootKey(root);
+		if (selectedSource && (codeRootKey(selectedSource.root) === key || (root.kind === 'revision' && selectedSource.commit === root.commit))) return catalog?.sources.find(row => row.label === selectedSource?.label && codeRootKey(row.root) === codeRootKey(selectedSource.root)) ?? selectedSource;
+		return catalog?.sources.find(row => codeRootKey(row.root) === key || (root.kind === 'worker' && row.workerId === root.workerId));
+	});
+	function pickSource(row: CodeSource, version?: CodeRoot) {
+		selectedSource = row;
+		void selectFileLocation({ root: version ?? row.root, path: version ? file?.path ?? '' : '' });
+	}
 	const explicitChanges = $derived(changesFromUrl(page.url));
 	let hasTaskChanges = $state(false);
 	$effect(() => {
@@ -54,7 +87,7 @@
 	{#await import('./ProjectFiles.svelte') then {default: ProjectFiles}}
 		{#key `${backend.id}:${projectId}:${codeRootKey(file.root)}`}
 			<ProjectFiles {file} client={backend.client} backendId={backend.id} {projectId} {projectName} {roots} {taskId} {threadId} {writesEnabled} ontellagent={tellAgent}
-				{changesHref} onworking={backend.features?.includes('project-changes-working') && (file.root.kind !== 'project' || repository !== false) ? () => void openWorkingChanges(file.root) : undefined} autofocusSearch={page.state.searchFiles === true} onselect={file => void selectFileLocation(file)} onclose={closeFiles} onquote={quote} linkFor={file => withFile(page.url, file)} />
+				{changesHref} {sourcesEnabled} {catalog} {source} {sourceLoading} {sourceError} {refreshSources} onSource={pickSource} onworking={backend.features?.includes('project-changes-working') && file.root.kind !== 'revision' && (file.root.kind !== 'project' || repository !== false) ? () => void openWorkingChanges(file.root) : undefined} autofocusSearch={page.state.searchFiles === true} onselect={file => void selectFileLocation(file)} onclose={closeFiles} onquote={quote} linkFor={file => withFile(page.url, file)} />
 		{/key}
 	{:catch}<div class="fixed inset-x-0 top-0 z-[60] bg-(--chat-surface) p-3" role="alert">Could not load Files. <button class="underline" onclick={closeFiles}>Close</button></div>{/await}
 {/if}

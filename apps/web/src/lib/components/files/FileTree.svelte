@@ -5,8 +5,8 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { tick } from 'svelte';
 	import type { FileTreeRow } from '#lib/code/files-view.js';
-	let { rows, expanded, selected, phone, onactivate, oncollapse }: {
-		rows: FileTreeRow[]; expanded: ReadonlySet<string>; selected: string; phone: boolean;
+	let { changedPaths = new Set<string>(), changedFolders = new Set<string>(), rows, expanded, selected, phone, onactivate, oncollapse }: {
+		changedPaths?: ReadonlySet<string>; changedFolders?: ReadonlySet<string>; rows: FileTreeRow[]; expanded: ReadonlySet<string>; selected: string; phone: boolean;
 		onactivate: (row: FileTreeRow) => void; oncollapse: (row: FileTreeRow) => void;
 	} = $props();
 	let activePath = $state<string>();
@@ -55,12 +55,13 @@
 			style:--depth={row.depth - 1} title={row.path} onclick={() => { activePath = row.path; tree?.focus({ preventScroll: true }); onactivate(row); }}>
 			{#if folder}<ChevronRight size={13} class={expanded.has(row.path) && !phone ? 'rotate-90' : ''} /><Folder size={15} />
 			{:else}<span class="w-[13px]"></span>{#if row.entry.kind === 'link'}<Link size={15} />{:else}<File size={15} />{/if}{/if}
-			<span class="truncate">{row.entry.name}</span>
+			<span class="truncate">{row.entry.name}</span>{#if changedPaths.has(row.path) || changedFolders.has(row.path)}<span class="changed-mark" title="Changed here compared with main" aria-label="Changed here">●</span>{/if}
 		</div>
 	{/each}
 </div>
 
 <style>
+	.changed-mark { margin-inline-start:auto; color:var(--chat-warning); font-size:9px; }
 	.tree { min-width: 0; padding: 4px 5px 12px; outline-offset: -2px; }
 	.row { display:flex; align-items:center; gap:6px; min-width:0; min-height:29px; padding:3px 6px 3px calc(6px + var(--depth) * 13px); cursor:pointer; border-radius:6px; font-size:13px; }
 	.row :global(svg) { flex:none; color:var(--chat-fg-muted); }
