@@ -37,7 +37,8 @@ it('the coordinator tool refuses waiting without waitingFor',async()=>{
 },20000);
 
 it('the coordinator tool accepts waiting and prints its note in list and show_task', async () => {
- const t = await createSetup(); cleanups.push(t.cleanup);
+ // Keep the server clock before the fixture's check-again date. Expiry is covered by the restart test above.
+ const t = await createSetup({now:()=>Date.parse(NOW)}); cleanups.push(t.cleanup);
  const call = (args: JsonObject) => fauxAssistantMessage([fauxToolCall('board', args)], {stopReason:'toolUse'});
  t.faux.setResponses([
   call({action:'add_task',title:'Auth'}),
@@ -50,5 +51,6 @@ it('the coordinator tool accepts waiting and prints its note in list and show_ta
  await c.request({type:'conversation.submit',projectId,content:'Track Ana approval',requestId:'waiting-output-test'});
  await v.waitForView(view=>view.entries.filter(e=>e.kind==='pi.tool-result').length>=4);
  const output=JSON.stringify(v.view);expect(output.match(/Ana approval/g)!.length).toBeGreaterThanOrEqual(2);
- const b=await c.request({type:'board.get',projectId});if(b.type!=='board.get')throw Error();expect(b.board.tasks[0]?.waiting?.by).toBe('coordinator');
+ const b=await c.request({type:'board.get',projectId});if(b.type!=='board.get')throw Error();
+ expect(b.board.tasks[0]).toMatchObject({status:'waiting',waiting:{note:'Ana approval',since:NOW,until:'2026-12-01T00:00:00.000Z',by:'coordinator'}});
 },20000);
