@@ -6,12 +6,12 @@ export function tabIconModule(logo: string, mono: string) {
  const normal = p.leaf+p.body+eyes+p.mouth;
  const failed = `<g transform="rotate(-9 512 850)"><g transform="rotate(17 523 380)">${p.leaf}</g>${p.body}<g transform="translate(0 325.6) scale(1 .45)">${eyes}</g><g transform="translate(0 1290) scale(1 -1)">${p.mouth}</g></g>`;
  return `// Generated from the brand master. Do not edit.\nconst definitions = ${JSON.stringify(p.definitions)};\nconst normal = ${JSON.stringify(normal)};\nconst failed = ${JSON.stringify(failed)};\nconst offline = ${JSON.stringify(`<path fill="#8c89a6" fill-rule="evenodd" d="${p.outline}"/>`)};\n`+String.raw`
-export type TabIconState = { count?: number; failed?: boolean; news?: boolean; working?: boolean; offline?: boolean; elsewhere?: boolean };
+export type TabIconState = { count?: number; failed?: boolean; failedFace?: boolean; news?: boolean; working?: boolean; offline?: boolean; elsewhere?: boolean };
 /** One still icon. The caller resolves project scope, mute and seen state. */
 export function tabIconSvg(state: TabIconState, size: 16 | 32 = 32, id = 'tab'): string {
  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('Invalid tab SVG ID prefix');
  const count = Number.isFinite(state.count) ? Math.max(0, Math.floor(state.count!)) : 0;
- const face = state.offline ? offline : state.failed ? failed : normal;
+ const face = state.offline ? offline : (state.failedFace ?? state.failed) ? failed : normal;
  let mark = '', label = 'Idle';
  if (state.offline) label = 'Offline';
  else if (state.failed || count > 0) {

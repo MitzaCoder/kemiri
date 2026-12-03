@@ -344,9 +344,10 @@ reduced-motion permission. Legacy Compose `mascotPose` now reads generated track
 failure/count (or !), amber count, indigo news dot, working arc, plain mascot.
 Counts above nine show 9+; items only in other projects use an outlined badge.
 It is still and has no dependence on theme CSS, timers or project state. The
-caller supplies attention scope and seen state; the OS draws installed app counts
-or dots over the generated monochrome badge mark. The asset stage changes no
-attention counting or notifications.
+caller supplies attention scope and seen state; a global red problem badge can
+use a normal face when the tab's own project has no problem. The OS draws
+installed app counts or dots over the generated monochrome badge mark. The
+assets themselves do not count attention or deliver notifications.
 
 `--check-states` checks the generated files byte for byte without a browser.
 Brand tests also compare table keys with the protocol and validate labels and
@@ -4484,8 +4485,9 @@ The home card links to Later in the project's Tasks panel. The list folds Later 
 it a separate fold, outside the draggable columns. Both show the return time, any dependent tasks and covered
 questions with their usual answer forms. Bring back clears the same root or taskless-question record. Active
 attention excludes projected postponed questions, while a new warning or failure can still appear separately.
-Tab title and rail counts use the server's active summaries; alert settlement clears pop-ups and the favicon dot
-and leaves resolved rows in history without counting them as unread. Return notices remain quiet inbox updates.
+Tab title and rail counts use the server's active summaries; alert settlement clears pop-ups
+and leaves resolved rows in history without counting them as unread. Return notices remain quiet inbox updates
+but can raise the tab news dot.
 
 **Later on Android (T519).** Android advertises `attention-later` and keeps the previous screens with older
 backends. Swipe a Needs you row left or long-press it to open the Later sheet; the task page and question cards
@@ -8625,8 +8627,24 @@ their request, scoped by project and backend. The inbox reads that project's boa
 parts, and preserves each report's read mark and original link. Unmatched reports and older backends keep their
 individual rows. Desktop overflow, burst and catch-up summaries open the inbox.
 
-The tab title prefix and installed-app badge use exactly the sidebar's Needs you total, not inbox unread count.
-The favicon dot means at least one retained urgent item is unresolved, even if read or dismissed. The default-on
+The tab title prefix, number drawn in the favicon and installed-app badge use exactly the sidebar's Needs you
+total across all backends, including muted projects. Looking never clears this count; Later items are excluded
+until they return. A tab without local Needs you items uses an outlined badge when the count is elsewhere.
+Failures in attention summaries or unresolved failure/urgent inbox rows turn the badge red (or show `!` without
+a count). The face slumps only for a problem in the tab's project; overview tabs show the global problem face.
+The still working arc comes from the open project's coordinator, workers or background jobs. The selected
+backend's lost connection (all backends unavailable for overview tabs) shows the grey mark instead.
+
+Unseen news is independent of Needs you. Latest unread, unresolved inbox alerts except quiet inbox-only updates
+raise an indigo dot and a title bullet; Later returns are an exception. The dot clears only when a document is
+visible and focused, including live arrivals while looking. This acknowledges the tab indicator without marking
+inbox rows read. A browser-local seen map of backend/epoch/sequence IDs is shared by storage events between
+same-origin tabs and merged on write. Expired marks are discarded when reading or writing storage, using the
+same retention period as inbox alerts. The map is never sent to a backend. Muted arrivals are acknowledged silently and neither raise a dot nor show a working arc.
+
+The generated SVG favicon is encoded as a data URL only when its resolved visual state changes. It follows the
+precedence above, with no timer or animation. The title bullet still signals news when a higher-priority icon is
+shown. With zero Needs you, `navigator.setAppBadge()` without a number signals news where supported. The default-on
 `tabTitleAndIconCount` preference lives with the web alert settings and turns off all three indicators.
 
 The root and scoped push workers still post the OS notification. When a same-origin app window is visible, they

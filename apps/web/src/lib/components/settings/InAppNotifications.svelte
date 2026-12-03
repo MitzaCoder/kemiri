@@ -77,7 +77,7 @@
 	<SettingsRow label="Do not disturb" hint="Pause pop-ups and sounds. The inbox still updates." control="auto">
 		<DoNotDisturbMenu />
 	</SettingsRow>
-	<SettingsRow label="Tab title and icon count" hint="Use the same count as Needs you." for="in-app-tab-badge" control="auto">
+	<SettingsRow label="Tab title and icon count" hint="Show the Needs you total, unseen news and project state in the browser tab and the badge on the installed app." for="in-app-tab-badge" control="auto">
 		<Switch id="in-app-tab-badge" checked={alerts.tabTitleAndIconCount} onchange={(on) => alerts.setSettings({ tabTitleAndIconCount: on })} />
 	</SettingsRow>
 	<SettingsRow label="Muted" hint="Mute pop-ups, sound, and push on this device. Older computers may still send push." control="full">
