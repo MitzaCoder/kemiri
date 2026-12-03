@@ -6629,7 +6629,7 @@ the Termux app itself is GPLv3, and these two libraries are its stated exception
   last view measured and attaches only once it knows one (or after 1.5 s), so nothing is reflowed after zellij has drawn.
   The soft keyboard asks for characters, not key codes (`shouldEnforceCharBasedInput`: no composing text, no suggestions).
   Font: Iosevka Term by default, or JetBrains Mono / system monospace according to the device Code font choice, with a shared Nerd Fonts icon fallback.
-  12 sp on a phone and 14 sp on a tablet; a pinch steps it between 8 and 24 and the size choice is kept.
+  Auto is 12 sp on a phone and 14 sp on a tablet (or the previous saved pinch size); a pinch sets Terminal size between 9 and 22 sp.
   A changed typeface refits the existing Termux view and sends the resulting PTY size without replacing the session.
 - **Theme**: the web's `xtermColors` ported (`terminalPalette(tones, dark)`), fed from `Jarvis.colors` (`primary` is the
   Material primary), painted into the emulator's colour table (and into Termux's default scheme, which a reset falls back to);
@@ -7847,7 +7847,16 @@ private-use sample glyph before xterm measures cells. JetBrains Mono reuses the 
 face for its 0.6-em cells; the system stack leaves the icon at half an em. The GPU renderer still draws its native
 Powerline separators and box glyphs. No Nerd Fonts face is added to code, Markdown or artifacts. The shared symbol
 face avoids repeating thousands of glyphs across normal, bold and italic Iosevka Term variants. The bundled notice
-and MIT, OFL and constituent icon-set licences come from the same release and its upstream source. Open terminals wait for normal and bold fonts before changing xterm's font and refitting the PTY;
+and MIT, OFL and constituent icon-set licences come from the same release and its upstream source.
+Android uses the identical derived TTF as a custom fallback family after Iosevka Term or JetBrains Mono, or before
+the platform monospace fallback (the symbol font maps no ASCII). Termux measures the primary ASCII cells and scales
+any glyph whose advance does not match its `wcwidth` grid, including icons in the wider JetBrains Mono font.
+The existing attached view gets the composed typeface without recreating the session. About and licences lists the
+Nerd Fonts release notice and constituent icon licences. The symbol TTF is stored once, DEFLATE-compressed by
+Android packaging (1,454,821 bytes for v3.5.1). The private optimised APK grows by approximately 1.47 MB including
+notices; no subsetting beyond fitting the outlines is necessary. Incremental debug APKs can contain large unused
+ZIP gaps, so compare matched builds and compressed entry sizes rather than treating debug file length as font cost.
+Open terminals wait for normal and bold fonts before changing xterm's font and refitting the PTY;
 CodeMirror requests a geometry measurement when the preference changes and again when the face loads.
 Reading also offers Code size (10–20 px) and Terminal size (9–22 px), in whole-pixel steps with a live sample
 and an Auto reset for each. The device-local keys are `aiki.code-size.v1` and `aiki.terminal-size.v1`; option IDs

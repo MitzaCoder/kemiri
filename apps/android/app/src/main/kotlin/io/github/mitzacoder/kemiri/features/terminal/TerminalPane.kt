@@ -18,9 +18,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.ui.theme.LocalCodeFont
+import io.github.mitzacoder.kemiri.ui.theme.terminalTypeface
 import io.github.mitzacoder.kemiri.data.TerminalStatus
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import com.termux.view.TerminalView
@@ -45,8 +45,8 @@ fun TerminalPane(
     val context = LocalContext.current
     val state by session.state.collectAsStateWithLifecycle()
     val background = Jarvis.colors.bg
-    val fontResource = LocalCodeFont.current.terminalResource
-    val typeface = remember(context, fontResource) { fontResource?.let { ResourcesCompat.getFont(context, it) } ?: Typeface.MONOSPACE }
+    val codeFont = LocalCodeFont.current
+    val typeface = remember(context, codeFont) { terminalTypeface(context.resources, codeFont) }
     val client = remember(session) { input.viewClient() }
     var view by remember(session) { mutableStateOf<TerminalView?>(null) }
     val appliedPx = remember(session) { intArrayOf(0) }
