@@ -34,7 +34,7 @@ import {
 } from "./project-files.ts";
 import {
 	ChangeSourceSchema, ChangeRequestSourceSchema, ChangeCommitSchema, ChangedFileSchema, ChangeFileSideSchema,
-	ChangesListRequestSchema, ChangesListResponseSchema, ChangesFileRequestSchema, ChangesFileResponseSchema,
+	ChangesListRequestSchema, ChangesListResponseSchema, ChangesFileRequestSchema, ChangesFileResponseSchema, ChangesTasksRequestSchema, ChangesTasksResponseSchema,
 } from "./project-changes.ts";
 import { TaskCodeReviewScopeSchema, TaskCodeReviewVerdictSchema, ReviewedChangeVersionSchema, TaskCodeReviewCommentDraftSchema, TaskCodeReviewCommentSchema, TaskCodeReviewCommentReplySchema, TaskCodeReviewDraftSchema, TaskCodeReviewSchema, TaskCodeReviewStateSchema, TaskCodeViewedMarkSchema, TaskCodeReviewDraftStateSchema } from "./task-code-review.ts";
 export * from "./user-settings.ts";
@@ -1062,6 +1062,7 @@ export const ClientMessageSchema = Type.Union([
 	BoardReportStaleRequestSchema,
 	BoardTaskTimelineRequestSchema,
 	ChangesListRequestSchema,
+	ChangesTasksRequestSchema,
 	ChangesFileRequestSchema,
 	CodeReviewGetRequestSchema,
 	CodeReviewSaveDraftRequestSchema,
@@ -1232,6 +1233,7 @@ export const ResponseSchema = Type.Union([
 	BoardReportStaleResponseSchema,
 	BoardTaskTimelineResponseSchema,
 	ChangesListResponseSchema,
+	ChangesTasksResponseSchema,
 	ChangesFileResponseSchema,
 	CodeReviewGetResponseSchema,
 	CodeReviewSaveDraftResponseSchema,
@@ -1809,6 +1811,8 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	FilesWriteRequest: FilesWriteRequestSchema,
 	FilesWriteResponse: FilesWriteResponseSchema,
 	ChangesListRequest: ChangesListRequestSchema,
+	ChangesTasksRequest: ChangesTasksRequestSchema,
+	ChangesTasksResponse: ChangesTasksResponseSchema,
 	ChangesListResponse: ChangesListResponseSchema,
 	ChangesFileRequest: ChangesFileRequestSchema,
 	ChangesFileResponse: ChangesFileResponseSchema,

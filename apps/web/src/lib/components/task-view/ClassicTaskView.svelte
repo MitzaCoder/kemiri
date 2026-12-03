@@ -36,6 +36,7 @@
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import XIcon from '@lucide/svelte/icons/x';
 	import CheckIcon from '@lucide/svelte/icons/check';
+	import GitCompareArrowsIcon from '@lucide/svelte/icons/git-compare-arrows';
 	import { openFeedbackCount } from '#lib/task-relations.js';
 	import { taskDisplayWords } from '#lib/tasks.js';
 	import { acceptanceMarkdown, taskDetailState, taskNextPlacement } from '#lib/task-details.js';
@@ -125,6 +126,7 @@
 			{/key}
 		</div>
 		{#if compact && fields?.goal}<p class="task-goal">{fields.goal}</p>{/if}
+		{#if model.reviewCodeEnabled}<div class="flex flex-wrap items-center gap-2"><Button variant="outline" size="sm" aria-label="Review code changes" onclick={model.openCodeReview}><GitCompareArrowsIcon size={15}/>Review code</Button>{#if task.codeReview}<span class="text-xs {task.codeReview.verdict==='approve'?'text-(--chat-success)':'text-(--chat-fg-muted)'}">{task.codeReview.verdict==='approve'?'Code approved at reviewed versions':'Code changes requested'}</span>{/if}</div>{/if}
 		{#if !editing}
 			{#key task.id}<CopyToAnswers {task} supported={answersWorkAndTasksSupported(backend.features)} copy={id => answerRequests(backend.client, projectId).copyFromTask(id)} />{/key}
 		{/if}

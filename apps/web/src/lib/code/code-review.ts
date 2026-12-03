@@ -3,10 +3,11 @@ import { REVIEW_INTENTS, reviewText, type ReviewNote, type ReviewStorage } from 
 
 export type CodeReviewSource = { kind: 'task'; taskId: string } | { kind: 'commit'; hash: string } | { kind: 'artifact'; versionId: string } | { kind: 'working'; root: string; name: string } | { kind: 'file'; root: string; path: string; hash: string };
 export type CodeSide = 'before' | 'after' | 'file';
-export interface CodeAnchor { path: string; side: CodeSide; startLine: number; endLine: number; quotedText: string }
+export interface CodeAnchor { path: string; side: CodeSide; startLine: number; endLine: number; quotedText: string; contentHash?: string }
 export interface CodeComment extends ReviewNote {
 	id: string; source: CodeReviewSource; anchor: CodeAnchor;
 	replacement?: string; outdated?: boolean;
+	sent?: { feedbackId: string; number: number; state: 'open' | 'resolved'; reply?: string; at: string };
 }
 export type CodeReview = { comments: CodeComment[]; overall: string; editor?: CodeComment };
 export const MAX_CODE_COMMENTS = 40;

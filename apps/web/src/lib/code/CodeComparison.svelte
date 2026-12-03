@@ -91,8 +91,8 @@
 			}
 			const chunks = getChunks(editor.state)?.chunks ?? [];
 			if (target) {
-				target.session.reconcile(target.source, path, 'before', target.disabledSides?.includes('before') ? undefined : Text.of(oldText.split(/\r\n?|\n/)), target.previousPath);
-				target.session.reconcile(target.source, path, 'after', target.disabledSides?.includes('after') ? undefined : editor.state.doc, target.previousPath);
+				target.session.reconcile(target.source, path, 'before', target.disabledSides?.includes('before') ? undefined : Text.of(oldText.split(/\r\n?|\n/)), target.previousPath, target.sideHashes?.before);
+				target.session.reconcile(target.source, path, 'after', target.disabledSides?.includes('after') ? undefined : editor.state.doc, target.previousPath, target.sideHashes?.after);
 			}
 			count = chunks.length;
 			precise = chunks.every(chunk => chunk.precise);
@@ -104,7 +104,7 @@
 	$effect(() => {
 		const target = lineReview, view = editor, oldView = beforeEditor, isPhone = phone.current, unified = !split;
 		if (!target || !view) return;
-		target.session.comments; target.session.editor?.id; target.session.editor?.anchor; target.session.editor?.outdated;
+		target.session.comments; target.session.sentComments; target.session.editor?.id; target.session.editor?.anchor; target.session.editor?.outdated;
 		untrack(() => {
 			drawLineReview(view, target, 'after', isPhone, unified);
 			if (oldView) drawLineReview(oldView, target, 'before', isPhone);

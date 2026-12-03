@@ -9,7 +9,7 @@
 	import { closeFiles, selectFileLocation, type FilesNavigation } from '#lib/code/files-navigation.svelte.js';
 	import { directEditDraft, fileWritesEnabled } from '#lib/code/file-edit.js';
 	import { fileRootChoices } from '#lib/code/files-view.js';
-	import { changesFromUrl, withChanges } from '#lib/code/project-changes.js';
+	import { changesFromUrl, changesStartFromUrl, withChanges, withChangesStart } from '#lib/code/project-changes.js';
 	import { taskFromUrl } from '#lib/tasks.js';
 	import { draftKey } from '#lib/drafts.js';
 	import { moveReviewToDraft } from '#lib/artifact-review-draft.js';
@@ -54,17 +54,18 @@
 		selectedSource = row;
 		void selectFileLocation({ root: version ?? row.root, path: version ? file?.path ?? '' : '' });
 	}
-	const explicitChanges = $derived(changesFromUrl(page.url));
+	const explicitChanges = $derived(changesFromUrl(page.url) || changesStartFromUrl(page.url));
+	const taskReview = $derived(backend.features?.includes('task-change-sets') && backend.features.includes('task-code-review') && backend.features.includes('task-review-files'));
 	let hasTaskChanges = $state(false);
 	$effect(() => {
 		const task = taskId;
 		hasTaskChanges = false;
-		if (!file || explicitChanges || !task || !backend.features?.includes('project-changes')) return;
+		if (!file || explicitChanges || taskReview || !task || !backend.features?.includes('project-changes')) return;
 		let stale = false;
 		void backend.client.listChanges(projectId, { kind: 'task', taskId: task }).then(list => { if (!stale) hasTaskChanges = list.commits.length > 0; }, () => {});
 		return () => { stale = true; };
 	});
-	const changesHref = $derived(explicitChanges ? withFile(page.url) : hasTaskChanges && taskId ? withChanges(new URL(withFile(page.url), page.url.href), {kind:'task',taskId}) : undefined);
+	const changesHref = $derived(explicitChanges ? withFile(page.url) : (taskReview || hasTaskChanges) && taskId ? withChanges(new URL(withFile(page.url), page.url.href), {kind:'task',taskId}) : taskReview ? withChangesStart(new URL(withFile(page.url), page.url.href)) : undefined);
 	function shortcut(event: KeyboardEvent) {
 		if (event.defaultPrevented || file || !navigation.available() || !(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'p') return;
 		event.preventDefault(); void navigation.open('', undefined, true);

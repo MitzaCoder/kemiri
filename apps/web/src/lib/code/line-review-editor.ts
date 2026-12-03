@@ -4,10 +4,10 @@ import { getChunks, getOriginalDoc } from '@codemirror/merge';
 import { mount, unmount } from 'svelte';
 import LineReviewCard from '../components/review/LineReviewCard.svelte';
 import SavedLineComment from '../components/review/SavedLineComment.svelte';
-import { anchorCodeLines, type CodeComment, type CodeReviewSource, type CodeSide } from './code-review.js';
+import { anchorCodeLines, reanchorCodeLines, type CodeComment, type CodeReviewSource, type CodeSide } from './code-review.js';
 import { sameReviewSource, type CodeReviewSession } from './code-review-session.svelte.js';
 
-export type LineReviewTarget = { session: CodeReviewSession; source: CodeReviewSource; path: string; previousPath?: string; disabledSides?: CodeSide[] };
+export type LineReviewTarget = { session: CodeReviewSession; source: CodeReviewSource; path: string; previousPath?: string; disabledSides?: CodeSide[]; sideHashes?: Partial<Record<CodeSide, string>> };
 type ReviewDecorations = { widgets: DecorationSet; lineCounts: ReadonlyMap<number, number>; deletedCounts: ReadonlyMap<number, number> };
 const emptyReview: ReviewDecorations = { widgets: Decoration.none, lineCounts: new Map(), deletedCounts: new Map() };
 const reviewWidgets = StateEffect.define<ReviewDecorations>();
@@ -27,7 +27,7 @@ function startLineReview(view: EditorView, target: LineReviewTarget, side: CodeS
 		target.session.problem = 'Select up to 100 lines and 4,000 characters for one comment.';
 		return true;
 	}
-	target.session.start(target.source, anchor, () => { if (view.dom.isConnected) view.focus(); });
+	target.session.start(target.source, { ...anchor, ...(target.sideHashes?.[side] ? { contentHash: target.sideHashes[side] } : {}) }, () => { if (view.dom.isConnected) view.focus(); });
 	return true;
 }
 
@@ -217,7 +217,7 @@ export function reviewLineNumbers(target: LineReviewTarget, side: CodeSide) {
 
 export function drawLineReview(view: EditorView, target: LineReviewTarget, side: CodeSide, phone: boolean, unified = false): void {
 	const { session, path, source } = target;
-	const rows = session.comments.filter(row => row.id !== session.editor?.id).map(row => ({ row, editing: false }));
+	const rows = [...session.sentComments, ...session.comments].filter(row => row.id !== session.editor?.id).map(row => ({ row, editing: false }));
 	if (session.editor && !phone) rows.push({ row: session.editor, editing: true });
 	const chunks = unified ? getChunks(view.state)?.chunks : undefined;
 	const after = view.state.doc;
@@ -235,9 +235,16 @@ export function drawLineReview(view: EditorView, target: LineReviewTarget, side:
 			if (row.anchor.endLine > original.lines) return [];
 			const at = original.line(row.anchor.endLine).from;
 			const chunk = chunks.find(row => at >= row.fromA && at < row.toA);
-			if (!chunk) return [];
-			position = Math.min(chunk.endB, after.length);
-			if (!editing) count(deletedCounts, row.anchor.endLine);
+			if (!chunk) {
+				// An original-side sent comment on unchanged context is still visible in unified view.
+				const matching = row.sent ? reanchorCodeLines(after, { ...row.anchor, side: 'after' }) : undefined;
+				if (!matching) return [];
+				position = after.line(matching.endLine).to;
+				count(lineCounts, after.line(matching.endLine).from);
+			} else {
+				position = Math.min(chunk.endB, after.length);
+				if (!editing) count(deletedCounts, row.anchor.endLine);
+			}
 		} else return [];
 		return [Decoration.widget({ widget: new ReviewWidget(row, session, editing), side: 1, block: true }).range(position)];
 	});

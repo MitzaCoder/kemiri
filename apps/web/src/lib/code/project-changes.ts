@@ -19,6 +19,16 @@ export function changesFromUrl(url: { searchParams: { get(name: string): string 
 	if (fullHash.test(value)) return { kind: 'commit', hash: value.toLowerCase() };
 }
 
+/** Local code-view index route; it is not a committed or working Git source. */
+export function changesStartFromUrl(url: { searchParams: { get(name: string): string | null } }): boolean {
+	return url.searchParams.get(CHANGE_PARAM) === 'tasks';
+}
+export function withChangesStart(url: Pick<URL, 'pathname' | 'search' | 'hash'>): string {
+	const cleared = new URL(withChanges(url), 'https://example.test');
+	cleared.searchParams.set(CHANGE_PARAM, 'tasks');
+	return cleared.pathname + cleared.search + cleared.hash;
+}
+
 export function withChanges(url: Pick<URL, 'pathname' | 'search' | 'hash'>, source?: ChangeRequestSource): string {
 	const params = new URLSearchParams(url.search);
 	const wasWorking = params.get(CHANGE_PARAM) === 'working';

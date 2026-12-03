@@ -1282,9 +1282,14 @@ export class HarnessClient {
 	}
 
 	/** List changes for a task or full commit hash. A code root additionally requires `project-changes-working`. */
-	async listChanges(projectId: string, source: ChangeRequestSource, changeSet?: boolean): Promise<Omit<ChangesListResponse, "type" | "id">> {
-		const { type: _, id: __, ...changes } = await this.#call<ChangesListResponse>({ type: "changes.list", projectId, source, changeSet });
+	async listChanges(projectId: string, source: ChangeRequestSource, changeSet?: boolean, selection?: { versions?: import("@kemiri/protocol").ChangeVersionPair; commitHash?: string }): Promise<Omit<ChangesListResponse, "type" | "id">> {
+		const { type: _, id: __, ...changes } = await this.#call<ChangesListResponse>({ type: "changes.list", projectId, source, changeSet, ...selection });
 		return changes;
+	}
+
+	/** Task IDs with ledger attribution, without reading any commit diffs. */
+	async listChangedTasks(projectId: string): Promise<string[]> {
+		return (await this.#call<import("@kemiri/protocol").ChangesTasksResponse>({ type: "changes.tasks", projectId })).taskIds;
 	}
 
 	/** Read by listed path, including a rename's destination. For a sensitive working file, pass `reveal` explicitly. */

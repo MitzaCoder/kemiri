@@ -20,6 +20,10 @@ type FilePayload = Omit<ChangesFileResponse, "type" | "id">;
 type ResolvedChangeSet = Awaited<ReturnType<typeof resolveChangeSet>>;
 type DiffMode = NonNullable<ListPayload["diffMode"]>;
 type TaskDiffRow = { repository: GitChanges; range: CommitRange; delta: FileDelta };
+function fileWithContentHash(delta: FileDelta): ChangedFile {
+	const contentHash = delta.after?.hash ?? delta.before?.hash;
+	return { ...delta.file, ...(contentHash ? { contentHash } : {}) };
+}
 type TaskDiffSummary = { files: ChangedFile[]; truncated: boolean; diffMode: DiffMode; emptyHashes: string[] };
 // A replayed list is immutable for the selected commits and their part attribution. File reads
 // rebuild the scratch trees instead of retaining objects on disk between requests.
@@ -119,8 +123,8 @@ export class ProjectChanges {
 		readonly attributedCommits: (gitStore: string, taskId: string) => Promise<ReadonlyMap<string, string[]>>,
 		readonly taskSelection?: (gitStore: string, taskId: string) => Promise<TaskSelection>) {}
 
-	async list(source: ChangeSource, changeSet = false): Promise<ListPayload> { return readChanges(async () => {
-		if (source.kind === "task" && changeSet) return this.#listTaskChangeSet(source.taskId);
+	async list(source: ChangeSource, changeSet = false, versions?: ChangeVersionPair, commitHash?: string): Promise<ListPayload> { return readChanges(async () => {
+		if (source.kind === "task" && changeSet) return this.#listTaskChangeSet(source.taskId, versions, commitHash);
 		const repository = await this.#repository();
 		const { commits, range, nonContiguousReason } = await this.#selection(repository, source);
 		const integration = commits.length ? await gitIntegrationTip(args => repository.text(args), this.integrationRef) : undefined;
@@ -143,10 +147,8 @@ export class ProjectChanges {
 			if (versions) {
 				const repository = await this.#repository();
 				const selection = await this.#resolveTask(repository, source.taskId, AbortSignal.timeout(10_000));
-				const before = versions.before.toLowerCase(), after = versions.after.toLowerCase();
-				if (!selection.changes.some(change => change.versions.some(version => version.hash === before && version.available !== false) && change.versions.some(version => version.hash === after && version.available !== false))) throw new ServerError("bad_request", "Versions must belong to the same task change");
-				const range = { base: before, tip: after };
-				const delta = (await repository.files(range)).find(delta => delta.file.path === path);
+				const range = { base: versions.before.toLowerCase(), tip: versions.after.toLowerCase() };
+				const delta = (await this.#versionFiles(repository, selection, versions, AbortSignal.timeout(10_000))).find(delta => delta.file.path === path);
 				if (!delta) throw new ServerError("not_found", "No changed file at that path");
 				return delta.file.binary ? { binary: true } : repository.file(range, delta);
 			}
@@ -166,15 +168,40 @@ export class ProjectChanges {
 		return repository.file(range, delta);
 	}); }
 
-	async #listTaskChangeSet(taskId: string): Promise<ListPayload> {
+	/** A version comparison starts with the named change's own touched paths, not unrelated rebase files. */
+	async #versionFiles(repository: GitChanges, selection: ResolvedChangeSet, versions: ChangeVersionPair, signal: AbortSignal): Promise<FileDelta[]> {
+		const before = versions.before.toLowerCase(), after = versions.after.toLowerCase();
+		const entries = selection.changes.filter(change => change.versions.some(version => version.hash === before && version.available !== false) && change.versions.some(version => version.hash === after && version.available !== false));
+		if (!entries.length) throw new ServerError("bad_request", "Versions must belong to the same task change");
+		const commits = [selection.commits.get(before)!, selection.commits.get(after)!];
+		const touched = new Set([...await repository.commitFiles(commits, signal)].flatMap(([, files]) => files.flatMap(({ file }) => [file.path, file.previousPath].filter(Boolean))));
+		const files = (await repository.files({ base: before, tip: after }, signal)).filter(({ file }) => touched.has(file.path) || touched.has(file.previousPath));
+		for (const delta of files) delta.file.partIds = [...new Set(entries.flatMap(change => change.partIds))];
+		return files;
+	}
+
+	async #listTaskChangeSet(taskId: string, versions?: ChangeVersionPair, commitHash?: string): Promise<ListPayload> {
 		const signal = AbortSignal.timeout(10_000);
 		const repository = await this.#repository();
 		const selection = await this.#resolveTask(repository, taskId, signal);
+		if (versions || commitHash) {
+			let deltas: FileDelta[];
+			if (versions) deltas = await this.#versionFiles(repository, selection, versions, signal);
+			else {
+				const hash = commitHash!.toLowerCase();
+				const commit = selection.commits.get(hash);
+				const entries = selection.changes.filter(change => change.versions.some(version => version.hash === hash && version.available !== false));
+				if (!commit || !entries.length) throw new ServerError("bad_request", "Commit must belong to this task change set");
+				deltas = await repository.files({ base: commit.firstParent, tip: hash }, signal);
+				for (const delta of deltas) delta.file.partIds = [...new Set(entries.flatMap(change => change.partIds))];
+			}
+			return { commits: [], changes: selection.changes, diffMode: "range", contiguous: true, files: deltas.slice(0, MAX_CHANGE_FILES).map(fileWithContentHash), truncated: deltas.length > MAX_CHANGE_FILES };
+		}
 		const cacheKey = JSON.stringify([repository.gitStore, selection.selected, selection.changes.map(change => [change.selectedHash, change.partIds])]);
 		let summary = taskDiffSummaries.get(cacheKey);
 		if (!summary) {
 			summary = await this.#withTaskDiff(repository, selection, signal, async (_selection, rows, diffMode) => ({
-				files: rows.slice(0, MAX_CHANGE_FILES).map(row => row.delta.file), truncated: rows.length > MAX_CHANGE_FILES, diffMode,
+				files: rows.slice(0, MAX_CHANGE_FILES).map(row => fileWithContentHash(row.delta)), truncated: rows.length > MAX_CHANGE_FILES, diffMode,
 				emptyHashes: selection.changes.flatMap(change => change.empty && change.selectedHash ? [change.selectedHash] : []),
 			}));
 			if (summary.diffMode !== "per-commit") {

@@ -500,6 +500,10 @@ suspend fun HarnessClient.request(value: ChangesListRequest, explicitNulls: Set<
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(ChangesListRequest.serializer(), value).jsonObject, explicitNulls), ChangesListResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: ChangesTasksRequest, explicitNulls: Set<String> = emptySet()): ChangesTasksResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(ChangesTasksRequest.serializer(), value).jsonObject, explicitNulls), ChangesTasksResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: ChangesFileRequest, explicitNulls: Set<String> = emptySet()): ChangesFileResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(ChangesFileRequest.serializer(), value).jsonObject, explicitNulls), ChangesFileResponse.serializer()
 )

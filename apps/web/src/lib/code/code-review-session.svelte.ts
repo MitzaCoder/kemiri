@@ -7,6 +7,7 @@ import { codeReviewKey, formatCodeReview, MAX_CODE_COMMENTS, MAX_CODE_REVIEW_CHA
 
 export class CodeReviewSession {
 	comments = $state<CodeComment[]>([]);
+	sentComments = $state<CodeComment[]>([]);
 	overall = $state('');
 	editor = $state<CodeComment>();
 	trayOpen = $state(false);
@@ -20,9 +21,10 @@ export class CodeReviewSession {
 	readonly recipient?: string;
 
 	constructor(readonly source: CodeReviewSource, readonly backendId: string, readonly projectId: string,
-		private readonly client: HarnessClient, readonly taskId?: string, sourceThreadId?: string) {
+		private readonly client: HarnessClient, readonly taskId?: string, sourceThreadId?: string, deviceDraft = true) {
 		this.key = codeReviewKey(backendId, projectId, source);
 		this.recipient = reviewThreadId(taskId, sourceThreadId);
+		if (!deviceDraft) return;
 		const previous = readCodeReview(localStorage, this.key);
 		this.comments = previous.comments;
 		this.overall = previous.overall;
@@ -76,14 +78,14 @@ export class CodeReviewSession {
 		return this.comments.filter(comment => sameReviewSource(comment.source, source) && comment.anchor.path === path && (!side || comment.anchor.side === side));
 	}
 
-	reconcile(source: CodeReviewSource, path: string, side: CodeSide, doc: LineDocument | undefined, fromPath?: string): void {
+	reconcile(source: CodeReviewSource, path: string, side: CodeSide, doc: LineDocument | undefined, fromPath?: string, contentHash?: string): void {
 		const update = (comment: CodeComment) => {
 			const sameFile = source.kind === 'file' && comment.source.kind === 'file' && source.root === comment.source.root && source.path === comment.source.path;
 			if ((!sameReviewSource(comment.source, source) && !sameFile) || (comment.anchor.path !== path && comment.anchor.path !== fromPath) || comment.anchor.side !== side) return comment;
 			const candidate = doc ? reanchorCodeLines(doc, comment.anchor) : undefined;
 			if (!candidate) return comment.outdated ? comment : { ...comment, outdated: true };
-			if (candidate === comment.anchor && !comment.outdated && candidate.path === path && sameReviewSource(comment.source, source)) return comment;
-			return { ...comment, source, anchor: { ...candidate, path }, outdated: undefined };
+			if (candidate === comment.anchor && !comment.outdated && candidate.path === path && sameReviewSource(comment.source, source) && (!contentHash || comment.anchor.contentHash === contentHash)) return comment;
+			return { ...comment, source, anchor: { ...candidate, path, ...(contentHash ? { contentHash } : {}) }, outdated: undefined };
 		};
 		const comments = this.comments.map(update);
 		if (comments.some((comment, at) => comment !== this.comments[at])) this.comments = comments;

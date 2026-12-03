@@ -324,8 +324,10 @@ test("opt-in task change set replays separated commits and compares attributed v
 		await write("feature.txt", "second\n");
 		const second = commit("Second feature");
 		await runtime.taskChanges.declareChanges([first, second], ["T1"], "worker-declaration");
+		expect(await client.request({ type: "changes.tasks", projectId })).toMatchObject({ type: "changes.tasks", taskIds: ["T1"] });
 		const request = { projectId, source: byTask("T1"), changeSet: true };
-		expect(await client.request({ type: "changes.list", ...request })).toMatchObject({ type: "changes.list", diffMode: "replayed", changes: [{ state: "waiting" }, { state: "waiting" }], files: [{ path: "feature.txt", additions: 1, deletions: 1 }] });
+		expect(await client.request({ type: "changes.list", ...request })).toMatchObject({ type: "changes.list", diffMode: "replayed", changes: [{ state: "waiting" }, { state: "waiting" }], files: [{ path: "feature.txt", additions: 1, deletions: 1, contentHash: git("rev-parse", `${second}:feature.txt`) }] });
+		expect(await client.request({ type: "changes.list", ...request, commitHash: first })).toMatchObject({ files: [{ path: "feature.txt", contentHash: git("rev-parse", `${first}:feature.txt`) }] });
 		expect(await client.request({ type: "changes.file", ...request, path: "feature.txt" })).toMatchObject({ type: "changes.file", before: { text: "base\n" }, after: { text: "second\n" } });
 		git("switch", "main");
 		git("cherry-pick", first);
@@ -361,7 +363,7 @@ test("replay conflict falls back only for affected files", async () => {
 		await runtime.taskChanges.declareChanges([first, second], ["T1"], "worker-declaration");
 		const request = { projectId, source: byTask("T1"), changeSet: true };
 		const summary = await client.request({ type: "changes.list", ...request });
-		expect(summary).toMatchObject({ type: "changes.list", diffMode: "replayed", files: expect.arrayContaining([{ ...changed("clean.txt", "added", 1, 0), partIds: [] }, { ...changed("conflict.txt", "modified", 1, 1), partIds: [], perCommit: true, commitHash: first }, { ...changed("conflict.txt", "modified", 1, 1), partIds: [], perCommit: true, commitHash: second }]) });
+		expect(summary).toMatchObject({ type: "changes.list", diffMode: "replayed", files: expect.arrayContaining([{ ...changed("clean.txt", "added", 1, 0), partIds: [], contentHash: git("rev-parse", `${second}:clean.txt`) }, { ...changed("conflict.txt", "modified", 1, 1), partIds: [], perCommit: true, commitHash: first, contentHash: git("rev-parse", `${first}:conflict.txt`) }, { ...changed("conflict.txt", "modified", 1, 1), partIds: [], perCommit: true, commitHash: second, contentHash: git("rev-parse", `${second}:conflict.txt`) }]) });
 		expect(await client.request({ type: "changes.file", ...request, path: "conflict.txt", commitHash: second })).toMatchObject({ type: "changes.file", before: { text: "base\n" }, after: { text: "two\n" } });
 		expect(await client.request({ type: "changes.file", ...request, path: "clean.txt" })).toMatchObject({ type: "changes.file", after: { text: "independent\n" } });
 	});

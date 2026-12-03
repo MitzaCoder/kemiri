@@ -42,6 +42,7 @@ export const ChangedFileSchema = Type.Object({
 	partIds: Type.Optional(Type.Array(Type.String())),
 	perCommit: Type.Optional(Type.Boolean()),
 	commitHash: Type.Optional(GitHashSchema),
+	contentHash: Type.Optional(GitHashSchema),
 });
 export type ChangedFile = Static<typeof ChangedFileSchema>;
 
@@ -71,7 +72,7 @@ export const ChangeVersionPairSchema = Type.Object({ before: GitHashSchema, afte
 export type ChangeVersionPair = Static<typeof ChangeVersionPairSchema>;
 
 const changeRequestFields = { id: RequestIdSchema, projectId: ProjectIdSchema, source: ChangeRequestSourceSchema, changeSet: Type.Optional(Type.Boolean()) };
-export const ChangesListRequestSchema = Type.Object({ type: Type.Literal("changes.list"), ...changeRequestFields });
+export const ChangesListRequestSchema = Type.Object({ type: Type.Literal("changes.list"), ...changeRequestFields, versions: Type.Optional(ChangeVersionPairSchema), commitHash: Type.Optional(GitHashSchema) });
 export type ChangesListRequest = Static<typeof ChangesListRequestSchema>;
 export const ChangesFileRequestSchema = Type.Object({ type: Type.Literal("changes.file"), ...changeRequestFields, path: ChangePathSchema, reveal: Type.Optional(Type.Boolean()), versions: Type.Optional(ChangeVersionPairSchema), commitHash: Type.Optional(GitHashSchema) });
 export type ChangesFileRequest = Static<typeof ChangesFileRequestSchema>;
@@ -98,3 +99,9 @@ export const ChangesFileResponseSchema = Type.Object({
 	patch: Type.Optional(Type.String()), patchTruncated: Type.Optional(Type.Literal(true)),
 });
 export type ChangesFileResponse = Static<typeof ChangesFileResponseSchema>;
+
+/** Ledger-only task discovery; does not walk repository history. */
+export const ChangesTasksRequestSchema = Type.Object({ type: Type.Literal("changes.tasks"), id: RequestIdSchema, projectId: ProjectIdSchema });
+export type ChangesTasksRequest = Static<typeof ChangesTasksRequestSchema>;
+export const ChangesTasksResponseSchema = Type.Object({ type: Type.Literal("changes.tasks"), id: RequestIdSchema, taskIds: Type.Array(Type.String()) });
+export type ChangesTasksResponse = Static<typeof ChangesTasksResponseSchema>;

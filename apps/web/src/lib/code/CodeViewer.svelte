@@ -100,7 +100,7 @@
 		$effect(() => {
 		const target = lineReview, view = editor, isPhone = phone.current;
 		if (!target || !view) return;
-		target.session.comments; target.session.editor?.id; target.session.editor?.anchor; target.session.editor?.outdated;
+		target.session.comments; target.session.sentComments; target.session.editor?.id; target.session.editor?.anchor; target.session.editor?.outdated;
 		untrack(() => drawLineReview(view, target, 'file', isPhone));
 	});
 	$effect(() => {

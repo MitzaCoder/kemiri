@@ -10,6 +10,7 @@ import type { ProjectFileWrites } from "./project-file-writes.ts";
 import type { ProjectFiles } from "./project-files.ts";
 import { WorkingChanges } from "./working-changes.ts";
 import { ProjectChanges } from "./project-changes.ts";
+import { gitRepository } from "./task-changes.ts";
 import type { UserSettingsStore } from "./user-settings.ts";
 import type { UserSettings } from "@kemiri/protocol";
 import { MCP_PRESETS } from "@kemiri/protocol";
@@ -1352,11 +1353,21 @@ export class ClientConnection {
 					else this.#respond({ type: request.type, id: request.id, ...await files.read(root, request.path, request.reveal) });
 					return;
 				}
+				case "changes.tasks": {
+					if (!this.#features.includes("task-review-files")) return this.#unknownRequest(request);
+					const project = await this.#manager.store.require(request.projectId);
+					const repo = await gitRepository(project.path, true);
+					const { runtime } = await this.#manager.open(request.projectId);
+					const ledger = repo ? await runtime.taskChanges.changeSetLedger(repo) : undefined;
+					this.#respond({ type: request.type, id: request.id, taskIds: [...new Set(ledger?.changes.map(change => change.taskId) ?? [])] });
+					return;
+				}
 				case "changes.list":
 				case "changes.file": {
 					if (!this.#features.includes("project-changes")) return this.#unknownRequest(request);
 					if (request.changeSet && (!this.#features.includes("task-change-sets") || request.source.kind !== "task")) return this.#unknownRequest(request);
-					if (request.type === "changes.file" && (request.versions || request.commitHash) && !request.changeSet) throw new ServerError("bad_request", "Version and per-commit selections require a task change set");
+					if ((request.versions || request.commitHash) && !request.changeSet) throw new ServerError("bad_request", "Version and per-commit selections require a task change set");
+					if (request.type === "changes.list" && (request.versions || request.commitHash) && !this.#features.includes("task-review-files")) return this.#unknownRequest(request);
 					if (request.source.kind === "working") {
 						if (!this.#features.includes("project-changes-working")) return this.#unknownRequest(request);
 						if (request.source.root.kind === "workspace" && !this.#features.includes("code-sources")) return this.#unknownRequest(request);
@@ -1378,7 +1389,7 @@ export class ClientConnection {
 						const partIds = await this.#manager.requestPartIds(project.id, taskId);
 						return { ledger: await runtime.taskChanges.changeSetLedger(gitStore), partIds };
 					});
-					if (request.type === "changes.list") this.#respond({ type: request.type, id: request.id, ...await changes.list(request.source, request.changeSet) });
+					if (request.type === "changes.list") this.#respond({ type: request.type, id: request.id, ...await changes.list(request.source, request.changeSet, request.versions, request.commitHash) });
 					else this.#respond({ type: request.type, id: request.id, ...await changes.file(request.source, request.path, request.changeSet, request.versions, request.commitHash) });
 					return;
 				}

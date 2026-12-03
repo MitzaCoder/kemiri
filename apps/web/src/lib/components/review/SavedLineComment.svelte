@@ -7,7 +7,7 @@
 </script>
 
 <article class="saved-comment" class:compact>
-	<header><strong>{#if comment.intent}<ReviewIntentIcon intent={comment.intent} />{/if}{comment.intent ?? 'Note'}</strong><span>{codeLocation(comment.anchor)}</span></header>
+	<header>{#if comment.sent}<span class="sent-label">You · comment {comment.sent.number} <span class="text-(--chat-fg-muted)">· {comment.sent.feedbackId}</span></span><span class="sent-state" class:resolved={comment.sent.state === 'resolved'}>{comment.sent.state === 'resolved' ? 'Resolved' : 'Open'}</span>{:else}<strong>{#if comment.intent}<ReviewIntentIcon intent={comment.intent} />{/if}{comment.intent ?? 'Note'}</strong>{/if}<span>{codeLocation(comment.anchor)}</span></header>
 	{#if comment.outdated}<p class="outdated">Outdated · original quote</p>{/if}
 	{#if compact || comment.outdated}<blockquote>{comment.anchor.quotedText || 'Blank line'}</blockquote>{/if}
 	{#if comment.note}<p>{comment.note}</p>{/if}
@@ -17,7 +17,7 @@
 			{#each patch.split('\n').slice(3) as line}<pre class:added={line.startsWith('+')} class:removed={line.startsWith('-')}>{line}</pre>{/each}
 		</div>
 	{/if}
-	<footer><button disabled={session.busy || !!session.editor} onclick={() => session.edit(comment)}>Edit</button><button disabled={session.busy || !!session.editor} onclick={() => session.remove(comment.id)}>Remove</button></footer>
+	{#if comment.sent}{#if comment.sent.reply}<div class="agent-reply"><b>Agent reply</b><p>{comment.sent.reply}</p></div>{/if}{:else}<footer><button disabled={session.busy || !!session.editor} onclick={() => session.edit(comment)}>Edit</button><button disabled={session.busy || !!session.editor} onclick={() => session.remove(comment.id)}>Remove</button></footer>{/if}
 </article>
 
 <style>
@@ -27,6 +27,11 @@
 	header strong { display: inline-flex; gap: 5px; border-radius: 999px; padding: 2px 7px; background: var(--chat-surface-2); color: var(--accent-2); font-size: 12px; }
 	header span, .outdated { color: var(--chat-fg-muted); font-size: 11px; }
 	.outdated { color: var(--chat-warning); }
+	.sent-label { font-weight: 650; color: var(--chat-fg); }
+	.sent-state { margin-left: auto; border-radius: 999px; background: var(--chat-surface-2); padding: 2px 7px; }
+	.sent-state.resolved { color: var(--chat-success); }
+	.agent-reply { margin-top: 8px; padding: 7px 0 0 9px; border-top: 1px solid var(--chat-border); border-inline-start: 2px solid var(--chat-border); }
+	.agent-reply b { color: var(--chat-fg-muted); font-size: 11px; }
 	p, blockquote { margin-top: 5px; white-space: pre-wrap; }
 	blockquote { font: 11px/1.4 var(--font-mono); border-inline-start: 1px solid var(--chat-border); padding-inline-start: 6px; max-height: 4rem; overflow: auto; }
 	.suggestion { margin-top: 6px; border: 1px solid var(--chat-border); border-radius: 6px; overflow: auto; max-height: 10rem; }

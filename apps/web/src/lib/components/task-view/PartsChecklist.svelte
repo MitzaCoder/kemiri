@@ -32,6 +32,7 @@
 					<span class="min-w-0">
 						<span class="block font-semibold break-words">{part.title}</span>
 						{#if part.summary}<span class="block truncate text-xs text-(--chat-fg-muted)" title={part.summary}>{part.summary}</span>{/if}
+						{#if part.codeReview}<span class="block text-xs {part.codeReview.verdict === 'approve' ? 'text-(--chat-success)' : 'text-(--chat-fg-muted)'}">{part.codeReview.verdict === 'approve' ? 'Code approved at reviewed versions' : 'Code changes requested'}</span>{/if}
 						{#if part.proofLabels.length}<span class="block text-xs text-(--chat-fg-muted)">{part.proofLabels.join(' · ')}</span>{/if}
 					</span>
 					<span class="text-right text-xs leading-5 {part.checks.includes('failed') ? 'text-(--chat-danger)' : 'text-(--chat-fg-muted)'}">{part.checks}</span>

@@ -4627,7 +4627,8 @@ data class ChangedFile(
     val `binary`: Boolean,
     val `partIds`: List<String>? = null,
     val `perCommit`: Boolean? = null,
-    val `commitHash`: String? = null
+    val `commitHash`: String? = null,
+    val `contentHash`: String? = null
 )
 
 @Serializable
@@ -4829,7 +4830,9 @@ data class ChangesListRequest(
     val `id`: String = java.util.UUID.randomUUID().toString(),
     val `projectId`: String,
     val `source`: ChangeRequestSource,
-    val `changeSet`: Boolean? = null
+    val `changeSet`: Boolean? = null,
+    val `versions`: ChangesListRequestVersions? = null,
+    val `commitHash`: String? = null
 )
 
 @Serializable(with = ChangeRequestSourceSerializer::class)
@@ -4863,6 +4866,26 @@ data class ChangeRequestSourceWorking(
     @kotlinx.serialization.EncodeDefault override val `kind`: String = "working",
     val `root`: CodeRoot
 ) : ChangeRequestSource
+
+@Serializable
+data class ChangesListRequestVersions(
+    val `before`: String,
+    val `after`: String
+)
+
+@Serializable
+data class ChangesTasksRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "changes.tasks",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String
+)
+
+@Serializable
+data class ChangesTasksResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "changes.tasks",
+    val `id`: String,
+    val `taskIds`: List<String>
+)
 
 @Serializable
 data class ChangesListResponse(
@@ -4914,14 +4937,8 @@ data class ChangesFileRequest(
     val `changeSet`: Boolean? = null,
     val `path`: String,
     val `reveal`: Boolean? = null,
-    val `versions`: ChangesFileRequestVersions? = null,
+    val `versions`: ChangesListRequestVersions? = null,
     val `commitHash`: String? = null
-)
-
-@Serializable
-data class ChangesFileRequestVersions(
-    val `before`: String,
-    val `after`: String
 )
 
 @Serializable

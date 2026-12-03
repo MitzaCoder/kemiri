@@ -6,13 +6,22 @@
 	import type { WorkerSummary, ThreadSummary } from '@kemiri/protocol';
 	import type { FilesNavigation } from '#lib/code/files-navigation.svelte.js';
 	import { fileFromUrl, codeRootKey } from '#lib/code/file-location.js';
-	import { changeSourceKey, changesFromUrl, withChanges } from '#lib/code/project-changes.js';
+	import { changeSourceKey, changesFromUrl, changesStartFromUrl, withChanges, withChangesStart } from '#lib/code/project-changes.js';
 	import { taskFromUrl } from '#lib/tasks.js';
+	import { taskReviewScope, taskReviewSupported } from '#lib/code/task-code-review.js';
+	import { openWorkingChanges } from '#lib/code/working-changes-navigation.js';
 	let { backend, projectId, projectName, repository, board, navigation, threadId, workers = [], threads = [] }: {
 		backend: BackendConnection; projectId: string; projectName: string; repository?: boolean; board?: ProjectBoard;
 		navigation: FilesNavigation; threadId?: string; workers?: readonly WorkerSummary[]; threads?: readonly ThreadSummary[];
 	} = $props();
 	const source = $derived(changesFromUrl(page.url));
+	const sharedReview = $derived(taskReviewSupported(backend.features));
+	const start = $derived(sharedReview && changesStartFromUrl(page.url));
+	const scope = $derived(source?.kind === 'task' ? taskReviewScope(source.taskId, board?.tasks ?? []) : undefined);
+	function selectTask(taskId: string) {
+		void goto(withChanges(page.url, { kind: 'task', taskId }), { replace: true, reset: false, persistState: true, state: page.state });
+	}
+	function openStart() { void goto(withChangesStart(page.url), { replace: true, reset: false, persistState: true, state: page.state }); }
 	const filesShown = $derived(navigation.available() && !!fileFromUrl(page.url));
 	const working = $derived(source?.kind === 'working' ? source.root : undefined);
 	const available = $derived(working ? backend.features?.includes('project-changes-working') : backend.features?.includes('project-changes'));
@@ -24,8 +33,21 @@
 		else void goto(back, { replace: true, reset: false, persistState: true, state: page.state });
 	}
 </script>
-{#if source && !filesShown}
-	{#if available}
+{#if start && !filesShown}
+	{#await import('./TaskChangesStart.svelte') then { default: TaskChangesStart }}
+		<TaskChangesStart client={backend.client} {projectId} {projectName} {board} onclose={close} ontask={selectTask}
+			onfiles={navigation.available() ? () => void navigation.open() : undefined}
+			onworking={backend.features?.includes('project-changes-working') && navigation.root().kind !== 'revision' && repository !== false ? () => void openWorkingChanges(navigation.root()) : undefined} />
+	{:catch}<div class="fixed inset-x-0 top-0 z-[60] bg-(--chat-surface) p-4" role="alert">Could not load Changes. <button class="underline" onclick={close}>Close</button></div>{/await}
+{:else if source && !filesShown}
+	{#if available && sharedReview && source.kind === 'task' && scope}
+		{#await import('./TaskChangesReview.svelte') then { default: TaskChangesReview }}
+			{#key `${backend.id}:${projectId}:${JSON.stringify(scope)}`}
+				<TaskChangesReview backendId={backend.id} client={backend.client} {projectId} {scope} {board} onclose={close} onstart={openStart} onselecttask={selectTask}
+					onfiles={navigation.available() ? () => void navigation.open() : undefined} />
+			{/key}
+		{:catch}<div class="fixed inset-x-0 top-0 z-[60] bg-(--chat-surface) p-4" role="alert">Could not load task review. <button class="underline" onclick={close}>Close</button></div>{/await}
+	{:else if available}
 		{#await import('./ProjectChanges.svelte') then { default: ProjectChanges }}
 			{#key `${backend.id}:${projectId}:${changeSourceKey(source)}`}
 				<ProjectChanges backendId={backend.id} client={backend.client} {projectId} repository={working?.kind === 'project' || !working ? repository : undefined} {source} {rootName}

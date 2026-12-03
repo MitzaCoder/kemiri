@@ -40,6 +40,7 @@
 	import { provideFilesNavigation } from '#lib/code/files-navigation.svelte.js';
 	import ChangesHost from './changes/ChangesHost.svelte';
 	import { openWorkingChanges } from '#lib/code/working-changes-navigation.js';
+	import { withChanges, withChangesStart } from '#lib/code/project-changes.js';
 	import { PROJECT_ROOT } from '#lib/code/file-location.js';
 	import ArchivedBanner from '#lib/components/ArchivedBanner.svelte';
 	import Banner from '#lib/components/Banner.svelte';
@@ -568,7 +569,11 @@
 			id: 'files', kind: 'navigation', name: 'Files', label: 'Files', icon: FolderIcon,
 			onclick: () => { headerMenuOpen = false; void filesNavigation.open(); }
 		});
-		if (backend.supports('project-changes-working') && (threadId ? thread && !thread.archived : project)) actions.push({
+		if (backend.supports('task-change-sets') && backend.supports('task-code-review') && backend.supports('task-review-files') && project) actions.push({
+			id: 'task-changes', kind: 'navigation', name: 'Changes', label: 'Changes', icon: GitCompareArrowsIcon,
+			onclick: () => { headerMenuOpen = false; void goto(withChangesStart(page.url), { reset: false, persistState: true, state: { ...page.state, changesFrom: withChanges(page.url) } }); }
+		});
+		else if (backend.supports('project-changes-working') && (threadId ? thread && !thread.archived : project)) actions.push({
 			id: 'working-changes', kind: 'navigation', name: 'Changes', label: 'Changes', icon: GitCompareArrowsIcon,
 			onclick: () => { headerMenuOpen = false; void openWorkingChanges(threadId ? { kind: 'thread', threadId } : PROJECT_ROOT); }
 		});

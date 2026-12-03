@@ -253,3 +253,29 @@ test.skipIf(!hasJj)("old ledgers retain their version-one shape while recovering
  expect(repository(migrated).changes[0]?.commits).toEqual([latest]);
  expect(repository(migrated).changes[0]?.versions?.map(version => version.hash)).toEqual([old, latest]);
 }, 30_000);
+
+
+test.skipIf(!hasJj)("version-pair file lists exclude unrelated files introduced by a rebase", async () => {
+ const f = await fixture(true);
+ await f.observer.poll();
+ await jj(f.root, "new", "main");
+ await writeFile(join(f.root, "reviewed.txt"), "first version\n");
+ await jj(f.root, "commit", "-m", "Review sample\n\nKemiri-Task: T1");
+ const old = await jj(f.root, "--ignore-working-copy", "log", "--no-graph", "-r", "@-", "-T", "commit_id");
+ await f.observer.declareChanges([old], ["T1"], "worker-declaration");
+ await jj(f.root, "new", "main");
+ await writeFile(join(f.root, "unrelated.txt"), "intervening work\n");
+ await jj(f.root, "commit", "-m", "Other sample");
+ await jj(f.root, "bookmark", "set", "main", "-r", "@-");
+ await jj(f.root, "rebase", "-r", old, "-d", "main");
+ await jj(f.root, "edit", "description(substring:\"Review sample\")");
+ await writeFile(join(f.root, "reviewed.txt"), "second version\n");
+ await jj(f.root, "commit", "-m", "Review sample\n\nKemiri-Task: T1");
+ const latest = await jj(f.root, "--ignore-working-copy", "log", "--no-graph", "-r", "@-", "-T", "commit_id");
+ await f.observer.declareChanges([latest], ["T1"], "worker-declaration");
+ const reader = new ProjectChanges(f.root, "refs/heads/main", (repo,id) => f.observer.attributedCommits(repo,id), async repo => ({ ledger: await f.observer.changeSetLedger(repo), partIds: [] }));
+ const source = { kind: "task" as const, taskId: "T1" }, versions = { before: old, after: latest };
+ expect((await reader.list(source,true,versions)).files).toMatchObject([{ path: "reviewed.txt", contentHash: expect.stringMatching(/^[a-f0-9]{40}$/) }]);
+ expect(await reader.file(source,"reviewed.txt",true,versions)).toMatchObject({ before: { text: "first version\n" }, after: { text: "second version\n" } });
+ await expect(reader.file(source,"unrelated.txt",true,versions)).rejects.toThrow("No changed file");
+}, 30_000);

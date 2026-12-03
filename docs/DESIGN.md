@@ -3727,6 +3727,13 @@ paths have one combined diff and conflicting paths, including both ends of a ren
 with `perCommit: true` and `commitHash`. Files carry the union of contributing part IDs. Pass the row's hash
 on a per-commit `changes.file`, or pass `versions: { before, after }` to compare two attributed versions of the
 same change directly as Git trees. The version comparison does not rebase either tree.
+The `task-review-files` capability (T524) adds `changes.tasks`, which finds task IDs from the ledger without
+walking Git history. An opt-in task list also carries each file's `contentHash` (the after blob, or before blob
+for a deletion), so Viewed marks do not require a file read per row. `changes.list` accepts the same `versions`
+pair or a single attributed `commitHash` for file lists used in a review. Both sides of a version comparison
+must belong to one change; the list and file reads compare only paths touched by either version, excluding
+unrelated paths introduced by the rebase. A new change is listed relative to its first parent. The comparison
+is still of the actual two trees, including any base edits on the change's own paths.
 Metadata, reachability and per-commit file lists use bounded batch reads; replay steps are necessarily sequential
 and share one 10-second task-read deadline. Requests admit at most 512 commits/versions and keep the existing
 8 MiB subprocess output and 500-file response bounds. Immutable jj predecessor edges and task diff list summaries
@@ -3760,12 +3767,28 @@ changes. Binary, protected and oversized rows do not have line counts.
 
 On web, Delivery → Changes reads commit subjects and counts when the fold opens, only on backends
 advertising `project-changes`. Review changes opens a lazy full-screen view at `?changes=T12` or
-`?changes=<full hash>`, preserving the underlying task. Back closes the view. A task can select All commits
-only for a contiguous range; otherwise the picker shows individual commits and why the combined view is absent.
-The file rail groups paths by directory, and Viewed marks are local, bounded, and scoped by backend, project,
-and commit range. Phones use a previous/next file bar and unified diffs. The editor is the same read-only
-CodeMirror merge surface used by artifact comparison. Binary files show a note and oversized files show the
-plain patch returned by the backend. Alt+[ / Alt+] move between files; Alt+Up / Alt+Down move between changes.
+`?changes=<full hash>`, preserving the underlying task. Back closes the view. On older backends the legacy task
+view can select All commits only for a contiguous range; otherwise the picker shows individual commits and why
+the combined view is absent. Its file rail groups paths by directory and its Viewed marks are device-local,
+bounded and scoped by backend, project and commit range. Both viewers use the same read-only CodeMirror merge
+surface, with split or unified diffs, a previous/next file bar on phones, a note for binaries and the plain patch
+for oversized files. Alt+[ / Alt+] move between files; Alt+Up / Alt+Down move between changes.
+
+On backends with `task-change-sets`, `task-code-review` and `task-review-files`, the web Changes tab opens
+`?changes=tasks`: attributed requests and parts, with unreviewed requests in review first and a separate entry to
+Uncommitted changes. Task and part pages have a **Review code** action; the Files and Changes tabs preserve the
+underlying task and selected checkout. The legacy commit/working viewers and task viewer remain available when
+a backend lacks any of these capabilities. The new task review groups the file rail by contributing part (shared
+paths appear once), allows a whole request or individual part scope and shows the change state and versions.
+The request's parts checklist shows approval at reviewed versions separately from task status.
+
+**Since my review** compares active hashes with the last sent review's change keys and versions: rewritten
+changes get version-pair diffs and newly attributed changes get their first-parent diff. Inactive reviewed changes
+are disclosed rather than presented as unchanged. Conflicting paths are explicitly labelled per commit. The
+history column groups observed versions into runs, alongside reviews, part verdicts and landing/worker facts;
+Compare versions opens a change's available previous/current pair. The phone uses a file-list and timeline sheet
+instead of the desktop rails. After sending, the review keeps the selected file visible so new replies can appear
+in place.
 
 Web **Uncommitted changes** opens the working diff from an isolated worker's transcript, a
 background thread's header, or the selected checkout in Files. `?changes=working&root=<kind:id>`
@@ -3886,8 +3909,18 @@ The latest decisive review is retained when older ordinary feedback is trimmed. 
 action accepts `commentReplies: [{ number, reply }]`; each nonblank reply resolves its numbered comment. Partial
 replies can be recorded while handling; marking the feedback addressed requires a note and replies for all its
 comments. Bad or repeated numbers reject the entire update. Both board and history documents retain their old
-version and optional fields, so an older release can still read and use ordinary feedback. Existing web and Android
-review editors keep the legacy behavior until the new review surfaces adopt this capability.
+version and optional fields, so an older release can still read and use ordinary feedback. The new web task
+review adopts the backend records; non-task reviews, Android and older backends keep the legacy behavior.
+
+Web saves the shared draft after adding/removing comments and a short debounce for verdict and overall note.
+Closing or switching scope flushes the pending draft; conflicting device edits offer a reload instead of silently
+replacing them. An earlier-version draft requires explicit confirmation of the current versions before sending.
+The three verdict choices are recorded with the draft; Approve / Request changes open the review tray and
+**Send review** is the only admission action. Viewed marks use the list's content hash and remain checked for
+unchanged content across rebases and device reloads. Sent comments are rendered as numbered read-only line
+widgets with state and the agent reply, using the original content hash or an unambiguous matching quote to
+locate the line. Missing quotes remain under Earlier comments and in the history's review entries. The task
+timeline revision refreshes the review so replies appear without reopening the editor.
 
 ### Code view: project-files-write
 
