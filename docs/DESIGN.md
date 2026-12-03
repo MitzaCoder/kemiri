@@ -3996,20 +3996,25 @@ retrying an unconfirmed send without creating a second task note.
 
 On a backend advertising `project-files`, **Files** in the project header or the Changes screen opens
 an Android back-stack destination. A successful chat read also links to its checkout-relative path and
-starting line. On `code-sources` backends, the **Looking at** bottom sheet shows the project, active and finished workspaces,
-background jobs, branches, and folded leftover sources. Each row carries available task/step, ahead/behind,
-uncommitted and scan-time facts. Refresh reads the catalog, and Open a revision resolves a branch, commit or
-change ID through the backend. **On disk now** and **Last commit** toggle between a checkout and its pinned
-revision. Folder listings mark changed paths relative to integration. Immutable revisions do not offer working
-diffs. Older backends keep the root dropdown for the project, isolated worker workspaces and background job
-checkouts. The backend remains authoritative about whether a checkout still exists. Each folder is loaded
-as it opens. The breadcrumb, **Show hidden**, and checkout-scoped **Go to file** work without loading
-the project tree up front.
+starting line. A fixed 56 dp header names the file or folder and shows the source, checkout state dot and
+parent folder. Tap the title to open one details sheet with the checkout-relative path (tappable parent
+crumbs), file type, size and read-only facts. On `code-sources` backends, the **Looking at** list in that
+sheet shows the project, active and finished workspaces, background jobs, branches, and folded leftover
+sources. Each row carries available task/step, ahead/behind, uncommitted and scan-time facts. Refresh
+reads the catalog, and Open a revision resolves a branch, commit or change ID through the backend.
+**On disk now** and **Last commit** on the selected source toggle between a checkout and its pinned
+revision. The selected source also offers **Uncommitted changes** for supported mutable checkouts.
+Folder listings mark changed paths relative to integration and begin with an up-one-folder row except at
+the root. Immutable revisions do not offer working diffs. Older backends show the simple checkout list in
+the same details sheet. The backend remains authoritative about whether a checkout still exists. Each
+folder is loaded as it opens. The header magnifier opens checkout-scoped **Go to file**, and the more menu
+holds **Show hidden** for folders. Neither requires loading the project tree up front.
 
 Files are read-only on Android even when direct saves are enabled on the backend. Source uses the same
 compact TextMate line rows as Changes and shares its **Wrap** choice. The choice is stored on the
 phone independently of chat code blocks and defaults to wrapping, as in the web code viewer.
-Markdown opens in native Preview with a Source toggle; Wrap applies only to source. Binary
+Markdown opens in native Preview with a Source icon in the header; **Wrap lines** in the more menu applies only to source.
+The more menu opens **Review comments** even when empty. A 48 dp review bar appears only after the first saved comment. Binary
 files show their MIME type; oversized files show their size. Sensitive names require **Show** on each
 visit before the app asks for the text. File-line comments reuse the code review sheets and shared message
 format, with exact quotes and device-local storage scoped to the backend, project, checkout and file.

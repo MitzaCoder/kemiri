@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,6 +26,7 @@ import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
 import io.github.mitzacoder.kemiri.ui.components.JarvisIconButton
 import io.github.mitzacoder.kemiri.ui.components.Lucide
+import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import kotlinx.coroutines.delay
 
@@ -54,62 +56,120 @@ import kotlinx.coroutines.delay
     var showHidden by rememberSaveable { mutableStateOf(false) }
     val changedFolders = remember(changed) { changed.flatMap { changedPath -> checkoutBreadcrumb(parentFolder(changedPath)).map { it.second } }.toSet() }
     val path = route.path
-    Scaffold(modifier, topBar = {
-        Column {
-            TopAppBar(title = { Text("Files", Modifier.semantics { heading() }) }, navigationIcon = {
-                JarvisIconButton(Lucide.ArrowLeft, "Back", back)
-            }, actions = { TextButton({ searching = true }, enabled = supported) { Text("Go to file") } })
-            Box(Modifier.fillMaxWidth().height(2.dp).background(Jarvis.colors.grad()))
-        }
-    }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-            if (!supported) {
-                ChangesNotice(if (connection.hello == null) "Waiting for this backend…" else "Files are not available on this backend.")
-            } else {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) {
-                        OutlinedButton({ rootMenu = true }, modifier = Modifier.heightIn(min = 48.dp).then(if (sourcesSupported) Modifier.fillMaxWidth() else Modifier)) {
-                            Text(if (sourcesSupported) "Looking at · $checkout" else checkout, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (!sourcesSupported) DropdownMenu(rootMenu, { rootMenu = false }) {
-                            choices.forEach { choice -> DropdownMenuItem(text = { Text(choice.label) }, onClick = {
-                                rootMenu = false
-                                if (choice.root != route.root) context.navigate(route.switchRoot(choice.root))
-                            }) }
-                        }
-                    }
-                    if (!sourcesSupported && route.root !is CodeRootRevision && connection.supports(WORKING_CHANGES) && connection.supports(PROJECT_CHANGES)) {
-                        TextButton({ context.navigate(Destination.WorkingChanges(route.chat, route.root, checkout, route.taskId)) }) {
-                            Text("Uncommitted changes")
-                        }
-                    }
-                }
-                if (sourcesSupported) {
-                    source?.let { Text(sourceFacts(it, sources?.integration), Modifier.padding(horizontal = 16.dp), color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall) }
-                    val diskRoot = route.diskRoot ?: route.root.takeUnless { it is CodeRootRevision }
-                    val commit = source?.commit
-                    if (diskRoot != null && commit != null) Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(route.root !is CodeRootRevision, { context.navigate(route.copy(root = diskRoot, diskRoot = null)) }, { Text("On disk now") })
-                        FilterChip(route.root is CodeRootRevision, { context.navigate(route.copy(root = CodeRootRevision(commit = commit), diskRoot = diskRoot)) }, { Text("Last commit") })
-                    } else if (route.root is CodeRootRevision) Text("Read-only revision", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelMedium)
-                    if (route.root !is CodeRootRevision && connection.supports(WORKING_CHANGES) && connection.supports(PROJECT_CHANGES)) TextButton({ context.navigate(Destination.WorkingChanges(route.chat, route.root, checkout, route.taskId)) }, Modifier.padding(horizontal = 8.dp)) { Text("Uncommitted changes") }
-                }
-                FileBreadcrumb(route.folder, path) { folder -> if (path != null || folder != route.folder) context.navigate(route.browse(folder)) }
-                HorizontalDivider()
-                if (path == null) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Show hidden", Modifier.weight(1f))
-                        Switch(showHidden, { showHidden = it }, Modifier.semantics { contentDescription = "Show hidden" })
-                    }
-                    FolderEntries(context, route, showHidden, changed, changedFolders)
-                } else if (!validCheckoutPath(path)) ChangesNotice("This file path is not available in the checkout.")
-                else CheckoutFileViewer(context, route, path)
+    val language = path?.let { changeLanguage(it).ifEmpty { "Plain text" } }
+    val markdown = language in setOf("markdown", "md", "mdx")
+    var sourceMode by rememberSaveable(route.root, path) { mutableStateOf(!markdown || route.line != null) }
+    var tray by rememberSaveable(route.root, path) { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
+    var reveal by remember(route.root, path) { mutableStateOf(false) }
+    var attempt by remember(route.root, path) { mutableIntStateOf(0) }
+    val read by key(route.root, path, reveal, attempt, supported) {
+        produceState<ChangesRead<FilesReadResponse>>(ChangesRead.Loading) {
+            if (supported && path != null && validCheckoutPath(path)) value = fetchChanges {
+                client.request(FilesReadRequest(projectId = project, root = route.root, path = path, reveal = true.takeIf { reveal }))
             }
         }
     }
-    if (rootMenu && sourcesSupported) CodeSourcePicker(context, catalog, route.diskRoot ?: route.root, { sourceAttempt++ }, { rootMenu = false }) {
-        rootMenu = false
-        if (it != route.root) context.navigate(route.switchRoot(it))
+    val document = (read as? ChangesRead.Ready)?.document
+    val textAvailable = document?.let(::checkoutFile) is CheckoutFile.Text
+    val wrap = LocalCodeViewWrap.current
+    val revision = route.root is CodeRootRevision
+    val state = when {
+        revision -> if (route.diskRoot != null) "Last commit" else "Read-only revision"
+        source?.uncommitted == 0L -> "Clean"
+        source?.uncommitted != null -> "${source.uncommitted} uncommitted"
+        else -> "Status unknown"
+    }
+    val stateColor = when {
+        revision -> Jarvis.colors.fgMuted
+        source?.uncommitted == 0L -> Jarvis.colors.success
+        source?.uncommitted != null -> Jarvis.colors.warning
+        else -> Jarvis.colors.fgMuted
+    }
+    val title = path?.substringAfterLast('/') ?: route.folder.substringAfterLast('/').ifEmpty { "Root" }
+    val folder = if (path != null) route.folder else parentFolder(route.folder)
+    Scaffold(modifier, topBar = {
+        Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
+            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                JarvisIconButton(Lucide.ArrowLeft, "Back", back)
+                Column(Modifier.weight(1f).fillMaxHeight().clickable(enabled = supported, role = Role.Button) { rootMenu = true }
+                    .semantics { contentDescription = "$title, $state, $checkout, ${folder.ifEmpty { "Root" }}. Open file details and sources"; heading() }
+                    .padding(horizontal = 4.dp), verticalArrangement = Arrangement.Center) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(if (supported) title else "Files", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (supported) LucideGlyph(Lucide.ChevronDown, size = 14.dp, tint = Jarvis.colors.fgMuted)
+                    }
+                    if (supported) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.size(7.dp).background(stateColor, CircleShape))
+                        Text("${if (revision) "$state · " else ""}$checkout · ${if (!revision && (source?.uncommitted ?: 0L) > 0L) "Dirty · " else ""}${folder.ifEmpty { "Root" }}", color = Jarvis.colors.fgMuted,
+                            style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (markdown) JarvisIconButton(if (sourceMode) Lucide.FileText else Lucide.Code,
+                    if (sourceMode) "Show Markdown preview" else "Show Markdown source", { sourceMode = !sourceMode }, enabled = textAvailable)
+                JarvisIconButton(Lucide.Search, "Go to file", { searching = true }, enabled = supported)
+                Box {
+                    JarvisIconButton(Lucide.MoreHorizontal, "More file actions", { more = true }, enabled = supported)
+                    DropdownMenu(more, { more = false }) {
+                        if (path != null) {
+                            DropdownMenuItem(text = { Text("Wrap lines") }, enabled = textAvailable && sourceMode,
+                                modifier = Modifier.semantics { stateDescription = if (wrap.wraps) "On" else "Off" }, leadingIcon = { Checkbox(wrap.wraps, null) }, onClick = { wrap.toggle(); more = false })
+                            DropdownMenuItem(text = { Text("Review comments") }, enabled = textAvailable,
+                                onClick = { tray = true; more = false })
+                        } else DropdownMenuItem(text = { Text("Show hidden") }, modifier = Modifier.semantics { stateDescription = if (showHidden) "On" else "Off" }, leadingIcon = { Checkbox(showHidden, null) },
+                            onClick = { showHidden = !showHidden; more = false })
+                    }
+                }
+            }
+            HorizontalDivider(color = Jarvis.colors.border)
+        }
+    }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+            if (!supported) ChangesNotice(if (connection.hello == null) "Waiting for this backend…" else "Files are not available on this backend.")
+            else if (path == null) FolderEntries(context, route, showHidden, changed, changedFolders)
+            else if (!validCheckoutPath(path)) ChangesNotice("This file path is not available in the checkout.")
+            else key(route.root, path) { CheckoutFileViewer(context, route, path, read, { reveal = true }, { attempt++ }, sourceMode, { sourceMode = it }, tray, { tray = it }) }
+        }
+    }
+    if (rootMenu && supported) {
+        val details: @Composable () -> Unit = {
+            Text("Path", style = MaterialTheme.typography.labelLarge, color = Jarvis.colors.fgMuted)
+            FileBreadcrumb(route.folder, path) { folder ->
+                rootMenu = false
+                if (path != null || folder != route.folder) context.navigate(route.browse(folder))
+            }
+            if (path != null) Text(listOfNotNull(language, document?.let { fileBytes(it.size) }, "Read-only").joinToString(" · "),
+                color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider()
+        }
+        val selectedActions: @Composable () -> Unit = {
+            val diskRoot = route.diskRoot ?: route.root.takeUnless { it is CodeRootRevision }
+            val commit = source?.commit
+            if (diskRoot != null && (commit != null || revision)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(!revision, { rootMenu = false; if (revision) context.navigate(route.copy(root = diskRoot, diskRoot = null)) }, { Text("On disk now") }, modifier = Modifier.heightIn(min = 48.dp))
+                FilterChip(revision, { rootMenu = false; if (!revision && commit != null) context.navigate(route.copy(root = CodeRootRevision(commit = commit), diskRoot = diskRoot)) }, { Text("Last commit") }, enabled = revision || commit != null, modifier = Modifier.heightIn(min = 48.dp))
+            }
+            if (!revision && connection.supports(WORKING_CHANGES) && connection.supports(PROJECT_CHANGES)) TextButton({
+                rootMenu = false
+                context.navigate(Destination.WorkingChanges(route.chat, route.root, checkout, route.taskId))
+            }) { Text("Uncommitted changes") }
+        }
+        val choose: (CodeRoot) -> Unit = {
+            rootMenu = false
+            if (it != (route.diskRoot ?: route.root)) context.navigate(route.switchRoot(it))
+        }
+        if (sourcesSupported) CodeSourcePicker(context, catalog, route.diskRoot ?: route.root, { sourceAttempt++ }, { rootMenu = false }, details, selectedActions, choose)
+        else ModalBottomSheet({ rootMenu = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+                item { details(); Text("Looking at", style = MaterialTheme.typography.titleLarge) }
+                items(choices) { choice ->
+                    CheckoutRow(choice.label, if (choice.root == route.root) "Selected" else "Checkout", choice.label) { choose(choice.root) }
+                    if (choice.root == route.root) selectedActions()
+                }
+                if (choices.none { it.root == route.root }) item { Text(checkout); selectedActions() }
+            }
+        }
     }
     if (searching && supported) GoToFileSheet(context, route.root, { searching = false }) {
         searching = false
@@ -143,6 +203,9 @@ import kotlinx.coroutines.delay
         ChangesRead.Loading -> ChangesLoading()
         is ChangesRead.Failed -> ChangesNotice(read.message) { attempt++ }
         is ChangesRead.Ready -> LazyColumn(Modifier.fillMaxSize()) {
+            if (route.folder.isNotEmpty()) item {
+                CheckoutRow("..", "Up one folder", "Up one folder") { context.navigate(route.browse(parentFolder(route.folder))) }
+            }
             if (read.document.truncated) item { ChangesNotice("This folder reached the listing limit.") }
             if (read.document.entries.isEmpty()) item { ChangesNotice("This folder is empty.") }
             items(read.document.entries, key = { it.name }) { entry ->
@@ -160,7 +223,7 @@ import kotlinx.coroutines.delay
 
 @Composable private fun CheckoutRow(title: String, detail: String, description: String, open: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).heightIn(min = 48.dp)
-        .semantics { contentDescription = description }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        .semantics { contentDescription = description }.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).clearAndSetSemantics {}) {
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(detail, color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

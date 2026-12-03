@@ -34,7 +34,8 @@ internal fun sourceFacts(source: CodeSource, integration: CodeRoot?): String = l
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun CodeSourcePicker(context: ProjectScreenContext, catalog: ChangesRead<CodeSourcesListResponse>, selected: CodeRoot,
-                                         refresh: () -> Unit, close: () -> Unit, choose: (CodeRoot) -> Unit) {
+                                         refresh: () -> Unit, close: () -> Unit, details: @Composable () -> Unit,
+                                         selectedActions: @Composable () -> Unit, choose: (CodeRoot) -> Unit) {
     var revision by rememberSaveable { mutableStateOf("") }
     var resolving by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -44,12 +45,18 @@ internal fun sourceFacts(source: CodeSource, integration: CodeRoot?): String = l
     val list = (catalog as? ChangesRead.Ready)?.document
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         LazyColumn(Modifier.fillMaxWidth().imePadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            item { details() }
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Looking at", style = MaterialTheme.typography.titleLarge)
                     TextButton(refresh) { Text("Refresh") }
                 }
                 Text("Choose a checkout or a read-only revision.", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
+            }
+            if (selectedCodeSource(selected, list?.sources.orEmpty()) == null) item {
+                Text(selected.label(), style = MaterialTheme.typography.titleSmall)
+                selectedActions()
+                HorizontalDivider(color = Jarvis.colors.border)
             }
             when (catalog) {
                 ChangesRead.Loading -> item { ChangesLoading() }
@@ -58,20 +65,22 @@ internal fun sourceFacts(source: CodeSource, integration: CodeRoot?): String = l
                     for ((group, title) in listOf("project" to "Project", "working" to "Working now", "finished" to "Finished work", "background" to "Background jobs", "branch" to "Branches", "leftover" to "Left over")) {
                         val sources = catalog.document.sources.filter { it.group == group }
                         if (sources.isEmpty()) continue
-                        val folded = when (group) { "leftover" -> !leftovers; "branch" -> !branches; else -> false }
+                        val containsSelected = sources.contains(selectedCodeSource(selected, list?.sources.orEmpty()))
+                        val folded = !containsSelected && when (group) { "leftover" -> !leftovers; "branch" -> !branches; else -> false }
                         item {
-                            if (group == "leftover" || group == "branch") TextButton({ if (group == "leftover") leftovers = !leftovers else branches = !branches }) {
+                            if (!containsSelected && (group == "leftover" || group == "branch")) TextButton({ if (group == "leftover") leftovers = !leftovers else branches = !branches }) {
                                 Text("$title (${sources.size}) · ${if (folded) "Show" else "Hide"}")
                             } else Text(title, style = MaterialTheme.typography.labelLarge, color = Jarvis.colors.fgMuted)
                         }
                         if (!folded) items(sources) { source ->
-                            Row(Modifier.fillMaxWidth().clickable { choose(source.root) }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth().clickable { choose(source.root) }.heightIn(min = 48.dp).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Column(Modifier.weight(1f)) {
                                     Text(source.label, style = MaterialTheme.typography.titleSmall)
                                     Text(sourceFacts(source, list?.integration), color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
                                 }
                                 if (selectedCodeSource(selected, list?.sources.orEmpty()) == source) Text("Selected", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
                             }
+                            if (selectedCodeSource(selected, list?.sources.orEmpty()) == source) selectedActions()
                             HorizontalDivider(color = Jarvis.colors.border)
                         }
                     }
