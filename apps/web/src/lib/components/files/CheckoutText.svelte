@@ -20,6 +20,7 @@
 	const phone = new MediaQuery('(max-width: 640px)');
 	let editorActions = $state<CodeViewAction[]>([]);
 	let sourceShown = $state(untrack(() => !markdown || !!file.line));
+	$effect(() => { if (file.line) sourceShown = true; });
 	const source = $derived<CodeReviewSource>({ kind: 'file', root: codeRootKey(file.root), path: file.path, hash });
 	const review = untrack(() => new CodeReviewSession(source, backendId, projectId, client, taskId, threadId));
 	const lineReview = $derived({ session: review, source, path: file.path });

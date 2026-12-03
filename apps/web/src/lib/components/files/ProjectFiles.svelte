@@ -3,9 +3,11 @@
 	import { loadCodeComparison, loadEditableCode } from '#lib/code/load-viewer.js';
 	import { beginFileSave, canEditFile, changeFileEdit, finishFileSave, guardFileNavigation, hasUnfinishedFileEdit, openFileEdit, useDiskVersion, type FileEdit } from '#lib/code/file-edit.js';
 	import { untrack } from 'svelte';
+	import Search from '@lucide/svelte/icons/search';
+	import { folderAncestors, isQuickOpenShortcut, loadRecentFiles, recentFilesKey, rememberRecentFile, saveRecentFiles } from '#lib/code/quick-open.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { diffLines } from 'diff';
-	import type { CodeRoot, CodeSource, CodeSourcesListResponse } from '@kemiri/protocol';
+	import type { CodeRoot, CodeSource, CodeSourcesListResponse, FileFindEntry } from '@kemiri/protocol';
 	import { ClientError, type HarnessClient } from '@kemiri/client';
 	import X from '@lucide/svelte/icons/x';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -23,8 +25,8 @@
 	import type { CodeViewAction } from '#lib/code/phone-code-actions.js';
 	import CodeSourcePicker from './CodeSourcePicker.svelte';
 
-	let { file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, linkFor, onworking, writesEnabled, ontellagent, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {} }: {
-		sourcesEnabled?: boolean; source?: CodeSource; catalog?: CodeSourcesListResponse; sourceLoading?: boolean; sourceError?: string; refreshSources?: () => void; onSource?: (source: CodeSource, root?: CodeRoot) => void;
+	let { file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, linkFor, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {} }: {
+		quickOpenEnabled?: boolean; sourcesEnabled?: boolean; source?: CodeSource; catalog?: CodeSourcesListResponse; sourceLoading?: boolean; sourceError?: string; refreshSources?: () => void; onSource?: (source: CodeSource, root?: CodeRoot) => void;
 		file: FileLocation; client: HarnessClient; backendId: string; projectId: string; projectName: string; roots: RootChoice[];
 		taskId?: string; threadId?: string; changesHref?: string; autofocusSearch?: boolean; onselect: (file: FileLocation) => void;
 		onclose: () => void; onworking?: () => void; writesEnabled: boolean; ontellagent: (path: string) => void; onquote?: (quote: string) => void; linkFor: (file: FileLocation) => string;
@@ -33,7 +35,11 @@
 	let detailsOpen = $state(false);
 	let searchOpen = $state(false);
 	let phoneActions = $state<CodeViewAction[]>([]);
-	let search = $state<GoToFile>();
+	let searchOpener: HTMLElement | undefined;
+	let searchButton = $state<HTMLButtonElement | null>(null);
+	let revealedFolder = $state<string>();
+	const recentKey = untrack(() => recentFilesKey(backendId, projectId, file.root));
+	let recentPaths = $state.raw(loadRecentFiles(recentKey));
 	let closeButton = $state<HTMLButtonElement | null>(null);
 	let showHidden = $state(false);
 	let expanded = $state.raw(new Set<string>());
@@ -131,7 +137,11 @@
 		result = undefined; readError = ''; copyStatus = '';
 		if (!path) return;
 		let stopped = false;
-		void client.readFile(projectId, requestedRoot, path, show).then(row => { if (!stopped) { resultPath = path; result = row; } }, error => {
+		void client.readFile(projectId, requestedRoot, path, show).then(row => { if (!stopped) {
+				resultPath = path; result = row;
+				recentPaths = rememberRecentFile(recentPaths, path);
+				saveRecentFiles(recentKey, recentPaths);
+			} }, error => {
 			if (!stopped) readError = error instanceof Error ? error.message : 'Could not open this file.';
 		});
 		return () => { stopped = true; };
@@ -155,7 +165,24 @@
 		...(changesHref ? [{ label: 'Changes', run: () => { void goto(changesHref!); } }] : []),
 	]);
 	function showDetails() { detailsOpen = true; if (sourcesEnabled && !catalog && !sourceLoading) refreshSources(); }
-	function showSearch() { if (phone.current) searchOpen = true; else search?.focus(); }
+	function showSearch() {
+		if (searchOpen) return;
+		searchOpener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+		searchOpen = true;
+	}
+	function restoreSearchFocus() {
+		if (searchOpener?.isConnected && searchOpener.closest('[data-project-files]')) searchOpener.focus();
+		else (searchButton ?? closeButton)?.focus();
+	}
+	function selectSearchEntry(entry: FileFindEntry, line?: number) {
+		if (entry.kind === 'file') { onselect({ root, path: entry.path, line }); return; }
+		directory = entry.path;
+		if (phone.current) { if (file.path) pickFolder(); }
+		else {
+			expanded = new Set([...expanded, ...folderAncestors(entry.path)]);
+			revealedFolder = entry.path;
+		}
+	}
 	const discardMessage = 'Discard unsaved changes to this file?';
 	beforeNavigate(navigation => {
 		const action = guardFileNavigation(edit, navigation.from?.url ?? new URL(location.href), navigation.to?.url, navigation.willUnload);
@@ -219,8 +246,8 @@
 	}
 	function collapse(row: FileTreeRow) { const next = new Set(expanded); next.delete(row.path); expanded = next; }
 	function shortcut(event: KeyboardEvent) {
-		if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'p') return;
-		event.preventDefault(); showSearch();
+		if (!isQuickOpenShortcut(event)) return;
+		event.preventDefault(); event.stopPropagation(); showSearch();
 	}
 	async function copyLink(line: number) {
 		copyStatus = await copyText(new URL(linkFor({ ...file, line }), location.href).href) ? 'Link copied.' : 'Could not copy the link.';
@@ -234,13 +261,12 @@
 {/snippet}
 
 <Dialog.Root open onOpenChange={open => { if (!open) onclose(); }}>
-	<Dialog.Content showCloseButton={false} data-project-files onkeydown={shortcut}
+	<Dialog.Content showCloseButton={false} data-project-files onkeydowncapture={shortcut}
 		onOpenAutoFocus={event => { event.preventDefault(); if (autofocusSearch) showSearch(); else closeButton?.focus(); }}
 		class="inset-0 flex h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none p-0 ring-0 sm:max-w-none motion-reduce:animate-none">
 		{#if phone.current}
 			<Dialog.Title class="sr-only">{projectName} · Files</Dialog.Title>
 			<PhoneCodeHeader title={fileTitle} {subtitle} checkoutState={root.kind === 'revision' || source?.uncommitted === undefined ? 'neutral' : source.uncommitted ? 'dirty' : 'clean'} ondetails={showDetails} {detailsOpen} onsearch={showSearch} {onclose} closeLabel="Close files" actions={headerActions} primaryAction={markdownAction} bind:closeButton />
-			<PhoneCodeSheet bind:open={searchOpen} title="Go to file" onfocus={() => search?.focus()}><GoToFile bind:this={search} {client} {projectId} {root} inSheet onselect={path => { searchOpen = false; pick(path); }} /></PhoneCodeSheet>
 			{#if !sourcesEnabled}<PhoneCodeSheet bind:open={detailsOpen} title="Location and source">{@render locationDetails()}<h3 class="detail-heading">Looking at</h3>{#each choices as choice (codeRootKey(choice.root))}<Button variant="outline" aria-pressed={codeRootKey(choice.root) === rootKey} onclick={() => { detailsOpen = false; onselect({root:choice.root,path:''}); }}>{choice.label}</Button>{/each}{#if onworking && root.kind !== 'revision'}<Button variant="outline" onclick={() => { detailsOpen = false; onworking?.(); }}>Uncommitted changes</Button>{/if}</PhoneCodeSheet>{/if}
 		{:else}<header class="files-header">
 			<Button bind:ref={closeButton} size="icon" variant="ghost" aria-label="Close files" onclick={onclose}><X /></Button>
@@ -258,7 +284,7 @@
 		<div class="files-body">
 			{#if !phone.current || !file.path}<aside class:reading={!!file.path && phone.current} class="file-rail" aria-label="Browse checkout">
 				{#if !phone.current}<div class="rail-controls">
-					<GoToFile bind:this={search} {client} {projectId} {root} onselect={pick} autocue={autofocusSearch} />
+					<Button bind:ref={searchButton} variant="outline" class="w-full justify-start gap-2" aria-label="Go to file" aria-haspopup="dialog" aria-keyshortcuts="Control+P Meta+P" onclick={showSearch}><Search size={16} />Go to file <kbd class="ml-auto text-xs text-muted-foreground">Ctrl P</kbd></Button>
 					{#if !file.path || !phone.current}<label class="hidden-toggle"><input type="checkbox" bind:checked={showHidden} />Show hidden</label>{/if}
 				</div>{/if}
 				{#if !file.path || !phone.current}
@@ -268,7 +294,7 @@
 					{:else if !rows.length}<p class="listing-note">This folder is empty.</p>{/if}
 					{#if truncated}<p class="listing-note" role="status">Only the first 1,000 entries per folder are shown.</p>{/if}
 					{#if marksIncomplete}<p class="listing-note">Some changed-here marks are unavailable.</p>{/if}
-					<FileTree {changedPaths} {changedFolders} {rows} {expanded} selected={file.path} phone={phone.current} onactivate={activate} oncollapse={collapse} />
+					<FileTree revealPath={revealedFolder} {changedPaths} {changedFolders} {rows} {expanded} selected={file.path} phone={phone.current} onactivate={activate} oncollapse={collapse} />
 				{/if}
 			</aside>{/if}
 			{#if file.path}
@@ -320,6 +346,7 @@
 				</section>
 			{:else if !phone.current}<div class="file-content file-note">Choose a file from the tree or use Go to file.</div>{/if}
 		</div>
+		<GoToFile bind:open={searchOpen} {client} {projectId} {root} {sourceName} {quickOpenEnabled} {showHidden} {recentPaths} onselect={selectSearchEntry} restoreFocus={restoreSearchFocus} />
 	</Dialog.Content>
 </Dialog.Root>
 

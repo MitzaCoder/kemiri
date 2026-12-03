@@ -3876,7 +3876,7 @@ registered roots; it depends on `project-files`. Send the query without any `:li
 `showHidden`, and up to 50 recent source-relative paths, newest first. Empty text returns visible recent files only.
 Each result has a source-relative `path`, `kind` (`file` or `dir`) and half-open UTF-16 `ranges` into `path`.
 The reply includes `indexedCount`, `matchCount`, `truncated` (inventory or results cap), and `cancelled`.
-Android uses `files.find` when advertised and falls back to `files.search`. Older clients get the same file-only paths envelope
+Web and Android quick open use `files.find` when advertised and fall back to `files.search`. Older clients get the same file-only paths envelope
 with the new rank order. Superseded searches settle with no entries (or paths for `files.search`); new clients also
 ignore late answers. Cancellation checkpoints yield during ranking and do not stop another client's shared inventory.
 
@@ -3909,8 +3909,17 @@ Refresh rereads the catalog while retaining any previously loaded rows; browsing
 again. On disk now and Last commit let a workspace be read live or at its parent revision. Changed-here
 marks identify paths and, for a text file small enough to compare, added/changed lines relative to the integration
 commit. Older backends use the existing checkout selector on desktop and a simple checkout list in the phone sheet. A folder is listed when opened; Show hidden requests a
-separate listing. Go to file uses server-side fuzzy search. Phone layouts drill into one folder at a time. Files and
-CodeMirror stay out of the chat page’s static imports.
+separate listing. Go to file is a centered palette on desktop and a full-height sheet on phones. The desktop rail
+button, phone magnifier and Ctrl+P (Cmd+P on Mac) all open it. Only the focused Files view intercepts the print
+shortcut; it is not a global chat shortcut. A query uses `files.find` immediately and ignores stale replies. Rows show
+bold basenames, dimmed parents and server-provided match highlights; folders expand the tree on desktop and open
+as a folder listing on the phone. Arrow keys wrap the selection, Enter opens it, Escape closes the palette and restores
+focus. A valid trailing `:line` is removed from the search and passed to file navigation; for Markdown it opens Source.
+Recent files are recorded on successful reads, newest first, capped at 50 per backend/project/code root in local storage.
+The empty palette asks the current source for these recent paths, with the same Show hidden setting as the tree.
+Loading, no results, failure and truncation are distinct states. Older backends keep the 145 ms debounced file-only
+`files.search` without highlights; their empty palette displays locally remembered paths. Phone layouts drill into one
+folder at a time. Files and CodeMirror stay out of the chat page’s static imports.
 
 `?file=<path>&line=<line>&root=<root>` addresses a relative path and a named checkout. Read cards and Markdown
 path references open Files lazily; the browser does not probe paths while rendering chat. Sensitive names stay

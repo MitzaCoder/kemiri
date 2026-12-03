@@ -66,10 +66,6 @@
 		return () => { stale = true; };
 	});
 	const changesHref = $derived(explicitChanges ? withFile(page.url) : (taskReview || hasTaskChanges) && taskId ? withChanges(new URL(withFile(page.url), page.url.href), {kind:'task',taskId}) : taskReview ? withChangesStart(new URL(withFile(page.url), page.url.href)) : undefined);
-	function shortcut(event: KeyboardEvent) {
-		if (event.defaultPrevented || file || !navigation.available() || !(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'p') return;
-		event.preventDefault(); void navigation.open('', undefined, true);
-	}
 	function tellAgent(path: string) {
 		const recipient = taskId ? undefined : threadId;
 		moveReviewToDraft(localStorage, window, draftKey(backend.id, projectId, recipient), directEditDraft(path), taskId);
@@ -83,12 +79,11 @@
 		void goto(recipient ? threadHref(backend.id, projectId, recipient) : projectHref(backend.id, projectId), { reset: false });
 	}
 </script>
-<svelte:window onkeydown={shortcut} />
 {#if file}
 	{#await import('./ProjectFiles.svelte') then {default: ProjectFiles}}
 		{#key `${backend.id}:${projectId}:${codeRootKey(file.root)}`}
 			<ProjectFiles {file} client={backend.client} backendId={backend.id} {projectId} {projectName} {roots} {taskId} {threadId} {writesEnabled} ontellagent={tellAgent}
-				{changesHref} {sourcesEnabled} {catalog} {source} {sourceLoading} {sourceError} {refreshSources} onSource={pickSource} onworking={backend.features?.includes('project-changes-working') && file.root.kind !== 'revision' && (file.root.kind !== 'project' || repository !== false) ? () => void openWorkingChanges(file.root) : undefined} autofocusSearch={page.state.searchFiles === true} onselect={file => void selectFileLocation(file)} onclose={closeFiles} onquote={quote} linkFor={file => withFile(page.url, file)} />
+				{changesHref} quickOpenEnabled={backend.features?.includes('files-quick-open') === true} {sourcesEnabled} {catalog} {source} {sourceLoading} {sourceError} {refreshSources} onSource={pickSource} onworking={backend.features?.includes('project-changes-working') && file.root.kind !== 'revision' && (file.root.kind !== 'project' || repository !== false) ? () => void openWorkingChanges(file.root) : undefined} autofocusSearch={page.state.searchFiles === true} onselect={file => void selectFileLocation(file)} onclose={closeFiles} onquote={quote} linkFor={file => withFile(page.url, file)} />
 		{/key}
 	{:catch}<div class="fixed inset-x-0 top-0 z-[60] bg-(--chat-surface) p-3" role="alert">Could not load Files. <button class="underline" onclick={closeFiles}>Close</button></div>{/await}
 {/if}

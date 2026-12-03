@@ -5,14 +5,22 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { tick } from 'svelte';
 	import type { FileTreeRow } from '#lib/code/files-view.js';
-	let { changedPaths = new Set<string>(), changedFolders = new Set<string>(), rows, expanded, selected, phone, onactivate, oncollapse }: {
-		changedPaths?: ReadonlySet<string>; changedFolders?: ReadonlySet<string>; rows: FileTreeRow[]; expanded: ReadonlySet<string>; selected: string; phone: boolean;
+	let { changedPaths = new Set<string>(), changedFolders = new Set<string>(), rows, expanded, selected, phone, revealPath, onactivate, oncollapse }: {
+		changedPaths?: ReadonlySet<string>; changedFolders?: ReadonlySet<string>; rows: FileTreeRow[]; expanded: ReadonlySet<string>; selected: string; phone: boolean; revealPath?: string;
 		onactivate: (row: FileTreeRow) => void; oncollapse: (row: FileTreeRow) => void;
 	} = $props();
 	let activePath = $state<string>();
 	let tree = $state<HTMLElement>();
 	const activeIndex = $derived(Math.max(0, rows.findIndex(row => row.path === (activePath ?? selected))));
 	const treeId = $props.id();
+	let lastRevealed: string | undefined;
+	$effect(() => {
+		const index = rows.findIndex(row => row.path === revealPath);
+		if (revealPath && index >= 0 && lastRevealed !== revealPath) {
+			lastRevealed = revealPath;
+			void focusRow(index);
+		}
+	});
 	async function focusRow(index: number) {
 		activePath = rows[index]?.path;
 		await tick();

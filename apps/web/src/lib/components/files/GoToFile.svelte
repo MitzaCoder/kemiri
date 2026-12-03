@@ -1,70 +1,155 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { tick } from 'svelte';
 	import type { HarnessClient } from '@kemiri/client';
-	import type { CodeRoot } from '@kemiri/protocol';
-	import { searchCursor } from '#lib/code/files-view.js';
-	let { client, projectId, root, onselect, autocue = false, inSheet = false }: {
-		client: HarnessClient; projectId: string; root: CodeRoot; onselect: (path: string) => void; autocue?: boolean; inSheet?: boolean;
+	import type { CodeRoot, FileFindEntry } from '@kemiri/protocol';
+	import Search from '@lucide/svelte/icons/search';
+	import Folder from '@lucide/svelte/icons/folder';
+	import File from '@lucide/svelte/icons/file';
+	import X from '@lucide/svelte/icons/x';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import { highlightPathPart, isHiddenFilePath, isQuickOpenShortcut, parseQuickOpenQuery, quickOpenKeyAction } from '#lib/code/quick-open.js';
+
+	let { open = $bindable(false), client, projectId, root, sourceName, quickOpenEnabled, showHidden, recentPaths, onselect, restoreFocus }: {
+		open?: boolean; client: HarnessClient; projectId: string; root: CodeRoot; sourceName: string;
+		quickOpenEnabled: boolean; showHidden: boolean; recentPaths: readonly string[];
+		onselect: (entry: FileFindEntry, line?: number) => void; restoreFocus: () => void;
 	} = $props();
 	let input = $state<HTMLInputElement>();
 	let query = $state('');
-	let paths = $state<string[]>([]);
-	let active = $state(-1);
-	let open = $state(false);
+	let entries = $state.raw<FileFindEntry[]>([]);
+	let selectedIndex = $state(-1);
 	let pending = $state(false);
 	let problem = $state('');
+	let truncated = $state(false);
+	let indexedCount = $state<number>();
+	const parsed = $derived(parseQuickOpenQuery(query));
 	const componentId = $props.id();
 	const listId = `${componentId}-results`;
-	const showing = $derived(open && query.trim() !== '');
+	const recentSet = $derived(new Set(recentPaths));
 
-	onMount(() => { if (autocue) focus(); });
-	export function focus(): void { input?.focus(); input?.select(); }
+	function focus() { input?.focus(); }
 	$effect(() => {
-		const text = query.trim(), requestedRoot = root;
-		paths = []; active = -1; problem = ''; pending = !!text;
-		if (!text) return;
-		let cancelled = false;
-		const wait = setTimeout(() => void client.searchFiles(projectId, requestedRoot, text).then(({paths: matches}) => {
-			if (!cancelled) { paths = matches; pending = false; }
-		}, () => { if (!cancelled) { problem = 'Could not search this checkout.'; pending = false; } }), 145);
-		return () => { cancelled = true; clearTimeout(wait); };
-	});
-	function choose(path: string) { open = false; query = ''; onselect(path); }
-	function key(event: KeyboardEvent) {
-		if (event.key === 'Escape' && showing) { event.preventDefault(); event.stopPropagation(); open = false; }
-		if (!query.trim()) return;
-		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-			event.preventDefault(); open = true; active = searchCursor(active, event.key === 'ArrowDown' ? 1 : -1, paths.length);
-			document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: 'nearest' });
+		if (!open) { query = ''; return; }
+		const text = parsed.query, requestedRoot = root, enabled = quickOpenEnabled, hidden = showHidden;
+		const recent = [...recentPaths];
+		entries = []; selectedIndex = -1; problem = ''; truncated = false; indexedCount = undefined; pending = true;
+		let stale = false;
+		function show(matches: FileFindEntry[], count?: number, cut = false) {
+			if (stale) return;
+			entries = matches; selectedIndex = matches.length ? 0 : -1; indexedCount = count; truncated = cut; pending = false;
 		}
-		if (event.key === 'Enter' && showing && paths.length) { event.preventDefault(); choose(paths[Math.max(0, active)]!); }
+		function failed() { if (!stale) { problem = 'Could not search this source.'; pending = false; } }
+		if (enabled) {
+			void client.findFiles(projectId, requestedRoot, text, { showHidden: hidden, recentPaths: recent }).then(reply => {
+				if (!reply.cancelled) show(reply.entries, reply.indexedCount, reply.truncated);
+				else if (!stale) pending = false;
+			}, failed);
+			return () => { stale = true; };
+		}
+		if (!text) {
+			show(recent.filter(path => hidden || !isHiddenFilePath(path)).map(path => ({ path, kind: 'file', ranges: [] })));
+			return;
+		}
+		// Older backends' slower search is kept behind the existing short typing delay.
+		const wait = setTimeout(() => void client.searchFiles(projectId, requestedRoot, text).then(({ paths }) => {
+			show(paths.map(path => ({ path, kind: 'file', ranges: [] })));
+		}, failed), 145);
+		return () => { stale = true; clearTimeout(wait); };
+	});
+
+	function choose(entry: FileFindEntry) {
+		const line = entry.kind === 'file' ? parsed.line : undefined;
+		open = false;
+		onselect(entry, line);
+	}
+	function shortcut(event: KeyboardEvent) {
+		if (!isQuickOpenShortcut(event)) return;
+		event.preventDefault(); event.stopPropagation(); focus(); input?.select();
+	}
+	function key(event: KeyboardEvent) {
+		if (event.isComposing) return;
+		const action = quickOpenKeyAction(event.key, selectedIndex, entries.length);
+		if (!action) return;
+		event.preventDefault(); event.stopPropagation();
+		if (action.kind === 'close') open = false;
+		else if (action.kind === 'select') choose(entries[action.index]!);
+		else {
+			selectedIndex = action.index;
+			void tick().then(() => document.getElementById(`${listId}-${selectedIndex}`)?.scrollIntoView({ block: 'nearest' }));
+		}
 	}
 </script>
-<div class="file-search">
-	<label class="sr-only" for={`${listId}-input`}>Go to file</label>
-	<input id={`${listId}-input`} bind:this={input} bind:value={query} role="combobox" aria-expanded={showing} aria-autocomplete="list"
-		aria-controls={listId} aria-activedescendant={showing && active >= 0 ? `${listId}-${active}` : undefined}
-		aria-keyshortcuts="Control+P Meta+P" placeholder="Go to file…" autocomplete="off" maxlength="256" oninput={() => open = true}
-		onfocus={() => open = true} onblur={() => open = false} onkeydown={key} />
-	{#if showing}
-		<div class="results" class:in-sheet={inSheet}>
-			{#if pending || problem || !paths.length}<p role="status">{pending ? 'Searching…' : problem || 'No matching files'}</p>{/if}
-			<div id={listId} role="listbox" aria-label="Matching files">
-				{#each paths as path, index (path)}
-					<!-- svelte-ignore a11y_click_events_have_key_events (combobox owns the keyboard) -->
-					<div id={`${listId}-${index}`} role="option" tabindex="-1" aria-selected={active === index} onmousedown={event => event.preventDefault()} onclick={() => choose(path)}>{path}</div>
+
+{#snippet highlighted(parts: ReturnType<typeof highlightPathPart>)}
+	{#each parts as part}{#if part.matched}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
+{/snippet}
+
+<Dialog.Root bind:open>
+	<Dialog.Content data-quick-open onkeydowncapture={shortcut} showCloseButton={false} overlayClass="z-[69] bg-black/35 supports-backdrop-filter:backdrop-blur-none"
+		class="z-[70] top-[10dvh] flex max-h-[min(74dvh,40rem)] w-[calc(100%_-_2rem)] max-w-[38rem] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-[38rem] max-sm:inset-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:rounded-none max-sm:ring-0 motion-reduce:animate-none"
+		onOpenAutoFocus={event => { event.preventDefault(); void tick().then(focus); }}
+		onCloseAutoFocus={event => { event.preventDefault(); restoreFocus(); }}
+		onEscapeKeydown={event => { event.preventDefault(); open = false; }}>
+		<div class="palette-header">
+			<div class="palette-title"><Dialog.Title class="text-sm font-semibold">Go to file</Dialog.Title><button class="palette-close" aria-label="Close Go to file" onclick={() => open = false}><X size={20}/></button></div>
+			<div class="search-field">
+				<Search size={19} aria-hidden="true" />
+				<label class="sr-only" for={`${listId}-input`}>Go to file</label>
+				<input id={`${listId}-input`} bind:this={input} bind:value={query} role="combobox" aria-expanded={open} aria-autocomplete="list"
+					aria-controls={listId} aria-activedescendant={selectedIndex >= 0 ? `${listId}-${selectedIndex}` : undefined}
+					aria-keyshortcuts="Control+P Meta+P" placeholder={quickOpenEnabled ? 'Find files or folders…' : 'Find files…'} autocomplete="off" maxlength="256" onkeydown={key} />
+				{#if query}<button class="clear-query" aria-label="Clear search" onclick={() => { query = ''; focus(); }}><X size={16}/></button>{:else}<kbd>Ctrl P</kbd>{/if}
+			</div>
+			<Dialog.Description class="palette-context"><span class="truncate" title={sourceName}>{sourceName}</span>{#if parsed.line}<span class="line-hint">Opens at line {parsed.line}</span>{:else if !quickOpenEnabled}<span>Files only · older backend</span>{:else if showHidden}<span>Including hidden</span>{/if}</Dialog.Description>
+		</div>
+		<div class="results-scroll">
+			{#if !parsed.query && entries.length}<p class="section-label">Recently opened</p>{/if}
+			{#if pending || problem || !entries.length}<p class="list-note" role="status">{pending ? 'Searching…' : problem || (parsed.query ? 'No matches in this source.' : 'No recent files in this source yet.')}</p>{/if}
+			<div id={listId} role="listbox" aria-label={parsed.query ? 'Matching files and folders' : 'Recently opened files'}>
+				{#each entries as entry, index (entry.path)}
+					{@const nameStart = entry.path.lastIndexOf('/') + 1}
+					<!-- svelte-ignore a11y_click_events_have_key_events (the combobox owns the keyboard) -->
+					<div id={`${listId}-${index}`} role="option" tabindex="-1" aria-selected={selectedIndex === index} class="result-row"
+						onmousedown={event => event.preventDefault()} onclick={() => choose(entry)}>
+						{#if entry.kind === 'dir'}<Folder size={17} aria-hidden="true" />{:else}<File size={17} aria-hidden="true" />{/if}
+						<div class="result-path" title={entry.path}>
+							<strong>{@render highlighted(highlightPathPart(entry.path, entry.ranges, nameStart))}</strong>
+							{#if nameStart}<small>{@render highlighted(highlightPathPart(entry.path, entry.ranges, 0, nameStart - 1))}</small>{/if}
+						</div>
+						{#if entry.kind === 'dir'}<span class="result-kind">Folder</span>{:else if parsed.query && recentSet.has(entry.path)}<span class="result-kind">Recent</span>{/if}
+					</div>
 				{/each}
 			</div>
+			{#if truncated}<p class="list-note" role="status">Results are limited. Type more letters to narrow the search.</p>{/if}
 		</div>
-	{/if}
-</div>
+		<footer class="palette-footer"><span><kbd>↑</kbd> <kbd>↓</kbd> move · <kbd>Enter</kbd> open · <kbd>Esc</kbd> close</span>{#if indexedCount !== undefined}<span>{indexedCount.toLocaleString()} entries</span>{/if}</footer>
+	</Dialog.Content>
+</Dialog.Root>
+
 <style>
-	.file-search { position:relative; min-width:0; }
-	input { width:100%; min-height:34px; border:1px solid var(--chat-border); border-radius:7px; padding:4px 8px; background:var(--chat-bg); font-size:13px; }
-	.results { position:absolute; inset-inline:0; z-index:8; max-height:40dvh; overflow:auto; background:var(--chat-surface); border:1px solid var(--chat-border); border-radius:7px; box-shadow:0 4px 12px #0002; }
-	.results.in-sheet { position:static; margin-top:6px; }
-	.results [role='option'], .results p { padding:7px 8px; font:12px var(--font-mono); overflow-wrap:anywhere; }
-	.results [role='option'] { cursor:pointer; }
-	.results [role='option']:hover, .results [aria-selected='true'] { background:var(--chat-surface-2); }
-	@media(max-width:640px) { input { min-height:44px; font-size:16px; } .results [role='option'] { min-height:44px; } }
+	.palette-header { background:var(--chat-surface); padding:8px 14px 9px; border-bottom:1px solid var(--chat-border); }
+	.palette-title { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+	.palette-close,.clear-query { display:grid; place-items:center; flex:none; min-width:32px; min-height:32px; border-radius:6px; color:var(--chat-fg-muted); }
+	.palette-close:hover,.clear-query:hover { background:var(--chat-surface-2); }
+	.search-field { display:flex; align-items:center; gap:9px; min-width:0; margin-top:4px; min-height:44px; padding:3px 8px 3px 11px; border:1px solid var(--chat-border); border-radius:8px; background:var(--chat-bg); color:var(--chat-fg-muted); }
+	.search-field:focus-within { border-color:var(--accent-2); box-shadow:0 0 0 1px var(--accent-2); }
+	.search-field input { flex:1; width:0; min-width:0; outline:none; font-size:16px; color:var(--chat-fg); background:transparent; }
+	.palette-header :global(.palette-context) { display:flex; gap:10px; justify-content:space-between; align-items:center; margin:7px 1px 0; font-size:12px; color:var(--chat-fg-muted); }
+	.line-hint { color:var(--chat-fg); flex:none; }
+	.results-scroll { min-height:0; overflow-y:auto; overscroll-behavior:contain; background:var(--chat-bg); }
+	.result-row { display:flex; align-items:center; gap:10px; cursor:pointer; min-width:0; min-height:47px; padding:6px 16px; border-bottom:1px solid var(--chat-border); }
+	.result-row:hover,.result-row[aria-selected='true'] { background:var(--chat-surface-2); }
+	.result-row[aria-selected='true'] { box-shadow:inset 3px 0 var(--accent-2); }
+	.result-row :global(svg) { flex:none; color:var(--chat-fg-muted); }
+	.result-path { min-width:0; flex:1; display:flex; flex-direction:column; font-family:var(--font-mono); line-height:1.4; }
+	.result-path strong,.result-path small { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+	.result-path strong { font-size:14px; font-weight:700; }
+	.result-path small { color:var(--chat-fg-muted); font-size:12px; }
+	mark { background:color-mix(in srgb,var(--accent-2) 30%,transparent); color:var(--chat-fg); border-radius:2px; }
+	.result-kind { flex:none; padding:2px 6px; border:1px solid var(--chat-border); border-radius:5px; font-size:11px; color:var(--chat-fg-muted); }
+	.section-label { padding:8px 16px 4px; color:var(--chat-fg-muted); font-size:11px; text-transform:uppercase; letter-spacing:.06em; font-weight:600; }
+	.list-note { color:var(--chat-fg-muted); padding:14px 16px; font-size:13px; }
+	.palette-footer { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 14px; border-top:1px solid var(--chat-border); background:var(--chat-surface); color:var(--chat-fg-muted); font-size:11px; }
+	kbd { font:11px var(--font-mono); border:1px solid var(--chat-border); border-radius:4px; padding:1px 4px; white-space:nowrap; }
+	@media(max-width:640px) { .palette-header { padding-top:max(6px,env(safe-area-inset-top)); } .palette-close,.clear-query { min-width:44px; min-height:44px; } .search-field { min-height:48px; } .result-row { min-height:54px; padding-inline:14px; } .results-scroll { flex:1; } .palette-footer { padding-bottom:max(10px,env(safe-area-inset-bottom)); } .palette-footer>span:first-child,.search-field kbd { display:none; } }
 </style>
