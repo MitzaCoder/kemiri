@@ -3845,10 +3845,12 @@ an authorization boundary. The requests do not write files or serve downloads.
 
 The project conversation header opens Files when the backend advertises `project-files`. The code surface can
 switch back to Changes when a task or commit has changes. Files browses the project, isolated workers and
-background checkouts. On `code-sources` backends the Looking at bar opens a grouped source picker over the tree on
-desktop and a sheet on phone. It includes task/worker facts, distance and uncommitted counts with read time, branches,
-revision entry, and a folded leftover group. Refresh rereads the catalog; browsing another root does not scan all
-workspaces again. On disk now and Last commit let a workspace be read live or at its parent revision. Changed-here
+background checkouts. On `code-sources` backends the Looking at bar opens a grouped source picker centered in the
+viewport on desktop and a bottom sheet on phone. The header, filter and revision entry stay visible around the scrolling
+source list. It includes task/worker facts, distance and uncommitted counts with read time, branches, revision entry, and
+a folded leftover group. The picker distinguishes loading, a failed request, an empty catalog and an unmatched filter.
+Refresh rereads the catalog while retaining any previously loaded rows; browsing another root does not scan all workspaces
+again. On disk now and Last commit let a workspace be read live or at its parent revision. Changed-here
 marks identify paths and, for a text file small enough to compare, added/changed lines relative to the integration
 commit. Older backends keep the existing checkout selector. A folder is listed when opened; Show hidden requests a
 separate listing. Go to file uses server-side fuzzy search. Phone layouts drill into one folder at a time. Files and
