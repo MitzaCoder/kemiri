@@ -3979,7 +3979,10 @@ closing the task; the request checklist labels code approval separately. Legacy 
 reviews keep their existing local draft and message behavior.
 
 The unified Compose diff uses compact 12 sp monospace lines with 19 sp line spacing. Long lines wrap
-and unchanged runs fold. It shows plain text first, then colours each complete side with TextMate
+by default and unchanged runs fold. The file header's **Wrap** chip switches to single-line rows with
+one shared sideways scroll position. Only the code moves; line numbers, change signs, row backgrounds,
+and comment controls remain in the viewport. Lazy rows measure their text once and extend the shared
+scroll range as wider lines appear. It shows plain text first, then colours each complete side with TextMate
 in the background so folded and offscreen lines still carry syntax state. Word marks overlay the
 syntax colours. Binary files have no text diff; oversized files show the server's plain patch.
 The wide line-number gutter opens comments without increasing every row's height. Tap a number for
@@ -4004,7 +4007,9 @@ as it opens. The breadcrumb, **Show hidden**, and checkout-scoped **Go to file**
 the project tree up front.
 
 Files are read-only on Android even when direct saves are enabled on the backend. Source uses the same
-compact TextMate line rows as Changes. Markdown opens in native Preview with a Source toggle. Binary
+compact TextMate line rows as Changes and shares its **Wrap** choice. The choice is stored on the
+phone independently of chat code blocks and defaults to wrapping, as in the web code viewer.
+Markdown opens in native Preview with a Source toggle; Wrap applies only to source. Binary
 files show their MIME type; oversized files show their size. Sensitive names require **Show** on each
 visit before the app asks for the text. File-line comments reuse the code review sheets and shared message
 format, with exact quotes and device-local storage scoped to the backend, project, checkout and file.
@@ -7792,8 +7797,8 @@ External settings links build Chat/Home underneath. Old `cache` and `delivery` l
 dialogs and the drawer take precedence. Secret fields
 remain transient and are never serialized. Predictive Back deliberately has no animation.
 
-On Android, Appearance summarizes the device-wide code wrap, task timeline order, image comparison and
-record fold choices. Reset reading choices restores those defaults without changing individual projects' views.
+On Android, Appearance summarizes the separate device-wide chat code and source/diff wrap choices,
+task timeline order, image comparison and record fold choices. Reset reading choices restores those defaults without changing individual projects' views.
 Notifications uses native time pickers that save each valid change, and folds away FCM registration status,
 test notifications and relay setup under Delivery details. Notification presets match the protocol kind sets.
 Automatic memory cleanup uses a switch on computers that advertise `memory-maintenance-enabled`;

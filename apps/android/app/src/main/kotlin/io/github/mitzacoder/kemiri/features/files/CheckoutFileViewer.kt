@@ -44,14 +44,17 @@ import java.util.UUID
         ChangesRead.Loading -> ChangesLoading()
         is ChangesRead.Failed -> ChangesNotice(response.message) { attempt++ }
         is ChangesRead.Ready -> {
+            val file = checkoutFile(response.document)
+            val markdown = language in setOf("markdown", "md", "mdx")
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("$language · ${fileBytes(response.document.size)}", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.labelLarge)
+                Text("$language · ${fileBytes(response.document.size)}", Modifier.weight(1f), color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.labelLarge)
+                if (file is CheckoutFile.Text && !markdown) CodeViewWrapToggle()
                 Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Text("Read-only", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
                 }
             }
-            when (val file = checkoutFile(response.document)) {
+            when (file) {
                 CheckoutFile.Sensitive -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Hidden by default", style = MaterialTheme.typography.titleMedium)
                     Text("This filename may contain sensitive material.", color = Jarvis.colors.fgMuted)
@@ -60,7 +63,7 @@ import java.util.UUID
                 is CheckoutFile.Binary -> ChangesNotice("Binary file · ${file.mime}")
                 is CheckoutFile.TooLarge -> ChangesNotice("Too large to preview · ${fileBytes(file.bytes)}")
                 CheckoutFile.Unavailable -> ChangesNotice("No text preview is available.")
-                is CheckoutFile.Text -> FileSourceReview(context, route, path, file, language in setOf("markdown", "md", "mdx"))
+                is CheckoutFile.Text -> FileSourceReview(context, route, path, file, markdown)
             }
         }
     }
@@ -131,6 +134,7 @@ import java.util.UUID
         if (markdown) Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(!sourceMode, { sourceMode = false; extending = null }, label = { Text("Preview") }, modifier = Modifier.heightIn(min = 48.dp))
             FilterChip(sourceMode, { sourceMode = true }, label = { Text("Source") }, modifier = Modifier.heightIn(min = 48.dp))
+            CodeViewWrapToggle(enabled = sourceMode)
         }
         if (extending != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Tap the last line of the range", Modifier.weight(1f))
@@ -147,11 +151,12 @@ import java.util.UUID
                 }
                 val focus = route.line?.coerceIn(1, lines.size)
                 val scroll = rememberLazyListState(initialFirstVisibleItemIndex = ((focus ?: 1) - 3).coerceAtLeast(0))
-                LazyColumn(state = scroll, contentPadding = PaddingValues(vertical = 8.dp)) {
+                val codeScroll = rememberCodeLineScroll(source)
+                LazyColumn(Modifier.codeListScroll(codeScroll), state = scroll, contentPadding = PaddingValues(vertical = 8.dp)) {
                     itemsIndexed(lines, key = { index, _ -> index }) { index, text ->
                         val number = index + 1
                         ReviewCodeLine(number, text, "Line $number", highlighted.getOrNull(index), pins = pins[number].orEmpty().map { it.index + 1 },
-                            selected = number == (extending?.anchor?.startLine ?: focus), onComment = { comment(number, it) }, onPin = { tray = true })
+                            selected = number == (extending?.anchor?.startLine ?: focus), onComment = { comment(number, it) }, onPin = { tray = true }, codeScroll = codeScroll)
                     }
                 }
             }

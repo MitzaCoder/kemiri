@@ -182,9 +182,10 @@ class HarnessRepository(private val store: DeviceStore, private val authStore: D
     internal suspend fun setTaskViewDesign(id: String) = update { it.copy(taskViewDesignId = id) }
     suspend fun setTheme(palette: ThemePalette, mode: ThemeMode) = update { it.copy(palette = palette, mode = mode) }
     suspend fun resetReadingChoices() = update {
-        it.copy(codeWrap = null, timelineNewestFirst = true, mediaSeparate = false, taskRecordFolds = emptyMap())
+        it.copy(codeWrap = null, codeViewWrap = true, timelineNewestFirst = true, mediaSeparate = false, taskRecordFolds = emptyMap())
     }
     suspend fun setCodeWrap(stored: String) = update { it.copy(codeWrap = stored) }
+    suspend fun setCodeViewWrap(wrap: Boolean) = update { it.copy(codeViewWrap = wrap) }
     suspend fun setTimelineNewestFirst(newestFirst: Boolean) = update { it.copy(timelineNewestFirst = newestFirst) }
     internal suspend fun setTaskRecordFold(row: io.github.mitzacoder.kemiri.features.tasks.TaskRecordRow, expanded: Boolean) = update {
         it.copy(taskRecordFolds = io.github.mitzacoder.kemiri.features.tasks.saveTaskRecordFold(row, expanded, it.taskRecordFolds))

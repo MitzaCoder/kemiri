@@ -13,6 +13,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.*
+import io.github.mitzacoder.kemiri.features.changes.CodeViewWrapChoice
+import io.github.mitzacoder.kemiri.features.changes.LocalCodeViewWrap
 import io.github.mitzacoder.kemiri.features.chat.CodeWrapChoice
 import io.github.mitzacoder.kemiri.features.chat.LocalCodeWrap
 import kotlinx.coroutines.launch
@@ -58,6 +60,7 @@ class MainActivity : ComponentActivity() {
             val theme by repository.collectSettings { it.palette to it.mode }
             val (palette, mode) = theme
             val wrapPreference by repository.collectSettings { it.codeWrap }
+            val codeViewWrapPreference by repository.collectSettings { it.codeViewWrap }
             val dark = when (mode) {
                 ThemeMode.System -> isSystemInDarkTheme()
                 ThemeMode.Light -> false
@@ -71,7 +74,8 @@ class MainActivity : ComponentActivity() {
             HarnessTheme(palette, mode) {
                 val scope = rememberCoroutineScope()
                 val codeWrap = remember(wrapPreference) { CodeWrapChoice(wrapPreference) { stored -> scope.launch { repository.setCodeWrap(stored) } } }
-                CompositionLocalProvider(io.github.mitzacoder.kemiri.features.chat.LocalSharedFiles provides sharedFiles, LocalNotificationCenter provides notifications, LocalProjectMute provides projectMute, LocalCodeWrap provides codeWrap) {
+                val codeViewWrap = remember(codeViewWrapPreference) { CodeViewWrapChoice(codeViewWrapPreference) { wrap -> scope.launch { repository.setCodeViewWrap(wrap) } } }
+                CompositionLocalProvider(LocalCodeViewWrap provides codeViewWrap, io.github.mitzacoder.kemiri.features.chat.LocalSharedFiles provides sharedFiles, LocalNotificationCenter provides notifications, LocalProjectMute provides projectMute, LocalCodeWrap provides codeWrap) {
                     if (mcpCallbackError) androidx.compose.material3.AlertDialog(
                         onDismissRequest = { mcpCallbackError = false },
                         title = { androidx.compose.material3.Text("Sign-in could not return") },

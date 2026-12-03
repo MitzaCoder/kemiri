@@ -50,6 +50,7 @@ internal fun AppearanceSection(repository: HarnessRepository) {
     val workDayStart by repository.collectSettings { it.workDayStart }
     val taskViewDesignId by repository.collectSettings { it.taskViewDesignId }
     val codeWrap by repository.collectSettings { it.codeWrap }
+    val codeViewWrap by repository.collectSettings { it.codeViewWrap }
     val timelineNewestFirst by repository.collectSettings { it.timelineNewestFirst }
     val mediaSeparate by repository.collectSettings { it.mediaSeparate }
     val taskRecordFolds by repository.collectSettings { it.taskRecordFolds }
@@ -114,11 +115,12 @@ internal fun AppearanceSection(repository: HarnessRepository) {
                     }
                 }
             }
-            SettingsRow("Wrap code", hint = when (codeWrap) {
+            SettingsRow("Wrap chat code", hint = when (codeWrap) {
                 "wrap" -> "Wrap lines"
                 "scroll" -> "Scroll sideways"
                 else -> "Use each view's default"
             })
+            SettingsRow("Wrap source and diffs", hint = if (codeViewWrap) "Wrap lines" else "Scroll sideways")
             SettingsRow("Timeline order", hint = if (timelineNewestFirst) "Newest first" else "Oldest first")
             SettingsRow("Before and after images", hint = if (mediaSeparate) "Show separately" else "Compare side by side")
             SettingsRow("Task record folds", hint = if (taskRecordFolds.isEmpty()) "Use each row's default" else "Remember your open and closed rows")

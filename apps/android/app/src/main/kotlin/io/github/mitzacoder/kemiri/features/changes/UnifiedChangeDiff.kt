@@ -80,7 +80,8 @@ private val changeLineHeight = 19.dp
             if (band.folded && band.start in expanded) (band.start until band.endExclusive).map { DiffBand(it, it + 1) } else listOf(band)
         }
     }
-    LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(), contentPadding = PaddingValues(bottom = 12.dp)) {
+    val codeScroll = rememberCodeLineScroll(diff)
+    LazyColumn(Modifier.fillMaxWidth().fillMaxHeight().codeListScroll(codeScroll), contentPadding = PaddingValues(bottom = 12.dp)) {
         item { header() }
         if (diff.approximate) item { ChangesNotice("This diff was simplified because it has too many changes to align on this device.") }
         items(visibleBands, key = { it.start }) { band ->
@@ -92,7 +93,7 @@ private val changeLineHeight = 19.dp
                 val line = diff.lines[band.start]
                 val highlighted = if (line.after != null) after.getOrNull(line.after - 1) else before.getOrNull(line.number - 1)
                 val selected = selection?.let { (if (it.side == "before") line.before else line.after) == it.startLine } == true
-                ChangeDiffLine(line, highlighted, diff.wordMarks[band.start].orEmpty(), pins(line), selected, onComment, onPin, wholeLineComment)
+                ChangeDiffLine(line, highlighted, diff.wordMarks[band.start].orEmpty(), pins(line), selected, onComment, onPin, wholeLineComment, codeScroll)
                 inlineContent(line)
             }
         }
@@ -100,7 +101,7 @@ private val changeLineHeight = 19.dp
 }
 
 @Composable private fun ChangeDiffLine(line: ChangeLine, highlighted: AnnotatedString?, marks: List<IntRange>, pins: List<Int>,
-                                       selected: Boolean, onComment: (ChangeLine, Boolean) -> Unit, onPin: () -> Unit, wholeLineComment: Boolean) {
+                                       selected: Boolean, onComment: (ChangeLine, Boolean) -> Unit, onPin: () -> Unit, wholeLineComment: Boolean, codeScroll: CodeLineScroll?) {
     val colors = Jarvis.colors
     val accent = if (line.unchanged) Color.Transparent else if (line.after == null) colors.danger else colors.success
     val description = "${line.side.replaceFirstChar(Char::titlecase)} line ${line.number}" + when {
@@ -109,13 +110,13 @@ private val changeLineHeight = 19.dp
         else -> ", added"
     }
     ReviewCodeLine(line.number, line.text, description, highlighted, marks, line.sign, accent, pins, selected,
-        onComment = { onComment(line, it) }, onPin = onPin, wholeLineComment = wholeLineComment)
+        onComment = { onComment(line, it) }, onPin = onPin, wholeLineComment = wholeLineComment, codeScroll = codeScroll)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable internal fun ReviewCodeLine(number: Int, text: String, description: String, highlighted: AnnotatedString?,
                                        marks: List<IntRange> = emptyList(), sign: String? = null, accent: Color = Color.Transparent,
-                                       pins: List<Int> = emptyList(), selected: Boolean = false, onComment: (Boolean) -> Unit, onPin: () -> Unit, wholeLineComment: Boolean = false) {
+                                       pins: List<Int> = emptyList(), selected: Boolean = false, onComment: (Boolean) -> Unit, onPin: () -> Unit, wholeLineComment: Boolean = false, codeScroll: CodeLineScroll? = null) {
     val colors = Jarvis.colors
     val primary = MaterialTheme.colorScheme.primary
     val marked = remember(highlighted, text, marks, accent) {
@@ -138,7 +139,8 @@ private val changeLineHeight = 19.dp
             .combinedClickable(onClick = { onComment(false) }, onLongClick = { onComment(!wholeLineComment) }),
             color = colors.fgMuted, style = changeCodeStyle, textAlign = TextAlign.Center)
         if (sign != null) Text(sign, Modifier.alignByBaseline().padding(end = 6.dp).clearAndSetSemantics {}, style = changeCodeStyle, color = accent)
-        Text(marked, Modifier.alignByBaseline().weight(1f).padding(end = 10.dp), style = changeCodeStyle, color = colors.fg)
+        Text(marked, Modifier.alignByBaseline().weight(1f).codeViewport(codeScroll).padding(end = 10.dp),
+            style = changeCodeStyle, color = colors.fg, softWrap = codeScroll == null)
         if (pins.isNotEmpty()) Text(pins.take(2).joinToString(",") + if (pins.size > 2) "…" else "",
             Modifier.alignByBaseline().widthIn(min = 48.dp).clearAndSetSemantics {}.clickable(onClick = onPin),
             color = primary, style = changeCodeStyle, textAlign = TextAlign.Center)
@@ -147,9 +149,10 @@ private val changeLineHeight = 19.dp
 
 @Composable internal fun PlainChangePatch(patch: String?, truncated: Boolean) {
     val lines = remember(patch) { patch?.let(::codeLines).orEmpty() }
-    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 12.dp)) {
+    val codeScroll = rememberCodeLineScroll(lines)
+    LazyColumn(Modifier.fillMaxWidth().codeListScroll(codeScroll), contentPadding = PaddingValues(bottom = 12.dp)) {
         item { ChangesNotice(if (patch == null) "This file is too large. No patch is available." else if (truncated) "This file is too large. Showing a partial plain patch." else "This file is too large. Showing the plain patch.") }
-        itemsIndexed(lines) { _, line -> Text(line, Modifier.fillMaxWidth().padding(horizontal = 12.dp), style = changeCodeStyle) }
+        itemsIndexed(lines) { _, line -> Text(line, Modifier.fillMaxWidth().codeViewport(codeScroll).padding(horizontal = 12.dp), style = changeCodeStyle, softWrap = codeScroll == null) }
     }
 }
 
@@ -162,6 +165,7 @@ private val changeLineHeight = 19.dp
             Text(file.path.substringAfterLast('/'), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             Text("File ${index + 1} of $total · +${file.additions} −${file.deletions}", color = colors.fgMuted, style = MaterialTheme.typography.labelMedium)
         }
+        CodeViewWrapToggle()
         JarvisIconButton(Lucide.ChevronRight, "Next file", next, enabled = index + 1 < total)
     }
 }

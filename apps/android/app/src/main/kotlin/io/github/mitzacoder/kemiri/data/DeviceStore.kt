@@ -50,6 +50,8 @@ data class DeviceSettings(
     val inAppAlerts: InAppAlertSettings = InAppAlertSettings(),
     /** "wrap" or "scroll" once the reader chose with a code block's Wrap toggle, null before (web `aiki.code-wrap.v1`). */
     val codeWrap: String? = null,
+    /** Wrap source and diff lines independently of chat code blocks. */
+    val codeViewWrap: Boolean = true,
     /** One independent open/closed preference per record row, across tasks on this device. */
     val taskRecordFolds: Map<String, Boolean> = emptyMap(),
     /** Task detail design for every project on this device. */
