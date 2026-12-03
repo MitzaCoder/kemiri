@@ -1,6 +1,5 @@
 package io.github.mitzacoder.kemiri.features.changes
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -8,8 +7,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -19,8 +16,6 @@ import io.github.mitzacoder.kemiri.features.files.*
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
-import io.github.mitzacoder.kemiri.ui.components.JarvisIconButton
-import io.github.mitzacoder.kemiri.ui.components.Lucide
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +56,7 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     var status by remember(reviewKey) { mutableStateOf<String?>(null) }
     var sending by remember(reviewKey) { mutableStateOf(false) }
     var tray by rememberSaveable { mutableStateOf(false) }
+    var detailsOpen by rememberSaveable { mutableStateOf(false) }
     var filesOpen by rememberSaveable { mutableStateOf(false) }
     var editor by remember { mutableStateOf<CodeComment?>(null) }
     var extending by remember { mutableStateOf<CodeComment?>(null) }
@@ -182,22 +178,24 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
         }
     }
 
+    val viewTitle = if (workingRoot != null) "Uncommitted changes" else "${taskId.orEmpty()} Changes"
+    val subtitle = if (workingRoot != null) "Uncommitted · $title" else "${taskId.orEmpty()} · ${hash?.take(7) ?: "All commits"}"
+    val hasReview = review.comments.isNotEmpty() || review.overall.isNotBlank() || review.attempt != null
     Scaffold(modifier = modifier, topBar = {
-        Column {
-            TopAppBar(title = { Text("Changes", Modifier.semantics { heading() }) }, navigationIcon = {
-                JarvisIconButton(Lucide.ArrowLeft, if (workingRoot == null) "Back to task" else "Back", onClick = onBack, enabled = !sending)
-            }, actions = {
-                if (connection.supports(PROJECT_FILES)) TextButton(onClick = {
-                    val root = workingRoot ?: CodeRootProject()
-                    context.navigate(Destination.Files(context.route, root = root, taskId = taskId))
-                }, enabled = !sending) { Text("Files") }
-                else TextButton(onClick = { filesOpen = true }, enabled = files.isNotEmpty() && !sending) { Text("Files") }
+        CompactChangesHeader(selected?.path?.substringAfterLast('/') ?: viewTitle, subtitle,
+            if (workingRoot == null) "Back to task" else "Back", onBack, { detailsOpen = true }, { filesOpen = true },
+            files.isNotEmpty(), backEnabled = !sending, actionsEnabled = supported && !sending) { close ->
+            ChangeWrapMenuItem(close)
+            DropdownMenuItem(text = { Text("Review comments") }, onClick = { close(); tray = true })
+            if (workingRoot != null) DropdownMenuItem(text = { Text("Refresh") }, onClick = { close(); extending = null; attempt++ })
+            if (connection.supports(PROJECT_FILES)) DropdownMenuItem(text = { Text("Browse files") }, onClick = {
+                close(); context.navigate(Destination.Files(context.route, root = workingRoot ?: CodeRootProject(), taskId = taskId))
             })
-            Box(Modifier.fillMaxWidth().height(2.dp).background(Jarvis.colors.grad()))
+            DropdownMenuItem(text = { Text("Change details") }, onClick = { close(); detailsOpen = true })
         }
     }, bottomBar = {
-        if (supported) Surface(shadowElevation = 6.dp) {
-            Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp),
+        if (supported && hasReview) Surface(shadowElevation = 4.dp) {
+            Row(Modifier.fillMaxWidth().navigationBarsPadding().height(48.dp).padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { tray = true }, enabled = !sending, modifier = Modifier.heightIn(min = 48.dp)) { Text(reviewCommentCount(review.comments.size)) }
                 Button(onClick = { tray = true }, enabled = review.comments.isNotEmpty() && !sending, modifier = Modifier.heightIn(min = 48.dp)) { Text("Send") }
@@ -205,36 +203,17 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                if (workingRoot != null) {
-                    Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    Text("Uncommitted changes", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                    workingChangeMetadata(listing).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted) }
-                    TextButton({ extending = null; attempt++ }, enabled = !sending, modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh") }
-                } else {
-                    Text(taskId.orEmpty(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-                    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (taskList != null && listing != null) {
-                        val commits = taskList.commits.size
-                        Text("$commits ${if (commits == 1) "commit" else "commits"} · ${counts.label()}${if (listing.truncated) " · partial" else ""}",
-                            color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                if (picker != null && taskList.commits.isNotEmpty()) ChangeCommitMenu(taskList, picker, sending) {
-                    chosenCommit = it; chosenPath = null; extending = null
-                }
-                picker?.reason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted) }
-            }
-            HorizontalDivider()
+            if (listing?.truncated == true) Text("Partial file list", Modifier.padding(horizontal = 12.dp), color = Jarvis.colors.fgMuted)
+            picker?.reason?.let { Text(it, Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted) }
             when {
                 !supported -> ChangesNotice(if (connection.hello == null) "Waiting for this backend…" else "Changes are not available on this backend.")
                 listRead is ChangesRead.Failed -> ChangesNotice((listRead as ChangesRead.Failed).message) { attempt++ }
                 listing == null -> ChangesLoading()
                 selected == null -> ChangesNotice("No changed files in this selection.")
                 else -> {
-                    ChangeFileBar(selected, index, files.size, { filesOpen = true }, { select(files[index - 1].path) }, { select(files[index + 1].path) })
-                    HorizontalDivider()
-                    if (selected.previousPath != null) Text("Renamed from ${selected.previousPath}", Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                    ChangeFileNavigation(selected, index, files.size, { select(files[index - 1].path) }, { select(files[index + 1].path) },
+                        if (workingRoot == null) viewedKeys[selected.path] in viewed else selected.path in workingViewed,
+                        { setViewed(selected.path, it) }, enabled = !sending)
                     if (extending != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Tap the last line of the range", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                         TextButton(onClick = { extending = null }) { Text("Cancel") }
@@ -255,6 +234,23 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
                 }
             }
         }
+    }
+    if (detailsOpen && supported) ChangeDetailsSheet({ detailsOpen = false }) {
+        Text(viewTitle, style = MaterialTheme.typography.titleMedium)
+        Text(title, style = MaterialTheme.typography.titleSmall)
+        if (workingRoot != null) {
+            workingChangeMetadata(listing).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted) }
+            TextButton({ detailsOpen = false; extending = null; attempt++ }, enabled = !sending) { Text("Refresh") }
+        } else if (taskList != null && listing != null) {
+            val commits = taskList.commits.size
+            Text("$commits ${if (commits == 1) "commit" else "commits"} · ${counts.label()}${if (listing.truncated) " · partial" else ""}",
+                color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
+        }
+        if (picker != null && taskList.commits.isNotEmpty()) ChangeCommitMenu(taskList, picker, sending) {
+            chosenCommit = it; chosenPath = null; extending = null; detailsOpen = false
+        }
+        selected?.let { HorizontalDivider(); ChangeFileFacts(it) }
+        Text("Tap a line number to comment. Long-press to start a range.", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
     }
     if (filesOpen && supported) ChangeFilesSheet(files, selected?.path, { path -> if (workingRoot == null) viewedKeys[path] in viewed else path in workingViewed }, ::setViewed, ::select) { filesOpen = false }
     val comment = editor

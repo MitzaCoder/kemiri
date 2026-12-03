@@ -3,9 +3,6 @@ package io.github.mitzacoder.kemiri.features.changes
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
-import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -13,7 +10,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 internal class CodeViewWrapChoice(val wraps: Boolean, private val choose: (Boolean) -> Unit) {
@@ -21,12 +17,6 @@ internal class CodeViewWrapChoice(val wraps: Boolean, private val choose: (Boole
 }
 
 internal val LocalCodeViewWrap = compositionLocalOf { CodeViewWrapChoice(true) {} }
-
-@Composable internal fun CodeViewWrapToggle(enabled: Boolean = true) {
-    val choice = LocalCodeViewWrap.current
-    FilterChip(choice.wraps, choice::toggle, label = { Text("Wrap") }, enabled = enabled,
-        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp))
-}
 
 /** One horizontal position for a lazy code list. Only composed rows contribute their measured overflow.
  * Keep the largest extent encountered so scrolling past a short row never snaps the position back. */

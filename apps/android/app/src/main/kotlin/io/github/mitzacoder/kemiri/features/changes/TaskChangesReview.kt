@@ -1,27 +1,18 @@
 package io.github.mitzacoder.kemiri.features.changes
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.request
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
-import io.github.mitzacoder.kemiri.ui.components.JarvisIconButton
-import io.github.mitzacoder.kemiri.ui.components.Lucide
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -47,6 +38,7 @@ import java.util.UUID
     var editor by remember { mutableStateOf<TaskCodeReviewCommentDraft?>(null) }
     var editingIndex by remember { mutableStateOf<Int?>(null) }
     var tray by rememberSaveable { mutableStateOf(false) }
+    var detailsOpen by rememberSaveable { mutableStateOf(false) }
     var filesOpen by rememberSaveable { mutableStateOf(false) }
     var timeline by rememberSaveable { mutableStateOf(false) }
     var sinceReview by rememberSaveable { mutableStateOf(false) }
@@ -171,49 +163,51 @@ import java.util.UUID
     }
     fun select(row: TaskReviewFile) { selectedKey = row.key; wantedPath = row.file.path; filesOpen = false }
     BackHandler(busy || pendingDraft != null) { /* Don't leave an unconfirmed draft write behind. */ }
+    val lastVerdict = lastReview?.codeReview?.let { last ->
+        if (last.verdict == "approve" && !sameReviewedVersions(last.versions, versions)) "Approved earlier" else verdictLabel(last.verdict)
+    }
+    val comparisonLabel = historyComparison?.title ?: if (sinceReview) "Since my review" else "All files"
+    val hasDraft = draft.comments.isNotEmpty() || draft.overall.isNotBlank() || draft.verdict != "comment"
+    val draftCount = "${draft.comments.size} draft${if (draft.comments.size == 1) "" else "s"}"
     Scaffold(modifier, topBar = {
-        Column {
-            TopAppBar(title = { Text("${route.taskId} Changes") }, navigationIcon = { JarvisIconButton(Lucide.ArrowLeft, "Back to task", back, enabled = !busy && pendingDraft == null) },
-                actions = { TextButton({ filesOpen = true }, enabled = files.isNotEmpty()) { Text("Files ${if (index < 0) 0 else index + 1}/${files.size}") } })
-            Box(Modifier.fillMaxWidth().height(2.dp).background(Jarvis.colors.grad()))
+        CompactChangesHeader(selected?.file?.path?.substringAfterLast('/') ?: "${route.taskId} Changes",
+            listOfNotNull(comparisonLabel, route.taskId, if (selected?.file?.perCommit == true) "Per commit" else null, lastVerdict).joinToString(" · "), "Back to task", back,
+            { detailsOpen = true }, { filesOpen = true }, files.isNotEmpty(), backEnabled = !busy && pendingDraft == null) { close ->
+            ChangeWrapMenuItem(close)
+            DropdownMenuItem(text = { Text(if (hasDraft) "Review comments · $draftCount" else "Review comments") },
+                enabled = review != null && listing != null && !busy, onClick = { close(); tray = true })
+            DropdownMenuItem(text = { Text("Timeline") }, onClick = { close(); timeline = true })
+            DropdownMenuItem(text = { Text("Change details") }, onClick = { close(); detailsOpen = true })
         }
     }, bottomBar = {
-        Surface(shadowElevation = 6.dp) {
-            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ tray = true }, modifier = Modifier.weight(1f), enabled = review != null && !busy) { Text("${draft.comments.size} draft${if (draft.comments.size == 1) "" else "s"}") }
-                    FilterChip(draft.verdict == "request-changes", { save(draft.copy(verdict = "request-changes")) { tray = true } }, { Text("Request changes") }, enabled = ready && versions.isNotEmpty())
-                    FilterChip(draft.verdict == "approve", { save(draft.copy(verdict = "approve")) { tray = true } }, { Text("Approve") }, enabled = ready && versions.isNotEmpty())
+        Surface(shadowElevation = 4.dp) {
+            Row(Modifier.fillMaxWidth().navigationBarsPadding().height(48.dp).padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                FilterChip(draft.verdict == "request-changes", { save(draft.copy(verdict = "request-changes")) { tray = true } },
+                    { Text("Request changes", maxLines = 1) }, enabled = ready && versions.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp))
+                FilterChip(draft.verdict == "approve", { save(draft.copy(verdict = "approve")) { tray = true } },
+                    { Text("Approve", maxLines = 1) }, enabled = ready && versions.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp))
+                if (hasDraft) TextButton({ tray = true }, enabled = ready, modifier = Modifier.heightIn(min = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Send review", maxLines = 1)
+                        if (draft.comments.isNotEmpty()) Text(draftCount, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
-                Button({ tray = true }, Modifier.fillMaxWidth(), enabled = ready) { Text("Send review") }
             }
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                Text(route.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(changes.groupingBy { it.state }.eachCount().entries.joinToString(" · ", prefix = "${changes.size} ${if (changes.size == 1) "change" else "changes"}" + if (changes.isNotEmpty()) " · " else "") { "${it.value} ${changeStateLabel(it.key).lowercase()}" }, color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    FilterChip(sinceReview, { sinceReview = true; historyComparison = null; selectedKey = null; wantedPath = null }, { Text("Since my review") }, enabled = lastReview != null)
-                    FilterChip(!comparing, { sinceReview = false; historyComparison = null; selectedKey = null; wantedPath = null }, { Text("All files") })
-                    TextButton({ timeline = true }) { Text("Timeline") }
-                }
-                if (historyComparison != null) Text(historyComparison!!.title, style = MaterialTheme.typography.labelMedium)
-                if (sinceReview && previous.any { old -> versions.none { it.changeKey == old.changeKey } }) Text("Some previously reviewed changes are no longer active.", color = Jarvis.colors.fgMuted)
-                if (listing?.truncated == true) Text("Partial file list", color = Jarvis.colors.fgMuted)
-                if (lastReview?.codeReview != null) {
-                    val last = lastReview.codeReview
-                    Text(if (last.verdict == "approve" && !sameReviewedVersions(last.versions, versions)) "Approved earlier" else verdictLabel(last.verdict), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
-                }
-                if (problem != null && (!tray || review == null) && editor == null) {
-                    Text(problem!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    Row {
-                        if (pendingDraft != null) TextButton({ save(pendingDraft!!) }, enabled = !busy) { Text("Retry save") }
-                        TextButton({ pendingDraft = null; problem = null; attempt++ }, enabled = !busy) { Text(if (pendingDraft != null) "Discard and reload" else "Reload") }
-                    }
+            if (sinceReview && previous.any { old -> versions.none { it.changeKey == old.changeKey } })
+                Text("Some previously reviewed changes are no longer active.", Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = Jarvis.colors.fgMuted)
+            if (listing?.truncated == true) Text("Partial file list", Modifier.padding(horizontal = 12.dp), color = Jarvis.colors.fgMuted)
+            if (problem != null && (!tray || review == null) && editor == null) {
+                Text(problem!!, Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Row {
+                    if (pendingDraft != null) TextButton({ save(pendingDraft!!) }, enabled = !busy) { Text("Retry save") }
+                    TextButton({ pendingDraft = null; problem = null; attempt++ }, enabled = !busy) { Text(if (pendingDraft != null) "Discard and reload" else "Reload") }
                 }
             }
-            HorizontalDivider()
             when {
                 listingRead is ChangesRead.Failed -> ChangesNotice((listingRead as ChangesRead.Failed).message) { attempt++ }
                 listing == null -> ChangesLoading()
@@ -221,18 +215,8 @@ import java.util.UUID
                 comparing && comparisonsRead is ChangesRead.Loading -> ChangesLoading()
                 selected == null -> ChangesNotice(if (sinceReview) "No files changed since the last review." else "No changed files in this selection.")
                 else -> {
-                    Text(selected.file.partIds.orEmpty().joinToString(" · ", transform = ::partTitle).ifEmpty { "On the task itself" } +
-                        if (selected.file.perCommit == true) " · Per commit" else "", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.labelMedium)
-                    ChangeFileBar(selected.file, index, files.size, { filesOpen = true }, { select(files[index - 1]) }, { select(files[index + 1]) })
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Long-press a line to comment", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgMuted, modifier = Modifier.weight(1f))
-                        val mark = selected.mark
-                        if (mark != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable(enabled = ready) { viewed(selected, mark !in review?.viewed.orEmpty()) }) {
-                            Checkbox(mark in review?.viewed.orEmpty(), { viewed(selected, it) }, enabled = ready)
-                            Text("Viewed", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                    HorizontalDivider()
+                    ChangeFileNavigation(selected.file, index, files.size, { select(files[index - 1]) }, { select(files[index + 1]) },
+                        selected.mark?.let { it in review?.viewed.orEmpty() }, { viewed(selected, it) }, enabled = !busy && pendingDraft == null, viewedEnabled = ready)
                     when {
                         fileRead is ChangesRead.Failed -> ChangesNotice((fileRead as ChangesRead.Failed).message) { attempt++ }
                         response == null -> ChangesLoading()
@@ -273,6 +257,27 @@ import java.util.UUID
                 }
             }
         }
+    }
+    if (detailsOpen) ChangeDetailsSheet({ detailsOpen = false }) {
+        Text("${route.taskId} · ${route.title}", style = MaterialTheme.typography.titleMedium)
+        Text(changes.groupingBy { it.state }.eachCount().entries.joinToString(" · ", prefix = "${changes.size} ${if (changes.size == 1) "change" else "changes"}" + if (changes.isNotEmpty()) " · " else "") { "${it.value} ${changeStateLabel(it.key).lowercase()}" }, color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
+        lastVerdict?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) }
+        Text("Looking at", style = MaterialTheme.typography.labelLarge, color = Jarvis.colors.fgMuted)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(sinceReview, { sinceReview = true; historyComparison = null; selectedKey = null; wantedPath = null; detailsOpen = false },
+                { Text("Since my review") }, enabled = lastReview != null, modifier = Modifier.heightIn(min = 48.dp))
+            FilterChip(!comparing, { sinceReview = false; historyComparison = null; selectedKey = null; wantedPath = null; detailsOpen = false },
+                { Text("All files") }, modifier = Modifier.heightIn(min = 48.dp))
+        }
+        historyComparison?.let { Text(it.title, style = MaterialTheme.typography.labelMedium) }
+        TextButton({ detailsOpen = false; timeline = true }) { Text("Timeline") }
+        selected?.let { row ->
+            HorizontalDivider()
+            ChangeFileFacts(row.file)
+            Text(row.file.partIds.orEmpty().joinToString(" · ", transform = ::partTitle).ifEmpty { "On the task itself" } +
+                if (row.file.perCommit == true) " · Per commit" else "", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.labelMedium)
+        }
+        Text("Long-press a line to comment", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
     }
     if (filesOpen) TaskReviewFilesSheet(files, review?.viewed.orEmpty(), changes, parts, ::partTitle, ready, ::viewed, ::select, { filesOpen = false })
     if (timeline) TaskReviewTimeline(changes, review?.reviews.orEmpty(), timelineEntries, { comparison -> historyComparison = comparison; sinceReview = false; selectedKey = null; wantedPath = null; timeline = false }, { timeline = false })

@@ -26,8 +26,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mitzacoder.kemiri.features.chat.ChatHighlighter
 import io.github.mitzacoder.kemiri.protocol.ChangedFile
-import io.github.mitzacoder.kemiri.ui.components.JarvisIconButton
-import io.github.mitzacoder.kemiri.ui.components.Lucide
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 
 internal val changeCodeStyle: TextStyle
@@ -154,20 +152,6 @@ private val changeLineHeight = 19.dp
     LazyColumn(Modifier.fillMaxWidth().codeListScroll(codeScroll), contentPadding = PaddingValues(bottom = 12.dp)) {
         item { ChangesNotice(if (patch == null) "This file is too large. No patch is available." else if (truncated) "This file is too large. Showing a partial plain patch." else "This file is too large. Showing the plain patch.") }
         itemsIndexed(lines) { _, line -> Text(line, Modifier.fillMaxWidth().codeViewport(codeScroll).padding(horizontal = 12.dp), style = changeCodeStyle, softWrap = codeScroll == null) }
-    }
-}
-
-@Composable internal fun ChangeFileBar(file: ChangedFile, index: Int, total: Int, onFiles: () -> Unit, previous: () -> Unit, next: () -> Unit) {
-    val colors = Jarvis.colors
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        JarvisIconButton(Lucide.ArrowLeft, "Previous file", previous, enabled = index > 0)
-        Column(Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "Open changed files", onClick = onFiles)
-            .heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 5.dp), verticalArrangement = Arrangement.Center) {
-            Text(file.path.substringAfterLast('/'), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-            Text("File ${index + 1} of $total · +${file.additions} −${file.deletions}", color = colors.fgMuted, style = MaterialTheme.typography.labelMedium)
-        }
-        CodeViewWrapToggle()
-        JarvisIconButton(Lucide.ChevronRight, "Next file", next, enabled = index + 1 < total)
     }
 }
 

@@ -3979,7 +3979,7 @@ closing the task; the request checklist labels code approval separately. Legacy 
 reviews keep their existing local draft and message behavior.
 
 The unified Compose diff uses compact 12 sp monospace lines with 19 sp line spacing. Long lines wrap
-by default and unchanged runs fold. The file header's **Wrap** chip switches to single-line rows with
+by default and unchanged runs fold. The header more menu's **Wrap lines** choice switches to single-line rows with
 one shared sideways scroll position. Only the code moves; line numbers, change signs, row backgrounds,
 and comment controls remain in the viewport. Lazy rows measure their text once and extend the shared
 scroll range as wider lines appear. It shows plain text first, then colours each complete side with TextMate
@@ -3998,7 +3998,8 @@ On a backend advertising `project-files`, **Files** in the project header or the
 an Android back-stack destination. A successful chat read also links to its checkout-relative path and
 starting line. A fixed 56 dp header names the file or folder and shows the source, checkout state dot and
 parent folder. Tap the title to open one details sheet with the checkout-relative path (tappable parent
-crumbs), file type, size and read-only facts. On `code-sources` backends, the **Looking at** list in that
+crumbs aligned with the consistent section headings), file type, size and read-only facts. On
+`code-sources` backends, the **Looking at** list in that
 sheet shows the project, active and finished workspaces, background jobs, branches, and folded leftover
 sources. Each row carries available task/step, ahead/behind, uncommitted and scan-time facts. Refresh
 reads the catalog, and Open a revision resolves a branch, commit or change ID through the backend.
@@ -4019,10 +4020,22 @@ files show their MIME type; oversized files show their size. Sensitive names req
 visit before the app asks for the text. File-line comments reuse the code review sheets and shared message
 format, with exact quotes and device-local storage scoped to the backend, project, checkout and file.
 
-When `project-changes-working` is also advertised, **Uncommitted changes** opens the same unified
-Changes view for that root. The header shows `against <short hash> · as of <local time>`, using the
-device’s 12/24-hour preference. Refresh rereads the checkout without writing or snapshotting it.
-Viewed marks for working changes reset on refresh.
+The task Changes and legacy commit/working diff screens use the same fixed 56 dp header. The title names
+the selected file and the subtitle identifies the task/comparison or working checkout. Tap the title for
+change details: task title, change states, last verdict, **Since my review** / **All files**, timeline,
+contributing part, per-commit facts and full paths. The legacy commit picker remains in that sheet. A
+magnifier opens the grouped changed-file list; a 48 dp row holds previous/next, file counts and Viewed.
+The more menu holds **Wrap lines**, **Review comments**, and context actions. The task review keeps
+**Request changes** and **Approve** visible in a 48 dp footer even without comments, because either can
+be a complete review; **Send review** and draft count join that row when there is content or a verdict.
+Partial lists, inactive reviewed changes and unconfirmed draft errors remain visible instead of being
+hidden in the sheet. Legacy reviews hide the footer until a saved comment or other draft content exists.
+
+When `project-changes-working` is also advertised, **Uncommitted changes** opens the unified Changes
+view for that root. Its title sheet shows `against <short hash> · as of <local time>`, using the device’s
+12/24-hour preference. Refresh in the sheet or more menu rereads the checkout without writing or
+snapshotting it. **Browse files** in the menu opens the checkout. Viewed marks for working changes reset
+on refresh.
 
 ### Project deployment feeds (T125, stage 5 of T120)
 

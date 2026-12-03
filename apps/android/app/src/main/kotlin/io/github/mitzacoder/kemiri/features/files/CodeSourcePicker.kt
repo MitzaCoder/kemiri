@@ -47,8 +47,8 @@ internal fun sourceFacts(source: CodeSource, integration: CodeRoot?): String = l
         LazyColumn(Modifier.fillMaxWidth().imePadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item { details() }
             item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Looking at", style = MaterialTheme.typography.titleLarge)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text("Looking at", style = MaterialTheme.typography.labelLarge, color = Jarvis.colors.fgMuted)
                     TextButton(refresh) { Text("Refresh") }
                 }
                 Text("Choose a checkout or a read-only revision.", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)

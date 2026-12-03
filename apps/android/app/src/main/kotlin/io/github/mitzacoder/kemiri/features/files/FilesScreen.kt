@@ -162,7 +162,7 @@ import kotlinx.coroutines.delay
         if (sourcesSupported) CodeSourcePicker(context, catalog, route.diskRoot ?: route.root, { sourceAttempt++ }, { rootMenu = false }, details, selectedActions, choose)
         else ModalBottomSheet({ rootMenu = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
-                item { details(); Text("Looking at", style = MaterialTheme.typography.titleLarge) }
+                item { details(); Text("Looking at", style = MaterialTheme.typography.labelLarge, color = Jarvis.colors.fgMuted) }
                 items(choices) { choice ->
                     CheckoutRow(choice.label, if (choice.root == route.root) "Selected" else "Checkout", choice.label) { choose(choice.root) }
                     if (choice.root == route.root) selectedActions()
@@ -178,15 +178,18 @@ import kotlinx.coroutines.delay
 }
 
 @Composable private fun FileBreadcrumb(folder: String, path: String?, browse: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for ((index, crumb) in checkoutBreadcrumb(folder).withIndex()) {
             if (index > 0) Text("/", color = Jarvis.colors.fgMuted)
-            if (path == null && crumb.second == folder) Text(crumb.first, Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleSmall)
-            else TextButton({ browse(crumb.second) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(crumb.first) }
+            if (path == null && crumb.second == folder) Text(crumb.first, style = MaterialTheme.typography.titleSmall)
+            else Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .clickable(role = Role.Button, onClickLabel = "Open folder") { browse(crumb.second) }, contentAlignment = Alignment.CenterStart) {
+                Text(crumb.first, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+            }
         }
         if (path != null) {
             Text("/", color = Jarvis.colors.fgMuted)
-            Text(path.substringAfterLast('/'), Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleSmall)
+            Text(path.substringAfterLast('/'), style = MaterialTheme.typography.titleSmall)
         }
     }
 }
