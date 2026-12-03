@@ -1,117 +1,235 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="working" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri working mascot"><style>
-/* Shared mascot motion. All distances and pivots use the SVG master's 1024-unit coordinates. */
-.mascot-motion { --mascot-bob: -12px; --mascot-hop: -42px; --mascot-sway: 4.5deg; overflow: visible; }
-.mascot-motion[data-size="small"] { --mascot-bob: -7px; --mascot-hop: -30px; --mascot-sway: 3deg; }
+/* Generated from assets/brand/mascot-states.ts. Do not edit. */
+.mascot-motion { overflow: visible; }
 .mascot-pose { transform-origin: 512px 850px; }
 .mascot-leaf { transform-origin: 523px 380px; }
 .mascot-eye-left { transform-origin: 422px 592px; }
 .mascot-eye-right { transform-origin: 602px 592px; }
 .mascot-mouth { transform-origin: 512px 645px; }
 .mascot-sleep-z { opacity: 0; }
-.mascot-motion[data-state="sleeping"] { opacity: .72; }
-.mascot-motion[data-state="sleeping"] .mascot-eye { transform: scaleY(.1); }
-.mascot-motion[data-state="sleeping"] .mascot-leaf { transform: rotate(11deg); }
-.mascot-motion[data-state="sleeping"] .mascot-mouth { transform: scale(.55); }
-.mascot-motion[data-state="failed"] .mascot-pose { transform: rotate(-9deg); }
-.mascot-motion[data-state="failed"] .mascot-eye { transform: scaleY(.45); }
-.mascot-motion[data-state="failed"] .mascot-leaf { transform: rotate(17deg); }
-.mascot-motion[data-state="failed"] .mascot-mouth { transform: scaleY(-1); }
-.mascot-motion[data-state="sleeping"] .mascot-pose { animation: kemiri-sleep 6s ease-in-out infinite; }
-.mascot-motion[data-state="sleeping"] .mascot-sleep-z { animation: kemiri-sleep-z 6s ease-in-out infinite; }
 .mascot-motion[data-sleep-z="false"] .mascot-sleep-z { display: none; }
-.mascot-motion[data-state="failed"][data-play] .mascot-pose { animation: kemiri-shake .5s ease-in-out both; }
 .mascot-motion[data-state="working"] .mascot-pose { animation: kemiri-breathe 3s ease-in-out infinite; }
+.mascot-motion[data-state="working"][data-size="small"] .mascot-pose { animation: kemiri-breathe-small 3s ease-in-out infinite; }
 .mascot-motion[data-state="working"] .mascot-leaf { animation: kemiri-sway 3s ease-in-out infinite; }
+.mascot-motion[data-state="working"][data-size="small"] .mascot-leaf { animation: kemiri-sway-small 3s ease-in-out infinite; }
 .mascot-motion[data-state="working"] .mascot-eye { animation: kemiri-working-blink 6s ease-in-out infinite; }
-.mascot-motion[data-state="done"][data-play] .mascot-pose { animation: kemiri-hop 1.3s ease-in-out both; }
-.mascot-motion[data-state="done"][data-play] .mascot-leaf { animation: kemiri-flutter 1.3s ease-in-out both; }
 .mascot-motion[data-state="thinking"] .mascot-eyes-gaze { animation: kemiri-look 3.5s ease-in-out infinite; }
 .mascot-motion[data-state="thinking"] .mascot-eye { animation: kemiri-thinking-blink 3.5s ease-in-out infinite; }
 .mascot-motion[data-state="thinking"] .mascot-leaf { animation: kemiri-twitch 3.5s ease-in-out infinite; }
+.mascot-motion[data-state="sleeping"] .mascot-pose { opacity: .72; }
+.mascot-motion[data-state="sleeping"] .mascot-leaf { transform: rotate(11deg); }
+.mascot-motion[data-state="sleeping"] .mascot-eye { transform: scaleY(.1); }
+.mascot-motion[data-state="sleeping"] .mascot-mouth { transform: scale(.55,.55); }
+.mascot-motion[data-state="sleeping"] .mascot-pose { animation: kemiri-sleep 6s ease-in-out infinite; }
+.mascot-motion[data-state="sleeping"] .mascot-sleep-z { animation: kemiri-sleep-z 6s ease-in-out infinite, kemiri-sleep-z-travel 6s ease-in-out infinite; }
+.mascot-motion[data-state="failed"] .mascot-pose { transform: translateY(0px) rotate(-9deg) scale(1,1); }
+.mascot-motion[data-state="failed"] .mascot-leaf { transform: rotate(17deg); }
+.mascot-motion[data-state="failed"] .mascot-eye { transform: scaleY(.45); }
+.mascot-motion[data-state="failed"] .mascot-mouth { transform: scaleY(-1); }
+.mascot-motion[data-state="failed"][data-play] .mascot-pose { animation: kemiri-shake .5s ease-in-out both; }
+.mascot-motion[data-state="done"][data-play] .mascot-pose { animation: kemiri-hop 1.3s ease-in-out both; }
+.mascot-motion[data-state="done"][data-size="small"][data-play] .mascot-pose { animation: kemiri-hop-small 1.3s ease-in-out both; }
+.mascot-motion[data-state="done"][data-play] .mascot-leaf { animation: kemiri-flutter 1.3s ease-in-out both; }
+.mascot-motion[data-state="task-working"] .mascot-pose { animation: kemiri-breathe 3s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"][data-size="small"] .mascot-pose { animation: kemiri-breathe-small 3s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"] .mascot-leaf { animation: kemiri-sway 3s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"][data-size="small"] .mascot-leaf { animation: kemiri-sway-small 3s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"] .mascot-eye { animation: kemiri-working-blink 6s ease-in-out infinite; }
+.mascot-motion[data-state="task-clarifying"] .mascot-eyes-gaze { transform: translate(-12px,-10px); }
+.mascot-motion[data-state="task-clarifying"] .mascot-mouth { transform: scale(.6,.45); }
+.mascot-motion[data-state="task-clarifying"] .mascot-eyes-gaze { animation: kemiri-clarifying-look 3.5s ease-in-out infinite; }
+.mascot-motion[data-state="task-clarifying"] .mascot-eye { animation: kemiri-thinking-blink 3.5s ease-in-out infinite; }
+.mascot-motion[data-state="task-answer_needed"] .mascot-pose { transform: translateY(0px) rotate(6deg) scale(1,1); }
+.mascot-motion[data-state="task-answer_needed"] .mascot-leaf { transform: rotate(-11deg); }
+.mascot-motion[data-state="task-answer_needed"] .mascot-eye { transform: scale(1.15,1.15); }
+.mascot-motion[data-state="task-answer_needed"] .mascot-mouth { transform: scale(.5,.8); }
+.mascot-motion[data-state="task-answer_needed"] .mascot-pose { animation: kemiri-ask 4.5s ease-in-out infinite; }
+.mascot-motion[data-state="task-answer_needed"] .mascot-leaf { animation: kemiri-wave 4.5s ease-in-out infinite; }
+.mascot-motion[data-state="task-steps_needed"] .mascot-leaf { transform: rotate(-8deg); }
+.mascot-motion[data-state="task-steps_needed"] .mascot-eyes-gaze { transform: translate(9px,7px); }
+.mascot-motion[data-state="task-steps_needed"] .mascot-pose { animation: kemiri-nod 5s ease-in-out infinite; }
+.mascot-motion[data-state="task-review"] .mascot-leaf { transform: rotate(-6deg); }
+.mascot-motion[data-state="task-review"] .mascot-eyes-gaze { transform: translate(0px,-10px); }
+.mascot-motion[data-state="task-review"] .mascot-mouth { transform: scale(1.22,1.22); }
+.mascot-motion[data-state="task-review"][data-play] .mascot-pose { animation: kemiri-hop 1.3s ease-in-out both; }
+.mascot-motion[data-state="task-review"][data-size="small"][data-play] .mascot-pose { animation: kemiri-hop-small 1.3s ease-in-out both; }
+.mascot-motion[data-state="task-failed"] .mascot-pose { transform: translateY(0px) rotate(-9deg) scale(1,1); }
+.mascot-motion[data-state="task-failed"] .mascot-leaf { transform: rotate(17deg); }
+.mascot-motion[data-state="task-failed"] .mascot-eye { transform: scaleY(.45); }
+.mascot-motion[data-state="task-failed"] .mascot-mouth { transform: scaleY(-1); }
+.mascot-motion[data-state="task-failed"][data-play] .mascot-pose { animation: kemiri-shake .5s ease-in-out both; }
+.mascot-motion[data-state="task-paused"] .mascot-pose { filter: saturate(0.5); }
+.mascot-motion[data-state="task-paused"] .mascot-eye { transform: scaleY(.42); }
+.mascot-motion[data-state="task-paused"] .mascot-mouth { transform: scale(.8,.28); }
+.mascot-motion[data-state="task-blocked_by_task"] .mascot-pose { filter: saturate(0.5); }
+.mascot-motion[data-state="task-blocked_by_task"] .mascot-leaf { transform: rotate(9deg); }
+.mascot-motion[data-state="task-blocked_by_task"] .mascot-eyes-gaze { transform: translate(-14px,0px); }
+.mascot-motion[data-state="task-blocked_by_task"] .mascot-mouth { transform: scale(.8,.28); }
+.mascot-motion[data-state="task-waiting_outside"] .mascot-pose { filter: saturate(0.5); }
+.mascot-motion[data-state="task-waiting_outside"] .mascot-eyes-gaze { transform: translate(12px,-12px); }
+.mascot-motion[data-state="task-waiting_outside"] .mascot-mouth { transform: scale(.7,.6); }
+.mascot-motion[data-state="task-waiting_outside"] .mascot-eye { animation: kemiri-working-blink 6s ease-in-out infinite; }
+.mascot-motion[data-state="task-later"] .mascot-pose { opacity: .72; }
+.mascot-motion[data-state="task-later"] .mascot-leaf { transform: rotate(11deg); }
+.mascot-motion[data-state="task-later"] .mascot-eye { transform: scaleY(.1); }
+.mascot-motion[data-state="task-later"] .mascot-mouth { transform: scale(.55,.55); }
+.mascot-motion[data-state="task-later"] .mascot-pose { animation: kemiri-sleep 6s ease-in-out infinite; }
+.mascot-motion[data-state="task-later"] .mascot-sleep-z { animation: kemiri-sleep-z 6s ease-in-out infinite, kemiri-sleep-z-travel 6s ease-in-out infinite; }
+.mascot-motion[data-state="task-done"][data-play] .mascot-pose { animation: kemiri-hop 1.3s ease-in-out both; }
+.mascot-motion[data-state="task-done"][data-size="small"][data-play] .mascot-pose { animation: kemiri-hop-small 1.3s ease-in-out both; }
+.mascot-motion[data-state="task-done"][data-play] .mascot-leaf { animation: kemiri-flutter 1.3s ease-in-out both; }
+.mascot-motion[data-state="task-dropped"] .mascot-pose { opacity: .6; }
+.mascot-motion[data-state="task-dropped"] .mascot-outline { opacity: .6; }
 @keyframes kemiri-breathe {
-  0%,100% { transform: translateY(0) scale(1); }
-  50% { transform: translateY(var(--mascot-bob)) scale(.985,1.02); }
+  0% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  50% { transform: translateY(-12px) rotate(0deg) scale(.985,1.02); }
+  100% { transform: translateY(0px) rotate(0deg) scale(1,1); }
 }
-/* The pose peaks at 50%; the leaf follows at 60%, then returns without a seam. */
+@keyframes kemiri-breathe-small {
+  0% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  50% { transform: translateY(-7px) rotate(0deg) scale(.985,1.02); }
+  100% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+}
 @keyframes kemiri-sway {
-  0%,100% { transform: rotate(0deg); }
-  30% { transform: rotate(calc(-1 * var(--mascot-sway))); }
-  60% { transform: rotate(var(--mascot-sway)); }
+  0% { transform: rotate(0deg); }
+  30% { transform: rotate(-4.5deg); }
+  60% { transform: rotate(4.5deg); }
+  100% { transform: rotate(0deg); }
 }
-/* One 180 ms blink per two breathing loops. */
+@keyframes kemiri-sway-small {
+  0% { transform: rotate(0deg); }
+  30% { transform: rotate(-3deg); }
+  60% { transform: rotate(3deg); }
+  100% { transform: rotate(0deg); }
+}
 @keyframes kemiri-working-blink {
-  0%,91%,94%,100% { transform: scaleY(1); }
+  0% { transform: scaleY(1); }
+  91% { transform: scaleY(1); }
   92.5% { transform: scaleY(.08); }
+  94% { transform: scaleY(1); }
+  100% { transform: scaleY(1); }
+}
+@keyframes kemiri-look {
+  0% { transform: translate(0px,0px); }
+  3% { transform: translate(0px,0px); }
+  9% { transform: translate(-14px,0px); }
+  23% { transform: translate(-14px,0px); }
+  30% { transform: translate(0px,-13px); }
+  44% { transform: translate(0px,-13px); }
+  51% { transform: translate(14px,0px); }
+  65% { transform: translate(14px,0px); }
+  72% { transform: translate(0px,0px); }
+  100% { transform: translate(0px,0px); }
+}
+@keyframes kemiri-thinking-blink {
+  0% { transform: scaleY(1); }
+  85% { transform: scaleY(1); }
+  88.5% { transform: scaleY(.08); }
+  92% { transform: scaleY(1); }
+  100% { transform: scaleY(1); }
+}
+@keyframes kemiri-twitch {
+  0% { transform: rotate(0deg); }
+  77% { transform: rotate(0deg); }
+  81% { transform: rotate(-3deg); }
+  85% { transform: rotate(2deg); }
+  89% { transform: rotate(0deg); }
+  100% { transform: rotate(0deg); }
+}
+@keyframes kemiri-sleep {
+  0% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  50% { transform: translateY(0px) rotate(0deg) scale(1.02,.98); }
+  100% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+}
+@keyframes kemiri-sleep-z {
+  0% { opacity: 0; }
+  35% { opacity: 0; }
+  50% { opacity: .9; }
+  80% { opacity: 0; }
+  100% { opacity: 0; }
+}
+@keyframes kemiri-sleep-z-travel {
+  0% { transform: translate(0px,0px) scale(.6); }
+  35% { transform: translate(0px,0px) scale(.6); }
+  80% { transform: translate(70px,-150px) scale(1); }
+  100% { transform: translate(70px,-150px) scale(1); }
+}
+@keyframes kemiri-shake {
+  0% { transform: translateY(0px) rotate(-9deg) scale(1,1); }
+  20% { transform: translateY(0px) rotate(-15deg) scale(1,1); }
+  40% { transform: translateY(0px) rotate(-4deg) scale(1,1); }
+  60% { transform: translateY(0px) rotate(-12deg) scale(1,1); }
+  80% { transform: translateY(0px) rotate(-7deg) scale(1,1); }
+  100% { transform: translateY(0px) rotate(-9deg) scale(1,1); }
 }
 @keyframes kemiri-hop {
-  0%,100% { transform: translateY(0) scale(1); }
-  15% { transform: translateY(0) scale(1.035,.96); }
-  34% { transform: translateY(var(--mascot-hop)) scale(.985,1.02); }
-  49% { transform: translateY(calc(var(--mascot-hop) * .65)) scale(1); }
-  65% { transform: translateY(0) scale(1.035,.975); }
-  82% { transform: translateY(-4px) scale(.995,1.005); }
+  0% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  15% { transform: translateY(0px) rotate(0deg) scale(1.035,.96); }
+  34% { transform: translateY(-42px) rotate(0deg) scale(.985,1.02); }
+  49% { transform: translateY(-27.3px) rotate(0deg) scale(1,1); }
+  65% { transform: translateY(0px) rotate(0deg) scale(1.035,.975); }
+  82% { transform: translateY(-4px) rotate(0deg) scale(.995,1.005); }
+  100% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+}
+@keyframes kemiri-hop-small {
+  0% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  15% { transform: translateY(0px) rotate(0deg) scale(1.035,.96); }
+  34% { transform: translateY(-30px) rotate(0deg) scale(.985,1.02); }
+  49% { transform: translateY(-19.5px) rotate(0deg) scale(1,1); }
+  65% { transform: translateY(0px) rotate(0deg) scale(1.035,.975); }
+  82% { transform: translateY(-4px) rotate(0deg) scale(.995,1.005); }
+  100% { transform: translateY(0px) rotate(0deg) scale(1,1); }
 }
 @keyframes kemiri-flutter {
-  0%,15%,100% { transform: rotate(0deg); }
+  0% { transform: rotate(0deg); }
+  15% { transform: rotate(0deg); }
   33% { transform: rotate(-8deg); }
   44% { transform: rotate(6deg); }
   56% { transform: rotate(-4deg); }
   70% { transform: rotate(2deg); }
   86% { transform: rotate(0deg); }
+  100% { transform: rotate(0deg); }
 }
-/* Three half-second holds; back at centre before the final blink. The body never moves. */
-@keyframes kemiri-look {
-  0%,3%,72%,100% { transform: translate(0,0); }
-  9%,23% { transform: translate(-14px,0); }
-  30%,44% { transform: translate(0,-13px); }
-  51%,65% { transform: translate(14px,0); }
+@keyframes kemiri-clarifying-look {
+  0% { transform: translate(-12px,-10px); }
+  3% { transform: translate(-12px,-10px); }
+  9% { transform: translate(-26px,-10px); }
+  23% { transform: translate(-26px,-10px); }
+  30% { transform: translate(-12px,-23px); }
+  44% { transform: translate(-12px,-23px); }
+  51% { transform: translate(2px,-10px); }
+  65% { transform: translate(2px,-10px); }
+  72% { transform: translate(-12px,-10px); }
+  100% { transform: translate(-12px,-10px); }
 }
-@keyframes kemiri-thinking-blink {
-  0%,85%,92%,100% { transform: scaleY(1); }
-  88.5% { transform: scaleY(.08); }
+@keyframes kemiri-ask {
+  0% { transform: translateY(0px) rotate(6deg) scale(1,1); }
+  73.3333% { transform: translateY(0px) rotate(6deg) scale(1,1); }
+  80% { transform: translateY(0px) rotate(11deg) scale(1,1); }
+  88% { transform: translateY(0px) rotate(3deg) scale(1,1); }
+  94% { transform: translateY(0px) rotate(8deg) scale(1,1); }
+  100% { transform: translateY(0px) rotate(6deg) scale(1,1); }
 }
-@keyframes kemiri-twitch {
-  0%,77%,89%,100% { transform: rotate(0deg); }
-  81% { transform: rotate(-3deg); }
-  85% { transform: rotate(2deg); }
+@keyframes kemiri-wave {
+  0% { transform: rotate(-11deg); }
+  73.3333% { transform: rotate(-11deg); }
+  79% { transform: rotate(-22deg); }
+  86% { transform: rotate(-4deg); }
+  93% { transform: rotate(-16deg); }
+  100% { transform: rotate(-11deg); }
 }
-/* One shallow belly breath, with one rising z in the second half of each cycle. */
-@keyframes kemiri-sleep {
-  0%,100% { transform: scale(1); }
-  50% { transform: scale(1.02,.98); }
+@keyframes kemiri-nod {
+  0% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  80% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  88% { transform: translateY(0px) rotate(0deg) scale(1.02,.955); }
+  94% { transform: translateY(-5px) rotate(0deg) scale(.99,1.01); }
+  100% { transform: translateY(0px) rotate(0deg) scale(1,1); }
 }
-@keyframes kemiri-sleep-z {
-  0%,35% { opacity: 0; transform: translate(0,0) scale(.6); }
-  50% { opacity: .9; }
-  80%,100% { opacity: 0; transform: translate(70px,-150px) scale(1); }
-}
-/* Only the first half-second shakes; the failure pose then remains slumped. */
-@keyframes kemiri-shake {
-  0%,100% { transform: rotate(-9deg); }
-  20% { transform: rotate(-15deg); }
-  40% { transform: rotate(-4deg); }
-  60% { transform: rotate(-12deg); }
-  80% { transform: rotate(-7deg); }
-}
-/* Budgeted loops use a stable, negative per-worker delay; one-shots never skip ahead. */
-.mascot-motion[data-looping="true"]:not([data-state="done"]):not([data-state="failed"]) * { animation-delay: var(--mascot-delay, 0ms); }
-.mascot-motion[data-looping="false"]:not([data-state="done"]):not([data-state="failed"]) * { animation: none !important; }
+.mascot-motion:is([data-state="working"],[data-state="thinking"],[data-state="sleeping"],[data-state="task-working"],[data-state="task-clarifying"],[data-state="task-answer_needed"],[data-state="task-steps_needed"],[data-state="task-waiting_outside"],[data-state="task-later"])[data-looping="true"] * { animation-delay: var(--mascot-delay, 0ms); }
+.mascot-motion:is([data-state="working"],[data-state="thinking"],[data-state="sleeping"],[data-state="task-working"],[data-state="task-clarifying"],[data-state="task-answer_needed"],[data-state="task-steps_needed"],[data-state="task-waiting_outside"],[data-state="task-later"])[data-looping="false"] * { animation: none !important; }
 .mascot-motion[data-motion-still="true"] * { animation: none !important; }
 [data-motion-paused="true"] .mascot-motion * { animation-play-state: paused !important; }
-@media (prefers-reduced-motion: reduce) {
-  .mascot-motion * { animation: none !important; transform: none !important; }
-.mascot-motion[data-state="sleeping"] { opacity: .72; }
-.mascot-motion[data-state="sleeping"] .mascot-eye { transform: scaleY(.1) !important; }
-.mascot-motion[data-state="sleeping"] .mascot-leaf { transform: rotate(11deg) !important; }
-.mascot-motion[data-state="sleeping"] .mascot-mouth { transform: scale(.55) !important; }
-.mascot-motion[data-state="failed"] .mascot-pose { transform: rotate(-9deg) !important; }
-.mascot-motion[data-state="failed"] .mascot-eye { transform: scaleY(.45) !important; }
-.mascot-motion[data-state="failed"] .mascot-leaf { transform: rotate(17deg) !important; }
-.mascot-motion[data-state="failed"] .mascot-mouth { transform: scaleY(-1) !important; }
-}
-@media print {
-  .mascot-motion * { animation: none !important; transform: none !important; }
-}
+@media (prefers-reduced-motion: reduce), print { .mascot-motion * { animation: none !important; } }
 </style>
 <defs>
     <linearGradient id="mascot-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">

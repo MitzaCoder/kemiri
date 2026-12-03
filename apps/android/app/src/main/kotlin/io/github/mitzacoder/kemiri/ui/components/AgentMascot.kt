@@ -4,7 +4,6 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,56 +25,6 @@ import io.github.mitzacoder.kemiri.R
 import kotlinx.coroutines.isActive
 
 enum class AgentMotion { Idle, Working, Waiting, Sleeping, Failed, Done }
-data class MascotPose(val y: Float = 0f, val scaleX: Float = 1f, val scaleY: Float = 1f, val leaf: Float = 0f, val blink: Float = 1f, val gazeX: Float = 0f, val gazeY: Float = 0f,
-    val rotation: Float = 0f, val mouthX: Float = 1f, val mouthY: Float = 1f, val opacity: Float = 1f,
-    val zOpacity: Float = 0f, val zTravel: Float = 0f, val zScale: Float = .6f)
-private val mascotEase = CubicBezierEasing(.42f, 0f, .58f, 1f)
-private fun keyframed(at: Float, vararg frames: Pair<Float, Float>): Float {
-    val next = frames.indexOfFirst { it.first >= at }
-    if(next <= 0) return frames[0].second
-    val (a,x) = frames[next - 1]; val (b,y) = frames[next]
-    return x + (y - x) * mascotEase.transform(((at - a) / (b - a)).coerceIn(0f,1f))
-}
-/** The same source-coordinate pivots, durations and full-size keyframes as mascot-motion.css. */
-fun mascotPose(state: AgentMotion, elapsedMs: Long): MascotPose {
-    val t = elapsedMs.coerceAtLeast(0)
-    return when(state) {
-        AgentMotion.Idle -> MascotPose()
-        AgentMotion.Working -> {
-            val f = (t % 3000) / 3000f
-            val breath = keyframed(f,0f to 0f,.5f to 1f,1f to 0f)
-            MascotPose(y = -12f * breath,scaleX = 1f - .015f * breath,scaleY = 1f + .02f * breath,
-                leaf = keyframed(f,0f to 0f,.3f to -4.5f,.6f to 4.5f,1f to 0f),
-                blink = keyframed((t % 6000) / 6000f,0f to 1f,.91f to 1f,.925f to .08f,.94f to 1f,1f to 1f))
-        }
-        AgentMotion.Sleeping -> {
-            val f = (t % 6000) / 6000f
-            val breath = keyframed(f, 0f to 0f, .5f to 1f, 1f to 0f)
-            MascotPose(scaleX = 1f + .02f * breath, scaleY = 1f - .02f * breath, leaf = 11f, blink = .1f,
-                mouthX = .55f, mouthY = .55f, opacity = .72f,
-                zOpacity = keyframed(f, 0f to 0f, .35f to 0f, .5f to .9f, .8f to 0f, 1f to 0f),
-                zTravel = keyframed(f, 0f to 0f, .35f to 0f, .8f to 1f, 1f to 1f),
-                zScale = keyframed(f, 0f to .6f, .35f to .6f, .8f to 1f, 1f to 1f))
-        }
-        AgentMotion.Failed -> MascotPose(rotation = keyframed((t / 500f).coerceAtMost(1f),
-            0f to -9f, .2f to -15f, .4f to -4f, .6f to -12f, .8f to -7f, 1f to -9f), blink = .45f, leaf = 17f, mouthY = -1f)
-        AgentMotion.Done -> {
-            val f = (t / 1300f).coerceAtMost(1f)
-            MascotPose(y = keyframed(f,0f to 0f,.15f to 0f,.34f to -42f,.49f to -27.3f,.65f to 0f,.82f to -4f,1f to 0f),
-                scaleX = keyframed(f,0f to 1f,.15f to 1.035f,.34f to .985f,.49f to 1f,.65f to 1.035f,.82f to .995f,1f to 1f),
-                scaleY = keyframed(f,0f to 1f,.15f to .96f,.34f to 1.02f,.49f to 1f,.65f to .975f,.82f to 1.005f,1f to 1f),
-                leaf = keyframed(f,0f to 0f,.15f to 0f,.33f to -8f,.44f to 6f,.56f to -4f,.7f to 2f,.86f to 0f,1f to 0f))
-        }
-        AgentMotion.Waiting -> {
-            val f = (t % 3500) / 3500f
-            MascotPose(gazeX = keyframed(f,0f to 0f,.03f to 0f,.09f to -14f,.23f to -14f,.30f to 0f,.44f to 0f,.51f to 14f,.65f to 14f,.72f to 0f,1f to 0f),
-                gazeY = keyframed(f,0f to 0f,.23f to 0f,.30f to -13f,.44f to -13f,.51f to 0f,1f to 0f),
-                blink = keyframed(f,0f to 1f,.85f to 1f,.885f to .08f,.92f to 1f,1f to 1f),
-                leaf = keyframed(f,0f to 0f,.77f to 0f,.81f to -3f,.85f to 2f,.89f to 0f,1f to 0f))
-        }
-    }
-}
-
 /** Observe changes too: enabling Remove animations while chat is open must stop the mascot immediately. */
 @Composable fun rememberAgentReducedMotion(): Boolean {
     val resolver = LocalContext.current.contentResolver
@@ -100,7 +49,7 @@ fun mascotPose(state: AgentMotion, elapsedMs: Long): MascotPose {
         var start = 0L
         while(isActive) {
             withFrameNanos { now -> if(start == 0L) start = now; elapsed = (now - start) / 1_000_000 }
-            val duration = when (state) { AgentMotion.Done -> 1300L; AgentMotion.Failed -> 500L; else -> Long.MAX_VALUE }
+            val duration = agentMascotDurationMs(state)
             if(elapsed >= duration) { elapsed = duration; break }
         }
     }

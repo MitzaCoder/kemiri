@@ -316,6 +316,43 @@ downturned mouth and a red ! badge. These poses remain under reduced motion.
 Small instances reduce travel and sway.
 Reduced motion and print render static poses. No animation library or raster.
 
+### Task state and browser tab assets (T547)
+
+`assets/brand/mascot-states.ts` is the artwork and timing table for all twelve
+protocol state kinds plus Later (the independent postponement takes priority).
+Each entry contains a default label, face and resting transforms in master
+coordinates, optional saturation and badge shape/tone, motion policy (still,
+loop or arrival only), and eased keyframe tracks with full/small-size values.
+Working keeps its 3 s breath. Clarifying uses the still-body gaze; Answer needed
+waves briefly every 4.5 s and Your steps nods every 5 s. Review, failure and Done
+have finite arrival motions. Waiting outside and Later loop only at header size.
+Quiet list rows retain the existing small marks. Chat/graph retain their current
+faces and share the same tracks rather than defining a second animation.
+
+`bun scripts/generate-brand.ts --states-only` writes the shared CSS (also copied
+into the web app), the web `task-mascot.ts` SVG renderer and `tab-icons.ts`, and
+Android `GeneratedMascot.kt` plus vector layers and badge glyphs. Web calls
+`taskMascotSvg(kind, size, uniqueId, options)` with an optional full state label,
+visibility/loop permission and explicit arrival permission. Import the generated
+motion CSS, use `--mascot-delay` for phases, and keep adjacent text decorative.
+Android consumes `taskMascotPicture` for layer resource IDs, badge tone, label and
+motion policy, and `taskMascotPose` for eased transforms at a given elapsed time.
+The caller owns live transitions, loop budgets, background/offscreen pausing and
+reduced-motion permission. Legacy Compose `mascotPose` now reads generated tracks.
+
+`tabIconSvg` renders a standalone 16 or 32 px SVG with precedence: offline, red
+failure/count (or !), amber count, indigo news dot, working arc, plain mascot.
+Counts above nine show 9+; items only in other projects use an outlined badge.
+It is still and has no dependence on theme CSS, timers or project state. The
+caller supplies attention scope and seen state; the OS draws installed app counts
+or dots over the generated monochrome badge mark. This stage changes no app
+placement, attention counting or notifications.
+
+`--check-states` checks the generated files byte for byte without a browser.
+Brand tests also compare table keys with the protocol and validate labels and
+resting frames. `bun scripts/generate-task-mascot-preview.ts` generates the
+self-contained 24/32 px light/dark motion and still sheet, including the tab set.
+
 `bun scripts/generate-mascot-preview.ts` regenerates the standalone animated SVG
 and self-contained `assets/brand/previews/mascot-animations.html` from the master,
 CSS and local HTML template. Each inline instance gets unique gradient IDs.

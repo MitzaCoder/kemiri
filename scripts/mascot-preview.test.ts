@@ -36,9 +36,9 @@ test('sleep and failure preserve still poses, use finite failure and transform/o
 	expect(css).toContain('kemiri-shake .5s ease-in-out both');
 	expect(css).toContain('scale(1.02,.98)');
 	expect(css).toContain('opacity: .72');
-	expect(css).toContain('rotate(-9deg) !important');
-	expect(css).toContain('scaleY(-1) !important');
-	expect(css).toContain('rotate(11deg) !important');
+	expect(css).toContain('data-state="failed"] .mascot-pose { transform: translateY(0px) rotate(-9deg)');
+	expect(css).toContain('data-state="failed"] .mascot-mouth { transform: scaleY(-1)');
+	expect(css).toContain('data-state="sleeping"] .mascot-leaf { transform: rotate(11deg)');
 	expect(html).toContain('data-replay-failed');
 	for (const size of [24, 26, 32, 128]) {
 		expect(html).toMatch(new RegExp(`data-state="sleeping"[^>]*data-sleep-z="${size >= 28}"[^>]*--size:${size}px`));
@@ -54,6 +54,6 @@ test("motion has calm loop timings, finite done, reduced-motion and small-size t
 	for (const animation of ["kemiri-breathe 3s ease-in-out infinite", "kemiri-working-blink 6s ease-in-out infinite", "kemiri-look 3.5s ease-in-out infinite", "kemiri-hop 1.3s ease-in-out both"]) expect(css).toContain(animation);
 	expect(css).toContain('data-size="small"');
 	expect(css).toContain("prefers-reduced-motion: reduce");
-	expect(css).toContain("animation: none !important; transform: none !important");
+	expect(css).toContain("animation: none !important");
 	expect(css).toContain("transform-origin: 512px 850px");
 });
