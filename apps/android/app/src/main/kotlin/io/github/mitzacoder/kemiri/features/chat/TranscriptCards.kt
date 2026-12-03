@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.features.chat
 
+import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
 import android.util.Base64
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -338,7 +339,7 @@ private fun stepIcon(part: ChatPart): LucideIcon = when {
                 TextButton(onClick = { expanded = !expanded }, modifier = Modifier.semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
                     Text("Details", color = tone)
                 }
-                if (expanded) Text(detail, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = tone)
+                if (expanded) Text(detail, fontFamily = codeFontFamily, fontSize = 12.sp, color = tone)
             }
         }
     }

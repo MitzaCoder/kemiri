@@ -18,7 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
+import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,7 +30,8 @@ import io.github.mitzacoder.kemiri.ui.components.JarvisIconButton
 import io.github.mitzacoder.kemiri.ui.components.Lucide
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 
-internal val changeCodeStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 19.sp,
+internal val changeCodeStyle: TextStyle
+    @Composable get() = TextStyle(fontFamily = codeFontFamily, fontSize = 12.sp, lineHeight = 19.sp,
     lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None))
 private val changeLineHeight = 19.dp
 

@@ -29,6 +29,9 @@ import io.github.mitzacoder.kemiri.features.tasks.TaskViewDesigns
 import io.github.mitzacoder.kemiri.ui.components.Lucide
 import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
+import io.github.mitzacoder.kemiri.ui.theme.CodeFont
+import io.github.mitzacoder.kemiri.ui.theme.LocalCodeFont
+import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
 import io.github.mitzacoder.kemiri.ui.theme.harnessColors
 import kotlinx.coroutines.launch
 
@@ -104,6 +107,26 @@ internal fun AppearanceSection(repository: HarnessRepository) {
             }
         }
         SettingsGroup(title = "Reading") {
+            SettingsRow("Code font", hint = "Used in code, reports, artifacts and the terminal.") {
+                var expanded by remember { mutableStateOf(false) }
+                val chosen = LocalCodeFont.current
+                Box(Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(chosen.label, Modifier.weight(1f))
+                        LucideGlyph(Lucide.ChevronDown, size = 16.dp)
+                    }
+                    DropdownMenu(expanded, { expanded = false }) {
+                        CodeFont.entries.forEach { font ->
+                            DropdownMenuItem(
+                                text = { Text(font.label) },
+                                trailingIcon = if (font == chosen) ({ LucideGlyph(Lucide.Check, size = 16.dp) }) else null,
+                                onClick = { expanded = false; scope.launch { repository.setCodeFont(font) } },
+                            )
+                        }
+                    }
+                }
+                Text("const answer = 42;", fontFamily = codeFontFamily, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
+            }
             if (TaskViewDesigns.entries.size > 1) {
                 val taskViewDesign = TaskViewDesigns.resolve(taskViewDesignId)
                 SettingsRow("Task view", hint = "${taskViewDesign.description} Saved on this device.", control = RowControl.Wide) {

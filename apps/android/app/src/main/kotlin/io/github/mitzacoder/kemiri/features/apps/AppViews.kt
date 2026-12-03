@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.features.apps
 
+import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -12,7 +13,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -191,7 +191,7 @@ private fun AppLog(app: ProjectApp, feed: ProjectAppsFeed, onDismiss: () -> Unit
     AlertDialog(onDismissRequest = onDismiss, title = { Text("${app.name} logs") }, text = {
         Box(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
             SelectionContainer {
-                Text(problem ?: log?.ifBlank { "No output yet." } ?: "Loading log…", fontFamily = FontFamily.Monospace,
+                Text(problem ?: log?.ifBlank { "No output yet." } ?: "Loading log…", fontFamily = codeFontFamily,
                     color = if (problem == null) Jarvis.colors.fg else Jarvis.colors.danger)
             }
         }

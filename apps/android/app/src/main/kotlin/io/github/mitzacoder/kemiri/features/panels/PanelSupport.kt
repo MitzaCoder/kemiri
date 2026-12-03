@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.features.panels
 
+import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -133,7 +134,7 @@ internal fun panelError(e: Exception): String = when ((e as? ClientException)?.c
 @Composable internal fun Detail(title: String, body: String, markdown: Boolean = false, monospace: Boolean = false) {
     PanelDisclosure(title) {
         if (markdown) HarnessMarkdown(body, Modifier.fillMaxWidth())
-        else SelectionContainer { Text(body, style = MaterialTheme.typography.bodySmall, fontFamily = if (monospace) FontFamily.Monospace else null) }
+        else SelectionContainer { Text(body, style = MaterialTheme.typography.bodySmall, fontFamily = if (monospace) codeFontFamily else null) }
     }
 }
 @Composable internal fun PanelMetaChip(label: String, icon: LucideIcon? = null, monospace: Boolean = false) {

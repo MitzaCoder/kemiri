@@ -1,10 +1,10 @@
 package io.github.mitzacoder.kemiri.features.chat
 
+import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.mitzacoder.kemiri.protocol.BOARD_PREFIX
 import io.github.mitzacoder.kemiri.features.tasks.isBoardMessage
@@ -84,7 +84,7 @@ fun boardCallView(arguments: JsonElement?, output: String?): BoardCallView? {
 @Composable internal fun BoardCallLine(part: ChatPart, view: BoardCallView, context: ProjectScreenContext?) {
     val failed = part.status in setOf("error", "exited")
     val details: @Composable ColumnScope.() -> Unit = {
-        if (failed) Text(part.text.ifBlank { "The board tool failed." }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.danger)
+        if (failed) Text(part.text.ifBlank { "The board tool failed." }, fontFamily = codeFontFamily, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.danger)
         else {
             view.detail?.let { io.github.mitzacoder.kemiri.features.tasks.BoardMarkdown(it) }
             if (context != null) TextButton(onClick = { context.navigate(Destination.Panel(context.route, PanelTab.Board)) }, contentPadding = PaddingValues(0.dp)) { Text("Open the Board") }

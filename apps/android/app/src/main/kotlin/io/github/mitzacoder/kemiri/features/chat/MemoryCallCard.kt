@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.features.chat
 
+import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,7 +17,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,7 +43,7 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
     TranscriptSurface(view.summary, StatusGlyphs.BookOpen, open, { open = !open }, status = "${memoryScopeBadge(view.scope)} · ${friendlyStatus(part)}", tone = callTone(part)) {
         ToolDisclosure(open) {
             when {
-                view.isError -> Text(view.output.ifBlank { "The memory tool failed." }, fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 20.sp, color = colors.danger)
+                view.isError -> Text(view.output.ifBlank { "The memory tool failed." }, fontFamily = codeFontFamily, fontSize = 12.5.sp, lineHeight = 20.sp, color = colors.danger)
                 view is MemoryCallView.Search ->
                     if (view.hits.isEmpty()) Text("No memories matched.", style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic, color = colors.fgSubtle)
                     else MemoryTopicRows(view.hits, openTopic)

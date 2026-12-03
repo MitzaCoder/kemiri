@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.features.chat
 
+import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
 import io.github.mitzacoder.kemiri.data.localizedTimeFormatter
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -201,7 +202,7 @@ internal fun artifactDetailFacts(item: Artifact, now: Long = System.currentTimeM
                 ) {
                     Text(text.ifEmpty { "(Empty file)" },
                         Modifier.fillMaxWidth().then(if(wrap) Modifier else Modifier.horizontalScroll(rememberScrollState())).padding(12.dp),
-                        softWrap = wrap, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                        softWrap = wrap, fontFamily = codeFontFamily, style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (truncated) {

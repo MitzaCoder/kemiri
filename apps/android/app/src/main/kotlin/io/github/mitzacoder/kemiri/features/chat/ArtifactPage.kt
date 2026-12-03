@@ -25,6 +25,8 @@ import androidx.core.net.toUri
 import androidx.compose.ui.graphics.toArgb
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import io.github.mitzacoder.kemiri.ui.theme.JarvisColors
+import io.github.mitzacoder.kemiri.ui.theme.CodeFont
+import io.github.mitzacoder.kemiri.ui.theme.LocalCodeFont
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -174,7 +176,11 @@ internal fun ArtifactPage(
 ) {
     val context = LocalContext.current
     val colors = Jarvis.colors
-    val document = artifactPageDocument(html, colors.dark, artifactThemeTokens(colors), blockRequests, !hostControls)
+    val codeFont = LocalCodeFont.current
+    val fontCss = remember(context, codeFont) { artifactCodeFontCss(context, codeFont) }
+    val document = remember(html, colors, codeFont, fontCss, blockRequests, hostControls) {
+        artifactPageDocument(html, colors.dark, artifactThemeTokens(colors, codeFont), blockRequests, !hostControls, fontCss)
+    }
     var pageRevision by remember { mutableIntStateOf(0) }
     val webView = remember(context) {
         WebView(context).also { view ->
@@ -306,7 +312,7 @@ internal fun ArtifactPage(
 
 
 /** Current Compose tones, in the same CSS names as the web and bundled skill. */
-internal fun artifactThemeTokens(colors: JarvisColors): Map<String, String> {
+internal fun artifactThemeTokens(colors: JarvisColors, codeFont: CodeFont = CodeFont.Iosevka): Map<String, String> {
     fun hex(color: androidx.compose.ui.graphics.Color) = "#%06x".format(color.toArgb() and 0xffffff)
     return mapOf(
         "tone-bg" to hex(colors.bg), "tone-surface" to hex(colors.surface), "tone-surface-2" to hex(colors.surface2),
@@ -318,7 +324,7 @@ internal fun artifactThemeTokens(colors: JarvisColors): Map<String, String> {
         "tone-accent-3" to hex(colors.accent3), "tone-accent-4" to hex(colors.accent4),
         "tone-danger" to hex(colors.danger), "tone-success" to hex(colors.success), "tone-warning" to hex(colors.warning), "tone-ring" to hex(colors.ring),
         "tone-radius" to if (colors.neutral) "0.625rem" else "0.875rem",
-        "font-sans" to "system-ui,sans-serif", "font-mono" to "ui-monospace,monospace",
+        "font-sans" to "system-ui,sans-serif", "font-mono" to codeFont.artifactFamily,
         "text-task" to ".9375rem", "text-task-sm" to ".8125rem", "spacing" to ".25rem",
     )
 }
@@ -326,15 +332,17 @@ internal fun artifactThemeTokens(colors: JarvisColors): Map<String, String> {
 internal const val ARTIFACT_CSP = "default-src 'none'; script-src 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'unsafe-inline' https://cdnjs.cloudflare.com; img-src data: blob: https:; font-src data: https://cdnjs.cloudflare.com; media-src data: blob: https:; connect-src 'none'; form-action 'none'; base-uri 'none'"
 
 /** First-in-head CSP and defaults. No author bytes enter a native/app origin or a JavaScript bridge. */
-internal fun artifactPageDocument(html: String, dark: Boolean, tokens: Map<String, String>, blockRequests: Boolean = false, showPrintButton: Boolean = true): String {
+internal fun artifactPageDocument(html: String, dark: Boolean, tokens: Map<String, String>, blockRequests: Boolean = false, showPrintButton: Boolean = true, fontCss: String = ""): String {
     val mode = if (dark) "dark" else "light"
     val variables = tokens.filterKeys { it.matches(Regex("[a-z-]+")) }.entries.joinToString("") { (name, value) -> "--$name:" + value.replace(Regex("[<>{};]"), "") + ";" }
     val policy = if (blockRequests) "<meta http-equiv=\"Content-Security-Policy\" content=\"$ARTIFACT_CSP\">" else ""
     val prelude = """$policy
 <style data-aiki-artifact-prelude>
+$fontCss
 :where(:root){$variables color-scheme:$mode}
 :where(body){background:var(--tone-bg);color:var(--tone-fg);font:16px/1.6 var(--font-sans,system-ui,sans-serif)}
 :where(a){color:var(--tone-primary)}
+:where(code,pre,kbd,samp){font-family:var(--font-mono,monospace)}
 #aiki-artifact-print{position:fixed;right:12px;bottom:12px;z-index:2147483647;border:1px solid var(--tone-border,#ccc);border-radius:999px;background:var(--tone-surface,#fff);color:var(--tone-fg,#111);padding:8px 16px;font:14px/1.4 system-ui}
 @media print{#aiki-artifact-print{display:none!important}:where(body){background:white;color:black}img,video,svg{max-width:100%}pre{white-space:pre-wrap}h1,h2,h3{break-after:avoid}figure,tr{break-inside:avoid}}
 </style>

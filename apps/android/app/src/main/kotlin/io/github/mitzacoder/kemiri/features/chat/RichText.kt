@@ -37,7 +37,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import io.github.mitzacoder.kemiri.features.tasks.taskDetailReferences
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
-import io.github.mitzacoder.kemiri.ui.theme.JetBrainsMono
+import io.github.mitzacoder.kemiri.ui.theme.CodeFont
+import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
 import org.commonmark.node.*
 import org.commonmark.parser.Parser
 import org.commonmark.ext.gfm.tables.*
@@ -68,7 +69,7 @@ internal fun linkSpans(text: String, linkers: List<TextLinker>): List<TextLinkSp
     return taken.sortedBy { it.start }
 }
 
-internal fun inline(node: Node, linkers: List<TextLinker> = emptyList(), userMessage: Boolean = false): AnnotatedString = buildAnnotatedString {
+internal fun inline(node: Node, linkers: List<TextLinker> = emptyList(), userMessage: Boolean = false, codeFamily: FontFamily = CodeFont.Iosevka.family): AnnotatedString = buildAnnotatedString {
     fun plain(text: String, inLink: Boolean) {
         if (inLink || linkers.isEmpty()) { append(text); return }
         var at = 0
@@ -83,7 +84,7 @@ internal fun inline(node: Node, linkers: List<TextLinker> = emptyList(), userMes
         when(n) {
             is Text -> plain(n.literal, inLink)
             // MarkdownText draws the bordered box behind the span (web `.md :not(pre) > code`).
-            is Code -> withAnnotation(CODE_TAG, "") { withStyle(SpanStyle(fontFamily = JetBrainsMono, fontSize = 0.85.em)) { append(n.literal) } }
+            is Code -> withAnnotation(CODE_TAG, "") { withStyle(SpanStyle(fontFamily = codeFamily, fontSize = 0.85.em)) { append(n.literal) } }
             is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { children(n).forEach { visit(it, inLink) } }
             is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { children(n).forEach { visit(it, inLink) } }
             is Link -> if(n.destination.startsWith("https://") || n.destination.startsWith("http://")) withLink(LinkAnnotation.Url(n.destination)) { children(n).forEach { visit(it, true) } } else children(n).forEach { visit(it, true) }
@@ -122,7 +123,8 @@ private val LocalCompactMarkdown = compositionLocalOf { false }
     val linkers = LocalTextLinkers.current
     val compact = LocalCompactMarkdown.current
     val lineHeight = if (compact) 21.sp else 25.sp
-    @Composable fun renderedInline(node: Node) = remember(node, linkers, userMessage) { inline(node, linkers, userMessage) }
+    val codeFamily = codeFontFamily
+    @Composable fun renderedInline(node: Node) = remember(node, linkers, userMessage, codeFamily) { inline(node, linkers, userMessage, codeFamily) }
     when(node) {
         is FencedCodeBlock -> CodeBlock(node.literal,node.info)
         is IndentedCodeBlock -> CodeBlock(node.literal,"")
@@ -352,7 +354,8 @@ internal fun literalCopyLabel(section: LiteralSection): String = "Copy ${section
     }
 }
 
-private val CodeStyle = TextStyle(fontFamily = FontFamily.Monospace,fontSize = 13.sp,lineHeight = 19.sp)
+private val codeStyle: TextStyle
+    @Composable get() = TextStyle(fontFamily = codeFontFamily,fontSize = 13.sp,lineHeight = 19.sp)
 
 /**
  * Wrapped code: a hanging indent, and a small muted arrow in the indent of every row that continues a line, so a soft
@@ -364,7 +367,7 @@ private val CodeStyle = TextStyle(fontFamily = FontFamily.Monospace,fontSize = 1
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val tint = Jarvis.colors.fgSubtle
     SelectionContainer {
-        Text(text,style = CodeStyle,softWrap = true,onTextLayout = { layout = it },
+        Text(text,style = codeStyle,softWrap = true,onTextLayout = { layout = it },
             modifier = Modifier.fillMaxWidth().drawBehind {
                 val result = layout ?: return@drawBehind
                 val starts = List(result.lineCount) { result.getLineStart(it) }
@@ -389,7 +392,7 @@ private val CodeStyle = TextStyle(fontFamily = FontFamily.Monospace,fontSize = 1
     val fade by remember { derivedStateOf { scrollFade(scroll.value,scroll.maxValue) } }
     val fadeWidth = 28.dp
     SelectionContainer {
-        Text(highlighted,style = CodeStyle,softWrap = false,
+        Text(highlighted,style = codeStyle,softWrap = false,
             modifier = Modifier
                 .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
                 .drawWithContent {

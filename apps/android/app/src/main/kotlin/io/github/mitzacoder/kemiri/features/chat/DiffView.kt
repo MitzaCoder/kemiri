@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.features.chat
 
+import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -13,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,7 +44,7 @@ fun editAsDiff(oldText: String, newText: String): String =
     val colors = Jarvis.colors
     val lines = remember(diff) { displayDiffLines(diff) }
     val marks = remember(lines) { diffWordMarks(lines) }
-    val style = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 20.sp)
+    val style = androidx.compose.ui.text.TextStyle(fontFamily = codeFontFamily, fontSize = 12.5.sp, lineHeight = 20.sp)
     BoxWithConstraints(modifier.fillMaxWidth()) {
         SelectionContainer {
             // Every line as wide as the widest, so a line's tint runs to the end of the scrolled area.

@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.features.tasks
 
+import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
 import android.content.ClipData
 import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
@@ -37,7 +38,6 @@ import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.Artifact
 import io.github.mitzacoder.kemiri.protocol.BoardTask
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
-import io.github.mitzacoder.kemiri.ui.theme.JetBrainsMono
 import io.github.mitzacoder.kemiri.ui.theme.Text as TextStyles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -215,7 +215,7 @@ private fun ReportStepCopy(number: Int, text: String, language: String?) {
     Surface(shape = RoundedCornerShape(8.dp), color = Jarvis.colors.surface2, contentColor = Jarvis.colors.fg,
         border = BorderStroke(1.dp, Jarvis.colors.border)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
-            Text(text, Modifier.padding(vertical = 6.dp), style = TaskType.xs, fontFamily = JetBrainsMono)
+            Text(text, Modifier.padding(vertical = 6.dp), style = TaskType.xs, fontFamily = codeFontFamily)
             HorizontalDivider(color = Jarvis.colors.border)
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 itemVerticalAlignment = Alignment.CenterVertically) {

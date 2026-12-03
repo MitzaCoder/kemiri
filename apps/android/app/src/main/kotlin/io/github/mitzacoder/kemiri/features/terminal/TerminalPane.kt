@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.mitzacoder.kemiri.R
+import io.github.mitzacoder.kemiri.ui.theme.LocalCodeFont
 import io.github.mitzacoder.kemiri.data.TerminalStatus
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import com.termux.view.TerminalView
@@ -45,10 +45,12 @@ fun TerminalPane(
     val context = LocalContext.current
     val state by session.state.collectAsStateWithLifecycle()
     val background = Jarvis.colors.bg
-    val typeface = remember(context) { ResourcesCompat.getFont(context, R.font.jetbrains_mono) ?: Typeface.MONOSPACE }
+    val fontResource = LocalCodeFont.current.terminalResource
+    val typeface = remember(context, fontResource) { fontResource?.let { ResourcesCompat.getFont(context, it) } ?: Typeface.MONOSPACE }
     val client = remember(session) { input.viewClient() }
     var view by remember(session) { mutableStateOf<TerminalView?>(null) }
     val appliedPx = remember(session) { intArrayOf(0) }
+    val appliedTypeface = remember(session) { arrayOfNulls<Typeface>(1) }
     // No background of its own: a Compose background over a sibling's AndroidView would hide that view.
     Box(modifier.fillMaxSize()) {
         AndroidView(
@@ -62,6 +64,7 @@ fun TerminalPane(
                     appliedPx[0] = terminalFontPx(ctx, fontSp)
                     setTextSize(appliedPx[0])
                     setTypeface(typeface)
+                    appliedTypeface[0] = typeface
                     session.attach(this)
                     view = this
                 }
@@ -73,6 +76,10 @@ fun TerminalPane(
                 if (appliedPx[0] != wanted) {
                     appliedPx[0] = wanted
                     terminal.setTextSize(wanted)
+                }
+                if (appliedTypeface[0] != typeface) {
+                    appliedTypeface[0] = typeface
+                    // Termux recalculates rows/columns and the session forwards the new PTY dimensions.
                     terminal.setTypeface(typeface)
                 }
             },

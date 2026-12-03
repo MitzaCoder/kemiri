@@ -22,6 +22,18 @@ class ArtifactPageTest {
         assertFalse(html.contains("Content-Security-Policy"))
     }
 
+    @Test fun bundledCodeFontIsEmbeddedWithoutChangingOriginOrFilePolicy() {
+        val css = "@font-face{font-family:Iosevka;src:url(data:font/woff2;base64,AA==)}"
+        val font = io.github.mitzacoder.kemiri.ui.theme.CodeFont.Iosevka
+        val html = artifactPageDocument("<pre>code</pre>", false, mapOf("font-mono" to font.artifactFamily), true, fontCss = css)
+        assertTrue(html.contains(css))
+        assertTrue(html.contains("--font-mono:${font.artifactFamily};"))
+        assertTrue(html.contains("font-family:var(--font-mono,monospace)"))
+        assertTrue(ARTIFACT_CSP.contains("font-src data:"))
+        assertFalse(artifactPagePolicy().fileAccess)
+        assertFalse(artifactPagePolicy().contentAccess)
+    }
+
     @Test fun nativeMenuReplacesOnlyTheInjectedPrintButton() {
         val source = "<h1>Report</h1><script>window.example = true</script>"
         val html = artifactPageDocument(source, false, emptyMap(), true, showPrintButton = false)

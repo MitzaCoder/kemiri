@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.features.chat
 
+import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -52,7 +53,7 @@ import kotlinx.serialization.json.*
 @Composable internal fun DisclosureLine(title: String, icon: LucideIcon, open: Boolean, toggle: () -> Unit, status: String? = null, mono: Boolean = false, tone: Color = Jarvis.colors.fgMuted) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { stateDescription = if(open) "Expanded" else "Collapsed" }.clickable(role = Role.Button,onClick = toggle).padding(vertical = 6.dp),verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         LucideGlyph(icon,size = 14.dp,tint = Jarvis.colors.fgMuted)
-        Text(title,modifier = Modifier.weight(1f),style = MaterialTheme.typography.bodySmall,fontFamily = if(mono) FontFamily.Monospace else FontFamily.Default,maxLines = 1,overflow = TextOverflow.Ellipsis)
+        Text(title,modifier = Modifier.weight(1f),style = MaterialTheme.typography.bodySmall,fontFamily = if(mono) codeFontFamily else FontFamily.Default,maxLines = 1,overflow = TextOverflow.Ellipsis)
         status?.let { Text(it,style = MaterialTheme.typography.labelSmall,color = tone) }
         LucideGlyph(if(open) Lucide.ChevronDown else Lucide.ChevronRight,size = 14.dp,tint = Jarvis.colors.fgMuted)
     }

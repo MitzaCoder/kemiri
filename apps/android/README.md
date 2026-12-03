@@ -281,4 +281,4 @@ Connect payloads are validated all-or-nothing and always previewed. Supported:
 `harness://connect#v1.…` and canonical HTTPS `/connect#v1.…`. Camera hardware is
 optional; ZXing4.3.0/CaptureActivity is packaged, not physically verified. Signed
 media capabilities are short-lived in memory, never persisted/telemetried.
-Atkinson Hyperlegible Next (the web's sans) and JetBrains Mono keep their bundled OFL licenses in `licenses/`.
+Atkinson Hyperlegible Next (the web's sans), JetBrains Mono, Iosevka and Iosevka Term keep their bundled OFL licenses in `licenses/`. Settings → This device → Appearance → Reading → Code font defaults to Iosevka, with JetBrains Mono and System monospace as device-local alternatives. Terminals use Iosevka Term when Iosevka is chosen.

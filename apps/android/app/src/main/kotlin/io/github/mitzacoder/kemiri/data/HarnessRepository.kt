@@ -184,6 +184,7 @@ class HarnessRepository(private val store: DeviceStore, private val authStore: D
     suspend fun resetReadingChoices() = update {
         it.copy(codeWrap = null, codeViewWrap = true, timelineNewestFirst = true, mediaSeparate = false, taskRecordFolds = emptyMap())
     }
+    internal suspend fun setCodeFont(font: io.github.mitzacoder.kemiri.ui.theme.CodeFont) = update { it.copy(codeFont = font.id) }
     suspend fun setCodeWrap(stored: String) = update { it.copy(codeWrap = stored) }
     suspend fun setCodeViewWrap(wrap: Boolean) = update { it.copy(codeViewWrap = wrap) }
     suspend fun setTimelineNewestFirst(newestFirst: Boolean) = update { it.copy(timelineNewestFirst = newestFirst) }

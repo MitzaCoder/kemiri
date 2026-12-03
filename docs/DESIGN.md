@@ -6516,7 +6516,9 @@ the Termux app itself is GPLv3, and these two libraries are its stated exception
   shrinks above the soft keyboard; split screen and rotation are ordinary layout changes. A new session starts at the size the
   last view measured and attaches only once it knows one (or after 1.5 s), so nothing is reflowed after zellij has drawn.
   The soft keyboard asks for characters, not key codes (`shouldEnforceCharBasedInput`: no composing text, no suggestions).
-  Font: JetBrains Mono, 12 sp on a phone and 14 sp on a tablet, a pinch steps it between 8 and 24 and the choice is kept.
+  Font: Iosevka Term by default, or JetBrains Mono / system monospace according to the device Code font choice.
+  12 sp on a phone and 14 sp on a tablet; a pinch steps it between 8 and 24 and the size choice is kept.
+  A changed typeface refits the existing Termux view and sends the resulting PTY size without replacing the session.
 - **Theme**: the web's `xtermColors` ported (`terminalPalette(tones, dark)`), fed from `Jarvis.colors` (`primary` is the
   Material primary), painted into the emulator's colour table (and into Termux's default scheme, which a reset falls back to);
   a theme or light/dark change repaints open terminals.
@@ -7713,9 +7715,13 @@ screen changes and Code delivery. A direct link to a hidden group opens Advanced
 
 Web Appearance saves Device, Light or Dark before first paint. Reading includes a device-local Code font preference,
 plus code wrap, timeline order and media comparison choices with a single reset; the font choice is independent of
-that reset. Keep the same Code font options on Android: `iosevka` (Iosevka, default), `jetbrains-mono` (JetBrains
-Mono) and `system` (System monospace). The stored key is `aiki.code-font.v1`; missing or invalid values mean
-Iosevka. On web it is browser localStorage, applied by `app.html` before first paint and kept in sync across tabs.
+that reset. Android Appearance → Reading exposes the same Code font options: `iosevka` (Iosevka, default), `jetbrains-mono` (JetBrains
+Mono) and `system` (System monospace). Missing or invalid values mean Iosevka. The web key is
+`aiki.code-font.v1` in localStorage, applied by `app.html` before first paint and kept in sync across tabs. Android
+keeps the same string ID in DeviceStore’s `codeFont` field inside `settings-v1`, independent of reading resets.
+MainActivity provides the selected font through `LocalCodeFont`; native Markdown inline annotations are rebuilt
+when the font changes, and literal code, reports, tool output, diffs and source review read the same composition local.
+Task IDs and other monospace UI labels keep their existing typography.
 The root's `--font-mono` governs chat Markdown, task reports, tool output, diffs, CodeMirror and the artifact theme.
 `--font-terminal` maps Iosevka to Iosevka Term, JetBrains Mono to JetBrains Mono, and system to the platform
 monospace stack. Open terminals wait for normal and bold fonts before changing xterm's font and refitting the PTY;
@@ -7727,14 +7733,21 @@ permission is added to the sandbox. Author-specified CSS can still override thes
 The six locally bundled WOFF2 files in `apps/web/static/fonts/iosevka/` come from the official
 [Iosevka v34.9.2 release](https://github.com/be5invis/Iosevka/releases/tag/v34.9.2), the unhinted WebFont archives
 `PkgWebFont-Unhinted-Iosevka-34.9.2.zip` and `PkgWebFont-Unhinted-IosevkaTerm-34.9.2.zip`, with their SIL OFL 1.1
-license. Use the corresponding TTF-Unhinted files for Android native fonts if needed: `Iosevka-Regular`,
+license. Android converts the same subset WOFF2 faces back to TTF (FontTools `TTFont.flavor = None`) and bundles
+them in `res/font/` with their original font family and style, plus the Iosevka license in the About and licences screen: `Iosevka-Regular`,
 `Iosevka-Bold`, `Iosevka-Italic`, `IosevkaTerm-Regular`, `IosevkaTerm-Bold`, `IosevkaTerm-Italic`, weights 400/700
 normal and 400 italic (other styles use browser/platform font matching). The web files are subset with FontTools
 `pyftsubset --flavor=woff2` (default layout features, all name IDs and languages retained) to Latin, Greek, Cyrillic,
 common punctuation, currency, math, arrows, technical and box-drawing symbols, braille and Powerline ranges:
 `U+0000-024F,U+0300-036F,U+0370-052F,U+1E00-1FFF,U+2000-206F,U+2070-209F,U+20A0-20CF,U+2100-22FF,U+2300-23FF,U+2500-259F,U+25A0-27BF,U+2800-28FF,U+2B00-2BFF,U+E0A0-E0D7,U+FFFD`.
 They total 663,136 bytes; unsupported characters fall back to the device's monospace stack. JetBrains Mono uses
-web's existing local `@fontsource-variable/jetbrains-mono` package. Notifications derives Important, Only when
+web's existing local `@fontsource-variable/jetbrains-mono` package. Android uses its existing variable JetBrains
+Mono resource. In an HTML artifact WebView the `font-mono` token follows Code font, with locally embedded data URLs
+from the three code WOFF2 assets (Iosevka) or bundled TTF (JetBrains Mono). System monospace adds no font bytes.
+The WebView keeps its opaque origin with file and content access disabled and receives no JavaScript bridge;
+fonts are inside the HTML prelude, and the author may override the low-specificity defaults.
+
+Notifications derives Important, Only when
 I'm needed, Everything or Custom from the actual set of kinds. Individual alerts are grouped behind a closed fold,
 quiet hours save automatically, and per-computer push controls are behind Delivery details.
 With `worker-picker-project-default` the composer's picker changes the first project worker model and its thinking
@@ -7819,8 +7832,9 @@ External settings links build Chat/Home underneath. Old `cache` and `delivery` l
 dialogs and the drawer take precedence. Secret fields
 remain transient and are never serialized. Predictive Back deliberately has no animation.
 
-On Android, Appearance summarizes the separate device-wide chat code and source/diff wrap choices,
-task timeline order, image comparison and record fold choices. Reset reading choices restores those defaults without changing individual projects' views.
+On Android, Appearance has the Code font selector with a live sample and summarizes the separate device-wide
+chat code and source/diff wrap choices, task timeline order, image comparison and record fold choices.
+Reset reading choices restores those defaults without changing the font or individual projects' views.
 Notifications uses native time pickers that save each valid change, and folds away FCM registration status,
 test notifications and relay setup under Delivery details. Notification presets match the protocol kind sets.
 Automatic memory cleanup uses a switch on computers that advertise `memory-maintenance-enabled`;
