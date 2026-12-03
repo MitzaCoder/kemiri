@@ -58,6 +58,7 @@ internal fun AppearanceSection(repository: HarnessRepository) {
     val palette by repository.collectSettings { it.palette }
     val timeFormat by repository.collectSettings { it.timeFormat }
     val workDayStart by repository.collectSettings { it.workDayStart }
+    val taskMascots by repository.collectSettings { it.taskMascots }
     val taskViewDesignId by repository.collectSettings { it.taskViewDesignId }
     val codeWrap by repository.collectSettings { it.codeWrap }
     val codeViewWrap by repository.collectSettings { it.codeViewWrap }
@@ -91,6 +92,11 @@ internal fun AppearanceSection(repository: HarnessRepository) {
                         )
                     }
                 }
+            }
+        }
+        SettingsGroup(title = "Tasks") {
+            SettingsRow("Task mascots", hint = "Show coloured characters for agent work and tasks needing attention.") {
+                SettingsSwitch(taskMascots, { on -> scope.launch { repository.setTaskMascots(on) } }, "Task mascots")
             }
         }
         SettingsGroup(title = "Time") {

@@ -340,6 +340,24 @@ motion policy, and `taskMascotPose` for eased transforms at a given elapsed time
 The caller owns live transitions, loop budgets, background/offscreen pausing and
 reduced-motion permission. Legacy Compose `mascotPose` now reads generated tracks.
 
+**Android task lists (T550).** Appearance → Tasks → Task mascots saves the
+per-device `taskMascots` boolean (default true). The task list draws the six
+coloured live/attention states at 24 dp, request titles at 32 dp, and the project
+drawer's top attention or live state at 20 dp. Quiet states retain their existing
+marks; disabling the preference restores the original marks and spacing. The
+narrow rail and parts progress bar are unchanged. A single app-wide budget grants
+at most twelve visible mascots motion permission, releasing slots on exit or
+when an arrival finishes. List scrolling holds the still poses to reserve frame
+time for scrolling; the moving canvas has an isolated render layer. Clipped
+rows, unfocused windows, backgrounded screens
+and animator scale zero do not run a frame loop. Working and Clarifying loop
+with task-specific phases; Answer needed and Your steps play only the final
+nudge of their generated tracks. Review and Failed play their finite tracks.
+Task identity, state kind and server `since` retain the arrival checkpoint across
+scrolling in the session. Vector transforms and badges draw in one Compose
+canvas, with frame-clock reads confined to draw; each picture has a TalkBack
+state label.
+
 `tabIconSvg` renders a standalone 16 or 32 px SVG with precedence: offline, red
 failure/count (or !), amber count, indigo news dot, working arc, plain mascot.
 Counts above nine show 9+; items only in other projects use an outlined badge.

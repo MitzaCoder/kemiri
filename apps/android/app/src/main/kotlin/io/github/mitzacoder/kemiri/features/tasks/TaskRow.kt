@@ -29,6 +29,7 @@ import io.github.mitzacoder.kemiri.ui.components.Lucide
 import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
 import io.github.mitzacoder.kemiri.ui.components.LucideIcon
 import io.github.mitzacoder.kemiri.ui.components.TaskStatusDot
+import io.github.mitzacoder.kemiri.ui.components.LocalTaskMascots
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import io.github.mitzacoder.kemiri.ui.theme.JetBrainsMono
 import io.github.mitzacoder.kemiri.ui.theme.TaskStatusTone
@@ -57,6 +58,8 @@ internal fun TaskListRow(
     val activity = taskRowActivity(task, LocalTaskActivityEnabled.current) { taskLinks?.title(it) }
     val gist = rowGist(row, LocalTaskActivityEnabled.current)
     val partsSummary = taskPartProgress(task)?.text
+    val showMascots = LocalTaskMascots.current
+    val mascot = taskMascotKind(task).takeIf { showMascots }
     val wash = when {
         needsYou && warned -> colors.warning.copy(alpha = .09f)
         needsYou -> colors.accent2.copy(alpha = .08f)
@@ -79,7 +82,8 @@ internal fun TaskListRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Box(Modifier.size(width = 14.dp, height = 20.dp), contentAlignment = Alignment.Center) {
+        if (mascot != null) TaskStateMascot(task, mascot)
+        else Box(Modifier.size(width = if (showMascots) 24.dp else 14.dp, height = 20.dp), contentAlignment = Alignment.Center) {
             when {
                 task.state?.group == "later" -> LucideGlyph(Lucide.Clock, size = 14.dp, tint = colors.fgMuted)
                 task.state != null && task.state.kind != "working" -> {

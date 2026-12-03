@@ -197,7 +197,7 @@ private fun ColumnScope.ProjectsNav(repository: HarnessRepository, current: Dest
                         } else emptyList()
                         val openJob = if (openThreads.any { it.id == jobRoute?.threadId && it.kind == "coordinator" }) null else io.github.mitzacoder.kemiri.features.chat.openBackgroundJobLabel(jobRoute, openThreads)
                         if (rail) RailProject(backend.config.name, project, unread, selected, now, board, openJob, open)
-                        else ProjectRow(project, unread, selected, now, board, openJob, open)
+                        else ProjectRow(project, unread, selected, now, board, openJob, backendKey = backend.config.key, onClick = open)
                     }
                     if (!rail && archived.isNotEmpty()) {
                         TextButton(onClick = { showArchived = !showArchived }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Archived (${archived.size}) ${if (showArchived) "⌃" else "⌄"}", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle) }
@@ -325,16 +325,22 @@ private fun RailProject(backendName: String, project: ProjectSummary, unread: Bo
 internal fun projectInitial(name: String): String = name.trim().firstOrNull()?.uppercase() ?: "?"
 
 @Composable
-private fun ProjectRow(project: ProjectSummary, unread: Boolean, selected: Boolean, now: Long, board: io.github.mitzacoder.kemiri.protocol.Board? = null, openJob: String? = null, onClick: () -> Unit) {
+private fun ProjectRow(project: ProjectSummary, unread: Boolean, selected: Boolean, now: Long, board: io.github.mitzacoder.kemiri.protocol.Board? = null, openJob: String? = null, backendKey: String = "", onClick: () -> Unit) {
     val status = projectStatus(project, now)
     val colors = Jarvis.colors
     val summary = sidebarStatus(project, status, board)
+    val mascotKind = projectMascotKind(project, board)
+    val mascot = mascotKind.takeIf { LocalTaskMascots.current }
+    val mascotIdentity = "project:$backendKey:${project.id}"
+    val budget = LocalTaskMascotBudget.current
+    if (mascotKind == null || mascotKind.loopsInList()) SideEffect { budget?.forget(mascotIdentity) }
     val description = listOfNotNull(project.name, summary.label, openJob, projectBackgroundJobsText(project.activity), if (unread) "New reply since you last looked" else null).joinToString(", ")
     NavigationDrawerItem(
         label = {
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.width(20.dp).height(28.dp), contentAlignment = Alignment.Center) {
-                    Text(summary.glyph, color = when { summary.urgent -> colors.warning; summary.working -> colors.accent2; else -> colors.fgSubtle }, fontWeight = FontWeight.SemiBold)
+                    if (mascot != null) TaskMascot(mascot, mascotIdentity, mascot.name, 20.dp)
+                    else Text(summary.glyph, color = when { summary.urgent -> colors.warning; summary.working -> colors.accent2; else -> colors.fgSubtle }, fontWeight = FontWeight.SemiBold)
                 }
                 Column(Modifier.weight(1f)) {
                     Text(project.name, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)

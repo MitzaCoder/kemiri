@@ -65,6 +65,8 @@ data class DeviceSettings(
     val taskRecordFolds: Map<String, Boolean> = emptyMap(),
     /** Task detail design for every project on this device. */
     val taskViewDesignId: String = DEFAULT_TASK_VIEW_DESIGN_ID,
+    /** Show state mascots in task lists and project navigation on this device. */
+    val taskMascots: Boolean = true,
     val lastOpenedProject: ProjectLocation? = null,
     val lastUsedComputerKey: String? = null,
     val usageComputerKey: String? = null,

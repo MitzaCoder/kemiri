@@ -118,7 +118,14 @@ internal fun ClassicTaskView(sheet: TaskSheetState) {
                                 .then(if (postpone == null) Modifier else Modifier.pointerInput(postpone) {
                                     detectTapGestures(onLongPress = { postpone() })
                                 })
-                            LaterSwipe(postpone) { TaskSheetTitle(task.title, titleModifier) }
+                            LaterSwipe(postpone) {
+                                val mascot = taskMascotKind(task).takeIf { task.parent == null && io.github.mitzacoder.kemiri.ui.components.LocalTaskMascots.current }
+                                if (mascot == null) TaskSheetTitle(task.title, titleModifier)
+                                else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    TaskStateMascot(task, mascot, 32.dp)
+                                    TaskSheetTitle(task.title, titleModifier.weight(1f))
+                                }
+                            }
                             TaskSheetMetadata(task.refs, sheet.coordinatorTitle, coordinator, moveTask)
                             (partPage?.requestId ?: previousTaskId)?.let { id ->
                                 val title = if (partPage != null) sheet.tasks.find { it.id == id }?.title ?: sheet.archivedLinks.find { it.id == id }?.title else sheet.previousTaskTitle

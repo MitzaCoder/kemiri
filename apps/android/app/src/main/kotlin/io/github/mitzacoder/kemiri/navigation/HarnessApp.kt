@@ -64,12 +64,13 @@ fun HarnessApp(
     pendingLink: PendingAppLink? = null,
     onLinkHandled: () -> Unit = {},
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val taskMascots by repository.collectSettings { it.taskMascots }
+    ProvideTaskMascots(taskMascots) { BoxWithConstraints(Modifier.fillMaxSize()) {
         // Even with the expanded projects sidebar (264dp at 1024dp and up), settings still
         // has at least SETTINGS_SPLIT_WIDTH. Read width when opening, never from an effect.
         HarnessNavigation(repository, connectPayload, onConnectHandled, pendingLink, onLinkHandled,
             splitSettings = maxWidth >= SETTINGS_SPLIT_WIDTH, wide = maxWidth >= 1024.dp, phoneWidth = maxWidth < 600.dp)
-    }
+    } }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -331,6 +332,8 @@ private fun HarnessNavigation(
             navPreferences.edit { putBoolean("collapsed", sidebarCollapsed) }
         }, unknownBackend = unknownBackend, dismissUnknownBackend = { unknownBackend = null })
         // Task and ref links reach the chat, the panels and the task sheet, which all sit inside.
+        CompositionLocalProvider(LocalTaskMascotSurfaceVisible provides (wide || drawer.isClosed),
+            LocalTaskMascotProject provides "${chat?.backendKey}:${chat?.projectId}") {
         ProvideTaskLinks(context) { ProvideRefLinks(context) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
             val sideBySide = panel != null && !phoneTasksTab && maxWidth >= 840.dp && context != null
@@ -454,6 +457,7 @@ private fun HarnessNavigation(
             }
         }
         } }
+        }
         }
     }
     }

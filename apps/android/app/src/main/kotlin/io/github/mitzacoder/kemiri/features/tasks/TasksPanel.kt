@@ -40,6 +40,7 @@ import io.github.mitzacoder.kemiri.data.familyExpansion
 import io.github.mitzacoder.kemiri.data.request
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
+import io.github.mitzacoder.kemiri.ui.components.LocalTaskMascotListScrolling
 import io.github.mitzacoder.kemiri.ui.components.Lucide
 import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
@@ -149,6 +150,8 @@ private fun TasksPanelContent(context: ProjectScreenContext, search: TaskSearchS
     val requestRows = requestRows(tasks, requestsOnly)
     val archivedShown = if (view.showArchived) requestRows.count { it.archived } else 0
 
+    val listScrolling = remember(list) { derivedStateOf { list.isScrollInProgress } }
+    CompositionLocalProvider(LocalTaskMascotListScrolling provides listScrolling) {
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         view.error?.let { error ->
             item(key = "error") {
@@ -291,6 +294,7 @@ private fun TasksPanelContent(context: ProjectScreenContext, search: TaskSearchS
         // Last: below every task, the answered questions and the decisions.
         if (view.loaded) item(key = "loose-workers") { LooseWorkers(context, view.tasks) }
         if (coordinatorScope != null) item(key = "coordinator-footer") { CoordinatorTasksFooter(context) }
+    }
     }
 }
 

@@ -3,6 +3,8 @@ package io.github.mitzacoder.kemiri.navigation
 import io.github.mitzacoder.kemiri.protocol.ProjectSummary
 import io.github.mitzacoder.kemiri.protocol.Board
 import io.github.mitzacoder.kemiri.features.tasks.looseWaiting
+import io.github.mitzacoder.kemiri.features.tasks.taskMascotKind
+import io.github.mitzacoder.kemiri.ui.components.TaskMascotKind
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -77,4 +79,28 @@ fun sidebarStatus(project: ProjectSummary, row: ProjectStatus, board: Board? = n
     val waiting = project.attention?.waitingTasks ?: 0
     if (waiting > 0) return SidebarStatus("$waiting waiting", "◷")
     return SidebarStatus(listOfNotNull(row.label, row.detail).joinToString(" · "), "·", row.tone == ProjectStatusTone.Warn || row.tone == ProjectStatusTone.Error)
+}
+
+/** Use the same attention precedence as the drawer's text, not a second urgency ordering. */
+internal fun projectMascotKind(project: ProjectSummary, board: Board?): TaskMascotKind? {
+    if (project.archived == true) return null
+    val action = projectAttentionActions(project, board).firstOrNull()
+    if (action != null) return when (action.kind) {
+        AttentionKind.Question -> TaskMascotKind.AnswerNeeded
+        AttentionKind.Steps -> TaskMascotKind.StepsNeeded
+        AttentionKind.Review -> TaskMascotKind.Review
+        AttentionKind.Task -> {
+            // One aggregate action can cover several different states. Show the most urgent picture.
+            val kinds = board?.tasks?.filter { it.state?.group == "needs_you" }?.mapNotNull(::taskMascotKind).orEmpty()
+            listOf(TaskMascotKind.Failed, TaskMascotKind.AnswerNeeded, TaskMascotKind.StepsNeeded, TaskMascotKind.Review)
+                .firstOrNull { it in kinds }
+        }
+        else -> TaskMascotKind.Failed
+    }
+    val live = board?.tasks?.mapNotNull(::taskMascotKind).orEmpty()
+    if (TaskMascotKind.Working in live) return TaskMascotKind.Working
+    if (TaskMascotKind.Clarifying in live) return TaskMascotKind.Clarifying
+    return TaskMascotKind.Working.takeIf {
+        project.activity?.coordinator == "working" || (project.attention?.runningWorkers ?: project.activity?.runningWorkers ?: 0) > 0
+    }
 }

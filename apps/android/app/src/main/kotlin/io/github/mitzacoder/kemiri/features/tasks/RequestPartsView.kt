@@ -35,7 +35,9 @@ internal fun PartsChecklist(digest: PartsDigest, proof: List<ArtifactsListRespon
                 ) {
                     val task = tasks.firstOrNull { it.id == row.part.id && it.state != null }
                     val tone = task?.let(::taskStateTone) ?: taskKindTone(row.part.state)
-                    LucideGlyph(taskStateGlyph(task?.state?.kind ?: row.part.state), Modifier.padding(top = 3.dp), size = 16.dp,
+                    val mascot = task?.let(::taskMascotKind).takeIf { io.github.mitzacoder.kemiri.ui.components.LocalTaskMascots.current }
+                    if (task != null && mascot != null) TaskStateMascot(task, mascot)
+                    else LucideGlyph(taskStateGlyph(task?.state?.kind ?: row.part.state), Modifier.padding(top = 3.dp), size = 16.dp,
                         tint = colors.taskStatus(tone), contentDescription = if (task == null) partStateLabel(row.part.state) else null)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(row.part.title, style = TaskType.rowTitle, color = colors.fg)

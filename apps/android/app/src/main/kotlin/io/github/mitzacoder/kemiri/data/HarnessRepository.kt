@@ -179,6 +179,7 @@ class HarnessRepository(private val store: DeviceStore, private val authStore: D
     suspend fun setInAppAlerts(transform: (io.github.mitzacoder.kemiri.features.notifications.InAppAlertSettings) -> io.github.mitzacoder.kemiri.features.notifications.InAppAlertSettings) = update { it.copy(inAppAlerts = transform(it.inAppAlerts)) }
     suspend fun setWorkDayStart(start: String) = update { it.copy(workDayStart = normalizeWorkDayStart(start)) }
     suspend fun setTimeFormat(format: TimeFormat) = update { it.copy(timeFormat = format) }
+    suspend fun setTaskMascots(on: Boolean) = update { it.copy(taskMascots = on) }
     internal suspend fun setTaskViewDesign(id: String) = update { it.copy(taskViewDesignId = id) }
     suspend fun setTheme(palette: ThemePalette, mode: ThemeMode) = update { it.copy(palette = palette, mode = mode) }
     suspend fun resetReadingChoices() = update {

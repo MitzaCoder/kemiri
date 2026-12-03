@@ -81,6 +81,15 @@ class SidebarAttentionTest {
         assertEquals(2L, attentionCount(project, board))
     }
 
+    @Test fun mascotUsesUrgentStateWithinAggregateAttentionInsteadOfFirstTaskOrder() {
+        val review = io.github.mitzacoder.kemiri.tasks.task("T1").copy(state = BoardTaskState("needs_you", "review", "now", emptyList()))
+        val failed = io.github.mitzacoder.kemiri.tasks.task("T2").copy(state = BoardTaskState("needs_you", "failed", "now", emptyList()))
+        val board = Board(tasks = listOf(review, failed), questions = emptyList(), decisions = emptyList(), updatedAt = null)
+        val project = project("bakery", empty)
+        assertEquals(io.github.mitzacoder.kemiri.ui.components.TaskMascotKind.Failed, projectMascotKind(project, board))
+        assertNull(projectMascotKind(project.copy(archived = true), board))
+    }
+
     @Test fun actionableFailuresAddStandaloneRowsWithoutRepeatingFailedTasks() {
         val failed = io.github.mitzacoder.kemiri.tasks.task("T1")
             .copy(state = BoardTaskState("needs_you", "failed", "now", emptyList()))
