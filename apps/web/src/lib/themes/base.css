@@ -47,15 +47,15 @@
 }
 
 :root {
-	--font-terminal: "Iosevka Term", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	--font-terminal: "Iosevka Term", "Kemiri Terminal Symbols", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 :root[data-code-font="jetbrains-mono"] {
 	--font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	--font-terminal: var(--font-mono);
+	--font-terminal: "JetBrains Mono Variable", "Kemiri Terminal Symbols Wide", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 :root[data-code-font="system"] {
 	--font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	--font-terminal: var(--font-mono);
+	--font-terminal: ui-monospace, SFMono-Regular, Menlo, Consolas, "Kemiri Terminal Symbols", monospace;
 }
 
 @theme inline {

@@ -6628,7 +6628,7 @@ the Termux app itself is GPLv3, and these two libraries are its stated exception
   shrinks above the soft keyboard; split screen and rotation are ordinary layout changes. A new session starts at the size the
   last view measured and attaches only once it knows one (or after 1.5 s), so nothing is reflowed after zellij has drawn.
   The soft keyboard asks for characters, not key codes (`shouldEnforceCharBasedInput`: no composing text, no suggestions).
-  Font: Iosevka Term by default, or JetBrains Mono / system monospace according to the device Code font choice.
+  Font: Iosevka Term by default, or JetBrains Mono / system monospace according to the device Code font choice, with a shared Nerd Fonts icon fallback.
   12 sp on a phone and 14 sp on a tablet; a pinch steps it between 8 and 24 and the size choice is kept.
   A changed typeface refits the existing Termux view and sends the resulting PTY size without replacing the session.
 - **Theme**: the web's `xtermColors` ported (`terminalPalette(tones, dark)`), fed from `Jarvis.colors` (`primary` is the
@@ -7836,7 +7836,18 @@ when the font changes, and literal code, reports, tool output, diffs and source 
 Task IDs and other monospace UI labels keep their existing typography.
 The root's `--font-mono` governs chat Markdown, task reports, tool output, diffs, CodeMirror and the artifact theme.
 `--font-terminal` maps Iosevka to Iosevka Term, JetBrains Mono to JetBrains Mono, and system to the platform
-monospace stack. Open terminals wait for normal and bold fonts before changing xterm's font and refitting the PTY;
+monospace stack, with the terminal-only `Kemiri Terminal Symbols` fallback. The shared face comes from the official
+[Nerd Fonts v3.5.1 Symbols Only release](https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.5.1), `SymbolsNerdFontMono-Regular.ttf`.
+It contains 10,624 mapped code points, but the upstream advances are a full em; Iosevka Term's cells are half an em.
+Xterm's `rescaleOverlappingGlyphs` deliberately excludes Nerd Fonts and Powerline glyphs, so raw icons could overlap
+adjacent cells. `scripts/terminal-symbols-font.py` retains all mapped outlines, fits regular icons proportionally into
+half-em cells and centers them at the cap-height midpoint, with full-height Powerline separator outlines. It renames
+the derived font and writes identical TTF and WOFF2 outlines. The web loads the one local WOFF2 on demand with a
+private-use sample glyph before xterm measures cells. JetBrains Mono reuses the same file with a 120% `size-adjust`
+face for its 0.6-em cells; the system stack leaves the icon at half an em. The GPU renderer still draws its native
+Powerline separators and box glyphs. No Nerd Fonts face is added to code, Markdown or artifacts. The shared symbol
+face avoids repeating thousands of glyphs across normal, bold and italic Iosevka Term variants. The bundled notice
+and MIT, OFL and constituent icon-set licences come from the same release and its upstream source. Open terminals wait for normal and bold fonts before changing xterm's font and refitting the PTY;
 CodeMirror requests a geometry measurement when the preference changes and again when the face loads.
 Reading also offers Code size (10–20 px) and Terminal size (9–22 px), in whole-pixel steps with a live sample
 and an Auto reset for each. The device-local keys are `aiki.code-size.v1` and `aiki.terminal-size.v1`; option IDs

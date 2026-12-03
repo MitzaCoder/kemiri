@@ -1,0 +1,16 @@
+/* One local icon file, reused at the cell widths of the terminal faces. */
+@font-face {
+	font-family: "Kemiri Terminal Symbols";
+	src: url(/fonts/nerd-symbols/KemiriTerminalSymbols.woff2) format("woff2");
+	font-weight: 100 900;
+	font-style: normal;
+	font-display: block;
+}
+@font-face {
+	font-family: "Kemiri Terminal Symbols Wide";
+	src: url(/fonts/nerd-symbols/KemiriTerminalSymbols.woff2) format("woff2");
+	font-weight: 100 900;
+	font-style: normal;
+	font-display: block;
+	size-adjust: 120%;
+}

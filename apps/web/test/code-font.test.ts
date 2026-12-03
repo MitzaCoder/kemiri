@@ -13,7 +13,8 @@ test('code font options default to Iosevka, including missing or invalid storage
 	expect(codeFontFamily('iosevka')).toStartWith('"Iosevka",');
 	expect(codeFontFamily('iosevka', true)).toStartWith('"Iosevka Term",');
 	for (const preference of ['jetbrains-mono', 'system'] as const) {
-		expect(codeFontFamily(preference, true)).toBe(codeFontFamily(preference));
+		expect(codeFontFamily(preference, true)).toContain('"Kemiri Terminal Symbols');
+		expect(codeFontFamily(preference)).not.toContain('Kemiri Terminal Symbols');
 	}
 });
 
@@ -25,7 +26,11 @@ test('first-paint IDs, font stacks and terminal mappings agree with the device p
 	for (const option of CODE_FONT_OPTIONS) {
 		expect(css).toContain(`--font-mono: ${codeFontFamily(option.value)};`);
 	}
-	expect(css).toContain(`--font-terminal: ${codeFontFamily('iosevka', true)};`);
+	for (const option of CODE_FONT_OPTIONS) expect(css).toContain(`--font-terminal: ${codeFontFamily(option.value, true)};`);
+	const symbolsCss = read('static/fonts/nerd-symbols/fonts.css');
+	expect(symbolsCss.match(/url\(\/fonts\/nerd-symbols\/KemiriTerminalSymbols\.woff2\)/g)).toHaveLength(2);
+	expect(symbolsCss).toContain('size-adjust: 120%');
+	expect(html).toContain('/fonts/nerd-symbols/fonts.css');
 });
 
 test('artifact and report frames use bundled data fonts without granting the app origin', () => {
