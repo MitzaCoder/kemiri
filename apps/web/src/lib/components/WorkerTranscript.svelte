@@ -428,7 +428,7 @@
 
 <RefCardHost readDetails={backend.supports('ref-details') ? (ref) => backend.client.readRefDetails(projectId, ref) : undefined} />
 
-<FilesHost {backend} {projectId} projectName={project?.name ?? 'Project'} repository={project?.repository} navigation={filesNavigation} workers={workers?.workers ?? []} {threadId} />
+<FilesHost {backend} {projectId} projectName={project?.name ?? 'Project'} repository={project?.repository} navigation={filesNavigation} workers={workers?.workers ?? []} tasks={board?.tasks ?? []} {threadId} />
 
 <style>
 	.worker-icon {

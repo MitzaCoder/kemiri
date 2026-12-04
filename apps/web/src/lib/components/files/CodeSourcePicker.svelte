@@ -3,115 +3,187 @@
  import type { CodeRoot, CodeSource, CodeSourcesListResponse } from '@kemiri/protocol';
  import type { HarnessClient } from '@kemiri/client';
  import ChevronDown from '@lucide/svelte/icons/chevron-down';
+ import ChevronRight from '@lucide/svelte/icons/chevron-right';
  import GitBranch from '@lucide/svelte/icons/git-branch';
  import Box from '@lucide/svelte/icons/box';
  import Folder from '@lucide/svelte/icons/folder';
+ import Check from '@lucide/svelte/icons/check';
+ import Repeat from '@lucide/svelte/icons/repeat';
+ import Search from '@lucide/svelte/icons/search';
  import X from '@lucide/svelte/icons/x';
  import * as Dialog from '#lib/components/ui/dialog/index.js';
  import { Button } from '#lib/components/ui/button/index.js';
+ import TaskChip from '#lib/components/chat/TaskChip.svelte';
+ import TaskStateMascot from '#lib/components/TaskStateMascot.svelte';
  import { codeRootKey } from '#lib/code/file-location.js';
- import { filterCodeSources, sourceListNotice } from '#lib/code/source-picker.js';
- import { roomyDialogClass } from '#lib/dialog-layout.js';
+ import { sourceListNotice } from '#lib/code/source-picker.js';
+ import { commitSearch, editActionLabel, groupedSources, sourcePresentation, uncommittedSentence, type SourceTask } from '#lib/code/source-presentation.js';
  import { withTask } from '#lib/tasks.js';
  import { projectHref, workerHref } from '#lib/backends.js';
- let { root, source, catalog, loading, problem, refresh, client, projectId, backendId, onpick, onworking, compact = false, open = $bindable(false), details }: {
+ let { root, source, catalog, loading, problem, refresh, client, projectId, backendId, onpick, onworking, oncleanup, factsSupported = false, canResolve = true, tasks = [], compact = false, open = $bindable(false), details }: {
   compact?: boolean; open?: boolean; details?: Snippet; root: CodeRoot; source?: CodeSource; catalog?: CodeSourcesListResponse; loading: boolean; problem?: string; refresh: () => void;
-  client: HarnessClient; projectId: string; backendId: string; onpick: (source: CodeSource, root?: CodeRoot) => void; onworking?: () => void;
+  client: HarnessClient; projectId: string; backendId: string; onpick: (source: CodeSource, root?: CodeRoot) => void; onworking?: () => void; oncleanup?: () => void;
+  factsSupported?: boolean; canResolve?: boolean; tasks?: readonly SourceTask[];
  } = $props();
- let revision = $state('');
  let resolving = $state(false);
  let revisionError = $state('');
+ let cleanupError = $state('');
  let filter = $state('');
- const filteredSources = $derived(filterCodeSources(catalog?.sources ?? [], filter));
- const selectedInList = $derived(filteredSources.some(row => source ? source.label === row.label && codeRootKey(source.root) === codeRootKey(row.root) : codeRootKey(row.root) === codeRootKey(root)));
- const notice = $derived(sourceListNotice(catalog, filteredSources.length, loading, problem));
- const groups = [['project','Project'],['working','Working now'],['finished','Finished, not on main'],['background','Background jobs'],['branch','Branches and bookmarks'],['leftover','Left over']] as const;
- const title = $derived(source?.label ?? (root.kind === 'revision' ? root.commit.slice(0,12) : root.kind === 'project' ? 'Project folder' : codeRootKey(root).split(':').slice(1).join(':')));
+ const groups = $derived(groupedSources(catalog?.sources ?? [], factsSupported, tasks, filter));
+ const matchingCount = $derived(groups.reduce((count, group) => count + group.rows.length, 0));
+ const revision = $derived(commitSearch(filter, matchingCount, canResolve));
+ const notice = $derived(sourceListNotice(catalog, matchingCount, loading, problem));
+ const task = $derived(tasks.find(task => task.id === source?.taskId));
+ const current = $derived(sourcePresentation(source ?? { root, label: '', group: root.kind === 'revision' ? 'branch' : root.kind === 'project' ? 'project' : root.kind === 'thread' ? 'background' : 'leftover' }, factsSupported, task, root.kind !== 'revision'));
+ const title = $derived(current.title || (root.kind === 'revision' ? root.commit.slice(0,12) : root.kind === 'project' ? 'Project folder' : codeRootKey(root).split(':').slice(1).join(':')));
  const diskSource = $derived(source && source.root.kind !== 'revision');
  const lastCommit = $derived(diskSource && source?.commit ? {kind:'revision' as const,commit:source.commit} : undefined);
- function distance(row: CodeSource) { return row.ahead === undefined || row.behind === undefined ? 'Distance unavailable' : row.ahead === 0 && row.behind === 0 ? 'Up to date' : `+${row.ahead} · ${row.behind} behind`; }
- function dirty(row: CodeSource) { return row.uncommitted === undefined ? 'Uncommitted count unavailable' : row.uncommitted === 0 ? 'Clean' : `${row.uncommitted} uncommitted`; }
- function pick(row: CodeSource) { open = false; filter = ''; onpick(row); }
+ const editCount = $derived(diskSource ? source?.uncommitted : undefined);
+ const seeEdits = $derived(!!onworking && (!!editCount || (!canResolve && editCount === undefined)));
+ function pick(row: CodeSource) { open = false; filter = ''; revisionError = ''; onpick(row); }
+ function toggleEdits() {
+  if (!lastCommit || !source) return;
+  open = false;
+  onpick(source, root.kind === 'revision' ? source.root : lastCommit);
+ }
+ function showEdits() { open = false; onworking?.(); }
+ function askCleanup() {
+  cleanupError = '';
+  try { oncleanup?.(); open = false; } catch { cleanupError = 'Could not save the chat draft. Try again.'; }
+ }
  async function resolveRevision(event: SubmitEvent) {
-  event.preventDefault(); if (resolving || !revision.trim()) return;
+  event.preventDefault(); if (resolving || !revision) return;
   resolving = true; revisionError = '';
-  try { const row = await client.resolveCodeSource(projectId, revision.trim()); revision = ''; pick(row); }
-  catch (error) { revisionError = error instanceof Error ? error.message : 'Could not open that revision.'; }
+  const requested = revision;
+  try { const row = await client.resolveCodeSource(projectId, requested); if (open && revision === requested) pick(row); }
+  catch (error) { revisionError = error instanceof Error ? error.message : 'Could not open that commit.'; }
   finally { resolving = false; }
  }
+ function chosen(row: CodeSource) {
+  return source ? source.label === row.label && codeRootKey(source.root) === codeRootKey(row.root) : codeRootKey(row.root) === codeRootKey(root);
+ }
+ function dateLabel(value?: string) { return value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString([], { dateStyle:'medium', timeStyle:'short' }) : 'Not checked yet'; }
 </script>
 
-{#snippet sourceFacts()}
- {#if !compact}<button class="source-trigger" aria-label="Looking at: {title}" aria-expanded={open} onclick={() => { open = true; if (!catalog && !loading) refresh(); }}>
-  <small>Looking at</small><span>{#if root.kind === 'revision'}<GitBranch size={15} />{:else if root.kind === 'project'}<Folder size={15} />{:else}<Box size={15} />{/if}<b>{source?.taskId ? `${source.taskId} · ` : ''}{title}</b><ChevronDown size={14} /></span>
- </button>{/if}
- {#if source}<div class="facts"><span>{distance(source)}</span>{#if diskSource}<span>{dirty(source)}{#if source.readAt} · read {new Date(source.readAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}{/if}</span>{/if}</div>{/if}
- <div class="actions">
-  {#if onworking && root.kind !== 'revision'}<button title="View uncommitted changes in this checkout" onclick={() => { open = false; onworking?.(); }}>{compact ? 'Uncommitted changes' : 'Changes here'}</button>{/if}
-  {#if source?.taskId}<a href={withTask(new URL(projectHref(backendId, projectId), 'https://example.invalid'), source.taskId)}>Open task</a>{/if}
-  {#if source?.workerId && source.threadId}<a href={workerHref(backendId,projectId,source.workerId,source.threadId)}>Transcript</a>{/if}
- </div>
- {#if lastCommit && source}<div class="disk-toggle" role="group" aria-label="Workspace version"><button aria-pressed={root.kind !== 'revision'} onclick={() => { open = false; onpick(source!,source!.root); }}>On disk now</button><button aria-pressed={root.kind === 'revision'} onclick={() => { open = false; onpick(source!,lastCommit); }}>Last commit</button></div>{/if}
+{#snippet mark(group: CodeSource['group'], mascot: ReturnType<typeof sourcePresentation>['mascot'], identity: string, size = 24)}
+ <span class="source-mark"><TaskStateMascot kind={mascot} identity={`source:${identity}`} {size} motionAllowed={mascot === 'working'} decorative>
+  {#snippet fallback()}{#if group === 'branch'}<GitBranch size={18}/>{:else if group === 'project'}<Folder size={18}/>{:else if group === 'background'}<Repeat size={18}/>{:else}<Box size={18}/>{/if}{/snippet}
+ </TaskStateMascot></span>
 {/snippet}
-{#if !compact}<div class="source-bar">{@render sourceFacts()}</div>{/if}
+{#snippet stateLine(presentation: ReturnType<typeof sourcePresentation>)}
+ <span class="state-line" class:old-warning={presentation.group === 'leftover' && presentation.unlanded}>{presentation.sentence}{#if presentation.dirty}<span class="dirty">{' · '}{presentation.dirty}</span>{/if}</span>
+{/snippet}
+{#snippet editLink()}
+ {#if seeEdits}<button class="text-action" onclick={showEdits}>{editCount ? editActionLabel(editCount) : 'See uncommitted edits'}</button>{/if}
+{/snippet}
+{#if !compact}<div class="source-bar">
+ <button class="source-trigger" aria-label="Looking at: {title}" aria-expanded={open} onclick={() => { open = true; if (!catalog && !loading) refresh(); }}>
+  <small>Looking at</small><span class="trigger-title">{@render mark(current.group,current.mascot,`bar:${source?.taskId ?? title}`,20)}<span class="title-text">{title}</span>{#if source?.taskId}<TaskChip taskId={source.taskId} status={task?.status}/>{/if}<ChevronDown size={14}/></span>
+ </button>
+ {@render stateLine(current)}
+ <div class="bar-actions">{@render editLink()}</div>
+</div>{/if}
 
 <Dialog.Root bind:open>
- <Dialog.Content showCloseButton={false} overlayClass="supports-backdrop-filter:backdrop-blur-none bg-black/25" class={`${roomyDialogClass({ wide: true })} source-picker-content max-h-[min(calc(100dvh-2rem),680px)] max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:w-full max-sm:max-h-[87dvh] max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-t-2xl max-sm:rounded-b-none`} onOpenAutoFocus={compact ? undefined : event => event.preventDefault()}>
-  <header class="picker-header" class:compact><div><Dialog.Title>Looking at</Dialog.Title><Dialog.Description>Choose a checkout or read a fixed revision.</Dialog.Description></div><Button size="icon" variant="ghost" aria-label="Close source picker" onclick={() => open = false}><X /></Button></header>
-  {#if compact}<div class="compact-details">{@render details?.()}</div>{/if}
-  <div class="filter-row"><input aria-label="Filter sources" placeholder="Filter workspaces and branches…" bind:value={filter} /><Button size="sm" variant="outline" onclick={refresh} disabled={loading}>Refresh</Button></div>
-  <div class="source-list">
-   {#if notice}<p class="picker-note" role={notice.role}>{notice.message}</p>{/if}
-   {#if compact && !selectedInList}<div class="selected-source"><strong>{title}</strong>{@render sourceFacts()}</div>{/if}
-   {#if catalog?.truncated}<p class="picker-note">Some source facts could not be read in time. Refresh to try again.</p>{/if}
-   {#each groups as [group, label]}
-    {@const rows = filteredSources.filter(row => row.group === group)}
-    {#if rows.length}
-     {#snippet sourceRows()}
-      {#each rows as row (row.label + codeRootKey(row.root))}
-       {@const chosen = source ? source.label === row.label && codeRootKey(source.root) === codeRootKey(row.root) : codeRootKey(row.root) === codeRootKey(root)}
-       <button class="source-row" class:chosen aria-pressed={compact ? chosen : undefined} onclick={() => pick(row)}>
-        <span class="source-icon">{#if row.group === 'branch'}<GitBranch size={17}/>{:else if row.group === 'project'}<Folder size={17}/>{:else}<Box size={17}/>{/if}</span>
-        <span class="source-name"><strong>{#if row.taskId}<span class="task-badge">{row.taskId}</span>{/if}{row.label}</strong><small>{#if row.workerId}worker {row.workerId}{row.step ? ` · ${row.step}` : ''}{:else if row.group === 'project'}Coordinator checkout{:else if row.group === 'background'}Job checkout{:else}{row.commit?.slice(0,12)}{/if}</small></span>
-        <span class="row-facts"><span>{distance(row)}</span>{#if row.root.kind !== 'revision'}<small class:dirty={!!row.uncommitted}>{dirty(row)}</small>{/if}</span>
-       </button>
-       {#if compact && chosen}<div class="selected-source">{@render sourceFacts()}</div>{/if}
-      {/each}
-     {/snippet}
-     {#if group === 'leftover'}<details open={!!filter}><summary>{label} · {rows.length} workspace{rows.length === 1 ? '' : 's'}</summary>{@render sourceRows()}</details>
-     {:else}<section aria-label={label}><h3>{label}{#if group !== 'project' && group !== 'branch'} <span aria-label={`${rows.length} sources`}>{rows.length}</span>{/if}</h3>{@render sourceRows()}</section>{/if}
+ <Dialog.Content showCloseButton={false} overlayClass="supports-backdrop-filter:backdrop-blur-none bg-black/25" class="flex w-[min(58rem,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none max-h-[min(calc(100dvh-2rem),800px)] max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:w-full max-sm:max-h-[90dvh] max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-t-2xl max-sm:rounded-b-none" onOpenAutoFocus={event => event.preventDefault()}>
+  <header class="picker-header"><div><Dialog.Title class="text-base font-medium">Looking at</Dialog.Title><Dialog.Description class="sr-only">Choose where to read files.</Dialog.Description></div><Button size="icon" variant="ghost" aria-label="Close source picker" onclick={() => open = false}><X /></Button></header>
+  <div class="picker-scroll">
+   <section class="current-card" aria-label="You are looking at">
+    <div class="current-location">
+     <p class="eyebrow">You are looking at</p>
+     <div class="current-title">{@render mark(current.group,current.mascot,`card:${source?.taskId ?? title}`,32)}<h3>{title}</h3>{#if source?.taskId}<TaskChip taskId={source.taskId} status={task?.status}/>{/if}</div>
+     {@render stateLine({...current, dirty:undefined})}
+     <div class="card-actions">{@render editLink()}{#if source?.taskId}<a class="text-action" href={withTask(new URL(projectHref(backendId, projectId), 'https://example.invalid'), source.taskId)}>Open task</a>{/if}{#if source?.workerId && source.threadId}<a class="text-action" href={workerHref(backendId,projectId,source.workerId,source.threadId === 'main' ? undefined : source.threadId)}>Transcript</a>{/if}</div>
+    </div>
+    <div class="current-folder">
+     {@render details?.()}
+     {#if editCount}<div class="edit-switch-row">
+      <div><span>Include uncommitted edits</span><small class="dirty">{uncommittedSentence(editCount)}</small></div>
+      <button class="edit-switch" role="switch" aria-label="Include uncommitted edits" aria-checked={root.kind !== 'revision'} disabled={!lastCommit} onclick={toggleEdits}><span></span></button>
+     </div>{/if}
+    </div>
+    <details class="current-details"><summary>Details <ChevronDown size={14}/></summary>
+     <dl><dt>Commit</dt><dd><code>{root.kind === 'revision' ? root.commit : source?.commit ?? 'Not checked yet'}</code></dd><dt>Compared with main</dt><dd>{dateLabel(source?.readAt)}</dd><dt>Behind main</dt><dd>{source?.behind === undefined ? 'Not checked yet' : `${source.behind} commit${source.behind === 1 ? '' : 's'}`}</dd>{#if source?.workerId}<dt>Worker</dt><dd>{source.workerId}</dd>{/if}</dl>
+    </details>
+   </section>
+   <form class="search-form" onsubmit={resolveRevision}>
+    <div class="search-row"><label class="search-field"><Search size={16}/><input aria-label="Search sources" placeholder="Search tasks, branches or a commit" bind:value={filter} oninput={() => revisionError = ''}/>{#if filter}<button type="button" aria-label="Clear source search" onclick={() => { filter = ''; revisionError = ''; }}><X size={16}/></button>{/if}</label>{#if canResolve}<Button type="button" size="sm" variant="outline" onclick={refresh} disabled={loading}>Check again</Button>{/if}</div>
+    {#if revision}<Button type="submit" variant="outline" disabled={resolving} class="w-full justify-start overflow-hidden"><GitBranch size={16}/><span class="truncate">{resolving ? 'Opening…' : `Open commit ${revision}`}</span></Button>{/if}
+    {#if revisionError}<p class="picker-note dirty" role="alert">{revisionError}</p>{/if}
+   </form>
+   {#if notice && !(revision && !loading && !problem)}<p class="picker-note" role={notice.role}>{notice.message}</p>{/if}
+   {#if catalog?.truncated}<p class="picker-note">Some sources could not be checked in time. Use Check again.</p>{/if}
+   {#if filter.trim() && matchingCount > 0}<p class="picker-note">{matchingCount} match{matchingCount === 1 ? '' : 'es'}. Old workspaces are searched too.</p>{/if}
+   {#snippet sourceRows(rows: typeof groups[number]['rows'])}
+    {#each rows as entry (entry.row.label + codeRootKey(entry.row.root))}
+     {@const row = entry.row}
+     <button class="source-row" class:chosen={chosen(row)} aria-pressed={chosen(row)} onclick={() => pick(row)}>
+      {@render mark(entry.group,entry.mascot,row.taskId ?? row.label)}
+      <span class="source-name"><span class="row-title"><span>{entry.title}</span>{#if row.taskId}<TaskChip taskId={row.taskId} status={entry.task?.status}/>{/if}</span>{@render stateLine(entry)}</span>
+      {#if chosen(row)}<Check class="selected-check" size={18}/>{/if}
+     </button>
+    {/each}
+   {/snippet}
+   {#snippet sectionRows(group: typeof groups[number])}
+    {#if group.rows.length}<section aria-label={group.label}><h3 class="group-label">{group.label}{#if group.key !== 'project'}{' '}<span>{group.rows.length}</span>{/if}</h3>{@render sourceRows(group.rows)}</section>{/if}
+   {/snippet}
+   <div class="source-columns"><div>{@render sectionRows(groups[0]!)}{@render sectionRows(groups[1]!)}</div><div>{@render sectionRows(groups[2]!)}{@render sectionRows(groups[3]!)}</div></div>
+   {#each groups.slice(4) as group (group.key)}
+    {#if group.rows.length}
+     {@const unlanded = group.rows.filter(row => row.unlanded).length}
+     {@const dirty = group.rows.filter(row => row.dirty).length}
+     <details class="source-fold" open={!!filter.trim()}>
+      <summary><span><span class="group-label">{group.label} <span>{group.rows.length}</span></span>{#if group.key === 'leftover'}<small>Finished or without a task{#if unlanded}{' · '}<span class="dirty">{unlanded} {unlanded === 1 ? 'holds' : 'hold'} work that never landed</span>{/if}{#if dirty}{' · '}<span class="dirty">{dirty} with uncommitted edits</span>{/if}</small>{/if}</span><ChevronRight size={18}/></summary>
+      {@render sourceRows(group.rows)}
+      {#if group.key === 'leftover' && oncleanup}<div class="cleanup"><p>Keep anything that never landed or has uncommitted edits. The coordinator can check which copies are safe to remove.</p><Button variant="outline" size="sm" onclick={askCleanup}>Ask the coordinator to clean up</Button>{#if cleanupError}<p role="alert" class="dirty">{cleanupError}</p>{/if}</div>{/if}
+     </details>
     {/if}
    {/each}
+   {#if !canResolve}<p class="picker-note">This backend is older. Update it to see checked facts and branches.</p>{/if}
   </div>
-  <form class="revision-form" onsubmit={resolveRevision}><label for="revision-input">Open a revision</label><div><input id="revision-input" placeholder="Commit hash or change ID…" bind:value={revision} /><Button type="submit" disabled={resolving || !revision.trim()} size="sm">{resolving ? 'Opening…' : 'Open'}</Button></div>{#if revisionError}<p role="alert">{revisionError}</p>{/if}</form>
  </Dialog.Content>
 </Dialog.Root>
 
 <style>
- .picker-header.compact :global(button) { min-width:44px; min-height:44px; }
- .compact-details { flex:none; max-height:28dvh; overflow:auto; padding:6px 16px; border-bottom:1px solid var(--chat-border); }
- .selected-source { display:grid; gap:8px; padding:6px 10px 10px; border-bottom:1px solid var(--chat-border); }
- .selected-source .actions { margin:0; flex-wrap:wrap; }
- .selected-source .disk-toggle { width:fit-content; }
- .source-bar { display:flex; align-items:center; gap:8px 16px; padding:8px 12px; border-bottom:1px solid var(--chat-border); background:var(--chat-surface); flex-wrap:wrap; font-size:12px; }
- .source-trigger { display:grid; grid-template-columns:minmax(0,1fr); text-align:left; gap:2px; padding:5px 10px; border:1px solid var(--chat-border); border-radius:8px; background:var(--chat-bg); min-width:0; max-width:100%; }
- .source-trigger span { display:flex; align-items:center; gap:7px; min-width:0; } .source-trigger b { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .source-trigger :global(svg) { flex:none; }
- small,.facts,.row-facts { color:var(--chat-fg-muted); font-size:11px; }
- .facts { display:flex; gap:12px; flex-wrap:wrap; } .actions { display:flex; gap:10px; margin-inline-start:auto; }
- .actions > * { color:var(--chat-fg-muted); text-decoration:underline; }
- .disk-toggle { display:flex; border:1px solid var(--chat-border); padding:2px; border-radius:7px; background:var(--chat-surface-2); }
- .disk-toggle button { padding:5px 8px; border-radius:5px; } .disk-toggle [aria-pressed=true] { background:var(--chat-bg); font-weight:700; }
- .picker-header { display:flex; justify-content:space-between; gap:12px; padding:12px 16px 8px; flex:none; } .filter-row { display:flex; gap:8px; padding:4px 16px 10px; flex:none; }
- input { min-width:0; flex:1; border:1px solid var(--chat-border); border-radius:7px; padding:7px 10px; background:var(--chat-bg); font-size:13px; }
- .source-list { overflow:auto; overscroll-behavior:contain; min-height:0; min-width:0; padding:0 12px 8px; flex:1; }
- h3, summary { color:var(--chat-fg-muted); font-size:12px; font-weight:650; padding:10px 8px 4px; } h3 span { margin-inline-start:5px; }
- .source-row { display:flex; width:100%; text-align:left; align-items:center; gap:10px; padding:9px 8px; border-radius:7px; border:1px solid transparent; }
- .source-row:hover,.source-row.chosen { background:var(--chat-surface-2); border-color:var(--chat-border); } .source-icon { color:var(--chat-fg-muted); flex:none; }
- .source-name { flex:1; min-width:0; display:grid; gap:3px; } .source-name strong { font-size:13px; overflow-wrap:anywhere; } .source-name small { overflow-wrap:anywhere; }
- .task-badge { border-radius:4px; padding:2px 4px; background:var(--chat-surface); color:var(--chat-fg-muted); margin-inline-end:6px; }
- .row-facts { display:grid; text-align:right; gap:3px; max-width:40%; } .dirty { color:var(--chat-warning); }
- .revision-form { border-top:1px solid var(--chat-border); display:grid; gap:6px; padding:12px 16px 16px; font-size:12px; flex:none; } .revision-form label { font-weight:650; } .revision-form div { display:flex; gap:8px; } .revision-form p { color:var(--chat-warning); overflow-wrap:anywhere; }
- .picker-note { padding:12px 10px; font-size:13px; color:var(--chat-fg-muted); overflow-wrap:anywhere; }
- .picker-note[role=alert] { color:var(--chat-warning); }
- @media(max-width:640px) { .source-bar { gap:6px 10px; } .source-trigger { flex:1; min-height:44px; } .facts { order:2; width:100%; } .actions { margin:0; } .disk-toggle { order:3; } .disk-toggle button,.actions>* { min-height:44px; display:grid; place-items:center; } .source-row { min-height:60px; } }
+ .source-bar { display:flex; align-items:center; gap:8px 16px; padding:8px 12px; border-bottom:1px solid var(--chat-border); background:var(--chat-surface); font-size:13px; flex-wrap:wrap; }
+ .source-trigger { display:grid; text-align:left; gap:2px; padding:5px 10px; border:1px solid var(--chat-border); border-radius:8px; background:var(--chat-bg); min-width:0; max-width:100%; }
+ .trigger-title { display:flex; align-items:center; gap:7px; min-width:0; font-weight:500; }
+ .title-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .trigger-title :global(svg) { flex:none; }
+ small,.state-line { color:var(--chat-fg-muted); font-size:12px; font-weight:400; line-height:1.35; overflow-wrap:anywhere; }
+ .bar-actions { margin-inline-start:auto; } .text-action { color:var(--accent-2); text-decoration:underline; text-underline-offset:2px; font-size:12px; font-weight:500; }
+ .picker-header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 16px 4px; flex:none; }
+ .picker-scroll { overflow:auto; overscroll-behavior:contain; min-height:0; min-width:0; padding:0 16px 16px; }
+ .current-card { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px 24px; padding:14px; border:1px solid var(--chat-border); border-radius:12px; background:var(--chat-surface-2); }
+ .current-location,.current-folder { min-width:0; display:flex; flex-direction:column; gap:6px; align-items:flex-start; }
+ .eyebrow { font-size:12px; color:var(--chat-fg-muted); font-weight:500; }
+ .current-title { display:flex; flex-wrap:wrap; align-items:center; gap:7px; min-width:0; } .current-title h3 { font-size:16px; font-weight:500; overflow-wrap:anywhere; }
+ .card-actions { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin-top:2px; }
+ .edit-switch-row { width:100%; display:flex; align-items:center; justify-content:space-between; gap:10px; border-top:1px solid var(--chat-border); padding-top:8px; font-size:13px; }
+ .edit-switch-row small { display:block; margin-top:3px; }
+ .edit-switch { min-width:44px; min-height:28px; display:flex; align-items:center; padding:3px; border-radius:999px; background:var(--chat-border); border:1px solid var(--chat-border); flex:none; }
+ .edit-switch > span { width:20px; height:20px; border-radius:50%; background:var(--chat-bg); box-shadow:0 1px 3px #0003; transition:transform .15s; }
+ .edit-switch[aria-checked=true] { background:var(--accent-2); } .edit-switch[aria-checked=true] > span { transform:translateX(16px); } .edit-switch:disabled { opacity:.55; }
+ .current-details { grid-column:1/-1; border-top:1px solid var(--chat-border); padding-top:6px; }
+ summary { display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer; list-style:none; } summary::-webkit-details-marker{display:none} summary :global(svg) { flex:none; color:var(--chat-fg-muted); }
+ .current-details summary { justify-content:flex-start; font-size:12px; color:var(--chat-fg-muted); padding:4px 0; } .current-details[open] summary :global(svg) { transform:rotate(180deg); }
+ dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 12px; margin-top:8px; font-size:12px; } dt { color:var(--chat-fg-muted); } dd { overflow-wrap:anywhere; }
+ .search-form { display:grid; gap:6px; margin:12px 0 8px; }
+ .search-row { display:flex; gap:8px; align-items:center; }
+ .search-field { display:flex; align-items:center; gap:8px; border:1px solid var(--chat-border); border-radius:8px; padding:0 10px; background:var(--chat-bg); min-width:0; flex:1; color:var(--chat-fg-muted); } .search-field:focus-within { outline:2px solid var(--accent-2); outline-offset:1px; }
+ .search-field input { min-width:0; flex:1; padding:9px 0; font-size:13px; outline:none; color:var(--chat-fg); }
+ .search-field button { display:grid; place-items:center; min-width:26px; min-height:30px; }
+ .source-columns { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:20px; }
+ .group-label { color:var(--chat-fg-muted); font-size:12px; font-weight:500; line-height:1.4; padding:9px 8px 3px; display:block; } .group-label > span { margin-inline-start:4px; color:var(--chat-fg-muted); font-variant-numeric:tabular-nums; }
+ .source-row { display:flex; width:100%; text-align:left; align-items:center; gap:9px; padding:9px 8px; border-radius:8px; border:1px solid transparent; }
+ .source-row:hover,.source-row:focus-visible,.source-row.chosen { background:var(--chat-surface-2); border-color:var(--chat-border); }
+ .source-mark { color:var(--chat-fg-muted); flex:none; display:grid; place-items:center; min-width:24px; }
+ .source-name { flex:1; min-width:0; display:grid; gap:3px; } .row-title { display:flex; align-items:center; flex-wrap:wrap; gap:5px 7px; font-size:14px; font-weight:500; color:var(--chat-fg); overflow-wrap:anywhere; }
+ .row-title > span:first-child { min-width:0; } .source-row :global(.selected-check) { color:var(--accent-2); flex:none; }
+ .dirty,.old-warning { color:var(--chat-warning); }
+ .source-fold { border-top:1px solid var(--chat-border); margin-top:8px; padding-top:2px; } .source-fold summary { padding:9px 8px; min-height:44px; }
+ .source-fold summary .group-label { padding:0; } .source-fold summary small { display:block; margin-top:3px; } .source-fold[open] summary :global(svg) { transform:rotate(90deg); }
+ .cleanup { display:grid; gap:8px; justify-items:start; padding:10px 8px; color:var(--chat-fg-muted); font-size:12px; }
+ .picker-note { padding:6px 8px; font-size:12px; color:var(--chat-fg-muted); overflow-wrap:anywhere; } .picker-note[role=alert] { color:var(--chat-warning); }
+ @media(max-width:700px) { .source-columns,.current-card { grid-template-columns:minmax(0,1fr); gap:4px; } .current-card { padding:12px; gap:10px; } }
+ @media(max-width:640px) { .picker-header { padding:4px 12px; } .picker-header :global(button) { min-width:44px; min-height:44px; } .picker-scroll { padding:0 12px 16px; } .card-actions { gap:4px 12px; } .text-action { min-height:38px; display:inline-flex; align-items:center; } .edit-switch { min-height:32px; min-width:48px; } .edit-switch[aria-checked=true] > span { transform:translateX(20px); } .search-row :global(button), .search-field input { min-height:44px; } .source-row { min-height:56px; } .current-details summary { min-height:36px; } }
 </style>

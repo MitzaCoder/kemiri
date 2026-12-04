@@ -18,9 +18,9 @@ describe('Looking at source list', () => {
 	});
 	test('distinguishes initial loading, a refresh and a failed request', () => {
 		expect(sourceListNotice(undefined, 0, true)?.message).toBe('Reading workspace facts…');
-		expect(sourceListNotice(catalog, 2, true)?.message).toBe('Refreshing sources…');
+		expect(sourceListNotice(catalog, 2, true)?.message).toBe('Checking sources…');
 		for (const previous of [undefined, catalog]) {
-			expect(sourceListNotice(previous, previous?.sources.length ?? 0, false, 'Timed out')).toEqual({ role: 'alert', message: 'Could not load sources. Refresh to try again. Timed out' });
+			expect(sourceListNotice(previous, previous?.sources.length ?? 0, false, 'Timed out')).toEqual({ role: 'alert', message: 'Could not load sources. Use Check again. Timed out' });
 		}
 	});
 	test('distinguishes no response, empty catalog, unmatched filters and visible rows', () => {

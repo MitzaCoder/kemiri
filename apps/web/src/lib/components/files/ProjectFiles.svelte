@@ -21,12 +21,12 @@
 	import FileTree from './FileTree.svelte';
 	import CheckoutText from './CheckoutText.svelte';
 	import PhoneCodeHeader from './PhoneCodeHeader.svelte';
-	import PhoneCodeSheet from './PhoneCodeSheet.svelte';
+	import { sourcePresentation, type SourceTask } from '#lib/code/source-presentation.js';
 	import type { CodeViewAction } from '#lib/code/phone-code-actions.js';
 	import CodeSourcePicker from './CodeSourcePicker.svelte';
 
-	let { file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, linkFor, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {} }: {
-		quickOpenEnabled?: boolean; sourcesEnabled?: boolean; source?: CodeSource; catalog?: CodeSourcesListResponse; sourceLoading?: boolean; sourceError?: string; refreshSources?: () => void; onSource?: (source: CodeSource, root?: CodeRoot) => void;
+	let { file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, linkFor, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {}, sourceFactsSupported = false, sourceTasks = [], oncleanup }: {
+		quickOpenEnabled?: boolean; sourcesEnabled?: boolean; sourceFactsSupported?: boolean; sourceTasks?: readonly SourceTask[]; oncleanup?: () => void; source?: CodeSource; catalog?: CodeSourcesListResponse; sourceLoading?: boolean; sourceError?: string; refreshSources?: () => void; onSource?: (source: CodeSource, root?: CodeRoot) => void;
 		file: FileLocation; client: HarnessClient; backendId: string; projectId: string; projectName: string; roots: RootChoice[];
 		taskId?: string; threadId?: string; changesHref?: string; autofocusSearch?: boolean; onselect: (file: FileLocation) => void;
 		onclose: () => void; onworking?: () => void; writesEnabled: boolean; ontellagent: (path: string) => void; onquote?: (quote: string) => void; linkFor: (file: FileLocation) => string;
@@ -155,8 +155,8 @@
 	const locationPath = $derived(file.path || directory);
 	const fileTitle = $derived(locationPath.split('/').at(-1) || projectName);
 	const sourceName = $derived(source?.label ?? choices.find(choice => codeRootKey(choice.root) === rootKey)?.label ?? rootKey);
-	const sourceState = $derived(root.kind === 'revision' ? source && source.root.kind !== 'revision' ? 'Last commit' : 'Revision' : source?.uncommitted === undefined ? 'State unavailable' : source.uncommitted === 0 ? 'Clean' : `${source.uncommitted} uncommitted`);
-	const subtitle = $derived(`${sourceState} · ${source?.taskId ? `${source.taskId} · ` : ''}${sourceName} · ${parentFolder(locationPath) || 'Root'}`);
+	const sourceSummary = $derived(sourcePresentation(source, sourceFactsSupported, sourceTasks.find(task => task.id === source?.taskId), root.kind !== 'revision'));
+	const subtitle = $derived(`${source?.taskId ? `${source.taskId} · ` : ''}${sourceSummary.title || sourceName} · ${sourceSummary.sentence}${sourceSummary.dirty ? ` · ${sourceSummary.dirty}` : ''}`);
 	const markdownAction = $derived(!edit && preview?.kind === 'text' ? phoneActions.find(action => action.label === 'Show preview' || action.label === 'Show source') : undefined);
 	const headerActions = $derived<CodeViewAction[]>([
 		...(!edit && preview?.kind === 'text' ? phoneActions.filter(action => action !== markdownAction) : []),
@@ -255,9 +255,7 @@
 </script>
 
 {#snippet locationDetails()}
-	<h3 class="detail-heading">Path</h3>
-	<nav class="detail-path" aria-label="File breadcrumb"><button onclick={() => { detailsOpen = false; browse(''); }}>Root</button>{#each crumbs as crumb, index}<span aria-hidden="true">/</span><button onclick={() => { detailsOpen = false; browse(crumbs.slice(0,index + 1).join('/')); }}>{crumb}</button>{/each}{#if file.path}<span aria-hidden="true">/</span><strong>{fileTitle}</strong>{/if}</nav>
-	{#if file.path}<p class="detail-facts">{language}{#if changedPaths.has(filePath)} · Changed here{/if}{result ? ` · ${formatBytes(result.size)}` : ''}{#if !editable && !edit} · Read-only{/if}</p>{/if}
+	<nav class="detail-path" aria-label="Folder breadcrumb"><span>Folder:</span><button onclick={() => { detailsOpen = false; browse(''); }}>Top</button>{#each crumbs as crumb, index}<span aria-hidden="true">›</span><button onclick={() => { detailsOpen = false; browse(crumbs.slice(0,index + 1).join('/')); }}>{crumb}</button>{/each}</nav>
 {/snippet}
 
 <Dialog.Root open onOpenChange={open => { if (!open) onclose(); }}>
@@ -267,19 +265,12 @@
 		{#if phone.current}
 			<Dialog.Title class="sr-only">{projectName} · Files</Dialog.Title>
 			<PhoneCodeHeader title={fileTitle} {subtitle} checkoutState={root.kind === 'revision' || source?.uncommitted === undefined ? 'neutral' : source.uncommitted ? 'dirty' : 'clean'} ondetails={showDetails} {detailsOpen} onsearch={showSearch} {onclose} closeLabel="Close files" actions={headerActions} primaryAction={markdownAction} bind:closeButton />
-			{#if !sourcesEnabled}<PhoneCodeSheet bind:open={detailsOpen} title="Location and source">{@render locationDetails()}<h3 class="detail-heading">Looking at</h3>{#each choices as choice (codeRootKey(choice.root))}<Button variant="outline" aria-pressed={codeRootKey(choice.root) === rootKey} onclick={() => { detailsOpen = false; onselect({root:choice.root,path:''}); }}>{choice.label}</Button>{/each}{#if onworking && root.kind !== 'revision'}<Button variant="outline" onclick={() => { detailsOpen = false; onworking?.(); }}>Uncommitted changes</Button>{/if}</PhoneCodeSheet>{/if}
 		{:else}<header class="files-header">
 			<Button bind:ref={closeButton} size="icon" variant="ghost" aria-label="Close files" onclick={onclose}><X /></Button>
 			<nav aria-label="Code view" class="tabs">{#if changesHref}<a href={changesHref}>Changes</a>{/if}<span aria-current="page">Files</span></nav>
 			<Dialog.Title class="min-w-0 flex-1 truncate text-sm font-semibold">{projectName}</Dialog.Title>
-			{#if !sourcesEnabled}<label><span class="sr-only">Checkout root</span><select aria-label="Checkout root" value={rootKey} onchange={event => {
-				const choice = choices.find(choice => codeRootKey(choice.root) === event.currentTarget.value);
-				event.currentTarget.value = rootKey;
-				if (choice && codeRootKey(choice.root) !== rootKey) onselect({ root: choice.root, path: '' });
-			}}>{#each choices as choice (codeRootKey(choice.root))}<option value={codeRootKey(choice.root)}>{choice.label}</option>{/each}</select></label>{/if}
-			{#if !sourcesEnabled && onworking && currentListing && !folderError}<Button size="sm" variant="outline" onclick={onworking}>Uncommitted changes</Button>{/if}
 		</header>{/if}
-		{#if sourcesEnabled}<CodeSourcePicker compact={phone.current} bind:open={detailsOpen} details={locationDetails} {root} {source} {catalog} loading={sourceLoading} problem={sourceError} refresh={refreshSources} {client} {projectId} {backendId} onpick={onSource} {onworking} />{/if}
+		<CodeSourcePicker compact={phone.current} bind:open={detailsOpen} details={locationDetails} {root} {source} {catalog} loading={sourceLoading} problem={sourceError} refresh={refreshSources} {client} {projectId} {backendId} onpick={onSource} {onworking} {oncleanup} factsSupported={sourceFactsSupported} tasks={sourceTasks} canResolve={sourcesEnabled} />
 		<Dialog.Description class="sr-only">Browse this checkout without changing it. Control or Command P finds a file.</Dialog.Description>
 		<div class="files-body">
 			{#if !phone.current || !file.path}<aside class:reading={!!file.path && phone.current} class="file-rail" aria-label="Browse checkout">
@@ -351,10 +342,9 @@
 </Dialog.Root>
 
 <style>
-	.detail-heading{font-size:12px;font-weight:650;color:var(--chat-fg-muted)}
-	.detail-path{display:flex;align-items:center;flex-wrap:wrap;gap:5px;font:12px var(--font-mono)}
-	.detail-path button{min-height:44px;text-decoration:underline;color:var(--accent-2)}
-	.detail-facts{font-size:12px;color:var(--chat-fg-muted);padding-bottom:6px}
+	.detail-path{display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:13px;color:var(--chat-fg-muted)}
+	.detail-path button{text-decoration:underline;color:var(--accent-2);padding:4px 0}
+	@media(max-width:640px){.detail-path button{min-height:36px}}
 	.file-edit-bar, .conflict-actions { display:flex; align-items:center; flex-wrap:wrap; gap:5px 8px; }
 	.changed-file { color:var(--chat-warning); }
 	.file-edit-bar > p { margin-inline-end:auto; }
@@ -364,7 +354,6 @@
 	.file-edit-conflict p { margin:4px 0 8px; }
 	@media (max-width:640px) { .file-edit-bar :global(button), .conflict-actions :global(button) { min-height:44px; } }
 	.files-header { display:flex; align-items:center; gap:8px; padding:6px 10px; border-bottom:1px solid transparent; border-image:var(--chat-grad) 1; background:var(--chat-surface); }
-	.files-header select { max-width:min(35vw,20rem); min-height:34px; padding:0 8px; border:1px solid var(--chat-border); border-radius:7px; background:var(--chat-bg); font-size:12px; }
 	.tabs { display:flex; border:1px solid var(--chat-border); border-radius:8px; padding:2px; background:var(--chat-surface-2); }
 	.tabs > * { padding:4px 8px; border-radius:5px; font-size:12px; }
 	.tabs [aria-current] { background:var(--chat-bg); font-weight:700; }
@@ -383,7 +372,7 @@
 	.listing-note, .file-note { padding:12px; color:var(--chat-fg-muted); }
 	.file-note :global(button) { width:fit-content; margin-top:6px; }
 	@media(max-width:640px) {
-		.files-header { flex-wrap:wrap; } .files-header > label { width:100%; } .files-header select { max-width:100%; width:100%; min-height:44px; }
+		.files-header { flex-wrap:wrap; }
 		.files-header :global(button), .hidden-toggle, .file-heading button, .file-note :global(button) { min-height:44px; }
 		.files-body { flex-direction:column; } .file-rail { flex:1; border-inline-end:0; } .file-rail.reading { flex:none; overflow:visible; }
 		.folder-back { padding:0 8px; } .folder-back :global(button) { min-height:44px; }

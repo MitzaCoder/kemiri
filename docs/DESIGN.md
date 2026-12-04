@@ -4018,14 +4018,22 @@ an authorization boundary. The requests do not write files or serve downloads.
 
 The project conversation header opens Files when the backend advertises `project-files`. The code surface can
 switch back to Changes when a task or commit has changes. Files browses the project, isolated workers and
-background checkouts. On `code-sources` backends the desktop Looking at bar opens a grouped source picker centered in the
-viewport; the phone title opens the same picker as a bottom sheet. The header, filter and revision entry stay visible around the scrolling
-source list. It includes task/worker facts, distance and uncommitted counts with read time, branches, revision entry, and
-a folded leftover group. The picker distinguishes loading, a failed request, an empty catalog and an unmatched filter.
-Refresh rereads the catalog while retaining any previously loaded rows; browsing another root does not scan all workspaces
-again. On disk now and Last commit let a workspace be read live or at its parent revision. Changed-here
-marks identify paths and, for a text file small enough to compare, added/changed lines relative to the integration
-commit. Older backends use the existing checkout selector on desktop and a simple checkout list in the phone sheet. A folder is listed when opened; Show hidden requests a
+background checkouts. The desktop Looking at bar opens a centered two-column source picker; the phone title
+opens the same picker as a bottom sheet. A shared source-presentation helper supplies the groups and plain state
+sentences to both layouts and the bar. The current-source card holds the title, task chip and state mark, folder
+crumbs, and, when there are edits, an **Include uncommitted edits** switch and **See the N edits** action. The switch
+reads the workspace or its pinned parent while retaining the file path. Details folds the hash, scan time, behind count
+and worker name. Behind counts appear in the visible state line only for the project and branches.
+The project, running workers with steps, unfinished landing work and background jobs stay visible; branches and
+old workspaces fold by default. Done, dropped, landed and orphaned non-running workspace copies go to Old workspaces.
+Unlanded or dirty old copies are marked and ordered first. **Ask the coordinator to clean up** opens the project chat
+with an unsent draft asking to keep unlanded or uncommitted work; the picker cannot delete a workspace.
+One search includes every group and offers **Open commit** for an unmatched hash or change ID. Check again rereads
+the catalog while retaining previous rows. Unknown facts stay distinct from clean or landed work. Without
+`code-sources-facts`, the board supplies the task state and a positive raw ahead count does not prove unlanded work.
+Without `code-sources`, worker and thread records furnish the same basic picker without revision resolution or checked facts.
+Changed-here marks identify paths and, for a text file small enough to compare, added/changed lines relative to the
+integration commit. A folder is listed when opened; Show hidden requests a
 separate listing. Go to file is a centered palette on desktop and a full-height sheet on phones. The desktop rail
 button, phone magnifier and Ctrl+P (Cmd+P on Mac) all open it. Only the focused Files view intercepts the print
 shortcut; it is not a global chat shortcut. A query uses `files.find` immediately and ignores stale replies. Rows show
@@ -4045,9 +4053,8 @@ rendered text and Source. File review anchors include the checkout, path and fil
 writes a checkout or includes file contents in a link.
 
 At the existing 640 CSS pixel phone breakpoint, Files and the task, commit and working Changes viewers
-use one compact header (T536). The title names the file or folder; the subtitle shows the source, its
-state and the parent folder. The title opens a sheet. Files puts the full path crumbs and file facts before
-Looking at, with On disk now, Last commit and Uncommitted changes attached to the selected source.
+use one compact header (T536). The title names the file or folder; the title opens a sheet. Files shows the
+source and state sentence in the subtitle, and puts folder crumbs and the source card at the top of Looking at.
 The magnifier opens Go to file, and the more menu holds Wrap lines, Review comments, Show hidden,
 Find, Copy source, Edit when permitted, and the other code-view tab. Markdown keeps a separate
 Preview/Source icon. The same live editor owns Find, selection, comment and wrap actions in both layouts;
