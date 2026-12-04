@@ -7141,18 +7141,25 @@ the catalogue without editing the original chat. Filed reply entries (including 
 loading older pages if needed. The in-app pop-up and inbox open the answer for `reply` notices with `answerId`;
 other notices keep their existing destinations.
 
-Android advertises `answers` in hello and shows Chat, Tasks and Answers as project tabs on supporting backends.
+Android advertises `answers` and `answers-bulk-read` in hello and shows Chat, Tasks and Answers as project tabs on supporting backends.
 One catalogue per visited project resubscribes after reconnect and refreshes on `answers.changed`. The full
 catalogue drives the unread dot and the **Saved in Answers** links in coordinator transcripts. Search issues
 separate, debounced server queries and does not replace the full catalogue. The answer page renders the Markdown
 snapshot, earlier replies, and task chips from the live board. Opening marks the answer read. Ask again, follow-up,
-Turn into a task, Pin, and confirmed Delete use the existing Answers requests. **Show in chat** opens the answering
+Turn into a task, Pin, Mark as unread, and confirmed Delete use the existing Answers requests. Mark as unread returns to the list without auto-reading again. **Show in chat** opens the answering
 coordinator at the reply entry. Push and in-app reply notices carrying `answerId` open the page with the chat behind
 it. Backends without `answers` keep the existing project controls and chat routing.
 
-With `answers-work-and-tasks`, Android includes task feedback questions in the same day groups and server search.
-The question and its task chip both open the task. Pending errands show the worker and elapsed minutes with a
-pulsing dot while running, and name failures directly. The existing catalogue refresh replaces pending state with
+Android's Answers list shares the Tasks coordinator picker and expandable search field. The unread count toggles
+an unread-only filter, and a link points to unread replies outside the current scope. The persisted grouping is Inbox
+by default (Pinned, Working errands, Unread, then local days), with By day and By task alternatives. Rows have an
+unread dot and semi-bold title, two-line title and preview, muted time, linked task state and follow-up count.
+With `answers-bulk-read`, Mark all as read snapshots exactly the displayed unread saved answer IDs, excluding
+pending errands and task questions. A six-second Undo sends the applied IDs returned by the server with `read: false`.
+Individual saved replies can be marked read or unread from the row menu or by swiping. The tab badge remains a dot.
+With `answers-work-and-tasks`, Android includes task feedback questions in the same groups and server search,
+using the server title when present. The question and its task chip both open the task. Pending errands show the
+working mascot, worker and elapsed minutes while running, and name failures directly. The existing catalogue refresh replaces pending state with
 the filed reply, which is when it can count as unread. **Copy to Answers** on a closed request copies its report
 as a linked snapshot and opens the answer. Backends with only `answers` keep the earlier catalogue and
 no copy action.

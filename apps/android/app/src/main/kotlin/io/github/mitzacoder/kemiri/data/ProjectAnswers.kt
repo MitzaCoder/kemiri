@@ -3,6 +3,8 @@ package io.github.mitzacoder.kemiri.data
 import io.github.mitzacoder.kemiri.protocol.Answer
 import io.github.mitzacoder.kemiri.protocol.AnswersChangedEvent
 import io.github.mitzacoder.kemiri.protocol.AnswersCopyFromTaskRequest
+import io.github.mitzacoder.kemiri.protocol.AnswersSetReadRequest
+import io.github.mitzacoder.kemiri.protocol.AnswersUpdateRequest
 import io.github.mitzacoder.kemiri.protocol.AnswersListRequest
 import io.github.mitzacoder.kemiri.protocol.AnswersListResponse
 import io.github.mitzacoder.kemiri.protocol.BoardStateEvent
@@ -89,6 +91,22 @@ class ProjectAnswers(private val client: HarnessClient, private val projectId: S
     suspend fun search(query: String): AnswersCatalogue {
         val extended = client.state.value.supportsAnswersWorkAndTasks()
         return client.request(answersListRequest(projectId, query)).toCatalogue(extended)
+    }
+
+    internal suspend fun setRead(request: AnswersSetReadRequest): List<String> {
+        val applied = client.request(request).answerIds
+        updateReadFlags(applied.toSet(), request.read)
+        return applied
+    }
+
+    internal suspend fun setOneRead(answerId: String, read: Boolean) {
+        client.request(AnswersUpdateRequest(projectId = projectId, answerId = answerId, read = read))
+        updateReadFlags(setOf(answerId), read)
+    }
+
+    private fun updateReadFlags(ids: Set<String>, read: Boolean) {
+        mutableCatalogue.update { old -> old.copy(answers = old.answers?.map { if (it.id in ids) it.copy(read = read) else it }) }
+        refresh()
     }
 
     internal suspend fun copyFromTask(taskId: String): String {

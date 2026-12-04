@@ -1,6 +1,10 @@
 package io.github.mitzacoder.kemiri.features.answers
 
+import io.github.mitzacoder.kemiri.data.AnswersCatalogue
 import io.github.mitzacoder.kemiri.data.ConnectionState
+import io.github.mitzacoder.kemiri.features.coordinators.CoordinatorTaskScope
+import io.github.mitzacoder.kemiri.features.chat.markdownText
+import io.github.mitzacoder.kemiri.protocol.AnswersSetReadRequest
 import io.github.mitzacoder.kemiri.data.HarnessFeature
 import io.github.mitzacoder.kemiri.data.localizedTimeFormatter
 import io.github.mitzacoder.kemiri.protocol.Answer
@@ -24,30 +28,88 @@ internal sealed interface AnswerListEntry {
     val key: String
     val at: String
     val pinned: Boolean
+    val taskId: String?
+    val unread: Boolean get() = false
+    val working: Boolean get() = false
 
     data class SavedAnswer(val answer: Answer) : AnswerListEntry {
         override val key get() = answer.id
         override val at get() = answer.at
         override val pinned get() = answer.pinned
+        override val taskId get() = answer.taskId ?: answer.related.firstOrNull()
+        override val unread get() = answer.working == null && !answer.read
+        override val working get() = answer.working != null
     }
 
     data class TaskQuestion(val question: TaskAnswerQuestion) : AnswerListEntry {
         override val key get() = "task-question:${question.taskId}:${question.feedbackId}"
         override val at get() = question.at
         override val pinned get() = false
-        val title get() = question.question.trim().lineSequence().first()
+        override val taskId get() = question.taskId
+        val title get() = question.title ?: question.question.trim().lineSequence().first()
     }
 }
 
-internal data class AnswerDayGroup(val label: String, val entries: List<AnswerListEntry>)
+internal enum class AnswerGrouping(val label: String) { Inbox("Inbox"), Day("By day"), Task("By task") }
+
+internal data class AnswerGroup(val label: String, val entries: List<AnswerListEntry>, val byDay: Boolean = false)
 
 internal fun groupAnswers(
     answers: List<Answer>, today: LocalDate, zone: ZoneId, taskQuestions: List<TaskAnswerQuestion> = emptyList(),
-): List<AnswerDayGroup> = (answers.map { AnswerListEntry.SavedAnswer(it) } + taskQuestions.map { AnswerListEntry.TaskQuestion(it) })
-    .sortedWith(compareByDescending<AnswerListEntry> { it.pinned }.thenByDescending { Instant.parse(it.at) }
-        .thenByDescending { (it as? AnswerListEntry.SavedAnswer)?.answer?.id?.removePrefix("A")?.toLongOrNull() })
-    .groupBy { if (it.pinned) "Pinned" else answerDay(it.at, today, zone) }
-    .map { (label, entries) -> AnswerDayGroup(label, entries) }
+    grouping: AnswerGrouping = AnswerGrouping.Inbox,
+): List<AnswerGroup> {
+    val entries = (answers.map { AnswerListEntry.SavedAnswer(it) } + taskQuestions.map { AnswerListEntry.TaskQuestion(it) })
+        .sortedWith(compareByDescending<AnswerListEntry> { Instant.parse(it.at) }
+            .thenByDescending { (it as? AnswerListEntry.SavedAnswer)?.answer?.id?.removePrefix("A")?.toLongOrNull() })
+    val pinned = entries.filter { it.pinned }
+    val remaining = entries.filterNot { it.pinned }
+    return buildList {
+        if (pinned.isNotEmpty()) add(AnswerGroup("Pinned", pinned))
+        if (grouping == AnswerGrouping.Task) {
+            remaining.filter { it.taskId != null }.groupBy { requireNotNull(it.taskId) }.forEach { (id, rows) -> add(AnswerGroup(id, rows)) }
+            remaining.filter { it.taskId == null }.takeIf { it.isNotEmpty() }?.let { add(AnswerGroup("No task", it)) }
+        } else {
+            if (grouping == AnswerGrouping.Inbox) {
+                remaining.filter { it.working }.takeIf { it.isNotEmpty() }?.let { add(AnswerGroup("Working errands", it)) }
+                remaining.filter { it.unread }.takeIf { it.isNotEmpty() }?.let { add(AnswerGroup("Unread", it)) }
+            }
+            remaining.filter { grouping == AnswerGrouping.Day || (!it.working && !it.unread) }
+                .groupBy { answerDay(it.at, today, zone) }.forEach { (day, rows) -> add(AnswerGroup(day, rows, byDay = true)) }
+        }
+    }
+}
+
+internal fun scopedAnswers(catalogue: AnswersCatalogue, scope: CoordinatorTaskScope?, taskCoordinators: Map<String, String>, unreadOnly: Boolean): AnswersCatalogue =
+    catalogue.copy(answers = catalogue.answers?.filter { (scope == null || scope.includes(it.coordinatorId)) &&
+        (!unreadOnly || (it.working == null && !it.read)) }, taskQuestions = catalogue.taskQuestions.filter {
+        !unreadOnly && (scope == null || taskCoordinators[it.taskId]?.let(scope::includes) == true || scope.coordinator == null && scope.hidden.isEmpty())
+    })
+
+internal fun answerTaskPrefix(answer: Answer?): String = when {
+    answer?.taskId == null -> ""
+    answer.filedBy == "harness" && answer.questionEntryId == null && answer.question == answer.title -> "From "
+    else -> "Now "
+}
+
+internal fun unreadAnswerIds(groups: List<AnswerGroup>): List<String> = groups.flatMap { it.entries }.filter { it.unread }.map { it.key }
+
+/** Undo must use the applied IDs returned by the backend, never the refreshed list. */
+internal fun undoReadRequest(projectId: String, appliedIds: List<String>) =
+    AnswersSetReadRequest(projectId = projectId, answerIds = appliedIds, read = false)
+
+internal fun answerPreview(reply: String, query: String): String {
+    val prose = reply.replace(Regex("(?ms)^\\s*(```|~~~).*?^\\s*\\1[^\\n]*"), "")
+        .lineSequence().filterNot { it.trimStart().startsWith("#") || it.trimStart().startsWith("|") }
+        .map { markdownText(it) }.filter { it.isNotBlank() }.toList()
+    val words = query.split(Regex("\\s+")).filter { it.isNotBlank() }
+    val match = if (words.isEmpty()) -1 else prose.indexOfFirst { line -> words.any { line.contains(it, ignoreCase = true) } }
+    return prose.drop(match.coerceAtLeast(0)).joinToString(" ")
+}
+
+internal fun answerShortDay(at: String, today: LocalDate, zone: ZoneId): String {
+    val day = Instant.parse(at).atZone(zone).toLocalDate()
+    return if (day == today) "Today" else if (day == today.minusDays(1)) "Yesterday" else day.format(DateTimeFormatter.ofPattern("MMM d"))
+}
 
 internal enum class AnswerWorkIndicator { Pulse, Waiting, Problem }
 

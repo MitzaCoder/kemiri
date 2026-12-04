@@ -54,7 +54,7 @@ internal fun WithCoordinatorTaskScope(
     val coordinatorId = if (threads.isEmpty()) chat.threadId ?: MAIN_THREAD_ID else coordinatorOfThread(chat.threadId, threads)
     val selector = if (enabled) CoordinatorTaskScope(threads, coordinatorId.takeUnless { all }, if (overview) emptySet() else hidden.toSet()) else null
     CompositionLocalProvider(LocalCoordinatorTaskScope provides selector, LocalCoordinatorBoardTasks provides board.tasks,
-        LocalShowAllCoordinators provides { selectAll(true) }, LocalLandingTurn provides landing) {
+        LocalShowAllCoordinators provides { hidden = emptyList(); selectAll(true) }, LocalLandingTurn provides landing) {
         content(if (selector == null) null else { modifier ->
             CoordinatorScopeChip(selector, coordinatorId, all, ::selectAll, { id ->
                 hidden = if (id in hidden) hidden - id else hidden + id

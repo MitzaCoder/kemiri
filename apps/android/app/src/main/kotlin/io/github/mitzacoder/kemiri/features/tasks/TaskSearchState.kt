@@ -93,6 +93,13 @@ internal fun taskSearchHits(context: ProjectScreenContext, state: TaskSearchStat
 
 @Composable
 internal fun TaskSearchBox(state: TaskSearchState, requestFocus: Boolean, onFocused: () -> Unit, onClose: () -> Unit) {
+    ListSearchBox(state.query, state::change, "Search tasks", "Close task search", requestFocus, onFocused, onClose)
+}
+
+@Composable
+internal fun ListSearchBox(query: String, onQueryChange: (String) -> Unit, label: String, closeLabel: String,
+    requestFocus: Boolean, onFocused: () -> Unit, onClose: () -> Unit,
+) {
     val requester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val colors = Jarvis.colors
@@ -108,18 +115,18 @@ internal fun TaskSearchBox(state: TaskSearchState, requestFocus: Boolean, onFocu
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(colors.surface2, RoundedCornerShape(10.dp)),
         verticalAlignment = Alignment.CenterVertically) {
         LucideGlyph(Lucide.Search, modifier = Modifier.padding(horizontal = 12.dp), tint = colors.fgMuted)
-        BasicTextField(state.query, state::change,
-            modifier = Modifier.weight(1f).focusRequester(requester).semantics { contentDescription = "Search tasks" }
+        BasicTextField(query, onQueryChange,
+            modifier = Modifier.weight(1f).focusRequester(requester).semantics { contentDescription = label }
                 .onPreviewKeyEvent { event ->
                     if (event.key == Key.Escape && event.type == KeyEventType.KeyDown) { close(); true } else false
                 },
             textStyle = style.copy(color = colors.fg), cursorBrush = SolidColor(colors.fg), singleLine = true,
             decorationBox = { input ->
                 Box(Modifier.padding(vertical = 8.dp)) {
-                    if (state.query.isEmpty()) Text("Search tasks", style = style, color = colors.fgMuted)
+                    if (query.isEmpty()) Text(label, style = style, color = colors.fgMuted)
                     input()
                 }
             })
-        IconButton(onClick = ::close, modifier = Modifier.size(48.dp)) { LucideGlyph(Lucide.X, contentDescription = "Close task search") }
+        IconButton(onClick = ::close, modifier = Modifier.size(48.dp)) { LucideGlyph(Lucide.X, contentDescription = closeLabel) }
     }
 }

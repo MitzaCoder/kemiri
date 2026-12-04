@@ -51,11 +51,12 @@ internal fun AnswerPage(context: ProjectScreenContext, answerId: String, onDelet
             var readError by remember { mutableStateOf<String?>(null) }
             var retryRead by remember { mutableIntStateOf(0) }
             val pending = answer.working != null
-            LaunchedEffect(client, ready, connection.generation, answer.at, answer.entryId, answer.read, pending, retryRead) {
+            var markingUnread by remember { mutableStateOf(false) }
+            LaunchedEffect(client, ready, connection.generation, answer.at, answer.entryId, answer.read, pending, retryRead, markingUnread) {
                 if (answer.read || pending) readError = null
-                if (ready && !answer.read && !pending) {
+                if (ready && !answer.read && !pending && !markingUnread) {
                     readError = null
-                    try { client.request(AnswersUpdateRequest(projectId = projectId, answerId = answerId, read = true)) }
+                    try { catalogue.setOneRead(answerId, true) }
                     catch (error: CancellationException) { throw error }
                     catch (error: Exception) { readError = answerError(error) }
                 }
@@ -122,6 +123,13 @@ internal fun AnswerPage(context: ProjectScreenContext, answerId: String, onDelet
                             }
                         }, enabled = enabled) { Text("Turn into a task") }
                     }
+                    if (!pending) TextButton(onClick = {
+                        markingUnread = true
+                        act {
+                            try { catalogue.setOneRead(answerId, false); onDelete() }
+                            catch (error: Exception) { markingUnread = false; throw error }
+                        }
+                    }, enabled = enabled) { Text("Mark as unread") }
                     TextButton(onClick = {
                         act { client.request(AnswersUpdateRequest(projectId = projectId, answerId = answerId, pinned = !answer.pinned)) }
                     }, enabled = enabled) { Text(if (answer.pinned) "Unpin" else "Pin") }

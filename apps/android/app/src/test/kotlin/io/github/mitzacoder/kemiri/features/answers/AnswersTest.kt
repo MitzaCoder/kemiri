@@ -1,5 +1,7 @@
 package io.github.mitzacoder.kemiri.features.answers
 
+import io.github.mitzacoder.kemiri.data.AnswersCatalogue
+import io.github.mitzacoder.kemiri.features.coordinators.CoordinatorTaskScope
 import io.github.mitzacoder.kemiri.data.BackendConfig
 import io.github.mitzacoder.kemiri.data.ConnectionState
 import io.github.mitzacoder.kemiri.data.answersListRequest
@@ -35,6 +37,44 @@ class AnswersTest {
         assertEquals(listOf("Pinned", "Today", "Yesterday"), groups.take(3).map { it.label })
         assertEquals(listOf(listOf("A5", "A1"), listOf("A8", "A4"), listOf("A2"), listOf("A3")),
             groups.map { group -> group.entries.map { it.key } })
+    }
+
+    @Test fun `inbox groups pinned working unread and day without duplicate entries`() {
+        val rows = listOf(answer("A1", pinned = true, read = false), answer("A2", read = false).copy(working = AnswerWork("preview")),
+            answer("A3", read = false), answer("A4").copy(taskId = "T1"), answer("A5").copy(related = listOf("T1")))
+        val today = LocalDate.parse("2026-01-08")
+        val zone = ZoneId.of("UTC")
+        val inbox = groupAnswers(rows, today, zone)
+        assertEquals(listOf("Pinned", "Working errands", "Unread", "Today"), inbox.map { it.label })
+        assertEquals(listOf("A1", "A3"), unreadAnswerIds(inbox))
+        val day = groupAnswers(rows, today, zone, grouping = AnswerGrouping.Day)
+        assertEquals(listOf("Pinned", "Today"), day.map { it.label })
+        val tasks = groupAnswers(rows, today, zone, grouping = AnswerGrouping.Task)
+        assertEquals(listOf("Pinned", "T1", "No task"), tasks.map { it.label })
+        assertEquals(listOf("A5", "A4"), tasks[1].entries.map { it.key })
+        for (groups in listOf(inbox, day, tasks)) assertEquals(rows.map { it.id }.sorted(), groups.flatMap { it.entries }.map { it.key }.sorted())
+    }
+
+    @Test fun `bulk read scope is the displayed search snapshot and undo uses applied ids`() {
+        val search = AnswersCatalogue(listOf(answer("A1", read = false), answer("A2", read = false, coordinator = "other"),
+            answer("A3", read = false).copy(working = AnswerWork("preview")), answer("A4"), answer("A5", pinned = true, read = false)),
+            listOf(TaskAnswerQuestion("T1", "F1", question = "Question?", at = answer().at)))
+        val scoped = scopedAnswers(search, CoordinatorTaskScope(emptyList(), "main"), mapOf("T1" to "main"), false)
+        val unread = scopedAnswers(scoped, null, emptyMap(), true)
+        assertTrue(unread.taskQuestions.isEmpty())
+        val ids = unreadAnswerIds(groupAnswers(unread.answers.orEmpty(), LocalDate.parse("2026-01-08"), ZoneId.of("UTC")))
+        assertEquals(listOf("A5", "A1"), ids)
+        val applied = listOf("A1") // A5 was deleted before the backend applied the request.
+        val undo = undoReadRequest("bakery", applied)
+        assertEquals("bakery", undo.projectId)
+        assertEquals(applied, undo.answerIds)
+        assertFalse(undo.read)
+    }
+
+    @Test fun `task question title comes from server when supplied`() {
+        val question = TaskAnswerQuestion("T1", "F1", title = "What happened?", question = "```\nexample\n```\nWhat happened?", at = answer().at)
+        assertEquals("What happened?", AnswerListEntry.TaskQuestion(question).title)
+        assertEquals("```", AnswerListEntry.TaskQuestion(question.copy(title = null)).title)
     }
 
     @Test fun `unread pinned or outside search still lights the tab`() {
