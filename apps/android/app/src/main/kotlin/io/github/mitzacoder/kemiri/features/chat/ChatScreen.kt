@@ -13,6 +13,11 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
@@ -30,6 +35,7 @@ import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -50,6 +56,8 @@ import androidx.compose.ui.Alignment
 import io.github.mitzacoder.kemiri.ui.components.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.*
@@ -80,12 +88,12 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
     val chatDraft = chat.draft
     var composerFocused by remember(context.target) { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
-    val imeVisible = WindowInsets.isImeVisible
+    // The target changes at the start of the IME animation, not at its last inset frame.
+    val imeTargetVisible = WindowInsets.imeAnimationTarget.getBottom(LocalDensity.current) > 0
     var composerImeWasVisible by remember(context.target) { mutableStateOf(false) }
-    LaunchedEffect(context.target, imeVisible) {
-        // Back can hide the software keyboard without clearing field focus. Let an empty composer rest again.
-        if (composerImeWasVisible && !imeVisible && composerFocused && chatDraft.textState.text.isEmpty()) focusManager.clearFocus()
-        composerImeWasVisible = imeVisible
+    LaunchedEffect(context.target, imeTargetVisible) {
+        if (composerImeWasVisible && !imeTargetVisible && composerFocused && chatDraft.textState.text.isEmpty()) focusManager.clearFocus()
+        composerImeWasVisible = imeTargetVisible
     }
     val reviewFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(chatDraft, chatDraft.reviewFocus) {
@@ -226,6 +234,7 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
     SideEffect { if(live) shown.keys = rows.map { it.key } }
     val projects by context.backend.projects.collectAsStateWithLifecycle()
     val list = chat.list
+    val viewportAnchor = remember(list) { TranscriptViewportAnchor() }
     val scroll = chat.scroll
     var follow by scroll::following
     // A link to a spot (`#entry-N`, a thread's newest card) scrolls there once and flashes the row.
@@ -341,7 +350,18 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
             else ChatEmptyState(activeThread?.title?.takeIf(String::isNotEmpty) ?: "Background job",
                 "A background job of Main chat. It reports to Main chat when it finishes; type here to steer it directly.",Modifier.fillMaxSize().padding(16.dp))
         } else LazyColumn(
-            Modifier.fillMaxSize().nestedScroll(transcriptScroll),
+            Modifier.fillMaxSize().layout { measurable, constraints ->
+                // A shrinking viewport (keyboard or composer) otherwise leaves the last row offscreen
+                // until the next scroll coroutine. Anchor before this frame's lazy measurement instead.
+                if (viewportAnchor.resized(constraints.maxHeight) && follow && !highlighting && !list.isScrollInProgress) {
+                    val last = list.layoutInfo.totalItemsCount - 1
+                    list.layoutInfo.visibleItemsInfo.lastOrNull { it.index == last }?.let { tail ->
+                        list.requestScrollToItem(last, tail.size)
+                    }
+                }
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+            }.nestedScroll(transcriptScroll),
             state = list,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = if (rows.isEmpty()) Arrangement.Top else Arrangement.Bottom,
@@ -431,8 +451,12 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
                 else { if(value.text != chatDraft.textState.text.toString()) notificationCenter?.interacted(); syncTrigger(value) }
             }
             val userEdits = remember { InputTransformation { onUserEdit(this) } }
+            val density = LocalDensity.current
             val showComposerControls = composerFocused || chatDraft.textState.text.isNotEmpty()
             val hasMessageContent = draft.isNotBlank() || images.isNotEmpty() || quotes.isNotEmpty() || files.isNotEmpty()
+            val composerSettings = rememberComposerSettings(context, activeThread?.model?.let { "Runs on ${modelLabel(it, models)}" }) { workerDefaults = it }
+            var workerPicker by rememberSaveable(context.target.toString()) { mutableStateOf<Boolean?>(null) }
+            workerPicker?.let { ComposerModelPicker(composerSettings, it) { workerPicker = null } }
             MessageComposer(
                 textState = chatDraft.textState,
                 hint = if (coordinator != null && ready && chatAllowed) "${if (busy) "Steer" else "Message"} ${coordinator.title}…"
@@ -451,7 +475,7 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
                     catch (e: CancellationException) { throw e }
                     catch (failure: Exception) { error = failure.message }
                 } }) else null,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).glassComposerFrame().padding(horizontal = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).glassComposerFrame(focused = composerFocused, reducedMotion = reducedMotion).padding(horizontal = 4.dp),
                 inputTransformation = userEdits,
                 fieldModifier = Modifier.focusRequester(reviewFocus).contentReceiver(intake.receiver).onFocusChanged { focus ->
                     composerFocused = focus.isFocused
@@ -491,13 +515,20 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
                         openQuote?.let { quotes.getOrNull(it) }?.let { OpenQuote(it) }
                     }
                 },
-                afterInput = { chatDraft.origin?.let { DraftOriginHint(it) } },
-                controlsModifier = if (showComposerControls) Modifier.padding(start = 6.dp, end = 6.dp, bottom = 4.dp) else Modifier,
-                controls = {
-                    ComposerSettings(context, threadModelNote = activeThread?.model?.let { "Runs on ${modelLabel(it, models)}" },
-                        modifier = Modifier.weight(1f), visible = showComposerControls) { workerDefaults = it }
-                    if (showComposerControls && taskChoicesSource != null && discussion == null) {
-                        TaskPickerButton(active = attached != null || pickerOpen) { if (pickerOpen) closePicker() else pickerListOpen = true }
+                afterInput = {
+                    chatDraft.origin?.let { DraftOriginHint(it) }
+                    AnimatedVisibility(
+                        visible = showComposerControls,
+                        enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(220, easing = CubicBezierEasing(.05f, .7f, .1f, 1f)), expandFrom = Alignment.Top) +
+                            fadeIn(tween(150, delayMillis = 70)) + slideInVertically(tween(150, delayMillis = 70)) { -with(density) { 6.dp.roundToPx() } },
+                        exit = if (reducedMotion) ExitTransition.None else shrinkVertically(tween(180, easing = CubicBezierEasing(.3f, 0f, .8f, .15f)), shrinkTowards = Alignment.Top) + fadeOut(tween(90)),
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ComposerSettingsRow(composerSettings, { workerPicker = it }, Modifier.weight(1f))
+                            if (taskChoicesSource != null && discussion == null) {
+                                TaskPickerButton(active = attached != null || pickerOpen) { if (pickerOpen) closePicker() else pickerListOpen = true }
+                            }
+                        }
                     }
                 },
                 onSend = send@{

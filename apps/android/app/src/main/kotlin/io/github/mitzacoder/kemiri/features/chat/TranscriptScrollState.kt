@@ -45,3 +45,13 @@ internal class TranscriptScrollState {
         requestedEarlierInGesture = false
     }
 }
+
+/** Tracks viewport measurements, without invalidating composition during layout. */
+internal class TranscriptViewportAnchor {
+    private var previousHeight: Int? = null
+    fun resized(height: Int): Boolean {
+        val changed = previousHeight?.let { it != height } ?: false
+        previousHeight = height
+        return changed
+    }
+}

@@ -1,46 +1,54 @@
 package io.github.mitzacoder.kemiri.chat
 
 import io.github.mitzacoder.kemiri.features.chat.*
+import kotlinx.serialization.json.*
+import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
 
 class ComposerLayoutTest {
-    @Test fun allControlsFitInitiallyAt320And411IncludingAttachmentAndComposerInsets() {
-        for(phone in listOf(320f,411f)) {
-            val available = phone - 48f - 48f // Outer + inner composer padding, attachment target.
-            val layout = composerControlLayout(available)
-            assertTrue("Coordinator must not exceed $available dp",layout.coordinatorWidth <= available)
-            assertTrue("Worker current value and chevron must stay inside the viewport",layout.worker <= available)
-            assertTrue(layout.model >= 48f); assertTrue(layout.effort >= 48f); assertTrue(layout.worker >= 48f)
+    @Test fun bothNamesFitOnAnOrdinaryPhone() {
+        val layout = composerControlLayout(280f, 150f, 102f)
+        assertTrue(layout.workerShowsLabel)
+        assertEquals(150f, layout.coordinator)
+        assertEquals(102f, layout.worker)
+    }
+    @Test fun narrowPhonesAndLargeFontsRetainTheWorkerTarget() {
+        for (available in listOf(224f, 315f)) {
+            val layout = composerControlLayout(available, 320f, 190f)
+            assertFalse(layout.workerShowsLabel)
+            assertEquals(48f, layout.worker)
+            assertEquals(available - 48f, layout.coordinator)
         }
     }
-    @Test fun largeFontsAndExtraAttachmentActionsStackInsteadOfCropping() {
-        val available = 320f - 48f - 3 * 48f
-        val layout = composerControlLayout(available,2f)
-        assertTrue(layout.stackCoordinator)
-        assertTrue(layout.coordinatorWidth <= available)
-        assertTrue(layout.worker <= available)
+    @Test fun tabletChipsStayAtTheirMeasuredWidths() {
+        val layout = composerControlLayout(860f, 150f, 102f)
+        assertTrue(layout.workerShowsLabel)
+        assertEquals(252f, layout.coordinator + layout.worker)
     }
-    @Test fun longLoadedModelValuesKeepFullAccessibleNameProviderAndEffort() {
+    @Test fun absentWorkerTakesNoSpace() {
+        assertEquals(ComposerControlLayout(150f, 0f, false), composerControlLayout(224f, 150f, null))
+    }
+    @Test fun longNamesKeepFullAccessibleNameProviderAndEffort() {
         val name = "A very long provider model name that must never widen a chip beyond its assigned column"
-        for(width in listOf(224f,315f,860f)) {
-            val layout = composerControlLayout(width)
-            assertTrue(layout.worker <= width)
-            val label = composerControlDescription(name,"provider","model-version-123",true,"high")
-            assertTrue(label.contains(name)); assertTrue(label.contains("provider/model-version-123")); assertTrue(label.contains("thinking: high"))
-        }
+        val label = composerControlDescription(name,"provider","model-version-123",true,"high")
+        assertTrue(label.contains(name)); assertTrue(label.contains("provider/model-version-123")); assertTrue(label.contains("thinking: high"))
         assertEquals("Worker model: default; using defaults; thinking: high",composerControlDescription("default",null,null,true,"high"))
     }
-    @Test fun tabletIsOneCompactRowRatherThanFullWidthSelectors() {
-        val layout = composerControlLayout(860f)
-        assertFalse(layout.stackCoordinator)
-        assertTrue(layout.coordinatorWidth + layout.worker + 8f <= 860f)
-        assertTrue(layout.model <= 240f); assertTrue(layout.worker <= 280f)
+    @Test fun sharedProviderPrefixVectors() {
+        val file = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+            .map { it.resolve("packages/protocol/test-vectors/short-model-names.json") }.first { it.isFile }
+        for (vector in Json.parseToJsonElement(file.readText()).jsonArray) {
+            val row = vector.jsonObject
+            assertEquals(row.getValue("short").jsonPrimitive.content,
+                shortenSharedModelName(row.getValue("name").jsonPrimitive.content, row.getValue("providerNames").jsonArray.map { it.jsonPrimitive.content }))
+        }
     }
-    @Test fun aPhonesModelChipShowsItsWholeNameOrItsIcon() {
-        assertTrue(compactChipShowsLabel(140f,60f))
-        assertTrue(compactChipShowsLabel(104f,60f))
-        assertFalse(compactChipShowsLabel(103f,60f))
-        assertFalse(compactChipShowsLabel(90f,96f))
+    @Test fun viewportAnchorOnlyUpdatesOnResize() {
+        val anchor = TranscriptViewportAnchor()
+        assertFalse(anchor.resized(800))
+        assertTrue(anchor.resized(780))
+        assertFalse(anchor.resized(780))
+        assertTrue(anchor.resized(800))
     }
 }

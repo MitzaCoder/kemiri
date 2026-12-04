@@ -1,5 +1,8 @@
 package io.github.mitzacoder.kemiri.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.background
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -41,15 +44,17 @@ fun ChatBackdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.()
  * Caller owns IME/navigation insets and padding on either side of the frame.
  */
 @Composable
-internal fun Modifier.glassComposerFrame(): Modifier {
+internal fun Modifier.glassComposerFrame(focused: Boolean = false, reducedMotion: Boolean = false): Modifier {
     val colors = Jarvis.colors
     val shape = RoundedCornerShape(24.dp)
+    val borderTarget = if (focused) colors.accent2.copy(alpha = .45f) else colors.borderStrong.copy(alpha = .7f)
+    val borderColor by animateColorAsState(borderTarget, tween(if (reducedMotion) 0 else 150), label = "composer border")
     return shadow(8.dp, shape, ambientColor = if (colors.neutral) Color.Black else colors.shadow,
         spotColor = if (colors.neutral) Color.Black else colors.shadow)
         .clip(shape)
         .background(colors.bg.copy(alpha = .96f))
         .background(Brush.verticalGradient(listOf(colors.surface2.copy(alpha = .45f), colors.surface.copy(alpha = .25f))))
-        .border(1.dp, colors.borderStrong.copy(alpha = .7f), shape)
+        .border(1.dp, borderColor, shape)
 }
 
 @Composable

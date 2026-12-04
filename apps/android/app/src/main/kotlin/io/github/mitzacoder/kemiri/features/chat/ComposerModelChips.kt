@@ -12,9 +12,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import io.github.mitzacoder.kemiri.ui.components.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,95 +78,99 @@ private object ChipGlyphs {
     }
 }
 
-/**
- * The composer's model controls, as the web's chips: the coordinator's model (chip icon a CPU, "Choose a model" when
- * none) beside its thinking level (four bars, "Model default"), or the workers' model ("Worker default", a bot icon,
- * with its thinking level after a dot). [compact] is the phone's one-row composer: [modifier] sizes the model chip, and
- * [iconOnly] / [iconOnlyEffort] turn the worker or thinking chip into an icon whose description says it all. The picker
- * lists every model, grouped by provider, with its ID, image and reasoning marks and context window.
- */
-@Composable internal fun ComposerModelChips(models: List<ModelInfo>, providers: List<ProviderInfo>, model: ModelRef?, thinking: String?, onChange: (ModelRef?, String?) -> Unit, enabled: Boolean, modifier: Modifier = Modifier, worker: Boolean = false, modelWidthDp: Float = 192f, effortWidthDp: Float = 84f, compact: Boolean = false, iconOnly: Boolean = false, iconOnlyEffort: Boolean = false, projectWorkerModels: List<WorkerModel> = emptyList(), projectWorkerDefault: Boolean = false, onWorkerSettings: () -> Unit = {}) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    var effort by remember { mutableStateOf(false) }
+/** Shorten only a genuine, shared, nonempty first word. Full catalog names remain in the picker. */
+internal fun shortModelName(name: String, provider: String, catalog: List<ModelInfo>): String {
+    val names = catalog.filter { it.provider == provider }.map { it.name }.distinct()
+    return shortenSharedModelName(name, names)
+}
+
+internal fun shortenSharedModelName(name: String, providerNames: List<String>): String {
+    val names = providerNames.distinct()
+    val prefix = name.substringBefore(' ')
+    return if (prefix.isNotEmpty() && names.size > 1 && name in names && names.all { it.startsWith("$prefix ") && it.substringAfter(' ').isNotBlank() })
+        name.substringAfter(' ') else name
+}
+
+private fun ComposerModelChoice.label(worker: Boolean, projectWorkerDefault: Boolean): String =
+    composerModelLabel(model, models.find { it.provider == model?.provider && it.modelId == model.modelId }?.name,
+        if (worker && projectWorkerDefault) "No worker model" else if (worker) "Worker default" else "Choose a model")
+
+@Composable internal fun ComposerModelControls(coordinator: ComposerModelChoice, worker: ComposerModelChoice?, catalog: List<ModelInfo>, projectWorkerDefault: Boolean, onPicker: (Boolean) -> Unit) {
+    val coordinatorLabel = coordinator.label(false, projectWorkerDefault)
+    val workerLabel = worker?.label(true, projectWorkerDefault)
+    val coordinatorName = coordinator.model?.let { shortModelName(coordinatorLabel, it.provider, catalog) } ?: coordinatorLabel
+    val workerName = worker?.model?.let { shortModelName(workerLabel.orEmpty(), it.provider, catalog) } ?: workerLabel.orEmpty()
+    val effort = coordinator.model?.let { thinkingLabel(coordinator.thinking).replaceFirstChar(Char::uppercase) }
+    val style = MaterialTheme.typography.labelMedium
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    fun textWidth(text: String): Float = with(density) { measurer.measure(text, style, maxLines = 1).size.width.toDp().value }
+    val coordinatorWidth = textWidth(coordinatorName + (effort?.let { " · $it" } ?: "")) + COMPOSER_CHIP_CHROME_DP
+    val workerWidth = worker?.let { textWidth(workerName) + COMPOSER_CHIP_CHROME_DP }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val layout = composerControlLayout(maxWidth.value, coordinatorWidth, workerWidth)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            QuietModelChip(coordinator, coordinatorLabel, coordinatorName, effort, false, false, Modifier.width(layout.coordinator.dp)) { onPicker(false) }
+            if (worker != null) QuietModelChip(worker, workerLabel.orEmpty(), workerName, null, true, !layout.workerShowsLabel, Modifier.width(layout.worker.dp)) { onPicker(true) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun QuietModelChip(choice: ComposerModelChoice, fullName: String, shortName: String, effort: String?, worker: Boolean, iconOnly: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val description = composerControlDescription(fullName, choice.model?.provider, choice.model?.modelId, worker, choice.thinking)
+    val tooltip = "${if (worker) "Worker model" else "Main chat model"}: $fullName · ${thinkingLabel(choice.thinking).replaceFirstChar(Char::uppercase)}"
+    TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip { Text(tooltip) } }, state = rememberTooltipState(), modifier = modifier) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(50))
+            .clickable(enabled = choice.enabled, role = Role.Button, onClick = onClick)
+            .clearAndSetSemantics { contentDescription = description; role = Role.Button; if (!choice.enabled) disabled() else this.onClick { onClick(); true } }, contentAlignment = Alignment.Center) {
+            Row(Modifier.heightIn(min = 32.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                LucideGlyph(if (worker) ChatIcons.Bot else ChipGlyphs.Cpu, size = 14.dp,
+                    tint = if (!worker && choice.model == null) Jarvis.colors.warning else Jarvis.colors.accent2)
+                if (!iconOnly) {
+                    val effortColor = Jarvis.colors.fgSubtle
+                    Text(buildAnnotatedString { append(shortName); effort?.let { withStyle(SpanStyle(color = effortColor)) { append(" · $it") } } },
+                        Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = Jarvis.colors.fgMuted)
+                    LucideGlyph(Lucide.ChevronDown, size = 12.dp, tint = Jarvis.colors.fgSubtle)
+                }
+            }
+        }
+    }
+}
+
+/** One sheet edits the model and its supported thinking level, then saves them together. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun ComposerModelPicker(settings: ComposerSettingsState, worker: Boolean, onDismiss: () -> Unit) {
+    val choice = (if (worker) settings.worker else settings.coordinator) ?: return
     var query by rememberSaveable { mutableStateOf("") }
-    val current = models.find { it.provider == model?.provider && it.modelId == model.modelId }
-    val label = composerModelLabel(model,current?.name,if (worker && projectWorkerDefault) "No worker model" else if(worker) "Worker default" else "Choose a model")
-    val description = composerControlDescription(label,model?.provider,model?.modelId,worker,thinking)
-    val icon = if(worker) ChatIcons.Bot else ChipGlyphs.Cpu
-    // Amber while the coordinator has no model, since the icon cannot say "Choose a model".
-    @Composable fun IconForm() = IconButton(onClick = { open = true },enabled = enabled,modifier = Modifier.size(48.dp).semantics { contentDescription = description }) {
-        LucideGlyph(icon,size = 18.dp,tint = if(!worker && model == null) Jarvis.colors.warning else Jarvis.colors.accent2)
-    }
-    @Composable fun Chip(chipModifier: Modifier) = AssistChip(onClick = { open = true },enabled = enabled,
-        modifier = chipModifier.heightIn(min = 48.dp).semantics { contentDescription = description },
-        leadingIcon = { LucideGlyph(icon,size = 14.dp,tint = Jarvis.colors.accent2) },
-        // The phone's row leaves the name what room there is; the chip opens its picker all the same.
-        trailingIcon = if(compact) null else ({ LucideGlyph(Lucide.ChevronDown,size = 12.dp) }),
-        label = { Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label,Modifier.weight(1f,fill = false),maxLines = 1,overflow = TextOverflow.Ellipsis,style = MaterialTheme.typography.labelMedium)
-            if(worker && thinking != null) Text(" · $thinking",maxLines = 1,style = MaterialTheme.typography.labelMedium,color = Jarvis.colors.fgSubtle)
-        } })
-    if(iconOnly) IconForm()
-    else if(compact) {
-        // The phone's row (web: the chip truncates beside icon-only thinking and worker chips): the whole name when it
-        // fits, else the chip's icon alone, whose description names the model. A name cut to "F…" says nothing.
-        val style = MaterialTheme.typography.labelMedium
-        val measurer = rememberTextMeasurer()
-        val labelWidth = remember(label,style,measurer) { measurer.measure(label,style,maxLines = 1).size.width }
-        val density = LocalDensity.current
-        BoxWithConstraints(modifier,contentAlignment = Alignment.CenterStart) {
-            if(compactChipShowsLabel(maxWidth.value,with(density) { labelWidth.toDp().value })) Chip(Modifier) else IconForm()
-        }
-    } else Chip(modifier.widthIn(max = modelWidthDp.dp))
-    if(!worker) Box {
-        val effortDescription = "Thinking level: ${thinkingLabel(thinking)}"
-        if(iconOnlyEffort) {
-            IconButton(onClick = { effort = true },enabled = enabled && model != null,modifier = Modifier.size(48.dp).semantics { contentDescription = effortDescription }) {
-                ThinkingBars(thinking)
-            }
-        } else {
-            AssistChip(onClick = { effort = true },enabled = enabled && model != null,
-                modifier = Modifier.widthIn(max = effortWidthDp.dp + 40.dp).heightIn(min = 48.dp).semantics { contentDescription = effortDescription },
-                leadingIcon = { ThinkingBars(thinking) },
-                trailingIcon = { LucideGlyph(Lucide.ChevronDown,size = 12.dp) },
-                label = { Text(thinkingLabel(thinking),maxLines = 1,overflow = TextOverflow.Ellipsis,style = MaterialTheme.typography.labelMedium) })
-        }
-        DropdownMenu(effort,{ effort = false }) {
-            Text("THINKING",Modifier.padding(horizontal = 12.dp,vertical = 4.dp),style = MaterialTheme.typography.labelSmall,fontWeight = FontWeight.SemiBold,color = Jarvis.colors.fgSubtle)
-            (listOf<String?>(null) + current?.thinkingLevels.orEmpty().sortedBy { THINKING_LEVELS.indexOf(it) }).distinct().forEach { level ->
-                DropdownMenuItem(text = { Text(thinkingLabel(level),fontWeight = FontWeight.Medium) },leadingIcon = { ThinkingBars(level) },
-                    trailingIcon = if(level == thinking) ({ LucideGlyph(Lucide.Check,size = 16.dp,tint = Jarvis.colors.accent2) }) else null,
-                    onClick = { onChange(model,level); effort = false })
-            }
-        }
-    }
-    if(open) AlertDialog(onDismissRequest = { open = false },title = { Text(if(worker) "Worker model" else "Main chat model") },text = {
-        Column(Modifier.heightIn(max = 480.dp)) {
-            if (worker && projectWorkerDefault) Text("Changes this project's default worker model.",
-                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp))
-            OutlinedTextField(query,{ query = it },placeholder = { Text(if(worker) "Search models for new workers…" else "Search models…") },singleLine = true,
-                leadingIcon = { LucideGlyph(Lucide.Search,size = 16.dp) },modifier = Modifier.fillMaxWidth())
+    var model by remember { mutableStateOf(choice.model) }
+    var thinking by remember { mutableStateOf(choice.thinking) }
+    val current = choice.models.find { it.provider == model?.provider && it.modelId == model?.modelId }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Jarvis.colors.bg) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+            Text(if (worker) "Worker model" else "Main chat model", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 12.dp))
+            if (worker && settings.projectWorkerDefault) Text("Changes this project's default worker model.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp))
+            OutlinedTextField(query, { query = it }, placeholder = { Text("Search models…") }, singleLine = true,
+                leadingIcon = { LucideGlyph(Lucide.Search, size = 16.dp) }, modifier = Modifier.fillMaxWidth())
             Column(Modifier.weight(1f,fill = false).verticalScroll(rememberScrollState()).padding(top = 6.dp)) {
-                if (worker) ProjectWorkerModels(
-                    projectWorkerModels, models,
-                    legacyThinkingOverride = thinking.takeUnless { projectWorkerDefault },
-                    legacyModelOverride = model.takeUnless { projectWorkerDefault },
-                ) { open = false; onWorkerSettings() }
-                if(worker && !projectWorkerDefault) PickerRow(chosen = model == null,enabled = enabled,onClick = { onChange(null,null); open = false }) {
+                if (worker) ProjectWorkerModels(settings.projectWorkerModels, choice.models,
+                    legacyThinkingOverride = choice.thinking.takeUnless { settings.projectWorkerDefault },
+                    legacyModelOverride = choice.model.takeUnless { settings.projectWorkerDefault }) { onDismiss(); settings.onWorkerSettings() }
+                if (worker && !settings.projectWorkerDefault) PickerRow(chosen = model == null, enabled = choice.enabled, onClick = { model = null; thinking = null }) {
                     Column(Modifier.weight(1f)) {
-                        Text("Worker default",style = MaterialTheme.typography.bodyMedium,fontWeight = FontWeight.Medium,color = Jarvis.colors.fg)
-                        Text("Whatever the coordinator names, else the project's worker models",style = MaterialTheme.typography.labelSmall,color = Jarvis.colors.fgSubtle)
+                        Text("Worker default", style = MaterialTheme.typography.bodyMedium, color = Jarvis.colors.fg)
+                        Text("Whatever the coordinator names, else the project's worker models", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle)
                     }
                 }
-                val groups = groupModels(models,providers,query)
+                val groups = groupModels(choice.models, settings.providers, query)
                 groups.forEach { group ->
                     Text(group.label.uppercase(),style = MaterialTheme.typography.labelSmall,fontWeight = FontWeight.SemiBold,color = Jarvis.colors.fgSubtle,modifier = Modifier.padding(start = 10.dp,top = 10.dp,bottom = 4.dp))
                     group.models.forEach { item ->
-                        val chosen = item.provider == model?.provider && item.modelId == model.modelId
-                        PickerRow(chosen = chosen,enabled = enabled,onClick = { onChange(ModelRef(item.provider,item.modelId),validThinking(thinking,item)); if(!worker) { open = false; query = "" } }) {
+                        val chosen = item.provider == model?.provider && item.modelId == model?.modelId
+                        PickerRow(chosen = chosen, enabled = choice.enabled, onClick = { model = ModelRef(item.provider,item.modelId); thinking = validThinking(thinking,item) }) {
                             Column(Modifier.weight(1f)) {
-                                Text(item.name + if(item.configured) "" else " (no credential)",style = MaterialTheme.typography.bodyMedium,fontWeight = FontWeight.Medium,color = Jarvis.colors.fg,maxLines = 1,overflow = TextOverflow.Ellipsis)
-                                Text(item.modelId,style = MaterialTheme.typography.labelSmall,fontFamily = FontFamily.Monospace,color = Jarvis.colors.fgSubtle,maxLines = 1,overflow = TextOverflow.Ellipsis)
+                                Text(item.name + if(item.configured) "" else " (no credential)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = Jarvis.colors.fg)
+                                Text(item.modelId, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = Jarvis.colors.fgSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if(worker && isWorkerOnly(item)) Text(OFFICIAL_AGENT_LABEL,style = MaterialTheme.typography.labelSmall,color = Jarvis.colors.accent2)
                             }
                             if("image" in item.input) LucideGlyph(Lucide.Image,size = 14.dp,tint = Jarvis.colors.fgSubtle,contentDescription = "Accepts images")
@@ -176,17 +181,21 @@ private object ChipGlyphs {
                 }
                 if(groups.isEmpty()) Text("No models offered.",style = MaterialTheme.typography.bodySmall,color = Jarvis.colors.fgSubtle,modifier = Modifier.fillMaxWidth().padding(16.dp))
             }
-            if(worker) {
-                HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                Text("THINKING LEVEL",style = MaterialTheme.typography.labelSmall,fontWeight = FontWeight.SemiBold,color = Jarvis.colors.fgSubtle)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (listOf<String?>(null) + (current?.thinkingLevels ?: THINKING_LEVELS)).distinct().forEach { level ->
-                        FilterChip(selected = thinking == level,onClick = { onChange(model,level); open = false },enabled = enabled && (!projectWorkerDefault || model != null),label = { Text(thinkingLabel(level)) })
-                    }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Text("THINKING LEVEL", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = Jarvis.colors.fgSubtle)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val levels = current?.thinkingLevels ?: if (worker && !settings.projectWorkerDefault) THINKING_LEVELS else emptyList()
+                (listOf<String?>(null) + levels.sortedBy { THINKING_LEVELS.indexOf(it) }).distinct().forEach { level ->
+                    FilterChip(selected = thinking == level, onClick = { thinking = level }, enabled = choice.enabled && (model != null || worker && !settings.projectWorkerDefault),
+                        label = { Text(thinkingLabel(level).replaceFirstChar(Char::uppercase)) }, leadingIcon = { ThinkingBars(level) }, modifier = Modifier.heightIn(min = 48.dp))
                 }
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+                Button(onClick = { choice.onChange(model, thinking); onDismiss() }, enabled = choice.enabled && (model != null || worker && !settings.projectWorkerDefault)) { Text("Apply") }
+            }
         }
-    },confirmButton = { TextButton(onClick = { open = false }) { Text("Close") } })
+    }
 }
 
 /** One choice in a model picker: a check on the right when it is the current one. */

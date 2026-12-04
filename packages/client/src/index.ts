@@ -155,3 +155,5 @@ export {
 	threadsStateIsFor,
 } from "./threads.ts";
 export type { ThreadInput, ThreadsSnapshot } from "./threads.ts";
+
+export { shortenSharedModelName } from "./model-names.ts";

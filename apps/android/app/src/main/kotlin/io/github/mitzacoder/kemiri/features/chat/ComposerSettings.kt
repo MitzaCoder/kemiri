@@ -3,7 +3,6 @@ package io.github.mitzacoder.kemiri.features.chat
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -20,7 +19,28 @@ internal fun coordinatorResetFields(model: ModelRef?, effort: String?) = buildSe
     if(effort == null) add("coordinatorThinkingLevel")
 }
 
-@Composable internal fun ComposerSettings(context: ProjectScreenContext, modifier: Modifier = Modifier, threadModelNote: String? = null, visible: Boolean = true, onWorkerDefaults: (WorkerDefaults) -> Unit = {}) {
+internal data class ComposerModelChoice(
+    val models: List<ModelInfo>,
+    val model: ModelRef?,
+    val thinking: String?,
+    val enabled: Boolean,
+    val onChange: (ModelRef?, String?) -> Unit,
+)
+
+internal data class ComposerSettingsState(
+    val coordinator: ComposerModelChoice?,
+    val worker: ComposerModelChoice?,
+    val catalog: List<ModelInfo>,
+    val providers: List<ProviderInfo>,
+    val projectWorkerModels: List<WorkerModel>,
+    val projectWorkerDefault: Boolean,
+    val onWorkerSettings: () -> Unit,
+    val threadModelNote: String?,
+    val error: String?,
+    val retry: (() -> Unit)?,
+)
+
+@Composable internal fun rememberComposerSettings(context: ProjectScreenContext, threadModelNote: String?, onWorkerDefaults: (WorkerDefaults) -> Unit): ComposerSettingsState {
     val models by context.backend.models.collectAsStateWithLifecycle()
     val projects by context.backend.projects.collectAsStateWithLifecycle()
     val connection by context.backend.client.state.collectAsStateWithLifecycle()
@@ -87,51 +107,43 @@ internal fun coordinatorResetFields(model: ModelRef?, effort: String?) = buildSe
             finally { savingWorker = false }
         }
     }
-    // Defaults and saves stay alive while the picker row is hidden. An attachment-only send can still use them.
-    if (!visible) return
+    fun changeCoordinator(model: ModelRef?, effort: String?) {
+        if(ready && project != null && !savingCoordinator) {
+            savingCoordinator = true
+            scope.launch {
+                try {
+                    context.backend.client.request(ProjectsConfigureRequest(projectId = context.route.projectId,coordinatorModel = model,coordinatorThinkingLevel = effort),explicitNulls = coordinatorResetFields(model,effort))
+                    context.backend.refreshProjects(); error = null
+                } catch(e: CancellationException) { throw e }
+                catch(e: Exception) { error = e.message }
+                finally { savingCoordinator = false }
+            }
+        }
+    }
     val providers = context.backend.modelCatalog.collectAsStateWithLifecycle().value?.providers.orEmpty()
+    return ComposerSettingsState(
+        coordinator = if (onMain) ComposerModelChoice(nonWorkerModels(models), project?.coordinator?.model, project?.coordinator?.thinkingLevel,
+            ready && project != null && !savingCoordinator, ::changeCoordinator) else null,
+        worker = if (onMain && ready && connection.supports("workers")) ComposerModelChoice(models, shownWorkers.model, shownWorkers.thinkingLevel,
+            workerEnabled, { model, effort -> saveWorker(WorkerDefaults(model, effort)) }) else null,
+        catalog = models, providers = providers, projectWorkerModels = project?.workerModels.orEmpty(), projectWorkerDefault = projectWorkerDefault,
+        onWorkerSettings = { context.navigate(io.github.mitzacoder.kemiri.navigation.Destination.ProjectSettings(context.route,io.github.mitzacoder.kemiri.features.settings.ProjectSection.Workers)) },
+        threadModelNote = threadModelNote, error = error,
+        retry = if (onMain && !projectWorkerDefault && !workersLoaded && ready && error != null) ({ refresh++ }) else null,
+    )
+}
+
+/** Draws only; default loading, writes and the modal picker live outside the animated row. */
+@Composable internal fun ComposerSettingsRow(settings: ComposerSettingsState, onPicker: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier) {
-        // A thread runs on its own model: the composer names it instead of offering pickers (web `modelNote`).
-        if(!onMain) threadModelNote?.let { Text(it,style = MaterialTheme.typography.labelSmall,color = io.github.mitzacoder.kemiri.ui.theme.Jarvis.colors.fgSubtle,maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,modifier = Modifier.padding(horizontal = 12.dp,vertical = 4.dp)) }
-        else BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val layout = composerControlLayout(maxWidth.value,LocalDensity.current.fontScale)
-        fun changeCoordinator(model: ModelRef?, effort: String?) {
-            if(ready && project != null && !savingCoordinator) {
-                savingCoordinator = true
-                scope.launch {
-                    try {
-                        context.backend.client.request(ProjectsConfigureRequest(projectId = context.route.projectId,coordinatorModel = model,coordinatorThinkingLevel = effort),explicitNulls = coordinatorResetFields(model,effort))
-                        context.backend.refreshProjects(); error = null
-                    } catch(e: CancellationException) { throw e }
-                    catch(e: Exception) { error = e.message }
-                    finally { savingCoordinator = false }
-                }
-            }
+        val coordinator = settings.coordinator
+        if (coordinator == null) {
+            settings.threadModelNote?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = io.github.mitzacoder.kemiri.ui.theme.Jarvis.colors.fgSubtle,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
+        } else {
+            ComposerModelControls(coordinator, settings.worker, settings.catalog, settings.projectWorkerDefault, onPicker)
         }
-        if(composerControlsCompact(maxWidth.value,LocalDensity.current.fontScale)) {
-            // One row on a phone: the model chip's name or, without room for all of it, its icon; the thinking and worker chips
-            // are icons (their full text is their description).
-            Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(0.dp),verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                ComposerModelChips(nonWorkerModels(models),providers,project?.coordinator?.model,project?.coordinator?.thinkingLevel,onChange = ::changeCoordinator,
-                    enabled = ready && project != null && !savingCoordinator,modifier = Modifier.weight(1f,fill = false),compact = true,iconOnlyEffort = true)
-                if(ready && connection.supports("workers")) ComposerModelChips(models,providers,shownWorkers.model,shownWorkers.thinkingLevel,
-                    onChange = { model,effort -> saveWorker(WorkerDefaults(model,effort)) },
-                    enabled = workerEnabled,worker = true,iconOnly = true,compact = true,
-                    projectWorkerModels = project?.workerModels.orEmpty(), projectWorkerDefault = projectWorkerDefault,onWorkerSettings = { context.navigate(io.github.mitzacoder.kemiri.navigation.Destination.ProjectSettings(context.route,io.github.mitzacoder.kemiri.features.settings.ProjectSection.Workers)) })
-            }
-        } else
-        FlowRow(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(8.dp),verticalArrangement = Arrangement.spacedBy(0.dp)) {
-            // The chips size to their text up to their share of the row, and wrap whole.
-            ComposerModelChips(nonWorkerModels(models),providers,project?.coordinator?.model,project?.coordinator?.thinkingLevel,
-                onChange = ::changeCoordinator,enabled = ready && project != null && !savingCoordinator,modelWidthDp = layout.model,effortWidthDp = layout.effort)
-            if(ready && connection.supports("workers")) ComposerModelChips(models,providers,shownWorkers.model,shownWorkers.thinkingLevel,
-                onChange = { model,effort -> saveWorker(WorkerDefaults(model,effort)) },
-                enabled = workerEnabled,worker = true,modelWidthDp = layout.worker,
-                projectWorkerModels = project?.workerModels.orEmpty(), projectWorkerDefault = projectWorkerDefault,onWorkerSettings = { context.navigate(io.github.mitzacoder.kemiri.navigation.Destination.ProjectSettings(context.route,io.github.mitzacoder.kemiri.features.settings.ProjectSection.Workers)) })
-        }
-        }
-        error?.let { Text(it,color = MaterialTheme.colorScheme.error,modifier = Modifier.padding(horizontal = 16.dp)) }
-        if(onMain && !projectWorkerDefault && !workersLoaded && ready && error != null) TextButton(onClick = { refresh++ }) { Text("Retry worker defaults") }
+        settings.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp)) }
+        settings.retry?.let { TextButton(onClick = it) { Text("Retry worker defaults") } }
     }
 }

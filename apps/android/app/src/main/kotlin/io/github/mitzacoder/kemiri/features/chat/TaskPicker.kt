@@ -46,10 +46,14 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 }
 
 /** The composer's task button: opens the picker; tinted while a task is attached or the picker is open. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable internal fun TaskPickerButton(active: Boolean, onClick: () -> Unit) {
-    androidx.compose.material3.IconButton(onClick = onClick, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
-        androidx.compose.foundation.layout.Box(Modifier.size(36.dp).clip(RoundedCornerShape(50)).background(if (active) Jarvis.colors.surface2 else androidx.compose.ui.graphics.Color.Transparent), contentAlignment = Alignment.Center) {
-            io.github.mitzacoder.kemiri.ui.components.LucideGlyph(ChatIcons.ClipboardList, size = 18.dp, contentDescription = "Message about a task", tint = if (active) Jarvis.colors.accent2 else Jarvis.colors.fgSubtle)
+    TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text("Message about a task") } }, state = rememberTooltipState()) {
+        IconButton(onClick = onClick, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+            Box(Modifier.size(36.dp).clip(RoundedCornerShape(50)).background(if (active) Jarvis.colors.surface2 else androidx.compose.ui.graphics.Color.Transparent), contentAlignment = Alignment.Center) {
+                io.github.mitzacoder.kemiri.ui.components.LucideGlyph(ChatIcons.ClipboardList, size = 18.dp, contentDescription = "Message about a task", tint = if (active) Jarvis.colors.accent2 else Jarvis.colors.fgSubtle)
+            }
         }
     }
 }

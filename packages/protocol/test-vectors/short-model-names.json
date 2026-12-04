@@ -1,0 +1,10 @@
+[
+  {"name":"Claude Opus 5.5","providerNames":["Claude Opus 5.5","Claude Sonnet 5"],"short":"Opus 5.5"},
+  {"name":"Claude Sonnet 5","providerNames":["Claude Opus 5.5","Claude Sonnet 5"],"short":"Sonnet 5"},
+  {"name":"GPT 5","providerNames":["GPT 5","Codex 5"],"short":"GPT 5"},
+  {"name":"Claude Opus 5.5","providerNames":["Claude Opus 5.5"],"short":"Claude Opus 5.5"},
+  {"name":"Claude Opus 5.5","providerNames":["Claude Opus 5.5","Claude"],"short":"Claude Opus 5.5"},
+  {"name":"Claude Opus 5.5","providerNames":["Claude Sonnet 5","Claude Haiku 5"],"short":"Claude Opus 5.5"},
+  {"name":"Claude Opus 5.5","providerNames":["Claude Opus 5.5","Claude Opus 5.5"],"short":"Claude Opus 5.5"},
+  {"name":"Claude Opus 5.5","providerNames":["Claude Opus 5.5","Claude "],"short":"Claude Opus 5.5"}
+]

@@ -3283,9 +3283,19 @@ screens keep their labelled actions as space permits.
 **Android compact composer and disk strip (T501 / D145).** Chat uses the task
 reply box's inline layout: Attach, the message and Send sit in one 48 dp row
 when empty. The same multiline editor grows up to five lines without swapping
-out its input session. Focusing the editor or adding text shows the model,
-thinking, worker and task controls where available. Dismissing the keyboard
-returns an empty field to rest, and a draft keeps its controls. Draft sync,
+out its input session. Focusing the editor or adding text unfolds the controls over 220 ms; the
+height opens first, then the chips fade and settle 6 dp into place. The row
+folds over 180 ms as the IME target starts hiding, not after the keyboard has
+finished. Animations-off switches directly between states. The input row and
+24 dp frame radius do not resize, and the transcript anchors its last row
+before measuring each changed viewport while following. A draft keeps its
+controls. The borderless main chat chip names its model and thinking level;
+the worker chip names the default worker model (robot only when space is
+short), and the task attachment stays at the end. Full tooltips and TalkBack
+labels accompany the 48 dp targets. One sheet selects a model and supported
+thinking level together. The common first word of a provider's multi-model
+catalog is dropped only on the chip, with shared Kotlin/TypeScript test
+vectors. Settings loads and saves stay composed outside the animated row. Draft sync,
 attachments, quotes, voice input and paste keep their existing paths. While a
 turn runs, Stop replaces empty Send. A draft with sendable content shows Stop
 and Steer together, and retry stays reachable.
