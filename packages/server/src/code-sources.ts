@@ -1,8 +1,9 @@
 import type { CodeRoot, CodeSource, CodeSourcesListResponse } from "@kemiri/protocol";
 import { lstat, readdir, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { resolveCodeRoot } from "./code-root.ts";
-import { isCodePath } from "./code-path.ts";
+import { CodeSourceLanding } from "./code-source-landing.ts";
+import { isCodePath, resolveCodePath } from "./code-path.ts";
 import { ServerError } from "./errors.ts";
 import { findGitWorktree, gitHashPattern, jjCheckoutCommit, withScratchIndex, worktreeGit, type WorktreeGit } from "./git-worktree.ts";
 import { nulRecords, RevisionFiles } from "./revision-files.ts";
@@ -39,12 +40,19 @@ async function integration(git: WorktreeGit, configured: string | null | undefin
  return (await gitIntegrationTip(args => text(git, args), configured))?.tip;
 }
 
-async function commitAtCheckout(root: string, signal?: AbortSignal) {
+async function commitAtCheckout(root: string, signal?: AbortSignal, withTime = false) {
  const worktree = await findGitWorktree(root, signal);
  if (!worktree) return;
+ if (withTime && worktree.jj) {
+  const result = await runVcsCommand("jj", ["--ignore-working-copy", "--at-op=@", "log", "--no-graph", "-r", "@", "-T", 'parents.map(|p| p.commit_id()).join(" ") ++ "\\t" ++ parents.map(|p| p.committer().timestamp().format("%Y-%m-%dT%H:%M:%S%:z")).join(" ") ++ "\\t" ++ committer.timestamp().format("%Y-%m-%dT%H:%M:%S%:z")'], root, 4096, false, { signal });
+  const [parents, parentTimes, workingCopyAt] = result.stdout.toString().trim().split("\t");
+  const commit = parents?.split(" ")[0];
+  if (!commit || !gitHashPattern.test(commit)) return;
+  return { worktree, commit, workingCopyAt, committedAt: parentTimes?.split(" ")[0] };
+ }
  const commit = worktree.jj ? await jjCheckoutCommit(root, true, signal) : await text(worktreeGit(root, worktree.gitDir, undefined, signal), ["rev-parse", "--verify", "HEAD"]);
  if (!gitHashPattern.test(commit)) return;
- return { worktree, commit };
+ return { worktree, commit, workingCopyAt: undefined, committedAt: undefined };
 }
 
 async function withCheckoutIndex<T>(root: string, checkout: NonNullable<Awaited<ReturnType<typeof commitAtCheckout>>>, read: (git: WorktreeGit) => Promise<T>, signal?: AbortSignal) {
@@ -110,6 +118,39 @@ export async function resolveCodeSource(manager: ProjectManager, projectId: stri
  return { root: revisionRoot(commit), label: input, group: "branch", commit };
 }
 
+function newestTime(...times: (string | undefined)[]) {
+ const newest = Math.max(...times.map(time => time ? Date.parse(time) : -Infinity).filter(Number.isFinite));
+ return Number.isFinite(newest) ? new Date(newest).toISOString() : undefined;
+}
+
+async function dirtyChangeTime(root: string, paths: string[], signal: AbortSignal) {
+ let newest = -Infinity;
+ for (const path of paths) {
+  if (signal.aborted) break;
+  // A deleted file has no mtime; use its nearest surviving parent directory.
+  // Resolve parents inside the checkout, never follow a changed file symlink.
+  let parent = dirname(path);
+  while (true) {
+   const directory = await resolveCodePath(root, parent).catch(() => undefined);
+   if (directory) {
+    const info = await lstat(parent === dirname(path) ? join(directory, path.split("/").at(-1)!) : directory).catch(() => undefined)
+     ?? await lstat(directory).catch(() => undefined);
+    if (info) newest = Math.max(newest, info.mtimeMs);
+    break;
+   }
+   if (parent === ".") break;
+   parent = dirname(parent);
+  }
+ }
+ return Number.isFinite(newest) ? new Date(newest).toISOString() : undefined;
+}
+
+const commitTimes = new Map<string, string>();
+function sortedSources(sources: CodeSource[]) {
+ const groups = [...new Set(sources.map(source => source.group))];
+ return sources.sort((a, b) => groups.indexOf(a.group) - groups.indexOf(b.group) || (b.lastUsedAt ?? "").localeCompare(a.lastUsedAt ?? ""));
+}
+
 type SourceCatalog = Omit<CodeSourcesListResponse, "type" | "id">;
 const scansByManager = new WeakMap<ProjectManager, Map<string, Promise<SourceCatalog>>>();
 /** Concurrent viewers share an in-flight scan; a new explicit refresh reads fresh facts. */
@@ -128,7 +169,7 @@ export function listCodeSources(manager: ProjectManager, projectId: string): Pro
 async function collectCodeSources(manager: ProjectManager, projectId: string): Promise<SourceCatalog> {
  const { project, git, gitDir } = await repository(manager, projectId);
  const { runtime } = await manager.open(projectId);
- const [{ workers }, threads, board] = await Promise.all([runtime.workers.list(), runtime.threads.list(true), runtime.board.get(true, false, false)]);
+ const [{ workers }, threads, board] = await Promise.all([runtime.workers.list(), runtime.threads.list(true), runtime.board.get(true)]);
  const tasks = new Map(board.tasks.map(task => [task.id, task]));
  const sources: CodeSource[] = [{ root: { kind: "project" }, label: "Project folder", group: "project" }];
  const paths = new Map<string, string>([["project", project.path]]);
@@ -146,7 +187,7 @@ async function collectCodeSources(manager: ProjectManager, projectId: string): P
    const root: CodeRoot = { kind: "workspace", workspaceId: prefix + name };
    paths.set(prefix + name, path);
    sources.push({ root, label: task?.title ?? worker?.title ?? name, group: worker?.status === "running" ? "working" : "leftover",
-    workerId: worker?.id, taskId: worker?.taskId ?? undefined, threadId: worker?.threadId ?? (prefix ? prefix.slice(0, -1) : "main"),
+    workerId: worker?.id, taskId: worker?.taskId ?? undefined, taskState: task?.state?.kind, lastUsedAt: newestTime(worker?.updatedAt), threadId: worker?.threadId ?? (prefix ? prefix.slice(0, -1) : "main"),
     step: worker?.status === "running" ? task?.live?.plan?.find(step => step.status === "doing")?.text ?? task?.live?.pulse?.label ?? "Working" : undefined });
   }
  }
@@ -156,15 +197,26 @@ async function collectCodeSources(manager: ProjectManager, projectId: string): P
   const path = await resolveCodeRoot(manager, projectId, root).catch(() => undefined);
   if (!path) continue;
   paths.set(`thread:${thread.id}`, path);
-  sources.push({ root, label: thread.title, group: "background", threadId: thread.id, taskId: thread.taskId ?? undefined });
+  sources.push({ root, label: thread.title, group: "background", threadId: thread.id, taskId: thread.taskId ?? undefined, taskState: thread.taskId ? tasks.get(thread.taskId)?.state?.kind : undefined, lastUsedAt: newestTime(thread.updatedAt) });
  }
- if (!git) return { sources, truncated };
+ if (!git) return { sources: sortedSources(sources), truncated };
  const [main, branches] = await Promise.all([integration(git, project.integrationRef), branchSources(project.path, git)]);
  if (branches.length >= MAX_SOURCES) truncated = true;
  sources.push(...branches);
  // Reuse counts for checkouts at the same commit. Work through rows in a small pool, not 51 parallel Git scans.
  const deadline = AbortSignal.timeout(12_000);
  const scanGit = worktreeGit(project.path, gitDir!, undefined, deadline);
+ let ledger: ReturnType<typeof runtime.taskChanges.changeSetLedger> | undefined;
+ const landing = main ? new CodeSourceLanding(project.path, gitDir!, main, scanGit, deadline, () => ledger ??= runtime.taskChanges.changeSetLedger(gitDir!)) : undefined;
+ const commitTime = async (commit: string) => {
+  const key = `${gitDir}\0${commit}`;
+  const cached = commitTimes.get(key);
+  if (cached) return cached;
+  const time = await text(scanGit, ["show", "-s", "--format=%cI", commit]);
+  commitTimes.set(key, time);
+  if (commitTimes.size > 4096) commitTimes.delete(commitTimes.keys().next().value!);
+  return time;
+ };
  const counts = new Map<string, Promise<{ ahead: number; behind: number } | undefined>>();
  const distance = (commit: string) => {
   if (!main) return Promise.resolve(undefined);
@@ -186,26 +238,33 @@ async function collectCodeSources(manager: ProjectManager, projectId: string): P
   while (next < sources.length && !deadline.aborted) {
    const source = scanOrder[next++]!;
    try {
-    if (source.root.kind === "revision") Object.assign(source, await distance(source.root.commit));
+    if (source.root.kind === "revision") {
+     const [delta, time] = await Promise.all([distance(source.root.commit), commitTime(source.root.commit)]);
+     Object.assign(source, delta);
+     source.lastUsedAt = newestTime(time);
+     if (delta) source.landedOnMain = delta.ahead === 0;
+    }
     else {
      const path = source.root.kind === "project" ? project.path : source.root.kind === "workspace" ? paths.get(source.root.workspaceId) : source.root.kind === "thread" ? paths.get(`thread:${source.root.threadId}`) : undefined;
      if (!path) continue;
      if (source.root.kind === "workspace" && await gitRepository(path, true, deadline) !== gitDir) continue;
-     const checkout = await commitAtCheckout(path, deadline);
+     const checkout = await commitAtCheckout(path, deadline, true);
      if (!checkout) continue;
      source.commit = checkout.commit;
-     const [delta, dirty] = await Promise.all([distance(checkout.commit), withCheckoutIndex(path, checkout, uncommittedPaths, deadline)]);
+     const [delta, dirty, time] = await Promise.all([distance(checkout.commit), withCheckoutIndex(path, checkout, uncommittedPaths, deadline), checkout.committedAt ?? commitTime(checkout.commit)]);
      Object.assign(source, delta);
      if (!dirty.truncated) source.uncommitted = dirty.paths.length;
      source.readAt = new Date().toISOString();
+     source.lastUsedAt = newestTime(source.lastUsedAt, time, checkout.workingCopyAt, await dirtyChangeTime(path, dirty.paths, deadline));
+     if (delta && landing) source.landedOnMain = await landing.landed(checkout.commit, delta.ahead, delta.behind, source.taskId);
     }
    } catch { /* Metadata can be unavailable for stale or busy checkouts. Keep the source selectable. */ }
-   if (source.group === "leftover" && (source.ahead === undefined || source.ahead > 0 || (source.uncommitted ?? 0) > 0)) source.group = "finished";
+   if (source.group === "leftover" && (source.landedOnMain !== true || source.uncommitted !== 0)) source.group = "finished";
   }
  }));
  // A time-limited scan must not imply that unmeasured workspaces are clean or integrated.
  for (const source of sources) if (source.group === "leftover" && (source.ahead === undefined || source.uncommitted === undefined)) source.group = "finished";
- return { sources, integration: main ? revisionRoot(main) : undefined, truncated: truncated || deadline.aborted || next < sources.length };
+ return { sources: sortedSources(sources), integration: main ? revisionRoot(main) : undefined, truncated: truncated || deadline.aborted || next < sources.length };
 }
 
 export async function changedCodePaths(manager: ProjectManager, projectId: string, root: CodeRoot) {

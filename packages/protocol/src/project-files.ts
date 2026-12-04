@@ -1,5 +1,6 @@
 import { type Static, Type } from "typebox";
 import { ProjectIdSchema, RequestIdSchema } from "./common.ts";
+import { BoardTaskStateKindSchema } from "./board-task-state.ts";
 import { PathMatchRangeSchema } from "./filesystem.ts";
 
 export const MAX_FILE_PATH_BYTES = 4096;
@@ -104,6 +105,9 @@ export const CodeSourceSchema = Type.Object({
  step: Type.Optional(Type.String()), commit: Type.Optional(Type.String()),
  ahead: Type.Optional(Type.Integer({ minimum: 0 })), behind: Type.Optional(Type.Integer({ minimum: 0 })),
  uncommitted: Type.Optional(Type.Integer({ minimum: 0 })), readAt: Type.Optional(Type.String()),
+ taskState: Type.Optional(BoardTaskStateKindSchema),
+ landedOnMain: Type.Optional(Type.Boolean({ description: "Committed work is represented on the configured integration ref, independent of uncommitted edits." })),
+ lastUsedAt: Type.Optional(Type.String({ description: "ISO 8601; newest observed worker activity, commit or working-copy change." })),
 });
 export type CodeSource = Static<typeof CodeSourceSchema>;
 const sourceRequest = { id: RequestIdSchema, projectId: ProjectIdSchema };

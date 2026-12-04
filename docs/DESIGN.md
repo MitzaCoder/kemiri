@@ -3962,6 +3962,16 @@ six concurrent rows, prioritize running workspaces, share distance counts for eq
 requests from multiple clients. The metadata scan has a 12-second deadline.
 Unknown counts are absent rather than reported as clean. Workspace status is read against the jj parent commit using
 private scratch indexes, without snapshotting or updating the checkout. Git status uses optional locks disabled.
+The `code-sources-facts` capability adds optional `taskState` (the board's derived state kind),
+`landedOnMain` (relative to the configured integration ref, not deployment), and `lastUsedAt` (ISO 8601).
+The newest worker/thread activity, committed parent time, jj working-copy commit time and dirty-path modification
+times determine recency; missing observations stay absent. Rows sort newest first within each existing group.
+Ancestry, Git patch equivalence and the task change-set reader's jj predecessor links establish landing for every
+workspace-exclusive commit. Older attributed versions can supply additional candidates, but a task's status or
+trailer alone does not establish landing. Incomplete bounded history leaves landing unknown. Immutable results
+cache by repository, integration tip and workspace parent; overlapping main-side evolution reads share batches.
+Dirty paths remain independently measured on refresh. A clean landed workspace is leftover even when its raw
+Git ahead count remains positive after a rewrite. The existing groups and raw distances remain on the wire.
 
 `code.sources.resolve` accepts a single branch/bookmark name, Git commit ID or jj change ID and returns a full
 commit ID. The `revision` code root pins that ID, while `workspace` addresses a managed jj workspace on disk.

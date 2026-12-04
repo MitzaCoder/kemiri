@@ -41,7 +41,7 @@ function newestFirst(evolution: Evolution): Evolution {
 	return new Map([...ordered].reverse());
 }
 /** jj's evolog accepts a union of exact revisions, including hidden revisions. */
-export async function readEvolution(path: string, hashes: string[], signal: AbortSignal): Promise<Evolution | undefined> {
+export async function readEvolution(path: string, hashes: string[], signal: AbortSignal, pinOperation = false): Promise<Evolution | undefined> {
 	if (!hashes.length) return new Map();
 	if (hashes.some(hash => !hashPattern.test(hash))) throw new Error("Invalid change hash");
 	if (!(await lstat(`${path}/.jj`).then(() => true, () => false))) return undefined;
@@ -59,7 +59,7 @@ export async function readEvolution(path: string, hashes: string[], signal: Abor
 	for (const hash of hashes) visit(hash);
 	if (!missing.length) return newestFirst(cached);
 	try {
-		const { stdout } = await runVcsCommand("jj", ["--ignore-working-copy", "evolog", "--no-graph", "-r", missing.map(hash => `present(${hash})`).join(" | "), "-n", String(CHANGE_SET_LIMIT + 1), "-T", 'commit.commit_id() ++ " " ++ predecessors.map(|p| p.commit_id()).join(" ") ++ "\\n"'], path, undefined, false, { signal });
+		const { stdout } = await runVcsCommand("jj", ["--ignore-working-copy", ...(pinOperation ? ["--at-op=@"] : []), "evolog", "--no-graph", "-r", missing.map(hash => `present(${hash})`).join(" | "), "-n", String(CHANGE_SET_LIMIT + 1), "-T", 'commit.commit_id() ++ " " ++ predecessors.map(|p| p.commit_id()).join(" ") ++ "\\n"'], path, undefined, false, { signal });
 		const rows = stdout.toString().trim().split("\n").filter(Boolean);
 		if (rows.length > CHANGE_SET_LIMIT) throw new VcsCommandError("output_limit");
 		for (const row of rows) {

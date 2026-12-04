@@ -503,6 +503,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			(feature !== "terminal" || terminals !== undefined) &&
 			(feature !== "project-files" || projectFiles !== undefined) &&
 			(feature !== "files-quick-open" || (projectFiles !== undefined && (options.features ?? HARNESS_FEATURES).includes("project-files"))) &&
+			(feature !== "code-sources-facts" || (projectFiles !== undefined && ["project-files", "code-sources"].every(required => (options.features ?? HARNESS_FEATURES).includes(required)))) &&
 			(feature !== "code-sources" || (projectFiles !== undefined && (options.features ?? HARNESS_FEATURES).includes("project-files"))) &&
 			(feature !== "project-files-write" || (projectFiles !== undefined && (options.features ?? HARNESS_FEATURES).includes("project-files"))) &&
 			(feature !== "task-change-sets" || (options.features ?? HARNESS_FEATURES).includes("project-changes")) &&

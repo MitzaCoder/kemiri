@@ -25,6 +25,7 @@
  * happened to a task in time order. See DESIGN.md, "Task links and feedback".
  */
 import { type Static, type TSchema, Type } from "typebox";
+import { BoardTaskStateKindSchema } from "./board-task-state.ts";
 import { ProjectIdSchema, RequestIdSchema } from "./common.ts";
 import { MAX_TASK_VIEWED_MARKS, TaskCodeReviewSchema, TaskCodeReviewStateSchema, TaskCodeReviewDraftSchema, TaskCodeReviewDraftStateSchema, TaskCodeReviewScopeSchema, TaskCodeViewedMarkSchema } from "./task-code-review.ts";
 
@@ -298,7 +299,7 @@ export type BoardLater = Static<typeof BoardLaterSchema>;
 /** task-state: derived at emission, never persisted on the task. */
 export const BoardTaskStateSchema = Type.Object({
  group: Type.Union([Type.Literal("needs_you"), Type.Literal("later"), Type.Literal("in_progress"), Type.Literal("waiting"), Type.Literal("todo"), Type.Literal("closed")]),
- kind: Type.Union([Type.Literal("failed"), Type.Literal("answer_needed"), Type.Literal("steps_needed"), Type.Literal("clarifying"), Type.Literal("review"), Type.Literal("working"), Type.Literal("paused"), Type.Literal("blocked_by_task"), Type.Literal("waiting_outside"), Type.Literal("todo"), Type.Literal("done"), Type.Literal("dropped")]),
+ kind: BoardTaskStateKindSchema,
  since: Type.String(),
  refs: Type.Array(Type.String()),
  sentence: Type.Optional(BoardTaskActivitySchema),
