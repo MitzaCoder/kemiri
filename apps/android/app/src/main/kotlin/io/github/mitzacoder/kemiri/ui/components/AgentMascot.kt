@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -56,11 +57,11 @@ enum class AgentMotion { Idle, Working, Waiting, Sleeping, Failed, Done }
     val stillState = state in listOf(AgentMotion.Sleeping, AgentMotion.Failed, AgentMotion.Waiting)
     val loop = state in listOf(AgentMotion.Working, AgentMotion.Waiting, AgentMotion.Sleeping)
     // Read the frame clock only in render-layer callbacks; no per-frame composition/layout.
-    val pose by remember(state, reduced, phaseMs) { derivedStateOf {
+    val pose by remember(state, reduced, phaseMs, size) { derivedStateOf {
         if(reduced) { if(stillState) mascotPose(state,0) else MascotPose() }
-        else mascotPose(state,elapsed + if(loop) phaseMs else 0L)
+        else mascotPose(state,elapsed + if(loop) phaseMs else 0L, small = size <= 32.dp && state == AgentMotion.Working)
     } }
-    val travel = if(size <= 32.dp) .45f else 1f
+    val travel = if(size <= 32.dp && state != AgentMotion.Working) .45f else 1f
     fun origin(x: Float,y: Float) = TransformOrigin((x - 122f) / 780f,(y - 115f) / 780f)
     Box(modifier.size(size).semantics { if(label != null) contentDescription = label }) {
         Box(Modifier.fillMaxSize().graphicsLayer {
@@ -73,6 +74,10 @@ enum class AgentMotion { Idle, Working, Waiting, Sleeping, Failed, Done }
                 Image(painterResource(R.drawable.ic_mascot_eye_right),null,Modifier.fillMaxSize().graphicsLayer { transformOrigin = origin(602f,592f); scaleY = pose.blink })
             }
             Image(painterResource(R.drawable.ic_mascot_mouth),null,Modifier.fillMaxSize().graphicsLayer { transformOrigin = origin(512f,645f); scaleX = pose.mouthX; scaleY = pose.mouthY })
+        }
+        if (state == AgentMotion.Working && !reduced) {
+            val props = workingMascotProps(size >= 40.dp)
+            Canvas(Modifier.fillMaxSize()) { props.draw(this, pose) }
         }
         if(state == AgentMotion.Sleeping && size >= 28.dp && !reduced) Text("z", fontSize = (size.value * .3f).sp,
             modifier = Modifier.offset(x = size * .78f, y = size * -.12f).graphicsLayer {

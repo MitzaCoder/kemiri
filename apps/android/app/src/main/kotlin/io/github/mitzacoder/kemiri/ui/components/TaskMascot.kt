@@ -64,6 +64,18 @@ internal fun TaskMascotKind.arrivalOffsetMs() = when (this) {
     else -> 0L
 }
 
+internal fun mascotMotionPhase(id: String, durationMs: Long): Long {
+    var hash = 2166136261L
+    var index = 0
+    // Match JS for-of + charCodeAt(0), including supplementary Unicode identifiers.
+    while (index < id.length) {
+        val char = id[index]
+        hash = ((hash xor char.code.toLong()) * 16777619L) and 0xffffffffL
+        index += if (char.isHighSurrogate() && index + 1 < id.length && id[index + 1].isLowSurrogate()) 2 else 1
+    }
+    return hash % durationMs.coerceAtLeast(1L)
+}
+
 /** Draw the generated vector pieces in one canvas; frame-clock reads invalidate drawing, not list layout. */
 @Composable
 internal fun TaskMascot(
@@ -87,7 +99,7 @@ internal fun TaskMascot(
     }
     val permitted = eligible && budget?.permits(token) == true
     var elapsed by remember(token) { mutableLongStateOf(0L) }
-    val phase = (identity.hashCode().toLong() and 0x7fffffff) % picture.durationMs.coerceAtLeast(1L)
+    val phase = remember(identity, picture.durationMs) { mascotMotionPhase(identity, picture.durationMs) }
     LaunchedEffect(token, permitted) {
         elapsed = 0L
         if (!permitted) return@LaunchedEffect
@@ -114,6 +126,7 @@ internal fun TaskMascot(
     val left = painterResource(picture.leftEye)
     val right = painterResource(picture.rightEye)
     val mouth = painterResource(picture.mouth)
+    val props = if (kind == TaskMascotKind.Working) workingMascotProps(size >= 40.dp) else null
     val badge = picture.badge?.let { painterResource(it) }
     val outline = if (picture.outline) painterResource(R.drawable.ic_mascot_outline) else null
     val saturation = remember(picture.saturation) {
@@ -151,6 +164,7 @@ internal fun TaskMascot(
             }
             scale(pose.mouthX, pose.mouthY, pivot(512f, 645f)) { with(mouth) { draw(canvasSize, alpha = pose.opacity, colorFilter = saturation) } }
         }
+        props?.draw(this, pose)
         if (badge != null) {
             val center = pivot(718f, 711f)
             drawCircle(colors.bg, 180f * unit, center)

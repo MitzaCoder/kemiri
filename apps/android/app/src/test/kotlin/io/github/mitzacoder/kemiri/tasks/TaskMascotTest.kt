@@ -54,6 +54,16 @@ class TaskMascotTest {
         }
     }
 
+    @Test fun workingRowsSpreadAcrossTheFullCycleAndHidePropsWhenStill() {
+        val duration = taskMascotPicture(TaskMascotKind.Working).durationMs
+        assertEquals(12000L, duration)
+        val phases = (12..29).map { mascotMotionPhase("T$it", duration) }
+        assertEquals(phases.size, phases.distinct().size)
+        assertTrue(phases.max() - phases.min() > 10000L)
+        assertEquals(MascotPose(), taskMascotPose(TaskMascotKind.Working, 4460, false, true))
+        assertEquals(1f, taskMascotPose(TaskMascotKind.Working, 4460, true, true).pencilOpacity, .001f)
+    }
+
     @Test fun devicePreferenceDefaultsOnAndRoundTripsOff() {
         assertTrue(wireJson.decodeFromString(DeviceSettings.serializer(), "{}").taskMascots)
         val off = DeviceSettings(taskMascots = false)

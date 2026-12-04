@@ -97,3 +97,20 @@ test("reviewed candlenut masters stay lightweight, transparent vectors", async (
 	// The two eye contours and smile are true cutouts, not painted dark features.
 	for (const contour of ["M453 592", "ZM633 592", "ZM485 626"]) expect(mono).toContain(contour);
 });
+
+test('working shares one twelve-second ground-anchored routine with small gestures and optional detail', () => {
+ const state = mascotStates.working;
+ expect(taskMascots.working.durationMs).toBe(12000);
+ expect(state.tracks.every(track => track.ms === 12000 && !track.channels.includes('y'))).toBe(true);
+ const body = state.tracks.find(track => track.part === 'pose')!;
+ expect(Math.max(...body.smallFrames!.map(frame => frame[1]!))).toBe(5);
+ const leaf = state.tracks.find(track => track.part === 'leaf')!;
+ expect(Math.max(...leaf.smallFrames!.map(frame => frame[1]!))).toBe(14);
+ expect(state.tracks.find(track => track.part === 'eyes-gaze')!.easing).toBe('linear');
+ for (const size of [24,32,40,56]) {
+  const svg = taskMascotSvg('working',size,'work-test');
+  expect(svg).toContain('mascot-pencil');
+  expect(svg).toContain(`data-detail="${size >= 40}"`);
+ }
+ expect(taskMascotSvg('done',40,'done-test')).not.toContain('mascot-pencil');
+});

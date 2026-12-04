@@ -130,11 +130,22 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
 .mascot-mouth { transform-origin: 512px 645px; }
 .mascot-sleep-z { opacity: 0; }
 .mascot-motion[data-sleep-z="false"] .mascot-sleep-z { display: none; }
-.mascot-motion[data-state="working"] .mascot-pose { animation: kemiri-breathe 3s ease-in-out infinite; }
-.mascot-motion[data-state="working"][data-size="small"] .mascot-pose { animation: kemiri-breathe-small 3s ease-in-out infinite; }
-.mascot-motion[data-state="working"] .mascot-leaf { animation: kemiri-sway 3s ease-in-out infinite; }
-.mascot-motion[data-state="working"][data-size="small"] .mascot-leaf { animation: kemiri-sway-small 3s ease-in-out infinite; }
-.mascot-motion[data-state="working"] .mascot-eye { animation: kemiri-working-blink 6s ease-in-out infinite; }
+.mascot-pencil { transform-origin: 205px 650px; opacity: 0; }
+.mascot-marks { transform-origin: 165px 753px; opacity: 0; }
+.mascot-spark-left { transform-origin: 260px 365px; transform: scale(0); }
+.mascot-spark-right { transform-origin: 742px 310px; transform: scale(0); }
+.mascot-motion:not([data-detail="true"]) :is(.mascot-pencil-detail,.mascot-marks,.mascot-spark-left,.mascot-spark-right) { display: none; }
+.mascot-motion[data-state="working"] .mascot-eyes-gaze { animation: kemiri-at-work-scan 12s linear infinite; }
+.mascot-motion[data-state="working"][data-size="small"] .mascot-eyes-gaze { animation: kemiri-at-work-scan-small 12s linear infinite; }
+.mascot-motion[data-state="working"] .mascot-pose { animation: kemiri-at-work-body 12s ease-in-out infinite; }
+.mascot-motion[data-state="working"][data-size="small"] .mascot-pose { animation: kemiri-at-work-body-small 12s ease-in-out infinite; }
+.mascot-motion[data-state="working"] .mascot-leaf { animation: kemiri-at-work-leaf 12s ease-in-out infinite; }
+.mascot-motion[data-state="working"][data-size="small"] .mascot-leaf { animation: kemiri-at-work-leaf-small 12s ease-in-out infinite; }
+.mascot-motion[data-state="working"] .mascot-eye { animation: kemiri-at-work-blink 12s ease-in-out infinite; }
+.mascot-motion[data-state="working"] .mascot-pencil { animation: kemiri-at-work-pencil 12s ease-in-out infinite; }
+.mascot-motion[data-state="working"] .mascot-marks { animation: kemiri-at-work-marks 12s linear infinite, kemiri-at-work-marks-fade 12s ease-in-out infinite; }
+.mascot-motion[data-state="working"] .mascot-spark-left { animation: kemiri-at-work-spark-left 12s ease-in-out infinite; }
+.mascot-motion[data-state="working"] .mascot-spark-right { animation: kemiri-at-work-spark-right 12s ease-in-out infinite; }
 .mascot-motion[data-state="thinking"] .mascot-eyes-gaze { animation: kemiri-look 3.5s ease-in-out infinite; }
 .mascot-motion[data-state="thinking"] .mascot-eye { animation: kemiri-thinking-blink 3.5s ease-in-out infinite; }
 .mascot-motion[data-state="thinking"] .mascot-leaf { animation: kemiri-twitch 3.5s ease-in-out infinite; }
@@ -152,11 +163,17 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
 .mascot-motion[data-state="done"][data-play] .mascot-pose { animation: kemiri-hop 1.3s ease-in-out both; }
 .mascot-motion[data-state="done"][data-size="small"][data-play] .mascot-pose { animation: kemiri-hop-small 1.3s ease-in-out both; }
 .mascot-motion[data-state="done"][data-play] .mascot-leaf { animation: kemiri-flutter 1.3s ease-in-out both; }
-.mascot-motion[data-state="task-working"] .mascot-pose { animation: kemiri-breathe 3s ease-in-out infinite; }
-.mascot-motion[data-state="task-working"][data-size="small"] .mascot-pose { animation: kemiri-breathe-small 3s ease-in-out infinite; }
-.mascot-motion[data-state="task-working"] .mascot-leaf { animation: kemiri-sway 3s ease-in-out infinite; }
-.mascot-motion[data-state="task-working"][data-size="small"] .mascot-leaf { animation: kemiri-sway-small 3s ease-in-out infinite; }
-.mascot-motion[data-state="task-working"] .mascot-eye { animation: kemiri-working-blink 6s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"] .mascot-eyes-gaze { animation: kemiri-at-work-scan 12s linear infinite; }
+.mascot-motion[data-state="task-working"][data-size="small"] .mascot-eyes-gaze { animation: kemiri-at-work-scan-small 12s linear infinite; }
+.mascot-motion[data-state="task-working"] .mascot-pose { animation: kemiri-at-work-body 12s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"][data-size="small"] .mascot-pose { animation: kemiri-at-work-body-small 12s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"] .mascot-leaf { animation: kemiri-at-work-leaf 12s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"][data-size="small"] .mascot-leaf { animation: kemiri-at-work-leaf-small 12s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"] .mascot-eye { animation: kemiri-at-work-blink 12s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"] .mascot-pencil { animation: kemiri-at-work-pencil 12s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"] .mascot-marks { animation: kemiri-at-work-marks 12s linear infinite, kemiri-at-work-marks-fade 12s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"] .mascot-spark-left { animation: kemiri-at-work-spark-left 12s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"] .mascot-spark-right { animation: kemiri-at-work-spark-right 12s ease-in-out infinite; }
 .mascot-motion[data-state="task-clarifying"] .mascot-eyes-gaze { transform: translate(-12px,-10px); }
 .mascot-motion[data-state="task-clarifying"] .mascot-mouth { transform: scale(.6,.45); }
 .mascot-motion[data-state="task-clarifying"] .mascot-eyes-gaze { animation: kemiri-clarifying-look 3.5s ease-in-out infinite; }
@@ -202,34 +219,199 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
 .mascot-motion[data-state="task-done"][data-play] .mascot-leaf { animation: kemiri-flutter 1.3s ease-in-out both; }
 .mascot-motion[data-state="task-dropped"] .mascot-pose { opacity: .6; }
 .mascot-motion[data-state="task-dropped"] .mascot-outline { opacity: .6; }
-@keyframes kemiri-breathe {
+@keyframes kemiri-at-work-scan {
+  0% { transform: translate(0px,0px); }
+  2.083333% { transform: translate(-20px,20px); }
+  10% { transform: translate(20px,20px); }
+  11.666667% { transform: translate(-20px,27px); }
+  20% { transform: translate(20px,27px); }
+  21.666667% { transform: translate(-20px,34px); }
+  30% { transform: translate(20px,34px); }
+  33.333333% { transform: translate(-34px,18px); }
+  50% { transform: translate(-34px,18px); }
+  52.083333% { transform: translate(0px,-22px); }
+  56.666667% { transform: translate(0px,0px); }
+  87.083333% { transform: translate(0px,0px); }
+  90% { transform: translate(7px,-12px); }
+  95% { transform: translate(7px,-12px); }
+  97.916667% { transform: translate(0px,0px); }
+  100% { transform: translate(0px,0px); }
+}
+@keyframes kemiri-at-work-scan-small {
+  0% { transform: translate(0px,0px); }
+  2.083333% { transform: translate(-24px,23px); }
+  10% { transform: translate(24px,23px); }
+  11.666667% { transform: translate(-24px,31.05px); }
+  20% { transform: translate(24px,31.05px); }
+  21.666667% { transform: translate(-24px,39.1px); }
+  30% { transform: translate(24px,39.1px); }
+  33.333333% { transform: translate(-40.8px,20.7px); }
+  50% { transform: translate(-40.8px,20.7px); }
+  52.083333% { transform: translate(0px,-25.3px); }
+  56.666667% { transform: translate(0px,0px); }
+  87.083333% { transform: translate(0px,0px); }
+  90% { transform: translate(8.4px,-13.8px); }
+  95% { transform: translate(8.4px,-13.8px); }
+  97.916667% { transform: translate(0px,0px); }
+  100% { transform: translate(0px,0px); }
+}
+@keyframes kemiri-at-work-body {
   0% { transform: translateY(0px) rotate(0deg) scale(1,1); }
-  50% { transform: translateY(-12px) rotate(0deg) scale(.985,1.02); }
+  10% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  11.666667% { transform: translateY(0px) rotate(0deg) scale(1.012,.98); }
+  13.75% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  20% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  21.666667% { transform: translateY(0px) rotate(0deg) scale(1.012,.98); }
+  23.75% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  30% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  33.333333% { transform: translateY(0px) rotate(-3deg) scale(1,1); }
+  50% { transform: translateY(0px) rotate(-3deg) scale(1,1); }
+  52.083333% { transform: translateY(0px) rotate(0deg) scale(.99,1.02); }
+  56.666667% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  59.166667% { transform: translateY(0px) rotate(-4deg) scale(1,1); }
+  65% { transform: translateY(0px) rotate(4deg) scale(1,1); }
+  70.833333% { transform: translateY(0px) rotate(-4deg) scale(1,1); }
+  76.666667% { transform: translateY(0px) rotate(4deg) scale(1,1); }
+  81.666667% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  85% { transform: translateY(0px) rotate(0deg) scale(1.04,.95); }
+  90% { transform: translateY(0px) rotate(0deg) scale(.97,1.06); }
+  95% { transform: translateY(0px) rotate(0deg) scale(1.02,.985); }
+  97.916667% { transform: translateY(0px) rotate(0deg) scale(1,1); }
   100% { transform: translateY(0px) rotate(0deg) scale(1,1); }
 }
-@keyframes kemiri-breathe-small {
+@keyframes kemiri-at-work-body-small {
   0% { transform: translateY(0px) rotate(0deg) scale(1,1); }
-  50% { transform: translateY(-7px) rotate(0deg) scale(.985,1.02); }
+  10% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  11.666667% { transform: translateY(0px) rotate(0deg) scale(1.012,.976); }
+  13.75% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  20% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  21.666667% { transform: translateY(0px) rotate(0deg) scale(1.012,.976); }
+  23.75% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  30% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  33.333333% { transform: translateY(0px) rotate(-3.75deg) scale(1,1); }
+  50% { transform: translateY(0px) rotate(-3.75deg) scale(1,1); }
+  52.083333% { transform: translateY(0px) rotate(0deg) scale(.99,1.024); }
+  56.666667% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  59.166667% { transform: translateY(0px) rotate(-5deg) scale(1,1); }
+  65% { transform: translateY(0px) rotate(5deg) scale(1,1); }
+  70.833333% { transform: translateY(0px) rotate(-5deg) scale(1,1); }
+  76.666667% { transform: translateY(0px) rotate(5deg) scale(1,1); }
+  81.666667% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  85% { transform: translateY(0px) rotate(0deg) scale(1.04,.94); }
+  90% { transform: translateY(0px) rotate(0deg) scale(.97,1.072); }
+  95% { transform: translateY(0px) rotate(0deg) scale(1.02,.982); }
+  97.916667% { transform: translateY(0px) rotate(0deg) scale(1,1); }
   100% { transform: translateY(0px) rotate(0deg) scale(1,1); }
 }
-@keyframes kemiri-sway {
+@keyframes kemiri-at-work-leaf {
   0% { transform: rotate(0deg); }
-  30% { transform: rotate(-4.5deg); }
-  60% { transform: rotate(4.5deg); }
+  10% { transform: rotate(0deg); }
+  11.666667% { transform: rotate(-3deg); }
+  13.75% { transform: rotate(2deg); }
+  20% { transform: rotate(0deg); }
+  21.666667% { transform: rotate(-3deg); }
+  23.75% { transform: rotate(2deg); }
+  30% { transform: rotate(0deg); }
+  33.333333% { transform: rotate(4deg); }
+  50% { transform: rotate(4deg); }
+  52.083333% { transform: rotate(-9deg); }
+  54.583333% { transform: rotate(5deg); }
+  56.666667% { transform: rotate(0deg); }
+  60.416667% { transform: rotate(10deg); }
+  66.25% { transform: rotate(-10deg); }
+  72.083333% { transform: rotate(10deg); }
+  77.916667% { transform: rotate(-10deg); }
+  82.083333% { transform: rotate(0deg); }
+  85% { transform: rotate(3deg); }
+  90% { transform: rotate(-10deg); }
+  92.916667% { transform: rotate(8deg); }
+  96.25% { transform: rotate(-3deg); }
+  98.75% { transform: rotate(0deg); }
   100% { transform: rotate(0deg); }
 }
-@keyframes kemiri-sway-small {
+@keyframes kemiri-at-work-leaf-small {
   0% { transform: rotate(0deg); }
-  30% { transform: rotate(-3deg); }
-  60% { transform: rotate(3deg); }
+  10% { transform: rotate(0deg); }
+  11.666667% { transform: rotate(-4.2deg); }
+  13.75% { transform: rotate(2.8deg); }
+  20% { transform: rotate(0deg); }
+  21.666667% { transform: rotate(-4.2deg); }
+  23.75% { transform: rotate(2.8deg); }
+  30% { transform: rotate(0deg); }
+  33.333333% { transform: rotate(5.6deg); }
+  50% { transform: rotate(5.6deg); }
+  52.083333% { transform: rotate(-12.6deg); }
+  54.583333% { transform: rotate(7deg); }
+  56.666667% { transform: rotate(0deg); }
+  60.416667% { transform: rotate(14deg); }
+  66.25% { transform: rotate(-14deg); }
+  72.083333% { transform: rotate(14deg); }
+  77.916667% { transform: rotate(-14deg); }
+  82.083333% { transform: rotate(0deg); }
+  85% { transform: rotate(4.2deg); }
+  90% { transform: rotate(-14deg); }
+  92.916667% { transform: rotate(11.2deg); }
+  96.25% { transform: rotate(-4.2deg); }
+  98.75% { transform: rotate(0deg); }
   100% { transform: rotate(0deg); }
 }
-@keyframes kemiri-working-blink {
+@keyframes kemiri-at-work-blink {
   0% { transform: scaleY(1); }
-  91% { transform: scaleY(1); }
-  92.5% { transform: scaleY(.08); }
-  94% { transform: scaleY(1); }
+  52.083333% { transform: scaleY(1); }
+  53.083333% { transform: scaleY(.08); }
+  54.083333% { transform: scaleY(1); }
+  80.416667% { transform: scaleY(1); }
+  81.416667% { transform: scaleY(.08); }
+  82.416667% { transform: scaleY(1); }
   100% { transform: scaleY(1); }
+}
+@keyframes kemiri-at-work-pencil {
+  0% { transform: translate(0px,0px) rotate(0deg); opacity: 0; }
+  32.5% { transform: translate(0px,-40px) rotate(0deg); opacity: 0; }
+  34.166667% { transform: translate(0px,0px) rotate(0deg); opacity: 1; }
+  35.666667% { transform: translate(16px,-24px) rotate(8deg); opacity: 1; }
+  37.166667% { transform: translate(32px,0px) rotate(-5deg); opacity: 1; }
+  38.666667% { transform: translate(48px,-24px) rotate(8deg); opacity: 1; }
+  40.166667% { transform: translate(64px,0px) rotate(-5deg); opacity: 1; }
+  41.666667% { transform: translate(64px,-34px) rotate(0deg); opacity: 1; }
+  43.166667% { transform: translate(0px,0px) rotate(0deg); opacity: 1; }
+  44.666667% { transform: translate(16px,-24px) rotate(8deg); opacity: 1; }
+  46.166667% { transform: translate(32px,0px) rotate(-5deg); opacity: 1; }
+  47.666667% { transform: translate(48px,-24px) rotate(8deg); opacity: 1; }
+  49% { transform: translate(48px,0px) rotate(-5deg); opacity: 1; }
+  50.416667% { transform: translate(0px,-40px) rotate(0deg); opacity: 0; }
+  51.666667% { transform: translate(0px,0px) rotate(0deg); opacity: 0; }
+  100% { transform: translate(0px,0px) rotate(0deg); opacity: 0; }
+}
+@keyframes kemiri-at-work-marks {
+  0% { transform: scaleX(0); }
+  34.166667% { transform: scaleX(0); }
+  40.166667% { transform: scaleX(1); }
+  49% { transform: scaleX(1); }
+  51.666667% { transform: scaleX(0); }
+  100% { transform: scaleX(0); }
+}
+@keyframes kemiri-at-work-marks-fade {
+  0% { opacity: 0; }
+  34.166667% { opacity: 0; }
+  35% { opacity: 1; }
+  49% { opacity: 1; }
+  50.416667% { opacity: 0; }
+  100% { opacity: 0; }
+}
+@keyframes kemiri-at-work-spark-left {
+  0% { transform: scale(0); }
+  87.5% { transform: scale(0); }
+  90.416667% { transform: scale(1); }
+  95.416667% { transform: scale(0); }
+  100% { transform: scale(0); }
+}
+@keyframes kemiri-at-work-spark-right {
+  0% { transform: scale(0); }
+  88.75% { transform: scale(0); }
+  91.666667% { transform: scale(1); }
+  96.666667% { transform: scale(0); }
+  100% { transform: scale(0); }
 }
 @keyframes kemiri-look {
   0% { transform: translate(0px,0px); }
@@ -347,6 +529,13 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
   94% { transform: translateY(-5px) rotate(0deg) scale(.99,1.01); }
   100% { transform: translateY(0px) rotate(0deg) scale(1,1); }
 }
+@keyframes kemiri-working-blink {
+  0% { transform: scaleY(1); }
+  91% { transform: scaleY(1); }
+  92.5% { transform: scaleY(.08); }
+  94% { transform: scaleY(1); }
+  100% { transform: scaleY(1); }
+}
 .mascot-motion:is([data-state="working"],[data-state="thinking"],[data-state="sleeping"],[data-state="task-working"],[data-state="task-clarifying"],[data-state="task-answer_needed"],[data-state="task-steps_needed"],[data-state="task-waiting_outside"],[data-state="task-later"])[data-looping="true"] * { animation-delay: var(--mascot-delay, 0ms); }
 .mascot-motion:is([data-state="working"],[data-state="thinking"],[data-state="sleeping"],[data-state="task-working"],[data-state="task-clarifying"],[data-state="task-answer_needed"],[data-state="task-steps_needed"],[data-state="task-waiting_outside"],[data-state="task-later"])[data-looping="false"] * { animation: none !important; }
 .mascot-motion[data-motion-still="true"] * { animation: none !important; }
@@ -357,7 +546,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
 </head>
 <body><main>
 <header><div><p class="kicker">Kemiri · T177 · preview only</p><h1>A little life for Kemiri.</h1><p class="lead">Five SVG poses. Same candlenut. Sleeping and failed are ready for the graph; chat stays unchanged.</p></div><div class="controls no-print"><button type="button" data-replay>Replay B · Done</button><button type="button" data-replay-failed>Replay E · Failed</button><button type="button" id="pause" aria-pressed="false">Pause motion</button><button type="button" id="theme">Switch page theme</button><span class="motion-status" id="motion-status" role="status">Motion follows your system’s accessibility setting.</span></div></header>
-<section class="variants" aria-label="Mascot animation previews"><article class="motion-card" aria-labelledby="variant-A"><div class="variant-heading"><span class="tag">A · 3 s loop</span><h2 id="variant-A">Working</h2><p>A gentle breath, a delayed leaf sway. One blink every other loop.</p></div><div class="swatch swatch-light"><p class="surface-label">Light surface</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="working" data-size="small" data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri working mascot"><defs>
+<section class="variants" aria-label="Mascot animation previews"><article class="motion-card" aria-labelledby="variant-A"><div class="variant-heading"><span class="tag">A · 12 s loop</span><h2 id="variant-A">Working</h2><p>Reads three lines, scribbles, looks up, hums and stretches without hopping.</p></div><div class="swatch swatch-light"><p class="surface-label">Light surface</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="working" data-size="small" data-detail="false" data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri working mascot"><defs>
     <linearGradient id="A-light-24-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -377,7 +566,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="working" data-size="small" data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri working mascot"><defs>
+</g><g class="mascot-pencil"><path fill="#fba04a" d="M169 687L249 554Q259 540 275 550L289 560Q300 569 290 585L210 718L165 739Z"/><g class="mascot-pencil-detail"><path fill="#713cc5" d="M169 687L210 718L165 739Z"/><path fill="#26245f" d="M165 739L181 731L167 719Z"/></g></g><g class="mascot-marks"><path fill="#9571df" d="M166 751H289V769H166ZM166 785H257V803H166Z"/></g><g class="mascot-spark-left"><path fill="#fba04a" d="M260 305L275 350L320 365L275 380L260 425L245 380L200 365L245 350Z"/></g><g class="mascot-spark-right"><path fill="#fba04a" d="M742 262L754 298L790 310L754 322L742 358L730 322L694 310L730 298Z"/></g></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="working" data-size="small" data-detail="false" data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri working mascot"><defs>
     <linearGradient id="A-light-32-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -397,7 +586,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="working" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri working mascot"><defs>
+</g><g class="mascot-pencil"><path fill="#fba04a" d="M169 687L249 554Q259 540 275 550L289 560Q300 569 290 585L210 718L165 739Z"/><g class="mascot-pencil-detail"><path fill="#713cc5" d="M169 687L210 718L165 739Z"/><path fill="#26245f" d="M165 739L181 731L167 719Z"/></g></g><g class="mascot-marks"><path fill="#9571df" d="M166 751H289V769H166ZM166 785H257V803H166Z"/></g><g class="mascot-spark-left"><path fill="#fba04a" d="M260 305L275 350L320 365L275 380L260 425L245 380L200 365L245 350Z"/></g><g class="mascot-spark-right"><path fill="#fba04a" d="M742 262L754 298L790 310L754 322L742 358L730 322L694 310L730 298Z"/></g></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="working" data-detail="true" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri working mascot"><defs>
     <linearGradient id="A-light-128-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -417,7 +606,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><figcaption>128 px</figcaption></figure></div></div><div class="swatch swatch-dark"><p class="surface-label">Dark · #09090f</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="working" data-size="small" data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri working mascot"><defs>
+</g><g class="mascot-pencil"><path fill="#fba04a" d="M169 687L249 554Q259 540 275 550L289 560Q300 569 290 585L210 718L165 739Z"/><g class="mascot-pencil-detail"><path fill="#713cc5" d="M169 687L210 718L165 739Z"/><path fill="#26245f" d="M165 739L181 731L167 719Z"/></g></g><g class="mascot-marks"><path fill="#9571df" d="M166 751H289V769H166ZM166 785H257V803H166Z"/></g><g class="mascot-spark-left"><path fill="#fba04a" d="M260 305L275 350L320 365L275 380L260 425L245 380L200 365L245 350Z"/></g><g class="mascot-spark-right"><path fill="#fba04a" d="M742 262L754 298L790 310L754 322L742 358L730 322L694 310L730 298Z"/></g></svg><figcaption>128 px</figcaption></figure></div></div><div class="swatch swatch-dark"><p class="surface-label">Dark · #09090f</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="working" data-size="small" data-detail="false" data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri working mascot"><defs>
     <linearGradient id="A-dark-24-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -437,7 +626,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="working" data-size="small" data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri working mascot"><defs>
+</g><g class="mascot-pencil"><path fill="#fba04a" d="M169 687L249 554Q259 540 275 550L289 560Q300 569 290 585L210 718L165 739Z"/><g class="mascot-pencil-detail"><path fill="#713cc5" d="M169 687L210 718L165 739Z"/><path fill="#26245f" d="M165 739L181 731L167 719Z"/></g></g><g class="mascot-marks"><path fill="#9571df" d="M166 751H289V769H166ZM166 785H257V803H166Z"/></g><g class="mascot-spark-left"><path fill="#fba04a" d="M260 305L275 350L320 365L275 380L260 425L245 380L200 365L245 350Z"/></g><g class="mascot-spark-right"><path fill="#fba04a" d="M742 262L754 298L790 310L754 322L742 358L730 322L694 310L730 298Z"/></g></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="working" data-size="small" data-detail="false" data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri working mascot"><defs>
     <linearGradient id="A-dark-32-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -457,7 +646,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="working" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri working mascot"><defs>
+</g><g class="mascot-pencil"><path fill="#fba04a" d="M169 687L249 554Q259 540 275 550L289 560Q300 569 290 585L210 718L165 739Z"/><g class="mascot-pencil-detail"><path fill="#713cc5" d="M169 687L210 718L165 739Z"/><path fill="#26245f" d="M165 739L181 731L167 719Z"/></g></g><g class="mascot-marks"><path fill="#9571df" d="M166 751H289V769H166ZM166 785H257V803H166Z"/></g><g class="mascot-spark-left"><path fill="#fba04a" d="M260 305L275 350L320 365L275 380L260 425L245 380L200 365L245 350Z"/></g><g class="mascot-spark-right"><path fill="#fba04a" d="M742 262L754 298L790 310L754 322L742 358L730 322L694 310L730 298Z"/></g></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="working" data-detail="true" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri working mascot"><defs>
     <linearGradient id="A-dark-128-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -477,8 +666,8 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><figcaption>128 px</figcaption></figure></div></div></article>
-<article class="motion-card" aria-labelledby="variant-B"><div class="variant-heading"><span class="tag">B · 1.3 s once</span><h2 id="variant-B">Done</h2><p>Squash, a small hop, a leaf flutter. Soft landing, then still.</p></div><div class="swatch swatch-light"><p class="surface-label">Light surface</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="done" data-size="small" data-play data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri done mascot"><defs>
+</g><g class="mascot-pencil"><path fill="#fba04a" d="M169 687L249 554Q259 540 275 550L289 560Q300 569 290 585L210 718L165 739Z"/><g class="mascot-pencil-detail"><path fill="#713cc5" d="M169 687L210 718L165 739Z"/><path fill="#26245f" d="M165 739L181 731L167 719Z"/></g></g><g class="mascot-marks"><path fill="#9571df" d="M166 751H289V769H166ZM166 785H257V803H166Z"/></g><g class="mascot-spark-left"><path fill="#fba04a" d="M260 305L275 350L320 365L275 380L260 425L245 380L200 365L245 350Z"/></g><g class="mascot-spark-right"><path fill="#fba04a" d="M742 262L754 298L790 310L754 322L742 358L730 322L694 310L730 298Z"/></g></svg><figcaption>128 px</figcaption></figure></div></div></article>
+<article class="motion-card" aria-labelledby="variant-B"><div class="variant-heading"><span class="tag">B · 1.3 s once</span><h2 id="variant-B">Done</h2><p>Squash, a small hop, a leaf flutter. Soft landing, then still.</p></div><div class="swatch swatch-light"><p class="surface-label">Light surface</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="done" data-size="small" data-play data-detail="false" data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri done mascot"><defs>
     <linearGradient id="B-light-24-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -498,7 +687,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="done" data-size="small" data-play data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri done mascot"><defs>
+</g></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="done" data-size="small" data-play data-detail="false" data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri done mascot"><defs>
     <linearGradient id="B-light-32-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -518,7 +707,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="done" data-play data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri done mascot"><defs>
+</g></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="done" data-play data-detail="true" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri done mascot"><defs>
     <linearGradient id="B-light-128-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -538,7 +727,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><figcaption>128 px</figcaption></figure></div></div><div class="swatch swatch-dark"><p class="surface-label">Dark · #09090f</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="done" data-size="small" data-play data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri done mascot"><defs>
+</g></svg><figcaption>128 px</figcaption></figure></div></div><div class="swatch swatch-dark"><p class="surface-label">Dark · #09090f</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="done" data-size="small" data-play data-detail="false" data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri done mascot"><defs>
     <linearGradient id="B-dark-24-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -558,7 +747,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="done" data-size="small" data-play data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri done mascot"><defs>
+</g></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="done" data-size="small" data-play data-detail="false" data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri done mascot"><defs>
     <linearGradient id="B-dark-32-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -578,7 +767,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="done" data-play data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri done mascot"><defs>
+</g></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="done" data-play data-detail="true" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri done mascot"><defs>
     <linearGradient id="B-dark-128-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -599,7 +788,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
 </g></svg><figcaption>128 px</figcaption></figure></div></div></article>
-<article class="motion-card" aria-labelledby="variant-C"><div class="variant-heading"><span class="tag">C · 3.5 s loop</span><h2 id="variant-C">Thinking / waiting</h2><p>Still body. Look left, up, right, centre. A blink and a leaf twitch.</p></div><div class="swatch swatch-light"><p class="surface-label">Light surface</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="thinking" data-size="small" data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri thinking mascot"><defs>
+<article class="motion-card" aria-labelledby="variant-C"><div class="variant-heading"><span class="tag">C · 3.5 s loop</span><h2 id="variant-C">Thinking / waiting</h2><p>Still body. Look left, up, right, centre. A blink and a leaf twitch.</p></div><div class="swatch swatch-light"><p class="surface-label">Light surface</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="thinking" data-size="small" data-detail="false" data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri thinking mascot"><defs>
     <linearGradient id="C-light-24-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -619,7 +808,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="thinking" data-size="small" data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri thinking mascot"><defs>
+</g></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="thinking" data-size="small" data-detail="false" data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri thinking mascot"><defs>
     <linearGradient id="C-light-32-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -639,7 +828,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="thinking" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri thinking mascot"><defs>
+</g></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="thinking" data-detail="true" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri thinking mascot"><defs>
     <linearGradient id="C-light-128-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -659,7 +848,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><figcaption>128 px</figcaption></figure></div></div><div class="swatch swatch-dark"><p class="surface-label">Dark · #09090f</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="thinking" data-size="small" data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri thinking mascot"><defs>
+</g></svg><figcaption>128 px</figcaption></figure></div></div><div class="swatch swatch-dark"><p class="surface-label">Dark · #09090f</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="thinking" data-size="small" data-detail="false" data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri thinking mascot"><defs>
     <linearGradient id="C-dark-24-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -679,7 +868,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="thinking" data-size="small" data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri thinking mascot"><defs>
+</g></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="thinking" data-size="small" data-detail="false" data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri thinking mascot"><defs>
     <linearGradient id="C-dark-32-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -699,7 +888,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="thinking" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri thinking mascot"><defs>
+</g></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="thinking" data-detail="true" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri thinking mascot"><defs>
     <linearGradient id="C-dark-128-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -720,7 +909,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
 </g></svg><figcaption>128 px</figcaption></figure></div></div></article>
-<article class="motion-card" aria-labelledby="variant-D"><div class="variant-heading"><span class="tag">D · 6 s loop</span><h2 id="variant-D">Sleeping</h2><p>Closed eyes, drooped leaf, 72% opacity. A 2% belly breath; one z per cycle, only at 28 px and above.</p></div><div class="swatch swatch-light"><p class="surface-label">Light surface</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="sleeping" data-size="small" data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri sleeping mascot"><defs>
+<article class="motion-card" aria-labelledby="variant-D"><div class="variant-heading"><span class="tag">D · 6 s loop</span><h2 id="variant-D">Sleeping</h2><p>Closed eyes, drooped leaf, 72% opacity. A 2% belly breath; one z per cycle, only at 28 px and above.</p></div><div class="swatch swatch-light"><p class="surface-label">Light surface</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="sleeping" data-size="small" data-detail="false" data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri sleeping mascot"><defs>
     <linearGradient id="D-light-24-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -740,7 +929,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g><text class="mascot-sleep-z" x="700" y="330" fill="#8c89a6" font-size="190" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">z</text></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="sleeping" data-size="small" data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri sleeping mascot"><defs>
+</g><text class="mascot-sleep-z" x="700" y="330" fill="#8c89a6" font-size="190" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">z</text></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="sleeping" data-size="small" data-detail="false" data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri sleeping mascot"><defs>
     <linearGradient id="D-light-32-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -760,7 +949,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g><text class="mascot-sleep-z" x="700" y="330" fill="#8c89a6" font-size="190" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">z</text></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="sleeping" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri sleeping mascot"><defs>
+</g><text class="mascot-sleep-z" x="700" y="330" fill="#8c89a6" font-size="190" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">z</text></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="sleeping" data-detail="true" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri sleeping mascot"><defs>
     <linearGradient id="D-light-128-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -780,7 +969,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g><text class="mascot-sleep-z" x="700" y="330" fill="#8c89a6" font-size="190" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">z</text></svg><figcaption>128 px</figcaption></figure></div></div><div class="swatch swatch-dark"><p class="surface-label">Dark · #09090f</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="sleeping" data-size="small" data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri sleeping mascot"><defs>
+</g><text class="mascot-sleep-z" x="700" y="330" fill="#8c89a6" font-size="190" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">z</text></svg><figcaption>128 px</figcaption></figure></div></div><div class="swatch swatch-dark"><p class="surface-label">Dark · #09090f</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="sleeping" data-size="small" data-detail="false" data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri sleeping mascot"><defs>
     <linearGradient id="D-dark-24-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -800,7 +989,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g><text class="mascot-sleep-z" x="700" y="330" fill="#8c89a6" font-size="190" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">z</text></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="sleeping" data-size="small" data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri sleeping mascot"><defs>
+</g><text class="mascot-sleep-z" x="700" y="330" fill="#8c89a6" font-size="190" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">z</text></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="sleeping" data-size="small" data-detail="false" data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri sleeping mascot"><defs>
     <linearGradient id="D-dark-32-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -820,7 +1009,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g><text class="mascot-sleep-z" x="700" y="330" fill="#8c89a6" font-size="190" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">z</text></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="sleeping" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri sleeping mascot"><defs>
+</g><text class="mascot-sleep-z" x="700" y="330" fill="#8c89a6" font-size="190" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">z</text></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="sleeping" data-detail="true" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri sleeping mascot"><defs>
     <linearGradient id="D-dark-128-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -841,7 +1030,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
 </g><text class="mascot-sleep-z" x="700" y="330" fill="#8c89a6" font-size="190" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">z</text></svg><figcaption>128 px</figcaption></figure></div></div></article>
-<article class="motion-card" aria-labelledby="variant-E"><div class="variant-heading"><span class="tag">E · 0.5 s once</span><h2 id="variant-E">Failed</h2><p>One short shake, then a 9° slump and downturned mouth. A red ! badge, never a recoloured body.</p></div><div class="swatch swatch-light"><p class="surface-label">Light surface</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="failed" data-size="small" data-play data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri failed mascot"><defs>
+<article class="motion-card" aria-labelledby="variant-E"><div class="variant-heading"><span class="tag">E · 0.5 s once</span><h2 id="variant-E">Failed</h2><p>One short shake, then a 9° slump and downturned mouth. A red ! badge, never a recoloured body.</p></div><div class="swatch swatch-light"><p class="surface-label">Light surface</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="failed" data-size="small" data-play data-detail="false" data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri failed mascot"><defs>
     <linearGradient id="E-light-24-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -861,7 +1050,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g><g><circle cx="780" cy="290" r="110" fill="#e11d48" stroke="white" stroke-width="22"/><text x="780" y="355" text-anchor="middle" fill="white" font-size="185" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">!</text></g></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="failed" data-size="small" data-play data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri failed mascot"><defs>
+</g><g><circle cx="780" cy="290" r="110" fill="#e11d48" stroke="white" stroke-width="22"/><text x="780" y="355" text-anchor="middle" fill="white" font-size="185" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">!</text></g></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="failed" data-size="small" data-play data-detail="false" data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri failed mascot"><defs>
     <linearGradient id="E-light-32-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -881,7 +1070,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g><g><circle cx="780" cy="290" r="110" fill="#e11d48" stroke="white" stroke-width="22"/><text x="780" y="355" text-anchor="middle" fill="white" font-size="185" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">!</text></g></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="failed" data-play data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri failed mascot"><defs>
+</g><g><circle cx="780" cy="290" r="110" fill="#e11d48" stroke="white" stroke-width="22"/><text x="780" y="355" text-anchor="middle" fill="white" font-size="185" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">!</text></g></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="failed" data-play data-detail="true" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri failed mascot"><defs>
     <linearGradient id="E-light-128-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -901,7 +1090,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g><g><circle cx="780" cy="290" r="110" fill="#e11d48" stroke="white" stroke-width="22"/><text x="780" y="355" text-anchor="middle" fill="white" font-size="185" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">!</text></g></svg><figcaption>128 px</figcaption></figure></div></div><div class="swatch swatch-dark"><p class="surface-label">Dark · #09090f</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="failed" data-size="small" data-play data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri failed mascot"><defs>
+</g><g><circle cx="780" cy="290" r="110" fill="#e11d48" stroke="white" stroke-width="22"/><text x="780" y="355" text-anchor="middle" fill="white" font-size="185" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">!</text></g></svg><figcaption>128 px</figcaption></figure></div></div><div class="swatch swatch-dark"><p class="surface-label">Dark · #09090f</p><div class="samples"><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="24" height="24" class="mascot-motion" data-state="failed" data-size="small" data-play data-detail="false" data-sleep-z="false" style="--size:24px" role="img" aria-label="Kemiri failed mascot"><defs>
     <linearGradient id="E-dark-24-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -921,7 +1110,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g><g><circle cx="780" cy="290" r="110" fill="#e11d48" stroke="white" stroke-width="22"/><text x="780" y="355" text-anchor="middle" fill="white" font-size="185" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">!</text></g></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="failed" data-size="small" data-play data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri failed mascot"><defs>
+</g><g><circle cx="780" cy="290" r="110" fill="#e11d48" stroke="white" stroke-width="22"/><text x="780" y="355" text-anchor="middle" fill="white" font-size="185" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">!</text></g></svg><figcaption>24 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="32" height="32" class="mascot-motion" data-state="failed" data-size="small" data-play data-detail="false" data-sleep-z="true" style="--size:32px" role="img" aria-label="Kemiri failed mascot"><defs>
     <linearGradient id="E-dark-32-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -941,7 +1130,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g><g><circle cx="780" cy="290" r="110" fill="#e11d48" stroke="white" stroke-width="22"/><text x="780" y="355" text-anchor="middle" fill="white" font-size="185" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">!</text></g></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="failed" data-play data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri failed mascot"><defs>
+</g><g><circle cx="780" cy="290" r="110" fill="#e11d48" stroke="white" stroke-width="22"/><text x="780" y="355" text-anchor="middle" fill="white" font-size="185" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">!</text></g></svg><figcaption>32 px</figcaption></figure><figure class="sample"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="128" height="128" class="mascot-motion" data-state="failed" data-play data-detail="true" data-sleep-z="true" style="--size:128px" role="img" aria-label="Kemiri failed mascot"><defs>
     <linearGradient id="E-dark-128-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -962,7 +1151,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
 </g><g><circle cx="780" cy="290" r="110" fill="#e11d48" stroke="white" stroke-width="22"/><text x="780" y="355" text-anchor="middle" fill="white" font-size="185" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">!</text></g></svg><figcaption>128 px</figcaption></figure></div></div></article></section>
-<section aria-labelledby="chat-heading"><h2 id="chat-heading">At home in a reply.</h2><p class="muted">The current working row uses a 26 px orb, a 16 px desktop gap and shimmering “Working…” text. These mock rows keep that footprint; they are not a proposed new chat card.</p><div class="mock-grid"><article class="swatch swatch-light" aria-label="light mock assistant chat"><p class="surface-label">Light · assistant chat mock · 26 px</p><p class="user-message">Check the last change and tell me what needs attention.</p><div class="assistant-row"><span class="current-orb" aria-hidden="true"></span><span class="working-label">Working…</span><span class="row-caption">Current orb</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="working" data-size="small" data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri working mascot"><defs>
+<section aria-labelledby="chat-heading"><h2 id="chat-heading">At home in a reply.</h2><p class="muted">The current working row uses a 26 px orb, a 16 px desktop gap and shimmering “Working…” text. These mock rows keep that footprint; they are not a proposed new chat card.</p><div class="mock-grid"><article class="swatch swatch-light" aria-label="light mock assistant chat"><p class="surface-label">Light · assistant chat mock · 26 px</p><p class="user-message">Check the last change and tell me what needs attention.</p><div class="assistant-row"><span class="current-orb" aria-hidden="true"></span><span class="working-label">Working…</span><span class="row-caption">Current orb</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="working" data-size="small" data-detail="false" data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri working mascot"><defs>
     <linearGradient id="chat-light-A-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -982,7 +1171,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><span class="working-label">Working…</span><span class="row-caption">A · preview</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="done" data-size="small" data-play data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri done mascot"><defs>
+</g><g class="mascot-pencil"><path fill="#fba04a" d="M169 687L249 554Q259 540 275 550L289 560Q300 569 290 585L210 718L165 739Z"/><g class="mascot-pencil-detail"><path fill="#713cc5" d="M169 687L210 718L165 739Z"/><path fill="#26245f" d="M165 739L181 731L167 719Z"/></g></g><g class="mascot-marks"><path fill="#9571df" d="M166 751H289V769H166ZM166 785H257V803H166Z"/></g><g class="mascot-spark-left"><path fill="#fba04a" d="M260 305L275 350L320 365L275 380L260 425L245 380L200 365L245 350Z"/></g><g class="mascot-spark-right"><path fill="#fba04a" d="M742 262L754 298L790 310L754 322L742 358L730 322L694 310L730 298Z"/></g></svg><span class="working-label">Working…</span><span class="row-caption">A · preview</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="done" data-size="small" data-play data-detail="false" data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri done mascot"><defs>
     <linearGradient id="chat-light-B-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -1002,7 +1191,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><span class="state-label">Done.</span><span class="row-caption">B · preview</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="thinking" data-size="small" data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri thinking mascot"><defs>
+</g></svg><span class="state-label">Done.</span><span class="row-caption">B · preview</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="thinking" data-size="small" data-detail="false" data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri thinking mascot"><defs>
     <linearGradient id="chat-light-C-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -1022,7 +1211,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><span class="state-label">Thinking…</span><span class="row-caption">C · preview</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="sleeping" data-size="small" data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri sleeping mascot"><defs>
+</g></svg><span class="state-label">Thinking…</span><span class="row-caption">C · preview</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="sleeping" data-size="small" data-detail="false" data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri sleeping mascot"><defs>
     <linearGradient id="chat-light-D-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -1042,7 +1231,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g><text class="mascot-sleep-z" x="700" y="330" fill="#8c89a6" font-size="190" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">z</text></svg><span class="state-label">Sleeping.</span><span class="row-caption">D · preview</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="failed" data-size="small" data-play data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri failed mascot"><defs>
+</g><text class="mascot-sleep-z" x="700" y="330" fill="#8c89a6" font-size="190" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">z</text></svg><span class="state-label">Sleeping.</span><span class="row-caption">D · preview</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="failed" data-size="small" data-play data-detail="false" data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri failed mascot"><defs>
     <linearGradient id="chat-light-E-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -1062,7 +1251,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g><g><circle cx="780" cy="290" r="110" fill="#e11d48" stroke="white" stroke-width="22"/><text x="780" y="355" text-anchor="middle" fill="white" font-size="185" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">!</text></g></svg><span class="state-label">Failed.</span><span class="row-caption">E · preview</span></div><p class="mock-caption">Same alignment as the existing working row. On narrower screens the gap becomes 12 px; streaming-reply gutter avatars remain a separate choice.</p></article><article class="swatch swatch-dark" aria-label="dark mock assistant chat"><p class="surface-label">Dark · assistant chat mock · 26 px</p><p class="user-message">Check the last change and tell me what needs attention.</p><div class="assistant-row"><span class="current-orb" aria-hidden="true"></span><span class="working-label">Working…</span><span class="row-caption">Current orb</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="working" data-size="small" data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri working mascot"><defs>
+</g><g><circle cx="780" cy="290" r="110" fill="#e11d48" stroke="white" stroke-width="22"/><text x="780" y="355" text-anchor="middle" fill="white" font-size="185" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">!</text></g></svg><span class="state-label">Failed.</span><span class="row-caption">E · preview</span></div><p class="mock-caption">Same alignment as the existing working row. On narrower screens the gap becomes 12 px; streaming-reply gutter avatars remain a separate choice.</p></article><article class="swatch swatch-dark" aria-label="dark mock assistant chat"><p class="surface-label">Dark · assistant chat mock · 26 px</p><p class="user-message">Check the last change and tell me what needs attention.</p><div class="assistant-row"><span class="current-orb" aria-hidden="true"></span><span class="working-label">Working…</span><span class="row-caption">Current orb</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="working" data-size="small" data-detail="false" data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri working mascot"><defs>
     <linearGradient id="chat-dark-A-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -1082,7 +1271,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><span class="working-label">Working…</span><span class="row-caption">A · preview</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="done" data-size="small" data-play data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri done mascot"><defs>
+</g><g class="mascot-pencil"><path fill="#fba04a" d="M169 687L249 554Q259 540 275 550L289 560Q300 569 290 585L210 718L165 739Z"/><g class="mascot-pencil-detail"><path fill="#713cc5" d="M169 687L210 718L165 739Z"/><path fill="#26245f" d="M165 739L181 731L167 719Z"/></g></g><g class="mascot-marks"><path fill="#9571df" d="M166 751H289V769H166ZM166 785H257V803H166Z"/></g><g class="mascot-spark-left"><path fill="#fba04a" d="M260 305L275 350L320 365L275 380L260 425L245 380L200 365L245 350Z"/></g><g class="mascot-spark-right"><path fill="#fba04a" d="M742 262L754 298L790 310L754 322L742 358L730 322L694 310L730 298Z"/></g></svg><span class="working-label">Working…</span><span class="row-caption">A · preview</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="done" data-size="small" data-play data-detail="false" data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri done mascot"><defs>
     <linearGradient id="chat-dark-B-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -1102,7 +1291,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><span class="state-label">Done.</span><span class="row-caption">B · preview</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="thinking" data-size="small" data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri thinking mascot"><defs>
+</g></svg><span class="state-label">Done.</span><span class="row-caption">B · preview</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="thinking" data-size="small" data-detail="false" data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri thinking mascot"><defs>
     <linearGradient id="chat-dark-C-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -1122,7 +1311,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g></svg><span class="state-label">Thinking…</span><span class="row-caption">C · preview</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="sleeping" data-size="small" data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri sleeping mascot"><defs>
+</g></svg><span class="state-label">Thinking…</span><span class="row-caption">C · preview</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="sleeping" data-size="small" data-detail="false" data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri sleeping mascot"><defs>
     <linearGradient id="chat-dark-D-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>
@@ -1142,7 +1331,7 @@ main{max-width:86rem;padding:clamp(1rem,3vw,3rem)}header{display:flex;flex-wrap:
     <g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left"><path fill="#26245f" d="M453 592C453 609 439 624 422 624C404 624 391 610 391 592C391 575 405 561 422 561C439 561 453 575 453 592Z"/></g><g class="mascot-eye mascot-eye-right"><path fill="#26245f" d="M633 592C633 610 619 624 602 624C584 624 571 610 571 592C571 575 585 561 602 561C619 561 633 575 633 592Z"/></g></g>
     <path class="mascot-mouth" fill="#26245f" d="M485 626C503 629 520 629 538 626C546 624 551 630 548 639C543 655 530 665 512 665C494 665 481 655 476 640C473 632 477 625 485 626Z"/>
   </g>
-</g><text class="mascot-sleep-z" x="700" y="330" fill="#8c89a6" font-size="190" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">z</text></svg><span class="state-label">Sleeping.</span><span class="row-caption">D · preview</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="failed" data-size="small" data-play data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri failed mascot"><defs>
+</g><text class="mascot-sleep-z" x="700" y="330" fill="#8c89a6" font-size="190" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">z</text></svg><span class="state-label">Sleeping.</span><span class="row-caption">D · preview</span></div><div class="assistant-row"><svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width="26" height="26" class="mascot-motion" data-state="failed" data-size="small" data-play data-detail="false" data-sleep-z="false" style="--size:26px" role="img" aria-label="Kemiri failed mascot"><defs>
     <linearGradient id="chat-dark-E-seed" x1="330" y1="427" x2="722" y2="777" gradientUnits="userSpaceOnUse">
       <stop stop-color="#5b7bea"/><stop offset=".48" stop-color="#9564e8"/><stop offset="1" stop-color="#f24aeb"/>
     </linearGradient>

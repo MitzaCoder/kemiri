@@ -8,7 +8,7 @@ test("motion derivative preserves every static master contour", async () => {
 	const motion = await read("assets/brand/mascot-motion.svg");
 	const paths = (svg: string) => [...svg.matchAll(/ d="([^"]+)"/g)].map((match) => match[1]!);
 	const original = paths(master);
-	const grouped = paths(motion);
+	const grouped = paths(motion.split('<g class="mascot-pencil">')[0]!);
 	expect(grouped.slice(0, 5)).toEqual(original.slice(0, 5));
 	expect(grouped.slice(5).join("")).toBe(original[5]!);
 	for (const part of ["mascot-pose", "mascot-leaf", "mascot-body", "mascot-eye-left", "mascot-eye-right", "mascot-mouth"]) expect(motion).toMatch(new RegExp(`class="[^"]*${part}`));
@@ -51,7 +51,7 @@ test('sleep and failure preserve still poses, use finite failure and transform/o
 
 test("motion has calm loop timings, finite done, reduced-motion and small-size treatment", async () => {
 	const css = await read("assets/brand/mascot-motion.css");
-	for (const animation of ["kemiri-breathe 3s ease-in-out infinite", "kemiri-working-blink 6s ease-in-out infinite", "kemiri-look 3.5s ease-in-out infinite", "kemiri-hop 1.3s ease-in-out both"]) expect(css).toContain(animation);
+	for (const animation of ["kemiri-at-work-body 12s ease-in-out infinite", "kemiri-at-work-scan 12s linear infinite", "kemiri-look 3.5s ease-in-out infinite", "kemiri-hop 1.3s ease-in-out both"]) expect(css).toContain(animation);
 	expect(css).toContain('data-size="small"');
 	expect(css).toContain("prefers-reduced-motion: reduce");
 	expect(css).toContain("animation: none !important");

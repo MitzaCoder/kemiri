@@ -37,7 +37,7 @@ class AgentMascotTest {
         assertFalse(agentFinished(true,false,false,true,true))
     }
     @Test fun loopsAreSeamlessAndDoneSettlesWithoutLooping() {
-        assertEquals(mascotPose(AgentMotion.Working,0),mascotPose(AgentMotion.Working,6000))
+        assertEquals(mascotPose(AgentMotion.Working,0),mascotPose(AgentMotion.Working,12000))
         assertEquals(mascotPose(AgentMotion.Waiting,0),mascotPose(AgentMotion.Waiting,3500))
         assertEquals(MascotPose(),mascotPose(AgentMotion.Done,1300))
         assertEquals(MascotPose(),mascotPose(AgentMotion.Done,9000))
@@ -66,17 +66,19 @@ class AgentMascotTest {
         assertEquals(.45f, still.blink, 0f); assertEquals(17f, still.leaf, 0f); assertEquals(-1f, still.mouthY, 0f)
     }
     @Test fun largerMascotUsesFullVectorMotion() {
-        assertEquals(-12f,mascotPose(AgentMotion.Working,1500).y,.001f)
-        assertEquals(-4.5f,mascotPose(AgentMotion.Working,900).leaf,.001f)
+        assertEquals(0f,mascotPose(AgentMotion.Working,10800).y,.001f)
+        assertEquals(1.06f,mascotPose(AgentMotion.Working,10800).scaleY,.001f)
+        assertEquals(10f,mascotPose(AgentMotion.Working,7250).leaf,.001f)
+        assertEquals(14f,mascotPose(AgentMotion.Working,7250,small = true).leaf,.001f)
         assertEquals(-42f,mascotPose(AgentMotion.Done,442).y,.001f)
     }
-    @Test fun waitingBodyIsStillAndWorkingBlinksOnceInTwoLoops() {
+    @Test fun waitingBodyIsStillAndWorkingBlinksAfterScribble() {
         for(t in 0L..3500L step 100L) {
             val p = mascotPose(AgentMotion.Waiting,t)
             assertEquals(0f,p.y,0f); assertEquals(1f,p.scaleX,0f); assertEquals(1f,p.scaleY,0f)
         }
         assertEquals(1f,mascotPose(AgentMotion.Working,2550).blink,0f)
-        assertEquals(.08f,mascotPose(AgentMotion.Working,5550).blink,.001f)
+        assertEquals(.08f,mascotPose(AgentMotion.Working,6370).blink,.001f)
         assertTrue(mascotPose(AgentMotion.Waiting,500).gazeX < 0f)
         assertTrue(mascotPose(AgentMotion.Waiting,1200).gazeY < 0f)
         assertTrue(mascotPose(AgentMotion.Waiting,2000).gazeX > 0f)

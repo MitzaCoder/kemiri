@@ -2,8 +2,8 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { brandChromium } from "./lib/brand-chromium.ts";
-import { mascotCss, mascotParts, taskMascotModule, kotlinMascotModule, badgeGlyph } from "./lib/mascot-states.ts";
-import { badgeGlyphs } from "../assets/brand/mascot-states.ts";
+import { mascotCss, mascotParts, taskMascotModule, kotlinMascotModule, badgeGlyph, workingPropGeometry } from "./lib/mascot-states.ts";
+import { badgeGlyphs, workingProps } from "../assets/brand/mascot-states.ts";
 import { tabIconModule } from "./lib/tab-icons.ts";
 import { graphMascotModule } from "./lib/graph-mascot.ts";
 
@@ -53,6 +53,17 @@ for (const shape of Object.keys(badgeGlyphs) as (keyof typeof badgeGlyphs)[]) {
  const path = badgeGlyph(shape, '#FF000000').replace(/ d=/g, ' android:pathData=').replace(/ fill="none"/g, ' android:fillColor="#00000000"').replace(/ fill=/g, ' android:fillColor=').replace(/ stroke=/g,' android:strokeColor=').replace(/ stroke-width=/g,' android:strokeWidth=').replace(/ stroke-linecap=/g,' android:strokeLineCap=').replace(/ stroke-linejoin=/g,' android:strokeLineJoin=');
  stateOutputs.set(`${drawables}ic_mascot_badge_${shape}.xml`, `<?xml version="1.0" encoding="utf-8"?>\n<!-- Generated from assets/brand. -->\n<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="12dp" android:height="12dp" android:viewportWidth="12" android:viewportHeight="12">${path}</vector>\n`);
 }
+for (const [part, prop] of Object.entries(workingProps)) {
+ stateOutputs.set(`${drawables}ic_mascot_${part.replaceAll('-', '_')}.xml`, vector(`<svg>${prop.path}${'detail' in prop ? prop.detail : ''}</svg>`, false, true));
+}
+stateOutputs.set(`${drawables}ic_mascot_pencil_small.xml`, vector(`<svg>${workingProps.pencil.path}</svg>`, false, true));
+// Shared animatable parts: preserve the master's path coordinates and gradients.
+const partPaths = parts;
+const definitions = parts.definitions;
+const geometry = `${definitions}<g class="mascot-pose"><g class="mascot-leaf">${partPaths.leaf}</g><g class="mascot-body">${partPaths.body}<g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left">${partPaths.eye_left}</g><g class="mascot-eye mascot-eye-right">${partPaths.eye_right}</g></g><g class="mascot-mouth">${partPaths.mouth}</g></g></g>`
+	.replace(/id="([^"]+)"/g, `id={id + '-$1'}`).replace(/fill="url\(#([^)]*)\)"/g, `fill={'url(#' + id + '-$1)'}`);
+stateOutputs.set("apps/web/src/lib/components/AgentMascot.svelte", `<script lang="ts">\n// Generated from assets/brand by bun scripts/generate-brand.ts.\nimport './mascot-motion.css';\nimport type { AgentMotion } from '../agent-activity.js';\nlet { state = 'idle', size = 40 }: { state?: AgentMotion; size?: number } = $props();\nconst id = $props.id();\n</script>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width={size} height={size} class="mascot-motion shrink-0" data-state={state === 'waiting' ? 'thinking' : state} data-size={size <= 32 ? 'small' : undefined} data-detail={size >= 40} data-play={state === 'done' ? '' : undefined} style={\`--size:\${size}px\`} aria-hidden="true">${geometry}{#if state === 'working'}${workingPropGeometry()}{/if}</svg>\n`);
+
 if (process.argv.includes('--check-states') || process.argv.includes('--check-graph')) {
  for (const [path, expected] of stateOutputs) if (await readFile(`${root}${path}`, 'utf8') !== expected) throw new Error(`${path} is stale; run bun scripts/generate-brand.ts --states-only`);
  console.log('Generated mascot and tab assets are current.');
@@ -93,9 +104,3 @@ for (const [name, svg, adaptive] of [["ic_launcher_foreground", logo, true], ["i
 }
 console.log("Generated Kemiri web, site and Android brand assets.");
 
-// Shared animatable parts: preserve the master's path coordinates and gradients.
-const partPaths = parts;
-const definitions = parts.definitions;
-const geometry = `${definitions}<g class="mascot-pose"><g class="mascot-leaf">${partPaths.leaf}</g><g class="mascot-body">${partPaths.body}<g class="mascot-eyes-gaze"><g class="mascot-eye mascot-eye-left">${partPaths.eye_left}</g><g class="mascot-eye mascot-eye-right">${partPaths.eye_right}</g></g><g class="mascot-mouth">${partPaths.mouth}</g></g></g>`
-	.replace(/id="([^"]+)"/g, `id={id + '-$1'}`).replace(/fill="url\(#([^)]*)\)"/g, `fill={'url(#' + id + '-$1)'}`);
-await save("apps/web/src/lib/components/AgentMascot.svelte", `<script lang="ts">\n// Generated from assets/brand by bun scripts/generate-brand.ts.\nimport './mascot-motion.css';\nimport type { AgentMotion } from '../agent-activity.js';\nlet { state = 'idle', size = 40 }: { state?: AgentMotion; size?: number } = $props();\nconst id = $props.id();\n</script>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="122 115 780 780" fill="none" width={size} height={size} class="mascot-motion shrink-0" data-state={state === 'waiting' ? 'thinking' : state} data-size={size <= 32 ? 'small' : undefined} data-play={state === 'done' ? '' : undefined} style={\`--size:\${size}px\`} aria-hidden="true">${geometry}</svg>\n`);

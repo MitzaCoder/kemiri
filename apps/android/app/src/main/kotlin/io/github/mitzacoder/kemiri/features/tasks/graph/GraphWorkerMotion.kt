@@ -3,6 +3,9 @@ package io.github.mitzacoder.kemiri.features.tasks.graph
 import io.github.mitzacoder.kemiri.protocol.BoardQuestion
 import io.github.mitzacoder.kemiri.protocol.BoardTask
 import io.github.mitzacoder.kemiri.ui.components.AgentMotion
+import io.github.mitzacoder.kemiri.ui.components.mascotMotionPhase
+import io.github.mitzacoder.kemiri.ui.components.taskMascotPicture
+import io.github.mitzacoder.kemiri.ui.components.TaskMascotKind
 
 /** Status wins over asks; only idle crew on open tasks can wait for an answer. */
 fun workerMotion(status: String, task: BoardTask?, questions: List<BoardQuestion>): AgentMotion = when (status) {
@@ -17,17 +20,7 @@ fun workerMotion(status: String, task: BoardTask?, questions: List<BoardQuestion
 /** Removal or success may celebrate; stopped and visibility changes never do. */
 internal fun graphCrewFinishes(status: String?): Boolean = status == null || status == "done"
 
-fun workerMotionPhase(id: String): Long {
-    var hash = 2166136261L
-    var index = 0
-    // Match JS for-of + charCodeAt(0), including supplementary Unicode identifiers.
-    while (index < id.length) {
-        val char = id[index]
-        hash = ((hash xor char.code.toLong()) * 16777619L) and 0xffffffffL
-        index += if (char.isHighSurrogate() && index + 1 < id.length && id[index + 1].isLowSurrogate()) 2 else 1
-    }
-    return hash % 6000L
-}
+fun workerMotionPhase(id: String): Long = mascotMotionPhase(id, taskMascotPicture(TaskMascotKind.Working).durationMs)
 
 data class GraphMotionCandidate(val id: String, val state: AgentMotion, val inView: Boolean)
 fun graphLoopingWorkers(crew: List<GraphMotionCandidate>, zoom: Float, motion: Boolean): Set<String> =

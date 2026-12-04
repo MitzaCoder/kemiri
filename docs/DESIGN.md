@@ -285,7 +285,7 @@ transcripts use their linked task and thread rather than unrelated project asks.
 MCP approvals already surface as board questions, so no speculative wire state
 is invented. F68/Q205 removes the standalone waiting row entirely, mascot and
 label included: the question card is the cue. Ordinary activity keeps the visible
-“Working…” row with its breathing mascot. Existing real reply avatars remain;
+“Working…” row with its working mascot. Existing real reply avatars remain;
 waiting does not create a new avatar or a synthetic assistant message.
 Both clients test the activity-row visibility rule separately: waiting suppresses
 it even if working/completion flags are also set. Web also tests rendered markup.
@@ -307,13 +307,15 @@ without new dependencies. The static logo and launcher icons do not animate.
 This is a review surface, not a chat integration. The static `logo.svg` stays
 byte-identical. `mascot-motion.svg` is a grouped derivative of the same paths:
 pose/body, leaf and stem, independent eyes, and mouth. Its padded square viewport
-leaves room for motion. `mascot-motion.css` defines working (3 s breathing and
-lagged sway, one blink per 6 s), done (one 1.3 s hop/landing), and thinking (3.5 s
+leaves room for motion. `mascot-motion.css` defines working (12 s reading, scribbling, looking up,
+humming, and a grounded squash/stretch), done (one 1.3 s hop/landing), and thinking (3.5 s
 stationary-body gaze/holds/blink/twitch), sleeping (6 s, 2% belly breath and one
 rising z; hidden below 28 px), and failed (one 0.5 s shake, then a 9° slump).
 Sleeping keeps closed eyes, an 11° drooped leaf and 72% opacity; failed keeps a
 downturned mouth and a red ! badge. These poses remain under reduced motion.
-Small instances reduce travel and sway.
+Small working instances exaggerate rock and leaf sway, with one simple pencil
+stroke at the left side. At 40 px/dp and above the pencil has detail, two ink
+marks and two sparks accompany the stretch. Props disappear in still poses.
 Reduced motion and print render static poses. No animation library or raster.
 
 ### Task state and browser tab assets (T547)
@@ -323,7 +325,8 @@ protocol state kinds plus Later (the independent postponement takes priority).
 Each entry contains a default label, face and resting transforms in master
 coordinates, optional saturation and badge shape/tone, motion policy (still,
 loop or arrival only), and eased keyframe tracks with full/small-size values.
-Working keeps its 3 s breath. Clarifying uses the still-body gaze; Answer needed
+Working shares one 12 s cycle across surfaces, with stable phases spanning the
+full loop. Reading and ink growth use linear rather than eased interpolation. Clarifying uses the still-body gaze; Answer needed
 waves briefly every 4.5 s and Your steps nods every 5 s. Review, failure and Done
 have finite arrival motions. Waiting outside and Later loop only at header size.
 Quiet list rows retain the existing small marks. Chat/graph retain their current
@@ -423,7 +426,8 @@ notifications and hidden message text keep their original presentation; no
 picture reveals a hidden event kind. The `overview-mascots-demo.ts` fixture
 provides the scoped overview and a live question on another project for proof.
 
-`bun scripts/generate-mascot-preview.ts` regenerates the standalone animated SVG
+`bun scripts/generate-mascot-preview.ts` also generates `working-motion.html`
+with the historical breathing comparison at four sizes and ten staggered rows. It regenerates the standalone animated SVG
 and self-contained `assets/brand/previews/mascot-animations.html` from the master,
 CSS and local HTML template. Each inline instance gets unique gradient IDs.
 `data-state="working|done|thinking|sleeping|failed|static"` selects a pose; `data-size="small"`

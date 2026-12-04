@@ -7,11 +7,22 @@
 .mascot-mouth { transform-origin: 512px 645px; }
 .mascot-sleep-z { opacity: 0; }
 .mascot-motion[data-sleep-z="false"] .mascot-sleep-z { display: none; }
-.mascot-motion[data-state="working"] .mascot-pose { animation: kemiri-breathe 3s ease-in-out infinite; }
-.mascot-motion[data-state="working"][data-size="small"] .mascot-pose { animation: kemiri-breathe-small 3s ease-in-out infinite; }
-.mascot-motion[data-state="working"] .mascot-leaf { animation: kemiri-sway 3s ease-in-out infinite; }
-.mascot-motion[data-state="working"][data-size="small"] .mascot-leaf { animation: kemiri-sway-small 3s ease-in-out infinite; }
-.mascot-motion[data-state="working"] .mascot-eye { animation: kemiri-working-blink 6s ease-in-out infinite; }
+.mascot-pencil { transform-origin: 205px 650px; opacity: 0; }
+.mascot-marks { transform-origin: 165px 753px; opacity: 0; }
+.mascot-spark-left { transform-origin: 260px 365px; transform: scale(0); }
+.mascot-spark-right { transform-origin: 742px 310px; transform: scale(0); }
+.mascot-motion:not([data-detail="true"]) :is(.mascot-pencil-detail,.mascot-marks,.mascot-spark-left,.mascot-spark-right) { display: none; }
+.mascot-motion[data-state="working"] .mascot-eyes-gaze { animation: kemiri-at-work-scan 12s linear infinite; }
+.mascot-motion[data-state="working"][data-size="small"] .mascot-eyes-gaze { animation: kemiri-at-work-scan-small 12s linear infinite; }
+.mascot-motion[data-state="working"] .mascot-pose { animation: kemiri-at-work-body 12s ease-in-out infinite; }
+.mascot-motion[data-state="working"][data-size="small"] .mascot-pose { animation: kemiri-at-work-body-small 12s ease-in-out infinite; }
+.mascot-motion[data-state="working"] .mascot-leaf { animation: kemiri-at-work-leaf 12s ease-in-out infinite; }
+.mascot-motion[data-state="working"][data-size="small"] .mascot-leaf { animation: kemiri-at-work-leaf-small 12s ease-in-out infinite; }
+.mascot-motion[data-state="working"] .mascot-eye { animation: kemiri-at-work-blink 12s ease-in-out infinite; }
+.mascot-motion[data-state="working"] .mascot-pencil { animation: kemiri-at-work-pencil 12s ease-in-out infinite; }
+.mascot-motion[data-state="working"] .mascot-marks { animation: kemiri-at-work-marks 12s linear infinite, kemiri-at-work-marks-fade 12s ease-in-out infinite; }
+.mascot-motion[data-state="working"] .mascot-spark-left { animation: kemiri-at-work-spark-left 12s ease-in-out infinite; }
+.mascot-motion[data-state="working"] .mascot-spark-right { animation: kemiri-at-work-spark-right 12s ease-in-out infinite; }
 .mascot-motion[data-state="thinking"] .mascot-eyes-gaze { animation: kemiri-look 3.5s ease-in-out infinite; }
 .mascot-motion[data-state="thinking"] .mascot-eye { animation: kemiri-thinking-blink 3.5s ease-in-out infinite; }
 .mascot-motion[data-state="thinking"] .mascot-leaf { animation: kemiri-twitch 3.5s ease-in-out infinite; }
@@ -29,11 +40,17 @@
 .mascot-motion[data-state="done"][data-play] .mascot-pose { animation: kemiri-hop 1.3s ease-in-out both; }
 .mascot-motion[data-state="done"][data-size="small"][data-play] .mascot-pose { animation: kemiri-hop-small 1.3s ease-in-out both; }
 .mascot-motion[data-state="done"][data-play] .mascot-leaf { animation: kemiri-flutter 1.3s ease-in-out both; }
-.mascot-motion[data-state="task-working"] .mascot-pose { animation: kemiri-breathe 3s ease-in-out infinite; }
-.mascot-motion[data-state="task-working"][data-size="small"] .mascot-pose { animation: kemiri-breathe-small 3s ease-in-out infinite; }
-.mascot-motion[data-state="task-working"] .mascot-leaf { animation: kemiri-sway 3s ease-in-out infinite; }
-.mascot-motion[data-state="task-working"][data-size="small"] .mascot-leaf { animation: kemiri-sway-small 3s ease-in-out infinite; }
-.mascot-motion[data-state="task-working"] .mascot-eye { animation: kemiri-working-blink 6s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"] .mascot-eyes-gaze { animation: kemiri-at-work-scan 12s linear infinite; }
+.mascot-motion[data-state="task-working"][data-size="small"] .mascot-eyes-gaze { animation: kemiri-at-work-scan-small 12s linear infinite; }
+.mascot-motion[data-state="task-working"] .mascot-pose { animation: kemiri-at-work-body 12s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"][data-size="small"] .mascot-pose { animation: kemiri-at-work-body-small 12s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"] .mascot-leaf { animation: kemiri-at-work-leaf 12s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"][data-size="small"] .mascot-leaf { animation: kemiri-at-work-leaf-small 12s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"] .mascot-eye { animation: kemiri-at-work-blink 12s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"] .mascot-pencil { animation: kemiri-at-work-pencil 12s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"] .mascot-marks { animation: kemiri-at-work-marks 12s linear infinite, kemiri-at-work-marks-fade 12s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"] .mascot-spark-left { animation: kemiri-at-work-spark-left 12s ease-in-out infinite; }
+.mascot-motion[data-state="task-working"] .mascot-spark-right { animation: kemiri-at-work-spark-right 12s ease-in-out infinite; }
 .mascot-motion[data-state="task-clarifying"] .mascot-eyes-gaze { transform: translate(-12px,-10px); }
 .mascot-motion[data-state="task-clarifying"] .mascot-mouth { transform: scale(.6,.45); }
 .mascot-motion[data-state="task-clarifying"] .mascot-eyes-gaze { animation: kemiri-clarifying-look 3.5s ease-in-out infinite; }
@@ -79,34 +96,199 @@
 .mascot-motion[data-state="task-done"][data-play] .mascot-leaf { animation: kemiri-flutter 1.3s ease-in-out both; }
 .mascot-motion[data-state="task-dropped"] .mascot-pose { opacity: .6; }
 .mascot-motion[data-state="task-dropped"] .mascot-outline { opacity: .6; }
-@keyframes kemiri-breathe {
+@keyframes kemiri-at-work-scan {
+  0% { transform: translate(0px,0px); }
+  2.083333% { transform: translate(-20px,20px); }
+  10% { transform: translate(20px,20px); }
+  11.666667% { transform: translate(-20px,27px); }
+  20% { transform: translate(20px,27px); }
+  21.666667% { transform: translate(-20px,34px); }
+  30% { transform: translate(20px,34px); }
+  33.333333% { transform: translate(-34px,18px); }
+  50% { transform: translate(-34px,18px); }
+  52.083333% { transform: translate(0px,-22px); }
+  56.666667% { transform: translate(0px,0px); }
+  87.083333% { transform: translate(0px,0px); }
+  90% { transform: translate(7px,-12px); }
+  95% { transform: translate(7px,-12px); }
+  97.916667% { transform: translate(0px,0px); }
+  100% { transform: translate(0px,0px); }
+}
+@keyframes kemiri-at-work-scan-small {
+  0% { transform: translate(0px,0px); }
+  2.083333% { transform: translate(-24px,23px); }
+  10% { transform: translate(24px,23px); }
+  11.666667% { transform: translate(-24px,31.05px); }
+  20% { transform: translate(24px,31.05px); }
+  21.666667% { transform: translate(-24px,39.1px); }
+  30% { transform: translate(24px,39.1px); }
+  33.333333% { transform: translate(-40.8px,20.7px); }
+  50% { transform: translate(-40.8px,20.7px); }
+  52.083333% { transform: translate(0px,-25.3px); }
+  56.666667% { transform: translate(0px,0px); }
+  87.083333% { transform: translate(0px,0px); }
+  90% { transform: translate(8.4px,-13.8px); }
+  95% { transform: translate(8.4px,-13.8px); }
+  97.916667% { transform: translate(0px,0px); }
+  100% { transform: translate(0px,0px); }
+}
+@keyframes kemiri-at-work-body {
   0% { transform: translateY(0px) rotate(0deg) scale(1,1); }
-  50% { transform: translateY(-12px) rotate(0deg) scale(.985,1.02); }
+  10% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  11.666667% { transform: translateY(0px) rotate(0deg) scale(1.012,.98); }
+  13.75% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  20% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  21.666667% { transform: translateY(0px) rotate(0deg) scale(1.012,.98); }
+  23.75% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  30% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  33.333333% { transform: translateY(0px) rotate(-3deg) scale(1,1); }
+  50% { transform: translateY(0px) rotate(-3deg) scale(1,1); }
+  52.083333% { transform: translateY(0px) rotate(0deg) scale(.99,1.02); }
+  56.666667% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  59.166667% { transform: translateY(0px) rotate(-4deg) scale(1,1); }
+  65% { transform: translateY(0px) rotate(4deg) scale(1,1); }
+  70.833333% { transform: translateY(0px) rotate(-4deg) scale(1,1); }
+  76.666667% { transform: translateY(0px) rotate(4deg) scale(1,1); }
+  81.666667% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  85% { transform: translateY(0px) rotate(0deg) scale(1.04,.95); }
+  90% { transform: translateY(0px) rotate(0deg) scale(.97,1.06); }
+  95% { transform: translateY(0px) rotate(0deg) scale(1.02,.985); }
+  97.916667% { transform: translateY(0px) rotate(0deg) scale(1,1); }
   100% { transform: translateY(0px) rotate(0deg) scale(1,1); }
 }
-@keyframes kemiri-breathe-small {
+@keyframes kemiri-at-work-body-small {
   0% { transform: translateY(0px) rotate(0deg) scale(1,1); }
-  50% { transform: translateY(-7px) rotate(0deg) scale(.985,1.02); }
+  10% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  11.666667% { transform: translateY(0px) rotate(0deg) scale(1.012,.976); }
+  13.75% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  20% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  21.666667% { transform: translateY(0px) rotate(0deg) scale(1.012,.976); }
+  23.75% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  30% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  33.333333% { transform: translateY(0px) rotate(-3.75deg) scale(1,1); }
+  50% { transform: translateY(0px) rotate(-3.75deg) scale(1,1); }
+  52.083333% { transform: translateY(0px) rotate(0deg) scale(.99,1.024); }
+  56.666667% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  59.166667% { transform: translateY(0px) rotate(-5deg) scale(1,1); }
+  65% { transform: translateY(0px) rotate(5deg) scale(1,1); }
+  70.833333% { transform: translateY(0px) rotate(-5deg) scale(1,1); }
+  76.666667% { transform: translateY(0px) rotate(5deg) scale(1,1); }
+  81.666667% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+  85% { transform: translateY(0px) rotate(0deg) scale(1.04,.94); }
+  90% { transform: translateY(0px) rotate(0deg) scale(.97,1.072); }
+  95% { transform: translateY(0px) rotate(0deg) scale(1.02,.982); }
+  97.916667% { transform: translateY(0px) rotate(0deg) scale(1,1); }
   100% { transform: translateY(0px) rotate(0deg) scale(1,1); }
 }
-@keyframes kemiri-sway {
+@keyframes kemiri-at-work-leaf {
   0% { transform: rotate(0deg); }
-  30% { transform: rotate(-4.5deg); }
-  60% { transform: rotate(4.5deg); }
+  10% { transform: rotate(0deg); }
+  11.666667% { transform: rotate(-3deg); }
+  13.75% { transform: rotate(2deg); }
+  20% { transform: rotate(0deg); }
+  21.666667% { transform: rotate(-3deg); }
+  23.75% { transform: rotate(2deg); }
+  30% { transform: rotate(0deg); }
+  33.333333% { transform: rotate(4deg); }
+  50% { transform: rotate(4deg); }
+  52.083333% { transform: rotate(-9deg); }
+  54.583333% { transform: rotate(5deg); }
+  56.666667% { transform: rotate(0deg); }
+  60.416667% { transform: rotate(10deg); }
+  66.25% { transform: rotate(-10deg); }
+  72.083333% { transform: rotate(10deg); }
+  77.916667% { transform: rotate(-10deg); }
+  82.083333% { transform: rotate(0deg); }
+  85% { transform: rotate(3deg); }
+  90% { transform: rotate(-10deg); }
+  92.916667% { transform: rotate(8deg); }
+  96.25% { transform: rotate(-3deg); }
+  98.75% { transform: rotate(0deg); }
   100% { transform: rotate(0deg); }
 }
-@keyframes kemiri-sway-small {
+@keyframes kemiri-at-work-leaf-small {
   0% { transform: rotate(0deg); }
-  30% { transform: rotate(-3deg); }
-  60% { transform: rotate(3deg); }
+  10% { transform: rotate(0deg); }
+  11.666667% { transform: rotate(-4.2deg); }
+  13.75% { transform: rotate(2.8deg); }
+  20% { transform: rotate(0deg); }
+  21.666667% { transform: rotate(-4.2deg); }
+  23.75% { transform: rotate(2.8deg); }
+  30% { transform: rotate(0deg); }
+  33.333333% { transform: rotate(5.6deg); }
+  50% { transform: rotate(5.6deg); }
+  52.083333% { transform: rotate(-12.6deg); }
+  54.583333% { transform: rotate(7deg); }
+  56.666667% { transform: rotate(0deg); }
+  60.416667% { transform: rotate(14deg); }
+  66.25% { transform: rotate(-14deg); }
+  72.083333% { transform: rotate(14deg); }
+  77.916667% { transform: rotate(-14deg); }
+  82.083333% { transform: rotate(0deg); }
+  85% { transform: rotate(4.2deg); }
+  90% { transform: rotate(-14deg); }
+  92.916667% { transform: rotate(11.2deg); }
+  96.25% { transform: rotate(-4.2deg); }
+  98.75% { transform: rotate(0deg); }
   100% { transform: rotate(0deg); }
 }
-@keyframes kemiri-working-blink {
+@keyframes kemiri-at-work-blink {
   0% { transform: scaleY(1); }
-  91% { transform: scaleY(1); }
-  92.5% { transform: scaleY(.08); }
-  94% { transform: scaleY(1); }
+  52.083333% { transform: scaleY(1); }
+  53.083333% { transform: scaleY(.08); }
+  54.083333% { transform: scaleY(1); }
+  80.416667% { transform: scaleY(1); }
+  81.416667% { transform: scaleY(.08); }
+  82.416667% { transform: scaleY(1); }
   100% { transform: scaleY(1); }
+}
+@keyframes kemiri-at-work-pencil {
+  0% { transform: translate(0px,0px) rotate(0deg); opacity: 0; }
+  32.5% { transform: translate(0px,-40px) rotate(0deg); opacity: 0; }
+  34.166667% { transform: translate(0px,0px) rotate(0deg); opacity: 1; }
+  35.666667% { transform: translate(16px,-24px) rotate(8deg); opacity: 1; }
+  37.166667% { transform: translate(32px,0px) rotate(-5deg); opacity: 1; }
+  38.666667% { transform: translate(48px,-24px) rotate(8deg); opacity: 1; }
+  40.166667% { transform: translate(64px,0px) rotate(-5deg); opacity: 1; }
+  41.666667% { transform: translate(64px,-34px) rotate(0deg); opacity: 1; }
+  43.166667% { transform: translate(0px,0px) rotate(0deg); opacity: 1; }
+  44.666667% { transform: translate(16px,-24px) rotate(8deg); opacity: 1; }
+  46.166667% { transform: translate(32px,0px) rotate(-5deg); opacity: 1; }
+  47.666667% { transform: translate(48px,-24px) rotate(8deg); opacity: 1; }
+  49% { transform: translate(48px,0px) rotate(-5deg); opacity: 1; }
+  50.416667% { transform: translate(0px,-40px) rotate(0deg); opacity: 0; }
+  51.666667% { transform: translate(0px,0px) rotate(0deg); opacity: 0; }
+  100% { transform: translate(0px,0px) rotate(0deg); opacity: 0; }
+}
+@keyframes kemiri-at-work-marks {
+  0% { transform: scaleX(0); }
+  34.166667% { transform: scaleX(0); }
+  40.166667% { transform: scaleX(1); }
+  49% { transform: scaleX(1); }
+  51.666667% { transform: scaleX(0); }
+  100% { transform: scaleX(0); }
+}
+@keyframes kemiri-at-work-marks-fade {
+  0% { opacity: 0; }
+  34.166667% { opacity: 0; }
+  35% { opacity: 1; }
+  49% { opacity: 1; }
+  50.416667% { opacity: 0; }
+  100% { opacity: 0; }
+}
+@keyframes kemiri-at-work-spark-left {
+  0% { transform: scale(0); }
+  87.5% { transform: scale(0); }
+  90.416667% { transform: scale(1); }
+  95.416667% { transform: scale(0); }
+  100% { transform: scale(0); }
+}
+@keyframes kemiri-at-work-spark-right {
+  0% { transform: scale(0); }
+  88.75% { transform: scale(0); }
+  91.666667% { transform: scale(1); }
+  96.666667% { transform: scale(0); }
+  100% { transform: scale(0); }
 }
 @keyframes kemiri-look {
   0% { transform: translate(0px,0px); }
@@ -223,6 +405,13 @@
   88% { transform: translateY(0px) rotate(0deg) scale(1.02,.955); }
   94% { transform: translateY(-5px) rotate(0deg) scale(.99,1.01); }
   100% { transform: translateY(0px) rotate(0deg) scale(1,1); }
+}
+@keyframes kemiri-working-blink {
+  0% { transform: scaleY(1); }
+  91% { transform: scaleY(1); }
+  92.5% { transform: scaleY(.08); }
+  94% { transform: scaleY(1); }
+  100% { transform: scaleY(1); }
 }
 .mascot-motion:is([data-state="working"],[data-state="thinking"],[data-state="sleeping"],[data-state="task-working"],[data-state="task-clarifying"],[data-state="task-answer_needed"],[data-state="task-steps_needed"],[data-state="task-waiting_outside"],[data-state="task-later"])[data-looping="true"] * { animation-delay: var(--mascot-delay, 0ms); }
 .mascot-motion:is([data-state="working"],[data-state="thinking"],[data-state="sleeping"],[data-state="task-working"],[data-state="task-clarifying"],[data-state="task-answer_needed"],[data-state="task-steps_needed"],[data-state="task-waiting_outside"],[data-state="task-later"])[data-looping="false"] * { animation: none !important; }

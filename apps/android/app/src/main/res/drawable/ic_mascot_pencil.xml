@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from assets/brand by bun scripts/generate-brand.ts. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="26dp" android:height="26dp" android:viewportWidth="780" android:viewportHeight="780">
+  <group android:translateX="-122" android:translateY="-115">
+    <path android:pathData="M169 687L249 554Q259 540 275 550L289 560Q300 569 290 585L210 718L165 739Z" android:fillColor="#fba04a"/>
+    <path android:pathData="M169 687L210 718L165 739Z" android:fillColor="#713cc5"/>
+    <path android:pathData="M165 739L181 731L167 719Z" android:fillColor="#26245f"/>
+  </group>
+</vector>

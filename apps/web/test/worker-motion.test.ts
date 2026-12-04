@@ -59,7 +59,7 @@ describe('workerMotionBudget', () => {
 	test('negative per-ID phase stays stable across camera changes and differs among workers', () => {
 		const phases = workers.map(worker => workerMotionDelay(worker.id));
 		expect(new Set(phases).size).toBe(workers.length);
-		expect(phases.every(phase => phase <= 0 && phase > -6000)).toBe(true);
+		expect(phases.every(phase => phase <= 0 && phase > -12000)).toBe(true);
 		for (const zoom of [.2, 1, 2]) for (const worker of workers) {
 			expect(workerMotionBudget(workers, zoom).get(worker.id)?.delayMs).toBe(workerMotionDelay(worker.id));
 		}

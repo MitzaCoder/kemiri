@@ -47,9 +47,10 @@ test('homepage loads only site files, stores nothing and reuses the mascot maste
 	// The privacy page promises no tracking; the only script may not store or send anything.
 	expect(`${home}${script}`).not.toMatch(/localStorage|sessionStorage|indexedDB|document\.cookie|fetch\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource/);
 	expect(await Bun.file(join(root, 'site/privacy/index.html')).text()).not.toContain('<script');
-	// The demo's animated mascots are drawn from the brand's motion master, not a redrawn copy.
+	// The pilot demo reuses the candlenut contours, not the newer working props.
 	const master = await Bun.file(join(root, 'assets/brand/mascot-motion.svg')).text();
-	const shapes = [...master.matchAll(/ d="([^"]+)"/g)].map((match) => match[1]!);
+	const body = master.split('<g class="mascot-pencil">')[0]!;
+	const shapes = [...body.matchAll(/ d="([^"]+)"/g)].map((match) => match[1]!);
 	expect(shapes.length).toBeGreaterThan(5);
 	for (const shape of shapes) expect(home).toContain(` d="${shape}"`);
 	// Without scripts the demo window is hidden and the flow, comparison and install steps still read.

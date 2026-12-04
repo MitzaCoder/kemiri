@@ -1,3 +1,4 @@
+import { taskMascots } from './generated/task-mascot.js';
 import type { BoardQuestion, BoardTask, WorkerSummary } from '@kemiri/protocol';
 
 export type WorkerMotion = 'working' | 'waiting' | 'sleeping' | 'failed' | 'done';
@@ -24,10 +25,10 @@ export type WorkerMotionAllowance = { looping: boolean; still: boolean; delayMs:
 export const maxLoopingWorkers = 12;
 
 /** Stable phase in master loop milliseconds, independent of camera, status and board order. */
-export function workerMotionDelay(id: string): number {
+export function workerMotionDelay(id: string, durationMs: number = taskMascots.working.durationMs): number {
 	let hash = 2166136261;
 	for (const char of id) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
-	return -((hash >>> 0) % 6000);
+	return -((hash >>> 0) % durationMs);
 }
 
 /** Camera code supplies intersection, including the mascot's bounds, not just its centre. */

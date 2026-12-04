@@ -82,7 +82,7 @@ class TaskMascotMotion {
   svg.dataset.looping = String(mode !== 'still');
   svg.toggleAttribute('data-play',mode === 'arrival');
   svg.toggleAttribute('data-arrival',mode === 'arrival');
-  if (mode === 'loop') svg.style.setProperty('--mascot-delay',`${workerMotionDelay(entry.identity)}ms`);
+  if (mode === 'loop' && entry.kind) svg.style.setProperty('--mascot-delay',`${workerMotionDelay(entry.identity,taskMascots[entry.kind].durationMs)}ms`);
   if (mode === 'arrival' && entry.kind) {
    const picture = taskMascots[entry.kind];
    svg.style.setProperty('--mascot-arrival-delay',`${picture.arrivalDelayMs}ms`);

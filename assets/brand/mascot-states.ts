@@ -1,14 +1,42 @@
 import type { BoardTaskState } from '../../packages/protocol/src/board.ts';
 
 // Source coordinates match the logo master. Keyframe fractions are eased per segment.
-export const poseDefaults = { y: 0, scaleX: 1, scaleY: 1, rotation: 0, leaf: 0, eyeX: 1, blink: 1, gazeX: 0, gazeY: 0, mouthX: 1, mouthY: 1, opacity: 1, zOpacity: 0, zTravel: 0, zScale: .6 };
+export const poseDefaults = { y: 0, scaleX: 1, scaleY: 1, rotation: 0, leaf: 0, eyeX: 1, blink: 1, gazeX: 0, gazeY: 0, mouthX: 1, mouthY: 1, opacity: 1, zOpacity: 0, zTravel: 0, zScale: .6, pencilX: 0, pencilY: 0, pencilRotation: 0, pencilOpacity: 0, markScale: 0, markOpacity: 0, sparkLeftScale: 0, sparkRightScale: 0 };
 export type Pose = typeof poseDefaults;
 export type Channel = keyof Pose;
-export type Track = { name: string; ms: number; part: string; channels: Channel[]; frames: number[][]; smallFrames?: number[][] };
-const track = (name: string, ms: number, part: string, channels: Channel[], frames: number[][], smallFrames?: number[][]): Track => ({ name, ms, part, channels, frames, smallFrames });
+export type Track = { name: string; ms: number; part: string; channels: Channel[]; frames: number[][]; smallFrames?: number[][]; easing?: 'linear' };
+const track = (name: string, ms: number, part: string, channels: Channel[], frames: number[][], smallFrames?: number[][], easing?: Track['easing']): Track => ({ name, ms, part, channels, frames, smallFrames, easing });
 const breathe = track('breathe', 3000, 'pose', ['y','scaleX','scaleY'], [[0,0,1,1],[.5,-12,.985,1.02],[1,0,1,1]], [[0,0,1,1],[.5,-7,.985,1.02],[1,0,1,1]]);
 const sway = track('sway', 3000, 'leaf', ['leaf'], [[0,0],[.3,-4.5],[.6,4.5],[1,0]], [[0,0],[.3,-3],[.6,3],[1,0]]);
 const blink = track('working-blink', 6000, 'eye', ['blink'], [[0,1],[.91,1],[.925,.08],[.94,1],[1,1]]);
+// The historical breathing tracks are retained only for the comparison preview.
+export const breathingPreviewTracks = [breathe, sway, blink];
+// All working tracks share a 12 s clock. The base never lifts off the ground.
+const workingDuration = 12000;
+const seconds = (frames: number[][]) => frames.map(([at, ...values]) => [at! / 12, ...values]);
+const workingTrack = (name: string, part: string, channels: Channel[], frames: number[][], smallFrames?: number[][], easing?: Track['easing']) =>
+ track(`at-work-${name}`, workingDuration, part, channels, seconds(frames), smallFrames && seconds(smallFrames), easing);
+const workGaze = [[0,0,0],[.25,-20,20],[1.2,20,20],[1.4,-20,27],[2.4,20,27],[2.6,-20,34],[3.6,20,34],[4,-34,18],[6,-34,18],[6.25,0,-22],[6.8,0,0],[10.45,0,0],[10.8,7,-12],[11.4,7,-12],[11.75,0,0],[12,0,0]];
+const workBody = [[0,0,1,1],[1.2,0,1,1],[1.4,0,1.012,.98],[1.65,0,1,1],[2.4,0,1,1],[2.6,0,1.012,.98],[2.85,0,1,1],[3.6,0,1,1],[4,-3,1,1],[6,-3,1,1],[6.25,0,.99,1.02],[6.8,0,1,1],[7.1,-4,1,1],[7.8,4,1,1],[8.5,-4,1,1],[9.2,4,1,1],[9.8,0,1,1],[10.2,0,1.04,.95],[10.8,0,.97,1.06],[11.4,0,1.02,.985],[11.75,0,1,1],[12,0,1,1]];
+const workLeaf = [[0,0],[1.2,0],[1.4,-3],[1.65,2],[2.4,0],[2.6,-3],[2.85,2],[3.6,0],[4,4],[6,4],[6.25,-9],[6.55,5],[6.8,0],[7.25,10],[7.95,-10],[8.65,10],[9.35,-10],[9.85,0],[10.2,3],[10.8,-10],[11.15,8],[11.55,-3],[11.85,0],[12,0]];
+const workingTracks = [
+ workingTrack('scan','eyes-gaze',['gazeX','gazeY'],workGaze,workGaze.map(([at,x,y])=>[at!,x!*1.2,y!*1.15]),'linear'),
+ workingTrack('body','pose',['rotation','scaleX','scaleY'],workBody,workBody.map(([at,r,x,y])=>[at!,r!*1.25,x!,1+(y!-1)*1.2])),
+ workingTrack('leaf','leaf',['leaf'],workLeaf,workLeaf.map(([at,leaf])=>[at!,leaf!*1.4])),
+ workingTrack('blink','eye',['blink'],[[0,1],[6.25,1],[6.37,.08],[6.49,1],[9.65,1],[9.77,.08],[9.89,1],[12,1]]),
+ workingTrack('pencil','pencil',['pencilX','pencilY','pencilRotation','pencilOpacity'],[[0,0,0,0,0],[3.9,0,-40,0,0],[4.1,0,0,0,1],[4.28,16,-24,8,1],[4.46,32,0,-5,1],[4.64,48,-24,8,1],[4.82,64,0,-5,1],[5,64,-34,0,1],[5.18,0,0,0,1],[5.36,16,-24,8,1],[5.54,32,0,-5,1],[5.72,48,-24,8,1],[5.88,48,0,-5,1],[6.05,0,-40,0,0],[6.2,0,0,0,0],[12,0,0,0,0]]),
+ workingTrack('marks','marks',['markScale'],[[0,0],[4.1,0],[4.82,1],[5.88,1],[6.2,0],[12,0]],undefined,'linear'),
+ workingTrack('marks-fade','marks',['markOpacity'],[[0,0],[4.1,0],[4.2,1],[5.88,1],[6.05,0],[12,0]]),
+ workingTrack('spark-left','spark-left',['sparkLeftScale'],[[0,0],[10.5,0],[10.85,1],[11.45,0],[12,0]]),
+ workingTrack('spark-right','spark-right',['sparkRightScale'],[[0,0],[10.65,0],[11,1],[11.6,0],[12,0]]),
+];
+// Props sit to the left of the body, away from the lower-right state badge.
+export const workingProps = {
+ pencil: { origin: [205,650], path: '<path fill="#fba04a" d="M169 687L249 554Q259 540 275 550L289 560Q300 569 290 585L210 718L165 739Z"/>', detail: '<path fill="#713cc5" d="M169 687L210 718L165 739Z"/><path fill="#26245f" d="M165 739L181 731L167 719Z"/>' },
+ marks: { origin: [165,753], path: '<path fill="#9571df" d="M166 751H289V769H166ZM166 785H257V803H166Z"/>' },
+ 'spark-left': { origin: [260,365], path: '<path fill="#fba04a" d="M260 305L275 350L320 365L275 380L260 425L245 380L200 365L245 350Z"/>' },
+ 'spark-right': { origin: [742,310], path: '<path fill="#fba04a" d="M742 262L754 298L790 310L754 322L742 358L730 322L694 310L730 298Z"/>' },
+} as const;
 const look = track('look', 3500, 'eyes-gaze', ['gazeX','gazeY'], [[0,0,0],[.03,0,0],[.09,-14,0],[.23,-14,0],[.30,0,-13],[.44,0,-13],[.51,14,0],[.65,14,0],[.72,0,0],[1,0,0]]);
 const thinkingBlink = track('thinking-blink', 3500, 'eye', ['blink'], [[0,1],[.85,1],[.885,.08],[.92,1],[1,1]]);
 const twitch = track('twitch', 3500, 'leaf', ['leaf'], [[0,0],[.77,0],[.81,-3],[.85,2],[.89,0],[1,0]]);
@@ -51,7 +79,7 @@ export type MascotState = {
 const sleepingPose = { leaf: 11, blink: .1, mouthX: .55, mouthY: .55, opacity: .72 };
 const failedPose = { rotation: -9, blink: .45, leaf: 17, mouthY: -1 };
 export const mascotStates: Record<BoardTaskState['kind'] | 'later', MascotState> = {
- working: { label: 'Working', face: 'smile', pose: {}, motion: 'loop', tracks: [breathe,sway,blink], rowLoop: true },
+ working: { label: 'Working', face: 'smile', pose: {}, motion: 'loop', tracks: workingTracks, rowLoop: true },
  clarifying: { label: 'Clarifying', face: 'flat', pose: {gazeX:-12,gazeY:-10,mouthX:.6,mouthY:.45}, badge:{shape:'dots',tone:'accent-2'}, motion:'loop', tracks:[offsetTrack(look,'clarifying-look',{gazeX:-12,gazeY:-10}),thinkingBlink], rowLoop:true },
  answer_needed: { label:'Answer needed', face:'round', pose:{rotation:6,leaf:-11,eyeX:1.15,blink:1.15,mouthX:.5,mouthY:.8}, badge:{shape:'question',tone:'warning'}, motion:'loop', tracks:[ask,wave], rowLoop:true },
  steps_needed: { label:'Your steps', face:'smile', pose:{leaf:-8,gazeX:9,gazeY:7}, badge:{shape:'checklist',tone:'warning'}, motion:'loop', tracks:[nod], rowLoop:true },

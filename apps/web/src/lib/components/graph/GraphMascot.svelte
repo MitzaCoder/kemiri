@@ -1,6 +1,6 @@
 <script lang="ts">
 	import '../mascot-motion.css';
-	import { graphMascotSvg, graphMascotViewBox } from '../../generated/graph-mascot.js';
+	import { graphMascotSvg, graphMascotViewBox, graphWorkingProps } from '../../generated/graph-mascot.js';
 	import type { WorkerMotion } from '../../worker-motion.js';
 
 	let {
@@ -20,12 +20,13 @@
 	fill="none" class="mascot-motion graph-mascot" aria-hidden="true"
 	data-state={state === 'waiting' ? 'thinking' : state} data-size={screenSize <= 32 ? 'small' : undefined}
 	data-looping={looping && !reducedMotion && !still} data-motion-still={reducedMotion || still}
-	data-sleep-z={screenSize >= 28} data-play={play && !reducedMotion && !still ? '' : undefined}
+	data-detail={screenSize >= 40} data-sleep-z={screenSize >= 28} data-play={play && !reducedMotion && !still ? '' : undefined}
 	style={`--mascot-delay:${delayMs}ms`}>
 	{#if backgroundJob}
 		<circle cx="512" cy="505" r="365" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-width="18" stroke-dasharray="34 24" />
 	{/if}
 	{@html svg.geometry}
+	{#if state === 'working'}{@html graphWorkingProps}{/if}
 	{#if state === 'sleeping' && screenSize >= 28}
 		<text class="mascot-sleep-z" x="700" y="330" fill="currentColor" font-size="190" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">z</text>
 	{/if}

@@ -62,6 +62,6 @@ class GraphCrewTest {
         assertTrue(graphLoopingWorkers(crew, Float.NaN, true).isEmpty())
         assertTrue(graphLoopingWorkers(crew, 1f, false).isEmpty())
         assertNotEquals(workerMotionPhase("worker:pip"), workerMotionPhase("worker:dot"))
-        assertTrue(workerMotionPhase("worker:pip") in 0L..5999L)
+        assertTrue(workerMotionPhase("worker:pip") in 0L..11999L)
     }
 }
