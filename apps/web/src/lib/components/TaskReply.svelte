@@ -45,15 +45,13 @@
 		models={[]}
 		model={null}
 		thinkingLevel={null}
-		thinkingLevels={[]}
 		showModelPicker={false}
 		draftKey={draftKey(backend.id, projectId, draftId)}
 		draftChannel={draftChannel(backend, projectId, draftId)}
 		disabled={!backend.ready}
 		{compact}
 		placeholder={compact ? `Message ${recipient?.title ?? 'the coordinator'}…` : 'Say something about this task…'}
-		onModelChange={() => {}}
-		onThinkingChange={() => {}}
+		onModelSettingsChange={() => {}}
 		onstop={() => {}}
 		uploadFile={backend.supports('chat-files-v1') ? uploadFile : undefined}
 		onsend={send}

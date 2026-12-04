@@ -125,7 +125,7 @@
 	import type { ProjectThreads } from '#lib/threads.svelte.js';
 	import { backgroundJobCounts } from '@kemiri/protocol';
 	import { isMainThread, shouldSendWorkerDefaults, threadFromAnchor } from '@kemiri/client';
-	import type { MemoryScope, ModelInfo, ThinkingLevel } from '@kemiri/protocol';
+	import type { MemoryScope, ModelInfo, ModelRef, ThinkingLevel } from '@kemiri/protocol';
 
 	/**
 	 * One project's coordinator conversation: the transcript, the composer, the
@@ -442,9 +442,6 @@
 		backend.supports('coordinators') && backend.supports('thread-model-settings'));
 	const chatModel = $derived((isThread ? thread?.model : project?.coordinator.model) ?? null);
 	const chatThinkingLevel = $derived((isThread ? thread?.thinkingLevel : project?.coordinator.thinkingLevel) ?? null);
-	const currentModel = $derived(backend.models.find(model =>
-		model.provider === chatModel?.provider && model.modelId === chatModel?.modelId));
-	const thinkingLevels = $derived<readonly ThinkingLevel[]>(currentModel?.thinkingLevels ?? []);
 
 	const workerList = $derived(workers?.workers ?? []);
 	const outsideWorkerCount = $derived(countWorkersOutsideModels(workerList, project?.workerModels));
@@ -977,29 +974,13 @@
 		}
 	}
 
-	/** Changing the model drops a thinking level the new model does not offer. */
-	async function changeModel(model: ModelInfo): Promise<void> {
+	/** Save both settings in a single request; changing model and effort separately can race. */
+	async function changeModelSettings(model: ModelRef, level: ThinkingLevel | null): Promise<void> {
 		if (project === undefined) return;
-		modelError = undefined;
-		const level = chatThinkingLevel;
-		const keep = level !== null && model.thinkingLevels.includes(level);
-		const modelRef = { provider: model.provider, modelId: model.modelId };
-		if (isThread) return saveThreadModelSettings({ model: modelRef, ...(keep ? {} : { thinkingLevel: null }) });
-		try {
-			await backend.configureProject(projectId, {
-				coordinatorModel: modelRef,
-				...(keep ? {} : { coordinatorThinkingLevel: null }),
-			});
-		} catch (error) {
-			modelError = errorText(error);
-		}
-	}
-
-	async function changeThinkingLevel(level: ThinkingLevel | null): Promise<void> {
-		if (isThread) return saveThreadModelSettings({ thinkingLevel: level });
+		if (isThread) return saveThreadModelSettings({ model, thinkingLevel: level });
 		modelError = undefined;
 		try {
-			await backend.configureProject(projectId, { coordinatorThinkingLevel: level });
+			await backend.configureProject(projectId, { coordinatorModel: model, coordinatorThinkingLevel: level });
 		} catch (error) {
 			modelError = errorText(error);
 		}
@@ -1345,7 +1326,6 @@
 							providers={backend.providers}
 							model={chatModel}
 							thinkingLevel={chatThinkingLevel}
-							{thinkingLevels}
 							workerModels={backend.models}
 							workerProviders={backend.providers}
 							projectWorkerModels={project?.workerModels ?? []}
@@ -1371,8 +1351,7 @@
 									: isThread
 										? 'Message this background job…'
 										: undefined}
-							onModelChange={changeModel}
-							onThinkingChange={changeThinkingLevel}
+							onModelSettingsChange={changeModelSettings}
 							onWorkerModelChange={changeWorkerModel}
 							onWorkerThinkingChange={changeWorkerThinking}
 							uploadFile={backend.supports('chat-files-v1') ? uploadFile : undefined}

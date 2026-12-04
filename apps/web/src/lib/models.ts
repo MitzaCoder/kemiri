@@ -4,7 +4,8 @@
  * project settings page share one search and it can be tested without a
  * component.
  */
-import type { ModelInfo, ModelRef, ProviderInfo } from "@kemiri/protocol";
+import type { ModelInfo, ModelRef, ProviderInfo, ThinkingLevel } from "@kemiri/protocol";
+import { shortenSharedModelName } from "@kemiri/client";
 import type { ComboOption } from "./combobox.ts";
 import { OFFICIAL_AGENT_LABEL, isOfficialAgentModel, providerDisplayName } from "./official-agents.ts";
 
@@ -15,6 +16,19 @@ export function modelKey(model: ModelRef): string {
 
 export function sameModel(left: ModelRef, right: ModelRef): boolean {
 	return left.provider === right.provider && left.modelId === right.modelId;
+}
+
+/** Compact chip name only: use the entire provider catalog, not the filtered picker list. */
+export function shortModelLabel(model: ModelRef | null, models: readonly ModelInfo[], fallback: string): string {
+	if (model === null) return fallback;
+	const current = models.find((entry) => sameModel(entry, model));
+	return current === undefined ? model.modelId : shortenSharedModelName(current.name,
+		models.filter((entry) => entry.provider === current.provider).map((entry) => entry.name));
+}
+
+/** Carry the draft thinking level to another model only when it offers that level. */
+export function thinkingForModel(model: ModelInfo, level: ThinkingLevel | null): ThinkingLevel | null {
+	return level !== null && model.thinkingLevels.includes(level) ? level : null;
 }
 
 /** A provider's display name, or its ID when the backend did not list it. */

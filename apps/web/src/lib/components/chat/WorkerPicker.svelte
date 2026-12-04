@@ -4,7 +4,8 @@
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import ModelSearchList from '#lib/components/ModelSearchList.svelte';
-	import { sameModel } from '#lib/models.js';
+	import { sameModel, shortModelLabel } from '#lib/models.js';
+	import { thinkingLabel } from '#lib/thinking.js';
 	import { OFFICIAL_AGENT_LABEL } from '#lib/official-agents.js';
 	import { projectWorkerModelRows } from '#lib/worker-model-hint.js';
 	import {
@@ -61,6 +62,8 @@
 	const projectRows = $derived(projectWorkerModelRows(projectWorkerModels, models, usesProjectWorkerDefault || usesThreadWorkerDefault ? null : thinkingLevel));
 	const inheritedLabel = $derived(usesThreadWorkerDefault ? 'Project default' : 'Worker default');
 	const label = $derived(current?.name ?? model?.modelId ?? (usesProjectWorkerDefault ? 'No worker model' : inheritedLabel));
+	const shortLabel = $derived(shortModelLabel(model, models, usesProjectWorkerDefault ? 'No worker model' : inheritedLabel));
+	const description = $derived(`Worker model: ${label}; thinking: ${thinkingLabel(thinkingLevel)}`);
 	const defaultSummary = $derived(projectRows.length === 0
 		? 'No project worker models. No backend fallback. Choose a model in Project settings → Workers.'
 		: `Project settings → Workers\n${projectRows.map((row) => `${row.order}. ${row.name} · ${row.provider} · ${row.thinking ?? 'model default'} · ${row.role}`).join('\n')}`);
@@ -74,17 +77,14 @@
 
 <Popover.Root bind:open>
 	<Popover.Trigger
-		class="chip max-w-[min(13rem,100%)] max-sm:w-8 max-sm:shrink-0 max-sm:justify-center max-sm:px-0"
+		class="chip min-w-0 max-w-[min(13rem,100%)] max-sm:min-w-7 max-sm:gap-1 max-sm:px-1.5"
 		{disabled}
-		title={defaultSummary}
-		aria-label="Worker model: {label}"
+		title={`${description}\n${defaultSummary}`}
+		aria-label={description}
 	>
-		<BotIcon class="size-3.5 shrink-0 text-(--accent-2)" />
-		<span class="truncate max-sm:hidden">{label}</span>
-		{#if thinkingLevel !== null}
-			<span class="shrink-0 text-(--chat-fg-subtle) max-sm:hidden">· {thinkingLevel}</span>
-		{/if}
-		<ChevronDownIcon class="size-3 shrink-0 opacity-60 max-sm:hidden" />
+		<BotIcon class="size-3.5 shrink-0 text-(--accent-2)" aria-hidden="true" />
+		<span class="worker-model-name min-w-0 truncate">{shortLabel}</span>
+		<span class="worker-model-name max-sm:hidden"><ChevronDownIcon class="size-3 shrink-0 opacity-60" aria-hidden="true" /></span>
 	</Popover.Trigger>
 
 	<Popover.Content side="top" align="start" class="w-[26rem] max-w-[calc(100vw-1.5rem)] gap-0 p-0">
@@ -179,6 +179,10 @@
 </Popover.Root>
 
 <style>
+	/* Preserve the main model and thinking word when only the worker glyph fits. */
+	@container composer-settings (width < 12rem) {
+		.worker-model-name { display: none; }
+	}
 	.level {
 		padding: 0.25rem 0.625rem;
 		border-radius: 999px;

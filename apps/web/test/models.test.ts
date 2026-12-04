@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { ModelInfo, ProviderInfo } from "@kemiri/protocol";
-import { contextSize, groupModels, modelKey, modelOptions, providerName, sameModel } from "../src/lib/models.ts";
+import { contextSize, groupModels, modelKey, modelOptions, providerName, sameModel, shortModelLabel, thinkingForModel } from "../src/lib/models.ts";
 
 function model(overrides: Partial<ModelInfo> & { provider: string; modelId: string }): ModelInfo {
 	return {
@@ -44,6 +44,25 @@ describe("model names", () => {
 	test("falls back to the provider ID when the backend lists no name", () => {
 		expect(providerName(PROVIDERS, "anthropic")).toBe("Anthropic");
 		expect(providerName(PROVIDERS, "local")).toBe("local");
+	});
+});
+
+describe("composer model settings", () => {
+	test("shortens known model names only against the entire provider catalog", () => {
+		expect(shortModelLabel(MODELS[1]!, MODELS, "Choose a model")).toBe("Sonnet");
+		expect(shortModelLabel(MODELS[0]!, MODELS, "Choose a model")).toBe("GPT-5");
+		expect(shortModelLabel(MODELS[1]!, [...MODELS, model({provider: "anthropic", modelId: "other", name: "Other model"})], "Choose a model")).toBe("Claude Sonnet");
+		expect(shortModelLabel({provider: "anthropic", modelId: "missing"}, MODELS, "Choose a model")).toBe("missing");
+		expect(shortModelLabel(null, MODELS, "Worker default")).toBe("Worker default");
+	});
+
+	test("retains a thinking level when offered, and resets an unsupported one to model default", () => {
+		const opus = model({provider: "anthropic", modelId: "opus", thinkingLevels: ["low", "medium", "high"]});
+		const sonnet = model({provider: "anthropic", modelId: "sonnet", thinkingLevels: ["low", "medium"]});
+		expect(thinkingForModel(opus, "high")).toBe("high");
+		expect(thinkingForModel(sonnet, "high")).toBeNull();
+		expect(thinkingForModel(sonnet, "medium")).toBe("medium");
+		expect(thinkingForModel(sonnet, null)).toBeNull();
 	});
 });
 

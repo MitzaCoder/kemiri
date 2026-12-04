@@ -2808,7 +2808,7 @@ Status: backend, protocol, client and web UI done (milestone 2).
   that saves the choice at once (`workers.defaults.set`) and, on a backend that predates it, still travels with each
   message (`workerModel`/`workerThinkingLevel`). Project settings has a Worker models section for the project's ordered
   default list: models are added from the shared catalog search, reordered, removed or cleared, and every change is
-  saved at once (`projects.configure`). Each row also carries a thinking-level picker (the composer's `EffortPicker`)
+  saved at once (`projects.configure`). Each row also carries a thinking-level picker (`ThinkingSelect`)
   showing the levels the model supports, and choosing one saves the list at once.
 - **Worker default disclosure (T218).** Opening the coordinator composer's worker picker on web (desktop, keyboard or
   touch) or Android shows a compact Project worker models card above the model choices. It preserves project order,
@@ -7606,8 +7606,15 @@ in that conversation. This is a display rule, not the outside-model approval cou
 - The chat follows Jarvis' chat interface (read-only reference:
   a separate reference design): a header with the
   project's name, one orb per turn, thinking blocks, tool cards with diffs and
-  highlighted code, a glass composer with the model and thinking-level
-  pickers, and a scroll-to-bottom button. A resizable right sidebar holds the
+  highlighted code, a glass composer with one borderless main chat model and
+  thinking-level chip, and a scroll-to-bottom button. The web controls stay
+  visible in the same row on phones. The main chip shows the thinking word,
+  and the worker chip names the worker model with a robot glyph (glyph only
+  when the controls run out of space). Both shorten names with the shared
+  provider-prefix rule, keeping full names in their tooltips and pickers.
+  The main chip opens one searchable popover with the picked model's
+  supported thinking levels; Apply saves both fields in one request, and
+  Cancel or Escape discards the edits. A resizable right sidebar holds the
   conversation's context (Info), the project's workers (Workers) and its
   read-only memory (Memory), is a full-screen sheet on a phone, and can
   expand over the chat area; worker

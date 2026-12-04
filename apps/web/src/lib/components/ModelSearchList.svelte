@@ -74,8 +74,10 @@
 		bind:value={query}
 		class="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-(--chat-fg-subtle) focus-visible:outline-none sm:text-sm"
 		{placeholder}
+		aria-label={placeholder}
 		onkeydown={(event) => {
 			if (event.key !== 'Enter') return;
+			event.preventDefault();
 			pickFirst();
 		}}
 	/>
@@ -96,10 +98,11 @@
 				class="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-(--chat-surface-2) {chosen
 					? 'bg-(--chat-surface-2)'
 					: ''}"
+				aria-pressed={selected === undefined ? undefined : chosen}
 				onclick={() => pick(entry)}
 			>
 				<span class="min-w-0 flex-1">
-					<span class="block truncate text-sm font-medium">
+					<span class="block break-words text-sm font-medium" title={entry.name}>
 						{entry.name}{entry.configured ? '' : ' (no credential)'}
 					</span>
 					<span class="block truncate font-mono text-[0.6875rem] text-(--chat-fg-subtle)">{entry.modelId}{isOfficialAgentModel(entry, providers) ? ` · ${OFFICIAL_AGENT_LABEL}` : ''}</span>

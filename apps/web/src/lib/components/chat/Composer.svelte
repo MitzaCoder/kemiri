@@ -11,7 +11,6 @@
 	import { appendReviewDraft, REVIEW_DRAFT_EVENT, type ReviewDraftAppend } from '#lib/artifact-review-draft.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { ModelInfo, ModelRef, ProviderInfo, ThinkingLevel, WorkerModel } from '@kemiri/protocol';
-	import EffortPicker from './EffortPicker.svelte';
 	import ModelPicker from './ModelPicker.svelte';
 	import { hashTrigger, pickerChoices, withoutTrigger, type TaskOption } from '#lib/task-chat.js';
 	import { isEmptyDraft, loadDraft, loadDraftState, saveDraft, saveDraftState, type Draft } from '#lib/drafts.js';
@@ -48,7 +47,6 @@
 		providers = [],
 		model,
 		thinkingLevel,
-		thinkingLevels,
 		workerModels = [],
 		workerProviders = [],
 		projectWorkerModels = [],
@@ -70,8 +68,7 @@
 		disabled = false,
 		placeholder,
 		compact = false,
-		onModelChange,
-		onThinkingChange,
+		onModelSettingsChange,
 		onWorkerModelChange,
 		onWorkerThinkingChange,
 		onsend,
@@ -82,7 +79,6 @@
 		providers?: readonly ProviderInfo[];
 		model: ModelRef | null;
 		thinkingLevel: ThinkingLevel | null;
-		thinkingLevels: readonly ThinkingLevel[];
 		/** The catalog for the worker picker; empty when the backend has no models. */
 		workerModels?: readonly ModelInfo[];
 		workerProviders?: readonly ProviderInfo[];
@@ -119,8 +115,7 @@
 		placeholder?: string;
 		/** Keep attach, input and send together for a narrow task reply. */
 		compact?: boolean;
-		onModelChange: (model: ModelInfo) => void;
-		onThinkingChange: (level: ThinkingLevel | null) => void;
+		onModelSettingsChange: (model: ModelRef, level: ThinkingLevel | null) => void;
 		onWorkerModelChange?: (model: ModelInfo | null) => void;
 		onWorkerThinkingChange?: (level: ThinkingLevel | null) => void;
 		/** Resolves false when the message was not accepted, so the text and images are kept. */
@@ -545,12 +540,11 @@
 	{/if}
 
 	{#if !compact}
-		<!-- One row on phones: the model chip truncates, the thinking and worker chips are icons. -->
+		<!-- One row on phones: names truncate as needed; thinking stays a word. -->
 		<div class="flex items-center gap-1 px-2 pb-2 sm:flex-wrap">
-			<div class="flex min-w-0 items-center gap-1 sm:flex-wrap">
+			<div class="composer-settings flex min-w-0 flex-1 items-center gap-1 sm:flex-wrap">
 				{#if showModelPicker}
-					<ModelPicker {models} {providers} value={model} onchange={onModelChange} disabled={modelPickersDisabled} />
-					<EffortPicker levels={thinkingLevels} value={thinkingLevel} onchange={onThinkingChange} disabled={modelPickersDisabled} />
+					<ModelPicker {models} {providers} value={model} {thinkingLevel} onchange={onModelSettingsChange} disabled={modelPickersDisabled} />
 				{:else if modelNote}
 					<span class="truncate px-2 text-xs text-(--chat-fg-subtle)">{modelNote}</span>
 				{/if}
@@ -651,6 +645,7 @@
 {/snippet}
 
 <style>
+	.composer-settings { container: composer-settings / inline-size; }
 	.composer-compact { border-radius: 1.5rem; box-shadow: none; }
 	.composer-compact-field { position: relative; min-width: 0; flex: 1; }
 	.composer-compact .composer-input-compact {
