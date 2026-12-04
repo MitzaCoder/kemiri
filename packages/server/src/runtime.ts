@@ -1920,6 +1920,7 @@ export class ProjectManager {
 			// Register saved threads before board notices or a resumed turn can reach them.
 			await threads.open();
 			await board.ensureDocument();
+			await board.answers?.repairTitles(message => this.#log(`project ${project.id}: ${message}`));
    // Migrate existing conversations too: old children predate role-specific MCP selection.
    for (const place of coordinators.places()) {
     if (!coordinators.isMain(place.conversationId)) {

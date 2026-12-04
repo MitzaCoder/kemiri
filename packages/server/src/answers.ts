@@ -50,6 +50,78 @@ export function shouldFileAnswer(question: string, reply: string): boolean {
 	return !!text && (reply.trim().length >= 600 || (text.length < 400 && isOwnerQuestion(text)));
 }
 
+// Extract prose, keeping headings as their own paragraphs and remembering the first code line
+// for code-only questions. Quotes and fenced code must never become a prose title.
+function questionTitleParts(question: string): { paragraphs: string[]; firstCodeLine?: string } {
+	const paragraphs: string[] = [];
+	let lines: string[] = [];
+	let fence: string | undefined;
+	let firstCodeLine: string | undefined;
+	const endParagraph = () => {
+		if (lines.length) paragraphs.push(lines.join(" "));
+		lines = [];
+	};
+	for (const raw of question.split(/\r?\n/)) {
+		const line = raw.trim();
+		if (fence) {
+			if (line.startsWith(fence) && new RegExp(`^${fence[0]}{${fence.length},}$`).test(line)) fence = undefined;
+			else if (line && !firstCodeLine) firstCodeLine = line;
+			continue;
+		}
+		const opening = line.match(/^(`{3,}|~{3,})/);
+		if (opening) {
+			endParagraph();
+			fence = opening[1];
+			continue;
+		}
+		if (!line || line.startsWith(">") || /^[-*_\s]+$/.test(line)) {
+			endParagraph();
+			continue;
+		}
+		const heading = /^#+(?:\s|$)/.test(line);
+		const prose = line.replace(/^#+\s*|\s+#+$/g, "")
+			.replace(/^([-*+] |\d+[.)] )/, "")
+			.replace(/!?\[([^\]]+)\]\([^)]*\)/g, "$1")
+			.replace(/[`*_~]/g, "").trim();
+		if (!prose) continue;
+		if (heading) endParagraph();
+		lines.push(prose);
+		if (heading) endParagraph();
+	}
+	endParagraph();
+	return { paragraphs, firstCodeLine };
+}
+
+function hasAnswerTitleProse(title: string): boolean {
+	return questionTitleParts(title).paragraphs.length > 0;
+}
+
+const titleSentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
+const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const titleWords = new Intl.Segmenter(undefined, { granularity: "word" });
+
+function shortenAnswerTitle(title: string): string {
+	const limit = 80;
+	const characters = [...titleGraphemes.segment(title)];
+	if (characters.length <= limit) return title;
+	const cutoff = characters[limit - 1]!.index;
+	let boundary = 0;
+	for (const word of titleWords.segment(title)) {
+		const end = word.index + word.segment.length;
+		if (end > cutoff) break;
+		if (word.isWordLike) boundary = end;
+	}
+	return `${title.slice(0, boundary || cutoff).trimEnd()}…`;
+}
+
+export function answerTitle(question: string): string {
+	const { paragraphs, firstCodeLine } = questionTitleParts(question);
+	const sentences = paragraphs.flatMap(paragraph => [...titleSentences.segment(paragraph)]
+		.map(({ segment }) => segment.trim().replace(/\s+/g, " ")));
+	const sentence = sentences.find(sentence => /[?？؟][”’"')\]]*$/u.test(sentence)) ?? sentences[0];
+	return shortenAnswerTitle(sentence ?? (firstCodeLine ? `Pasted code: ${firstCodeLine}` : "Question"));
+}
+
 export function answerMatchesQuery(query: string | undefined, ...fields: string[]): boolean {
 	const terms = query?.trim().toLowerCase().split(/\s+/).filter(Boolean) ?? [];
 	const text = fields.join("\n").toLowerCase();
@@ -89,6 +161,26 @@ type FileAnswer = { title: string; answerId?: string; related: readonly string[]
 export class AnswerStore {
 	constructor(readonly harness: Harness, readonly coordinator: ConversationId, readonly changed: (id: string, deleted?: true) => void) {}
 
+	/** Repair only titles without prose, once per stored answer. No write on subsequent opens. */
+	async repairTitles(log: (message: string) => void): Promise<void> {
+		const snapshot = await this.harness.snapshot(AnswersDoc, this.coordinator, BACKGROUND_CONTEXT);
+		if (!Object.values(snapshot?.answers ?? {}).some(answer => !hasAnswerTitleProse(answer.title))) return;
+		const repaired = await this.harness.commit(async tx => {
+			const state = await tx.doc(AnswersDoc, this.coordinator);
+			const ids: string[] = [];
+			for (const answer of Object.values(state.answers ?? {})) {
+				if (hasAnswerTitleProse(answer.title)) continue;
+				answer.title = answerTitle(answer.question);
+				ids.push(answer.id);
+			}
+			return ids;
+		}, BACKGROUND_CONTEXT);
+		if (repaired.length) {
+			log(`answers title migration: repaired ${repaired.length} title(s)`);
+			this.changed(repaired[0]!);
+		}
+	}
+
 	async list(query?: string, includeWorking = false): Promise<Answer[]> {
 		const state = await this.harness.snapshot(AnswersDoc, this.coordinator, BACKGROUND_CONTEXT);
 		return Object.values(state?.answers ?? {}).filter(answer => includeWorking || !answer.working).map(normalized)
@@ -115,6 +207,27 @@ export class AnswerStore {
 		}, BACKGROUND_CONTEXT);
 		if (changed) this.changed(id);
 		return answer;
+	}
+
+	/** Apply an exact snapshot of IDs, ignoring duplicates and answers deleted in the meantime. */
+	async setRead(answerIds: readonly string[], read: boolean): Promise<string[]> {
+		const { found, changed } = await this.harness.commit(async tx => {
+			const state = await tx.doc(AnswersDoc, this.coordinator);
+			const found: string[] = [];
+			const changed: string[] = [];
+			for (const id of new Set(answerIds)) {
+				const stored = state.answers?.[id];
+				if (!stored) continue;
+				found.push(id);
+				if ((stored.read ?? false) === read) continue;
+				stored.read = read;
+				changed.push(id);
+			}
+			return { found, changed };
+		}, BACKGROUND_CONTEXT);
+		// Existing clients invalidate the entire catalogue, not just this representative ID.
+		if (changed.length) this.changed(changed[0]!);
+		return found;
 	}
 
 	async delete(id: string): Promise<void> {
@@ -238,11 +351,12 @@ export class AnswerStore {
 			id = `A${nextId}`;
 			state.nextId = nextId + 1;
 		}
+		const preferredTitle = exchange.filedBy === "harness" ? previous?.title ?? title : title;
 		const answer: Answer = {
 			...exchange,
 			...(previous?.working ? { question: previous.question, ...(previous.questionEntryId === undefined ? {} : { questionEntryId: previous.questionEntryId }) } : {}),
 			...(working === undefined ? {} : { working, at: previous?.working ? previous.at : exchange.at }),
-			id, title: exchange.filedBy === "harness" ? previous?.title ?? title : title, read: working !== undefined, pinned: previous?.pinned ?? false,
+			id, title: hasAnswerTitleProse(preferredTitle) ? preferredTitle : answerTitle(exchange.question), read: working !== undefined, pinned: previous?.pinned ?? false,
 			related: [...new Set([...(previous?.related ?? []), ...related])],
 			...(previous?.taskId === undefined ? {} : { taskId: previous.taskId }),
 			exchanges: previous ? previous.working ? previous.exchanges : [exchangeOf(previous), ...previous.exchanges] : [],

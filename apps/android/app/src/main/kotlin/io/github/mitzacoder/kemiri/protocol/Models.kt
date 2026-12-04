@@ -102,6 +102,7 @@ data class AnswerWork(
 data class TaskAnswerQuestion(
     val `taskId`: String,
     val `feedbackId`: String,
+    val `title`: String? = null,
     val `question`: String,
     val `note`: String? = null,
     val `at`: String
@@ -147,6 +148,15 @@ data class AnswersUpdateRequest(
     val `answerId`: String,
     val `pinned`: Boolean? = null,
     val `read`: Boolean? = null
+)
+
+@Serializable
+data class AnswersSetReadRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "answers.setRead",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `answerIds`: List<String>,
+    val `read`: Boolean
 )
 
 @Serializable
@@ -197,6 +207,13 @@ data class AnswersUpdateResponse(
     @kotlinx.serialization.EncodeDefault val `type`: String = "answers.update",
     val `id`: String,
     val `answer`: Answer
+)
+
+@Serializable
+data class AnswersSetReadResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "answers.setRead",
+    val `id`: String,
+    val `answerIds`: List<String>
 )
 
 @Serializable

@@ -7057,15 +7057,25 @@ when, and the question and reply entry IDs for opening the chat.
 
 The end-of-run hook files a fallback with `filedBy: "harness"` only for owner-started turns with a non-empty final
 reply, no successful `add_task` and no filed answer. The owner text must be under 400 characters and question-shaped,
-or the reply must be at least 600 characters. The first line of the ask supplies the title. This uses no model call
-and doesn't look through past turns. The answers and the per-coordinator write marker live in separate version 1
+or the reply must be at least 600 characters. The server derives the title: skip fenced code and quoted lines,
+strip heading and other Markdown marks, prefer the first question sentence (otherwise the first prose sentence),
+and shorten at a word boundary near 80 characters. Code-only input gets “Pasted code” and its first code line.
+A meaningful explicit title from the coordinator or a copied task is kept. On project open, repair fence-only
+or otherwise markup-empty stored titles from their saved question in one logged write; valid titles and all
+other fields stay unchanged. Subsequent opens make no repair write. This uses no model call and doesn't look
+through past turns. The answers and the per-coordinator write marker live in separate version 1
 latest-value documents in the project session, with bounded checkpoint tails. A list, read or no-op edit makes no
 revision. Filing also satisfies the end-of-turn check for reusable details that would otherwise be only in chat.
 
 `answers.list` sorts pinned answers first, newest reply first within each group. Its `query` matches title, question
 and reply text, including older exchanges. `subscribe: true` opts the connection into per-project `answers.changed`
 invalidations, and `subscribe: false` clears that subscription. A client can fetch one with `answers.get`, change
-its pin or read flag with `answers.update`, or delete it. `answers.ask` uses an owner input in the same coordinator
+its pin or read flag with `answers.update`, or delete it. With `answers-bulk-read` on both sides of hello,
+`answers.setRead { answerIds, read }` sets the exact requested IDs in a single transaction. The response returns
+the existing IDs, deduplicated; missing IDs are ignored. Both read and unread clear reply alerts and pending
+notification cards for those IDs, and unread never restores an old notice. A changed batch emits one
+`answers.changed` catalogue invalidation with a representative affected ID, including to older subscribers;
+a no-op emits none. Apps use the returned IDs for Undo and hide bulk read on older backends. `answers.ask` uses an owner input in the same coordinator
 with the answer ID and the original question or a new follow-up. Replies are dated snapshots, not refreshed on a
 schedule. `answers.turnIntoTask` makes a request as the owner and uses the usual `[board]` notice. That action and
 `board add_task` with `fromAnswer` copy the question and answer into the request and record both links atomically.
@@ -7073,7 +7083,8 @@ Deleting the answer does not remove the request or its copied text.
 
 The board keeps its previous document version and adds an optional `fromAnswer` field. Old question tasks stay
 as tasks. With `answers-work-and-tasks` on both sides of hello, `answers.list` also projects question-shaped owner
-feedback into `taskQuestions`, including the latest coordinator note when present. Search matches the question,
+feedback into `taskQuestions`, including an optional server-derived `title` using the same prose rule and the
+latest coordinator note when present. Clients fall back to a first-line title only against older servers. Search matches the question,
 note and task title or ID. The rows open the task and do not affect unread counts. A typed `[task T…]` question
 uses the same feedback path as a task-scoped composer. The fallback and explicit answer action do not make a
 second snapshot of these feedback questions. Already-filed answers are left as they were.

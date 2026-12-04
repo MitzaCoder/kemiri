@@ -289,6 +289,7 @@ export class ClientConnection {
 	#clientSupportsBoardDelta = false;
 	readonly #boardStreams = new Map<string, { board: Board; sequence: number }>();
 	#clientSupportsAnswersWorkAndTasks = false;
+	#clientSupportsAnswersBulkRead = false;
  #clientSupportsTaskWatcher = false;
 	readonly #mcpOwner = crypto.randomUUID();
 	#closed = false;
@@ -1054,11 +1055,13 @@ export class ClientConnection {
 				case "answers.list":
 				case "answers.get":
 				case "answers.update":
+				case "answers.setRead":
 				case "answers.delete":
 				case "answers.ask":
 				case "answers.turnIntoTask":
 				case "answers.copyFromTask": {
-					if (!this.#features.includes("answers") || (request.type === "answers.copyFromTask" && !this.#clientSupportsAnswersWorkAndTasks)) return this.#unknownRequest(request);
+					if (!this.#features.includes("answers") || (request.type === "answers.copyFromTask" && !this.#clientSupportsAnswersWorkAndTasks) ||
+						(request.type === "answers.setRead" && !this.#clientSupportsAnswersBulkRead)) return this.#unknownRequest(request);
 					const { runtime } = await this.#manager.open(request.projectId);
 					if (!this.#authorized(0, request.id)) return;
 					const answers = runtime.board.answers!;
@@ -1088,6 +1091,14 @@ export class ClientConnection {
 							if (request.read === true) void this.#notifications.resolveAlerts(card => card.kind === "reply" &&
 								card.projectId === request.projectId && card.answerId === answer.id);
 							this.#respond({ type: request.type, id: request.id, answer });
+							break;
+						}
+						case "answers.setRead": {
+							const answerIds = await answers.setRead(request.answerIds, request.read);
+							const found = new Set(answerIds);
+							if (found.size) await this.#notifications.resolveAlerts(card => card.kind === "reply" &&
+								card.projectId === request.projectId && card.answerId !== undefined && found.has(card.answerId));
+							this.#respond({ type: request.type, id: request.id, answerIds });
 							break;
 						}
 						case "answers.delete":
@@ -2026,6 +2037,7 @@ export class ClientConnection {
 		this.#clientSupportsAttentionLater = this.#features.includes("attention-later") && request.client?.features?.includes("attention-later") === true;
   this.#clientSupportsRequestAttention = this.#features.includes("request-attention") && request.client?.features?.includes("request-attention") === true;
 		this.#clientSupportsAnswersWorkAndTasks = this.#features.includes("answers-work-and-tasks") && request.client?.features?.includes("answers-work-and-tasks") === true;
+		this.#clientSupportsAnswersBulkRead = this.#features.includes("answers-bulk-read") && request.client?.features?.includes("answers-bulk-read") === true;
 		this.#clientSupportsRequestDigest = this.#features.includes("request-digest") && request.client?.features?.includes("request-digest") === true;
 		this.#clientSupportsBoardDelta = this.#features.includes("board-delta") && request.client?.features?.includes("board-delta") === true;
 		this.#clientSupportsStatusDetails = this.#features.includes("task-status-details") && request.client?.features?.includes("task-status-details") === true;

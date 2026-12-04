@@ -105,7 +105,7 @@ class AnswersTest {
         val oldResponse = wireJson.decodeFromString(AnswersListResponse.serializer(), """{"id":"list","answers":[]}""")
         assertEquals(emptyList<TaskAnswerQuestion>(), oldResponse.toCatalogue(extended = true).taskQuestions)
         val mixed = oldResponse.copy(answers = listOf(answer(), answer("A2").copy(working = AnswerWork("menu-preview"))),
-            taskQuestions = listOf(TaskAnswerQuestion("T5", "F1", "Can I print old cards?", at = answer().at)))
+            taskQuestions = listOf(TaskAnswerQuestion(taskId = "T5", feedbackId = "F1", question = "Can I print old cards?", at = answer().at)))
         assertEquals(listOf(answer()), mixed.toCatalogue(extended = false).answers)
         assertTrue(mixed.toCatalogue(extended = false).taskQuestions.isEmpty())
     }

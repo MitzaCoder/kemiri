@@ -2,9 +2,9 @@ import { expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineDoc } from "@earendil-works/pi-durable";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { HARNESS_FEATURES, type Answer } from "@kemiri/protocol";
+import { HARNESS_FEATURES, LEGACY_HARNESS_FEATURES, type Answer } from "@kemiri/protocol";
 import { BoardDoc, emptyBoardState, type BoardState } from "../src/board.ts";
-import { AnswersDoc, shouldFileAnswer } from "../src/answers.ts";
+import { AnswersDoc, answerTitle, shouldFileAnswer } from "../src/answers.ts";
 import { WorkersDoc, type WorkerRecord } from "../src/workers.ts";
 import { OWNER_CHAT_ENTRY } from "../src/wire.ts";
 import { TestClient, createSetup, errorOf } from "./support.ts";
@@ -12,10 +12,10 @@ import { TestClient, createSetup, errorOf } from "./support.ts";
 const boardCall = (args: Parameters<typeof fauxToolCall>[1]) => fauxAssistantMessage([fauxToolCall("board", args)], { stopReason: "toolUse" });
 const savedDetail = "1. Open the sample settings.\n2. Select the violet profile.\n3. Save the label.";
 
-async function fixture(enabled = true, workAndTasks = enabled, now?: () => number) {
-	const setup = await createSetup({ features: HARNESS_FEATURES.filter(feature => (enabled || feature !== "answers") && (workAndTasks || feature !== "answers-work-and-tasks")), boardEditDebounceMs: 60_000, ...(now ? { now } : {}) });
+async function fixture(enabled = true, workAndTasks = enabled, now?: () => number, bulkRead = enabled, log?: (message: string) => void) {
+	const setup = await createSetup({ features: HARNESS_FEATURES.filter(feature => (enabled || feature !== "answers") && (workAndTasks || feature !== "answers-work-and-tasks") && (bulkRead || feature !== "answers-bulk-read")), ...(log ? { log } : {}), boardEditDebounceMs: 60_000, ...(now ? { now } : {}) });
 	const client = await TestClient.open(setup.server);
-	const hello = await client.request({ type: "hello", protocolVersion: 1, client: { name: "test", version: "0", features: ["answers", "answers-work-and-tasks"] } });
+	const hello = await client.request({ type: "hello", protocolVersion: 1, client: { name: "test", version: "0", features: ["answers", "answers-work-and-tasks", "answers-bulk-read"] } });
 	const added = await client.request({ type: "projects.add", path: setup.projectDir });
 	if (added.type !== "projects.add") throw errorOf(added);
 	const projectId = added.project.id;
@@ -81,7 +81,7 @@ it("files only qualifying owner-started final replies, never a turn that added a
 	const { setup, runtime, submit, idle, list } = await fixture();
 	setup.faux.setResponses([fauxAssistantMessage("The panel remembers the violet profile.")]);
 	await submit("What does the panel remember\nA second line.");
-	expect(await list()).toMatchObject([{ title: "What does the panel remember", filedBy: "harness" }]);
+	expect(await list()).toMatchObject([{ title: "What does the panel remember A second line.", filedBy: "harness" }]);
 
 	setup.faux.setResponses([fauxAssistantMessage("Noted.")]);
 	await submit("Thanks for checking.");
@@ -178,15 +178,15 @@ it("projects and searches owner task questions without filing duplicate answers"
 	setup.faux.setResponses([boardCall({ action: "feedback", id: task.id, feedbackId: "F1", state: "addressed", note: "Choose Print for a fresh card." }), fauxAssistantMessage("Choose Print for a fresh card.")]);
 	await submit("Can I print last season’s recipe cards?", { taskId: task.id });
 	setup.faux.setResponses([fauxAssistantMessage("The older photos stayed in the archive."), fauxAssistantMessage("Noted.")]);
-	await submit(`[task ${task.id}] Where are the older photos?`);
+	await submit(`[task ${task.id}] \`\`\`text\nArchive\n\`\`\`\nWhere are the older photos?`);
 	await submit("Please leave the archive where it is.", { taskId: task.id });
 
 	const all = await request("answers.list");
 	if (all.type !== "answers.list") throw errorOf(all);
 	expect(all.answers).toEqual([]);
 	expect(all.taskQuestions).toHaveLength(2);
-	expect(all.taskQuestions).toContainEqual(expect.objectContaining({ taskId: task.id, feedbackId: "F1", question: "Can I print last season’s recipe cards?", note: "Choose Print for a fresh card." }));
-	expect(all.taskQuestions).toContainEqual(expect.objectContaining({ taskId: task.id, feedbackId: "F2", question: "Where are the older photos?" }));
+	expect(all.taskQuestions).toContainEqual(expect.objectContaining({ taskId: task.id, feedbackId: "F1", title: "Can I print last season’s recipe cards?", question: "Can I print last season’s recipe cards?", note: "Choose Print for a fresh card." }));
+	expect(all.taskQuestions).toContainEqual(expect.objectContaining({ taskId: task.id, feedbackId: "F2", title: "Where are the older photos?", question: "```text\nArchive\n```\nWhere are the older photos?" }));
 	expect(await request("answers.list", { query: "fresh card archive" })).toMatchObject({ answers: [], taskQuestions: [expect.objectContaining({ feedbackId: "F1" })] });
 	expect((await runtime.board.timeline(task.id)).feedback).toHaveLength(3);
 	expect(await runtime.harness.snapshot(AnswersDoc, runtime.conversation.id, BACKGROUND_CONTEXT)).toBeUndefined();
@@ -266,4 +266,97 @@ it("keeps the original Answers behavior when work and tasks are disabled", async
 	expect(await list()).toMatchObject([{ question: "When will the preview be retired?", related: [task.id] }]);
 	expect(await request("answers.list")).not.toHaveProperty("taskQuestions");
 	expect(await request("answers.copyFromTask", { taskId: task.id })).toMatchObject({ type: "error", error: { code: "unknown_request" } });
+});
+
+
+it("derives concise answer titles from prose instead of pasted Markdown", () => {
+	const examples = [
+		["```ts\nconst ready = true;\n```\nWhat does this printer error\nmean, and can we fix it?", "What does this printer error mean, and can we fix it?"],
+		["> Is the archive empty?\n> No.\n\nWhere are the photos?", "Where are the photos?"],
+		["## **Printer status**", "Printer status"],
+		["## Printer status\nThe printer has stopped. Why is it stuck? Can it be fixed?", "Why is it stuck?"],
+		["Setup is complete. The next step is printing.", "Setup is complete."],
+		["Texto de contexto. ¿Dónde están las fotos?", "¿Dónde están las fotos?"],
+		["这是上下文。如何修复这个问题？其他问题？", "如何修复这个问题？"],
+		["~~~ts\nconst ready = true;\n~~~", "Pasted code: const ready = true;"],
+		["```", "Question"],
+	];
+	for (const [question, title] of examples) expect(answerTitle(question!)).toBe(title!);
+	const longQuestion = "Why does the sample archive always make a new copy of each preview when it already has a perfectly good version?";
+	expect(answerTitle(longQuestion)).toBe("Why does the sample archive always make a new copy of each preview when it…");
+	expect(answerTitle(longQuestion).length).toBeLessThanOrEqual(80);
+});
+
+it("repairs only unusable stored titles at project open, once, from the saved question", async () => {
+	const logs: string[] = [];
+	const { setup, runtime, projectId, submit, get } = await fixture(true, true, undefined, true, message => logs.push(message));
+	setup.faux.setResponses([fauxAssistantMessage("Use a narrow guide."), fauxAssistantMessage("The archive is full."), fauxAssistantMessage("Yes.")]);
+	await submit("```text\nE-204\n```\nCan I fix this printer error?");
+	await submit("Where are the photos?");
+	await submit("Is this ready?");
+	expect((await get("A1")).title).toBe("Can I fix this printer error?");
+	await runtime.harness.commit(async tx => {
+		const state = await tx.doc(AnswersDoc, runtime.conversation.id);
+		state.answers!.A1!.title = "```text";
+		state.answers!.A2!.title = " ##  ";
+		state.answers!.A3!.title = "A deliberate title";
+		state.answers!.A1!.pinned = true;
+		state.answers!.A1!.read = true;
+	}, BACKGROUND_CONTEXT);
+	const before = await runtime.harness.snapshot(AnswersDoc, runtime.conversation.id, BACKGROUND_CONTEXT);
+	const expected = JSON.parse(JSON.stringify(before));
+	expected.answers.A1.title = "Can I fix this printer error?";
+	expected.answers.A2.title = "Where are the photos?";
+	for (let restart = 0; restart < 2; restart++) {
+		const server = await setup.restart();
+		const { runtime: reopened } = await server.manager.open(projectId);
+		expect(await reopened.harness.snapshot(AnswersDoc, reopened.conversation.id, BACKGROUND_CONTEXT)).toEqual(expected);
+		expect(logs.filter(message => message.includes("answers title migration:"))).toEqual([expect.stringContaining("repaired 2 title(s)")]);
+	}
+});
+
+it("sets read and unread for an exact ID set, clears only its reply notices, and invalidates once", async () => {
+	const { setup, client, hello, projectId, submit, request, list } = await fixture();
+	expect(hello).toMatchObject({ features: expect.arrayContaining(["answers-bulk-read"]) });
+	expect(LEGACY_HARNESS_FEATURES).not.toContain("answers-bulk-read");
+	const legacy = await TestClient.open(setup.server);
+	try {
+		await legacy.hello();
+		await legacy.request({ type: "answers.list", projectId, subscribe: true });
+		await list({ subscribe: true });
+		setup.faux.setResponses([fauxAssistantMessage("Use blue."), fauxAssistantMessage("Use green."), fauxAssistantMessage("Use red.")]);
+		await submit("Which envelope color is first?");
+		await submit("Which envelope color is second?");
+		await submit("Which envelope color is third?");
+		const replyAlerts = async () => (await setup.server.notifications.recent(0))?.events.flatMap(event =>
+			event.type === "alert" && event.alert.kind === "reply" ? [{ answerId: event.alert.answerId, resolved: event.resolved }] : []) ?? [];
+		for (let attempt = 0; attempt < 100 && (await replyAlerts()).length < 3; attempt++) await Bun.sleep(20);
+		expect(await replyAlerts()).toEqual(["A1", "A2", "A3"].map(answerId => ({ answerId, resolved: false })));
+		await client.waitFor(message => message.type === "answers.changed" && message.answerId === "A3");
+		await legacy.waitFor(message => message.type === "answers.changed" && message.answerId === "A3");
+		const changes = (connection: TestClient) => connection.messages.filter(message => message.type === "answers.changed").length;
+		const before = changes(client);
+		const legacyBefore = changes(legacy);
+		const answerIds = ["A1", "A999", "A2", "A1"];
+		expect(await legacy.request({ type: "answers.setRead", projectId, answerIds, read: true })).toMatchObject({ type: "error", error: { code: "unknown_request" } });
+		expect(await request("answers.setRead", { answerIds, read: true })).toMatchObject({ type: "answers.setRead", answerIds: ["A1", "A2"] });
+		expect(await list()).toMatchObject([{ id: "A3", read: false }, { id: "A2", read: true }, { id: "A1", read: true }]);
+		expect(changes(client)).toBe(before + 1);
+		expect(changes(legacy)).toBe(legacyBefore + 1);
+		expect(await replyAlerts()).toEqual([{ answerId: "A1", resolved: true }, { answerId: "A2", resolved: true }, { answerId: "A3", resolved: false }]);
+		// The undo uses precisely the successful IDs and must not resurrect the reply notices.
+		expect(await request("answers.setRead", { answerIds, read: false })).toMatchObject({ type: "answers.setRead", answerIds: ["A1", "A2"] });
+		expect(await list()).toMatchObject([{ read: false }, { read: false }, { read: false }]);
+		expect(changes(client)).toBe(before + 2);
+		expect(await request("answers.setRead", { answerIds: ["A999"], read: true })).toMatchObject({ type: "answers.setRead", answerIds: [] });
+		expect(await request("answers.setRead", { answerIds: [], read: true })).toMatchObject({ type: "answers.setRead", answerIds: [] });
+		expect(changes(client)).toBe(before + 2);
+		expect(await replyAlerts()).toEqual([{ answerId: "A1", resolved: true }, { answerId: "A2", resolved: true }, { answerId: "A3", resolved: false }]);
+	} finally { legacy.close(); }
+});
+
+it("does not advertise or handle bulk read when the server feature is disabled", async () => {
+	const { hello, request } = await fixture(true, true, undefined, false);
+	expect(hello).not.toMatchObject({ features: expect.arrayContaining(["answers-bulk-read"]) });
+	expect(await request("answers.setRead", { answerIds: ["A1"], read: true })).toMatchObject({ type: "error", error: { code: "unknown_request" } });
 });

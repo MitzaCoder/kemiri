@@ -1,6 +1,6 @@
 import { linkOverviewHistory, OverviewRecordsDoc, recordOverviewStatus, recordOverviewStepsWait, type OverviewRecords } from "./overview-records.ts";
 import { enqueueCoordinatorNotes, type PendingCoordinatorNote } from "./coordinator-notes.ts";
-import { AnswerStore, answerMatchesQuery, isOwnerQuestion, ownerQuestion, shouldFileAnswer, taskDescriptionFromAnswer, type OwnerQuestion } from "./answers.ts";
+import { AnswerStore, answerMatchesQuery, answerTitle, isOwnerQuestion, ownerQuestion, shouldFileAnswer, taskDescriptionFromAnswer, type OwnerQuestion } from "./answers.ts";
 import { finalAnswerText } from "./activity.ts";
 import { DRAIN_CHOICES } from "./usage-drain-investigation.ts";
 import { MAX_BOARD_DELTAS } from "./board-checkpoint-policy.ts";
@@ -3540,7 +3540,7 @@ export class BoardService {
 				if (!isOwnerQuestion(entry.text)) return [];
 				const note = entry.changes.findLast(change => change.by.author === "coordinator" && change.note)?.note;
 				return answerMatchesQuery(query, task.id, task.title, entry.text, note ?? "") ? [{
-					taskId: task.id, feedbackId: entry.id, question: entry.text, at: entry.at, ...(note ? { note } : {}),
+					taskId: task.id, feedbackId: entry.id, title: answerTitle(entry.text), question: entry.text, at: entry.at, ...(note ? { note } : {}),
 				}] : [];
 			});
 		}));
@@ -3615,7 +3615,7 @@ export class BoardService {
 		const coordinatorId = this.threadIdOf(input.conversationId);
 		const question = input.startedBy;
 		const fallback = question !== undefined && !this.isTaskAnswerQuestion(question) && input.reply.trim() && shouldFileAnswer(question.question, input.reply) ? {
-			title: question.question.trim().split(/\r?\n/, 1)[0]!.trim().slice(0, 120),
+			title: answerTitle(question.question),
 			...(question.answerId === undefined ? {} : { answerId: question.answerId }),
 			related: question.taskId === undefined ? [] : [question.taskId],
 			exchange: { question: question.question, questionEntryId: question.questionEntryId, entryId: input.entryId,

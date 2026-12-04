@@ -498,7 +498,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		(feature) =>
 			((feature !== "cache-stats" && feature !== "cache-health" && feature !== "cache-keep-warm" && feature !== "usage-breakdown" && feature !== "recorded-usage" && feature !== "subscription-value" && feature !== "task-usage") ||
 				requestLog !== undefined) &&
-			(feature !== "answers-work-and-tasks" || (options.features ?? HARNESS_FEATURES).includes("answers")) &&
+			((feature !== "answers-work-and-tasks" && feature !== "answers-bulk-read") || (options.features ?? HARNESS_FEATURES).includes("answers")) &&
 			(feature !== "usage-drain" || usageDrain !== undefined) &&
 			(feature !== "terminal" || terminals !== undefined) &&
 			(feature !== "project-files" || projectFiles !== undefined) &&

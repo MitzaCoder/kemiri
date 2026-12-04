@@ -20,6 +20,10 @@ suspend fun HarnessClient.request(value: AnswersUpdateRequest, explicitNulls: Se
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(AnswersUpdateRequest.serializer(), value).jsonObject, explicitNulls), AnswersUpdateResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: AnswersSetReadRequest, explicitNulls: Set<String> = emptySet()): AnswersSetReadResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(AnswersSetReadRequest.serializer(), value).jsonObject, explicitNulls), AnswersSetReadResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: AnswersDeleteRequest, explicitNulls: Set<String> = emptySet()): AnswersDeleteResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(AnswersDeleteRequest.serializer(), value).jsonObject, explicitNulls), AnswersDeleteResponse.serializer()
 )

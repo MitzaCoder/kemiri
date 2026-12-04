@@ -25,6 +25,7 @@ export type AnswerWork = Static<typeof AnswerWorkSchema>;
 export const TaskAnswerQuestionSchema = Type.Object({
 	taskId: Type.String(),
 	feedbackId: Type.String(),
+	title: Type.Optional(Type.String()),
 	question: Type.String(),
 	note: Type.Optional(Type.String()),
 	at: Type.String(),
@@ -56,6 +57,10 @@ export const AnswersUpdateRequestSchema = Type.Object({
 	type: Type.Literal("answers.update"), ...answerRequest,
 	pinned: Type.Optional(Type.Boolean()), read: Type.Optional(Type.Boolean()),
 });
+export const AnswersSetReadRequestSchema = Type.Object({
+	type: Type.Literal("answers.setRead"), ...request,
+	answerIds: Type.Array(AnswerIdSchema), read: Type.Boolean(),
+});
 export const AnswersDeleteRequestSchema = Type.Object({ type: Type.Literal("answers.delete"), ...answerRequest });
 export const AnswersAskRequestSchema = Type.Object({
 	type: Type.Literal("answers.ask"), ...answerRequest,
@@ -80,11 +85,15 @@ export type AnswersCopyFromTaskResponse = Static<typeof AnswersCopyFromTaskRespo
 export const AnswersListResponseSchema = Type.Object({ type: Type.Literal("answers.list"), id: RequestIdSchema, answers: Type.Array(AnswerSchema), taskQuestions: Type.Optional(Type.Array(TaskAnswerQuestionSchema)) });
 export const AnswersGetResponseSchema = Type.Object({ type: Type.Literal("answers.get"), id: RequestIdSchema, answer: AnswerSchema });
 export const AnswersUpdateResponseSchema = Type.Object({ type: Type.Literal("answers.update"), id: RequestIdSchema, answer: AnswerSchema });
+export const AnswersSetReadResponseSchema = Type.Object({
+	type: Type.Literal("answers.setRead"), id: RequestIdSchema,
+	answerIds: Type.Array(AnswerIdSchema, { description: "Existing requested IDs, deduplicated; missing answers are ignored." }),
+});
 export const AnswersDeleteResponseSchema = Type.Object({ type: Type.Literal("answers.delete"), id: RequestIdSchema });
 export const AnswersAskResponseSchema = Type.Object({ type: Type.Literal("answers.ask"), id: RequestIdSchema, coordinatorId: Type.String() });
 export const AnswersTurnIntoTaskResponseSchema = Type.Object({ type: Type.Literal("answers.turnIntoTask"), id: RequestIdSchema, taskId: Type.String() });
 export const AnswersChangedEventSchema = Type.Object({
-	type: Type.Literal("answers.changed"), projectId: ProjectIdSchema, answerId: AnswerIdSchema,
+	type: Type.Literal("answers.changed"), projectId: ProjectIdSchema, answerId: Type.String({ ...AnswerIdSchema, description: "One affected answer; clients invalidate the entire project catalogue." }),
 	deleted: Type.Optional(Type.Literal(true)),
 });
 
@@ -94,6 +103,8 @@ export type AnswersGetRequest = Static<typeof AnswersGetRequestSchema>;
 export type AnswersGetResponse = Static<typeof AnswersGetResponseSchema>;
 export type AnswersUpdateRequest = Static<typeof AnswersUpdateRequestSchema>;
 export type AnswersUpdateResponse = Static<typeof AnswersUpdateResponseSchema>;
+export type AnswersSetReadRequest = Static<typeof AnswersSetReadRequestSchema>;
+export type AnswersSetReadResponse = Static<typeof AnswersSetReadResponseSchema>;
 export type AnswersDeleteRequest = Static<typeof AnswersDeleteRequestSchema>;
 export type AnswersDeleteResponse = Static<typeof AnswersDeleteResponseSchema>;
 export type AnswersAskRequest = Static<typeof AnswersAskRequestSchema>;
