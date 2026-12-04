@@ -17,6 +17,9 @@
 	import CoordinatorMark from './CoordinatorMark.svelte';
 	import TaskActivityLine from './TaskActivityLine.svelte';
 	import TaskPartsProgress from './TaskPartsProgress.svelte';
+	import TaskStateMascot from './TaskStateMascot.svelte';
+	import { taskMascotsPreference } from '#lib/task-mascots-preference.svelte.js';
+	import { overviewMascotKind } from '#lib/mascot-surfaces.js';
 
 	let { snapshot, board, roster, error, taskHref, questionHref, coordinatorHref, oncoordinator }: {
 		snapshot?: Overview; board?: Board;
@@ -29,6 +32,7 @@
 	} = $props();
 
 	const tasks = $derived(new Map(board?.tasks.map(task => [task.id, task])));
+	const mascotKind = $derived(snapshot && overviewMascotKind(snapshot, tasks));
 	const questions = $derived(new Map(board?.questions.filter(question => question.status === 'open').map(question => [question.id, question])));
 	const now = $derived(Math.max($activityMinute, Date.parse(snapshot?.asOf ?? '') || 0));
 	const waiting = $derived(overviewWaitingRows(snapshot?.waiting ?? []));
@@ -52,7 +56,14 @@
 <div class="overview @container/overview min-h-0 flex-1 overflow-y-auto overscroll-contain" data-navigation-scroll="tasks-overview" data-no-task-preview aria-label="Coordinator overview">
 	<div class="overview-page mx-auto w-full max-w-5xl px-4 pt-5 pb-10 @min-[46rem]/overview:px-8 @min-[46rem]/overview:pt-8">
 		{#if snapshot}
-			<p class="opening">{overviewOpeningLine(snapshot.counts, now, snapshot.coordinators?.length)}</p>
+			<div class="opening-row">
+				{#if taskMascotsPreference.enabled && mascotKind}
+					<TaskStateMascot kind={mascotKind} identity={`overview:${snapshot.scope.projectId}:${snapshot.scope.coordinatorId ?? 'all'}`} size={56}>
+						{#snippet fallback()}{/snippet}
+					</TaskStateMascot>
+				{/if}
+				<p class="opening">{overviewOpeningLine(snapshot.counts, now, snapshot.coordinators?.length)}</p>
+			</div>
 			{#if snapshot.coordinators}
 				<section class="summary-panel" aria-label="Project roll-up">
 					<table>
@@ -187,6 +198,8 @@
 
 <style>
 	.overview { background: var(--chat-bg); }
+	.opening-row { display:flex; align-items:center; gap:0.75rem; margin-bottom:1.35rem; }
+	.opening-row .opening { margin:0; min-width:0; }
 	.opening { margin: 0 0 1.35rem; font-size: clamp(1.15rem, 3.3cqi, 1.7rem); line-height: 1.28; font-weight: 650; letter-spacing: -.025em; text-wrap: pretty; }
 	.summary-panel { min-width: 0; border: 1px solid var(--chat-border); border-radius: .85rem; background: var(--chat-surface); }
 	.summary-panel header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .2rem .5rem; padding: .8rem .9rem .7rem; }

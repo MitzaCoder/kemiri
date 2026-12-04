@@ -400,6 +400,19 @@ intersection events, not at each animation frame. No per-row timers except
 finite arrivals. The synthetic `task-mascots-demo.ts` seeds a working request,
 blocked parts, four attention states and a long list for repeatable browser proof.
 
+**Overview and pop-ups (T552).** The web Overview places one 56 px picture beside
+its existing opening sentence. It chooses from the snapshot's in-flight request
+states and waiting items only: current failure, answer, steps, review, clarifying,
+working, then quiet states. Running jobs count as live work; historical failure
+counts and another coordinator's board rows do not raise the picture. An empty
+scope has no picture unless it has completed requests in the reported week.
+The same task mascot visibility budget and switch apply. A single in-app popup
+uses a 24 px still picture for the notification's event kind, in place of the
+severity glyph, while retaining its severity word, border and actions. Grouped
+notifications and hidden message text keep their original presentation; no
+picture reveals a hidden event kind. The `overview-mascots-demo.ts` fixture
+provides the scoped overview and a live question on another project for proof.
+
 `bun scripts/generate-mascot-preview.ts` regenerates the standalone animated SVG
 and self-contained `assets/brand/previews/mascot-animations.html` from the master,
 CSS and local HTML template. Each inline instance gets unique gradient IDs.

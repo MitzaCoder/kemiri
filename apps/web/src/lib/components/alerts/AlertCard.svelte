@@ -7,6 +7,8 @@
 	import { harness } from '#lib/harness.svelte.js';
 	import { notifications } from '#lib/notifications.svelte.js';
 	import { quietPeriod } from '#lib/alert-quiet.js';
+	import TaskStateMascot from '../TaskStateMascot.svelte';
+	import { alertMascotKind } from '#lib/mascot-surfaces.js';
 
 	let { popup, projectName, backendName, sourceLabel, href, onopen, pager }: {
 		popup: AlertPopup; projectName: string; backendName: string; sourceLabel: string; href?: string; onopen: (event: MouseEvent) => void;
@@ -18,6 +20,7 @@
 	const projectId = $derived(popup.members.every(member => member.row.alert.projectId === alert.projectId) ? alert.projectId : null);
 	const menuItemClass = 'flex min-h-11 cursor-pointer items-center rounded-lg px-2.5 text-sm outline-none data-highlighted:bg-(--chat-surface-2)';
 	const rowId = $derived(alertRowId(popup.members[0]!.row));
+	const mascotKind = $derived(!alerts.hideText && popup.kind === 'alert' ? alertMascotKind(alert.kind) : undefined);
 	const levelLabel = $derived({ urgent: 'Urgent', important: 'Important', info: 'Info' }[popup.level]);
 	const LevelIcon = $derived({ urgent: TriangleAlert, important: Diamond, info: Circle }[popup.level]);
 	const projectCount = $derived(new Set(popup.members.flatMap(({ row }) => row.alert.projectId === null ? [] : [JSON.stringify([row.backendId, row.alert.projectId])])).size);
@@ -80,7 +83,10 @@
 >
 	<div class="alert-header">
 		<div class="alert-eyebrow">
-			{#if !alerts.hideText}<span class="alert-level"><LevelIcon size={13} aria-hidden="true" />{levelLabel}</span>{/if}
+			{#if !alerts.hideText}<span class="alert-level">
+				<TaskStateMascot kind={mascotKind} identity={`popup:${rowId}`} size={24} motionAllowed={false} decorative>
+					{#snippet fallback()}<LevelIcon size={13} aria-hidden="true" />{/snippet}
+				</TaskStateMascot>{levelLabel}</span>{/if}
 			{#if popup.kind === 'alert' || alerts.hideText || (popup.kind === 'burst' && sourceLabel !== projectName)}
 				<span class="alert-source" title={sourceLabel}>{sourceLabel}</span>
 			{/if}
