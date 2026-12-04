@@ -15,6 +15,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import io.github.mitzacoder.kemiri.features.chat.appendArtifactReviewDraft
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,6 +42,19 @@ import kotlinx.coroutines.launch
     val threads = projectThreads(context, supported && connection.supports("threads"))?.value?.threads.orEmpty().filterNot { it.archived }
     val choices = remember(workers, threads) { checkoutChoices(workers, threads) }
     val sourcesSupported = connection.supports("code-sources")
+    val factsSupported = connection.supports("code-sources-facts")
+    val board by context.board.view.collectAsStateWithLifecycle()
+    val boardStates = remember(board.tasks) { board.tasks.associate { it.id to (it.state?.kind ?: it.status) } }
+    val fallback = remember(choices, workers, threads, board.tasks) { choices.map { choice ->
+        val worker = workers.firstOrNull { (choice.root as? CodeRootWorker)?.workerId == it.id }
+        val thread = threads.firstOrNull { (choice.root as? CodeRootThread)?.threadId == it.id }
+        val taskId = worker?.taskId ?: thread?.taskId
+        val task = taskId?.let(board::task)
+        CodeSource(choice.root, task?.title ?: worker?.title ?: thread?.title ?: choice.label,
+            when { worker?.status == "running" -> "working"; worker != null -> "finished"; thread != null -> "background"; else -> "project" },
+            taskId = taskId, workerId = worker?.id, threadId = thread?.id, step = task?.report?.now)
+    } }
+    val android = LocalContext.current
     var sourceAttempt by remember { mutableIntStateOf(0) }
     val catalog by produceState<ChangesRead<CodeSourcesListResponse>>(ChangesRead.Loading, project, sourcesSupported, sourceAttempt) {
         if (sourcesSupported) value = fetchChanges { client.request(CodeSourcesListRequest(projectId = project)) }
@@ -87,10 +102,10 @@ import kotlinx.coroutines.launch
     val wrap = LocalCodeViewWrap.current
     val revision = route.root is CodeRootRevision
     val state = when {
-        revision -> if (route.diskRoot != null) "Last commit" else "Read-only revision"
-        source?.uncommitted == 0L -> "Clean"
-        source?.uncommitted != null -> "${source.uncommitted} uncommitted"
-        else -> "Status unknown"
+        revision -> if (route.diskRoot != null) "Without uncommitted edits" else "Commit"
+        source?.uncommitted == 0L -> "No uncommitted edits"
+        source?.uncommitted != null -> "${counted(source.uncommitted, "file")} not committed"
+        else -> "Not checked yet"
     }
     val stateColor = when {
         revision -> Jarvis.colors.fgMuted
@@ -114,7 +129,7 @@ import kotlinx.coroutines.launch
                     }
                     if (supported) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(Modifier.size(7.dp).background(stateColor, CircleShape))
-                        Text("${if (revision) "$state · " else ""}$checkout · ${if (!revision && (source?.uncommitted ?: 0L) > 0L) "Dirty · " else ""}${folder.ifEmpty { "Root" }}", color = Jarvis.colors.fgMuted,
+                        Text("${if (revision) "$state · " else ""}$checkout · ${if (!revision && (source?.uncommitted ?: 0L) > 0L) "Edits · " else ""}${folder.ifEmpty { "Root" }}", color = Jarvis.colors.fgMuted,
                             style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -147,58 +162,69 @@ import kotlinx.coroutines.launch
     }
     if (rootMenu && supported) {
         val details: @Composable () -> Unit = {
-            Text("Path", style = MaterialTheme.typography.labelLarge, color = Jarvis.colors.fgMuted)
             FileBreadcrumb(route.folder, path) { folder ->
                 rootMenu = false
                 if (path != null || folder != route.folder) context.navigate(route.browse(folder))
             }
             if (path != null) Text(listOfNotNull(language, document?.let { fileBytes(it.size) }, "Read-only").joinToString(" · "),
                 color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
-            HorizontalDivider()
         }
-        val selectedActions: @Composable () -> Unit = {
-            val diskRoot = route.diskRoot ?: route.root.takeUnless { it is CodeRootRevision }
-            val commit = source?.commit
-            if (diskRoot != null && (commit != null || revision)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(!revision, { rootMenu = false; if (revision) context.navigate(route.copy(root = diskRoot, diskRoot = null)) }, { Text("On disk now") }, modifier = Modifier.heightIn(min = 48.dp))
-                FilterChip(revision, { rootMenu = false; if (!revision && commit != null) context.navigate(route.copy(root = CodeRootRevision(commit = commit), diskRoot = diskRoot)) }, { Text("Last commit") }, enabled = revision || commit != null, modifier = Modifier.heightIn(min = 48.dp))
+        val diskRoot = route.diskRoot ?: route.root.takeUnless { it is CodeRootRevision }
+        val commit = source?.commit
+        val count = source?.uncommitted ?: 0L
+        val editControl: @Composable () -> Unit = {
+            if (count > 0 && diskRoot != null) {
+                val toggle: (Boolean) -> Unit = { include ->
+                    rootMenu = false
+                    if (include && revision) context.navigate(route.copy(root = diskRoot, diskRoot = null))
+                    else if (!include && !revision && commit != null) context.navigate(route.copy(root = CodeRootRevision(commit = commit), diskRoot = diskRoot))
+                }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Include uncommitted edits", style = MaterialTheme.typography.bodyMedium)
+                        Text("${counted(count, "file")} not committed", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.warning)
+                    }
+                    Switch(checked = !revision, onCheckedChange = toggle, enabled = revision || commit != null,
+                        modifier = Modifier.semantics { contentDescription = "Include uncommitted edits" })
+                }
             }
-            if (!revision && connection.supports(WORKING_CHANGES) && connection.supports(PROJECT_CHANGES)) TextButton({
-                rootMenu = false
-                context.navigate(Destination.WorkingChanges(route.chat, route.root, checkout, route.taskId))
-            }) { Text("Uncommitted changes") }
         }
+        val seeEdits: (() -> Unit)? = if (count > 0 && diskRoot != null && connection.supports(WORKING_CHANGES) && connection.supports(PROJECT_CHANGES)) {
+            {
+                rootMenu = false
+                context.navigate(Destination.WorkingChanges(route.chat, diskRoot, checkout, source?.taskId ?: route.taskId))
+            }
+        } else null
         val choose: (CodeRoot) -> Unit = {
             rootMenu = false
             if (it != (route.diskRoot ?: route.root)) context.navigate(route.switchRoot(it))
         }
-        if (sourcesSupported) CodeSourcePicker(context, catalog, route.diskRoot ?: route.root, { sourceAttempt++ }, { rootMenu = false }, details, selectedActions, choose)
-        else ModalBottomSheet({ rootMenu = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
-                item { details(); Text("Looking at", style = MaterialTheme.typography.labelLarge, color = Jarvis.colors.fgMuted) }
-                items(choices) { choice ->
-                    CheckoutRow(choice.label, if (choice.root == route.root) "Selected" else "Checkout", choice.label) { choose(choice.root) }
-                    if (choice.root == route.root) selectedActions()
+        CodeSourcePicker(context, catalog, route.diskRoot ?: route.root, fallback, factsSupported, sourcesSupported,
+            boardStates, { sourceAttempt++ }, { rootMenu = false }, details, editControl, seeEdits, cleanup = {
+                scope.launch {
+                    val recipient = route.chat.copy(threadId = null, workerId = null, highlight = null)
+                    appendArtifactReviewDraft(android, context, recipient,
+                        "Please check the old Files workspaces and clean up the ones that are no longer needed. Preserve any uncommitted edits or work that never landed on main.", null)
+                    rootMenu = false
+                    context.navigate(recipient)
                 }
-                if (choices.none { it.root == route.root }) item { Text(checkout); selectedActions() }
-            }
-        }
+            }, choose = choose)
+
     }
 }
 
 @Composable private fun FileBreadcrumb(folder: String, path: String?, browse: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text("Folder:", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
         for ((index, crumb) in checkoutBreadcrumb(folder).withIndex()) {
-            if (index > 0) Text("/", color = Jarvis.colors.fgMuted)
-            if (path == null && crumb.second == folder) Text(crumb.first, style = MaterialTheme.typography.titleSmall)
+            val label = if (index == 0) "Top" else crumb.first
+            if (index > 0) LucideGlyph(Lucide.ChevronRight, size = 12.dp, tint = Jarvis.colors.fgMuted)
+            if (path == null && crumb.second == folder) Text(label, style = MaterialTheme.typography.bodySmall)
             else Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                .clickable(role = Role.Button, onClickLabel = "Open folder") { browse(crumb.second) }, contentAlignment = Alignment.CenterStart) {
-                Text(crumb.first, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                .clickable(role = Role.Button, onClickLabel = "Open folder $label") { browse(crumb.second) }, contentAlignment = Alignment.Center) {
+                Text(label, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
             }
-        }
-        if (path != null) {
-            Text("/", color = Jarvis.colors.fgMuted)
-            Text(path.substringAfterLast('/'), style = MaterialTheme.typography.titleSmall)
         }
     }
 }

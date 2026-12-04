@@ -50,11 +50,51 @@ class FilesTest {
         val hash = "a".repeat(40)
         val source = CodeSource(workspace, "Hours page", "working", workerId = "fern", taskId = "T12", step = "Check hours", commit = hash, ahead = 2, behind = 1, uncommitted = 3)
         assertEquals(source, selectedCodeSource(worker, listOf(source)))
-        assertEquals("T12 · Check hours · +2 ahead · 1 behind · 3 uncommitted · aaaaaaaa", sourceFacts(source, null))
+        assertEquals("Working · Check hours", sourceSentence(source, "working", false))
+        assertEquals("3 files not committed", uncommittedSentence(source))
         val revision = Destination.Files(chat, root = CodeRootRevision(commit = hash), diskRoot = workspace).open("src/hours.ts")
         assertEquals(workspace, revision.diskRoot)
         assertNull(revision.switchRoot(project).diskRoot)
         assertEquals(revision, Json.decodeFromString<Destination>(Json.encodeToString<Destination>(revision)))
+    }
+
+    @Test fun `source groups retain old work and use board state only on older backends`() {
+        val source = CodeSource(CodeRootWorkspace(workspaceId = "sample"), "Sample", "finished", taskId = "T1", taskState = "done", landedOnMain = false)
+        assertEquals(SourceGroup.Old, sourceGroup(source, sourceTaskState(source, "review", true)))
+        assertEquals(SourceGroup.Finished, sourceGroup(source, sourceTaskState(source, "review", false)))
+        assertEquals(SourceGroup.Old, sourceGroup(source.copy(taskId = null), null))
+        assertEquals(SourceGroup.Old, sourceGroup(source.copy(landedOnMain = true, uncommitted = 0), "review"))
+        assertEquals(SourceGroup.Working, sourceGroup(source.copy(group = "working"), "review"))
+        assertEquals(SourceGroup.Background, sourceGroup(source.copy(group = "background"), "done"))
+        assertEquals(SourceGroup.Branches, sourceGroup(source.copy(group = "branch"), null))
+        assertEquals(SourceGroup.Project, sourceGroup(source.copy(group = "project"), null))
+        assertTrue(holdsUnlandedWork(source))
+        assertFalse(holdsUnlandedWork(source.copy(landedOnMain = null)))
+        assertTrue(matchesSource(source, "t1"))
+        assertTrue(isCommitQuery("abcd1234"))
+        assertTrue(isCommitQuery("qpxmrv"))
+        assertFalse(isCommitQuery("settings search"))
+    }
+
+    @Test fun `source mascots represent task state and never invent one for an unknown source`() {
+        val source = CodeSource(CodeRootWorkspace(workspaceId = "sample"), "Sample", "finished", taskId = "T1")
+        assertEquals(io.github.mitzacoder.kemiri.ui.components.TaskMascotKind.Review, sourceMascotKind(source, "review"))
+        assertEquals(io.github.mitzacoder.kemiri.ui.components.TaskMascotKind.Working, sourceMascotKind(source.copy(group = "working"), null))
+        assertEquals(io.github.mitzacoder.kemiri.ui.components.TaskMascotKind.Done, sourceMascotKind(source, "done"))
+        assertNull(sourceMascotKind(source, null))
+        assertNull(sourceMascotKind(source.copy(taskId = null), "review"))
+    }
+
+    @Test fun `source sentences avoid misleading raw distance and missing facts`() {
+        val source = CodeSource(CodeRootWorkspace(workspaceId = "sample"), "Sample", "finished", ahead = 2, behind = 19, landedOnMain = false, uncommitted = 1)
+        assertEquals("2 commits not on main yet", comparisonSentence(source, true))
+        assertEquals("1 file not committed", uncommittedSentence(source))
+        assertNull(uncommittedSentence(source.copy(uncommitted = 0)))
+        assertEquals("Work landed on main", comparisonSentence(source.copy(landedOnMain = true), true))
+        assertEquals("Not checked yet", comparisonSentence(source.copy(landedOnMain = null), true))
+        assertEquals("Not checked yet", comparisonSentence(source.copy(ahead = null), false))
+        assertEquals("Same as main", comparisonSentence(source.copy(ahead = 0, behind = 0, landedOnMain = true), true))
+        assertEquals("19 commits behind main", comparisonSentence(source.copy(group = "project", ahead = 0), true))
     }
 
     @Test fun `search keys ignore blank input and keep delayed results scoped to checkout and query`() {

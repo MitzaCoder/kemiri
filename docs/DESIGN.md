@@ -4203,17 +4203,25 @@ retrying an unconfirmed send without creating a second task note.
 On a backend advertising `project-files`, **Files** in the project header or the Changes screen opens
 an Android back-stack destination. A successful chat read also links to its checkout-relative path and
 starting line. A fixed 56 dp header names the file or folder and shows the source, checkout state dot and
-parent folder. Tap the title to open one details sheet with the checkout-relative path (tappable parent
-crumbs aligned with the consistent section headings), file type, size and read-only facts. On
-`code-sources` backends, the **Looking at** list in that
-sheet shows the project, active and finished workspaces, background jobs, branches, and folded leftover
-sources. Each row carries available task/step, ahead/behind, uncommitted and scan-time facts. Refresh
-reads the catalog, and Open a revision resolves a branch, commit or change ID through the backend.
-**On disk now** and **Last commit** on the selected source toggle between a checkout and its pinned
-revision. The selected source also offers **Uncommitted changes** for supported mutable checkouts.
-Folder listings mark changed paths relative to integration and begin with an up-one-folder row except at
-the root. Immutable revisions do not offer working diffs. Older backends show the simple checkout list in
-the same details sheet. The backend remains authoritative about whether a checkout still exists. Each
+parent folder. Tap the title to open the **You are looking at** card with the selected source's title,
+compact task ID chip and task mascot (or state mark when mascots are off), plain comparison sentence and
+a one-line Folder path with tappable crumbs starting at Top.
+Only a source with known uncommitted edits shows their count, the **Include uncommitted edits** switch
+(between disk and pinned commit) and **See the N edits** for supported working diffs. The edit count sits
+with the switch and the actions share a compact row. Details folds away the commit hash, comparison time,
+behind-main count and worker name; **Check again** rereads the catalog.
+On `code-sources` backends the list groups Project, Working now (with its current step), Finished, not on
+main yet, Background jobs, Branches and Old workspaces. Branches and Old workspaces start folded.
+The latter includes done or dropped tasks, taskless copies and clean landed copies, prioritizes copies
+with known unlanded work or edits, and warns rather than offering deletion. **Ask the coordinator to clean up**
+opens the main chat with an unsent draft asking to preserve that work. The filled search field uses
+the Tasks search style, filters every group and opens matching folded groups; an unmatched commit or change ID
+can be resolved through the backend. Row comparisons
+hide behind-main counts for workspaces, respect `landedOnMain` over raw distance, and report missing comparisons
+as Not checked yet. On backends without `code-sources-facts`, the board supplies task state. Backends without
+`code-sources` use the same card and rows with the available checkout choices. Folder listings mark changed
+paths relative to integration and begin with an up-one-folder row except at the root. The backend remains
+authoritative about whether a checkout still exists. Each
 folder is loaded as it opens. The header magnifier replaces the code surface with full-screen **Go to file**,
 with focus and the keyboard up. Searches use `files.find` as text changes; replacing the query cancels the
 previous coroutine and discards its state. An empty query lists up to 50 recent files recorded in DeviceStore,
