@@ -34,6 +34,8 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
     }
     private val mutableProjects = MutableStateFlow<List<ProjectSummary>>(emptyList())
     val projects = mutableProjects.asStateFlow()
+    private val mutableProjectsLoaded = MutableStateFlow(false)
+    internal val projectsLoaded = mutableProjectsLoaded.asStateFlow()
     private val mutableModels = MutableStateFlow<List<ModelInfo>>(emptyList())
     val models = mutableModels.asStateFlow()
     private val mutableModelCatalog = MutableStateFlow<ModelsListResponse?>(null)
@@ -91,6 +93,7 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
         }
         scope.launch {
             client.state.collect { connection ->
+                if (connection.status != ConnectionStatus.Ready) mutableProjectsLoaded.value = false
                 if (connection.status == ConnectionStatus.Ready) {
                     if (connection.supports("user-settings")) runCatching { applyUserSettings(client.request(UserSettingsGetRequest()).settings) }
                     runCatching { refreshProjects() }.onFailure { mutableError.value = it.message }
@@ -113,6 +116,7 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
     }
     suspend fun refreshProjects() {
         mutableProjects.value = client.request(ProjectsListRequest()).projects
+        mutableProjectsLoaded.value = true
         mutableError.value = null
     }
     @Synchronized override fun close() { terminalDeck?.close(); terminalScope?.cancel(); scope.cancel(); client.close() }

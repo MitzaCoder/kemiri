@@ -1,9 +1,13 @@
 package io.github.mitzacoder.kemiri.features.notifications
 
 import android.content.Context
+import io.github.mitzacoder.kemiri.data.wireJson
+import io.github.mitzacoder.kemiri.protocol.NotificationAlert
 import io.github.mitzacoder.kemiri.protocol.NotificationPayload
 import io.github.mitzacoder.kemiri.protocol.NotificationPayloadResolvedItem
+import java.time.Instant
 import java.util.concurrent.TimeUnit
+import kotlinx.serialization.builtins.serializer
 
 private val clearReceiptLifetime = TimeUnit.DAYS.toMillis(1)
 private const val CLEAR_PREFERENCES = "quiet-push-clears"
@@ -16,6 +20,19 @@ internal fun validResolvedTargets(payload: NotificationPayload): List<Notificati
 internal fun matchesResolvedTarget(backendKey: String, target: NotificationPayloadResolvedItem, card: NotificationPayload): Boolean =
     (target.sharedLimitKey != null && target.sharedLimitKey == card.sharedLimitKey) ||
         (backendKey == card.backendKey && target.tag == card.tag && target.at == card.at && target.key == card.key)
+
+/** The push encoder omits keys whose JSON representation exceeds 160 bytes. */
+internal fun NotificationAlert.resolvedTarget() = NotificationPayloadResolvedItem(tag, at,
+    key.takeIf { wireJson.encodeToString(String.serializer(), it).toByteArray().size <= 160 })
+
+internal fun matchesAlertResolution(backendKey: String, targets: List<NotificationPayloadResolvedItem>,
+                                    cutoffs: Map<String, Instant>, card: NotificationPayload): Boolean {
+    if (targets.any { matchesResolvedTarget(backendKey, it, card) }) return true
+    if (targets.any { it.tag == card.tag }) return false
+    // Tags alone cannot distinguish a replacement at exactly the same time; exact targets can.
+    val cutoff = cutoffs[card.tag]
+    return backendKey == card.backendKey && cutoff != null && notificationTime(card.at)?.isBefore(cutoff) == true
+}
 
 private fun clearIdentity(backendKey: String, tag: String, at: String, key: String?): String =
     listOf(backendKey, tag, at, key.orEmpty()).joinToString("\u0000")

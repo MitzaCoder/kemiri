@@ -91,6 +91,7 @@ class NotificationCenter(
                 publishBanners()
             }
             cancelPushCards(context) { payload, _ -> payload.backendKey == key }
+            forgetNeedsYouBackend(context, key, repository.settings.value.backends.map { it.key }.toSet())
             if (repository.settings.value.notifications.relayEnabled) {
                 relay()?.removeBackend(key)
                 scope.launch { runCatching { relay()?.routes?.cleanupBackend() } }
@@ -116,7 +117,15 @@ class NotificationCenter(
         scope.launch {
             repository.sessions.collectLatest { sessions ->
                 mutableStates.update { states -> states.filterKeys { key -> sessions.any { it.config.key == key } } }
-                coroutineScope { sessions.forEach { session -> launch { watch(session) } } }
+                coroutineScope { sessions.forEach { session ->
+                    launch { watch(session) }
+                    launch {
+                        combine(session.projects, session.projectsLoaded) { projects, loaded -> projects.takeIf { loaded } }
+                            .filterNotNull().map(::backendNeedsYouTotal).distinctUntilChanged().collect { count ->
+                                reconcileNeedsYouProjects(context, session.config.key, count, repository.settings.value.backends.map { it.key }.toSet())
+                            }
+                    }
+                } }
             }
         }
     }
@@ -206,16 +215,12 @@ class NotificationCenter(
         }
     }
 
+    internal fun liveNeedsYouCount(key: String): Long? = repository.session(key)?.takeIf {
+        it.projectsLoaded.value && it.client.state.value.status == ConnectionStatus.Ready
+    }?.projects?.value?.let(::backendNeedsYouTotal)
+
     internal fun notificationProjectName(payload: NotificationPayload): String? =
         repository.session(payload.backendKey)?.projects?.value?.firstOrNull { it.id == payload.projectId }?.name
-
-    private fun clearResolvedCards(backendKey: String, resolutions: Map<String, Instant>) {
-        if (resolutions.isEmpty()) return
-        cancelPushCards(context) { payload, _ ->
-            val resolvedAt = resolutions[payload.tag]
-            payload.backendKey == backendKey && resolvedAt != null && notificationTime(payload.at)?.isBefore(resolvedAt) == true
-        }
-    }
 
     private fun postponed(item: InAppAlert): Boolean {
         val projectId = item.alert.projectId ?: return false
@@ -339,7 +344,11 @@ class NotificationCenter(
             }
         }
         val saved = synchronized(alertLock) { cursor(key) }
-        val recent = readRecentAlerts(client, saved?.seq ?: 0)
+        // The bounded history also repairs system cards after a restart or delayed push. A saved
+        // banner cursor must not hide an already-resolved card's exact identity.
+        val recent = readRecentAlerts(client, 0)
+        val recentAlerts = recent.events.filterIsInstance<NotificationRecentEntryAlert>()
+        val openPushAlerts = recentAlerts.filterNot { it.resolved }.associate { it.alert.tag to it.alert.resolvedTarget() }.toMutableMap()
         synchronized(alertLock) {
             if (saved?.epoch != recent.backendEpoch) {
                 alertQueue.retain { it.backendKey != key }
@@ -359,13 +368,14 @@ class NotificationCenter(
                 notificationTime(resolution.at)?.let { at -> resolution.tags.forEach { tag -> put(tag, at) } }
             }
         }
-        clearResolvedCards(key, resolvedAt)
+        clearAlertPushCards(context, key, recentAlerts.filter { it.resolved }.map { it.alert.resolvedTarget() }, resolvedAt)
         for (event in live) synchronized(alertLock) {
             val seen = cursor(key) ?: return@synchronized
             when (event) {
                 is NotificationsAlertEvent -> {
                     val alert = event.alert
                     if (alert.backendEpoch != seen.epoch || alert.seq <= seen.seq) return@synchronized
+                    openPushAlerts[alert.tag] = alert.resolvedTarget()
                     val item = InAppAlert(key, alert)
                     val settings = repository.settings.value
                     val now = System.currentTimeMillis()
@@ -380,7 +390,9 @@ class NotificationCenter(
                 is NotificationsResolvedEvent -> {
                     if (event.backendEpoch != seen.epoch || event.seq <= seen.seq) return@synchronized
                     alertQueue.resolve(key, event.tags.toSet())
-                    notificationTime(event.at)?.let { at -> clearResolvedCards(key, event.tags.associateWith { at }) }
+                    val targets = event.tags.mapNotNull { openPushAlerts.remove(it) }
+                    val cutoffs = notificationTime(event.at)?.let { at -> event.tags.associateWith { at } }.orEmpty()
+                    clearAlertPushCards(context, key, targets, cutoffs)
                     saveCursor(key, AlertCursor(event.backendEpoch, event.seq))
                 }
                 else -> Unit

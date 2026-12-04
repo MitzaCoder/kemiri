@@ -21,6 +21,7 @@ import io.github.mitzacoder.kemiri.data.DeviceStore
 import io.github.mitzacoder.kemiri.data.wireJson
 import io.github.mitzacoder.kemiri.protocol.MAIN_THREAD_ID
 import io.github.mitzacoder.kemiri.protocol.NotificationPayload
+import io.github.mitzacoder.kemiri.protocol.NotificationPayloadResolvedItem
 import java.time.Duration
 import java.time.Instant
 
@@ -30,6 +31,7 @@ const val EXTRA_NOTIFICATION_PAYLOAD = io.github.mitzacoder.kemiri.BuildConfig.N
 
 private const val EXTRA_PUSH_IDENTITY = "kemiri.pushIdentity"
 private const val EXTRA_PUSH_HAS_DETAILS = "kemiri.pushHasDetails"
+private const val EXTRA_BADGE_BASE_SUBTEXT = "kemiri.badgeBaseSubtext"
 private val pushCardsLock = Any()
 private val finishedWorkLifetime = Duration.ofDays(1)
 
@@ -82,9 +84,11 @@ private fun publicNotification(context: Context, channel: String, icon: Int, tit
 suspend fun showPushNotification(context: Context, payload: NotificationPayload, restoringTag: String? = null): Boolean {
     if (payload.kind == "resolved") {
         val targets = validResolvedTargets(payload) ?: return false
+        val configured = DeviceStore(context).load().backends.map { it.key }.toSet()
         synchronized(pushCardsLock) {
             saveResolvedTargets(context, payload.backendKey, targets, System.currentTimeMillis())
             cancelPushCards(context) { card, _ -> targets.any { matchesResolvedTarget(payload.backendKey, it, card) } }
+            applyPushBadgeSnapshot(context, payload, configured)
         }
         return false // A clear is never presented, even if Android grants permission.
     }
@@ -115,6 +119,9 @@ suspend fun showPushNotification(context: Context, payload: NotificationPayload,
     val icon = notificationIcon(payload.kind)
     return synchronized(pushCardsLock) {
         if (pushWasResolved(context, payload, now.toEpochMilli()) || center?.presence?.value?.handlesPush(payload) == true) return@synchronized false
+        val configured = stored.backends.map { it.key }.toSet()
+        val number = applyPushBadgeSnapshot(context, payload, configured)
+        val badgeNumber = number.takeIf { attention.hasNeedsYouNumber() }
         val previous = manager.activeNotifications.firstOrNull { it.tag == cardTag }?.notification
         if (restoringTag != null && (restoringTag != cardTag || previous != null)) return@synchronized false
         val previousRoute = previous?.routingIdentity()
@@ -146,6 +153,12 @@ suspend fun showPushNotification(context: Context, payload: NotificationPayload,
                 extras.putBoolean(EXTRA_PUSH_HAS_DETAILS, showDetails)
                 sharedLimit?.saveComputers(this, computers, showDetails)
                 if (showDetails) addPushActions(context, payload, tap)
+                if (attention.hasNeedsYouNumber()) {
+                    val base = conversation?.projectName ?: text.context
+                    extras.putString(EXTRA_BADGE_BASE_SUBTEXT, base)
+                    badgeNumber?.let { setNumber(it) }
+                    if (showDetails) setSubText(needsYouSubtext(base, badgeNumber))
+                }
             }
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicNotification(context, channel, icon, hiddenNotificationTitle(payload), time))
@@ -172,6 +185,14 @@ suspend fun showPushNotification(context: Context, payload: NotificationPayload,
                     .setContentIntent(notificationTap(context, projectGroup, projectTap))
                     .setGroup(projectGroup).setGroupSummary(true).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
                     .setSilent(true).setOnlyAlertOnce(true)
+                    .apply {
+                        if (attention.hasNeedsYouNumber()) {
+                            badgeNumber?.let { setNumber(it) }
+                            extras.putString(EXTRA_BADGE_BASE_SUBTEXT, title)
+                            extras.putBoolean(EXTRA_PUSH_HAS_DETAILS, showDetails)
+                            if (showDetails) setSubText(needsYouSubtext(title, badgeNumber))
+                        }
+                    }
                     .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                     .setPublicVersion(publicNotification(context, channel, R.drawable.ic_notification, "Project updates", time))
                     .setWhen(time).setShowWhen(true).build()
@@ -181,6 +202,76 @@ suspend fun showPushNotification(context: Context, payload: NotificationPayload,
         } catch (_: SecurityException) {
             false
         }
+    }
+}
+
+/** Keep the number current on cards already in Android's shade without making them alert again. */
+private fun refreshNeedsYouNumbers(context: Context, total: Int?) {
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return
+    val number = total ?: 0
+    for (card in manager.activeNotifications) {
+        val notification = card.notification
+        val channel = NotificationAttention.entries.firstOrNull { it.channelId == notification.channelId } ?: continue
+        if (!channel.hasNeedsYouNumber() || notification.number == number) continue
+        notification.number = number
+        notification.flags = notification.flags or Notification.FLAG_ONLY_ALERT_ONCE
+        if (notification.extras.getBoolean(EXTRA_PUSH_HAS_DETAILS)) {
+            val base = if (notification.extras.containsKey(EXTRA_BADGE_BASE_SUBTEXT)) notification.extras.getString(EXTRA_BADGE_BASE_SUBTEXT)
+                else notification.extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().also { notification.extras.putString(EXTRA_BADGE_BASE_SUBTEXT, it) }
+            notification.extras.putCharSequence(Notification.EXTRA_SUB_TEXT, needsYouSubtext(base, total))
+        }
+        try { manager.notify(card.tag, card.id, notification) } catch (_: SecurityException) { }
+    }
+}
+
+private fun applyPushBadgeSnapshot(context: Context, payload: NotificationPayload, configured: Set<String>): Int? {
+    val store = NeedsYouBadgeStore(context)
+    if (payload.backendKey in configured) {
+        // A foreground catalogue is authoritative. Android can freeze its socket in the background;
+        // a data push then carries the newer server snapshot even if the client still says Ready.
+        val center = (context.applicationContext as? HarnessApplication)?.notificationsIfStarted
+        val live = center?.liveNeedsYouCount(payload.backendKey)
+        if (live != null && (center.presence.value.visible || payload.needsYouTotal == null || payload.needsYouAt == null)) {
+            store.updateFromProjects(payload.backendKey, live)
+        } else {
+            val previous = store.read(payload.backendKey)
+            val snapshot = store.updateFromPush(payload)
+            if (snapshot != previous && snapshot?.count == 0L) cancelPushCards(context) { card, _ -> card.clearedByZeroNeedsYou(payload.backendKey, 0L) }
+        }
+    }
+    return store.total(configured).also { refreshNeedsYouNumbers(context, it) }
+}
+
+internal fun reconcileNeedsYouProjects(context: Context?, backendKey: String, count: Long, configured: Set<String>) {
+    if (context == null || backendKey !in configured) return
+    synchronized(pushCardsLock) {
+        val store = NeedsYouBadgeStore(context)
+        store.updateFromProjects(backendKey, count)
+        if (count == 0L) cancelPushCards(context) { card, _ -> card.clearedByZeroNeedsYou(backendKey, count) }
+        refreshNeedsYouNumbers(context, store.total(configured))
+    }
+}
+
+internal fun forgetNeedsYouBackend(context: Context?, backendKey: String, configured: Set<String>) {
+    if (context == null) return
+    synchronized(pushCardsLock) {
+        val store = NeedsYouBadgeStore(context)
+        store.remove(backendKey)
+        refreshNeedsYouNumbers(context, store.total(configured - backendKey))
+    }
+}
+
+/** Live and replayed resolutions share the push lock and durable exact receipts with quiet FCM clears. */
+internal fun clearAlertPushCards(context: Context?, backendKey: String, targets: List<NotificationPayloadResolvedItem>, cutoffs: Map<String, Instant>) {
+    if (context == null || (targets.isEmpty() && cutoffs.isEmpty())) return
+    synchronized(pushCardsLock) {
+        val receipts = targets.toMutableList()
+        cancelPushCards(context) { card, _ ->
+            matchesAlertResolution(backendKey, targets, cutoffs, card).also { matched ->
+                if (matched && card.backendKey == backendKey) receipts.add(NotificationPayloadResolvedItem(card.tag, card.at, card.key))
+            }
+        }
+        if (receipts.isNotEmpty()) saveResolvedTargets(context, backendKey, receipts.distinct(), System.currentTimeMillis())
     }
 }
 

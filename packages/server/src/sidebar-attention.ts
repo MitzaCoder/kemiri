@@ -1,5 +1,5 @@
 /** Compact summaries from the watches the runtime already owns, not a board watch per client/project. */
-import { ProjectAttentionSchema, type ProjectAttention, type Board, type WorkerSummary, type ThreadSummary, type AttentionFailure, MAIN_THREAD_ID } from "@kemiri/protocol";
+import { ProjectAttentionSchema, type ProjectAttention, type ProjectActivity, type Board, type WorkerSummary, type ThreadSummary, type AttentionFailure, MAIN_THREAD_ID } from "@kemiri/protocol";
 import { Value } from "typebox/value";
 import { join } from "node:path";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
@@ -12,6 +12,14 @@ export const EMPTY_ATTENTION: ProjectAttention = {
 	questionTaskId: null, warningTaskId: null, reviewTaskId: null, failedWorkerTaskId: null, failedThreadId: null,
 	stepsTasks: 0, stepsTaskId: null,
 };
+
+/** The same attention categories as the cross-project sidebar, excluding archived projects. */
+export function projectNeedsYouCount(state: string, archived: boolean | undefined, activity: ProjectActivity | undefined, attention: ProjectAttention | undefined): number {
+	if (archived) return 0;
+	return (attention?.questions ?? activity?.openQuestions ?? 0) + (attention?.warnings ?? 0) +
+		Number(state === "failed") + (attention?.failedCoordinators ?? Number(state !== "failed" && activity?.coordinator === "failed")) +
+		(attention?.failedWorkers ?? 0) + (attention?.failedThreads ?? 0) + (attention?.stepsTasks ?? 0) + (attention?.reviewTasks ?? 0);
+}
 
 export function boardAttention(board: Pick<Board, "questions" | "tasks">, withLater = [...board.tasks, ...board.questions].some(row => row.later !== undefined)): Pick<ProjectAttention, "questions" | "warnings" | "reviewTasks" | "waitingTasks" | "nextReturnAt" | "questionTaskId" | "warningTaskId" | "reviewTaskId" | "stepsTasks" | "stepsTaskId" | "laterItems" | "nextLaterAt"> {
 	const questions = board.questions.filter((question) => !question.postponed && question.status === "open" && question.waitingOn !== "agent" && question.kind !== "warning");

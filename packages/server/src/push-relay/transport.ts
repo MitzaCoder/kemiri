@@ -163,7 +163,8 @@ export class PushRelayTransport {
 			if (input.preferences) {
 				const { kinds, quietHours } = structuredClone(input.preferences);
 				route.device.preferences = { kinds, quietHours, ...normalizeNotificationMutes(input.preferences, this.#now()),
-					...(input.preferences.quietResolutions === true ? { quietResolutions: true } : {}) };
+					...(input.preferences.quietResolutions === true ? { quietResolutions: true } : {}),
+					...(input.preferences.needsYouBadge === true ? { needsYouBadge: true } : {}) };
 			}
 			if (input.resume) {
 				if (route.state === "needs_new_keys" || route.state === "pending")

@@ -146,7 +146,8 @@ export class PushRelayStore {
 		for (const route of state.routes) {
 			const { kinds, quietHours } = route.device.preferences;
 			route.device.preferences = { kinds, quietHours, ...normalizeNotificationMutes(route.device.preferences, now),
-				...(route.device.preferences.quietResolutions === true ? { quietResolutions: true } : {}) };
+				...(route.device.preferences.quietResolutions === true ? { quietResolutions: true } : {}),
+				...(route.device.preferences.needsYouBadge === true ? { needsYouBadge: true } : {}) };
 		}
 		this.#state = state;
 		if (counters !== undefined) {
@@ -268,6 +269,7 @@ export class PushRelayStore {
 			backendMute === undefined ? null : [backendMute.until ?? null],
 		]);
 		if (input.preferences.quietResolutions === true) ordered.push("quietResolutions");
+		if (input.preferences.needsYouBadge === true) ordered.push("needsYouBadge");
 		const fingerprint = relayBase64(new Uint8Array(await crypto.subtle.digest("SHA-256", relayUtf8(JSON.stringify(ordered)))));
 		return await this.transaction(async (draft) => {
 			const previous = draft.receipts[input.operationId];
@@ -297,7 +299,8 @@ export class PushRelayStore {
 				state: "pending", nextSequence: "0",
 				device: { deviceId: answer.deviceId, label: input.label, backendKey: input.backendKey,
 					preferences: { kinds: [...input.preferences.kinds], quietHours: structuredClone(input.preferences.quietHours),
-						...normalizeNotificationMutes(input.preferences, now), ...(input.preferences.quietResolutions === true ? { quietResolutions: true } : {}) }, createdAt: new Date(now).toISOString(),
+						...normalizeNotificationMutes(input.preferences, now), ...(input.preferences.quietResolutions === true ? { quietResolutions: true } : {}),
+						...(input.preferences.needsYouBadge === true ? { needsYouBadge: true } : {}) }, createdAt: new Date(now).toISOString(),
 					transport: "fcm-relay", lastDelivery: null },
 			};
 			// Witness first: a crash before the route write cannot cause a reused sequence/key.

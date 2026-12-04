@@ -767,6 +767,15 @@ export class ThreadService {
 			state.acknowledgedFailures = { ...state.acknowledgedFailures, [match.sourceKey]: failureId };
 		}, BACKGROUND_CONTEXT);
 		this.#changed();
+		// Acknowledging a failure settles the attention item even though its transcript stays failed.
+		// Do not clear a replacement if another run failed while the acknowledgement was committing.
+		if (!(await this.attentionSnapshot()).failures.some(row => row.sourceKey === match.sourceKey)) {
+			const { kind, threadId, workerId } = match.failure;
+			const notificationKind = kind === "worker" ? "worker_failed" : kind === "coordinator" ? "coordinator_failed" : "thread_failed";
+			void this.#options.notifications?.resolveAlerts(alert => alert.projectId === this.project.id &&
+				alert.kind === notificationKind && (alert.threadId ?? MAIN_THREAD_ID) === threadId &&
+				(kind !== "worker" || alert.workerId === workerId));
+		}
 	}
 
 	/** Background threads still at work or waiting (not done, stopped, failed or archived). */

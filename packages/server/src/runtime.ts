@@ -130,7 +130,7 @@ import { WorkerService } from "./workers.ts";
 import { TaskDeployObserver } from "./task-deploys.ts";
 import { TaskChangeObserver, TASK_CHANGES_FILE } from "./task-changes.ts";
 import { LATER_INSTRUCTION } from "./attention-later.ts";
-import { ProjectAttentionStore, boardAttention, EMPTY_ATTENTION } from "./sidebar-attention.ts";
+import { ProjectAttentionStore, boardAttention, EMPTY_ATTENTION, projectNeedsYouCount } from "./sidebar-attention.ts";
 import type { ConversationIdentity, RequestLog } from "./request-log.ts";
 import { join } from "node:path";
 
@@ -564,6 +564,17 @@ export class ProjectManager {
 			this.#log(`project ${projectId}: board checkpoint removed ${result.removedDeltas} deltas and reclaimed ${result.reclaimedBytes} bytes`);
 		}
 		if (result?.vacuumDeferred) this.#log(`project ${projectId}: board disk compaction deferred: ${result.vacuumDeferred}`);
+	}
+
+	/** Read the cached sidebar counts without opening projects or probing repositories for a push. */
+	async needsYouTotal(): Promise<number> {
+		const projects = await this.store.list();
+		const counts = await Promise.all(projects.map(async project => {
+			const entry = this.#runtimes.get(project.id);
+			return projectNeedsYouCount(entry?.state ?? "closed", project.archived,
+				await this.#activityFor(project.id, entry), await this.#attentionStore.read(project.id));
+		}));
+		return counts.reduce((sum, count) => sum + count, 0);
 	}
 
 	async list(): Promise<ProjectSummary[]> {

@@ -263,6 +263,30 @@ describe("sending", () => {
 		expect(mismatch.message).toContain("SENDER_ID_MISMATCH");
 	});
 
+	it("sends badge snapshots only to opted-in Android devices and updates them on quiet clears", async () => {
+		const { google, account, dir } = await googleWithKey();
+		let count = 2;
+		const notifier = new Notifier({ store: new NotificationStore({ dir }), state: new NotificationStateStore({ dir }),
+			vapid: await createVapidKeys(), subject: "https://harness.test", fcm: new FcmSender({ account, endpoint: google.url }),
+			needsYouTotal: async () => count });
+		cleanups.push(async () => { notifier.stop(); await notifier.flush(); });
+		for (const [deviceId, optedIn] of [["new", true], ["old", false]] as const) await notifier.register({
+			deviceId, label: "Pixel", backendKey: "desk", fcmToken: `token-${deviceId}`,
+			preferences: preferences({ quietResolutions: true, ...(optedIn ? { needsYouBadge: true } : {}) }),
+		});
+		await notifier.deliver({ kind: "board_question", title: "Paper or tin?", body: "Choose a box", projectId: "bakery", key: "first" });
+		const forDevice = (deviceId: string, kind: string) => google.messages.find(message =>
+			(message.body.message as { token: string }).token === `token-${deviceId}` && message.payload.kind === kind)?.payload;
+		expect(forDevice("new", "board_question")).toMatchObject({ needsYouTotal: 2, needsYouAt: expect.any(String) });
+		expect(forDevice("old", "board_question")?.needsYouTotal).toBeUndefined();
+		count = 0;
+		notifier.resolveAlerts(card => card.key === "first");
+		for (let i = 0; i < 50 && !forDevice("new", "resolved"); i++) await Bun.sleep(100);
+		await notifier.flush();
+		expect(forDevice("new", "resolved")).toMatchObject({ needsYouTotal: 0, resolved: [{ key: "first" }] });
+		expect(forDevice("old", "resolved")?.needsYouTotal).toBeUndefined();
+	});
+
 	it("filters, dedupes and drops FCM devices exactly like Web Push ones", async () => {
 		const { google, account, dir } = await googleWithKey();
 		const store = new NotificationStore({ dir });

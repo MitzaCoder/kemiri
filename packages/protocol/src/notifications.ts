@@ -124,6 +124,7 @@ export const NotificationPreferencesSchema = Type.Object({
 	projectMutes: Type.Optional(Type.Array(NotificationProjectMuteSchema)),
 	backendMute: Type.Optional(NotificationMuteSchema),
 	quietResolutions: Type.Optional(Type.Boolean({ description: "The device can handle a clear without showing a notification." })),
+	needsYouBadge: Type.Optional(Type.Boolean({ description: "The Android device consumes Needs you count snapshots in pushes." })),
 });
 export type NotificationPreferences = Static<typeof NotificationPreferencesSchema>;
 
@@ -289,6 +290,8 @@ export const NotificationPayloadSchema = Type.Object({
 	expiresAt: Type.Optional(Type.String({ description: "ISO 8601 deadline when the event has a known expiry." })),
 	sharedLimitKey: Type.Optional(Type.String({ description: "Opaque identity for one kind of notice about the same verified subscription window." })),
 	resolved: Type.Optional(Type.Array(NotificationResolvedTargetSchema, { minItems: 1, maxItems: RESOLVED_PUSH_TARGET_LIMIT })),
+	needsYouTotal: Type.Optional(Type.Integer({ minimum: 0, description: "This backend’s Needs you count at delivery, not the number of unread pushes." })),
+	needsYouAt: Type.Optional(Type.String({ description: "Server time when needsYouTotal was read; older snapshots cannot replace newer ones." })),
 });
 export type NotificationPayload = Static<typeof NotificationPayloadSchema>;
 

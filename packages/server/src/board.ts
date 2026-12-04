@@ -4214,6 +4214,10 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
      return question === undefined || question.revision > revision ||
       (question.revision === revision && (question.status !== "open" || question.waitingOn === "agent"));
     }
+    if ((alert.kind === "worker_failed" || alert.kind === "thread_failed") && alert.taskId != null) {
+     const task = state.tasks.find(row => row.id === alert.taskId);
+     return task === undefined || isSettled(task);
+    }
     if (alert.kind === "task_review" || alert.kind === "task_steps") {
      const task = state.tasks.find(row => row.id === alert.taskId);
      return task === undefined || (task.revision >= (alert.taskRevision ?? 0) &&

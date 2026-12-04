@@ -8577,7 +8577,8 @@ connection that interacted within 30 minutes gets `sound: true`. This selects a 
   Use the receiving client's configured backend key for links; the alert's backend key is the server identity.
 - **Resolved:** `notifications.resolved { tags, seq, backendEpoch, at }` closes alerts on question settlement or
   replacement, leaving task review, clearing manual steps or closing their task, worker retry or forget,
-  a thread or coordinator recovering, and a successful deploy after a deploy problem in the same scope.
+  a thread or coordinator recovering, acknowledgement of a specific failure, closing a failed worker or job's task,
+  and a successful deploy after a deploy problem in the same scope.
   A new alert under the same tag is still open. The same settlement clears accepted pushes on capable devices.
   Separately, a client that advertises `in-app-alerts` can send `notifications.interaction` with `readChat` on a
   backend that offers `notification-resolved-push`. Its project, coordinator and last read entry scope the replies
@@ -8838,6 +8839,26 @@ For a known provider account and reset, backends sharing the same VAPID key send
 account label. Android updates one card silently as more computers report the same limit, and receipts live until the
 reset so a dismissed card does not return. Unknown accounts and local drain interventions stay separate.
 
+**Android launcher badge (T551).** Needs you and Problems cards carry the last
+known cross-backend Needs you total in Android's `Notification.number` via
+`setNumber`. Capable launchers may show that number; Pixel uses a dot. The
+normal private card's subtext displays the count when message details are on.
+Channels, badge settings, notification permission and public lock-screen
+versions are unchanged. The count comes from project attention summaries (the
+web sidebar's categories), not from the number of delivered cards. Archived
+projects and quiet waiting/working states contribute nothing. The app caches
+one count per configured backend, updates it from the live project catalogue,
+and silently updates existing cards. With no connected catalogue, a newer
+count snapshot from an opted-in push or quiet clear updates that cache without
+opening sockets. The `notification-needs-you-badge` feature gates the optional
+`needsYouBadge` registration preference and `needsYouTotal` / `needsYouAt`
+push fields; older clients and backends continue to use their existing cards.
+A never-seen backend has no known count. A disconnected backend's count can
+only be as fresh as its last received snapshot. At zero, counted board and
+failure cards for that backend and their empty summaries are removed; unrelated
+login/test, device and infrastructure problems are still legitimate notices.
+Android's launcher owns badge display and may aggregate numbers differently.
+
 Android opts in to `quietResolutions` on capable backends. The backend keeps only accepted card identities per device
 for seven days, and batches settled identities once per second in short-lived `resolved` pushes. A batch lists up to
 16 targets with a combined 1,250-byte target budget. Targets carry the original tag, timestamp and event key, not the
@@ -8855,7 +8876,10 @@ without calling `showNotification` if a compatible subscription receives one.
 `NotificationCenter` watches `in-app-alerts` on each connected backend. It reads `notifications.recent` on reconnect and
 persists an epoch and cursor per configured backend. A new epoch or first connection only starts the cursor. Up to
 three recent unresolved, eligible alerts replay as banners; a larger or older backlog is grouped into one summary.
-Replay has no sound grant. Live updates replace by tag; resolution removes the affected alerts. Four pending alerts
+Replay has no sound grant. Live updates replace by tag; resolution removes the affected alerts. Android reads
+all bounded recent history to repair OS cards independently of the banner cursor. Resolved alert identities
+and live tag resolutions share the push lock and exact durable receipts with quiet clear pushes. A same-time
+replacement with a different event key survives an older resolution. Four pending alerts
 from a project within five seconds group into one banner. `notifications.shown` acknowledges the keys only after the
 banner reaches the focused foreground window. A later interaction can then retire the held push.
 

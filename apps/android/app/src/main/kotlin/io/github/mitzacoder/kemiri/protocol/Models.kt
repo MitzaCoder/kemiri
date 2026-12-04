@@ -5217,7 +5217,8 @@ data class NotificationPreferences(
     val `quietHours`: NotificationPreferencesQuietHours?,
     val `projectMutes`: List<NotificationProjectMute>? = null,
     val `backendMute`: NotificationMute? = null,
-    val `quietResolutions`: Boolean? = null
+    val `quietResolutions`: Boolean? = null,
+    val `needsYouBadge`: Boolean? = null
 )
 
 @Serializable
@@ -5291,7 +5292,9 @@ data class NotificationPayload(
     val `laterAllowed`: Boolean? = null,
     val `expiresAt`: String? = null,
     val `sharedLimitKey`: String? = null,
-    val `resolved`: List<NotificationPayloadResolvedItem>? = null
+    val `resolved`: List<NotificationPayloadResolvedItem>? = null,
+    val `needsYouTotal`: Long? = null,
+    val `needsYouAt`: String? = null
 )
 
 @Serializable
@@ -5499,6 +5502,8 @@ data class NotificationAlert(
     val `expiresAt`: String? = null,
     val `sharedLimitKey`: String? = null,
     val `resolved`: List<NotificationPayloadResolvedItem>? = null,
+    val `needsYouTotal`: Long? = null,
+    val `needsYouAt`: String? = null,
     val `seq`: Long,
     val `backendEpoch`: String,
     val `questionId`: String? = null,

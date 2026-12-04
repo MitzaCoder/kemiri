@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Board, WorkerSummary, ProjectAttention, ThreadSummary } from "@kemiri/protocol";
-import { actionableFailures, boardAttention, failureAttentionRows, projectFailureAttention, EMPTY_ATTENTION, ProjectAttentionStore } from "../src/sidebar-attention.ts";
+import { actionableFailures, boardAttention, failureAttentionRows, projectFailureAttention, projectNeedsYouCount, EMPTY_ATTENTION, ProjectAttentionStore } from "../src/sidebar-attention.ts";
 import { createSetup, TestClient, type TestSetup } from "./support.ts";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -13,6 +13,14 @@ import { readStoredAttention } from "../src/sidebar-attention-migration.ts";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
+
+test("launcher total counts the sidebar categories, not active or quiet work", () => {
+	const attention = { ...EMPTY_ATTENTION, questions: 2, warnings: 1, stepsTasks: 3, reviewTasks: 4,
+		failedWorkers: 2, failedThreads: 1, failedCoordinators: 1, waitingTasks: 20, runningWorkers: 10, laterItems: 5 };
+	expect(projectNeedsYouCount("open", false, undefined, attention)).toBe(14);
+	expect(projectNeedsYouCount("failed", false, undefined, attention)).toBe(15);
+	expect(projectNeedsYouCount("failed", true, undefined, attention)).toBe(0);
+});
 
 test("questions and warnings are separate; only review and dated waits count", () => {
 	const summary = boardAttention({
@@ -178,9 +186,15 @@ test("closed work drops out of both live counts and the rebuilt cache; dismissin
 		}
 	}, BACKGROUND_CONTEXT);
 	await waitAttention(client, id, attention => attention.failedWorkers === 2);
+	for (const [workerId, taskId] of [["print", task.id], ["check-labels", null]] as const) await test.server.notifications.deliver({
+		kind: "worker_failed", title: "Synthetic failure", body: "Check the sample", projectId: id, workerId,
+		alertTaskId: taskId, key: `failure:${workerId}`,
+	});
 	const close = await client.request({ type: "board.task.save", projectId: id, taskId: task.id, expectedRevision: task.revision, task: { ...taskInput, status: "done" } });
 	expect(close.type).toBe("board.task.save");
 	await waitAttention(client, id, attention => attention.failedWorkers === 1);
+	expect((await test.server.notifications.recent(0))?.events).toContainEqual(expect.objectContaining({ type: "alert", resolved: true, alert: expect.objectContaining({ key: "failure:print" }) }));
+	expect((await test.server.notifications.recent(0))?.events).toContainEqual(expect.objectContaining({ type: "alert", resolved: false, alert: expect.objectContaining({ key: "failure:check-labels" }) }));
 	const list = await client.request({ type: "threads.list", projectId: id });
 	if (list.type !== "threads.list") throw Error(JSON.stringify(list));
 	const main = list.threads.find(thread => thread.main)!;
@@ -189,6 +203,7 @@ test("closed work drops out of both live counts and the rebuilt cache; dismissin
 	const dismiss = await client.request({ type: "threads.acknowledgeFailure", projectId: id, failureId: main.attentionFailures![0]!.id });
 	expect(dismiss.type).toBe("threads.acknowledgeFailure");
 	await waitAttention(client, id, attention => attention.failedWorkers === 0);
+	expect((await test.server.notifications.recent(0))?.events).toContainEqual(expect.objectContaining({ type: "alert", resolved: true, alert: expect.objectContaining({ key: "failure:check-labels" }) }));
 	expect(await client.request({ type: "threads.list", projectId: id })).toMatchObject({ threads: [{ attention: { failed: 0 }, attentionFailures: [] }] });
 	expect(await client.request({ type: "workers.list", projectId: id })).toMatchObject({ workers: [
 		{ id: "check-labels", status: "failed" }, { id: "print", status: "failed" },
@@ -214,6 +229,7 @@ test("acknowledging General's failed reply clears attention without changing its
 	const failed = list.threads[0]?.attentionFailures?.[0];
 	expect(failed).toMatchObject({ kind: "coordinator", threadId: "main" });
 	await client.request({ type: "threads.acknowledgeFailure", projectId: id, failureId: failed!.id });
+	expect((await test.server.notifications.recent(0))?.events).toContainEqual(expect.objectContaining({ type: "alert", resolved: true, alert: expect.objectContaining({ kind: "coordinator_failed" }) }));
 	expect(await client.request({ type: "threads.list", projectId: id })).toMatchObject({
 		threads: [{ status: "failed", attention: { failed: 0 }, attentionFailures: [] }],
 	});

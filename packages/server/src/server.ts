@@ -567,6 +567,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		...(relay ? { relay } : {}),
 		computerName: computerHostname().split(".")[0] ?? "",
 		projectName: async projectId => (await store.load(projectId).catch(() => undefined))?.name,
+		...(features.includes("notification-needs-you-badge") ? { needsYouTotal: () => manager.needsYouTotal() } : {}),
 		sessionActive: (sessionId) => auth.active(sessionId),
 		store: notificationStore,
 		state: notificationState,

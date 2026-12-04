@@ -288,7 +288,7 @@ function parsePreferences(raw: unknown, now: number): NotificationPreferences | 
 	} else if (quiet !== null && quiet !== undefined) {
 		return undefined;
 	}
-	return { kinds, quietHours, ...normalizeNotificationMutes(raw, now), ...(raw.quietResolutions === true ? { quietResolutions: true } : {}) };
+	return { kinds, quietHours, ...normalizeNotificationMutes(raw, now), ...(raw.quietResolutions === true ? { quietResolutions: true } : {}), ...(raw.needsYouBadge === true ? { needsYouBadge: true } : {}) };
 }
 
 /** A device read back from `devices.json`; anything that does not validate is dropped, like a stored schedule. */
@@ -440,6 +440,7 @@ export class NotificationStore {
 			preferences: {
 				kinds: [...input.preferences.kinds],
 				...(input.preferences.quietResolutions === true ? { quietResolutions: true } : {}),
+				...(input.preferences.needsYouBadge === true ? { needsYouBadge: true } : {}),
 				...normalizeNotificationMutes(input.preferences, now),
 				quietHours:
 					input.preferences.quietHours === null
@@ -1442,6 +1443,7 @@ type InAppAlerts = {
 export type NotifierOptions = {
 	computerName?: string;
 	projectName?: (projectId: string) => Promise<string | undefined>;
+	needsYouTotal?: () => Promise<number>;
 	inAppAlerts?: InAppAlerts;
 	relay?: PushRelayTransport;
 	sessionActive?: (sessionId: string) => boolean;
@@ -1486,6 +1488,7 @@ export class Notifier {
 	readonly #store: NotificationStore;
 	readonly #computerName: string | undefined;
 	readonly #projectName: NotifierOptions["projectName"];
+	readonly #needsYouTotal: NotifierOptions["needsYouTotal"];
 	readonly #sessionActive: ((sessionId: string) => boolean) | undefined;
 	readonly #state: NotificationStateStore;
 	readonly #inAppAlerts: InAppAlerts | undefined;
@@ -1515,6 +1518,7 @@ export class Notifier {
 		this.#store = options.store;
 		this.#computerName = options.computerName;
 		this.#projectName = options.projectName;
+		this.#needsYouTotal = options.needsYouTotal;
 		this.#state = options.state;
 		this.#inAppAlerts = options.inAppAlerts;
 		this.#vapid = options.vapid;
@@ -1735,18 +1739,19 @@ export class Notifier {
 		const active = card ? { card, handled: false } : undefined;
 		if (active) this.#deliveringCards.add(active);
 		try {
+			const badge = relayDevices.some(device => device.preferences.needsYouBadge) || this.#store.list().some(device => device.fcmToken !== undefined && device.preferences.needsYouBadge) ? await this.#badgeSnapshot() : {};
 			for (const device of this.#store.list()) {
 				if (active?.handled) break;
 				if (device.sessionId && this.relay?.store.selected(device.sessionId)) continue;
 				if (notificationBlocked(device, event, { at }) !== undefined) continue;
-				const result = await this.#push(device, event, atIso);
+				const result = await this.#push(device, event, atIso, badge);
 				deliveries.push(result);
 				if (result.ok && card && device.preferences.quietResolutions) this.#rememberPush(device.deviceId, card, active?.handled === true);
 			}
 			for (const device of relayDevices) {
 				if (active?.handled) break;
 				if (notificationBlocked(device, event, { at }) !== undefined) continue;
-				deliveries.push(await this.relay!.send(device.deviceId, notificationPayload(device, event, atIso, this.#computerName),
+				deliveries.push(await this.relay!.send(device.deviceId, { ...notificationPayload(device, event, atIso, this.#computerName), ...(device.preferences.needsYouBadge ? badge : {}) },
 					event, atIso, eventId, device.preferences.quietResolutions ? card : undefined));
 			}
 		} finally { if (active) this.#deliveringCards.delete(active); }
@@ -1854,13 +1859,14 @@ export class Notifier {
 	async #sendClears(): Promise<void> {
 		const now = this.#now();
 		const at = new Date(now).toISOString();
+		const badge = await this.#badgeSnapshot();
 		for (const [deviceId, batch] of this.#state.cards.batches(now)) {
 			if (this.#stopped) break;
 			try {
 				const relay = this.relay?.devices().find(device => device.deviceId === deviceId);
 				const direct = this.#store.get(deviceId);
-				if (relay?.preferences.quietResolutions) await this.relay!.send(deviceId, resolvedPayload(relay, batch, at), { kind: "test" }, at);
-				else if (direct?.preferences.quietResolutions) await this.#sendDirect(direct, resolvedPayload(direct, batch, at));
+				if (relay?.preferences.quietResolutions) await this.relay!.send(deviceId, { ...resolvedPayload(relay, batch, at), ...(relay.preferences.needsYouBadge ? badge : {}) }, { kind: "test" }, at);
+				else if (direct?.preferences.quietResolutions) await this.#sendDirect(direct, { ...resolvedPayload(direct, batch, at), ...(direct.fcmToken !== undefined && direct.preferences.needsYouBadge ? badge : {}) });
 			} finally { this.#state.cards.delivered(deviceId, batch); }
 		}
 	}
@@ -1913,13 +1919,15 @@ export class Notifier {
 		if (relayDevice) {
 			const event = testNotification();
 			const at = new Date(this.#now()).toISOString();
-			return await this.relay!.send(deviceId, notificationPayload(relayDevice, event, at, this.#computerName), event, at);
+			return await this.relay!.send(deviceId, { ...notificationPayload(relayDevice, event, at, this.#computerName),
+				...(relayDevice.preferences.needsYouBadge ? await this.#badgeSnapshot() : {}) }, event, at);
 		}
 		const device = this.#store.get(deviceId);
 		if (device === undefined) {
 			throw new ServerError("bad_request", `No device "${deviceId}" is registered with this backend`);
 		}
-		const outcome = await this.#push(device, testNotification(), new Date(this.#now()).toISOString());
+		const outcome = await this.#push(device, testNotification(), new Date(this.#now()).toISOString(),
+			device.fcmToken !== undefined && device.preferences.needsYouBadge ? await this.#badgeSnapshot() : {});
 		await this.#store.flush();
 		return outcome;
 	}
@@ -1948,8 +1956,18 @@ export class Notifier {
 		await this.#alertBroadcasts;
 	}
 
-	async #push(device: StoredDevice, event: NotificationEvent, at: string): Promise<DeliveryOutcome> {
-		return await this.#sendDirect(device, notificationPayload(device, event, at, this.#computerName));
+	async #badgeSnapshot(): Promise<Pick<NotificationPayload, "needsYouTotal" | "needsYouAt">> {
+		try {
+			const count = await this.#needsYouTotal?.();
+			return count === undefined ? {} : { needsYouTotal: count, needsYouAt: new Date(this.#now()).toISOString() };
+		} catch {
+			// Count metadata must never prevent an otherwise valid push.
+			return {};
+		}
+	}
+
+	async #push(device: StoredDevice, event: NotificationEvent, at: string, badge: Pick<NotificationPayload, "needsYouTotal" | "needsYouAt"> = {}): Promise<DeliveryOutcome> {
+		return await this.#sendDirect(device, { ...notificationPayload(device, event, at, this.#computerName), ...(device.fcmToken !== undefined && device.preferences.needsYouBadge ? badge : {}) });
 	}
 
 	async #sendDirect(device: StoredDevice, payload: NotificationPayload): Promise<DeliveryOutcome> {
