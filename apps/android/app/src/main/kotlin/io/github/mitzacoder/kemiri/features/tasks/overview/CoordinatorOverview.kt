@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,6 +32,9 @@ import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
 import io.github.mitzacoder.kemiri.ui.components.Lucide
 import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
+import io.github.mitzacoder.kemiri.ui.components.LocalTaskMascots
+import io.github.mitzacoder.kemiri.ui.components.LocalTaskMascotListScrolling
+import io.github.mitzacoder.kemiri.ui.components.TaskMascot
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import java.text.NumberFormat
 import java.time.LocalDate
@@ -60,10 +64,21 @@ internal fun CoordinatorOverview(context: ProjectScreenContext) {
     var more by remember(preferences) { mutableStateOf(preferences.getBoolean("more-numbers", false)) }
     val rollup = snapshot.coordinators
     val colors = Jarvis.colors
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val listState = rememberLazyListState()
+    val scrolling = remember(listState) { derivedStateOf { listState.isScrollInProgress } }
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Text(overviewOpening(snapshot.counts, now, rollup?.size ?: 0), Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
-                style = MaterialTheme.typography.titleLarge, color = colors.fg)
+            val mascot = if (LocalTaskMascots.current) overviewMascotKind(snapshot, tasks) else null
+            Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (mascot != null) CompositionLocalProvider(LocalTaskMascotListScrolling provides scrolling) {
+                    TaskMascot(mascot,
+                        identity = "overview:${context.route.backendKey}:${snapshot.scope.projectId}:${snapshot.scope.coordinatorId ?: "all"}",
+                        arrival = mascot.name, size = 56.dp)
+                }
+                Text(overviewOpening(snapshot.counts, now, rollup?.size ?: 0), Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge, color = colors.fg)
+            }
         }
         if (rollup != null) item {
             OverviewSection("All coordinators") {

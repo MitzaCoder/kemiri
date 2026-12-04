@@ -29,12 +29,29 @@ import io.github.mitzacoder.kemiri.protocol.NotificationPayload
 import io.github.mitzacoder.kemiri.protocol.NotificationPayloadQuestion
 import io.github.mitzacoder.kemiri.ui.components.Lucide
 import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
+import io.github.mitzacoder.kemiri.ui.components.LocalTaskMascots
+import io.github.mitzacoder.kemiri.ui.components.TaskMascot
+import io.github.mitzacoder.kemiri.ui.components.TaskMascotKind
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal const val QUESTION_CHANGED = "This question changed"
+
+/** A notification picture describes the event, never a later lookup or a mixed group. */
+internal fun alertMascotKind(kind: String): TaskMascotKind? = when {
+    isNotificationFailure(kind) -> TaskMascotKind.Failed
+    else -> when (kind) {
+        "board_question", "login_prompt" -> TaskMascotKind.AnswerNeeded
+        "task_steps" -> TaskMascotKind.StepsNeeded
+        "task_review" -> TaskMascotKind.Review
+        "reply", "worker_report", "thread_finished", "work_finished", "schedule_done" -> TaskMascotKind.Done
+        "usage_limit_reached" -> TaskMascotKind.WaitingOutside
+        "usage_drain_paused" -> TaskMascotKind.Paused
+        else -> null
+    }
+}
 
 internal fun InAppAlert.pushPayload() = with(alert) {
     NotificationPayload(kind, title, body, this@pushPayload.backendKey, projectId, workerId, scheduleId,
@@ -113,6 +130,7 @@ private fun AlertBannerCard(
         "Important" -> colors.fg
         else -> colors.fgMuted
     }
+    val mascot = if (showText && banner.kind == AlertBannerKind.Single && LocalTaskMascots.current) alertMascotKind(latest.alert.kind) else null
     val shape = when (banner.level) { "Urgent" -> "▲"; "Important" -> "◆"; else -> "●" }
     val scope = rememberCoroutineScope()
     var marked by remember(latest.identity) { mutableStateOf<String?>(null) }
@@ -147,9 +165,14 @@ private fun AlertBannerCard(
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 4.dp, bottom = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (mascot != null) {
+                    TaskMascot(mascot, identity = "popup:${latest.backendKey}:${latest.alert.key}", arrival = mascot.name,
+                        size = 24.dp, motionAllowed = false, decorative = true)
+                    Spacer(Modifier.width(8.dp))
+                }
                 Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClickLabel = "Open notification", onClick = open),
                     verticalArrangement = Arrangement.Center) {
-                    if (showText) Text("$shape  ${banner.level}", color = accent, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    if (showText) Text(if (mascot != null) banner.level else "$shape  ${banner.level}", color = accent, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     Text(provenance, color = colors.fgMuted, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (count > 1) TextButton(onClick = openNeedsYou, modifier = Modifier.heightIn(min = 48.dp)) { Text("1 of $count") }

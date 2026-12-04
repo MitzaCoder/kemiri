@@ -1,6 +1,8 @@
 package io.github.mitzacoder.kemiri.features.tasks.overview
 
 import io.github.mitzacoder.kemiri.protocol.*
+import io.github.mitzacoder.kemiri.features.tasks.taskMascotKind
+import io.github.mitzacoder.kemiri.ui.components.TaskMascotKind
 import java.time.Instant
 
 internal fun overviewTime(at: String): Long? = runCatching { Instant.parse(at).toEpochMilli() }.getOrNull()
@@ -81,3 +83,31 @@ internal fun overviewFlightOrder(rows: List<OverviewGetResponseInFlightItem>, ta
         "paused" -> 1
         else -> if (estimateOverrun(row.left, elapsedMs)) 2 else 3
     } }
+
+/** Only current requests and waits in this snapshot's scope can raise the overview picture. */
+internal fun overviewMascotKind(snapshot: OverviewEvent, tasks: Map<String, BoardTask>): TaskMascotKind? {
+    val kinds = mutableSetOf<TaskMascotKind>()
+    for (row in snapshot.inFlight) {
+        val task = tasks[row.requestId] ?: continue
+        if (task.archived) continue
+        val kind = if (task.state?.group == "later" || task.later != null) TaskMascotKind.Later
+        else taskMascotKind(task) ?: when (task.state?.kind) {
+            "paused" -> TaskMascotKind.Paused
+            "blocked_by_task" -> TaskMascotKind.BlockedByTask
+            "waiting_outside" -> TaskMascotKind.WaitingOutside
+            "todo" -> TaskMascotKind.Todo
+            else -> null
+        }
+        kind?.let(kinds::add)
+    }
+    for (wait in snapshot.waiting) kinds.add(when (wait.kind) {
+        "steps" -> TaskMascotKind.StepsNeeded
+        "review" -> TaskMascotKind.Review
+        else -> TaskMascotKind.AnswerNeeded
+    })
+    if (snapshot.counts.running > 0 || snapshot.more.runningJobs.isNotEmpty()) kinds.add(TaskMascotKind.Working)
+    return listOf(TaskMascotKind.Failed, TaskMascotKind.AnswerNeeded, TaskMascotKind.StepsNeeded, TaskMascotKind.Review,
+        TaskMascotKind.Clarifying, TaskMascotKind.Working, TaskMascotKind.Paused, TaskMascotKind.BlockedByTask,
+        TaskMascotKind.WaitingOutside, TaskMascotKind.Later, TaskMascotKind.Todo).firstOrNull { it in kinds }
+        ?: TaskMascotKind.Done.takeIf { snapshot.counts.open == 0L && snapshot.week.requests > 0 }
+}

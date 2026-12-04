@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.layout.boundsInWindow
@@ -65,18 +66,21 @@ internal fun TaskMascotKind.arrivalOffsetMs() = when (this) {
 
 /** Draw the generated vector pieces in one canvas; frame-clock reads invalidate drawing, not list layout. */
 @Composable
-internal fun TaskMascot(kind: TaskMascotKind, identity: String, arrival: String, size: Dp = 24.dp) {
+internal fun TaskMascot(
+    kind: TaskMascotKind, identity: String, arrival: String, size: Dp = 24.dp,
+    motionAllowed: Boolean = true, decorative: Boolean = false,
+) {
     val picture = remember(kind) { taskMascotPicture(kind) }
     val budget = LocalTaskMascotBudget.current
     val window = LocalWindowInfo.current
-    val enabled = LocalTaskMascotMotionEnabled.current && LocalTaskMascotSurfaceVisible.current && window.isWindowFocused
+    val enabled = motionAllowed && LocalTaskMascotMotionEnabled.current && LocalTaskMascotSurfaceVisible.current && window.isWindowFocused
     var visible by remember { mutableStateOf(false) }
     val loops = kind.loopsInList()
     val token = remember(identity, kind, arrival) { Any() }
     var finished by remember(token) { mutableStateOf(!loops && budget?.hasArrived(identity, arrival) == true) }
     // A moving list already supplies motion. Leave its rendering budget to scrolling.
     val scrolling = LocalTaskMascotListScrolling.current?.value == true
-    val eligible = enabled && visible && !finished && !scrolling
+    val eligible = enabled && visible && !finished && !scrolling && (loops || (!picture.quietRow && picture.durationMs > 0))
     DisposableEffect(budget, token, eligible) {
         if (eligible) budget?.register(token)
         onDispose { budget?.release(token) }
@@ -111,13 +115,20 @@ internal fun TaskMascot(kind: TaskMascotKind, identity: String, arrival: String,
     val right = painterResource(picture.rightEye)
     val mouth = painterResource(picture.mouth)
     val badge = picture.badge?.let { painterResource(it) }
+    val outline = if (picture.outline) painterResource(R.drawable.ic_mascot_outline) else null
+    val saturation = remember(picture.saturation) {
+        if (picture.saturation < 1f) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(picture.saturation) }) else null
+    }
     val colors = Jarvis.colors
     val badgeColor = when (picture.badgeTone) {
         "accent-2" -> colors.accent2
         "danger" -> colors.danger
+        "success" -> colors.success
+        "fg-muted" -> colors.fgMuted
+        "fg-subtle" -> colors.fgSubtle
         else -> colors.warning
     }
-    Canvas(Modifier.size(size).graphicsLayer().semantics { contentDescription = picture.label }.onGloballyPositioned {
+    Canvas(Modifier.size(size).graphicsLayer().semantics { if (!decorative) contentDescription = picture.label }.onGloballyPositioned {
         val bounds = it.boundsInWindow()
         visible = bounds.width > 0f && bounds.height > 0f
     }) {
@@ -125,18 +136,20 @@ internal fun TaskMascot(kind: TaskMascotKind, identity: String, arrival: String,
         val pose = taskMascotPose(kind, elapsed + if (loops) phase else kind.arrivalOffsetMs(), permitted, small = size <= 32.dp)
         val unit = this.size.width / 780f
         fun pivot(x: Float, y: Float) = Offset((x - 122f) * unit, (y - 115f) * unit)
-        withTransform({
+        if (outline != null) {
+            with(outline) { draw(canvasSize, alpha = pose.opacity, colorFilter = ColorFilter.tint(colors.fgSubtle)) }
+        } else withTransform({
             translate(top = pose.y * unit)
             rotate(pose.rotation, pivot(512f, 850f))
             scale(pose.scaleX, pose.scaleY, pivot(512f, 850f))
         }) {
-            rotate(pose.leaf, pivot(523f, 380f)) { with(leaf) { draw(canvasSize) } }
-            with(body) { draw(canvasSize) }
+            rotate(pose.leaf, pivot(523f, 380f)) { with(leaf) { draw(canvasSize, alpha = pose.opacity, colorFilter = saturation) } }
+            with(body) { draw(canvasSize, alpha = pose.opacity, colorFilter = saturation) }
             translate(pose.gazeX * unit, pose.gazeY * unit) {
-                scale(pose.eyeX, pose.blink, pivot(422f, 592f)) { with(left) { draw(canvasSize) } }
-                scale(pose.eyeX, pose.blink, pivot(602f, 592f)) { with(right) { draw(canvasSize) } }
+                scale(pose.eyeX, pose.blink, pivot(422f, 592f)) { with(left) { draw(canvasSize, alpha = pose.opacity, colorFilter = saturation) } }
+                scale(pose.eyeX, pose.blink, pivot(602f, 592f)) { with(right) { draw(canvasSize, alpha = pose.opacity, colorFilter = saturation) } }
             }
-            scale(pose.mouthX, pose.mouthY, pivot(512f, 645f)) { with(mouth) { draw(canvasSize) } }
+            scale(pose.mouthX, pose.mouthY, pivot(512f, 645f)) { with(mouth) { draw(canvasSize, alpha = pose.opacity, colorFilter = saturation) } }
         }
         if (badge != null) {
             val center = pivot(718f, 711f)

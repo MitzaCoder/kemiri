@@ -358,6 +358,16 @@ scrolling in the session. Vector transforms and badges draw in one Compose
 canvas, with frame-clock reads confined to draw; each picture has a TalkBack
 state label.
 
+**Android overview and banners (T552).** The same scoped overview priority as
+web chooses one 56 dp picture beside the opening sentence. It shares the
+window, scrolling, animator-scale and twelve-slot budget with task rows. A
+single in-app banner uses the event's corresponding 24 dp picture, always
+still, in place of its severity symbol. Hidden text, grouped notifications and
+events without a single state retain their original markers. The canvas now
+honours the generated outline, muted saturation, opacity and all badge tones
+for quiet states on these surfaces. Both surfaces respect the existing device
+Task mascots switch; notification delivery, severity and actions are unchanged.
+
 `tabIconSvg` renders a standalone 16 or 32 px SVG with precedence: offline, red
 failure/count (or !), amber count, indigo news dot, working arc, plain mascot.
 Counts above nine show 9+; items only in other projects use an outlined badge.
