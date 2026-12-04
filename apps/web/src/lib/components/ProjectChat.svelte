@@ -234,9 +234,9 @@
 	const answerReplies = $derived(answers && supportsAnswers ? answersByReply(answers.answers, threadId ?? 'main') : undefined);
 	$effect(() => {
 		if (answerId) {
+			if (untrack(() => sidebarTab !== 'answers' || !sidebarOpen)) sidebarExpanded = true;
 			sidebarTab = 'answers';
 			sidebarOpen = true;
-			sidebarExpanded = false;
 		}
 	});
 	const linkedQuestion = $derived(shown ? page.url.searchParams.get('question') ?? undefined : undefined);
@@ -829,7 +829,7 @@
 		if (sidebarOpen && sidebarTab === target) return;
 		if (target !== 'answers' && answerId) returnToAnswersList();
 		// Keep an expanded panel expanded when switching tabs. Tasks also expand for Board and Graph.
-		sidebarExpanded = (sidebarOpen && sidebarExpanded) || (target === 'board' && supportsTasks && tasksView.mode !== 'list' && (tasksView.mode !== 'overview' || supportsOverview));
+		sidebarExpanded = target === 'answers' || (sidebarOpen && sidebarExpanded) || (target === 'board' && supportsTasks && tasksView.mode !== 'list' && (tasksView.mode !== 'overview' || supportsOverview));
 		sidebarTab = target;
 		sidebarOpen = true;
 	}
@@ -1466,6 +1466,7 @@
 					{#snippet answersPanel()}
 						{#if answers && shown}
 							<AnswersPanel catalogue={answers} {board} {answerId} {now} pathname={page.url.pathname}
+								{coordinatorId} coordinator={viewingCoordinator} {roster} scope={taskScope} onscope={setTaskScope}
 								taskHref={answerTaskHref} chatHref={answerChatHref} onnavigate={navigateAnswerLink}
 								onleave={event => navigateAnswerLink(event, true)} onlist={returnToAnswersList}
 								onopenTask={id => { sidebarOpen = false; void goto(answerTaskHref(id), { reset: false }); }} />

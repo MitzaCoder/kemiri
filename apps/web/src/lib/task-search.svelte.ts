@@ -8,9 +8,9 @@ import { refLabel } from './tasks.js';
 import { TaskSearchIndex } from './task-search.js';
 
 const queries = $state<Record<string, string>>({});
-export function useTaskSearch(tasks: () => readonly BoardTask[], board: () => ProjectBoard | undefined) {
+export function useTaskSearch(tasks: () => readonly BoardTask[], board: () => ProjectBoard | undefined, searchName: 'task' | 'answers' = 'task') {
 	const refs = useRefLinks();
-	const key = $derived(`aiki.task-search.v1:${page.params.backend ?? ''}:${page.params.id ?? ''}`);
+	const key = $derived(`aiki.${searchName}-search.v1:${page.params.backend ?? ''}:${page.params.id ?? ''}`);
 	const index = new TaskSearchIndex();
 	let feedback = $state<Record<string, { revision: number; text: string }>>({});
 	let feedbackBoard: ProjectBoard | undefined;

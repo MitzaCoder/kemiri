@@ -3,7 +3,7 @@
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Markdown from '#lib/components/markdown/Markdown.svelte';
-	import { answerWhen, answerWorkLabel } from '#lib/answers.js';
+	import { answerWhen, answerWorkLabel, answerTaskPrefix } from '#lib/answers.js';
 	import type { ProjectAnswers } from '#lib/answers.svelte.js';
 	import type { Answer, BoardTask } from '@kemiri/protocol';
 	import AnswerTaskChip from './AnswerTaskChip.svelte';
@@ -27,16 +27,18 @@
 
 	async function markRead(id: string) {
 		readError = undefined;
-		try { await catalogue.requests.update(id, { read: true }); }
+		try { await catalogue.updateRead(id, true); }
 		catch (reason) { readError = reason instanceof Error ? reason.message : String(reason); }
 	}
 
+	// Opening a reply (or receiving a new reply while reading) marks it read once.
+	// A read-flag change alone, including Mark as unread or Undo, must not mark it read again.
+	const replyKey = $derived(`${answer.id}:${answer.at}:${answer.entryId ?? ''}:${!!answer.working}`);
 	$effect(() => {
-		void answer.at;
-		if (catalogue.ready && !answer.working && !answer.read) {
-			const id = answer.id;
-			untrack(() => void markRead(id));
-		}
+		void replyKey;
+		if (catalogue.ready) untrack(() => {
+			if (!answer.working && !answer.read) void markRead(answer.id);
+		});
 	});
 
 	$effect(() => { followUpInput?.focus(); });
@@ -79,7 +81,7 @@
 	{#if taskIds.length}
 		<div class="mt-4 flex flex-wrap gap-1.5" aria-label="Related tasks" role="group">
 			{#each taskIds as id (id)}
-				<AnswerTaskChip {id} task={tasks.find(task => task.id === id)} href={taskHref(id)} showTitle onclick={onleave} />
+				<AnswerTaskChip {id} task={tasks.find(task => task.id === id)} href={taskHref(id)} prefix={answerTaskPrefix(answer, id)} showTitle onclick={onleave} />
 			{/each}
 		</div>
 	{/if}
@@ -98,6 +100,10 @@
 		<Button variant="ghost" size="sm" disabled={acting || !catalogue.ready} onclick={() => act(async () => {
 			await catalogue.requests.update(answer.id, { pinned: !answer.pinned });
 		})}>{answer.pinned ? 'Unpin' : 'Pin'}</Button>
+		{#if !answer.working}<Button variant="ghost" size="sm" disabled={acting || !catalogue.ready} onclick={() => act(async () => {
+			await catalogue.updateRead(answer.id, false);
+			ondelete();
+		})}>Mark as unread</Button>{/if}
 		{#if chatHref}<Button variant="ghost" size="sm" href={chatHref} onclick={onleave}>Show in chat</Button>{/if}
 		<Button variant="ghost" size="sm" class="text-(--chat-danger)" disabled={acting || !catalogue.ready} aria-expanded={confirmingDelete} onclick={() => confirmingDelete = !confirmingDelete}>Delete</Button>
 	</div>

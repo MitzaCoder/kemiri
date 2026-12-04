@@ -1,6 +1,6 @@
 import type { ClientState, HarnessClient } from '@kemiri/client';
 import type { Answer, TaskAnswerQuestion } from '@kemiri/protocol';
-import { answerRequests, answersSupported, answersWorkAndTasksSupported, hasUnreadAnswers } from './answers.ts';
+import { answerRequests, answersSupported, answersWorkAndTasksSupported, answersBulkReadSupported, hasUnreadAnswers } from './answers.ts';
 
 /** One project catalogue shared by all its retained chats, independent of the sidebar search. */
 export class ProjectAnswers {
@@ -9,6 +9,7 @@ export class ProjectAnswers {
 	loaded = $state(false);
 	error = $state<string>();
 	ready = $state(false);
+	bulkReadSupported = $state(false);
 	readonly unread = $derived(hasUnreadAnswers(this.answers));
 	readonly requests: ReturnType<typeof answerRequests>;
 	#stopEvents: (() => void)[];
@@ -35,6 +36,7 @@ export class ProjectAnswers {
 			}),
 		];
 		const observeConnection = (state: ClientState) => {
+			if (state.status === 'ready') this.bulkReadSupported = answersBulkReadSupported(state.features);
 			this.#supportsWorkAndTasks = state.status === 'ready' && answersWorkAndTasksSupported(state.features);
 			const ready = state.status === 'ready' && answersSupported(state.features);
 			if (this.ready === ready) return;
@@ -65,6 +67,20 @@ export class ProjectAnswers {
 			this.#catalogueRead = undefined;
 			if (this.#refreshQueued) { this.#refreshQueued = false; this.refresh(); }
 		});
+	}
+
+	async setRead(answerIds: readonly string[], read: boolean): Promise<string[]> {
+		const applied = await this.requests.setRead(answerIds, read);
+		const ids = new Set(applied);
+		this.answers = this.answers.map(answer => ids.has(answer.id) ? { ...answer, read } : answer);
+		this.refresh();
+		return applied;
+	}
+
+	async updateRead(answerId: string, read: boolean): Promise<void> {
+		const updated = await this.requests.update(answerId, { read });
+		this.answers = this.answers.map(answer => answer.id === answerId && answer.at === updated.at ? updated : answer);
+		this.refresh();
 	}
 
 	stop(): void {

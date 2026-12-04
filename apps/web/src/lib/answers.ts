@@ -1,5 +1,6 @@
 import type { Answer, AnswerWork, BoardTask, HarnessFeature, TaskAnswerQuestion } from '@kemiri/protocol';
 import type { HarnessClient } from '@kemiri/client';
+import { taskCoordinator } from './coordinators.js';
 
 export function answersSupported(features: readonly (HarnessFeature | string)[] | undefined): boolean {
 	return features?.includes('answers') === true;
@@ -7,6 +8,10 @@ export function answersSupported(features: readonly (HarnessFeature | string)[] 
 
 export function answersWorkAndTasksSupported(features: readonly (HarnessFeature | string)[] | undefined): boolean {
 	return answersSupported(features) && features?.includes('answers-work-and-tasks') === true;
+}
+
+export function answersBulkReadSupported(features: readonly (HarnessFeature | string)[] | undefined): boolean {
+	return answersSupported(features) && features?.includes('answers-bulk-read') === true;
 }
 
 export function canCopyToAnswers(task: Pick<BoardTask, 'parent' | 'status'>, supported: boolean): boolean {
@@ -22,7 +27,7 @@ export function answerWorkLabel(work: AnswerWork, at: string, now: number): stri
 
 export type TaskQuestionRow = TaskAnswerQuestion & { id: string; title: string; pinned: false };
 export function taskQuestionRow(question: TaskAnswerQuestion): TaskQuestionRow {
-	return { ...question, id: question.feedbackId, title: question.question.trim().split(/\r?\n/, 1)[0]!, pinned: false };
+	return { ...question, id: `${question.taskId}:${question.feedbackId}`, title: question.title ?? question.question.trim().split(/\r?\n/, 1)[0]!, pinned: false };
 }
 
 export function answerFromUrl(url: { searchParams: Pick<URLSearchParams, 'get'> }): string | undefined {
@@ -30,16 +35,82 @@ export function answerFromUrl(url: { searchParams: Pick<URLSearchParams, 'get'> 
 	return id && /^A[1-9]\d*$/.test(id) ? id : undefined;
 }
 
-export function groupAnswers<Row extends Pick<Answer, 'id' | 'at' | 'pinned'>>(answers: readonly Row[], now: number): { day: string; answers: Row[] }[] {
-	const groups = new Map<string, Row[]>();
-	for (const answer of [...answers].sort((a, b) => Number(b.pinned) - Number(a.pinned) ||
-		b.at.localeCompare(a.at) || Number(b.id.slice(1)) - Number(a.id.slice(1)))) {
-		const day = answer.pinned ? 'Pinned' : answerDay(answer.at, now);
-		const group = groups.get(day);
-		if (group) group.push(answer);
-		else groups.set(day, [answer]);
+export type AnswerRow = Answer | TaskQuestionRow;
+export type AnswerGrouping = 'inbox' | 'day' | 'task';
+export const ANSWER_GROUPINGS: readonly { id: AnswerGrouping; label: string }[] = [
+	{ id: 'inbox', label: 'Inbox' }, { id: 'day', label: 'By day' }, { id: 'task', label: 'By task' },
+];
+
+const ANSWER_GROUPING_KEY = 'kemiri.answers.grouping.v1';
+export function loadAnswerGrouping(): AnswerGrouping {
+	try { const value = localStorage.getItem(ANSWER_GROUPING_KEY); return value === 'day' || value === 'task' ? value : 'inbox'; }
+	catch { return 'inbox'; }
+}
+export function saveAnswerGrouping(grouping: AnswerGrouping): void {
+	try { localStorage.setItem(ANSWER_GROUPING_KEY, grouping); } catch { /* Storage is optional. */ }
+}
+
+export function isUnreadAnswer(row: AnswerRow): boolean {
+	return 'read' in row && !row.working && !row.read;
+}
+export function answerTaskId(row: AnswerRow): string | undefined {
+	return row.taskId ?? ('related' in row ? row.related[0] : undefined);
+}
+export function answerCoordinatorId(row: AnswerRow, tasks: readonly BoardTask[]): string | undefined {
+	if ('coordinatorId' in row) return row.coordinatorId;
+	const task = tasks.find(task => task.id === row.taskId);
+	return task ? taskCoordinator(task) : undefined;
+}
+export function scopedAnswerRows(rows: readonly AnswerRow[], tasks: readonly BoardTask[], coordinatorId?: string): AnswerRow[] {
+	return rows.filter(row => coordinatorId === undefined || answerCoordinatorId(row, tasks) === coordinatorId);
+}
+export function visibleUnreadAnswerIds(rows: readonly AnswerRow[]): string[] {
+	return rows.filter(isUnreadAnswer).map(row => row.id);
+}
+
+type SetAnswersRead = (ids: readonly string[], read: boolean) => Promise<string[]>;
+/** Capture exactly the IDs in the displayed rows, never the whole catalogue or a later search result. */
+export async function markVisibleAnswersRead(rows: readonly AnswerRow[], setRead: SetAnswersRead): Promise<string[]> {
+	const ids = visibleUnreadAnswerIds(rows);
+	return ids.length ? setRead(ids, true) : [];
+}
+export async function undoMarkedAnswers(ids: readonly string[], setRead: SetAnswersRead): Promise<string[]> {
+	return ids.length ? setRead(ids, false) : [];
+}
+
+export type AnswerGroup = { id: string; label: string; kind: 'pinned' | 'working' | 'unread' | 'day' | 'task'; taskId?: string; answers: AnswerRow[] };
+export function groupAnswers(rows: readonly AnswerRow[], now: number, grouping: AnswerGrouping = 'inbox'): AnswerGroup[] {
+	const sorted = [...rows].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id, undefined, { numeric: true }));
+	const groups = new Map<string, AnswerGroup>();
+	function append(row: AnswerRow, kind: AnswerGroup['kind'], label: string, taskId?: string) {
+		const id = `${kind}:${taskId ?? label}`;
+		const existing = groups.get(id);
+		if (existing) existing.answers.push(row);
+		else groups.set(id, { id, label, kind, taskId, answers: [row] });
 	}
-	return [...groups].map(([day, answers]) => ({ day, answers }));
+	for (const row of sorted.filter(row => row.pinned)) append(row, 'pinned', 'Pinned');
+	const unpinned = sorted.filter(row => !row.pinned);
+	if (grouping === 'inbox') {
+		for (const row of unpinned) if ('working' in row && row.working) append(row, 'working', 'Working');
+		for (const row of unpinned) if (isUnreadAnswer(row)) append(row, 'unread', 'Unread');
+		for (const row of unpinned) if (!('working' in row && row.working) && !isUnreadAnswer(row)) append(row, 'day', answerDay(row.at, now));
+	} else if (grouping === 'day') {
+		for (const row of unpinned) append(row, 'day', answerDay(row.at, now));
+	} else {
+		for (const row of unpinned) {
+			const taskId = answerTaskId(row);
+			if (taskId) append(row, 'task', taskId, taskId);
+		}
+		for (const row of unpinned) if (!answerTaskId(row)) append(row, 'task', 'No task');
+	}
+	return [...groups.values()];
+}
+
+/** A copied request has no chat entry. A converted answer retains its original chat exchange. */
+export function answerTaskPrefix(answer: Answer, taskId: string): 'Now' | 'From' | undefined {
+	if (answer.taskId !== taskId) return;
+	const original = answer.exchanges.at(-1) ?? answer;
+	return original.filedBy === 'harness' && original.questionEntryId === undefined && original.entryId === undefined ? 'From' : 'Now';
 }
 
 export function answerDay(at: string, now: number): string {
@@ -52,12 +123,32 @@ export function answerDay(at: string, now: number): string {
 	return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(date);
 }
 
-export function answerPreview(markdown: string): string {
-	return markdown.trim().replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/(\*\*|__|`)(.*?)\1/g, '$2').replace(/\s+/g, ' ');
+export function answerPreview(markdown: string, query = ''): string {
+	let fence: string | undefined;
+	const lines = markdown.split(/\r?\n/).flatMap(raw => {
+		const line = raw.trim();
+		if (fence) { if (line.startsWith(fence)) fence = undefined; return []; }
+		const opening = line.match(/^(`{3,}|~{3,})/);
+		if (opening) { fence = opening[1]; return []; }
+		if (/^#+\s/.test(line) || /^\|.*\|$/.test(line) || /^[:| -]+$/.test(line)) return [];
+		return [line.replace(/^>\s*|^[-*+]\s+/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/(\*\*|__|`)(.*?)\1/g, '$2')];
+	});
+	const preview = lines.join(' ').trim().replace(/\s+/g, ' ');
+	const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+	const positions = terms.map(term => preview.toLowerCase().indexOf(term)).filter(index => index >= 0);
+	if (!positions.length) return preview;
+	const match = Math.min(...positions);
+	const start = match > 40 ? preview.lastIndexOf(' ', match - 20) + 1 : 0;
+	return start ? `…${preview.slice(start)}` : preview;
 }
 
 export function answerTime(at: string): string {
 	return new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(at));
+}
+
+export function answerRowTime(at: string, now: number, dayGroup: boolean): string {
+	if (dayGroup || answerDay(at, now) === 'Today') return answerTime(at);
+	return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(at));
 }
 
 export function answerWhen(at: string, now: number): string {
@@ -89,6 +180,11 @@ export function answerRequests(client: Pick<HarnessClient, 'request'>, projectId
 			const reply = await client.request({ type: 'answers.update', projectId, answerId, ...fields });
 			if (reply.type !== 'answers.update') throw unexpectedReply(reply);
 			return reply.answer;
+		},
+		async setRead(answerIds: readonly string[], read: boolean): Promise<string[]> {
+			const reply = await client.request({ type: 'answers.setRead', projectId, answerIds: [...answerIds], read });
+			if (reply.type !== 'answers.setRead') throw unexpectedReply(reply);
+			return reply.answerIds;
 		},
 		async ask(answerId: string, requestId: string, question?: string): Promise<void> {
 			const reply = await client.request({ type: 'answers.ask', projectId, answerId, requestId, question });

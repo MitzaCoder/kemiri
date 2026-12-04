@@ -91,6 +91,22 @@ if (answers && workAndTasks) {
 	if (started.type !== 'conversation.submit') throw errorOf(started);
 	await idle();
 }
+if (answers && workAndTasks) {
+	clock = dateAt(0, 1, 50);
+	await reply('```text\nE-204 paper path blocked\n```\nWhat does this printer error mean, and can we fix it?', 'The paper path is blocked. The 58 mm roll sits loose in the 80 mm tray, so move the guide in.');
+	await reply('Is the loyalty discount applied before or after tax?', 'Before tax. Gift cards are taken after tax, so the two never stack on the same amount.');
+	const converted = await request('answers.turnIntoTask', { answerId: 'A4' });
+	if (converted.type !== 'answers.turnIntoTask') throw errorOf(converted);
+	const kitchen = await runtime.threads.create({ title: 'Kitchen', area: 'Recipe archive and supplies.' }, 'kitchen');
+	const { AnswersDoc } = await import('../src/answers.ts');
+	await commit(async tx => {
+		const doc = await tx.doc(AnswersDoc, runtime.conversation.id);
+		doc.answers!.A6!.at = new Date(dateAt(0, 1, 50)).toISOString();
+		doc.answers!.A7!.at = new Date(dateAt(0, 1, 45)).toISOString();
+		doc.answers!.A7!.coordinatorId = kitchen.id;
+		doc.answers!.A7!.coordinatorTitle = kitchen.title;
+	});
+}
 clock = Date.now();
 await Bun.write(output, JSON.stringify({ url: setup.server.url, projectId, pid: process.pid }));
 console.log('Synthetic Answers backend ready.');

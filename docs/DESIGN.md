@@ -7111,20 +7111,35 @@ Neither the feedback projection, the working status nor the owner copy introduce
 
 Web advertises `answers` in hello and only shows its Answers tab when the server advertises it too. A project
 shares one live catalogue across its retained coordinator chats. The tab's unread dot and the reply-to-answer
-index use the full catalogue. The list groups pinned answers first and the rest by local day. The shared task
-search field uses `answers.list(query)` for answers and the existing task index for task matches; neither filters
-the unread dot. The catalogue resubscribes on reconnect and refreshes on `answers.changed`. New clients also
-refresh on task feedback changes and worker updates for pending answers. Working rows show a motion-sensitive
-pulse, the worker and elapsed time, or a plain status if the worker is no longer running. Closed request pages
-offer **Copy to Answers** when the capability is available.
+index use the full catalogue, independent of search, grouping or scope. Answers shares the Tasks coordinator
+scope and its remembered choice; task feedback questions use their task's coordinator. The toolbar shows an
+unread count (also a filter), an expanding search icon, bulk read when supported, and a grouping menu. Unread
+replies in other coordinators have a Show all shortcut. Inbox groups pinned rows, working errands, unread replies,
+then read answers and task questions by local day. By day and By task (including No task) are alternatives,
+remembered on the device. The separate Answers search uses `answers.list(query)` for answer matches and the
+existing task index for matching tasks, without changing Tasks' search box. Search membership comes from the
+server, while live read flags come from the full catalogue. Empty, no-match, loading and offline states keep
+that catalogue independent of the list.
 
-`?answer=A…` opens a dated Markdown snapshot in the sidebar or the phone's project tabs and marks it read.
-Related task chips use the live board state. Earlier exchanges stay below the latest reply. Ask again and the
-inline follow-up send owner input to the answering coordinator; Turn into a task opens the resulting request.
-Pin and Delete change the catalogue without editing the original chat. Filed reply entries (including older
-exchanges) link back via **Saved in Answers**, matched by coordinator and entry ID. **Show in chat** jumps back to
-the original reply, loading older pages if needed. The in-app pop-up and inbox open the answer for `reply`
-notices with `answerId`; other notices keep their existing destinations.
+Web advertises `answers-bulk-read` and sends `answers.setRead` for exactly the unread, completed answers visible
+in the current scope and search. The six-second Undo bar stores the acknowledged IDs and marks those unread
+again, even if the list or scope has changed. The catalogue resubscribes on reconnect and refreshes on
+`answers.changed`, task feedback changes and worker updates for pending answers. Rows show a dot and semi-bold
+title for unread replies; two-line titles and previews, the task state, follow-up count and coordinator (in all
+scope) make the rest scannable. Running errands use the task mascot and worker minutes; failed or stopped
+errands retain a warning icon. Task questions use their optional server title. Closed requests can still be
+copied to Answers.
+
+`?answer=A…` opens a dated Markdown snapshot and marks it read when shown. The expanded desktop sidebar keeps
+the list beside the selected answer at 860 pixels of panel width or more; narrower panels show one page at a time.
+Related task chips use the live board state, prefixed Now for a converted answer or From for a copied report.
+Earlier exchanges stay below the latest reply. Ask again and the inline follow-up send owner input to the
+answering coordinator; Turn into a task opens the resulting request. A row menu toggles read state, and Mark as
+unread on the answer page returns to the list without immediately marking it read again. Pin and Delete change
+the catalogue without editing the original chat. Filed reply entries (including older exchanges) link back via
+**Saved in Answers**, matched by coordinator and entry ID. **Show in chat** jumps back to the original reply,
+loading older pages if needed. The in-app pop-up and inbox open the answer for `reply` notices with `answerId`;
+other notices keep their existing destinations.
 
 Android advertises `answers` in hello and shows Chat, Tasks and Answers as project tabs on supporting backends.
 One catalogue per visited project resubscribes after reconnect and refreshes on `answers.changed`. The full
