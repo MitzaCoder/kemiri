@@ -11,15 +11,16 @@ Kemiri is a personal AI workbench: coordinators delegate to background agents an
   <img src="docs/assets/readme/graph-light.webp" alt="Kemiri's live task graph: soft clusters of task bubbles, relationship lines, and small creatures marking active workers and threads." />
 </picture>
 
-*Real app, [synthetic demo](docs/assets/readme/README.md).*
+*Real app, historical capture of a [synthetic demo](docs/assets/readme/README.md).*
 
 ## Why Kemiri?
 
 - **Delegate work.** Keep separate coordinator chats on the same project board. On web, choose each coordinator’s model from your own providers.
-- **See what needs you.** Follow tasks in a list, board or graph. Answers gathers quick replies, open questions and short errands. Review requests, not every part.
-- **Come back later.** Durable runs resume after a normal backend restart. Reports and artifacts stay with their tasks. In-app alerts can be snoozed or muted.
+- **See what needs you.** Follow tasks in a list, board, graph or Overview. Answers gathers replies and open questions in an inbox. Review requests, not every part.
+- **Come back later.** Put eligible requests aside without closing them. Durable runs resume after a normal backend restart, and reports and artifacts stay with their tasks.
+- **Review the code.** Browse workspaces, branches or revisions, compare task and part changes, mark files Viewed and send line feedback from web or Android. Find project folders and files with partial paths, and quick open a file at a line (for example, `web/card.ts:12:5` opens line 12).
 
-Usage shows subscription limits and forecasts in Glance and can warn or pause new requests when a limit drains fast. [See what changed in pilot.7](docs/releases/v0.1.0-pilot.7.md).
+Usage shows subscription limits, forecasts and prompt cache health. Kemiri can warn or pause new requests when a limit drains fast. [See what changed in pilot.8](docs/releases/v0.1.0-pilot.8.md).
 
 ## Upgrading existing installations
 
@@ -34,7 +35,9 @@ bridge: pilot.3 and earlier must update through it before moving to a newer pilo
 
 ## Try Kemiri
 
-[Pinned install: `v0.1.0-pilot.7`](https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.7). Linux tested; macOS/WSL experimental; no Android push in the public APK.
+This source describes pilot.8. The live install pin remains pilot.7 until pilot.8's public assets and checksums verify. For the new version after publication, use the exact tag and downloads in the [pilot.8 release notes](docs/releases/v0.1.0-pilot.8.md), including the update from pilot.7.
+
+[Published install pin: `v0.1.0-pilot.7`](https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.7). Linux tested; macOS/WSL experimental; no Android push in the public APK.
 
 ```sh
 curl -fL https://github.com/MitzaCoder/kemiri/releases/download/v0.1.0-pilot.7/install.sh -o install.sh
@@ -58,9 +61,9 @@ kemiri open
 kemiri pair
 ```
 
-Open the private pairing URL in the same browser. Then connect a provider, choose a project folder and pick a coordinator model. In pilot.7, **New coordinator** in the web sidebar starts another chat on the same project.
+Open the private pairing URL in the same browser. Then connect a provider, choose a project folder and pick a coordinator model. **New coordinator** in the web sidebar starts another chat on the same project.
 
-[Download the signed Android APK](https://github.com/MitzaCoder/kemiri/releases/download/v0.1.0-pilot.7/kemiri-v0.1.0-pilot.7-android-universal.apk) (Android 12+). Your phone needs your backend reachable over HTTPS; the APK is not a tunnel.
+[Download the signed Android APK](https://github.com/MitzaCoder/kemiri/releases/download/v0.1.0-pilot.7/kemiri-v0.1.0-pilot.7-android-universal.apk) (Android 12+). Your phone needs your backend reachable over HTTPS; the APK is not a tunnel. Real-network Android pairing and macOS background service acceptance have automated coverage only.
 
 ### Install with your coding agent
 
@@ -81,4 +84,4 @@ Kemiri runs commands with **your permissions** and provider spending authority. 
 
 Built on [pi durable](https://github.com/earendil-works/pi/tree/main/packages/durable). Original code: [MIT](LICENSE); dependencies keep their own licences.
 
-[Install guide](docs/INSTALL.md) · [Pilot notes](docs/releases/v0.1.0-pilot.7.md) · [Design](docs/DESIGN.md) · [Operations](docs/OPERATIONS.md) · [Issues](https://github.com/MitzaCoder/kemiri/issues)
+[Install guide](docs/INSTALL.md) · [Pilot notes](docs/releases/v0.1.0-pilot.8.md) · [Design](docs/DESIGN.md) · [Operations](docs/OPERATIONS.md) · [Issues](https://github.com/MitzaCoder/kemiri/issues)

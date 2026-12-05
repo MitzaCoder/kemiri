@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="See the whole job, review the code">
+  <meta name="color-scheme" content="light dark">
+  <title>Kemiri v0.1.0-pilot.8 — release notes</title>
+  <link rel="canonical" href="https://kemiri.dev/releases/v0.1.0-pilot.8/">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://kemiri.dev/releases/v0.1.0-pilot.8/">
+  <meta property="og:title" content="Kemiri v0.1.0-pilot.8 — release notes">
+  <meta property="og:description" content="See the whole job, review the code">
+  <meta property="og:image" content="https://kemiri.dev/assets/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/assets/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="/assets/favicon-16.png" type="image/png" sizes="16x16">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" sizes="180x180">
+  <link rel="preload" href="/assets/fonts/atkinson-hyperlegible-next-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <script>
+    // Before first paint: the system decides light or dark; the header button switches by hand. Nothing is stored.
+    (function () {
+      var root = document.documentElement, dark = window.matchMedia("(prefers-color-scheme: dark)");
+      root.setAttribute("data-theme", dark.matches ? "dark" : "light");
+      dark.addEventListener("change", function (e) { if (!root.dataset.chosen) root.setAttribute("data-theme", e.matches ? "dark" : "light"); });
+      root.classList.add("js");
+    })();
+  </script>
+</head>
+<body id="top">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top wrap">
+  <a class="brand" href="/" aria-label="Kemiri home"><img src="/assets/logo.svg" width="32" height="40" alt="">Kemiri</a>
+  <nav aria-label="Main">
+    <a class="hide-s" href="/#start">Install</a>
+    <a href="/releases/">Releases</a>
+    <a class="hide-s" href="https://github.com/MitzaCoder/kemiri/blob/main/docs/INSTALL.md">Docs</a>
+    <a href="https://github.com/MitzaCoder/kemiri">GitHub <span aria-hidden="true">&nbsp;↗</span></a>
+    <button class="theme" type="button" aria-label="Switch between light and dark" title="Light / dark">
+      <svg class="only-dark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.5 1.5M17.2 17.2l1.5 1.5M5.3 18.7l1.5-1.5M17.2 6.8l1.5-1.5"/></svg>
+      <svg class="only-light" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
+    </button>
+  </nav>
+</header>
+<main id="main" class="rel wrap">
+  <nav class="crumbs" aria-label="Breadcrumb"><a href="/releases/">Release notes</a><span aria-hidden="true">/</span><span>v0.1.0-pilot.8</span></nav>
+  <div class="rel-head">
+    <p class="rel-meta"><span class="ver">v0.1.0-pilot.8</span><time datetime="2026-12-06">6 December 2026</time><span>Web, Android and backend</span></p>
+    <h1>See the whole job, review the code</h1>
+    <p class="lead">Get a picture of what each coordinator is doing without reading every chat. Put questions aside until you have time, then review the actual changes behind a request. Both apps make it easier to find your place in the work.</p>
+    <div class="actions"><a class="btn" href="#update">How to update</a><a class="btn ghost" href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.8">Downloads on GitHub <span aria-hidden="true">↗</span></a></div>
+  </div>
+
+  <ul class="glance" aria-label="Highlights">
+    <li><h2>A view of the whole job</h2><p>See waiting items, work in flight and recent progress in Overview, for one coordinator or the whole project.</p></li>
+    <li><h2>Attention on your terms</h2><p>Put a request aside for Later and work through the new Answers inbox when ready.</p></li>
+    <li><h2>Review the actual changes</h2><p>Compare task and part versions, mark files Viewed and send feedback on specific lines.</p></li>
+  </ul>
+
+  <div class="rel-cols">
+    <nav class="toc" aria-label="On this page">
+      <p>On this page</p>
+      <a href="#attention">Work and attention</a>
+      <a href="#code">Files and changes</a>
+      <a href="#reading">Reading and writing</a>
+      <a href="#reliability">Keeping work going</a>
+      <a href="#update">How to update</a>
+      <a href="#limits">Limits and help</a>
+    </nav>
+    <div class="notes">
+      <section id="attention" aria-labelledby="attention-title">
+        <p class="kicker">Tasks and Answers</p>
+        <h2 id="attention-title">Know where to spend your attention</h2>
+        <ul class="changes">
+          <li><h3>Overview <span class="where">Web · Android</span></h3><p>Choose Overview in Tasks to see what waits on you, what is in flight and the last seven days. Where past work supports an estimate, see a rough range of agent work left. The clock stops for blocking owner waits; this is not a finish date.</p></li>
+          <li><h3>Later <span class="where">Web · Android</span></h3><p>Postpone an eligible request or a question without a task. It stays open and answerable, but doesn't count as active attention. Bring it back when ready or let it return at the chosen time. New warnings and failures still show.</p></li>
+          <li><h3>Answers is an inbox <span class="where">Web · Android</span></h3><p>Find replies and questions by coordinator with clearer titles and alternative groupings. Mark a batch as read, with Undo.</p></li>
+          <li><h3>Signals that mean something <span class="where">Web · Android</span></h3><p>Working and attention mascots show up in tasks, Overview and banners. Web tab icons show project state and news. Android's launcher count depends on notification support and launcher behavior. Device settings let the original quiet symbols and reduced motion stay in use.</p></li>
+        </ul>
+      </section>
+      <section id="code" aria-labelledby="code-title">
+        <p class="kicker">Files and Changes</p>
+        <h2 id="code-title">Read the work, not just its report</h2>
+        <ul class="changes">
+          <li><h3>Review a request's code <span class="where">Web · Android</span></h3><p>Open a task or part review, see its attributed changes, compare versions and mark files Viewed. Share drafts, comments and suggested line edits across devices. Send feedback to the coordinator. Approving a version is not the same as closing the task or allowing it to land.</p></li>
+          <li><h3>Choose what you're looking at <span class="where">Web · Android</span></h3><p>Browse a checkout, branch or fixed revision. See which work has edits, which task it belongs to and whether it has landed. Older work stays searchable; drafting a cleanup request does not delete files.</p></li>
+          <li><h3>Quick open <span class="where">Web · Android</span></h3><p>Find files or folders within a selected source in Files (Ctrl-P on web), or search folders across a backend when choosing a project. Type part of a folder path: <code>web/card.ts</code> can find <code>app/web/src/ui/card.ts</code>, and <code>co/har</code> can find <code>code/acme/harbor</code>. The slashes keep names in order but allow skipped directories. Pasted absolute paths inside the backend's home also search for folders. Browse typed path still lets you navigate directly to an unindexed folder.</p><p>Open recent files or jump to a line. Add <code>:12</code>, <code>:12:</code> or <code>:12:5</code> to a file query to open line 12; the column is ignored. A trailing colon on its own keeps the search going while you type.</p></li>
+        </ul>
+      </section>
+      <section id="reading" aria-labelledby="reading-title">
+        <p class="kicker">Both apps</p>
+        <h2 id="reading-title">More room for the work itself</h2>
+        <ul class="changes">
+          <li><h3>Calmer task and chat pages</h3><p>Slim headers leave room for messages and a single reading flow on small screens. Reports show full-width proof. The composer keeps model and thinking in one control; per-coordinator model selection remains web-only.</p></li>
+          <li><h3>Code and terminals</h3><p>Compact file and diff headers, Iosevka fonts, adjustable code and terminal sizes and locally bundled terminal icons. Android code readers can wrap long lines.</p></li>
+          <li><h3>Better notifications <span class="where">Configured Android builds only</span></h3><p>Push-enabled operator builds have richer cards, optional review pictures, authenticated question and reply actions with Undo, Later shortcuts and quiet clearing of handled cards. The public APK does not receive push; in-app alerts still work while connected.</p></li>
+        </ul>
+      </section>
+      <section id="reliability" aria-labelledby="reliability-title">
+        <p class="kicker">Backend and Usage</p>
+        <h2 id="reliability-title">Wait for recovery, measure what matters</h2>
+        <ul class="changes">
+          <li><h3>Temporary provider outages</h3><p>When a connection fails before a meaningful response, the generation can wait and retry instead of immediately failing. See a countdown and Details; Stop cancels the wait. The retry window is bounded. Authentication and other model errors still fail normally.</p></li>
+          <li><h3>Task state and live updates</h3><p>Live work, open questions and actionable failures stay visible independently. Connected apps receive smaller board updates instead of repeated full boards.</p></li>
+          <li><h3>Prompt cache health</h3><p>Usage shows cache reads and successful keep-warm pings beside Prompt billed again. Backend changes aim to avoid needless misses. Antigravity quota readings reject placeholders and label retained readings as stale.</p></li>
+        </ul>
+      </section>
+
+      <section id="update" aria-labelledby="update-title">
+        <p class="kicker">How to update</p>
+        <h2 id="update-title">Update from pilot.7</h2>
+        <p class="intro">Your projects, paired devices, credentials and settings stay where they are. Back up your Kemiri config and data folders first: an update can migrate data, and a rollback restores code, not data. Update when idle. If rolling back as far as pilot.6, finished work remains but a turn saved in pilot.7’s newer format cannot resume there.</p>
+        <ol class="how">
+          <li>
+            <h3>Update the backend from the app</h3>
+            <p>On an installed release, choose <b>Update now</b> beside the version in the navigation, or in Settings → About. Check the from → to versions and confirm. Kemiri waits for commands that are already running, restarts, and puts the previous version back by itself if the new one does not come up healthy.</p>
+          </li>
+          <li>
+            <h3>Or update from a terminal</h3>
+            <p>Stop Kemiri first: Ctrl-C in its terminal, or <code>kemiri service remove</code> if it runs as a user service. Then:</p>
+            <div class="code"><div class="code-bar">Terminal<button class="copy" type="button" data-copy="kemiri update --version v0.1.0-pilot.8&#10;kemiri start">Copy</button></div><pre><code>kemiri update --version v0.1.0-pilot.8
+kemiri start</code></pre></div>
+            <p style="margin-top:.8rem">With a user service, run <code>kemiri service install</code> instead of <code>kemiri start</code>.</p>
+          </li>
+          <li>
+            <h3>Update the Android app</h3>
+            <p>Updating the backend does not update your phone. Get the signed APK from the <a href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.8">v0.1.0-pilot.8 release page</a> and install it over the app you have. Do not uninstall first.</p>
+          </li>
+        </ol>
+        <p style="margin-top:1.2rem">Still on pilot.3 or earlier? Stop Kemiri and reach pilot.4 first with <code>aiki update --version v0.1.0-pilot.4</code>. Pilot.4 standalone installs can then use the command above. Pilot.4 source/Bun installs, Intel Macs and Linux musl need the new release installer instead: the embedded pilot.4 updater expects the old <code>aiki/</code> archive layout. Download and verify the installer and its checksum from this release, read it, and run <code>sh install.sh --version v0.1.0-pilot.8 --runtime bun --no-service</code> with the same recorded absolute <code>--dir</code> if originally used. Preserve paths and use <code>kemiri</code> thereafter. See the <a href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.8">full upgrade notes</a>. New here? <a href="/#start">Start with the install steps</a>.</p>
+      </section>
+
+      <section id="limits" aria-labelledby="limits-title">
+        <p class="kicker">Good to know</p>
+        <h2 id="limits-title">Limits and help</h2>
+        <aside class="bounds"><strong>Still an early pilot.</strong> Linux is the tested host; macOS and Windows through WSL are experimental. The Android app needs Android 12 or newer and your backend reachable over HTTPS. The public APK has no phone push. macOS background service and Android real-network pairing have automated coverage only, not hands-on acceptance on a Mac or a phone over a real network. Every paired device has full owner access, so keep the backend private.</aside>
+        <p style="margin-top:1.2rem">Something off? Write to <a href="mailto:support@kemiri.dev">support@kemiri.dev</a> with your version and what you saw. Never send credentials, pairing links or private conversations.</p>
+      </section>
+      <div class="rel-end"><a href="/releases/">←&nbsp;All releases</a><a href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.7">Previous: v0.1.0-pilot.7&nbsp;↗</a></div>
+    </div>
+  </div>
+</main>
+<footer class="foot-site wrap">
+  <p>Built on <a href="https://github.com/earendil-works/pi/tree/main/packages/durable">pi durable</a>. Open source, <a href="https://github.com/MitzaCoder/kemiri/blob/main/LICENSE">MIT licensed</a>.</p>
+  <nav aria-label="More"><a href="/releases/">Release notes</a><a href="/privacy/">Privacy</a><a href="mailto:support@kemiri.dev">Contact</a></nav>
+</footer>
+<script src="/home.js" defer></script>
+</body>
+</html>

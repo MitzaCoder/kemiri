@@ -1,6 +1,7 @@
 # Release procedure
 
-The bridge is **v0.1.0-pilot.4**. This procedure describes **v0.1.0-pilot.7**.
+The bridge is **v0.1.0-pilot.4**. This procedure describes **v0.1.0-pilot.8**
+(6 December 2026).
 Pilot.5 introduced canonical-only releases. Owner approval is required for publication.
 Never move main, retarget a published tag, or deploy as a release step.
 Past release notes under `releases/` remain historical records.
@@ -34,12 +35,12 @@ service/state names stay in place. Never rename them as part of this release.
 
 Bump the four workspace package versions and bun.lock, SERVER_VERSION in
 packages/protocol/src/common.ts, the Android default release tag and its increasing
-version-code regression, and scripts/release-workflow.test.ts. Pilot.7 is
-`0.1.0-pilot.7` / Android code `1000007`. The release builders embed the approved
+version-code regression, and scripts/release-workflow.test.ts. Pilot.8 is
+`0.1.0-pilot.8` / Android code `1000008`. The release builders embed the approved
 tag and commit; do not manufacture RELEASE.json or signed metadata in source.
-Pilot.7 is the current verified public release. Prepare each site-pin commit separately:
-it bumps the default in `site/install.sh`, the homepage downloads and current
-installation guides. Keep that commit off main until the public assets verify.
+Pilot.7 remains the verified public release during preparation. Prepare the
+site-pin commit separately, using the exact checklist in [SITE.md](SITE.md).
+Keep that commit off main until the public assets verify.
 Tag the release-preparation commit, not the site-pin commit. Prepare source docs
 before tagging: GitHub’s source snapshot, the workflow’s source archive and the
 Android notices bundle are built from the release commit.
@@ -81,10 +82,12 @@ HOME/XDG, USER set, loopback ports and no service operations. Verify retained
 config/data/pairings, restart and rollback. The source-fallback exception above
 must be in the next release notes. Self-update acceptance also covers held tools,
 Cancel, force confirmation, checksum refusal and broken-candidate rollback.
-A code rollback never rolls back data. For pilot.7, also rehearse updating from
-published pilot.6 using a local `--release-base-url` with the candidate assets.
-Update when idle and after a backup. Pilot.6 keeps tasks, chats and finished work
-on rollback but cannot resume a turn saved in pi 1.6.0's newer format.
+A code rollback never rolls back data. For pilot.8, also rehearse updating from
+published pilot.7 using a local `--release-base-url` with the candidate assets.
+Verify retained data, credentials and pairings, health after updating and health
+and retained data after rollback to pilot.7. Update when idle and after a backup.
+The historical rollback to pilot.6 keeps tasks, chats and finished work but cannot
+resume a turn saved in pi 1.6.0's newer format, introduced in pilot.7.
 
 ## Release notes page on kemiri.dev
 
@@ -140,6 +143,9 @@ aligns with zipalign -P 16, signs once and writes RELEASE-MANIFEST.json. Verify
 certificate, application ID, increasing version code, commit and APK hash. Test
 same-key emulator `install -r` without clearing data; never use the owner's phone.
 Native macOS service acceptance and real-network Android pairing remain gates.
+Record automated coverage separately; neither cross-compilation nor emulator or
+fixture testing establishes hands-on acceptance. The candidate notes disclose
+that both currently have automated coverage only.
 
 Only after approval, push the single reviewed annotated tag. The release workflow
 checks root/web, protocol generation and public hygiene, smoke-tests all three

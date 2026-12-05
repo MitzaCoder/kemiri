@@ -80,20 +80,24 @@ test('the pinned dedicated browser is installed before root/browser tests and it
 });
 
 test('current pilot identities and reviewed notes agree', async () => {
-	const version = '0.1.0-pilot.6';
+	const version = '0.1.0-pilot.8';
+	const lockfile = Bun.JSON5.parse(await Bun.file(new URL('../bun.lock', import.meta.url)).text()) as { workspaces: Record<string, { version?: string }> };
 	for (const path of ['apps/web', 'packages/client', 'packages/protocol', 'packages/server']) {
 		const manifest = await Bun.file(new URL('../' + path + '/package.json', import.meta.url)).json();
 		expect(manifest.version).toBe(version);
+		expect(lockfile.workspaces[path]?.version).toBe(version);
 	}
 	const common = await Bun.file(new URL('../packages/protocol/src/common.ts', import.meta.url)).text();
 	expect(common).toContain('SERVER_VERSION = "' + version + '"');
 	const android = await Bun.file(new URL('../apps/android/app/build.gradle.kts', import.meta.url)).text();
 	expect(android).toContain('releaseTag ?: "v' + version + '"');
 	expect(android).toContain('("0.1.0-pilot.6" to 1_000_006)');
+	expect(android).toContain('("0.1.0-pilot.7" to 1_000_007)');
+	expect(android).toContain('("0.1.0-pilot.8" to 1_000_008)');
 	const notes = await Bun.file(new URL('../docs/releases/v' + version + '.md', import.meta.url)).text();
 	expect(notes.split('\n')[0]).toBe('# Kemiri v' + version);
-	expect(notes).toContain('kemiri update --version v0.1.0-pilot.6\nkemiri start');
-	expect(notes).toContain('1000006');
+	expect(notes).toContain('kemiri update --version v' + version + '\nkemiri start');
+	expect(notes).toContain('1000008');
 	expect(notes).not.toMatch(/\]\((?!https:\/\/)/);
 	const commands = workflow.jobs.release!.steps.map(step => step.run ?? '').join('\n');
 	expect(commands).toContain('test "$(head -n 1 "$notes")" = "# Kemiri $GITHUB_REF_NAME"');

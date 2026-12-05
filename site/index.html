@@ -146,8 +146,8 @@
     <ul class="versus">
       <li class="head" aria-hidden="true"><span>Kept by hand</span><span class="to"><img src="/assets/logo.svg" width="18" height="24" alt="">With Kemiri</span></li>
       <li><div><s>A tab for every agent, each with its own transcript</s></div><div class="to"><b>Separate chats, one project</b><span>Give a coordinator a goal. It delegates the pieces to background agents, on models from your own providers.</span></div></li>
-      <li><div><s>You keep checking whether an agent is stuck</s></div><div class="to"><b>Questions and reviews come to you</b><span>Find quick replies and open questions in Answers. Choose what interrupts you with in-app alerts.</span></div></li>
-      <li><div><s>You scroll logs to see what happened</s></div><div class="to"><b>Each task has a status, a report and its proof</b><span>What is happening now, what is finished, and the screenshots to show it.</span></div></li>
+      <li><div><s>You keep checking whether an agent is stuck</s></div><div class="to"><b>Questions and reviews come to you</b><span>Find replies and open questions in the Answers inbox. Put eligible requests aside for Later without closing them.</span></div></li>
+      <li><div><s>You scroll logs to see what happened</s></div><div class="to"><b>Each task has a status, a report and its proof</b><span>Read reports and proof, or review the code behind a request with version comparisons and line comments.</span></div></li>
       <li><div><s>Status is whatever an agent last wrote</s></div><div class="to"><b>Kemiri works out each task's state</b><span>From task updates, blocking questions, live work, blockers, failures and deploys.</span></div></li>
       <li><div><s>You check in to see if anything moved</s></div><div class="to"><b>The coordinator waits, then wakes</b><span>Worker reports wake it; regular check-ins help it spot work that may be stuck.</span></div></li>
       <li><div><s>Anyone can call it done</s></div><div class="to"><b>Review requests, not every part</b><span>The coordinator checks and closes finished parts. You review the request with its results and proof.</span></div></li>
@@ -166,9 +166,9 @@
   </section>
 
   <section class="section real wrap" aria-labelledby="real-title" style="padding-top:0">
-    <div class="section-head"><p class="kicker">The real thing</p><h2 id="real-title">Less tab juggling. More of the whole picture.</h2><p>The same tasks as a list, a board or a live graph, with the workers on them.</p></div>
+    <div class="section-head"><p class="kicker">The real thing</p><h2 id="real-title">Less tab juggling. More of the whole picture.</h2><p>Use the list, board or live graph. Overview brings together waiting items, work in flight and the last seven days.</p></div>
     <figure><img class="only-light" src="/assets/graph-light.webp" loading="lazy" width="1440" height="1000" alt="Kemiri’s live task graph: soft clusters of task bubbles, relationship lines, and small creatures marking active workers."><img class="only-dark" src="/assets/graph-dark.webp" loading="lazy" width="1440" height="1000" alt="Kemiri’s live task graph: soft clusters of task bubbles, relationship lines, and small creatures marking active workers."></figure>
-    <p class="real-cap" style="font-size:.85rem;color:var(--muted);text-align:center;margin-top:.9rem">Real app, earlier capture of a synthetic demo project.</p>
+    <p class="real-cap" style="font-size:.85rem;color:var(--muted);text-align:center;margin-top:.9rem">Real app, historical capture of a synthetic demo project.</p>
     <h3 id="task-states-title" class="task-states-title">One state per task, worked out from facts</h3>
     <div class="task-states" role="group" aria-labelledby="task-states-title">
       <ul class="state-facts" aria-label="Facts Kemiri reads">
@@ -225,7 +225,7 @@ kemiri pair</code></pre></div>
     </div>
     <div>
       <h3>Take the view with you</h3>
-      <p><a href="https://github.com/MitzaCoder/kemiri/releases/download/v0.1.0-pilot.7/kemiri-v0.1.0-pilot.7-android-universal.apk">Download the signed Android APK</a> (Android 12+). Your phone needs your backend reachable over HTTPS; the APK is not a tunnel.</p>
+      <p><a href="https://github.com/MitzaCoder/kemiri/releases/download/v0.1.0-pilot.7/kemiri-v0.1.0-pilot.7-android-universal.apk">Download the signed Android APK</a> (Android 12+). Your phone needs your backend reachable over HTTPS; the APK is not a tunnel. Real-network pairing and the macOS background service have automated coverage only.</p>
     </div>
   </div>
   <p class="fine">You need git; install jj for isolated workers. Short install: <code>curl -fsSL https://kemiri.dev/install.sh | sh</code>. Checksums detect corruption, not a compromised publisher. <a href="https://github.com/MitzaCoder/kemiri/blob/main/docs/INSTALL.md">Full guide and direct GitHub downloads</a>.</p>

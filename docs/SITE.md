@@ -11,8 +11,9 @@ The homepage follows one made-up request ("Add dark mode and fix login on mobile
 through a product window that plays by itself: ask, delegate, step in, review. Under
 it sit the "Kept by hand / With Kemiri" comparison, a two-column "While you're away"
 timeline (one column on phones), the real task graph with a five-state explanation,
-and the install steps. The homepage demo follows one coordinator; pilot.7
-projects can have several. The work-tracking defaults remain the same:
+and the install steps. The homepage demo is illustrative, following one coordinator;
+projects can have several. Pilot.8 feature copy covers Overview, Later, the Answers
+inbox and task code reviews. The graph images remain historical synthetic captures. The work-tracking defaults remain the same:
 check-ins default to every 10 minutes while workers run, quiet in-progress work
 becomes Paused after 15 minutes, and nightly memory maintenance requires a configured
 model and changed memory. Changing these defaults or conditions means updating the
@@ -53,9 +54,31 @@ The uploaded artifact is exactly `site/`, not the checkout or its local configur
 
 The bootstrap and download links are pinned to the published pilot.7 release.
 Download `https://kemiri.dev/install.sh` and read it before running it with `sh`.
-For a new release, change the pinned version and links only after its public
-assets and checksums verify. The release page and site copy can be prepared
-in the tagged tree, but Pages publishes only from main.
+The pilot.8 source release has its own notes and site page dated 6 December 2026.
+Its feature copy can be prepared in the tagged tree, but Pages publishes only
+from main; do not publish that tree until the release is public and approved.
+
+After pilot.8 is publicly available and its complete asset set and checksums
+verify, prepare a separate, reviewed site-pin commit (not part of the release tag):
+
+1. In `site/install.sh`, change `version=v0.1.0-pilot.7` to `version=v0.1.0-pilot.8`.
+2. In `site/index.html`, change all exact pilot.7 tags to pilot.8: the visible pin,
+   release-notes link, displayed install command, its copy-button payload, and
+   both tag/name occurrences in the signed APK download URL.
+3. In `README.md` and `docs/INSTALL.md`, update the pinned commands, download URLs,
+   legacy bridge examples and APK version/code to pilot.8. Remove transitional
+   wording about an unpublished candidate; retain historical pilot.7 → pilot.8
+   upgrade and pilot.6 rollback details. Keep the pilot.4 bridge itself unchanged.
+4. In `docs/AGENT-INSTALL.md`, change the single `KEMIRI_VERSION` assignment to
+   `v0.1.0-pilot.8`. Update published-pin wording in the root, web and Android
+   READMEs, the installation and operations guides, this document and RELEASE.md.
+   Preserve historical release notes and pages; the pilot.7 app-link setup remains relevant.
+5. In `scripts/site.test.ts`, update the three hard-coded pilot.7 expectations in
+   the bootstrap default dry-run test to pilot.8 (message, forwarded tag and request paths).
+6. Run `bun scripts/check-site.ts` and `bun test scripts/site.test.ts`, then the
+   required release/public hygiene and deployment checks before moving main.
+   Check the live homepage, release notes, privacy and bootstrap over HTTPS after
+   deployment. Never move a published tag or silently change the website from CI.
 
 ## Release notes
 
