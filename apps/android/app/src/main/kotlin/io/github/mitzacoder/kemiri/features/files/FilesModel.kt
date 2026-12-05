@@ -77,10 +77,10 @@ internal fun fileBytes(bytes: Long): String = when {
 internal data class QuickOpenQuery(val query: String, val line: Int?)
 internal fun parseQuickOpenQuery(raw: String): QuickOpenQuery {
     val text = raw.trim()
-    val suffix = Regex(":([0-9]+)$").find(text)
+    val suffix = Regex(":([0-9]+)(?::[0-9]*)?$").find(text)
     val line = suffix?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
     return if (line != null) QuickOpenQuery(text.substring(0, suffix.range.first).trimEnd(), line)
-    else QuickOpenQuery(text, null)
+    else QuickOpenQuery(if (suffix == null) text.removeSuffix(":").trimEnd() else text, null)
 }
 
 /** The protocol uses half-open UTF-16 offsets, just like Kotlin strings. Clip at the folder/name boundary. */

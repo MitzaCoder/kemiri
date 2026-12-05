@@ -1,12 +1,17 @@
 import { expect, test } from 'bun:test';
 import { folderAncestors, highlightPathPart, isHiddenFilePath, isQuickOpenShortcut, loadRecentFiles, parseQuickOpenQuery, quickOpenKeyAction, recentFilesKey, rememberRecentFile, saveRecentFiles } from '../src/lib/code/quick-open.js';
 
-test('quick open strips a valid trailing line number only', () => {
+test('quick open strips line and column hints, including incomplete hints', () => {
 	expect(parseQuickOpenQuery(' tst:42 ')).toEqual({ query: 'tst', line: 42 });
 	expect(parseQuickOpenQuery('src task:999999999')).toEqual({ query: 'src task', line: 999999999 });
-	for (const query of ['tst:0', 'tst:-1', 'tst:1.5', 'tst:1000000000', 'tst:', ':42', 'tst:0042', 'tst:42 other']) {
+	for (const query of ['tst:0', 'tst:-1', 'tst:1.5', 'tst:1000000000', ':42', 'tst:0042', 'tst:42 other']) {
 		expect(parseQuickOpenQuery(query)).toEqual({ query });
 	}
+	expect(parseQuickOpenQuery('web/card.ts:')).toEqual({ query: 'web/card.ts' });
+	for (const suffix of [':12', ':12:', ':12:5']) {
+		expect(parseQuickOpenQuery('web/card.ts' + suffix)).toEqual({ query: 'web/card.ts', line: 12 });
+	}
+	expect(parseQuickOpenQuery('src:old/file:1:5')).toEqual({ query: 'src:old/file', line: 1 });
 	expect(parseQuickOpenQuery('  ')).toEqual({ query: '' });
 });
 

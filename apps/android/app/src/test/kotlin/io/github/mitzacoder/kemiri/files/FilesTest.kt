@@ -105,13 +105,18 @@ class FilesTest {
         assertEquals(256, searchFileQuery("a".repeat(400))?.length)
     }
 
-    @Test fun `quick open parses only a positive trailing line number`() {
+    @Test fun `quick open parses line and column hints including incomplete hints`() {
         assertEquals(QuickOpenQuery("tst", 42), parseQuickOpenQuery(" tst:42 "))
         assertEquals(QuickOpenQuery("src:old/file", 1), parseQuickOpenQuery("src:old/file:1"))
         assertEquals(QuickOpenQuery("", 42), parseQuickOpenQuery(":42"))
-        for (query in listOf("name:0", "name:-1", "name:42x", "name:2147483648", "name:")) {
+        for (query in listOf("name:0", "name:-1", "name:42x", "name:2147483648")) {
             assertEquals(QuickOpenQuery(query, null), parseQuickOpenQuery(query))
         }
+        assertEquals(QuickOpenQuery("web/card.ts", null), parseQuickOpenQuery("web/card.ts:"))
+        for (suffix in listOf(":12", ":12:", ":12:5")) {
+            assertEquals(QuickOpenQuery("web/card.ts", 12), parseQuickOpenQuery("web/card.ts$suffix"))
+        }
+        assertEquals(QuickOpenQuery("src:old/file", 1), parseQuickOpenQuery("src:old/file:1:5"))
         assertEquals(QuickOpenQuery("", null), parseQuickOpenQuery("  "))
     }
 

@@ -2,13 +2,16 @@ import { MAX_FILE_FIND_RECENT, type CodeRoot, type PathMatchRange } from '@kemir
 import { codeRootKey, fileLine, validFilePath } from './file-location.js';
 import { searchCursor } from './files-view.js';
 
-/** A trailing positive line number is a navigation hint, not part of the search term. */
+/** A trailing colon and optional line/column are navigation hints, not search text. */
 export function parseQuickOpenQuery(input: string): { query: string; line?: number } {
 	const text = input.trim();
-	const suffix = /^(.*):([1-9]\d{0,8})$/.exec(text);
-	const line = fileLine(suffix?.[2]);
-	const query = suffix?.[1]?.trim();
-	return query && line ? { query, line } : { query: text };
+	const suffix = /^(.*?):(\d+)(?::\d*)?$/.exec(text);
+	if (suffix) {
+		const line = fileLine(suffix[2]);
+		const query = suffix[1]!.trim();
+		return query && line ? { query, line } : { query: text };
+	}
+	return { query: text.endsWith(':') ? text.slice(0, -1).trimEnd() : text };
 }
 
 export function recentFilesKey(backendId: string, projectId: string, root: CodeRoot): string {

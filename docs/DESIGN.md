@@ -4060,7 +4060,7 @@ button, phone magnifier and Ctrl+P (Cmd+P on Mac) all open it. Only the focused 
 shortcut; it is not a global chat shortcut. A query uses `files.find` immediately and ignores stale replies. Rows show
 bold basenames, dimmed parents and server-provided match highlights; folders expand the tree on desktop and open
 as a folder listing on the phone. Arrow keys wrap the selection, Enter opens it, Escape closes the palette and restores
-focus. A valid trailing `:line` is removed from the search and passed to file navigation; for Markdown it opens Source.
+focus. A trailing `:`, `:line`, `:line:` or `:line:column` is removed from the search. A positive line is passed to file navigation (the column is ignored); for Markdown it opens Source.
 Recent files are recorded on successful reads, newest first, capped at 50 per backend/project/code root in local storage.
 The empty palette asks the current source for these recent paths, with the same Show hidden setting as the tree.
 Loading, no results, failure and truncation are distinct states. Older backends keep the 145 ms debounced file-only
@@ -4249,8 +4249,8 @@ previous coroutine and discards its state. An empty query lists up to 50 recent 
 newest first and scoped by backend, project and source. The server validates their visibility. With older
 backends the app shows local history and uses `files.search` after a short typing delay (files only, no ranges).
 The result list is lazy, with bold names, muted folders and matched UTF-16 spans in the primary color. It
-reports loading, truncation and no matches. A trailing positive `:line` is parsed locally and opens the source
-at that line, clamped to the file length; folders open in the tree. **Show hidden** is a device-local project
+reports loading, truncation and no matches. Trailing `:`, `:line`, `:line:` and `:line:column` hints are parsed locally.
+A positive line opens the source at that line, clamped to the file length; columns are ignored and folders open in the tree. **Show hidden** is a device-local project
 preference in the more menu and applies to both listing and quick open. Neither requires loading the project
 tree up front. Changes uses the same quick open for the working source or selected commit; a task review
 without a single commit uses the project folder. The original **Changed files** review picker remains in
