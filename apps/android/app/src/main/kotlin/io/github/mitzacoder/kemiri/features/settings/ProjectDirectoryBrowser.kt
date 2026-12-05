@@ -65,8 +65,8 @@ private fun FolderPicker(backend: BackendSession, navigate: (Destination) -> Uni
     var retry by remember { mutableIntStateOf(0) }
     var listing by remember(browsePath, hidden, retry, ready) { mutableStateOf<FilesystemListResponse?>(null) }
     var browseError by remember(browsePath, hidden, retry, ready) { mutableStateOf<String?>(null) }
-    val mode = folderPickerMode(query, supportsSearch)
-    val searchQuery = if (mode == FolderPickerMode.Search) query else ""
+    val mode = folderPickerMode(query, supportsSearch, home)
+    val searchQuery = if (mode == FolderPickerMode.Search) homeSearchQuery(query, home) ?: query else ""
     val rankingPath = listing?.path ?: browsePath?.takeIf { it.startsWith('/') }
     var searchStatus by remember(searchQuery, rankingPath, retry, ready, supportsSearch) { mutableStateOf(FolderSearchStatus()) }
     var warmed by remember { mutableStateOf(false) }
@@ -213,6 +213,9 @@ private fun FolderPicker(backend: BackendSession, navigate: (Destination) -> Uni
                 TextButton(onClick = { typedPath?.let { choose(it) } }, enabled = ready && !choosing && typedPath != null, modifier = Modifier.heightIn(min = 48.dp)) { Text("Use path") }
             }
         } else {
+            if (homeSearchQuery(query, home) != null) {
+                TextButton(onClick = { browse(query.trim()) }, enabled = ready && !choosing, modifier = Modifier.padding(horizontal = 12.dp).heightIn(min = 48.dp)) { Text("Browse typed path") }
+            }
             searchStatus.answer?.let { answer ->
                 Text("${answer.matchCount} matches · ${answer.indexedCount} folders indexed", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = muted)
             }

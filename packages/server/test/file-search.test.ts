@@ -41,7 +41,7 @@ test("20,000 synthetic files: warm quick-open query timing and truncation", asyn
 	const paths = Array.from({ length: 20_000 }, (_, i) => ({ path: `workspace-${i % 100}/group-${i % 50}/component-${i}.ts`, kind: "file" as const }));
 	const indexed = fileSearchInventory(paths);
 	const times: number[] = [];
-	for (const query of ["co", "comp-42", "xyz", "work group comp", "c", "ts", "comp-42", "co", "xyz", "group"]) {
+	for (const query of ["co", "comp-42", "xyz", "work group comp", "c", "ts", "comp-42", "co", "xyz", "group", "work/comp"]) {
 		const started = performance.now();
 		const answer = await findFilePaths(indexed, query);
 		times.push(performance.now() - started);
@@ -49,6 +49,38 @@ test("20,000 synthetic files: warm quick-open query timing and truncation", asyn
 		if (query === "co") { expect(answer.truncated).toBe(true); expect(answer.matchCount).toBe(20_100); expect(answer.entries).toHaveLength(50); }
 	}
 	times.sort((a, b) => a - b);
-	console.log(`20000 synthetic files, ${indexed.entries.length} entries, ${times.length} queries: p50 ${((times[4]! + times[5]!) / 2).toFixed(2)} ms, max ${times.at(-1)!.toFixed(2)} ms`);
+	console.log(`20000 synthetic files, ${indexed.entries.length} entries, ${times.length} queries: p50 ${(times[Math.floor(times.length / 2)]!).toFixed(2)} ms, max ${times.at(-1)!.toFixed(2)} ms`);
 	expect(times.at(-1)!).toBeLessThan(5000);
 }, 30_000);
+
+
+test("quick open partial paths and unchanged plain query ranks", async () => {
+	const paths = ["app/web/src/lib/chat/codemode.ts", "app/web/test/codemode.test.ts", "packages/server/src/codemode.ts",
+		"app/web/src/lib/components/chat/CodemodeCard.svelte", "docs/web/notes.md", "app/webview/codemode.ts"];
+	const index = fileSearchInventory(paths.map(path => ({ path, kind: "file" })));
+	const cases: [string, number[]][] = [
+		...(["web/codemode.ts", "web\\codemode.ts", "WEB/CodeMode.TS", "./web/codemode.ts", "/web//codemode.ts"]
+			.map(query => [query, [0, 5, 1]] as [string, number[]])),
+		["we/cm", [5, 1, 0, 3]], ["lib/chat/code", [0, 3]], ["./app/web/src/lib/chat/codemode.ts", [0]],
+		["server/codemode", [2]], ["web/notes", [4]], ["web codemode", [0, 5, 1, 3]], ["codemode", [0, 5, 2, 1, 3]],
+	];
+	for (const [query, expected] of cases) {
+		expect((await findFilePaths(index, query, { filesOnly: true })).entries.map(entry => entry.path)).toEqual(expected.map(i => paths[i]!));
+	}
+});
+
+test("slash query ranks tight paths and strong basename matches", async () => {
+	const cases = [
+		["web/card", ["web/card.ts", "app/web/card.ts", "app/web/src/card.ts", "app/web/src/lib/ui/card.ts", "app/webview/card.ts", "app/old-web/card.ts", "app/sandwebox/card.ts"], ["app/w/e/b/card.ts"]],
+		["lib/chat/card", ["src/lib/chat/card.ts", "lib/src/chat/card.ts", "src/lib/ui/chat/card.ts", "src/lib/ui/old/chat/card.ts"], []],
+		["web/card", ["src/web/card.ts", "src/web/card-list.ts", "src/web/discard.ts"], []],
+	] as const;
+	for (const [query, matches, misses] of cases) {
+		const index = fileSearchInventory([...misses, ...matches].reverse().map(path => ({ path, kind: "file" })));
+		expect((await findFilePaths(index, query, { filesOnly: true })).entries.map(entry => entry.path)).toEqual([...matches]);
+	}
+	const index = fileSearchInventory(["src/lib/chat/card.ts", "src/lib/ui/chat/card.ts"].map(path => ({ path, kind: "file" })));
+	expect((await findFilePaths(index, "lib/chat")).entries.map(({ path, kind }) => ({ path, kind }))).toEqual([
+		{ path: "src/lib/chat", kind: "dir" }, { path: "src/lib/ui/chat", kind: "dir" },
+	]);
+});

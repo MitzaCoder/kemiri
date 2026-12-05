@@ -48,6 +48,16 @@ export function shortPath(path: string, home: string): string {
 	return path.startsWith(prefix) ? `~/${path.slice(prefix.length)}` : path;
 }
 
+/** Search pasted absolute paths under home without matching the unindexed home prefix.
+ * Explicit ~/ paths still provide direct navigation, including into hidden or unindexed folders. */
+export function folderSearchQuery(input: string, home?: string): string | undefined {
+	const text = input.trim();
+	if (!text) return undefined;
+	if (!isPathInput(text)) return text;
+	const shortened = home === undefined ? text : shortPath(text, home);
+	return text.startsWith('/') && shortened.startsWith('~/') && shortened.length > 2 ? shortened : undefined;
+}
+
 function commonPrefix(names: readonly string[]): string {
 	const first = names[0];
 	if (first === undefined) return "";

@@ -14,7 +14,8 @@ export function searchablePath(path: string, searchStart = 0): SearchablePath {
 }
 
 export function pathQuery(query: string): string[] {
-	return fold(query.trim()).split(/\s+/).filter(Boolean);
+	return fold(query.trim()).replace(/\\/g, "/").split(/\s+/)
+		.map(word => word.replace(/\/{2,}/g, "/").replace(/^(?:[.~]\/)+/, "").replace(/^\/|\/$/g, "")).filter(Boolean);
 }
 
 function boundary(path: string, index: number, nameStart: number): number {
@@ -33,14 +34,131 @@ function appendOffset(ranges: MatchRange[], offset: number): void {
 	else ranges.push({ start: offset, end: offset + 1 });
 }
 
-export function scorePath(entry: SearchablePath, words: readonly string[]): number | undefined {
-	return evaluatePath(entry, words);
+type QueryPart = { text: string; afterSlash: boolean };
+type PathEvaluator = (entry: SearchablePath, ranges?: MatchRange[]) => number | undefined;
+
+/** Prepare the matching strategy once per query, rather than once per indexed path. */
+export function pathScorer(words: readonly string[]) {
+	const evaluate: PathEvaluator = words.some(word => word.includes("/"))
+		? segmentEvaluator(words) : (entry, ranges) => evaluatePath(entry, words, ranges);
+	return {
+		score: (entry: SearchablePath) => evaluate(entry),
+		match(entry: SearchablePath): PathMatch | undefined {
+			const ranges: MatchRange[] = [];
+			const score = evaluate(entry, ranges);
+			return score === undefined ? undefined : { score, ranges };
+		},
+	};
 }
 
 export function matchPath(entry: SearchablePath, words: readonly string[]): PathMatch | undefined {
-	const ranges: MatchRange[] = [];
-	const score = evaluatePath(entry, words, ranges);
-	return score === undefined ? undefined : { score, ranges };
+	return pathScorer(words).match(entry);
+}
+
+const NO_MATCH = -Infinity;
+const skippedFolders = (gap: number) => 2 * Math.min(4, gap);
+
+type Placement = { score: number; end: number; ranges?: MatchRange[] };
+
+/** A segment's earliest scattered match leaves the most room for the next word. Contiguous
+ * placements may score higher, so retain those too when the next word can share this segment. */
+function folderPlacements(entry: SearchablePath, text: string, from: number, start: number, end: number,
+	keepEnds: boolean, highlight: boolean): Placement[] {
+	const { path, lower } = entry;
+	const placements: Placement[] = [];
+	let best = NO_MATCH;
+	function offer(score: number, end: number, ranges?: MatchRange[]) {
+		if (!keepEnds && score <= best) return;
+		if (!keepEnds) placements.length = 0;
+		best = Math.max(best, score);
+		placements.push({ score, end, ranges });
+	}
+	for (let at = lower.indexOf(text, from); at >= 0 && at + text.length <= end; at = lower.indexOf(text, at + 1)) {
+		const matchEnd = at + text.length;
+		const bonus = at === start ? (matchEnd === end ? 16 : 6) : boundary(path, at, start) ? 3 : 0;
+		offer(6 * text.length + bonus, matchEnd, highlight ? [{ start: at, end: matchEnd }] : undefined);
+		if (!keepEnds && at === start) return placements;
+	}
+	if (keepEnds || !placements.length) {
+		let cursor = from;
+		const ranges = highlight ? [] as MatchRange[] : undefined;
+		for (let i = 0; i < text.length; i++) {
+			const at = lower.indexOf(text[i]!, cursor);
+			if (at < 0 || at >= end) return placements;
+			if (ranges) appendOffset(ranges, at);
+			cursor = at + 1;
+		}
+		offer(6 * text.length - 2, cursor, ranges);
+	}
+	return placements;
+}
+
+/** A slash crosses one or more segment boundaries. A space can also continue inside a segment.
+ * Keep the best placement per part and segment, plus nondominated end offsets when a space follows. */
+function segmentEvaluator(words: readonly string[]): PathEvaluator {
+	const parts: QueryPart[] = words.flatMap(word => word.split("/").map((text, i) => ({ text, afterSlash: i > 0 })));
+	const last = parts.length - 1;
+	const nameWords = [parts[last]!.text];
+	const letters = words.join(""); // Including slash boundaries makes this a stronger necessary filter.
+	return (entry, ranges) => {
+		const { lower, nameStart, searchStart } = entry;
+		let cursor = searchStart;
+		for (let i = 0; i < letters.length; i++) {
+			cursor = lower.indexOf(letters[i]!, cursor) + 1;
+			if (!cursor) return undefined;
+		}
+		// Reject candidates whose name cannot contain the last part before building the table.
+		const nameEntry = { ...entry, searchStart: nameStart };
+		const nameScore = evaluatePath(nameEntry, nameWords);
+		if (nameScore === undefined) return undefined;
+		const starts = [searchStart];
+		for (let slash = lower.indexOf("/", searchStart); slash >= 0 && slash < nameStart; slash = lower.indexOf("/", slash + 1)) starts.push(slash + 1);
+		const nameSegment = starts.length - 1;
+		let previous: Placement[][] = [];
+		for (let part = 0; part <= last; part++) {
+			const { text, afterSlash } = parts[part]!;
+			const keepEnds = part < last && !parts[part + 1]!.afterSlash;
+			const row: Placement[][] = [];
+			for (let segment = part === last ? nameSegment : 0; segment <= nameSegment; segment++) {
+				const start = starts[segment]!, end = segment === nameSegment ? lower.length : starts[segment + 1]! - 1;
+				const candidates: Placement[] = [];
+				function place(base: Placement, from: number) {
+					if (part === last) {
+						const nameRanges = ranges ? [] as MatchRange[] : undefined;
+						const score = from === nameStart && !ranges ? nameScore : evaluatePath({ ...nameEntry, searchStart: from }, nameWords, nameRanges);
+						if (score !== undefined) candidates.push({ score: base.score + score, end, ranges: ranges && [...(base.ranges ?? []), ...nameRanges!] });
+					} else {
+						for (const placement of folderPlacements(entry, text, from, start, end, keepEnds, !!ranges)) {
+							candidates.push({ score: base.score + placement.score, end: placement.end,
+								ranges: ranges && [...(base.ranges ?? []), ...placement.ranges!] });
+						}
+					}
+				}
+				let bestEarlier: Placement | undefined = part === 0 ? { score: -Math.min(8, segment), end: start } : undefined;
+				for (let earlier = 0; part > 0 && earlier < segment; earlier++) {
+					for (const placement of previous[earlier] ?? []) {
+						const score = placement.score - (afterSlash ? skippedFolders(segment - earlier - 1) : 0);
+						if (!bestEarlier || score > bestEarlier.score) bestEarlier = { ...placement, score };
+					}
+				}
+				if (bestEarlier) place(bestEarlier, start);
+				if (part > 0 && !afterSlash) for (const placement of previous[segment] ?? []) place(placement, placement.end);
+				// An earlier same-segment ending with at least as many points dominates a later one.
+				candidates.sort(keepEnds ? (a, b) => a.end - b.end || b.score - a.score : (a, b) => b.score - a.score);
+				let best = NO_MATCH;
+				row[segment] = candidates.filter(candidate => {
+					if (candidate.score <= best) return false;
+					best = candidate.score;
+					return true;
+				});
+			}
+			previous = row;
+		}
+		const best = previous[nameSegment]?.[0];
+		if (!best) return undefined;
+		if (ranges) for (const range of best.ranges!) for (let offset = range.start; offset < range.end; offset++) appendOffset(ranges, offset);
+		return best.score;
+	};
 }
 
 /** Ordered subsequence, preferring compact basename matches and word boundaries. Earlier words are context.
@@ -52,7 +170,7 @@ function evaluatePath(entry: SearchablePath, words: readonly string[], ranges?: 
 	const lastLetter = lastWord[lastWord.length - 1]!;
 	if (lower.lastIndexOf(lastLetter) < nameStart) return undefined;
 	// A basename prefix is the highest-scoring alignment for a single word. Most short queries use this fast path.
-	if (words.length === 1 && lower.startsWith(lastWord, nameStart)) {
+	if (words.length === 1 && searchStart <= nameStart && lower.startsWith(lastWord, nameStart)) {
 		let score = 16 * lastWord.length + 20 + 10 * (lastWord.length - 1) + (nameStart + lastWord.length === lower.length ? 20 : 0);
 		for (let i = 1; i < lastWord.length; i++) score += boundary(path, nameStart + i, nameStart);
 		ranges?.push({ start: nameStart, end: nameStart + lastWord.length });
@@ -140,7 +258,7 @@ function evaluatePath(entry: SearchablePath, words: readonly string[], ranges?: 
 		}
 		if (offsets.length === letters.length) consider(offsets);
 	}
-	for (let end = lower.lastIndexOf(lastLetter); end >= nameStart; end = lower.lastIndexOf(lastLetter, end - 1)) {
+	for (let end = lower.lastIndexOf(lastLetter); end >= Math.max(nameStart, searchStart); end = lower.lastIndexOf(lastLetter, end - 1)) {
 		const offsets = [end];
 		for (let i = letters.length - 2; i >= 0; i--) {
 			const previous = offsets[offsets.length - 1]!;

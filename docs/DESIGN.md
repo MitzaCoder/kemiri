@@ -2175,8 +2175,14 @@ leftover.
   two-second deadline per operation; a timed-out read retains its slot until it settles. Unreadable folders are
   skipped, and returned paths are rechecked for existence and canonical target. No index or query is written to disk.
 - `path-search.ts` provides the reusable TypeScript scorer for later file quick open. It matches case-insensitive
-  ordered letters, with spaces separating ordered words and `/` requiring adjacent path segments. The last letter
-  must land in the entry name, not just the parent. It favors prefixes, word boundaries, contiguous runs and whole
+  ordered letters, with spaces separating ordered words. Plain queries retain their original scorer and highlights.
+  Queries containing `/` after cleaning use a segment table: every part must stay inside one segment, a slash moves
+  to a strictly later segment (gaps allowed), and a space can continue in the same or a later segment. The final
+  part must match inside the entry name using the original name scorer. Folder letters earn 6 each, with 16 for
+  a whole segment, 6 for a prefix, 3 for a boundary run and -2 for scattered letters. Skipped segments at slashes
+  cost 2 each (up to four), and leading segments cost 1 each (up to eight). Query cleaning turns backslashes into
+  slashes, collapses repeats and removes leading `./`, `~/`, `/` and trailing `/` from words. Slash highlights cover
+  only the matched letters. A cheap ordered subsequence check rejects candidates before the segment table. It favors prefixes, word boundaries, contiguous runs and whole
   names, lowers the weight of parent and context letters, and yields highlight ranges. Folder ranking adds 12 for a
   repo, 10 beside an existing project, 5 in the browsed folder, subtracts 4 for an existing project and 2 per depth
   below the second. Ties prefer newer modification time, shallower depth, shorter name and then path. A bounded
@@ -2186,7 +2192,8 @@ leftover.
   as in a colocated checkout). Each row shows its last-modified time, short and relative. The server caps a listing at
   500 folders; sorting and the filter run in the app (`lib/folder-picker.ts`).
 - One text field does three jobs on the web: empty browses, plain text searches the index, and text that starts with
-  `/` or `~` is a path. Search hides browse controls and shows the ranked list, with matched letters marked on the
+  `/` or `~` is a path, except a pasted absolute path under home is searched as `~/…` on search-capable backends.
+  Browse typed path still reaches unindexed folders; explicit `~/` paths and paths outside home navigate directly. Search hides browse controls and shows the ranked list, with matched letters marked on the
   basename and shortened parent path, repo and project badges, counts, a building indicator, limit and empty notices,
   and a retry on error. Use adds a folder; Open navigates to an existing project. On phone widths the full-screen rows
   have two lines, at least 48px height, and no modification time. A path asks `filesystem.complete` (debounced) and

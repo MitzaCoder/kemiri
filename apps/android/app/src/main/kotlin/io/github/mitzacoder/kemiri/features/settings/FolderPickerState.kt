@@ -5,11 +5,20 @@ import io.github.mitzacoder.kemiri.protocol.PathMatchRange
 
 internal enum class FolderPickerMode { Browse, Search, Filter, Path }
 
-internal fun folderPickerMode(query: String, supportsSearch: Boolean): FolderPickerMode = when {
+internal fun folderPickerMode(query: String, supportsSearch: Boolean, home: String? = null): FolderPickerMode = when {
     query.isBlank() -> FolderPickerMode.Browse
-    query.startsWith('/') || query.startsWith('~') -> FolderPickerMode.Path
+    supportsSearch && homeSearchQuery(query, home) != null -> FolderPickerMode.Search
+    query.trimStart().startsWith('/') || query.trimStart().startsWith('~') -> FolderPickerMode.Path
     supportsSearch -> FolderPickerMode.Search
     else -> FolderPickerMode.Filter
+}
+
+/** Strip the unindexed home prefix from pasted absolute paths. Explicit ~/ paths still navigate directly. */
+internal fun homeSearchQuery(query: String, home: String?): String? {
+    val text = query.trim()
+    if (home == null || !text.startsWith('/')) return null
+    val prefix = home.trimEnd('/') + "/"
+    return if (text.startsWith(prefix) && text.length > prefix.length) "~/" + text.removePrefix(prefix) else null
 }
 
 internal data class FolderSearchStatus(val answer: FilesystemSearchResponse? = null, val error: String? = null) {

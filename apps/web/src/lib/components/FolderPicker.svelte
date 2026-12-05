@@ -27,6 +27,7 @@
 		completeInput,
 		expandHome,
 		filterEntries,
+		folderSearchQuery,
 		isPathInput,
 		keyAction,
 		modifiedText,
@@ -94,11 +95,12 @@
 	const canEdit = $derived(backend.supports('filesystem-edit'));
 	const canComplete = $derived(backend.supports('filesystem-complete'));
 	const canSearch = $derived(backend.supports('filesystem-search'));
-	const searchMode = $derived(canSearch && filter.trim() !== '' && !isPathInput(filter));
+	const searchQuery = $derived(folderSearchQuery(filter, listing?.home));
+	const searchMode = $derived(canSearch && searchQuery !== undefined);
 	const searchRows = $derived(searchResponse?.entries ?? []);
 	const selectedIndex = $derived(Math.max(0, searchRows.findIndex((entry) => entry.path === selectedPath)));
 	const searchStatus = $derived(searchState(searchResponse, searchError));
-	const pathMode = $derived(isPathInput(filter));
+	const pathMode = $derived(isPathInput(filter) && !searchMode);
 	const completionFresh = $derived(completion !== undefined && completion.input === filter);
 
 	const sorted = $derived(sortEntries(listing?.entries ?? []));
@@ -366,7 +368,7 @@
 
 	// Each keystroke starts a new request. Poll only the current query while the index is being read.
 	$effect(() => {
-		const query = filter.trim();
+		const query = searchQuery ?? '';
 		const path = listing?.path;
 		searchRetry;
 		searchResponse = undefined;
@@ -397,7 +399,7 @@
 	// A typed path asks the backend for matching folders, a moment after the last key.
 	$effect(() => {
 		const text = filter.trim();
-		if (!open || listing === undefined || !isPathInput(text) || !canComplete) return;
+		if (!open || listing === undefined || !pathMode || !canComplete) return;
 		const token = ++completeToken;
 		const typed = filter;
 		const timer = setTimeout(async () => {
@@ -804,6 +806,9 @@
 					{#if searchResponse}
 						<span>{searchRows.length < searchResponse.matchCount ? `Showing ${searchRows.length} of ` : ''}{searchResponse.matchCount.toLocaleString()} matches · {searchResponse.indexedCount.toLocaleString()} folders searched</span>
 						{#if searchResponse.truncated}<span>Index limit reached. Some folders are not searched.</span>{/if}
+					{/if}
+					{#if filter.trimStart().startsWith('/')}
+						<Button variant="outline" size="sm" disabled={loading || adding} onclick={() => void go(filter.trim())}>Browse typed path</Button>
 					{/if}
 					<span class="max-sm:hidden">↑ ↓ move · Enter use/open · Tab or → browse · Esc clear</span>
 					<span class="sm:hidden">Tap a folder to look inside. Use adds it; Open opens a project.</span>

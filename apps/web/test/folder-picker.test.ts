@@ -5,6 +5,7 @@ import {
 	deleteConfirmation,
 	expandHome,
 	filterEntries,
+	folderSearchQuery,
 	FOLDER_PICKER_STORAGE_KEY,
 	isPathInput,
 	keyAction,
@@ -249,4 +250,13 @@ describe("remembered folders", () => {
 		expect(readPickerMemory(storage)).toEqual({ a: { recent: ["/ok"] }, c: { recent: [] } });
 		expect(readPickerMemory(undefined)).toEqual({});
 	});
+});
+
+
+test("absolute paths under backend home search without the home prefix", () => {
+	expect(folderSearchQuery(" /mock/demo/code/harbor ", "/mock/demo")).toBe("~/code/harbor");
+	expect(folderSearchQuery("code/harbor", "/mock/demo")).toBe("code/harbor");
+	for (const path of ["/mock/demo-other/code", "/mock/demo", "~/code", "/external", ""]) {
+		expect(folderSearchQuery(path, "/mock/demo")).toBeUndefined();
+	}
 });

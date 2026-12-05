@@ -24,8 +24,8 @@ async function ranked(folders: IndexedFolder[], query: string, projects = new Ma
 test("name matches, ordered words, explicit slashes and UTF-16 highlight ranges", () => {
 	const match = (path: string, query: string) => matchPath(searchablePath(path), pathQuery(query));
 	expect(match("code/harbor/docs", "harb")).toBeUndefined();
-	expect(match("code/harbor", "co/har")?.ranges).toEqual([{ start: 0, end: 2 }, { start: 4, end: 8 }]);
-	expect(match("code/acme/harbor", "co/har")).toBeUndefined();
+	expect(match("code/harbor", "co/har")?.ranges).toEqual([{ start: 0, end: 2 }, { start: 5, end: 8 }]);
+	expect(match("code/acme/harbor", "co/har")?.ranges).toEqual([{ start: 0, end: 2 }, { start: 10, end: 13 }]);
 	expect(match("code/acme/harbor", "acme har")?.ranges).toEqual([{ start: 5, end: 9 }, { start: 10, end: 13 }]);
 	expect(match("code/acme/harbor", "har acme")).toBeUndefined();
 	expect(match("code/😀App", "😀a")?.ranges).toEqual([{ start: 5, end: 8 }]);
@@ -108,6 +108,8 @@ test("worker warms on demand, cancels requests, drops idle index and rebuilds", 
 	}
 	expect(result.building).toBe(false);
 	expect(result.entries.map(row => row.name)).toEqual(["first"]);
+	const absolute = await search.search({ query: join(root, "first") }, projects, new AbortController().signal);
+	expect(absolute.entries.map(row => row.path)).toEqual([join(root, "first")]);
 	await mkdir(join(root, "second"));
 	result = await search.search({ query: "second", refresh: true }, projects, new AbortController().signal);
 	for (let attempts = 0; result.building && attempts < 100; attempts++) {
@@ -131,7 +133,7 @@ test("100,000 synthetic folders: warm query timing", async () => {
 	folders[0] = folder("/example/code/harbor", { isRepo: true });
 	const index = { folders, building: false, truncated: true };
 	const times: number[] = [];
-	for (const query of ["harb", "co", "comp-42", "work group comp", "xyz", "c", "harb", "comp-42", "co", "xyz"]) {
+	for (const query of ["harb", "co", "comp-42", "work group comp", "xyz", "c", "harb", "comp-42", "co", "xyz", "work/comp"]) {
 		const start = performance.now();
 		const answer = await searchFolderIndex(index, query, new Map(), undefined, 100, () => false, false);
 		times.push(performance.now() - start);
@@ -139,6 +141,18 @@ test("100,000 synthetic folders: warm query timing", async () => {
 		if (query === "harb") expect(answer?.entries[0]?.name).toBe("harbor");
 	}
 	times.sort((a, b) => a - b);
-	console.log(`100000 synthetic folders, ${times.length} queries: p50 ${((times[4]! + times[5]!) / 2).toFixed(1)} ms, max ${times.at(-1)!.toFixed(1)} ms`);
+	console.log(`100000 synthetic folders, ${times.length} queries: p50 ${(times[Math.floor(times.length / 2)]!).toFixed(1)} ms, max ${times.at(-1)!.toFixed(1)} ms`);
 	expect(times.at(-1)!).toBeLessThan(5000);
 }, 30_000);
+
+
+test("slash folder search prefers exact folder names and nearby segments", async () => {
+	const folders = ["code/harbor", "code/acme/harbor", "archive/code/old/harbor", "code/harbor/docs", "decode/harbor"]
+		.map(path => folder(`/example/${path}`, { searchStart: 9 }));
+	expect((await ranked(folders, "code/harbor")).map(row => row.path)).toEqual([
+		"/example/code/harbor", "/example/code/acme/harbor", "/example/archive/code/old/harbor", "/example/decode/harbor",
+	]);
+	for (const query of ["co/har", "~/code/harbor"]) {
+		expect((await ranked(folders.slice(0, 2), query)).map(row => row.path)).toEqual(["/example/code/harbor", "/example/code/acme/harbor"]);
+	}
+});

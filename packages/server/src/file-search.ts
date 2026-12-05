@@ -1,6 +1,6 @@
 import { MAX_FILE_SEARCH_RESULTS, type FileFindEntry, type FilesFindResponse } from "@kemiri/protocol";
 import { isCodePath } from "./code-path.ts";
-import { matchPath, pathQuery, scorePath, searchablePath, type SearchablePath } from "./path-search.ts";
+import { pathQuery, pathScorer, searchablePath, type SearchablePath } from "./path-search.ts";
 
 export const MAX_FILE_INVENTORY_PATHS = 20_000;
 const MAX_INVENTORY_DIRECTORIES = 20_000;
@@ -59,6 +59,7 @@ function compare(left: { entry: SearchableFile; score: number }, right: { entry:
 /** Search only names, with no file reads. Keep a bounded sorted list, and compute highlights only for returned entries. */
 export async function findFilePaths(inventory: FileSearchInventory, query: string, options: FileSearchOptions = {}): Promise<FileFindPayload> {
 	const words = pathQuery(query);
+	const scorer = pathScorer(words);
 	const recent = new Set(options.recentPaths ?? []);
 	const visible = (entry: SearchableFile) => (options.showHidden || !entry.hidden) && (!options.filesOnly || entry.kind === "file");
 	let indexedCount = 0;
@@ -73,7 +74,7 @@ export async function findFilePaths(inventory: FileSearchInventory, query: strin
 		if (!visible(entry)) continue;
 		indexedCount++;
 		if (!words.length) continue;
-		const matchScore = scorePath(entry, words);
+		const matchScore = scorer.score(entry);
 		if (matchScore === undefined) continue;
 		matchCount++;
 		const score = matchScore + (entry.kind === "file" ? 2 + (recent.has(entry.path) ? 14 : 0) : 0);
@@ -91,7 +92,7 @@ export async function findFilePaths(inventory: FileSearchInventory, query: strin
 	if (options.signal?.aborted) return cancelledFileFind();
 	const entries: FileFindEntry[] = [];
 	if (words.length) {
-		for (const { entry } of ranked) entries.push({ path: entry.path, kind: entry.kind, ranges: matchPath(entry, words)!.ranges });
+		for (const { entry } of ranked) entries.push({ path: entry.path, kind: entry.kind, ranges: scorer.match(entry)!.ranges });
 	} else {
 		// The client owns the recent ordering. Only source paths still present and visible are included.
 		for (const path of recent) {

@@ -17,6 +17,15 @@ class FolderPickerStateTest {
         }
     }
 
+    @Test fun absoluteHomePathsSearchWithoutTheHomePrefix() {
+        assertEquals("~/code/harbor", homeSearchQuery(" /mock/demo/code/harbor ", "/mock/demo"))
+        assertEquals(FolderPickerMode.Search, folderPickerMode("/mock/demo/code/harbor", true, "/mock/demo"))
+        assertEquals(FolderPickerMode.Path, folderPickerMode("/mock/demo/code/harbor", false, "/mock/demo"))
+        assertEquals(FolderPickerMode.Path, folderPickerMode("/mock/demo-other/code", true, "/mock/demo"))
+        assertNull(homeSearchQuery("/mock/demo", "/mock/demo"))
+        assertNull(homeSearchQuery("~/code", "/mock/demo"))
+    }
+
     @Test fun highlightsSplitAcrossParentAndFolderNameAndSkipHiddenHomePrefix() {
         val path = "/mock/demo/code/harbor"
         val parts = matchedFolderPath(path, "/mock/demo", listOf(PathMatchRange(1, 4), PathMatchRange(11, 13), PathMatchRange(14, 17), PathMatchRange(19, 20)))

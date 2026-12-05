@@ -45,7 +45,10 @@ parentPort!.on("message", async (job: FolderSearchJob) => {
 	try {
 		warm(projects.map(([path]) => path), request.refresh === true);
 		const browsingPath = request.path ? await realpath(request.path).catch(() => undefined) : undefined;
-		const answer = await searchFolderIndex(index, request.query, new Map(projects), browsingPath,
+		const query = request.query.trim();
+		const homePrefix = home.endsWith("/") ? home : `${home}/`;
+		const searchQuery = query.startsWith(homePrefix) ? `~/${query.slice(homePrefix.length)}` : query;
+		const answer = await searchFolderIndex(index, searchQuery, new Map(projects), browsingPath,
 			FOLDER_SEARCH_RESULT_LIMIT, () => !running.has(jobId));
 		if (answer && running.has(jobId)) parentPort!.postMessage({ jobId, answer: { ...answer, cancelled: false } } satisfies FolderSearchReply);
 	} catch {
