@@ -5,6 +5,13 @@ The app: a SvelteKit app built as a pure single-page app
 deployed separately from every backend and talks to them over WebSockets.
 Hosted deployments serve the web build separately. The local installer bundles and serves it on the backend.
 
+Pilot.8 adds Tasks Overview and Later, a scoped Answers inbox with bulk read and Undo,
+task/part code reviews, source-aware file quick open (Ctrl-P in Files), backend folder
+search and compact chat/code headers. Device appearance settings cover task mascots,
+code and terminal fonts and sizes; the browser tab icon reflects project state and news.
+The released backend must advertise the new features for the corresponding UI to appear.
+See the [pilot.8 release notes](../../docs/releases/v0.1.0-pilot.8.md); the verified public install pin is pilot.8.
+
 Generated with `sv create` (minimal template, TypeScript),
 `sv add sveltekit-adapter="adapter:static"` and `sv add tailwindcss`.
 Styled with shadcn-svelte (Tailwind CSS 4, `components.json`, components in
@@ -72,7 +79,9 @@ focuses an open window and navigates it to the payload's route (built from
 new subscription with every backend it was told about — the page hands it
 those registrations with `postMessage`, and the worker keeps them in a Cache.
 
-In-app alerts work independently of browser push. Use Settings → Notifications
+In-app alerts work independently of browser push. Later postpones eligible attention without
+closing work. Browser push remains navigation-only; Android push actions require an
+operator-configured build and are not in the public APK. Use Settings → Notifications
 → In the app for pop-ups, sounds, Do not disturb and device mutes. The Inbox bell
 opens alert history, even for alerts that did not pop up.
 

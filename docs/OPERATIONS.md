@@ -1,6 +1,10 @@
 # Operator and development reference
 
-For first installation and pairing, use the [install guide](INSTALL.md).
+For first installation and pairing, use the [install guide](INSTALL.md). This source
+covers the verified public pilot.8 release.
+The [pilot.8 release notes](releases/v0.1.0-pilot.8.md) cover the supervised update,
+legacy bridge and source-fallback exception. Native macOS background-service and
+Android real-network pairing have automated coverage only.
 Commands and source paths below are relative to the repository root. For current
 authentication behavior, see [device sign-in](DESIGN.md#device-sign-in).
 
@@ -133,7 +137,7 @@ the local installer can also serve its bundled web app. See the install guide fo
 
 ## Agent app links
 
-In pilot.7, **Running apps** shows listening apps and links, with logs for apps
+**Running apps** shows listening apps and links, with logs for apps
 Kemiri manages. Run `kemiri tailscale enable --apps` as the backend account to
 reserve tailnet HTTPS ports, then use **Tailscale HTTPS (reserved ports)** under
 Settings → Advanced → Agent apps. See the [setup and limits](releases/v0.1.0-pilot.7.md#set-up-app-links-once).
@@ -142,11 +146,14 @@ control access to those apps; Kemiri device sign-in does not protect their links
 
 ## Notifications
 
-Pilot.7 streams in-app alerts to connected web and Android clients independently
-of push. Use Settings → Notifications → In the app to set pop-ups, sounds, Do not
+Kemiri streams in-app alerts to connected web and Android clients independently
+of push. Pilot.8 adds Later for eligible requests and standalone questions, scoped
+Answers read actions, and quiet clearing of handled notifications across devices. Use Settings → Notifications → In the app to set pop-ups, sounds, Do not
 disturb and device mutes. The web inbox keeps alerts even when banners are muted.
 The public Android APK does not include phone push. The push configuration below
-covers browser Web Push and operator-managed Android builds.
+covers browser Web Push and operator-managed Android builds. Operator push-enabled
+Android builds can show optional review proof pictures and authenticated question
+and reply actions with Undo. Browser push remains navigation-only.
 
 A browser with Web Push enabled holds one push subscription and registers it with each backend it is connected to; a backend then
 pushes its own events to the devices that want them: a coordinator reply, a worker's report or failure, a scheduled

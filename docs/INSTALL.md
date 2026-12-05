@@ -1,6 +1,9 @@
 # Install Kemiri locally
 
-The download below follows the published site pin, pilot.7. See the [release notes](releases/v0.1.0-pilot.7.md) for what changed and how to update.
+The fresh-install commands below follow the verified public pilot.8 release.
+See the [pilot.8 release notes](releases/v0.1.0-pilot.8.md) for the exact downloads and upgrade steps.
+Linux is the tested host; the macOS background service and Android real-network pairing
+have automated coverage only, not hands-on acceptance.
 Pilot.4 remains the upgrade bridge. Pilot.3 itself uses `aiki`;
 stop it and run `aiki update --version v0.1.0-pilot.4`, then use
 `kemiri`. Existing config/data and service names are retained, with no re-pairing.
@@ -20,7 +23,7 @@ Use `kemiri tailscale enable --port <P>` if 443 is busy. Scan the QR or open its
 on a tailnet device. Issued HTTPS certificates put machine names in public certificate transparency logs.
 `kemiri tailscale disable` removes Kemiri’s setup without changing other Serve mappings or device sign-in.
 
-## Agent app links in pilot.7
+## Agent app links
 
 **Running apps** shows listening apps, published links and logs for apps Kemiri
 manages. To share an app over Tailscale, follow the [one-time app link setup](releases/v0.1.0-pilot.7.md#set-up-app-links-once).
@@ -40,12 +43,12 @@ bridge: pilot.3 and earlier must update through it before moving to a newer pilo
 
 ## Install
 
-Install the published `v0.1.0-pilot.7` prerelease:
+Install the published `v0.1.0-pilot.8` prerelease:
 
 ```sh
-curl -fL https://github.com/MitzaCoder/kemiri/releases/download/v0.1.0-pilot.7/install.sh -o install.sh
+curl -fL https://github.com/MitzaCoder/kemiri/releases/download/v0.1.0-pilot.8/install.sh -o install.sh
 # Read install.sh before running it.
-sh install.sh --version v0.1.0-pilot.7
+sh install.sh --version v0.1.0-pilot.8
 ```
 
 Alternatively, download and review the domain bootstrap before running it:
@@ -53,12 +56,12 @@ Alternatively, download and review the domain bootstrap before running it:
 ```sh
 curl -fL https://kemiri.dev/install.sh -o install.sh
 # Read install.sh before running it.
-sh install.sh --version v0.1.0-pilot.7
+sh install.sh --version v0.1.0-pilot.8
 ```
 
 The [small bootstrap](../site/install.sh) downloads the exact version's `install.sh` and `install.sh.sha256`
 from GitHub Releases, validates the checksum, then runs that installer with the same arguments. No version
-means the pinned `v0.1.0-pilot.7`, not latest. An explicit `--version TAG` selects both the installer and release;
+means the pinned `v0.1.0-pilot.8`, not latest. An explicit `--version TAG` selects both the installer and release;
 `--version latest` is deliberately rejected. All other arguments (including `--no-service`) pass through.
 It requires HTTPS for both downloads and redirects, never executes an unverified installer, and cleans its
 temporary downloads on exit. The verified release installer still checks its own archives and runtimes.
@@ -86,7 +89,7 @@ The default tries to install and start a **user** service. Without a user system
 launchd GUI session (macOS), continue in the foreground instead:
 
 ```sh
-sh install.sh --version v0.1.0-pilot.7 --no-service
+sh install.sh --version v0.1.0-pilot.8 --no-service
 export PATH="$HOME/.local/bin:$PATH"   # if the installer says it is missing
 kemiri start                             # keep this terminal open
 # In another terminal:
@@ -170,8 +173,9 @@ running commands may be killed and unsafe to retry. Set `KEMIRI_UPDATE_WAIT_TIME
 in `server.env` to change this cap. The prompt keeps new calls held until the commands
 finish or you choose. Cancel releases them without changing the running release.
 Conversations and held calls normally resume after restart. Cancel is unavailable during restart.
-Update while idle when possible. Pilot.7 uses a newer format for in-progress turns;
-rolling back to pilot.6 preserves finished work but cannot resume a turn that was running during the update.
+Update while idle when possible. Pilot.7 introduced pi 1.6.0's newer format for
+in-progress turns; rolling back as far as pilot.6 preserves finished work but cannot
+resume a turn saved in the newer format.
 
 `kemiri start` keeps a small supervisor alive, whether started in a terminal, systemd --user or launchd. It stops
 its child before switching code, restarts and checks the owner-only health socket for up to 30 seconds. Failure
@@ -179,7 +183,7 @@ restores the retained code and restarts it automatically. Clients reconnect and 
 “Update failed, rolled back: …”. A rollback whose old code is also unhealthy reports that separately.
 No service-manager command is needed during an update. Keep the supervisor running until the outcome appears.
 An interrupted switch is restored on the next `kemiri start`. The supervisor and `server.pid` locks must not be
-removed while their processes are alive. Native macOS launchd rehearsal is still required.
+removed while their processes are alive. Native macOS launchd acceptance remains a release gate; automated coverage does not establish hands-on operation.
 
 **Manual CLI updates/rollback:** stop Kemiri first (Ctrl-C for foreground; `kemiri service remove` for an installed
 user service), run `kemiri update` or `kemiri rollback`, then `kemiri start` or `kemiri service install`.
@@ -188,18 +192,25 @@ release unchanged. An interrupted install can leave `.install-lock`; remove it o
 is running. `install.sh --stage-only` prepares a release beside the current one without activating it.
 Source/development checkouts and deploy-watcher hosts cannot self-update; About explains why.
 
+**From pilot.7 to pilot.8:** stop and back up the installation, then
+run `kemiri update --version v0.1.0-pilot.8` and restart as above. Or confirm the
+exact target in **Update now**. Use the new verified installer for a pilot.4 Bun/source
+fallback as described in the pilot.8 notes and the bridge examples below. Install the separately signed pilot.8 APK over the existing app
+(versionName `0.1.0-pilot.8`, code 1000008, same signing key). Public Android builds
+have connected in-app alerts but no push. Operator-configured builds are separate.
+
 Settings → About shows available versions and release notes. Installed releases check the public GitHub API
 about once a day, without credentials; turn this off there for the whole backend. Dismissal hides the bottom-left update notice
 for that version, not the About row. Source/deploy checkouts do not check unless explicitly enabled in About.
 **Pilot.3 and earlier users:** stop it and run `aiki update --version v0.1.0-pilot.4`.
-For a supported binary install, then run `kemiri update --version v0.1.0-pilot.7`;
-for source/Bun installs use the downloaded pilot.7 installer as described below.
+For a supported binary install, then run `kemiri update --version v0.1.0-pilot.8`;
+for source/Bun installs use the downloaded pilot.8 installer as described below.
 Finally run `kemiri start`. For a user service, use `aiki service remove` before updating
 and `kemiri service install` afterwards. Keep existing folders and data.
 **Pilot.1 specifically:** the published exact-version update directly to pilot.4 works;
 no pilot.2/3 hop is needed. Its old updater installs pilot.4 through private Bun, not
-as a binary. Continue with the reviewed, checksum-verified pilot.7 installer:
-`sh install.sh --version v0.1.0-pilot.7 --dir "$ROOT" --runtime bun --no-service`,
+as a binary. Continue with the reviewed, checksum-verified pilot.8 installer:
+`sh install.sh --version v0.1.0-pilot.8 --dir "$ROOT" --runtime bun --no-service`,
 where `ROOT` is the same recorded absolute installation root. Then use `kemiri start`
 or `kemiri service install`. The bridge path was rehearsed with published assets
 on Linux x64; the pilot.6 source update and rollback were rehearsed with the release
@@ -208,9 +219,9 @@ If an old source launcher prints help for `--version`, use `aiki version` instea
 `.aiki-install.json` and `current/.ready` also record the selected version.
 **Pilot.3 and older releases lack the self-update API/supervisor.** This stopped manual
 upgrade acquires it before you can use the button.
-Later binary updates use plain `kemiri update`. For pilot.4 source/Bun fallback upgrades to pilot.7, download and review that release’s installer and run it with the same `--dir`: pilot.4’s embedded installer only accepts the old archive layout. Source activation can retain a harmless pilot.4-written `aiki` launcher pointing at the new release; use `kemiri` from now on. Self-update changes the backend, never Android's APK.
-Install the Android APK over the old app; the release uses the same owner signing key,
-versionName `0.1.0-pilot.7`, code 1000007.
+Later binary updates use plain `kemiri update`. For pilot.4 source/Bun fallback upgrades to pilot.8, download and review that release’s installer and run it with the same `--dir`: pilot.4’s embedded installer only accepts the old archive layout. Source activation can retain a harmless pilot.4-written `aiki` launcher pointing at the new release; use `kemiri` from now on. Self-update changes the backend, never Android's APK.
+Install the Android APK over the old app; the published pilot.8 APK uses the same owner signing key,
+versionName `0.1.0-pilot.8`, code 1000008.
 An older installer without channel support needs that first exact-version update to acquire this behavior.
 For an installation whose updater predates binary support, download/review the new installer and rerun it with
 an explicit reviewed `--version TAG` and the same `--dir` to switch directly. An old updater may first install the

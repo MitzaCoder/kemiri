@@ -3,8 +3,11 @@
 Native Jetpack Compose client, Kotlin namespace `io.github.mitzacoder.kemiri` (public application ID `io.github.mitzacoder.aiki`), Android 12+
 (API31). Streaming Markdown/tool transcripts, questions, image attachments,
 coordinator, background job and worker navigation, artifact previews and downloads.
-Pilot.7 adds Answers, Classic task details with Live transcript links, Glance
-usage charts and subscription controls. Per-coordinator model pickers are web only.
+Pilot.8 adds Tasks Overview, Later, the Answers inbox, task and part code reviews,
+source-aware file quick open, backend-wide folder search, compact reading pages
+and model/thinking chips. Main-chat controls adjust the project model and worker
+defaults; per-coordinator model pickers are still web-only. The verified public install pin
+is pilot.8.
 
 Jarvis and Neutral support system/light/dark. Jarvis uses restrained gradients,
 static-by-default orbs, a glass-like composer and Lucide controls. This is **not
@@ -19,13 +22,13 @@ See `docs/RELEASE.md` at the repository root for the owner-only release procedur
 and scrubbed environment; it never reads operator Android configuration. Signing is
 local, with an external owner-held keystore and password file, never GitHub secrets.
 
-Set `-Pkemiri.version=v0.1.0-pilot.7` (or `KEMIRI_RELEASE_VERSION`; tag workflows also
+Set `-Pkemiri.version=v0.1.0-pilot.8` (or `KEMIRI_RELEASE_VERSION`; tag workflows also
 read `GITHUB_REF_NAME` when `GITHUB_REF_TYPE=tag`). `versionName` drops `v`.
 `versionCode = major*100000000 + minor*1000000 + patch*10000 + stage`, where
 pilot N uses N (1–9998) and stable uses 9999. Major is 0–20, minor/patch 0–99.
 Thus pilot.1 is 1000001, pilot.2 is 1000002, pilot.3 is 1000003, pilot.4 is 1000004, stable 0.1.0 is 1009999;
 the next patch sorts after stable. Never reuse a distributed code or change schemes
-without preserving monotonicity. At the pilot.7 tag, no release input selects `0.1.0-pilot.7`, code 1000007.
+without preserving monotonicity. At the pilot.8 tag, no release input selects `0.1.0-pilot.8`, code 1000008.
 `:app:checkReleaseVersion` runs parser/order regressions; malformed release inputs fail.
 
 Settings → About and licences is available offline. Sora's LGPL notice/full text,
@@ -168,7 +171,7 @@ $D adb shell am broadcast -a io.github.mitzacoder.aiki.DEBUG_PUSH -p io.github.m
 $D adb shell am broadcast -a io.github.mitzacoder.aiki.DEBUG_PUSH -p io.github.mitzacoder.aiki --es payload "'<NotificationPayload JSON>'"
 ```
 
-## Optional relay plumbing (no account UI yet)
+## Optional relay plumbing (operator builds)
 
 `NotificationSettings.relayEnabled` defaults off, including upgrades. Ordinary app use, pairing and direct FCM do not
 need a relay account; off does not open the relay store or client. The private build value `harness.pushRelayUrl` /
@@ -178,8 +181,9 @@ loopback/localhost and emulator-host HTTP. There is no backend/message endpoint 
 The `features/notifications/relay` package contains encrypted backup-excluded storage, typed management HTTP,
 persisted enrollment/token replacement, signed-in backend registration, account deletion and the pure receive router.
 See [DESIGN](../../docs/DESIGN.md#android-relay-plumbing-t96) and the
-[backend contract](../../docs/push-relay-backend-v1.md). Firebase Auth is deliberately absent: `RelayAccount` still
-returns not-signed-in in Android composition. The next task supplies account UI and the real token provider.
+[backend contract](../../docs/push-relay-backend-v1.md). Android composition uses `FirebaseRelayAccount`;
+account UI and sign-in are available only in appropriately configured builds. The neutral public APK has no
+Firebase client configuration or relay URL.
 
 Debug builds have one additional shell-only (DUMP-permission) receive seam. On a separately authorized test emulator,
 deliver captured challenge or envelope JSON through the real router; no seam turns relay on or enrolls the device:
@@ -190,7 +194,7 @@ adb shell am broadcast -a io.github.mitzacoder.aiki.DEBUG_RELAY -p io.github.mit
 
 Use the installed package's name if privately configured differently. `:app:checkReleaseRelaySeam` builds the merged
 release manifest and fails if this component/action is present. The seam has no release source or main-manifest entry.
-No emulator/device was used to implement this plumbing; all new verification is JVM/fake HTTP.
+The debug seam exercises the receive router; it is not proof of real-service push delivery.
 
 ## Optional relay account build values
 
@@ -240,7 +244,9 @@ See [the verification guide](verification/README.md) for the emulator and test
 fixtures. The real-server fixture uses a deterministic faux model for transport,
 conversation and tool checks. The synthetic Usage fixture checks rendering, not
 provider sign-in, actual subscription usage or rate limits. Screenshots do not
-prove physical camera, real-network pairing or push delivery.
+prove physical camera, real-network pairing or push delivery. For pilot.8, real-network pairing has automated
+coverage only. The public APK has no Android push; richer system cards, quiet cross-device clears, optional review
+pictures and authenticated reply/question actions with Undo require operator push configuration.
 
 ## Architecture and stable interfaces
 
