@@ -35,6 +35,7 @@ sealed interface Destination {
     @Serializable @SerialName("io.github.mitzacoder.aiki.navigation.Destination.Artifact") data class Artifact(val chat: Chat, val artifactId: String) : Destination
     /** A task's sheet over the chat it was opened from (the web's `?task=` on main's or a thread's page); back closes it. */
     @Serializable @SerialName("io.github.mitzacoder.aiki.navigation.Destination.Task") data class Task(val chat: Chat, val taskId: String, val fromTaskId: String? = null, val attentionQuestionId: String? = null) : Destination
+    @Serializable data class PullReview(val chat: Chat, val ref: String) : Destination
     @Serializable data class TaskChangesIndex(val chat: Chat) : Destination
     @Serializable @SerialName("io.github.mitzacoder.kemiri.navigation.Destination.Changes")
     data class Changes(val chat: Chat, val taskId: String, val title: String, val commitHash: String? = null, val requestId: String? = null) : Destination
@@ -78,6 +79,7 @@ fun Destination.chatRoute(): Destination.Chat? = when (this) {
     is Destination.ProjectSettings -> chat.copy(highlight = null)
     is Destination.Task -> chat.copy(highlight = null)
     is Destination.TaskChangesIndex -> chat.copy(highlight = null)
+    is Destination.PullReview -> chat.copy(highlight = null)
     is Destination.Changes -> chat.copy(highlight = null)
     is Destination.Files -> chat.copy(highlight = null)
     is Destination.WorkingChanges -> chat.copy(highlight = null)

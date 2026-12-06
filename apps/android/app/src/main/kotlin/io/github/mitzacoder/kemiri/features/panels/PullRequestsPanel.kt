@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.readRefDetails
+import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.PullRequestRow
 import io.github.mitzacoder.kemiri.protocol.RefDetailsPull
@@ -28,6 +29,7 @@ private fun checks(row: PullRequestRow) = when (row.checks) {
 internal fun PullRequestsPanel(context: ProjectScreenContext, pullRef: String?) {
     val backend = context.backend
     val catalogue by backend.pullRequests.collectAsStateWithLifecycle()
+    val connection by backend.client.state.collectAsStateWithLifecycle()
     val rows = catalogue?.rows.orEmpty().filter { context.route.projectId in it.projectIds }
     val groups = listOf("Waiting for your review" to rows.filter { it.waiting }, "Yours" to rows.filter { it.own && !it.waiting }, "All open" to rows.filter { !it.own && !it.waiting })
     val others = catalogue?.rows.orEmpty().filter { it.projectIds.isEmpty() }
@@ -39,6 +41,7 @@ internal fun PullRequestsPanel(context: ProjectScreenContext, pullRef: String?) 
     var details by remember { mutableStateOf<RefDetailsPull?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     suspend fun open(ref: String) {
+        if (connection.supports("pull-diffs")) { context.navigate(Destination.PullReview(context.route, ref)); return }
         error = null; selected = null; details = null
         selected = rows.singleOrNull { it.url.equals(ref, true) || "#${it.number}" == ref || "${it.repo.substringAfter('/')}#${it.number}" == ref }
         if (selected == null) {
@@ -46,7 +49,7 @@ internal fun PullRequestsPanel(context: ProjectScreenContext, pullRef: String?) 
             if (details == null) error = "No pull request found. Try its GitHub URL."
         }
     }
-    LaunchedEffect(pullRef, catalogue?.checkedAt) { if (pullRef != null && catalogue != null) open(pullRef) }
+    LaunchedEffect(pullRef, catalogue?.checkedAt) { if (pullRef != null && catalogue != null) { if (connection.supports("pull-diffs")) selected = rows.singleOrNull { it.url.equals(pullRef, true) } else open(pullRef) } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth()) {
             Column(Modifier.weight(1f)) {
@@ -67,6 +70,7 @@ internal fun PullRequestsPanel(context: ProjectScreenContext, pullRef: String?) 
                 Text("${row.headBranch} → ${row.baseBranch}")
                 Text("${checks(row)} · +${row.additions} −${row.deletions} · ${row.changedFiles} files")
                 Text(row.description.ifBlank { "No description" })
+                if (connection.supports("pull-diffs")) TextButton(onClick = { context.navigate(Destination.PullReview(context.route,row.url)) }) { Text("Review changes") }
                 TextButton(onClick = { openAddress(row.url) }) { Text("Open on GitHub") }
             }
         }
@@ -80,7 +84,7 @@ internal fun PullRequestsPanel(context: ProjectScreenContext, pullRef: String?) 
         for ((name, group) in groups) {
             Text("$name · ${group.size}", style = MaterialTheme.typography.titleSmall)
             if (group.isEmpty()) Text("None", style = MaterialTheme.typography.bodySmall)
-            for (row in group) OutlinedCard(onClick = { selected = row; details = null }, modifier = Modifier.fillMaxWidth()) {
+            for (row in group) OutlinedCard(onClick = { scope.launch { open(row.url) } }, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (row.waiting || row.checks == "FAILURE") TaskMascot(if (row.waiting) TaskMascotKind.Review else TaskMascotKind.Failed, row.url, row.updatedAt, decorative = true)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

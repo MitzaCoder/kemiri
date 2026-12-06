@@ -63,7 +63,7 @@ export class VcsCommandError extends Error {
 
 /** Keep byte limits, argument-only execution and timeout policy shared by observation and review. */
 export function runVcsCommand(binary: "git" | "jj", args: string[], cwd: string, maxBuffer = 8 * 1024 * 1024,
-	keepOutputPrefix = false, io?: { stdin?: string; gitIndexFile?: string; acceptExitCode?: number; signal?: AbortSignal; gitObjects?: string; gitAlternates?: string; isolatedGitConfig?: boolean }): Promise<{ stdout: Buffer; truncated: boolean }> {
+	keepOutputPrefix = false, io?: { stdin?: string; gitIndexFile?: string; acceptExitCode?: number; signal?: AbortSignal; gitObjects?: string; gitAlternates?: string; isolatedGitConfig?: boolean; timeoutMs?: number }): Promise<{ stdout: Buffer; truncated: boolean }> {
 	io?.signal?.throwIfAborted();
 	const env = childEnvironment();
 	if (binary === "git") {
@@ -72,13 +72,13 @@ export function runVcsCommand(binary: "git" | "jj", args: string[], cwd: string,
 		Object.assign(env, { GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_GRAFT_FILE: "/dev/null" });
 		if (io?.gitObjects) env.GIT_OBJECT_DIRECTORY = io.gitObjects;
 		if (io?.gitAlternates) env.GIT_ALTERNATE_OBJECT_DIRECTORIES = io.gitAlternates;
-		if (io?.isolatedGitConfig) Object.assign(env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" });
+		if (io?.isolatedGitConfig) Object.assign(env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" });
 		if (io?.gitIndexFile !== undefined) env.GIT_INDEX_FILE = io.gitIndexFile;
 		args = ["--no-optional-locks", "--no-replace-objects", ...args];
 	}
 	return new Promise((accept, reject) => {
 		const child = execFile(binary, args, {
-			cwd, env, timeout: 10_000, killSignal: "SIGKILL", maxBuffer, encoding: "buffer",
+			cwd, env, timeout: io?.timeoutMs ?? 10_000, killSignal: "SIGKILL", maxBuffer, encoding: "buffer",
 		}, (error, stdout) => {
 			io?.signal?.removeEventListener("abort", killOnAbort);
 			if (io?.signal?.aborted) return reject(io.signal.reason);

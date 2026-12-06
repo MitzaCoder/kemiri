@@ -11,10 +11,12 @@
 	import PhoneCodeSheet from '../files/PhoneCodeSheet.svelte';
 	import type { CodeViewAction } from '#lib/code/phone-code-actions.js';
 	import { parentFolder } from '#lib/code/files-view.js';
+	import PullReviewDetails from './PullReviewDetails.svelte';
+	import PullReviewThreads from './PullReviewThreads.svelte';
 	import CodeReviewTray from '../review/CodeReviewTray.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { HarnessClient } from '@kemiri/client';
-	import type { ChangedFile, ChangeRequestSource } from '@kemiri/protocol';
+	import type { ChangedFile, ChangeRequestSource, PullReviewSource, PullReviewSnapshot, PullReviewReadFileResponse } from '@kemiri/protocol';
 	import XIcon from '@lucide/svelte/icons/x';
 	import FolderIcon from '@lucide/svelte/icons/folder';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
@@ -26,14 +28,20 @@
 		readViewedChanges, setChangeViewed, viewedChangePrefix, refreshedWorkingSelection, workingChangeHeading, type ChangeFile, type ChangeList } from '#lib/code/project-changes.js';
 
 	let { backendId, client, projectId, repository, source, taskTitle, rootName, taskId, sourceThreadId, onclose, onfiles }: {
-		backendId: string; client: HarnessClient; projectId: string; repository?: boolean; source: ChangeRequestSource; rootName?: string;
+		backendId: string; client: HarnessClient; projectId: string; repository?: boolean; source: ChangeRequestSource | PullReviewSource; rootName?: string;
 		taskTitle?: string; taskId?: string; sourceThreadId?: string; onclose: () => void; onfiles?: () => void;
 	} = $props();
 
 	const working = $derived(source.kind === 'working');
-	const reviewSource = $derived<CodeReviewSource>(source.kind === 'working' ? { kind: 'working', root: codeRootKey(source.root), name: (rootName ?? codeRootKey(source.root)).slice(0, 256) } : source);
-	const review = untrack(() => new CodeReviewSession(reviewSource, backendId, projectId, client, source.kind === 'task' ? source.taskId : taskId, sourceThreadId));
-	$effect(() => { review.persist(); });
+	const pull = $derived(source.kind === 'pull');
+	let pullReview = $state.raw<PullReviewSnapshot>();
+	let pullMode = $state<'all' | 'since'>('all');
+	let pullError = $state('');
+	let pullBusy = $state(false);
+	let pullFile = $state.raw<PullReviewReadFileResponse>();
+	const reviewSource = $derived<CodeReviewSource | undefined>(source.kind === 'pull' ? undefined : source.kind === 'working' ? { kind: 'working', root: codeRootKey(source.root), name: (rootName ?? codeRootKey(source.root)).slice(0, 256) } : source);
+	const review = untrack(() => reviewSource ? new CodeReviewSession(reviewSource, backendId, projectId, client, source.kind === 'task' ? source.taskId : taskId, sourceThreadId) : undefined);
+	$effect(() => { review?.persist(); });
 	const wide = new MediaQuery('(min-width: 641px)');
 	let detailsOpen = $state(false);
 	let searchOpen = $state(false);
@@ -67,30 +75,31 @@
 		if (commitHash) return { kind: 'commit', hash: commitHash };
 		if (source.kind === 'task' && picker?.allowAll) return source;
 	});
-	const list = $derived(working ? workingList : commitHash ? commitList : taskList);
+	const list = $derived(pull ? pullReview ? { commits: pullReview.commits, files: pullMode === "since" ? pullReview.sinceFiles ?? [] : pullReview.files, truncated: pullReview.truncated } : undefined : working ? workingList : commitHash ? commitList : taskList);
 	const files = $derived(list?.files ?? []);
 	const counts = $derived(changeCounts(files));
 	const groups = $derived(groupChangedFiles(files));
 	const selected = $derived(files.find(row => row.path === chosenPath) ?? files.find(row => !row.binary) ?? files[0]);
 	const selectedIndex = $derived(selected ? files.indexOf(selected) : -1);
 	const prefix = $derived(activeSource && activeSource.kind !== 'working' && list ? viewedChangePrefix(backendId, projectId, activeSource, list) : '');
-	const viewedCount = $derived(files.filter(row => viewed.has(prefix + row.path)).length);
-	const isViewed = $derived(selected ? viewed.has(prefix + selected.path) : false);
+	function rowViewed(row: ChangedFile): boolean { return pull ? !!pullReview?.viewed.some(mark => mark.path === row.path && mark.contentHash === row.contentHash) : viewed.has(prefix + row.path); }
+	const viewedCount = $derived(files.filter(rowViewed).length);
+	const isViewed = $derived(selected ? rowViewed(selected) : false);
 	const display = $derived(file ? changeFileDisplay(file) : undefined);
  const headerActions = $derived<CodeViewAction[]>([
 		...(display?.kind === 'compare' ? phoneActions : []),
-		{label:'Review comments',run:()=>{review.openTray();void recheckComments();}},
+		...(review ? [{label:'Review comments',run:()=>{review?.openTray();void recheckComments();}}] : []),
 		...(onfiles ? [{label:'Files',run:()=>onfiles?.()}] : []),
 		...(working ? [{label:'Refresh',disabled:refreshing,run:refresh}] : []),
 	]);
 	const lineReview = $derived.by((): LineReviewTarget | undefined => {
-		if (!activeSource || !selected || !file || display?.kind !== 'compare') return;
+		if (!review || !reviewSource || !activeSource || !selected || !file || display?.kind !== 'compare') return;
 		return { session: review, source: activeSource.kind === 'working' ? reviewSource : activeSource, path: selected.path, previousPath: selected.previousPath,
 			disabledSides: [...(file.before ? [] : ['before'] as const), ...(file.after ? [] : ['after'] as const)] };
 	});
 	/** Task ranges and working checkouts can change; full commits cannot. */
 	async function recheckComments(): Promise<void> {
-		if (source.kind !== 'task' && source.kind !== 'working') return;
+		if (!review || !reviewSource || source.kind !== 'task' && source.kind !== 'working') return;
 		const requested = source, commentSource = reviewSource;
 		const paths = [...new Set([...review.comments, ...(review.editor ? [review.editor] : [])]
 			.filter(comment => sameReviewSource(comment.source, commentSource)).map(comment => comment.anchor.path))];
@@ -115,17 +124,18 @@
 	}
 
 	async function draftInChat(): Promise<void> {
+		if (!review) return;
 		const href = review.recipient ? threadHref(backendId, projectId, review.recipient) : projectHref(backendId, projectId);
 		await goto(href, { reset: false });
 		requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')?.focus());
 	}
 
-	const heading = $derived(source.kind === 'working' ? workingChangeHeading(rootName ?? 'Checkout', workingList, exactTime) : source.kind === 'task' ? taskTitle ?? `Task ${source.taskId}` : commitList?.commits[0]?.subject || `Commit ${source.hash.slice(0, 12)}`);
+	const heading = $derived(source.kind === 'pull' ? pullReview ? `#${pullReview.number} ${pullReview.title}` : 'Pull request' : source.kind === 'working' ? workingChangeHeading(rootName ?? 'Checkout', workingList, exactTime) : source.kind === 'task' ? taskTitle ?? `Task ${source.taskId}` : commitList?.commits[0]?.subject || `Commit ${source.hash.slice(0, 12)}`);
 	const phoneRootName = $derived(source.kind === 'working' && source.root.kind === 'workspace' ? source.root.workspaceId : rootName ?? 'Checkout');
 	const phoneHeading = $derived(working ? workingChangeHeading(phoneRootName, workingList, exactTime) : heading);
 	const statusLetter = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R' };
 
-	onMount(() => { if (!working) viewed = readViewedChanges(localStorage); });
+	onMount(() => { if (!working && !pull) viewed = readViewedChanges(localStorage); });
 
 	$effect(() => {
 		const requested = source, changesClient = client, id = projectId;
@@ -187,6 +197,7 @@
 
 	$effect(() => {
 		const requested = activeSource, row = selected, changesClient = client, id = projectId;
+		if (pull) return;
 		if (requested?.kind !== 'working') attempt;
 		const reveal = row?.path === revealedPath;
 		if (requested?.kind === 'working' && refreshing) return;
@@ -212,7 +223,7 @@
 	}
 
 	function fileShortcut(event: KeyboardEvent): void {
-		if (event.key === 'Escape' && review.editor) { event.preventDefault(); event.stopPropagation(); review.cancel(); return; }
+		if (event.key === 'Escape' && review?.editor) { event.preventDefault(); event.stopPropagation(); review.cancel(); return; }
 		if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !(event.target instanceof HTMLElement) ||
 			event.target.closest('select, input:not([type=checkbox]), textarea')) return;
 		// Avoid Alt+Left/Right, the browser's Back and Forward keys.
@@ -223,8 +234,34 @@
 	}
 
 	function toggleViewed(row: ChangedFile, checked: boolean): void {
-		if (working) { const paths = new Set(viewed); if (checked) paths.add(row.path); else paths.delete(row.path); viewed = paths; }
+		if (pull && pullReview && source.kind === 'pull' && row.contentHash) {
+			const current = pullReview;
+			void client.setPullReviewViewed({projectId,source,account:current.account,version:current.version,path:row.path,contentHash:row.contentHash,viewed:checked}).then(marks => { if (pullReview && pullReview.version.head === current.version.head && pullReview.version.base === current.version.base) pullReview = {...pullReview, viewed:marks}; }, error => {pullError=changeReadProblem(error);});
+		} else if (working) { const paths = new Set(viewed); if (checked) paths.add(row.path); else paths.delete(row.path); viewed = paths; }
 		else viewed = setChangeViewed(localStorage, prefix + row.path, checked, viewed);
+	}
+	$effect(() => {
+		const requested = source; attempt;
+		if (requested.kind !== 'pull') return;
+		let disposed=false; pullBusy=true; pullError='';
+		void client.readPullReview(projectId,requested.ref).then(result => {if (!disposed) {pullReview=result;pullBusy=false;}},error=>{if(!disposed){pullError=changeReadProblem(error);pullBusy=false;}});
+		return ()=>{disposed=true;};
+	});
+	$effect(() => {
+		const requested=source, version=pullReview?.version, account=pullReview?.account, path=selected?.path, mode=pullMode;
+		pullReview?.reviewed;
+		const reveal=path===revealedPath; attempt;
+		if(requested.kind!=='pull')return;
+		file=undefined;pullFile=undefined;fileError='';
+		if (!version || !account || !path) return;
+		let disposed=false;
+		void client.readPullReviewFile({projectId,source:requested,version,account,path,mode,reveal}).then(result=>{if(!disposed){file=result;pullFile=result;}},error=>{if(!disposed)fileError=changeReadProblem(error);});
+		return ()=>{disposed=true;};
+	});
+	async function rememberPull() {
+		if(source.kind!=='pull'||!pullReview)return;
+		pullBusy=true;pullError='';
+		try{pullReview=await client.rememberPullReview({projectId,source,version:pullReview.version,account:pullReview.account});}catch(error){pullError=changeReadProblem(error);}finally{pullBusy=false;}
 	}
 </script>
 
@@ -246,19 +283,19 @@
 		class="changes-dialog inset-0 flex h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none p-0 ring-0 sm:max-w-none motion-reduce:animate-none motion-reduce:transition-none">
 		{#if !wide.current}
 			<Dialog.Title class="sr-only">{heading} · Changes</Dialog.Title>
-			<PhoneCodeHeader title={selected?.path.split('/').at(-1) ?? 'Changes'} subtitle={`${selected?.status ?? 'Changes'} · ${working ? phoneRootName : source.kind === 'task' ? source.taskId : 'Commit'} · ${selected ? parentFolder(selected.path) || 'Root' : ''}`} checkoutState={working ? 'dirty' : 'neutral'} ondetails={() => detailsOpen = true} {detailsOpen} onsearch={() => { fileQuery = ''; searchOpen = true; }} {onclose} closeLabel="Close changes" actions={headerActions} bind:closeButton />
+			<PhoneCodeHeader title={selected?.path.split('/').at(-1) ?? 'Changes'} subtitle={`${selected?.status ?? 'Changes'} · ${working ? phoneRootName : source.kind === 'task' ? source.taskId : pull ? 'Pull request' : 'Commit'} · ${selected ? parentFolder(selected.path) || 'Root' : ''}`} checkoutState={working ? 'dirty' : 'neutral'} ondetails={() => detailsOpen = true} {detailsOpen} onsearch={() => { fileQuery = ''; searchOpen = true; }} {onclose} closeLabel="Close changes" actions={headerActions} bind:closeButton />
 			<PhoneCodeSheet bind:open={detailsOpen} title="Change details">
-				<p class="font-semibold">{phoneHeading}</p>{#if list}<p>{counts.files} files · {@render delta(counts.additions, counts.deletions)}</p>{/if}
+				<p class="font-semibold">{phoneHeading}</p>{#if pullReview}<PullReviewDetails review={pullReview}/>{/if}{#if list}<p>{counts.files} files · {@render delta(counts.additions, counts.deletions)}</p>{/if}
 				{#if selected}<p class="font-mono text-xs">{selected.previousPath ? `${selected.previousPath} → ` : ''}{selected.path}</p><p>{selected.status} · {@render delta(selected.additions,selected.deletions)}</p>{/if}
 				{#if source.kind === 'task' && taskList?.commits.length && picker}<label>Commit to review<select class="commit-picker w-full" value={picker.commit?.hash ?? ''} onchange={selectCommit}>{#if picker.allowAll}<option value="">All commits</option>{/if}{#each taskList.commits as commit (commit.hash)}<option value={commit.hash}>{commit.hash.slice(0,8)} · {commit.subject || 'Untitled commit'}</option>{/each}</select></label>{:else if source.kind === 'commit'}<code>{source.hash}</code>{/if}
 				{#if working}<Button variant="outline" disabled={refreshing} onclick={refresh}>Refresh</Button>{/if}
 			</PhoneCodeSheet>
-			<PhoneCodeSheet bind:open={searchOpen} title="Go to file"><input class="file-query" aria-label="Filter changed files" placeholder="Filter changed files…" bind:value={fileQuery}/><p class="text-xs text-(--chat-fg-muted)">{viewedCount} of {files.length} viewed</p>{#each groups as group (group.folder)}{@const matches = group.entries.filter(({file})=>file.path.toLowerCase().includes(fileQuery.toLowerCase()))}{#if matches.length}<h3 class="font-semibold text-xs">{group.folder || 'Root'}</h3>{#each matches as {file:row} (row.path)}<div class="flex items-center gap-2"><Button variant="outline" class="flex-1 min-w-0 justify-start whitespace-normal text-left" aria-current={selected?.path===row.path ? 'true':undefined} onclick={()=>{chooseFile(row.path);searchOpen=false;}}>{row.path} {@render delta(row.additions,row.deletions)}</Button><label class="sheet-viewed"><input type="checkbox" aria-label={`Viewed ${row.path}`} checked={viewed.has(prefix + row.path)} onchange={event=>toggleViewed(row,event.currentTarget.checked)}/></label></div>{/each}{/if}{/each}</PhoneCodeSheet>
+			<PhoneCodeSheet bind:open={searchOpen} title="Go to file"><input class="file-query" aria-label="Filter changed files" placeholder="Filter changed files…" bind:value={fileQuery}/><p class="text-xs text-(--chat-fg-muted)">{viewedCount} of {files.length} viewed</p>{#each groups as group (group.folder)}{@const matches = group.entries.filter(({file})=>file.path.toLowerCase().includes(fileQuery.toLowerCase()))}{#if matches.length}<h3 class="font-semibold text-xs">{group.folder || 'Root'}</h3>{#each matches as {file:row} (row.path)}<div class="flex items-center gap-2"><Button variant="outline" class="flex-1 min-w-0 justify-start whitespace-normal text-left" aria-current={selected?.path===row.path ? 'true':undefined} onclick={()=>{chooseFile(row.path);searchOpen=false;}}>{row.path} {@render delta(row.additions,row.deletions)}</Button><label class="sheet-viewed"><input type="checkbox" aria-label={`Viewed ${row.path}`} checked={rowViewed(row)} onchange={event=>toggleViewed(row,event.currentTarget.checked)}/></label></div>{/each}{/if}{/each}</PhoneCodeSheet>
 		{:else}<header class="changes-header" class:working-header={working}>
 			<Button bind:ref={closeButton} size="icon" variant="ghost" aria-label="Close changes" title="Close changes (Escape)" onclick={onclose}><XIcon /></Button>
 			<div class="changes-title">
 				<div class="flex min-w-0 items-center gap-2">
-					<nav aria-label="Code view" class="view-label"><span aria-current="page">Changes</span>{#if onfiles}<button onclick={onfiles}>Files</button>{/if}</nav>
+					<nav aria-label="Code view" class="view-label"><span aria-current="page">{pull ? "Pull request" : "Changes"}</span>{#if onfiles}<button onclick={onfiles}>Files</button>{/if}</nav>
 					{#if source.kind === 'task' && taskTitle}<span class="task-id-chip shrink-0">{source.taskId}</span>{/if}
 					<Dialog.Title class={working ? 'text-sm font-semibold' : 'truncate text-sm font-semibold'} title={heading}>{heading}</Dialog.Title>
 				</div>
@@ -267,6 +304,7 @@
 				{/if}
 			</div>
 			<div class="changes-options">
+				{#if pull}<Button size="sm" variant="outline" onclick={()=>detailsOpen=true}>Details</Button>{/if}
 				{#if working}<Button size="sm" variant="outline" disabled={refreshing} onclick={refresh}>{refreshing ? 'Refreshing…' : 'Refresh'}</Button>{/if}
 				{#if source.kind === 'task' && taskList?.commits.length && picker}
 					<label class="min-w-0">
@@ -287,9 +325,20 @@
 				{/if}
 			</div>
 		</header>{/if}
+		{#if pull}
+			{#if wide.current}<PhoneCodeSheet bind:open={detailsOpen} title="Pull request details">{#if pullReview}<PullReviewDetails review={pullReview}/>{/if}</PhoneCodeSheet>{/if}
+			<div class="flex flex-wrap items-center gap-1 border-b border-(--chat-border) px-2 py-1">
+				<Button size="sm" variant={pullMode==='all' ? "secondary" : "ghost"} aria-pressed={pullMode==='all'} onclick={()=>{pullMode='all';chosenPath=undefined;}}>All changes</Button>
+				<Button size="sm" variant={pullMode==='since' ? "secondary" : "ghost"} disabled={!pullReview?.reviewed} aria-pressed={pullMode==='since'} onclick={()=>{pullMode='since';chosenPath=undefined;}}>Since my review</Button>
+				<Button size="sm" variant="outline" disabled={pullBusy} onclick={refresh}>Refresh</Button>
+				<Button size="sm" variant="outline" disabled={pullBusy||!pullReview||!!pullReview.error} onclick={()=>void rememberPull()}>Remember version</Button>
+			</div>
+			{#if pullReview?.error || pullError}<p class="change-notice" role="alert">{pullError || pullReview?.error}</p>{/if}
+			{#if pullReview?.reviewed}<p class="change-notice">Private review remembered {exactTime(pullReview.reviewed.at)}. Nothing is posted to GitHub.</p>{/if}
+		{/if}
 		<Dialog.Description class="sr-only">Read-only changes in this project. Alt plus left or right bracket changes file. Alt plus Up or Down moves between changes in the diff.</Dialog.Description>
 		{#if picker?.reason}<p class="change-notice" role="status">{picker.reason}</p>{/if}
-		{#if repository === false}
+		{#if repository === false && !pull}
 			<p class="empty-state" role="status">This project has no Git repository to review.</p>
 		{:else if taskError || commitError || workingError}
 			<div class="empty-state" role="alert"><p>{taskError || commitError || workingError}</p><Button size="sm" variant="outline" onclick={refresh}>Retry</Button></div>
@@ -298,7 +347,7 @@
 		{:else if !list}
 			<p class="empty-state" role="status">Reading changes…</p>
 		{:else if !files.length || !selected}
-			<p class="empty-state" role="status">{working ? 'No uncommitted changes' : `No file changes in this ${commitHash ? 'commit' : 'task range'}.`}</p>
+			<p class="empty-state" role="status">{working ? 'No uncommitted changes' : pull ? 'No file changes in this comparison.' : `No file changes in this ${commitHash ? 'commit' : 'task range'}.`}</p>
 		{:else}
 			{#if list.truncated}<p class="change-notice" role="status">Showing the first {files.length} changed files. Totals are for these files only.</p>{/if}
 			<div class="review-body">
@@ -317,7 +366,7 @@
 												<span class="file-name">{name}</span>
 												{@render delta(row.additions, row.deletions)}
 											</button>
-											<input type="checkbox" class="viewed-checkbox" aria-label={`Viewed ${name}`} checked={viewed.has(prefix + row.path)} onchange={event => toggleViewed(row, event.currentTarget.checked)} />
+											<input type="checkbox" class="viewed-checkbox" aria-label={`Viewed ${name}`} checked={rowViewed(row)} onchange={event => toggleViewed(row, event.currentTarget.checked)} />
 										</li>
 									{/each}
 								</ul>
@@ -340,6 +389,7 @@
 							<div class="file-navigation" role="group" aria-label="Navigate files">{@render fileNavigation()}</div>
 						</div>
 					</div>{/if}
+					{#if pullMode==='since' && pullReview?.sinceFiles?.find(row=>row.path===selected?.path)?.replayConflict}<p class="change-notice">The earlier version conflicts with the new base. Showing the full old and new file.</p>{/if}
 					{#if fileError}
 						<div class="empty-state" role="alert"><p>{fileError}</p><Button size="sm" variant="outline" onclick={refresh}>Retry</Button></div>
 					{:else if !display}
@@ -367,17 +417,18 @@
 							{#await loadCodeComparison()}
 								<p class="empty-state" role="status">Opening diff…</p>
 							{:then { default: CodeComparison }}
-								<CodeComparison phoneHeader bind:phoneActions path={selected.path} {layout} {lineReview} beforeLabel="Before" afterLabel="After" before={{ content: display.before, truncated: false }} after={{ content: display.after, truncated: false }} />
+								<CodeComparison pullThreads={pullFile?.threads} phoneHeader bind:phoneActions path={selected.path} {layout} {lineReview} beforeLabel="Before" afterLabel="After" before={{ content: display.before, truncated: false }} after={{ content: display.after, truncated: false }} />
 							{:catch}
 								<p class="empty-state" role="alert">Could not load the diff viewer. Reload the app to try again.</p>
 							{/await}
 						{/key}
 					{/if}
+				{#if pullFile}<PullReviewThreads threads={pullFile.threads.filter(row=>row.line===null || display?.kind!=="compare")} title="Earlier threads"/>{/if}
 				</section>
-				<CodeReviewTray compactPhone session={review} onrecheck={recheckComments} ondraft={() => void draftInChat()} inlineEditor={!!lineReview && !!review.editor && sameReviewSource(lineReview.source, review.editor.source) && lineReview.path === review.editor.anchor.path} />
+				{#if review}<CodeReviewTray compactPhone session={review} onrecheck={recheckComments} ondraft={() => void draftInChat()} inlineEditor={!!lineReview && !!review.editor && sameReviewSource(lineReview.source, review.editor.source) && lineReview.path === review.editor.anchor.path} />{/if}
 			</div>
 		{/if}
-		{#if (!files.length || !selected) && (review.comments.length || review.editor)}<CodeReviewTray compactPhone session={review} onrecheck={recheckComments} ondraft={() => void draftInChat()} />{/if}
+		{#if review && (!files.length || !selected) && (review.comments.length || review.editor)}<CodeReviewTray compactPhone session={review} onrecheck={recheckComments} ondraft={() => void draftInChat()} />{/if}
 	</Dialog.Content>
 </Dialog.Root>
 

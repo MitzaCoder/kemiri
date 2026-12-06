@@ -12,10 +12,12 @@
 	import { codeLanguageForPath } from './languages.js';
 	import { loadCodeLanguage } from './language-extensions.js';
 	import { readonlyCodeExtensions } from './readonly-editor.js';
+	import type { PullReviewThreadPlacement } from '@kemiri/protocol';
+	import { drawPullThreads, pullThreadExtensions } from './pull-thread-editor.js';
 	import { comparisonState, type ComparisonText } from './artifact-comparison.js';
 
-	let { before, after, path, beforeLabel, afterLabel, layout, lineReview, phoneHeader = false, phoneActions = $bindable([]) }: {
-		phoneHeader?: boolean; phoneActions?: CodeViewAction[]; before: ComparisonText; after: ComparisonText; path: string; beforeLabel: string; afterLabel: string; layout?: 'unified' | 'split'; lineReview?: LineReviewTarget;
+	let { before, after, path, beforeLabel, afterLabel, layout, lineReview, pullThreads, phoneHeader = false, phoneActions = $bindable([]) }: {
+		phoneHeader?: boolean; phoneActions?: CodeViewAction[]; before: ComparisonText; after: ComparisonText; path: string; beforeLabel: string; afterLabel: string; layout?: 'unified' | 'split'; lineReview?: LineReviewTarget; pullThreads?: PullReviewThreadPlacement[];
 	} = $props();
 	const wide = new MediaQuery('(min-width: 768px)');
 	let preferSplit = $state(false);
@@ -66,7 +68,7 @@
 
 	$effect(() => {
 		const parent = host, oldText = before.content, newText = after.content, showSplit = split;
-		const oldLabel = beforeLabel, newLabel = afterLabel, language = codeLanguageForPath(path), target = lineReview;
+		const oldLabel = beforeLabel, newLabel = afterLabel, language = codeLanguageForPath(path), target = lineReview, threads = pullThreads;
 		if (!parent) return;
 		let disposed = false;
 		let destroy: (() => void) | undefined;
@@ -77,18 +79,19 @@
 			if (disposed) return;
 			const extensions = (label: string, side: CodeSide) => readonlyCodeExtensions(label, extension, [wrapExtension.of(untrack(() => !phoneHeader || !phone.current || wrap) ? EditorView.lineWrapping : []), accessibleCollapse,
 				keymap.of([{ key: 'Alt-ArrowDown', run: goToNextChunk }, { key: 'Alt-ArrowUp', run: goToPreviousChunk }]),
+				...(threads ? pullThreadExtensions : []),
 				...(target ? [lineReviewExtensions(target, side, !showSplit)] : [])], target ? reviewLineNumbers(target, side) : undefined);
 			if (showSplit) {
 				const merge = new MergeView({ parent,
 					a: { doc: oldText, extensions: extensions(oldLabel, 'before') }, b: { doc: newText, extensions: extensions(newLabel, 'after') },
-					diffConfig, collapseUnchanged, gutter: true });
+					diffConfig, collapseUnchanged: threads?.some(row=>row.line!==null) ? undefined : collapseUnchanged, gutter: true });
 				editor = merge.b;
 				beforeEditor = merge.a;
 				destroy = () => merge.destroy();
 			} else {
 				const view = new EditorView({ parent, state: EditorState.create({ doc: newText, extensions: [
 					extensions(`${oldLabel} to ${newLabel}, unified changes`, 'after'),
-					unifiedMergeView({ original: oldText, diffConfig, collapseUnchanged, mergeControls: false, gutter: true }),
+					unifiedMergeView({ original: oldText, diffConfig, collapseUnchanged: threads?.some(row=>row.line!==null) ? undefined : collapseUnchanged, mergeControls: false, gutter: true }),
 				] }) });
 				editor = view;
 				destroy = () => view.destroy();
@@ -98,6 +101,7 @@
 				target.session.reconcile(target.source, path, 'before', target.disabledSides?.includes('before') ? undefined : Text.of(oldText.split(/\r\n?|\n/)), target.previousPath, target.sideHashes?.before);
 				target.session.reconcile(target.source, path, 'after', target.disabledSides?.includes('after') ? undefined : editor.state.doc, target.previousPath, target.sideHashes?.after);
 			}
+			if (threads) { drawPullThreads(editor, threads, 'after', !showSplit); if (beforeEditor) drawPullThreads(beforeEditor, threads, 'before', false); }
 			count = chunks.length;
 			precise = chunks.every(chunk => chunk.precise);
 			ready = true;
@@ -163,7 +167,7 @@
 {#if comparison === 'too-large' || failed}
 	<p class="px-4 py-2 text-sm" role="status">{failed ? 'The comparison could not be drawn.' : 'These versions exceed the comparison limits.'} Showing plain text previews instead.</p>
 	{@render plainVersions()}
-{:else if comparison === 'same' && !lineReview}
+{:else if comparison === 'same' && !lineReview && !pullThreads?.length}
 	<p class="px-4 py-8 text-sm" role="status">{layout ? 'There are no text changes in this file.' : 'There are no text changes between these versions.'}</p>
 {:else}
 	{#if !phoneHeader || !phone.current}<div class="comparison-controls" role="group" aria-label="Compare controls">

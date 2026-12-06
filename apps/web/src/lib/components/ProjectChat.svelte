@@ -219,6 +219,7 @@
 
 	/** The right sidebar: open, which tab, and whether it fills the chat area. */
 	let sidebarOpen = $state(false);
+	const pullReviewOpen = $derived(backend.features?.includes("pull-diffs") && (page.url.searchParams.has("pullReview") || page.url.searchParams.has("pull")));
 	let sidebarTab = $state<SidebarTab>(DEFAULT_SIDEBAR_TAB);
 	const dockedSidebar = new MediaQuery(SIDEBAR_DOCKED_QUERY);
 	let sidebarToggle = $state<HTMLElement | null>(null);
@@ -1343,7 +1344,7 @@
 
 			{#if supportsSidebar}
 				<ConversationSidebar
-					{shown}
+					shown={shown && !pullReviewOpen}
 					bind:open={() => sidebarOpen, setSidebarOpen}
 					preferredTab={page.url.searchParams.has('pull') ? 'pull-requests' : answerId ? 'answers' : undefined}
 					panelTabs={sidebarPanelTabs}

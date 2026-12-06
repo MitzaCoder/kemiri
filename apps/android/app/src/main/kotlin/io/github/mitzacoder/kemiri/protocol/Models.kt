@@ -3589,6 +3589,184 @@ data class PullRequestsLaterResponse(
 )
 
 @Serializable
+data class PullReviewSource(
+    @kotlinx.serialization.EncodeDefault val `kind`: String = "pull",
+    val `ref`: String
+)
+
+@Serializable
+data class PullReviewComment(
+    val `id`: String,
+    val `author`: String?,
+    val `body`: String,
+    val `at`: String,
+    val `url`: String
+)
+
+@Serializable
+data class PullReviewThread(
+    val `id`: String,
+    val `path`: String,
+    val `side`: String,
+    val `line`: Long?,
+    val `originalLine`: Long?,
+    val `quote`: String,
+    val `outdated`: Boolean,
+    val `resolved`: Boolean,
+    val `comments`: List<PullReviewComment>,
+    val `truncated`: Boolean
+)
+
+@Serializable
+data class PullReviewThreadPlacement(
+    val `thread`: PullReviewThread,
+    val `line`: Long?
+)
+
+@Serializable
+data class PullReviewVersion(
+    val `head`: String,
+    val `base`: String,
+    val `at`: String
+)
+
+@Serializable
+data class PullReviewViewed(
+    val `path`: String,
+    val `contentHash`: String
+)
+
+@Serializable
+data class PullReviewFile(
+    val `path`: String,
+    val `previousPath`: String? = null,
+    val `status`: String,
+    val `additions`: Long,
+    val `deletions`: Long,
+    val `binary`: Boolean,
+    val `partIds`: List<String>? = null,
+    val `perCommit`: Boolean? = null,
+    val `commitHash`: String? = null,
+    val `contentHash`: String? = null,
+    val `replayConflict`: Boolean? = null
+)
+
+@Serializable
+data class PullReviewSnapshot(
+    val `account`: String,
+    val `repo`: String,
+    val `number`: Long,
+    val `url`: String,
+    val `title`: String,
+    val `body`: String,
+    val `author`: String?,
+    val `baseBranch`: String,
+    val `headBranch`: String,
+    val `state`: String,
+    val `reviewDecision`: String?,
+    val `mergeable`: String?,
+    val `version`: PullReviewVersion,
+    val `reviewed`: PullReviewVersion?,
+    val `checkedAt`: String,
+    val `error`: String?,
+    val `checks`: List<PullReviewSnapshotChecksItem>,
+    val `commits`: List<ChangeCommit>,
+    val `threads`: List<PullReviewThread>,
+    val `threadsTruncated`: Boolean,
+    val `files`: List<PullReviewFile>,
+    val `sinceFiles`: List<PullReviewFile>?,
+    val `truncated`: Boolean,
+    val `sinceMode`: String?,
+    val `viewed`: List<PullReviewViewed>
+)
+
+@Serializable
+data class PullReviewSnapshotChecksItem(
+    val `name`: String,
+    val `state`: String,
+    val `url`: String?
+)
+
+@Serializable
+data class PullReviewGetRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.get",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `source`: PullReviewSource
+)
+
+@Serializable
+data class PullReviewGetResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.get",
+    val `id`: String,
+    val `review`: PullReviewSnapshot
+)
+
+@Serializable
+data class PullReviewReadFileRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.file",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `source`: PullReviewSource,
+    val `account`: String,
+    val `version`: PullReviewVersion,
+    val `mode`: String,
+    val `path`: String,
+    val `reveal`: Boolean? = null
+)
+
+@Serializable
+data class PullReviewReadFileResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.file",
+    val `id`: String,
+    val `before`: ChangeFileSide? = null,
+    val `after`: ChangeFileSide? = null,
+    val `binary`: Boolean? = null,
+    val `tooLarge`: Boolean? = null,
+    val `sensitive`: Boolean? = null,
+    val `patch`: String? = null,
+    val `patchTruncated`: Boolean? = null,
+    val `threads`: List<PullReviewThreadPlacement>
+)
+
+@Serializable
+data class PullReviewSetViewedRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.viewed",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `source`: PullReviewSource,
+    val `account`: String,
+    val `version`: PullReviewVersion,
+    val `path`: String,
+    val `contentHash`: String,
+    val `viewed`: Boolean
+)
+
+@Serializable
+data class PullReviewSetViewedResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.viewed",
+    val `id`: String,
+    val `viewed`: List<PullReviewViewed>
+)
+
+@Serializable
+data class PullReviewRememberRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.remember",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `source`: PullReviewSource,
+    val `account`: String,
+    val `version`: PullReviewVersion
+)
+
+@Serializable
+data class PullReviewRememberResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.remember",
+    val `id`: String,
+    val `review`: PullReviewSnapshot
+)
+
+@Serializable
 data class RefsDetailsRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "refs.details",
     val `id`: String = java.util.UUID.randomUUID().toString(),

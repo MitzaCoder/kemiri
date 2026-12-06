@@ -1112,6 +1112,18 @@ export class HarnessClient {
 		this.#pullRequestsListeners.add(listener);
 		return () => this.#pullRequestsListeners.delete(listener);
 	}
+	async readPullReview(projectId: string, ref: string): Promise<import("@kemiri/protocol").PullReviewSnapshot> {
+		return (await this.#call<import("@kemiri/protocol").PullReviewGetResponse>({ type: "pull-review.get", projectId, source: { kind: "pull", ref } })).review;
+	}
+	async readPullReviewFile(input: Omit<import("@kemiri/protocol").PullReviewReadFileRequest, "type" | "id">): Promise<import("@kemiri/protocol").PullReviewReadFileResponse> {
+		return this.#call<import("@kemiri/protocol").PullReviewReadFileResponse>({ type: "pull-review.file", ...input });
+	}
+	async setPullReviewViewed(input: Omit<import("@kemiri/protocol").PullReviewSetViewedRequest, "type" | "id">): Promise<import("@kemiri/protocol").PullReviewViewed[]> {
+		return (await this.#call<import("@kemiri/protocol").PullReviewSetViewedResponse>({ type: "pull-review.viewed", ...input })).viewed;
+	}
+	async rememberPullReview(input: Omit<import("@kemiri/protocol").PullReviewRememberRequest, "type" | "id">): Promise<import("@kemiri/protocol").PullReviewSnapshot> {
+		return (await this.#call<import("@kemiri/protocol").PullReviewRememberResponse>({ type: "pull-review.remember", ...input })).review;
+	}
 	async setPullRequestLater(input: Omit<import("@kemiri/protocol").PullRequestsLaterRequest, "type" | "id">): Promise<import("@kemiri/protocol").PullRequestsLaterResponse> {
 		return this.#call<import("@kemiri/protocol").PullRequestsLaterResponse>({ type: "pull-requests.later", ...input });
 	}

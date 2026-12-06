@@ -84,4 +84,6 @@ test("a scheduled PR and its review task share one Needs you row; Later stays ou
 	row.later = { until: '2026-11-09T09:00:00Z', since: row.updatedAt, times: 1, by: 'user' };
 	expect(needsYouLinks([backend])).toEqual([]);
 	expect(pullLaterLinks([backend])).toMatchObject([{ count: 1, pull: { later: row.later } }]);
+	row.later = undefined; row.waiting = false; row.own = true; row.number = 43; row.review = 'CHANGES_REQUESTED'; row.title = 'Update opening hours';
+	expect(needsYouLinks([backend])).toMatchObject([{label:'Changes requested on #43 Update opening hours'}]);
 });

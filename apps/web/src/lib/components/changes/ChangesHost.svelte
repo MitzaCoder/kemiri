@@ -15,6 +15,7 @@
 		navigation: FilesNavigation; threadId?: string; workers?: readonly WorkerSummary[]; threads?: readonly ThreadSummary[];
 	} = $props();
 	const source = $derived(changesFromUrl(page.url));
+	const pullRef = $derived(backend.features?.includes("pull-diffs") ? page.url.searchParams.get("pullReview") ?? page.url.searchParams.get("pull") : null);
 	const sharedReview = $derived(taskReviewSupported(backend.features));
 	const start = $derived(sharedReview && changesStartFromUrl(page.url));
 	const scope = $derived(source?.kind === 'task' ? taskReviewScope(source.taskId, board?.tasks ?? []) : undefined);
@@ -33,7 +34,13 @@
 		else void goto(back, { replace: true, reset: false, persistState: true, state: page.state });
 	}
 </script>
-{#if start && !filesShown}
+{#if pullRef && !filesShown}
+	{#await import('./ProjectChanges.svelte') then { default: ProjectChanges }}
+		{#key `${backend.id}:${projectId}:${pullRef}`}
+			<ProjectChanges backendId={backend.id} client={backend.client} {projectId} source={{kind:'pull',ref:pullRef}} onclose={()=>{const url=new URL(page.url.href);url.searchParams.delete('pull');url.searchParams.delete('pullReview');void goto(url.pathname+url.search+url.hash,{replace:true,reset:false,persistState:true,state:page.state});}}/>
+		{/key}
+	{/await}
+{:else if start && !filesShown}
 	{#await import('./TaskChangesStart.svelte') then { default: TaskChangesStart }}
 		<TaskChangesStart client={backend.client} {projectId} {projectName} {board} onclose={close} ontask={selectTask}
 			onfiles={navigation.available() ? () => void navigation.open() : undefined}

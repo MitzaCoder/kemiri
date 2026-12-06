@@ -78,7 +78,7 @@ fun needsYouLinks(backends: List<BackendAttentionProjects>): List<ProjectAttenti
         }
         val project = backend.projects.firstOrNull { it.id in row.projectIds && it.archived != true } ?: continue
         if (!seen.add("${backend.pullRequests?.account}/${row.url}".lowercase())) continue
-        links.add(ProjectAttentionLink(backend.key, backend.name, project.id, project.name, AttentionAction(AttentionKind.Review, 1, "Review #${row.number} ${row.title}" + (row.taskLinks.orEmpty().firstOrNull { it.projectId == project.id }?.let { " · ${it.taskId}" } ?: ""), pullRef = row.url), row, backend.pullRequests?.account))
+        links.add(ProjectAttentionLink(backend.key, backend.name, project.id, project.name, AttentionAction(AttentionKind.Review, 1, "${if (row.waiting) "Review" else "Changes requested on"} #${row.number} ${row.title}" + (row.taskLinks.orEmpty().firstOrNull { it.projectId == project.id }?.let { " · ${it.taskId}" } ?: ""), pullRef = row.url), row, backend.pullRequests?.account))
     }
     val coveredKeys = backends.flatMap { backend -> backend.pullRequests?.rows.orEmpty().filter { row -> row.taskLinks.orEmpty().any { it.covered } }.map { "${backend.pullRequests?.account}/${it.url}".lowercase() } }.toSet()
     return links.filter { it.pull == null || "${it.account}/${it.pull.url}".lowercase() !in coveredKeys }
@@ -89,7 +89,7 @@ fun pullLaterLinks(backends: List<BackendAttentionProjects>): List<ProjectAttent
     return backends.flatMap { backend -> backend.pullRequests?.rows.orEmpty().mapNotNull { row ->
         val project = backend.projects.firstOrNull { it.id in row.projectIds && it.archived != true } ?: return@mapNotNull null
         if (row.later == null || row.taskLinks.orEmpty().any { it.covered } || !seen.add("${backend.pullRequests?.account}/${row.url}".lowercase())) return@mapNotNull null
-        ProjectAttentionLink(backend.key, backend.name, project.id, project.name, AttentionAction(AttentionKind.Review, 1, "Review #${row.number} ${row.title}", pullRef = row.url), row, backend.pullRequests?.account)
+        ProjectAttentionLink(backend.key, backend.name, project.id, project.name, AttentionAction(AttentionKind.Review, 1, "${if (row.waiting) "Review" else "Changes requested on"} #${row.number} ${row.title}", pullRef = row.url), row, backend.pullRequests?.account)
     } }
 }
 

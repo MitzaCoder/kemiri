@@ -52,7 +52,7 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
 @Composable internal fun UnifiedChangeDiff(diff: ChangeDiff, path: String, previousPath: String?, comments: List<CodeComment>, source: CodeReviewSource,
                                           selection: CodeAnchor?, onComment: (ChangeLine, Boolean) -> Unit, onPin: () -> Unit,
                                           inlineAnchors: List<CodeAnchor> = emptyList(), inlineContent: @Composable (ChangeLine) -> Unit = {},
-                                          wholeLineComment: Boolean = false, header: @Composable () -> Unit = {}) {
+                                          wholeLineComment: Boolean = false, readOnly: Boolean = false, footer: @Composable () -> Unit = {}, header: @Composable () -> Unit = {}) {
     // Queue the destination first: it supplies both context and added lines in the unified diff.
     val after = highlightedChangeLines(diff.after, path)
     val before = highlightedChangeLines(diff.before, previousPath ?: path)
@@ -94,15 +94,16 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
                 val line = diff.lines[band.start]
                 val highlighted = if (line.after != null) after.getOrNull(line.after - 1) else before.getOrNull(line.number - 1)
                 val selected = selection?.let { (if (it.side == "before") line.before else line.after) == it.startLine } == true
-                ChangeDiffLine(line, highlighted, diff.wordMarks[band.start].orEmpty(), pins(line), selected, onComment, onPin, wholeLineComment, codeScroll)
+                ChangeDiffLine(line, highlighted, diff.wordMarks[band.start].orEmpty(), pins(line), selected, onComment, onPin, wholeLineComment, codeScroll, readOnly)
                 inlineContent(line)
             }
         }
+        item { footer() }
     }
 }
 
 @Composable private fun ChangeDiffLine(line: ChangeLine, highlighted: AnnotatedString?, marks: List<IntRange>, pins: List<Int>,
-                                       selected: Boolean, onComment: (ChangeLine, Boolean) -> Unit, onPin: () -> Unit, wholeLineComment: Boolean, codeScroll: CodeLineScroll?) {
+                                       selected: Boolean, onComment: (ChangeLine, Boolean) -> Unit, onPin: () -> Unit, wholeLineComment: Boolean, codeScroll: CodeLineScroll?, readOnly: Boolean) {
     val colors = Jarvis.colors
     val accent = if (line.unchanged) Color.Transparent else if (line.after == null) colors.danger else colors.success
     val description = "${line.side.replaceFirstChar(Char::titlecase)} line ${line.number}" + when {
@@ -111,13 +112,13 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
         else -> ", added"
     }
     ReviewCodeLine(line.number, line.text, description, highlighted, marks, line.sign, accent, pins, selected,
-        onComment = { onComment(line, it) }, onPin = onPin, wholeLineComment = wholeLineComment, codeScroll = codeScroll)
+        onComment = { onComment(line, it) }, onPin = onPin, wholeLineComment = wholeLineComment, codeScroll = codeScroll, readOnly = readOnly)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable internal fun ReviewCodeLine(number: Int, text: String, description: String, highlighted: AnnotatedString?,
                                        marks: List<IntRange> = emptyList(), sign: String? = null, accent: Color = Color.Transparent,
-                                       pins: List<Int> = emptyList(), selected: Boolean = false, onComment: (Boolean) -> Unit, onPin: () -> Unit, wholeLineComment: Boolean = false, codeScroll: CodeLineScroll? = null) {
+                                       pins: List<Int> = emptyList(), selected: Boolean = false, onComment: (Boolean) -> Unit, onPin: () -> Unit, wholeLineComment: Boolean = false, codeScroll: CodeLineScroll? = null, readOnly: Boolean = false) {
     val colors = Jarvis.colors
     val primary = MaterialTheme.colorScheme.primary
     val marked = remember(highlighted, text, marks, accent) {
@@ -125,19 +126,21 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
     }
     Row(Modifier.fillMaxWidth().heightIn(min = changeLineHeight)
         .background(if (selected) primary.copy(alpha = 0.15f) else accent.copy(alpha = if (accent == Color.Transparent) 0f else 0.10f))
-        .then(if (wholeLineComment) Modifier.combinedClickable(onClick = {}, onLongClick = { onComment(false) }) else Modifier)
+        .then(if (!readOnly && wholeLineComment) Modifier.combinedClickable(onClick = {}, onLongClick = { onComment(false) }) else Modifier)
         .semantics(mergeDescendants = true) {
             contentDescription = description
             if (selected) stateDescription = "Range start"
-            onClick(label = "Comment on line") { onComment(false); true }
-            onLongClick(label = if (wholeLineComment) "Comment on line" else "Start line range") { onComment(!wholeLineComment); true }
+            if (!readOnly) {
+                onClick(label = "Comment on line") { onComment(false); true }
+                onLongClick(label = if (wholeLineComment) "Comment on line" else "Start line range") { onComment(!wholeLineComment); true }
+            }
             if (pins.isNotEmpty()) customActions = listOf(CustomAccessibilityAction(
                 "Review comments ${pins.joinToString()} on line $number", { onPin(); true },
             ))
         }, verticalAlignment = Alignment.Top) {
         // Widen the gutter instead of reserving a 48 dp vertical control on every code line.
         Text(number.toString(), Modifier.alignByBaseline().widthIn(min = 56.dp).clearAndSetSemantics {}
-            .combinedClickable(onClick = { onComment(false) }, onLongClick = { onComment(!wholeLineComment) }),
+            .then(if (readOnly) Modifier else Modifier.combinedClickable(onClick = { onComment(false) }, onLongClick = { onComment(!wholeLineComment) })),
             color = colors.fgMuted, style = changeCodeStyle, textAlign = TextAlign.Center)
         if (sign != null) Text(sign, Modifier.alignByBaseline().padding(end = 6.dp).clearAndSetSemantics {}, style = changeCodeStyle, color = accent)
         Text(marked, Modifier.alignByBaseline().weight(1f).codeViewport(codeScroll).padding(end = 10.dp),

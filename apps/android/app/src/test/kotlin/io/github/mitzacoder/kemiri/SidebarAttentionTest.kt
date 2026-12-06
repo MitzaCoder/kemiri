@@ -23,6 +23,8 @@ class SidebarAttentionTest {
         val later = backend.copy(projects = listOf(project("bakery", empty)), pullRequests = backend.pullRequests!!.copy(rows = listOf(parked)))
         assertTrue(needsYouLinks(listOf(later)).isEmpty())
         assertEquals(parked, pullLaterLinks(listOf(later)).single().pull)
+        val own = row.copy(number = 43, title = "Update opening hours", own = true, waiting = false, review = "CHANGES_REQUESTED", taskLinks = null)
+        assertEquals("Changes requested on #43 Update opening hours", needsYouLinks(listOf(later.copy(pullRequests = backend.pullRequests.copy(rows = listOf(own))))).single().action.label)
     }
 
     @Test fun crossBackendQuestionsAndFailuresLeadReviewsAndEqualPrioritiesAreStable() {

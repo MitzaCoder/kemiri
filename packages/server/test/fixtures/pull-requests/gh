@@ -4,6 +4,12 @@ import { existsSync, readFileSync } from 'node:fs';
 const config = existsSync('pull-fixture.json') ? JSON.parse(readFileSync('pull-fixture.json', 'utf8')) : {};
 if (process.argv.includes('user/teams')) { console.log('example-org/frontend'); process.exit(0); }
 const query = process.argv.find(arg => arg.startsWith('query=')) ?? '';
+if (query.startsWith('query=query($owner:') && process.argv[2] === 'api' && process.argv[3] === 'graphql' && !query.includes('mutation')) {
+    const detail = existsSync('pull-review.json') ? JSON.parse(readFileSync('pull-review.json', 'utf8')) : null;
+    if (!detail || !process.argv.includes('owner=example-org') || !process.argv.includes('name=bakery') || !process.argv.includes(`number=${detail.number}`)) process.exit(1);
+    console.log(JSON.stringify({ data: { viewer: { login: config.account ?? 'sample-account' }, repository: { nameWithOwner: 'example-org/bakery', pullRequest: detail } } }));
+    process.exit(0);
+}
 if (process.argv[2] !== 'api' || process.argv[3] !== 'graphql' || !query.startsWith('query=query { viewer { login }') || query.includes('mutation')) process.exit(1);
 const row = (number, title, author, repo, state, reviewDecision = null) => ({
     number, title, author: { login: author }, repository: { nameWithOwner: repo },

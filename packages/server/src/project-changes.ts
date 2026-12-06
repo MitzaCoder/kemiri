@@ -20,7 +20,7 @@ type FilePayload = Omit<ChangesFileResponse, "type" | "id">;
 type ResolvedChangeSet = Awaited<ReturnType<typeof resolveChangeSet>>;
 type DiffMode = NonNullable<ListPayload["diffMode"]>;
 type TaskDiffRow = { repository: GitChanges; range: CommitRange; delta: FileDelta };
-function fileWithContentHash(delta: FileDelta): ChangedFile {
+export function fileWithContentHash(delta: FileDelta): ChangedFile {
 	const contentHash = delta.after?.hash ?? delta.before?.hash;
 	return { ...delta.file, ...(contentHash ? { contentHash } : {}) };
 }
@@ -38,7 +38,7 @@ const emptyTree = {
 };
 const diffOptions = ["--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none"];
 
-function validPath(path: string): boolean {
+export function validChangePath(path: string): boolean {
 	return Buffer.byteLength(path) <= MAX_CHANGE_PATH_BYTES && !/[\\\0]/.test(path) && !/^[a-z]:/i.test(path) &&
 		path.split("/").every(segment => segment && !/^(?:\.{1,2}|\.(?:git|jj)[. ]*)$/i.test(segment)) &&
 		Buffer.from(path).toString("utf8") === path;
@@ -47,7 +47,7 @@ function validPath(path: string): boolean {
 function decodePath(bytes: Buffer): string | undefined {
 	try {
 		const path = utf8.decode(bytes);
-		return validPath(path) ? path : undefined;
+		return validChangePath(path) ? path : undefined;
 	} catch { return undefined; }
 }
 
@@ -142,7 +142,7 @@ export class ProjectChanges {
 	}); }
 
 	async file(source: ChangeSource, path: string, changeSet = false, versions?: ChangeVersionPair, commitHash?: string): Promise<FilePayload> { return readChanges(async () => {
-		if (!validPath(path)) throw new ServerError("invalid_path", "Expected a relative repository file path");
+		if (!validChangePath(path)) throw new ServerError("invalid_path", "Expected a relative repository file path");
 		if (source.kind === "task" && changeSet) {
 			if (versions) {
 				const repository = await this.#repository();
@@ -352,8 +352,8 @@ export class ProjectChanges {
 	}
 }
 
-class GitChanges {
-	constructor(readonly gitStore: string, readonly scratch?: { gitObjects: string; gitAlternates: string; isolatedGitConfig: boolean }) {}
+export class GitChanges {
+	constructor(readonly gitStore: string, readonly scratch?: { gitObjects?: string; gitAlternates?: string; isolatedGitConfig: boolean }) {}
 
 	#read(args: string[], maxBuffer?: number, keepOutputPrefix = false, signal?: AbortSignal, acceptExitCode?: number, stdin?: string) {
 		// No index or checkout is used, even for attributes. Do not let configuration turn on tracing or helpers.

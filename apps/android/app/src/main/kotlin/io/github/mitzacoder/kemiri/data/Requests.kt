@@ -432,6 +432,22 @@ suspend fun HarnessClient.request(value: PullRequestsLaterRequest, explicitNulls
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(PullRequestsLaterRequest.serializer(), value).jsonObject, explicitNulls), PullRequestsLaterResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: PullReviewGetRequest, explicitNulls: Set<String> = emptySet()): PullReviewGetResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(PullReviewGetRequest.serializer(), value).jsonObject, explicitNulls), PullReviewGetResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: PullReviewReadFileRequest, explicitNulls: Set<String> = emptySet()): PullReviewReadFileResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(PullReviewReadFileRequest.serializer(), value).jsonObject, explicitNulls), PullReviewReadFileResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: PullReviewSetViewedRequest, explicitNulls: Set<String> = emptySet()): PullReviewSetViewedResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(PullReviewSetViewedRequest.serializer(), value).jsonObject, explicitNulls), PullReviewSetViewedResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: PullReviewRememberRequest, explicitNulls: Set<String> = emptySet()): PullReviewRememberResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(PullReviewRememberRequest.serializer(), value).jsonObject, explicitNulls), PullReviewRememberResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: RefsDetailsRequest, explicitNulls: Set<String> = emptySet()): RefsDetailsResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(RefsDetailsRequest.serializer(), value).jsonObject, explicitNulls), RefsDetailsResponse.serializer()
 )

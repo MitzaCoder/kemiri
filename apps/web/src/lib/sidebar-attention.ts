@@ -52,7 +52,7 @@ export function needsYouLinks(backends: readonly { id: string; name: string; pro
 		const project = backend.projects.find(project => row.projectIds.includes(project.id) && !project.archived);
 		if (!project || seen.has(key)) continue;
 		seen.add(key);
-		links.push({ kind: "review", count: 1, label: `Review #${row.number} ${row.title}${row.taskLinks?.find(link => link.projectId === project.id) ? ` · ${row.taskLinks.find(link => link.projectId === project.id)!.taskId}` : ""}`, key, pull: row, account: backend.pullRequests?.account ?? undefined, backendId: backend.id, backendName: backend.name, projectId: project.id, projectName: project.name, href: `${projectHref(backend.id, project.id)}?pull=${encodeURIComponent(row.url)}` });
+		links.push({ kind: "review", count: 1, label: `${row.waiting ? "Review" : "Changes requested on"} #${row.number} ${row.title}${row.taskLinks?.find(link => link.projectId === project.id) ? ` · ${row.taskLinks.find(link => link.projectId === project.id)!.taskId}` : ""}`, key, pull: row, account: backend.pullRequests?.account ?? undefined, backendId: backend.id, backendName: backend.name, projectId: project.id, projectName: project.name, href: `${projectHref(backend.id, project.id)}?pull=${encodeURIComponent(row.url)}` });
 	}
 	// If another backend has the linked task, prefer that existing attention item to a bare PR.
 	const coveredKeys = new Set(backends.flatMap(backend => (backend.pullRequests?.rows ?? []).filter(row => row.taskLinks?.some(link => link.covered)).map(row => `${backend.pullRequests?.account}/${row.url}`.toLowerCase())));
@@ -66,7 +66,7 @@ export function pullLaterLinks(backends: readonly { id: string; name: string; pr
 		const key = `${backend.pullRequests?.account}/${row.url}`.toLowerCase();
 		if (!project || !row.later || row.taskLinks?.some(link => link.covered) || seen.has(key)) return [];
 		seen.add(key);
-		return [{ kind: "review" as const, count: 1, label: `Review #${row.number} ${row.title}`, key, pull: row, account: backend.pullRequests?.account ?? undefined, backendId: backend.id, backendName: backend.name, projectId: project.id, projectName: project.name, href: `${projectHref(backend.id, project.id)}?pull=${encodeURIComponent(row.url)}` }];
+		return [{ kind: "review" as const, count: 1, label: `${row.waiting ? "Review" : "Changes requested on"} #${row.number} ${row.title}`, key, pull: row, account: backend.pullRequests?.account ?? undefined, backendId: backend.id, backendName: backend.name, projectId: project.id, projectName: project.name, href: `${projectHref(backend.id, project.id)}?pull=${encodeURIComponent(row.url)}` }];
 	}));
 }
 

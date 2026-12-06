@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import type { BackendConnection } from '#lib/harness.svelte.js';
 	import type { PullRequestRow, RefDetails } from '@kemiri/protocol';
 	import GitPullRequest from '@lucide/svelte/icons/git-pull-request';
@@ -12,6 +14,7 @@
 	let error = $state('');
 	let opening = 0;
 	async function open(ref: string) {
+		if (backend.features?.includes('pull-diffs')) { const url=new URL(page.url.href); url.searchParams.set('pullReview',ref); void goto(url.pathname+url.search+url.hash,{reset:false,persistState:true,state:page.state}); return; }
 		const request = ++opening;
 		error = ''; selected = undefined; details = undefined;
 		const matches = rows.filter(row => row.url.toLowerCase() === ref.toLowerCase() || `#${row.number}` === ref || `${row.repo.split('/')[1]}#${row.number}` === ref);
@@ -23,7 +26,7 @@
 			else error = 'No pull request found. Try its GitHub URL.';
 		} catch { if (request === opening) error = 'Could not open pull request.'; }
 	}
-	$effect(() => { if (selectedRef) void open(selectedRef); });
+	$effect(() => { if (selectedRef && !backend.features?.includes("pull-diffs")) void open(selectedRef); });
 	function checks(row: PullRequestRow): string {
 		return row.checks === 'SUCCESS' ? 'Checks pass' : row.checks === 'FAILURE' || row.checks === 'ERROR' ? 'Checks failing' : row.checks ? 'Checks pending' : 'No checks';
 	}
@@ -65,7 +68,7 @@
 		<section><h3 class="mb-2 flex justify-between font-semibold text-xs">{group.name}<span class="text-(--chat-fg-muted)">{group.rows.length}</span></h3>
 			<div class="rounded-xl border border-(--chat-border) divide-y divide-(--chat-border) bg-(--chat-surface)">
 				{#each group.rows as row (row.url)}
-					<button class="flex w-full items-start gap-2 p-3 text-left hover:bg-(--chat-surface-2)" onclick={() => { selected = row; details = undefined; }}>
+					<button class="flex w-full items-start gap-2 p-3 text-left hover:bg-(--chat-surface-2)" onclick={() => void open(row.url)}>
 						<GitPullRequest size={18} class="mt-0.5 shrink-0 text-(--accent-2)" />
 						<span class="min-w-0 space-y-1"><span class="block font-medium break-words">#{row.number} {row.title}</span><span class="block text-xs text-(--chat-fg-muted)">{row.author ?? 'Unknown'} · {row.headBranch} · {age(row.updatedAt)}</span><span class="block text-xs">{checks(row)}{row.review ? ` · ${row.review.replaceAll('_', ' ').toLowerCase()}` : ''}{row.draft ? ' · Draft' : ''}{row.later ? ' · Later' : ''}{row.taskLinks?.find(link => link.projectId === projectId) ? ` · ${row.taskLinks.find(link => link.projectId === projectId)!.taskId}` : ''}</span></span>
 					</button>

@@ -96,6 +96,7 @@ import { hasCatalogPrice, requestBilling } from "./request-billing.ts";
 import { RequestLog, type RequestLogOptions } from "./request-log.ts";
 import { LEGACY_REQUEST_LOG_FILE, REQUEST_LOG_FILE, RequestLogStore, type RequestCatalogPricing } from "./request-log-store.ts";
 import { ProjectManager } from "./runtime.ts";
+import { PullReviewService } from "./pull-review.ts";
 import { PullRequestReader } from "./pull-requests.ts";
 import { GithubReviewReader, ScheduleEventPoller, ScheduleEventStore } from "./schedule-events.ts";
 import { type RunCommand } from "./host-commands.ts";
@@ -181,7 +182,7 @@ export type StartServerOptions = {
 	 * Event schedules (GitHub review requests): the command that runs `gh` (default: the host's) and how often GitHub is
 	 * read (default 2 minutes). Tests hand in a fake `gh`.
 	 */
-	githubReviews?: { run?: RunCommand; pollIntervalMs?: number };
+	githubReviews?: { run?: RunCommand; pollIntervalMs?: number; remote?: (repo: string) => string };
 	/** Free disk space: how it is read, the low threshold and the poll interval. Defaults: statfs, the env, 3 minutes. */
 	disks?: { read?: DiskReader; threshold?: DiskThreshold; intervalMs?: number };
 	/** When `work_finished` goes out; see `ProjectManagerOptions.workFinished`. */
@@ -503,6 +504,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			(feature !== "usage-drain" || usageDrain !== undefined) &&
 			(feature !== "terminal" || terminals !== undefined) &&
 			(feature !== "project-files" || projectFiles !== undefined) &&
+			(feature !== "pull-diffs" || (options.features ?? HARNESS_FEATURES).includes("pull-requests")) &&
 			(feature !== "files-quick-open" || (projectFiles !== undefined && (options.features ?? HARNESS_FEATURES).includes("project-files"))) &&
 			(feature !== "code-sources-facts" || (projectFiles !== undefined && ["project-files", "code-sources"].every(required => (options.features ?? HARNESS_FEATURES).includes(required)))) &&
 			(feature !== "code-sources" || (projectFiles !== undefined && (options.features ?? HARNESS_FEATURES).includes("project-files"))) &&
@@ -900,6 +902,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		resolve: tag => { void notifications.resolveAlerts(card => card.tag === tag); },
 		boardAttentionCount: () => manager.needsYouTotal(false),
 	});
+	if (features.includes("pull-diffs")) manager.pullReview = new PullReviewService({ dataDir, links: id => manager.links(id),
+		...(options.githubReviews?.run ? { run: options.githubReviews.run } : {}), ...(options.githubReviews?.remote ? { remote: options.githubReviews.remote } : {}), ...(options.now ? { now: options.now } : {}) });
 	// The poll of GitHub for event schedules: it reads once for every project, and opens a project only to run a request.
 	const scheduleEvents = new ScheduleEventPoller({
 		store: schedules,

@@ -269,6 +269,7 @@ export class ClientConnection {
 	readonly #isSubscriptionLogin: ClientConnectionOptions["isSubscriptionLogin"];
 	#clientSupportsUsagePause = false;
 	#clientSupportsPullRequests = false;
+	#clientSupportsPullDiffs = false;
 	#stopPullRequests?: () => void;
 	readonly #requestLog: RequestLog | undefined;
 	readonly #artifactUrls: { signer: ArtifactUrlSigner; origin: string } | undefined;
@@ -993,6 +994,18 @@ export class ClientConnection {
 					});
 					if (!this.#features.includes("usage-breakdown")) delete stats.usage;
 					this.#respond({ type: "cache.stats", id: request.id, stats });
+					return;
+				}
+				case "pull-review.get":
+				case "pull-review.file":
+				case "pull-review.viewed":
+				case "pull-review.remember": {
+					const reader = this.#manager.pullReview;
+					if (!this.#clientSupportsPullDiffs || !reader) return this.#unknownRequest(request);
+					if (request.type === "pull-review.get") this.#respond({ type: request.type, id: request.id, review: await reader.get(request.projectId, request.source.ref) });
+					else if (request.type === "pull-review.file") this.#respond({ type: request.type, id: request.id, ...await reader.file(request) });
+					else if (request.type === "pull-review.viewed") this.#respond({ type: request.type, id: request.id, viewed: await reader.setViewed(request) });
+					else this.#respond({ type: request.type, id: request.id, review: await reader.remember(request) });
 					return;
 				}
 				case "pull-requests.later": {
@@ -2063,6 +2076,7 @@ export class ClientConnection {
 		this.#clientSupportsTaskSteps = this.#features.includes("task-steps") && request.client?.features?.includes("task-steps") === true;
 		this.#clientSupportsApps = this.#features.includes("apps") && request.client?.features?.includes("apps") === true;
 		this.#clientSupportsInAppAlerts = this.#features.includes("in-app-alerts") && request.client?.features?.includes("in-app-alerts") === true;
+		this.#clientSupportsPullDiffs = this.#features.includes("pull-diffs") && request.client?.features?.includes("pull-diffs") === true;
 		this.#clientSupportsPullRequests = this.#features.includes("pull-requests") && request.client?.features?.includes("pull-requests") === true;
 		this.#clientSupportsUsagePause = this.#features.includes("usage-pause") && request.client?.features?.includes("usage-pause") === true;
 		this.#ready = true;

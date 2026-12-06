@@ -5919,10 +5919,38 @@ show it under Later with Bring back. A returned deadline or a new request event 
 checks outstanding local board and PR attention at each poll. The linked task's existing Later record is respected;
 when its board review supplies the shared row the clients use board Later instead. No Later write reaches GitHub.
 
-Stage 2 can reuse repository, number, head SHA and base/head branch but must establish its own verified private
-code copy and per-PR detail source. The active login is used for this stage (no account selector), and catalogue CI
-is a rollup rather than individual check names; the existing reference detail reader supplies fuller checks on
-unlisted pulls. The first catalogue page explicitly reports truncation instead of claiming a complete list.
+The active login is used (no account selector); the catalogue CI is a rollup. The first catalogue page explicitly
+reports truncation instead of claiming a complete list. Own pulls with requested changes are labelled “Changes
+requested on” rather than “Review” in Needs you and Later.
+
+### Private pull request review (T576, Read)
+
+The optional `pull-diffs` feature requires explicit client negotiation. `pull-review.get` takes a project and
+`{kind: "pull", ref}` (linked repo and pull number or URL). It returns the account, description, checks, commits,
+review-thread snapshot, exact head and merge base, changed files, private viewed marks and reviewed baseline.
+`pull-review.file` adds the observed account/version, mode (`all` or `since`), destination path and optional
+reveal. `pull-review.viewed` adds the exact content hash and boolean. `pull-review.remember` remembers the pinned
+version locally; neither of the latter calls submits a review or updates GitHub.
+
+`PullReviewService` queries `gh api graphql` on demand, independently of catalogue polling. Concurrent opens
+coalesce and reuse a 30-second snapshot (ten minutes after a failed refresh with a last good read). One query
+reads up to 100 threads, 50 replies per thread and 100 checks; thread and reply truncation are visible. The actual
+GitHub point cost is not measured. No background detail poll runs. The backend fetches only exact observed head
+and base tip into a mode-0700 bare repository under private data, using HTTPS and the active gh credential helper.
+No checkout, hooks, external diff, submodules or fetched code runs. The merge base and full blobs come from Git,
+not a GitHub patch. All reads require a linked project and a server-observed version. The existing bounds and
+protected-path behavior apply. Private account-specific review records are written atomically in mode 0600;
+each remembered head and base stays referenced even after a force-push or a restart during a record write. Viewed
+uses file content identity, not commit ID; a deleted file has its own identity and stale marks are removed on refresh.
+For the same merge base, Since my review compares earlier head to current head. For a changed merge base, scratch
+Git objects replay the earlier changes onto the new base and compare that tree with current head; conflicting
+paths compare the old and new heads and display a warning. Scratch objects are removed after each read.
+
+The web opens this source in ProjectChanges and Android uses the existing compact change header, file sheet and
+UnifiedChangeDiff. Both offer all changes, since my review, viewed marks, descriptions and named checks. GitHub
+threads are read-only; resolved threads fold, outdated quotes relocate only on a unique matching line, and
+earlier threads are listed separately if no line can be mapped. The details include all threads, including ones
+on files no longer changed. Both keep the GitHub link. Older servers still open reference detail cards.
 
 ### Live task references in prose (T204)
 
