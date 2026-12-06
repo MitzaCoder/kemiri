@@ -13,6 +13,18 @@ class SidebarAttentionTest {
         state = "open", activity = ProjectActivity("idle", 0, null, null), attention = attention,
     )
 
+    @Test fun pullRequestAndScheduleTaskAppearOnceAndLaterDoesNotCount() {
+        val row = PullRequestRow(repo = "example-org/bakery", number = 42, url = "https://github.com/example-org/bakery/pull/42", title = "Menu change", author = "sample-reviewer", headBranch = "menu", baseBranch = "main", headSha = "sha", updatedAt = "2026-11-08T09:00:00Z", description = "", draft = false, checks = "SUCCESS", review = "REVIEW_REQUIRED", waiting = true, own = false, projectIds = listOf("bakery"), additions = 1, deletions = 0, changedFiles = 1, taskLinks = listOf(PullRequestRowTaskLinksItem("bakery", "T42", true)))
+        val backend = BackendAttentionProjects("b", "Studio", listOf(project("bakery", empty.copy(reviewTasks = 1, reviewTaskId = "T42"))), pullRequests = PullRequestCatalogue("sample-account", row.updatedAt, null, false, listOf(row)))
+        val link = needsYouLinks(listOf(backend)).single()
+        assertEquals("Review #42 Menu change · T42", link.action.label)
+        assertEquals("T42", link.action.taskId)
+        val parked = row.copy(taskLinks = null, later = BoardLater("2026-11-09T09:00:00Z", row.updatedAt, 1, "user"))
+        val later = backend.copy(projects = listOf(project("bakery", empty)), pullRequests = backend.pullRequests!!.copy(rows = listOf(parked)))
+        assertTrue(needsYouLinks(listOf(later)).isEmpty())
+        assertEquals(parked, pullLaterLinks(listOf(later)).single().pull)
+    }
+
     @Test fun crossBackendQuestionsAndFailuresLeadReviewsAndEqualPrioritiesAreStable() {
         val links = needsYouLinks(listOf(
             BackendAttentionProjects("a", "Studio", listOf(project("review", empty.copy(reviewTasks = 3, reviewTaskId = "T1")), project("failure", empty.copy(failedWorkers = 1, failedWorkerTaskId = "T2")))),

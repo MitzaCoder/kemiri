@@ -1,5 +1,8 @@
 #!/usr/bin/env bun
 // Synthetic, read-only fixture: refuse anything other than list GraphQL searches.
+import { existsSync, readFileSync } from 'node:fs';
+const config = existsSync('pull-fixture.json') ? JSON.parse(readFileSync('pull-fixture.json', 'utf8')) : {};
+if (process.argv.includes('user/teams')) { console.log('example-org/frontend'); process.exit(0); }
 const query = process.argv.find(arg => arg.startsWith('query=')) ?? '';
 if (process.argv[2] !== 'api' || process.argv[3] !== 'graphql' || !query.startsWith('query=query { viewer { login }') || query.includes('mutation')) process.exit(1);
 const row = (number, title, author, repo, state, reviewDecision = null) => ({
@@ -11,8 +14,13 @@ const row = (number, title, author, repo, state, reviewDecision = null) => ({
 const waiting = row(42, 'Add allergen filter', 'sample-reviewer', 'example-org/bakery', 'SUCCESS', 'REVIEW_REQUIRED');
 const own = row(43, 'Update the opening hours', 'sample-account', 'example-org/bakery', 'FAILURE', 'CHANGES_REQUESTED');
 const other = row(44, 'Improve menu spacing', 'sample-colleague', 'example-org/bakery', 'PENDING');
+const extra = row(46, 'Check the new checkout page', 'sample-colleague', 'example-org/bakery', 'PENDING', 'REVIEW_REQUIRED');
 const unlinked = row(45, 'Update recipe notes', 'sample-colleague', 'example-org/recipes', 'SUCCESS');
+const review = (node, team = false) => {
+    const reviewer = team ? { __typename: 'Team', slug: 'frontend', organization: { login: 'example-org' } } : { __typename: 'User', login: config.account ?? 'sample-account' };
+    return { ...node, reviewRequests: { nodes: [{ requestedReviewer: reviewer }] }, timelineItems: { nodes: [{ id: config.eventIds?.[node.number] ?? config.eventId ?? `event-${node.number}`, createdAt: config.requestedAt ?? '2026-11-08T09:00:00Z', requestedReviewer: reviewer }] } };
+};
 const page = nodes => ({ issueCount: nodes.length, nodes });
-const data = { viewer: { login: 'sample-account' }, waiting: page([waiting, unlinked]), own: page([own]) };
-for (const match of query.matchAll(/(repo\d+): search\(query: "[^\"]*repo:([^\"]+)"/g)) data[match[1]] = page(match[2] === 'example-org/bakery' ? [waiting, own, other] : []);
+const data = { viewer: { login: config.account ?? 'sample-account' }, waiting: page([...(config.noWaiting ? [] : [review(waiting, config.team)]), ...(config.extraWaiting ? [review(extra)] : []), review(unlinked)]), own: page([own]) };
+for (const match of query.matchAll(/(repo\d+): search\(query: "[^\"]*repo:([^\"]+)"/g)) data[match[1]] = page(match[2] === 'example-org/bakery' ? [waiting, own, other, ...(config.extraWaiting ? [extra] : [])] : []);
 console.log(JSON.stringify({ data }));

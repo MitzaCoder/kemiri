@@ -36,6 +36,9 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
     val projects = mutableProjects.asStateFlow()
     private val mutablePullRequests = MutableStateFlow<PullRequestCatalogue?>(null)
     val pullRequests = mutablePullRequests.asStateFlow()
+    suspend fun setPullRequestLater(request: PullRequestsLaterRequest): PullRequestsLaterResponse {
+        return client.request(request).also { mutablePullRequests.value = it.catalogue }
+    }
     suspend fun refreshPullRequests() {
         if (client.supports("pull-requests")) mutablePullRequests.value = client.request(PullRequestsListRequest()).catalogue
     }

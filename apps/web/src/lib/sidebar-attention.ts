@@ -1,11 +1,11 @@
 /** Cross-project triage from the projects subscription alone; no per-project board watches. */
-import type { PullRequestCatalogue, ProjectSummary } from "@kemiri/protocol";
+import type { PullRequestCatalogue, PullRequestRow, ProjectSummary } from "@kemiri/protocol";
 import { projectHref, threadHref } from "./backends.js";
 import type { ProjectRow } from "./projects.js";
 
 export type AttentionKind = "question" | "warning" | "coordinator" | "worker" | "thread" | "steps" | "review";
 export type AttentionAction = { kind: AttentionKind; count: number; label: string; taskId?: string | null; threadId?: string | null };
-export type ProjectAttentionLink = AttentionAction & { key: string; href: string; projectName: string; backendName: string; projectId: string; backendId: string };
+export type ProjectAttentionLink = AttentionAction & { key: string; href: string; projectName: string; backendName: string; projectId: string; backendId: string; pull?: PullRequestRow; account?: string };
 const priority: Record<AttentionKind, number> = { question: 0, warning: 1, coordinator: 2, worker: 3, thread: 4, steps: 5, review: 6 };
 
 export function projectAttentionActions(project: ProjectSummary): AttentionAction[] {
@@ -32,20 +32,42 @@ export function attentionCount(project: ProjectSummary): number {
 }
 
 export function needsYouLinks(backends: readonly { id: string; name: string; projects: readonly ProjectSummary[]; pullRequests?: PullRequestCatalogue }[]): ProjectAttentionLink[] {
-	const links = backends.flatMap((backend) => backend.projects.flatMap((project) => projectAttentionActions(project).map((action) => ({
+	const links: ProjectAttentionLink[] = backends.flatMap((backend) => backend.projects.flatMap((project) => projectAttentionActions(project).map((action) => ({
 		...action, key: `${backend.id}/${project.id}/${action.kind}`, projectName: project.name, backendName: backend.name, projectId: project.id, backendId: backend.id,
 		href: action.threadId ? threadHref(backend.id, project.id, action.threadId) : `${projectHref(backend.id, project.id)}${action.taskId ? `?task=${encodeURIComponent(action.taskId)}` : ""}`,
 	})))).sort((left, right) => priority[left.kind] - priority[right.kind]);
 	const seen = new Set<string>();
 	for (const backend of backends) for (const row of backend.pullRequests?.rows ?? []) {
-		if (!row.waiting && !(row.own && row.review === "CHANGES_REQUESTED")) continue;
+		if ((!row.waiting && !(row.own && row.review === "CHANGES_REQUESTED")) || row.later) continue;
 		const key = `${backend.pullRequests?.account}/${row.url}`.toLowerCase();
+		const covered = row.taskLinks?.find(link => link.covered);
+		if (covered) {
+			const existing = links.find(link => link.backendId === backend.id && link.projectId === covered.projectId && link.taskId === covered.taskId && link.kind === "review" && link.count === 1);
+			if (existing && !covered.later) {
+				existing.label = `Review #${row.number} ${row.title} · ${covered.taskId}`;
+				existing.href = `${projectHref(backend.id, covered.projectId)}?pull=${encodeURIComponent(row.url)}`;
+			}
+			seen.add(key); continue;
+		}
 		const project = backend.projects.find(project => row.projectIds.includes(project.id) && !project.archived);
 		if (!project || seen.has(key)) continue;
 		seen.add(key);
-		links.push({ kind: "review", count: 1, label: `Review #${row.number} ${row.title}`, key, backendId: backend.id, backendName: backend.name, projectId: project.id, projectName: project.name, href: `${projectHref(backend.id, project.id)}?pull=${encodeURIComponent(row.url)}` });
+		links.push({ kind: "review", count: 1, label: `Review #${row.number} ${row.title}${row.taskLinks?.find(link => link.projectId === project.id) ? ` · ${row.taskLinks.find(link => link.projectId === project.id)!.taskId}` : ""}`, key, pull: row, account: backend.pullRequests?.account ?? undefined, backendId: backend.id, backendName: backend.name, projectId: project.id, projectName: project.name, href: `${projectHref(backend.id, project.id)}?pull=${encodeURIComponent(row.url)}` });
 	}
-	return links;
+	// If another backend has the linked task, prefer that existing attention item to a bare PR.
+	const coveredKeys = new Set(backends.flatMap(backend => (backend.pullRequests?.rows ?? []).filter(row => row.taskLinks?.some(link => link.covered)).map(row => `${backend.pullRequests?.account}/${row.url}`.toLowerCase())));
+	return links.filter(link => !link.pull || !coveredKeys.has(link.key));
+}
+
+export function pullLaterLinks(backends: readonly { id: string; name: string; projects: readonly ProjectSummary[]; pullRequests?: PullRequestCatalogue }[]): ProjectAttentionLink[] {
+	const seen = new Set<string>();
+	return backends.flatMap(backend => (backend.pullRequests?.rows ?? []).flatMap(row => {
+		const project = backend.projects.find(project => !project.archived && row.projectIds.includes(project.id));
+		const key = `${backend.pullRequests?.account}/${row.url}`.toLowerCase();
+		if (!project || !row.later || row.taskLinks?.some(link => link.covered) || seen.has(key)) return [];
+		seen.add(key);
+		return [{ kind: "review" as const, count: 1, label: `Review #${row.number} ${row.title}`, key, pull: row, account: backend.pullRequests?.account ?? undefined, backendId: backend.id, backendName: backend.name, projectId: project.id, projectName: project.name, href: `${projectHref(backend.id, project.id)}?pull=${encodeURIComponent(row.url)}` }];
+	}));
 }
 
 export function projectLaterLinks(backends: readonly { id: string; projects: readonly ProjectSummary[] }[]) {

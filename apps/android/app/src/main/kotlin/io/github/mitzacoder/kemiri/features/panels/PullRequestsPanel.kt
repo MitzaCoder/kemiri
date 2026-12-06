@@ -6,7 +6,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.readRefDetails
@@ -32,7 +32,8 @@ internal fun PullRequestsPanel(context: ProjectScreenContext, pullRef: String?) 
     val groups = listOf("Waiting for your review" to rows.filter { it.waiting }, "Yours" to rows.filter { it.own && !it.waiting }, "All open" to rows.filter { !it.own && !it.waiting })
     val others = catalogue?.rows.orEmpty().filter { it.projectIds.isEmpty() }
     val scope = rememberCoroutineScope()
-    val uri = LocalUriHandler.current
+    val activityContext = LocalContext.current
+    fun openAddress(url: String) { runCatching { activityContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } }
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<PullRequestRow?>(null) }
     var details by remember { mutableStateOf<RefDetailsPull?>(null) }
@@ -59,21 +60,21 @@ internal fun PullRequestsPanel(context: ProjectScreenContext, pullRef: String?) 
             TextButton(onClick = { scope.launch { open(query.trim()) } }) { Text("Open") }
         }
         catalogue?.error?.let { Text("$it Last results are shown.", color = MaterialTheme.colorScheme.error) }
-        if (catalogue?.truncated == true) Text("Showing the 50 most recently updated per search.")
+        if (catalogue?.truncated == true) Text("Showing the most recently updated requests. More are on GitHub.")
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         selected?.let { row ->
             PanelCard("#${row.number} ${row.title}", "${row.repo} · ${row.author ?: "Unknown"}", header = { TextButton(onClick = { selected = null }) { Text("Close") } }) {
                 Text("${row.headBranch} → ${row.baseBranch}")
                 Text("${checks(row)} · +${row.additions} −${row.deletions} · ${row.changedFiles} files")
                 Text(row.description.ifBlank { "No description" })
-                TextButton(onClick = { uri.openUri(row.url) }) { Text("Open on GitHub") }
+                TextButton(onClick = { openAddress(row.url) }) { Text("Open on GitHub") }
             }
         }
         details?.let { pr ->
             PanelCard("#${pr.number} ${pr.title}", "${pr.repo} · ${pr.author ?: "Unknown"}", header = { TextButton(onClick = { details = null }) { Text("Close") } }) {
                 Text("${pr.headBranch} → ${pr.baseBranch}")
                 pr.checks?.let { Text("${it.passed} passed · ${it.failing} failing · ${it.running} running") }
-                TextButton(onClick = { uri.openUri(pr.url) }) { Text("Open on GitHub") }
+                TextButton(onClick = { openAddress(pr.url) }) { Text("Open on GitHub") }
             }
         }
         for ((name, group) in groups) {
@@ -85,14 +86,14 @@ internal fun PullRequestsPanel(context: ProjectScreenContext, pullRef: String?) 
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("#${row.number} ${row.title}", style = MaterialTheme.typography.titleSmall)
                         Text("${row.author ?: "Unknown"} · ${row.headBranch} · ${panelRelativeTime(row.updatedAt)}", style = MaterialTheme.typography.labelSmall)
-                        Text(checks(row) + (row.review?.let { " · ${it.lowercase().replace('_', ' ')}" } ?: ""), style = MaterialTheme.typography.bodySmall)
+                        Text(checks(row) + (row.review?.let { " · ${it.lowercase().replace('_', ' ')}" } ?: "") + (if (row.later != null) " · Later" else "") + (row.taskLinks.orEmpty().firstOrNull { it.projectId == context.route.projectId }?.let { " · ${it.taskId}" } ?: ""), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
         }
         if (others.isNotEmpty()) {
             Text("Other repositories · ${others.size}", style = MaterialTheme.typography.titleSmall)
-            for (row in others) OutlinedCard(onClick = { uri.openUri(row.url) }, modifier = Modifier.fillMaxWidth()) { Text("${row.repo} #${row.number} · ${row.title} ↗", Modifier.padding(12.dp)) }
+            for (row in others) OutlinedCard(onClick = { openAddress(row.url) }, modifier = Modifier.fillMaxWidth()) { Text("${row.repo} #${row.number} · ${row.title} ↗", Modifier.padding(12.dp)) }
         }
     }
 }

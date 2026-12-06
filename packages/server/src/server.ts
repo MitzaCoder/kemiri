@@ -560,7 +560,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			store: recentAlerts,
 			backendKey: auth.backendId,
 			alert: (alert, now) => {
-				const recipients = [...connections].filter(connection => connection.canReceiveNotificationAlerts);
+				const recipients = [...connections].filter(connection => connection.acceptsAlert(alert.kind));
 				const soundTarget = notificationPresence.soundTarget(recipients, now);
 				for (const connection of recipients) connection.notifyAlert({ type: "notifications.alert", alert, sound: connection === soundTarget });
 			},
@@ -835,6 +835,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		...(options.setTimer === undefined ? {} : { setTimer: options.setTimer }),
 		log,
 		onArchivedChange: () => {
+			manager.pullRequests?.invalidate();
 			void scheduleScheduler.wake();
 			void scheduleEvents.wake();
 		},
@@ -846,6 +847,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		},
 		onBoardState: (projectId, board, legacyBoard, beforeLater) => {
 			for (const connection of connections) connection.notifyBoard(projectId, board, legacyBoard, beforeLater);
+			manager.pullRequests?.boardChanged(projectId, board);
 		},
 		onThreadsMessage: event => {
 			for (const connection of connections) connection.notifyThreadMessage(event);
@@ -872,12 +874,38 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		...(options.setTimer === undefined ? {} : { setTimer: options.setTimer }),
 		log,
 	});
+	if (features.includes("pull-requests")) manager.pullRequests = new PullRequestReader(async () => {
+		const repos = new Map<string, string[]>();
+		for (const project of await store.list()) {
+			if (project.archived) continue;
+			for (const repo of (await manager.links(project.id)).githubRepos) {
+				const key = repo.toLowerCase();
+				repos.set(key, [...(repos.get(key) ?? []), project.id]);
+			}
+		}
+		return repos;
+	}, options.githubReviews?.run, {
+		file: join(dataDir, "pull-request-later.json"),
+		...(options.now ? { now: options.now } : {}),
+		...(options.githubReviews?.pollIntervalMs ? { intervalMs: options.githubReviews.pollIntervalMs } : {}),
+		linkedBoards: async () => {
+			const boards = new Map<string, import("@kemiri/protocol").Board>();
+			for (const project of await store.list()) {
+				if (!project.archived && (await schedules.list(project.id)).some(schedule => schedule.spec.kind === "github-review-requested")) boards.set(project.id, await manager.board(project.id, false));
+			}
+			return boards;
+		},
+		projectName: async id => (await store.require(id)).name,
+		notify: event => notifications.notify(event),
+		resolve: tag => { void notifications.resolveAlerts(card => card.tag === tag); },
+		boardAttentionCount: () => manager.needsYouTotal(false),
+	});
 	// The poll of GitHub for event schedules: it reads once for every project, and opens a project only to run a request.
 	const scheduleEvents = new ScheduleEventPoller({
 		store: schedules,
 		events: new ScheduleEventStore({ projects: store, log }),
 		projects: store,
-		reader: new GithubReviewReader({
+		reader: manager.pullRequests ? { read: () => manager.pullRequests!.readReviews() } : new GithubReviewReader({
 			...(options.githubReviews?.run === undefined ? {} : { run: options.githubReviews.run }),
 			...(options.now === undefined ? {} : { now: options.now }),
 		}),
@@ -892,17 +920,6 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		log,
 	});
 	manager.scheduleEvents = scheduleEvents;
-	if (features.includes("pull-requests")) manager.pullRequests = new PullRequestReader(async () => {
-		const repos = new Map<string, string[]>();
-		for (const project of await store.list()) {
-			if (project.archived) continue;
-			for (const repo of (await manager.links(project.id)).githubRepos) {
-				const key = repo.toLowerCase();
-				repos.set(key, [...(repos.get(key) ?? []), project.id]);
-			}
-		}
-		return repos;
-	}, options.githubReviews?.run);
 	// Any change to a schedule reaches every connection and wakes the clock, so a save takes effect at once.
 	const pushSchedules = (projectId: string): void => {
 		void (async () => {
@@ -1388,6 +1405,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	const boardMaintenance = manager.maintainClosedBoards().catch(error => log(`board maintenance: ${errorMessage(error)}`));
 	// Event schedules listen from here: GitHub is read at once if one is enabled, and every two minutes while one is.
 	scheduleEvents.start();
+	manager.pullRequests?.start();
 	// A scope that changed while the process was off is maintained on the way in; then the nightly timer is armed.
 	await maintenanceClock.start();
 	// Requests made before the request log existed are read back from the transcripts, in the background: live rows of a
@@ -1450,6 +1468,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			await apps?.stop();
 			scheduleScheduler.stop();
 			scheduleEvents.stop();
+			manager.pullRequests?.stop();
 			maintenanceClock.stop();
 			usagePause?.stopBackgroundWaits();
 			await memoryMaintenance.stop().catch(() => undefined);

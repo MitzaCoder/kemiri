@@ -8,7 +8,7 @@ import io.github.mitzacoder.kemiri.protocol.ProjectSummary
 import kotlinx.serialization.Serializable
 
 /** The drawer and web badge count project attention, never the number of notifications posted. */
-internal fun backendNeedsYouTotal(projects: List<ProjectSummary>): Long = projects.sumOf { attentionCount(it) }
+internal fun backendNeedsYouTotal(projects: List<ProjectSummary>, pulls: io.github.mitzacoder.kemiri.protocol.PullRequestCatalogue? = null): Long = io.github.mitzacoder.kemiri.navigation.needsYouLinks(listOf(io.github.mitzacoder.kemiri.navigation.BackendAttentionProjects("", "", projects, pullRequests = pulls))).sumOf { it.action.count }
 
 @Serializable
 internal data class NeedsYouCountSnapshot(val count: Long, val serverAt: Long? = null)
@@ -28,7 +28,7 @@ internal fun NotificationAttention.hasNeedsYouNumber() = this == NotificationAtt
 
 /** These cards represent counted board attention. Login, test, disk and other independent notices are not board rows. */
 internal fun NotificationPayload.clearedByZeroNeedsYou(backendKey: String, count: Long): Boolean =
-    this.backendKey == backendKey && count == 0L && kind in setOf("board_question", "task_review", "task_steps", "worker_failed", "thread_failed", "coordinator_failed")
+    this.backendKey == backendKey && count == 0L && kind in setOf("board_question", "task_review", "task_steps", "pull_review_requested", "worker_failed", "thread_failed", "coordinator_failed")
 
 internal fun needsYouSubtext(original: String?, number: Int?): String? =
     listOfNotNull(number?.takeIf { it > 0 }?.let { "$it need you" }, original?.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { null }

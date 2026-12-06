@@ -734,6 +734,7 @@ export type NotificationEvent = {
 	coordinatorId?: string;
 	entryId?: number;
 	answerId?: string;
+	pullRef?: string;
 	/** The board task it is about; the app opens that task. */
 	taskId?: string | null;
 	projectName?: string;
@@ -848,6 +849,7 @@ export function notificationPayload(
 		...(event.coordinatorId === undefined ? {} : { coordinatorId: event.coordinatorId }),
 		...(event.entryId === undefined || (event.kind === "reply" && !event.coordinatorId) ? {} : { entryId: event.entryId }),
 		...(event.answerId === undefined ? {} : { answerId: event.answerId }),
+		...(event.pullRef === undefined ? {} : { pullRef: event.pullRef }),
 		...(event.taskId === undefined ? {} : { taskId: event.taskId }),
 		tag: event.tag ?? notificationTag(event),
 		at,
@@ -1701,7 +1703,7 @@ export class Notifier {
 			const key = event.key ?? crypto.randomUUID();
 			event = { ...event, key };
 			const payload = notificationPayload(inApp, event, at.toISOString(), this.#computerName);
-			if (kind === "board_question" || kind === "task_review" || kind === "task_steps") this.#resolveInApp(alert => alert.tag === payload.tag);
+			if (kind === "board_question" || kind === "task_review" || kind === "task_steps" || kind === "pull_review_requested") this.#resolveInApp(alert => alert.tag === payload.tag);
 			const alert = inApp.store.append({
 				...payload, ...event.question, kind, key,
 				...(event.alertTaskId == null ? {} : { taskId: event.alertTaskId }),

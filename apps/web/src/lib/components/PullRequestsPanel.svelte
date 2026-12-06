@@ -48,7 +48,7 @@
 		<button class="rounded-md border border-(--chat-border) px-3 text-xs">Open</button>
 	</form>
 	{#if catalogue?.error}<p role="status" class="text-xs text-(--chat-warning)">{catalogue.error} Last results are shown.</p>{/if}
-	{#if catalogue?.truncated}<p class="text-xs text-(--chat-fg-muted)">Showing the 50 most recently updated per search.</p>{/if}
+	{#if catalogue?.truncated}<p class="text-xs text-(--chat-fg-muted)">Showing the most recently updated requests. More are on GitHub.</p>{/if}
 	{#if error}<p role="alert" class="text-xs text-(--chat-warning)">{error}</p>{/if}
 	{#if selected || details}
 		{@const pr = selected ?? details!}
@@ -67,7 +67,7 @@
 				{#each group.rows as row (row.url)}
 					<button class="flex w-full items-start gap-2 p-3 text-left hover:bg-(--chat-surface-2)" onclick={() => { selected = row; details = undefined; }}>
 						<GitPullRequest size={18} class="mt-0.5 shrink-0 text-(--accent-2)" />
-						<span class="min-w-0 space-y-1"><span class="block font-medium break-words">#{row.number} {row.title}</span><span class="block text-xs text-(--chat-fg-muted)">{row.author ?? 'Unknown'} · {row.headBranch} · {age(row.updatedAt)}</span><span class="block text-xs">{checks(row)}{row.review ? ` · ${row.review.replaceAll('_', ' ').toLowerCase()}` : ''}{row.draft ? ' · Draft' : ''}</span></span>
+						<span class="min-w-0 space-y-1"><span class="block font-medium break-words">#{row.number} {row.title}</span><span class="block text-xs text-(--chat-fg-muted)">{row.author ?? 'Unknown'} · {row.headBranch} · {age(row.updatedAt)}</span><span class="block text-xs">{checks(row)}{row.review ? ` · ${row.review.replaceAll('_', ' ').toLowerCase()}` : ''}{row.draft ? ' · Draft' : ''}{row.later ? ' · Later' : ''}{row.taskLinks?.find(link => link.projectId === projectId) ? ` · ${row.taskLinks.find(link => link.projectId === projectId)!.taskId}` : ''}</span></span>
 					</button>
 				{:else}<p class="p-3 text-xs text-(--chat-fg-muted)">None</p>{/each}
 			</div>

@@ -26,6 +26,7 @@ const LEVEL_BY_KIND = {
 	work_finished: "info",
 	disk_low: "urgent",
 	task_review: "important",
+	pull_review_requested: "important",
 	task_steps: "important",
 	later_back: "inbox",
 } satisfies Record<NotificationKind, NotificationAlertLevel>;

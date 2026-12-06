@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import type { Board, BoardTask, ModelRef, Schedule, ScheduleInput, ScheduleSpec } from "@kemiri/protocol";
+import { HARNESS_FEATURES, type Board, type BoardTask, type ModelRef, type Schedule, type ScheduleInput, type ScheduleSpec } from "@kemiri/protocol";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { CommandResult, RunCommand } from "../src/host-commands.ts";
@@ -28,7 +28,7 @@ const PLATFORM = "acme/platform";
 const OTHER = "acme/other-repo";
 
 async function setup(options?: Parameters<typeof createSetup>[0]): Promise<TestSetup> {
-	const created = await createSetup(options);
+	const created = await createSetup({ ...options, features: (options?.features ?? HARNESS_FEATURES).filter(feature => feature !== "pull-requests") });
 	cleanups.push(created.cleanup);
 	return created;
 }

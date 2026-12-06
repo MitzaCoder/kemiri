@@ -13,7 +13,7 @@
   /** Label for a grouped attention row that loads its own targets. */
   label?: string;
   load?: () => Promise<LaterTarget[]>;
-  save: (target: LaterTarget, deadline: LaterDeadline) => Promise<BoardLaterSetResponse>;
+  save: (target: LaterTarget, deadline: LaterDeadline) => Promise<Pick<BoardLaterSetResponse, 'revision' | 'later'>>;
   compact?: boolean;
  } = $props();
  let open = $state(false);

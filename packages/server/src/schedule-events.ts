@@ -190,7 +190,7 @@ export class GithubReviewReader {
 	}
 
 	async read(): Promise<ReviewRequestsRead> {
-		const teams = await this.#teamNames();
+		const teams = await this.teamNames();
 		const result = await this.#run("gh", ["api", "graphql", "-f", `query=${SEARCH_QUERY}`], { timeoutMs: SEARCH_TIMEOUT_MS });
 		if (result.missing) return { ok: false, message: "gh is not installed on this backend" };
 		let output: unknown;
@@ -210,7 +210,7 @@ export class GithubReviewReader {
 	}
 
 	/** The account's teams as "org/slug", or undefined when they cannot be read (the fallback in `reviewRequestsFrom` applies). */
-	async #teamNames(): Promise<string[] | undefined> {
+	async teamNames(): Promise<string[] | undefined> {
 		const known = this.#teams;
 		if (known !== undefined && this.#now() - known.at < (known.names === undefined ? TEAMS_FAILURE_TTL_MS : TEAMS_TTL_MS)) {
 			return known.names;
@@ -409,7 +409,7 @@ export type ScheduleEventPollerOptions = {
 	store: ScheduleStore;
 	events: ScheduleEventStore;
 	projects: ProjectStore;
-	reader: GithubReviewReader;
+	reader: { read(): Promise<ReviewRequestsRead> };
 	/** The project's own GitHub repositories ("owner/name"), as its link settings say. */
 	projectRepos: (projectId: string) => Promise<string[]>;
 	/** Open the project and start the run of one request; resolves with the run, throws when the project cannot open. */

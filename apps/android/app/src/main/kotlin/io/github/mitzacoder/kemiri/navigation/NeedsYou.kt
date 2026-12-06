@@ -16,7 +16,7 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 
 /** The same compact warm attention panel in the drawer and expanded tablet sidebar. */
 @Composable
-internal fun NeedsYou(links: List<ProjectAttentionLink>, navigate: (Destination) -> Unit) {
+internal fun NeedsYou(links: List<ProjectAttentionLink>, navigate: (Destination) -> Unit, later: Boolean = false, control: @Composable (ProjectAttentionLink) -> Unit = {}) {
     if (links.isEmpty()) return
     val colors = Jarvis.colors
     var expanded by remember { mutableStateOf(false) }
@@ -27,7 +27,7 @@ internal fun NeedsYou(links: List<ProjectAttentionLink>, navigate: (Destination)
     ) {
         Column(Modifier.padding(6.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("NEEDS YOU", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = colors.fgMuted)
+                Text(if (later) "LATER" else "NEEDS YOU", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = colors.fgMuted)
                 Surface(shape = RoundedCornerShape(7.dp), color = colors.warning.copy(alpha = .12f)) {
                     Text(links.sumOf { it.action.count }.toString(), Modifier.padding(horizontal = 7.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall, color = colors.warning)
                 }
@@ -50,8 +50,9 @@ internal fun NeedsYou(links: List<ProjectAttentionLink>, navigate: (Destination)
                         }
                         Column(Modifier.weight(1f)) {
                             Text(link.action.label, style = MaterialTheme.typography.labelLarge, fontWeight = if (review) FontWeight.Medium else FontWeight.SemiBold, color = if (review) colors.fgMuted else colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(link.projectName, style = MaterialTheme.typography.labelSmall, color = colors.fgSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(link.pull?.later?.let { io.github.mitzacoder.kemiri.features.tasks.laterReturnLabel(it) } ?: link.projectName, style = MaterialTheme.typography.labelSmall, color = colors.fgSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        control(link)
                         Text("↗", color = colors.fgSubtle)
                     }
                 }

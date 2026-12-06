@@ -31,7 +31,7 @@
 	import { backgroundJobsText } from '#lib/threads.js';
 	import TaskStateMascot from './TaskStateMascot.svelte';
 	import { projectMascotKind } from '#lib/task-mascot.js';
-	import { attentionCount, needsYouLinks, projectLaterLinks, sidebarStatus } from '#lib/sidebar-attention.js';
+	import { attentionCount, needsYouLinks, pullLaterLinks, projectLaterLinks, sidebarStatus } from '#lib/sidebar-attention.js';
 	import ProjectLaterMenu from './ProjectLaterMenu.svelte';
 	import NeedsYou from '#lib/components/NeedsYou.svelte';
 	import AlertInboxButton from '#lib/components/alerts/AlertInboxButton.svelte';
@@ -169,7 +169,7 @@
 			class:flex-col={rail}
 			class:items-center={rail}
 		>
-			{#if !rail}<NeedsYou links={attentionLinks} later={projectLaterLinks(harness.backends)} onnavigate={() => projectsNav.closeDrawer()} />{/if}
+			{#if !rail}<NeedsYou links={attentionLinks} later={projectLaterLinks(harness.backends)} pullLater={pullLaterLinks(harness.backends)} onnavigate={() => projectsNav.closeDrawer()} />{/if}
 			<a href="/artifacts" aria-current={page.url.pathname === '/artifacts' ? 'page' : undefined}
 				aria-label={rail ? artifactCount === null ? 'Artifacts' : `Artifacts, ${artifactCount} kept` : undefined} title="Artifacts"
 				onclick={() => projectsNav.closeDrawer()}

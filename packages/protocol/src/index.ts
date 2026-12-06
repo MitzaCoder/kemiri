@@ -144,7 +144,7 @@ export * from "./images.ts";
 export * from "./projects.ts";
 export * from "./refs.ts";
 export * from "./pull-requests.ts";
-import { PullRequestRowSchema, PullRequestCatalogueSchema, PullRequestsListRequestSchema, PullRequestsListResponseSchema, PullRequestsChangedEventSchema } from "./pull-requests.ts";
+import { PullRequestRowSchema, PullRequestCatalogueSchema, PullRequestsListRequestSchema, PullRequestsListResponseSchema, PullRequestsChangedEventSchema, PullRequestsLaterRequestSchema, PullRequestsLaterResponseSchema } from "./pull-requests.ts";
 export * from "./terminal.ts";
 export * from "./workers.ts";
 
@@ -1104,6 +1104,7 @@ export const ClientMessageSchema = Type.Union([
 	RefsStatusRequestSchema,
 	RefsDetailsRequestSchema,
 	PullRequestsListRequestSchema,
+	PullRequestsLaterRequestSchema,
 	ProjectsStorageRequestSchema,
 	ProjectsStorageCleanRequestSchema,
 	AppsListRequestSchema,
@@ -1279,6 +1280,7 @@ export const ResponseSchema = Type.Union([
 	RefsStatusResponseSchema,
 	RefsDetailsResponseSchema,
 	PullRequestsListResponseSchema,
+	PullRequestsLaterResponseSchema,
 	ProjectsStorageResponseSchema,
 	ProjectsStorageCleanResponseSchema,
 	AppsListResponseSchema,
@@ -1747,6 +1749,8 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	PullRequestsListRequest: PullRequestsListRequestSchema,
 	PullRequestsListResponse: PullRequestsListResponseSchema,
 	PullRequestsChangedEvent: PullRequestsChangedEventSchema,
+	PullRequestsLaterRequest: PullRequestsLaterRequestSchema,
+	PullRequestsLaterResponse: PullRequestsLaterResponseSchema,
 	RefDetails: RefDetailsSchema,
 	RefsDetailsRequest: RefsDetailsRequestSchema,
 	RefsDetailsResponse: RefsDetailsResponseSchema,

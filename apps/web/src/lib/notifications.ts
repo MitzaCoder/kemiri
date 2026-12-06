@@ -37,7 +37,7 @@ export function notificationPreset(kinds: readonly NotificationKind[]): keyof ty
 
 export const NOTIFICATION_ALERT_GROUPS = [
  { label: 'Subscription', kinds: ['usage_limit_reached', 'usage_drain_warning', 'usage_drain_paused'] },
- { label: 'Needs you', kinds: ['login_prompt', 'board_question', 'task_review', 'task_steps'] },
+ { label: 'Needs you', kinds: ['login_prompt', 'board_question', 'task_review', 'task_steps', 'pull_review_requested'] },
  { label: 'Work finished', kinds: ['reply', 'worker_report', 'work_finished', 'thread_finished', 'schedule_done'] },
  { label: 'Problems', kinds: ['worker_failed', 'schedule_problem', 'deploy_problem', 'thread_failed', 'coordinator_failed', 'disk_low', 'compaction_failed', 'maintenance_failed'] },
 ] as const satisfies readonly { label: string; kinds: readonly NotificationKind[] }[];
@@ -167,6 +167,8 @@ export const NOTIFICATION_KIND_INFO: readonly NotificationKindInfo[] = NOTIFICAT
 				description: "A task has manual steps for you to do; opens the task.",
 				failure: false,
 			};
+		case "pull_review_requested":
+			return { kind, label: "Pull request reviews", description: "A review was requested on GitHub; opens the pull request.", failure: false };
 		case "task_review":
 			return {
 				kind,

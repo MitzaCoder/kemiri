@@ -11,6 +11,7 @@ import io.github.mitzacoder.kemiri.data.withExplicitNulls
 import io.github.mitzacoder.kemiri.data.wireJson
 import io.github.mitzacoder.kemiri.features.notifications.*
 import io.github.mitzacoder.kemiri.navigation.ChatHighlight
+import io.github.mitzacoder.kemiri.navigation.PanelTab
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.protocol.NotificationDevice
 import io.github.mitzacoder.kemiri.protocol.NotificationDeviceLastDelivery
@@ -55,7 +56,7 @@ class NotificationsTest {
     }
 
     @Test fun kindsIncludeTheQuietAndroidLaterReturn() {
-        assertEquals(21, NOTIFICATION_KINDS.size)
+        assertEquals(22, NOTIFICATION_KINDS.size)
         assertEquals("reply", NOTIFICATION_KINDS.first())
         assertEquals("later_back", NOTIFICATION_KINDS.last())
         assertEquals("Tasks ready for review", kindInfo("task_review")?.label)
@@ -69,8 +70,8 @@ class NotificationsTest {
         assertTrue("usage_drain_warning" in DEFAULT_NOTIFICATION_KINDS)
         assertTrue("usage_drain_paused" in DEFAULT_NOTIFICATION_KINDS)
         assertTrue("later_back" in DEFAULT_NOTIFICATION_KINDS)
-        assertEquals(17, DEFAULT_NOTIFICATION_KINDS.size)
-        assertEquals("17 of 21 events", kindsSummary(DEFAULT_NOTIFICATION_KINDS))
+        assertEquals(18, DEFAULT_NOTIFICATION_KINDS.size)
+        assertEquals("18 of 22 events", kindsSummary(DEFAULT_NOTIFICATION_KINDS))
         assertEquals(listOf("reply", "worker_report"), withKind(listOf("worker_report"), "reply", true))
     }
 
@@ -187,6 +188,8 @@ class NotificationsTest {
     @Test fun projectNotificationsOpenTheirTargets() {
         val main = Destination.Chat(pc.key, "p1")
         fun open(payload: NotificationPayload) = (notificationLink(payload, backends) as AppLink.Open).destinations
+        val pull = "https://github.com/example-org/bakery/pull/42"
+        assertEquals(listOf(main, Destination.Panel(main, PanelTab.PullRequests, pullRef = pull)), open(payload(kind = "pull_review_requested").copy(pullRef = pull)))
         assertEquals(listOf(main, Destination.Task(main, "T4")), open(payload(kind = "task_review", taskId = "T4", threadId = "t1")))
         assertEquals(listOf(main.copy(threadId = "t1", workerId = "w1")), open(payload(kind = "worker_failed", workerId = "w1", threadId = "t1")))
         assertEquals(listOf(main.copy(workerId = "w1")), open(payload(kind = "worker_report", workerId = "w1", threadId = "main")))

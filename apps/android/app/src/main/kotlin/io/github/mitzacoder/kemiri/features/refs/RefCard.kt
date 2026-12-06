@@ -56,6 +56,7 @@ internal fun RefCardSheet(
     canOpenTasks: Boolean,
     openTask: (String) -> Unit,
     openAddress: (String) -> Unit,
+    reviewPull: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val identity = refIdentity(card.ref)
@@ -70,7 +71,7 @@ internal fun RefCardSheet(
     val href = when (read) { is RefDetailsPull -> read.url; is RefDetailsIssue -> read.url; is RefDetailsJira -> read.url; else -> null }
         ?: status?.url ?: card.href
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Jarvis.colors.surface) {
-        RefCardContent(card.ref, read, status, loading = read == null && identity in loading, naming, canOpenTasks, href, openTask, openAddress,
+        RefCardContent(card.ref, read, status, loading = read == null && identity in loading, naming, canOpenTasks, href, openTask, openAddress, reviewPull,
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp))
     }
 }
@@ -87,6 +88,7 @@ private fun RefCardContent(
     href: String,
     openTask: (String) -> Unit,
     openAddress: (String) -> Unit,
+    reviewPull: ((String) -> Unit)?,
     modifier: Modifier,
 ) {
     val colors = Jarvis.colors
@@ -214,6 +216,9 @@ private fun RefCardContent(
             }
         }
 
+        if (reviewPull != null && (details is RefDetailsPull || status is io.github.mitzacoder.kemiri.protocol.RefStatusPull || (ref is ResolvedRef.Github && ref.kind == "pull"))) {
+            Button(onClick = { reviewPull(href) }, Modifier.fillMaxWidth()) { Text("Review in Kemiri") }
+        }
         OutlinedButton(onClick = { openAddress(href) }, Modifier.fillMaxWidth(), border = BorderStroke(1.dp, colors.border),
             colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.surface2.copy(alpha = .6f), contentColor = colors.fg)) {
             Text(openWords(ref), style = textStyle(0.8125f, 1.25f / 0.8125f, weight = 500))

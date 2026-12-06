@@ -1044,6 +1044,7 @@ export class HarnessClient {
 			preferences: {
 				...registration.preferences,
 				kinds: registration.preferences.kinds.filter(kind => {
+					if (kind === "pull_review_requested") return this.#clientFeatures.includes("pull-requests") && this.#state.features?.includes("pull-requests");
 					if (kind === "later_back") return this.#clientFeatures.includes("attention-later") && this.#state.features?.includes("attention-later");
 					if (kind === "usage_limit_reached") return this.#state.features?.includes("usage-pause");
 					if (kind === "usage_drain_warning" || kind === "usage_drain_paused") return this.#state.features?.includes("usage-drain");
@@ -1110,6 +1111,9 @@ export class HarnessClient {
 	onPullRequestsChanged(listener: (event: import("@kemiri/protocol").PullRequestsChangedEvent) => void): () => void {
 		this.#pullRequestsListeners.add(listener);
 		return () => this.#pullRequestsListeners.delete(listener);
+	}
+	async setPullRequestLater(input: Omit<import("@kemiri/protocol").PullRequestsLaterRequest, "type" | "id">): Promise<import("@kemiri/protocol").PullRequestsLaterResponse> {
+		return this.#call<import("@kemiri/protocol").PullRequestsLaterResponse>({ type: "pull-requests.later", ...input });
 	}
 	async readPullRequests(): Promise<import("@kemiri/protocol").PullRequestCatalogue> {
 		const response = await this.#call<import("@kemiri/protocol").PullRequestsListResponse>({ type: "pull-requests.list" });

@@ -201,7 +201,7 @@ describe("notification requests", () => {
 			type: "notifications.register",
 			...REGISTRATION,
 			preferences: { ...REGISTRATION.preferences, kinds: REGISTRATION.preferences.kinds.filter(kind =>
-				(kind !== "usage_limit_reached" || features.includes("usage-pause")) &&
+				kind !== "pull_review_requested" && (kind !== "usage_limit_reached" || features.includes("usage-pause")) &&
 				((kind !== "usage_drain_warning" && kind !== "usage_drain_paused") || features.includes("usage-drain"))) },
 		});
 	});
@@ -341,6 +341,8 @@ describe("notification payload to URL", () => {
 	});
 
 	it("opens a task's sheet over main's chat, whatever else the payload names", () => {
+		const pullRef = "https://github.com/example-org/bakery/pull/42";
+		expect(notificationUrl(payload({ kind: "pull_review_requested", pullRef }))).toContain(`?pull=${encodeURIComponent(pullRef)}`);
 		expect(notificationUrl(payload({ kind: "task_review", taskId: "T12" }))).toBe(
 			"/b/harness-pc/projects/project-1?task=T12",
 		);
@@ -389,6 +391,7 @@ describe("notification payload to URL", () => {
 			"work_finished",
 			"disk_low",
 			"task_review",
+			"pull_review_requested",
 			"task_steps",
 		];
 		expect([...NOTIFICATION_KINDS].sort()).toEqual(declared.sort());
@@ -674,7 +677,7 @@ describe("device settings", () => {
 			"disk_low",
 		] as const;
 		expect(migrateDefaultKinds(previous, 3)).toContain("task_review");
-		expect(NOTIFICATION_DEFAULTS_VERSION).toBe(8);
+		expect(NOTIFICATION_DEFAULTS_VERSION).toBe(9);
 		expect(migrateDefaultKinds([...previous, "task_review"], 4)).toContain("coordinator_failed");
 		const versionFive = [...previous, "task_review", "coordinator_failed"] as const;
 		expect(migrateDefaultKinds(versionFive, 5)).toContain("task_steps");

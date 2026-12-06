@@ -45,7 +45,7 @@ internal fun alertMascotKind(kind: String): TaskMascotKind? = when {
     else -> when (kind) {
         "board_question", "login_prompt" -> TaskMascotKind.AnswerNeeded
         "task_steps" -> TaskMascotKind.StepsNeeded
-        "task_review" -> TaskMascotKind.Review
+        "task_review", "pull_review_requested" -> TaskMascotKind.Review
         "reply", "worker_report", "thread_finished", "work_finished", "schedule_done" -> TaskMascotKind.Done
         "usage_limit_reached" -> TaskMascotKind.WaitingOutside
         "usage_drain_paused" -> TaskMascotKind.Paused
@@ -55,7 +55,7 @@ internal fun alertMascotKind(kind: String): TaskMascotKind? = when {
 
 internal fun InAppAlert.pushPayload() = with(alert) {
     NotificationPayload(kind, title, body, this@pushPayload.backendKey, projectId, workerId, scheduleId,
-        coordinatorId, entryId, threadId, artifactId, taskId, tag, at, answerId = answerId,
+        coordinatorId, entryId, threadId, artifactId, taskId, tag, at, answerId = answerId, pullRef = pullRef,
         taskRevision = taskRevision, laterAllowed = laterAllowed,
         question = question?.let { NotificationPayloadQuestion(it.id, it.revision, it.quickAnswerAllowed, warning = it.warning, approval = it.approval) })
 }

@@ -10,7 +10,7 @@ import io.github.mitzacoder.kemiri.R
 
 internal fun notificationIcon(kind: String): Int = when (kind) {
     "board_question", "login_prompt" -> R.drawable.ic_push_question
-    "task_review", "task_steps" -> R.drawable.ic_push_review
+    "task_review", "task_steps", "pull_review_requested" -> R.drawable.ic_push_review
     "reply" -> R.drawable.ic_push_reply
     else -> when (notificationAttention(kind)) {
         NotificationAttention.Problems -> R.drawable.ic_push_problem

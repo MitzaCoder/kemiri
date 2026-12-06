@@ -28,6 +28,7 @@ val NOTIFICATION_KIND_INFO: List<NotificationKindInfo> = listOf(
     NotificationKindInfo("disk_low", "Low disk space", "A computer's disk is running low.", true),
     NotificationKindInfo("task_review", "Tasks ready for review", "A task is ready for you to look at; opens the task.", false),
     NotificationKindInfo("task_steps", "Tasks with steps for me", "A task has manual steps for you to do; opens the task.", false),
+    NotificationKindInfo("pull_review_requested", "Pull request reviews", "A review was requested on GitHub; opens the pull request.", false),
     NotificationKindInfo("later_back", "Back from Later", "One quiet update when postponed items return.", false),
 )
 
@@ -37,7 +38,7 @@ fun kindInfo(kind: String): NotificationKindInfo? = NOTIFICATION_KIND_INFO.first
 
 /** Android channels describe the attention a card needs, not which in-app event switch enables it. */
 internal enum class NotificationAttention(val channelId: String, val label: String, val legacyKinds: Set<String>) {
-    NeedsYou("attention-needed", "Needs you", setOf("board_question", "login_prompt", "task_review", "task_steps", "test")),
+    NeedsYou("attention-needed", "Needs you", setOf("board_question", "login_prompt", "task_review", "task_steps", "pull_review_requested", "test")),
     Problems("attention-problems", "Problems", setOf("worker_failed", "schedule_problem", "deploy_problem", "compaction_failed", "thread_failed", "coordinator_failed", "disk_low")),
     Replies("attention-replies", "Replies", setOf("reply")),
     FinishedWork("attention-finished", "Finished work", setOf("work_finished", "thread_finished")),
@@ -63,6 +64,7 @@ private val DEFAULT_KINDS_BY_VERSION: List<List<String>> = listOf(
     listOf("reply", "worker_failed", "schedule_problem", "deploy_problem", "login_prompt", "usage_limit_reached", "board_question", "thread_finished", "thread_failed", "coordinator_failed", "work_finished", "disk_low", "task_review", "task_steps"),
     listOf("reply", "worker_failed", "schedule_problem", "deploy_problem", "login_prompt", "usage_limit_reached", "usage_drain_warning", "usage_drain_paused", "board_question", "thread_finished", "thread_failed", "coordinator_failed", "work_finished", "disk_low", "task_review", "task_steps"),
     listOf("reply", "worker_failed", "schedule_problem", "deploy_problem", "login_prompt", "usage_limit_reached", "usage_drain_warning", "usage_drain_paused", "board_question", "thread_finished", "thread_failed", "coordinator_failed", "work_finished", "disk_low", "task_review", "task_steps", "later_back"),
+    listOf("reply", "worker_failed", "schedule_problem", "deploy_problem", "login_prompt", "usage_limit_reached", "usage_drain_warning", "usage_drain_paused", "board_question", "thread_finished", "thread_failed", "coordinator_failed", "work_finished", "disk_low", "task_review", "task_steps", "pull_review_requested", "later_back"),
 )
 
 /** The defaults version this build writes. */
@@ -99,7 +101,7 @@ fun kindsSummary(kinds: List<String>): String = when (kinds.size) {
 
 internal val NOTIFICATION_ALERT_GROUPS = linkedMapOf(
     "Subscription" to listOf("usage_limit_reached", "usage_drain_warning", "usage_drain_paused"),
-    "Needs you" to listOf("login_prompt", "board_question", "task_review", "task_steps"),
+    "Needs you" to listOf("login_prompt", "board_question", "task_review", "task_steps", "pull_review_requested"),
     "Quiet updates" to listOf("later_back"),
     "Work finished" to listOf("reply", "worker_report", "work_finished", "thread_finished", "schedule_done"),
     "Problems" to listOf("worker_failed", "schedule_problem", "deploy_problem", "thread_failed", "coordinator_failed", "disk_low", "compaction_failed", "maintenance_failed"),

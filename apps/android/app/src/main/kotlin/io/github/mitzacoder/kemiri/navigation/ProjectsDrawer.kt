@@ -136,11 +136,14 @@ private fun ColumnScope.ProjectsNav(repository: HarnessRepository, current: Dest
         BackendAttentionProjects(backend.config.key, backend.config.name, projects, boards, pulls)
     }
     val attentionLinks = needsYouLinks(attentionProjects)
+    val pullLater = pullLaterLinks(attentionProjects)
+    val workDayStart by repository.collectSettings { it.workDayStart }
     val laterProjects = if (rail) emptyList() else attentionProjects.flatMap { backend ->
         backend.projects.filter { it.archived != true && (it.attention?.laterItems ?: 0) > 0 }.map { backend.key to it }
     }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = if (rail) Alignment.CenterHorizontally else Alignment.Start) {
-        if (!rail && attentionLinks.isNotEmpty()) item(key = "needs-you") { NeedsYou(attentionLinks, navigate) }
+        if (!rail && attentionLinks.isNotEmpty()) item(key = "needs-you") { NeedsYou(attentionLinks, navigate) { link -> sessions.firstOrNull { it.config.key == link.backendKey }?.let { PullLaterControl(it, link, workDayStart) } } }
+        if (!rail && pullLater.isNotEmpty()) item(key = "pull-later") { NeedsYou(pullLater, navigate, later = true) { link -> sessions.firstOrNull { it.config.key == link.backendKey }?.let { PullLaterControl(it, link, workDayStart) } } }
         if (laterProjects.isNotEmpty()) item(key = "later") {
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
                 for ((backend, project) in laterProjects) {

@@ -4,7 +4,7 @@ import { questionNeedsAnswer } from './question-clarify.js';
 import { taskCoordinator } from './coordinators.js';
 
 export type LaterDeadline = Pick<BoardLaterSetRequest, 'until' | 'whenLast'>;
-export type LaterTarget = { target: BoardLaterSetRequest['target']; revision: number; label: string; urgent: boolean; later?: BoardLater };
+export type LaterTarget = { target: BoardLaterSetRequest['target'] | { pullRef: string }; revision: number; label: string; urgent: boolean; later?: BoardLater };
 export type LaterChoice = LaterDeadline & { label: string };
 export const MAX_LATER_MS = 30 * 24 * 60 * 60_000;
 
@@ -21,7 +21,7 @@ export function laterChoices(now: Date, start: string, target: LaterTarget): Lat
   ...(evening > now ? [{ label: 'This evening', until: evening.toISOString() }] : []),
   { label: 'Tomorrow morning', until: morning.toISOString() },
   ...(!target.urgent ? [{ label: 'Next week', until: monday.toISOString() }] : []),
-  ...(!target.urgent && 'taskId' in target.target ? [{ label: 'When it’s the last thing left', until: null, whenLast: true as const }] : []),
+  ...(!target.urgent && ('taskId' in target.target || 'pullRef' in target.target) ? [{ label: 'When it’s the last thing left', until: null, whenLast: true as const }] : []),
  ];
 }
 
@@ -86,7 +86,7 @@ export function attentionLaterTargets(board: Board, scope: LaterAttentionScope =
  const targets = new Map<string, LaterTarget>();
  function add(target?: LaterTarget) {
   if (!target || target.later) return;
-  targets.set('taskId' in target.target ? target.target.taskId : target.target.questionId, target);
+  targets.set('taskId' in target.target ? target.target.taskId : 'questionId' in target.target ? target.target.questionId : target.target.pullRef, target);
  }
  if (!scope.kind || scope.kind === 'question' || scope.kind === 'warning') {
   for (const question of board.questions) {
@@ -103,6 +103,7 @@ export function attentionLaterTargets(board: Board, scope: LaterAttentionScope =
 }
 
 export async function writeLater(client: HarnessClient, projectId: string, target: LaterTarget, deadline: LaterDeadline, start: string) {
+ if ("pullRef" in target.target) throw new Error("Pull requests use their own Later record.");
  return client.setBoardLater(projectId, { target: target.target, expectedRevision: target.revision, ...deadline,
   workDay: { start, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
 }

@@ -14,7 +14,7 @@ import java.util.Locale
 enum class AttentionKind { Question, Warning, Coordinator, Worker, Thread, Steps, Review, Task }
 data class AttentionAction(val kind: AttentionKind, val count: Long, val label: String, val taskId: String? = null, val threadId: String? = null, val pullRef: String? = null)
 data class BackendAttentionProjects(val key: String, val name: String, val projects: List<ProjectSummary>, val boards: Map<String, Board> = emptyMap(), val pullRequests: io.github.mitzacoder.kemiri.protocol.PullRequestCatalogue? = null)
-data class ProjectAttentionLink(val backendKey: String, val backendName: String, val projectId: String, val projectName: String, val action: AttentionAction)
+data class ProjectAttentionLink(val backendKey: String, val backendName: String, val projectId: String, val projectName: String, val action: AttentionAction, val pull: io.github.mitzacoder.kemiri.protocol.PullRequestRow? = null, val account: String? = null)
 
 private fun stepsAction(count: Long, taskId: String?) =
     AttentionAction(AttentionKind.Steps, count, "$count with your steps", taskId)
@@ -69,12 +69,28 @@ fun needsYouLinks(backends: List<BackendAttentionProjects>): List<ProjectAttenti
 }.sortedBy { it.action.kind.ordinal }.toMutableList()
     val seen = mutableSetOf<String>()
     for (backend in backends) for (row in backend.pullRequests?.rows.orEmpty()) {
-        if (!row.waiting && !(row.own && row.review == "CHANGES_REQUESTED")) continue
+        if ((!row.waiting && !(row.own && row.review == "CHANGES_REQUESTED")) || row.later != null) continue
+        val covered = row.taskLinks.orEmpty().firstOrNull { it.covered }
+        if (covered != null) {
+            val existing = links.indexOfFirst { it.backendKey == backend.key && it.projectId == covered.projectId && it.action.taskId == covered.taskId && it.action.count == 1L && (it.action.kind == AttentionKind.Review || it.action.kind == AttentionKind.Task) }
+            if (existing >= 0 && covered.later == null) links[existing] = links[existing].let { it.copy(action = it.action.copy(label = "Review #${row.number} ${row.title} · ${covered.taskId}", pullRef = row.url)) }
+            seen.add("${backend.pullRequests?.account}/${row.url}".lowercase()); continue
+        }
         val project = backend.projects.firstOrNull { it.id in row.projectIds && it.archived != true } ?: continue
         if (!seen.add("${backend.pullRequests?.account}/${row.url}".lowercase())) continue
-        links.add(ProjectAttentionLink(backend.key, backend.name, project.id, project.name, AttentionAction(AttentionKind.Review, 1, "Review #${row.number} ${row.title}", pullRef = row.url)))
+        links.add(ProjectAttentionLink(backend.key, backend.name, project.id, project.name, AttentionAction(AttentionKind.Review, 1, "Review #${row.number} ${row.title}" + (row.taskLinks.orEmpty().firstOrNull { it.projectId == project.id }?.let { " · ${it.taskId}" } ?: ""), pullRef = row.url), row, backend.pullRequests?.account))
     }
-    return links
+    val coveredKeys = backends.flatMap { backend -> backend.pullRequests?.rows.orEmpty().filter { row -> row.taskLinks.orEmpty().any { it.covered } }.map { "${backend.pullRequests?.account}/${it.url}".lowercase() } }.toSet()
+    return links.filter { it.pull == null || "${it.account}/${it.pull.url}".lowercase() !in coveredKeys }
+}
+
+fun pullLaterLinks(backends: List<BackendAttentionProjects>): List<ProjectAttentionLink> {
+    val seen = mutableSetOf<String>()
+    return backends.flatMap { backend -> backend.pullRequests?.rows.orEmpty().mapNotNull { row ->
+        val project = backend.projects.firstOrNull { it.id in row.projectIds && it.archived != true } ?: return@mapNotNull null
+        if (row.later == null || row.taskLinks.orEmpty().any { it.covered } || !seen.add("${backend.pullRequests?.account}/${row.url}".lowercase())) return@mapNotNull null
+        ProjectAttentionLink(backend.key, backend.name, project.id, project.name, AttentionAction(AttentionKind.Review, 1, "Review #${row.number} ${row.title}", pullRef = row.url), row, backend.pullRequests?.account)
+    } }
 }
 
 data class SidebarStatus(val label: String, val glyph: String, val urgent: Boolean = false, val working: Boolean = false)

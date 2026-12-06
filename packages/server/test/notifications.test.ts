@@ -706,7 +706,7 @@ describe("the requests", () => {
 		const device = await client.request({ type: "notifications.device", deviceId });
 		if (device.type !== "notifications.device") throw errorOf(device);
 		expect(device.device).toMatchObject({ deviceId, label: "Test device", backendKey: "harness-pc", lastDelivery: null });
-		expect(device.device?.preferences.kinds).toEqual(ALL_KINDS);
+		expect(device.device?.preferences.kinds).toEqual(ALL_KINDS.filter(kind => kind !== "pull_review_requested"));
 
 		const tested = await client.request({ type: "notifications.test", deviceId });
 		if (tested.type !== "notifications.test") throw errorOf(tested);

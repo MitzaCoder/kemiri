@@ -169,7 +169,7 @@ private fun LaterSheet(target: LaterTarget, start: String, actions: LaterActions
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LaterDatePicker(now: Instant, zone: ZoneId, start: String, onDismiss: () -> Unit, onPick: (Instant) -> Unit) {
+internal fun LaterDatePicker(now: Instant, zone: ZoneId, start: String, onDismiss: () -> Unit, onPick: (Instant) -> Unit) {
     fun localDate(utc: Long): LocalDate = Instant.ofEpochMilli(utc).atOffset(ZoneOffset.UTC).toLocalDate()
     val today = now.atZone(zone).toLocalDate()
     val selectable = remember(now, zone, start) {

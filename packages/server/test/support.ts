@@ -161,7 +161,7 @@ async function startTestSetup(root: string, options?: TestSetupOptions): Promise
 			...(options?.disks === undefined ? {} : { disks: options.disks }),
 			...(options?.subscriptionUsage === undefined ? {} : { subscriptionUsage: options.subscriptionUsage }),
 			...(options?.artifacts === undefined ? {} : { artifacts: options.artifacts }),
-			...(options?.githubReviews === undefined ? {} : { githubReviews: options.githubReviews }),
+			githubReviews: options?.githubReviews ?? { run: async () => ({ exitCode: 1, stdout: "", stderr: "No fake GitHub configured", missing: true }) },
 			...(options?.terminals === undefined ? {} : { terminals: options.terminals }),
 			log: options?.log ?? (() => undefined),
 		});

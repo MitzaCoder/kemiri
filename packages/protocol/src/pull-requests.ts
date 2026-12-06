@@ -1,4 +1,5 @@
 import { Type, type Static } from "typebox";
+import { BoardLaterSchema } from "./board.ts";
 import { RequestIdSchema } from "./common.ts";
 
 /** A read-only GitHub search result. Project IDs are local to the answering backend. */
@@ -9,6 +10,10 @@ export const PullRequestRowSchema = Type.Object({
 	checks: Type.Union([Type.String(), Type.Null()]), review: Type.Union([Type.String(), Type.Null()]),
 	waiting: Type.Boolean(), own: Type.Boolean(), projectIds: Type.Array(Type.String()),
 	additions: Type.Integer(), deletions: Type.Integer(), changedFiles: Type.Integer(),
+	/** The exact request event (or the own-pull change state), not a commit SHA. */
+	attentionKey: Type.Optional(Type.String()), laterRevision: Type.Optional(Type.Integer({ minimum: 0 })),
+	later: Type.Optional(BoardLaterSchema),
+	taskLinks: Type.Optional(Type.Array(Type.Object({ projectId: Type.String(), taskId: Type.String(), covered: Type.Boolean(), later: Type.Optional(BoardLaterSchema) }))),
 });
 export type PullRequestRow = Static<typeof PullRequestRowSchema>;
 export const PullRequestCatalogueSchema = Type.Object({
@@ -22,3 +27,12 @@ export const PullRequestsListResponseSchema = Type.Object({ type: Type.Literal("
 export type PullRequestsListResponse = Static<typeof PullRequestsListResponseSchema>;
 export const PullRequestsChangedEventSchema = Type.Object({ type: Type.Literal("pull-requests.changed"), catalogue: PullRequestCatalogueSchema });
 export type PullRequestsChangedEvent = Static<typeof PullRequestsChangedEventSchema>;
+
+export const PullRequestsLaterRequestSchema = Type.Object({ type: Type.Literal("pull-requests.later"), id: RequestIdSchema,
+	account: Type.String(), url: Type.String(), attentionKey: Type.String(), expectedRevision: Type.Integer({ minimum: 0 }),
+	until: Type.Union([Type.String(), Type.Null()]), whenLast: Type.Optional(Type.Literal(true)),
+});
+export type PullRequestsLaterRequest = Static<typeof PullRequestsLaterRequestSchema>;
+export const PullRequestsLaterResponseSchema = Type.Object({ type: Type.Literal("pull-requests.later"), id: RequestIdSchema,
+	revision: Type.Integer({ minimum: 0 }), later: Type.Union([BoardLaterSchema, Type.Null()]), catalogue: PullRequestCatalogueSchema });
+export type PullRequestsLaterResponse = Static<typeof PullRequestsLaterResponseSchema>;

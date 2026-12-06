@@ -42,6 +42,7 @@ export const NotificationKindSchema = Type.Union(
 		Type.Literal("disk_low"),
 		Type.Literal("task_review"),
 		Type.Literal("task_steps"),
+		Type.Literal("pull_review_requested"),
 		Type.Literal("later_back"),
 	],
 	{
@@ -83,12 +84,13 @@ export const DEFAULT_NOTIFICATION_KINDS: readonly NotificationKind[] = [
 	"disk_low",
 	"task_review",
 	"task_steps",
+	"pull_review_requested",
 ];
 
 /** Device presets are exact sets, shared across clients. */
 export const NOTIFICATION_PRESETS = {
 	important: DEFAULT_NOTIFICATION_KINDS,
-	needed: ["login_prompt", "board_question", "task_review", "task_steps", ...NOTIFICATION_FAILURE_KINDS],
+	needed: ["login_prompt", "board_question", "task_review", "task_steps", "pull_review_requested", ...NOTIFICATION_FAILURE_KINDS],
 	everything: NOTIFICATION_KINDS,
 } satisfies Record<string, readonly NotificationKind[]>;
 
@@ -276,6 +278,7 @@ export const NotificationPayloadSchema = Type.Object({
 	tag: Type.String({ description: "Notifications with the same tag replace each other." }),
 	at: Type.String(),
 	answerId: Type.Optional(AnswerIdSchema),
+	pullRef: Type.Optional(Type.String({ description: "Canonical GitHub pull request URL for review alert routing." })),
 	projectName: Type.Optional(Type.String()),
 	computerName: Type.Optional(Type.String()),
 	coordinatorName: Type.Optional(Type.String()),

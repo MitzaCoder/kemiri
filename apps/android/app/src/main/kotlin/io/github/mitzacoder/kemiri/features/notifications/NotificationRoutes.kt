@@ -173,6 +173,7 @@ fun notificationLink(payload: NotificationPayload, backends: List<BackendConfig>
     val questionId = notificationQuestionId(payload)
     val questionChat = coordinator?.takeUnless { it.threadId == null && thread != null } ?: main.copy(threadId = thread)
     return AppLink.Open(when {
+        payload.kind == "pull_review_requested" && payload.pullRef != null -> listOf(main, Destination.Panel(main, PanelTab.PullRequests, pullRef = payload.pullRef))
         payload.kind == "later_back" -> listOf(main, Destination.Panel(main, PanelTab.Board))
         questionId != null && payload.taskId != null -> listOf(questionChat, Destination.Task(questionChat, payload.taskId, attentionQuestionId = questionId))
         questionId != null -> listOf(questionChat.copy(highlight = ChatHighlight.Question(questionId, System.currentTimeMillis())))

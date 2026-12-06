@@ -193,6 +193,7 @@ fun ProvideRefLinks(context: ProjectScreenContext?, content: @Composable () -> U
                 canOpenTasks = connection.supports(HarnessFeature.TASK_REPORTS),
                 openTask = { taskId -> shown = null; latest.openTask(taskId) },
                 openAddress = { href -> shown = null; runCatching { outer.openUri(href) } },
+                reviewPull = if (connection.supports("pull-requests")) ({ href -> shown = null; latest.navigate(io.github.mitzacoder.kemiri.navigation.Destination.Panel(latest.route, io.github.mitzacoder.kemiri.navigation.PanelTab.PullRequests, pullRef = href)) }) else null,
                 onDismiss = { shown = null },
             )
         }

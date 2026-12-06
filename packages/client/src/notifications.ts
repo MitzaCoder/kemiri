@@ -58,6 +58,7 @@ const DEFAULT_KINDS_BY_VERSION: readonly (readonly NotificationKind[])[] = [
 		"thread_finished", "thread_failed", "coordinator_failed", "work_finished", "disk_low", "task_review", "task_steps"],
 	["reply", "worker_failed", "schedule_problem", "deploy_problem", "login_prompt", "usage_limit_reached", "board_question",
 		"thread_finished", "thread_failed", "coordinator_failed", "work_finished", "disk_low", "task_review", "task_steps"],
+	DEFAULT_NOTIFICATION_KINDS.filter(kind => kind !== "pull_review_requested"),
 	DEFAULT_NOTIFICATION_KINDS,
 ];
 
@@ -89,13 +90,14 @@ export function isNotificationFailure(kind: NotificationKind | "test"): boolean 
  * (`?task=`), the worker, the background thread's card in main, or the schedule.
  */
 export type NotificationTarget = Pick<NotificationPayload, "backendKey" | "projectId" | "workerId" | "scheduleId"> &
-	Partial<Pick<NotificationPayload, "threadId" | "taskId" | "coordinatorId" | "entryId" | "answerId" | "kind">>;
+	Partial<Pick<NotificationPayload, "threadId" | "taskId" | "coordinatorId" | "entryId" | "answerId" | "kind" | "pullRef">>;
 
 /** The link a notification opens. A payload without a project (a deploy problem) opens the app's home page. */
 export function notificationUrl(target: NotificationTarget): string {
 	const projectId = target.projectId;
 	if (projectId === null) return "/";
 	const project = `/b/${encodeURIComponent(target.backendKey)}/projects/${encodeURIComponent(projectId)}`;
+	if (target.kind === "pull_review_requested" && target.pullRef) return `${project}?pull=${encodeURIComponent(target.pullRef)}`;
 	if (target.kind === "reply" && target.answerId !== undefined && /^A[1-9]\d*$/.test(target.answerId)) {
 		return `${project}?answer=${encodeURIComponent(target.answerId)}`;
 	}
@@ -188,6 +190,7 @@ export function parseNotificationPayload(raw: string | null | undefined): Notifi
 		...(entryId === undefined ? {} : { entryId }),
 		...(threadId === undefined ? {} : { threadId }),
 		...(taskId === undefined ? {} : { taskId }),
+		...(typeof record.pullRef === "string" ? { pullRef: record.pullRef } : {}),
 		tag: record.tag,
 		...(typeof record.key === "string" ? { key: record.key } : {}),
 		at: typeof record.at === "string" ? record.at : new Date().toISOString(),

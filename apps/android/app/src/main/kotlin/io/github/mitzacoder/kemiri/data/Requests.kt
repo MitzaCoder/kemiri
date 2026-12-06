@@ -428,6 +428,10 @@ suspend fun HarnessClient.request(value: PullRequestsListRequest, explicitNulls:
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(PullRequestsListRequest.serializer(), value).jsonObject, explicitNulls), PullRequestsListResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: PullRequestsLaterRequest, explicitNulls: Set<String> = emptySet()): PullRequestsLaterResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(PullRequestsLaterRequest.serializer(), value).jsonObject, explicitNulls), PullRequestsLaterResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: RefsDetailsRequest, explicitNulls: Set<String> = emptySet()): RefsDetailsResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(RefsDetailsRequest.serializer(), value).jsonObject, explicitNulls), RefsDetailsResponse.serializer()
 )

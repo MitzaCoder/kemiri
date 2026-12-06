@@ -73,3 +73,15 @@ test("Later has its own project link and never contributes to the attention tota
 	parked.archived = true;
 	expect(projectLaterLinks(backends)).toEqual([]);
 });
+
+test("a scheduled PR and its review task share one Needs you row; Later stays out of the count", async () => {
+	const { pullLaterLinks } = await import('../src/lib/sidebar-attention.ts');
+	const row: import('@kemiri/protocol').PullRequestRow = { repo: 'example-org/bakery', url: 'https://github.com/example-org/bakery/pull/42', number: 42, title: 'Menu change', author: 'sample-reviewer', headBranch: 'menu', baseBranch: 'main', headSha: 'sha', description: '', draft: false, updatedAt: '2026-11-08T09:00:00Z', checks: 'SUCCESS', review: 'REVIEW_REQUIRED', waiting: true, own: false, projectIds: ['bakery'], additions: 1, deletions: 0, changedFiles: 1, attentionKey: 'request', laterRevision: 0, taskLinks: [{ projectId: 'bakery', taskId: 'T42', covered: true }] };
+	const backend = { id: 'b', name: 'Studio', projects: [project('bakery', { reviewTasks: 1, reviewTaskId: 'T42' })], pullRequests: { account: 'sample-account', checkedAt: row.updatedAt, truncated: false, error: null, rows: [row] } };
+	expect(needsYouLinks([backend])).toMatchObject([{ count: 1, label: 'Review #42 Menu change · T42', taskId: 'T42' }]);
+	backend.projects = [project('bakery', {})];
+	row.taskLinks = [];
+	row.later = { until: '2026-11-09T09:00:00Z', since: row.updatedAt, times: 1, by: 'user' };
+	expect(needsYouLinks([backend])).toEqual([]);
+	expect(pullLaterLinks([backend])).toMatchObject([{ count: 1, pull: { later: row.later } }]);
+});

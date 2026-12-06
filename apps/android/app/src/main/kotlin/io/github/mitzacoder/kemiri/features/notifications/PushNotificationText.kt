@@ -12,6 +12,7 @@ internal data class PushNotificationText(val title: String, val body: String, va
 internal fun hiddenNotificationTitle(kind: String) = when (kind) {
     "board_question" -> "A question is waiting"
     "reply" -> "A reply is ready"
+    "pull_review_requested" -> "Review requested"
     "task_review" -> "A task is ready for review"
     "task_steps" -> "Steps are waiting"
     "later_back" -> "Items are back from Later"

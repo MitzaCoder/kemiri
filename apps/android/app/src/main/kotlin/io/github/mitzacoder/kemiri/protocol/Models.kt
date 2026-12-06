@@ -10,7 +10,7 @@ import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.*
 
 /** Same absent-hello-features fallback as packages/client. An explicit empty list stays empty. */
-val DEFAULT_HARNESS_FEATURES: Set<String> = setOf("projects", "filesystem", "models", "credentials", "logins", "conversation", "workers", "context", "server-status", "release-updates", "memory", "schedules", "memory-maintenance", "notifications", "board", "subscription-usage", "threads", "artifacts", "storage", "drain", "task-reports", "cache-stats", "usage-breakdown", "subscription-resets", "ref-status", "board-moves", "ref-details", "pull-requests", "fcm-push", "schedule-events", "project-archive", "filesystem-complete", "filesystem-edit", "artifact-tags", "artifact-library", "terminal", "queued-inputs", "chat-drafts", "notification-hold", "ui-proof", "task-links", "task-waiting", "sidebar-attention", "cache-keep-warm")
+val DEFAULT_HARNESS_FEATURES: Set<String> = setOf("projects", "filesystem", "models", "credentials", "logins", "conversation", "workers", "context", "server-status", "release-updates", "memory", "schedules", "memory-maintenance", "notifications", "board", "subscription-usage", "threads", "artifacts", "storage", "drain", "task-reports", "cache-stats", "usage-breakdown", "subscription-resets", "ref-status", "board-moves", "ref-details", "fcm-push", "schedule-events", "project-archive", "filesystem-complete", "filesystem-edit", "artifact-tags", "artifact-library", "terminal", "queued-inputs", "chat-drafts", "notification-hold", "ui-proof", "task-links", "task-waiting", "sidebar-attention", "cache-keep-warm")
 
 /** Default coordinator summary points, as percentages of the model's context window. */
 val DEFAULT_COORDINATOR_COMPACTION = CoordinatorCompaction(
@@ -3524,7 +3524,19 @@ data class PullRequestRow(
     val `projectIds`: List<String>,
     val `additions`: Long,
     val `deletions`: Long,
-    val `changedFiles`: Long
+    val `changedFiles`: Long,
+    val `attentionKey`: String? = null,
+    val `laterRevision`: Long? = null,
+    val `later`: BoardLater? = null,
+    val `taskLinks`: List<PullRequestRowTaskLinksItem>? = null
+)
+
+@Serializable
+data class PullRequestRowTaskLinksItem(
+    val `projectId`: String,
+    val `taskId`: String,
+    val `covered`: Boolean,
+    val `later`: BoardLater? = null
 )
 
 @Serializable
@@ -3554,6 +3566,27 @@ data class PullRequestsChangedEvent(
     @kotlinx.serialization.EncodeDefault val `type`: String = "pull-requests.changed",
     val `catalogue`: PullRequestCatalogue
 ) : ProtocolEvent
+
+@Serializable
+data class PullRequestsLaterRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-requests.later",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `account`: String,
+    val `url`: String,
+    val `attentionKey`: String,
+    val `expectedRevision`: Long,
+    val `until`: String?,
+    val `whenLast`: Boolean? = null
+)
+
+@Serializable
+data class PullRequestsLaterResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-requests.later",
+    val `id`: String,
+    val `revision`: Long,
+    val `later`: BoardLater?,
+    val `catalogue`: PullRequestCatalogue
+)
 
 @Serializable
 data class RefsDetailsRequest(
@@ -5350,6 +5383,7 @@ data class NotificationPayload(
     val `tag`: String,
     val `at`: String,
     val `answerId`: String? = null,
+    val `pullRef`: String? = null,
     val `projectName`: String? = null,
     val `computerName`: String? = null,
     val `coordinatorName`: String? = null,
@@ -5559,6 +5593,7 @@ data class NotificationAlert(
     val `tag`: String,
     val `at`: String,
     val `answerId`: String? = null,
+    val `pullRef`: String? = null,
     val `projectName`: String? = null,
     val `computerName`: String? = null,
     val `coordinatorName`: String? = null,

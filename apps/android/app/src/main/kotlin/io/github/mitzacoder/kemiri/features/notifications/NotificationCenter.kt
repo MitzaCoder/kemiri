@@ -120,8 +120,8 @@ class NotificationCenter(
                 coroutineScope { sessions.forEach { session ->
                     launch { watch(session) }
                     launch {
-                        combine(session.projects, session.projectsLoaded) { projects, loaded -> projects.takeIf { loaded } }
-                            .filterNotNull().map(::backendNeedsYouTotal).distinctUntilChanged().collect { count ->
+                        combine(session.projects, session.projectsLoaded, session.pullRequests) { projects, loaded, pulls -> if (loaded) backendNeedsYouTotal(projects, pulls) else null }
+                            .filterNotNull().distinctUntilChanged().collect { count ->
                                 reconcileNeedsYouProjects(context, session.config.key, count, repository.settings.value.backends.map { it.key }.toSet())
                             }
                     }
@@ -217,13 +217,14 @@ class NotificationCenter(
 
     internal fun liveNeedsYouCount(key: String): Long? = repository.session(key)?.takeIf {
         it.projectsLoaded.value && it.client.state.value.status == ConnectionStatus.Ready
-    }?.projects?.value?.let(::backendNeedsYouTotal)
+    }?.let { backendNeedsYouTotal(it.projects.value, it.pullRequests.value) }
 
     internal fun notificationProjectName(payload: NotificationPayload): String? =
         repository.session(payload.backendKey)?.projects?.value?.firstOrNull { it.id == payload.projectId }?.name
 
     private fun postponed(item: InAppAlert): Boolean {
         val projectId = item.alert.projectId ?: return false
+        if (item.alert.kind == "pull_review_requested") return repository.session(item.backendKey)?.pullRequests?.value?.rows?.any { it.url == item.alert.pullRef && it.later != null } == true
         val board = repository.session(item.backendKey)?.existingBoard(projectId)?.view?.value ?: return false
         return when (item.alert.kind) {
             "board_question" -> item.alert.questionId?.let { board.question(it)?.postponed } == true

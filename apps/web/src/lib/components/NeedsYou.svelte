@@ -5,13 +5,14 @@
 	import ListChecks from '@lucide/svelte/icons/list-checks';
 	import CheckCheck from '@lucide/svelte/icons/check-check';
 	import Clock from '@lucide/svelte/icons/clock';
+	import LaterMenu from './LaterMenu.svelte';
 	import ProjectLaterMenu from './ProjectLaterMenu.svelte';
 	import { harness } from '#lib/harness.svelte.js';
 	import { laterDateLabel } from '#lib/attention-later.js';
 	import type { projectLaterLinks } from '#lib/sidebar-attention.js';
 	import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
 	import { needsYouTotal, type ProjectAttentionLink } from '#lib/sidebar-attention.js';
-	let { links, later, onnavigate }: { links: ProjectAttentionLink[]; later: ReturnType<typeof projectLaterLinks>; onnavigate: () => void } = $props();
+	let { links, later, pullLater = [], onnavigate }: { links: ProjectAttentionLink[]; later: ReturnType<typeof projectLaterLinks>; pullLater?: ProjectAttentionLink[]; onnavigate: () => void } = $props();
 	const count = $derived(needsYouTotal(links));
 </script>
 
@@ -25,19 +26,23 @@
 		<span class="action-label"><strong>{link.label}</strong><small>{link.projectName}<span class="sr-only"> · {link.backendName}</span></small></span>
 		<ArrowUpRight size={13} class="jump" aria-hidden="true" />
 	</a>
-	{#if backend && !link.href.includes('?pull=') && (['question', 'warning', 'review', 'steps'].includes(link.kind) || (link.kind === 'worker' && link.taskId))}
+	{#if backend && link.pull && link.account && link.pull.attentionKey}
+		<LaterMenu compact target={{ target: { pullRef: link.pull.url }, revision: link.pull.laterRevision ?? 0, label: link.label, urgent: false, later: link.pull.later }}
+			save={async (target, deadline) => { const response = await backend.client.setPullRequestLater({ account: link.account!, url: link.pull!.url, attentionKey: link.pull!.attentionKey!, expectedRevision: target.revision, ...deadline }); backend.pullRequests = response.catalogue; return response; }} />
+	{:else if backend && (['question', 'warning', 'review', 'steps'].includes(link.kind) || (link.kind === 'worker' && link.taskId))}
 		<ProjectLaterMenu {backend} projectId={link.projectId} label={`${link.label} in ${link.projectName}`} kind={link.kind} />
 	{/if}
 	</div>
 {/snippet}
 
-{#if links.length > 0 || later.length > 0}
+{#if links.length > 0 || later.length > 0 || pullLater.length > 0}
 	<section data-no-task-preview class="needs-you" class:quiet={!count} aria-label={count ? "Needs you" : "Later"} data-sidebar-attention>
 		{#if count}<div class="attention-heading"><h3>Needs you</h3><span aria-label="{count} outstanding actions">{count}</span></div>{/if}
 		{#each links.slice(0, 3) as link (link.key)}{@render action(link)}{/each}
 		{#if links.length > 3}
 			<details><summary>{links.length - 3} more to check</summary>{#each links.slice(3) as link (link.key)}{@render action(link)}{/each}</details>
 		{/if}
+		{#if pullLater.length}<div class="attention-heading"><h3>Later</h3></div>{#each pullLater as link (link.key)}{@render action(link)}{#if link.pull?.later}<p class="px-3 pb-1 text-[10px] text-(--chat-fg-muted)">Back {laterDateLabel(link.pull.later.until)}</p>{/if}{/each}{/if}
 		{#each later as project (project.href)}
 			<a class="later-line" href={project.href} onclick={onnavigate} aria-label={`Later in ${project.name}: ${project.count}`}>
 				<Clock size={14} aria-hidden="true" /> <span>Later · {project.count}{later.length > 1 ? ` · ${project.name}` : ''}{#if project.next}<small>Next back {laterDateLabel(project.next)}</small>{/if}</span>

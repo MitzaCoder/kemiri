@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { SetTimer } from "@earendil-works/pi-durable";
-import type { ModelRef, ProjectSummary, Schedule, ScheduleInput } from "@kemiri/protocol";
+import { HARNESS_FEATURES, type ModelRef, type ProjectSummary, type Schedule, type ScheduleInput } from "@kemiri/protocol";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { CommandResult, RunCommand } from "../src/host-commands.ts";
@@ -254,7 +254,7 @@ const eventInput = (): ScheduleInput => scheduleInput({ title: "Review requests"
 describe("an archived project's event triggers", () => {
 	it("do not poll or fire while archived, and take a fresh baseline when unarchived", async () => {
 		const github = new FakeGithub();
-		const test = await setup({ githubReviews: { run: github.run } });
+		const test = await setup({ githubReviews: { run: github.run }, features: HARNESS_FEATURES.filter(feature => feature !== "pull-requests") });
 		answerBriefs(test);
 		const client = await connect(test.server);
 		const projectId = await addProject(client, test.projectDir);
@@ -297,7 +297,7 @@ describe("an archived project's event triggers", () => {
 
 	it("stay silent across a restart while archived", async () => {
 		const github = new FakeGithub();
-		const test = await setup({ githubReviews: { run: github.run } });
+		const test = await setup({ githubReviews: { run: github.run }, features: HARNESS_FEATURES.filter(feature => feature !== "pull-requests") });
 		answerBriefs(test);
 		const client = await connect(test.server);
 		const projectId = await addProject(client, test.projectDir);

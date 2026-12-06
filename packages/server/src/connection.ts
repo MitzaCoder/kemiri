@@ -341,6 +341,8 @@ export class ClientConnection {
 		try { auth.store.check(auth.identity); return true; } catch { return false; }
 	}
 
+	acceptsAlert(kind: import("@kemiri/protocol").NotificationKind): boolean { return this.canReceiveNotificationAlerts && (kind !== "pull_review_requested" || this.#clientSupportsPullRequests); }
+
 	notifyAlert(event: NotificationsAlertEvent | NotificationsResolvedEvent): void {
 		if (this.canReceiveNotificationAlerts) this.#respond(event);
 	}
@@ -991,6 +993,12 @@ export class ClientConnection {
 					});
 					if (!this.#features.includes("usage-breakdown")) delete stats.usage;
 					this.#respond({ type: "cache.stats", id: request.id, stats });
+					return;
+				}
+				case "pull-requests.later": {
+					const reader = this.#manager.pullRequests;
+					if (!this.#clientSupportsPullRequests || !reader) return this.#unknownRequest(request);
+					this.#respond({ type: request.type, id: request.id, ...await reader.setLater(request) });
 					return;
 				}
 				case "pull-requests.list": {
@@ -2308,7 +2316,7 @@ export class ClientConnection {
 	}
 
  #notificationPreferences(preferences: NotificationPreferences): NotificationPreferences {
-  return this.#clientSupportsAttentionLater ? preferences : { ...preferences, kinds: preferences.kinds.filter(kind => kind !== "later_back") };
+  return { ...preferences, kinds: preferences.kinds.filter(kind => (kind !== "later_back" || this.#clientSupportsAttentionLater) && (kind !== "pull_review_requested" || this.#clientSupportsPullRequests)) };
  }
 
  #threadForClient(projectId: string, thread: ThreadSummary): ThreadSummary {
@@ -2325,6 +2333,10 @@ export class ClientConnection {
 		}
 		if (this.#closed) return;
 		try {
+   if (!this.#clientSupportsPullRequests) {
+    if (message.type === "notifications.alert" && message.alert.kind === "pull_review_requested") return;
+    if (message.type === "notifications.recent") message = { ...message, events: message.events.filter(entry => entry.type !== "alert" || entry.alert.kind !== "pull_review_requested") };
+   }
    if (message.type === "notifications.alert" && message.alert.kind === "later_back") {
     if (!this.#clientSupportsAttentionLater) return;
     message = { ...message, sound: false };

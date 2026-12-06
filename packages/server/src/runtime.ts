@@ -567,14 +567,14 @@ export class ProjectManager {
 	}
 
 	/** Read the cached sidebar counts without opening projects or probing repositories for a push. */
-	async needsYouTotal(): Promise<number> {
+	async needsYouTotal(includePullRequests = true): Promise<number> {
 		const projects = await this.store.list();
 		const counts = await Promise.all(projects.map(async project => {
 			const entry = this.#runtimes.get(project.id);
 			return projectNeedsYouCount(entry?.state ?? "closed", project.archived,
 				await this.#activityFor(project.id, entry), await this.#attentionStore.read(project.id));
 		}));
-		return counts.reduce((sum, count) => sum + count, 0);
+		return counts.reduce((sum, count) => sum + count, 0) + (includePullRequests ? this.pullRequests?.needsYouCount() ?? 0 : 0);
 	}
 
 	async list(): Promise<ProjectSummary[]> {

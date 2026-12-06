@@ -401,3 +401,28 @@ describe("the requests", () => {
 		expect(device.device?.lastDelivery).toMatchObject({ ok: false, message: FCM_OFF_MESSAGE });
 	}, 30_000);
 });
+
+it("delivers a fake GitHub review request through the phone transport only to capable registrations", async () => {
+	const { runHostCommand } = await import("../src/host-commands.ts");
+	const { google, keyFile } = await googleWithKey();
+	const setup = await createSetup({ githubReviews: { run: (command, args, options) => {
+		expect(command).toBe("gh");
+		return runHostCommand(join(import.meta.dir, "fixtures", "pull-requests", "gh"), args, options);
+	} }, notifications: { subject: "https://harness.test", fcmKeyFile: keyFile, fcmEndpoint: google.url } });
+	cleanups.push(setup.cleanup);
+	const client = await TestClient.open(setup.server), legacy = await TestClient.open(setup.server);
+	clients.push(client, legacy);
+	await client.request({ type: "hello", protocolVersion: 1, client: { name: "phone", features: ["pull-requests", "in-app-alerts"] } });
+	await legacy.hello();
+	for (const [socket, id] of [[client, "current-phone"], [legacy, "old-phone"]] as const) {
+		const registered = await socket.request({ type: "notifications.registerFcm", deviceId: id, label: "Synthetic phone", backendKey: "https://pc.example", token: `token-${id}`, preferences: preferences({ kinds: ["pull_review_requested"] }) });
+		expect(registered.type).toBe("notifications.registerFcm");
+	}
+	const added = await client.request({ type: "projects.add", path: setup.projectDir });
+	if (added.type !== "projects.add") throw errorOf(added);
+	await client.request({ type: "projects.configure", projectId: added.project.id, links: { jiraSite: null, jiraProjects: [], githubRepos: ["example-org/bakery"] } });
+	await client.request({ type: "pull-requests.list" });
+	await setup.server.notifications.flush();
+	expect(google.messages.filter(message => message.payload.kind === "pull_review_requested")).toHaveLength(1);
+	expect(google.messages[0]?.payload).toMatchObject({ kind: "pull_review_requested", title: "Review requested", pullRef: "https://github.com/example-org/bakery/pull/42" });
+}, 30_000);

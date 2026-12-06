@@ -5870,36 +5870,59 @@ Decided with the user on 2026-11-06 (cards on 2026-11-07). Contract in `packages
   `ref-status` or `ref-details`, so only full URLs link, no state shows and cards carry only what the app knows; the
   Android app ignores all of it.
 
-### Pull request catalogue (T575, Find foundation)
+### Pull request catalogue and attention (T575, Find)
 
-The optional `pull-requests` feature adds `pull-requests.list` (no project argument, one backend catalogue) and
-`pull-requests.changed` (the current catalogue). Both require the feature in the client hello. The initial list
-subscribes the connection; disconnect unsubscribes it. A legacy connection cannot request the list or receive
-its change event. The web backend store and Android backend session hold the current catalogue, not separate
-copies per screen.
+The optional `pull-requests` feature adds `pull-requests.list` (no project argument, one backend catalogue),
+`pull-requests.changed` (the current catalogue), and `pull-requests.later` (account, canonical URL, attention key,
+expected Later revision and deadline or when-last). These require the feature in the client hello. A list subscribes
+the connection; disconnect unsubscribes it. The web backend store and Android backend session hold the current
+catalogue, not separate copies per screen. No request can post anything to GitHub.
 
-`PullRequestReader` searches through the active host `gh` login, with a 45-second command timeout. Its GraphQL
-query holds the viewer login, account-wide `review-requested:@me` and `author:@me` searches and up to ten
-repository searches per call. Each search reads the 50 most recently updated open pull requests; a truncation
-flag is displayed if GitHub reports more. Further repository batches use one call each. Searches are merged
-by canonical GitHub URL and tagged with all matching non-archived project IDs. The login is named in answers;
-a poll in which the login changes between batches is rejected. The private backend memory retains the last
-successful catalogue, coalesces concurrent reads, reuses it for two minutes and rests for ten minutes after
-an error. The polling timer runs only while a capable connection has requested the catalogue. This reader has
-no GitHub write operation.
+`PullRequestReader` searches through the active host `gh` login, with a 45-second command timeout. It combines the
+viewer login, account-wide `review-requested:@me` and `author:@me` searches and up to ten repository searches per
+GraphQL call. Each search reads the 50 most recently updated open pulls (100 for review requests to preserve the
+schedule's limit); a truncation flag is displayed if GitHub reports more. Further repository batches use one call
+each. The waiting search includes pending reviewers and recent request events, read by the existing schedule
+parser. Team membership is read only when a team is requested and cached for one hour (ten minutes after failure),
+reset on account change. With the feature enabled the event schedule's reader consumes that same result, including
+its event identities, and no longer issues a separate search. The disabled feature keeps the standalone schedule
+reader. Both timers and concurrent device reads coalesce around one two-minute GitHub snapshot; a failed read retains
+the last good list and rests for ten minutes. The background reader runs for linked projects even without connected
+apps so phone alerts can arrive. Archive changes invalidate the cache; archived repositories are excluded from
+project links, although an account-wide search may still find them. A poll in which the login changes between
+batches is rejected. The account is always named; credentials and cached PR contents remain private to the backend.
 
 Web and Android project panels divide rows into waiting for review, owned by the account, and remaining open
-requests. Rows without a project open on GitHub. The selected row shows a plain-text description, branches,
-size and checks. The input accepts a link or number; an uncached reference falls back to `refs.details`.
-The web card can open the pull request panel. Both cross-project Needs you views append linked-project review
-requests and owned pulls with requested changes, deduplicating by account and URL across backends.
+requests, including CI rollup, review state, age and branches. The web panel treats Pull requests as a reference
+section: it unfolds with the wide tab row and lives in More when space is tight. Rows without a project open on GitHub. The selected
+row shows a plain-text description, branches, size and checks. The input accepts a link or number; an uncached
+reference falls back to `refs.details`. Both clients' reference cards include Review in Kemiri for known pulls.
 
-This is the read-only foundation of Find, not yet the full stage. The schedule event reader remains separate.
-The catalogue still needs persistent attention Later records, review-request alerts (including legacy device
-capability handling), and linking/deduplication against a task created by the review-requested schedule.
-Account selection per project, fuller CI/check detail, unlinked request triage and an Android card shortcut
-are also not implemented here. Stage 2 can build on the row's repo, number, head SHA and base/head branch,
-but must establish its own verified private code copy and per-PR detail source.
+Review requests and own pulls with requested changes enter the cross-project Needs you sidebar. Client projections
+deduplicate the same account/URL across backends. The backend identifies event-created review tasks by their
+harness-created request marker and ref, and adds the linked task IDs and whether their board attention already
+covers the request. It updates this projection on board changes, and reads existing event-schedule boards when
+first loading the catalogue. If a task already has attention, its existing row replaces the bare PR row; a single
+review row carries both the PR and task label and opens the PR. Other board asks and failures retain their priority.
+
+New waiting review-request events send `pull_review_requested` through the existing notifier (important alert level,
+canonical `pullRef` destination and hashed account/PR/event key). The notifier's durable claim prevents repeats
+across polls and restarts. In-app alerts and history are filtered from legacy connections; new clients advertise the
+kind in push registration, and older ones cannot register it. Existing quiet hours, mutes, presence and device
+preferences apply. The new kind is part of the default notification preset, migrated only for unchanged defaults.
+Later or a withdrawn review request resolves its current alert via the existing clear stream.
+
+Uncovered PR attention supports the same work-day Later choices as board attention. The backend validates the
+account, exact request key, expected revision and deadline (up to 30 days). The record is written atomically in
+`pull-request-later.json` with mode 0600, independent of the GitHub copy. Both clients remove it from Needs you and
+show it under Later with Bring back. A returned deadline or a new request event restores attention; when-last also
+checks outstanding local board and PR attention at each poll. The linked task's existing Later record is respected;
+when its board review supplies the shared row the clients use board Later instead. No Later write reaches GitHub.
+
+Stage 2 can reuse repository, number, head SHA and base/head branch but must establish its own verified private
+code copy and per-PR detail source. The active login is used for this stage (no account selector), and catalogue CI
+is a rollup rather than individual check names; the existing reference detail reader supplies fuller checks on
+unlisted pulls. The first catalogue page explicitly reports truncation instead of claiming a complete list.
 
 ### Live task references in prose (T204)
 

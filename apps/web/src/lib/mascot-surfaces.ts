@@ -28,6 +28,7 @@ export function alertMascotKind(kind: NotificationKind): TaskMascotKind | undefi
  switch (kind) {
   case 'board_question': case 'login_prompt': return 'answer_needed';
   case 'task_steps': return 'steps_needed';
+  case 'pull_review_requested':
   case 'task_review': return 'review';
   case 'reply': case 'worker_report': case 'thread_finished': case 'work_finished': case 'schedule_done': return 'done';
   case 'usage_limit_reached': return 'waiting_outside';
