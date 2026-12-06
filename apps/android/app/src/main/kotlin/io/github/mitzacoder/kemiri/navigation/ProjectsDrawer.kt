@@ -132,7 +132,8 @@ private fun ColumnScope.ProjectsNav(repository: HarnessRepository, current: Dest
             val view = backend.existingBoard(project.id)?.view?.collectAsStateWithLifecycle()?.value
             view?.board?.let { project.id to it }
         }.toMap()
-        BackendAttentionProjects(backend.config.key, backend.config.name, projects, boards)
+        val pulls by backend.pullRequests.collectAsStateWithLifecycle()
+        BackendAttentionProjects(backend.config.key, backend.config.name, projects, boards, pulls)
     }
     val attentionLinks = needsYouLinks(attentionProjects)
     val laterProjects = if (rail) emptyList() else attentionProjects.flatMap { backend ->

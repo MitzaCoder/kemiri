@@ -128,6 +128,10 @@ export class BackendConnection {
 	/** Advertised by `hello`; undefined until the first handshake, when the app assumes everything works. */
 	features = $state<readonly string[] | undefined>(undefined);
 	projects = $state<ProjectSummary[]>([]);
+	pullRequests = $state<import("@kemiri/protocol").PullRequestCatalogue | undefined>(undefined);
+	async refreshPullRequests(): Promise<void> {
+		try { this.pullRequests = await this.client.readPullRequests(); } catch { /* Reconnect will retry. */ }
+	}
 	projectsLoaded = $state(false);
 	usagePauses = $state<UsagePause[]>([]);
 	usagePauseLoaded = $state(false);
@@ -196,7 +200,7 @@ export class BackendConnection {
 		this.client = new HarnessClient({
 			url: backendWebSocketUrl(config.url),
 			clientName: "aiki-web",
-			clientFeatures: ["board-delta", "request-attention", "attention-later", "request-digest", "task-status-details", "task-steps", "task-live-watcher", "coordinator-messages", "apps", "usage-pause", "answers", "answers-work-and-tasks", "answers-bulk-read"],
+			clientFeatures: ["pull-requests", "board-delta", "request-attention", "attention-later", "request-digest", "task-status-details", "task-steps", "task-live-watcher", "coordinator-messages", "apps", "usage-pause", "answers", "answers-work-and-tasks", "answers-bulk-read"],
 			prepareHello: async () => {
 				this.#migrationRegistered = false;
 				try { return await this.#deviceAuth.prepare(); }
@@ -234,6 +238,7 @@ export class BackendConnection {
 				if (state.error === undefined) this.lastError = undefined;
 			}
 		});
+		this.client.onPullRequestsChanged(event => { this.pullRequests = event.catalogue; });
 		this.client.onDeviceAuth(event => {
 			if (event.type === "auth.pairingRequested") this.reviewPairing(event.pairing);
 			if (event.type === "auth.devicesChanged") this.devicesVersion += 1;
@@ -375,6 +380,7 @@ export class BackendConnection {
 		this.start();
 		if (!this.ready) return;
 		const tasks: Promise<void>[] = [];
+		if (this.features?.includes("pull-requests")) tasks.push(this.refreshPullRequests());
 		if (this.features?.includes("user-settings")) tasks.push(this.refreshUserSettings());
 		if (this.supports("projects") && !this.projectsLoaded) tasks.push(this.refreshProjects());
 		if (this.supports("models") && !this.modelsLoaded) tasks.push(this.refreshModels());
@@ -389,6 +395,7 @@ export class BackendConnection {
 
 	async refreshAll(): Promise<void> {
 		const tasks: Promise<void>[] = [];
+		if (this.features?.includes("pull-requests")) tasks.push(this.refreshPullRequests());
 		if (this.features?.includes("user-settings")) tasks.push(this.refreshUserSettings());
 		if (this.supports("projects")) tasks.push(this.refreshProjects());
 		if (this.supports("models")) tasks.push(this.refreshModels());

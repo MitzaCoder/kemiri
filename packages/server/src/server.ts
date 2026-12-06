@@ -96,6 +96,7 @@ import { hasCatalogPrice, requestBilling } from "./request-billing.ts";
 import { RequestLog, type RequestLogOptions } from "./request-log.ts";
 import { LEGACY_REQUEST_LOG_FILE, REQUEST_LOG_FILE, RequestLogStore, type RequestCatalogPricing } from "./request-log-store.ts";
 import { ProjectManager } from "./runtime.ts";
+import { PullRequestReader } from "./pull-requests.ts";
 import { GithubReviewReader, ScheduleEventPoller, ScheduleEventStore } from "./schedule-events.ts";
 import { type RunCommand } from "./host-commands.ts";
 import { ScheduleScheduler, ScheduleStore } from "./schedules.ts";
@@ -891,6 +892,17 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		log,
 	});
 	manager.scheduleEvents = scheduleEvents;
+	if (features.includes("pull-requests")) manager.pullRequests = new PullRequestReader(async () => {
+		const repos = new Map<string, string[]>();
+		for (const project of await store.list()) {
+			if (project.archived) continue;
+			for (const repo of (await manager.links(project.id)).githubRepos) {
+				const key = repo.toLowerCase();
+				repos.set(key, [...(repos.get(key) ?? []), project.id]);
+			}
+		}
+		return repos;
+	}, options.githubReviews?.run);
 	// Any change to a schedule reaches every connection and wakes the clock, so a save takes effect at once.
 	const pushSchedules = (projectId: string): void => {
 		void (async () => {

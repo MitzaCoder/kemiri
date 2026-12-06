@@ -42,6 +42,7 @@
 	import ConnectionBadge from '#lib/components/ConnectionBadge.svelte';
 	import ContextPanel from '#lib/components/ContextPanel.svelte';
 	import BoardPanel from '#lib/components/BoardPanel.svelte';
+	import PullRequestsPanel from './PullRequestsPanel.svelte';
 	import AnswersPanel from '#lib/components/answers/AnswersPanel.svelte';
 	import { answerFromUrl, answersByReply, answersSupported } from '#lib/answers.js';
 	import type { ProjectAnswers } from '#lib/answers.svelte.js';
@@ -262,7 +263,7 @@
 	/** Info needs the `context` feature, Workers the `workers` one, Memory the `memory` one. */
 	const projectMute = $derived(projectMuteMenuState(notifications.settings, backend.id, projectId, notifications.muteClock));
 	const supportsThreads = $derived(backend.supports('threads'));
-	const sidebarTabs = $derived(visibleSidebarTabs((feature) => backend.supports(feature), { background: true, answers: supportsAnswers }));
+	const sidebarTabs = $derived(visibleSidebarTabs((feature) => backend.supports(feature), { background: true, answers: supportsAnswers, pullRequests: backend.features?.includes('pull-requests') === true }));
 	/** This thread as the list has it; undefined on main's chat and while the list loads. */
 	let archivedThread = $state<ThreadSummary>();
 	const thread = $derived(threadId === undefined ? undefined : threads?.thread(threadId) ?? (archivedThread?.id === threadId ? archivedThread : undefined));
@@ -482,6 +483,7 @@
 	function errorText(error: unknown): string {
 		return error instanceof Error ? error.message : String(error);
 	}
+
 
 	const taskAttentionLabel = $derived(questionsWaiting > 0
 		? supportsAssignment ? `${questionsWaiting} need attention` : questionsWaitingLabel(questionsWaiting)
@@ -810,6 +812,11 @@
 		}
 	}
 
+	$effect(() => {
+		if (shown && page.url.searchParams.has('pull') && backend.features?.includes('pull-requests')) {
+			sidebarTab = 'pull-requests'; sidebarOpen = true;
+		}
+	});
 	function selectSidebar(target: SidebarTab): void {
 		if (sidebarOpen && sidebarTab === target) return;
 		if (target !== 'answers' && answerId) returnToAnswersList();
@@ -1338,7 +1345,7 @@
 				<ConversationSidebar
 					{shown}
 					bind:open={() => sidebarOpen, setSidebarOpen}
-					preferredTab={answerId ? 'answers' : undefined}
+					preferredTab={page.url.searchParams.has('pull') ? 'pull-requests' : answerId ? 'answers' : undefined}
 					panelTabs={sidebarPanelTabs}
 					restoreFocus={focusSidebarToggle}
 					bind:tab={sidebarTab}
@@ -1412,6 +1419,9 @@
 						{/if}
 						</div>
 					{/snippet}
+					{#snippet pullRequestsPanel()}
+						<PullRequestsPanel {backend} {projectId} selectedRef={page.url.searchParams.get('pull')} />
+					{/snippet}
 					{#snippet answersPanel()}
 						{#if answers && shown}
 							<AnswersPanel catalogue={answers} {board} {answerId} {now} pathname={page.url.pathname}
@@ -1460,6 +1470,7 @@
 
 {#if shown}
 	<RefCardHost
+		reviewHref={backend.features?.includes('pull-requests') ? ref => `?pull=${encodeURIComponent(ref)}` : undefined}
 		readDetails={backend.supports('ref-details') ? (ref) => backend.client.readRefDetails(projectId, ref) : undefined}
 		tasks={() => board?.tasks ?? []}
 	/>

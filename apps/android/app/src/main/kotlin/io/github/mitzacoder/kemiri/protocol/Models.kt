@@ -10,7 +10,7 @@ import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.*
 
 /** Same absent-hello-features fallback as packages/client. An explicit empty list stays empty. */
-val DEFAULT_HARNESS_FEATURES: Set<String> = setOf("projects", "filesystem", "models", "credentials", "logins", "conversation", "workers", "context", "server-status", "release-updates", "memory", "schedules", "memory-maintenance", "notifications", "board", "subscription-usage", "threads", "artifacts", "storage", "drain", "task-reports", "cache-stats", "usage-breakdown", "subscription-resets", "ref-status", "board-moves", "ref-details", "fcm-push", "schedule-events", "project-archive", "filesystem-complete", "filesystem-edit", "artifact-tags", "artifact-library", "terminal", "queued-inputs", "chat-drafts", "notification-hold", "ui-proof", "task-links", "task-waiting", "sidebar-attention", "cache-keep-warm")
+val DEFAULT_HARNESS_FEATURES: Set<String> = setOf("projects", "filesystem", "models", "credentials", "logins", "conversation", "workers", "context", "server-status", "release-updates", "memory", "schedules", "memory-maintenance", "notifications", "board", "subscription-usage", "threads", "artifacts", "storage", "drain", "task-reports", "cache-stats", "usage-breakdown", "subscription-resets", "ref-status", "board-moves", "ref-details", "pull-requests", "fcm-push", "schedule-events", "project-archive", "filesystem-complete", "filesystem-edit", "artifact-tags", "artifact-library", "terminal", "queued-inputs", "chat-drafts", "notification-hold", "ui-proof", "task-links", "task-waiting", "sidebar-attention", "cache-keep-warm")
 
 /** Default coordinator summary points, as percentages of the model's context window. */
 val DEFAULT_COORDINATOR_COMPACTION = CoordinatorCompaction(
@@ -3505,6 +3505,57 @@ data class PullRequestReviews(
 )
 
 @Serializable
+data class PullRequestRow(
+    val `repo`: String,
+    val `number`: Long,
+    val `url`: String,
+    val `title`: String,
+    val `author`: String?,
+    val `headBranch`: String,
+    val `baseBranch`: String,
+    val `headSha`: String,
+    val `updatedAt`: String,
+    val `description`: String,
+    val `draft`: Boolean,
+    val `checks`: String?,
+    val `review`: String?,
+    val `waiting`: Boolean,
+    val `own`: Boolean,
+    val `projectIds`: List<String>,
+    val `additions`: Long,
+    val `deletions`: Long,
+    val `changedFiles`: Long
+)
+
+@Serializable
+data class PullRequestCatalogue(
+    val `account`: String?,
+    val `checkedAt`: String?,
+    val `error`: String?,
+    val `truncated`: Boolean,
+    val `rows`: List<PullRequestRow>
+)
+
+@Serializable
+data class PullRequestsListRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-requests.list",
+    val `id`: String = java.util.UUID.randomUUID().toString()
+)
+
+@Serializable
+data class PullRequestsListResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-requests.list",
+    val `id`: String,
+    val `catalogue`: PullRequestCatalogue
+)
+
+@Serializable
+data class PullRequestsChangedEvent(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-requests.changed",
+    val `catalogue`: PullRequestCatalogue
+) : ProtocolEvent
+
+@Serializable
 data class RefsDetailsRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "refs.details",
     val `id`: String = java.util.UUID.randomUUID().toString(),
@@ -6355,6 +6406,7 @@ fun decodeProtocolEvent(raw: JsonObject, json: Json): ProtocolEvent = when(raw["
     "threads.message" -> json.decodeFromJsonElement(ThreadsMessageEvent.serializer(), raw)
     "subscriptions.usage.changed" -> json.decodeFromJsonElement(SubscriptionsUsageEvent.serializer(), raw)
     "usage-pause.changed" -> json.decodeFromJsonElement(UsagePauseEvent.serializer(), raw)
+    "pull-requests.changed" -> json.decodeFromJsonElement(PullRequestsChangedEvent.serializer(), raw)
     "overview" -> json.decodeFromJsonElement(OverviewEvent.serializer(), raw)
     "board.state" -> json.decodeFromJsonElement(BoardStateEvent.serializer(), raw)
     "board.delta" -> json.decodeFromJsonElement(BoardDeltaEvent.serializer(), raw)

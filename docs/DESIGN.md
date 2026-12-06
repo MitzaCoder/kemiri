@@ -5870,6 +5870,37 @@ Decided with the user on 2026-11-06 (cards on 2026-11-07). Contract in `packages
   `ref-status` or `ref-details`, so only full URLs link, no state shows and cards carry only what the app knows; the
   Android app ignores all of it.
 
+### Pull request catalogue (T575, Find foundation)
+
+The optional `pull-requests` feature adds `pull-requests.list` (no project argument, one backend catalogue) and
+`pull-requests.changed` (the current catalogue). Both require the feature in the client hello. The initial list
+subscribes the connection; disconnect unsubscribes it. A legacy connection cannot request the list or receive
+its change event. The web backend store and Android backend session hold the current catalogue, not separate
+copies per screen.
+
+`PullRequestReader` searches through the active host `gh` login, with a 45-second command timeout. Its GraphQL
+query holds the viewer login, account-wide `review-requested:@me` and `author:@me` searches and up to ten
+repository searches per call. Each search reads the 50 most recently updated open pull requests; a truncation
+flag is displayed if GitHub reports more. Further repository batches use one call each. Searches are merged
+by canonical GitHub URL and tagged with all matching non-archived project IDs. The login is named in answers;
+a poll in which the login changes between batches is rejected. The private backend memory retains the last
+successful catalogue, coalesces concurrent reads, reuses it for two minutes and rests for ten minutes after
+an error. The polling timer runs only while a capable connection has requested the catalogue. This reader has
+no GitHub write operation.
+
+Web and Android project panels divide rows into waiting for review, owned by the account, and remaining open
+requests. Rows without a project open on GitHub. The selected row shows a plain-text description, branches,
+size and checks. The input accepts a link or number; an uncached reference falls back to `refs.details`.
+The web card can open the pull request panel. Both cross-project Needs you views append linked-project review
+requests and owned pulls with requested changes, deduplicating by account and URL across backends.
+
+This is the read-only foundation of Find, not yet the full stage. The schedule event reader remains separate.
+The catalogue still needs persistent attention Later records, review-request alerts (including legacy device
+capability handling), and linking/deduplication against a task created by the review-requested schedule.
+Account selection per project, fuller CI/check detail, unlinked request triage and an Android card shortcut
+are also not implemented here. Stage 2 can build on the row's repo, number, head SHA and base/head branch,
+but must establish its own verified private code copy and per-PR detail source.
+
 ### Live task references in prose (T204)
 
 Web `Markdown` and Android `RichMarkdown` apply the chat's task-mention linker to all rendered

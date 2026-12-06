@@ -34,7 +34,7 @@ import io.github.mitzacoder.kemiri.features.tasks.questionTaskLabel
 import io.github.mitzacoder.kemiri.features.tasks.rememberTasksView
 
 @Composable
-fun PanelsScreen(context: ProjectScreenContext, initialTab: PanelTab = PanelTab.Info, modifier: Modifier = Modifier, allJobs: Boolean = false, projectTab: Boolean = false) {
+fun PanelsScreen(context: ProjectScreenContext, initialTab: PanelTab = PanelTab.Info, modifier: Modifier = Modifier, allJobs: Boolean = false, projectTab: Boolean = false, pullRef: String? = null) {
     val connection by context.backend.client.state.collectAsStateWithLifecycle()
     // Keep the last hello through reconnect: a temporary offline state must not close an editor.
     val tabs = rememberPanelTabs(context.backend.client).filter { it != PanelTab.Threads || context.route.workerId == null }.sortedBy { panelTabOrder.indexOf(it) }
@@ -50,6 +50,7 @@ fun PanelsScreen(context: ProjectScreenContext, initialTab: PanelTab = PanelTab.
                 PanelTab.Info -> InfoPanel(context)
                 PanelTab.Memory -> MemoryPanel(context)
                 PanelTab.Artifacts -> ArtifactsPanel(context)
+                PanelTab.PullRequests -> PullRequestsPanel(context, pullRef)
                 null -> Text("No panels advertised by this backend.")
             }
         }

@@ -272,6 +272,7 @@ private fun HarnessNavigation(
     val latestPanelContext by rememberUpdatedState(context)
     val latestPhoneTasksTab by rememberUpdatedState(phoneTasksTab)
     val latestPanelTab by rememberUpdatedState(panel?.tab ?: PanelTab.Info)
+    val latestPullRef by rememberUpdatedState(panel?.pullRef)
     val latestAllJobs by rememberUpdatedState(panel?.allJobs == true)
     // Expansion belongs to the originating conversation and survives unrelated detours.
     val panelKey = panel?.screenStateKey()
@@ -295,7 +296,7 @@ private fun HarnessNavigation(
                         expanded = latestPanelExpanded, toggleExpanded = if (panelExpandable) ({ latestToggleExpanded() }) else null,
                         projectTabs = if (latestPanelTab == PanelTab.Board && AnswersProjectTab.Tasks in latestPanelTabs) latestPanelTabs else emptyList(),
                         unreadAnswers = latestUnreadAnswers, taskAttention = latestTaskAttention, selectProjectTab = { latestSelectProjectTab(it) },
-                        projectTab = latestPhoneTasksTab,
+                        projectTab = latestPhoneTasksTab, pullRef = latestPullRef,
                     )
                 }
             }
@@ -481,6 +482,7 @@ private fun PanelSurface(
     taskAttention: Long = 0,
     selectProjectTab: (AnswersProjectTab) -> Unit = {},
     projectTab: Boolean = false,
+    pullRef: String? = null,
 ) {
     val title = io.github.mitzacoder.kemiri.features.panels.panelTabLabel(initialTab, rememberTasksView(context.backend.client))
     Scaffold(modifier.semantics { contentDescription = title }, topBar = { if (!projectTab) Column {
@@ -497,7 +499,7 @@ private fun PanelSurface(
             }
         })
         if (projectTabs.isNotEmpty()) AnswersProjectTabRow(projectTabs, AnswersProjectTab.Tasks, unreadAnswers, taskAttention, selectProjectTab)
-    } }) { padding -> PanelsScreen(context, initialTab, Modifier.fillMaxSize().padding(padding), allJobs = allJobs, projectTab = projectTab) }
+    } }) { padding -> PanelsScreen(context, initialTab, Modifier.fillMaxSize().padding(padding), allJobs = allJobs, projectTab = projectTab, pullRef = pullRef) }
 }
 
 @Composable private fun MissingBackend(modifier: Modifier) { Text("This backend was removed. Choose a project from the drawer.", modifier) }

@@ -268,6 +268,8 @@ export class ClientConnection {
 	readonly #usagePause: UsagePauseGate | undefined;
 	readonly #isSubscriptionLogin: ClientConnectionOptions["isSubscriptionLogin"];
 	#clientSupportsUsagePause = false;
+	#clientSupportsPullRequests = false;
+	#stopPullRequests?: () => void;
 	readonly #requestLog: RequestLog | undefined;
 	readonly #artifactUrls: { signer: ArtifactUrlSigner; origin: string } | undefined;
 	readonly #terminalHost: TerminalHost | undefined;
@@ -505,6 +507,7 @@ export class ClientConnection {
 		this.#folderSearchAbort?.abort();
 		this.#fileSearchAbort?.abort();
 		this.#overviewSubscriptions.clear();
+		this.#stopPullRequests?.();
 		this.#notifications.presence.remove(this);
 		const watches = [...this.#watches.values()];
 		this.#watches.clear();
@@ -988,6 +991,14 @@ export class ClientConnection {
 					});
 					if (!this.#features.includes("usage-breakdown")) delete stats.usage;
 					this.#respond({ type: "cache.stats", id: request.id, stats });
+					return;
+				}
+				case "pull-requests.list": {
+					const reader = this.#manager.pullRequests;
+					if (!this.#clientSupportsPullRequests || !reader) return this.#unknownRequest(request);
+					const catalogue = await reader.read();
+					if (!this.#closed) this.#stopPullRequests ??= reader.subscribe(catalogue => this.#respond({ type: "pull-requests.changed", catalogue }));
+					this.#respond({ type: "pull-requests.list", id: request.id, catalogue });
 					return;
 				}
 				case "refs.status": {
@@ -2044,6 +2055,7 @@ export class ClientConnection {
 		this.#clientSupportsTaskSteps = this.#features.includes("task-steps") && request.client?.features?.includes("task-steps") === true;
 		this.#clientSupportsApps = this.#features.includes("apps") && request.client?.features?.includes("apps") === true;
 		this.#clientSupportsInAppAlerts = this.#features.includes("in-app-alerts") && request.client?.features?.includes("in-app-alerts") === true;
+		this.#clientSupportsPullRequests = this.#features.includes("pull-requests") && request.client?.features?.includes("pull-requests") === true;
 		this.#clientSupportsUsagePause = this.#features.includes("usage-pause") && request.client?.features?.includes("usage-pause") === true;
 		this.#ready = true;
 		this.#respond({

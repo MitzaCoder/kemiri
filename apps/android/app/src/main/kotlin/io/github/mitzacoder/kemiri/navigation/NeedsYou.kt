@@ -37,7 +37,7 @@ internal fun NeedsYou(links: List<ProjectAttentionLink>, navigate: (Destination)
                 Surface(
                     onClick = {
                         val chat = Destination.Chat(link.backendKey, link.projectId, threadId = link.action.threadId)
-                        navigate(link.action.taskId?.let { Destination.Task(chat, it) } ?: chat)
+                        navigate(link.action.pullRef?.let { Destination.Panel(chat, PanelTab.PullRequests, pullRef = it) } ?: link.action.taskId?.let { Destination.Task(chat, it) } ?: chat)
                     },
                     shape = RoundedCornerShape(10.dp), color = androidx.compose.ui.graphics.Color.Transparent,
                     modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "${link.action.label}, ${link.projectName}, ${link.backendName}" },

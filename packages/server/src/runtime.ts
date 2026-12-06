@@ -1080,6 +1080,7 @@ export class ProjectManager {
 	 * since it reads GitHub for every request not handled yet.
 	 */
 	scheduleEvents: ScheduleEventPoller | undefined;
+	pullRequests?: import("./pull-requests.ts").PullRequestReader;
 
 	/** An event schedule's request is new: open the project and start its run. Throws when the project cannot open. */
 	async fireScheduleEvent(

@@ -25,7 +25,7 @@
 		<span class="action-label"><strong>{link.label}</strong><small>{link.projectName}<span class="sr-only"> · {link.backendName}</span></small></span>
 		<ArrowUpRight size={13} class="jump" aria-hidden="true" />
 	</a>
-	{#if backend && (['question', 'warning', 'review', 'steps'].includes(link.kind) || (link.kind === 'worker' && link.taskId))}
+	{#if backend && !link.href.includes('?pull=') && (['question', 'warning', 'review', 'steps'].includes(link.kind) || (link.kind === 'worker' && link.taskId))}
 		<ProjectLaterMenu {backend} projectId={link.projectId} label={`${link.label} in ${link.projectName}`} kind={link.kind} />
 	{/if}
 	</div>

@@ -1,5 +1,5 @@
 /** Cross-project triage from the projects subscription alone; no per-project board watches. */
-import type { ProjectSummary } from "@kemiri/protocol";
+import type { PullRequestCatalogue, ProjectSummary } from "@kemiri/protocol";
 import { projectHref, threadHref } from "./backends.js";
 import type { ProjectRow } from "./projects.js";
 
@@ -31,11 +31,21 @@ export function attentionCount(project: ProjectSummary): number {
 	return projectAttentionActions(project).reduce((count, action) => count + action.count, 0);
 }
 
-export function needsYouLinks(backends: readonly { id: string; name: string; projects: readonly ProjectSummary[] }[]): ProjectAttentionLink[] {
-	return backends.flatMap((backend) => backend.projects.flatMap((project) => projectAttentionActions(project).map((action) => ({
+export function needsYouLinks(backends: readonly { id: string; name: string; projects: readonly ProjectSummary[]; pullRequests?: PullRequestCatalogue }[]): ProjectAttentionLink[] {
+	const links = backends.flatMap((backend) => backend.projects.flatMap((project) => projectAttentionActions(project).map((action) => ({
 		...action, key: `${backend.id}/${project.id}/${action.kind}`, projectName: project.name, backendName: backend.name, projectId: project.id, backendId: backend.id,
 		href: action.threadId ? threadHref(backend.id, project.id, action.threadId) : `${projectHref(backend.id, project.id)}${action.taskId ? `?task=${encodeURIComponent(action.taskId)}` : ""}`,
 	})))).sort((left, right) => priority[left.kind] - priority[right.kind]);
+	const seen = new Set<string>();
+	for (const backend of backends) for (const row of backend.pullRequests?.rows ?? []) {
+		if (!row.waiting && !(row.own && row.review === "CHANGES_REQUESTED")) continue;
+		const key = `${backend.pullRequests?.account}/${row.url}`.toLowerCase();
+		const project = backend.projects.find(project => row.projectIds.includes(project.id) && !project.archived);
+		if (!project || seen.has(key)) continue;
+		seen.add(key);
+		links.push({ kind: "review", count: 1, label: `Review #${row.number} ${row.title}`, key, backendId: backend.id, backendName: backend.name, projectId: project.id, projectName: project.name, href: `${projectHref(backend.id, project.id)}?pull=${encodeURIComponent(row.url)}` });
+	}
+	return links;
 }
 
 export function projectLaterLinks(backends: readonly { id: string; projects: readonly ProjectSummary[] }[]) {

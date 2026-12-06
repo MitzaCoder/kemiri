@@ -22,10 +22,12 @@
 	 */
 	let {
 		readDetails,
+		reviewHref,
 		tasks = () => []
 	}: {
 		/** Reads a ref's details from the backend; absent when it cannot (`ref-details`), and the card says what is known. */
 		readDetails?: (ref: string) => Promise<RefDetails | null>;
+		reviewHref?: (ref: string) => string;
 		tasks?: () => readonly { id: string; title: string; status: string; refs?: readonly string[] }[];
 	} = $props();
 
@@ -384,6 +386,7 @@
 					loading={isLoading}
 					tasks={naming}
 					taskHref={taskLinks()?.href}
+					reviewHref={reviewHref?.(cardHref)}
 					onleave={() => close()}
 				/>
 				{/if}

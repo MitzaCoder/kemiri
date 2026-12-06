@@ -12,8 +12,8 @@ import java.util.Locale
 
 /** Same grouping/order as web sidebar-attention.ts. Older backends use activity only. */
 enum class AttentionKind { Question, Warning, Coordinator, Worker, Thread, Steps, Review, Task }
-data class AttentionAction(val kind: AttentionKind, val count: Long, val label: String, val taskId: String? = null, val threadId: String? = null)
-data class BackendAttentionProjects(val key: String, val name: String, val projects: List<ProjectSummary>, val boards: Map<String, Board> = emptyMap())
+data class AttentionAction(val kind: AttentionKind, val count: Long, val label: String, val taskId: String? = null, val threadId: String? = null, val pullRef: String? = null)
+data class BackendAttentionProjects(val key: String, val name: String, val projects: List<ProjectSummary>, val boards: Map<String, Board> = emptyMap(), val pullRequests: io.github.mitzacoder.kemiri.protocol.PullRequestCatalogue? = null)
 data class ProjectAttentionLink(val backendKey: String, val backendName: String, val projectId: String, val projectName: String, val action: AttentionAction)
 
 private fun stepsAction(count: Long, taskId: String?) =
@@ -63,9 +63,19 @@ fun projectAttentionActions(project: ProjectSummary, board: Board? = null): List
 }
 
 fun attentionCount(project: ProjectSummary, board: Board? = null): Long = projectAttentionActions(project, board).sumOf { it.count }
-fun needsYouLinks(backends: List<BackendAttentionProjects>): List<ProjectAttentionLink> = backends.flatMap { backend ->
+fun needsYouLinks(backends: List<BackendAttentionProjects>): List<ProjectAttentionLink> {
+    val links = backends.flatMap { backend ->
     backend.projects.flatMap { project -> projectAttentionActions(project, backend.boards[project.id]).map { action -> ProjectAttentionLink(backend.key, backend.name, project.id, project.name, action) } }
-}.sortedBy { it.action.kind.ordinal }
+}.sortedBy { it.action.kind.ordinal }.toMutableList()
+    val seen = mutableSetOf<String>()
+    for (backend in backends) for (row in backend.pullRequests?.rows.orEmpty()) {
+        if (!row.waiting && !(row.own && row.review == "CHANGES_REQUESTED")) continue
+        val project = backend.projects.firstOrNull { it.id in row.projectIds && it.archived != true } ?: continue
+        if (!seen.add("${backend.pullRequests?.account}/${row.url}".lowercase())) continue
+        links.add(ProjectAttentionLink(backend.key, backend.name, project.id, project.name, AttentionAction(AttentionKind.Review, 1, "Review #${row.number} ${row.title}", pullRef = row.url)))
+    }
+    return links
+}
 
 data class SidebarStatus(val label: String, val glyph: String, val urgent: Boolean = false, val working: Boolean = false)
 fun sidebarStatus(project: ProjectSummary, row: ProjectStatus, board: Board? = null): SidebarStatus {

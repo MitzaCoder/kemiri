@@ -22,7 +22,7 @@ describe("conversation panels", () => {
 	test("main and thread chats leave panel tabs to the panel and keep overlay actions in the chat bar", () => {
 		const chat = component("ProjectChat");
 		const actions = chat.slice(chat.indexOf("const headerActions"), chat.indexOf("const shownHeaderActions"));
-		for (const tab of ["board", "answers", "background", "info", "artifacts", "memory"]) {
+		for (const tab of ["board", "answers", "background", "pull-requests", "info", "artifacts", "memory"]) {
 			expect(actions).not.toContain(`id: '${tab}'`);
 		}
 		for (const action of ["files", "working-changes", "terminal", "settings", "panel"]) {
@@ -33,7 +33,7 @@ describe("conversation panels", () => {
 		expect(chat).toContain("aria-expanded={sidebarOpen}");
 		expect(chat).toContain("!sidebarOpen && taskAttentionBadge");
 		expect(chat).toContain("selectSidebar(sidebarTab)");
-		expect(chat).toContain("{ background: true, answers: supportsAnswers }");
+		expect(chat).toContain("{ background: true, answers: supportsAnswers, pullRequests:");
 		expect(chat).toContain("panelTabs={sidebarPanelTabs}");
 	});
 

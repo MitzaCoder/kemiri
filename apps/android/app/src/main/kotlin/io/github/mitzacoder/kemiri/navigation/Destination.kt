@@ -31,7 +31,7 @@ sealed interface Destination {
         val highlight: ChatHighlight? = null,
     ) : Destination
     @Serializable data class Answers(val chat: Chat, val answerId: String? = null) : Destination
-    @Serializable @SerialName("io.github.mitzacoder.aiki.navigation.Destination.Panel") data class Panel(val chat: Chat, val tab: PanelTab = PanelTab.Info, val allJobs: Boolean = false) : Destination
+    @Serializable @SerialName("io.github.mitzacoder.aiki.navigation.Destination.Panel") data class Panel(val chat: Chat, val tab: PanelTab = PanelTab.Info, val allJobs: Boolean = false, val pullRef: String? = null) : Destination
     @Serializable @SerialName("io.github.mitzacoder.aiki.navigation.Destination.Artifact") data class Artifact(val chat: Chat, val artifactId: String) : Destination
     /** A task's sheet over the chat it was opened from (the web's `?task=` on main's or a thread's page); back closes it. */
     @Serializable @SerialName("io.github.mitzacoder.aiki.navigation.Destination.Task") data class Task(val chat: Chat, val taskId: String, val fromTaskId: String? = null, val attentionQuestionId: String? = null) : Destination
@@ -93,7 +93,7 @@ fun panelBehindTask(previous: List<Destination>, task: Destination.Task): Destin
 @Serializable
 enum class PanelTab(val feature: String, val label: String) {
     @kotlinx.serialization.json.JsonNames("Workers") Info("context", "Info"), Memory("memory", "Memory"),
-    Board("board", "Board"), Threads("threads", "Background jobs"), Artifacts("artifacts", "Artifacts"),
+    Board("board", "Board"), Threads("threads", "Background jobs"), Artifacts("artifacts", "Artifacts"), PullRequests("pull-requests", "Pull requests"),
 }
 
 fun resolvedPanelTab(requested: PanelTab, available: List<PanelTab>): PanelTab? = requested.takeIf { it in available } ?: available.firstOrNull()

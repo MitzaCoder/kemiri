@@ -44,6 +44,7 @@
 		panelTabs,
 		restoreFocus,
 		answersPanel,
+		pullRequestsPanel,
 		infoPanel,
 		artifactsPanel,
 		boardPanel,
@@ -66,6 +67,7 @@
 		panelTabs?: Snippet<[boolean, string]>;
 		restoreFocus?: () => void;
 		answersPanel?: Snippet;
+		pullRequestsPanel?: Snippet;
 		/** The board's body; told whether the sidebar is full width (expanded, or the sheet), where the board fits. */
 		boardPanel?: Snippet<[boolean]>;
 		backgroundPanel?: Snippet;
@@ -90,7 +92,7 @@
 	/** What is drawn: the chosen width, kept inside this window's bounds. */
 	const drawnWidth = $derived(clampSidebarWidth(width, viewportWidth > 0 ? viewportWidth : maxWidth));
 	const body = $derived(
-		tab === 'answers' ? answersPanel : tab === 'background' ? backgroundPanel : tab === 'info' ? infoPanel : tab === 'artifacts' ? artifactsPanel : memoryPanel
+		tab === 'pull-requests' ? pullRequestsPanel : tab === 'answers' ? answersPanel : tab === 'background' ? backgroundPanel : tab === 'info' ? infoPanel : tab === 'artifacts' ? artifactsPanel : memoryPanel
 	);
 
 	onMount(() => {

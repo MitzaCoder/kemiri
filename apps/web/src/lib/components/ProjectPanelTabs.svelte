@@ -7,6 +7,7 @@
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import ClipboardListIcon from '@lucide/svelte/icons/clipboard-list';
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
+	import GitPullRequestIcon from '@lucide/svelte/icons/git-pull-request';
 	import InfoIcon from '@lucide/svelte/icons/info';
 	import LayersIcon from '@lucide/svelte/icons/layers';
 	import PaperclipIcon from '@lucide/svelte/icons/paperclip';
@@ -27,7 +28,7 @@
 	} = $props();
 
 	const icons: Record<SidebarTab, Component> = {
-		board: ClipboardListIcon, answers: BookmarkIcon, background: LayersIcon,
+		board: ClipboardListIcon, answers: BookmarkIcon, background: LayersIcon, 'pull-requests': GitPullRequestIcon,
 		info: InfoIcon, artifacts: PaperclipIcon, memory: BookOpenIcon
 	};
 	let navigation: HTMLDivElement;
@@ -45,7 +46,7 @@
 	const layout = $derived(fittingPanelTabLayout(layouts, widths, available));
 	const moreSelected = $derived(layout.folded.includes(selectedTab));
 	const selectedId = $derived(`${panelId}-${selectedTab}`);
-	const firstReference = $derived(tabs.find(tab => tab === 'info' || tab === 'artifacts' || tab === 'memory'));
+	const firstReference = $derived(tabs.find(tab => tab === 'pull-requests' || tab === 'info' || tab === 'artifacts' || tab === 'memory'));
 	let trigger = $state<HTMLButtonElement | null>(null);
 
 	function label(tab: SidebarTab): string { return sidebarTabLabel(tab, labels); }

@@ -38,6 +38,7 @@
 		loading,
 		tasks,
 		taskHref,
+		reviewHref,
 		onleave
 	}: {
 		cardRef: CardRef;
@@ -47,6 +48,7 @@
 		loading: boolean;
 		tasks: readonly TaskMention[];
 		taskHref: ((taskId: string) => string) | undefined;
+		reviewHref?: string;
 		/** A link inside the card was followed. */
 		onleave: () => void;
 	} = $props();
@@ -275,6 +277,7 @@
 		</div>
 	{/if}
 
+	{#if reviewHref && (details?.kind === 'pull' || status?.kind === 'pull')}<a class="inline-flex h-8 items-center justify-center rounded-lg bg-(--chat-surface-2) px-3 text-xs font-semibold" href={reviewHref} onclick={onleave}>Review in Kemiri</a>{/if}
 	<a
 		{href}
 		target="_blank"

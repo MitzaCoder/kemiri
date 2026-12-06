@@ -1,0 +1,18 @@
+#!/usr/bin/env bun
+// Synthetic, read-only fixture: refuse anything other than list GraphQL searches.
+const query = process.argv.find(arg => arg.startsWith('query=')) ?? '';
+if (process.argv[2] !== 'api' || process.argv[3] !== 'graphql' || !query.startsWith('query=query { viewer { login }') || query.includes('mutation')) process.exit(1);
+const row = (number, title, author, repo, state, reviewDecision = null) => ({
+    number, title, author: { login: author }, repository: { nameWithOwner: repo },
+    url: `https://github.com/${repo}/pull/${number}`, headRefName: 'feature/menu', baseRefName: 'main', headRefOid: `synthetic-${number}`,
+    updatedAt: new Date(Date.now() - number * 60000).toISOString(), bodyText: 'Adds a small feature to the menu.', isDraft: false,
+    additions: 24, deletions: 3, changedFiles: 2, reviewDecision, commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] },
+});
+const waiting = row(42, 'Add allergen filter', 'sample-reviewer', 'example-org/bakery', 'SUCCESS', 'REVIEW_REQUIRED');
+const own = row(43, 'Update the opening hours', 'sample-account', 'example-org/bakery', 'FAILURE', 'CHANGES_REQUESTED');
+const other = row(44, 'Improve menu spacing', 'sample-colleague', 'example-org/bakery', 'PENDING');
+const unlinked = row(45, 'Update recipe notes', 'sample-colleague', 'example-org/recipes', 'SUCCESS');
+const page = nodes => ({ issueCount: nodes.length, nodes });
+const data = { viewer: { login: 'sample-account' }, waiting: page([waiting, unlinked]), own: page([own]) };
+for (const match of query.matchAll(/(repo\d+): search\(query: "[^\"]*repo:([^\"]+)"/g)) data[match[1]] = page(match[2] === 'example-org/bakery' ? [waiting, own, other] : []);
+console.log(JSON.stringify({ data }));

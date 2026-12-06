@@ -354,6 +354,7 @@ export class HarnessClient {
 	readonly #projectListeners = new Set<(project: ProjectSummary) => void>();
 	readonly #workerListeners = new Set<(state: WorkersSnapshot & { projectId: string }) => void>();
 	readonly #contextListeners = new Set<(context: ConversationContext) => void>();
+	readonly #pullRequestsListeners = new Set<(event: import("@kemiri/protocol").PullRequestsChangedEvent) => void>();
 	readonly #answersChangedListeners = new Set<(event: import("@kemiri/protocol").AnswersChangedEvent) => void>();
 	readonly #notificationAlertListeners = new Set<(event: NotificationsAlertEvent) => void>();
 	readonly #notificationResolvedListeners = new Set<(event: NotificationsResolvedEvent) => void>();
@@ -1106,6 +1107,14 @@ export class HarnessClient {
 		await this.#call<NotificationsInteractionResponse>({ type: "notifications.interaction", deviceId, readChat });
 	}
 
+	onPullRequestsChanged(listener: (event: import("@kemiri/protocol").PullRequestsChangedEvent) => void): () => void {
+		this.#pullRequestsListeners.add(listener);
+		return () => this.#pullRequestsListeners.delete(listener);
+	}
+	async readPullRequests(): Promise<import("@kemiri/protocol").PullRequestCatalogue> {
+		const response = await this.#call<import("@kemiri/protocol").PullRequestsListResponse>({ type: "pull-requests.list" });
+		return response.catalogue;
+	}
 	onAnswersChanged(listener: (event: import("@kemiri/protocol").AnswersChangedEvent) => void): () => void {
 		this.#answersChangedListeners.add(listener);
 		return () => this.#answersChangedListeners.delete(listener);
@@ -2245,6 +2254,10 @@ export class HarnessClient {
 						// A consumer's listener must not break message handling.
 					}
 				}
+				return;
+			}
+			case "pull-requests.changed": {
+				for (const listener of this.#pullRequestsListeners) { try { listener(message); } catch { /* Isolate listeners. */ } }
 				return;
 			}
 			case "answers.changed": {

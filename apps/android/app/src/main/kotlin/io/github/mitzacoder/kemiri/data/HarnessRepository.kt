@@ -34,6 +34,11 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
     }
     private val mutableProjects = MutableStateFlow<List<ProjectSummary>>(emptyList())
     val projects = mutableProjects.asStateFlow()
+    private val mutablePullRequests = MutableStateFlow<PullRequestCatalogue?>(null)
+    val pullRequests = mutablePullRequests.asStateFlow()
+    suspend fun refreshPullRequests() {
+        if (client.supports("pull-requests")) mutablePullRequests.value = client.request(PullRequestsListRequest()).catalogue
+    }
     private val mutableProjectsLoaded = MutableStateFlow(false)
     internal val projectsLoaded = mutableProjectsLoaded.asStateFlow()
     private val mutableModels = MutableStateFlow<List<ModelInfo>>(emptyList())
@@ -78,6 +83,7 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
                 if (event is SkillsProjectChangedEvent && client.state.value.supports("project-skills")) {
                     skills[event.projectId]?.refresh()
                 }
+                if (event is PullRequestsChangedEvent) mutablePullRequests.value = event.catalogue
                 if (event is UserSettingsChangedEvent) applyUserSettings(event.settings)
                 if (event is ProjectStateEvent) {
                     mutableProjects.update { list -> (list.filterNot { it.id == event.project.id } + event.project).sortedBy { it.name } }
@@ -98,6 +104,7 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
                     if (connection.supports("user-settings")) runCatching { applyUserSettings(client.request(UserSettingsGetRequest()).settings) }
                     runCatching { refreshProjects() }.onFailure { mutableError.value = it.message }
                     if (connection.supports("models")) runCatching { refreshModels() }
+                    if (connection.supports("pull-requests")) runCatching { refreshPullRequests() }
                 }
             }
         }
