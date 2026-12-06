@@ -270,6 +270,7 @@ export class ClientConnection {
 	#clientSupportsUsagePause = false;
 	#clientSupportsPullRequests = false;
 	#clientSupportsPullDiffs = false;
+	#clientSupportsPullReviewNotes = false;
 	#stopPullRequests?: () => void;
 	readonly #requestLog: RequestLog | undefined;
 	readonly #artifactUrls: { signer: ArtifactUrlSigner; origin: string } | undefined;
@@ -994,6 +995,11 @@ export class ClientConnection {
 					});
 					if (!this.#features.includes("usage-breakdown")) delete stats.usage;
 					this.#respond({ type: "cache.stats", id: request.id, stats });
+					return;
+				}
+				case "pull-review.notes": {
+					if (!this.#clientSupportsPullReviewNotes || !this.#manager.pullReviewNotes) return this.#unknownRequest(request);
+					this.#respond({type: request.type, id: request.id, ...await this.#manager.pullReviewNotes.request(request)});
 					return;
 				}
 				case "pull-review.get":
@@ -2077,6 +2083,7 @@ export class ClientConnection {
 		this.#clientSupportsApps = this.#features.includes("apps") && request.client?.features?.includes("apps") === true;
 		this.#clientSupportsInAppAlerts = this.#features.includes("in-app-alerts") && request.client?.features?.includes("in-app-alerts") === true;
 		this.#clientSupportsPullDiffs = this.#features.includes("pull-diffs") && request.client?.features?.includes("pull-diffs") === true;
+		this.#clientSupportsPullReviewNotes = this.#clientSupportsPullDiffs && this.#features.includes("pull-review-notes") && request.client?.features?.includes("pull-review-notes") === true;
 		this.#clientSupportsPullRequests = this.#features.includes("pull-requests") && request.client?.features?.includes("pull-requests") === true;
 		this.#clientSupportsUsagePause = this.#features.includes("usage-pause") && request.client?.features?.includes("usage-pause") === true;
 		this.#ready = true;

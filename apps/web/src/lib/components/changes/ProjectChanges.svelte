@@ -11,12 +11,13 @@
 	import PhoneCodeSheet from '../files/PhoneCodeSheet.svelte';
 	import type { CodeViewAction } from '#lib/code/phone-code-actions.js';
 	import { parentFolder } from '#lib/code/files-view.js';
+	import PullAgentReadCard from './PullAgentReadCard.svelte';
 	import PullReviewDetails from './PullReviewDetails.svelte';
 	import PullReviewThreads from './PullReviewThreads.svelte';
 	import CodeReviewTray from '../review/CodeReviewTray.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { HarnessClient } from '@kemiri/client';
-	import type { ChangedFile, ChangeRequestSource, PullReviewSource, PullReviewSnapshot, PullReviewReadFileResponse } from '@kemiri/protocol';
+	import type { ChangedFile, ChangeRequestSource, PullReviewSource, PullReviewSnapshot, PullReviewReadFileResponse, PullReviewNotesResponse, PullReviewNotesRequest } from '@kemiri/protocol';
 	import XIcon from '@lucide/svelte/icons/x';
 	import FolderIcon from '@lucide/svelte/icons/folder';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
@@ -27,9 +28,9 @@
 	import { changeCommitPicker, changeCounts, changeFileDisplay, changeReadProblem, groupChangedFiles,
 		readViewedChanges, setChangeViewed, viewedChangePrefix, refreshedWorkingSelection, workingChangeHeading, type ChangeFile, type ChangeList } from '#lib/code/project-changes.js';
 
-	let { backendId, client, projectId, repository, source, taskTitle, rootName, taskId, sourceThreadId, onclose, onfiles }: {
+	let { backendId, client, projectId, repository, source, taskTitle, rootName, taskId, sourceThreadId, onclose, onfiles, agentNotesSupported = false }: {
 		backendId: string; client: HarnessClient; projectId: string; repository?: boolean; source: ChangeRequestSource | PullReviewSource; rootName?: string;
-		taskTitle?: string; taskId?: string; sourceThreadId?: string; onclose: () => void; onfiles?: () => void;
+		agentNotesSupported?: boolean; taskTitle?: string; taskId?: string; sourceThreadId?: string; onclose: () => void; onfiles?: () => void;
 	} = $props();
 
 	const working = $derived(source.kind === 'working');
@@ -39,6 +40,25 @@
 	let pullError = $state('');
 	let pullBusy = $state(false);
 	let pullFile = $state.raw<PullReviewReadFileResponse>();
+ let agentRead = $state.raw<PullReviewNotesResponse>();
+ let agentBusy = $state(false);
+ const inlineAgentNotes = $derived(agentRead?.stale ? [] : agentRead?.read?.notes.filter(note => note.status !== 'dismissed' && note.path === selected?.path && (pullMode === 'all' || note.side === 'after')) ?? []);
+ async function changeAgentNote(action: PullReviewNotesRequest['action'], noteId?: string) {
+  if (source.kind !== 'pull' || !pullReview || agentBusy) return;
+  agentBusy = true;
+  try {
+   const next = await client.pullReviewNotes({projectId, source, account:pullReview.account, version:pullReview.version, action, noteId});
+   if (!agentRead || next.stale !== agentRead.stale || next.model !== agentRead.model || JSON.stringify(next.read) !== JSON.stringify(agentRead.read)) agentRead = next;
+  }
+  catch (error) { pullError = changeReadProblem(error); }
+  finally { agentBusy = false; }
+ }
+ $effect(() => {
+  if (!agentNotesSupported || !pullReview || source.kind !== 'pull') return;
+  const timer = setInterval(() => void changeAgentNote('get'), 2000);
+  untrack(() => void changeAgentNote('get'));
+  return () => clearInterval(timer);
+ });
 	const reviewSource = $derived<CodeReviewSource | undefined>(source.kind === 'pull' ? undefined : source.kind === 'working' ? { kind: 'working', root: codeRootKey(source.root), name: (rootName ?? codeRootKey(source.root)).slice(0, 256) } : source);
 	const review = untrack(() => reviewSource ? new CodeReviewSession(reviewSource, backendId, projectId, client, source.kind === 'task' ? source.taskId : taskId, sourceThreadId) : undefined);
 	$effect(() => { review?.persist(); });
@@ -333,7 +353,8 @@
 				<Button size="sm" variant="outline" disabled={pullBusy} onclick={refresh}>Refresh</Button>
 				<Button size="sm" variant="outline" disabled={pullBusy||!pullReview||!!pullReview.error} onclick={()=>void rememberPull()}>Remember version</Button>
 			</div>
-			{#if pullReview?.error || pullError}<p class="change-notice" role="alert">{pullError || pullReview?.error}</p>{/if}
+			{#if agentRead && pullReview}<PullAgentReadCard response={agentRead} busy={agentBusy} canStart={!pullReview.error && ['OPEN','DRAFT'].includes(pullReview.state)} onstart={()=>void changeAgentNote('start')} onfile={path=>{pullMode='all';chooseFile(path);}}/>{/if}
+   {#if pullReview?.error || pullError}<p class="change-notice" role="alert">{pullError || pullReview?.error}</p>{/if}
 			{#if pullReview?.reviewed}<p class="change-notice">Private review remembered {exactTime(pullReview.reviewed.at)}. Nothing is posted to GitHub.</p>{/if}
 		{/if}
 		<Dialog.Description class="sr-only">Read-only changes in this project. Alt plus left or right bracket changes file. Alt plus Up or Down moves between changes in the diff.</Dialog.Description>
@@ -417,7 +438,7 @@
 							{#await loadCodeComparison()}
 								<p class="empty-state" role="status">Opening diff…</p>
 							{:then { default: CodeComparison }}
-								<CodeComparison pullThreads={pullFile?.threads} phoneHeader bind:phoneActions path={selected.path} {layout} {lineReview} beforeLabel="Before" afterLabel="After" before={{ content: display.before, truncated: false }} after={{ content: display.after, truncated: false }} />
+								<CodeComparison pullAgentNotes={inlineAgentNotes} onAgentNote={(id,action)=>void changeAgentNote(action,id)} pullThreads={pullFile?.threads} phoneHeader bind:phoneActions path={selected.path} {layout} {lineReview} beforeLabel="Before" afterLabel="After" before={{ content: display.before, truncated: false }} after={{ content: display.after, truncated: false }} />
 							{:catch}
 								<p class="empty-state" role="alert">Could not load the diff viewer. Reload the app to try again.</p>
 							{/await}

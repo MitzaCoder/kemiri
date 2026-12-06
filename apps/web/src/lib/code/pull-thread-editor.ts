@@ -1,7 +1,7 @@
 import { StateEffect, StateField } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
 import { getChunks, getOriginalDoc } from '@codemirror/merge';
-import type { PullReviewThreadPlacement } from '@kemiri/protocol';
+import type { PullReviewThreadPlacement, PullAgentNote } from '@kemiri/protocol';
 import type { CodeSide } from './code-review.js';
 
 class PullThreadWidget extends WidgetType {
@@ -19,11 +19,25 @@ class PullThreadWidget extends WidgetType {
 	}
 	ignoreEvent() { return true; }
 }
+class PullAgentNoteWidget extends WidgetType {
+ constructor(readonly note: PullAgentNote, readonly onNote?: (id: string, action: "accept" | "dismiss") => void) { super(); }
+ toDOM(): HTMLElement {
+  const card = document.createElement('div'); card.className='cm-pull-thread cm-pull-agent-note';
+  const label = document.createElement('strong'); label.textContent = this.note.status === 'accepted' ? 'Draft candidate · not posted' : 'Agent note · private';
+  const body = document.createElement('p'); body.textContent = this.note.comment; card.append(label,body);
+  if (this.note.status === 'open') for (const action of ['accept','dismiss'] as const) {
+   const button = document.createElement('button'); button.type='button'; button.textContent = action === 'accept' ? 'Accept' : 'Dismiss';
+   button.onclick = () => this.onNote?.(this.note.id,action); card.append(button);
+  }
+  return card;
+ }
+ ignoreEvent() { return true; }
+}
 const replace = StateEffect.define<DecorationSet>();
 const field = StateField.define<DecorationSet>({create:()=>Decoration.none,update:(value,tr)=>tr.effects.find(effect=>effect.is(replace))?.value ?? value,provide:field=>EditorView.decorations.from(field)});
-export const pullThreadExtensions = [field,EditorView.baseTheme({'.cm-pull-thread':{margin:'4px 12px',padding:'8px 12px',border:'1px solid var(--chat-border)',borderRadius:'8px',background:'var(--chat-surface)',fontFamily:'var(--font-sans)',fontSize:'13px',whiteSpace:'normal',overflowWrap:'anywhere'},'.cm-pull-thread summary':{cursor:'pointer',fontWeight:'600'},'.cm-pull-thread small':{color:'var(--chat-fg-muted)'},'.cm-pull-thread p':{whiteSpace:'pre-wrap',margin:'4px 0 8px'}})];
-export function drawPullThreads(view:EditorView, rows:PullReviewThreadPlacement[], side:CodeSide, unified:boolean): void {
-	const ranges=rows.flatMap(row=>{
+export const pullThreadExtensions = [field,EditorView.baseTheme({'.cm-pull-thread':{margin:'4px 12px',padding:'8px 12px',border:'1px solid var(--chat-border)',borderRadius:'8px',background:'var(--chat-surface)',fontFamily:'var(--font-sans)',fontSize:'13px',whiteSpace:'normal',overflowWrap:'anywhere'},'.cm-pull-thread summary':{cursor:'pointer',fontWeight:'600'},'.cm-pull-thread small':{color:'var(--chat-fg-muted)'},'.cm-pull-thread p':{whiteSpace:'pre-wrap',margin:'4px 0 8px'},'.cm-pull-agent-note':{borderInlineStart:'3px solid #8b5cf6'},'.cm-pull-agent-note button':{border:'1px solid var(--chat-border)',borderRadius:'6px',padding:'4px 10px',marginRight:'8px',cursor:'pointer'}})];
+export function drawPullThreads(view:EditorView, rows:PullReviewThreadPlacement[], side:CodeSide, unified:boolean, notes: PullAgentNote[] = [], onNote?: (id: string, action: "accept" | "dismiss") => void): void {
+	const ranges=[...rows.map(row=>({ ...row, widget: new PullThreadWidget(row) })), ...notes.map(note=>({line:note.line,thread:{side:note.side},widget:new PullAgentNoteWidget(note,onNote)}))].flatMap(row=>{
 		if(!row.line)return [];
 		const doc=view.state.doc;
 		let pos:number;
@@ -35,7 +49,7 @@ export function drawPullThreads(view:EditorView, rows:PullReviewThreadPlacement[
 			if(chunk)pos=Math.min(chunk.endB,doc.length);
 			else {const previous=chunks.filter(chunk=>chunk.toA<=at).at(-1);const mapped=at+(previous?previous.toB-previous.toA:0);pos=doc.lineAt(Math.max(0,Math.min(doc.length,mapped))).to;}
 		}else return [];
-		return [Decoration.widget({widget:new PullThreadWidget(row),block:true,side:1}).range(pos)];
+		return [Decoration.widget({widget:row.widget,block:true,side:1}).range(pos)];
 	});
 	view.dispatch({effects:replace.of(Decoration.set(ranges,true))});
 }

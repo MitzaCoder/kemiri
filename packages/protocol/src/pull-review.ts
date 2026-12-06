@@ -46,3 +46,25 @@ export const PullReviewRememberRequestSchema = Type.Object({ type: Type.Literal(
 export type PullReviewRememberRequest = Static<typeof PullReviewRememberRequestSchema>;
 export const PullReviewRememberResponseSchema = Type.Object({ type: Type.Literal("pull-review.remember"), id: RequestIdSchema, review: PullReviewSnapshotSchema });
 export type PullReviewRememberResponse = Static<typeof PullReviewRememberResponseSchema>;
+
+// The model sees only reads. Only a signed-in app may change a note's disposition.
+export const PullAgentNoteSchema = Type.Object({
+ id: Type.String(), path: Type.String(), side: Type.Union([Type.Literal("before"), Type.Literal("after")]),
+ line: Type.Integer({ minimum: 1 }), quote: Type.String(), comment: Type.String(),
+ status: Type.Union([Type.Literal("open"), Type.Literal("accepted"), Type.Literal("dismissed")]),
+});
+export type PullAgentNote = Static<typeof PullAgentNoteSchema>;
+export const PullAgentRiskSchema = Type.Object({ path: Type.String(), reason: Type.String() });
+export const PullAgentReadSchema = Type.Object({
+ version: PullReviewVersionSchema, model: Type.String(), at: Type.String(),
+ status: Type.Union([Type.Literal("running"), Type.Literal("ready"), Type.Literal("failed")]),
+ summary: Type.String(), risks: Type.Array(PullAgentRiskSchema), notes: Type.Array(PullAgentNoteSchema),
+ error: Type.Union([Type.String(), Type.Null()]),
+});
+export type PullAgentRead = Static<typeof PullAgentReadSchema>;
+export const PullReviewNotesRequestSchema = Type.Object({ type: Type.Literal("pull-review.notes"), ...versionTarget,
+ action: Type.Union([Type.Literal("get"), Type.Literal("start"), Type.Literal("accept"), Type.Literal("dismiss")]), noteId: Type.Optional(Type.String()) });
+export type PullReviewNotesRequest = Static<typeof PullReviewNotesRequestSchema>;
+export const PullReviewNotesResponseSchema = Type.Object({ type: Type.Literal("pull-review.notes"), id: RequestIdSchema,
+ read: Type.Union([PullAgentReadSchema, Type.Null()]), stale: Type.Boolean(), model: Type.Union([Type.String(), Type.Null()]) });
+export type PullReviewNotesResponse = Static<typeof PullReviewNotesResponseSchema>;

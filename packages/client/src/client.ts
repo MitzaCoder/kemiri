@@ -1112,6 +1112,9 @@ export class HarnessClient {
 		this.#pullRequestsListeners.add(listener);
 		return () => this.#pullRequestsListeners.delete(listener);
 	}
+	async pullReviewNotes(input: Omit<import("@kemiri/protocol").PullReviewNotesRequest, "type" | "id">): Promise<import("@kemiri/protocol").PullReviewNotesResponse> {
+		return this.#call<import("@kemiri/protocol").PullReviewNotesResponse>({ type: "pull-review.notes", ...input });
+	}
 	async readPullReview(projectId: string, ref: string): Promise<import("@kemiri/protocol").PullReviewSnapshot> {
 		return (await this.#call<import("@kemiri/protocol").PullReviewGetResponse>({ type: "pull-review.get", projectId, source: { kind: "pull", ref } })).review;
 	}

@@ -145,7 +145,7 @@ export * from "./projects.ts";
 export * from "./refs.ts";
 export * from "./pull-requests.ts";
 export * from "./pull-review.ts";
-import { PullReviewSourceSchema, PullReviewCommentSchema, PullReviewThreadSchema, PullReviewThreadPlacementSchema, PullReviewVersionSchema, PullReviewViewedSchema, PullReviewFileSchema, PullReviewSnapshotSchema, PullReviewGetRequestSchema, PullReviewGetResponseSchema, PullReviewReadFileRequestSchema, PullReviewReadFileResponseSchema, PullReviewSetViewedRequestSchema, PullReviewSetViewedResponseSchema, PullReviewRememberRequestSchema, PullReviewRememberResponseSchema } from "./pull-review.ts";
+import { PullAgentNoteSchema, PullAgentRiskSchema, PullAgentReadSchema, PullReviewNotesRequestSchema, PullReviewNotesResponseSchema, PullReviewSourceSchema, PullReviewCommentSchema, PullReviewThreadSchema, PullReviewThreadPlacementSchema, PullReviewVersionSchema, PullReviewViewedSchema, PullReviewFileSchema, PullReviewSnapshotSchema, PullReviewGetRequestSchema, PullReviewGetResponseSchema, PullReviewReadFileRequestSchema, PullReviewReadFileResponseSchema, PullReviewSetViewedRequestSchema, PullReviewSetViewedResponseSchema, PullReviewRememberRequestSchema, PullReviewRememberResponseSchema } from "./pull-review.ts";
 import { PullRequestRowSchema, PullRequestCatalogueSchema, PullRequestsListRequestSchema, PullRequestsListResponseSchema, PullRequestsChangedEventSchema, PullRequestsLaterRequestSchema, PullRequestsLaterResponseSchema } from "./pull-requests.ts";
 export * from "./terminal.ts";
 export * from "./workers.ts";
@@ -1107,7 +1107,7 @@ export const ClientMessageSchema = Type.Union([
 	RefsDetailsRequestSchema,
 	PullRequestsListRequestSchema,
 	PullRequestsLaterRequestSchema,
-	PullReviewGetRequestSchema, PullReviewReadFileRequestSchema, PullReviewSetViewedRequestSchema, PullReviewRememberRequestSchema,
+	PullReviewNotesRequestSchema, PullReviewGetRequestSchema, PullReviewReadFileRequestSchema, PullReviewSetViewedRequestSchema, PullReviewRememberRequestSchema,
 	ProjectsStorageRequestSchema,
 	ProjectsStorageCleanRequestSchema,
 	AppsListRequestSchema,
@@ -1284,7 +1284,7 @@ export const ResponseSchema = Type.Union([
 	RefsDetailsResponseSchema,
 	PullRequestsListResponseSchema,
 	PullRequestsLaterResponseSchema,
-	PullReviewGetResponseSchema, PullReviewReadFileResponseSchema, PullReviewSetViewedResponseSchema, PullReviewRememberResponseSchema,
+	PullReviewNotesResponseSchema, PullReviewGetResponseSchema, PullReviewReadFileResponseSchema, PullReviewSetViewedResponseSchema, PullReviewRememberResponseSchema,
 	ProjectsStorageResponseSchema,
 	ProjectsStorageCleanResponseSchema,
 	AppsListResponseSchema,
@@ -1755,6 +1755,8 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	PullRequestsChangedEvent: PullRequestsChangedEventSchema,
 	PullRequestsLaterRequest: PullRequestsLaterRequestSchema,
 	PullRequestsLaterResponse: PullRequestsLaterResponseSchema,
+	PullAgentNote: PullAgentNoteSchema, PullAgentRisk: PullAgentRiskSchema, PullAgentRead: PullAgentReadSchema,
+	PullReviewNotesRequest: PullReviewNotesRequestSchema, PullReviewNotesResponse: PullReviewNotesResponseSchema,
 	PullReviewSource: PullReviewSourceSchema, PullReviewComment: PullReviewCommentSchema, PullReviewThread: PullReviewThreadSchema,
 	PullReviewThreadPlacement: PullReviewThreadPlacementSchema, PullReviewVersion: PullReviewVersionSchema, PullReviewViewed: PullReviewViewedSchema,
 	PullReviewFile: PullReviewFileSchema, PullReviewSnapshot: PullReviewSnapshotSchema,

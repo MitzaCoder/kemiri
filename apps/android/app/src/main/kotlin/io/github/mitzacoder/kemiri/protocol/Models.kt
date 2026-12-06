@@ -3589,6 +3589,56 @@ data class PullRequestsLaterResponse(
 )
 
 @Serializable
+data class PullAgentNote(
+    val `id`: String,
+    val `path`: String,
+    val `side`: String,
+    val `line`: Long,
+    val `quote`: String,
+    val `comment`: String,
+    val `status`: String
+)
+
+@Serializable
+data class PullAgentRisk(
+    val `path`: String,
+    val `reason`: String
+)
+
+@Serializable
+data class PullAgentRead(
+    val `version`: PullReviewVersion,
+    val `model`: String,
+    val `at`: String,
+    val `status`: String,
+    val `summary`: String,
+    val `risks`: List<PullAgentRisk>,
+    val `notes`: List<PullAgentNote>,
+    val `error`: String?
+)
+
+@Serializable
+data class PullReviewNotesRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.notes",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `source`: PullReviewSource,
+    val `account`: String,
+    val `version`: PullReviewVersion,
+    val `action`: String,
+    val `noteId`: String? = null
+)
+
+@Serializable
+data class PullReviewNotesResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.notes",
+    val `id`: String,
+    val `read`: PullAgentRead?,
+    val `stale`: Boolean,
+    val `model`: String?
+)
+
+@Serializable
 data class PullReviewSource(
     @kotlinx.serialization.EncodeDefault val `kind`: String = "pull",
     val `ref`: String

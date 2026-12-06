@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -89,4 +90,45 @@ test("only negotiated pull-diffs clients can open a private review",async()=>{
 		await client.request({type:"projects.configure",projectId,links:await links()});
 		expect((await old.request({type:"pull-review.get",projectId,source})).type).toBe("error");const response=await client.request({type:"pull-review.get",projectId,source});expect(response.type).toBe("pull-review.get");client.close();old.close();
 	} finally {await fixture.close();}
+});
+
+
+test("explicit pre-read uses the first worker model, verifies quotes and keeps dispositions private", async () => {
+ const fixture = await syntheticRemote(); let now = Date.now();
+ try {
+  const setup = await createSetup({ githubReviews: { run:fixture.run, remote:()=>fixture.remote }, now:()=>now });
+  const client = await TestClient.open(setup.server);
+  await client.request({type:"hello",protocolVersion:1,client:{name:"fixture",features:["pull-requests","pull-diffs","pull-review-notes"]}});
+  const added = await client.request({type:"projects.add",path:setup.projectDir}); if(added.type!=="projects.add") throw Error("No project");
+  const projectId = added.project.id;
+  await client.request({type:"projects.configure",projectId,links:await links(),workerModels:[{provider:"faux",modelId:"faux-1"}]});
+  const opened = await client.request({type:"pull-review.get",projectId,source}); if(opened.type!=="pull-review.get") throw Error("No review");
+  const target = {type:"pull-review.notes" as const, projectId,source,account:opened.review.account,version:opened.review.version};
+  const get = async () => { const reply=await client.request({...target,action:"get"}); if(reply.type!=="pull-review.notes") throw Error(JSON.stringify(reply)); return reply; };
+  expect((await get()).read).toBeNull(); expect(setup.faux.state.callCount).toBe(0);
+  const report = {summary:"Adds a menu item.",risks:[{path:"menu.ts",reason:"Check item behavior."}],notes:[{path:"menu.ts",side:"after",line:1,quote:"const items = ['cake'];",comment:"Add a test for the new item."},{path:"menu.ts",side:"after",line:2,quote:"const limit = 3;",comment:"Confirm the limit applies."}]};
+  setup.faux.setResponses([(context) => {
+   expect(context.messages.find(message=>message.role==="system")?.toolsAdded?.map(tool=>tool.name)).toEqual(["read_changed_file"]);
+   return fauxAssistantMessage([fauxToolCall("read_changed_file",{path:"menu.ts"}),fauxToolCall("read_changed_file",{path:"../outside"}),fauxToolCall("write",{path:"menu.ts",content:"changed"})],{stopReason:"toolUse"});
+  }, (context) => {
+   const reads = context.messages.filter(message=>message.role==="toolResult");
+   expect(reads).toHaveLength(3);expect(reads.map(message=>message.isError)).toEqual([false,true,true]);
+   return fauxAssistantMessage(JSON.stringify(report));
+  }]);
+  const start = await client.request({...target,action:"start"});expect(start).toMatchObject({type:"pull-review.notes",read:{status:"running"}});
+  await client.request({...target,action:"start"});
+  let ready=await get();for(let i=0;i<100 && ready.read?.status==="running";i++){await Bun.sleep(20);ready=await get();}
+  expect(ready.read).toMatchObject({status:"ready",summary:report.summary,risks:report.risks});expect(setup.faux.state.callCount).toBe(2);
+  const notes=ready.read!.notes;expect(notes).toHaveLength(2);
+  await client.request({...target,action:"accept",noteId:notes[0]!.id});await client.request({...target,action:"dismiss",noteId:notes[1]!.id});
+  expect((await get()).read?.notes.map(note=>note.status)).toEqual(["accepted","dismissed"]);
+  fixture.git("checkout","feature");const head=await fixture.commit({"menu.ts":"const items = ['bread'];\nconst limit = 3;\n"},"New push");fixture.git("push",fixture.remote,"feature");await fixture.detail(fixture.base,head);now+=30_001;
+  expect((await get()).stale).toBe(true);expect((await client.request({...target,action:"accept",noteId:notes[0]!.id})).type).toBe("error");
+  const refreshed=await client.request({type:"pull-review.get",projectId,source});if(refreshed.type!=="pull-review.get")throw Error("No refresh");
+  setup.faux.setResponses([fauxAssistantMessage([fauxToolCall("read_changed_file",{path:"menu.ts"})],{stopReason:"toolUse"}),fauxAssistantMessage(JSON.stringify(report))]);
+  await client.request({...target,version:refreshed.review.version,action:"start"});
+  let failed=await get();for(let i=0;i<100 && failed.read?.status==="running";i++){await Bun.sleep(20);failed=await get();}
+  expect(failed.read).toMatchObject({status:"failed",notes:[]});
+  expect(fixture.git("status","--porcelain")).toBe("");client.close();
+ } finally { await fixture.close(); }
 });

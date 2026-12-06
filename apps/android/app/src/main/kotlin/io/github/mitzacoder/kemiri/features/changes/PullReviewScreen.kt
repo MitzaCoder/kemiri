@@ -12,6 +12,8 @@ import io.github.mitzacoder.kemiri.data.request
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -41,7 +43,27 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
         }
         busy = false
     }
+    val connection by client.state.collectAsStateWithLifecycle()
+    var agentRead by remember(ref) { mutableStateOf<PullReviewNotesResponse?>(null) }
+    var agentBusy by remember { mutableStateOf(false) }
     val current = review
+    suspend fun changeAgentNote(action: String, noteId: String? = null) {
+        if (current == null || agentBusy) return
+        agentBusy = true
+        try {
+            when (val read = fetchChanges { client.request(PullReviewNotesRequest(projectId = project, source = source, account = current.account, version = current.version, action = action, noteId = noteId)) }) {
+                is ChangesRead.Ready -> agentRead = read.document
+                is ChangesRead.Failed -> error = read.message
+                else -> Unit
+            }
+        } finally { agentBusy = false }
+    }
+    LaunchedEffect(current?.version, current?.account, connection.supports("pull-review-notes")) {
+        if (current != null && connection.supports("pull-review-notes")) while (true) {
+            changeAgentNote("get")
+            delay(2000)
+        }
+    }
     val files = if (mode == "since") current?.sinceFiles.orEmpty() else current?.files.orEmpty()
     val selected = files.find { it.path == chosen } ?: files.firstOrNull { !it.binary } ?: files.firstOrNull()
     val index = files.indexOf(selected)
@@ -55,6 +77,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
         if (response != null && response.binary != true && response.tooLarge != true && response.sensitive != true) value = withContext(Dispatchers.Default) { changeDiff(response.before?.text, response.after?.text) }
     }
     fun select(path: String) { chosen = path; reveal = false; filesOpen = false }
+    val inlineNotes = if (agentRead?.stale == false) agentRead?.read?.notes.orEmpty().filter { it.status != "dismissed" && it.path == selected?.path && (mode == "all" || it.side == "after") } else emptyList()
     fun viewed(path: String) = files.find { it.path == path }?.let { file -> current?.viewed?.any { it.path == path && it.contentHash == file.contentHash } } == true
     fun mark(path: String, check: Boolean) {
         val hash = files.find { it.path == path }?.contentHash ?: return
@@ -95,6 +118,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
                 FilterChip(mode == "since", { mode = "since"; chosen = null; reveal = false }, { Text("Since my review") }, enabled = current?.reviewed != null)
             }
             (error ?: current?.error)?.let { Text(it, Modifier.padding(8.dp), color = MaterialTheme.colorScheme.error) }
+            if (agentRead != null && current != null && diff == null) PullAgentReadCard(agentRead!!, agentBusy, current.state in listOf("OPEN", "DRAFT") && current.error == null, { scope.launch { changeAgentNote("start") } }, { mode = "all"; select(it) })
             if (current?.truncated == true) Text("Partial file list", Modifier.padding(8.dp))
             when {
                 current == null && busy -> ChangesLoading()
@@ -111,9 +135,13 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
                         response.tooLarge == true -> PlainChangePatch(response.patch, response.patchTruncated == true)
                         diff != null -> {
                             val rows = response.threads
-                            val anchors = rows.mapNotNull { row -> row.line?.toInt()?.let { CodeAnchor(selected.path,row.thread.side,it,it,row.thread.quote) } }
+                            val anchors = rows.mapNotNull { row -> row.line?.toInt()?.let { CodeAnchor(selected.path,row.thread.side,it,it,row.thread.quote) } } + inlineNotes.map { CodeAnchor(selected.path,it.side,it.line.toInt(),it.line.toInt(),it.quote) }
                             UnifiedChangeDiff(diff!!,selected.path,selected.previousPath,emptyList(),CodeReviewSource("pull"),null,onComment = { _,_ -> },onPin = {},inlineAnchors = anchors,readOnly = true,
-                                inlineContent = { line -> rows.filter { row -> row.line != null && row.line == (if (row.thread.side == "before") line.before else line.after)?.toLong() }.forEach { PullThread(it) } },
+                                inlineContent = { line ->
+                                    rows.filter { row -> row.line != null && row.line == (if (row.thread.side == "before") line.before else line.after)?.toLong() }.forEach { PullThread(it) }
+                                    inlineNotes.filter { note -> note.line == (if (note.side == "before") line.before else line.after)?.toLong() }.forEach { note -> PullAgentNoteCard(note, agentBusy) { action -> scope.launch { changeAgentNote(action,note.id) } } }
+                                },
+                                header = { agentRead?.let { PullAgentReadCard(it, agentBusy, current.state in listOf("OPEN", "DRAFT") && current.error == null, { scope.launch { changeAgentNote("start") } }, { mode = "all"; select(it) }) } },
                                 footer = { val earlier = rows.filter { it.line == null }; if (earlier.isNotEmpty()) { Text("Earlier threads",Modifier.padding(8.dp),style=MaterialTheme.typography.titleSmall); earlier.forEach { PullThread(it) } } })
                         }
                         else -> ChangesLoading()

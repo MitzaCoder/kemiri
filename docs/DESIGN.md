@@ -5952,6 +5952,23 @@ threads are read-only; resolved threads fold, outdated quotes relocate only on a
 earlier threads are listed separately if no line can be mapped. The details include all threads, including ones
 on files no longer changed. Both keep the GitHub link. Older servers still open reference detail cards.
 
+### Private pull request agent reads (T578, Agent help)
+
+A negotiated `pull-review-notes` feature adds `pull-review.notes` (get, start, accept, dismiss). Both review
+screens show a private summary, ranked risk map and line notes. Start is explicit, for open pull requests only,
+and names the project's first worker model before sending changed code to it. The background model job uses the
+same restricted tool loop as internal memory jobs, not the shell-enabled worker runtime. The only callable tool
+reads the before/after blobs or bounded patch of a listed, non-protected changed file from the private copy;
+no checkout, shell, network tool, GitHub write, install or test tool is available. The report is JSON, and every
+note's exact quote and line are checked against the file actually read. Invalid reports fail without saving notes.
+
+One run per project, pull request and account is in flight. Results and dispositions are stored privately by
+version in a mode-0600 record; new pushes make older results stale and prevent acceptance. A restarted backend
+marks incomplete jobs failed. Clients poll this record while the review is open. Accept and Dismiss are app
+requests, not model tools. Until stage 3 joins, Accept records a versioned private draft candidate; the single
+`acceptPullReviewNote` adapter is the insertion point for the shared draft transaction. No agent note posts to
+GitHub. This is a changed-file pre-read, not a full repository agent checkout or side-chat job.
+
 ### Live task references in prose (T204)
 
 Web `Markdown` and Android `RichMarkdown` apply the chat's task-mention linker to all rendered

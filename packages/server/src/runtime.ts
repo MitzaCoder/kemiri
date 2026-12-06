@@ -1082,6 +1082,7 @@ export class ProjectManager {
 	scheduleEvents: ScheduleEventPoller | undefined;
 	pullRequests?: import("./pull-requests.ts").PullRequestReader;
 	pullReview?: import("./pull-review.ts").PullReviewService;
+	pullReviewNotes?: import("./pull-review-notes.ts").PullReviewNotesService;
 
 	/** An event schedule's request is new: open the project and start its run. Throws when the project cannot open. */
 	async fireScheduleEvent(
