@@ -8,16 +8,15 @@ describe("conversation panels", () => {
 		const sidebar = component("ConversationSidebar");
 		expect(sidebar).not.toContain('role="tablist"');
 		expect(sidebar).not.toContain('role="tab"');
-		expect(sidebar).not.toContain('role="tabpanel"');
-		expect(sidebar).toContain('role="region"');
-		expect(sidebar).toContain('aria-labelledby="sidebar-heading"');
-		expect(sidebar).toContain('<h2 id="sidebar-heading"');
-		expect(sidebar).toContain('<Dialog.Title id="sidebar-heading"');
+		expect(sidebar).toContain("role={panelTabs ? 'tabpanel' : 'region'}");
+		expect(sidebar).toContain('aria-labelledby={panelTabs ? `${panelId}-${tab}` : headingId}');
+		expect(sidebar).toContain('<h2 id={headingId}');
+		expect(sidebar).toContain('<Dialog.Title id={headingId}');
 		expect(sidebar).toContain('aria-label="Close the sidebar"');
 		const panelBar = sidebar.match(/<header class="project-topbar[\s\S]*?<\/header>/)?.[0];
-		expect(panelBar).toContain("{@render panelTabs()}");
+		expect(panelBar).toContain("{@render panelTabs(sheet, panelId)}");
 		expect(panelBar).toContain("{@render panelControls(sheet)}");
-		expect(panelBar).not.toContain("sidebar-heading");
+		expect(panelBar).not.toContain("headingId");
 	});
 
 	test("main and thread chats leave panel tabs to the panel and keep overlay actions in the chat bar", () => {

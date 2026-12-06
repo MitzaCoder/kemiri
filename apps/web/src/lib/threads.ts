@@ -1,6 +1,6 @@
 /**
  * Background threads in the app's words: which tool calls and transcript inputs are about a thread, how a thread's
- * status and current work read, the Background tab's order, and the labels the board, the pinned questions and the
+ * status and current work read, the Jobs tab's order, and the labels the board, the pinned questions and the
  * schedules put on a thread. Pure functions, so the components only draw them.
  *
  * The user talks to main and never has to know which thread they are in, so everything here names a thread by its

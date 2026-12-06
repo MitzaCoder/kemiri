@@ -63,7 +63,7 @@
 		label: string;
 		/** A URL-linked panel takes priority over the restored tab. */
 		preferredTab?: SidebarTab;
-		panelTabs?: Snippet;
+		panelTabs?: Snippet<[boolean, string]>;
 		restoreFocus?: () => void;
 		answersPanel?: Snippet;
 		/** The board's body; told whether the sidebar is full width (expanded, or the sheet), where the board fits. */
@@ -74,6 +74,9 @@
 		memoryPanel?: Snippet;
 	} = $props();
 
+	const instanceId = $props.id();
+	const panelId = instanceId + '-panel';
+	const headingId = panelId + '-heading';
 	/** Wide enough for a sidebar beside the chat: below it the same state is a sheet. */
 	const wide = new MediaQuery(SIDEBAR_DOCKED_QUERY);
 	/** The width the user chose, kept as chosen so a narrow window does not overwrite it. */
@@ -194,7 +197,7 @@
 			{#if expanded}<Minimize2Icon />{:else}<Maximize2Icon />{/if}
 		</Button>
 	{/if}
-	<Button variant="ghost" size="icon-sm" onclick={close} aria-label="Close the sidebar" title="Close">
+	<Button variant="ghost" size="icon-sm" class={sheet && panelTabs ? 'size-11' : undefined} onclick={close} aria-label="Close the sidebar" title="Close">
 		<XIcon />
 	</Button>
 {/snippet}
@@ -203,26 +206,26 @@
 	<div class="flex min-h-0 flex-1 flex-col">
 		{#if panelTabs}
 			<header class="project-topbar project-panel-nav" aria-label={label}>
-				{@render panelTabs()}
+				{@render panelTabs(sheet, panelId)}
 				<div class="flex shrink-0 items-center gap-1 border-l border-(--chat-border) pl-1">
 					{@render panelControls(sheet)}
 				</div>
 			</header>
 			{#if sheet}
-				<Dialog.Title id="sidebar-heading" class="sr-only">{sidebarTabLabel(tab, labels)}</Dialog.Title>
+				<Dialog.Title id={headingId} class="sr-only">{sidebarTabLabel(tab, labels)}</Dialog.Title>
 				<Dialog.Description class="sr-only">Switch project views or close the panel to return to chat.</Dialog.Description>
 			{:else}
-				<h2 id="sidebar-heading" class="sr-only">{sidebarTabLabel(tab, labels)}</h2>
+				<h2 id={headingId} class="sr-only">{sidebarTabLabel(tab, labels)}</h2>
 			{/if}
 		{:else}
 			<div class="flex shrink-0 items-center gap-1 border-b border-(--chat-border) px-2 py-1.5">
 				<div class="mx-auto flex w-full max-w-3xl items-center gap-1">
 					{#if sheet}
-						<Dialog.Title id="sidebar-heading" class="min-w-0 flex-1 truncate px-2 text-sm font-semibold">
+						<Dialog.Title id={headingId} class="min-w-0 flex-1 truncate px-2 text-sm font-semibold">
 							{sidebarTabLabel(tab, labels)}
 						</Dialog.Title>
 					{:else}
-						<h2 id="sidebar-heading" class="min-w-0 flex-1 truncate px-2 text-sm font-semibold">
+						<h2 id={headingId} class="min-w-0 flex-1 truncate px-2 text-sm font-semibold">
 							{sidebarTabLabel(tab, labels)}
 						</h2>
 					{/if}
@@ -230,7 +233,8 @@
 				</div>
 			</div>
 		{/if}
-		<div id="sidebar-panel" role="region" aria-labelledby="sidebar-heading"
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex (Project tabs need a focusable tabpanel; worker regions have no tabindex.) -->
+		<div id={panelId} role={panelTabs ? 'tabpanel' : 'region'} aria-labelledby={panelTabs ? `${panelId}-${tab}` : headingId} tabindex={panelTabs ? 0 : undefined}
 			class="flex min-h-0 flex-1 flex-col overflow-hidden">
 			{#if tab === 'board'}
 				{@render boardPanel?.(sheet || expanded)}
@@ -258,7 +262,7 @@
 					aria-valuetext={`${drawnWidth} pixels`}
 					aria-valuemin={MIN_SIDEBAR_WIDTH}
 					aria-valuemax={maxWidth}
-					aria-controls="sidebar-panel"
+					aria-controls={panelId}
 					tabindex="0"
 					class="absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize touch-none rounded-full bg-transparent transition-colors hover:bg-(--accent-2)/40 focus-visible:bg-(--accent-2)/40 {dragging
 						? 'bg-(--accent-2)/60'

@@ -530,3 +530,16 @@
 	font-size: 0.75rem;
 	pointer-events: none;
 }
+
+/* Attention has the same amber meaning on Tasks and the chat's Panel opener. */
+.task-attention-count {
+	display: inline-block;
+	min-width: 1rem;
+	border-radius: 999px;
+	padding-inline: 0.25rem;
+	text-align: center;
+	font-size: 0.6875rem;
+	font-weight: 700;
+	color: light-dark(#78350f, #fde68a);
+	background: light-dark(#fef3c7, #451a03);
+}

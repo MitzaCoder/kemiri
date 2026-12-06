@@ -101,6 +101,8 @@ describe("sidebar tabs", () => {
 		expect(resolveSidebarTab("info", [])).toBeUndefined();
 		expect(DEFAULT_SIDEBAR_TAB).toBe("board");
 		expect(sidebarTabLabel("board")).toBe("Board");
+		expect(sidebarTabLabel("background")).toBe("Jobs");
+		expect(parseSidebarState('{"tab":"background"}').tab).toBe("background");
 		expect(sidebarTabLabel("info")).toBe("Info");
 		expect(sidebarTabLabel("memory")).toBe("Memory");
 		expect(sidebarTabLabel("board", { board: "Tasks" })).toBe("Tasks");

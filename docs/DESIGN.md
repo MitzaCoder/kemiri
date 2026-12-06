@@ -262,7 +262,20 @@ are not rewritten.
 On web, the quiet Panel button carries the current scope's attention count.
 It leaves the chat bar while the panel is docked open. The panel's own 56 px
 bar holds its view tabs, their counts and its Close control; closing returns
-focus to Panel. Only selected view tabs use accent-tinted pills.
+focus to Panel. Tasks, Answers and Jobs use muted text with a 2 px accent
+underline and full-strength text for selection (foreground in Neutral). Tasks
+and the Panel opener share an amber count capped at 99+, Answers has an inline
+unread dot, and Jobs shows a quiet ring and number while unarchived jobs in
+that panel's coordinator scope are working. The `background` tab key is unchanged.
+Info, Artifacts and Memory live in More, which shows text or an ellipsis as space
+allows and represents the selected folded section by its name or icon. The row
+measures its labels and badges: at expanded widths the reference tabs unfold
+after a divider; at smaller widths More becomes an icon, padding tightens, then
+Jobs and Answers fold in that order. More carries folded signals. ARIA tabs have
+roving focus with Left/Right/Home/End; the menu supports keyboard selection and
+Escape returns focus to More. The phone sheet uses the same row with 44 px targets.
+Selecting Answers in the row preserves the docked width; direct answer links still expand.
+Worker transcripts retain their titled panel header.
 
 On Android, selected header pills use accent text/icons; unselected panels
 stay muted. Overflow rows follow the same selection rule, while hover/focus

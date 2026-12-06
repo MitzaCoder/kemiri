@@ -16,7 +16,7 @@
 
 	/**
 	 * Main's background jobs: what each does now, its workers and tasks, who started it and when, with open, stop
-	 * (behind a confirmation) and archive. The body of the sidebar's Background tab; archived threads sit behind a
+	 * (behind a confirmation) and archive. The body of the sidebar's Jobs tab; archived threads sit behind a
 	 * toggle. Nothing here starts a thread: the user asks main.
 	 */
 	let {
@@ -111,7 +111,7 @@
 <div class="flex min-h-0 flex-1 flex-col">
 	<div class="shrink-0 border-b border-(--chat-border)/70 px-4 py-2.5 text-xs text-(--chat-fg-subtle)">
 		<p class="mx-auto w-full max-w-3xl">
-			Background jobs report back to Main chat. Ask Main chat to start, steer or stop one.
+			Jobs report back to Main chat. Ask Main chat to start, steer or stop one.
 		</p>
 	</div>
 
@@ -125,9 +125,9 @@
 			{#if live.length === 0}
 				<p class="px-1 py-4 text-sm text-(--chat-fg-subtle)">
 					{#if threads?.loaded}
-						No background jobs yet. Ask Main chat to start one, or use a schedule.
+						No jobs yet. Ask Main chat to start one, or use a schedule.
 					{:else}
-						Loading background jobs…
+						Loading jobs…
 					{/if}
 				</p>
 			{/if}

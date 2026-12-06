@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 const source = readFileSync(new URL("../src/lib/components/ProjectChat.svelte", import.meta.url), "utf8");
-const css = source.slice(source.indexOf("<style>"));
+const tabs = readFileSync(new URL("../src/lib/components/ProjectPanelTabs.svelte", import.meta.url), "utf8");
+const css = readFileSync(new URL("../src/lib/themes/base.css", import.meta.url), "utf8");
+const jarvis = readFileSync(new URL("../src/lib/themes/jarvis.css", import.meta.url), "utf8");
 function contrast(a: string, b: string): number {
 	const luminance = (hex: string) => {
 		const channels = hex.slice(1).match(/../g)!.map(channel => {
@@ -21,32 +23,31 @@ function pair(selector: string, property: string): string[] {
 	return rule.match(new RegExp(`${property}: light-dark\\((#[a-f0-9]+), (#[a-f0-9]+)\\)`))!.slice(1);
 }
 
-for (const prefix of ["", "[data-theme='neutral'] "]) {
-	test(`${prefix || "Jarvis "}selected panel text and hover meet AA in both modes`, () => {
-		const selector = `${prefix}.header-panel-action[aria-pressed='true']`;
-		const foreground = pair(`:global(${selector})`, "color");
-		const background = pair(`:global(${selector})`, "background");
-		const hover = pair(`:global(${selector}:hover)`, "background");
-		for (let mode = 0; mode < 2; mode++) {
-			expect(contrast(foreground[mode]!, background[mode]!)).toBeGreaterThanOrEqual(4.5);
-			expect(contrast(foreground[mode]!, hover[mode]!)).toBeGreaterThanOrEqual(4.5);
-			expect(hover[mode]).not.toBe(background[mode]);
-		}
-	});
-}
+test("selected and unselected tab text meet AA in both Jarvis modes", () => {
+	const backgrounds = [...jarvis.matchAll(/--tone-bg: (#[a-f0-9]+);/g)].map(match => match[1]!);
+	for (const tone of ['fg', 'fg-muted']) {
+		const foregrounds = [...jarvis.matchAll(new RegExp(`--tone-${tone}: (#[a-f0-9]+);`, 'g'))].map(match => match[1]!);
+		expect(foregrounds).toHaveLength(2);
+		for (let mode = 0; mode < 2; mode++) expect(contrast(foregrounds[mode]!, backgrounds[mode]!)).toBeGreaterThanOrEqual(4.5);
+	}
+});
 
-test("badge labels meet AA independently of the selected panel", () => {
-	const foreground = pair(":global(.header-panel-badge)", "color");
-	const background = pair(":global(.header-panel-badge)", "background");
+test("amber count labels meet AA independently of selected tab", () => {
+	const foreground = pair(".task-attention-count {", "color");
+	const background = pair(".task-attention-count {", "background");
 	for (let mode = 0; mode < 2; mode++) expect(contrast(foreground[mode]!, background[mode]!)).toBeGreaterThanOrEqual(4.5);
 });
 
-test("the chat opener is quiet and only the panel tabs have selected styling", () => {
+test("the opener and tabs share attention badges; selection uses text and an underline", () => {
 	const opener = source.slice(source.indexOf("{#snippet headerButton"), source.indexOf("{#snippet headerMenuRow"));
-	const tabs = source.slice(source.indexOf("{#snippet sidebarPanelTabs"), source.indexOf('<div class="flex h-full'));
 	expect(opener).toContain('class="chat-panel-toggle relative"');
 	expect(opener).toContain("aria-expanded={sidebarOpen}");
-	expect(tabs).toContain('class="header-panel-action project-panel-tab');
-	expect(tabs).toContain("aria-pressed={sidebarTab === tab}");
-	expect(css).not.toContain("outline: none");
+	expect(opener).toContain('class="task-attention-count');
+	expect(tabs).toContain('class="task-attention-count"');
+	expect(tabs).toContain('role="tablist"');
+	expect(tabs).toContain('role="tab"');
+	expect(tabs).toContain('aria-selected={selectedTab === tab}');
+	expect(tabs).toContain("border-bottom-color: var(--accent-2)");
+	expect(tabs).toContain("border-bottom-color: var(--chat-fg)");
+	expect(tabs).not.toContain("outline: none");
 });

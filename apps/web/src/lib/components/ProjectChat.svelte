@@ -8,15 +8,10 @@
 	import BellOffIcon from '@lucide/svelte/icons/bell-off';
 	import PanelsTopLeftIcon from '@lucide/svelte/icons/panels-top-left';
 	import GitCompareArrowsIcon from '@lucide/svelte/icons/git-compare-arrows';
-	import BookOpenIcon from '@lucide/svelte/icons/book-open';
 	import ProjectMuteMenu from '#lib/components/alerts/ProjectMuteMenu.svelte';
-	import LayersIcon from '@lucide/svelte/icons/layers';
 	import PanelRightIcon from '@lucide/svelte/icons/panel-right';
-	import ClipboardListIcon from '@lucide/svelte/icons/clipboard-list';
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
-	import PaperclipIcon from '@lucide/svelte/icons/paperclip';
 	import ProjectArtifactsPanel from '#lib/components/artifacts/ProjectArtifactsPanel.svelte';
-	import InfoIcon from '@lucide/svelte/icons/info';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import TerminalIcon from '@lucide/svelte/icons/terminal';
 	import { onMount, untrack, type Component } from 'svelte';
@@ -47,11 +42,11 @@
 	import ConnectionBadge from '#lib/components/ConnectionBadge.svelte';
 	import ContextPanel from '#lib/components/ContextPanel.svelte';
 	import BoardPanel from '#lib/components/BoardPanel.svelte';
-	import BookmarkIcon from '@lucide/svelte/icons/bookmark';
 	import AnswersPanel from '#lib/components/answers/AnswersPanel.svelte';
 	import { answerFromUrl, answersByReply, answersSupported } from '#lib/answers.js';
 	import type { ProjectAnswers } from '#lib/answers.svelte.js';
 	import type { Answer } from '@kemiri/protocol';
+	import ProjectPanelTabs from './ProjectPanelTabs.svelte';
 	import BackgroundPanel from '#lib/components/BackgroundPanel.svelte';
 	import ArtifactStrip from '#lib/components/artifacts/ArtifactStrip.svelte';
 	import ConversationSwitcher from './ConversationSwitcher.svelte';
@@ -105,7 +100,7 @@
 		type ChatSession,
 		type ProjectContext
 	} from '#lib/harness.svelte.js';
-	import { DEFAULT_SIDEBAR_TAB, SIDEBAR_DOCKED_QUERY, sidebarTabLabel, visibleSidebarTabs, type SidebarTab } from '#lib/sidebar.js';
+	import { DEFAULT_SIDEBAR_TAB, SIDEBAR_DOCKED_QUERY, visibleSidebarTabs, type SidebarTab } from '#lib/sidebar.js';
 	import { questionBadgeText, questionsWaitingLabel } from '#lib/board.js';
 	import type { ProjectBoard } from '#lib/board.svelte.js';
 	import { alerts } from '#lib/alerts.svelte.js';
@@ -226,7 +221,7 @@
 	let sidebarTab = $state<SidebarTab>(DEFAULT_SIDEBAR_TAB);
 	const dockedSidebar = new MediaQuery(SIDEBAR_DOCKED_QUERY);
 	let sidebarToggle = $state<HTMLElement | null>(null);
-	let sidebarNavigation = $state<HTMLElement>();
+	let panelTabs = $state<ReturnType<typeof ProjectPanelTabs>>();
 	let sidebarExpanded = $state(false);
 	let questionPin: ReturnType<typeof BoardQuestionPin> | undefined = $state();
 	const supportsAnswers = $derived(answersSupported(backend.features));
@@ -488,19 +483,12 @@
 		return error instanceof Error ? error.message : String(error);
 	}
 
-	const sidebarTabIcons: Record<SidebarTab, Component> = {
-		board: ClipboardListIcon,
-		answers: BookmarkIcon,
-		background: LayersIcon,
-		info: InfoIcon,
-		artifacts: PaperclipIcon,
-		memory: BookOpenIcon
-	};
 	const taskAttentionLabel = $derived(questionsWaiting > 0
 		? supportsAssignment ? `${questionsWaiting} need attention` : questionsWaitingLabel(questionsWaiting)
 		: undefined);
 	const taskAttentionBadge = $derived(questionBadgeText(questionsWaiting));
-	const sidebarLabels = $derived({ board: boardTabName, background: 'Background' });
+	const sidebarLabels = $derived({ board: boardTabName });
+	const workingJobs = $derived(threads?.loaded ? backgroundJobCounts(jobs).working : supportsCoordinators ? 0 : jobCounts.working);
 	const sidebarToggleName = $derived([
 		sidebarOpen ? 'Close project panel' : 'Open project panel',
 		!sidebarOpen ? taskAttentionLabel : undefined,
@@ -817,7 +805,7 @@
 		else {
 			selectSidebar(sidebarTab);
 			if (dockedSidebar.current) void afterRender().then(() => {
-				sidebarNavigation?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+				panelTabs?.focusSelected();
 			});
 		}
 	}
@@ -826,7 +814,7 @@
 		if (sidebarOpen && sidebarTab === target) return;
 		if (target !== 'answers' && answerId) returnToAnswersList();
 		// Keep an expanded panel expanded when switching tabs. Tasks also expand for Board and Graph.
-		sidebarExpanded = target === 'answers' || (sidebarOpen && sidebarExpanded) || (target === 'board' && supportsTasks && tasksView.mode !== 'list' && (tasksView.mode !== 'overview' || supportsOverview));
+		sidebarExpanded = (sidebarOpen && sidebarExpanded) || (target === 'board' && supportsTasks && tasksView.mode !== 'list' && (tasksView.mode !== 'overview' || supportsOverview));
 		sidebarTab = target;
 		sidebarOpen = true;
 	}
@@ -1044,7 +1032,7 @@
 			<action.icon class="size-4" />
 			{#if labelled}{action.label}{/if}
 			{#if !sidebarOpen && taskAttentionBadge}
-				<span class="header-panel-badge {labelled ? '' : 'absolute -top-0.5 -right-0.5'}" aria-hidden="true">{taskAttentionBadge}</span>
+				<span class="task-attention-count {labelled ? '' : 'absolute -top-0.5 -right-0.5'}" aria-hidden="true">{taskAttentionBadge}</span>
 			{/if}
 		</Button>
 	{:else if action.kind === 'apps'}
@@ -1070,28 +1058,10 @@
 	</Button>
 {/snippet}
 
-{#snippet sidebarPanelTabs()}
-	<nav bind:this={sidebarNavigation} aria-label="Project panel views"
-		class="-ml-1 flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overscroll-x-contain p-1 [scrollbar-width:none]">
-		{#each sidebarTabs as tab (tab)}
-			{@const TabIcon = sidebarTabIcons[tab]}
-			{@const label = sidebarTabLabel(tab, sidebarLabels)}
-			{@const details = tab === 'board' ? taskAttentionLabel : tab === 'answers' && answers?.unread ? 'Unread' : undefined}
-			{@const showCompactLabel = tab === 'board' || tab === 'answers' || tab === 'background'}
-			<Button variant="ghost" size="sm" class="header-panel-action project-panel-tab relative gap-1.5"
-				data-compact-label={showCompactLabel ? '' : undefined}
-				aria-pressed={sidebarTab === tab} aria-label={details ? `${label} (${details})` : label}
-				title={details ? `${label} (${details})` : label} onclick={() => selectSidebar(tab)}>
-				<span class="project-panel-tab-icon"><TabIcon class="size-4" /></span>
-				<span class="project-panel-tab-label">{label}</span>
-				{#if tab === 'board' && taskAttentionBadge}
-					<span class="header-panel-badge project-panel-task-badge absolute -top-0.5 right-0" aria-hidden="true">{taskAttentionBadge}</span>
-				{:else if tab === 'answers' && answers?.unread}
-					<span class="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-(--accent-2)" aria-hidden="true"></span>
-				{/if}
-			</Button>
-		{/each}
-	</nav>
+{#snippet sidebarPanelTabs(sheet: boolean, panelId: string)}
+	<ProjectPanelTabs bind:this={panelTabs} tabs={sidebarTabs} selectedTab={sidebarTab} labels={sidebarLabels}
+		{panelId} {sheet} taskBadge={taskAttentionBadge} {taskAttentionLabel} unreadAnswers={answers?.unread}
+		{workingJobs} onselect={selectSidebar} />
 {/snippet}
 
 <div class="flex h-full w-full overflow-hidden" bind:this={chatRoot}>
@@ -1536,59 +1506,9 @@
 		text-align: center;
 	}
 	.apps-count.pending { color: var(--chat-warning); }
-	:global(.project-panel-nav) { container: project-panel-nav / inline-size; }
-	:global(.project-panel-tab) { width: 2rem; padding-inline: 0; }
-	.project-panel-tab-label { display: none; }
-	@container project-panel-nav (width < 19rem) {
-		:global(.project-panel-tab) { width: 1.6875rem; }
-	}
-	@container project-panel-nav (width >= 19rem) and (width < 23rem) {
-		:global(.project-panel-tab[aria-pressed='true']) { width: auto; padding-inline: 0.625rem; }
-		:global(.project-panel-tab[aria-pressed='true']) .project-panel-tab-label { display: inline; }
-	}
-	@container project-panel-nav (width >= 23rem) and (width < 42rem) {
-		:global(.project-panel-tab) { width: 1.75rem; }
-		:global(.project-panel-tab[data-compact-label]) { width: auto; padding-inline: 0.3125rem; font-size: 0.8125rem; }
-		:global(.project-panel-tab[data-compact-label]) .project-panel-tab-label { display: inline; }
-		:global(.project-panel-tab[data-compact-label]) .project-panel-tab-icon { display: none; }
-		.project-panel-task-badge { position: static; }
-	}
-	@container project-panel-nav (width >= 42rem) {
-		:global(.project-panel-tab) { width: auto; padding-inline: 0.625rem; }
-		.project-panel-tab-label { display: inline; }
-		.project-panel-task-badge { position: static; }
-	}
 	:global(.header-panel-action) {
 		color: var(--chat-fg-muted);
 		border-radius: 999px;
-	}
-	:global(.header-panel-action[aria-pressed='true']) {
-		color: light-dark(#4338ca, #c7d2fe);
-		background: light-dark(#e0e7ff, #312e81);
-	}
-	:global(.header-panel-action[aria-pressed='true']:hover) {
-		background: light-dark(#c7d2fe, #3730a3);
-	}
-	:global(.header-panel-badge) {
-		min-width: 1rem;
-		border-radius: 999px;
-		padding-inline: 0.25rem;
-		text-align: center;
-		font-size: 0.625rem;
-		font-weight: 600;
-		color: light-dark(#ffffff, #0b0b14);
-		background: light-dark(#4f46e5, #818cf8);
-	}
-	:global([data-theme='neutral'] .header-panel-action[aria-pressed='true']) {
-		color: light-dark(#171717, #fafafa);
-		background: light-dark(#d4d4d4, #404040);
-	}
-	:global([data-theme='neutral'] .header-panel-action[aria-pressed='true']:hover) {
-		background: light-dark(#bfbfbf, #525252);
-	}
-	:global([data-theme='neutral'] .header-panel-badge) {
-		color: var(--primary-foreground);
-		background: var(--primary);
 	}
 </style>
 

@@ -46,7 +46,7 @@ export function isSidebarTab(value: unknown): value is SidebarTab {
 
 /**
  * The tabs a backend's features leave: no board, no Board; no context, no Info; no memory, no
- * Memory. Background lists main's threads, so only main's chat asks for it (`background`), and only with `threads`.
+ * Memory. Jobs lists main's threads, so only main's chat asks for it (`background`), and only with `threads`.
  */
 export function visibleSidebarTabs(
 	supports: (feature: HarnessFeature | string) => boolean,
@@ -70,7 +70,7 @@ export function resolveSidebarTab(preferred: SidebarTab, tabs: readonly SidebarT
 const SIDEBAR_TAB_LABELS: Record<SidebarTab, string> = {
 	board: "Board",
 	answers: "Answers",
-	background: "Background jobs",
+	background: "Jobs",
 	info: "Info",
 	artifacts: "Artifacts",
 	memory: "Memory",
