@@ -200,7 +200,7 @@ export class BackendConnection {
 		this.client = new HarnessClient({
 			url: backendWebSocketUrl(config.url),
 			clientName: "aiki-web",
-			clientFeatures: ["pull-review-notes", "pull-diffs", "pull-requests", "board-delta", "request-attention", "attention-later", "request-digest", "task-status-details", "task-steps", "task-live-watcher", "coordinator-messages", "apps", "usage-pause", "answers", "answers-work-and-tasks", "answers-bulk-read"],
+			clientFeatures: ["pull-review-notes", "pull-review-submit", "pull-diffs", "pull-requests", "board-delta", "request-attention", "attention-later", "request-digest", "task-status-details", "task-steps", "task-live-watcher", "coordinator-messages", "apps", "usage-pause", "answers", "answers-work-and-tasks", "answers-bulk-read"],
 			prepareHello: async () => {
 				this.#migrationRegistered = false;
 				try { return await this.#deviceAuth.prepare(); }

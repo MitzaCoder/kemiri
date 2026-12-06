@@ -97,6 +97,7 @@ import { RequestLog, type RequestLogOptions } from "./request-log.ts";
 import { LEGACY_REQUEST_LOG_FILE, REQUEST_LOG_FILE, RequestLogStore, type RequestCatalogPricing } from "./request-log-store.ts";
 import { ProjectManager } from "./runtime.ts";
 import { PullReviewNotesService } from "./pull-review-notes.ts";
+import { PullReviewSubmitService } from "./pull-review-submit.ts";
 import { PullReviewService } from "./pull-review.ts";
 import { PullRequestReader } from "./pull-requests.ts";
 import { GithubReviewReader, ScheduleEventPoller, ScheduleEventStore } from "./schedule-events.ts";
@@ -506,6 +507,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			(feature !== "terminal" || terminals !== undefined) &&
 			(feature !== "project-files" || projectFiles !== undefined) &&
 			(feature !== "pull-review-notes" || ["pull-diffs", "pull-requests"].every(required => (options.features ?? HARNESS_FEATURES).includes(required as typeof HARNESS_FEATURES[number]))) &&
+			(feature !== "pull-review-submit" || (options.features ?? HARNESS_FEATURES).includes("pull-diffs")) &&
 			(feature !== "pull-diffs" || (options.features ?? HARNESS_FEATURES).includes("pull-requests")) &&
 			(feature !== "files-quick-open" || (projectFiles !== undefined && (options.features ?? HARNESS_FEATURES).includes("project-files"))) &&
 			(feature !== "code-sources-facts" || (projectFiles !== undefined && ["project-files", "code-sources"].every(required => (options.features ?? HARNESS_FEATURES).includes(required)))) &&
@@ -906,7 +908,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	});
 	if (features.includes("pull-diffs")) manager.pullReview = new PullReviewService({ dataDir, links: id => manager.links(id),
 		...(options.githubReviews?.run ? { run: options.githubReviews.run } : {}), ...(options.githubReviews?.remote ? { remote: options.githubReviews.remote } : {}), ...(options.now ? { now: options.now } : {}) });
-	if (features.includes("pull-review-notes") && manager.pullReview) manager.pullReviewNotes = new PullReviewNotesService({ dataDir, reviews: manager.pullReview, models, modelForProject: async id => (await store.require(id)).workerModels[0] });
+	if (features.includes("pull-review-submit") && manager.pullReview) manager.pullReviewSubmit = new PullReviewSubmitService({ dataDir, reader: manager.pullReview, requireProject: id => store.require(id), ...(options.githubReviews?.run ? { run: options.githubReviews.run } : {}), ...(options.now ? { now: options.now } : {}) });
+	if (features.includes("pull-review-notes") && manager.pullReview) manager.pullReviewNotes = new PullReviewNotesService({ dataDir, reviews: manager.pullReview, models, modelForProject: async id => (await store.require(id)).workerModels[0], drafts: manager.pullReviewSubmit });
 	// The poll of GitHub for event schedules: it reads once for every project, and opens a project only to run a request.
 	const scheduleEvents = new ScheduleEventPoller({
 		store: schedules,
@@ -1476,6 +1479,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			scheduleScheduler.stop();
 			scheduleEvents.stop();
 			manager.pullRequests?.stop();
+			await manager.pullReviewSubmit?.stop();
 			maintenanceClock.stop();
 			usagePause?.stopBackgroundWaits();
 			await memoryMaintenance.stop().catch(() => undefined);

@@ -3817,6 +3817,212 @@ data class PullReviewRememberResponse(
 )
 
 @Serializable
+data class PullDraftAnchor(
+    val `path`: String,
+    val `side`: String,
+    val `startLine`: Long,
+    val `endLine`: Long,
+    val `quote`: String
+)
+
+@Serializable
+data class PullDraft(
+    val `revision`: Long,
+    val `account`: String,
+    val `version`: PullReviewVersion,
+    val `items`: List<PullDraftItem>,
+    val `summary`: String,
+    val `verdict`: String
+)
+
+@Serializable(with = PullDraftItemSerializer::class)
+sealed interface PullDraftItem { val `kind`: String }
+
+/** A PullDraftItem variant this build does not know, kept as it came. */
+data class UnknownPullDraftItem(override val raw: JsonObject) : PullDraftItem, UnknownVariant {
+    override val `kind`: String get() = raw["kind"]?.jsonPrimitive?.contentOrNull.orEmpty()
+}
+
+object PullDraftItemSerializer : UnionSerializer<PullDraftItem>("PullDraftItem", "kind", mapOf(
+    "line" to PullDraftItemLine.serializer(),
+    "reply" to PullDraftItemReply.serializer(),
+    "resolve" to PullDraftItemResolve.serializer(),
+), { it.`kind` }, ::UnknownPullDraftItem)
+
+@Serializable
+data class PullDraftItemLine(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "line",
+    val `id`: String,
+    val `anchor`: PullDraftAnchor,
+    val `body`: String,
+    val `suggestion`: String? = null
+) : PullDraftItem
+
+@Serializable
+data class PullDraftItemReply(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "reply",
+    val `id`: String,
+    val `threadId`: String,
+    val `body`: String
+) : PullDraftItem
+
+@Serializable
+data class PullDraftItemResolve(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "resolve",
+    val `id`: String,
+    val `threadId`: String,
+    val `resolved`: Boolean
+) : PullDraftItem
+
+@Serializable
+data class PullReviewPostItem(
+    val `id`: String,
+    val `kind`: String,
+    val `location`: String,
+    val `body`: String,
+    val `notice`: String? = null
+)
+
+@Serializable
+data class PullReviewPreview(
+    val `id`: String,
+    val `account`: String,
+    val `url`: String,
+    val `version`: PullReviewVersion,
+    val `revision`: Long,
+    val `verdict`: String,
+    val `summary`: String,
+    val `items`: List<PullReviewPostItem>,
+    val `createdAt`: String
+)
+
+@Serializable
+data class PullReviewSubmission(
+    val `id`: String,
+    val `preview`: PullReviewPreview,
+    val `state`: String,
+    val `undoUntil`: String,
+    val `message`: String,
+    val `url`: String? = null,
+    val `failedResolves`: List<String>? = null
+)
+
+@Serializable
+data class PullDraftState(
+    val `posting`: Boolean,
+    val `draft`: PullDraft,
+    val `submission`: PullReviewSubmission?
+)
+
+@Serializable
+data class PullPostingRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.posting",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `enabled`: Boolean? = null
+)
+
+@Serializable
+data class PullPostingResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.posting",
+    val `id`: String,
+    val `enabled`: Boolean
+)
+
+@Serializable
+data class PullDraftGetRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.draft",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `source`: PullReviewSource,
+    val `account`: String,
+    val `version`: PullReviewVersion
+)
+
+@Serializable
+data class PullDraftGetResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.draft",
+    val `id`: String,
+    val `state`: PullDraftState
+)
+
+@Serializable
+data class PullDraftSaveRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.save-draft",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `source`: PullReviewSource,
+    val `account`: String,
+    val `version`: PullReviewVersion,
+    val `expectedRevision`: Long,
+    val `items`: List<PullDraftItem>,
+    val `summary`: String,
+    val `verdict`: String
+)
+
+@Serializable
+data class PullDraftSaveResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.save-draft",
+    val `id`: String,
+    val `state`: PullDraftState
+)
+
+@Serializable
+data class PullPreviewRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.preview",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `source`: PullReviewSource,
+    val `account`: String,
+    val `version`: PullReviewVersion,
+    val `expectedRevision`: Long
+)
+
+@Serializable
+data class PullPreviewResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.preview",
+    val `id`: String,
+    val `preview`: PullReviewPreview
+)
+
+@Serializable
+data class PullSubmitRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.submit",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `source`: PullReviewSource,
+    val `account`: String,
+    val `version`: PullReviewVersion,
+    val `previewId`: String,
+    val `submissionId`: String
+)
+
+@Serializable
+data class PullSubmitResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.submit",
+    val `id`: String,
+    val `state`: PullDraftState
+)
+
+@Serializable
+data class PullCancelRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.cancel",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `source`: PullReviewSource,
+    val `account`: String,
+    val `version`: PullReviewVersion,
+    val `submissionId`: String
+)
+
+@Serializable
+data class PullCancelResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "pull-review.cancel",
+    val `id`: String,
+    val `state`: PullDraftState
+)
+
+@Serializable
 data class RefsDetailsRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "refs.details",
     val `id`: String = java.util.UUID.randomUUID().toString(),

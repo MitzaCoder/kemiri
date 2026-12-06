@@ -8,33 +8,7 @@ import { runHostCommand } from "../src/host-commands.ts";
 import { createSetup, TestClient } from "./support.ts";
 import { LEGACY_HARNESS_FEATURES, type PullReviewThread } from "@kemiri/protocol";
 
-const fixture = join(import.meta.dir, "fixtures", "pull-requests", "gh");
-async function syntheticRemote() {
-	const root = await mkdtemp(join(tmpdir(), "pull-review-fixture-"));
-	const work = join(root, "work"), remote = join(root, "remote.git"), data = join(root, "data");
-	await mkdir(work);
-	const git = (...args: string[]) => {
-		const result = Bun.spawnSync(["git", ...args], { cwd: work, env: { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Sample author", GIT_AUTHOR_EMAIL: "sample@example.test", GIT_COMMITTER_NAME: "Sample author", GIT_COMMITTER_EMAIL: "sample@example.test" } });
-		if (result.exitCode !== 0) throw new Error(`Synthetic Git failed: ${args[0]} ${result.stderr.toString()}`);
-		return result.stdout.toString().trim();
-	};
-	const commit = async (files: Record<string,string>, title: string) => { for (const [path,text] of Object.entries(files)) await writeFile(join(work,path),text); git("add","."); git("commit","-m",title); return git("rev-parse","HEAD"); };
-	git("init","-b","main");
-	const base = await commit({ "menu.ts": "const items = [];\nconst limit = 3;\n", "base.txt": "original\n" }, "Base");
-	git("checkout","-b","feature");
-	const head = await commit({ "menu.ts": "const items = ['cake'];\nconst limit = 3;\n", "notes.txt": "Read the menu\n" }, "Add allergen filter");
-	git("init","--bare",remote); git("push",remote,"main","feature");
-	async function detail(base: string, head: string) {
-		await writeFile(join(root,"pull-review.json"),JSON.stringify({ number:42,title:"Add allergen filter",bodyText:"Guests can filter their menu.",author:{login:"sample-reviewer"},state:"OPEN",reviewDecision:"REVIEW_REQUIRED",mergeable:"MERGEABLE",baseRefName:"main",headRefName:"feature",baseRefOid:base,headRefOid:head,
-			commits:{nodes:[{commit:{statusCheckRollup:{contexts:{nodes:[{__typename:"CheckRun",name:"Unit tests",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check"}]}}}}]},
-			reviewThreads:{pageInfo:{hasNextPage:false},nodes:[{id:"thread-open",path:"menu.ts",line:1,originalLine:1,diffSide:"RIGHT",isOutdated:false,isResolved:false,comments:{nodes:[{id:"comment-1",bodyText:"Should this include traces?",author:{login:"sample-reviewer"},createdAt:"2026-11-08T09:00:00Z",url:"https://github.com/example-org/bakery/pull/42",diffHunk:"@@ -1,2 +1,2 @@\n-const items = [];\n+const items = ['cake'];\n const limit = 3;"},{id:"reply-1",bodyText:"Yes, next revision.",author:{login:"sample-author"},createdAt:"2026-11-08T10:00:00Z",url:"https://github.com/example-org/bakery/pull/42"}]}},{id:"thread-old",path:"menu.ts",line:null,originalLine:2,diffSide:"RIGHT",isOutdated:true,isResolved:true,comments:{nodes:[{id:"comment-2",bodyText:"Keep the limit.",author:{login:"sample-reviewer"},createdAt:"2026-11-08T09:00:00Z",url:"https://github.com/example-org/bakery/pull/42",diffHunk:"@@ -1,2 +1,2 @@\n-const items = [];\n+const items = ['cake'];\n const limit = 3;"}]}}]}}));
-	}
-	await detail(base,head);
-	const run: typeof runHostCommand = (command,args,options) => { expect(command).toBe("gh");expect(options.timeoutMs).toBeGreaterThan(0);return runHostCommand(fixture,args,{...options,cwd:root}); };
-	return { root, work, remote, data, base, head, git, commit, detail, run, close:()=>rm(root,{recursive:true,force:true}) };
-}
-const links = async () => ({ jiraSite:null, jiraProjects:[], githubRepos:["example-org/bakery"] });
-const source = {kind:"pull" as const,ref:"https://github.com/example-org/bakery/pull/42"};
+import { syntheticRemote, links, source } from "./fixtures/pull-requests/remote.ts";
 
 test("private Git copy reads tracked files, pins reviewed commits, and excludes rebase-only changes", async () => {
 	const fixture = await syntheticRemote(); let now = Date.now();
@@ -98,7 +72,7 @@ test("explicit pre-read uses the first worker model, verifies quotes and keeps d
  try {
   const setup = await createSetup({ githubReviews: { run:fixture.run, remote:()=>fixture.remote }, now:()=>now });
   const client = await TestClient.open(setup.server);
-  await client.request({type:"hello",protocolVersion:1,client:{name:"fixture",features:["pull-requests","pull-diffs","pull-review-notes"]}});
+  await client.request({type:"hello",protocolVersion:1,client:{name:"fixture",features:["pull-requests","pull-diffs","pull-review-notes","pull-review-submit"]}});
   const added = await client.request({type:"projects.add",path:setup.projectDir}); if(added.type!=="projects.add") throw Error("No project");
   const projectId = added.project.id;
   await client.request({type:"projects.configure",projectId,links:await links(),workerModels:[{provider:"faux",modelId:"faux-1"}]});
@@ -122,6 +96,10 @@ test("explicit pre-read uses the first worker model, verifies quotes and keeps d
   const notes=ready.read!.notes;expect(notes).toHaveLength(2);
   await client.request({...target,action:"accept",noteId:notes[0]!.id});await client.request({...target,action:"dismiss",noteId:notes[1]!.id});
   expect((await get()).read?.notes.map(note=>note.status)).toEqual(["accepted","dismissed"]);
+  const privateDraft=await client.request({...target,type:"pull-review.draft"});
+  expect(privateDraft).toMatchObject({type:"pull-review.draft",state:{posting:false,draft:{revision:1,items:[{kind:"line",id:`agent-${notes[0]!.id}`,anchor:{path:"menu.ts",side:"after",startLine:1,endLine:1,quote:notes[0]!.quote},body:notes[0]!.comment}]}}});
+  await client.request({...target,action:"accept",noteId:notes[0]!.id});
+  expect(await client.request({...target,type:"pull-review.draft"})).toMatchObject({state:{draft:{revision:1,items:[{id:`agent-${notes[0]!.id}`}]}}});
   fixture.git("checkout","feature");const head=await fixture.commit({"menu.ts":"const items = ['bread'];\nconst limit = 3;\n"},"New push");fixture.git("push",fixture.remote,"feature");await fixture.detail(fixture.base,head);now+=30_001;
   expect((await get()).stale).toBe(true);expect((await client.request({...target,action:"accept",noteId:notes[0]!.id})).type).toBe("error");
   const refreshed=await client.request({type:"pull-review.get",projectId,source});if(refreshed.type!=="pull-review.get")throw Error("No refresh");

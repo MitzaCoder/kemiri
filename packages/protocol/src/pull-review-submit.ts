@@ -1,0 +1,52 @@
+import { Type, type Static } from "typebox";
+import { ProjectIdSchema, RequestIdSchema } from "./common.ts";
+import { PullReviewSourceSchema, PullReviewVersionSchema } from "./pull-review.ts";
+const Body = Type.String({ maxLength: 20_000 });
+const ItemId = Type.String({ minLength: 1, maxLength: 128 });
+const Side = Type.Union([Type.Literal("before"), Type.Literal("after")]);
+export const PullDraftAnchorSchema = Type.Object({ path: Type.String({ minLength: 1, maxLength: 4096 }), side: Side, startLine: Type.Integer({ minimum: 1 }), endLine: Type.Integer({ minimum: 1 }), quote: Body });
+export type PullDraftAnchor = Static<typeof PullDraftAnchorSchema>;
+export const PullDraftItemSchema = Type.Union([
+	Type.Object({ kind: Type.Literal("line"), id: ItemId, anchor: PullDraftAnchorSchema, body: Body, suggestion: Type.Optional(Body) }),
+	Type.Object({ kind: Type.Literal("reply"), id: ItemId, threadId: ItemId, body: Body }),
+	Type.Object({ kind: Type.Literal("resolve"), id: ItemId, threadId: ItemId, resolved: Type.Boolean() }),
+]);
+export type PullDraftItem = Static<typeof PullDraftItemSchema>;
+export const PullReviewVerdictSchema = Type.Union([Type.Literal("COMMENT"), Type.Literal("APPROVE"), Type.Literal("REQUEST_CHANGES")]);
+export type PullReviewVerdict = Static<typeof PullReviewVerdictSchema>;
+export const PullDraftSchema = Type.Object({ revision: Type.Integer({ minimum: 0 }), account: Type.String(), version: PullReviewVersionSchema, items: Type.Array(PullDraftItemSchema, { maxItems: 100 }), summary: Body, verdict: PullReviewVerdictSchema });
+export type PullDraft = Static<typeof PullDraftSchema>;
+export const PullReviewPostItemSchema = Type.Object({ id: ItemId, kind: Type.Union([Type.Literal("line"), Type.Literal("reply"), Type.Literal("resolve"), Type.Literal("summary")]), location: Type.String(), body: Type.String(), notice: Type.Optional(Type.String()) });
+export type PullReviewPostItem = Static<typeof PullReviewPostItemSchema>;
+export const PullReviewPreviewSchema = Type.Object({ id: ItemId, account: Type.String(), url: Type.String(), version: PullReviewVersionSchema, revision: Type.Integer({ minimum: 0 }), verdict: PullReviewVerdictSchema, summary: Type.String(), items: Type.Array(PullReviewPostItemSchema), createdAt: Type.String() });
+export type PullReviewPreview = Static<typeof PullReviewPreviewSchema>;
+export const PullReviewSubmissionSchema = Type.Object({ id: ItemId, preview: PullReviewPreviewSchema, state: Type.Union([Type.Literal("holding"), Type.Literal("publishing"), Type.Literal("cancelled"), Type.Literal("not-posted"), Type.Literal("uncertain"), Type.Literal("posted")]), undoUntil: Type.String(), message: Type.String(), url: Type.Optional(Type.String()), failedResolves: Type.Optional(Type.Array(ItemId)) });
+export type PullReviewSubmission = Static<typeof PullReviewSubmissionSchema>;
+export const PullDraftStateSchema = Type.Object({ posting: Type.Boolean(), draft: PullDraftSchema, submission: Type.Union([PullReviewSubmissionSchema, Type.Null()]) });
+export type PullDraftState = Static<typeof PullDraftStateSchema>;
+const project = { id: RequestIdSchema, projectId: ProjectIdSchema };
+const target = { ...project, source: PullReviewSourceSchema, account: Type.String(), version: PullReviewVersionSchema };
+export const PullPostingRequestSchema = Type.Object({ type: Type.Literal("pull-review.posting"), ...project, enabled: Type.Optional(Type.Boolean()) });
+export type PullPostingRequest = Static<typeof PullPostingRequestSchema>;
+export const PullPostingResponseSchema = Type.Object({ type: Type.Literal("pull-review.posting"), id: RequestIdSchema, enabled: Type.Boolean() });
+export type PullPostingResponse = Static<typeof PullPostingResponseSchema>;
+export const PullDraftGetRequestSchema = Type.Object({ type: Type.Literal("pull-review.draft"), ...target });
+export type PullDraftGetRequest = Static<typeof PullDraftGetRequestSchema>;
+export const PullDraftGetResponseSchema = Type.Object({ type: Type.Literal("pull-review.draft"), id: RequestIdSchema, state: PullDraftStateSchema });
+export type PullDraftGetResponse = Static<typeof PullDraftGetResponseSchema>;
+export const PullDraftSaveRequestSchema = Type.Object({ type: Type.Literal("pull-review.save-draft"), ...target, expectedRevision: Type.Integer({ minimum: 0 }), items: PullDraftSchema.properties.items, summary: Body, verdict: PullReviewVerdictSchema });
+export type PullDraftSaveRequest = Static<typeof PullDraftSaveRequestSchema>;
+export const PullDraftSaveResponseSchema = Type.Object({ type: Type.Literal("pull-review.save-draft"), id: RequestIdSchema, state: PullDraftStateSchema });
+export type PullDraftSaveResponse = Static<typeof PullDraftSaveResponseSchema>;
+export const PullPreviewRequestSchema = Type.Object({ type: Type.Literal("pull-review.preview"), ...target, expectedRevision: Type.Integer({ minimum: 0 }) });
+export type PullPreviewRequest = Static<typeof PullPreviewRequestSchema>;
+export const PullPreviewResponseSchema = Type.Object({ type: Type.Literal("pull-review.preview"), id: RequestIdSchema, preview: PullReviewPreviewSchema });
+export type PullPreviewResponse = Static<typeof PullPreviewResponseSchema>;
+export const PullSubmitRequestSchema = Type.Object({ type: Type.Literal("pull-review.submit"), ...target, previewId: ItemId, submissionId: ItemId });
+export type PullSubmitRequest = Static<typeof PullSubmitRequestSchema>;
+export const PullSubmitResponseSchema = Type.Object({ type: Type.Literal("pull-review.submit"), id: RequestIdSchema, state: PullDraftStateSchema });
+export type PullSubmitResponse = Static<typeof PullSubmitResponseSchema>;
+export const PullCancelRequestSchema = Type.Object({ type: Type.Literal("pull-review.cancel"), ...target, submissionId: ItemId });
+export type PullCancelRequest = Static<typeof PullCancelRequestSchema>;
+export const PullCancelResponseSchema = Type.Object({ type: Type.Literal("pull-review.cancel"), id: RequestIdSchema, state: PullDraftStateSchema });
+export type PullCancelResponse = Static<typeof PullCancelResponseSchema>;

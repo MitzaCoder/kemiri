@@ -5965,9 +5965,48 @@ note's exact quote and line are checked against the file actually read. Invalid 
 One run per project, pull request and account is in flight. Results and dispositions are stored privately by
 version in a mode-0600 record; new pushes make older results stale and prevent acceptance. A restarted backend
 marks incomplete jobs failed. Clients poll this record while the review is open. Accept and Dismiss are app
-requests, not model tools. Until stage 3 joins, Accept records a versioned private draft candidate; the single
-`acceptPullReviewNote` adapter is the insertion point for the shared draft transaction. No agent note posts to
+requests, not model tools. When the submit feature is enabled, Accept inserts a line comment into the shared private draft transaction. The
+`acceptPullReviewNote` adapter verifies the version and persists the draft before marking a note accepted. No agent note posts to
 GitHub. This is a changed-file pre-read, not a full repository agent checkout or side-chat job.
+
+### Private pull request drafts and submit (T577, Answer)
+
+`pull-review-submit` is an explicitly negotiated feature layered on `pull-diffs`. The app's Tickets and pull
+requests settings use `pull-review.posting` (project ID, optional enabled boolean). No setting file means off.
+The draft and posting setting are private atomic mode-0600 JSON files in a mode-0700 directory. The draft key
+includes the active account, canonical repository and pull number; posting permission is separate per project.
+`pull-review.draft` reads a draft and receipt; `pull-review.save-draft` replaces items, summary and verdict with an
+expected revision. Both identify project, PR, account and exact head/merge-base. A stale revision is refused; a
+stale-head draft stays private until discarded. `appendDraftItem` is the same revision- and anchor-checked seam
+for explicitly accepted agent notes. No agent tool can submit or enable posting. Existing authenticated app
+connections enforce device authorization, with local/auth-off operation following existing backend authority.
+
+Line/range drafts validate the quoted lines against the private Git source. A reply or resolution names a known
+thread. Drafts, suggestions and replies save only locally, including when posting is off. Clients display private
+line drafts differently from posted threads and share saved revisions through backend reads. A draft conflict is not
+silently merged. Drafting is on All changes; the earlier version remains readable in Since my review.
+
+`pull-review.preview` takes the draft revision and performs fresh read-only GitHub preflight. It verifies the account,
+head, current thread permissions and exact REST diff hunks. Suggestions on the new side in the diff are GitHub
+suggestion fences; other suggestions are plain proposed replacements. Outside-diff lines become quoted summary
+items, explicitly labelled in the preview. An existing pending GitHub review blocks submission rather than risking
+publishing unseen comments. The preview is stored privately and ties all payloads to the revision, project and head.
+It shows the account and computer, exact item text, verdict and resulting summary. A changed head must be read and
+a new draft written; this stage does not silently transfer an approval or draft to a newer SHA.
+
+`pull-review.submit` takes the preview ID and stable submission ID. The backend durably records a ten-second hold,
+without any GitHub mutation. `pull-review.cancel` takes submission ID and cancels a still-live hold. After the hold,
+the backend rechecks the project switch, device authorization, the exact account/head and previewed thread state.
+It uses one pending review pinned to that head, adds replies in the pending review, rechecks identity and head, then
+publishes exactly once with the selected Comment, Approve or Request changes verdict. Resolutions follow that
+publish using the same explicit submission. Draft text is sent through gh JSON stdin, not command arguments.
+A preparation failure deletes only a confirmed private pending review, retaining drafts. A lost publish response
+is uncertain until the recorded review ID is confirmed via a read; it cannot be blindly retried. A backend restart
+during the hold never resumes posting. Receipts and submission IDs survive restart, and failed resolutions remain
+private draft choices. The backend remembers the submitted head and refreshes the read snapshot on success.
+No live GitHub writes are used in tests; the opt-in synthetic gh fixture records every REST argument and GraphQL
+variable. Editing or deleting already-posted comments, offline device persistence, an existing pending review's
+import, and automatic draft relocation to a different head are not part of this submit path.
 
 ### Live task references in prose (T204)
 

@@ -18,13 +18,13 @@ export type CommandResult = {
 export type RunCommand = (
 	command: string,
 	args: readonly string[],
-	options: { cwd?: string; timeoutMs: number },
+	options: { cwd?: string; timeoutMs: number; stdin?: string },
 ) => Promise<CommandResult>;
 
 /** Runs without a shell, with prompts, colours and update checks off, so a tool never waits on a terminal. */
 export const runHostCommand: RunCommand = (command, args, options) =>
 	new Promise((resolve) => {
-		execFile(
+		const child = execFile(
 			command,
 			[...args],
 			{
@@ -48,4 +48,6 @@ export const runHostCommand: RunCommand = (command, args, options) =>
 				});
 			},
 		);
+		child.stdin?.on("error", () => {});
+		child.stdin?.end(options.stdin);
 	});

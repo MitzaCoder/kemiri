@@ -41,7 +41,7 @@ import io.github.mitzacoder.kemiri.protocol.PullReviewNotesResponse
 @Composable internal fun PullAgentNoteCard(note: PullAgentNote, busy: Boolean, action: (String) -> Unit) {
     Card(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(if (note.status == "accepted") "Draft candidate · not posted" else "Agent note · private", style = MaterialTheme.typography.titleSmall)
+            Text(if (note.status == "accepted") "Accepted into private draft" else "Agent note · private", style = MaterialTheme.typography.titleSmall)
             Text(note.comment)
             if (note.status == "open") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { action("accept") }, enabled = !busy) { Text("Accept") }

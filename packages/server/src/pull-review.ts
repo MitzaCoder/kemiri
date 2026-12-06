@@ -111,9 +111,9 @@ export class PullReviewService {
 		void job.finally(() => { if (this.#queues.get(repoDir) === job) this.#queues.delete(repoDir); }).catch(() => undefined);
 		return job;
 	}
-	async get(projectId: string, ref: string): Promise<PullReviewSnapshot> {
+	async get(projectId: string, ref: string, fresh = false): Promise<PullReviewSnapshot> {
 		const target = await this.#target(projectId, ref), cached = this.#cache.get(target.key);
-		if (cached && this.#now() < cached.expires) return cached.review;
+		if (!fresh && cached && this.#now() < cached.expires) return cached.review;
 		const reading = this.#reads.get(target.key); if (reading) return reading;
 		const repoDir = join(this.options.dataDir, "pull-reviews", hashOf(target.repo.toLowerCase()));
 		const work = this.#serial(repoDir, async () => {

@@ -12,12 +12,12 @@
 	import { codeLanguageForPath } from './languages.js';
 	import { loadCodeLanguage } from './language-extensions.js';
 	import { readonlyCodeExtensions } from './readonly-editor.js';
-	import type { PullReviewThreadPlacement, PullAgentNote } from '@kemiri/protocol';
+	import type { PullReviewThreadPlacement, PullDraftAnchor, PullDraftItem, PullAgentNote } from '@kemiri/protocol';
 	import { drawPullThreads, pullThreadExtensions } from './pull-thread-editor.js';
 	import { comparisonState, type ComparisonText } from './artifact-comparison.js';
 
-	let { before, after, path, beforeLabel, afterLabel, layout, lineReview, pullThreads, pullAgentNotes, onAgentNote, phoneHeader = false, phoneActions = $bindable([]) }: {
-		phoneHeader?: boolean; phoneActions?: CodeViewAction[]; before: ComparisonText; after: ComparisonText; path: string; beforeLabel: string; afterLabel: string; layout?: 'unified' | 'split'; lineReview?: LineReviewTarget; pullThreads?: PullReviewThreadPlacement[]; pullAgentNotes?: PullAgentNote[]; onAgentNote?: (id: string, action: "accept" | "dismiss") => void;
+	let { before, after, path, beforeLabel, afterLabel, layout, lineReview, pullThreads, pullDrafts, pullAgentNotes, onAgentNote, onPullAnchor, onPullReply, phoneHeader = false, phoneActions = $bindable([]) }: {
+		phoneHeader?: boolean; phoneActions?: CodeViewAction[]; before: ComparisonText; after: ComparisonText; path: string; beforeLabel: string; afterLabel: string; layout?: 'unified' | 'split'; lineReview?: LineReviewTarget; pullThreads?: PullReviewThreadPlacement[]; pullDrafts?:PullDraftItem[]; pullAgentNotes?:PullAgentNote[];onAgentNote?:(id:string,action:"accept"|"dismiss")=>void; onPullAnchor?:(anchor:PullDraftAnchor)=>void; onPullReply?:(threadId:string)=>void;
 	} = $props();
 	const wide = new MediaQuery('(min-width: 768px)');
 	let preferSplit = $state(false);
@@ -68,7 +68,7 @@
 
 	$effect(() => {
 		const parent = host, oldText = before.content, newText = after.content, showSplit = split;
-		const oldLabel = beforeLabel, newLabel = afterLabel, language = codeLanguageForPath(path), target = lineReview, threads = pullThreads, notes = pullAgentNotes, onNote = onAgentNote;
+		const oldLabel = beforeLabel, newLabel = afterLabel, language = codeLanguageForPath(path), target = lineReview, threads = pullThreads, drafts=pullDrafts,notes=pullAgentNotes,onNote=onAgentNote;
 		if (!parent) return;
 		let disposed = false;
 		let destroy: (() => void) | undefined;
@@ -77,21 +77,21 @@
 		failed = false;
 		void loadCodeLanguage(language).then(extension => {
 			if (disposed) return;
-			const extensions = (label: string, side: CodeSide) => readonlyCodeExtensions(label, extension, [wrapExtension.of(untrack(() => !phoneHeader || !phone.current || wrap) ? EditorView.lineWrapping : []), accessibleCollapse,
+			const extensions = (label: string, side: 'before' | 'after') => readonlyCodeExtensions(label, extension, [wrapExtension.of(untrack(() => !phoneHeader || !phone.current || wrap) ? EditorView.lineWrapping : []), accessibleCollapse,
 				keymap.of([{ key: 'Alt-ArrowDown', run: goToNextChunk }, { key: 'Alt-ArrowUp', run: goToPreviousChunk }]),
-				...(threads ? pullThreadExtensions : []),
-				...(target ? [lineReviewExtensions(target, side, !showSplit)] : [])], target ? reviewLineNumbers(target, side) : undefined);
+				...(threads||drafts||notes ? pullThreadExtensions : []),
+				...(target ? [lineReviewExtensions(target, side, !showSplit)] : [])], target ? reviewLineNumbers(target, side) : onPullAnchor ? {domEventHandlers:{click(view,line){const at=view.state.doc.lineAt(line.from);onPullAnchor?.({path,side,startLine:at.number,endLine:at.number,quote:at.text});return true;}}} : undefined);
 			if (showSplit) {
 				const merge = new MergeView({ parent,
 					a: { doc: oldText, extensions: extensions(oldLabel, 'before') }, b: { doc: newText, extensions: extensions(newLabel, 'after') },
-					diffConfig, collapseUnchanged: (threads?.some(row=>row.line!==null) || notes?.length) ? undefined : collapseUnchanged, gutter: true });
+					diffConfig, collapseUnchanged: threads?.some(row=>row.line!==null)||drafts?.length||notes?.length ? undefined : collapseUnchanged, gutter: true });
 				editor = merge.b;
 				beforeEditor = merge.a;
 				destroy = () => merge.destroy();
 			} else {
 				const view = new EditorView({ parent, state: EditorState.create({ doc: newText, extensions: [
 					extensions(`${oldLabel} to ${newLabel}, unified changes`, 'after'),
-					unifiedMergeView({ original: oldText, diffConfig, collapseUnchanged: (threads?.some(row=>row.line!==null) || notes?.length) ? undefined : collapseUnchanged, mergeControls: false, gutter: true }),
+					unifiedMergeView({ original: oldText, diffConfig, collapseUnchanged: threads?.some(row=>row.line!==null)||drafts?.length||notes?.length ? undefined : collapseUnchanged, mergeControls: false, gutter: true }),
 				] }) });
 				editor = view;
 				destroy = () => view.destroy();
@@ -101,7 +101,7 @@
 				target.session.reconcile(target.source, path, 'before', target.disabledSides?.includes('before') ? undefined : Text.of(oldText.split(/\r\n?|\n/)), target.previousPath, target.sideHashes?.before);
 				target.session.reconcile(target.source, path, 'after', target.disabledSides?.includes('after') ? undefined : editor.state.doc, target.previousPath, target.sideHashes?.after);
 			}
-			if (threads) { drawPullThreads(editor, threads, 'after', !showSplit, notes, onNote); if (beforeEditor) drawPullThreads(beforeEditor, threads, 'before', false, notes, onNote); }
+			if (threads||drafts||notes) { drawPullThreads(editor, threads??[], 'after', !showSplit,onPullReply,drafts,notes,onNote); if (beforeEditor) drawPullThreads(beforeEditor, threads??[], 'before', false,onPullReply,drafts,notes,onNote); }
 			count = chunks.length;
 			precise = chunks.every(chunk => chunk.precise);
 			ready = true;

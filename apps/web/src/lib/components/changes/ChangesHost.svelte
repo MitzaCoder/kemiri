@@ -37,7 +37,7 @@
 {#if pullRef && !filesShown}
 	{#await import('./ProjectChanges.svelte') then { default: ProjectChanges }}
 		{#key `${backend.id}:${projectId}:${pullRef}`}
-			<ProjectChanges backendId={backend.id} client={backend.client} {projectId} source={{kind:'pull',ref:pullRef}} agentNotesSupported={backend.features?.includes("pull-review-notes")} onclose={()=>{const url=new URL(page.url.href);url.searchParams.delete('pull');url.searchParams.delete('pullReview');void goto(url.pathname+url.search+url.hash,{replace:true,reset:false,persistState:true,state:page.state});}}/>
+			<ProjectChanges backendId={backend.id} client={backend.client} {projectId} source={{kind:'pull',ref:pullRef}} agentNotesSupported={backend.features?.includes("pull-review-notes")} pullSubmit={backend.features?.includes("pull-review-submit")} backendName={backend.name} onclose={()=>{const url=new URL(page.url.href);url.searchParams.delete('pull');url.searchParams.delete('pullReview');void goto(url.pathname+url.search+url.hash,{replace:true,reset:false,persistState:true,state:page.state});}}/>
 		{/key}
 	{/await}
 {:else if start && !filesShown}

@@ -9,6 +9,7 @@ import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import { runMemoryAgent } from "./memory-agent.ts";
 import { ServerError } from "./errors.ts";
 import { isSensitiveCodePath } from "./project-files.ts";
+import type { PullReviewSubmitService } from "./pull-review-submit.ts";
 import type { PullReviewService } from "./pull-review.ts";
 import { isWorkerOnlyModel } from "./official-agents/provider.ts";
 
@@ -21,7 +22,7 @@ const sameVersion = (a: PullAgentRead["version"], b: PullAgentRead["version"]) =
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 const protectedPath = (path: string) => path.split("/").some(isSensitiveCodePath);
 
-export type PullReviewNotesOptions = { dataDir: string; reviews: PullReviewService; models: Models; modelForProject: (projectId: string) => Promise<WorkerModel | undefined> };
+export type PullReviewNotesOptions = { dataDir: string; reviews: PullReviewService; models: Models; modelForProject: (projectId: string) => Promise<WorkerModel | undefined>; drafts?: PullReviewSubmitService | undefined };
 
 /** An internal background model job, not a shell-enabled worker. Only the explicit read tool is exposed. */
 export class PullReviewNotesService {
@@ -65,7 +66,7 @@ export class PullReviewNotesService {
    const note = read.notes.find(note => note.id === input.noteId);
    if (!note) throw new ServerError("not_found", "No such private note");
    if (note.status === "open") {
-    if (input.action === "accept") await acceptPullReviewNote(note);
+    if (input.action === "accept") await acceptPullReviewNote(note, input, this.options.drafts);
     else note.status = "dismissed";
     await save();
    }
@@ -110,9 +111,14 @@ export class PullReviewNotesService {
  }
 }
 
-/** Stage 3 integration adapter: accepted notes are private draft candidates, persisted with their exact version.
- * Replace this body with the shared draft insertion transaction when the draft service lands.
- * No GitHub operation belongs here. */
-async function acceptPullReviewNote(note: PullAgentNote) {
+/** Persist the accepted note through the shared draft transaction before recording its disposition.
+ * A deterministic item ID makes a repeated acceptance safe after a crash between the two writes. */
+async function acceptPullReviewNote(note: PullAgentNote, target: PullReviewNotesRequest, drafts: PullReviewSubmitService | undefined) {
+ if (!drafts) throw new ServerError("bad_request", "Private review drafts are not enabled on this backend.");
+ const existing = await drafts.get(target);
+ const item = { kind: "line" as const, id: `agent-${note.id}`, anchor: {path:note.path,side:note.side,startLine:note.line,endLine:note.line,quote:note.quote},body:note.comment };
+ const prior = existing.draft.items.find(row=>row.id===item.id);
+ if (prior && JSON.stringify(prior)!==JSON.stringify(item)) throw new ServerError("bad_request", "The accepted draft item already exists with different content.");
+ if (!prior) await drafts.appendDraftItem({...target,expectedRevision:existing.draft.revision,item});
  note.status = "accepted";
 }

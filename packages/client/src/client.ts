@@ -1115,6 +1115,24 @@ export class HarnessClient {
 	async pullReviewNotes(input: Omit<import("@kemiri/protocol").PullReviewNotesRequest, "type" | "id">): Promise<import("@kemiri/protocol").PullReviewNotesResponse> {
 		return this.#call<import("@kemiri/protocol").PullReviewNotesResponse>({ type: "pull-review.notes", ...input });
 	}
+	async pullPosting(input: Omit<import("@kemiri/protocol").PullPostingRequest, "type" | "id">): Promise<import("@kemiri/protocol").PullPostingResponse["enabled"]> {
+		return (await this.#call<import("@kemiri/protocol").PullPostingResponse>({type:"pull-review.posting",...input})).enabled;
+	}
+	async readPullDraft(input: Omit<import("@kemiri/protocol").PullDraftGetRequest, "type" | "id">): Promise<import("@kemiri/protocol").PullDraftGetResponse["state"]> {
+		return (await this.#call<import("@kemiri/protocol").PullDraftGetResponse>({type:"pull-review.draft",...input})).state;
+	}
+	async savePullDraft(input: Omit<import("@kemiri/protocol").PullDraftSaveRequest, "type" | "id">): Promise<import("@kemiri/protocol").PullDraftSaveResponse["state"]> {
+		return (await this.#call<import("@kemiri/protocol").PullDraftSaveResponse>({type:"pull-review.save-draft",...input})).state;
+	}
+	async previewPullReview(input: Omit<import("@kemiri/protocol").PullPreviewRequest, "type" | "id">): Promise<import("@kemiri/protocol").PullPreviewResponse["preview"]> {
+		return (await this.#call<import("@kemiri/protocol").PullPreviewResponse>({type:"pull-review.preview",...input})).preview;
+	}
+	async submitPullReview(input: Omit<import("@kemiri/protocol").PullSubmitRequest, "type" | "id">): Promise<import("@kemiri/protocol").PullSubmitResponse["state"]> {
+		return (await this.#call<import("@kemiri/protocol").PullSubmitResponse>({type:"pull-review.submit",...input})).state;
+	}
+	async cancelPullReview(input: Omit<import("@kemiri/protocol").PullCancelRequest, "type" | "id">): Promise<import("@kemiri/protocol").PullCancelResponse["state"]> {
+		return (await this.#call<import("@kemiri/protocol").PullCancelResponse>({type:"pull-review.cancel",...input})).state;
+	}
 	async readPullReview(projectId: string, ref: string): Promise<import("@kemiri/protocol").PullReviewSnapshot> {
 		return (await this.#call<import("@kemiri/protocol").PullReviewGetResponse>({ type: "pull-review.get", projectId, source: { kind: "pull", ref } })).review;
 	}

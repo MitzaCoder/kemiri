@@ -1083,6 +1083,7 @@ export class ProjectManager {
 	pullRequests?: import("./pull-requests.ts").PullRequestReader;
 	pullReview?: import("./pull-review.ts").PullReviewService;
 	pullReviewNotes?: import("./pull-review-notes.ts").PullReviewNotesService;
+	pullReviewSubmit?: import("./pull-review-submit.ts").PullReviewSubmitService;
 
 	/** An event schedule's request is new: open the project and start its run. Throws when the project cannot open. */
 	async fireScheduleEvent(

@@ -145,6 +145,8 @@ export * from "./projects.ts";
 export * from "./refs.ts";
 export * from "./pull-requests.ts";
 export * from "./pull-review.ts";
+export * from "./pull-review-submit.ts";
+import { PullDraftAnchorSchema, PullDraftItemSchema, PullReviewVerdictSchema, PullDraftSchema, PullReviewPostItemSchema, PullReviewPreviewSchema, PullReviewSubmissionSchema, PullDraftStateSchema, PullPostingRequestSchema, PullPostingResponseSchema, PullDraftGetRequestSchema, PullDraftGetResponseSchema, PullDraftSaveRequestSchema, PullDraftSaveResponseSchema, PullPreviewRequestSchema, PullPreviewResponseSchema, PullSubmitRequestSchema, PullSubmitResponseSchema, PullCancelRequestSchema, PullCancelResponseSchema } from "./pull-review-submit.ts";
 import { PullAgentNoteSchema, PullAgentRiskSchema, PullAgentReadSchema, PullReviewNotesRequestSchema, PullReviewNotesResponseSchema, PullReviewSourceSchema, PullReviewCommentSchema, PullReviewThreadSchema, PullReviewThreadPlacementSchema, PullReviewVersionSchema, PullReviewViewedSchema, PullReviewFileSchema, PullReviewSnapshotSchema, PullReviewGetRequestSchema, PullReviewGetResponseSchema, PullReviewReadFileRequestSchema, PullReviewReadFileResponseSchema, PullReviewSetViewedRequestSchema, PullReviewSetViewedResponseSchema, PullReviewRememberRequestSchema, PullReviewRememberResponseSchema } from "./pull-review.ts";
 import { PullRequestRowSchema, PullRequestCatalogueSchema, PullRequestsListRequestSchema, PullRequestsListResponseSchema, PullRequestsChangedEventSchema, PullRequestsLaterRequestSchema, PullRequestsLaterResponseSchema } from "./pull-requests.ts";
 export * from "./terminal.ts";
@@ -1108,6 +1110,7 @@ export const ClientMessageSchema = Type.Union([
 	PullRequestsListRequestSchema,
 	PullRequestsLaterRequestSchema,
 	PullReviewNotesRequestSchema, PullReviewGetRequestSchema, PullReviewReadFileRequestSchema, PullReviewSetViewedRequestSchema, PullReviewRememberRequestSchema,
+	PullPostingRequestSchema, PullDraftGetRequestSchema, PullDraftSaveRequestSchema, PullPreviewRequestSchema, PullSubmitRequestSchema, PullCancelRequestSchema,
 	ProjectsStorageRequestSchema,
 	ProjectsStorageCleanRequestSchema,
 	AppsListRequestSchema,
@@ -1285,6 +1288,7 @@ export const ResponseSchema = Type.Union([
 	PullRequestsListResponseSchema,
 	PullRequestsLaterResponseSchema,
 	PullReviewNotesResponseSchema, PullReviewGetResponseSchema, PullReviewReadFileResponseSchema, PullReviewSetViewedResponseSchema, PullReviewRememberResponseSchema,
+	PullPostingResponseSchema, PullDraftGetResponseSchema, PullDraftSaveResponseSchema, PullPreviewResponseSchema, PullSubmitResponseSchema, PullCancelResponseSchema,
 	ProjectsStorageResponseSchema,
 	ProjectsStorageCleanResponseSchema,
 	AppsListResponseSchema,
@@ -1764,6 +1768,26 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	PullReviewReadFileRequest: PullReviewReadFileRequestSchema, PullReviewReadFileResponse: PullReviewReadFileResponseSchema,
 	PullReviewSetViewedRequest: PullReviewSetViewedRequestSchema, PullReviewSetViewedResponse: PullReviewSetViewedResponseSchema,
 	PullReviewRememberRequest: PullReviewRememberRequestSchema, PullReviewRememberResponse: PullReviewRememberResponseSchema,
+	PullDraftAnchor: PullDraftAnchorSchema,
+	PullDraftItem: PullDraftItemSchema,
+	PullReviewVerdict: PullReviewVerdictSchema,
+	PullDraft: PullDraftSchema,
+	PullReviewPostItem: PullReviewPostItemSchema,
+	PullReviewPreview: PullReviewPreviewSchema,
+	PullReviewSubmission: PullReviewSubmissionSchema,
+	PullDraftState: PullDraftStateSchema,
+	PullPostingRequest: PullPostingRequestSchema,
+	PullPostingResponse: PullPostingResponseSchema,
+	PullDraftGetRequest: PullDraftGetRequestSchema,
+	PullDraftGetResponse: PullDraftGetResponseSchema,
+	PullDraftSaveRequest: PullDraftSaveRequestSchema,
+	PullDraftSaveResponse: PullDraftSaveResponseSchema,
+	PullPreviewRequest: PullPreviewRequestSchema,
+	PullPreviewResponse: PullPreviewResponseSchema,
+	PullSubmitRequest: PullSubmitRequestSchema,
+	PullSubmitResponse: PullSubmitResponseSchema,
+	PullCancelRequest: PullCancelRequestSchema,
+	PullCancelResponse: PullCancelResponseSchema,
 	RefDetails: RefDetailsSchema,
 	RefsDetailsRequest: RefsDetailsRequestSchema,
 	RefsDetailsResponse: RefsDetailsResponseSchema,

@@ -1,8 +1,46 @@
 #!/usr/bin/env bun
 // Synthetic, read-only fixture: refuse anything other than list GraphQL searches.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 const config = existsSync('pull-fixture.json') ? JSON.parse(readFileSync('pull-fixture.json', 'utf8')) : {};
 if (process.argv.includes('user/teams')) { console.log('example-org/frontend'); process.exit(0); }
+// The write simulator is disabled unless this explicitly synthetic fixture owns a submit file.
+if (existsSync('pull-submit-fixture.json') && process.argv[2] === 'api') {
+    const submit = JSON.parse(readFileSync('pull-submit-fixture.json','utf8'));
+    const detail = JSON.parse(readFileSync('pull-review.json','utf8'));
+    const result = data => console.log(JSON.stringify({data}));
+    const account = config.account ?? 'sample-account';
+    if (process.argv[3] === '--method' && process.argv[4] === 'GET') {
+        const args = process.argv.slice(2);
+        appendFileSync('pull-submit-calls.jsonl',JSON.stringify({kind:'rest',args})+'\n');
+        if (args.join(' ') !== 'api --method GET repos/example-org/bakery/pulls/42/files?per_page=100 --paginate --slurp') process.exit(1);
+        console.log(JSON.stringify([[{filename:'menu.ts',patch:"@@ -1,2 +1,2 @@\n-const items = [];\n+const items = ['cake'];\n const limit = 3;"},{filename:'notes.txt',patch:'@@ -0,0 +1 @@\n+Read the menu'}]]));
+        process.exit(0);
+    }
+    if (process.argv[3] === 'graphql' && process.argv.slice(4).join(' ') === '--input -') {
+        const request = JSON.parse(await Bun.stdin.text());
+        const {query,variables} = request;
+        appendFileSync('pull-submit-calls.jsonl',JSON.stringify({kind:'graphql',query,variables})+'\n');
+        const save = () => writeFileSync('pull-submit-fixture.json',JSON.stringify(submit));
+        if (query.startsWith('query($owner:')) {
+            if (variables.owner !== 'example-org' || variables.name !== 'bakery' || variables.number!==42) process.exit(1);
+            result({viewer:{login:account},repository:{nameWithOwner:'example-org/bakery',pullRequest:{id:'PR_sample',number:42,headRefOid:submit.headOverride??detail.headRefOid,baseRefOid:detail.baseRefOid,state:'OPEN',author:{login:'sample-author'},reviews:{pageInfo:{hasNextPage:false},nodes:submit.pending?[{id:'review-sample',author:{login:account}}]:[]},reviewThreads:{pageInfo:{hasNextPage:false},nodes:detail.reviewThreads.nodes.map(thread=>({id:thread.id,path:thread.path,isResolved:submit.resolved?.[thread.id]??thread.isResolved,viewerCanResolve:true,viewerCanUnresolve:true,comments:{pageInfo:{hasNextPage:false},nodes:thread.comments.nodes.map(c=>({id:c.id,bodyText:c.bodyText,author:c.author,updatedAt:c.createdAt}))}}))}}}});
+        } else if (query.startsWith('query($id:')) {
+            result({viewer:{login:account},node:submit.posted?{id:'review-sample',state:submit.posted,url:'https://github.com/example-org/bakery/pull/42#pullrequestreview-sample',commit:{oid:detail.headRefOid},pullRequest:{id:'PR_sample'}}:submit.pending?{id:'review-sample',state:'PENDING',commit:{oid:detail.headRefOid},pullRequest:{id:'PR_sample'}}:null});
+        } else if (query.includes('addPullRequestReview(input:')) {
+            if(submit.pending||submit.failAt==='add') process.exit(1);
+            submit.pending=true;save();result({addPullRequestReview:{pullRequestReview:{id:'review-sample',state:'PENDING',url:'https://github.com/example-org/bakery/pull/42'}}});
+        } else if (query.includes('addPullRequestReviewComment(input:')) {
+            if(!submit.pending||submit.failAt==='reply')process.exit(1);result({addPullRequestReviewComment:{comment:{id:'reply-new',url:'https://github.com/example-org/bakery/pull/42'}}});
+        } else if (query.includes('submitPullRequestReview(input:')) {
+            if(!submit.pending)process.exit(1);submit.pending=false;submit.posted=variables.input.event==='APPROVE'?'APPROVED':variables.input.event==='REQUEST_CHANGES'?'CHANGES_REQUESTED':'COMMENTED';save();if(submit.failAt==='publish-response')process.exit(1);result({submitPullRequestReview:{pullRequestReview:{id:'review-sample',state:submit.posted,url:'https://github.com/example-org/bakery/pull/42#pullrequestreview-sample'}}});
+        } else if (query.includes('deletePullRequestReview(input:')) {
+            if(!submit.pending)process.exit(1);submit.pending=false;save();result({deletePullRequestReview:{pullRequestReview:{id:'review-sample',state:'PENDING'}}});
+        } else if (query.includes('resolveReviewThread(input:')||query.includes('unresolveReviewThread(input:')) {
+            if(!submit.posted||submit.failAt==='resolve')process.exit(1);const resolved=!query.includes('unresolveReviewThread');submit.resolved={...submit.resolved,[variables.input.threadId]:resolved};save();result({[resolved?'resolveReviewThread':'unresolveReviewThread']:{thread:{id:variables.input.threadId,isResolved:resolved}}});
+        } else process.exit(1);
+        process.exit(0);
+    }
+}
 const query = process.argv.find(arg => arg.startsWith('query=')) ?? '';
 if (query.startsWith('query=query($owner:') && process.argv[2] === 'api' && process.argv[3] === 'graphql' && !query.includes('mutation')) {
     const detail = existsSync('pull-review.json') ? JSON.parse(readFileSync('pull-review.json', 'utf8')) : null;

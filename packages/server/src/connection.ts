@@ -271,6 +271,7 @@ export class ClientConnection {
 	#clientSupportsPullRequests = false;
 	#clientSupportsPullDiffs = false;
 	#clientSupportsPullReviewNotes = false;
+	#clientSupportsPullSubmit = false;
 	#stopPullRequests?: () => void;
 	readonly #requestLog: RequestLog | undefined;
 	readonly #artifactUrls: { signer: ArtifactUrlSigner; origin: string } | undefined;
@@ -1000,6 +1001,25 @@ export class ClientConnection {
 				case "pull-review.notes": {
 					if (!this.#clientSupportsPullReviewNotes || !this.#manager.pullReviewNotes) return this.#unknownRequest(request);
 					this.#respond({type: request.type, id: request.id, ...await this.#manager.pullReviewNotes.request(request)});
+					return;
+				}
+				case "pull-review.posting":
+				case "pull-review.draft":
+				case "pull-review.save-draft":
+				case "pull-review.preview":
+				case "pull-review.submit":
+				case "pull-review.cancel": {
+					const service = this.#manager.pullReviewSubmit;
+					if (!this.#clientSupportsPullSubmit || !service) return this.#unknownRequest(request);
+					const auth = this.#deviceAuth;
+					const authorized = () => { if (!auth || auth.store.mode === "off" || auth.localOwner) return true; if (!auth.identity) return false; try { auth.store.check(auth.identity); return true; } catch { return false; } };
+					if (!authorized()) throw new DeviceAuthError("auth_required");
+					if (request.type === "pull-review.posting") this.#respond({type:request.type,id:request.id,enabled:await service.posting(request.projectId,request.enabled)});
+					else if (request.type === "pull-review.preview") this.#respond({type:request.type,id:request.id,preview:await service.preview(request)});
+					else if (request.type === "pull-review.draft") this.#respond({type:request.type,id:request.id,state:await service.get(request)});
+					else if (request.type === "pull-review.save-draft") this.#respond({type:request.type,id:request.id,state:await service.save(request)});
+					else if (request.type === "pull-review.submit") this.#respond({type:request.type,id:request.id,state:await service.submit(request,auth?.identity?.sessionId ?? "local-app",authorized)});
+					else this.#respond({type:request.type,id:request.id,state:await service.cancel(request)});
 					return;
 				}
 				case "pull-review.get":
@@ -2082,6 +2102,7 @@ export class ClientConnection {
 		this.#clientSupportsTaskSteps = this.#features.includes("task-steps") && request.client?.features?.includes("task-steps") === true;
 		this.#clientSupportsApps = this.#features.includes("apps") && request.client?.features?.includes("apps") === true;
 		this.#clientSupportsInAppAlerts = this.#features.includes("in-app-alerts") && request.client?.features?.includes("in-app-alerts") === true;
+		this.#clientSupportsPullSubmit = this.#features.includes("pull-review-submit") && request.client?.features?.includes("pull-review-submit") === true && request.client?.features?.includes("pull-diffs") === true;
 		this.#clientSupportsPullDiffs = this.#features.includes("pull-diffs") && request.client?.features?.includes("pull-diffs") === true;
 		this.#clientSupportsPullReviewNotes = this.#clientSupportsPullDiffs && this.#features.includes("pull-review-notes") && request.client?.features?.includes("pull-review-notes") === true;
 		this.#clientSupportsPullRequests = this.#features.includes("pull-requests") && request.client?.features?.includes("pull-requests") === true;

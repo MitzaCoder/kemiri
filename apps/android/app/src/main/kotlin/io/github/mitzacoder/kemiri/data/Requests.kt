@@ -452,6 +452,30 @@ suspend fun HarnessClient.request(value: PullReviewRememberRequest, explicitNull
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(PullReviewRememberRequest.serializer(), value).jsonObject, explicitNulls), PullReviewRememberResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: PullPostingRequest, explicitNulls: Set<String> = emptySet()): PullPostingResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(PullPostingRequest.serializer(), value).jsonObject, explicitNulls), PullPostingResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: PullDraftGetRequest, explicitNulls: Set<String> = emptySet()): PullDraftGetResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(PullDraftGetRequest.serializer(), value).jsonObject, explicitNulls), PullDraftGetResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: PullDraftSaveRequest, explicitNulls: Set<String> = emptySet()): PullDraftSaveResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(PullDraftSaveRequest.serializer(), value).jsonObject, explicitNulls), PullDraftSaveResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: PullPreviewRequest, explicitNulls: Set<String> = emptySet()): PullPreviewResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(PullPreviewRequest.serializer(), value).jsonObject, explicitNulls), PullPreviewResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: PullSubmitRequest, explicitNulls: Set<String> = emptySet()): PullSubmitResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(PullSubmitRequest.serializer(), value).jsonObject, explicitNulls), PullSubmitResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: PullCancelRequest, explicitNulls: Set<String> = emptySet()): PullCancelResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(PullCancelRequest.serializer(), value).jsonObject, explicitNulls), PullCancelResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: RefsDetailsRequest, explicitNulls: Set<String> = emptySet()): RefsDetailsResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(RefsDetailsRequest.serializer(), value).jsonObject, explicitNulls), RefsDetailsResponse.serializer()
 )

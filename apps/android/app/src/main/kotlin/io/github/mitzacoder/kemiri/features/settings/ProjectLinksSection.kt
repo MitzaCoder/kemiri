@@ -10,6 +10,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.mitzacoder.kemiri.data.request
+import io.github.mitzacoder.kemiri.protocol.PullPostingRequest
 import io.github.mitzacoder.kemiri.data.ClientException
 import io.github.mitzacoder.kemiri.data.ProjectSetting
 import io.github.mitzacoder.kemiri.data.configureProject
@@ -60,6 +63,10 @@ internal fun TicketsGroup(context: ProjectScreenContext, links: ProjectLinkSetti
     val prefixSave = rememberSaveState(projectId)
     val reposSave = rememberSaveState(projectId)
     val autoSave = rememberSaveState(projectId)
+    val connection by context.backend.client.state.collectAsStateWithLifecycle()
+    val postingSave = rememberSaveState(projectId)
+    var posting by remember(projectId){mutableStateOf(false)}
+    LaunchedEffect(projectId,connection.supports("pull-review-submit")){if(connection.supports("pull-review-submit"))posting=runCatching{context.backend.client.request(PullPostingRequest(projectId=projectId)).enabled}.getOrDefault(false)}
     suspend fun write(next: LinksForm) {
         val value = linksToSave(next).getOrThrow()
         context.backend.client.configureProject(projectId, ProjectSetting.Links(value))
@@ -78,6 +85,7 @@ internal fun TicketsGroup(context: ProjectScreenContext, links: ProjectLinkSetti
             "GitHub repositories", hint = "owner/name, separated by commas.", status = reposSave,
             learn = { Text("With one repository, #1234 links to it. With several, write the name before the number, like web#1234.") },
         ) { AutoInput(form.githubRepos, reposSave, placeholder = "owner/name", mono = true, label = "GitHub repositories") { write(form.copy(githubRepos = it)) } }
+        if(connection.supports("pull-review-submit")) SettingsRow("Allow posting reviews to GitHub",hint="Off by default. Every review needs a preview, Submit and ten seconds to undo.",status=postingSave){SettingsSwitch(posting,{enabled->postingSave.launch{posting=context.backend.client.request(PullPostingRequest(projectId=projectId,enabled=enabled)).enabled}},"Allow posting reviews to GitHub",postingSave.status!=SaveStatus.Saving)}
         SettingsRow(
             "Fill in automatically", hint = "From git remotes, commit messages and the machine's Jira sign-in.", control = RowControl.Auto, status = autoSave,
             onRetry = { autoSave.launch { context.backend.client.configureProject(projectId, ProjectSetting.Links(null)); context.backend.refreshProjects() } },

@@ -8,12 +8,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.request
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -21,6 +21,11 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
 
 @Composable internal fun PullReviewScreen(context: ProjectScreenContext, ref: String, modifier: Modifier, back: () -> Unit) {
     val client = context.backend.client
+    val connection by client.state.collectAsStateWithLifecycle()
+    val canDraft=connection.supports("pull-review-submit")
+    var draftAnchor by remember { mutableStateOf<PullDraftAnchor?>(null) }
+    var draftThread by remember { mutableStateOf<String?>(null) }
+    var draftItems by remember { mutableStateOf<List<PullDraftItem>>(emptyList()) }
     val project = context.route.projectId
     val source = remember(ref) { PullReviewSource(ref = ref) }
     val scope = rememberCoroutineScope()
@@ -43,7 +48,6 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
         }
         busy = false
     }
-    val connection by client.state.collectAsStateWithLifecycle()
     var agentRead by remember(ref) { mutableStateOf<PullReviewNotesResponse?>(null) }
     var agentBusy by remember { mutableStateOf(false) }
     val current = review
@@ -77,7 +81,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
         if (response != null && response.binary != true && response.tooLarge != true && response.sensitive != true) value = withContext(Dispatchers.Default) { changeDiff(response.before?.text, response.after?.text) }
     }
     fun select(path: String) { chosen = path; reveal = false; filesOpen = false }
-    val inlineNotes = if (agentRead?.stale == false) agentRead?.read?.notes.orEmpty().filter { it.status != "dismissed" && it.path == selected?.path && (mode == "all" || it.side == "after") } else emptyList()
+    val inlineNotes = if (agentRead?.stale == false) agentRead?.read?.notes.orEmpty().filter { it.status == "open" && it.path == selected?.path && (mode == "all" || it.side == "after") } else emptyList()
     fun viewed(path: String) = files.find { it.path == path }?.let { file -> current?.viewed?.any { it.path == path && it.contentHash == file.contentHash } } == true
     fun mark(path: String, check: Boolean) {
         val hash = files.find { it.path == path }?.contentHash ?: return
@@ -117,6 +121,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
                 FilterChip(mode == "all", { mode = "all"; chosen = null; reveal = false }, { Text("All changes") })
                 FilterChip(mode == "since", { mode = "since"; chosen = null; reveal = false }, { Text("Since my review") }, enabled = current?.reviewed != null)
             }
+            if(canDraft&&current!=null)PullDraftControls(context,source,current,selected?.path,response,mode,draftAnchor,draftThread,{draftItems=it}){attempt++}
             (error ?: current?.error)?.let { Text(it, Modifier.padding(8.dp), color = MaterialTheme.colorScheme.error) }
             if (agentRead != null && current != null && diff == null) PullAgentReadCard(agentRead!!, agentBusy, current.state in listOf("OPEN", "DRAFT") && current.error == null, { scope.launch { changeAgentNote("start") } }, { mode = "all"; select(it) })
             if (current?.truncated == true) Text("Partial file list", Modifier.padding(8.dp))
@@ -135,12 +140,10 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
                         response.tooLarge == true -> PlainChangePatch(response.patch, response.patchTruncated == true)
                         diff != null -> {
                             val rows = response.threads
-                            val anchors = rows.mapNotNull { row -> row.line?.toInt()?.let { CodeAnchor(selected.path,row.thread.side,it,it,row.thread.quote) } } + inlineNotes.map { CodeAnchor(selected.path,it.side,it.line.toInt(),it.line.toInt(),it.quote) }
-                            UnifiedChangeDiff(diff!!,selected.path,selected.previousPath,emptyList(),CodeReviewSource("pull"),null,onComment = { _,_ -> },onPin = {},inlineAnchors = anchors,readOnly = true,
-                                inlineContent = { line ->
-                                    rows.filter { row -> row.line != null && row.line == (if (row.thread.side == "before") line.before else line.after)?.toLong() }.forEach { PullThread(it) }
-                                    inlineNotes.filter { note -> note.line == (if (note.side == "before") line.before else line.after)?.toLong() }.forEach { note -> PullAgentNoteCard(note, agentBusy) { action -> scope.launch { changeAgentNote(action,note.id) } } }
-                                },
+                            val placedDrafts=draftItems.filterIsInstance<PullDraftItemLine>().filter{mode=="all"&&it.anchor.path==selected.path}
+                            val anchors = rows.mapNotNull { row -> row.line?.toInt()?.let { CodeAnchor(selected.path,row.thread.side,it,it,row.thread.quote) } } + inlineNotes.map { CodeAnchor(selected.path,it.side,it.line.toInt(),it.line.toInt(),it.quote) } + placedDrafts.map{CodeAnchor(it.anchor.path,it.anchor.side,it.anchor.endLine.toInt(),it.anchor.endLine.toInt(),it.anchor.quote)}
+                            UnifiedChangeDiff(diff!!,selected.path,selected.previousPath,emptyList(),CodeReviewSource("pull"),null,onComment = { line,_ -> if(canDraft&&mode=="all")draftAnchor=PullDraftAnchor(selected.path,line.side,line.number.toLong(),line.number.toLong(),line.text) },onPin = {},inlineAnchors = anchors,readOnly = !canDraft||mode!="all",
+                                inlineContent = { line -> rows.filter { row -> row.line != null && row.line == (if (row.thread.side == "before") line.before else line.after)?.toLong() }.forEach { PullThread(it,if(canDraft){{draftThread=it.thread.id}} else null) }; inlineNotes.filter { note -> note.line == (if (note.side == "before") line.before else line.after)?.toLong() }.forEach { note -> PullAgentNoteCard(note, agentBusy) { action -> scope.launch { changeAgentNote(action,note.id) } } }; placedDrafts.filter{it.anchor.endLine==(if(it.anchor.side=="before")line.before else line.after)?.toLong()}.forEach{draft->OutlinedCard(Modifier.fillMaxWidth().padding(8.dp)){Column(Modifier.padding(8.dp)){Text("Private draft · not posted",color=MaterialTheme.colorScheme.primary);Text(draft.body);draft.suggestion?.let{Text(it)}}}} },
                                 header = { agentRead?.let { PullAgentReadCard(it, agentBusy, current.state in listOf("OPEN", "DRAFT") && current.error == null, { scope.launch { changeAgentNote("start") } }, { mode = "all"; select(it) }) } },
                                 footer = { val earlier = rows.filter { it.line == null }; if (earlier.isNotEmpty()) { Text("Earlier threads",Modifier.padding(8.dp),style=MaterialTheme.typography.titleSmall); earlier.forEach { PullThread(it) } } })
                         }
@@ -176,7 +179,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
     }
 }
 
-@Composable private fun PullThread(row: PullReviewThreadPlacement) {
+@Composable private fun PullThread(row: PullReviewThreadPlacement, reply: (() -> Unit)? = null) {
     val thread = row.thread
     var expanded by remember(thread.id) { mutableStateOf(!thread.resolved) }
     OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 8.dp,vertical = 4.dp)) {
@@ -185,6 +188,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
             if (row.line == null) Text(thread.quote,style=MaterialTheme.typography.bodySmall)
             thread.comments.forEach { comment -> Text("${comment.author ?: "Unknown"} · ${comment.at}",style=MaterialTheme.typography.labelSmall); Text(comment.body) }
             if (thread.truncated) Text("More replies on GitHub")
+            if(reply!=null)TextButton(onClick=reply){Text("Draft reply")}
         }
     }
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import WandSparklesIcon from '@lucide/svelte/icons/wand-sparkles';
+	import Switch from './Switch.svelte';
 	import AutoInput from '#lib/components/settings/AutoInput.svelte';
 	import SettingsGroup from '#lib/components/settings/SettingsGroup.svelte';
 	import SettingsRow from '#lib/components/settings/SettingsRow.svelte';
@@ -20,6 +21,8 @@
 	const project = $derived(backend.projects.find((entry) => entry.id === projectId));
 	const links = $derived(project?.links);
 	const autoSave = new SaveState();
+	const postingSave=new SaveState(); let posting=$state(false);
+	$effect(()=>{if(backend.features?.includes('pull-review-submit'))void backend.client.pullPosting({projectId}).then(value=>posting=value);});
 
 	function listOf(text: string): string[] {
 		return text
@@ -88,6 +91,7 @@
 			{/snippet}
 			<AutoInput id="links-github-repos" placeholder="owner/name" value={links.githubRepos.join(', ')} commit={commitRepos} />
 		</SettingsRow>
+		{#if backend.features?.includes('pull-review-submit')}<SettingsRow label="Allow posting reviews to GitHub" hint="Off by default. Every review still needs a preview, Submit and ten seconds to undo." for="pull-posting" status={postingSave}><Switch id="pull-posting" checked={posting} disabled={postingSave.status==='saving'} onchange={enabled=>void postingSave.run(async()=>{posting=await backend.client.pullPosting({projectId,enabled});})}/></SettingsRow>{/if}
 		<SettingsRow
 			label="Fill in automatically"
 			hint="From git remotes, commit messages and the machine's Jira sign-in."
