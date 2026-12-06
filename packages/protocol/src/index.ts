@@ -147,7 +147,7 @@ export * from "./pull-requests.ts";
 export * from "./pull-review.ts";
 export * from "./pull-review-submit.ts";
 import { PullDraftAnchorSchema, PullDraftItemSchema, PullReviewVerdictSchema, PullDraftSchema, PullReviewPostItemSchema, PullReviewPreviewSchema, PullReviewSubmissionSchema, PullDraftStateSchema, PullPostingRequestSchema, PullPostingResponseSchema, PullDraftGetRequestSchema, PullDraftGetResponseSchema, PullDraftSaveRequestSchema, PullDraftSaveResponseSchema, PullPreviewRequestSchema, PullPreviewResponseSchema, PullSubmitRequestSchema, PullSubmitResponseSchema, PullCancelRequestSchema, PullCancelResponseSchema } from "./pull-review-submit.ts";
-import { PullAgentNoteSchema, PullAgentRiskSchema, PullAgentReadSchema, PullReviewNotesRequestSchema, PullReviewNotesResponseSchema, PullReviewSourceSchema, PullReviewCommentSchema, PullReviewThreadSchema, PullReviewThreadPlacementSchema, PullReviewVersionSchema, PullReviewViewedSchema, PullReviewFileSchema, PullReviewSnapshotSchema, PullReviewGetRequestSchema, PullReviewGetResponseSchema, PullReviewReadFileRequestSchema, PullReviewReadFileResponseSchema, PullReviewSetViewedRequestSchema, PullReviewSetViewedResponseSchema, PullReviewRememberRequestSchema, PullReviewRememberResponseSchema } from "./pull-review.ts";
+import { PullReviewAnswerSchema, PullFollowUpSchema, PullAgentNoteSchema, PullAgentRiskSchema, PullAgentReadSchema, PullReviewNotesRequestSchema, PullReviewNotesResponseSchema, PullReviewSourceSchema, PullReviewCommentSchema, PullReviewThreadSchema, PullReviewThreadPlacementSchema, PullReviewVersionSchema, PullReviewViewedSchema, PullReviewFileSchema, PullReviewSnapshotSchema, PullReviewGetRequestSchema, PullReviewGetResponseSchema, PullReviewReadFileRequestSchema, PullReviewReadFileResponseSchema, PullReviewSetViewedRequestSchema, PullReviewSetViewedResponseSchema, PullReviewRememberRequestSchema, PullReviewRememberResponseSchema } from "./pull-review.ts";
 import { PullRequestRowSchema, PullRequestCatalogueSchema, PullRequestsListRequestSchema, PullRequestsListResponseSchema, PullRequestsChangedEventSchema, PullRequestsLaterRequestSchema, PullRequestsLaterResponseSchema } from "./pull-requests.ts";
 export * from "./terminal.ts";
 export * from "./workers.ts";
@@ -1759,7 +1759,7 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	PullRequestsChangedEvent: PullRequestsChangedEventSchema,
 	PullRequestsLaterRequest: PullRequestsLaterRequestSchema,
 	PullRequestsLaterResponse: PullRequestsLaterResponseSchema,
-	PullAgentNote: PullAgentNoteSchema, PullAgentRisk: PullAgentRiskSchema, PullAgentRead: PullAgentReadSchema,
+	PullReviewAnswer: PullReviewAnswerSchema, PullFollowUp: PullFollowUpSchema, PullAgentNote: PullAgentNoteSchema, PullAgentRisk: PullAgentRiskSchema, PullAgentRead: PullAgentReadSchema,
 	PullReviewNotesRequest: PullReviewNotesRequestSchema, PullReviewNotesResponse: PullReviewNotesResponseSchema,
 	PullReviewSource: PullReviewSourceSchema, PullReviewComment: PullReviewCommentSchema, PullReviewThread: PullReviewThreadSchema,
 	PullReviewThreadPlacement: PullReviewThreadPlacementSchema, PullReviewVersion: PullReviewVersionSchema, PullReviewViewed: PullReviewViewedSchema,

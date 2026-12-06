@@ -429,6 +429,13 @@ export class GitChanges {
 		catch { return "binary"; }
 	}
 
+ /** Bounded literal path read from a pinned tree, never a checkout. */
+ async treeFile(commit: string, path: string): Promise<ChangeFileSide | "binary" | "tooLarge" | undefined> {
+  const {stdout} = await this.#read(["ls-tree", "-z", commit, "--", `:(top,literal)${path}`]);
+  const entry = /^(100[0-7]{3}) blob ([0-9a-f]+)\t/.exec(stdout.toString());
+  return entry ? this.#side({mode:entry[1]!,hash:entry[2]!}) : undefined;
+ }
+
 	async file(range: CommitRange, delta: FileDelta): Promise<FilePayload> {
 		const [before, after] = await Promise.all([this.#side(delta.before), this.#side(delta.after)]);
 		if (before === "binary" || after === "binary") return { binary: true };

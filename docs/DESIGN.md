@@ -5969,6 +5969,30 @@ requests, not model tools. When the submit feature is enabled, Accept inserts a 
 `acceptPullReviewNote` adapter verifies the version and persists the draft before marking a note accepted. No agent note posts to
 GitHub. This is a changed-file pre-read, not a full repository agent checkout or side-chat job.
 
+### Ask and follow up on pull requests (T579)
+
+The negotiated `pull-review-notes` response advertises `helpSupported` for newer clients. Ask opens a private
+chat beside the web diff or in a phone sheet. Explain hunk selects its before/after line ranges and sends a
+question explicitly. The chat sends up to eight previous question/answer pairs from the same head, and uses the
+first worker model with the same one-tool restricted loop as pre-read. The answer's line citations must match
+exact lines actually read. A user can save a cited comment through the existing revision-checked draft save;
+answers never enter drafts automatically, and the chat has no submit tool. Earlier-head answers stay marked and
+cannot be drafted against the new version. The chat lasts for the open review screen.
+
+Check after pushes explicitly refreshes the review and checks unresolved threads that include the active account's
+comments and accepted notes from earlier heads. No model job runs on a polling request. The tool is limited to
+server-observed concern paths for follow-up, including bounded head blobs of files no longer in the diff. Protected,
+binary, oversized, missing and incomplete-thread evidence cannot be judged as addressed. Follow-ups are private,
+head/base-specific assessments with a reason: looks addressed, still open, changed nearby, or not checked if there
+is insufficient evidence. They are saved separately from notes, and never resolve a GitHub thread. A user can ask
+again after another push. The server refuses to apply an old result to the new head.
+
+Run tests in isolation returns a refused check line. The existing QuickJS sandbox is not a shell sandbox, and ordinary
+worker execution does not remove credentials or network access. No project can enable arbitrary PR test execution
+until there is a verified isolated command runner; no checkout, command or PR code executes from this action.
+Submit preview locates replies and resolutions with the file, side, line and first words of the thread rather than an
+opaque thread ID. The stage 3 posting flow remains the only path to GitHub mutations.
+
 ### Private pull request drafts and submit (T577, Answer)
 
 `pull-review-submit` is an explicitly negotiated feature layered on `pull-diffs`. The app's Tickets and pull

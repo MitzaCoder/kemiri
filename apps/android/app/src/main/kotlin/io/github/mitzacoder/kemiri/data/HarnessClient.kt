@@ -258,10 +258,10 @@ class HarnessClient(
 
     /** Typed overloads generated in Requests.kt call this. Mutations are NEVER replayed after a drop. */
     suspend fun <T> exchange(id: String, request: JsonObject, serializer: DeserializationStrategy<T>,
-        allowBeforeReady: Boolean = false, expectedType: String? = null): T {
+        allowBeforeReady: Boolean = false, expectedType: String? = null, timeoutMs: Long = requestTimeoutMs): T {
         if (!allowBeforeReady && state.value.status != ConnectionStatus.Ready) throw ClientException("not_ready", "Backend is not connected")
         val active = socket ?: throw ClientException("disconnected", "No socket")
-        return wireJson.decodeFromJsonElement(serializer, exchangeOn(active, id, request, allowBeforeReady, expectedType))
+        return wireJson.decodeFromJsonElement(serializer, exchangeOn(active, id, request, allowBeforeReady, expectedType, timeoutMs))
     }
 
     /** Pin the guarded mutation to the socket whose signed-in hello matched the already confirmed device session. */
@@ -338,14 +338,14 @@ class HarnessClient(
         }
     }
 
-    private suspend fun exchangeOn(active: WebSocket, id: String, request: JsonObject, allowBeforeReady: Boolean = false, expectedType: String? = null): JsonObject {
+    private suspend fun exchangeOn(active: WebSocket, id: String, request: JsonObject, allowBeforeReady: Boolean = false, expectedType: String? = null, timeoutMs: Long = requestTimeoutMs): JsonObject {
         if (closed || active !== socket) throw ClientException("disconnected", "Socket is no longer connected")
         if (!allowBeforeReady && state.value.status != ConnectionStatus.Ready) throw ClientException("not_ready", "Backend is not connected")
         val reply = CompletableDeferred<JsonObject>()
         check(pending.putIfAbsent(id, reply) == null) { "Duplicate in-flight request ID" }
         try {
             if (!active.send(request.toString())) throw ClientException("disconnected", "Socket refused request")
-            val raw = transportTimeout("Response to ${request["type"]}") { reply.await() }
+            val raw = transportTimeout("Response to ${request["type"]}", timeoutMs) { reply.await() }
             if (raw["type"]?.jsonPrimitive?.content == "error") {
                 val error = wireJson.decodeFromJsonElement(ErrorResponse.serializer(), raw).error
                 throw ClientException(error.code, error.message, error.data)
@@ -355,12 +355,12 @@ class HarnessClient(
         } finally { pending.remove(id, reply) }
     }
 
-    private suspend fun <T> transportTimeout(label: String, block: suspend () -> T): T = try {
-        withTimeout(requestTimeoutMs) { block() }
+    private suspend fun <T> transportTimeout(label: String, timeoutMs: Long = requestTimeoutMs, block: suspend () -> T): T = try {
+        withTimeout(timeoutMs) { block() }
     } catch (error: TimeoutCancellationException) {
         // An enclosing caller/lifecycle timeout is real cancellation, not a retryable transport fault.
         currentCoroutineContext().ensureActive()
-        throw ClientException("timeout", "$label timed out after ${requestTimeoutMs}ms")
+        throw ClientException("timeout", "$label timed out after ${timeoutMs}ms")
     }
 
     @Synchronized private fun publishState(next: ConnectionState) {

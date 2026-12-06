@@ -3589,6 +3589,24 @@ data class PullRequestsLaterResponse(
 )
 
 @Serializable
+data class PullReviewAnswer(
+    val `question`: String,
+    val `answer`: String,
+    val `citations`: List<PullAgentNote>,
+    val `version`: PullReviewVersion
+)
+
+@Serializable
+data class PullFollowUp(
+    val `id`: String,
+    val `kind`: String,
+    val `path`: String,
+    val `comment`: String,
+    val `status`: String,
+    val `reason`: String
+)
+
+@Serializable
 data class PullAgentNote(
     val `id`: String,
     val `path`: String,
@@ -3626,7 +3644,15 @@ data class PullReviewNotesRequest(
     val `account`: String,
     val `version`: PullReviewVersion,
     val `action`: String,
-    val `noteId`: String? = null
+    val `noteId`: String? = null,
+    val `question`: String? = null,
+    val `history`: List<PullReviewNotesRequestHistoryItem>? = null
+)
+
+@Serializable
+data class PullReviewNotesRequestHistoryItem(
+    val `question`: String,
+    val `answer`: String
 )
 
 @Serializable
@@ -3635,7 +3661,19 @@ data class PullReviewNotesResponse(
     val `id`: String,
     val `read`: PullAgentRead?,
     val `stale`: Boolean,
-    val `model`: String?
+    val `model`: String?,
+    val `helpSupported`: Boolean? = null,
+    val `answer`: PullReviewAnswer? = null,
+    val `followUps`: List<PullFollowUp>? = null,
+    val `followUpVersion`: PullReviewVersion? = null,
+    val `testCheck`: PullReviewNotesResponseTestCheck? = null
+)
+
+@Serializable
+data class PullReviewNotesResponseTestCheck(
+    val `name`: String,
+    val `state`: String,
+    val `reason`: String
 )
 
 @Serializable

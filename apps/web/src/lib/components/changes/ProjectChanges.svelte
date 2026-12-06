@@ -12,6 +12,7 @@
 	import type { CodeViewAction } from '#lib/code/phone-code-actions.js';
 	import { parentFolder } from '#lib/code/files-view.js';
 	import PullAgentReadCard from './PullAgentReadCard.svelte';
+ import PullReviewHelp from './PullReviewHelp.svelte';
 	import PullDraftPanel from './PullDraftPanel.svelte';
 	import PullReviewDetails from './PullReviewDetails.svelte';
 	import PullReviewThreads from './PullReviewThreads.svelte';
@@ -47,13 +48,14 @@
 	let pullFile = $state.raw<PullReviewReadFileResponse>();
  let agentRead = $state.raw<PullReviewNotesResponse>();
  let agentBusy = $state(false);
+ let helpOpen=$state(false);let explain=$state.raw<{question:string}>();
  const inlineAgentNotes = $derived(agentRead?.stale ? [] : agentRead?.read?.notes.filter(note => note.status === 'open' && note.path === selected?.path && (pullMode === 'all' || note.side === 'after')) ?? []);
  async function changeAgentNote(action: PullReviewNotesRequest['action'], noteId?: string) {
   if (source.kind !== 'pull' || !pullReview || agentBusy) return;
   agentBusy = true;
   try {
    const next = await client.pullReviewNotes({projectId, source, account:pullReview.account, version:pullReview.version, action, noteId});
-   if (!agentRead || next.stale !== agentRead.stale || next.model !== agentRead.model || JSON.stringify(next.read) !== JSON.stringify(agentRead.read)) agentRead = next;
+   if (!agentRead || next.stale !== agentRead.stale || next.model !== agentRead.model || JSON.stringify(next.read) !== JSON.stringify(agentRead.read) || next.helpSupported!==agentRead.helpSupported || JSON.stringify(next.followUps)!==JSON.stringify(agentRead.followUps) || JSON.stringify(next.followUpVersion)!==JSON.stringify(agentRead.followUpVersion)) agentRead = next;
   }
   catch (error) { pullError = changeReadProblem(error); }
   finally { agentBusy = false; }
@@ -356,6 +358,7 @@
 				<Button size="sm" variant={pullMode==='all' ? "secondary" : "ghost"} aria-pressed={pullMode==='all'} onclick={()=>{pullMode='all';chosenPath=undefined;}}>All changes</Button>
 				<Button size="sm" variant={pullMode==='since' ? "secondary" : "ghost"} disabled={!pullReview?.reviewed} aria-pressed={pullMode==='since'} onclick={()=>{pullMode='since';chosenPath=undefined;}}>Since my review</Button>
 				<Button size="sm" variant="outline" disabled={pullBusy} onclick={refresh}>Refresh</Button>
+ {#if agentRead?.helpSupported}<Button size="sm" variant="outline" aria-pressed={helpOpen} onclick={()=>helpOpen=!helpOpen}>Ask about pull request</Button>{/if}
 				<Button size="sm" variant="outline" disabled={pullBusy||!pullReview||!!pullReview.error} onclick={()=>void rememberPull()}>Remember version</Button>
 			</div>
 			{#if pullSubmit && pullReview && source.kind==='pull'}<PullDraftPanel {client} {projectId} {source} review={pullReview} {backendName} path={selected?.path} file={pullFile} mode={pullMode} {requestedAnchor} {requestedThread} bind:open={draftOpen} bind:draftItems={pullDraftItems} onposted={refresh}/>{/if}
@@ -444,7 +447,7 @@
 							{#await loadCodeComparison()}
 								<p class="empty-state" role="status">Opening diff…</p>
 							{:then { default: CodeComparison }}
-								<CodeComparison pullAgentNotes={inlineAgentNotes} onAgentNote={(id,action)=>void changeAgentNote(action,id)} pullDrafts={pullSubmit&&pullMode==='all'?pullDraftItems.filter(item=>item.kind==='line'&&item.anchor.path===selected?.path):undefined} onPullAnchor={pullSubmit && pullMode==='all' ? anchor=>{requestedAnchor=anchor;draftOpen=true;} : undefined} onPullReply={pullSubmit ? thread=>{requestedThread={id:thread};draftOpen=true;} : undefined} pullThreads={pullFile?.threads} phoneHeader bind:phoneActions path={selected.path} {layout} {lineReview} beforeLabel="Before" afterLabel="After" before={{ content: display.before, truncated: false }} after={{ content: display.after, truncated: false }} />
+								<CodeComparison onExplain={agentRead?.helpSupported&&pullMode==='all'&&!pullFile?.sensitive?question=>{explain={question};helpOpen=true;}:undefined} pullAgentNotes={inlineAgentNotes} onAgentNote={(id,action)=>void changeAgentNote(action,id)} pullDrafts={pullSubmit&&pullMode==='all'?pullDraftItems.filter(item=>item.kind==='line'&&item.anchor.path===selected?.path):undefined} onPullAnchor={pullSubmit && pullMode==='all' ? anchor=>{requestedAnchor=anchor;draftOpen=true;} : undefined} onPullReply={pullSubmit ? thread=>{requestedThread={id:thread};draftOpen=true;} : undefined} pullThreads={pullFile?.threads} phoneHeader bind:phoneActions path={selected.path} {layout} {lineReview} beforeLabel="Before" afterLabel="After" before={{ content: display.before, truncated: false }} after={{ content: display.after, truncated: false }} />
 							{:catch}
 								<p class="empty-state" role="alert">Could not load the diff viewer. Reload the app to try again.</p>
 							{/await}
@@ -452,9 +455,11 @@
 					{/if}
 				{#if pullFile}<PullReviewThreads threads={pullFile.threads.filter(row=>row.line===null || display?.kind!=="compare")} title="Earlier threads"/>{/if}
 				</section>
+				{#if agentRead?.helpSupported&&pullReview&&source.kind==='pull'}<PullReviewHelp {client} {projectId} {source} review={pullReview} notes={agentRead} canDraft={pullSubmit} wide={wide.current} bind:open={helpOpen} {explain} onrefresh={next=>{pullReview=next;}}/>{/if}
 				{#if review}<CodeReviewTray compactPhone session={review} onrecheck={recheckComments} ondraft={() => void draftInChat()} inlineEditor={!!lineReview && !!review.editor && sameReviewSource(lineReview.source, review.editor.source) && lineReview.path === review.editor.anchor.path} />{/if}
 			</div>
 		{/if}
+		{#if agentRead?.helpSupported&&pullReview&&source.kind==='pull'&&!files.length}<div class="review-body"><PullReviewHelp {client} {projectId} {source} review={pullReview} notes={agentRead} canDraft={pullSubmit} wide={wide.current} bind:open={helpOpen} {explain} onrefresh={next=>{pullReview=next;}}/></div>{/if}
 		{#if review && (!files.length || !selected) && (review.comments.length || review.editor)}<CodeReviewTray compactPhone session={review} onrecheck={recheckComments} ondraft={() => void draftInChat()} />{/if}
 	</Dialog.Content>
 </Dialog.Root>

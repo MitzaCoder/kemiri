@@ -16,8 +16,8 @@
 	import { drawPullThreads, pullThreadExtensions } from './pull-thread-editor.js';
 	import { comparisonState, type ComparisonText } from './artifact-comparison.js';
 
-	let { before, after, path, beforeLabel, afterLabel, layout, lineReview, pullThreads, pullDrafts, pullAgentNotes, onAgentNote, onPullAnchor, onPullReply, phoneHeader = false, phoneActions = $bindable([]) }: {
-		phoneHeader?: boolean; phoneActions?: CodeViewAction[]; before: ComparisonText; after: ComparisonText; path: string; beforeLabel: string; afterLabel: string; layout?: 'unified' | 'split'; lineReview?: LineReviewTarget; pullThreads?: PullReviewThreadPlacement[]; pullDrafts?:PullDraftItem[]; pullAgentNotes?:PullAgentNote[];onAgentNote?:(id:string,action:"accept"|"dismiss")=>void; onPullAnchor?:(anchor:PullDraftAnchor)=>void; onPullReply?:(threadId:string)=>void;
+	let { before, after, path, beforeLabel, afterLabel, layout, lineReview, pullThreads, pullDrafts, pullAgentNotes, onAgentNote, onPullAnchor, onPullReply, onExplain, phoneHeader = false, phoneActions = $bindable([]) }: {
+		phoneHeader?: boolean; phoneActions?: CodeViewAction[]; before: ComparisonText; after: ComparisonText; path: string; beforeLabel: string; afterLabel: string; layout?: 'unified' | 'split'; lineReview?: LineReviewTarget; pullThreads?: PullReviewThreadPlacement[]; pullDrafts?:PullDraftItem[]; pullAgentNotes?:PullAgentNote[];onAgentNote?:(id:string,action:"accept"|"dismiss")=>void; onPullAnchor?:(anchor:PullDraftAnchor)=>void; onPullReply?:(threadId:string)=>void; onExplain?:(question:string)=>void;
 	} = $props();
 	const wide = new MediaQuery('(min-width: 768px)');
 	let preferSplit = $state(false);
@@ -130,6 +130,17 @@
 		navigation = direction === 'previous' ? 'No previous change.' : 'No next change.';
 	}
 
+ function explainHunk() {
+  const view=editor;if(!view||!onExplain)return;
+  const chunks=getChunks(view.state)?.chunks??[];
+  const position=view.state.selection.main.head;
+  const chunk=chunks.find(row=>position>=row.fromB&&position<=row.toB)??chunks.find(row=>row.fromB>=position)??chunks.at(-1);
+  if(!chunk)return;
+  const oldDoc=Text.of(before.content.split(/\r\n?|\n/)), newDoc=view.state.doc;
+  const range=(doc:Text,start:number,end:number)=>`${doc.lineAt(Math.min(start,doc.length)).number}–${doc.lineAt(Math.min(Math.max(start,end-1),doc.length)).number}`;
+  onExplain(`Explain the change in ${path}, before lines ${range(oldDoc,chunk.fromA,chunk.toA)}, after lines ${range(newDoc,chunk.fromB,chunk.toB)}.`);
+ }
+
 	function comment() {
 		const old = beforeEditor?.hasFocus || lineReview?.disabledSides?.includes('after');
 		const view = old ? beforeEditor ?? editor : editor;
@@ -145,6 +156,7 @@
 			{ label: 'Wrap lines', pressed: wrap, disabled: !ready, run: () => wrap = !wrap },
 			{ label: 'Find', disabled: !ready, run: () => { if (editor) openSearchPanel(editor); } },
 			...(lineReview ? [{ label: 'Comment', disabled: !ready, shortcut: 'Alt+C', run: comment }] : []),
+			...(onExplain ? [{label:'Explain hunk',disabled:!ready||count===0,run:explainHunk}] : []),
 			{ label: 'Previous change', disabled: !ready, run: () => goToChange('previous') },
 			{ label: 'Next change', disabled: !ready, run: () => goToChange('next') },
 		];
@@ -181,6 +193,7 @@
 			const view = old ? beforeEditor ?? editor : editor;
 			if (view && lineReview) commentOnVisibleCode(view, lineReview, old && beforeEditor ? 'before' : 'after');
 		}}>Comment</Button>{/if}
+		{#if onExplain}<Button size="sm" variant="outline" disabled={!ready||count===0} onclick={explainHunk}>Explain hunk</Button>{/if}
 		<Button size="sm" variant="ghost" disabled={!ready} onclick={() => goToChange('previous')} aria-label="Previous change" title="Previous change (Alt+↑)">↑ Previous</Button>
 		<Button size="sm" variant="ghost" disabled={!ready} onclick={() => goToChange('next')} aria-label="Next change" title="Next change (Alt+↓)">↓ Next</Button>
 	</div>{/if}

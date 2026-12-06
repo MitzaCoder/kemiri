@@ -62,9 +62,24 @@ export const PullAgentReadSchema = Type.Object({
  error: Type.Union([Type.String(), Type.Null()]),
 });
 export type PullAgentRead = Static<typeof PullAgentReadSchema>;
+export const PullReviewAnswerSchema = Type.Object({
+ question: Type.String(), answer: Type.String(), citations: Type.Array(PullAgentNoteSchema), version: PullReviewVersionSchema,
+});
+export type PullReviewAnswer = Static<typeof PullReviewAnswerSchema>;
+export const PullFollowUpSchema = Type.Object({
+ id: Type.String(), kind: Type.Union([Type.Literal("thread"), Type.Literal("note")]), path: Type.String(), comment: Type.String(),
+ status: Type.Union([Type.Literal("looks addressed"), Type.Literal("still open"), Type.Literal("changed nearby"), Type.Literal("not checked")]), reason: Type.String(),
+});
+export type PullFollowUp = Static<typeof PullFollowUpSchema>;
 export const PullReviewNotesRequestSchema = Type.Object({ type: Type.Literal("pull-review.notes"), ...versionTarget,
- action: Type.Union([Type.Literal("get"), Type.Literal("start"), Type.Literal("accept"), Type.Literal("dismiss")]), noteId: Type.Optional(Type.String()) });
+ action: Type.Union([Type.Literal("get"), Type.Literal("start"), Type.Literal("accept"), Type.Literal("dismiss"), Type.Literal("ask"), Type.Literal("follow-up"), Type.Literal("run-tests")]), noteId: Type.Optional(Type.String()),
+ question: Type.Optional(Type.String({minLength:1,maxLength:4000})),
+ history: Type.Optional(Type.Array(Type.Object({question:Type.String({maxLength:4000}),answer:Type.String({maxLength:16000})}),{maxItems:8})) });
 export type PullReviewNotesRequest = Static<typeof PullReviewNotesRequestSchema>;
 export const PullReviewNotesResponseSchema = Type.Object({ type: Type.Literal("pull-review.notes"), id: RequestIdSchema,
- read: Type.Union([PullAgentReadSchema, Type.Null()]), stale: Type.Boolean(), model: Type.Union([Type.String(), Type.Null()]) });
+ read: Type.Union([PullAgentReadSchema, Type.Null()]), stale: Type.Boolean(), model: Type.Union([Type.String(), Type.Null()]),
+ helpSupported: Type.Optional(Type.Boolean()), answer: Type.Optional(PullReviewAnswerSchema),
+ followUps: Type.Optional(Type.Array(PullFollowUpSchema)), followUpVersion: Type.Optional(PullReviewVersionSchema),
+ testCheck: Type.Optional(Type.Object({name:Type.String(),state:Type.String(),reason:Type.String()})),
+});
 export type PullReviewNotesResponse = Static<typeof PullReviewNotesResponseSchema>;

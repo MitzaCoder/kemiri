@@ -50,6 +50,8 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
     }
     var agentRead by remember(ref) { mutableStateOf<PullReviewNotesResponse?>(null) }
     var agentBusy by remember { mutableStateOf(false) }
+    var helpOpen by remember(ref) { mutableStateOf(false) }
+    var explainHunk by remember(ref) { mutableStateOf<Pair<String,String>?>(null) }
     val current = review
     suspend fun changeAgentNote(action: String, noteId: String? = null) {
         if (current == null || agentBusy) return
@@ -121,6 +123,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
                 FilterChip(mode == "all", { mode = "all"; chosen = null; reveal = false }, { Text("All changes") })
                 FilterChip(mode == "since", { mode = "since"; chosen = null; reveal = false }, { Text("Since my review") }, enabled = current?.reviewed != null)
             }
+            if(agentRead?.helpSupported == true && current != null) TextButton(onClick={helpOpen=true}) { Text("Ask about pull request") }
             if(canDraft&&current!=null)PullDraftControls(context,source,current,selected?.path,response,mode,draftAnchor,draftThread,{draftItems=it}){attempt++}
             (error ?: current?.error)?.let { Text(it, Modifier.padding(8.dp), color = MaterialTheme.colorScheme.error) }
             if (agentRead != null && current != null && diff == null) PullAgentReadCard(agentRead!!, agentBusy, current.state in listOf("OPEN", "DRAFT") && current.error == null, { scope.launch { changeAgentNote("start") } }, { mode = "all"; select(it) })
@@ -143,7 +146,19 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
                             val placedDrafts=draftItems.filterIsInstance<PullDraftItemLine>().filter{mode=="all"&&it.anchor.path==selected.path}
                             val anchors = rows.mapNotNull { row -> row.line?.toInt()?.let { CodeAnchor(selected.path,row.thread.side,it,it,row.thread.quote) } } + inlineNotes.map { CodeAnchor(selected.path,it.side,it.line.toInt(),it.line.toInt(),it.quote) } + placedDrafts.map{CodeAnchor(it.anchor.path,it.anchor.side,it.anchor.endLine.toInt(),it.anchor.endLine.toInt(),it.anchor.quote)}
                             UnifiedChangeDiff(diff!!,selected.path,selected.previousPath,emptyList(),CodeReviewSource("pull"),null,onComment = { line,_ -> if(canDraft&&mode=="all")draftAnchor=PullDraftAnchor(selected.path,line.side,line.number.toLong(),line.number.toLong(),line.text) },onPin = {},inlineAnchors = anchors,readOnly = !canDraft||mode!="all",
-                                inlineContent = { line -> rows.filter { row -> row.line != null && row.line == (if (row.thread.side == "before") line.before else line.after)?.toLong() }.forEach { PullThread(it,if(canDraft){{draftThread=it.thread.id}} else null) }; inlineNotes.filter { note -> note.line == (if (note.side == "before") line.before else line.after)?.toLong() }.forEach { note -> PullAgentNoteCard(note, agentBusy) { action -> scope.launch { changeAgentNote(action,note.id) } } }; placedDrafts.filter{it.anchor.endLine==(if(it.anchor.side=="before")line.before else line.after)?.toLong()}.forEach{draft->OutlinedCard(Modifier.fillMaxWidth().padding(8.dp)){Column(Modifier.padding(8.dp)){Text("Private draft · not posted",color=MaterialTheme.colorScheme.primary);Text(draft.body);draft.suggestion?.let{Text(it)}}}} },
+                                inlineContent = { line -> 
+                                    if(agentRead?.helpSupported == true && mode=="all" && !line.unchanged) {
+                                        val position=diff!!.lines.indexOf(line)
+                                        if(position==0 || diff!!.lines[position-1].unchanged) {
+                                            TextButton(onClick={
+                                                val hunk=diff!!.lines.drop(position).takeWhile{!it.unchanged}
+                                                fun range(numbers:List<Int>)=if(numbers.isEmpty()) "none" else "${numbers.first()}–${numbers.last()}"
+                                                explainHunk=java.util.UUID.randomUUID().toString() to "Explain the change in ${selected.path}, before lines ${range(hunk.mapNotNull{it.before})}, after lines ${range(hunk.mapNotNull{it.after})}."
+                                                helpOpen=true
+                                            }){Text("Explain hunk")}
+                                        }
+                                    }
+                                    rows.filter { row -> row.line != null && row.line == (if (row.thread.side == "before") line.before else line.after)?.toLong() }.forEach { PullThread(it,if(canDraft){{draftThread=it.thread.id}} else null) }; inlineNotes.filter { note -> note.line == (if (note.side == "before") line.before else line.after)?.toLong() }.forEach { note -> PullAgentNoteCard(note, agentBusy) { action -> scope.launch { changeAgentNote(action,note.id) } } }; placedDrafts.filter{it.anchor.endLine==(if(it.anchor.side=="before")line.before else line.after)?.toLong()}.forEach{draft->OutlinedCard(Modifier.fillMaxWidth().padding(8.dp)){Column(Modifier.padding(8.dp)){Text("Private draft · not posted",color=MaterialTheme.colorScheme.primary);Text(draft.body);draft.suggestion?.let{Text(it)}}}} },
                                 header = { agentRead?.let { PullAgentReadCard(it, agentBusy, current.state in listOf("OPEN", "DRAFT") && current.error == null, { scope.launch { changeAgentNote("start") } }, { mode = "all"; select(it) }) } },
                                 footer = { val earlier = rows.filter { it.line == null }; if (earlier.isNotEmpty()) { Text("Earlier threads",Modifier.padding(8.dp),style=MaterialTheme.typography.titleSmall); earlier.forEach { PullThread(it) } } })
                         }
@@ -153,6 +168,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
             }
         }
     }
+    if (current != null && agentRead?.helpSupported == true) PullReviewHelp(context,source,current,agentRead!!,canDraft,helpOpen,explainHunk,{helpOpen=false},{review=it})
     if (filesOpen) ChangeFilesSheet(files.map { it.changedFile() },selected?.path,::viewed,::mark,::select) { filesOpen = false }
     if (detailsOpen) ChangeDetailsSheet({ detailsOpen = false }) {
         current?.let { pr ->

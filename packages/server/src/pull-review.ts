@@ -222,6 +222,13 @@ export class PullReviewService {
 		if (!delta) throw new ServerError("not_found", "No changed file in this pull request");
 		return read(reader, range, delta);
 	}
+ /** Internal follow-up read. The caller supplies only server-observed thread/accepted-note paths. */
+ async followUpFile(input: Pick<PullReviewReadFileRequest,"projectId"|"source"|"account"|"version">, path: string) {
+  const current = await this.#current(input.projectId,input.source.ref,input.account,input.version);
+  if (!validChangePath(path) || sensitive(path)) throw new ServerError("invalid_path","Protected or invalid follow-up path");
+  return new GitChanges(current.repoDir,{isolatedGitConfig:true}).treeFile(current.review.version.head,path);
+ }
+
 	async setViewed(input: PullReviewSetViewedRequest): Promise<PullReviewViewed[]> {
 		const current = await this.#current(input.projectId, input.source.ref, input.account, input.version);
 		return this.#serial(current.repoDir, async () => {

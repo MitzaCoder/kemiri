@@ -67,9 +67,10 @@ test("only negotiated pull-diffs clients can open a private review",async()=>{
 });
 
 
-test("explicit pre-read uses the first worker model, verifies quotes and keeps dispositions private", async () => {
+test("explicit pre-read, ask and follow-up use restricted model reads and keep drafts private", async () => {
  const fixture = await syntheticRemote(); let now = Date.now();
  try {
+  await writeFile(join(fixture.root,"pull-fixture.json"),JSON.stringify({account:"sample-reviewer"}));
   const setup = await createSetup({ githubReviews: { run:fixture.run, remote:()=>fixture.remote }, now:()=>now });
   const client = await TestClient.open(setup.server);
   await client.request({type:"hello",protocolVersion:1,client:{name:"fixture",features:["pull-requests","pull-diffs","pull-review-notes","pull-review-submit"]}});
@@ -100,9 +101,30 @@ test("explicit pre-read uses the first worker model, verifies quotes and keeps d
   expect(privateDraft).toMatchObject({type:"pull-review.draft",state:{posting:false,draft:{revision:1,items:[{kind:"line",id:`agent-${notes[0]!.id}`,anchor:{path:"menu.ts",side:"after",startLine:1,endLine:1,quote:notes[0]!.quote},body:notes[0]!.comment}]}}});
   await client.request({...target,action:"accept",noteId:notes[0]!.id});
   expect(await client.request({...target,type:"pull-review.draft"})).toMatchObject({state:{draft:{revision:1,items:[{id:`agent-${notes[0]!.id}`}]}}});
-  fixture.git("checkout","feature");const head=await fixture.commit({"menu.ts":"const items = ['bread'];\nconst limit = 3;\n"},"New push");fixture.git("push",fixture.remote,"feature");await fixture.detail(fixture.base,head);now+=30_001;
+  const callsBeforeAsk=setup.faux.state.callCount;
+  const refused=await client.request({...target,action:"run-tests"});expect(refused).toMatchObject({testCheck:{state:"Refused",reason:expect.stringContaining("No pull request code was run")}});expect(setup.faux.state.callCount).toBe(callsBeforeAsk);
+  const question="Explain the menu change";
+  setup.faux.setResponses([(context)=>{expect(context.messages.find(message=>message.role==="system")?.toolsAdded?.map(tool=>tool.name)).toEqual(["read_changed_file"]);return fauxAssistantMessage([fauxToolCall("read_changed_file",{path:"menu.ts"}),fauxToolCall("read_changed_file",{path:"base.txt"})],{stopReason:"toolUse"});},context=>{expect(context.messages.filter(m=>m.role==="toolResult").map(m=>m.isError)).toEqual([false,true]);return fauxAssistantMessage(JSON.stringify({answer:"The menu includes cake.",citations:[report.notes[0]]}));}]);
+  const asked=await client.request({...target,action:"ask",question});if(asked.type!=="pull-review.notes")throw Error(JSON.stringify(asked));expect(asked.answer).toMatchObject({question,answer:"The menu includes cake.",citations:[{path:"menu.ts",line:1,quote:report.notes[0]!.quote}]});
+  const citation=asked.answer!.citations[0]!;
+  const currentDraft=await client.request({...target,type:"pull-review.draft"});if(currentDraft.type!=="pull-review.draft")throw Error("No draft");
+  expect(currentDraft.state.draft.items).toHaveLength(1); // answer is never auto-accepted
+  const savedCitation=await client.request({...target,type:"pull-review.save-draft",expectedRevision:currentDraft.state.draft.revision,summary:"",verdict:"COMMENT",items:[...currentDraft.state.draft.items,{kind:"line",id:citation.id,anchor:{path:citation.path,side:citation.side,startLine:citation.line,endLine:citation.line,quote:citation.quote},body:citation.comment}]});expect(savedCitation).toMatchObject({state:{draft:{revision:2}}});
+  setup.faux.setResponses([fauxAssistantMessage(JSON.stringify({answer:"Fabricated citation",citations:[report.notes[0]]}))]);
+  expect((await client.request({...target,action:"ask",question})).type).toBe("error");
+  fixture.git("checkout","feature");const head=await fixture.commit({"menu.ts":"const items = ['bread'];\nconst limit = 3;\n"},"New push");fixture.git("push",fixture.remote,"feature");await fixture.detail(fixture.base,head);
+  const detailPath=join(fixture.root,"pull-review.json"), detail=await Bun.file(detailPath).json();
+  detail.reviewThreads.nodes.push({...detail.reviewThreads.nodes[0],id:"thread-addressed",path:"base.txt"});
+  detail.reviewThreads.nodes.push({...detail.reviewThreads.nodes[0],id:"thread-incomplete",comments:{...detail.reviewThreads.nodes[0].comments,pageInfo:{hasNextPage:true}}});
+  await writeFile(detailPath,JSON.stringify(detail));now+=30_001;
   expect((await get()).stale).toBe(true);expect((await client.request({...target,action:"accept",noteId:notes[0]!.id})).type).toBe("error");
   const refreshed=await client.request({type:"pull-review.get",projectId,source});if(refreshed.type!=="pull-review.get")throw Error("No refresh");
+  const countAfterPush=setup.faux.state.callCount;
+  expect((await get()).followUps).toBeUndefined();expect(setup.faux.state.callCount).toBe(countAfterPush);
+  setup.faux.setResponses([fauxAssistantMessage([fauxToolCall("read_changed_file",{path:"menu.ts"}),fauxToolCall("read_changed_file",{path:"base.txt"})],{stopReason:"toolUse"}),fauxAssistantMessage(JSON.stringify([{id:"thread:thread-incomplete",status:"looks addressed",reason:"Invented for an incomplete thread."},{id:"thread:thread-addressed",status:"looks addressed",reason:"The original text remains as requested."},{id:"thread:thread-open",status:"still open",reason:"Traces are not present."},{id:`note:${notes[0]!.id}`,status:"changed nearby",reason:"Cake changed to bread."}]))]);
+  const followed=await client.request({...target,version:refreshed.review.version,action:"follow-up"});expect(followed).toMatchObject({followUps:[{id:"thread:thread-open",status:"still open"},{id:"thread:thread-addressed",status:"looks addressed"},{id:"thread:thread-incomplete",status:"not checked"},{id:`note:${notes[0]!.id}`,status:"changed nearby"}]});
+  expect(await client.request({...target,version:refreshed.review.version,action:"get"})).toMatchObject({followUps:[{status:"still open"},{status:"looks addressed"},{status:"not checked"},{status:"changed nearby"}]});
+  expect(await client.request({...target,version:refreshed.review.version,type:"pull-review.draft"})).toMatchObject({state:{draft:{revision:2}}});
   setup.faux.setResponses([fauxAssistantMessage([fauxToolCall("read_changed_file",{path:"menu.ts"})],{stopReason:"toolUse"}),fauxAssistantMessage(JSON.stringify(report))]);
   await client.request({...target,version:refreshed.review.version,action:"start"});
   let failed=await get();for(let i=0;i<100 && failed.read?.status==="running";i++){await Bun.sleep(20);failed=await get();}
