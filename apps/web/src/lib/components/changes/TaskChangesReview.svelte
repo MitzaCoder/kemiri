@@ -24,6 +24,7 @@
  import TaskReviewTray from './TaskReviewTray.svelte';
  import SavedLineComment from '../review/SavedLineComment.svelte';
  import ChangedFileTree from './ChangedFileTree.svelte';
+ import ChangedFileListResize from './ChangedFileListResize.svelte';
  import { orderChangedFiles } from '#lib/code/changed-file-tree.js';
 
  let { backendId, client, projectId, scope, board, onclose, onfiles, onstart, onselecttask }: {
@@ -39,6 +40,7 @@
  let searchOpen = $state(false);
  let fileQuery = $state('');
  let hideViewed = $state(false);
+ let fileListWidth = $state(240);
  let collapsedFolders = $state.raw(new Set<string>());
  let phoneActions = $state<CodeViewAction[]>([]);
  
@@ -183,7 +185,7 @@
  <ChangedFileTree groups={treeGroups} selectedKey={selected?.key} {groupHeading} disabled={!!review.editor} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={key=>{const row=rows.find(row=>row.key===key);if(row&&!review.editor){chooseFile(row);searchOpen=false;}}} onviewed={(entry,checked)=>{if(entry.file.contentHash)void review.setViewed({path:entry.file.path,contentHash:entry.file.contentHash},checked);}}/>
 {/snippet}
 {#snippet fileRail()}
- <aside class="file-rail">
+ <aside id="changed-files-list" class="file-rail" style:--file-list-width={`${fileListWidth}px`}>
   {#if !wide.current}<header><strong>Files</strong><Button size="icon" variant="ghost" aria-label="Close files list" onclick={()=>fileListOpen=false}><XIcon /></Button></header>{/if}
   {@render fileTree()}
  </aside>
@@ -239,6 +241,7 @@
   {#if review.loadProblem}<p class="notice" role="alert">{review.loadProblem} <button class="compare-link" onclick={()=>void review.refresh()}>Retry</button></p>{/if}
   <div class="review-body">
    {#if wide.current||fileListOpen}{@render fileRail()}{/if}
+   {#if wide.current}<ChangedFileListResize bind:width={fileListWidth}/>{/if}
    <section class="file-review" aria-label="Selected file changes">
     {#if listProblem}<p class="empty" role="alert">{listProblem} <Button variant="outline" size="sm" onclick={()=>revision++}>Retry</Button></p>
     {:else if !listing||mode!=='all'&&!comparedRows}<p class="empty" role="status">Reading changes…</p>
@@ -283,6 +286,7 @@
  .notice{background:var(--chat-surface-2);border-bottom:1px solid var(--chat-border);padding:6px 12px;font-size:12px;color:var(--chat-fg-muted);flex:none}
  .review-body{display:flex;min-height:0;flex:1;position:relative}
  .file-rail,.history-panel{display:flex;flex-direction:column;min-height:0;flex:0 0 clamp(15rem,21vw,19rem);overflow:auto;background:var(--chat-surface);border-inline-end:1px solid var(--chat-border)}
+ .file-rail{flex-basis:min(var(--file-list-width),48vw);border-inline-end:0}
  .history-panel{flex-basis:clamp(14rem,20vw,19rem);border-inline-end:0;border-inline-start:1px solid var(--chat-border)}
  .file-rail header,.history-panel header{display:flex;align-items:center;justify-content:space-between;padding:12px;border-bottom:1px solid var(--chat-border);flex:none}
  .file-rail header strong,.history-panel header strong{font-size:13px}

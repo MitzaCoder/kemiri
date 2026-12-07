@@ -3973,7 +3973,9 @@ end and extension; full paths, comparison labels and counts are in row tooltips.
 omit file counts; counts remain in the file header. The filter uses the task search fuzzy scorer on full
 paths, retaining matching ancestors and tree order. Hide viewed retains the selected file even when marked.
 Next unviewed follows the complete order, wraps, and clears a filter if necessary to reveal the target.
-Folder collapse and Hide viewed live in the open review, not on the server. Arrow keys focus adjacent tree
+Folder collapse and Hide viewed live in the open review, not on the server. The desktop file list
+resizes with a pointer or keyboard separator from 208 to 480 px, capped at 48% of the viewport.
+Its width is remembered in device-local storage and shared by both review surfaces. Arrow keys focus adjacent tree
 rows; Left/Right collapse/expand or move to parent/child, Enter selects, / focuses the filter, v marks a
 focused file and n goes to the next unviewed file.
 

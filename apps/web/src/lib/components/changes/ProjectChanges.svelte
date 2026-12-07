@@ -22,6 +22,7 @@
 	import type { ChangedFile, ChangeRequestSource, PullReviewSource, PullReviewSnapshot, PullReviewReadFileResponse, PullDraftAnchor, PullDraftItem, PullReviewNotesResponse, PullReviewNotesRequest } from '@kemiri/protocol';
 	import XIcon from '@lucide/svelte/icons/x';
 	import ChangedFileTree from './ChangedFileTree.svelte';
+	import ChangedFileListResize from './ChangedFileListResize.svelte';
 	import { orderChangedFiles } from '#lib/code/changed-file-tree.js';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
@@ -77,6 +78,7 @@
 	let searchOpen = $state(false);
 	let fileQuery = $state('');
 	let hideViewed = $state(false);
+	let fileListWidth = $state(240);
 	let collapsedFolders = $state.raw(new Set<string>());
 	let phoneActions = $state<CodeViewAction[]>([]);
 	
@@ -399,7 +401,8 @@
 			{#if list.truncated}<p class="change-notice" role="status">Showing the first {files.length} changed files. Totals are for these files only.</p>{/if}
 			<div class="review-body">
 				{#if wide.current}
-					<aside class="file-rail"><ChangedFileTree groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={chooseFile} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)}/></aside>
+					<aside id="changed-files-list" class="file-rail" style:--file-list-width={`${fileListWidth}px`}><ChangedFileTree groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={chooseFile} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)}/></aside>
+					<ChangedFileListResize bind:width={fileListWidth}/>
 				{/if}
 				<section class="file-review" aria-label="Selected file changes">
 					{#if !wide.current}<div class="phone-file-row">
@@ -475,7 +478,7 @@
 	.layout-picker { display: flex; padding: 2px; }
 	.layout-picker :global(button[aria-pressed='true']) { background: var(--chat-bg); box-shadow: inset 0 0 0 1px var(--chat-border); }
 	.review-body { min-height: 0; flex: 1; display: flex; }
-	.file-rail { flex: 0 0 clamp(13rem, 23vw, 18rem); overflow: auto; border-inline-end: 1px solid var(--chat-border); background: var(--chat-surface); }
+	.file-rail { flex: 0 0 min(var(--file-list-width), 48vw); overflow: auto; background: var(--chat-surface); }
 	.delta { font-family: var(--font-mono); white-space: nowrap; font-size: 11px; }
 	.viewed-option input { accent-color: var(--accent-2); }
 	.file-review { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
