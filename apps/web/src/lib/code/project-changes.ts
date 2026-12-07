@@ -101,6 +101,12 @@ export function changeReadProblem(error: unknown): string {
 	return error instanceof Error ? error.message : 'Could not read these changes.';
 }
 
+export function pullReviewReadProblem(error: unknown): string {
+	if (error instanceof ClientError && error.code === 'timeout')
+		return 'Opening this pull request took too long. The backend may still be fetching changes.';
+	return changeReadProblem(error);
+}
+
 const VIEWED_STORAGE = 'aiki.changes-viewed.v1';
 export const MAX_VIEWED_CHANGES = 500;
 const MAX_VIEWED_KEY_CHARS = MAX_CHANGE_PATH_BYTES + 512;

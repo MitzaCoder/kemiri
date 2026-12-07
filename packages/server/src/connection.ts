@@ -1028,7 +1028,7 @@ export class ClientConnection {
 				case "pull-review.remember": {
 					const reader = this.#manager.pullReview;
 					if (!this.#clientSupportsPullDiffs || !reader) return this.#unknownRequest(request);
-					if (request.type === "pull-review.get") this.#respond({ type: request.type, id: request.id, review: await reader.get(request.projectId, request.source.ref) });
+					if (request.type === "pull-review.get") this.#respond({ type: request.type, id: request.id, review: await reader.get(request.projectId, request.source.ref, "retry-error") });
 					else if (request.type === "pull-review.file") this.#respond({ type: request.type, id: request.id, ...await reader.file(request) });
 					else if (request.type === "pull-review.viewed") this.#respond({ type: request.type, id: request.id, viewed: await reader.setViewed(request) });
 					else this.#respond({ type: request.type, id: request.id, review: await reader.remember(request) });

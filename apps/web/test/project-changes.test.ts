@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ClientError } from '@kemiri/client';
 import type { ChangedFile } from '@kemiri/protocol';
-import { changeCommitPicker, changeCounts, changeFileDisplay, changeReadProblem, changesFromUrl, groupChangedFiles,
+import { changeCommitPicker, changeCounts, changeFileDisplay, changeReadProblem, pullReviewReadProblem, changesFromUrl, groupChangedFiles,
 	MAX_VIEWED_CHANGES, MAX_VIEWED_STORAGE_CHARS, readViewedChanges, setChangeViewed, viewedChangePrefix, withChanges, type ChangeList } from '../src/lib/code/project-changes.js';
 
 const sha1 = 'a'.repeat(40), sha256 = 'b'.repeat(64);
@@ -69,5 +69,7 @@ describe('project changes view model', () => {
 		expect(changeFileDisplay({ before: { text: '\n'.repeat(21_000), hash: sha1 } }).kind).toBe('text');
 		expect(changeReadProblem(new ClientError('not_found', 'This project has no Git store'))).toContain('no Git repository');
 		expect(changeReadProblem(new ClientError('not_found', 'No commit with that full hash in this project'))).toContain('No commit');
+		expect(pullReviewReadProblem(new ClientError('timeout', 'No response to pull-review.get within 240000ms'))).toContain('backend may still be fetching');
+		expect(pullReviewReadProblem(new ClientError('harness_failed', 'Could not fetch the private Git copy'))).toBe('Could not fetch the private Git copy');
 	});
 });

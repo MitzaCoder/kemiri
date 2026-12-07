@@ -111,15 +111,17 @@ export class PullReviewService {
 		void job.finally(() => { if (this.#queues.get(repoDir) === job) this.#queues.delete(repoDir); }).catch(() => undefined);
 		return job;
 	}
-	async get(projectId: string, ref: string, fresh = false): Promise<PullReviewSnapshot> {
+	async get(projectId: string, ref: string, cachePolicy: "reuse" | "retry-error" | "refresh" = "reuse"): Promise<PullReviewSnapshot> {
 		const target = await this.#target(projectId, ref), cached = this.#cache.get(target.key);
-		if (!fresh && cached && this.#now() < cached.expires) return cached.review;
+		if (cached && this.#now() < cached.expires && cachePolicy !== "refresh" && (cachePolicy !== "retry-error" || !cached.review.error)) return cached.review;
 		const reading = this.#reads.get(target.key); if (reading) return reading;
 		const repoDir = join(this.options.dataDir, "pull-reviews", hashOf(target.repo.toLowerCase()));
 		const work = this.#serial(repoDir, async () => {
 			try {
 				const [owner, name] = target.repo.split("/");
 				const result = await this.#run("gh", ["api", "graphql", "-f", `query=${QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${target.number}`], { timeoutMs: 45_000 });
+				if (result.missing) throw new ServerError("not_found", "GitHub CLI is not installed on this backend");
+				if (result.exitCode === null) throw new ServerError("harness_failed", "GitHub did not finish responding. Try again.");
 				if (result.exitCode !== 0) throw new ServerError("not_found", "GitHub is unavailable; check gh auth login on this backend");
 				const metadata = metadataFrom(JSON.parse(result.stdout), target.repo, target.number, this.#now());
 				await this.#fetch(repoDir, metadata);
@@ -168,7 +170,12 @@ export class PullReviewService {
 			const remote = this.options.remote?.(metadata.repo) ?? `https://github.com/${metadata.repo}.git`;
 			const transport = this.options.remote ? ["-c", "protocol.file.allow=always"] : ["-c", "protocol.https.allow=always", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"];
 			const config = ["-c", "protocol.allow=never", ...transport, "-c", "core.hooksPath=/dev/null", "-c", "fetch.recurseSubmodules=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"];
-			await runVcsCommand("git", [`--git-dir=${repoDir}`, ...config, "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-gc", "--", remote, `+${metadata.head}:${prefix}/head`, `+${metadata.baseTip}:${prefix}/base-tip`], repoDir, undefined, false, { isolatedGitConfig: true, timeoutMs: 45_000 });
+			try {
+				await runVcsCommand("git", [`--git-dir=${repoDir}`, ...config, "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-gc", "--", remote, `+${metadata.head}:${prefix}/head`, `+${metadata.baseTip}:${prefix}/base-tip`], repoDir, undefined, false, { isolatedGitConfig: true, timeoutMs: 120_000 });
+			} catch (error) {
+				if (error instanceof VcsCommandError && error.reason === "timeout") throw new ServerError("harness_failed", "Fetching the private Git copy took too long. Try again.");
+				throw new ServerError("harness_failed", "Could not fetch the private Git copy. Check GitHub access and retry.");
+			}
 		}
 		await reader.commit(metadata.head); await reader.commit(metadata.baseTip);
 		// Pin exact inspected objects even when they were already available from a previous fetch.

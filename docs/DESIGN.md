@@ -5933,10 +5933,15 @@ reveal. `pull-review.viewed` adds the exact content hash and boolean. `pull-revi
 version locally; neither of the latter calls submits a review or updates GitHub.
 
 `PullReviewService` queries `gh api graphql` on demand, independently of catalogue polling. Concurrent opens
-coalesce and reuse a 30-second snapshot (ten minutes after a failed refresh with a last good read). One query
+coalesce and reuse a 30-second snapshot (ten minutes after a failed refresh with a last good read for internal lookups;
+explicit review opens retry failures without waiting for that cooldown). One query
 reads up to 100 threads, 50 replies per thread and 100 checks; thread and reply truncation are visible. The actual
 GitHub point cost is not measured. No background detail poll runs. The backend fetches only exact observed head
 and base tip into a mode-0700 bare repository under private data, using HTTPS and the active gh credential helper.
+Metadata has a 45-second command deadline and fetching the private copy has a two-minute deadline to allow
+large first reads. The web client waits up to four minutes for the review response, separately from the ordinary
+connection deadline. After five seconds it explains that fetching is still in progress. Failure or timeout replaces
+the initial loading state with an error and Retry; if a previous version is available, it remains visible with a warning.
 No checkout, hooks, external diff, submodules or fetched code runs. The merge base and full blobs come from Git,
 not a GitHub patch. All reads require a linked project and a server-observed version. The existing bounds and
 protected-path behavior apply. Private account-specific review records are written atomically in mode 0600;

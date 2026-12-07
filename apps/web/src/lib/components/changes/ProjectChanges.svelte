@@ -27,7 +27,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { loadCodeComparison } from '#lib/code/load-viewer.js';
-	import { changeCommitPicker, changeCounts, changeFileDisplay, changeReadProblem, groupChangedFiles,
+	import { changeCommitPicker, changeCounts, changeFileDisplay, changeReadProblem, pullReviewReadProblem, groupChangedFiles,
 		readViewedChanges, setChangeViewed, viewedChangePrefix, refreshedWorkingSelection, workingChangeHeading, type ChangeFile, type ChangeList } from '#lib/code/project-changes.js';
 
 	let { backendId, client, projectId, repository, source, taskTitle, rootName, taskId, sourceThreadId, onclose, onfiles, agentNotesSupported=false,pullSubmit=false,backendName="Backend" }: {
@@ -44,7 +44,9 @@
 	let pullReview = $state.raw<PullReviewSnapshot>();
 	let pullMode = $state<'all' | 'since'>('all');
 	let pullError = $state('');
+	let pullReadError = $state('');
 	let pullBusy = $state(false);
+	let pullReadSlow = $state(false);
 	let pullFile = $state.raw<PullReviewReadFileResponse>();
  let agentRead = $state.raw<PullReviewNotesResponse>();
  let agentBusy = $state(false);
@@ -268,11 +270,21 @@
 		else viewed = setChangeViewed(localStorage, prefix + row.path, checked, viewed);
 	}
 	$effect(() => {
-		const requested = source; attempt;
+		const requested = source, changesClient = client, id = projectId;
+		attempt;
 		if (requested.kind !== 'pull') return;
-		let disposed=false; pullBusy=true; pullError='';
-		void client.readPullReview(projectId,requested.ref).then(result => {if (!disposed) {pullReview=result;pullBusy=false;}},error=>{if(!disposed){pullError=changeReadProblem(error);pullBusy=false;}});
-		return ()=>{disposed=true;};
+		let disposed = false;
+		pullBusy = true; pullError = ''; pullReadError = ''; pullReadSlow = false;
+		const slowTimer = setTimeout(() => { if (!disposed) pullReadSlow = true; }, 5_000);
+		void untrack(() => changesClient.readPullReview(id, requested.ref)).then(result => {
+			if (!disposed) pullReview = result;
+		}, error => {
+			if (!disposed) pullReadError = pullReviewReadProblem(error);
+		}).finally(() => {
+			clearTimeout(slowTimer);
+			if (!disposed) { pullBusy = false; pullReadSlow = false; }
+		});
+		return () => { disposed = true; clearTimeout(slowTimer); };
 	});
 	$effect(() => {
 		const requested=source, version=pullReview?.version, account=pullReview?.account, path=selected?.path, mode=pullMode;
@@ -359,11 +371,13 @@
 				<Button size="sm" variant={pullMode==='since' ? "secondary" : "ghost"} disabled={!pullReview?.reviewed} aria-pressed={pullMode==='since'} onclick={()=>{pullMode='since';chosenPath=undefined;}}>Since my review</Button>
 				<Button size="sm" variant="outline" disabled={pullBusy} onclick={refresh}>Refresh</Button>
  {#if agentRead?.helpSupported}<Button size="sm" variant="outline" aria-pressed={helpOpen} onclick={()=>helpOpen=!helpOpen}>Ask about pull request</Button>{/if}
-				<Button size="sm" variant="outline" disabled={pullBusy||!pullReview||!!pullReview.error} onclick={()=>void rememberPull()}>Remember version</Button>
+				<Button size="sm" variant="outline" disabled={pullBusy||!pullReview||!!pullReview.error||!!pullReadError} onclick={()=>void rememberPull()}>Remember version</Button>
 			</div>
 			{#if pullSubmit && pullReview && source.kind==='pull'}<PullDraftPanel {client} {projectId} {source} review={pullReview} {backendName} path={selected?.path} file={pullFile} mode={pullMode} {requestedAnchor} {requestedThread} bind:open={draftOpen} bind:draftItems={pullDraftItems} onposted={refresh}/>{/if}
 			{#if agentRead && pullReview}<PullAgentReadCard response={agentRead} busy={agentBusy} canStart={!pullReview.error && ['OPEN','DRAFT'].includes(pullReview.state)} onstart={()=>void changeAgentNote('start')} onfile={path=>{pullMode='all';chooseFile(path);}}/>{/if}
-			{#if pullReview?.error || pullError}<p class="change-notice" role="alert">{pullError || pullReview?.error}</p>{/if}
+			{#if pullError}<p class="change-notice" role="alert">{pullError}</p>{/if}
+			{#if pullReview && (pullReadError || pullReview.error)}<div class="empty-state" role="alert"><p>{pullReadError ? `${pullReadError} Showing the last read version.` : pullReview.error}</p><Button size="sm" variant="outline" disabled={pullBusy} onclick={refresh}>Retry</Button></div>{/if}
+			{#if pullReview && pullReadSlow}<p class="change-notice" role="status">Still fetching pull request changes…</p>{/if}
 			{#if pullReview?.reviewed}<p class="change-notice">Private review remembered {exactTime(pullReview.reviewed.at)}. Nothing is posted to GitHub.</p>{/if}
 		{/if}
 		<Dialog.Description class="sr-only">Read-only changes in this project. Alt plus left or right bracket changes file. Alt plus Up or Down moves between changes in the diff.</Dialog.Description>
@@ -374,8 +388,10 @@
 			<div class="empty-state" role="alert"><p>{taskError || commitError || workingError}</p><Button size="sm" variant="outline" onclick={refresh}>Retry</Button></div>
 		{:else if taskList && !taskList.commits.length}
 			<p class="empty-state" role="status">No commits have been attributed to this task yet.</p>
+		{:else if pull && pullReadError && !list}
+			<div class="empty-state" role="alert"><p>{pullReadError}</p><Button size="sm" variant="outline" onclick={refresh}>Retry</Button></div>
 		{:else if !list}
-			<p class="empty-state" role="status">Reading changes…</p>
+			<p class="empty-state" role="status">{pull ? pullReadSlow ? 'Still fetching pull request changes… Large repositories can take a few minutes.' : 'Fetching pull request changes…' : 'Reading changes…'}</p>
 		{:else if !files.length || !selected}
 			<p class="empty-state" role="status">{working ? 'No uncommitted changes' : pull ? 'No file changes in this comparison.' : `No file changes in this ${commitHash ? 'commit' : 'task range'}.`}</p>
 		{:else}

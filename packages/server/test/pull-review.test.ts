@@ -49,6 +49,25 @@ test("private Git copy reads tracked files, pins reviewed commits, and excludes 
 	} finally { await fixture.close(); }
 });
 
+test("a failed private fetch returns a clear error and can be retried", async () => {
+	const fixture = await syntheticRemote();
+	try {
+		let remote = join(fixture.root, "missing.git"), metadataTimesOut = false;
+		const review = new PullReviewService({ dataDir: fixture.data, links, remote: () => remote, run: async (command, args, options) => metadataTimesOut
+			? { exitCode: null, stdout: "", stderr: "", missing: false }
+			: fixture.run(command, args, options) });
+		await expect(review.get("project", source.ref)).rejects.toThrow("Could not fetch the private Git copy");
+		remote = fixture.remote;
+		expect((await review.get("project", source.ref)).version.head).toBe(fixture.head);
+		metadataTimesOut = true;
+		expect((await review.get("project", source.ref, "refresh")).error).toContain("last read version");
+		metadataTimesOut = false;
+		// Background lookups respect the failed-read cooldown; an explicit retry does not.
+		expect((await review.get("project", source.ref)).error).not.toBeNull();
+		expect((await review.get("project", source.ref, "retry-error")).error).toBeNull();
+	} finally { await fixture.close(); }
+});
+
 test("outdated threads relocate only on an unambiguous original line",()=>{
 	const thread:PullReviewThread={id:"t",path:"menu.ts",side:"before",line:null,originalLine:4,quote:"same",outdated:true,resolved:true,comments:[],truncated:false};
 	expect(quoteAtHunk("@@ -4,2 +4,1 @@\n-same\n next","before",4)).toBe("same");
