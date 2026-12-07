@@ -69,7 +69,7 @@ describe('project changes view model', () => {
 		expect(changeFileDisplay({ before: { text: '\n'.repeat(21_000), hash: sha1 } }).kind).toBe('text');
 		expect(changeReadProblem(new ClientError('not_found', 'This project has no Git store'))).toContain('no Git repository');
 		expect(changeReadProblem(new ClientError('not_found', 'No commit with that full hash in this project'))).toContain('No commit');
-		expect(pullReviewReadProblem(new ClientError('timeout', 'No response to pull-review.get within 240000ms'))).toContain('backend may still be fetching');
+		expect(pullReviewReadProblem(new ClientError('timeout', 'No response to pull-review.get within 75000ms'))).toContain('backend may still be fetching');
 		expect(pullReviewReadProblem(new ClientError('harness_failed', 'Could not fetch the private Git copy'))).toBe('Could not fetch the private Git copy');
 	});
 });

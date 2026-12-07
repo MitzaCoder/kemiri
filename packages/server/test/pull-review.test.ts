@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, stat, writeFile, readFile, readdir, rename } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { PullReviewService, placePullThread, quoteAtHunk } from "../src/pull-review.ts";
@@ -65,6 +66,77 @@ test("a failed private fetch returns a clear error and can be retried", async ()
 		// Background lookups respect the failed-read cooldown; an explicit retry does not.
 		expect((await review.get("project", source.ref)).error).not.toBeNull();
 		expect((await review.get("project", source.ref, "retry-error")).error).toBeNull();
+	} finally { await fixture.close(); }
+});
+
+function privateGitDir(data: string) {
+	return join(data, "pull-reviews", createHash("sha256").update("example-org/bakery").digest("hex"));
+}
+
+async function privateObjects(fixture: Awaited<ReturnType<typeof syntheticRemote>>) {
+	const packDir = join(privateGitDir(fixture.data), "objects", "pack");
+	const packed = (await readdir(packDir)).filter(name => name.endsWith(".idx")).flatMap(name => fixture.git("verify-pack", "-v", join(packDir, name)).split("\n").map(line => line.split(" ")[0]!));
+	const objectDir = join(privateGitDir(fixture.data), "objects");
+	const loose = (await Promise.all((await readdir(objectDir)).filter(name => /^[0-9a-f]{2}$/.test(name)).map(async prefix => (await readdir(join(objectDir, prefix))).map(suffix => prefix + suffix)))).flat();
+	return [...packed, ...loose];
+}
+
+for (const layout of ["git", "worktree", "jj"] as const) test(`review borrows local ${layout} objects without modifying the project and recovers after pruning`, async () => {
+	const fixture = await syntheticRemote();
+	try {
+		const clone = join(fixture.root, "clone");
+		fixture.git("clone", "--no-local", "--single-branch", "--branch", "main", fixture.remote, clone);
+		let project = clone, store = join(clone, ".git");
+		if (layout === "worktree") {
+			project = join(fixture.root, "worktree");
+			fixture.git("-C", clone, "worktree", "add", "--detach", project);
+		} else if (layout === "jj") {
+			// A non-colocated Git-backed jj repository uses an internal bare Git store.
+			store = join(clone, ".jj", "repo", "store", "git");
+			await mkdir(join(clone, ".jj", "repo", "store"), { recursive: true });
+			await rename(join(clone, ".git"), store);
+			fixture.git("--git-dir", store, "config", "core.bare", "true");
+		}
+		const local = (...args: string[]) => fixture.git("--git-dir", store, ...args);
+		const refs = local("show-ref"), counts = local("count-objects", "-v"), config = await readFile(join(store, "config"), "utf8");
+		const review = new PullReviewService({ dataDir: fixture.data, links, run: fixture.run, remote: () => fixture.remote, projectPath: async () => project });
+		const first = await review.get("project", source.ref);
+		const privateDir = privateGitDir(fixture.data), alternate = join(privateDir, "objects", "info", "alternates");
+		expect(await readFile(alternate, "utf8")).toBe(join(store, "objects") + "\n");
+		const objects = await privateObjects(fixture);
+		expect(objects.includes(fixture.head)).toBe(true);
+		expect(objects.includes(fixture.base)).toBe(false);
+		expect(local("show-ref")).toBe(refs);
+		expect(local("count-objects", "-v")).toBe(counts);
+		expect(await readFile(join(store, "config"), "utf8")).toBe(config);
+		await review.remember({ type: "pull-review.remember", id: "remember", projectId: "project", source, account: first.account, version: first.version });
+		// Simulate the old objects becoming unavailable after the local clone is removed or pruned.
+		await rm(join(store, "objects"), { recursive: true });
+		await mkdir(join(store, "objects"));
+		const file = await review.file({ type: "pull-review.file", id: "file", projectId: "project", source, account: first.account, version: first.version, mode: "all", path: "menu.ts" });
+		expect(file.before?.text).toContain("const items = []");
+		expect(file.after?.text).toContain("cake");
+		await expect(stat(alternate)).rejects.toThrow();
+		const refreshed = await review.get("project", source.ref, "refresh");
+		expect(refreshed.error).toBeNull();
+		expect(refreshed.reviewed?.head).toBe(first.version.head);
+	} finally { await fixture.close(); }
+});
+
+test("a project without a matching clone initially fetches only commits and trees plus changed blobs", async () => {
+	const fixture = await syntheticRemote();
+	try {
+		const unrelated = join(fixture.root, "unrelated");
+		fixture.git("init", unrelated);
+		fixture.git("-C", unrelated, "remote", "add", "origin", "https://github.com/example-org/unrelated.git");
+		const review = new PullReviewService({ dataDir: fixture.data, links, run: fixture.run, remote: () => fixture.remote, projectPath: async () => unrelated });
+		const first = await review.get("project", source.ref);
+		const unread = fixture.git("rev-parse", `${fixture.head}:unread.txt`);
+		expect((await privateObjects(fixture)).includes(unread)).toBe(false);
+		await expect(stat(join(privateGitDir(fixture.data), "objects", "info", "alternates"))).rejects.toThrow();
+		const result = await review.followUpFile({ projectId: "project", source, account: first.account, version: first.version }, "unread.txt");
+		expect(result).toMatchObject({ text: "An unchanged blob not needed by the diff.\n" });
+		expect((await privateObjects(fixture)).includes(unread)).toBe(true);
 	} finally { await fixture.close(); }
 });
 

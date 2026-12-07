@@ -353,11 +353,11 @@ export class ProjectChanges {
 }
 
 export class GitChanges {
-	constructor(readonly gitStore: string, readonly scratch?: { gitObjects?: string; gitAlternates?: string; isolatedGitConfig: boolean }) {}
+	constructor(readonly gitStore: string, readonly scratch?: { gitObjects?: string; gitAlternates?: string; isolatedGitConfig: boolean; allowLazyFetch?: boolean; gitConfig?: string[] }) {}
 
 	#read(args: string[], maxBuffer?: number, keepOutputPrefix = false, signal?: AbortSignal, acceptExitCode?: number, stdin?: string) {
 		// No index or checkout is used, even for attributes. Do not let configuration turn on tracing or helpers.
-		return runVcsCommand("git", [`--git-dir=${this.gitStore}`, "-c", "core.bare=true", "-c", "core.attributesFile=/dev/null", ...args],
+		return runVcsCommand("git", [`--git-dir=${this.gitStore}`, "-c", "core.bare=true", "-c", "core.attributesFile=/dev/null", ...(this.scratch?.gitConfig ?? []), ...args],
 			this.gitStore, maxBuffer, keepOutputPrefix, { ...this.scratch, signal, acceptExitCode, stdin });
 	}
 

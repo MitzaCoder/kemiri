@@ -14,10 +14,10 @@ export async function syntheticRemote() {
 	};
 	const commit = async (files: Record<string,string>, title: string) => { for (const [path,text] of Object.entries(files)) await writeFile(join(work,path),text); git("add","."); git("commit","-m",title); return git("rev-parse","HEAD"); };
 	git("init","-b","main");
-	const base = await commit({ "menu.ts": "const items = [];\nconst limit = 3;\n", "base.txt": "original\n" }, "Base");
+	const base = await commit({ "menu.ts": "const items = [];\nconst limit = 3;\n", "base.txt": "original\n", "unread.txt": "An unchanged blob not needed by the diff.\n" }, "Base");
 	git("checkout","-b","feature");
 	const head = await commit({ "menu.ts": "const items = ['cake'];\nconst limit = 3;\n", "notes.txt": "Read the menu\n" }, "Add allergen filter");
-	git("init","--bare",remote); git("push",remote,"main","feature");
+	git("init","--bare",remote); git("--git-dir",remote,"config","uploadpack.allowFilter","true"); git("--git-dir",remote,"config","uploadpack.allowReachableSHA1InWant","true"); git("push",remote,"main","feature");
 	async function detail(base: string, head: string) {
 		await writeFile(join(root,"pull-review.json"),JSON.stringify({ number:42,title:"Add allergen filter",bodyText:"Guests can filter their menu.",author:{login:"sample-reviewer"},state:"OPEN",reviewDecision:"REVIEW_REQUIRED",mergeable:"MERGEABLE",baseRefName:"main",headRefName:"feature",baseRefOid:base,headRefOid:head,
 			commits:{nodes:[{commit:{statusCheckRollup:{contexts:{nodes:[{__typename:"CheckRun",name:"Unit tests",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check"}]}}}}]},

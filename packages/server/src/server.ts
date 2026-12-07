@@ -906,7 +906,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		resolve: tag => { void notifications.resolveAlerts(card => card.tag === tag); },
 		boardAttentionCount: () => manager.needsYouTotal(false),
 	});
-	if (features.includes("pull-diffs")) manager.pullReview = new PullReviewService({ dataDir, links: id => manager.links(id),
+	if (features.includes("pull-diffs")) manager.pullReview = new PullReviewService({ dataDir, links: id => manager.links(id), projectPath: async id => (await store.require(id)).path,
 		...(options.githubReviews?.run ? { run: options.githubReviews.run } : {}), ...(options.githubReviews?.remote ? { remote: options.githubReviews.remote } : {}), ...(options.now ? { now: options.now } : {}) });
 	if (features.includes("pull-review-submit") && manager.pullReview) manager.pullReviewSubmit = new PullReviewSubmitService({ dataDir, reader: manager.pullReview, requireProject: id => store.require(id), ...(options.githubReviews?.run ? { run: options.githubReviews.run } : {}), ...(options.now ? { now: options.now } : {}) });
 	if (features.includes("pull-review-notes") && manager.pullReview) manager.pullReviewNotes = new PullReviewNotesService({ dataDir, reviews: manager.pullReview, models, modelForProject: async id => (await store.require(id)).workerModels[0], drafts: manager.pullReviewSubmit });

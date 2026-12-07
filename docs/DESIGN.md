@@ -5938,9 +5938,19 @@ explicit review opens retry failures without waiting for that cooldown). One que
 reads up to 100 threads, 50 replies per thread and 100 checks; thread and reply truncation are visible. The actual
 GitHub point cost is not measured. No background detail poll runs. The backend fetches only exact observed head
 and base tip into a mode-0700 bare repository under private data, using HTTPS and the active gh credential helper.
-Metadata has a 45-second command deadline and fetching the private copy has a two-minute deadline to allow
-large first reads. The web client waits up to four minutes for the review response, separately from the ordinary
-connection deadline. After five seconds it explains that fetching is still in progress. Failure or timeout replaces
+On the first open (including an upgrade of an older private copy), the private Git store points its alternates at
+the matching project clone's common Git object directory. Git worktrees, colocated jj and jj's internal Git store
+are supported. Git negotiates against the alternate refs and transfers only missing objects. No project refs,
+configuration or object files are written. If a read fails because borrowed objects may have disappeared, the
+backend detaches the alternate and refetches every private pin by exact hash before retrying the read. An interrupted
+repair remains marked for retry; if the remote can no longer provide a pinned object, the read fails rather than
+silently substituting another version. Without a matching clone, and after detaching one, the private fetch uses
+`--filter=blob:none` and Git fetches missing blobs on demand using the same restricted authenticated transport.
+The changed-file list needs changed blobs for its line statistics, but unchanged file contents and old history blobs
+are not downloaded unless needed. Lazy fetching is enabled only in the private review and replay stores.
+Metadata has a 15-second command deadline and the private fetch and any repair share a one-minute fetch budget.
+The web client waits up to 75 seconds for the review response, separately from the ordinary connection deadline.
+After five seconds it explains that fetching is still in progress. Failure or timeout replaces
 the initial loading state with an error and Retry; if a previous version is available, it remains visible with a warning.
 No checkout, hooks, external diff, submodules or fetched code runs. The merge base and full blobs come from Git,
 not a GitHub patch. All reads require a linked project and a server-observed version. The existing bounds and

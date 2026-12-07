@@ -1134,10 +1134,9 @@ export class HarnessClient {
 		return (await this.#call<import("@kemiri/protocol").PullCancelResponse>({type:"pull-review.cancel",...input})).state;
 	}
 	async readPullReview(projectId: string, ref: string): Promise<import("@kemiri/protocol").PullReviewSnapshot> {
-		// The initial private Git copy may need a large network fetch. The normal request
-		// deadline is shorter than even one of the server's metadata/fetch command budgets.
+		// Allow for the metadata query and up to a minute of private Git fetching.
 		await this.whenReady();
-		const response = await this.#call<import("@kemiri/protocol").PullReviewGetResponse>({ type: "pull-review.get", projectId, source: { kind: "pull", ref } }, 240_000);
+		const response = await this.#call<import("@kemiri/protocol").PullReviewGetResponse>({ type: "pull-review.get", projectId, source: { kind: "pull", ref } }, 75_000);
 		if (response.type !== "pull-review.get" || !response.review) throw new ClientError("protocol", "The backend did not return a pull request review.");
 		return response.review;
 	}
