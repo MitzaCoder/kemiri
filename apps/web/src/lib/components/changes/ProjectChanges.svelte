@@ -21,13 +21,14 @@
 	import type { HarnessClient } from '@kemiri/client';
 	import type { ChangedFile, ChangeRequestSource, PullReviewSource, PullReviewSnapshot, PullReviewReadFileResponse, PullDraftAnchor, PullDraftItem, PullReviewNotesResponse, PullReviewNotesRequest } from '@kemiri/protocol';
 	import XIcon from '@lucide/svelte/icons/x';
-	import FolderIcon from '@lucide/svelte/icons/folder';
+	import ChangedFileTree from './ChangedFileTree.svelte';
+	import { orderChangedFiles } from '#lib/code/changed-file-tree.js';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { loadCodeComparison } from '#lib/code/load-viewer.js';
-	import { changeCommitPicker, changeCounts, changeFileDisplay, changeReadProblem, pullReviewReadProblem, groupChangedFiles,
+	import { changeCommitPicker, changeCounts, changeFileDisplay, changeReadProblem, pullReviewReadProblem,
 		readViewedChanges, setChangeViewed, viewedChangePrefix, refreshedWorkingSelection, workingChangeHeading, type ChangeFile, type ChangeList } from '#lib/code/project-changes.js';
 
 	let { backendId, client, projectId, repository, source, taskTitle, rootName, taskId, sourceThreadId, onclose, onfiles, agentNotesSupported=false,pullSubmit=false,backendName="Backend" }: {
@@ -75,6 +76,8 @@
 	let detailsOpen = $state(false);
 	let searchOpen = $state(false);
 	let fileQuery = $state('');
+	let hideViewed = $state(false);
+	let collapsedFolders = $state.raw(new Set<string>());
 	let phoneActions = $state<CodeViewAction[]>([]);
 	
 	let preferSplit = $state(false);
@@ -105,14 +108,13 @@
 		if (source.kind === 'task' && picker?.allowAll) return source;
 	});
 	const list = $derived(pull ? pullReview ? { commits: pullReview.commits, files: pullMode === "since" ? pullReview.sinceFiles ?? [] : pullReview.files, truncated: pullReview.truncated } : undefined : working ? workingList : commitHash ? commitList : taskList);
-	const files = $derived(list?.files ?? []);
+	const files = $derived(orderChangedFiles(list?.files ?? [], row => row.path));
 	const counts = $derived(changeCounts(files));
-	const groups = $derived(groupChangedFiles(files));
+	const treeGroups = $derived([{key: 'changes', entries: files.map(file => ({key:file.path,file,viewed:rowViewed(file)}))}]);
 	const selected = $derived(files.find(row => row.path === chosenPath) ?? files.find(row => !row.binary) ?? files[0]);
 	const selectedIndex = $derived(selected ? files.indexOf(selected) : -1);
 	const prefix = $derived(activeSource && activeSource.kind !== 'working' && list ? viewedChangePrefix(backendId, projectId, activeSource, list) : '');
 	function rowViewed(row: ChangedFile): boolean { return pull ? !!pullReview?.viewed.some(mark => mark.path === row.path && mark.contentHash === row.contentHash) : viewed.has(prefix + row.path); }
-	const viewedCount = $derived(files.filter(rowViewed).length);
 	const isViewed = $derived(selected ? rowViewed(selected) : false);
 	const display = $derived(file ? changeFileDisplay(file) : undefined);
  const headerActions = $derived<CodeViewAction[]>([
@@ -162,7 +164,6 @@
 	const heading = $derived(source.kind === 'pull' ? pullReview ? `#${pullReview.number} ${pullReview.title}` : 'Pull request' : source.kind === 'working' ? workingChangeHeading(rootName ?? 'Checkout', workingList, exactTime) : source.kind === 'task' ? taskTitle ?? `Task ${source.taskId}` : commitList?.commits[0]?.subject || `Commit ${source.hash.slice(0, 12)}`);
 	const phoneRootName = $derived(source.kind === 'working' && source.root.kind === 'workspace' ? source.root.workspaceId : rootName ?? 'Checkout');
 	const phoneHeading = $derived(working ? workingChangeHeading(phoneRootName, workingList, exactTime) : heading);
-	const statusLetter = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R' };
 
 	onMount(() => { if (!working && !pull) viewed = readViewedChanges(localStorage); });
 
@@ -329,7 +330,7 @@
 				{#if source.kind === 'task' && taskList?.commits.length && picker}<label>Commit to review<select class="commit-picker w-full" value={picker.commit?.hash ?? ''} onchange={selectCommit}>{#if picker.allowAll}<option value="">All commits</option>{/if}{#each taskList.commits as commit (commit.hash)}<option value={commit.hash}>{commit.hash.slice(0,8)} · {commit.subject || 'Untitled commit'}</option>{/each}</select></label>{:else if source.kind === 'commit'}<code>{source.hash}</code>{/if}
 				{#if working}<Button variant="outline" disabled={refreshing} onclick={refresh}>Refresh</Button>{/if}
 			</PhoneCodeSheet>
-			<PhoneCodeSheet bind:open={searchOpen} title="Go to file"><input class="file-query" aria-label="Filter changed files" placeholder="Filter changed files…" bind:value={fileQuery}/><p class="text-xs text-(--chat-fg-muted)">{viewedCount} of {files.length} viewed</p>{#each groups as group (group.folder)}{@const matches = group.entries.filter(({file})=>file.path.toLowerCase().includes(fileQuery.toLowerCase()))}{#if matches.length}<h3 class="font-semibold text-xs">{group.folder || 'Root'}</h3>{#each matches as {file:row} (row.path)}<div class="flex items-center gap-2"><Button variant="outline" class="flex-1 min-w-0 justify-start whitespace-normal text-left" aria-current={selected?.path===row.path ? 'true':undefined} onclick={()=>{chooseFile(row.path);searchOpen=false;}}>{row.path} {@render delta(row.additions,row.deletions)}</Button><label class="sheet-viewed"><input type="checkbox" aria-label={`Viewed ${row.path}`} checked={rowViewed(row)} onchange={event=>toggleViewed(row,event.currentTarget.checked)}/></label></div>{/each}{/if}{/each}</PhoneCodeSheet>
+			<PhoneCodeSheet bind:open={searchOpen} title="Go to file"><ChangedFileTree groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={path=>{chooseFile(path);searchOpen=false;}} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)}/></PhoneCodeSheet>
 		{:else}<header class="changes-header" class:working-header={working}>
 			<Button bind:ref={closeButton} size="icon" variant="ghost" aria-label="Close changes" title="Close changes (Escape)" onclick={onclose}><XIcon /></Button>
 			<div class="changes-title">
@@ -398,27 +399,7 @@
 			{#if list.truncated}<p class="change-notice" role="status">Showing the first {files.length} changed files. Totals are for these files only.</p>{/if}
 			<div class="review-body">
 				{#if wide.current}
-					<nav class="file-rail" aria-label="Changed files">
-						<div class="file-rail-heading"><span>Changed files</span><span>{viewedCount} of {files.length} viewed</span></div>
-						{#each groups as group (group.folder)}
-							<section class="file-group" aria-label={group.folder || 'Project root'}>
-								<h3><FolderIcon size={14} aria-hidden="true" />{group.folder || '(project root)'}</h3>
-								<ul>
-									{#each group.entries as { file: row, name, index } (row.path)}
-										<li class:current={selectedIndex === index}>
-											<button class="file-select" aria-current={selectedIndex === index ? 'true' : undefined} title={row.path} onclick={() => chooseFile(row.path)}
-												aria-label={`${name}, ${row.status}, ${row.additions} added, ${row.deletions} removed${row.binary ? ', binary' : ''}`}>
-												<span class="status-tile" data-status={row.status} aria-hidden="true">{statusLetter[row.status]}</span>
-												<span class="file-name">{name}</span>
-												{@render delta(row.additions, row.deletions)}
-											</button>
-											<input type="checkbox" class="viewed-checkbox" aria-label={`Viewed ${name}`} checked={rowViewed(row)} onchange={event => toggleViewed(row, event.currentTarget.checked)} />
-										</li>
-									{/each}
-								</ul>
-							</section>
-						{/each}
-					</nav>
+					<aside class="file-rail"><ChangedFileTree groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={chooseFile} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)}/></aside>
 				{/if}
 				<section class="file-review" aria-label="Selected file changes">
 					{#if !wide.current}<div class="phone-file-row">
@@ -494,20 +475,9 @@
 	.layout-picker { display: flex; padding: 2px; }
 	.layout-picker :global(button[aria-pressed='true']) { background: var(--chat-bg); box-shadow: inset 0 0 0 1px var(--chat-border); }
 	.review-body { min-height: 0; flex: 1; display: flex; }
-	.file-rail { flex: 0 0 clamp(13rem, 23vw, 18rem); overflow: auto; border-inline-end: 1px solid var(--chat-border); padding: 10px 8px; background: var(--chat-surface); }
-	.file-rail-heading { display: flex; justify-content: space-between; gap: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; padding: 3px 4px 8px; color: var(--chat-fg-muted); }
-	.file-group h3 { display: flex; align-items: center; gap: 6px; padding: 6px 5px; font-size: 12px; overflow-wrap: anywhere; color: var(--chat-fg-muted); }
-	.file-group li { display: flex; align-items: center; margin-bottom: 1px; border-radius: 7px; padding-inline-end: 8px; }
-	.file-group li:hover, .file-group li.current { background: var(--chat-surface-2); }
-	.file-group li.current { box-shadow: inset 2px 0 var(--accent-2); }
-	.file-select { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 6px 8px; min-height: 34px; border-radius: 7px; text-align: left; font-size: 12px; }
-	.file-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.status-tile { color: var(--chat-warning); background: color-mix(in oklab, currentColor 15%, transparent); width: 1.25rem; height: 1.25rem; text-align: center; line-height: 1.25rem; border-radius: 5px; font-size: 10px; font-weight: 700; }
-	.status-tile[data-status='added'] { color: var(--chat-success); }
-	.status-tile[data-status='deleted'] { color: var(--chat-danger); }
-	.status-tile[data-status='renamed'] { color: var(--accent-2); }
+	.file-rail { flex: 0 0 clamp(13rem, 23vw, 18rem); overflow: auto; border-inline-end: 1px solid var(--chat-border); background: var(--chat-surface); }
 	.delta { font-family: var(--font-mono); white-space: nowrap; font-size: 11px; }
-	.viewed-checkbox, .viewed-option input { accent-color: var(--accent-2); }
+	.viewed-option input { accent-color: var(--accent-2); }
 	.file-review { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 	.file-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 8px; background: var(--chat-bg); border-bottom: 1px solid var(--chat-border); }
 	.file-path { font: 600 12px var(--font-mono); min-width: 0; overflow-wrap: anywhere; padding: 5px; }
@@ -539,8 +509,5 @@
 		.review-body { flex-direction:column; }
 		.phone-file-row { display:flex; align-items:center; justify-content:space-between; gap:4px; padding:0 4px; border-bottom:1px solid var(--chat-border); font-size:12px; color:var(--chat-fg-muted); }
 		.phone-file-row :global(button) { min-height:44px; min-width:44px; }
-		.sheet-viewed { display:grid; place-items:center; width:44px; min-height:44px; flex:none; }
-		.sheet-viewed input { accent-color:var(--accent-2); }
-		.file-query { min-height:44px; border:1px solid var(--chat-border); border-radius:7px; padding:6px 9px; font-size:16px; }
 	}
 </style>

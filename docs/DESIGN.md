@@ -3951,7 +3951,7 @@ On web, Delivery → Changes reads commit subjects and counts when the fold open
 advertising `project-changes`. Review changes opens a lazy full-screen view at `?changes=T12` or
 `?changes=<full hash>`, preserving the underlying task. Back closes the view. On older backends the legacy task
 view can select All commits only for a contiguous range; otherwise the picker shows individual commits and why
-the combined view is absent. Its file rail groups paths by directory and its Viewed marks are device-local,
+the combined view is absent. Its Viewed marks are device-local,
 bounded and scoped by backend, project and commit range. Both viewers use the same read-only CodeMirror merge
 surface, with split or unified diffs, a previous/next file bar on phones, a note for binaries and the plain patch
 for oversized files. Alt+[ / Alt+] move between files; Alt+Up / Alt+Down move between changes.
@@ -3963,6 +3963,27 @@ underlying task and selected checkout. The legacy commit/working viewers and tas
 a backend lacks any of these capabilities. The new task review groups the file rail by contributing part (shared
 paths appear once), allows a whole request or individual part scope and shows the change state and versions.
 The request's parts checklist shows approval at reviewed versions separately from task status.
+
+The web changed-file list is shared across pull, commit, working and task reviews, including the phone sheet.
+Each group (request part, shared parts, or ungrouped files) builds a compact folder tree: a directory with
+one child directory and no files joins that child into a single row. Folder rows show descendant viewed
+progress (a check when complete) and full addition/deletion totals, without a bulk Viewed checkbox or
+automatic collapse. File rows middle-truncate their names to the available width, retaining the distinguishing
+end and extension; full paths, comparison labels and counts are in row tooltips. Side lists below 280 px
+omit file counts; counts remain in the file header. The filter uses the task search fuzzy scorer on full
+paths, retaining matching ancestors and tree order. Hide viewed retains the selected file even when marked.
+Next unviewed follows the complete order, wraps, and clears a filter if necessary to reveal the target.
+Folder collapse and Hide viewed live in the open review, not on the server. Arrow keys focus adjacent tree
+rows; Left/Right collapse/expand or move to parent/child, Enter selects, / focuses the filter, v marks a
+focused file and n goes to the next unviewed file.
+
+File navigation uses the same pure order as the tree on web and Android: depth-first traversal, child
+folders before files at each directory, each set sorted by case-sensitive UTF-16 code units (not locale
+collation), with equal file paths retaining input order. Compact chains do not change this order, nor do
+filtering, collapsing or hiding viewed files. Task reviews retain existing request-part group order first.
+For example, `root.ts`, `src/a.ts`, `src/z/b.ts`, `src/Z/a.ts`, `a.txt`, `Other/x` display/navigate as
+`Other/x`, `src/Z/a.ts`, `src/z/b.ts`, `src/a.ts`, `a.txt`, `root.ts`.
+
 
 **Since my review** compares active hashes with the last sent review's change keys and versions: rewritten
 changes get version-pair diffs and newly attributed changes get their first-parent diff. Inactive reviewed changes

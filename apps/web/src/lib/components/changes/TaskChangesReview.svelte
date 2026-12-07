@@ -23,6 +23,8 @@
  import { parentFolder } from '#lib/code/files-view.js';
  import TaskReviewTray from './TaskReviewTray.svelte';
  import SavedLineComment from '../review/SavedLineComment.svelte';
+ import ChangedFileTree from './ChangedFileTree.svelte';
+ import { orderChangedFiles } from '#lib/code/changed-file-tree.js';
 
  let { backendId, client, projectId, scope, board, onclose, onfiles, onstart, onselecttask }: {
   backendId:string; client:HarnessClient; projectId:string; scope:TaskCodeReviewScope; board?:ProjectBoard;
@@ -36,6 +38,8 @@
  let detailsOpen = $state(false);
  let searchOpen = $state(false);
  let fileQuery = $state('');
+ let hideViewed = $state(false);
+ let collapsedFolders = $state.raw(new Set<string>());
  let phoneActions = $state<CodeViewAction[]>([]);
  
 
@@ -65,11 +69,11 @@
  const timelineOpen = $derived(showTimeline ?? spacious.current);
  const changes = $derived(listing?.changes ?? []);
  const allRows = $derived(reviewFileRows(listing?.files ?? [],taskId));
- const rows = $derived(mode === 'all' ? allRows : comparedRows ?? []);
+ const groups = $derived(groupReviewFiles(mode === 'all' ? allRows : comparedRows ?? [], parts));
+ const rows = $derived(groups.flatMap(group=>orderChangedFiles(group.rows,row=>row.file.path)));
+ const treeGroups = $derived(groups.map(group=>({key:group.key,entries:group.rows.map(row=>({key:row.key,file:row.file,label:row.label,viewed:isFileViewed(row,review.viewed),canMarkViewed:!!row.file.contentHash&&review.loaded}))})));
  const selected = $derived(rows.find(row=>row.key===selectionKey) ?? rows.find(row=>row.file.path===wantedPath) ?? rows.find(row=>!row.file.binary) ?? rows[0]);
  const selectedIndex = $derived(selected ? rows.indexOf(selected) : -1);
- const groups = $derived(groupReviewFiles(rows, parts));
- const viewedCount = $derived(rows.filter(row => isFileViewed(row,review.viewed)).length);
  const display = $derived(file ? changeFileDisplay(file) : undefined);
  const headerActions = $derived<CodeViewAction[]>([
   ...(display?.kind === 'compare' ? phoneActions : []),
@@ -151,7 +155,6 @@
   ...parts.filter(part=>scope.kind==='task'&&part.codeReview&&part.id!==taskId).map(part=>({at:part.codeReview!.at,key:`part-review:${part.id}:${part.codeReview!.feedbackId}`,title:`${part.title} · ${reviewVerdictLabel[part.codeReview!.verdict]}`,detail:`Review of ${part.codeReview!.versionCount} ${part.codeReview!.versionCount===1?'version':'versions'}`})),
   ...boardTimeline.filter(entry=>entry.kind==='worker' || /landed|reverted|removed from/i.test(entry.label)).map((entry,index)=>({at:entry.at,key:`board:${index}`,title:entry.label,detail:''})),
  ].sort((a,b)=>a.at.localeCompare(b.at)));
- const statusLetter={added:'A',modified:'M',deleted:'D',renamed:'R'};
  async function leave(action:()=>void){if(review.editor){review.openTray();return;}if(await review.flush())action();else review.openTray();}
  function chooseFile(row:TaskReviewFile){selectionKey=row.key;wantedPath=row.file.path;fileListOpen=false;}
  function chooseMode(next:'all'|'since'){if(review.editor)return;wantedPath=selected?.file.path;selectionKey=undefined;mode=next;}
@@ -172,24 +175,18 @@
 <svelte:window onfocus={()=>void review.refresh()}/>
 
 {#snippet delta(row:TaskReviewFile)}<span class="delta"><span class="text-(--chat-success)">+{row.file.additions}</span> <span class="text-(--chat-danger)">−{row.file.deletions}</span></span>{/snippet}
+{#snippet groupHeading(key:string)}
+ {@const group=groups.find(group=>group.key===key)!}
+ <div class="part-heading"><div><span>{group.partIds.join(' · ')}</span><h3>{!group.partIds.length&&scope.kind==='part'?title:!group.partIds.length&&parts.length?'On the request itself':group.title}</h3></div>{#if group.partIds.length===1}<span class="part-verdict" data-verdict={partLabel(group.partIds[0]!)}>{partLabel(group.partIds[0]!)}</span>{:else if group.partIds.length>1}<span class="part-verdict">Shared</span>{/if}</div>
+{/snippet}
+{#snippet fileTree()}
+ <ChangedFileTree groups={treeGroups} selectedKey={selected?.key} {groupHeading} disabled={!!review.editor} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={key=>{const row=rows.find(row=>row.key===key);if(row&&!review.editor){chooseFile(row);searchOpen=false;}}} onviewed={(entry,checked)=>{if(entry.file.contentHash)void review.setViewed({path:entry.file.path,contentHash:entry.file.contentHash},checked);}}/>
+{/snippet}
 {#snippet fileRail()}
- <nav class="file-rail" aria-label="Changed files">
-  <header><div><strong>Files</strong><p>{viewedCount} of {rows.length} viewed</p></div>{#if !wide.current}<Button size="icon" variant="ghost" aria-label="Close files list" onclick={()=>fileListOpen=false}><XIcon /></Button>{/if}</header>
-  {#if !rows.length}<p class="muted p-3">No files in this selection.</p>{/if}
-  {#each groups as group (group.key)}
-   <section class="part-files" aria-label={group.title}>
-    <div class="part-heading"><div><span>{group.partIds.join(' · ')}</span><h3>{!group.partIds.length&&scope.kind==='part'?title:!group.partIds.length&&parts.length?'On the request itself':group.title}</h3></div>{#if group.partIds.length===1}<span class="part-verdict" data-verdict={partLabel(group.partIds[0]!)}>{partLabel(group.partIds[0]!)}</span>{:else if group.partIds.length>1}<span class="part-verdict">Shared</span>{/if}</div>
-    {#each group.rows as row (row.key)}
-     <div class="file-row" class:current={selected?.key===row.key}>
-      <button class="file-select" onclick={()=>chooseFile(row)} disabled={!!review.editor} aria-current={selected?.key===row.key?'true':undefined} title={row.file.path}>
-       <span class="status-tile" data-status={row.file.status}>{statusLetter[row.file.status]}</span><span class="file-name"><b>{row.file.path.split('/').at(-1)}</b><small>{row.label??row.file.path.slice(0,Math.max(0,row.file.path.lastIndexOf('/')))}</small></span>{@render delta(row)}
-      </button>
-      <input type="checkbox" aria-label={`Viewed ${row.file.path}${row.label?` · ${row.label}`:''}`} checked={isFileViewed(row,review.viewed)} disabled={!row.file.contentHash||!review.loaded} onchange={event=>void toggleViewed(row,event.currentTarget)} />
-     </div>
-    {/each}
-   </section>
-  {/each}
- </nav>
+ <aside class="file-rail">
+  {#if !wide.current}<header><strong>Files</strong><Button size="icon" variant="ghost" aria-label="Close files list" onclick={()=>fileListOpen=false}><XIcon /></Button></header>{/if}
+  {@render fileTree()}
+ </aside>
 {/snippet}
 
 {#snippet changeRow(change:TaskChangeSetEntry)}
@@ -224,7 +221,7 @@
     <div class="mode-picker" role="group" aria-label="Diff selection"><Button size="sm" variant="ghost" aria-pressed={mode==='all'} onclick={()=>{chooseMode('all');detailsOpen=false;}}>All files</Button><Button size="sm" variant="ghost" aria-pressed={mode==='since'} disabled={!previousReview||!!review.editor} onclick={()=>{chooseMode('since');detailsOpen=false;}}>Since my review{#if newer.length}<span class="new-count">{newer.length}</span>{/if}</Button></div>
     <Button variant="outline" onclick={()=>{detailsOpen=false;review.trayOpen=false;showTimeline=true;}}><HistoryIcon size={15}/>Timeline</Button>
    </PhoneCodeSheet>
-   <PhoneCodeSheet bind:open={searchOpen} title="Go to file"><input class="file-query" aria-label="Filter changed files" placeholder="Filter changed files…" bind:value={fileQuery}/><p class="muted">{viewedCount} of {rows.length} viewed</p>{#each groups as group (group.key)}{@const matches=group.rows.filter(row=>row.file.path.toLowerCase().includes(fileQuery.toLowerCase()))}{#if matches.length}<h3 class="font-semibold text-xs">{group.title}{#if group.partIds.length===1}<span class="muted"> · {partLabel(group.partIds[0]!)}</span>{:else if group.partIds.length>1}<span class="muted"> · Shared</span>{/if}</h3>{#each matches as row (row.key)}<div class="flex items-center gap-2"><Button variant="outline" class="flex-1 min-w-0 justify-start whitespace-normal text-left" disabled={!!review.editor} aria-current={selected?.key===row.key?'true':undefined} onclick={()=>{chooseFile(row);searchOpen=false;}}>{row.file.path}{row.label?` · ${row.label}`:''} {@render delta(row)}</Button><label class="sheet-viewed"><input type="checkbox" aria-label={`Viewed ${row.file.path}${row.label?` · ${row.label}`:''}`} checked={isFileViewed(row,review.viewed)} disabled={!row.file.contentHash||!review.loaded} onchange={event=>void toggleViewed(row,event.currentTarget)}/></label></div>{/each}{/if}{/each}</PhoneCodeSheet>
+   <PhoneCodeSheet bind:open={searchOpen} title="Go to file">{@render fileTree()}</PhoneCodeSheet>
   {:else}<header class="review-header">
    <div class="topline"><Button bind:ref={closeButton} variant="ghost" size="icon" aria-label="Close changes" onclick={()=>void leave(onclose)}><XIcon /></Button><nav class="code-tabs" aria-label="Code view">{#if onfiles}<button onclick={()=>void leave(onfiles!)}>Files</button>{/if}<span aria-current="page">Changes</span></nav><Button size="sm" variant="ghost" onclick={()=>void leave(onstart)}><ListIcon size={15}/>All tasks</Button><span class="spacer"></span><Button size="sm" variant="ghost" onclick={()=>revision++}>Refresh</Button></div>
    <div class="title-row"><div class="title-block"><div class="title"><span class="task-id-chip">{taskId}</span><Dialog.Title class="text-base font-semibold">{title}</Dialog.Title></div><p>{scope.kind==='part'&&root?`Part of ${root.title} · `:''}{listing?`${changes.length} ${changes.length===1?'change':'changes'}${stateCounts['on-main']?` · ${stateCounts['on-main']} on main`:''}${stateCounts.waiting?` · ${stateCounts.waiting} waiting`:''}${stateCounts.reverted?` · ${stateCounts.reverted} reverted`:''}${stateCounts.abandoned?` · ${stateCounts.abandoned} abandoned`:''}`:'Reading changes…'}{#if summaryVerdict}<span class="verdict-summary" data-verdict={reviewStateLabel(summaryVerdict,currentVersions)}>{' · '}{reviewStateLabel(summaryVerdict,currentVersions)}</span>{/if}</p></div>
@@ -290,24 +287,12 @@
  .file-rail header,.history-panel header{display:flex;align-items:center;justify-content:space-between;padding:12px;border-bottom:1px solid var(--chat-border);flex:none}
  .file-rail header strong,.history-panel header strong{font-size:13px}
  .file-rail header p,.history-panel header p,.muted{color:var(--chat-fg-muted);font-size:12px}
- .part-files{padding:8px;border-bottom:1px solid var(--chat-border)}
  .part-heading{display:flex;align-items:start;justify-content:space-between;gap:4px;padding:4px 4px 7px}
  .part-heading span:first-child{font-size:10px;color:var(--chat-fg-muted)}
  .part-heading h3{font-weight:650;font-size:13px;overflow-wrap:anywhere}
  .part-verdict{font-size:10px;color:var(--chat-fg-muted);text-align:right;max-width:90px}
  .part-verdict[data-verdict='Approved']{color:var(--chat-success)}
  .part-verdict[data-verdict='Approved earlier']{color:var(--chat-warning)}
- .file-row{display:flex;align-items:center;gap:3px;border-radius:7px;padding-right:5px}
- .file-row.current{background:var(--chat-surface-2);box-shadow:inset 2px 0 var(--accent-2)}
- .file-row:hover{background:var(--chat-surface-2)}
- .file-select{display:flex;gap:6px;align-items:center;flex:1;min-width:0;text-align:left;padding:6px 5px;min-height:40px}
- .file-name{display:flex;flex-direction:column;min-width:0;flex:1}
- .file-name b{font-size:12px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- .file-name small{font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--chat-fg-muted)}
- .status-tile{font-size:10px;font-weight:700;color:var(--chat-warning);background:color-mix(in oklab,currentColor 12%,transparent);border-radius:4px;line-height:1.3rem;width:1.3rem;text-align:center;flex:none}
- .status-tile[data-status='added']{color:var(--chat-success)}
- .status-tile[data-status='deleted']{color:var(--chat-danger)}
- .status-tile[data-status='renamed']{color:var(--accent-2)}
  .delta{white-space:nowrap;font:11px var(--font-mono)}
  input[type='checkbox']{accent-color:var(--accent-2)}
  .file-review{display:flex;flex-direction:column;min-width:0;min-height:0;flex:1;background:var(--chat-bg)}
@@ -366,8 +351,6 @@
  .file-actions :global(button){min-height:40px;min-width:36px}
  .file-actions label{min-height:40px}
  .file-rail,.history-panel{position:absolute;inset:auto 0 0;z-index:7;height:min(75dvh,37rem);border:1px solid var(--chat-border);border-radius:14px 14px 0 0}
- .file-select{min-height:48px}
- .file-row input{width:18px;height:18px;margin:9px}
  .history-panel{height:min(82dvh,40rem)}
  .verdict-bar{flex-wrap:wrap;gap:5px;padding:5px 7px max(6px,env(safe-area-inset-bottom))}
  .review-status{flex-basis:100%;font-size:11px}
@@ -380,7 +363,5 @@
   .phone-file-row :global(button){min-height:44px;min-width:44px}
   .phone-verdict-bar{gap:4px;padding-inline:5px}
   .phone-verdict-bar :global(button){font-size:11px;padding-inline:5px;min-width:0}
-  .sheet-viewed{display:grid;place-items:center;width:44px;min-height:44px;flex:none}
-  .file-query{min-height:44px;border:1px solid var(--chat-border);border-radius:7px;padding:6px 9px;font-size:16px}
  }
 </style>
