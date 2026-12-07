@@ -48,8 +48,7 @@ class ChangesTest {
     @Test fun `files keep folder order and renamed files use their destination`() {
         val renamed = ChangedFile(path = "src/hours.ts", previousPath = "old/hours.ts", status = "renamed", additions = 12, deletions = 4, binary = false)
         val files = listOf(renamed, renamed.copy(path = "README.md"), renamed.copy(path = "src/menu.ts"))
-        assertEquals(listOf("src", ""), groupChangedFiles(files).keys.toList())
-        assertEquals(listOf("src/hours.ts", "src/menu.ts"), groupChangedFiles(files).getValue("src").map { it.path })
+        assertEquals(listOf("src/hours.ts", "src/menu.ts", "README.md"), changedTreeOrder(files) { it.path }.map { it.path })
         assertEquals("3 files · +36 −12", changeCounts(files).label())
     }
     @Test fun `Viewed keys scope the exact range and persist at most five hundred marks`() {

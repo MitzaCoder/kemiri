@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,11 +21,9 @@ import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
 import io.github.mitzacoder.kemiri.ui.theme.withCodeSize
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mitzacoder.kemiri.features.chat.ChatHighlighter
-import io.github.mitzacoder.kemiri.protocol.ChangedFile
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 
 internal val changeCodeStyle: TextStyle
@@ -157,45 +154,5 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
     LazyColumn(Modifier.fillMaxWidth().codeListScroll(codeScroll), contentPadding = PaddingValues(bottom = 12.dp)) {
         item { ChangesNotice(if (patch == null) "This file is too large. No patch is available." else if (truncated) "This file is too large. Showing a partial plain patch." else "This file is too large. Showing the plain patch.") }
         itemsIndexed(lines) { _, line -> Text(line, Modifier.fillMaxWidth().codeViewport(codeScroll).padding(horizontal = 12.dp), style = changeCodeStyle, softWrap = codeScroll == null) }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun ChangeFilesSheet(files: List<ChangedFile>, selectedPath: String?, viewed: (String) -> Boolean,
-                                         onViewed: (String, Boolean) -> Unit, open: (String) -> Unit, close: () -> Unit) {
-    val groups = remember(files) { groupChangedFiles(files) }
-    val colors = Jarvis.colors
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-            item {
-                Text("Changed files", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                Text("${files.count { viewed(it.path) }} of ${files.size} viewed", Modifier.padding(bottom = 12.dp), color = colors.fgMuted)
-            }
-            for ((folder, entries) in groups) {
-                item { Text(folder.ifEmpty { "Project root" }, Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() }, style = MaterialTheme.typography.labelLarge, color = colors.fgMuted) }
-                items(entries, key = { it.path }) { file ->
-                    val name = file.path.substringAfterLast('/')
-                    val check = viewed(file.path)
-                    val accent = when (file.status) { "added" -> colors.success; "deleted" -> colors.danger; "modified" -> colors.warning; else -> MaterialTheme.colorScheme.primary }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Row(Modifier.weight(1f).clickable(role = Role.Button) { open(file.path) }.heightIn(min = 52.dp).padding(vertical = 4.dp)
-                            .semantics {
-                                contentDescription = "$name, ${file.status}, ${file.additions} added, ${file.deletions} removed"
-                                if (selectedPath == file.path) stateDescription = "Open file"
-                            }, verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(28.dp).background(accent.copy(alpha = 0.12f), RoundedCornerShape(7.dp)), contentAlignment = Alignment.Center) {
-                                Text(file.status.firstOrNull()?.uppercase().orEmpty(), Modifier.clearAndSetSemantics {}, color = colors.fg, style = MaterialTheme.typography.labelMedium)
-                            }
-                            Column(Modifier.padding(start = 10.dp).clearAndSetSemantics {}) {
-                                Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("+${file.additions} −${file.deletions}", color = colors.fgMuted, style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                        Checkbox(check, { onViewed(file.path, it) }, Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .semantics { contentDescription = "Viewed: $name" })
-                    }
-                }
-            }
-        }
     }
 }

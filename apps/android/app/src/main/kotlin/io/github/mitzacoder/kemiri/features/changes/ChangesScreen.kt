@@ -58,6 +58,7 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     var tray by rememberSaveable { mutableStateOf(false) }
     var detailsOpen by rememberSaveable { mutableStateOf(false) }
     var filesOpen by rememberSaveable { mutableStateOf(false) }
+    val fileSheetState = remember { ChangedFilesSheetState() }
     var searching by rememberSaveable { mutableStateOf(false) }
     var editor by remember { mutableStateOf<CodeComment?>(null) }
     var extending by remember { mutableStateOf<CodeComment?>(null) }
@@ -94,7 +95,8 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     }
     val listRead = if (hash == null) taskRead else commitRead
     val listing = (listRead as? ChangesRead.Ready)?.document
-    val files = listing?.files.orEmpty()
+    val listedFiles = listing?.files.orEmpty()
+    val files = remember(listedFiles) { changedTreeOrder(listedFiles) { it.path } }
     val counts = remember(files) { changeCounts(files) }
     val selected = selectChangedFile(files, chosenPath)
     val index = selected?.let(files::indexOf) ?: -1
@@ -261,7 +263,7 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
         selected?.let { HorizontalDivider(); ChangeFileFacts(it) }
         Text("Tap a line number to comment. Long-press to start a range.", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
     }
-    if (filesOpen && supported) ChangeFilesSheet(files, selected?.path, { path -> if (workingRoot == null) viewedKeys[path] in viewed else path in workingViewed }, ::setViewed, ::select) { filesOpen = false }
+    if (filesOpen && supported) ChangeFilesSheet(files, selected?.path, { path -> if (workingRoot == null) viewedKeys[path] in viewed else path in workingViewed }, ::setViewed, ::select, fileSheetState) { filesOpen = false }
     val comment = editor
     if (comment != null && supported) {
         CodeCommentSheet(comment, review.comments.any { it.id == comment.id }, status, { editor = null; status = null },

@@ -41,6 +41,7 @@ import java.util.UUID
     var tray by rememberSaveable { mutableStateOf(false) }
     var detailsOpen by rememberSaveable { mutableStateOf(false) }
     var filesOpen by rememberSaveable { mutableStateOf(false) }
+    val fileSheetState = remember { ChangedFilesSheetState() }
     var searching by rememberSaveable { mutableStateOf(false) }
     var timeline by rememberSaveable { mutableStateOf(false) }
     var sinceReview by rememberSaveable { mutableStateOf(false) }
@@ -82,7 +83,8 @@ import java.util.UUID
             }
         }
     }
-    val files = if (comparing) (comparisonsRead as? ChangesRead.Ready)?.document.orEmpty() else listing?.files.orEmpty().map { TaskReviewFile(it) }
+    val listedFiles = if (comparing) (comparisonsRead as? ChangesRead.Ready)?.document.orEmpty() else listing?.files.orEmpty().map { TaskReviewFile(it) }
+    val files = remember(listedFiles, parts) { taskReviewTreeOrder(listedFiles, parts.map { it.id }) }
     val selected = files.firstOrNull { it.key == selectedKey } ?: files.firstOrNull { it.file.path == wantedPath } ?: files.firstOrNull { !it.file.binary } ?: files.firstOrNull()
     val index = files.indexOf(selected)
     val relatedPartIds = selected?.file?.partIds.orEmpty().filter { it != route.taskId }.distinct()
@@ -290,7 +292,7 @@ import java.util.UUID
         }
         Text("Long-press a line to comment", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
     }
-    if (filesOpen) TaskReviewFilesSheet(files, review?.viewed.orEmpty(), changes, parts, ::partTitle, ready, ::viewed, ::select, { filesOpen = false })
+    if (filesOpen) TaskReviewFilesSheet(files, review?.viewed.orEmpty(), changes, parts, ::partTitle, ready, ::viewed, ::select, selected, fileSheetState, { filesOpen = false })
     if (timeline) TaskReviewTimeline(changes, review?.reviews.orEmpty(), timelineEntries, { comparison -> historyComparison = comparison; sinceReview = false; selectedKey = null; wantedPath = null; timeline = false }, { timeline = false })
     editor?.let { comment ->
         TaskLineCommentSheet(comment, busy, problem, { if (!busy && pendingDraft == null) editor = null }, { next ->

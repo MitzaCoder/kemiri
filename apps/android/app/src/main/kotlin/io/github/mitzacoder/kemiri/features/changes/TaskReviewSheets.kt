@@ -1,6 +1,5 @@
 package io.github.mitzacoder.kemiri.features.changes
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -9,7 +8,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.mitzacoder.kemiri.protocol.*
@@ -104,37 +102,21 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun TaskReviewFilesSheet(files: List<TaskReviewFile>, marks: List<TaskCodeViewedMark>, changes: List<ChangesListResponseChangesItem>,
                                               parts: List<PartsDigestPartsItem>, partTitle: (String) -> String, enabled: Boolean,
-                                              viewed: (TaskReviewFile, Boolean) -> Unit, open: (TaskReviewFile) -> Unit, close: () -> Unit) {
-    val groups = files.groupBy { it.file.partIds.orEmpty().sorted() }
-    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            item {
-                Text("Changed files", style = MaterialTheme.typography.titleLarge)
-                Text("${files.count { it.mark in marks }} of ${files.size} viewed", color = Jarvis.colors.fgMuted)
-            }
-            for ((ids, rows) in groups) {
-                item {
-                    Text(ids.joinToString(" · ", transform = partTitle).ifEmpty { "On the task itself" }, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
-                    val states = changes.filter { if (ids.isEmpty()) it.partIds.isEmpty() else it.partIds.any { id -> id in ids } }
-                    Text(states.map { changeStateLabel(it.state) }.distinct().joinToString(" · "), color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.labelMedium)
-                    for (id in ids) parts.find { it.id == id }?.codeReview?.let { review ->
-                        val current = reviewedVersions(changes.filter { id in it.partIds })
-                        Text(if (review.verdict == "approve" && !sameReviewedVersions(current, review.versions)) "Approved earlier" else verdictLabel(review.verdict), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    }
-                }
-                items(rows) { row ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).clickable { open(row) }.padding(vertical = 10.dp)) {
-                            Text(row.file.path, style = MaterialTheme.typography.titleSmall)
-                            Text("${row.file.status} · +${row.file.additions} −${row.file.deletions}" + if (row.file.perCommit == true) " · Per commit ${row.file.commitHash?.take(8).orEmpty()}" else "", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
-                        }
-                        Checkbox(row.mark in marks, { viewed(row, it) }, enabled = enabled && row.mark != null)
-                    }
-                    HorizontalDivider(color = Jarvis.colors.border)
-                }
+                                              viewed: (TaskReviewFile, Boolean) -> Unit, open: (TaskReviewFile) -> Unit,
+                                              selected: TaskReviewFile?, state: ChangedFilesSheetState, close: () -> Unit) {
+    val groups = taskReviewGroups(files, parts.map { it.id }).entries.associateBy { it.key.joinToString("\u0000") }
+    ChangedFilesTreeSheet(groups.map { (id, group) -> ChangedFilesGroup(id, group.value) },
+        { it.file }, selected, { it.mark in marks }, { enabled && it.mark != null }, viewed, open, state, close) { groupId ->
+        val ids = groups.getValue(groupId).key
+        Column(Modifier.padding(top = 12.dp, bottom = 4.dp)) {
+            Text(ids.joinToString(" · ", transform = partTitle).ifEmpty { "On the task itself" }, style = MaterialTheme.typography.titleMedium)
+            val states = changes.filter { if (ids.isEmpty()) it.partIds.isEmpty() else it.partIds.any { id -> id in ids } }
+            Text(states.map { changeStateLabel(it.state) }.distinct().joinToString(" · "), color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.labelMedium)
+            for (id in ids) parts.find { it.id == id }?.codeReview?.let { review ->
+                val current = reviewedVersions(changes.filter { id in it.partIds })
+                Text(if (review.verdict == "approve" && !sameReviewedVersions(current, review.versions)) "Approved earlier" else verdictLabel(review.verdict), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             }
         }
     }

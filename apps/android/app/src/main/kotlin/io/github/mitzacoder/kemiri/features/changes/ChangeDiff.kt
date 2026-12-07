@@ -15,7 +15,6 @@ internal data class ChangeCounts(val files: Int, val additions: Long, val deleti
     fun label() = "$files ${if (files == 1) "file" else "files"} · +$additions −$deletions"
 }
 internal fun changeCounts(files: List<ChangedFile>) = ChangeCounts(files.size, files.sumOf { it.additions }, files.sumOf { it.deletions })
-internal fun groupChangedFiles(files: List<ChangedFile>) = files.groupBy { it.path.substringBeforeLast('/', "") }
 internal data class CommitPicker(val allowAll: Boolean, val hash: String?, val reason: String?)
 internal fun commitPicker(list: ChangesListResponse, requested: String?): CommitPicker {
     val allowAll = list.contiguous == true && list.commits.isNotEmpty()

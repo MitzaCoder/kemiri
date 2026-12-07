@@ -4224,8 +4224,7 @@ On older backends, the Android task sheet exposes **Delivery → Changes** when 
 advertises `project-changes`. A commit row opens that commit; **Review changes** opens the task range.
 Changes is a native destination on the existing back stack, so Back returns to the originating task.
 The commit picker offers a combined diff only for contiguous ranges, and says why otherwise. The file
-sheet groups destination paths by folder and stores up to 500 Viewed marks on the device, scoped to the
-backend, project and exact commit range.
+sheet stores up to 500 Viewed marks on the device, scoped to the backend, project and exact commit range.
 
 With `task-change-sets`, `task-code-review` and `task-review-files`, Android's project Changes menu lists
 attributed requests and parts alongside Uncommitted changes. **Review code** on a task or part opens the
@@ -4240,6 +4239,22 @@ An overall note is saved explicitly; failed writes keep the local draft availabl
 and reload. Earlier drafts need current-version confirmation. Approval records the reviewed versions without
 closing the task; the request checklist labels code approval separately. Legacy task/commit and working-copy
 reviews keep their existing local draft and message behavior.
+
+The same native Changed files bottom sheet serves pull request, task/part and legacy changes reviews.
+It builds a tree from destination paths, compacts single-child folder chains (including the shared root
+prefix), and shows foldable folder rows with full descendant Viewed progress and additions/deletions.
+Completed folders show a tick without collapsing automatically; only files have Viewed checkboxes.
+Task reviews retain their contributing-part groups, verdicts and change state headings above the trees.
+Previous/Next and the sheet use depth-first tree order: subfolders before files at every level, both sorted
+case-sensitively by UTF-16 code units with stable input order for equal paths, matching the web. Renames
+are ordered by their destination path. Request-part groups follow request part order.
+The phone sheet includes the task-search fuzzy filter on destination paths; matching branches
+expand during filtering without discarding manual collapse state. Hide viewed removes marked files and empty
+branches except for the open file. Next unviewed advances in the complete tree order and wraps, independently
+of the filter and folds. Hide viewed and collapse state live only in the open review. File rows middle-cut names
+using measured text width, retaining more of the distinguishing end, and report complete paths/status/counts
+to accessibility services. Long-press a file for its full path, previous path and counts. Per-file counts are
+omitted when the remaining name width is below 280 dp; folder totals and the diff header remain available.
 
 The unified Compose diff uses compact 12 sp monospace lines with 19 sp line spacing. Long lines wrap
 by default and unchanged runs fold. The header more menu's **Wrap lines** choice switches to single-line rows with

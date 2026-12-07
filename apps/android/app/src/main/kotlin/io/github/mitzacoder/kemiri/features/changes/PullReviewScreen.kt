@@ -37,6 +37,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
     var chosen by remember { mutableStateOf<String?>(null) }
     var reveal by remember { mutableStateOf(false) }
     var filesOpen by remember { mutableStateOf(false) }
+    val fileSheetState = remember(ref) { ChangedFilesSheetState() }
     var detailsOpen by remember { mutableStateOf(false) }
     var earlierOpen by remember { mutableStateOf(false) }
     LaunchedEffect(client, project, source, attempt) {
@@ -70,7 +71,8 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
             delay(2000)
         }
     }
-    val files = if (mode == "since") current?.sinceFiles.orEmpty() else current?.files.orEmpty()
+    val listedFiles = if (mode == "since") current?.sinceFiles.orEmpty() else current?.files.orEmpty()
+    val files = remember(listedFiles) { changedTreeOrder(listedFiles) { it.path } }
     val selected = files.find { it.path == chosen } ?: files.firstOrNull { !it.binary } ?: files.firstOrNull()
     val index = files.indexOf(selected)
     val fileRead by produceState<ChangesRead<PullReviewReadFileResponse>>(ChangesRead.Loading, current?.version, selected?.path, mode, reveal, attempt, current?.reviewed) {
@@ -169,7 +171,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
         }
     }
     if (current != null && agentRead?.helpSupported == true) PullReviewHelp(context,source,current,agentRead!!,canDraft,helpOpen,explainHunk,{helpOpen=false},{review=it})
-    if (filesOpen) ChangeFilesSheet(files.map { it.changedFile() },selected?.path,::viewed,::mark,::select) { filesOpen = false }
+    if (filesOpen) ChangeFilesSheet(files.map { it.changedFile() },selected?.path,::viewed,::mark,::select, fileSheetState, canMark = !busy) { filesOpen = false }
     if (detailsOpen) ChangeDetailsSheet({ detailsOpen = false }) {
         current?.let { pr ->
             Text("#${pr.number} ${pr.title}",style=MaterialTheme.typography.titleLarge)
