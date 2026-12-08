@@ -1,3 +1,4 @@
+import { reanchorTour } from "./tour-reanchor.ts";
 import { cancelledFileFind } from "./file-search.ts";
 import { isAbsolute } from "node:path";
 import type { Overview } from "@kemiri/protocol";
@@ -1427,6 +1428,11 @@ export class ClientConnection {
 						const result = await this.#fileWrites.write(project.path, request.path, request.text, request.baseHash, requireEnabled);
 						this.#respond({ type: request.type, id: request.id, ...result });
 					} catch (error) { if (error !== disconnected) throw error; }
+					return;
+				}
+				case "tour.reanchor": {
+					if (!this.#projectFiles || !this.#features.includes("tour-reanchor")) return this.#unknownRequest(request);
+					this.#respond({ type: request.type, id: request.id, ...await reanchorTour(this.#manager, this.#projectFiles, request.projectId, request.artifactId, request.root) });
 					return;
 				}
 				case "code.sources.list":

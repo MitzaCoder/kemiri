@@ -1,5 +1,7 @@
 import { Type, type Static } from 'typebox';
 import { Check } from 'typebox/value';
+import { CodeRootSchema } from './project-files.ts';
+import { ProjectIdSchema, RequestIdSchema } from './common.ts';
 
 const text = Type.String({ minLength: 1 });
 const stepId = Type.String({ pattern: '^[a-zA-Z0-9_-]+$' });
@@ -26,3 +28,16 @@ export type TourStep = Static<typeof TourStepSchema>;
 export type TourSide = Static<typeof TourSideSchema>;
 export function isCodeTour(value: unknown): value is CodeTour { return Check(CodeTourSchema, value); }
 export function isTourArtifact(artifact: { name: string }) { return artifact.name.endsWith('.tour.json'); }
+
+export const TourStepLocationSchema = Type.Object({ path: text, startLine: line, endLine: line, fileHash: text });
+export const TourStepMatchSchema = Type.Object({
+ stepId, status: Type.Union([Type.Literal('unchanged'), Type.Literal('moved'), Type.Literal('stale')]),
+ location: Type.Optional(TourStepLocationSchema),
+ reason: Type.Optional(Type.Union([Type.Literal('edited'), Type.Literal('deleted'), Type.Literal('ambiguous'), Type.Literal('unavailable')])),
+});
+export type TourStepMatch = Static<typeof TourStepMatchSchema>;
+export const TourReanchorRequestSchema = Type.Object({ type: Type.Literal('tour.reanchor'), id: RequestIdSchema, projectId: ProjectIdSchema, artifactId: text, root: CodeRootSchema });
+export const TourReanchorResponseSchema = Type.Object({ type: Type.Literal('tour.reanchor'), id: RequestIdSchema, root: CodeRootSchema, taskId: Type.Union([text, Type.Null()]), matches: Type.Array(TourStepMatchSchema) });
+export type TourReanchorResponse = Static<typeof TourReanchorResponseSchema>;
+export type TourReanchorRequest = Static<typeof TourReanchorRequestSchema>;
+export function tourSteps(tour: CodeTour): TourStep[] { return tour.path.flatMap(step => [step, ...(step.sides ?? []).flatMap(side => side.path)]); }

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { openWorkingChanges } from '#lib/code/working-changes-navigation.js';
-	import { readTour, tourPosition, tourFile, withTour } from '#lib/code/code-tour.js';
-	import type { CodeTour } from '@kemiri/protocol';
+	import { readTour, tourPosition, tourFile, withTour, tourRepairMessage, type TourComparison } from '#lib/code/code-tour.js';
+	import type { CodeTour, TourReanchorResponse, TourStepMatch } from '@kemiri/protocol';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -9,7 +9,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import type { BackendConnection } from '#lib/harness.svelte.js';
 	import type { WorkerSummary, ThreadSummary, CodeSource, CodeSourcesListResponse, CodeRoot } from '@kemiri/protocol';
-	import { fileFromUrl, codeRootKey, withFile } from '#lib/code/file-location.js';
+	import { fileFromUrl, codeRootKey, parseCodeRoot, withFile } from '#lib/code/file-location.js';
 	import { closeFiles, selectFileLocation, type FilesNavigation } from '#lib/code/files-navigation.svelte.js';
 	import { directEditDraft, fileWritesEnabled } from '#lib/code/file-edit.js';
 	import { CLEANUP_SOURCE_DRAFT, legacyCodeSources, type SourceTask } from '#lib/code/source-presentation.js';
@@ -19,9 +19,9 @@
 	import { draftKey } from '#lib/drafts.js';
 	import { moveReviewToDraft } from '#lib/artifact-review-draft.js';
 	import { projectHref, threadHref } from '#lib/backends.js';
-	let { backend, projectId, projectName, repository, navigation, workers = [], threads = [], tasks = [], threadId, onquote }: {
+	let { backend, projectId, projectName, repository, navigation, workers = [], threads = [], tasks = [], threadId, onquote, onTourRepairSent }: {
 		backend: BackendConnection; projectId: string; projectName: string; repository?: boolean; navigation: FilesNavigation;
-		workers?: readonly WorkerSummary[]; threads?: readonly ThreadSummary[]; tasks?: readonly SourceTask[]; threadId?: string; onquote?: (quote: string) => void;
+		workers?: readonly WorkerSummary[]; threads?: readonly ThreadSummary[]; tasks?: readonly SourceTask[]; threadId?: string; onquote?: (quote: string) => void; onTourRepairSent?: (taskId: string) => void;
 	} = $props();
 	const tourId = $derived(page.url.searchParams.get('tour'));
 	let loadedTour = $state.raw<{ id: string; tour: CodeTour }>();
@@ -37,15 +37,56 @@
 	});
 	const tour = $derived(loadedTour?.id === tourId ? loadedTour?.tour : undefined);
 	const position = $derived(tour ? tourPosition(tour, page.url.searchParams.get('step')) : undefined);
-	function pickStep(id: string) {
-		if (tour && tourId) void goto(withTour(new URL(page.url.href), tour, tourId, id), { replace: true, reset: false, persistState: true, state: page.state });
-	}
 	const requestedFile = $derived(navigation.available() ? fileFromUrl(page.url) : undefined);
+	const canCompareTour = $derived(backend.features?.includes('tour-reanchor') === true);
+	const currentKey = $derived(canCompareTour && page.url.searchParams.has('tourCurrent') && requestedFile ? codeRootKey(requestedFile.root) : undefined);
+	const currentRoot = $derived(currentKey ? parseCodeRoot(currentKey) : undefined);
+	let compared = $state.raw<{ key: string; id: string; result: TourReanchorResponse }>();
+	let comparisonProblem = $state('');
+	let refreshTour = $state(0);
+	let repairState = $state<TourComparison['repairState']>('idle');
+	let repairProblem = $state('');
+	let repairRequestId: string | undefined;
+	$effect(() => {
+		const key = currentKey, id = tourId, client = backend.client, project = projectId;
+		void refreshTour;
+		compared = undefined; comparisonProblem = ''; repairState = 'idle'; repairProblem = ''; repairRequestId = undefined;
+		if (!key || !id) return;
+		const root = parseCodeRoot(key);
+		if (!root) return;
+		let cancelled = false;
+		void client.reanchorTour(project, id, root).then(result => { if (!cancelled) compared = { key, id, result }; }, error => { if (!cancelled) comparisonProblem = error instanceof Error ? error.message : String(error); });
+		return () => { cancelled = true; };
+	});
+	const comparisonResult = $derived(compared?.key === currentKey && compared?.id === tourId ? compared?.result : undefined);
+	const matches = $derived(new Map<string, TourStepMatch>(comparisonResult?.matches.map(match => [match.stepId, match])));
+	function navigateTour(root: CodeRoot | undefined, id: string) {
+		if (tour && tourId) void goto(withTour(new URL(page.url.href), tour, tourId, id, root, root && codeRootKey(root) === currentKey ? matches.get(id) : undefined), { replace: true, reset: false, persistState: true, state: page.state });
+	}
+	function pickStep(id: string) { navigateTour(currentRoot, id); }
+	async function repairTour() {
+		const result = comparisonResult, id = tourId, document = tour, root = currentRoot;
+		if (!result?.taskId || !id || !document || !root || repairState === 'sending' || repairState === 'sent') return;
+		repairState = 'sending'; repairProblem = '';
+		repairRequestId ??= `tour-repair-${crypto.randomUUID()}`;
+		try {
+			await backend.client.submit(projectId, tourRepairMessage(document, id, root, result.matches), { taskId: result.taskId, whenBusy: 'steer', keepDraft: true, requestId: repairRequestId });
+			if (comparisonResult === result) repairState = 'sent';
+			onTourRepairSent?.(result.taskId);
+		} catch (error) { if (comparisonResult === result) { repairState = 'failed'; repairProblem = error instanceof Error ? error.message : String(error); } }
+	}
+	const tourComparison = $derived<TourComparison>({ current: !!currentRoot, matches, checking: !!currentRoot && !comparisonResult && !comparisonProblem, problem: comparisonProblem, canCompare: canCompareTour, canRepair: !!comparisonResult?.taskId && backend.supports('conversation'), repairState, repairProblem,
+		showCurrent: () => position && navigateTour({ kind: 'project' }, position.step.id), showPinned: () => position && navigateTour(undefined, position.step.id), refresh: () => refreshTour++, repair: () => void repairTour() });
+	$effect(() => {
+		if (!tour || !tourId || !position || !currentRoot || !comparisonResult) return;
+		const href = withTour(new URL(page.url.href), tour, tourId, position.step.id, currentRoot, matches.get(position.step.id));
+		if (href !== page.url.pathname + page.url.search + page.url.hash) void goto(href, { replace: true, reset: false, persistState: true, state: page.state });
+	});
 	let commitProblem = $state<{ requested: string; error: string }>();
 	$effect(() => {
 		const location = requestedFile;
 		const requested = location?.commit;
-		if (!requested || !location) return;
+		if (!requested || !location || tourId) return;
 		let cancelled = false;
 		commitProblem = undefined;
 		void backend.client.resolveCodeSource(projectId, requested).then(source => {
@@ -59,7 +100,7 @@
 		}, error => { if (!cancelled) commitProblem = { requested, error: error instanceof Error ? error.message : 'Could not find this commit.' }; });
 		return () => { cancelled = true; };
 	});
-	const file = $derived(tour && position ? tourFile(tour, position.step.id) : requestedFile?.commit ? undefined : requestedFile);
+	const file = $derived(tour && position ? tourFile(tour, position.step.id, currentRoot, matches.get(position.step.id)) : requestedFile?.commit ? undefined : requestedFile);
 	const taskId = $derived(taskFromUrl(page.url) ?? undefined);
 	const writesEnabled = $derived(fileWritesEnabled(backend.features, backend.projects.find(project => project.id === projectId)?.allowFileWrites));
 	const roots = $derived(fileRootChoices(projectName, workers, threads));
@@ -101,6 +142,8 @@
 	}
 	function pickSource(row: CodeSource, version?: CodeRoot) {
 		selectedSource = row;
+		const root = version ?? row.root;
+		if (tour && position && canCompareTour) { navigateTour(root.kind === 'revision' && root.commit === tour.commit ? undefined : root, position.step.id); return; }
 		void selectFileLocation({ root: version ?? row.root, path: version ? file?.path ?? '' : '' });
 	}
 	const explicitChanges = $derived(changesFromUrl(page.url) || changesStartFromUrl(page.url));
@@ -144,7 +187,7 @@
 {:else if file}
 	{#await import('./ProjectFiles.svelte') then {default: ProjectFiles}}
 		{#key `${backend.id}:${projectId}:${codeRootKey(file.root)}`}
-			<ProjectFiles {tour} tourPosition={position} onTourStep={pickStep} {file} client={backend.client} backendId={backend.id} {projectId} {projectName} {roots} {taskId} {threadId} {writesEnabled} ontellagent={tellAgent}
+			<ProjectFiles {tour} {tourComparison} tourPosition={position} onTourStep={pickStep} {file} client={backend.client} backendId={backend.id} {projectId} {projectName} {roots} {taskId} {threadId} writesEnabled={writesEnabled && !tour} ontellagent={tellAgent}
 				{changesHref} quickOpenEnabled={backend.features?.includes('files-quick-open') === true} {sourcesEnabled} {sourceFactsSupported} sourceTasks={tasks} catalog={sourceCatalog} {source} {sourceLoading} {sourceError} {refreshSources} onSource={pickSource} onworking={backend.features?.includes('project-changes-working') && workingRoot && workingRoot.kind !== 'revision' && (workingRoot.kind !== 'project' || repository !== false) ? () => void openWorkingChanges(workingRoot!) : undefined} oncleanup={backend.supports('conversation') ? cleanupSources : undefined} autofocusSearch={page.state.searchFiles === true} onselect={file => void selectFileLocation(file)} onclose={closeFiles} onquote={quote} />
 		{/key}
 	{:catch}<div class="fixed inset-x-0 top-0 z-[60] bg-(--chat-surface) p-3" role="alert">Could not load Files. <button class="underline" onclick={closeFiles}>Close</button></div>{/await}

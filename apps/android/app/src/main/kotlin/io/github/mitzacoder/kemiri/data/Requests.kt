@@ -540,6 +540,10 @@ suspend fun HarnessClient.request(value: CodeSourcesChangedRequest, explicitNull
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(CodeSourcesChangedRequest.serializer(), value).jsonObject, explicitNulls), CodeSourcesChangedResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: TourReanchorRequest, explicitNulls: Set<String> = emptySet()): TourReanchorResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(TourReanchorRequest.serializer(), value).jsonObject, explicitNulls), TourReanchorResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: FilesListRequest, explicitNulls: Set<String> = emptySet()): FilesListResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(FilesListRequest.serializer(), value).jsonObject, explicitNulls), FilesListResponse.serializer()
 )

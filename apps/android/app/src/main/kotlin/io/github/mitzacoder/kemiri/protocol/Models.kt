@@ -5362,6 +5362,40 @@ data class CodeSourcesChangedResponse(
 )
 
 @Serializable
+data class TourReanchorRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "tour.reanchor",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `artifactId`: String,
+    val `root`: CodeRoot
+)
+
+@Serializable
+data class TourReanchorResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "tour.reanchor",
+    val `id`: String,
+    val `root`: CodeRoot,
+    val `taskId`: String?,
+    val `matches`: List<TourStepMatch>
+)
+
+@Serializable
+data class TourStepMatch(
+    val `stepId`: String,
+    val `status`: String,
+    val `location`: TourStepLocation? = null,
+    val `reason`: String? = null
+)
+
+@Serializable
+data class TourStepLocation(
+    val `path`: String,
+    val `startLine`: Long,
+    val `endLine`: Long,
+    val `fileHash`: String
+)
+
+@Serializable
 data class FileListEntry(
     val `name`: String,
     val `kind`: String,

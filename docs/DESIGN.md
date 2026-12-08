@@ -4188,7 +4188,37 @@ sits above the tinted source range. A phone has a compact map, step selector and
 Previous/Next, J/K or left/right in the code pane follow the selected path, and a detour can be entered, rejoined
 or left with Back to path. An error path can end rather than rejoin. The reading-chain breadcrumb is inferred,
 not a debugger stack. The same code editor and chat dock remain available. Ordinary file navigation exits the
-path. Changed-code detection and repair are deliberately deferred; this stage always opens the recorded commit.
+path. As written is the default and always opens the recorded commit; if the commit is gone, the saved quote is
+shown instead.
+
+### Comparing and repairing code tours (T596)
+
+The `tour-reanchor` feature is available with project Files, code sources and artifacts. `tour.reanchor` reads a
+retained tour artifact on the server and compares its saved fingerprints with a server-owned code root. No model
+or project code runs. The file reader has the same path, sensitive-name and size rules as Files. A matching file
+hash or exact original line range is unchanged. A single whole-line match anywhere in the original file or a file
+Git reports as renamed is moved, including its new path and line range. The rename inventory comes from a
+read-only Git diff at the chosen revision or checkout; jj uses a temporary index, never a working-copy snapshot.
+Untracked renames which Git cannot identify, multiple exact matches, edited text, missing files and unavailable
+text are stale rather than guessed. When the file is still readable, ordered boundary lines and matching interior
+text give a nearby approximate preview; otherwise the original lines are clamped to the current file. A deleted
+file has no current location. The result carries the current file hash so a changed read cannot silently retain an
+old verified tint. Both the old quote and its fingerprint remain in the original artifact, unmodified.
+
+Show on current code compares the project folder. Looking at can choose main, another revision or a checkout,
+without leaving the tour. The `tourCurrent=1` URL flag keeps this explicit mode across step navigation, while the
+usual `root`, `file` and `line` fields describe the selected code. As written restores the pinned range. Refresh
+rechecks the chosen source. The steps rail, side path labels and map mark moved and stale ranges; the explanation
+names the new location or why it is stale. Stale steps show the saved quote beside the current Files editor
+(stacked on phones), labeling approximate code as unverified. No current editor is shown for a missing anchor.
+
+Ask agent to repair is a single explicit action, available when any anchor moved or became stale. It sends a
+normal task chat submission to the artifact's home task, routed by the server to that task's coordinator, without
+clearing the reader's draft. It names the retained artifact version, affected steps, original pinned code links,
+and current code links where available. The message directs the agent to read only, use the same artifact ID for
+a new validated version and not commit changes just to repair a tour. Uncommitted relevant code must be reported
+rather than assigned an invented commit. The old version remains readable, and the new version can be opened from
+chat or the artifact list. There is no automatic repair or new repository write path.
 
 At the existing 640 CSS pixel phone breakpoint, Files and the task, commit and working Changes viewers
 use one compact header (T536). The title names the file or folder; the title opens a sheet. Files shows the

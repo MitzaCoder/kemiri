@@ -27,11 +27,12 @@
 	import CodeSourcePicker from './CodeSourcePicker.svelte';
 	import TourSteps from './TourSteps.svelte';
 	import TourExplanation from './TourExplanation.svelte';
-	import { tourNeighbor, type TourPosition } from '#lib/code/code-tour.js';
+	import TourSavedQuote from './TourSavedQuote.svelte';
+	import { tourNeighbor, type TourPosition, type TourComparison } from '#lib/code/code-tour.js';
 	import type { CodeTour } from '@kemiri/protocol';
 
-	let { tour, tourPosition, onTourStep, file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {}, sourceFactsSupported = false, sourceTasks = [], oncleanup }: {
-		tour?: CodeTour; tourPosition?: TourPosition; onTourStep?: (id: string) => void;
+	let { tour, tourComparison, tourPosition, onTourStep, file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {}, sourceFactsSupported = false, sourceTasks = [], oncleanup }: {
+		tour?: CodeTour; tourComparison?: TourComparison; tourPosition?: TourPosition; onTourStep?: (id: string) => void;
 		quickOpenEnabled?: boolean; sourcesEnabled?: boolean; sourceFactsSupported?: boolean; sourceTasks?: readonly SourceTask[]; oncleanup?: () => void; source?: CodeSource; catalog?: CodeSourcesListResponse; sourceLoading?: boolean; sourceError?: string; refreshSources?: () => void; onSource?: (source: CodeSource, root?: CodeRoot) => void;
 		file: FileLocation; client: HarnessClient; backendId: string; projectId: string; projectName: string; roots: RootChoice[];
 		taskId?: string; threadId?: string; changesHref?: string; autofocusSearch?: boolean; onselect: (file: FileLocation) => void;
@@ -70,6 +71,10 @@
 	const rows = $derived(treeRows(phone.current ? directory : '', path => listings.get(folderKey(root, path, showHidden)), phone.current ? new Set() : expanded));
 	const truncated = $derived(currentListing?.truncated || rows.some(row => expanded.has(row.path) && listings.get(folderKey(root, row.path, showHidden))?.truncated));
 	const preview = $derived(result && resultPath === file.path ? fileReadState(result) : undefined);
+	const tourMatch = $derived(tourPosition ? tourComparison?.matches.get(tourPosition.step.id) : undefined);
+	const changedAfterCheck = $derived(!!tourMatch?.location && preview?.kind === 'text' && preview.hash !== tourMatch.location.fileHash);
+	const showSavedQuote = $derived(!!tourPosition?.step.pin && (tourMatch?.status === 'stale' || changedAfterCheck || !!readError || (preview && preview.kind !== 'text')));
+	const displayedFile = $derived(changedAfterCheck ? { ...file, line: undefined, endLine: undefined } : file);
 	const editable = $derived(resultPath === filePath && !!filePath && canEditFile(writesEnabled, root, result, revealedPath === filePath));
 	const conflict = $derived(edit?.kind === 'conflict' ? edit : undefined);
 	const language = $derived(codeLanguageForPath(file.path));
@@ -139,7 +144,7 @@
 	$effect(() => {
 		const path = filePath, show = revealedPath === path;
 		const requestedRoot = untrack(() => root);
-		retry;
+		retry; tourMatch?.location?.fileHash;
 		result = undefined; readError = ''; copyStatus = '';
 		if (!path) return;
 		let stopped = false;
@@ -281,7 +286,7 @@
 		<CodeSourcePicker compact={phone.current} bind:open={detailsOpen} details={locationDetails} {root} {source} {catalog} loading={sourceLoading} problem={sourceError} refresh={refreshSources} {client} {projectId} {backendId} onpick={onSource} {onworking} {oncleanup} factsSupported={sourceFactsSupported} tasks={sourceTasks} canResolve={sourcesEnabled} />
 		<p class="sr-only">Browse this checkout without changing it. Control or Command P finds a file.</p>
 		<div class="files-body">
-			{#if tour && tourPosition && onTourStep}<aside class="tour-rail"><TourSteps {tour} position={tourPosition} onstep={onTourStep} /></aside>
+			{#if tour && tourPosition && onTourStep}<aside class="tour-rail"><TourSteps {tour} position={tourPosition} onstep={onTourStep} comparison={tourComparison} /></aside>
 			{:else if !phone.current || !file.path}<aside class:reading={!!file.path && phone.current} class="file-rail" aria-label="Browse checkout">
 				{#if !phone.current}<div class="rail-controls">
 					<Button bind:ref={searchButton} variant="outline" class="w-full justify-start gap-2" aria-label="Go to file" aria-haspopup="dialog" aria-keyshortcuts="Control+P Meta+P" onclick={showSearch}><Search size={16} />Go to file <kbd class="ml-auto text-xs text-muted-foreground">Ctrl P</kbd></Button>
@@ -315,7 +320,7 @@
 							{/if}
 						</div>
 					</div>{/if}
-					{#if tour && tourPosition && onTourStep}<TourExplanation {tour} position={tourPosition} onstep={onTourStep} />{/if}
+					{#if tour && tourPosition && onTourStep}<TourExplanation {tour} position={tourPosition} onstep={onTourStep} match={tourMatch} />{/if}
 					{#if draftError}<p class="file-edit-note" role="alert">{draftError}</p>{/if}
 					{#if conflict}
 						<div class="file-edit-conflict">
@@ -336,13 +341,22 @@
 						{#await loadEditableCode() then { default: EditableCode }}
 							<EditableCode path={filePath} text={edit.text} locked={edit.kind === 'saving'} onedit={text => { if (edit) edit = changeFileEdit(edit, text); }} onsave={() => void save()} />
 						{:catch}<p class="file-edit-note" role="alert">Could not load the editor.</p>{/await}
+					{:else if tourComparison?.current && (tourComparison.checking || tourComparison.problem)}<p class="file-note" role="status">{tourComparison.problem ? 'Could not compare this source. Refresh or choose As written.' : 'Checking the saved ranges against this source…'}</p>
+					{:else if !file.path && showSavedQuote && tour && tourPosition}<div class="tour-code-pair"><TourSavedQuote step={tourPosition.step} commit={tour.commit}/><p class="file-note">No current code to show at this anchor.</p></div>
 					{:else if !file.path}<p class="file-note">This step describes code outside the checkout.</p>
-					{:else if readError}<div class="file-note" role="alert">{readError} <Button variant="outline" size="sm" onclick={() => retry++}>Retry</Button></div>
+					{:else if readError}<div class="tour-code-pair">{#if showSavedQuote && tour && tourPosition}<TourSavedQuote step={tourPosition.step} commit={tour.commit}/>{/if}<div class="file-note" role="alert">{readError} <Button variant="outline" size="sm" onclick={() => retry++}>Retry</Button></div></div>
 					{:else if !preview}<p class="file-note" role="status">Reading file…</p>
-					{:else if preview.kind === 'sensitive'}<div class="file-note"><strong>Hidden by default</strong><p>This filename may contain sensitive material.</p><Button variant="outline" onclick={() => revealedPath = file.path}>Show</Button></div>
-					{:else if preview.kind === 'binary'}<p class="file-note">Binary file · {preview.mimeType}</p>
-					{:else if preview.kind === 'too-large'}<p class="file-note">Too large to preview · {formatBytes(preview.size)}</p>
-					{:else if preview.kind === 'text'}{#key file.path}<CheckoutText bind:phoneActions {changedLines} {file} hash={preview.hash} text={preview.text} {backendId} {projectId} {taskId} {threadId} {client} markdown={language === 'markdown'} {onquote} oncopylink={(line, endLine) => void copyLink(line, endLine)} {onclose} />{/key}
+					{:else if preview.kind === 'sensitive'}<div class="tour-code-pair">{#if showSavedQuote && tour && tourPosition}<TourSavedQuote step={tourPosition.step} commit={tour.commit}/>{/if}<div class="file-note"><strong>Hidden by default</strong><p>This filename may contain sensitive material.</p><Button variant="outline" onclick={() => revealedPath = file.path}>Show</Button></div></div>
+					{:else if preview.kind === 'binary'}<div class="tour-code-pair">{#if showSavedQuote && tour && tourPosition}<TourSavedQuote step={tourPosition.step} commit={tour.commit}/>{/if}<p class="file-note">Binary file · {preview.mimeType}</p></div>
+					{:else if preview.kind === 'too-large'}<div class="tour-code-pair">{#if showSavedQuote && tour && tourPosition}<TourSavedQuote step={tourPosition.step} commit={tour.commit}/>{/if}<p class="file-note">Too large to preview · {formatBytes(preview.size)}</p></div>
+					{:else if preview.kind === 'text'}
+						{#if changedAfterCheck}<p class="file-note" role="alert">Code changed since the anchors were checked. <Button size="sm" variant="outline" onclick={tourComparison?.refresh}>Refresh marks</Button></p>{/if}
+						<div class="tour-code-pair">
+							{#if showSavedQuote && tour && tourPosition}<TourSavedQuote step={tourPosition.step} commit={tour.commit}/>{/if}
+							<div class="tour-current-code">{#if showSavedQuote}<p class="current-code-label">Current code · {changedAfterCheck ? 'not checked' : 'near saved range, not verified'}</p>{/if}
+								{#key file.path}<CheckoutText bind:phoneActions {changedLines} file={displayedFile} hash={preview.hash} text={preview.text} {backendId} {projectId} {taskId} {threadId} {client} markdown={language === 'markdown'} {onquote} oncopylink={(line, endLine) => void copyLink(line, endLine)} {onclose} />{/key}
+							</div>
+						</div>
 					{:else}<p class="file-note">No text preview is available.</p>{/if}
 					{#if copyStatus}<p class="sr-only" role="status">{copyStatus}</p>{/if}
 				</section>
@@ -373,6 +387,7 @@
 	.rail-controls { padding:8px; }
 	.hidden-toggle { display:flex; align-items:center; gap:6px; min-height:28px; margin-top:2px; font-size:12px; }
 	.hidden-toggle input { accent-color:var(--accent-2); }
+	.tour-code-pair{display:flex;flex:1;min-height:0;min-width:0;overflow:hidden}.tour-current-code{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0}.current-code-label{font-size:11px;font-weight:600;padding:5px 10px;border-bottom:1px solid var(--chat-border);color:var(--chat-warning);background:var(--chat-surface)}
 	.file-content { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; }
 	.file-heading { padding:5px 12px; border-bottom:1px solid var(--chat-border); }
 	.file-heading nav, .folder-back { display:flex; align-items:center; gap:6px; min-width:0; overflow:auto; font:12px var(--font-mono); }
@@ -385,7 +400,7 @@
 	@media(max-width:640px) {
 		.files-header { flex-wrap:wrap; }
 		.files-header :global(button), .hidden-toggle, .file-heading button, .file-note :global(button) { min-height:44px; }
-		.tour-rail { flex:none; border-inline-end:0; border-bottom:1px solid var(--chat-border); }
+		.tour-code-pair{flex-direction:column}.tour-rail { flex:none; border-inline-end:0; border-bottom:1px solid var(--chat-border); }
 		.files-body { flex-direction:column; } .file-rail { flex:1; border-inline-end:0; } .file-rail.reading { flex:none; overflow:visible; }
 		.folder-back { padding:0 8px; } .folder-back :global(button) { min-height:44px; }
 	}

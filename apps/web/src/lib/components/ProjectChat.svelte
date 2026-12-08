@@ -1193,7 +1193,7 @@
 	{#if inCode}
 		<div class="code-chat-code" bind:this={codeColumn} onfocusin={event => { if (event.target instanceof HTMLElement) codeFocus = event.target; }}>
 
-	<FilesHost {backend} {projectId} projectName={project?.name ?? 'Project'} navigation={filesNavigation} repository={project?.repository} workers={workerList} threads={threadList} tasks={board?.tasks ?? []} {threadId} onquote={backend.supports('conversation') ? quote : undefined} />
+	<FilesHost {backend} {projectId} projectName={project?.name ?? 'Project'} navigation={filesNavigation} repository={project?.repository} workers={workerList} threads={threadList} tasks={board?.tasks ?? []} {threadId} onquote={backend.supports('conversation') ? quote : undefined} onTourRepairSent={taskId => { const task = board?.tasks.find(task => task.id === taskId); if (!task || taskCoordinator(task) === (threadId ?? 'main')) setDockOpen(true); }} />
 
 <ChangesHost chatDockOpen={dockOpen} chatButton={reviewFooter ? reviewChatButton : undefined} {backend} {projectId} projectName={project?.name ?? 'Project'} repository={project?.repository} {board} navigation={filesNavigation} {threadId} workers={workerList} threads={threadList} />
 		</div>

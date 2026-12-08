@@ -1310,6 +1310,9 @@ export class HarnessClient {
 	async resolveCodeSource(projectId: string, revision: string) {
 		return (await this.#call<import("@kemiri/protocol").CodeSourcesResolveResponse>({ type: "code.sources.resolve", projectId, revision })).source;
 	}
+	async reanchorTour(projectId: string, artifactId: string, root: CodeRoot) {
+		return this.#call<import("@kemiri/protocol").TourReanchorResponse>({ type: "tour.reanchor", projectId, artifactId, root }, 45_000);
+	}
 	async changedCodePaths(projectId: string, root: CodeRoot) {
 		return this.#call<import("@kemiri/protocol").CodeSourcesChangedResponse>({ type: "code.sources.changed", projectId, root });
 	}

@@ -1,3 +1,4 @@
+import { TourReanchorRequestSchema, TourReanchorResponseSchema, TourStepMatchSchema, TourStepLocationSchema } from "./code-tours.ts";
 import { OverviewGetRequestSchema, OverviewGetResponseSchema, OverviewEventSchema, OverviewTimeLeftSchema } from "./overview.ts";
 export * from "./overview.ts";
 export * from "./apps.ts";
@@ -1094,6 +1095,7 @@ export const ClientMessageSchema = Type.Union([
 	CodeSourcesListRequestSchema,
 	CodeSourcesResolveRequestSchema,
 	CodeSourcesChangedRequestSchema,
+	TourReanchorRequestSchema,
 	BoardFeedbackSetRequestSchema,
 	UsageValueRequestSchema,
 	UsageTaskRequestSchema,
@@ -1272,6 +1274,7 @@ export const ResponseSchema = Type.Union([
 	CodeSourcesListResponseSchema,
 	CodeSourcesResolveResponseSchema,
 	CodeSourcesChangedResponseSchema,
+	TourReanchorResponseSchema,
 	BoardFeedbackSetResponseSchema,
 	UsageValueResponseSchema,
 	UsageTaskResponseSchema,
@@ -1873,6 +1876,10 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	CodeSourcesResolveResponse: CodeSourcesResolveResponseSchema,
 	CodeSourcesChangedRequest: CodeSourcesChangedRequestSchema,
 	CodeSourcesChangedResponse: CodeSourcesChangedResponseSchema,
+	TourReanchorRequest: TourReanchorRequestSchema,
+	TourReanchorResponse: TourReanchorResponseSchema,
+	TourStepMatch: TourStepMatchSchema,
+	TourStepLocation: TourStepLocationSchema,
 
 	FileListEntry: FileListEntrySchema,
 	FilesListRequest: FilesListRequestSchema,
