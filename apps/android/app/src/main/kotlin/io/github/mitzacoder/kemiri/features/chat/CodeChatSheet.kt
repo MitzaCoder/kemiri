@@ -59,7 +59,7 @@ internal fun rememberCodeChatStatus(status: CodeChatStatus?): CodeChatStatus? {
     return displayed
 }
 
-internal class CodeChatControls(val recipient: String, val status: CodeChatStatus?, val height: CodeChatHeight, val setHeight: (CodeChatHeight) -> Unit)
+internal class CodeChatControls(val recipient: String, val status: CodeChatStatus?, val height: CodeChatHeight, val chipsEnabled: Boolean = false, val openFile: (CodeContextAnchor?) -> Unit = {}, val ask: (List<CodeContextAnchor>, String?) -> Unit = { _, _ -> }, val setHeight: (CodeChatHeight) -> Unit)
 internal val LocalCodeChatControls = compositionLocalOf<CodeChatControls?> { null }
 internal class CodeChatContent(val taskId: String?, val reviewFooter: Boolean, val content: @Composable (Modifier) -> Unit)
 

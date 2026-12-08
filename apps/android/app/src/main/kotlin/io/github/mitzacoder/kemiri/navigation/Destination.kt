@@ -38,7 +38,7 @@ sealed interface Destination {
     @Serializable data class PullReview(val chat: Chat, val ref: String) : Destination
     @Serializable data class TaskChangesIndex(val chat: Chat) : Destination
     @Serializable @SerialName("io.github.mitzacoder.kemiri.navigation.Destination.Changes")
-    data class Changes(val chat: Chat, val taskId: String, val title: String, val commitHash: String? = null, val requestId: String? = null) : Destination
+    data class Changes(val chat: Chat, val taskId: String, val title: String, val commitHash: String? = null, val requestId: String? = null, val diff: DiffLocation? = null) : Destination
     @Serializable @SerialName("io.github.mitzacoder.kemiri.navigation.Destination.Files")
     data class Files(val chat: Chat, val root: CodeRoot = CodeRootProject(), val folder: String = "", val path: String? = null,
                      val line: Int? = null, val taskId: String? = null, val diskRoot: CodeRoot? = null, val endLine: Int? = null, val commit: String? = null, val tourId: String? = null) : Destination {
@@ -47,7 +47,7 @@ sealed interface Destination {
         fun switchRoot(root: CodeRoot) = copy(root = root, folder = "", path = null, line = null, endLine = null, diskRoot = null, commit = null)
     }
     @Serializable @SerialName("io.github.mitzacoder.kemiri.navigation.Destination.WorkingChanges")
-    data class WorkingChanges(val chat: Chat, val root: CodeRoot, val title: String, val taskId: String? = null) : Destination
+    data class WorkingChanges(val chat: Chat, val root: CodeRoot, val title: String, val taskId: String? = null, val diff: DiffLocation? = null) : Destination
     /**
      * A backend's terminals (web `/b/<backend>/terminal`): [projectId] and [workerId] pick where a new terminal opens (the
      * project's folder, a worker's workspace); [session] attaches one by name. Not a chat: it has its own header.
@@ -109,6 +109,8 @@ fun Destination.screenStateKey(): String = wireJson.encodeToString(
     },
 )
 
+@Serializable data class DiffLocation(val path: String, val line: Int, val endLine: Int? = null, val side: String = "after")
+
 /** Shared screen seam: all feature workers receive this; reuse backend.client for every request/event. */
 data class ProjectScreenContext(
     val repository: HarnessRepository,
@@ -123,6 +125,7 @@ data class ProjectScreenContext(
     val taskOrigin: String? = null,
     val attentionQuestionId: String? = null,
     val replaceFiles: ((Destination.Files, Destination.Files) -> Unit)? = null,
+    val replaceCode: ((Destination) -> Unit)? = null,
 ) {
     /** The project's live board, shared by every screen of this backend. */
     val board: ProjectBoard get() = backend.board(route.projectId)

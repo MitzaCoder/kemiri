@@ -16,8 +16,7 @@ import io.github.mitzacoder.kemiri.features.changes.*
 import io.github.mitzacoder.kemiri.features.chat.*
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
-import io.github.mitzacoder.kemiri.protocol.CodeRootThread
-import io.github.mitzacoder.kemiri.protocol.FilesReadResponse
+import io.github.mitzacoder.kemiri.protocol.*
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +27,7 @@ import java.util.UUID
 
 @Composable internal fun CheckoutFileViewer(context: ProjectScreenContext, route: Destination.Files, path: String,
     read: ChangesRead<FilesReadResponse>, reveal: () -> Unit, retry: () -> Unit,
-    sourceMode: Boolean, setSourceMode: (Boolean) -> Unit, tray: Boolean, setTray: (Boolean) -> Unit) {
+    sourceMode: Boolean, setSourceMode: (Boolean) -> Unit, tray: Boolean, setTray: (Boolean) -> Unit, sensitive: Boolean = false) {
     when (val response = read) {
         ChangesRead.Loading -> ChangesLoading()
         is ChangesRead.Failed -> ChangesNotice(response.message, retry)
@@ -43,13 +42,13 @@ import java.util.UUID
                 is CheckoutFile.Binary -> ChangesNotice("Binary file · ${file.mime}")
                 is CheckoutFile.TooLarge -> ChangesNotice("Too large to preview · ${fileBytes(file.bytes)}")
                 CheckoutFile.Unavailable -> ChangesNotice("No text preview is available.")
-                is CheckoutFile.Text -> FileSourceReview(context, route, path, file, sourceMode, setSourceMode, tray, setTray)
+                is CheckoutFile.Text -> FileSourceReview(context, route, path, file, sourceMode, setSourceMode, tray, setTray, sensitive)
             }
         }
     }
 }
 
-@Composable private fun FileSourceReview(context: ProjectScreenContext, route: Destination.Files, path: String, file: CheckoutFile.Text, sourceMode: Boolean, setSourceMode: (Boolean) -> Unit, tray: Boolean, setTray: (Boolean) -> Unit) {
+@Composable private fun FileSourceReview(context: ProjectScreenContext, route: Destination.Files, path: String, file: CheckoutFile.Text, sourceMode: Boolean, setSourceMode: (Boolean) -> Unit, tray: Boolean, setTray: (Boolean) -> Unit, sensitive: Boolean) {
     val android = LocalContext.current
     val scope = rememberCoroutineScope()
     val storage = remember(android) { PreferenceReviewStorage(android.applicationContext, "kemiri-code-reviews") }
@@ -60,6 +59,8 @@ import java.util.UUID
     val source = remember(root, path, file.hash) { CodeReviewSource("file", root = root, path = path, hash = file.hash) }
     val lines by produceState(emptyList<String>(), file.hash) { value = withContext(Dispatchers.Default) { codeLines(file.text) } }
     var review by remember(reviewKey) { mutableStateOf(loadCodeReview(storage, reviewKey)) }
+    val controls = LocalCodeChatControls.current
+    var selectedCode by remember { mutableStateOf<CodeComment?>(null) }
     var editor by remember { mutableStateOf<CodeComment?>(null) }
     var extending by remember { mutableStateOf<CodeComment?>(null) }
     var sending by remember { mutableStateOf(false) }
@@ -84,7 +85,7 @@ import java.util.UUID
             ?: CodeComment(UUID.randomUUID().toString(), source, anchor)
         if ((draft.replacement?.length ?: 0) > MAX_CODE_QUOTE) { status = "The replacement would be too long for this range."; return }
         status = null
-        if (previous == null && range) extending = draft else { extending = null; editor = draft }
+        if (previous == null && range) extending = draft else { extending = null; if (controls?.chipsEnabled == true) selectedCode = draft else editor = draft }
     }
     fun transfer(toDraft: Boolean) {
         if (sending || review.comments.isEmpty()) return
@@ -145,6 +146,11 @@ import java.util.UUID
                 Button({ setTray(true) }, enabled = !sending && review.comments.isNotEmpty()) { Text("Send") }
             }
         }
+    }
+    selectedCode?.let { chosen ->
+        val anchor = codeRangeChip(path, route.root.codeChipSource(), "file", lines, chosen.anchor.startLine, chosen.anchor.endLine, file.hash)
+        CodeSelectionMenu(anchor, { selectedCode = null }, ask = { selectedCode = null; controls?.ask?.invoke(listOf(anchor), null) },
+            comment = { selectedCode = null; editor = chosen }, copy = { copyFileLink(android, route, path, chosen.anchor.startLine, chosen.anchor.endLine); selectedCode = null }, sensitive = sensitive)
     }
     val comment = editor
     if (comment != null) CodeCommentSheet(comment, review.comments.any { it.id == comment.id }, status, { editor = null; status = null },

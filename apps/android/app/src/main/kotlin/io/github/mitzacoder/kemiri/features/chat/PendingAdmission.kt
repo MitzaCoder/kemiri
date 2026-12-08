@@ -1,6 +1,7 @@
 package io.github.mitzacoder.kemiri.features.chat
 
 import io.github.mitzacoder.kemiri.protocol.WorkerDefaults
+import io.github.mitzacoder.kemiri.protocol.CodeContextAnchor
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import java.security.MessageDigest
@@ -22,10 +23,11 @@ internal data class PendingAdmission(
     /** Quotes from the transcript, sent as blockquotes before [text]. */
     val quotes: List<String> = emptyList(),
     val fileIds: List<String> = emptyList(),
+    val codeAnchors: List<CodeContextAnchor> = emptyList(),
 ) {
     fun save(): String = Json.encodeToString(serializer(),this)
-    fun canRetry(scope: String, text: String, images: List<JsonObject>, taskId: String? = null, quotes: List<String> = emptyList(), fileIds: List<String> = emptyList()): Boolean =
-        this.scope == scope && this.text == text && imageDigest == digest(images) && this.taskId == taskId && this.quotes == quotes && this.fileIds == fileIds
+    fun canRetry(scope: String, text: String, images: List<JsonObject>, taskId: String? = null, quotes: List<String> = emptyList(), fileIds: List<String> = emptyList(), codeAnchors: List<CodeContextAnchor> = emptyList()): Boolean =
+        this.scope == scope && this.text == text && imageDigest == digest(images) && this.taskId == taskId && this.quotes == quotes && this.fileIds == fileIds && this.codeAnchors == codeAnchors
     /** Quotes follow a pinned Discuss header so both clients can still recognize the message. */
     val message: String get() {
         if (quotes.isEmpty()) return text
@@ -42,8 +44,8 @@ internal data class PendingAdmission(
         }
     }
     companion object {
-        fun create(scope: String,text: String,images: List<JsonObject>,defaults: WorkerDefaults,id: String = UUID.randomUUID().toString(),taskId: String? = null,quotes: List<String> = emptyList(),fileIds: List<String> = emptyList()) =
-            PendingAdmission(scope,id,text,digest(images),defaults,taskId,quotes,fileIds)
+        fun create(scope: String,text: String,images: List<JsonObject>,defaults: WorkerDefaults,id: String = UUID.randomUUID().toString(),taskId: String? = null,quotes: List<String> = emptyList(),fileIds: List<String> = emptyList(),codeAnchors: List<CodeContextAnchor> = emptyList()) =
+            PendingAdmission(scope,id,text,digest(images),defaults,taskId,quotes,fileIds,codeAnchors)
         fun restore(saved: String?): PendingAdmission? = saved?.let { runCatching { Json.decodeFromString(serializer(),it) }.getOrNull() }
         private fun digest(images: List<JsonObject>): String? = images.takeIf { it.isNotEmpty() }?.let { list ->
             // Fixed field order, independent of JsonObject construction order; the order of the images counts.

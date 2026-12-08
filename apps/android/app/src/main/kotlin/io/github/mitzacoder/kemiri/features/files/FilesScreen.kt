@@ -16,7 +16,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import io.github.mitzacoder.kemiri.features.chat.appendArtifactReviewDraft
+import io.github.mitzacoder.kemiri.features.chat.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -135,6 +135,7 @@ import kotlinx.coroutines.launch
         })
         return
     }
+    OpenCodeFileChip(path?.takeIf { document != null && document.sensitive != true && !reveal && !hiddenCodePath(it) }?.let { CodeContextAnchor(it, route.root.codeChipSource()) })
     val textAvailable = document?.let(::checkoutFile) is CheckoutFile.Text
     val wrap = LocalCodeViewWrap.current
     val revision = route.root is CodeRootRevision
@@ -196,7 +197,7 @@ import kotlinx.coroutines.launch
             if (!supported) ChangesNotice(if (connection.hello == null) "Waiting for this backend…" else "Files are not available on this backend.")
             else if (path == null) FolderEntries(context, route, showHidden, changed, changedFolders)
             else if (!validCheckoutPath(path)) ChangesNotice("This file path is not available in the checkout.")
-            else key(route.root, path) { CheckoutFileViewer(context, route, path, read, { reveal = true }, { attempt++ }, sourceMode, { sourceMode = it }, tray, { tray = it }) }
+            else key(route.root, path) { CheckoutFileViewer(context, route, path, read, { reveal = true }, { attempt++ }, sourceMode, { sourceMode = it }, tray, { tray = it }, reveal) }
         }
     }
     if (rootMenu && supported) {

@@ -10,7 +10,8 @@ import io.github.mitzacoder.kemiri.data.projectWorkers
 import io.github.mitzacoder.kemiri.features.chat.*
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
-import io.github.mitzacoder.kemiri.protocol.CodeRoot
+import io.github.mitzacoder.kemiri.protocol.*
+import io.github.mitzacoder.kemiri.navigation.DiffLocation
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 
 internal class CodeTextLinker(private val styles: TextLinkStyles, private val open: (CodeReference) -> Unit) : TextLinker {
@@ -53,4 +54,37 @@ internal class CodeTextLinker(private val styles: TextLinkStyles, private val op
 internal fun copyFileLink(context: android.content.Context, route: Destination.Files, path: String, start: Int, end: Int) {
     val reference = CodeReference(path, start, end.takeUnless { it == start }, (route.root as? io.github.mitzacoder.kemiri.protocol.CodeRootRevision)?.commit)
     context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Code link", reference.format()))
+}
+
+
+/** Prefer the source attached to the nearest user question, not the currently visible checkout. */
+@Composable internal fun ProvideReplyCodeLinks(context: ProjectScreenContext, anchors: List<CodeContextAnchor>, content: @Composable () -> Unit) {
+    if (anchors.isEmpty()) { content(); return }
+    val styles = TextLinkStyles(SpanStyle(color = Jarvis.colors.link, textDecoration = TextDecoration.Underline))
+    val parent = LocalTextLinkers.current
+    val latest by rememberUpdatedState(context)
+    val linker = remember(anchors, styles) { CodeTextLinker(styles) { reference ->
+        val destination = citationDestination(latest.route, reference, anchors)
+        (latest.replaceCode ?: latest.navigate)(destination)
+    } }
+    CompositionLocalProvider(LocalTextLinkers provides remember(parent, linker) { listOf(linker) + parent }, content = content)
+}
+internal fun citationDestination(chat: Destination.Chat, reference: CodeReference, anchors: List<CodeContextAnchor>): Destination {
+    if (reference.commit != null) return Destination.Files(chat, commit = reference.commit).open(reference.path,reference.line,reference.endLine)
+    val matches = anchors.filter { it.path == reference.path }
+    val covering = matches.filter { it.startLine != null && reference.line.toLong() >= it.startLine && (reference.endLine ?: reference.line).toLong() <= (it.endLine ?: it.startLine) }
+    val anchor = covering.firstOrNull { it.side == "after" } ?: covering.firstOrNull() ?: matches.firstOrNull { it.side == "after" } ?: matches.firstOrNull { it.startLine != null } ?: matches.firstOrNull() ?: anchors.first()
+    val diff = DiffLocation(reference.path,reference.line,reference.endLine,if(anchor.side == "before") "before" else "after")
+    val root = when(val source = anchor.source) {
+        is CodeContextSourceWorking -> return Destination.WorkingChanges(chat,source.root,"Uncommitted changes",diff = diff)
+        is CodeContextSourceCommit -> return Destination.Changes(chat,source.commit,"Commit",commitHash=source.commit,diff=diff)
+        is CodeContextSourcePart -> return Destination.Changes(chat,source.partId,"Task ${source.partId}",requestId=source.taskId,diff=diff)
+        is CodeContextSourcePull -> return Destination.PullReview(chat,source.ref)
+        is CodeContextSourceWorker -> CodeRootWorker(workerId=source.workerId)
+        is CodeContextSourceThread -> CodeRootThread(threadId=source.threadId)
+        is CodeContextSourceWorkspace -> CodeRootWorkspace(workspaceId=source.workspaceId)
+        is CodeContextSourceRevision -> CodeRootRevision(commit=source.commit)
+        else -> CodeRootProject()
+    }
+    return Destination.Files(chat,root).open(reference.path,reference.line,reference.endLine)
 }

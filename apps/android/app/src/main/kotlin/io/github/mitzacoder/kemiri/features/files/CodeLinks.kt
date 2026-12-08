@@ -68,3 +68,15 @@ internal fun filesFromQuery(chat: Destination.Chat, query: Map<String, String>, 
     val commit = query["at"]?.let { codeCommit(it) ?: return null }
     return Destination.Files(chat, root, taskId = taskId, commit = commit).open(path, lines?.first, lines?.second).let { if (path.isEmpty()) it.copy(path = null) else it }
 }
+
+internal fun diffFromQuery(chat: Destination.Chat, query: Map<String,String>): Destination? {
+    val path = query["diffPath"]?.takeIf(::validCheckoutPath) ?: return null
+    val (line,end) = parseCodeLines(query["diffLine"] ?: return null) ?: return null
+    val side = query["diffSide"]?.takeIf { it == "before" || it == "after" } ?: return null
+    val location = io.github.mitzacoder.kemiri.navigation.DiffLocation(path,line,end,side)
+    val changes = query["changes"] ?: return null
+    if(changes == "working") return Destination.WorkingChanges(chat,parseCodeRoot(query["root"]) ?: return null,"Uncommitted changes",diff=location)
+    if(Regex("T[1-9][0-9]*").matches(changes)) return Destination.Changes(chat,query["part"] ?: changes,"Task ${query["part"] ?: changes}",requestId=changes,diff=location)
+    val commit = codeCommit(changes)?.takeIf { it.length == 40 || it.length == 64 } ?: return null
+    return Destination.Changes(chat,commit,"Commit",commitHash=commit,diff=location)
+}

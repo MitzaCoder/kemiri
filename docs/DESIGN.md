@@ -9449,3 +9449,8 @@ The web composer shows removable file references and selected code ranges in its
 Files or Changes open and focuses the composer; Explain hunk prepares the before and after ranges and a preset question.
 Reply citations use the preceding chat message’s source and route to the selected diff side with `diffPath`, `diffLine`,
 and `diffSide`. Sensitive or hidden names do not get automatic references; selected text requires confirmation.
+
+Android uses the generated code anchors in its shared draft and pending admission record. Tapping a line opens
+Ask, Comment and Copy link. Explain hunk prepares both sides of the hunk in the code chat sheet. Reply links
+restore the question’s checkout or diff source, with inclusive side-specific highlights. Sent chips can be expanded
+to see the source and exact text. Pull request questions retain their separate recipient.

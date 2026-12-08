@@ -37,16 +37,16 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     val reviewFooter = route.commitHash == null && connection.supportsTaskReview()
     CodeChatScreen(context, route, modifier, reviewFooter = reviewFooter) { codeModifier ->
         if (reviewFooter) TaskChangesReview(context, route, codeModifier, onBack)
-        else ChangesScreen(context, route.taskId, route.title, route.commitHash, null, codeModifier, onBack)
+        else ChangesScreen(context, route.taskId, route.title, route.commitHash, null, codeModifier, onBack, route.diff)
     }
 }
 
 @Composable internal fun WorkingChangesScreen(context: ProjectScreenContext, route: Destination.WorkingChanges, modifier: Modifier, onBack: () -> Unit) =
-    ChangesScreen(context, route.taskId, route.title, null, route.root, modifier, onBack)
+    ChangesScreen(context, route.taskId, route.title, null, route.root, modifier, onBack, route.diff)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun ChangesScreen(context: ProjectScreenContext, taskId: String?, title: String, initialCommit: String?,
-                                      workingRoot: CodeRoot?, modifier: Modifier, onBack: () -> Unit) {
+                                      workingRoot: CodeRoot?, modifier: Modifier, onBack: () -> Unit, linked: io.github.mitzacoder.kemiri.navigation.DiffLocation? = null) {
     val backend = context.backend
     val connection by backend.client.state.collectAsStateWithLifecycle()
     val project = context.route.projectId
@@ -63,10 +63,11 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     var filesOpen by rememberSaveable { mutableStateOf(false) }
     val fileSheetState = remember { ChangedFilesSheetState() }
     var searching by rememberSaveable { mutableStateOf(false) }
+    var selectedCode by remember { mutableStateOf<CodeComment?>(null) }
     var editor by remember { mutableStateOf<CodeComment?>(null) }
     var extending by remember { mutableStateOf<CodeComment?>(null) }
     var chosenCommit by rememberSaveable { mutableStateOf(initialCommit) }
-    var chosenPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var chosenPath by rememberSaveable(linked) { mutableStateOf(linked?.path) }
     var attempt by remember { mutableIntStateOf(0) }
     val viewedStore = remember(storage) { ViewedChanges(storage) }
     var viewed by remember(viewedStore) { mutableStateOf(viewedStore.load()) }
@@ -74,8 +75,8 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     val reviewSource = remember(taskId, workingRoot, title) {
         if (workingRoot == null) CodeReviewSource("task", taskId = taskId) else CodeReviewSource("working", root = workingRoot.rootKey(), name = title)
     }
-    val initialRequest = remember(taskId, workingRoot) {
-        if (workingRoot == null) ChangeRequestSourceTask(taskId = requireNotNull(taskId)) else ChangeRequestSourceWorking(root = workingRoot)
+    val initialRequest = remember(taskId, workingRoot, initialCommit) {
+        if (initialCommit != null) ChangeRequestSourceCommit(hash = initialCommit) else if (workingRoot == null) ChangeRequestSourceTask(taskId = requireNotNull(taskId)) else ChangeRequestSourceWorking(root = workingRoot)
     }
     val supported = connection.supports(PROJECT_CHANGES) && (workingRoot == null || connection.supports(WORKING_CHANGES))
     suspend fun list(source: ChangeRequestSource) = backend.client.request(ChangesListRequest(projectId = project, source = source))
@@ -110,6 +111,9 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
         }
     }
     val response = (fileRead as? ChangesRead.Ready)?.document
+    val controls = LocalCodeChatControls.current
+    val chipSource: CodeContextSource = if (workingRoot != null) CodeContextSourceWorking(root = workingRoot) else if (hash != null) CodeContextSourceCommit(commit = hash) else CodeContextSourcePart(taskId = requireNotNull(taskId), partId = taskId)
+    OpenCodeFileChip(selected?.path?.takeIf { response != null && response.sensitive != true && !hiddenCodePath(it) }?.let { CodeContextAnchor(it, chipSource) })
     val diff by key(response) {
         produceState<ChangeDiff?>(null) {
             if (response != null && response.binary != true && response.tooLarge != true && response.sensitive != true) {
@@ -156,7 +160,7 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
             previous.copy(anchor = anchor, replacement = replacement)
         }
         status = null
-        if (range && previous == null) extending = comment else { extending = null; editor = comment }
+        if (range && previous == null) extending = comment else { extending = null; if(controls?.chipsEnabled == true) selectedCode = comment else editor = comment }
     }
     fun transfer(toDraft: Boolean) {
         if (sending || review.comments.isEmpty()) return
@@ -199,6 +203,10 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
             if (workingRoot == null) "Back to task" else "Back", onBack, { detailsOpen = true }, { if (canQuickOpen) searching = true else filesOpen = true },
             canQuickOpen || files.isNotEmpty(), backEnabled = !sending, actionsEnabled = supported && !sending, quickOpen = canQuickOpen) { close ->
             ChangeWrapMenuItem(close)
+            if (controls?.chipsEnabled == true) DropdownMenuItem(text = { Text("Explain hunk") }, enabled = diff != null && selected?.path?.let { !hiddenCodePath(it) } == true, onClick = {
+                close(); val path = selected?.path; val document = diff
+                if(path != null && document != null) controls.ask(hunkCodeChips(document,path,chipSource,beforeHash=response?.before?.hash,afterHash=response?.after?.hash),"Explain this change.")
+            })
             if (canQuickOpen) DropdownMenuItem(text = { Text("Changed files") }, enabled = files.isNotEmpty(), onClick = { close(); filesOpen = true })
             DropdownMenuItem(text = { Text("Review comments") }, onClick = { close(); tray = true })
             if (workingRoot != null) DropdownMenuItem(text = { Text("Refresh") }, onClick = { close(); extending = null; attempt++ })
@@ -241,7 +249,7 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
                         response.tooLarge == true -> PlainChangePatch(response.patch, response.patchTruncated == true)
                         diff != null -> key(request, selected.path) {
                             UnifiedChangeDiff(diff!!, selected.path, selected.previousPath, review.comments, source, extending?.anchor,
-                                onComment = ::openComment, onPin = { tray = true })
+                                onComment = ::openComment, onPin = { tray = true }, linked = linked?.takeIf { it.path == selected.path })
                         }
                         else -> ChangesLoading()
                     }
@@ -267,6 +275,12 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
         Text("Tap a line number to comment. Long-press to start a range.", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
     }
     if (filesOpen && supported) ChangeFilesSheet(files, selected?.path, { path -> if (workingRoot == null) viewedKeys[path] in viewed else path in workingViewed }, ::setViewed, ::select, fileSheetState) { filesOpen = false }
+    selectedCode?.let { chosen ->
+        val anchor = chosen.anchor
+        val document = if(anchor.side == "before") response?.before else response?.after
+        val chip = CodeContextAnchor(anchor.path,chipSource,anchor.side,anchor.startLine.toLong(),anchor.endLine.toLong(),anchor.quotedText,document?.hash?.takeIf { it.length in setOf(40,64) })
+        CodeSelectionMenu(chip, { selectedCode = null }, ask = { selectedCode = null; controls?.ask?.invoke(listOf(chip),null) }, comment = { selectedCode = null; editor = chosen }, copy = { copyCodeRange(android,chip); selectedCode = null }, explain = { selectedCode=null; diff?.let { controls?.ask?.invoke(hunkCodeChips(it,anchor.path,chipSource,chip,response?.before?.hash,response?.after?.hash),"Explain this change.") } })
+    }
     val comment = editor
     if (comment != null && supported) {
         CodeCommentSheet(comment, review.comments.any { it.id == comment.id }, status, { editor = null; status = null },

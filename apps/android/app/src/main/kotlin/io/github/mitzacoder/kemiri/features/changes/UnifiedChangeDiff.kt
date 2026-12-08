@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import io.github.mitzacoder.kemiri.navigation.DiffLocation
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
@@ -49,7 +51,7 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
 @Composable internal fun UnifiedChangeDiff(diff: ChangeDiff, path: String, previousPath: String?, comments: List<CodeComment>, source: CodeReviewSource,
                                           selection: CodeAnchor?, onComment: (ChangeLine, Boolean) -> Unit, onPin: () -> Unit,
                                           inlineAnchors: List<CodeAnchor> = emptyList(), inlineContent: @Composable (ChangeLine) -> Unit = {},
-                                          wholeLineComment: Boolean = false, readOnly: Boolean = false, footer: @Composable () -> Unit = {}, header: @Composable () -> Unit = {}) {
+                                          linked: DiffLocation? = null, wholeLineComment: Boolean = false, readOnly: Boolean = false, footer: @Composable () -> Unit = {}, header: @Composable () -> Unit = {}) {
     // Queue the destination first: it supplies both context and added lines in the unified diff.
     val after = highlightedChangeLines(diff.after, path)
     val before = highlightedChangeLines(diff.before, previousPath ?: path)
@@ -61,12 +63,13 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
         line.before?.let { pinLines["before" to it]?.forEach { pin -> add(pin.index + 1) } }
         line.after?.let { pinLines["after" to it]?.forEach { pin -> add(pin.index + 1) } }
     }
-    val bands = remember(diff, pinLines, selection, inlineAnchors) {
-        val pinned = if (pinLines.isEmpty() && selection == null && inlineAnchors.isEmpty()) emptySet() else buildSet {
+    val bands = remember(diff, pinLines, selection, inlineAnchors, linked) {
+        val pinned = if (pinLines.isEmpty() && selection == null && inlineAnchors.isEmpty() && linked == null) emptySet() else buildSet {
             diff.lines.forEachIndexed { i, line ->
                 if ((line.before != null && pinLines.containsKey("before" to line.before)) ||
                     (line.after != null && pinLines.containsKey("after" to line.after)) ||
                     (selection != null && (if (selection.side == "before") line.before else line.after) == selection.startLine) ||
+                    (linked != null && (if (linked.side == "before") line.before else line.after)?.let { it in linked.line..(linked.endLine ?: linked.line) } == true) ||
                     inlineAnchors.any { (if (it.side == "before") line.before else line.after) == it.startLine }) add(i)
             }
         }
@@ -79,7 +82,14 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
         }
     }
     val codeScroll = rememberCodeLineScroll(diff)
-    LazyColumn(Modifier.fillMaxWidth().fillMaxHeight().codeListScroll(codeScroll), contentPadding = PaddingValues(bottom = 12.dp)) {
+    val list = rememberLazyListState()
+    LaunchedEffect(linked, visibleBands) {
+        if (linked != null) {
+            val at = visibleBands.indexOfFirst { band -> !band.folded && (if(linked.side == "before") diff.lines[band.start].before else diff.lines[band.start].after) == linked.line }
+            if (at >= 0) list.scrollToItem((at + 1 + if(diff.approximate) 1 else 0).coerceAtLeast(0))
+        }
+    }
+    LazyColumn(Modifier.fillMaxWidth().fillMaxHeight().codeListScroll(codeScroll), state = list, contentPadding = PaddingValues(bottom = 12.dp)) {
         item { header() }
         if (diff.approximate) item { ChangesNotice("This diff was simplified because it has too many changes to align on this device.") }
         items(visibleBands, key = { it.start }) { band ->
@@ -90,7 +100,7 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
             } else {
                 val line = diff.lines[band.start]
                 val highlighted = if (line.after != null) after.getOrNull(line.after - 1) else before.getOrNull(line.number - 1)
-                val selected = selection?.let { (if (it.side == "before") line.before else line.after) == it.startLine } == true
+                val selected = selection?.let { (if (it.side == "before") line.before else line.after) == it.startLine } == true || linked?.let { range -> (if(range.side == "before") line.before else line.after)?.let { it in range.line..(range.endLine ?: range.line) } == true } == true
                 ChangeDiffLine(line, highlighted, diff.wordMarks[band.start].orEmpty(), pins(line), selected, onComment, onPin, wholeLineComment, codeScroll, readOnly)
                 inlineContent(line)
             }

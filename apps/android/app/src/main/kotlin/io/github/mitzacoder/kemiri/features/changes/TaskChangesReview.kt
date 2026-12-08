@@ -11,7 +11,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.request
 import io.github.mitzacoder.kemiri.features.files.*
-import io.github.mitzacoder.kemiri.features.chat.CodeChatReviewButton
+import io.github.mitzacoder.kemiri.features.chat.*
+import androidx.compose.ui.platform.LocalContext
 import io.github.mitzacoder.kemiri.features.chat.CodeChatReviewStatus
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
@@ -38,6 +39,8 @@ import java.util.UUID
     var problem by remember(reviewScope) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var pendingDraft by remember(reviewScope) { mutableStateOf<TaskCodeReviewDraft?>(null) }
+    var selectedCode by remember { mutableStateOf<TaskCodeReviewCommentDraft?>(null) }
+    var extending by remember { mutableStateOf<CodeAnchor?>(null) }
     var editor by remember { mutableStateOf<TaskCodeReviewCommentDraft?>(null) }
     var editingIndex by remember { mutableStateOf<Int?>(null) }
     var tray by rememberSaveable { mutableStateOf(false) }
@@ -49,7 +52,7 @@ import java.util.UUID
     var sinceReview by rememberSaveable { mutableStateOf(false) }
     var historyComparison by remember { mutableStateOf<ReviewComparison?>(null) }
     var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
-    var wantedPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var wantedPath by rememberSaveable(route.diff) { mutableStateOf(route.diff?.path) }
     val listingRead by produceState<ChangesRead<ChangesListResponse>>(ChangesRead.Loading, project, target, attempt, connection.generation) {
         value = ChangesRead.Loading
         value = fetchChanges { client.request(ChangesListRequest(projectId = project, source = target, changeSet = true)) }
@@ -109,6 +112,10 @@ import java.util.UUID
     }
     }
     val response = (fileRead as? ChangesRead.Ready)?.document
+    val controls = LocalCodeChatControls.current
+    val android = LocalContext.current
+    val chipSource = CodeContextSourcePart(taskId = requestId, partId = route.taskId)
+    OpenCodeFileChip(selected?.file?.path?.takeIf { response != null && response.sensitive != true && !hiddenCodePath(it) }?.let { CodeContextAnchor(it,chipSource) })
     val diff by key(response) { produceState<ChangeDiff?>(null) {
         value = null
         if (response != null && response.binary != true && response.sensitive != true && response.tooLarge != true)
@@ -188,6 +195,10 @@ import java.util.UUID
             listOfNotNull(comparisonLabel, route.taskId, if (selected?.file?.perCommit == true) "Per commit" else null, lastVerdict).joinToString(" · "), "Back to task", back,
             { detailsOpen = true }, { if (canQuickOpen) searching = true else filesOpen = true }, canQuickOpen || files.isNotEmpty(), backEnabled = !busy && pendingDraft == null, actionsEnabled = !busy && pendingDraft == null, quickOpen = canQuickOpen) { close ->
             ChangeWrapMenuItem(close)
+            if (controls?.chipsEnabled == true) DropdownMenuItem(text = { Text("Explain hunk") }, enabled = diff != null && selected?.file?.path?.let { !hiddenCodePath(it) } == true, onClick = {
+                close(); val path = selected?.file?.path; val document = diff
+                if(path != null && document != null) controls.ask(hunkCodeChips(document,path,chipSource,beforeHash=response?.before?.hash,afterHash=response?.after?.hash),"Explain this change.")
+            })
             if (canQuickOpen) DropdownMenuItem(text = { Text("Changed files") }, enabled = files.isNotEmpty(), onClick = { close(); filesOpen = true })
             DropdownMenuItem(text = { Text(if (hasDraft) "Review comments · $draftCount" else "Review comments") },
                 enabled = review != null && listing != null && !busy, onClick = { close(); tray = true })
@@ -236,6 +247,7 @@ import java.util.UUID
                 else -> {
                     ChangeFileNavigation(selected.file, index, files.size, { select(files[index - 1]) }, { select(files[index + 1]) },
                         selected.mark?.let { it in review?.viewed.orEmpty() }, { viewed(selected, it) }, enabled = !busy && pendingDraft == null, viewedEnabled = ready)
+                    if(extending != null) Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) { Text("Tap the last line of the range", Modifier.weight(1f)); TextButton({extending=null}) { Text("Cancel") } }
                     when {
                         fileRead is ChangesRead.Failed -> ChangesNotice((fileRead as ChangesRead.Failed).message) { attempt++ }
                         response == null -> ChangesLoading()
@@ -249,16 +261,28 @@ import java.util.UUID
                             val located = threads.map { (feedbackId, comment) -> Triple(feedbackId, comment, reviewAnchor(comment.asDraft(), path, response)) }
                             val draftLocated = draft.comments.withIndex().filter { it.value.path == path || it.value.path == previousPath }.map { it to reviewAnchor(it.value, path, response) }
                             key(selected.key) {
-                                UnifiedChangeDiff(diff!!, path, previousPath, emptyList(), source, null,
-                                    onComment = { line, _ ->
-                                        if (ready && draft.comments.size < MAX_CODE_COMMENTS) {
-                                            val document = if (line.side == "before") response.before else response.after
-                                            if (document != null && line.text.length <= MAX_CODE_QUOTE) {
-                                                editor = TaskCodeReviewCommentDraft(path, line.side, line.number.toLong(), line.number.toLong(), line.text, document.hash, note = "")
-                                                editingIndex = null
+                                UnifiedChangeDiff(diff!!, path, previousPath, emptyList(), source, extending,
+                                    onComment = { line, range ->
+                                        if (ready && (draft.comments.size < MAX_CODE_COMMENTS || controls?.chipsEnabled == true)) {
+                                            val previous = extending?.takeIf { it.path == path }
+                                            val side = previous?.side ?: line.side
+                                            val document = if(side == "before") response.before else response.after
+                                            val number = if(side == "before") line.before else line.after
+                                            if(document != null && number != null) {
+                                                val first = previous?.startLine ?: number
+                                                val anchor = anchorCodeLines(codeLines(document.text),path,side,minOf(first,number),maxOf(first,number))
+                                                if(anchor != null) {
+                                                    if(range && previous == null && controls?.chipsEnabled == true) extending = anchor
+                                                    else {
+                                                        extending = null
+                                                        val chosen = TaskCodeReviewCommentDraft(path,side,anchor.startLine.toLong(),anchor.endLine.toLong(),anchor.quotedText,document.hash,note="")
+                                                        if(controls?.chipsEnabled == true) selectedCode = chosen else editor = chosen
+                                                        editingIndex = null
+                                                    }
+                                                }
                                             }
                                         }
-                                    }, onPin = {}, wholeLineComment = true, inlineAnchors = located.mapNotNull { it.third } + draftLocated.mapNotNull { it.second },
+                                    }, onPin = {}, linked = route.diff?.takeIf { it.path == path }, wholeLineComment = controls?.chipsEnabled != true, inlineAnchors = located.mapNotNull { it.third } + draftLocated.mapNotNull { it.second },
                                     inlineContent = { line ->
                                         fun at(anchor: CodeAnchor?) = anchor != null && (if (anchor.side == "before") line.before else line.after) == anchor.startLine
                                         located.filter { at(it.third) }.forEach { (_, comment, _) -> SentCommentCard(comment) }
@@ -276,6 +300,10 @@ import java.util.UUID
                 }
             }
         }
+    }
+    selectedCode?.let { chosen ->
+        val chip = CodeContextAnchor(chosen.path,chipSource,chosen.side,chosen.startLine,chosen.endLine,chosen.quotedText,chosen.contentHash.takeIf { it.length in setOf(40,64) })
+        CodeSelectionMenu(chip,{selectedCode=null},ask={selectedCode=null;controls?.ask?.invoke(listOf(chip),null)},comment={selectedCode=null;editor=chosen},copy={copyCodeRange(android,chip);selectedCode=null},explain={selectedCode=null;diff?.let{controls?.ask?.invoke(hunkCodeChips(it,chip.path,chipSource,chip,response?.before?.hash,response?.after?.hash),"Explain this change.")}})
     }
     if (detailsOpen) ChangeDetailsSheet({ detailsOpen = false }) {
         Text("${route.taskId} · ${route.title}", style = MaterialTheme.typography.titleMedium)

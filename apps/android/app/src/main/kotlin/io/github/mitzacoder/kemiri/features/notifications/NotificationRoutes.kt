@@ -130,7 +130,9 @@ fun appLinkFromUri(value: String, backends: List<BackendConfig>): AppLink? {
     // A schedule notification links to `.../settings#schedule-<id>`: the Scheduled tasks section, scrolled to that schedule.
     val scheduleId = fragment.removePrefix("schedule-").takeIf { fragment.startsWith("schedule-") && fragment.length > 9 }
     val files = if (!settings) io.github.mitzacoder.kemiri.features.files.filesFromQuery(chat, fileQuery, task) else null
+    val diff = if (!settings) io.github.mitzacoder.kemiri.features.files.diffFromQuery(chat, fileQuery) else null
     return AppLink.Open(when {
+        diff != null -> listOf(chat, diff)
         files != null -> listOf(chat, files)
         settings -> listOf(chat, Destination.ProjectSettings(chat, settingsSection ?: ProjectSection.Schedules.takeIf { scheduleId != null }, scheduleId, unavailableSection, advancedGroupFor(rest.getOrNull(1))))
         task != null && workerId == null -> listOf(chat, Destination.Task(chat, task))

@@ -359,7 +359,9 @@ private fun stepIcon(part: ChatPart): LucideIcon = when {
     val root = discussion?.let { pinned -> artifacts.find { it.id == pinned.artifactId } }
     val details = if (main != null && discussion != null) rememberDiscussionDetails(main, discussion, reference.taskId, withFolder = false, knownRoot = root) else null
     val home = (root ?: details?.root)?.let { it.taskId.orEmpty() } ?: reference.taskId.orEmpty()
-    val text = discussion?.body ?: reference.text
+    val pinned = formattedCodeContext(part.codeAnchors)
+    val unpinned = if(pinned.isNotEmpty() && reference.text.startsWith(pinned)) reference.text.removePrefix(pinned).trimStart() else reference.text
+    val text = discussion?.body ?: unpinned
     val quoted = remember(text) { splitQuotes(text) }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
     val widest = minOf(640.dp,maxWidth * .88f)
@@ -369,6 +371,11 @@ private fun stepIcon(part: ChatPart): LucideIcon = when {
         downloadError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if(reference.text.isNotEmpty()) UserMessageSurface(Modifier.widthIn(max = widest)) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                part.codeAnchors.forEach { anchor ->
+                    var expanded by remember(anchor) { mutableStateOf(false) }
+                    Text(codeChipLabel(anchor), Modifier.clickable { expanded = !expanded }.padding(vertical=4.dp), style = MaterialTheme.typography.labelMedium, color = Jarvis.colors.fgMuted)
+                    if(expanded) OpenQuote(codeChipSourceLabel(anchor.source) + (anchor.quotedText?.let { "\n$it" } ?: " · Reference only — no text"))
+                }
                 quoted.quotes.forEachIndexed { index,quote -> key(index) { QuoteBlock(quote) } }
                 if(quoted.text.isNotEmpty()) TaskMentions(source = quoted.text, userMessage = true) {
                     ProvideTextStyle(MaterialTheme.typography.bodyLarge) {

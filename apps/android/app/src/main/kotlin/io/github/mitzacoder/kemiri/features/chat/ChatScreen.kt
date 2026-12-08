@@ -122,6 +122,17 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         }
     }
     var quotes by chatDraft::quotes
+    var codeAnchors by chatDraft::codeAnchors
+    var automaticAnchor by remember(context.target) { mutableStateOf<CodeContextAnchor?>(null) }
+    var openCodeAnchor by remember(context.target) { mutableStateOf<CodeContextAnchor?>(null) }
+    LaunchedEffect(chatDraft.loaded, openCodeAnchor, connection.supports("code-chips")) {
+        if (!chatDraft.loaded || !connection.supports("code-chips") || openCodeAnchor == automaticAnchor) return@LaunchedEffect
+        codeAnchors = codeAnchors.filterNot { it == automaticAnchor }
+        automaticAnchor = openCodeAnchor
+        openCodeAnchor?.let { if (it !in codeAnchors && codeAnchors.size < 8) codeAnchors = codeAnchors + it }
+    }
+    var expandedCodeAnchor by remember { mutableStateOf<Int?>(null) }
+
     var openQuote by remember(context.route) { mutableStateOf<Int?>(null) }
     var pickerListOpen by remember(context.route) { mutableStateOf(false) }
     var trigger by remember(context.route) { mutableStateOf<HashTrigger?>(null) }
@@ -139,7 +150,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val files = remember(savedFiles) { runCatching { wireJson.decodeFromString(kotlinx.serialization.builtins.ListSerializer(ChatFile.serializer()), savedFiles) }.getOrDefault(emptyList()) }
     fun setFiles(next: List<ChatFile>) { savedFiles = wireJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(ChatFile.serializer()), next) }
     val fileIds = files.map { it.id }
-    val retryMatches = remember(pendingSaved,pending,draft,images,admissionScope,taskId,quotes,fileIds) { pendingSaved == null || pending?.canRetry(admissionScope,draft,chatDraft.imageBlocks(),taskId,quotes,fileIds) == true }
+    val retryMatches = remember(pendingSaved,pending,draft,images,admissionScope,taskId,quotes,fileIds,codeAnchors) { pendingSaved == null || pending?.canRetry(admissionScope,draft,chatDraft.imageBlocks(),taskId,quotes,fileIds,codeAnchors) == true }
     var workerDefaults by remember(context.route) { mutableStateOf(WorkerDefaults(null,null)) }
     // Pictures come from the attach button's picker, a paste (long press or keyboard) and the keyboard's own images.
     val intake = rememberImageIntake { files ->
@@ -401,7 +412,12 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 // Decided when the row first shows, so it rises once and not again when scrolled back into view.
                 val rises = remember(row.key) { row.key in arrived }
                 Box(Modifier.riseIn(rises && !reducedMotion).padding(top = gap).clip(RoundedCornerShape(12.dp)).background(flash)) {
+                    val userEntry = rows.take(index + 1).asReversed().firstNotNullOfOrNull { previous -> previous.parts.firstOrNull { it.kind == "user" }?.sourceEntryId }
+                    val entry = state.entries.firstOrNull { it.id == userEntry }
+                    val anchors = remember(entry?.data) { codeChipsFromEntry(entry?.data) }
+                    io.github.mitzacoder.kemiri.features.files.ProvideReplyCodeLinks(context, anchors) {
                     TranscriptRow(row,transcriptScope,streaming = busy && index == rows.lastIndex,orb = orbs?.get(index),motion = when { index == lastAvatar && busy && hasLiveAgentReply -> if(waitingForUser) AgentMotion.Waiting else AgentMotion.Working; completed && index == lastAvatar -> AgentMotion.Done; else -> AgentMotion.Idle })
+                    }
                 }
             }
             if(showWorkingRow) item(key = "working") { WorkingRow(Modifier.padding(top = if(rows.isEmpty()) 0.dp else 16.dp),motion = if(completed) AgentMotion.Done else AgentMotion.Working) }
@@ -497,7 +513,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 attachLabel = if (connection.supports("chat-files-v1")) "Attach files" else "Attach images",
                 onAttach = if (connection.supports("chat-files-v1")) ({ filePicker.launch(arrayOf("*/*")) }) else intake.pick,
                 sendLabel = if(submitting) "Sending" else if(pending != null) "Retry" else if(busy) "Steer" else "Send",
-                sendEnabled = (code?.taskId == null || attachedCodeTask || pendingSaved != null) && hasMessageContent && !submitting && !attaching && !chatDraft.imageLoading && retryMatches && ready && chatAllowed,
+                sendEnabled = (connection.supports("code-chips") || codeAnchors.isEmpty()) && (code?.taskId == null || attachedCodeTask || pendingSaved != null) && hasMessageContent && !submitting && !attaching && !chatDraft.imageLoading && retryMatches && ready && chatAllowed,
                 showSend = showChatSend(busy, hasMessageContent, submitting || pending != null),
                 onStop = if (busy) ({ scope.launch {
                     try { context.backend.client.request(ConversationAbortRequest(projectId = context.route.projectId, threadId = context.route.threadId)) }
@@ -527,7 +543,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                         Text("Previous submission may already be accepted. Retry uses the same admission ID.",style = MaterialTheme.typography.bodySmall,modifier = Modifier.padding(horizontal = 16.dp))
                         if(!retryMatches) Text("Restore the previous text, quotes, task and original images before retrying.",style = MaterialTheme.typography.bodySmall,modifier = Modifier.padding(horizontal = 16.dp))
                         Row {
-                            if(draft != pending.text || taskId != pending.taskId || quotes != pending.quotes) TextButton(onClick = { setDraft(pending.text); taskId = pending.taskId; quotes = pending.quotes }) { Text("Restore previous message") }
+                            if(draft != pending.text || taskId != pending.taskId || quotes != pending.quotes || codeAnchors != pending.codeAnchors) TextButton(onClick = { setDraft(pending.text); taskId = pending.taskId; quotes = pending.quotes; codeAnchors = pending.codeAnchors }) { Text("Restore previous message") }
                             TextButton(onClick = { discardPending = true }) { Text("Start a new admission…") }
                         }
                     }
@@ -536,6 +552,15 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                     if(attached != null && discussion == null) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp),verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("About",style = MaterialTheme.typography.labelSmall,color = Jarvis.colors.fgSubtle)
                         TaskPill(attached,Modifier.weight(1f,fill = false),title = taskChoicesSource?.firstOrNull { it.id == attached }?.title ?: codeTaskTitle.takeIf { attached == code?.taskId },onRemove = { taskId = null })
+                    }
+                    if(codeAnchors.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            codeAnchors.forEachIndexed { index, anchor ->
+                                val label = codeChipLabel(anchor)
+                                QuoteChip(label, expandedCodeAnchor == index, onToggle = { expandedCodeAnchor = if(expandedCodeAnchor == index) null else index }, onRemove = { codeAnchors = codeAnchors.filterIndexed { at,_ -> index != at }; expandedCodeAnchor = null })
+                            }
+                        }
+                        expandedCodeAnchor?.let { codeAnchors.getOrNull(it) }?.let { OpenQuote(codeChipSourceLabel(it.source) + (it.quotedText?.let { quote -> "\n$quote" } ?: " · Reference only — no text")) }
                     }
                     if(quotes.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -566,9 +591,10 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                     val blocks = chatDraft.imageBlocks()
                     val sentTask = taskId
                     val sentQuotes = quotes
-                    val admission = pending ?: PendingAdmission.create(admissionScope,message,blocks,workerDefaults,taskId = sentTask,quotes = sentQuotes,fileIds = fileIds)
+                    val sentCodeAnchors = codeAnchors
+                    val admission = pending ?: PendingAdmission.create(admissionScope,message,blocks,workerDefaults,taskId = sentTask,quotes = sentQuotes,fileIds = fileIds,codeAnchors = sentCodeAnchors)
                     val content = admission.content(blocks)
-                    if(content == null || !admission.canRetry(admissionScope,message,blocks,sentTask,sentQuotes,fileIds)) return@send
+                    if(content == null || !admission.canRetry(admissionScope,message,blocks,sentTask,sentQuotes,fileIds,sentCodeAnchors)) return@send
                     pendingSaved = admission.save()
                     val requestId = admission.requestId
                     submitting = true; error = null
@@ -576,11 +602,12 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                     scope.launch {
                         try {
                             context.backend.client.request(ConversationSubmitRequest(projectId = context.route.projectId, threadId = context.route.threadId,
-                                requestId = requestId, content = content, whenBusy = "steer",workerModel = admission.workerDefaults.model,workerThinkingLevel = admission.workerDefaults.thinkingLevel,taskId = admission.taskId,fileIds = admission.fileIds))
+                                requestId = requestId, content = content, whenBusy = "steer",workerModel = admission.workerDefaults.model,workerThinkingLevel = admission.workerDefaults.thinkingLevel,taskId = admission.taskId,fileIds = admission.fileIds,codeAnchors = admission.codeAnchors.takeIf { it.isNotEmpty() }))
                             if (chatDraft.wireText == message) setDraft("")
                             setFiles(files.filter { it.id !in admission.fileIds })
                             if(chatDraft.images === sentImages) chatDraft.clearImages()
                             if(taskId == sentTask) taskId = code?.taskId?.takeIf { it == sentTask }
+                            if(codeAnchors == sentCodeAnchors) codeAnchors = emptyList()
                             if(quotes == sentQuotes) { quotes = emptyList(); openQuote = null }
                             if(PendingAdmission.restore(pendingSaved)?.requestId == requestId) pendingSaved = null
                             chatDraft.sent()
@@ -622,7 +649,17 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
             (lastReply ?: "Open chat").takeIf { (readThrough ?: 0L) > seen || (activeThread?.lastReplyEntryId ?: 0L) > seen }))
         val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
         fun dismissKeyboard() { focusManager.clearFocus(); keyboard?.hide() }
-        val controls = CodeChatControls(recipient, status, sheetHeight) { next ->
+        val controls = CodeChatControls(recipient, status, sheetHeight, chipsEnabled = connection.supports("code-chips"), openFile = { openCodeAnchor = it }, ask = { anchors, preset ->
+            val additions = anchors.filterNot { it in codeAnchors }
+            if (codeAnchors.size + additions.size > 8) error = "Remove a code chip before adding more."
+            else if (pendingSaved == null) {
+                codeAnchors = codeAnchors + additions
+                if (preset != null && draft.isBlank()) setDraft(preset)
+                chatDraft.onContent(chatDraft.content())
+                chatDraft.reviewFocus = true
+            }
+            sheetHeight = CodeChatHeight.Half
+        }) { next ->
             if (next == CodeChatHeight.Peek) dismissKeyboard()
             sheetHeight = next
         }

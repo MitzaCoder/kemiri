@@ -36,7 +36,7 @@ const val DRAFT_MAX_ATTACHMENTS = 8
 data class SyncedDraft(val revision: Long = 0, val content: DraftContent? = null)
 
 /** A draft as the backend sees it: no text (after trimming), task, quotes or attachments is no draft. */
-fun DraftContent.isEmptyDraft(): Boolean = text.isBlank() && taskId == null && quotes.isEmpty() && attachments.isNullOrEmpty()
+fun DraftContent.isEmptyDraft(): Boolean = text.isBlank() && taskId == null && quotes.isEmpty() && codeAnchors.isNullOrEmpty() && attachments.isNullOrEmpty()
 
 /** An empty draft is null; this is what is compared and written. */
 fun DraftContent?.asContent(): DraftContent? = if (this == null || isEmptyDraft()) null else this
@@ -44,7 +44,7 @@ fun DraftContent?.asContent(): DraftContent? = if (this == null || isEmptyDraft(
 /** Same text, task, quotes and attachments (a missing attachment list is an empty one); a reference's type and name do not count. */
 fun sameDraftContent(left: DraftContent?, right: DraftContent?): Boolean {
     if (left == null || right == null) return left == null && right == null
-    if (left.text != right.text || left.taskId != right.taskId || left.quotes != right.quotes) return false
+    if (left.text != right.text || left.taskId != right.taskId || left.quotes != right.quotes || left.codeAnchors.orEmpty() != right.codeAnchors.orEmpty()) return false
     return left.attachments.orEmpty().map { it.id } == right.attachments.orEmpty().map { it.id }
 }
 

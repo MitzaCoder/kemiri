@@ -51,6 +51,7 @@ internal class ChatDraftState {
 
     var taskId by mutableStateOf<String?>(null)
     var quotes by mutableStateOf(listOf<String>())
+    var codeAnchors by mutableStateOf(listOf<io.github.mitzacoder.kemiri.protocol.CodeContextAnchor>())
     /** The images the draft holds, in order, by reference; the bytes are here once read from the cache or the backend. */
     var images by mutableStateOf(listOf<DraftImage>())
     /** The `image` content blocks a message carries, one for each image whose bytes are here. */
@@ -71,6 +72,7 @@ internal class ChatDraftState {
         text = wireText,
         taskId = taskId,
         quotes = quotes,
+        codeAnchors = codeAnchors.takeIf { it.isNotEmpty() },
         attachments = images.map { it.ref }.takeIf { it.isNotEmpty() },
     )
 
@@ -86,6 +88,7 @@ internal class ChatDraftState {
         value = TextFieldValue(body, TextRange(caret))
         taskId = next.taskId
         quotes = next.quotes
+        codeAnchors = next.codeAnchors.orEmpty()
         // Keep the bytes of images already shown; the others are read (see `loadImages`).
         val held = images.associateBy { it.ref.id }
         images = next.attachments.orEmpty().map { ref -> held[ref.id] ?: DraftImage(ref, null) }

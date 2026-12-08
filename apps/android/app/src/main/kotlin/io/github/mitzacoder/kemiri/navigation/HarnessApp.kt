@@ -207,7 +207,7 @@ private fun HarnessNavigation(
     val codeView = current is Destination.PullReview || current is Destination.TaskChangesIndex || current is Destination.Changes || current is Destination.WorkingChanges || current is Destination.Files
     val highlight = (current as? Destination.Chat)?.highlight
     val context = if (backend != null && chat != null) ProjectScreenContext(repository, backend, chat, navigate, highlight = highlight, goBack = if (backStack.canGoBack) ::pop else null, taskOrigin = (current as? Destination.Task)?.taskId, attentionQuestionId = (current as? Destination.Task)?.attentionQuestionId,
-        replaceFiles = { original, pinned -> updateBackStack { if (it.current == original) it.replaceSibling(pinned) else it } }) else null
+        replaceFiles = { original, pinned -> updateBackStack { if (it.current == original) it.replaceSibling(pinned) else it } }, replaceCode = if (codeView) ({ next -> updateBackStack { it.replaceSibling(next) } }) else null) else null
     // Only a tablet keeps the panel composed behind the task. Its saveable state survives the phone route.
     val panelUnderTask = (current as? Destination.Task)?.takeUnless { phoneTask }?.let { task ->
         panelBehindTask(stack.dropLast(1), task)
