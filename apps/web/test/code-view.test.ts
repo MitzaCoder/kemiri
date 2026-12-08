@@ -7,7 +7,7 @@ import { diffRows, diffSegments } from '../src/lib/code/diff-rows.js';
 import { diffWordRanges } from '../src/lib/code/diff-words.js';
 import { artifactComparisonPair, comparisonState } from '../src/lib/code/artifact-comparison.js';
 import { sourceOffsets, sourceSelection } from '../src/lib/code/source-review.js';
-import { codeTokenVariables, contrastAgainstWhite, darkenLatteToken } from '../src/lib/code/palette.js';
+import { codeTokenVariables, codeSelectionBackground, codeSelectionText, contrastRatio, contrastAgainstWhite, darkenLatteToken } from '../src/lib/code/palette.js';
 import { highlight, highlightRows } from '../src/lib/markdown/highlight.js';
 
 describe('read-only code view', () => {
@@ -72,9 +72,15 @@ describe('read-only code view', () => {
 		expect(sourceSelection(doc, from, from, originalOffset)).toBeUndefined();
 	});
 
-	test('all Latte syntax tokens reach 4.5:1 and Shiki loads both themes', async () => {
+	test('syntax tokens stay readable on the selection surface in both themes and Shiki loads both themes', async () => {
 		for (const hex of Object.values(codeTokenVariables(false))) expect(contrastAgainstWhite(hex)).toBeGreaterThanOrEqual(4.5);
 		expect(darkenLatteToken('#df8e1d')).not.toBe('#df8e1d');
+		for (const dark of [false, true]) {
+			for (const hex of Object.values(codeTokenVariables(dark))) expect(contrastRatio(hex, codeSelectionBackground(dark))).toBeGreaterThanOrEqual(4.5);
+		}
+		// Samples of the layered changed-word tints over a selected line, in both themes.
+		expect(contrastRatio(codeSelectionText(false), '#99c6c4')).toBeGreaterThanOrEqual(4.5);
+		expect(contrastRatio(codeSelectionText(true), '#285e5d')).toBeGreaterThanOrEqual(4.5);
 		expect(await highlight('const price = 10', 'typescript')).toContain('--shiki-light:');
 		const tokens = await highlightRows('const price = 10', 'typescript');
 		expect(tokens[0]?.[0]?.htmlStyle?.['--shiki-dark']).toBeTruthy();

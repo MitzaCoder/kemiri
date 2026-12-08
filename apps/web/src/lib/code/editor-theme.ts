@@ -2,7 +2,7 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { EditorView, ViewPlugin } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 import { loadCodeFont, parseCodeFont } from '../code-font.js';
-import { codeTokenVariables } from './palette.js';
+import { codeSelectionBackground, codeSelectionText, codeTokenVariables } from './palette.js';
 
 const measureCodeFont = ViewPlugin.fromClass(class {
 	private observer: MutationObserver;
@@ -21,8 +21,8 @@ const measureCodeFont = ViewPlugin.fromClass(class {
 });
 
 export const codeTheme = [measureCodeFont, EditorView.theme({
-	'&': { ...codeTokenVariables(false), height: '100%', color: 'var(--code-text)', background: '#fff' },
-	'.dark &': { ...codeTokenVariables(true), background: 'var(--chat-bg)' },
+	'&': { ...codeTokenVariables(false), '--code-selection-background': codeSelectionBackground(false), '--code-selection-text': codeSelectionText(false), height: '100%', color: 'var(--code-text)', background: '#fff' },
+	'.dark &': { ...codeTokenVariables(true), '--code-selection-background': codeSelectionBackground(true), '--code-selection-text': codeSelectionText(true), background: 'var(--chat-bg)' },
 	'&.cm-focused': { outline: '2px solid var(--accent-2)', outlineOffset: '-2px' },
 	'.cm-scroller': { fontFamily: 'var(--font-mono)', fontSize: 'var(--code-size, 12.5px)', lineHeight: 'calc(var(--code-size, 12.5px) * 1.68)', overscrollBehavior: 'contain' },
 	'@media (max-width: 767px)': { '.cm-scroller': { fontSize: 'var(--code-size, 11.5px)' } },
@@ -31,7 +31,11 @@ export const codeTheme = [measureCodeFont, EditorView.theme({
 	'.cm-gutters': { color: 'var(--chat-fg-muted)', background: 'var(--chat-surface)', borderColor: 'var(--chat-border)' },
 	'.cm-foldGutter .cm-gutterElement': { padding: '0 4px' },
 	'.cm-cursor': { borderLeftColor: 'var(--code-text)' },
-	'.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { background: 'color-mix(in oklab, var(--accent-2) 24%, transparent)' },
+	// CodeMirror's focused default includes the light/dark class and the layer hierarchy.
+	// Match that hierarchy with the editor class as well, so it cannot restore the pale light default.
+	'&.cm-editor .cm-selectionLayer .cm-selectionBackground, &.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { background: 'var(--code-selection-background)' },
+	// Selected changed words have an additional diff tint over the selection layer.
+	'.cm-changedLine ::selection, .cm-changedLine::selection, .cm-inlineChangedLine ::selection, .cm-inlineChangedLine::selection': { color: 'var(--code-selection-text)' },
 	'.cm-searchMatch': { background: 'color-mix(in oklab, var(--chat-warning) 24%, transparent)', outline: '1px solid var(--chat-warning)' },
 	'.cm-panel': { background: 'var(--chat-surface)', color: 'var(--chat-fg)' },
 	'.cm-panel input, .cm-panel button': { background: 'var(--chat-bg)', color: 'var(--chat-fg)', minHeight: '32px' },

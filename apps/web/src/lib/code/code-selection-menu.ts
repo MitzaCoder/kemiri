@@ -1,5 +1,5 @@
 import { StateEffect, StateField, type Extension } from '@codemirror/state';
-import { EditorView, keymap, showTooltip, type Tooltip } from '@codemirror/view';
+import { EditorView, keymap, showTooltip, tooltips, type Tooltip } from '@codemirror/view';
 
 export type CodeSelectionActions = {
 	ask(view: EditorView): void;
@@ -7,6 +7,35 @@ export type CodeSelectionActions = {
 	copyLink(view: EditorView): void;
 };
 
+type ScreenRect = { left: number; right: number; top: number; bottom: number };
+
+/** CodeMirror may flip a tooltip below its anchor. Give it both ends of the selection, not just the first caret. */
+export function selectionTooltipBounds(start: ScreenRect | null, end: ScreenRect | null, viewport: ScreenRect): ScreenRect {
+	const left = Math.max(viewport.left, Math.min(viewport.right, (start ?? end ?? viewport).left));
+	return { left, right: left, top: start?.top ?? viewport.top, bottom: end?.bottom ?? viewport.bottom };
+}
+
+function selectionViewport(view: EditorView): ScreenRect {
+	const scroller = view.scrollDOM.getBoundingClientRect();
+	const outer = view.dom.closest('.comparison-content')?.getBoundingClientRect();
+	return outer ? { left: Math.max(scroller.left, outer.left), right: Math.min(scroller.right, outer.right),
+		top: Math.max(scroller.top, outer.top), bottom: Math.min(scroller.bottom, outer.bottom) } : scroller;
+}
+
+function selectedRangeBounds(view: EditorView): ScreenRect {
+	const { from, to } = view.state.selection.main;
+	// A selection ending at the next line's start contains the preceding newline, not that next line.
+	const end = view.state.doc.lineAt(to).from === to && to > from ? to - 1 : to;
+	return selectionTooltipBounds(view.coordsAtPos(from, 1), view.coordsAtPos(end, -1), selectionViewport(view));
+}
+
+/** Prefer room inside the code viewport. If the selection fills it, use the space outside the editor instead. */
+export function selectionTooltipSpace(selection: ScreenRect, viewport: ScreenRect, screen: ScreenRect, height: number): ScreenRect {
+	const inside = { ...screen, top: Math.max(screen.top, viewport.top), bottom: Math.min(screen.bottom, viewport.bottom) };
+	return selection.top - inside.top >= height || inside.bottom - selection.bottom >= height ? inside : screen;
+}
+
+const selectionMenuGap = 4;
 const dismissSelectionMenu = StateEffect.define<void>();
 
 /** Keep the editor selection intact while a menu action uses it. Each tooltip belongs to the editor/side it came from. */
@@ -50,7 +79,7 @@ export function codeSelectionMenu(actions: CodeSelectionActions): Extension {
 						if (event.key !== 'Escape') return;
 						event.preventDefault(); event.stopPropagation(); close(); view.focus();
 					});
-					return { dom, mount() {
+					return { dom, getCoords: () => selectedRangeBounds(view), offset: { x: 0, y: selectionMenuGap }, mount() {
 						document.addEventListener('pointerdown', outside, true);
 						document.addEventListener('focusin', outside, true);
 					}, destroy() {
@@ -62,7 +91,15 @@ export function codeSelectionMenu(actions: CodeSelectionActions): Extension {
 		},
 		provide: field => showTooltip.from(field),
 	});
-	return [field, keymap.of([{ key: 'Escape', run(view) {
+	return [field, tooltips({ tooltipSpace(view) {
+		const root = view.dom.ownerDocument.documentElement;
+		const screen = { left: 0, right: root.clientWidth, top: 0, bottom: root.clientHeight };
+		const menu = view.dom.querySelector('.cm-code-selection-menu');
+		if (!menu) return screen;
+		const arrow = menu.querySelector('.cm-tooltip-arrow');
+		const height = menu.getBoundingClientRect().height + (arrow?.getBoundingClientRect().height ?? 0) + selectionMenuGap;
+		return selectionTooltipSpace(selectedRangeBounds(view), selectionViewport(view), screen, height);
+	} }), keymap.of([{ key: 'Escape', run(view) {
 		if (!view.state.field(field)) return false;
 		view.dispatch({ effects: dismissSelectionMenu.of(undefined) });
 		return true;

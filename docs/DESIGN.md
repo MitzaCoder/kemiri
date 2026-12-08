@@ -9463,3 +9463,9 @@ Explicit task comparisons carry their exact before/after version pair or a singl
 Citations restore that task part and comparison using `diffBefore`/`diffAfter` or `diffCommit`, and use the
 existing version-scoped readers. A multi-commit combined/replayed task summary still identifies the task and
 file hashes, not a pinned replay plan. Reconstructing such a snapshot needs a separate replay-selection contract.
+
+CodeMirror selections use explicit light and dark backgrounds with a focused selector that overrides the
+editor’s built-in light default. Syntax tokens meet 4.5:1 against the selection surface, and selected changed
+lines use a high-contrast foreground because diff tints layer over that surface. The selection menu anchors
+to the full visible range (including wrapped lines), preferring room inside the code viewport and placing
+it above or below the range without covering selected text.
