@@ -90,3 +90,11 @@ internal fun localHighlightRanges(ranges: List<PathMatchRange>, offset: Int, len
         val end = minOf(offset.toLong() + length, range.end)
         if (start < end) (start - offset).toInt() until (end - offset).toInt() else null
     }
+
+
+internal data class CodeLinkSuffixMatches(val paths: List<String>, val truncated: Boolean, val unique: String?)
+internal fun codeLinkSuffixMatches(path: String, response: FilesFindResponse): CodeLinkSuffixMatches? {
+    if (response.suffixMatch != true || response.cancelled) return null
+    val paths = response.entries.filter { it.kind == "file" && validCheckoutPath(it.path) && it.path.endsWith("/$path") }.map { it.path }
+    return CodeLinkSuffixMatches(paths, response.truncated, paths.singleOrNull()?.takeIf { !response.truncated && response.matchCount == 1L })
+}

@@ -4447,7 +4447,9 @@ code or existing links. A Files app link accepts `file`, `line`, `root` (or `fil
 diff-anchor parameters remain reserved. The destination carries the inclusive range and a pending commit ID.
 The backend resolves a unique hex prefix before reading the file, replacing the destination with its full
 immutable revision, without inserting another Back step. The header names that revision; the source viewer
-scrolls to and tints the linked lines. Missing files and unknown commits show backend notices, and ranges past
+scrolls to and tints the linked lines. Missing linked files use the same exact suffix lookup as web: automatic opening requires a
+complete unique match and keeps the original range. Ambiguous or incomplete results show a chooser, and the
+opened path is named in a small note. Missing files with no matches and unknown commits show backend notices, and ranges past
 the end show the actual line count. In Files, tap a line number or long-press then tap the last line to select
 an inclusive range. **Copy link** in the line selection sheet copies `path:line` or `path:start-end`, with the
 full `@commit` suffix for a pinned revision. The More menu also copies the linked range when one is open.

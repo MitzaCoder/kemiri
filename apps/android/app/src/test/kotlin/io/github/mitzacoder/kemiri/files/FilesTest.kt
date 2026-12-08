@@ -20,6 +20,27 @@ class FilesTest {
     private val worker = CodeRootWorker(workerId = "fern")
     private val thread = CodeRootThread(threadId = "stock")
 
+    @Test fun `missing link opens only a complete unique suffix and retains its source and range`() {
+        val path = "nested/sample.ts"
+        val match = FileFindEntry("module/$path", "file", emptyList())
+        val response = FilesFindResponse(id = "sample", entries = listOf(match), indexedCount = 1, matchCount = 1, truncated = false, cancelled = false, suffixMatch = true)
+        val unique = codeLinkSuffixMatches(path, response)?.unique
+        assertEquals(match.path, unique)
+        val route = Destination.Files(chat, root = worker).open(path, 2, 5)
+        val opened = route.open(requireNotNull(unique), route.line, route.endLine)
+        assertEquals(worker, opened.root)
+        assertEquals(2, opened.line)
+        assertEquals(5, opened.endLine)
+        assertEquals("module/nested", opened.folder)
+        assertNull(codeLinkSuffixMatches(path, response.copy(suffixMatch = null)))
+        assertNull(codeLinkSuffixMatches(path, response.copy(cancelled = true)))
+        assertNull(codeLinkSuffixMatches(path, response.copy(truncated = true))?.unique)
+        val multiple = codeLinkSuffixMatches(path, response.copy(entries = listOf(match, match.copy(path = "other/$path")), matchCount = 2))
+        assertEquals(2, multiple?.paths?.size)
+        assertNull(multiple?.unique)
+        assertEquals(emptyList<String>(), codeLinkSuffixMatches(path, response.copy(entries = emptyList(), matchCount = 0))?.paths)
+    }
+
     @Test fun `opening a search result and drilling into folders preserves Back history`() {
         val root = Destination.Files(chat, root = worker, taskId = "T12")
         val folder = root.browse("docs/recipes")

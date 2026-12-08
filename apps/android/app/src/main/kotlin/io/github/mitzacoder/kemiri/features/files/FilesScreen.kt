@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.mitzacoder.kemiri.data.ClientException
 import io.github.mitzacoder.kemiri.data.request
 import io.github.mitzacoder.kemiri.features.changes.*
 import io.github.mitzacoder.kemiri.navigation.Destination
@@ -30,6 +31,7 @@ import io.github.mitzacoder.kemiri.ui.components.JarvisIconButton
 import io.github.mitzacoder.kemiri.ui.components.Lucide
 import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable internal fun FilesScreen(context: ProjectScreenContext, route: Destination.Files, modifier: Modifier, back: () -> Unit) {
@@ -70,7 +72,10 @@ import kotlinx.coroutines.launch
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun ResolvedFilesScreen(context: ProjectScreenContext, route: Destination.Files, modifier: Modifier, back: () -> Unit) {
+@Composable private fun ResolvedFilesScreen(context: ProjectScreenContext, requestedRoute: Destination.Files, modifier: Modifier, back: () -> Unit) {
+    // Keep the corrected route for every file action while retaining the original Back destination.
+    var openedSuffixPath by rememberSaveable(requestedRoute.root, requestedRoute.path) { mutableStateOf<String?>(null) }
+    val route = openedSuffixPath?.let { requestedRoute.open(it, requestedRoute.line, requestedRoute.endLine) } ?: requestedRoute
     val client = context.backend.client
     val project = context.route.projectId
     val connection by client.state.collectAsStateWithLifecycle()
@@ -117,10 +122,24 @@ import kotlinx.coroutines.launch
     var more by remember { mutableStateOf(false) }
     var reveal by remember(route.root, path) { mutableStateOf(false) }
     var attempt by remember(route.root, path) { mutableIntStateOf(0) }
+    var suffixMatches by remember(route.root, path, attempt) { mutableStateOf<CodeLinkSuffixMatches?>(null) }
+    val canResolveSuffix = connection.supports("files-quick-open") && route.line != null && openedSuffixPath == null
     val read by key(route.root, path, reveal, attempt, supported) {
         produceState<ChangesRead<FilesReadResponse>>(ChangesRead.Loading) {
             if (supported && path != null && validCheckoutPath(path)) value = fetchChanges {
-                client.request(FilesReadRequest(projectId = project, root = route.root, path = path, reveal = true.takeIf { reveal }))
+                try {
+                    client.request(FilesReadRequest(projectId = project, root = route.root, path = path, reveal = true.takeIf { reveal }))
+                } catch (error: ClientException) {
+                    if (canResolveSuffix && error.code == "not_found") {
+                        try {
+                            val matches = codeLinkSuffixMatches(path, client.request(FilesFindRequest(projectId = project, root = route.root, query = "", suffixPath = path)))
+                            suffixMatches = matches
+                            matches?.unique?.let { openedSuffixPath = it }
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { /* Keep the original missing-file notice. */ }
+                    }
+                    throw error
+                }
             }
         }
     }
@@ -197,7 +216,23 @@ import kotlinx.coroutines.launch
             if (!supported) ChangesNotice(if (connection.hello == null) "Waiting for this backend…" else "Files are not available on this backend.")
             else if (path == null) FolderEntries(context, route, showHidden, changed, changedFolders)
             else if (!validCheckoutPath(path)) ChangesNotice("This file path is not available in the checkout.")
-            else key(route.root, path) { CheckoutFileViewer(context, route, path, read, { reveal = true }, { attempt++ }, sourceMode, { sourceMode = it }, tray, { tray = it }, reveal) }
+            else if (read is ChangesRead.Failed && suffixMatches?.paths?.isNotEmpty() == true) {
+                val matches = requireNotNull(suffixMatches)
+                LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                    item {
+                        Text("Choose a matching file", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
+                        Text("The linked path was not found at the root.", color = Jarvis.colors.fgMuted)
+                        if (matches.truncated) Text("Results may be incomplete.", color = Jarvis.colors.fgMuted)
+                    }
+                    items(matches.paths, key = { it }) { match ->
+                        OutlinedButton(onClick = { openedSuffixPath = match }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) { Text(match) }
+                    }
+                }
+            } else {
+                if (openedSuffixPath == path && document != null) Text("Opened $path", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
+                if (suffixMatches?.truncated == true) Text("Results may be incomplete.", Modifier.padding(horizontal = 16.dp), color = Jarvis.colors.fgMuted)
+                key(route.root, path) { CheckoutFileViewer(context, route, path, read, { reveal = true }, { attempt++ }, sourceMode, { sourceMode = it }, tray, { tray = it }, reveal) }
+            }
         }
     }
     if (rootMenu && supported) {

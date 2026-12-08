@@ -114,7 +114,7 @@ private data class QuickOpenMatches(val entries: List<FileFindEntry>, val trunca
                         (showHidden || it.path.split('/').none { segment -> segment.startsWith('.') }) }.distinctBy { it.path }
                     LazyColumn(Modifier.fillMaxSize()) {
                         if (read.document.cancelled) item { ChangesNotice("Search was cancelled.") { attempt++ } }
-                        if (read.document.truncated) item { ChangesNotice("Showing ${entries.size} of ${read.document.matchCount} matches or the search reached its index limit.") }
+                        if (read.document.truncated) item { ChangesNotice("Results may be incomplete. Type more letters to narrow the search.") }
                         if (parsed.query.isEmpty()) item { Text("Recently opened", Modifier.padding(horizontal = 16.dp, vertical = 10.dp).semantics { heading() }, style = MaterialTheme.typography.labelLarge, color = Jarvis.colors.fgMuted) }
                         if (entries.isEmpty() && !read.document.cancelled) item { ChangesNotice(if (parsed.query.isEmpty()) "No recent files. Type a file name or path." else "No matching ${if (findSupported) "files or folders" else "files"}.") }
                         items(entries, key = { it.path }) { entry ->
