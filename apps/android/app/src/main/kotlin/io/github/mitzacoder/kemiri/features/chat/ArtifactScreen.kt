@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import io.github.mitzacoder.kemiri.data.*
+import io.github.mitzacoder.kemiri.features.files.isCodeTour
+import io.github.mitzacoder.kemiri.features.files.TourOverview
 import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
@@ -105,7 +107,7 @@ fun ArtifactScreen(
             imageAttempts = 0
             imageError = null
             while(isActive) {
-                val renewed = context.backend.client.request(ArtifactsUrlRequest(projectId = context.route.projectId,artifactId = viewed.id))
+                val renewed = context.backend.client.request(ArtifactsUrlRequest(projectId = context.route.projectId,artifactId = if (viewed.isCodeTour()) artifactVersionAddress(viewed) else viewed.id))
                 if (deleted) return@LaunchedEffect
                 signed = renewed
                 imageRevision++
@@ -149,7 +151,7 @@ fun ArtifactScreen(
                     if (preview != null) break
                     // Keep the retry local: changing signed would cancel this read effect.
                     readUrl = context.backend.client.request(ArtifactsUrlRequest(
-                        projectId = context.route.projectId, artifactId = artifact?.id ?: artifactId,
+                        projectId = context.route.projectId, artifactId = artifact?.let { if (it.isCodeTour()) artifactVersionAddress(it) else it.id } ?: artifactId,
                     )).url
                 }
                 val loaded = checkNotNull(preview)
@@ -266,6 +268,8 @@ fun ArtifactScreen(
                 }
                 "audio" -> key(artifact?.id) { ArtifactMedia(url, { refresh++ }) }
                 "text" -> text?.let { loaded ->
+                    val tourArtifact = artifact?.takeIf { it.isCodeTour() }
+                    if (tourArtifact != null) TourOverview(context, tourArtifact, loaded, textTruncated) else {
                     val markdown = artifact?.let { item -> isMarkdownArtifact(item.name, item.mimeType) } == true
                     val html = artifact?.let { item -> isHtmlArtifact(item.name, item.mimeType) } == true
                     ArtifactTextPreview(artifact?.name ?: "Text", loaded, markdown = markdown, html = html, truncated = textTruncated,
@@ -274,6 +278,7 @@ fun ArtifactScreen(
                         reviewCount = review?.review?.comments?.size ?: 0,
                         reviewComments = review?.review?.comments.orEmpty(), onReviewPin = { review?.preview(it) },
                         onReviewTray = { review?.showTray() })
+                    }
                 } ?: Text("Loading text…")
                 else -> artifact?.let { ArtifactFileRow(it) }
             } else if(error == null) CircularProgressIndicator()

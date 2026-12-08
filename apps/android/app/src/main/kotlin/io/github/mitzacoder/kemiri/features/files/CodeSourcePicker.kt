@@ -215,7 +215,7 @@ internal fun sourceMascotKind(source: CodeSource, state: String?): TaskMascotKin
                                          fallback: List<CodeSource>, factsSupported: Boolean, catalogSupported: Boolean,
                                          boardStates: Map<String, String>, refresh: () -> Unit, close: () -> Unit,
                                          details: @Composable () -> Unit, editControl: @Composable () -> Unit, seeEdits: (() -> Unit)?,
-                                         cleanup: () -> Unit, choose: (CodeRoot) -> Unit) {
+                                         cleanup: (() -> Unit)?, choose: (CodeRoot) -> Unit) {
     var search by rememberSaveable { mutableStateOf("") }
     var resolving by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -275,7 +275,7 @@ internal fun sourceMascotKind(source: CodeSource, state: String?): TaskMascotKin
                             SourceSummary(source, state(source), factsSupported, openTask, selectedRow)
                         }
                     }
-                    if (group == SourceGroup.Old && catalogSupported) item {
+                    if (group == SourceGroup.Old && catalogSupported && cleanup != null) item {
                         Text("The coordinator can check these copies and keep work that never landed.", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
                         TextButton(cleanup, modifier = Modifier.heightIn(min = 48.dp)) { Text("Ask the coordinator to clean up") }
                     }

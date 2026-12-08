@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.ConnectionStatus
 import io.github.mitzacoder.kemiri.data.request
+import io.github.mitzacoder.kemiri.features.files.isCodeTour
 import io.github.mitzacoder.kemiri.features.chat.ArtifactPinButton
 import io.github.mitzacoder.kemiri.features.chat.HtmlArtifactThumbnail
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -89,7 +90,8 @@ internal fun ArtifactsPanel(context: ProjectScreenContext) {
             terms.all { search.contains(it, ignoreCase = true) }
         }
     }
-    val (html, other) = remember(matching) { matching.partition { it.isHtmlPage() } }
+    val (tours, remaining) = remember(matching) { matching.partition { it.isCodeTour() } }
+    val (html, other) = remember(remaining) { remaining.partition { it.isHtmlPage() } }
     val (pinned, unpinned) = remember(html) { html.partition { it.pinned == true } }
     val kinds = remember(other) { other.map { it.kind }.distinct().sorted() }
     val shownOther = if (kind in kinds) other.filter { it.kind == kind } else other
@@ -101,6 +103,8 @@ internal fun ArtifactsPanel(context: ProjectScreenContext) {
                 label = { Text("Search project artifacts") }, singleLine = true)
         }
         if (problem) item { TextButton(onClick = { retry++ }) { Text("Could not load artifacts. Retry") } }
+        if (tours.isNotEmpty()) item { SectionTitle("Code tours · ${tours.size}") }
+        items(tours, key = { it.id }) { ArtifactRow(context, it, taskTitles, ::open) }
         if (pinned.isNotEmpty()) item { SectionTitle("Pinned HTML · ${pinned.size}", pinned = true) }
         items(pinned, key = { it.id }) { ArtifactRow(context, it, taskTitles, ::open) }
         if (unpinned.isNotEmpty()) item { SectionTitle("HTML artifacts · ${unpinned.size}") }

@@ -33,6 +33,10 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import kotlinx.coroutines.launch
 
 @Composable internal fun FilesScreen(context: ProjectScreenContext, route: Destination.Files, modifier: Modifier, back: () -> Unit) {
+    if (route.tourId != null) {
+        TourScreen(context, route, modifier, back)
+        return
+    }
     val commit = route.commit
     if (commit == null) {
         ResolvedFilesScreen(context, route, modifier, back)

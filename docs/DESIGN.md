@@ -4439,6 +4439,28 @@ the end show the actual line count. In Files, tap a line number or long-press th
 an inclusive range. **Copy link** in the line selection sheet copies `path:line` or `path:start-end`, with the
 full `@commit` suffix for a pinned revision. The More menu also copies the linked range when one is open.
 
+### Code tours on Android (T597)
+
+Task Files and the project Artifacts panel group `*.tour.json` separately. The artifact reader shows the
+validated tour's overview and **Follow tour**, retaining the selected artifact version. The Files destination
+keeps that version address and reads through the usual signed artifact URL. As written opens the full pinned
+revision; the same native source rows scroll to and tint its inclusive range. The compact header names the
+file and source, and the lane map and Steps sheet jump to main or side steps. The non-modal explanation
+sheet sits below code and above the existing code chat peek. Previous/Next and sideways swipes on the
+explanation change steps, leaving source scrolling independent. Detours return to their parent, branches
+rejoin their declared step, and ending error paths offer Back to path rather than continuing automatically.
+The reading-only method and written-against commit are shown; loops and found via text describe reading,
+not runtime execution.
+
+**Show on current code** uses `tour.reanchor` for the project folder. The header opens the same code source
+picker for another checkout or revision, Refresh rechecks, and As written restores the pin. Moved and stale
+marks appear in the map, step list and explanation. Stale steps stack the saved quote above the current
+source, clearly labelled as an approximate range; missing code shows just the quote and notice. A different
+file hash after comparison suppresses the range tint and shows the quote as unverified. **Ask agent to repair**
+sends the same versioned message as web through normal task chat, with `keepDraft` and a stable request ID
+for retries. No repair modifies the repository from the app. The existing code review tools and chat peek
+remain available; opening the file outside the tour uses the ordinary Files route.
+
 The task Changes and legacy commit/working diff screens use the same fixed 56 dp header. The title names
 the selected file and the subtitle identifies the task/comparison or working checkout. Tap the title for
 change details: task title, change states, last verdict, **Since my review** / **All files**, timeline,
