@@ -33,7 +33,7 @@ export function fileFromUrl(url: { searchParams: Pick<URLSearchParams, 'get'> })
 export function withFile(url: Pick<URL, 'pathname' | 'search' | 'hash'>, file?: FileLocation): string {
 	const params = new URLSearchParams(url.search);
 	const working = params.get('changes') === 'working';
-	params.delete('file'); params.delete('line'); params.delete('fileRoot'); params.delete('at');
+	params.delete('tour'); params.delete('step'); params.delete('file'); params.delete('line'); params.delete('fileRoot'); params.delete('at');
 	if (!working) params.delete('root');
 	if (file) {
 		params.set('file', file.path);

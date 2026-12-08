@@ -1,3 +1,4 @@
+import { validateProjectTour } from "./code-tours.ts";
 import { FolderSearch } from "./folder-search.ts";
 import { UsageDrainInvestigation } from "./usage-drain-investigation.ts";
 import { UsageDrainProjects } from "./usage-drain-projects.ts";
@@ -727,6 +728,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	});
 	const artifacts = new ArtifactStore({
 		dataDir,
+		...(projectFiles && features.includes("project-files") ? { validateTour: async (projectId, input) => validateProjectTour(input, (await store.require(projectId)).path) } : {}),
 		...(options.artifacts?.maxFileBytes === undefined ? {} : { maxFileBytes: options.artifacts.maxFileBytes }),
 		...(options.artifacts?.probeDuration === undefined ? {} : { probeDuration: options.artifacts.probeDuration }),
 		...(options.now === undefined ? {} : { now: options.now }),

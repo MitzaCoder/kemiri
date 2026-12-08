@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { HarnessClient } from '@kemiri/client';
-	import type { Artifact } from '@kemiri/protocol';
+	import { isTourArtifact, type Artifact } from '@kemiri/protocol';
 	import { isHtmlArtifact } from '#lib/artifact-preview.js';
 	import { splitMedia } from '#lib/media-gallery.js';
 	import ArtifactDialog from './ArtifactDialog.svelte';
@@ -31,6 +31,10 @@
 </script>
 
 <div class="flex min-w-0 flex-col gap-3" data-task-files>
+	{#if split.files.some(isTourArtifact)}
+		<h3 class="text-xs font-semibold text-(--chat-fg-muted)">Tours</h3>
+		<ArtifactList {client} {projectId} items={split.files.filter(isTourArtifact)} layout="rows" collapsedCount={4} emptyText="" />
+	{/if}
 	{#if split.files.some(isHtmlArtifact)}
 		<ArtifactList {client} {projectId} items={split.files.filter(isHtmlArtifact)} layout="rows" collapsedCount={4} emptyText="" />
 	{/if}
@@ -48,8 +52,8 @@
 			}}
 		/>
 	{/if}
-	{#if split.files.length > 0}
-		<ArtifactList {client} {projectId} items={split.files.filter((artifact) => !isHtmlArtifact(artifact))} layout="rows" collapsedCount={4} emptyText="" />
+	{#if split.files.some(artifact => !isHtmlArtifact(artifact) && !isTourArtifact(artifact))}
+		<ArtifactList {client} {projectId} items={split.files.filter((artifact) => !isHtmlArtifact(artifact) && !isTourArtifact(artifact))} layout="rows" collapsedCount={4} emptyText="" />
 	{/if}
 </div>
 

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import type { HarnessClient } from '@kemiri/client';
-	import type { Artifact, ArtifactsChangedEvent, BoardTask } from '@kemiri/protocol';
+	import { isTourArtifact, type Artifact, type ArtifactsChangedEvent, type BoardTask } from '@kemiri/protocol';
 	import { artifactTitle, kindLabel } from '#lib/artifacts.js';
 	import { applyProjectArtifactChange, projectArtifactSections } from '#lib/project-artifacts.js';
 	import { exactTime, relativeTime } from '#lib/relative-time.js';
@@ -24,8 +24,10 @@
 	const viewing = $derived(rows.find(row => row.id === viewingId));
 	const taskTitles = $derived(new Map(tasks.map(task => [task.id, task.title])));
 	const sections = $derived(projectArtifactSections(rows, query, taskTitles));
-	const kinds = $derived([...new Set(sections.other.map(row => row.kind))].sort());
-	const other = $derived(kind && kinds.includes(kind) ? sections.other.filter(row => row.kind === kind) : sections.other);
+	const tours = $derived(sections.other.filter(isTourArtifact));
+	const ordinaryFiles = $derived(sections.other.filter(row => !isTourArtifact(row)));
+	const kinds = $derived([...new Set(ordinaryFiles.map(row => row.kind))].sort());
+	const other = $derived(kind && kinds.includes(kind) ? ordinaryFiles.filter(row => row.kind === kind) : ordinaryFiles);
 
 	$effect(() => {
 		const backend = client;
@@ -107,9 +109,15 @@
 				<ul class="rounded-lg border border-(--chat-border) px-1">{#each sections.html as artifact (artifact.id)}{@render row(artifact, true)}{/each}</ul>
 			</section>
 		{/if}
-		{#if sections.other.length}
+		{#if tours.length}
+			<section aria-labelledby="tours-heading">
+				<h3 id="tours-heading" class="mb-1 px-1 text-xs font-semibold text-(--accent-2)">Tours · {tours.length}</h3>
+				<ul class="rounded-lg border border-(--chat-border) bg-(--chat-surface) px-1">{#each tours as artifact (artifact.id)}{@render row(artifact, false)}{/each}</ul>
+			</section>
+		{/if}
+		{#if ordinaryFiles.length}
 			<details open={query.trim() !== ''} class="rounded-lg border border-(--chat-border) px-2 text-(--chat-fg-muted)">
-				<summary class="cursor-pointer py-2 text-xs font-semibold">Other files · {sections.other.length}</summary>
+				<summary class="cursor-pointer py-2 text-xs font-semibold">Other files · {ordinaryFiles.length}</summary>
 				{#if kinds.length > 1}
 					<label class="flex items-center gap-2 py-1 text-xs">Kind <select class="rounded-md border border-(--chat-border) bg-(--chat-surface) p-1" bind:value={kind}>
 						<option value="">All kinds</option>

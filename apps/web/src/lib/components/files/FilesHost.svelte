@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { openWorkingChanges } from '#lib/code/working-changes-navigation.js';
+	import { readTour, tourPosition, tourFile, withTour } from '#lib/code/code-tour.js';
+	import type { CodeTour } from '@kemiri/protocol';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -21,6 +23,23 @@
 		backend: BackendConnection; projectId: string; projectName: string; repository?: boolean; navigation: FilesNavigation;
 		workers?: readonly WorkerSummary[]; threads?: readonly ThreadSummary[]; tasks?: readonly SourceTask[]; threadId?: string; onquote?: (quote: string) => void;
 	} = $props();
+	const tourId = $derived(page.url.searchParams.get('tour'));
+	let loadedTour = $state.raw<{ id: string; tour: CodeTour }>();
+	let tourProblem = $state('');
+	$effect(() => {
+		const id = tourId, client = backend.client, project = projectId;
+		loadedTour = undefined; tourProblem = '';
+		if (!id || !navigation.available()) return;
+		if (!/^[a-z0-9][a-z0-9-]{0,63}(?:~[1-9]\d*)?$/.test(id)) { tourProblem = 'Invalid tour artifact ID.'; return; }
+		let cancelled = false;
+		void readTour(client, project, id).then(tour => { if (!cancelled) loadedTour = { id, tour }; }, error => { if (!cancelled) tourProblem = error instanceof Error ? error.message : String(error); });
+		return () => { cancelled = true; };
+	});
+	const tour = $derived(loadedTour?.id === tourId ? loadedTour?.tour : undefined);
+	const position = $derived(tour ? tourPosition(tour, page.url.searchParams.get('step')) : undefined);
+	function pickStep(id: string) {
+		if (tour && tourId) void goto(withTour(new URL(page.url.href), tour, tourId, id), { replace: true, reset: false, persistState: true, state: page.state });
+	}
 	const requestedFile = $derived(navigation.available() ? fileFromUrl(page.url) : undefined);
 	let commitProblem = $state<{ requested: string; error: string }>();
 	$effect(() => {
@@ -40,7 +59,7 @@
 		}, error => { if (!cancelled) commitProblem = { requested, error: error instanceof Error ? error.message : 'Could not find this commit.' }; });
 		return () => { cancelled = true; };
 	});
-	const file = $derived(requestedFile?.commit ? undefined : requestedFile);
+	const file = $derived(tour && position ? tourFile(tour, position.step.id) : requestedFile?.commit ? undefined : requestedFile);
 	const taskId = $derived(taskFromUrl(page.url) ?? undefined);
 	const writesEnabled = $derived(fileWritesEnabled(backend.features, backend.projects.find(project => project.id === projectId)?.allowFileWrites));
 	const roots = $derived(fileRootChoices(projectName, workers, threads));
@@ -109,7 +128,9 @@
 		void goto(recipient ? threadHref(backend.id, projectId, recipient) : projectHref(backend.id, projectId), { reset: false });
 	}
 </script>
-{#if requestedFile?.commit && !file}
+{#if tourId && !tour}
+	<div class="p-4 text-sm" role={tourProblem ? 'alert' : 'status'}>{tourProblem || 'Reading tour…'} <Button onclick={closeFiles}>Close</Button></div>
+{:else if requestedFile?.commit && !file}
 	<Dialog.Root open onOpenChange={open => { if (!open) closeFiles(); }}>
 		<Dialog.Content>
 			<Dialog.Title>Open pinned code</Dialog.Title>
@@ -123,7 +144,7 @@
 {:else if file}
 	{#await import('./ProjectFiles.svelte') then {default: ProjectFiles}}
 		{#key `${backend.id}:${projectId}:${codeRootKey(file.root)}`}
-			<ProjectFiles {file} client={backend.client} backendId={backend.id} {projectId} {projectName} {roots} {taskId} {threadId} {writesEnabled} ontellagent={tellAgent}
+			<ProjectFiles {tour} tourPosition={position} onTourStep={pickStep} {file} client={backend.client} backendId={backend.id} {projectId} {projectName} {roots} {taskId} {threadId} {writesEnabled} ontellagent={tellAgent}
 				{changesHref} quickOpenEnabled={backend.features?.includes('files-quick-open') === true} {sourcesEnabled} {sourceFactsSupported} sourceTasks={tasks} catalog={sourceCatalog} {source} {sourceLoading} {sourceError} {refreshSources} onSource={pickSource} onworking={backend.features?.includes('project-changes-working') && workingRoot && workingRoot.kind !== 'revision' && (workingRoot.kind !== 'project' || repository !== false) ? () => void openWorkingChanges(workingRoot!) : undefined} oncleanup={backend.supports('conversation') ? cleanupSources : undefined} autofocusSearch={page.state.searchFiles === true} onselect={file => void selectFileLocation(file)} onclose={closeFiles} onquote={quote} />
 		{/key}
 	{:catch}<div class="fixed inset-x-0 top-0 z-[60] bg-(--chat-surface) p-3" role="alert">Could not load Files. <button class="underline" onclick={closeFiles}>Close</button></div>{/await}

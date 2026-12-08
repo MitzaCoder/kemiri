@@ -22,6 +22,7 @@ import { copyFile, mkdir, open, readFile, rename, rm, stat, writeFile } from "no
 import { basename, dirname, extname, join } from "node:path";
 import type { PartProofCount } from "@kemiri/protocol";
 import { ARTIFACT_LIVING_VERSION_LIMIT, type Artifact, type ArtifactKind, type ArtifactsChangedEvent, isHtmlArtifact, normalizeTags } from "@kemiri/protocol";
+import { isTourArtifact, type CodeTour } from "@kemiri/protocol";
 import { ServerError, errorMessage } from "./errors.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import { isOriginAllowed, normalizeOrigin } from "./origins.ts";
@@ -242,6 +243,7 @@ export type ArtifactListFilter = {
 
 export type ArtifactStoreOptions = {
 	dataDir: string;
+	validateTour?: (projectId: string, input: unknown) => Promise<CodeTour>;
 	/** Bytes one file may have. Default: `KEMIRI_ARTIFACT_MAX_BYTES`, else 2 GiB. */
 	maxFileBytes?: number;
 	/** Reads a video's or audio file's duration. Default: `ffprobe` when it is on PATH. */
@@ -270,6 +272,7 @@ export function artifactFileName(path: string): string {
 export class ArtifactStore {
 	readonly dataDir: string;
 	readonly maxFileBytes: number;
+	readonly #validateTour: ArtifactStoreOptions["validateTour"];
 	readonly #probeDuration: (path: string) => Promise<number | null>;
 	readonly #now: () => number;
 	readonly #taskSaveListeners = new Map<string, Set<() => void>>();
@@ -281,6 +284,7 @@ export class ArtifactStore {
 
 	constructor(options: ArtifactStoreOptions) {
 		this.dataDir = options.dataDir;
+		this.#validateTour = options.validateTour;
 		this.maxFileBytes = options.maxFileBytes ?? resolveArtifactMaxBytes();
 		this.#probeDuration = options.probeDuration ?? probeDurationSeconds;
 		this.#now = options.now ?? Date.now;
@@ -361,6 +365,15 @@ export class ArtifactStore {
 					{ signal: input.signal },
 				);
 				// The source may have grown since it was measured.
+				let tour: CodeTour | undefined;
+				if (isTourArtifact({ name })) {
+					if (!this.#validateTour) throw new ServerError("bad_request", "Code tours require project files.");
+					if (!input.taskId) throw new ServerError("bad_request", "Code tours need a taskId.");
+					this.#refuseSize((await stat(copy)).size, input.sourcePath);
+					try { tour = await this.#validateTour(input.projectId, JSON.parse(await readFile(copy, "utf8"))); }
+					catch (error) { throw new ServerError("bad_request", `Tour refused: ${errorMessage(error)}`); }
+					await writeFile(copy, JSON.stringify(tour, null, 2));
+				}
 				const size = (await stat(copy)).size;
 				this.#refuseSize(size, input.sourcePath);
 				const mimeType = detectMimeType(name, await readHead(copy));
@@ -375,7 +388,7 @@ export class ArtifactStore {
 					versionCount: version,
 					projectId: input.projectId,
 					name,
-					title: input.title === undefined ? priorMetadata?.title ?? null : input.title,
+					title: input.title === undefined ? tour?.title ?? priorMetadata?.title ?? null : input.title,
 					note: input.note === undefined ? priorMetadata?.note ?? null : input.note,
 					kind,
 					mimeType,

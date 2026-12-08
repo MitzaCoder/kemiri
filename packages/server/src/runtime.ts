@@ -1,3 +1,5 @@
+import { validateProjectTour } from "./code-tours.ts";
+import { projectFilesEnabled } from "./project-files.ts";
 import { rememberOverviewEstimates } from "./overview-records.ts";
 import type { SavedOverviewEstimate } from "./overview-estimates.ts";
 import { buildCoordinatorOverview, overviewWeekStart } from "./coordinator-overview.ts";
@@ -440,7 +442,7 @@ export class ProjectManager {
 		this.models = options.models;
 		this.#log = options.log ?? ((message) => console.log(message));
 		this.browsers = options.browsers ?? new WorkerBrowserService({ dataDir: options.store.dataDir, log: this.#log });
-		this.artifacts = options.artifacts ?? new ArtifactStore({ dataDir: options.store.dataDir, log: this.#log });
+		this.artifacts = options.artifacts ?? new ArtifactStore({ dataDir: options.store.dataDir, log: this.#log, ...(projectFilesEnabled() ? { validateTour: async (projectId, input) => validateProjectTour(input, (await options.store.require(projectId)).path) } : {}) });
 		this.#workerPickerProjectDefault = options.workerPickerProjectDefault !== false;
 		this.#outsideModelLimit = options.outsideModelLimit !== false;
 		this.#projectRepository = options.projectRepository !== false;

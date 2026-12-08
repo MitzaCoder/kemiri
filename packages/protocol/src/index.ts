@@ -2427,6 +2427,7 @@ export { type CodeReviewGetRequest, CodeReviewGetRequestSchema, type CodeReviewG
 
 export * from "./project-files.ts";
 export * from "./code-links.ts";
+export * from "./code-tours.ts";
 export * from "./search-fuzzy.ts";
 
 export { ThreadMessageKindSchema, ThreadMessageSchema, type ThreadMessage, type ThreadMessageKind } from "./threads.ts";

@@ -1,3 +1,4 @@
+import { TOUR_SAVE_GUIDANCE } from "./code-tours.ts";
 /**
  * Artifact tools for every conversation — coordinators, workers and their code-mode scripts. Save copies a file
  * into the project's artifact store (`artifacts.ts`); read returns metadata and an editable copy of a stored version.
@@ -196,7 +197,7 @@ export function createArtifactExtension(options: ArtifactToolsOptions): Extensio
 			"`taskId`, `note` and `tags` apply to every file; `title` only to a single file (otherwise untitled). " +
 			"Give `taskId` for board evidence. Same filename and taskId (else conversation) saves a new version. " +
 			"Failures are reported per file; other files still save. " +
-			ARTIFACT_CONTINUATION_GUIDANCE + " " + ARTIFACT_TAG_GUIDANCE,
+			ARTIFACT_CONTINUATION_GUIDANCE + " " + ARTIFACT_TAG_GUIDANCE + " " + TOUR_SAVE_GUIDANCE,
 		parameters: Type.Object({
 			...artifactSaveFields,
 			// Board assignment is optional in native tools only. The official-agent bridge binds it at launch.

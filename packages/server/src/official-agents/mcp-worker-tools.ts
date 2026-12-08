@@ -1,3 +1,4 @@
+import { TOUR_SAVE_GUIDANCE } from "../code-tours.ts";
 import { createHash } from "node:crypto";
 import { appPublishReceipt, type AgentApps, type AppAgent } from "../agent-apps.ts";
 import { APP_LIST_TOOL, APP_PUBLISH_TOOL, APP_START_TOOL, APP_STOP_TOOL, APP_UNPUBLISH_TOOL, appStartDescription, appStartParameters, appStartReceipt, appStopDescription, appStopReceipt, appListDescription, appListParameters, appPublishDescription, appPublishParameters, appToolText, appUnpublishDescription, appUnpublishParameters, type ActiveApps } from "../app-tools.ts";
@@ -20,7 +21,7 @@ const artifactSave: Tool = {
 	name: ARTIFACT_SAVE_TOOL,
 	description: "Keep selected files as artifacts. Give exactly one of path or paths (1–50 files). Paths must resolve inside your workspace or proof folder. " +
 		"The backend assigns your task automatically, or keeps the artifact in your conversation if you have no task. " +
-		"Same filename and scope saves a new version. Failures are per file. " + ARTIFACT_CONTINUATION_GUIDANCE + " " + ARTIFACT_TAG_GUIDANCE,
+		"Same filename and scope saves a new version. Failures are per file. " + ARTIFACT_CONTINUATION_GUIDANCE + " " + ARTIFACT_TAG_GUIDANCE + " " + TOUR_SAVE_GUIDANCE,
 	inputSchema: { ...artifactParameters },
 };
 /** No public request IDs enter the scope; they all come from the durable worker record at launch. */

@@ -16,7 +16,11 @@
 	import PanelRightOpenIcon from '@lucide/svelte/icons/panel-right-open';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import type { HarnessClient } from '@kemiri/client';
-	import type { Artifact } from '@kemiri/protocol';
+	import { isTourArtifact, type Artifact, type CodeTour } from '@kemiri/protocol';
+	import { readTour, withTour } from '#lib/code/code-tour.js';
+	import { goto } from '$app/navigation';
+	import { projectHref } from '#lib/backends.js';
+	import { withTask } from '#lib/tasks.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import Markdown from '#lib/components/markdown/Markdown.svelte';
@@ -64,6 +68,25 @@
 	const versions = $derived(latestArtifact === undefined ? [] : artifactVersions(latestArtifact));
 	const canCompare = $derived(harness.backends.find(backend => backend.client === client)?.features?.includes('artifact-versions') === true && versions.filter(version => version.kind === 'text').length > 1);
 	const artifact = $derived(latestArtifact === undefined ? undefined : selectedArtifactVersion(latestArtifact, selectedVersion));
+	let tour = $state.raw<CodeTour>();
+	let tourError = $state('');
+	const tourBackend = $derived(harness.backends.find(backend => backend.client === client));
+	$effect(() => {
+		const row = artifact;
+		tour = undefined; tourError = '';
+		if (!open || !row || !isTourArtifact(row)) return;
+		let cancelled = false;
+		void readTour(client, row.projectId, row.id).then(value => { if (!cancelled) tour = value; }, error => { if (!cancelled) tourError = error instanceof Error ? error.message : String(error); });
+		return () => { cancelled = true; };
+	});
+	function followTour() {
+		if (!tour || !artifact || !tourBackend) return;
+		const base = new URL(projectHref(tourBackend.id, artifact.projectId), window.location.origin);
+		const taskUrl = new URL(withTask(base, artifact.taskId), base);
+		const href = withTour(taskUrl, tour, `${artifact.id.split('~')[0]}~${artifact.version ?? 1}`, tour.path[0]!.id);
+		closeForDiscussion();
+		void goto(href, { reset: false });
+	}
 	const versionIndex = $derived(versions.findIndex((snapshot) => snapshot.id === artifact?.id));
 
 	/** The details panel beside a video, in pixels (`w-80`). */
@@ -279,7 +302,18 @@
 				<DiscussButton {artifact} {client} onclose={closeForDiscussion} label={ondiscuss ? 'Continue in chat' : 'Discuss'} />
 				{#if artifact.note || artifact.sourcePath || problem}<details class="mt-2 text-xs"><summary>Details</summary><div class="flex flex-col gap-2 pt-2">{@render extras(artifact)}</div></details>{/if}
 			</header>
-			<ArtifactText {artifact} {client} roomy onclose={() => open = false} />
+			{#if isTourArtifact(artifact)}
+				<div class="flex-1 overflow-auto p-5 space-y-4">
+					{#if tourError}<p role="alert">{tourError}</p>
+					{:else if tour}
+						<p class="text-sm text-(--chat-fg-muted)">Code tour · {tour.path.length} steps · Read from code, nothing was run.</p>
+						<p class="text-sm">{tour.summary}</p>
+						<p class="text-xs text-(--chat-fg-muted)" title={tour.commit}>Written against commit {tour.commit.slice(0,12)}</p>
+						<Button disabled={!tourBackend?.features?.includes('project-files')} onclick={followTour}>Follow tour →</Button>
+						<ol class="space-y-2 text-sm">{#each tour.path as step, index}<li class="rounded-lg border border-(--chat-border) p-3"><span class="text-(--chat-fg-muted)">{index+1} · </span>{step.title}{#if step.sides?.length}<span class="text-xs text-(--chat-fg-muted)"> · {step.sides.length} side {step.sides.length === 1 ? 'path' : 'paths'}</span>{/if}</li>{/each}</ol>
+					{:else}<p role="status">Reading tour…</p>{/if}
+				</div>
+			{:else}<ArtifactText {artifact} {client} roomy onclose={() => open = false} />{/if}
 			<div class="flex shrink-0 flex-wrap items-center gap-2 border-t border-(--chat-border) px-4 py-2">{@render deletion(artifact, true)}</div>
 		</Dialog.Content>
 	{:else if theater && artifact !== undefined}

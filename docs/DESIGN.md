@@ -4158,6 +4158,38 @@ Sensitive names stay hidden until Show is pressed. Binary and oversized files sh
 switch between rendered text and Source. File review anchors include the checkout, path and file hash. The
 browser never writes a checkout or includes file contents in a link.
 
+### Code tours (T595)
+
+A tour is a task artifact named `*.tour.json`. `CodeTourSchema` (`kemiri.tour/1`) has a title, summary,
+`method: reading`, a full Git commit ID, optional named lanes and an ordered path. Steps name an ID, title,
+Markdown body, optional lane and code anchor (`path`, inclusive `lines`, optional symbol and required first-line
+`expect` text). A step without an anchor describes code outside the repository. `arrive` describes a start,
+call, return, continuation, event, async hop, process crossing or exception, with optional literal `via` text.
+One level of side paths describes detours, conditional branches and errors, with an explicit rejoin or end.
+A loop points to an earlier step and is descriptive: Next never loops back automatically.
+
+Both native and official agent `artifact_save` calls use the same store validation, after staging the source copy
+and before publishing anything. A tour requires a task and the existing project Files feature. The validator
+uses the shared code-reference parser and the commit-addressed Files reader, refuses inaccessible, sensitive,
+binary and oversized anchors, and checks first-line text, ranges, unique IDs, lane transitions, returns,
+continuations, loop and rejoin targets. It checks each given `via` against the immediately preceding range
+(the parent step for the first step of a side path). An error names the step and failing check. No project code
+is run and no checkout is changed. The stored copy adds `base` (project root, immutable commit, uncommitted
+false), per-anchor `pin` (file SHA-256, range SHA-256 and original range text), and `arrive.found` for literal
+via text found. These are computed again on every new save and are not claims of observed execution.
+The original source file stays untouched; a refused save creates no artifact version. Generic tool guidance
+explains the format and read-only method. No new tool rights, wire request or configuration is needed.
+
+Task Files and project Artifacts group tours separately. Opening a tour artifact shows an overview and Follow tour.
+The project URL carries `tour=<artifactId>~<version>&step=<id>` alongside the ordinary Files location pinned to
+the written-against revision. The Files host reads the stored artifact using its normal signed URL and derives the
+anchor from the selected step. A desktop steps rail and lane mini map jump to any main step; the step explanation
+sits above the tinted source range. A phone has a compact map, step selector and explanation bottom sheet.
+Previous/Next, J/K or left/right in the code pane follow the selected path, and a detour can be entered, rejoined
+or left with Back to path. An error path can end rather than rejoin. The reading-chain breadcrumb is inferred,
+not a debugger stack. The same code editor and chat dock remain available. Ordinary file navigation exits the
+path. Changed-code detection and repair are deliberately deferred; this stage always opens the recorded commit.
+
 At the existing 640 CSS pixel phone breakpoint, Files and the task, commit and working Changes viewers
 use one compact header (T536). The title names the file or folder; the title opens a sheet. Files shows the
 source and state sentence in the subtitle, and puts folder crumbs and the source card at the top of Looking at.

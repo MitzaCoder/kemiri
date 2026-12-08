@@ -25,8 +25,13 @@
 	import { sourcePresentation, type SourceTask } from '#lib/code/source-presentation.js';
 	import type { CodeViewAction } from '#lib/code/phone-code-actions.js';
 	import CodeSourcePicker from './CodeSourcePicker.svelte';
+	import TourSteps from './TourSteps.svelte';
+	import TourExplanation from './TourExplanation.svelte';
+	import { tourNeighbor, type TourPosition } from '#lib/code/code-tour.js';
+	import type { CodeTour } from '@kemiri/protocol';
 
-	let { file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {}, sourceFactsSupported = false, sourceTasks = [], oncleanup }: {
+	let { tour, tourPosition, onTourStep, file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {}, sourceFactsSupported = false, sourceTasks = [], oncleanup }: {
+		tour?: CodeTour; tourPosition?: TourPosition; onTourStep?: (id: string) => void;
 		quickOpenEnabled?: boolean; sourcesEnabled?: boolean; sourceFactsSupported?: boolean; sourceTasks?: readonly SourceTask[]; oncleanup?: () => void; source?: CodeSource; catalog?: CodeSourcesListResponse; sourceLoading?: boolean; sourceError?: string; refreshSources?: () => void; onSource?: (source: CodeSource, root?: CodeRoot) => void;
 		file: FileLocation; client: HarnessClient; backendId: string; projectId: string; projectName: string; roots: RootChoice[];
 		taskId?: string; threadId?: string; changesHref?: string; autofocusSearch?: boolean; onselect: (file: FileLocation) => void;
@@ -247,6 +252,10 @@
 	}
 	function collapse(row: FileTreeRow) { const next = new Set(expanded); next.delete(row.path); expanded = next; }
 	function shortcut(event: KeyboardEvent) {
+		if (tourPosition && !event.ctrlKey && !event.metaKey && !event.altKey && !(event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable=true]'))) {
+			const direction = ['j', 'ArrowRight'].includes(event.key) ? 1 : ['k', 'ArrowLeft'].includes(event.key) ? -1 : 0;
+			if (direction) { const neighbor = tourNeighbor(tourPosition, direction); if (neighbor) { event.preventDefault(); event.stopPropagation(); onTourStep?.(neighbor); } return; }
+		}
 		if (!isQuickOpenShortcut(event)) return;
 		event.preventDefault(); event.stopPropagation(); showSearch();
 	}
@@ -266,13 +275,14 @@
 			<PhoneCodeHeader title={fileTitle} {subtitle} checkoutState={root.kind === 'revision' || source?.uncommitted === undefined ? 'neutral' : source.uncommitted ? 'dirty' : 'clean'} ondetails={showDetails} {detailsOpen} onsearch={showSearch} {onclose} closeLabel="Close files" actions={headerActions} primaryAction={markdownAction} bind:closeButton />
 		{:else}<header class="files-header">
 			<Button bind:ref={closeButton} size="icon" variant="ghost" aria-label="Close files" onclick={onclose}><X /></Button>
-			<nav aria-label="Code view" class="tabs">{#if changesHref}<a href={changesHref}>Changes</a>{/if}<span aria-current="page">Files</span></nav>
+			<nav aria-label="Code view" class="tabs">{#if changesHref}<a href={changesHref}>Changes</a>{/if}<span aria-current={tour ? undefined : "page"}>Files</span>{#if tour}<span aria-current="page">Tours</span>{/if}</nav>
 			<h2 class="min-w-0 flex-1 truncate text-sm font-semibold">{projectName}</h2>
 		</header>{/if}
 		<CodeSourcePicker compact={phone.current} bind:open={detailsOpen} details={locationDetails} {root} {source} {catalog} loading={sourceLoading} problem={sourceError} refresh={refreshSources} {client} {projectId} {backendId} onpick={onSource} {onworking} {oncleanup} factsSupported={sourceFactsSupported} tasks={sourceTasks} canResolve={sourcesEnabled} />
 		<p class="sr-only">Browse this checkout without changing it. Control or Command P finds a file.</p>
 		<div class="files-body">
-			{#if !phone.current || !file.path}<aside class:reading={!!file.path && phone.current} class="file-rail" aria-label="Browse checkout">
+			{#if tour && tourPosition && onTourStep}<aside class="tour-rail"><TourSteps {tour} position={tourPosition} onstep={onTourStep} /></aside>
+			{:else if !phone.current || !file.path}<aside class:reading={!!file.path && phone.current} class="file-rail" aria-label="Browse checkout">
 				{#if !phone.current}<div class="rail-controls">
 					<Button bind:ref={searchButton} variant="outline" class="w-full justify-start gap-2" aria-label="Go to file" aria-haspopup="dialog" aria-keyshortcuts="Control+P Meta+P" onclick={showSearch}><Search size={16} />Go to file <kbd class="ml-auto text-xs text-muted-foreground">Ctrl P</kbd></Button>
 					{#if !file.path || !phone.current}<label class="hidden-toggle"><input type="checkbox" bind:checked={showHidden} />Show hidden</label>{/if}
@@ -287,9 +297,9 @@
 					<FileTree revealPath={revealedFolder} {changedPaths} {changedFolders} {rows} {expanded} selected={file.path} phone={phone.current} onactivate={activate} oncollapse={collapse} />
 				{/if}
 			</aside>{/if}
-			{#if file.path}
+			{#if file.path || tour}
 				<section class="file-content" aria-label="Open file">
-					{#if !phone.current || edit || saved}<div class="file-heading">
+					{#if file.path && (!phone.current || edit || saved)}<div class="file-heading">
 						{#if !phone.current}<nav aria-label="File breadcrumb"><button onclick={() => browse('')}>Root</button>{#each crumbs as crumb, index}<span aria-hidden="true">/</span><button onclick={() => browse(crumbs.slice(0, index + 1).join('/'))}>{crumb}</button>{/each}<span aria-hidden="true">/</span><strong title={file.path}>{file.path.split('/').at(-1)}</strong></nav>{/if}
 						<div class="file-edit-bar">
 							{#if !phone.current}<p>{language}{#if changedPaths.has(filePath)} <span class="changed-file">Changed here</span>{/if}{#if root.kind === 'revision'} <span title={root.commit}>Pinned · {root.commit.slice(0, 12)}</span>{/if}{result ? ` · ${formatBytes(result.size)}` : ''}{#if !editable && !edit} <span>Read-only</span>{/if}</p>{/if}
@@ -305,6 +315,7 @@
 							{/if}
 						</div>
 					</div>{/if}
+					{#if tour && tourPosition && onTourStep}<TourExplanation {tour} position={tourPosition} onstep={onTourStep} />{/if}
 					{#if draftError}<p class="file-edit-note" role="alert">{draftError}</p>{/if}
 					{#if conflict}
 						<div class="file-edit-conflict">
@@ -325,6 +336,7 @@
 						{#await loadEditableCode() then { default: EditableCode }}
 							<EditableCode path={filePath} text={edit.text} locked={edit.kind === 'saving'} onedit={text => { if (edit) edit = changeFileEdit(edit, text); }} onsave={() => void save()} />
 						{:catch}<p class="file-edit-note" role="alert">Could not load the editor.</p>{/await}
+					{:else if !file.path}<p class="file-note">This step describes code outside the checkout.</p>
 					{:else if readError}<div class="file-note" role="alert">{readError} <Button variant="outline" size="sm" onclick={() => retry++}>Retry</Button></div>
 					{:else if !preview}<p class="file-note" role="status">Reading file…</p>
 					{:else if preview.kind === 'sensitive'}<div class="file-note"><strong>Hidden by default</strong><p>This filename may contain sensitive material.</p><Button variant="outline" onclick={() => revealedPath = file.path}>Show</Button></div>
@@ -356,6 +368,7 @@
 	.tabs > * { padding:4px 8px; border-radius:5px; font-size:12px; }
 	.tabs [aria-current] { background:var(--chat-bg); font-weight:700; }
 	.files-body { flex:1; min-height:0; display:flex; }
+	.tour-rail { flex:0 0 clamp(12rem,20vw,17rem); min-height:0; overflow:auto; border-inline-end:1px solid var(--chat-border); }
 	.file-rail { flex:0 0 clamp(13rem,23vw,18rem); min-height:0; overflow:auto; border-inline-end:1px solid var(--chat-border); background:var(--chat-surface); }
 	.rail-controls { padding:8px; }
 	.hidden-toggle { display:flex; align-items:center; gap:6px; min-height:28px; margin-top:2px; font-size:12px; }
@@ -372,6 +385,7 @@
 	@media(max-width:640px) {
 		.files-header { flex-wrap:wrap; }
 		.files-header :global(button), .hidden-toggle, .file-heading button, .file-note :global(button) { min-height:44px; }
+		.tour-rail { flex:none; border-inline-end:0; border-bottom:1px solid var(--chat-border); }
 		.files-body { flex-direction:column; } .file-rail { flex:1; border-inline-end:0; } .file-rail.reading { flex:none; overflow:visible; }
 		.folder-back { padding:0 8px; } .folder-back :global(button) { min-height:44px; }
 	}
