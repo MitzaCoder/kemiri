@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { folderAncestors, highlightPathPart, isHiddenFilePath, isQuickOpenShortcut, loadRecentFiles, parseQuickOpenQuery, quickOpenKeyAction, recentFilesKey, rememberRecentFile, saveRecentFiles } from '../src/lib/code/quick-open.js';
+import { folderAncestors, handleQuickOpenKeydown, highlightPathPart, isHiddenFilePath, isQuickOpenShortcut, loadRecentFiles, parseQuickOpenQuery, quickOpenKeyAction, recentFilesKey, rememberRecentFile, saveRecentFiles } from '../src/lib/code/quick-open.js';
 
 test('quick open strips line and column hints, including incomplete hints', () => {
 	expect(parseQuickOpenQuery(' tst:42 ')).toEqual({ query: 'tst', line: 42 });
@@ -63,4 +63,17 @@ test('path highlights preserve UTF-16 ranges across the folder and basename', ()
 	expect(highlightPathPart(path, ranges, 4)).toEqual([{ text: '😀A', matched: true }, { text: 'pp.ts', matched: false }]);
 	expect(highlightPathPart(path, [], 4)).toEqual([{ text: '😀App.ts', matched: false }]);
 	expect(folderAncestors('src/lib/tasks')).toEqual(['src', 'src/lib', 'src/lib/tasks']);
+});
+
+
+test('the code view prevents print for both shortcuts regardless of focus and even during composition', () => {
+	for (const chord of [{ ctrlKey: true, metaKey: false }, { ctrlKey: false, metaKey: true }]) {
+		let prevented = 0, stopped = 0, opened = 0;
+		const key = { key: 'p', ...chord, altKey: false, shiftKey: false, defaultPrevented: false, isComposing: false,
+			preventDefault: () => prevented++, stopPropagation: () => stopped++ };
+		handleQuickOpenKeydown(key, () => opened++);
+		handleQuickOpenKeydown({ ...key, isComposing: true }, () => opened++);
+		handleQuickOpenKeydown({ ...key, shiftKey: true }, () => opened++);
+		expect([prevented, stopped, opened]).toEqual([2, 2, 1]);
+	}
 });

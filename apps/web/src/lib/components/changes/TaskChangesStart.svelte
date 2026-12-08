@@ -3,12 +3,13 @@
  import type { BoardTask } from '@kemiri/protocol';
  import type { ProjectBoard } from '#lib/board.svelte.js';
  import { Button } from '#lib/components/ui/button/index.js';
+ import { captureQuickOpen } from '#lib/code/quick-open.js';
  import { focusCodeView } from '#lib/code/code-chat.js';
  import XIcon from '@lucide/svelte/icons/x';
  import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
  import GitCompareArrowsIcon from '@lucide/svelte/icons/git-compare-arrows';
  import { reviewStateLabel } from '#lib/code/task-code-review.js';
- let {client,projectId,projectName,board,onclose,onfiles,onworking,ontask}:{client:HarnessClient;projectId:string;projectName:string;board?:ProjectBoard;onclose:()=>void;onfiles?:()=>void;onworking?:()=>void;ontask:(id:string)=>void}=$props();
+ let {client,projectId,projectName,board,onclose,onfiles,onquickopen,onworking,ontask}:{client:HarnessClient;projectId:string;projectName:string;board?:ProjectBoard;onclose:()=>void;onfiles?:()=>void;onquickopen?:()=>void;onworking?:()=>void;ontask:(id:string)=>void}=$props();
  let ids=$state.raw<string[]>();let problem=$state('');let revision=$state(0);
  $effect(()=>{revision;let stale=false;problem='';void client.listChangedTasks(projectId).then(taskIds=>{if(!stale)ids=taskIds;},error=>{if(!stale)problem=error instanceof Error?error.message:'Could not read tasks.';});return()=>{stale=true;};});
  const entries=$derived.by(()=>{
@@ -33,7 +34,7 @@
   {#each entry.parts as part (part.id)}<button class="part-link" onclick={()=>ontask(part.id)}><span class="text-(--chat-fg-muted) text-xs">{part.id}</span><span>{part.title}</span><small>{reviewStateLabel(part.codeReview)}</small><ChevronRightIcon size={14}/></button>{/each}</article>{/each}
 {/snippet}
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (keyboard shortcuts are scoped to code) -->
-<section aria-label="Choose changes" data-changes-start use:focusCodeView onkeydown={event => { if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();onclose();} }} class="flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
+<section aria-label="Choose changes" data-changes-start use:focusCodeView use:captureQuickOpen={() => onquickopen?.()} onkeydown={event => { if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();onclose();} }} class="flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
  <header class="start-header"><Button size="icon" variant="ghost" aria-label="Close changes" onclick={onclose}><XIcon/></Button><nav aria-label="Code view">{#if onfiles}<button onclick={onfiles}>Files</button>{/if}<span aria-current="page">Changes</span></nav><h2 class="text-sm font-semibold truncate">{projectName}</h2><Button size="sm" variant="ghost" onclick={()=>revision++}>Refresh</Button></header>
  <p class="sr-only">Choose a task with attributed code changes.</p>
  <main class="start-main"><div class="heading"><div><h1>Task changes</h1><p>Review changes by task and keep the verdict with the code.</p></div>{#if onworking}<Button variant="outline" size="sm" onclick={onworking}><GitCompareArrowsIcon size={15}/>Uncommitted changes</Button>{/if}</div>

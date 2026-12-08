@@ -5,7 +5,8 @@
 	import { beginFileSave, canEditFile, changeFileEdit, finishFileSave, guardFileNavigation, hasUnfinishedFileEdit, openFileEdit, useDiskVersion, type FileEdit } from '#lib/code/file-edit.js';
 	import { untrack } from 'svelte';
 	import Search from '@lucide/svelte/icons/search';
-	import { folderAncestors, isQuickOpenShortcut, loadRecentFiles, recentFilesKey, rememberRecentFile, saveRecentFiles } from '#lib/code/quick-open.js';
+	import { folderAncestors, captureQuickOpen, loadRecentFiles, recentFilesKey, rememberRecentFile, saveRecentFiles } from '#lib/code/quick-open.js';
+	import { codeLinkSuffixMatches } from '#lib/code/link-fallback.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { diffLines } from 'diff';
 	import type { CodeRoot, CodeSource, CodeSourcesListResponse, FileFindEntry } from '@kemiri/protocol';
@@ -59,6 +60,8 @@
 	let result = $state.raw<ReadFile>();
 	let resultPath = $state<string>();
 	let readError = $state('');
+	let suffixMatches = $state<ReturnType<typeof codeLinkSuffixMatches>>();
+	let openedSuffixPath = $state<string>();
 	let copyStatus = $state('');
 	let edit = $state.raw<FileEdit>();
 	let saved = $state(false);
@@ -151,15 +154,26 @@
 	$effect(() => {
 		const path = filePath, show = revealedPath === path;
 		const requestedRoot = untrack(() => root);
+		const canResolveSuffix = untrack(() => !!file.line && !tour && quickOpenEnabled && openedSuffixPath !== path);
 		retry; tourMatch?.location?.fileHash;
-		result = undefined; readError = ''; copyStatus = '';
+		result = undefined; readError = ''; suffixMatches = undefined; copyStatus = '';
+		if (untrack(() => openedSuffixPath !== path)) openedSuffixPath = undefined;
 		if (!path) return;
 		let stopped = false;
 		void client.readFile(projectId, requestedRoot, path, show).then(row => { if (!stopped) {
 				resultPath = path; result = row;
 				recentPaths = rememberRecentFile(recentPaths, path);
 				saveRecentFiles(recentKey, recentPaths);
-			} }, error => {
+			} }, async error => {
+			if (stopped) return;
+			if (canResolveSuffix && error instanceof ClientError && error.code === 'not_found') {
+				try {
+					const reply = await client.findFiles(projectId, requestedRoot, '', { suffixPath: path });
+					if (stopped) return;
+					suffixMatches = codeLinkSuffixMatches(path, reply);
+					if (suffixMatches?.unique) { openSuffixMatch(suffixMatches.unique); return; }
+				} catch { /* Preserve the original missing-file notice on older backends or lookup failure. */ }
+			}
 			if (!stopped) readError = error instanceof Error ? error.message : 'Could not open this file.';
 		});
 		return () => { stopped = true; };
@@ -183,13 +197,14 @@
 		...(changesHref ? [{ label: 'Changes', run: () => { void goto(changesHref!); } }] : []),
 	]);
 	function showDetails() { detailsOpen = true; if (sourcesEnabled && !catalog && !sourceLoading) refreshSources(); }
+	function openSuffixMatch(path: string) { openedSuffixPath = path; onselect({ ...file, path }); }
 	function showSearch() {
-		if (searchOpen) return;
+		if (searchOpen) { const input = document.querySelector<HTMLInputElement>('[data-quick-open] input'); input?.focus(); input?.select(); return; }
 		searchOpener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
 		searchOpen = true;
 	}
 	function restoreSearchFocus() {
-		if (searchOpener?.isConnected && searchOpener.closest('[data-project-files]')) searchOpener.focus();
+		if (searchOpener?.isConnected) searchOpener.focus();
 		else (searchButton ?? closeButton)?.focus();
 	}
 	function selectSearchEntry(entry: FileFindEntry, line?: number) {
@@ -268,8 +283,6 @@
 			const direction = ['j', 'ArrowRight'].includes(event.key) ? 1 : ['k', 'ArrowLeft'].includes(event.key) ? -1 : 0;
 			if (direction) { const neighbor = tourNeighbor(tourPosition, direction); if (neighbor) { event.preventDefault(); event.stopPropagation(); onTourStep?.(neighbor); } return; }
 		}
-		if (!isQuickOpenShortcut(event)) return;
-		event.preventDefault(); event.stopPropagation(); showSearch();
 	}
 	async function copyLink(line: number, endLine: number) {
 		copyStatus = await copyText(formatCodeReference({ path: file.path, line, endLine: endLine === line ? undefined : endLine, commit: root.kind === 'revision' ? root.commit : undefined })) ? 'Link copied.' : 'Could not copy the link.';
@@ -281,7 +294,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (keyboard shortcuts are scoped to code) -->
-<section aria-label="Files" data-project-files use:focusCodeView={autofocusSearch ? showSearch : undefined} onkeydowncapture={shortcut} onkeydown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); onclose(); } }} class="flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
+<section aria-label="Files" data-project-files use:focusCodeView={autofocusSearch ? showSearch : undefined} use:captureQuickOpen={showSearch} onkeydowncapture={shortcut} onkeydown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); onclose(); } }} class="flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
 		{#if phone.current}
 			<h2 class="sr-only">{projectName} · Files</h2>
 			<PhoneCodeHeader title={fileTitle} {subtitle} checkoutState={root.kind === 'revision' || source?.uncommitted === undefined ? 'neutral' : source.uncommitted ? 'dirty' : 'clean'} ondetails={showDetails} {detailsOpen} onsearch={showSearch} {onclose} closeLabel="Close files" actions={headerActions} primaryAction={markdownAction} bind:closeButton />
@@ -328,6 +341,7 @@
 						</div>
 					</div>{/if}
 					{#if tour && tourPosition && onTourStep}<TourExplanation {tour} position={tourPosition} onstep={onTourStep} match={tourMatch} />{/if}
+					{#if openedSuffixPath === file.path && preview}<p class="file-edit-note" role="status">Opened {file.path}</p>{/if}
 					{#if draftError}<p class="file-edit-note" role="alert">{draftError}</p>{/if}
 					{#if conflict}
 						<div class="file-edit-conflict">
@@ -351,7 +365,13 @@
 					{:else if tourComparison?.current && (tourComparison.checking || tourComparison.problem)}<p class="file-note" role="status">{tourComparison.problem ? 'Could not compare this source. Refresh or choose As written.' : 'Checking the saved ranges against this source…'}</p>
 					{:else if !file.path && showSavedQuote && tour && tourPosition}<div class="tour-code-pair"><TourSavedQuote step={tourPosition.step} commit={tour.commit}/><p class="file-note">No current code to show at this anchor.</p></div>
 					{:else if !file.path}<p class="file-note">This step describes code outside the checkout.</p>
-					{:else if readError}<div class="tour-code-pair">{#if showSavedQuote && tour && tourPosition}<TourSavedQuote step={tourPosition.step} commit={tour.commit}/>{/if}<div class="file-note" role="alert">{readError} <Button variant="outline" size="sm" onclick={() => retry++}>Retry</Button></div></div>
+					{:else if readError && suffixMatches?.paths.length}
+						<div class="file-note" aria-label="Matching code links">
+							<strong>Choose a matching file</strong><p>The linked path was not found at the root.</p>
+							{#if suffixMatches.truncated}<p role="status">Results may be incomplete.</p>{/if}
+							<div class="flex flex-col gap-2 mt-3 items-start">{#each suffixMatches.paths as path}<Button variant="outline" class="h-auto max-w-full whitespace-normal break-all text-left" onclick={() => openSuffixMatch(path)}>{path}</Button>{/each}</div>
+						</div>
+					{:else if readError}<div class="tour-code-pair">{#if showSavedQuote && tour && tourPosition}<TourSavedQuote step={tourPosition.step} commit={tour.commit}/>{/if}<div class="file-note" role="alert">{readError} {#if suffixMatches?.truncated}<p>Results may be incomplete.</p>{/if} <Button variant="outline" size="sm" onclick={() => retry++}>Retry</Button></div></div>
 					{:else if !preview}<p class="file-note" role="status">Reading file…</p>
 					{:else if preview.kind === 'sensitive'}<div class="tour-code-pair">{#if showSavedQuote && tour && tourPosition}<TourSavedQuote step={tourPosition.step} commit={tour.commit}/>{/if}<div class="file-note"><strong>Hidden by default</strong><p>This filename may contain sensitive material.</p><Button variant="outline" onclick={() => revealedPath = file.path}>Show</Button></div></div>
 					{:else if preview.kind === 'binary'}<div class="tour-code-pair">{#if showSavedQuote && tour && tourPosition}<TourSavedQuote step={tourPosition.step} commit={tour.commit}/>{/if}<p class="file-note">Binary file · {preview.mimeType}</p></div>

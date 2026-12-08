@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import type { HarnessClient } from '@kemiri/client';
-	import type { CodeRoot, FileFindEntry } from '@kemiri/protocol';
+	import { MAX_FILE_SEARCH_RESULTS, type CodeRoot, type FileFindEntry } from '@kemiri/protocol';
 	import Search from '@lucide/svelte/icons/search';
 	import Folder from '@lucide/svelte/icons/folder';
 	import File from '@lucide/svelte/icons/file';
@@ -52,7 +52,7 @@
 		}
 		// Older backends' slower search is kept behind the existing short typing delay.
 		const wait = setTimeout(() => void client.searchFiles(projectId, requestedRoot, text).then(({ paths }) => {
-			show(paths.map(path => ({ path, kind: 'file', ranges: [] })));
+			show(paths.map(path => ({ path, kind: 'file', ranges: [] })), undefined, paths.length >= MAX_FILE_SEARCH_RESULTS);
 		}, failed), 145);
 		return () => { stale = true; clearTimeout(wait); };
 	});
@@ -120,8 +120,8 @@
 					</div>
 				{/each}
 			</div>
-			{#if truncated}<p class="list-note" role="status">Results are limited. Type more letters to narrow the search.</p>{/if}
 		</div>
+		{#if truncated}<p class="truncation-note" role="status">Results may be incomplete. Type more letters to narrow the search.</p>{/if}
 		<footer class="palette-footer"><span><kbd>↑</kbd> <kbd>↓</kbd> move · <kbd>Enter</kbd> open · <kbd>Esc</kbd> close</span>{#if indexedCount !== undefined}<span>{indexedCount.toLocaleString()} entries</span>{/if}</footer>
 	</Dialog.Content>
 </Dialog.Root>
@@ -149,6 +149,7 @@
 	.result-kind { flex:none; padding:2px 6px; border:1px solid var(--chat-border); border-radius:5px; font-size:11px; color:var(--chat-fg-muted); }
 	.section-label { padding:8px 16px 4px; color:var(--chat-fg-muted); font-size:11px; text-transform:uppercase; letter-spacing:.06em; font-weight:600; }
 	.list-note { color:var(--chat-fg-muted); padding:14px 16px; font-size:13px; }
+	.truncation-note { flex:none; padding:6px 14px; border-top:1px solid var(--chat-border); color:var(--chat-fg-muted); font-size:12px; }
 	.palette-footer { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 14px; border-top:1px solid var(--chat-border); background:var(--chat-surface); color:var(--chat-fg-muted); font-size:11px; }
 	kbd { font:11px var(--font-mono); border:1px solid var(--chat-border); border-radius:4px; padding:1px 4px; white-space:nowrap; }
 	@media(max-width:640px) { .palette-header { padding-top:max(6px,env(safe-area-inset-top)); } .palette-close,.clear-query { min-width:44px; min-height:44px; } .search-field { min-height:48px; } .result-row { min-height:54px; padding-inline:14px; } .results-scroll { flex:1; } .palette-footer { padding-bottom:max(10px,env(safe-area-inset-bottom)); } .palette-footer>span:first-child,.search-field kbd { display:none; } }

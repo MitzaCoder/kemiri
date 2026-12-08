@@ -24,22 +24,23 @@
 	import CodeReviewTray from '../review/CodeReviewTray.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { HarnessClient } from '@kemiri/client';
-	import type { ChangedFile, ChangeRequestSource, PullReviewSource, PullReviewSnapshot, PullReviewReadFileResponse, PullDraftAnchor, PullDraftItem, PullReviewNotesResponse, PullReviewNotesRequest } from '@kemiri/protocol';
+	import type { CodeRoot, ChangedFile, ChangeRequestSource, PullReviewSource, PullReviewSnapshot, PullReviewReadFileResponse, PullDraftAnchor, PullDraftItem, PullReviewNotesResponse, PullReviewNotesRequest } from '@kemiri/protocol';
 	import XIcon from '@lucide/svelte/icons/x';
 	import ChangedFileTree from './ChangedFileTree.svelte';
 	import ChangedFileListResize from './ChangedFileListResize.svelte';
 	import { orderChangedFiles } from '#lib/code/changed-file-tree.js';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+	import { captureQuickOpen } from '#lib/code/quick-open.js';
 	import { focusCodeView } from '#lib/code/code-chat.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { loadCodeComparison } from '#lib/code/load-viewer.js';
 	import { changeCommitPicker, changeCounts, changeFileDisplay, changeReadProblem, pullReviewReadProblem,
 		readViewedChanges, setChangeViewed, viewedChangePrefix, refreshedWorkingSelection, workingChangeHeading, type ChangeFile, type ChangeList } from '#lib/code/project-changes.js';
 
-	let { backendId, client, projectId, repository, source, taskTitle, rootName, taskId, sourceThreadId, onclose, onfiles, agentNotesSupported=false,pullSubmit=false,backendName="Backend" , chatDockOpen = false }: {
+	let { backendId, client, projectId, repository, source, taskTitle, rootName, taskId, sourceThreadId, onclose, onfiles, onquickopen, agentNotesSupported=false,pullSubmit=false,backendName="Backend" , chatDockOpen = false }: {
 		agentNotesSupported?:boolean;pullSubmit?:boolean;backendName?:string;backendId: string; client: HarnessClient; projectId: string; repository?: boolean; source: ChangeRequestSource | PullReviewSource; rootName?: string;
-		taskTitle?: string; taskId?: string; sourceThreadId?: string; onclose: () => void; onfiles?: () => void;
+		taskTitle?: string; taskId?: string; sourceThreadId?: string; onclose: () => void; onfiles?: () => void; onquickopen?: (root?: CodeRoot) => void;
 		chatDockOpen?: boolean;
 	} = $props();
 
@@ -269,6 +270,15 @@
 		if (target) chooseFile(target.path);
 	}
 
+	function quickOpen() {
+		if (onquickopen) {
+			if (review?.editor) { review.openTray(); return; }
+			const commit = pullReview?.version.head ?? commitHash;
+			onquickopen(source.kind === 'working' ? source.root : commit ? { kind: 'revision', commit } : undefined);
+		} else if (!wide.current) searchOpen = true;
+		else document.querySelector<HTMLInputElement>('[data-project-changes] input[aria-label="Filter changed files"]')?.focus();
+	}
+
 	function fileShortcut(event: KeyboardEvent): void {
 		if (event.key === 'Escape' && review?.editor) { event.preventDefault(); event.stopPropagation(); review.cancel(); return; }
 		if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !(event.target instanceof HTMLElement) ||
@@ -334,7 +344,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (keyboard shortcuts are scoped to code) -->
-<section aria-label="Changes" data-project-changes use:focusCodeView onkeydown={event => { fileShortcut(event); if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); onclose(); } }} class="changes-dialog flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
+<section aria-label="Changes" data-project-changes use:focusCodeView use:captureQuickOpen={quickOpen} onkeydown={event => { fileShortcut(event); if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); onclose(); } }} class="changes-dialog flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
 		{#if !wide.current}
 			<h2 class="sr-only">{heading} · Changes</h2>
 			<PhoneCodeHeader title={selected?.path.split('/').at(-1) ?? 'Changes'} subtitle={`${selected?.status ?? 'Changes'} · ${working ? phoneRootName : source.kind === 'task' ? source.taskId : pull ? 'Pull request' : 'Commit'} · ${selected ? parentFolder(selected.path) || 'Root' : ''}`} checkoutState={working ? 'dirty' : 'neutral'} ondetails={() => detailsOpen = true} {detailsOpen} onsearch={() => { fileQuery = ''; searchOpen = true; }} {onclose} closeLabel="Close changes" actions={headerActions} bind:closeButton />

@@ -6,7 +6,7 @@
  import { diffComparisonFromUrl } from "#lib/code/project-changes.js";
  import { useCodeChips,hiddenCodePath } from "#lib/code/code-chips.js";
  import type { CodeContextAnchor } from "@kemiri/protocol";
- import { onDestroy, untrack, type Snippet } from 'svelte';
+ import { onDestroy, untrack, tick, type Snippet } from 'svelte';
  import { MediaQuery } from 'svelte/reactivity';
  import type { HarnessClient } from '@kemiri/client';
  import type { BoardFeedback, BoardTimelineEntry, TaskChangeSetEntry, TaskCodeReviewScope } from '@kemiri/protocol';
@@ -18,6 +18,7 @@
  import { loadCodeComparison } from '#lib/code/load-viewer.js';
  import { formatTime } from '#lib/time-format.js';
  import { Button } from '#lib/components/ui/button/index.js';
+ import { captureQuickOpen } from '#lib/code/quick-open.js';
  import { focusCodeView } from '#lib/code/code-chat.js';
  import XIcon from '@lucide/svelte/icons/x';
  import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
@@ -34,9 +35,9 @@
  import ChangedFileListResize from './ChangedFileListResize.svelte';
  import { orderChangedFiles } from '#lib/code/changed-file-tree.js';
 
- let { backendId, client, projectId, scope, board, onclose, onfiles, onstart, onselecttask, chatButton, chatDockOpen = false }: {
+ let { backendId, client, projectId, scope, board, onclose, onfiles, onquickopen, onstart, onselecttask, chatButton, chatDockOpen = false }: {
   backendId:string; client:HarnessClient; projectId:string; scope:TaskCodeReviewScope; board?:ProjectBoard;
-  onclose:()=>void; onfiles?:()=>void; onstart:()=>void; onselecttask:(taskId:string)=>void; chatButton?: Snippet; chatDockOpen?: boolean;
+  onclose:()=>void; onfiles?:()=>void; onquickopen?:()=>void; onstart:()=>void; onselecttask:(taskId:string)=>void; chatButton?: Snippet; chatDockOpen?: boolean;
  } = $props();
  const taskId = untrack(() => reviewTargetId(scope));
  const source = {kind:'task' as const,taskId};
@@ -235,7 +236,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (keyboard shortcuts are scoped to code) -->
-<section aria-label="Task changes review" data-task-changes-review use:focusCodeView onkeydown={event => { shortcuts(event); if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); void leave(onclose); } }} bind:clientWidth={codeWidth} class="flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
+<section aria-label="Task changes review" data-task-changes-review use:focusCodeView use:captureQuickOpen={() => { if(onquickopen) void leave(onquickopen); else if(phone.current) searchOpen=true; else { fileListOpen=true; void tick().then(()=>document.querySelector<HTMLInputElement>('[data-task-changes-review] input[aria-label="Filter changed files"]')?.focus()); } }} onkeydown={event => { shortcuts(event); if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); void leave(onclose); } }} bind:clientWidth={codeWidth} class="flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
   {#if phone.current}
    <h2 class="sr-only">{taskId} · {title} · Changes</h2>
    <PhoneCodeHeader title={selected?.file.path.split('/').at(-1) ?? 'Changes'} subtitle={`${selected?.file.status ?? 'Changes'} · ${taskId}${mode==='since'?' · Since my review':mode==='compare'?' · Compared versions':''} · ${selected ? parentFolder(selected.file.path) || 'Root' : ''}`} ondetails={()=>detailsOpen=true} {detailsOpen} onsearch={()=>{fileQuery='';searchOpen=true;showTimeline=false;}} onclose={()=>void leave(onclose)} closeLabel="Close changes" actions={headerActions} bind:closeButton />

@@ -41,8 +41,25 @@ export function isHiddenFilePath(path: string): boolean {
 	return path.split('/').some(part => part.startsWith('.'));
 }
 
-export function isQuickOpenShortcut(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'defaultPrevented' | 'isComposing'>): boolean {
-	return !event.defaultPrevented && !event.isComposing && !event.altKey && !event.shiftKey && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p';
+type QuickOpenKeyboardEvent = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'defaultPrevented' | 'isComposing'>;
+function isQuickOpenChord(event: QuickOpenKeyboardEvent): boolean {
+	return !event.altKey && !event.shiftKey && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p';
+}
+export function isQuickOpenShortcut(event: QuickOpenKeyboardEvent): boolean {
+	return !event.defaultPrevented && !event.isComposing && isQuickOpenChord(event);
+}
+
+export function handleQuickOpenKeydown(event: QuickOpenKeyboardEvent & Pick<KeyboardEvent, 'preventDefault' | 'stopPropagation'>, open: () => void) {
+	if (!isQuickOpenChord(event)) return;
+	event.preventDefault(); event.stopPropagation();
+	if (!event.isComposing) open();
+}
+
+/** The code view owns Ctrl/Cmd+P even when focus is in its sibling chat dock. */
+export function captureQuickOpen(_element: HTMLElement, open: () => void) {
+	function shortcut(event: KeyboardEvent) { handleQuickOpenKeydown(event, open); }
+	window.addEventListener('keydown', shortcut, true);
+	return { update(next: () => void) { open = next; }, destroy() { window.removeEventListener('keydown', shortcut, true); } };
 }
 
 export type QuickOpenKeyAction = { kind: 'close' } | { kind: 'move' | 'select'; index: number };

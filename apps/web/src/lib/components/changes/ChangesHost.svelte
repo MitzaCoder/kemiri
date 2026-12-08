@@ -38,13 +38,13 @@
 {#if pullRef && !filesShown}
 	{#await import('./ProjectChanges.svelte') then { default: ProjectChanges }}
 		{#key `${backend.id}:${projectId}:${pullRef}`}
-			<ProjectChanges {chatDockOpen} backendId={backend.id} client={backend.client} {projectId} source={{kind:'pull',ref:pullRef}} agentNotesSupported={backend.features?.includes("pull-review-notes")} pullSubmit={backend.features?.includes("pull-review-submit")} backendName={backend.name} onclose={()=>{const url=new URL(page.url.href);url.searchParams.delete('pull');url.searchParams.delete('pullReview');void goto(url.pathname+url.search+url.hash,{replace:true,reset:false,persistState:true,state:page.state});}}/>
+			<ProjectChanges {chatDockOpen} backendId={backend.id} client={backend.client} {projectId} source={{kind:'pull',ref:pullRef}} agentNotesSupported={backend.features?.includes("pull-review-notes")} pullSubmit={backend.features?.includes("pull-review-submit")} backendName={backend.name} onquickopen={navigation.available() ? root => void navigation.open('', undefined, true, root) : undefined} onclose={()=>{const url=new URL(page.url.href);url.searchParams.delete('pull');url.searchParams.delete('pullReview');void goto(url.pathname+url.search+url.hash,{replace:true,reset:false,persistState:true,state:page.state});}}/>
 		{/key}
 	{/await}
 {:else if start && !filesShown}
 	{#await import('./TaskChangesStart.svelte') then { default: TaskChangesStart }}
 		<TaskChangesStart client={backend.client} {projectId} {projectName} {board} onclose={close} ontask={selectTask}
-			onfiles={navigation.available() ? () => void navigation.open() : undefined}
+			onquickopen={navigation.available() ? () => void navigation.open('', undefined, true) : undefined} onfiles={navigation.available() ? () => void navigation.open() : undefined}
 			onworking={backend.features?.includes('project-changes-working') && navigation.root().kind !== 'revision' && repository !== false ? () => void openWorkingChanges(navigation.root()) : undefined} />
 	{:catch}<div class="fixed inset-x-0 top-0 z-[60] bg-(--chat-surface) p-4" role="alert">Could not load Changes. <button class="underline" onclick={close}>Close</button></div>{/await}
 {:else if source && !filesShown}
@@ -52,7 +52,7 @@
 		{#await import('./TaskChangesReview.svelte') then { default: TaskChangesReview }}
 			{#key `${backend.id}:${projectId}:${JSON.stringify(scope)}`}
 				<TaskChangesReview {chatButton} {chatDockOpen} backendId={backend.id} client={backend.client} {projectId} {scope} {board} onclose={close} onstart={openStart} onselecttask={selectTask}
-					onfiles={navigation.available() ? () => void navigation.open() : undefined} />
+					onquickopen={navigation.available() ? () => void navigation.open('', undefined, true) : undefined} onfiles={navigation.available() ? () => void navigation.open() : undefined} />
 			{/key}
 		{:catch}<div class="fixed inset-x-0 top-0 z-[60] bg-(--chat-surface) p-4" role="alert">Could not load task review. <button class="underline" onclick={close}>Close</button></div>{/await}
 	{:else if available}
@@ -61,7 +61,7 @@
 				<ProjectChanges {chatDockOpen} backendId={backend.id} client={backend.client} {projectId} repository={working?.kind === 'project' || !working ? repository : undefined} {source} {rootName}
 					taskId={taskFromUrl(page.url) ?? undefined} sourceThreadId={working?.kind === 'thread' ? working.threadId : threadId}
 					taskTitle={source.kind === 'task' ? board?.task(source.taskId)?.title : undefined} onclose={close}
-					onfiles={navigation.available() ? () => void navigation.open('', undefined, false, working) : undefined} />
+					onquickopen={navigation.available() ? root => void navigation.open('', undefined, true, root) : undefined} onfiles={navigation.available() ? () => void navigation.open('', undefined, false, working) : undefined} />
 			{/key}
 		{:catch}
 			<div class="fixed inset-x-0 top-0 z-[60] flex items-center justify-between bg-(--chat-surface) p-4" role="alert">Could not load Changes. <button type="button" class="underline" onclick={close}>Close</button></div>

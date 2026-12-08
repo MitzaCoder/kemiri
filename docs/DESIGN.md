@@ -4124,14 +4124,17 @@ Without `code-sources`, worker and thread records furnish the same basic picker 
 Changed-here marks identify paths and, for a text file small enough to compare, added/changed lines relative to the
 integration commit. A folder is listed when opened; Show hidden requests a
 separate listing. Go to file is a centered palette on desktop and a full-height sheet on phones. The desktop rail
-button, phone magnifier and Ctrl+P (Cmd+P on Mac) all open it. Only the focused Files view intercepts the print
-shortcut; it is not a global chat shortcut. A query uses `files.find` immediately and ignores stale replies. Rows show
+button, phone magnifier and Ctrl+P (Cmd+P on Mac) all open it. Files and Changes intercept the print
+shortcut at window capture while either code view is open, including when the chat dock or composer has focus.
+In Changes, it opens Files quick open in the working source or selected revision, or the project source for a
+multi-commit task review. Outside code views the browser retains its normal print shortcut. During IME composition
+print is suppressed without opening the palette. A query uses `files.find` immediately and ignores stale replies. Rows show
 bold basenames, dimmed parents and server-provided match highlights; folders expand the tree on desktop and open
 as a folder listing on the phone. Arrow keys wrap the selection, Enter opens it, Escape closes the palette and restores
 focus. A trailing `:`, `:line`, `:line:` or `:line:column` is removed from the search. A positive line is passed to file navigation (the column is ignored); for Markdown it opens Source.
 Recent files are recorded on successful reads, newest first, capped at 50 per backend/project/code root in local storage.
 The empty palette asks the current source for these recent paths, with the same Show hidden setting as the tree.
-Loading, no results, failure and truncation are distinct states. Older backends keep the 145 ms debounced file-only
+Loading, no results, failure and truncation are distinct states; any truncation says results may be incomplete. Older backends keep the 145 ms debounced file-only
 `files.search` without highlights; their empty palette displays locally remembered paths. Phone layouts drill into one
 folder at a time. Files and CodeMirror stay out of the chat page’s static imports.
 
@@ -4153,7 +4156,10 @@ The shared typed `CodeAnchor` distinguishes a checkout, task part or pull reques
 
 Read cards and Markdown path references in chat, reports and answers open Files lazily; the browser does not
 probe paths while rendering. The CodeMirror viewer scrolls to the first linked line and tints the inclusive
-range; ranges beyond the file report the actual line count. Missing files and unknown commits show notices.
+range; ranges beyond the file report the actual line count. For a missing linked path, Files uses exact suffix
+lookup in the same source. A unique complete match opens with the original line range and a note naming the
+opened path; multiple matches or incomplete lookup offer matching paths to choose from. Missing files with
+no matches and unknown commits show notices.
 Copy link uses the selected first and last source lines and adds the full commit ID for a pinned source.
 The app-local explicit link form is `kemiri:code/<percent-encoded-relative-path>?at=<commit>#L<start>-L<end>`
 (the query and end are optional). Markdown sanitizes this to an inert marker before the project renderer
