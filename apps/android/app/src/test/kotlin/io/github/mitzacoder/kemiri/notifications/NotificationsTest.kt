@@ -123,6 +123,8 @@ class NotificationsTest {
         assertEquals(listOf(Destination.Chat(pc.key, "proj-1", "t1", "w9")), open("https://${io.github.mitzacoder.kemiri.features.notifications.APP_LINK_HOST}/b/harness-pc/projects/proj-1/threads/t1/workers/w9"))
         assertEquals(listOf(Destination.Chat(vm.key, "proj-1", workerId = "w9")), open("https://${io.github.mitzacoder.kemiri.features.notifications.APP_LINK_HOST}/b/example-vm/projects/proj-1/workers/w9"))
         val thread = Destination.Chat(pc.key, "proj-1", "t1")
+        assertEquals(listOf(main, Destination.Files(main, folder = "docs", path = "docs/cake recipe.md", line = 7, endLine = 11, commit = "deadbeef", taskId = "T4")),
+            open("https://${APP_LINK_HOST}/b/harness-pc/projects/proj-1?task=T4&file=docs%2Fcake+recipe.md&line=7-11&at=DEADBEEF"))
         assertEquals(listOf(thread, Destination.Task(thread, "T2")), open("https://${io.github.mitzacoder.kemiri.features.notifications.APP_LINK_HOST}/b/harness-pc/projects/proj-1/threads/t1?task=T2"))
         assertEquals(listOf(main.copy(highlight = ChatHighlight.Thread("t-7"))), open("https://${io.github.mitzacoder.kemiri.features.notifications.APP_LINK_HOST}/b/harness-pc/projects/proj-1#thread-t-7"))
         assertEquals(listOf(main.copy(highlight = ChatHighlight.Entry(42))), open("https://${io.github.mitzacoder.kemiri.features.notifications.APP_LINK_HOST}/b/harness-pc/projects/proj-1#entry-42"))

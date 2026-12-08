@@ -206,7 +206,8 @@ private fun HarnessNavigation(
     val terminal = current as? Destination.Terminal
     val codeView = current is Destination.PullReview || current is Destination.TaskChangesIndex || current is Destination.Changes || current is Destination.WorkingChanges || current is Destination.Files
     val highlight = (current as? Destination.Chat)?.highlight
-    val context = if (backend != null && chat != null) ProjectScreenContext(repository, backend, chat, navigate, highlight = highlight, goBack = if (backStack.canGoBack) ::pop else null, taskOrigin = (current as? Destination.Task)?.taskId, attentionQuestionId = (current as? Destination.Task)?.attentionQuestionId) else null
+    val context = if (backend != null && chat != null) ProjectScreenContext(repository, backend, chat, navigate, highlight = highlight, goBack = if (backStack.canGoBack) ::pop else null, taskOrigin = (current as? Destination.Task)?.taskId, attentionQuestionId = (current as? Destination.Task)?.attentionQuestionId,
+        replaceFiles = { original, pinned -> updateBackStack { if (it.current == original) it.replaceSibling(pinned) else it } }) else null
     // Only a tablet keeps the panel composed behind the task. Its saveable state survives the phone route.
     val panelUnderTask = (current as? Destination.Task)?.takeUnless { phoneTask }?.let { task ->
         panelBehindTask(stack.dropLast(1), task)
@@ -337,7 +338,7 @@ private fun HarnessNavigation(
         // Task and ref links reach the chat, the panels and the task sheet, which all sit inside.
         CompositionLocalProvider(LocalTaskMascotSurfaceVisible provides (wide || drawer.isClosed),
             LocalTaskMascotProject provides "${chat?.backendKey}:${chat?.projectId}") {
-        ProvideTaskLinks(context) { ProvideRefLinks(context) {
+        ProvideTaskLinks(context) { io.github.mitzacoder.kemiri.features.files.ProvideCodeLinks(context, current) { ProvideRefLinks(context) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
             val sideBySide = panel != null && !phoneTasksTab && maxWidth >= 840.dp && context != null
             val visibleContext = context?.copy(activePanel = if (sideBySide) resolvedPanelTab(panel.tab, tabs) else null)
@@ -468,7 +469,7 @@ private fun HarnessNavigation(
                 InAppBannerHost(repository, openAlert, openAlertNeedsYou)
             }
         }
-        } }
+        } } }
         }
         }
     }

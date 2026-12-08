@@ -4397,6 +4397,18 @@ files show their MIME type; oversized files show their size. Sensitive names req
 visit before the app asks for the text. File-line comments reuse the code review sheets and shared message
 format, with exact quotes and device-local storage scoped to the backend, project, checkout and file.
 
+Android uses the same code-reference grammar as the web: prose paths, inline Markdown code and explicit
+`kemiri:code/…` Markdown links resolve in the surrounding project and checkout. The shared native Markdown
+renderer enables them in chat, reports, answers and the code chat sheet, without adding links inside fenced
+code or existing links. A Files app link accepts `file`, `line`, `root` (or `fileRoot`) and optional `at`;
+diff-anchor parameters remain reserved. The destination carries the inclusive range and a pending commit ID.
+The backend resolves a unique hex prefix before reading the file, replacing the destination with its full
+immutable revision, without inserting another Back step. The header names that revision; the source viewer
+scrolls to and tints the linked lines. Missing files and unknown commits show backend notices, and ranges past
+the end show the actual line count. In Files, tap a line number or long-press then tap the last line to select
+an inclusive range. **Copy link** in the line selection sheet copies `path:line` or `path:start-end`, with the
+full `@commit` suffix for a pinned revision. The More menu also copies the linked range when one is open.
+
 The task Changes and legacy commit/working diff screens use the same fixed 56 dp header. The title names
 the selected file and the subtitle identifies the task/comparison or working checkout. Tap the title for
 change details: task title, change states, last verdict, **Since my review** / **All files**, timeline,

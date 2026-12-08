@@ -41,10 +41,10 @@ sealed interface Destination {
     data class Changes(val chat: Chat, val taskId: String, val title: String, val commitHash: String? = null, val requestId: String? = null) : Destination
     @Serializable @SerialName("io.github.mitzacoder.kemiri.navigation.Destination.Files")
     data class Files(val chat: Chat, val root: CodeRoot = CodeRootProject(), val folder: String = "", val path: String? = null,
-                     val line: Int? = null, val taskId: String? = null, val diskRoot: CodeRoot? = null) : Destination {
-        fun browse(folder: String) = copy(folder = folder, path = null, line = null)
-        fun open(path: String, line: Int? = null) = copy(folder = path.substringBeforeLast('/', ""), path = path, line = line)
-        fun switchRoot(root: CodeRoot) = copy(root = root, folder = "", path = null, line = null, diskRoot = null)
+                     val line: Int? = null, val taskId: String? = null, val diskRoot: CodeRoot? = null, val endLine: Int? = null, val commit: String? = null) : Destination {
+        fun browse(folder: String) = copy(folder = folder, path = null, line = null, endLine = null)
+        fun open(path: String, line: Int? = null, endLine: Int? = null) = copy(folder = path.substringBeforeLast('/', ""), path = path, line = line, endLine = endLine)
+        fun switchRoot(root: CodeRoot) = copy(root = root, folder = "", path = null, line = null, endLine = null, diskRoot = null, commit = null)
     }
     @Serializable @SerialName("io.github.mitzacoder.kemiri.navigation.Destination.WorkingChanges")
     data class WorkingChanges(val chat: Chat, val root: CodeRoot, val title: String, val taskId: String? = null) : Destination
@@ -122,6 +122,7 @@ data class ProjectScreenContext(
     val goBack: (() -> Unit)? = null,
     val taskOrigin: String? = null,
     val attentionQuestionId: String? = null,
+    val replaceFiles: ((Destination.Files, Destination.Files) -> Unit)? = null,
 ) {
     /** The project's live board, shared by every screen of this backend. */
     val board: ProjectBoard get() = backend.board(route.projectId)

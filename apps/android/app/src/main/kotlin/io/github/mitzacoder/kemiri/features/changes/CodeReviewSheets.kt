@@ -20,7 +20,7 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable internal fun CodeCommentSheet(comment: CodeComment, editing: Boolean, problem: String?, cancel: () -> Unit,
-                                          canExtend: Boolean, extend: (CodeComment) -> Unit, save: (CodeComment) -> Unit) {
+                                          canExtend: Boolean, extend: (CodeComment) -> Unit, copyLink: (() -> Unit)? = null, save: (CodeComment) -> Unit) {
     var intent by rememberSaveable(comment.id, comment.intent) { mutableStateOf(comment.intent) }
     var note by rememberSaveable(comment.id, comment.note) { mutableStateOf(comment.note) }
     var replacement by rememberSaveable(comment.id, comment.replacement) { mutableStateOf(comment.replacement) }
@@ -34,6 +34,7 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
             Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.medium) {
                 Text(comment.anchor.quotedText, Modifier.fillMaxWidth().heightIn(max = 120.dp).verticalScroll(rememberScrollState()).padding(10.dp), style = changeCodeStyle)
             }
+            if (copyLink != null) TextButton(onClick = copyLink) { Text("Copy link") }
             if (canExtend) TextButton(onClick = { extend(edited()) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Extend range") }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (option in REVIEW_INTENTS) FilterChip(selected = intent == option, onClick = { intent = if (intent == option) null else option },

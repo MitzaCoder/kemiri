@@ -85,10 +85,17 @@ internal fun inline(node: Node, linkers: List<TextLinker> = emptyList(), userMes
         when(n) {
             is Text -> plain(n.literal, inLink)
             // MarkdownText draws the bordered box behind the span (web `.md :not(pre) > code`).
-            is Code -> withAnnotation(CODE_TAG, "") { withStyle(SpanStyle(fontFamily = codeFamily, fontSize = 0.85.em)) { append(n.literal) } }
+            is Code -> withAnnotation(CODE_TAG, "") { withStyle(SpanStyle(fontFamily = codeFamily, fontSize = 0.85.em)) {
+                val link = if (inLink) null else linkers.filterIsInstance<io.github.mitzacoder.kemiri.features.files.CodeTextLinker>().firstNotNullOfOrNull { it.inlineCode(n.literal) }
+                if (link != null) withLink(link) { append(n.literal) } else append(n.literal)
+            } }
             is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { children(n).forEach { visit(it, inLink) } }
             is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { children(n).forEach { visit(it, inLink) } }
-            is Link -> if(n.destination.startsWith("https://") || n.destination.startsWith("http://")) withLink(LinkAnnotation.Url(n.destination)) { children(n).forEach { visit(it, true) } } else children(n).forEach { visit(it, true) }
+            is Link -> {
+                val link = linkers.filterIsInstance<io.github.mitzacoder.kemiri.features.files.CodeTextLinker>().firstNotNullOfOrNull { it.href(n.destination) }
+                    ?: if (n.destination.startsWith("https://") || n.destination.startsWith("http://")) LinkAnnotation.Url(n.destination) else null
+                if (link != null) withLink(link) { children(n).forEach { visit(it, true) } } else children(n).forEach { visit(it, true) }
+            }
             // CommonMark joins a paragraph's lines, as the web's renderer does; a hard break (two spaces, `\\`) keeps one.
             is SoftLineBreak -> append(if(userMessage) "\n" else " ")
             is HtmlInline -> if(userMessage) append(n.literal)

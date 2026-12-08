@@ -32,8 +32,41 @@ import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FilesScreen(context: ProjectScreenContext, route: Destination.Files, modifier: Modifier, back: () -> Unit) {
+    val commit = route.commit
+    if (commit == null) {
+        ResolvedFilesScreen(context, route, modifier, back)
+        return
+    }
+    val connection by context.backend.client.state.collectAsStateWithLifecycle()
+    var attempt by remember(route) { mutableIntStateOf(0) }
+    val resolved by key(route, attempt, connection.hello, connection.supports("code-sources")) {
+        produceState<ChangesRead<CodeRootRevision>>(ChangesRead.Loading) {
+            if (connection.supports("code-sources")) value = fetchChanges {
+                val root = context.backend.client.request(CodeSourcesResolveRequest(projectId = route.chat.projectId, revision = commit)).source.root
+                require(root is CodeRootRevision && root.commit.startsWith(commit) && root.commit.length in setOf(40, 64)) { "No unique commit matches this ID." }
+                root
+            } else if (connection.hello != null) value = ChangesRead.Failed("Could not find this commit on this backend.")
+        }
+    }
+    when (val read = resolved) {
+        is ChangesRead.Ready -> {
+            val pinned = route.copy(root = read.document, commit = null, diskRoot = null)
+            LaunchedEffect(route, pinned) { context.replaceFiles?.invoke(route, pinned) }
+            ResolvedFilesScreen(context, pinned, modifier, back)
+        }
+        else -> Column(modifier.windowInsetsPadding(WindowInsets.statusBars)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                JarvisIconButton(Lucide.ArrowLeft, "Back", back)
+                Text("Commit · $commit", style = MaterialTheme.typography.titleMedium)
+            }
+            if (read is ChangesRead.Failed) ChangesNotice(read.message) { attempt++ } else ChangesLoading()
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun ResolvedFilesScreen(context: ProjectScreenContext, route: Destination.Files, modifier: Modifier, back: () -> Unit) {
     val client = context.backend.client
     val project = context.route.projectId
     val connection by client.state.collectAsStateWithLifecycle()
@@ -65,7 +98,7 @@ import kotlinx.coroutines.launch
         value = emptySet()
         if (sourcesSupported) (fetchChanges { client.request(CodeSourcesChangedRequest(projectId = project, root = route.root)) } as? ChangesRead.Ready)?.document?.let { value = it.paths.toSet() }
     }
-    val checkout = source?.label ?: choices.firstOrNull { it.root == route.root }?.label ?: route.root.label()
+    val checkout = if (route.root is CodeRootRevision) route.root.label() else source?.label ?: choices.firstOrNull { it.root == route.root }?.label ?: route.root.label()
     var rootMenu by rememberSaveable { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }
     val store = rememberFilePreferences()
@@ -75,7 +108,7 @@ import kotlinx.coroutines.launch
     val path = route.path
     val language = path?.let { changeLanguage(it).ifEmpty { "Plain text" } }
     val markdown = language in setOf("markdown", "md", "mdx")
-    var sourceMode by rememberSaveable(route.root, path, route.line) { mutableStateOf(!markdown || route.line != null) }
+    var sourceMode by rememberSaveable(route.root, path, route.line, route.endLine) { mutableStateOf(!markdown || route.line != null) }
     var tray by rememberSaveable(route.root, path) { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var reveal by remember(route.root, path) { mutableStateOf(false) }
@@ -140,6 +173,8 @@ import kotlinx.coroutines.launch
                     JarvisIconButton(Lucide.MoreHorizontal, "More file actions", { more = true }, enabled = supported)
                     DropdownMenu(more, { more = false }) {
                         if (path != null) {
+                            if (route.line != null) DropdownMenuItem(text = { Text("Copy link") }, enabled = textAvailable && sourceMode,
+                                onClick = { copyFileLink(android, route, path, route.line, route.endLine ?: route.line); more = false })
                             DropdownMenuItem(text = { Text("Wrap lines") }, enabled = textAvailable && sourceMode,
                                 modifier = Modifier.semantics { stateDescription = if (wrap.wraps) "On" else "Off" }, leadingIcon = { Checkbox(wrap.wraps, null) }, onClick = { wrap.toggle(); more = false })
                             DropdownMenuItem(text = { Text("Review comments") }, enabled = textAvailable,
