@@ -1441,8 +1441,11 @@ export class ClientConnection {
 				case "code.sources.resolve":
 				case "code.sources.changed": {
 					if (!this.#features.includes("code-sources")) return this.#unknownRequest(request);
-					if (request.type === "code.sources.list") this.#respond({ type: request.type, id: request.id, ...await listCodeSources(this.#manager, request.projectId) });
-					else if (request.type === "code.sources.resolve") this.#respond({ type: request.type, id: request.id, source: await resolveCodeSource(this.#manager, request.projectId, request.revision) });
+					if (request.type === "code.sources.list") {
+						const catalog = await listCodeSources(this.#manager, request.projectId);
+						const sources = this.#features.includes("code-source-distance") ? catalog.sources : catalog.sources.map(({ distance, ...source }) => source);
+						this.#respond({ type: request.type, id: request.id, ...catalog, sources });
+					} else if (request.type === "code.sources.resolve") this.#respond({ type: request.type, id: request.id, source: await resolveCodeSource(this.#manager, request.projectId, request.revision) });
 					else this.#respond({ type: request.type, id: request.id, ...await changedCodePaths(this.#manager, request.projectId, request.root) });
 					return;
 				}

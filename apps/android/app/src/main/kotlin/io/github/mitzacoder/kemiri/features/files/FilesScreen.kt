@@ -209,6 +209,12 @@ import kotlinx.coroutines.launch
                     }
                 }
             }
+            if (supported && !revision && source?.distance != null) {
+                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp)) {
+                    Text(comparisonSentence(source, factsSupported), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
+                    olderCodeHint(source)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.warning) }
+                }
+            }
             HorizontalDivider(color = Jarvis.colors.border)
         }
     }) { padding ->

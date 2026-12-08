@@ -56,7 +56,23 @@ internal fun counted(count: Long, noun: String) = "$count $noun${if (count == 1L
 internal fun uncommittedSentence(source: CodeSource) = source.uncommitted?.takeIf { it > 0 }?.let { "${counted(it, "file")} not committed" }
 internal fun holdsUnlandedWork(source: CodeSource) = source.landedOnMain == false || (source.uncommitted ?: 0L) > 0L
 
+private fun distanceCount(count: Long, capped: Boolean) = "${if (capped) "over " else ""}${String.format(java.util.Locale.US, "%,d", count)} commit${if (count == 1L) "" else "s"}"
+internal fun behindCount(source: CodeSource) = source.distance?.let { distanceCount(it.behind, it.behindCapped) }
+    ?: source.behind?.let { counted(it, "commit") }
+internal fun olderCodeHint(source: CodeSource): String? = "Code here may be older than main".takeIf {
+    source.root !is CodeRootRevision && (source.distance?.behind ?: 0L) > 50L
+}
+
 internal fun comparisonSentence(source: CodeSource, factsSupported: Boolean): String {
+    source.distance?.let { distance ->
+        if (distance.ahead == 0L && distance.behind == 0L) return "Up to date with main"
+        val landed = source.landedOnMain.takeIf { factsSupported }
+        return listOfNotNull(
+            "Work landed on main".takeIf { landed == true && distance.ahead > 0L },
+            "${distanceCount(distance.ahead, distance.aheadCapped)} ${if (landed == false) "not on main yet" else "ahead"}".takeIf { distance.ahead > 0L },
+            "${behindCount(source)} behind main".takeIf { distance.behind > 0L }
+        ).joinToString(" · ")
+    }
     val ahead = source.ahead
     val behind = source.behind
     val showBehind = source.group in setOf("project", "branch")
@@ -75,7 +91,8 @@ internal fun comparisonSentence(source: CodeSource, factsSupported: Boolean): St
 
 internal fun sourceSentence(source: CodeSource, state: String?, factsSupported: Boolean): String {
     val group = sourceGroup(source, state)
-    if (group == SourceGroup.Working) return "Working" + (source.step?.takeUnless { it == "Working" || it.isBlank() }?.let { " · $it" } ?: "")
+    if (group == SourceGroup.Working) return listOfNotNull("Working", source.step?.takeUnless { it == "Working" || it.isBlank() },
+        source.distance?.let { comparisonSentence(source, factsSupported) }).joinToString(" · ")
     val label = when (state) {
         "done" -> "Task done"
         "dropped" -> "Task dropped"
@@ -143,6 +160,7 @@ internal fun sourceMascotKind(source: CodeSource, state: String?): TaskMascotKin
             Text(source.label, style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium, color = Jarvis.colors.fg)
             Text(sourceSentence(source, state, factsSupported), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
+            olderCodeHint(source)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.warning) }
             if (showEdits) uncommittedSentence(source)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.warning) }
         }
         source.taskId?.let { taskId ->
@@ -199,7 +217,7 @@ internal fun sourceMascotKind(source: CodeSource, state: String?): TaskMascotKin
                 HorizontalDivider(color = Jarvis.colors.border)
                 val checked = source.readAt?.let { runCatching { localizedTimeFormatter().withZone(ZoneId.systemDefault()).format(Instant.parse(it)) }.getOrNull() }
                 for ((label, value) in listOf("Commit" to source.commit, "Compared with main" to checked,
-                    "Behind main" to source.behind?.let { counted(it, "commit") },
+                    "Behind main" to behindCount(source),
                     "Worker" to (source.workerId ?: (source.root as? CodeRootWorkspace)?.workspaceId))) {
                     if (label == "Worker" && value == null) continue
                     Text(label, style = MaterialTheme.typography.labelMedium, color = Jarvis.colors.fgMuted)

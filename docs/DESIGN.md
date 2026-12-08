@@ -4018,8 +4018,12 @@ The `code-sources` capability (also disabled with `project-files`) adds `code.so
 worker record has gone, registered background checkouts, the project folder and Git branches/jj bookmarks. Workspace
 IDs are relative server-managed identifiers, not paths supplied by a client; live worker and task records supply the
 label and current step. Distances count commits on either side of the configured integration ref. Metadata scans use
-six concurrent rows, prioritize running workspaces, share distance counts for equal commits and coalesce in-flight
-requests from multiple clients. The metadata scan has a 12-second deadline.
+six concurrent rows, prioritize running workspaces, then project and coordinator checkouts, share distance counts for equal commits and coalesce in-flight
+requests from multiple clients. The metadata scan has a 12-second deadline. Each `git rev-list --left-right --count`
+comparison has a two-second timeout; successful raw counts cache by repository and both heads (4,096 entries).
+The `code-source-distance` capability adds the optional `distance` object, with ahead and behind counts capped at
+1,000 and separate `aheadCapped` / `behindCapped` markers. Legacy raw `ahead` and `behind` remain exact for old
+clients and the landing calculation. The new object is omitted when the capability is disabled.
 Unknown counts are absent rather than reported as clean. Workspace status is read against the jj parent commit using
 private scratch indexes, without snapshotting or updating the checkout. Git status uses optional locks disabled.
 The `code-sources-facts` capability adds optional `taskState` (the board's derived state kind),
@@ -4112,7 +4116,10 @@ opens the same picker as a bottom sheet. A shared source-presentation helper sup
 sentences to both layouts and the bar. The current-source card holds the title, task chip and state mark, folder
 crumbs, and, when there are edits, an **Include uncommitted edits** switch and **See the N edits** action. The switch
 reads the workspace or its pinned parent while retaining the file path. Details folds the hash, scan time, behind count
-and worker name. Behind counts appear in the visible state line only for the project and branches.
+and worker name. With `code-source-distance`, both distances appear in all source rows and headers, including running workspaces.
+A workspace more than 50 commits behind shows “Code here may be older than main” in the quiet warning color,
+including when an unpinned code link opens that checkout. A capped count says “over 1,000 commits”; zero on both
+sides says “Up to date with main”. Landing remains distinct from raw ancestry: rewritten landed work can be ahead.
 The project, running workers with steps, unfinished landing work and background jobs stay visible; branches and
 old workspaces fold by default. Done, dropped, landed and orphaned non-running workspace copies go to Old workspaces.
 Unlanded or dirty old copies are marked and ordered first. **Ask the coordinator to clean up** opens the project chat
@@ -4426,8 +4433,9 @@ The latter includes done or dropped tasks, taskless copies and clean landed copi
 with known unlanded work or edits, and warns rather than offering deletion. **Ask the coordinator to clean up**
 opens the main chat with an unsent draft asking to preserve that work. The filled search field uses
 the Tasks search style, filters every group and opens matching folded groups; an unmatched commit or change ID
-can be resolved through the backend. Row comparisons
-hide behind-main counts for workspaces, respect `landedOnMain` over raw distance, and report missing comparisons
+can be resolved through the backend. With `code-source-distance`, rows and the header show both capped distances even for workspaces with unknown
+landing. More than 50 behind adds the same quiet older-code hint, including for an unpinned code link.
+Without the capability, row comparisons retain their legacy landing wording and report missing comparisons
 as Not checked yet. On backends without `code-sources-facts`, the board supplies task state. Backends without
 `code-sources` use the same card and rows with the available checkout choices. Folder listings mark changed
 paths relative to integration and begin with an up-one-folder row except at the root. The backend remains

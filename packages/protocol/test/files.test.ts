@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { fileMessageText, splitFileMessage, fileSizeLabel, PROTOCOL_VERSION, LEGACY_HARNESS_FEATURES, type ChatFile } from '../src/index.ts';
+import { fileMessageText, splitFileMessage, fileSizeLabel, PROTOCOL_VERSION, HARNESS_FEATURES, LEGACY_HARNESS_FEATURES, CodeSourceSchema, CODE_SOURCE_DISTANCE_CAP, type ChatFile } from '../src/index.ts';
 import { ConversationSubmitRequestSchema } from '../src/conversation.ts';
 import { Value } from 'typebox/value';
 const file: ChatFile = { id: 'a'.repeat(32), name: 'notes.md', size: 16, mimeType: 'text/markdown', path: '/example/data/attachments/notes.md', url: `/attachments/project/1/${'a'.repeat(32)}` };
@@ -24,4 +24,15 @@ test('old clients see ordinary readable text and new clients recover safe downlo
 	}
 	for (const raw of ['ordinary text', '\n[aiki-files-v2]\nunknown', '\n[aiki-files-v1]\nnot json\n[/aiki-files-v1]']) expect(splitFileMessage(raw)).toEqual({ text: raw, files: [] });
 	expect(fileSizeLabel(1024)).toBe('1.0 KB'); expect(fileSizeLabel(1024 * 1024)).toBe('1.0 MB');
+});
+
+test('code source distance is additive, capped and excluded from legacy features', () => {
+ const legacy = { root: { kind: 'thread', threadId: 'sample' }, label: 'Sample', group: 'background', ahead: 1, behind: 8045 };
+ const distance = { ahead: 1, behind: CODE_SOURCE_DISTANCE_CAP, aheadCapped: false, behindCapped: true };
+ expect(Value.Check(CodeSourceSchema, legacy)).toBe(true);
+ expect(Value.Check(CodeSourceSchema, { ...legacy, distance })).toBe(true);
+ expect(Value.Check(CodeSourceSchema, { ...legacy, distance: { ...distance, behind: CODE_SOURCE_DISTANCE_CAP + 1 } })).toBe(false);
+ expect(Value.Check(CodeSourceSchema, { ...legacy, distance: { ...distance, ahead: -1 } })).toBe(false);
+ expect(HARNESS_FEATURES).toContain('code-source-distance');
+ expect(LEGACY_HARNESS_FEATURES).not.toContain('code-source-distance');
 });

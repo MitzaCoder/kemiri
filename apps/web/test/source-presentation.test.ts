@@ -19,12 +19,23 @@ describe('Files source presentation', () => {
   expect(editActionLabel(1)).toBe('See the 1 edit');
   expect(editActionLabel(3)).toBe('See the 3 edits');
  });
- test('only project and branch state lines show how far behind main they are', () => {
+ test('legacy source facts keep their comparison wording', () => {
   expect(sourcePresentation(workspace({ group: 'project', ahead: 0 }), true).sentence).toBe('In review · 18 commits behind main');
   expect(sourcePresentation({ root: { kind: 'revision', commit: 'a'.repeat(40) }, label: 'main', group: 'branch', ahead: 0, behind: 0 }, true).sentence).toBe('Same as main');
   expect(sourcePresentation(workspace({ ahead: 1, landedOnMain: true }), true).sentence).toBe('In review · Landed on main');
   expect(sourcePresentation(workspace({ group: 'background', taskId: undefined, taskState: undefined, ahead: 0, behind: 0, landedOnMain: true }), true).sentence).toBe('Background job · Same as main');
   expect(sourcePresentation(workspace({ landedOnMain: undefined }), true).sentence).toBe('In review · Not checked yet');
+ });
+ test('capped distances appear for every checkout even when landing is unknown or work is running', () => {
+  const distance = { ahead: 1, behind: 1000, aheadCapped: false, behindCapped: true };
+  const stale = workspace({ distance, landedOnMain: false });
+  expect(sourcePresentation(stale, true)).toMatchObject({ sentence: 'In review · 1 commit not on main yet · over 1,000 commits behind main', olderCodeHint: 'Code here may be older than main' });
+  expect(sourcePresentation({ ...stale, landedOnMain: undefined }, true).sentence).toContain('1 commit ahead · over 1,000 commits behind main');
+  expect(sourcePresentation({ ...stale, landedOnMain: true }, true).sentence).toContain('Work landed on main · 1 commit ahead · over 1,000 commits behind main');
+  expect(sourcePresentation({ ...stale, group: 'working', step: 'Running checks' }, true).sentence).toContain('Running checks · 1 commit not on main yet · over 1,000 commits behind main');
+  expect(sourcePresentation({ ...stale, distance: { ...distance, behind: 50, behindCapped: false } }, true).olderCodeHint).toBeUndefined();
+  expect(sourcePresentation({ ...stale, root: {kind: 'revision', commit: 'a'.repeat(40)} }, true).olderCodeHint).toBeUndefined();
+  expect(sourcePresentation({ ...stale, distance: { ahead: 0, behind: 0, aheadCapped: false, behindCapped: false } }, true).sentence).toContain('Up to date with main');
  });
  test('active, pending, old, branch and project groups do not hide unknown or unlanded copies', () => {
   const rows = [

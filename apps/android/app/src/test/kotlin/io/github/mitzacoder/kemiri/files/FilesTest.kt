@@ -118,6 +118,20 @@ class FilesTest {
         assertEquals("19 commits behind main", comparisonSentence(source.copy(group = "project", ahead = 0), true))
     }
 
+    @Test fun `capped source distance is separate from landing and warns on stale checkouts`() {
+        val distance = CodeSourceDistance(1, 1000, false, true)
+        val source = CodeSource(CodeRootThread(threadId = "sample"), "Sample", "background", distance = distance, landedOnMain = false)
+        assertEquals("1 commit not on main yet · over 1,000 commits behind main", comparisonSentence(source, true))
+        assertEquals("1 commit ahead · over 1,000 commits behind main", comparisonSentence(source.copy(landedOnMain = null), true))
+        assertEquals("Work landed on main · 1 commit ahead · over 1,000 commits behind main", comparisonSentence(source.copy(landedOnMain = true), true))
+        assertEquals("Working · Check · 1 commit not on main yet · over 1,000 commits behind main", sourceSentence(source.copy(group = "working", step = "Check"), null, true))
+        assertEquals("Code here may be older than main", olderCodeHint(source))
+        assertNull(olderCodeHint(source.copy(distance = distance.copy(behind = 50, behindCapped = false))))
+        assertNull(olderCodeHint(source.copy(root = CodeRootRevision(commit = "a".repeat(40)))))
+        assertEquals("Up to date with main", comparisonSentence(source.copy(distance = CodeSourceDistance(0, 0, false, false)), true))
+        assertNull(olderCodeHint(source.copy(distance = null)))
+    }
+
     @Test fun `search keys ignore blank input and keep delayed results scoped to checkout and query`() {
         assertNull(fileSearchKey(project, "   "))
         assertEquals(FileSearchRequestKey(project, "bread"), fileSearchKey(project, " bread "))

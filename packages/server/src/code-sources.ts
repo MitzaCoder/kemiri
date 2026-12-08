@@ -1,4 +1,4 @@
-import type { CodeRoot, CodeSource, CodeSourcesListResponse } from "@kemiri/protocol";
+import { CODE_SOURCE_DISTANCE_CAP, type CodeRoot, type CodeSource, type CodeSourcesListResponse } from "@kemiri/protocol";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { resolveCodeRoot } from "./code-root.ts";
@@ -146,6 +146,28 @@ async function dirtyChangeTime(root: string, paths: string[], signal: AbortSigna
 }
 
 const commitTimes = new Map<string, string>();
+const distanceByHeads = new Map<string, { ahead: number; behind: number }>();
+const DISTANCE_TIMEOUT_MS = 2000;
+
+/** Cache only completed counts; a timed-out walk may succeed on a later refresh. */
+export async function codeSourceDistance(path: string, gitDir: string, main: string, commit: string, deadline: AbortSignal) {
+ const key = `${gitDir}\0${main}\0${commit}`;
+ let counts = distanceByHeads.get(key);
+ if (!counts) {
+  const git = worktreeGit(path, gitDir, undefined, AbortSignal.any([deadline, AbortSignal.timeout(DISTANCE_TIMEOUT_MS)]));
+  const output = await text(git, ["rev-list", "--left-right", "--count", `${main}...${commit}`]).catch(() => "");
+  if (!/^\d+\s+\d+$/.test(output)) return;
+  const [behind, ahead] = output.split(/\s+/).map(Number) as [number, number];
+  if (!Number.isSafeInteger(ahead) || !Number.isSafeInteger(behind)) return;
+  counts = { ahead, behind };
+  distanceByHeads.set(key, counts);
+  if (distanceByHeads.size > 4096) distanceByHeads.delete(distanceByHeads.keys().next().value!);
+ }
+ return { ...counts, distance: {
+  ahead: Math.min(counts.ahead, CODE_SOURCE_DISTANCE_CAP), behind: Math.min(counts.behind, CODE_SOURCE_DISTANCE_CAP),
+  aheadCapped: counts.ahead > CODE_SOURCE_DISTANCE_CAP, behindCapped: counts.behind > CODE_SOURCE_DISTANCE_CAP,
+ } };
+}
 function sortedSources(sources: CodeSource[]) {
  const groups = [...new Set(sources.map(source => source.group))];
  return sources.sort((a, b) => groups.indexOf(a.group) - groups.indexOf(b.group) || (b.lastUsedAt ?? "").localeCompare(a.lastUsedAt ?? ""));
@@ -217,21 +239,18 @@ async function collectCodeSources(manager: ProjectManager, projectId: string): P
   if (commitTimes.size > 4096) commitTimes.delete(commitTimes.keys().next().value!);
   return time;
  };
- const counts = new Map<string, Promise<{ ahead: number; behind: number } | undefined>>();
+ const counts = new Map<string, ReturnType<typeof codeSourceDistance>>();
  const distance = (commit: string) => {
   if (!main) return Promise.resolve(undefined);
   let result = counts.get(commit);
   if (!result) {
-   result = text(scanGit, ["rev-list", "--left-right", "--count", `${main}...${commit}`]).then(value => {
-    const [behind, ahead] = value.split(/\s+/).map(Number);
-    return Number.isSafeInteger(ahead) && Number.isSafeInteger(behind) ? { ahead: ahead!, behind: behind! } : undefined;
-   }, () => undefined);
+   result = codeSourceDistance(project.path, gitDir!, main, commit, deadline);
    counts.set(commit, result);
   }
   return result;
  };
  // Surface the work that is happening now before measuring older checkouts.
- const priority = (source: CodeSource) => source.group === "working" ? 0 : source.group === "project" ? 1 : source.group === "branch" ? 2 : 3;
+ const priority = (source: CodeSource) => source.group === "working" ? 0 : source.group === "project" ? 1 : source.group === "background" ? 2 : source.group === "branch" ? 4 : 3;
  const scanOrder = [...sources].sort((a, b) => priority(a) - priority(b));
  let next = 0;
  await Promise.all(Array.from({ length: 6 }, async () => {

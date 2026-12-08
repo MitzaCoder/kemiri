@@ -20,7 +20,11 @@ const stateWords: Record<TaskKind, string> = {
 function taskKind(row: CodeSource, factsSupported: boolean, task?: SourceTask): TaskKind | undefined {
  return (factsSupported ? row.taskState : undefined) ?? task?.state?.kind ?? (task ? statusKinds[task.status] : undefined);
 }
-function commitCount(count: number) { return `${count} commit${count === 1 ? '' : 's'}`; }
+function commitCount(count: number, capped = false) { return `${capped ? 'over ' : ''}${count.toLocaleString('en-US')} commit${count === 1 ? '' : 's'}`; }
+export function behindCount(row: CodeSource | undefined) {
+ return row?.distance ? commitCount(row.distance.behind, row.distance.behindCapped) : row?.behind === undefined ? 'Not checked yet' : commitCount(row.behind);
+}
+export const OLDER_CODE_HINT = 'Code here may be older than main';
 export function uncommittedSentence(count: number) { return `${count} file${count === 1 ? '' : 's'} not committed`; }
 export function editActionLabel(count: number) { return `See the ${count} edit${count === 1 ? '' : 's'}`; }
 
@@ -30,6 +34,14 @@ function landing(row: CodeSource, factsSupported: boolean): boolean | undefined 
 }
 function commitSentence(row: CodeSource, factsSupported: boolean) {
  const landed = landing(row, factsSupported);
+ if (row.distance) {
+  const { ahead, behind, aheadCapped } = row.distance;
+  if (!ahead && !behind) return 'Up to date with main';
+  const parts = [landed === true && ahead > 0 ? 'Work landed on main' : '',
+   ahead > 0 ? `${commitCount(ahead, aheadCapped)} ${landed === false ? 'not on main yet' : 'ahead'}` : '',
+   behind > 0 ? `${behindCount(row)} behind main` : ''];
+  return parts.filter(Boolean).join(' · ');
+ }
  if (row.group === 'project' || row.group === 'branch') {
   if (row.ahead === undefined || row.behind === undefined) return 'Not checked yet';
   const parts = [row.ahead > 0 ? `${commitCount(row.ahead)} not on main yet` : '', row.behind > 0 ? `${commitCount(row.behind)} behind main` : ''].filter(Boolean);
@@ -40,16 +52,17 @@ function commitSentence(row: CodeSource, factsSupported: boolean) {
  return 'Not checked yet';
 }
 export function sourcePresentation(row: CodeSource | undefined, factsSupported: boolean, task?: SourceTask, includeEdits = true) {
- if (!row) return { title: '', sentence: 'Not checked yet', dirty: undefined, mascot: undefined, group: 'project' as SourceGroup, unlanded: false };
+ if (!row) return { title: '', sentence: 'Not checked yet', dirty: undefined, mascot: undefined, group: 'project' as SourceGroup, unlanded: false, olderCodeHint: undefined };
  const kind = taskKind(row, factsSupported, task);
  const landed = landing(row, factsSupported);
  const group: SourceGroup = row.group === 'project' || row.group === 'branch' || row.group === 'background' || row.group === 'working' ? row.group
   : !row.taskId || kind === 'done' || kind === 'dropped' || landed === true || (!factsSupported && !task) ? 'leftover' : 'finished';
  const status = task?.state?.group === 'later' ? 'Later' : kind ? stateWords[kind] : row.group === 'working' ? 'Working' : row.group === 'background' ? 'Background job' : group === 'leftover' && !row.taskId ? 'No task' : undefined;
- const commit = row.group === 'working' && row.step ? row.step : commitSentence(row, factsSupported);
+ const commit = row.group === 'working' && row.step ? [row.step, row.distance && commitSentence(row, factsSupported)].filter(Boolean).join(' · ') : commitSentence(row, factsSupported);
+ const olderCodeHint = row.root.kind !== 'revision' && (row.distance?.behind ?? 0) > 50 ? OLDER_CODE_HINT : undefined;
  const sentence = [status, commit].filter(Boolean).join(' · ');
  const mascot: TaskMascotKind | undefined = kind && task?.state?.group !== 'later' && !task?.archived && !taskMascots[kind].quietRow ? kind : undefined;
- return { title: task?.title ?? row.label, sentence, dirty: includeEdits && row.uncommitted ? uncommittedSentence(row.uncommitted) : undefined, mascot, group, unlanded: landed === false };
+ return { title: task?.title ?? row.label, sentence, dirty: includeEdits && row.uncommitted ? uncommittedSentence(row.uncommitted) : undefined, mascot, group, unlanded: landed === false, olderCodeHint };
 }
 
 export function groupedSources(sources: readonly CodeSource[], factsSupported: boolean, tasks: readonly SourceTask[], query: string) {

@@ -512,7 +512,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			(feature !== "pull-diffs" || (options.features ?? HARNESS_FEATURES).includes("pull-requests")) &&
 			(feature !== "files-quick-open" || (projectFiles !== undefined && (options.features ?? HARNESS_FEATURES).includes("project-files"))) &&
 			(feature !== "tour-reanchor" || (projectFiles !== undefined && ["project-files", "code-sources", "artifacts"].every(required => (options.features ?? HARNESS_FEATURES).includes(required)))) &&
-			(feature !== "code-sources-facts" || (projectFiles !== undefined && ["project-files", "code-sources"].every(required => (options.features ?? HARNESS_FEATURES).includes(required)))) &&
+			((feature !== "code-sources-facts" && feature !== "code-source-distance") || (projectFiles !== undefined && ["project-files", "code-sources"].every(required => (options.features ?? HARNESS_FEATURES).includes(required)))) &&
 			(feature !== "code-sources" || (projectFiles !== undefined && (options.features ?? HARNESS_FEATURES).includes("project-files"))) &&
 			(feature !== "project-files-write" || (projectFiles !== undefined && (options.features ?? HARNESS_FEATURES).includes("project-files"))) &&
 			(feature !== "task-change-sets" || (options.features ?? HARNESS_FEATURES).includes("project-changes")) &&

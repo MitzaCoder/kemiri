@@ -17,7 +17,7 @@
  import TaskStateMascot from '#lib/components/TaskStateMascot.svelte';
  import { codeRootKey } from '#lib/code/file-location.js';
  import { sourceListNotice } from '#lib/code/source-picker.js';
- import { commitSearch, editActionLabel, groupedSources, sourcePresentation, uncommittedSentence, type SourceTask } from '#lib/code/source-presentation.js';
+ import { behindCount, commitSearch, editActionLabel, groupedSources, sourcePresentation, uncommittedSentence, type SourceTask } from '#lib/code/source-presentation.js';
  import { withTask } from '#lib/tasks.js';
  import { projectHref, workerHref } from '#lib/backends.js';
  let { root, source, catalog, loading, problem, refresh, client, projectId, backendId, onpick, onworking, oncleanup, factsSupported = false, canResolve = true, tasks = [], compact = false, open = $bindable(false), details }: {
@@ -71,7 +71,7 @@
  </TaskStateMascot></span>
 {/snippet}
 {#snippet stateLine(presentation: ReturnType<typeof sourcePresentation>)}
- <span class="state-line" class:old-warning={presentation.group === 'leftover' && presentation.unlanded}>{presentation.sentence}{#if presentation.dirty}<span class="dirty">{' · '}{presentation.dirty}</span>{/if}</span>
+ <span class="state-line" class:old-warning={presentation.group === 'leftover' && presentation.unlanded}>{presentation.sentence}{#if presentation.dirty}<span class="dirty">{' · '}{presentation.dirty}</span>{/if}{#if presentation.olderCodeHint}<span class="older-code-hint">{presentation.olderCodeHint}</span>{/if}</span>
 {/snippet}
 {#snippet editLink()}
  {#if seeEdits}<button class="text-action" onclick={showEdits}>{editCount ? editActionLabel(editCount) : 'See uncommitted edits'}</button>{/if}
@@ -103,7 +103,7 @@
      </div>{/if}
     </div>
     <details class="current-details"><summary>Details <ChevronDown size={14}/></summary>
-     <dl><dt>Commit</dt><dd><code>{root.kind === 'revision' ? root.commit : source?.commit ?? 'Not checked yet'}</code></dd><dt>Compared with main</dt><dd>{dateLabel(source?.readAt)}</dd><dt>Behind main</dt><dd>{source?.behind === undefined ? 'Not checked yet' : `${source.behind} commit${source.behind === 1 ? '' : 's'}`}</dd>{#if source?.workerId}<dt>Worker</dt><dd>{source.workerId}</dd>{/if}</dl>
+     <dl><dt>Commit</dt><dd><code>{root.kind === 'revision' ? root.commit : source?.commit ?? 'Not checked yet'}</code></dd><dt>Compared with main</dt><dd>{dateLabel(source?.readAt)}</dd><dt>Behind main</dt><dd>{behindCount(source)}</dd>{#if source?.workerId}<dt>Worker</dt><dd>{source.workerId}</dd>{/if}</dl>
     </details>
    </section>
    <form class="search-form" onsubmit={resolveRevision}>
@@ -179,6 +179,7 @@
  .source-mark { color:var(--chat-fg-muted); flex:none; display:grid; place-items:center; min-width:24px; }
  .source-name { flex:1; min-width:0; display:grid; gap:3px; } .row-title { display:flex; align-items:center; flex-wrap:wrap; gap:5px 7px; font-size:14px; font-weight:500; color:var(--chat-fg); overflow-wrap:anywhere; }
  .row-title > span:first-child { min-width:0; } .source-row :global(.selected-check) { color:var(--accent-2); flex:none; }
+ .older-code-hint { display:block; color:var(--chat-warning); margin-top:2px; }
  .dirty,.old-warning { color:var(--chat-warning); }
  .source-fold { border-top:1px solid var(--chat-border); margin-top:8px; padding-top:2px; } .source-fold summary { padding:9px 8px; min-height:44px; }
  .source-fold summary .group-label { padding:0; } .source-fold summary small { display:block; margin-top:3px; } .source-fold[open] summary :global(svg) { transform:rotate(90deg); }

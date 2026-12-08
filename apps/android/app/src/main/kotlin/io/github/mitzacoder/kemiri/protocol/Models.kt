@@ -5402,11 +5402,20 @@ data class CodeSource(
     val `commit`: String? = null,
     val `ahead`: Long? = null,
     val `behind`: Long? = null,
+    val `distance`: CodeSourceDistance? = null,
     val `uncommitted`: Long? = null,
     val `readAt`: String? = null,
     val `taskState`: String? = null,
     val `landedOnMain`: Boolean? = null,
     val `lastUsedAt`: String? = null
+)
+
+@Serializable
+data class CodeSourceDistance(
+    val `ahead`: Long,
+    val `behind`: Long,
+    val `aheadCapped`: Boolean,
+    val `behindCapped`: Boolean
 )
 
 @Serializable

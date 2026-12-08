@@ -188,7 +188,7 @@
 	const fileTitle = $derived(locationPath.split('/').at(-1) || projectName);
 	const sourceName = $derived(source?.label ?? choices.find(choice => codeRootKey(choice.root) === rootKey)?.label ?? rootKey);
 	const sourceSummary = $derived(sourcePresentation(source, sourceFactsSupported, sourceTasks.find(task => task.id === source?.taskId), root.kind !== 'revision'));
-	const subtitle = $derived(root.kind === 'revision' ? `Pinned · ${root.commit.slice(0, 12)}` : `${source?.taskId ? `${source.taskId} · ` : ''}${sourceSummary.title || sourceName} · ${sourceSummary.sentence}${sourceSummary.dirty ? ` · ${sourceSummary.dirty}` : ''}`);
+	const subtitle = $derived(root.kind === 'revision' ? `Pinned · ${root.commit.slice(0, 12)}` : `${source?.taskId ? `${source.taskId} · ` : ''}${sourceSummary.title || sourceName}${source?.distance ? '' : ` · ${sourceSummary.sentence}`}${sourceSummary.dirty ? ` · ${sourceSummary.dirty}` : ''}`);
 	const markdownAction = $derived(!edit && preview?.kind === 'text' ? phoneActions.find(action => action.label === 'Show preview' || action.label === 'Show source') : undefined);
 	const headerActions = $derived<CodeViewAction[]>([
 		...(!edit && preview?.kind === 'text' ? phoneActions.filter(action => action !== markdownAction) : []),
@@ -304,6 +304,9 @@
 			<h2 class="min-w-0 flex-1 truncate text-sm font-semibold">{projectName}</h2>
 		</header>{/if}
 		<CodeSourcePicker compact={phone.current} bind:open={detailsOpen} details={locationDetails} {root} {source} {catalog} loading={sourceLoading} problem={sourceError} refresh={refreshSources} {client} {projectId} {backendId} onpick={onSource} {onworking} {oncleanup} factsSupported={sourceFactsSupported} tasks={sourceTasks} canResolve={sourcesEnabled} />
+        {#if phone.current && source?.distance && root.kind !== 'revision'}
+            <div class="phone-source-comparison">{sourceSummary.sentence}{#if sourceSummary.olderCodeHint}<span>{sourceSummary.olderCodeHint}</span>{/if}</div>
+        {/if}
 		<p class="sr-only">Browse this checkout without changing it. Control or Command P finds a file.</p>
 		<div class="files-body">
 			{#if tour && tourPosition && onTourStep}<aside class="tour-rail"><TourSteps {tour} position={tourPosition} onstep={onTourStep} comparison={tourComparison} /></aside>
@@ -393,6 +396,8 @@
 	</section>
 
 <style>
+ .phone-source-comparison { flex:none; padding:4px 12px 6px; border-bottom:1px solid var(--chat-border); color:var(--chat-fg-muted); background:var(--chat-surface); font-size:12px; line-height:1.4; }
+ .phone-source-comparison span { display:block; color:var(--chat-warning); }
 	.detail-path{display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:13px;color:var(--chat-fg-muted)}
 	.detail-path button{text-decoration:underline;color:var(--accent-2);padding:4px 0}
 	@media(max-width:640px){.detail-path button{min-height:36px}}

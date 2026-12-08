@@ -7,6 +7,7 @@ export const MAX_FILE_PATH_BYTES = 4096;
 export const MAX_FILE_BYTES = 1024 * 1024;
 export const MAX_FILE_LIST_ENTRIES = 1000;
 export const MAX_FILE_SEARCH_RESULTS = 50;
+export const CODE_SOURCE_DISTANCE_CAP = 1000;
 
 export const CodeRootSchema = Type.Union([
 	Type.Object({ kind: Type.Literal("project") }),
@@ -106,6 +107,11 @@ export const CodeSourceSchema = Type.Object({
  taskId: Type.Optional(Type.String()), workerId: Type.Optional(Type.String()), threadId: Type.Optional(Type.String()),
  step: Type.Optional(Type.String()), commit: Type.Optional(Type.String()),
  ahead: Type.Optional(Type.Integer({ minimum: 0 })), behind: Type.Optional(Type.Integer({ minimum: 0 })),
+ // Older clients continue to receive exact raw ahead/behind counts above.
+ distance: Type.Optional(Type.Object({
+  ahead: Type.Integer({ minimum: 0, maximum: CODE_SOURCE_DISTANCE_CAP }), behind: Type.Integer({ minimum: 0, maximum: CODE_SOURCE_DISTANCE_CAP }),
+  aheadCapped: Type.Boolean(), behindCapped: Type.Boolean(),
+ })),
  uncommitted: Type.Optional(Type.Integer({ minimum: 0 })), readAt: Type.Optional(Type.String()),
  taskState: Type.Optional(BoardTaskStateKindSchema),
  landedOnMain: Type.Optional(Type.Boolean({ description: "Committed work is represented on the configured integration ref, independent of uncommitted edits." })),
