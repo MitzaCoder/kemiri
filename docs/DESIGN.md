@@ -6197,7 +6197,9 @@ GitHub. This is a changed-file pre-read, not a full repository agent checkout or
 The negotiated `pull-review-notes` response advertises `helpSupported` for newer clients. Ask opens a private
 chat beside the web diff or in a phone sheet. Explain hunk selects its before/after line ranges and sends a
 question explicitly. The chat sends up to eight previous question/answer pairs from the same head, and uses the
-first worker model with the same one-tool restricted loop as pre-read. The answer's line citations must match
+first worker model with the same one-tool restricted loop as pre-read. Ask accepts the shared `codeAnchors` array. Every chip must name a readable changed file in the same pull
+request; supplied ranges, hashes and quotes are checked against its pinned blob before model admission.
+The answer's line citations must match
 exact lines actually read. A user can save a cited comment through the existing revision-checked draft save;
 answers never enter drafts automatically, and the chat has no submit tool. Earlier-head answers stay marked and
 cannot be drafted against the new version. The chat lasts for the open review screen.

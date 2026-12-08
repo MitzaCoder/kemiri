@@ -3786,6 +3786,7 @@ data class PullReviewNotesRequest(
     val `action`: String,
     val `noteId`: String? = null,
     val `question`: String? = null,
+    val `codeAnchors`: List<CodeContextAnchor>? = null,
     val `history`: List<PullReviewNotesRequestHistoryItem>? = null
 )
 

@@ -196,7 +196,9 @@ test("explicit pre-read, ask and follow-up use restricted model reads and keep d
   const refused=await client.request({...target,action:"run-tests"});expect(refused).toMatchObject({testCheck:{state:"Refused",reason:expect.stringContaining("No pull request code was run")}});expect(setup.faux.state.callCount).toBe(callsBeforeAsk);
   const question="Explain the menu change";
   setup.faux.setResponses([(context)=>{expect(context.messages.find(message=>message.role==="system")?.toolsAdded?.map(tool=>tool.name)).toEqual(["read_changed_file"]);return fauxAssistantMessage([fauxToolCall("read_changed_file",{path:"menu.ts"}),fauxToolCall("read_changed_file",{path:"base.txt"})],{stopReason:"toolUse"});},context=>{expect(context.messages.filter(m=>m.role==="toolResult").map(m=>m.isError)).toEqual([false,true]);return fauxAssistantMessage(JSON.stringify({answer:"The menu includes cake.",citations:[report.notes[0]]}));}]);
-  const asked=await client.request({...target,action:"ask",question});if(asked.type!=="pull-review.notes")throw Error(JSON.stringify(asked));expect(asked.answer).toMatchObject({question,answer:"The menu includes cake.",citations:[{path:"menu.ts",line:1,quote:report.notes[0]!.quote}]});
+  const chip={path:"menu.ts",source,side:"after" as const,startLine:1,endLine:1,quotedText:report.notes[0]!.quote};
+  for(const bad of [{...chip,quotedText:"not the pinned code"},{...chip,path:"base.txt"},{...chip,source:{kind:"project" as const}}]) expect((await client.request({...target,action:"ask",question,codeAnchors:[bad]})).type).toBe("error");
+  const asked=await client.request({...target,action:"ask",question,codeAnchors:[chip]});if(asked.type!=="pull-review.notes")throw Error(JSON.stringify(asked));expect(asked.answer).toMatchObject({question,answer:"The menu includes cake.",citations:[{path:"menu.ts",line:1,quote:report.notes[0]!.quote}]});
   const citation=asked.answer!.citations[0]!;
   const currentDraft=await client.request({...target,type:"pull-review.draft"});if(currentDraft.type!=="pull-review.draft")throw Error("No draft");
   expect(currentDraft.state.draft.items).toHaveLength(1); // answer is never auto-accepted

@@ -2,6 +2,8 @@ import { Type, type Static } from "typebox";
 import { ProjectIdSchema, RequestIdSchema } from "./common.ts";
 import { ChangeCommitSchema, ChangedFileSchema, ChangeFileSideSchema, MAX_CHANGE_FILES } from "./project-changes.ts";
 
+import { CodeContextAnchorsSchema } from "./code-links.ts";
+
 const Hash = Type.String({ pattern: "^[0-9a-f]{40}$" });
 export const PullReviewSourceSchema = Type.Object({ kind: Type.Literal("pull"), ref: Type.String({ minLength: 1 }) });
 export type PullReviewSource = Static<typeof PullReviewSourceSchema>;
@@ -74,6 +76,7 @@ export type PullFollowUp = Static<typeof PullFollowUpSchema>;
 export const PullReviewNotesRequestSchema = Type.Object({ type: Type.Literal("pull-review.notes"), ...versionTarget,
  action: Type.Union([Type.Literal("get"), Type.Literal("start"), Type.Literal("accept"), Type.Literal("dismiss"), Type.Literal("ask"), Type.Literal("follow-up"), Type.Literal("run-tests")]), noteId: Type.Optional(Type.String()),
  question: Type.Optional(Type.String({minLength:1,maxLength:4000})),
+ codeAnchors: Type.Optional(CodeContextAnchorsSchema),
  history: Type.Optional(Type.Array(Type.Object({question:Type.String({maxLength:4000}),answer:Type.String({maxLength:16000})}),{maxItems:8})) });
 export type PullReviewNotesRequest = Static<typeof PullReviewNotesRequestSchema>;
 export const PullReviewNotesResponseSchema = Type.Object({ type: Type.Literal("pull-review.notes"), id: RequestIdSchema,

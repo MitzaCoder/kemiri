@@ -4,7 +4,7 @@ import type { Models } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import type { PullAgentRead, PullAgentNote, PullFollowUp, PullReviewAnswer, PullReviewNotesRequest, PullReviewSnapshot, WorkerModel } from "@kemiri/protocol";
-import { PullAgentRiskSchema, PullAgentNoteSchema } from "@kemiri/protocol";
+import { codeContextError, PullAgentRiskSchema, PullAgentNoteSchema } from "@kemiri/protocol";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import { runMemoryAgent } from "./memory-agent.ts";
 import { ServerError } from "./errors.ts";
@@ -126,7 +126,19 @@ export class PullReviewNotesService {
  }
  async #ask(input:PullReviewNotesRequest,review:PullReviewSnapshot,model:WorkerModel):Promise<PullReviewAnswer>{
   const {files,readFiles,run}=this.#readSession(input,review,model);
-  const report=await run("Answer the question using the read tool. Return only JSON {answer: string, citations: [{path, side: 'before' or 'after', line: positive integer, quote: exact line without newline, comment: suggested draft text}]}. Cite only lines actually read. If no relevant line exists, return an empty citations array. State limitations.",{title:review.title,files,question:input.question,history:input.history??[]});
+  const anchors = input.codeAnchors ?? [];
+  const invalid = codeContextError(anchors);
+  if (invalid) throw new ServerError("bad_request", invalid);
+  for (const anchor of anchors) {
+   if (anchor.source.kind !== "pull" || anchor.source.ref !== input.source.ref || !files.some(file => file.path === anchor.path) || anchor.side === "file") throw new ServerError("bad_request", "Code chips must name readable files in this pull request.");
+   if (anchor.startLine !== undefined || anchor.contentHash !== undefined) {
+    const file = await this.options.reviews.file({...input,type:"pull-review.file",path:anchor.path,mode:"all",reveal:false});
+    const side = anchor.side === "before" ? file.before : file.after;
+    const lines = side?.text.split(/\r\n|\n|\r/);
+    if (!lines || file.sensitive || (anchor.contentHash && anchor.contentHash !== side?.hash) || (anchor.endLine !== undefined && anchor.endLine > lines.length) || (anchor.quotedText !== undefined && lines.slice(anchor.startLine!-1,anchor.endLine).join("\n") !== anchor.quotedText)) throw new ServerError("bad_request", "Code chip no longer matches the pinned pull request.");
+   }
+  }
+  const report=await run("Answer the question using the read tool. Return only JSON {answer: string, citations: [{path, side: 'before' or 'after', line: positive integer, quote: exact line without newline, comment: suggested draft text}]}. Cite only lines actually read. If no relevant line exists, return an empty citations array. State limitations.",{title:review.title,files,question:input.question,codeAnchors:anchors,history:input.history??[]});
   if(!Value.Check(AnswerSchema,report))throw new ServerError("bad_request","The model returned an invalid answer.");
   return {question:input.question!,answer:report.answer,version:review.version,citations:report.citations.map(note=>this.#verifiedNote(note,readFiles))};
  }
