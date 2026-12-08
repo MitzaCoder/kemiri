@@ -78,7 +78,7 @@ internal fun citationDestination(chat: Destination.Chat, reference: CodeReferenc
     val root = when(val source = anchor.source) {
         is CodeContextSourceWorking -> return Destination.WorkingChanges(chat,source.root,"Uncommitted changes",diff = diff)
         is CodeContextSourceCommit -> return Destination.Changes(chat,source.commit,"Commit",commitHash=source.commit,diff=diff)
-        is CodeContextSourcePart -> return Destination.Changes(chat,source.partId,"Task ${source.partId}",requestId=source.taskId,diff=diff)
+        is CodeContextSourcePart -> return Destination.Changes(chat,source.partId,"Task ${source.partId}",requestId=source.taskId,diff=diff.copy(versions=source.versions,commitHash=source.commitHash))
         is CodeContextSourcePull -> return Destination.PullReview(chat,source.ref)
         is CodeContextSourceWorker -> CodeRootWorker(workerId=source.workerId)
         is CodeContextSourceThread -> CodeRootThread(threadId=source.threadId)

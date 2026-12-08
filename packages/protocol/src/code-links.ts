@@ -1,6 +1,7 @@
 import { type Static, Type } from 'typebox';
 import type { InputContent } from './common.ts';
 import { CodeRootSchema, type CodeRoot } from './project-files.ts';
+import { ChangeVersionPairSchema } from './project-changes.ts';
 
 /** One-based inclusive lines. A commit suffix is a Git object ID or an unambiguous hex prefix, never a ref expression. */
 export type CodeReference = { path: string; line: number; endLine?: number; commit?: string };
@@ -63,7 +64,7 @@ export const CodeContextSourceSchema = Type.Union([
  CodeRootSchema,
  Type.Object({ kind: Type.Literal('working'), root: CodeRootSchema }),
  Type.Object({ kind: Type.Literal('commit'), commit: Type.String({ pattern: '^(?:[a-f0-9]{40}|[a-f0-9]{64})$' }) }),
- Type.Object({ kind: Type.Literal('part'), taskId: Type.String({ minLength: 1, maxLength: 128 }), partId: Type.String({ minLength: 1, maxLength: 128 }) }),
+ Type.Object({ kind: Type.Literal('part'), taskId: Type.String({ minLength: 1, maxLength: 128 }), partId: Type.String({ minLength: 1, maxLength: 128 }), versions: Type.Optional(ChangeVersionPairSchema), commitHash: Type.Optional(Type.String({ pattern: '^(?:[a-f0-9]{40}|[a-f0-9]{64})$' })) }),
  Type.Object({ kind: Type.Literal('pull'), ref: Type.String({ minLength: 1, maxLength: 512 }) }),
 ]);
 export const CodeContextAnchorSchema = Type.Object({
@@ -82,6 +83,7 @@ export function codeContextError(anchors: readonly CodeContextAnchor[]): string 
  if (anchors.length > 8) return 'At most eight code chips can be sent.';
  for (const anchor of anchors) {
   if (!validFilePath(anchor.path) || /[\x00-\x1f\x7f]/.test(anchor.path)) return 'Invalid code chip path.';
+  if (anchor.source.kind === 'part' && anchor.source.versions && anchor.source.commitHash) return 'A task comparison cannot name both a version pair and a commit.';
   const { startLine, endLine, quotedText } = anchor;
   if (startLine === undefined || endLine === undefined) {
    if (startLine !== endLine || quotedText !== undefined) return 'A file reference cannot include code text.';
@@ -100,7 +102,7 @@ function codeContextSourceLabel(source: CodeContextAnchor['source']): string {
   case 'revision': return `revision ${source.commit}`;
   case 'commit': return `commit ${source.commit}`;
   case 'working': return `working changes · ${codeContextSourceLabel(source.root)}`;
-  case 'part': return `task ${JSON.stringify(source.taskId)} · part ${JSON.stringify(source.partId)}`;
+  case 'part': return `task ${JSON.stringify(source.taskId)} · part ${JSON.stringify(source.partId)}` + (source.versions ? ` · versions ${source.versions.before} → ${source.versions.after}` : source.commitHash ? ` · commit ${source.commitHash}` : '');
   case 'pull': return `pull request ${JSON.stringify(source.ref)}`;
  }
 }

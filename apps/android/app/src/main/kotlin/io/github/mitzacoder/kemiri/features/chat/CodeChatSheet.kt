@@ -63,14 +63,17 @@ internal class CodeChatControls(val recipient: String, val status: CodeChatStatu
 internal val LocalCodeChatControls = compositionLocalOf<CodeChatControls?> { null }
 internal class CodeChatContent(val taskId: String?, val reviewFooter: Boolean, val content: @Composable (Modifier) -> Unit)
 
+/** A standalone commit route uses its hash as the legacy Changes identifier, not a board task. */
+internal fun codeChatTaskId(destination: Destination): String? = when (destination) {
+    is Destination.Files -> destination.taskId
+    is Destination.Changes -> destination.taskId.takeUnless { destination.commitHash != null && it == destination.commitHash }
+    is Destination.WorkingChanges -> destination.taskId
+    else -> null
+}
+
 @Composable
 internal fun CodeChatScreen(context: ProjectScreenContext, destination: Destination, modifier: Modifier, reviewFooter: Boolean = false, content: @Composable (Modifier) -> Unit) {
-    val taskId = when (destination) {
-        is Destination.Files -> destination.taskId
-        is Destination.Changes -> destination.taskId
-        is Destination.WorkingChanges -> destination.taskId
-        else -> null
-    }
+    val taskId = codeChatTaskId(destination)
     val root = when (destination) {
         is Destination.WorkingChanges -> destination.root
         else -> null

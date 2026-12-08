@@ -37,7 +37,7 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     val reviewFooter = route.commitHash == null && connection.supportsTaskReview()
     CodeChatScreen(context, route, modifier, reviewFooter = reviewFooter) { codeModifier ->
         if (reviewFooter) TaskChangesReview(context, route, codeModifier, onBack)
-        else ChangesScreen(context, route.taskId, route.title, route.commitHash, null, codeModifier, onBack, route.diff)
+        else ChangesScreen(context, codeChatTaskId(route), route.title, route.commitHash, null, codeModifier, onBack, route.diff)
     }
 }
 
@@ -52,8 +52,8 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     val project = context.route.projectId
     val android = LocalContext.current
     val storage = remember(android) { PreferenceReviewStorage(android.applicationContext, "kemiri-code-reviews") }
-    val reviewKey = remember(backend.config.key, project, taskId, workingRoot) {
-        codeReviewKey(backend.config.key, project, workingRoot?.let { "working:${it.rootKey()}" } ?: requireNotNull(taskId))
+    val reviewKey = remember(backend.config.key, project, taskId, workingRoot, initialCommit) {
+        codeReviewKey(backend.config.key, project, workingRoot?.let { "working:${it.rootKey()}" } ?: taskId ?: requireNotNull(initialCommit))
     }
     var review by remember(reviewKey) { mutableStateOf(loadCodeReview(storage, reviewKey)) }
     var status by remember(reviewKey) { mutableStateOf<String?>(null) }
@@ -72,8 +72,10 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     val viewedStore = remember(storage) { ViewedChanges(storage) }
     var viewed by remember(viewedStore) { mutableStateOf(viewedStore.load()) }
     val scope = rememberCoroutineScope()
-    val reviewSource = remember(taskId, workingRoot, title) {
-        if (workingRoot == null) CodeReviewSource("task", taskId = taskId) else CodeReviewSource("working", root = workingRoot.rootKey(), name = title)
+    val reviewSource = remember(taskId, workingRoot, title, initialCommit) {
+        if (workingRoot != null) CodeReviewSource("working", root = workingRoot.rootKey(), name = title)
+        else if (taskId == null) CodeReviewSource("commit", hash = requireNotNull(initialCommit))
+        else CodeReviewSource("task", taskId = taskId)
     }
     val initialRequest = remember(taskId, workingRoot, initialCommit) {
         if (initialCommit != null) ChangeRequestSourceCommit(hash = initialCommit) else if (workingRoot == null) ChangeRequestSourceTask(taskId = requireNotNull(taskId)) else ChangeRequestSourceWorking(root = workingRoot)
@@ -88,7 +90,7 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     }
     val taskList = (taskRead as? ChangesRead.Ready)?.document
     val picker = taskList?.takeIf { workingRoot == null }?.let { commitPicker(it, chosenCommit) }
-    val hash = picker?.hash
+    val hash = if (taskId == null && initialCommit != null) initialCommit else picker?.hash
     val source = remember(hash, reviewSource) { hash?.let { CodeReviewSource("commit", hash = it) } ?: reviewSource }
     val request = remember(hash, initialRequest) { hash?.let { ChangeRequestSourceCommit(hash = it) } ?: initialRequest }
     val commitRead by key(hash) {
@@ -188,8 +190,8 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
         }
     }
 
-    val viewTitle = if (workingRoot != null) "Uncommitted changes" else "${taskId.orEmpty()} Changes"
-    val subtitle = if (workingRoot != null) "Uncommitted · $title" else "${taskId.orEmpty()} · ${hash?.take(7) ?: "All commits"}"
+    val viewTitle = if (workingRoot != null) "Uncommitted changes" else if (taskId == null) "Commit changes" else "$taskId Changes"
+    val subtitle = if (workingRoot != null) "Uncommitted · $title" else "${taskId ?: "Commit"} · ${hash?.take(7) ?: "All commits"}"
     val hasReview = review.comments.isNotEmpty() || review.overall.isNotBlank() || review.attempt != null
     val canQuickOpen = connection.supports(PROJECT_FILES)
     if (searching && canQuickOpen) {

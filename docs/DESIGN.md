@@ -9454,3 +9454,12 @@ Android uses the generated code anchors in its shared draft and pending admissio
 Ask, Comment and Copy link. Explain hunk prepares both sides of the hunk in the code chat sheet. Reply links
 restore the question’s checkout or diff source, with inclusive side-specific highlights. Sent chips can be expanded
 to see the source and exact text. Pull request questions retain their separate recipient.
+
+Desktop text selections in Files and either selectable diff editor side open a single Ask, Comment and Copy link
+menu attached to that selection. Alt+A still asks from the keyboard. The menu preserves the selected range and
+its side, and closes on actions, Escape or outside interaction. Standalone commit citations on Android retain
+the origin chat and never attach their synthetic Git hash as a board task.
+Explicit task comparisons carry their exact before/after version pair or a single commit hash in their anchors.
+Citations restore that task part and comparison using `diffBefore`/`diffAfter` or `diffCommit`, and use the
+existing version-scoped readers. A multi-commit combined/replayed task summary still identifies the task and
+file hashes, not a pinned replay plan. Reconstructing such a snapshot needs a separate replay-selection contract.

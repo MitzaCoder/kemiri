@@ -946,6 +946,12 @@ data class ConversationRecordOwner(
 )
 
 @Serializable
+data class ChangeVersionPair(
+    val `before`: String,
+    val `after`: String
+)
+
+@Serializable
 data class CodeContextAnchor(
     val `path`: String,
     val `source`: CodeContextSource,
@@ -1066,7 +1072,9 @@ data class CodeContextSourceCommit(
 data class CodeContextSourcePart(
     @kotlinx.serialization.EncodeDefault override val `kind`: String = "part",
     val `taskId`: String,
-    val `partId`: String
+    val `partId`: String,
+    val `versions`: ChangeVersionPair? = null,
+    val `commitHash`: String? = null
 ) : CodeContextSource
 
 @Serializable
@@ -5596,7 +5604,7 @@ data class ChangesListRequest(
     val `projectId`: String,
     val `source`: ChangeRequestSource,
     val `changeSet`: Boolean? = null,
-    val `versions`: ChangesListRequestVersions? = null,
+    val `versions`: ChangeVersionPair? = null,
     val `commitHash`: String? = null
 )
 
@@ -5631,12 +5639,6 @@ data class ChangeRequestSourceWorking(
     @kotlinx.serialization.EncodeDefault override val `kind`: String = "working",
     val `root`: CodeRoot
 ) : ChangeRequestSource
-
-@Serializable
-data class ChangesListRequestVersions(
-    val `before`: String,
-    val `after`: String
-)
 
 @Serializable
 data class ChangesTasksRequest(
@@ -5702,7 +5704,7 @@ data class ChangesFileRequest(
     val `changeSet`: Boolean? = null,
     val `path`: String,
     val `reveal`: Boolean? = null,
-    val `versions`: ChangesListRequestVersions? = null,
+    val `versions`: ChangeVersionPair? = null,
     val `commitHash`: String? = null
 )
 

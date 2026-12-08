@@ -7,14 +7,18 @@ export function citationHref(url: URL, reference: CodeReference, anchors: readon
  if (!anchor) return withFile(url, { root: fallback, ...reference });
  const source = anchor.source;
  const target = new URL(withChanges(new URL(withFile(url), url.href)), url.href);
- for (const key of ['diffPath','diffLine','diffSide','part','pull','pullReview']) target.searchParams.delete(key);
+ for (const key of ['diffPath','diffLine','diffSide','diffBefore','diffAfter','diffCommit','part','pull','pullReview']) target.searchParams.delete(key);
  if (source.kind === 'working' || source.kind === 'commit' || source.kind === 'part' || source.kind === 'pull') {
   if (source.kind === 'pull') target.searchParams.set('pullReview', source.ref);
   else {
    const changed = source.kind === 'commit' ? { kind: 'commit' as const, hash: source.commit } : source.kind === 'part' ? { kind: 'task' as const, taskId: source.taskId } : source;
    const location = new URL(withChanges(target, changed), url.href);
    target.search = location.search;
-   if (source.kind === 'part' && source.partId !== source.taskId) target.searchParams.set('part', source.partId);
+   if (source.kind === 'part') {
+    if (source.partId !== source.taskId) target.searchParams.set('part', source.partId);
+    if (source.versions) { target.searchParams.set('diffBefore', source.versions.before); target.searchParams.set('diffAfter', source.versions.after); }
+    else if (source.commitHash) target.searchParams.set('diffCommit', source.commitHash);
+   }
   }
   target.searchParams.set('diffPath', reference.path);
   target.searchParams.set('diffLine', `${reference.line}${reference.endLine === undefined ? '' : '-'+reference.endLine}`);

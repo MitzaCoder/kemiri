@@ -37,3 +37,11 @@ test('pins the exact explicit code context before the question without reading f
  expect(codeContextError([{...anchors[0]!,endLine:4}])).toBeDefined();
  expect(codeContextError([{path:'secret.ts',source:{kind:'project'},quotedText:'not a reference'}])).toBeDefined();
 });
+
+test('task comparison context names exact version hashes, not a mutable task alone', () => {
+ const versions = {before:'a'.repeat(40),after:'b'.repeat(40)};
+ const anchor = {path:'src/example.ts',source:{kind:'part' as const,taskId:'T1',partId:'T2',versions}};
+ expect(formatCodeContext([anchor])).toContain(`task "T1" · part "T2" · versions ${versions.before} → ${versions.after}`);
+ expect(codeContextError([anchor])).toBeUndefined();
+ expect(codeContextError([{...anchor,source:{...anchor.source,commitHash:versions.after}}])).toBeDefined();
+});

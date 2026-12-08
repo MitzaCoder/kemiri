@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { diffComparisonFromUrl, withChanges } from '../src/lib/code/project-changes.js';
 import { citationHref } from '../src/lib/code/code-citation.js';
 import { codeRangeChip, hiddenCodePath } from '../src/lib/code/code-chips.js';
 import { codeLineDocument } from '../src/lib/code/code-review.js';
@@ -22,5 +23,17 @@ describe('code chips', () => {
  it('keeps the source checkout or task part', () => {
   expect(citationHref(url,reference,[{path:reference.path,source:{kind:'worker',workerId:'w'}}],root)).toContain('root=worker%3Aw');
   expect(citationHref(url,reference,[{path:reference.path,source:{kind:'part',taskId:'T1',partId:'T2'},side:'after'}],root)).toContain('changes=T1&part=T2');
+ });
+ it('preserves exact historical comparison hashes on a task part citation', () => {
+  const versions = {before:'a'.repeat(40),after:'b'.repeat(40)};
+  const href = citationHref(url, reference, [{path:reference.path,source:{kind:'part',taskId:'T1',partId:'T2',versions},side:'before'}],root);
+  const linked = new URL(href,url);
+  expect(diffComparisonFromUrl(linked)).toEqual({versions});
+  expect(linked.searchParams.get('part')).toBe('T2');
+  expect(linked.searchParams.get('diffSide')).toBe('before');
+  expect(diffComparisonFromUrl(new URL(withChanges(linked),url))).toBeUndefined();
+  expect(diffComparisonFromUrl(new URL('https://example.test/?diffBefore=abc&diffAfter=def'))).toBeUndefined();
+  const single = citationHref(url,reference,[{path:reference.path,source:{kind:'part',taskId:'T1',partId:'T1',commitHash:versions.after}}],root);
+  expect(diffComparisonFromUrl(new URL(single,url))).toEqual({commitHash:versions.after});
  });
 });

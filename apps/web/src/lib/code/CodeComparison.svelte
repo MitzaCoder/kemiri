@@ -3,7 +3,9 @@
 	import type { CodeViewAction } from './phone-code-actions.js';
 	import { openSearchPanel } from '@codemirror/search';
 	import { untrack } from 'svelte';
-	import { commentOnVisibleCode, drawLineReview, lineReviewExtensions, reviewLineNumbers, type LineReviewTarget } from './line-review-editor.js';
+	import { citationHref } from './code-citation.js';
+	import { codeSelectionMenu } from './code-selection-menu.js';
+	import { commentOnCode, commentOnVisibleCode, drawLineReview, lineReviewExtensions, reviewLineNumbers, type LineReviewTarget } from './line-review-editor.js';
 	import type { CodeSide } from './code-review.js';
 	import { Decoration, EditorView, ViewPlugin, keymap } from '@codemirror/view';
 	import { getChunks, goToNextChunk, goToPreviousChunk, MergeView, unifiedMergeView } from '@codemirror/merge';
@@ -78,7 +80,8 @@
 	$effect(() => {
 		const parent = host, oldText = before.content, newText = after.content, showSplit = split;
 		const oldLabel = beforeLabel, newLabel = afterLabel, language = codeLanguageForPath(path), target = lineReview, threads = pullThreads, drafts=pullDrafts,notes=pullAgentNotes,onNote=onAgentNote;
-		if (!parent) return;
+		const selectionMenu = canAsk && !phone.current && !!target;
+        if (!parent) return;
 		let disposed = false;
 		let destroy: (() => void) | undefined;
 		navigation = '';
@@ -87,7 +90,12 @@
 		void loadCodeLanguage(language).then(extension => {
 			if (disposed) return;
 			const extensions = (label: string, side: 'before' | 'after') => readonlyCodeExtensions(label, extension, [wrapExtension.of(untrack(() => !phoneHeader || !phone.current || wrap) ? EditorView.lineWrapping : []), accessibleCollapse, linkedExtension.of([]), EditorView.domEventHandlers({ focus: () => { lastSide = side; } }),
-				keymap.of([{ key: 'Alt-a', run: view => { if (!canAsk) return false; askSelection(view, side); return true; } }, { key: 'Alt-ArrowDown', run: goToNextChunk }, { key: 'Alt-ArrowUp', run: goToPreviousChunk }]),
+				...(selectionMenu && !target?.disabledSides?.includes(side) ? [codeSelectionMenu({
+                    ask: view => askSelection(view, side),
+                    comment: view => { if (lineReview) commentOnCode(view, lineReview, side); },
+                    copyLink: view => copyLink(view, side),
+                })] : []),
+                keymap.of([{ key: 'Alt-a', run: view => { if (!canAsk) return false; askSelection(view, side); return true; } }, { key: 'Alt-ArrowDown', run: goToNextChunk }, { key: 'Alt-ArrowUp', run: goToPreviousChunk }]),
 				...(threads||drafts||notes ? pullThreadExtensions : []),
 				...(target ? [lineReviewExtensions(target, side, !showSplit)] : [])], target ? reviewLineNumbers(target, side) : onPullAnchor ? {domEventHandlers:{click(view,line){const at=view.state.doc.lineAt(line.from);onPullAnchor?.({path,side,startLine:at.number,endLine:at.number,quote:at.text});return true;}}} : undefined);
 			if (showSplit) {
@@ -173,11 +181,16 @@
  let lastSide = $state<'before'|'after'>('after');
  function activeEditor() { return lastSide === 'before' ? beforeEditor ?? editor : editor; }
  function ask() { const view = activeEditor(); if (view) askSelection(view, view === beforeEditor ? 'before' : 'after'); }
- function copyLink() {
-  const view = activeEditor(); if (!view) return;
+ function copyLink(view = activeEditor(), side: 'before' | 'after' = view === beforeEditor ? 'before' : 'after') {
+  if (!view) return;
   const range = selectedRange(view); const url = new URL(page.url.href);
-  url.searchParams.set('diffPath', path); url.searchParams.set('diffLine', `${range.start}-${range.end}`); url.searchParams.set('diffSide', view === beforeEditor ? 'before' : 'after');
-  void copyText(url.href);
+  if (chipSource) {
+   const reference={path,line:range.start,endLine:range.end};
+   void copyText(new URL(citationHref(url,reference,[{path,source:chipSource,side,startLine:range.start,endLine:range.end}],{kind:'project'}),url.href).href);
+  } else {
+   url.searchParams.set('diffPath', path); url.searchParams.set('diffLine', `${range.start}-${range.end}`); url.searchParams.set('diffSide', side);
+   void copyText(url.href);
+  }
  }
  $effect(() => {
   const range = linked, view = linkedBefore ? beforeEditor : editor;
@@ -202,7 +215,7 @@
 			{ label: 'Wrap lines', pressed: wrap, disabled: !ready, run: () => wrap = !wrap },
 			{ label: 'Find', disabled: !ready, run: () => { if (editor) openSearchPanel(editor); } },
 			...(lineReview ? [{ label: 'Comment', disabled: !ready, shortcut: 'Alt+C', run: comment }] : []),
-			...(canAsk ? [{label:'Ask',shortcut:'Alt+A',disabled:!ready,run:ask},{label:'Copy link',disabled:!ready,run:copyLink}] : []),
+			...(canAsk ? [{label:'Ask',shortcut:'Alt+A',disabled:!ready,run:ask},{label:'Copy link',disabled:!ready,run:()=>copyLink()}] : []),
             ...(onExplain || canAsk ? [{label:'Explain hunk',disabled:!ready||count===0,run:explainHunk}] : []),
 			{ label: 'Previous change', disabled: !ready, run: () => goToChange('previous') },
 			{ label: 'Next change', disabled: !ready, run: () => goToChange('next') },
@@ -240,7 +253,7 @@
 			const view = old ? beforeEditor ?? editor : editor;
 			if (view && lineReview) commentOnVisibleCode(view, lineReview, old && beforeEditor ? 'before' : 'after');
 		}}>Comment</Button>{/if}
-		{#if canAsk}<Button size="sm" variant="ghost" aria-keyshortcuts="Alt+A" onclick={ask}>Ask</Button><Button size="sm" variant="ghost" onclick={copyLink}>Copy link</Button>{/if}
+		{#if canAsk}<Button size="sm" variant="ghost" aria-keyshortcuts="Alt+A" onclick={ask}>Ask</Button><Button size="sm" variant="ghost" onclick={() => copyLink()}>Copy link</Button>{/if}
         {#if onExplain || canAsk}<Button size="sm" variant="outline" disabled={!ready||count===0} onclick={explainHunk}>Explain hunk</Button>{/if}
 		<Button size="sm" variant="ghost" disabled={!ready} onclick={() => goToChange('previous')} aria-label="Previous change" title="Previous change (Alt+↑)">↑ Previous</Button>
 		<Button size="sm" variant="ghost" disabled={!ready} onclick={() => goToChange('next')} aria-label="Next change" title="Next change (Alt+↓)">↓ Next</Button>

@@ -133,7 +133,7 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
                 change.versions.forEach { version ->
                     Text(listOfNotNull(version.hash.take(8), version.firstSeen, version.workspace, version.runId, if (version.hash == change.selectedHash) "Current version" else null).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                     val current = change.selectedHash
-                    if (current != null && current != version.hash && version.available != false) TextButton({ compare(ReviewComparison(pair = ChangesListRequestVersions(version.hash, current), title = change.subject)) }) { Text("Compare with current") }
+                    if (current != null && current != version.hash && version.available != false) TextButton({ compare(ReviewComparison(pair = ChangeVersionPair(version.hash, current), title = change.subject)) }) { Text("Compare with current") }
                 }
             }
             items(entries) { entry ->

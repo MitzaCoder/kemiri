@@ -6,7 +6,8 @@
 	import type { CodeViewAction } from './phone-code-actions.js';
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { commentOnVisibleCode, drawLineReview, lineReviewExtensions, reviewLineNumbers, type LineReviewTarget } from './line-review-editor.js';
+	import { codeSelectionMenu } from './code-selection-menu.js';
+	import { commentOnCode, commentOnVisibleCode, drawLineReview, lineReviewExtensions, reviewLineNumbers, type LineReviewTarget } from './line-review-editor.js';
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { codeLanguageForPath } from './languages.js';
@@ -52,11 +53,17 @@
 		const source = text;
 		const label = `${path} source`;
 		const target = lineReview;
+		const selectionMenu = !phone.current && !!onask && !!target && !!oncopylink;
 		if (!parent) return;
 		const offsets = sourceOffsets(source);
 		let lastSelection: { from: number; to: number } | undefined;
 		const view = new EditorView({ parent, state: EditorState.create({ doc: source, extensions: readonlyCodeExtensions(label, languageExtension.of([]), [
 			changedExtension.of([]), linkedExtension.of([]),
+            ...(selectionMenu ? [codeSelectionMenu({
+                ask,
+                comment: view => { if (lineReview) commentOnCode(view, lineReview, 'file'); },
+                copyLink: view => { const range = selectedLines(view); oncopylink?.(range.line, range.endLine); },
+            })] : []),
             keymap.of([{ key: "Alt-a", run: view => { if (!onask) return false; ask(view); return true; } }]),
 			...(target ? [lineReviewExtensions(target, 'file')] : []),
 			wrapExtension.of(untrack(() => wrap) ? EditorView.lineWrapping : []),

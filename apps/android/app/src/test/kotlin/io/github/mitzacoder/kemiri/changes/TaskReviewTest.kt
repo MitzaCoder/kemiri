@@ -32,7 +32,7 @@ class TaskReviewTest {
         val changes = listOf(change("edited", after), change("unchanged", before), change("new", newHash), change("inactive", null))
         val previous = listOf(ReviewedChangeVersion("edited", before), ReviewedChangeVersion("unchanged", before), ReviewedChangeVersion("inactive", before))
         val comparisons = comparisonsSinceReview(changes, previous)
-        assertEquals(listOf(ReviewComparison(pair = ChangesListRequestVersions(before, after), title = "Bakery hours"), ReviewComparison(commitHash = newHash, title = "Bakery hours")), comparisons)
+        assertEquals(listOf(ReviewComparison(pair = ChangeVersionPair(before, after), title = "Bakery hours"), ReviewComparison(commitHash = newHash, title = "Bakery hours")), comparisons)
         assertEquals(3, reviewedVersions(changes).size)
         assertFalse(sameReviewedVersions(reviewedVersions(changes), previous))
         assertTrue(sameReviewedVersions(previous, previous.reversed()))
@@ -44,7 +44,7 @@ class TaskReviewTest {
         assertEquals(TaskCodeViewedMark(file.path, before), row.mark)
         assertNotEquals(row.mark, TaskReviewFile(file.copy(contentHash = after)).mark)
         assertNull(TaskReviewFile(file.copy(contentHash = null)).mark)
-        assertNotEquals(row.key, TaskReviewFile(file, ReviewComparison(pair = ChangesListRequestVersions(before, after), title = "Hours")).key)
+        assertNotEquals(row.key, TaskReviewFile(file, ReviewComparison(pair = ChangeVersionPair(before, after), title = "Hours")).key)
         assertNotEquals(row.key, TaskReviewFile(file.copy(commitHash = after)).key)
     }
 

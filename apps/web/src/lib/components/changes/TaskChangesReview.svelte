@@ -1,5 +1,6 @@
 <script lang="ts">
  import { page } from "$app/state";
+ import { diffComparisonFromUrl } from "#lib/code/project-changes.js";
  import { useCodeChips,hiddenCodePath } from "#lib/code/code-chips.js";
  import type { CodeContextAnchor } from "@kemiri/protocol";
  import { onDestroy, untrack, type Snippet } from 'svelte';
@@ -97,8 +98,15 @@
  const stateCounts = $derived(Object.fromEntries(Object.keys(changeStateLabel).map(state=>[state,changes.filter(change=>change.state===state).length])));
  const summaryVerdict = $derived(task?.codeReview ?? (scope.kind==='part' ? parts.find(part=>part.id===taskId)?.codeReview : undefined));
  const chips=useCodeChips();
- const chipSource=$derived<CodeContextAnchor['source']>({kind:'part',taskId:scope.taskId,partId:scope.kind==='part'?scope.partId:scope.taskId});
- $effect(()=>{const path=page.url.searchParams.get('diffPath');if(path){wantedPath=path;selectionKey=undefined;}});
+ const chipSource=$derived<CodeContextAnchor['source']>({kind:'part',taskId:scope.taskId,partId:scope.kind==='part'?scope.partId:scope.taskId,
+  ...(selected?.versions ? {versions:selected.versions} : selected?.source.kind==='commit' ? {commitHash:selected.source.hash} : selected?.commitHash ? {commitHash:selected.commitHash} : mode==='all' && listing?.diffMode==='range' && listing.commits.length===1 ? {commitHash:listing.commits[0]!.hash} : {})});
+ $effect(()=>{
+  const path=page.url.searchParams.get('diffPath'), pin=diffComparisonFromUrl(page.url);
+  if(!path)return;
+  wantedPath=path; selectionKey=undefined;
+  if(pin) { comparison={key:pin.versions?`${pin.versions.before}:${pin.versions.after}`:pin.commitHash!,subject:'Cited version',...pin,partIds:[]}; mode='compare'; }
+  else { mode='all'; comparison=undefined; }
+ });
  $effect(()=>{
   if(!chips?.enabled())return;
   chips.openFile(selected&&file&&!file.sensitive&&!hiddenCodePath(selected.file.path)?{path:selected.file.path,source:chipSource}:undefined);

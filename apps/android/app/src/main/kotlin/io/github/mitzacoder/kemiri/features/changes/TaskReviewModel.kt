@@ -17,7 +17,7 @@ internal fun taskReviewScope(taskId: String, requestId: String?, tasks: List<Boa
 }
 internal fun reviewedVersions(changes: List<ChangesListResponseChangesItem>) = changes.mapNotNull { change -> change.selectedHash?.let { ReviewedChangeVersion(change.key, it) } }
 internal fun sameReviewedVersions(a: List<ReviewedChangeVersion>, b: List<ReviewedChangeVersion>) = a.toSet() == b.toSet()
-internal data class ReviewComparison(val pair: ChangesListRequestVersions? = null, val commitHash: String? = null, val title: String)
+internal data class ReviewComparison(val pair: ChangeVersionPair? = null, val commitHash: String? = null, val title: String)
 internal fun comparisonsSinceReview(changes: List<ChangesListResponseChangesItem>, previous: List<ReviewedChangeVersion>): List<ReviewComparison> {
     val byKey = previous.associate { it.changeKey to it.hash }
     return changes.mapNotNull { change ->
@@ -26,7 +26,7 @@ internal fun comparisonsSinceReview(changes: List<ChangesListResponseChangesItem
         when {
             before == after -> null
             before == null -> ReviewComparison(commitHash = after, title = change.subject)
-            else -> ReviewComparison(pair = ChangesListRequestVersions(before, after), title = change.subject)
+            else -> ReviewComparison(pair = ChangeVersionPair(before, after), title = change.subject)
         }
     }.distinctBy { it.pair to it.commitHash }
 }

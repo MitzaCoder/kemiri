@@ -75,7 +75,7 @@ internal fun codeChipSourceLabel(source: CodeContextSource): String {
         is CodeContextSourceRevision -> "revision ${source.commit}"
         is CodeContextSourceWorking -> "working changes · ${codeChipSourceLabel(source.root.codeChipSource())}"
         is CodeContextSourceCommit -> "commit ${source.commit}"
-        is CodeContextSourcePart -> "task ${quoted(source.taskId)} · part ${quoted(source.partId)}"
+        is CodeContextSourcePart -> "task ${quoted(source.taskId)} · part ${quoted(source.partId)}" + (source.versions?.let { " · versions ${it.before} → ${it.after}" } ?: source.commitHash?.let { " · commit $it" }.orEmpty())
         is CodeContextSourcePull -> "pull request ${quoted(source.ref)}"
         else -> "Unknown source"
     }

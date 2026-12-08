@@ -5,6 +5,7 @@ import io.github.mitzacoder.kemiri.features.settings.AdvancedGroup
 import io.github.mitzacoder.kemiri.features.settings.GeneralPage
 import io.github.mitzacoder.kemiri.features.settings.ProjectSection
 import io.github.mitzacoder.kemiri.protocol.CodeRoot
+import io.github.mitzacoder.kemiri.protocol.ChangeVersionPair
 import io.github.mitzacoder.kemiri.protocol.CodeRootProject
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerialName
@@ -109,7 +110,7 @@ fun Destination.screenStateKey(): String = wireJson.encodeToString(
     },
 )
 
-@Serializable data class DiffLocation(val path: String, val line: Int, val endLine: Int? = null, val side: String = "after")
+@Serializable data class DiffLocation(val path: String, val line: Int, val endLine: Int? = null, val side: String = "after", val versions: ChangeVersionPair? = null, val commitHash: String? = null)
 
 /** Shared screen seam: all feature workers receive this; reuse backend.client for every request/event. */
 data class ProjectScreenContext(

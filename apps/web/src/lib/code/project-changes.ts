@@ -1,5 +1,5 @@
 import { ClientError } from '@kemiri/client';
-import { MAX_CHANGE_PATH_BYTES, type ChangedFile, type ChangeRequestSource, type ChangeSource, type ChangesFileResponse, type ChangesListResponse } from '@kemiri/protocol';
+import { MAX_CHANGE_PATH_BYTES, type ChangedFile, type ChangeVersionPair, type ChangeRequestSource, type ChangeSource, type ChangesFileResponse, type ChangesListResponse } from '@kemiri/protocol';
 import { codeRootKey, parseCodeRoot } from './file-location.js';
 import { fitsCodeView } from './limits.js';
 
@@ -31,7 +31,7 @@ export function withChangesStart(url: Pick<URL, 'pathname' | 'search' | 'hash'>)
 
 export function withChanges(url: Pick<URL, 'pathname' | 'search' | 'hash'>, source?: ChangeRequestSource): string {
 	const params = new URLSearchParams(url.search);
-	for (const key of ['diffPath', 'diffLine', 'diffSide', 'part']) params.delete(key);
+	for (const key of ['diffPath', 'diffLine', 'diffSide', 'diffBefore', 'diffAfter', 'diffCommit', 'part']) params.delete(key);
 	const wasWorking = params.get(CHANGE_PARAM) === 'working';
 	const fileRoot = params.has('file') ? params.get('fileRoot') ?? params.get('root') ?? 'project' : undefined;
 	params.delete('fileRoot');
@@ -147,4 +147,11 @@ export function setChangeViewed(storage: ViewedStorage, key: string, checked: bo
 	try { storage.setItem(VIEWED_STORAGE, payload); }
 	catch { /* Keep the bounded set for the rest of this session. */ }
 	return new Set(retained);
+}
+
+/** Only full immutable hashes can restore a task comparison. Partial or mixed pins are not a comparison. */
+export function diffComparisonFromUrl(url: { searchParams: Pick<URLSearchParams, 'get'> }): { versions?: ChangeVersionPair; commitHash?: string } | undefined {
+ const before = url.searchParams.get('diffBefore'), after = url.searchParams.get('diffAfter'), commit = url.searchParams.get('diffCommit');
+ if (before && after && !commit && fullHash.test(before) && fullHash.test(after)) return { versions: { before: before.toLowerCase(), after: after.toLowerCase() } };
+ if (commit && !before && !after && fullHash.test(commit)) return { commitHash: commit.toLowerCase() };
 }

@@ -40,4 +40,12 @@ class CodeChatSheetTest {
         assertEquals(Destination.Chat("backend", "project", "background"), codeChatRecipient(worker, null, null, null))
         assertEquals(Destination.Chat("backend", "project", "other"), codeChatRecipient(worker, null, null, CodeRootThread(threadId = "other")))
     }
+    @Test fun standaloneCommitCitationDoesNotBecomeATaskReference() {
+        val chat = Destination.Chat("backend", "project", "background")
+        val hash = "a".repeat(40)
+        val standalone = Destination.Changes(chat, hash, "Commit", commitHash = hash)
+        assertNull(codeChatTaskId(standalone))
+        assertEquals(chat, codeChatRecipient(chat, null, codeChatTaskId(standalone), null))
+        assertEquals("T1", codeChatTaskId(Destination.Changes(chat, "T1", "Task", commitHash = hash)))
+    }
 }

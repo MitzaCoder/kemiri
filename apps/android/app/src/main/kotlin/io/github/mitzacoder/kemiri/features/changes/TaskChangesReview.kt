@@ -49,9 +49,11 @@ import java.util.UUID
     val fileSheetState = remember { ChangedFilesSheetState() }
     var searching by rememberSaveable { mutableStateOf(false) }
     var timeline by rememberSaveable { mutableStateOf(false) }
-    var sinceReview by rememberSaveable { mutableStateOf(false) }
-    var historyComparison by remember { mutableStateOf<ReviewComparison?>(null) }
-    var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var sinceReview by rememberSaveable(route.diff) { mutableStateOf(false) }
+    var historyComparison by remember(route.diff) { mutableStateOf(route.diff?.let { pin ->
+        if (pin.versions != null || pin.commitHash != null) ReviewComparison(pin.versions, pin.commitHash, "Cited version") else null
+    }) }
+    var selectedKey by rememberSaveable(route.diff) { mutableStateOf<String?>(null) }
     var wantedPath by rememberSaveable(route.diff) { mutableStateOf(route.diff?.path) }
     val listingRead by produceState<ChangesRead<ChangesListResponse>>(ChangesRead.Loading, project, target, attempt, connection.generation) {
         value = ChangesRead.Loading
@@ -106,15 +108,19 @@ import java.util.UUID
     val fileRead by key(selected?.key, attempt, connection.generation) { produceState<ChangesRead<ChangesFileResponse>>(ChangesRead.Loading, project, target) {
         value = ChangesRead.Loading
         if (selected != null) value = fetchChanges {
-            client.request(ChangesFileRequest(projectId = project, source = target, changeSet = true, path = selected.file.path,
-                versions = selected.comparison?.pair, commitHash = selected.file.commitHash ?: selected.comparison?.commitHash))
+            val explicitCommit = selected.comparison?.commitHash
+            if (explicitCommit != null) client.request(ChangesFileRequest(projectId = project, source = ChangeRequestSourceCommit(hash = explicitCommit), path = selected.file.path))
+            else client.request(ChangesFileRequest(projectId = project, source = target, changeSet = true, path = selected.file.path,
+                versions = selected.comparison?.pair, commitHash = selected.file.commitHash))
         }
     }
     }
     val response = (fileRead as? ChangesRead.Ready)?.document
     val controls = LocalCodeChatControls.current
     val android = LocalContext.current
-    val chipSource = CodeContextSourcePart(taskId = requestId, partId = route.taskId)
+    val pinPair = selected?.comparison?.pair
+    val pinCommit = if (pinPair == null) selected?.comparison?.commitHash ?: selected?.file?.commitHash ?: listing?.commits?.singleOrNull()?.hash?.takeIf { !comparing && listing.diffMode == "range" } else null
+    val chipSource = CodeContextSourcePart(taskId = requestId, partId = route.taskId, versions = pinPair, commitHash = pinCommit)
     OpenCodeFileChip(selected?.file?.path?.takeIf { response != null && response.sensitive != true && !hiddenCodePath(it) }?.let { CodeContextAnchor(it,chipSource) })
     val diff by key(response) { produceState<ChangeDiff?>(null) {
         value = null

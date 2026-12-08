@@ -1,5 +1,6 @@
 import { TourReanchorRequestSchema, TourReanchorResponseSchema, TourStepMatchSchema, TourStepLocationSchema } from "./code-tours.ts";
 import { CodeContextAnchorSchema, CodeContextSourceSchema } from "./code-links.ts";
+import { ChangeVersionPairSchema } from "./project-changes.ts";
 import { OverviewGetRequestSchema, OverviewGetResponseSchema, OverviewEventSchema, OverviewTimeLeftSchema } from "./overview.ts";
 export * from "./overview.ts";
 export * from "./apps.ts";
@@ -1494,6 +1495,7 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	ChordOp: ChordOpSchema,
 	EntryRecord: EntryRecordSchema,
 	ConversationRecord: ConversationRecordSchema,
+	ChangeVersionPair: ChangeVersionPairSchema,
 	CodeContextAnchor: CodeContextAnchorSchema,
 	CodeContextSource: CodeContextSourceSchema,
 	CacheWarmStretch: CacheWarmStretchSchema,
