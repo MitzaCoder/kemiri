@@ -9,6 +9,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CodeChatSheetTest {
+    @Test fun pullReaderKeepsItsOwnDraftAndDeduplicatesCodeChips() {
+        val reader = PullReaderChat()
+        val chip = CodeContextAnchor(path = "menu.ts", source = CodeContextSourcePull(ref = "example-org/bakery#42"), side = "after", startLine = 1, endLine = 1, quotedText = "const count = 1;")
+        assertFalse(reader.coordinatorSelected)
+        reader.ask(listOf(chip), "Explain this change.")
+        reader.coordinatorSelected = true
+        reader.coordinatorSelected = false
+        reader.ask(listOf(chip), "Another question")
+        assertEquals(listOf(chip), reader.anchors)
+        assertEquals("Explain this change.", reader.question)
+    }
+
     @Test fun peekStatusShowsOnlyTheHighestPriority() {
         assertEquals(CodeChatStatus(CodeChatTone.NeedsYou, "Needs you · Confirm rounding"),
             codeChatStatus("Confirm rounding", "Failed", "read", "Done"))

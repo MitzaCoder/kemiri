@@ -4485,8 +4485,10 @@ on refresh.
 Files, Changes (including the index and uncommitted diffs) and pull request review keep their code
 screen mounted while a chat peek bar or sheet is visible. `CodeChatScreen` selects the originating
 chat, or the task's coordinator from the live board for a task-scoped route. The worker's transcript
-is read-only, so the sheet uses its owning conversation. The pull request reader and its existing
-private review chat remain separate; the new bar names the regular chat recipient explicitly.
+is read-only, so the sheet uses its owning conversation. The pull request uses the same sheet, with the private reader as its default recipient (T591).
+The coordinator is an explicit alternative with a code-sharing note. The two recipients retain independent
+questions and code chips. At 840 dp and wider, the open chat measures a right-hand dock beside code,
+keeping the same composer identity and the collapsed peek.
 
 `ChatConversation` contains the shared transcript and composer composables used by the ordinary chat
 and the code sheet. The peek uses the same watch, draft cache, draft sync and submission logic; the

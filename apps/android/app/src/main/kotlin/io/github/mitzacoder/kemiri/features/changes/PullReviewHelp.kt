@@ -1,6 +1,9 @@
 package io.github.mitzacoder.kemiri.features.changes
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import io.github.mitzacoder.kemiri.features.chat.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -16,7 +19,10 @@ import kotlinx.serialization.json.jsonObject
     val client=context.backend.client
     val project=context.route.projectId
     val scope=rememberCoroutineScope()
-    var question by remember(source){mutableStateOf("")}
+    val reader = LocalPullReaderChat.current
+    val standalone = remember(source) { PullReaderChat() }
+    val draft = reader ?: standalone
+    var question by draft::question
     var answers by remember(source){mutableStateOf<List<PullReviewAnswer>>(emptyList())}
     var busy by remember{mutableStateOf("")}
     var error by remember{mutableStateOf<String?>(null)}
@@ -27,7 +33,7 @@ import kotlinx.serialization.json.jsonObject
     fun matches(version:PullReviewVersion?)=version!=null && version.head==review.version.head && version.base==review.version.base
     val openReview=review.state in listOf("OPEN","DRAFT") && review.error==null
     suspend fun requestHelp(action:String, snapshot:PullReviewSnapshot=review, text:String?=null):PullReviewNotesResponse {
-        val request=PullReviewNotesRequest(projectId=project,source=source,account=snapshot.account,version=snapshot.version,action=action,question=text,history=if(text==null)null else answers.filter{matches(it.version)}.takeLast(8).map{PullReviewNotesRequestHistoryItem(it.question,it.answer)})
+        val request=PullReviewNotesRequest(projectId=project,source=source,account=snapshot.account,version=snapshot.version,action=action,question=text,codeAnchors=if(text==null)null else draft.anchors.ifEmpty { listOfNotNull(draft.automaticAnchor) },history=if(text==null)null else answers.filter{matches(it.version)}.takeLast(8).map{PullReviewNotesRequestHistoryItem(it.question,it.answer)})
         return client.exchange(request.id,wireJson.encodeToJsonElement(PullReviewNotesRequest.serializer(),request).jsonObject,PullReviewNotesResponse.serializer(),timeoutMs=300_000)
     }
     suspend fun run(label:String, work:suspend ()->Unit){
@@ -37,12 +43,12 @@ import kotlinx.serialization.json.jsonObject
     }
     suspend fun ask(text:String){
         if(!openReview || text.isBlank() || notes.model==null)return
-        run("Asking…") { question="";requestHelp("ask",text=text).answer?.let{answers=answers+it} }
+        run("Asking…") { requestHelp("ask",text=text).answer?.let{answers=answers+it;question="";draft.anchors=emptyList()} }
     }
     LaunchedEffect(explain){explain?.let{ask(it.second)}}
-    if(open) ChangeDetailsSheet(close) {
-        Text("Pull request chat",style=MaterialTheme.typography.titleLarge)
-        Text("Private · ${notes.model ?: "No worker model configured"} · Read-only. Nothing posts to GitHub.",style=MaterialTheme.typography.bodySmall)
+    val content: @Composable () -> Unit = {
+      Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        Text("Private · ${notes.model ?: "No worker model configured"} · Read-only. Never runs code or posts to GitHub.",style=MaterialTheme.typography.bodySmall)
         TextButton(enabled=busy.isEmpty()&&notes.model!=null,onClick={scope.launch{run("Checking new code…"){
             val fresh=client.request(PullReviewGetRequest(projectId=project,source=source)).review
             check(fresh.account==review.account){"Account changed. Reopen the review."};refreshed(fresh)
@@ -74,7 +80,21 @@ import kotlinx.serialization.json.jsonObject
         }}}
         error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         if(busy.isNotEmpty())Text(busy)
+        draft.error?.let { Text(it, color=MaterialTheme.colorScheme.error) }
+        draft.anchors.ifEmpty { listOfNotNull(draft.automaticAnchor) }.forEach { anchor ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceBetween) {
+                Text(codeChipLabel(anchor), Modifier.weight(1f), style=MaterialTheme.typography.bodySmall)
+                TextButton(onClick={ if(anchor in draft.anchors)draft.anchors=draft.anchors-anchor else draft.automaticAnchor=null }) { Text("Remove") }
+            }
+        }
         OutlinedTextField(question,{if(it.length<=4000)question=it},Modifier.fillMaxWidth(),label={Text("Ask about the diff")},minLines=2)
         Button(enabled=busy.isEmpty()&&openReview&&question.isNotBlank()&&notes.model!=null,onClick={scope.launch{ask(question)}}){Text("Ask")}
+      }
     }
+    val currentContent by rememberUpdatedState(content)
+    DisposableEffect(reader) {
+        if (reader != null) reader.body = { currentContent() }
+        onDispose { if (reader != null) reader.body = null }
+    }
+    if(reader==null && open) ChangeDetailsSheet(close) { content() }
 }

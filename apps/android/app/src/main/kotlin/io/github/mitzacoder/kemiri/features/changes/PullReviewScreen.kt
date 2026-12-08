@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.mitzacoder.kemiri.features.chat.*
 import io.github.mitzacoder.kemiri.data.request
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
@@ -22,6 +23,11 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
 @Composable internal fun PullReviewScreen(context: ProjectScreenContext, ref: String, modifier: Modifier, back: () -> Unit) {
     val client = context.backend.client
     val connection by client.state.collectAsStateWithLifecycle()
+    val controls=LocalCodeChatControls.current
+    val reader=LocalPullReaderChat.current
+    val androidContext=LocalContext.current
+    var selectedCode by remember(ref) { mutableStateOf<CodeContextAnchor?>(null) }
+    val chipSource=remember(ref){ CodeContextSourcePull(ref=ref) }
     val canDraft=connection.supports("pull-review-submit")
     var draftAnchor by remember { mutableStateOf<PullDraftAnchor?>(null) }
     var draftThread by remember { mutableStateOf<String?>(null) }
@@ -112,6 +118,8 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
             busy = false
         }
     }
+    val chipEnabled = reader!=null && controls?.chipsEnabled==true && agentRead?.helpSupported==true && mode=="all" && selected!=null && !reveal && response?.sensitive!=true && response?.binary!=true && !hiddenCodePath(selected.path)
+    OpenCodeFileChip(if(chipEnabled && response!=null) CodeContextAnchor(path=selected!!.path,source=chipSource) else null)
     Scaffold(modifier = modifier, topBar = {
         CompactChangesHeader(selected?.path?.substringAfterLast('/') ?: "Pull request", current?.let { "#${it.number} · ${it.title}" } ?: ref, "Back", back, { detailsOpen = true }, { filesOpen = true }, files.isNotEmpty()) { close ->
             ChangeWrapMenuItem(close)
@@ -125,7 +133,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
                 FilterChip(mode == "all", { mode = "all"; chosen = null; reveal = false }, { Text("All changes") })
                 FilterChip(mode == "since", { mode = "since"; chosen = null; reveal = false }, { Text("Since my review") }, enabled = current?.reviewed != null)
             }
-            if(agentRead?.helpSupported == true && current != null) TextButton(onClick={helpOpen=true}) { Text("Ask about pull request") }
+            if(agentRead?.helpSupported == true && current != null) TextButton(onClick={if(reader!=null)controls?.setHeight?.invoke(CodeChatHeight.Half) else helpOpen=true}) { Text("Ask about pull request") }
             if(canDraft&&current!=null)PullDraftControls(context,source,current,selected?.path,response,mode,draftAnchor,draftThread,{draftItems=it}){attempt++}
             (error ?: current?.error)?.let { Text(it, Modifier.padding(8.dp), color = MaterialTheme.colorScheme.error) }
             if (agentRead != null && current != null && diff == null) PullAgentReadCard(agentRead!!, agentBusy, current.state in listOf("OPEN", "DRAFT") && current.error == null, { scope.launch { changeAgentNote("start") } }, { mode = "all"; select(it) })
@@ -147,16 +155,21 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
                             val rows = response.threads
                             val placedDrafts=draftItems.filterIsInstance<PullDraftItemLine>().filter{mode=="all"&&it.anchor.path==selected.path}
                             val anchors = rows.mapNotNull { row -> row.line?.toInt()?.let { CodeAnchor(selected.path,row.thread.side,it,it,row.thread.quote) } } + inlineNotes.map { CodeAnchor(selected.path,it.side,it.line.toInt(),it.line.toInt(),it.quote) } + placedDrafts.map{CodeAnchor(it.anchor.path,it.anchor.side,it.anchor.endLine.toInt(),it.anchor.endLine.toInt(),it.anchor.quote)}
-                            UnifiedChangeDiff(diff!!,selected.path,selected.previousPath,emptyList(),CodeReviewSource("pull"),null,onComment = { line,_ -> if(canDraft&&mode=="all")draftAnchor=PullDraftAnchor(selected.path,line.side,line.number.toLong(),line.number.toLong(),line.text) },onPin = {},inlineAnchors = anchors,readOnly = !canDraft||mode!="all",
+                            UnifiedChangeDiff(diff!!,selected.path,selected.previousPath,emptyList(),CodeReviewSource("pull"),null,onComment = { line,_ -> if(chipEnabled)selectedCode=codeRangeChip(selected.path,chipSource,line.side,if(line.side=="before")diff!!.before else diff!!.after,line.number,line.number,if(line.side=="before")response.before?.hash else response.after?.hash) else if(canDraft&&mode=="all")draftAnchor=PullDraftAnchor(selected.path,line.side,line.number.toLong(),line.number.toLong(),line.text) },onPin = {},inlineAnchors = anchors,readOnly = (!canDraft||mode!="all")&&!chipEnabled,wholeLineComment=chipEnabled,
                                 inlineContent = { line -> 
-                                    if(agentRead?.helpSupported == true && mode=="all" && !line.unchanged) {
+                                    if(agentRead?.helpSupported == true && mode=="all" && !reveal && !hiddenCodePath(selected.path) && !line.unchanged) {
                                         val position=diff!!.lines.indexOf(line)
                                         if(position==0 || diff!!.lines[position-1].unchanged) {
                                             TextButton(onClick={
                                                 val hunk=diff!!.lines.drop(position).takeWhile{!it.unchanged}
                                                 fun range(numbers:List<Int>)=if(numbers.isEmpty()) "none" else "${numbers.first()}–${numbers.last()}"
+                                                if(chipEnabled) {
+                                                    val first=codeRangeChip(selected.path,chipSource,line.side,if(line.side=="before")diff!!.before else diff!!.after,line.number,line.number)
+                                                    controls?.ask?.invoke(hunkCodeChips(diff!!,selected.path,chipSource,first,response.before?.hash,response.after?.hash),"Explain this change.")
+                                                } else {
                                                 explainHunk=java.util.UUID.randomUUID().toString() to "Explain the change in ${selected.path}, before lines ${range(hunk.mapNotNull{it.before})}, after lines ${range(hunk.mapNotNull{it.after})}."
-                                                helpOpen=true
+                                                if(reader!=null)controls?.setHeight?.invoke(CodeChatHeight.Half) else helpOpen=true
+                                                }
                                             }){Text("Explain hunk")}
                                         }
                                     }
@@ -170,6 +183,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
             }
         }
     }
+    selectedCode?.let { chip -> CodeSelectionMenu(chip,{selectedCode=null},ask={selectedCode=null;controls?.ask?.invoke(listOf(chip),null)},comment={selectedCode=null;if(canDraft)draftAnchor=PullDraftAnchor(chip.path,chip.side?:"after",chip.startLine!!,chip.endLine!!,chip.quotedText.orEmpty())},copy={selectedCode=null;copyCodeRange(androidContext,chip)}) }
     if (current != null && agentRead?.helpSupported == true) PullReviewHelp(context,source,current,agentRead!!,canDraft,helpOpen,explainHunk,{helpOpen=false},{review=it})
     if (filesOpen) ChangeFilesSheet(files.map { it.changedFile() },selected?.path,::viewed,::mark,::select, fileSheetState, canMark = !busy) { filesOpen = false }
     if (detailsOpen) ChangeDetailsSheet({ detailsOpen = false }) {

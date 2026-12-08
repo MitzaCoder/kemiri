@@ -61,7 +61,23 @@ internal fun rememberCodeChatStatus(status: CodeChatStatus?): CodeChatStatus? {
 
 internal class CodeChatControls(val recipient: String, val status: CodeChatStatus?, val height: CodeChatHeight, val chipsEnabled: Boolean = false, val openFile: (CodeContextAnchor?) -> Unit = {}, val ask: (List<CodeContextAnchor>, String?) -> Unit = { _, _ -> }, val setHeight: (CodeChatHeight) -> Unit)
 internal val LocalCodeChatControls = compositionLocalOf<CodeChatControls?> { null }
-internal class CodeChatContent(val taskId: String?, val reviewFooter: Boolean, val content: @Composable (Modifier) -> Unit)
+internal class PullReaderChat {
+    var coordinatorSelected by mutableStateOf(false)
+    var question by mutableStateOf("")
+    var anchors by mutableStateOf<List<CodeContextAnchor>>(emptyList())
+    var automaticAnchor by mutableStateOf<CodeContextAnchor?>(null)
+    var error by mutableStateOf<String?>(null)
+    var body by mutableStateOf<(@Composable () -> Unit)?>(null)
+    fun ask(chips: List<CodeContextAnchor>, preset: String?) {
+        val added = chips.filterNot { it in anchors }
+        if (anchors.size + added.size > 8) { error = "Remove a code chip before adding more."; return }
+        error = null
+        anchors = anchors + added
+        if (preset != null && question.isBlank()) question = preset
+    }
+}
+internal val LocalPullReaderChat = compositionLocalOf<PullReaderChat?> { null }
+internal class CodeChatContent(val taskId: String?, val reviewFooter: Boolean, val reader: PullReaderChat? = null, val content: @Composable (Modifier) -> Unit)
 
 /** A standalone commit route uses its hash as the legacy Changes identifier, not a board task. */
 internal fun codeChatTaskId(destination: Destination): String? = when (destination) {
@@ -85,8 +101,13 @@ internal fun CodeChatScreen(context: ProjectScreenContext, destination: Destinat
         content(modifier)
         return
     }
-    val route = codeChatRecipient(context.route, task, taskId, root)
-    ChatConversation(context.copy(route = route, highlight = null, activePanel = null), modifier, CodeChatContent(taskId, reviewFooter, content))
+    val connection by context.backend.client.state.collectAsStateWithLifecycle()
+    val threads = rememberCoordinatorThreads(context, connection.supports("threads"))
+    val route = if (destination is Destination.PullReview) coordinatorRoute(context.route, coordinatorOfThread(context.route.threadId, threads))
+        else codeChatRecipient(context.route, task, taskId, root)
+    val reader = remember(destination) { if (destination is Destination.PullReview) PullReaderChat() else null }
+    ChatConversation(context.copy(route = route, highlight = null, activePanel = null), modifier,
+        CodeChatContent(taskId, reviewFooter, reader?.takeIf { connection.supports("pull-review-notes") }, content))
 }
 
 @Composable
@@ -176,15 +197,17 @@ internal fun CodeChatLayout(modifier: Modifier, code: CodeChatContent, controls:
     val full = controls.height == CodeChatHeight.Full && !typing
     BoxWithConstraints(modifier.imePadding()) {
         val sheetMaxHeight = maxHeight
+        val docked = visible && maxWidth >= 840.dp
         // Repaint the resized code and transcript together. Otherwise cached text layers can
         // retain the clipping from their previous viewport until the next scroll.
         Layout(modifier = Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }, content = {
-            CompositionLocalProvider(LocalCodeChatControls provides controls) {
+            CompositionLocalProvider(LocalCodeChatControls provides controls, LocalPullReaderChat provides code.reader) {
                 Box(Modifier.fillMaxSize()) { code.content(Modifier.fillMaxSize()) }
             }
             Box(Modifier.fillMaxWidth()) {
                 if (!visible && !code.reviewFooter) CodeChatPeek(controls)
                 if (visible) ChatBackdrop(when {
+                    docked -> Modifier.fillMaxSize()
                     typing -> Modifier.fillMaxWidth().heightIn(max = sheetMaxHeight)
                     full -> Modifier.fillMaxWidth().height(sheetMaxHeight)
                     else -> Modifier.fillMaxWidth().height(sheetMaxHeight * .55f)
@@ -196,12 +219,22 @@ internal fun CodeChatLayout(modifier: Modifier, code: CodeChatContent, controls:
                 }
             }
         }) { measurables, constraints ->
-            val sheet = measurables[1].measure(constraints.copy(minHeight = 0))
-            val codeHeight = if (full) constraints.maxHeight else (constraints.maxHeight - sheet.height).coerceAtLeast(0)
-            val codeView = measurables[0].measure(constraints.copy(minHeight = codeHeight, maxHeight = codeHeight))
-            layout(constraints.maxWidth, constraints.maxHeight) {
-                if (!full) codeView.placeRelative(0, 0)
-                sheet.placeRelative(0, constraints.maxHeight - sheet.height)
+            if (docked) {
+                val width = (constraints.maxWidth * .38f).toInt()
+                val sheet = measurables[1].measure(constraints.copy(minWidth = width, maxWidth = width))
+                val codeWidth = constraints.maxWidth - width
+                val codeView = measurables[0].measure(constraints.copy(minWidth = codeWidth, maxWidth = codeWidth))
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    codeView.placeRelative(0, 0); sheet.placeRelative(codeWidth, 0)
+                }
+            } else {
+                val sheet = measurables[1].measure(constraints.copy(minHeight = 0))
+                val codeHeight = if (full) constraints.maxHeight else (constraints.maxHeight - sheet.height).coerceAtLeast(0)
+                val codeView = measurables[0].measure(constraints.copy(minHeight = codeHeight, maxHeight = codeHeight))
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    if (!full) codeView.placeRelative(0, 0)
+                    sheet.placeRelative(0, constraints.maxHeight - sheet.height)
+                }
             }
         }
     }

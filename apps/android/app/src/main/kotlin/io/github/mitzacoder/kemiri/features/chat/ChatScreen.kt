@@ -79,7 +79,8 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) = C
 @Composable
 internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier, code: CodeChatContent? = null) {
     var sheetHeight by remember(context.target) { mutableStateOf(CodeChatHeight.Peek) }
-    val chatVisible = code == null || sheetHeight != CodeChatHeight.Peek
+    val readerSelected = code?.reader?.coordinatorSelected == false
+    val chatVisible = code == null || (sheetHeight != CodeChatHeight.Peek && !readerSelected)
     val artifacts = rememberTranscriptArtifacts(context)
     val connection by context.backend.client.state.collectAsStateWithLifecycle()
     val projectId = context.route.projectId
@@ -649,22 +650,38 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
             (lastReply ?: "Open chat").takeIf { (readThrough ?: 0L) > seen || (activeThread?.lastReplyEntryId ?: 0L) > seen }))
         val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
         fun dismissKeyboard() { focusManager.clearFocus(); keyboard?.hide() }
-        val controls = CodeChatControls(recipient, status, sheetHeight, chipsEnabled = connection.supports("code-chips"), openFile = { openCodeAnchor = it }, ask = { anchors, preset ->
-            val additions = anchors.filterNot { it in codeAnchors }
-            if (codeAnchors.size + additions.size > 8) error = "Remove a code chip before adding more."
-            else if (pendingSaved == null) {
-                codeAnchors = codeAnchors + additions
-                if (preset != null && draft.isBlank()) setDraft(preset)
-                chatDraft.onContent(chatDraft.content())
-                chatDraft.reviewFocus = true
+        val controls = CodeChatControls(if (readerSelected) "Private reader" else recipient, if (readerSelected) null else status, sheetHeight, chipsEnabled = connection.supports("code-chips"), openFile = {
+            code.reader?.automaticAnchor = it
+            openCodeAnchor = if (readerSelected) null else it
+        }, ask = { anchors, preset ->
+            if (readerSelected) code.reader?.ask(anchors, preset) else {
+                val additions = anchors.filterNot { it in codeAnchors }
+                if (codeAnchors.size + additions.size > 8) error = "Remove a code chip before adding more."
+                else if (pendingSaved == null) {
+                    codeAnchors = codeAnchors + additions
+                    if (preset != null && draft.isBlank()) setDraft(preset)
+                    chatDraft.onContent(chatDraft.content())
+                    chatDraft.reviewFocus = true
+                }
             }
             sheetHeight = CodeChatHeight.Half
         }) { next ->
             if (next == CodeChatHeight.Peek) dismissKeyboard()
             sheetHeight = next
         }
-        BackHandler(enabled = chatVisible && !imeTargetVisible) { controls.setHeight(CodeChatHeight.Peek) }
-        CodeChatLayout(modifier, code, controls, imeTargetVisible && composerFocused, ::dismissKeyboard) { typing -> ChatContents(typing) }
+        BackHandler(enabled = sheetHeight != CodeChatHeight.Peek && !imeTargetVisible) { controls.setHeight(CodeChatHeight.Peek) }
+        CodeChatLayout(modifier, code, controls, imeTargetVisible && (composerFocused || readerSelected), ::dismissKeyboard) { typing ->
+            code.reader?.let { reader ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(!reader.coordinatorSelected, { dismissKeyboard(); reader.coordinatorSelected = false; openCodeAnchor = null }, { Text("Private reader") })
+                    FilterChip(reader.coordinatorSelected, { dismissKeyboard(); reader.coordinatorSelected = true; openCodeAnchor = reader.automaticAnchor }, { Text("Coordinator") })
+                }
+                if (reader.coordinatorSelected) Text("Sending to $recipient shares the pull request's quoted code with its model.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.warning)
+            }
+            if (readerSelected) {
+                Box(Modifier.weight(1f).fillMaxWidth()) { code.reader?.body?.invoke() ?: Text("Reading pull request…", Modifier.padding(12.dp)) }
+            } else ChatContents(typing)
+        }
     }
     if(discardPending) AlertDialog(onDismissRequest = { discardPending = false },title = { Text("Start a new admission?") },text = {
         Text("The previous message may already have been accepted. Sending again with a new ID can duplicate it. Check the transcript first.")
