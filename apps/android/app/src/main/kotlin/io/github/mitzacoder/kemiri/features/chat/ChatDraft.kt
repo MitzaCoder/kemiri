@@ -61,6 +61,7 @@ internal class ChatDraftState {
     fun clearImages() { images = emptyList() }
     /** Set when the draft on screen came from another device, until the user changes it. */
     var origin by mutableStateOf<DraftOrigin?>(null)
+    var loaded by mutableStateOf(false)
     var reviewFocus by mutableStateOf(false)
     var focused = false
     internal var sync: DraftSync? = null
@@ -193,6 +194,7 @@ internal fun rememberChatDraft(context: ProjectScreenContext): ChatDraftState {
             ready = true
         }
     }
+    SideEffect { state.loaded = ready }
     val client = context.backend.client
     val projectId = context.route.projectId
     val ownId = context.repository.collectSettings { it.deviceId }.value

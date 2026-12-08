@@ -34,8 +34,11 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
 
 @Composable internal fun ChangesScreen(context: ProjectScreenContext, route: Destination.Changes, modifier: Modifier, onBack: () -> Unit) {
     val connection by context.backend.client.state.collectAsStateWithLifecycle()
-    if (route.commitHash == null && connection.supportsTaskReview()) TaskChangesReview(context, route, modifier, onBack)
-    else ChangesScreen(context, route.taskId, route.title, route.commitHash, null, modifier, onBack)
+    val reviewFooter = route.commitHash == null && connection.supportsTaskReview()
+    CodeChatScreen(context, route, modifier, reviewFooter = reviewFooter) { codeModifier ->
+        if (reviewFooter) TaskChangesReview(context, route, codeModifier, onBack)
+        else ChangesScreen(context, route.taskId, route.title, route.commitHash, null, codeModifier, onBack)
+    }
 }
 
 @Composable internal fun WorkingChangesScreen(context: ProjectScreenContext, route: Destination.WorkingChanges, modifier: Modifier, onBack: () -> Unit) =

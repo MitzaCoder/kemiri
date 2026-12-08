@@ -11,6 +11,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.request
 import io.github.mitzacoder.kemiri.features.files.*
+import io.github.mitzacoder.kemiri.features.chat.CodeChatReviewButton
+import io.github.mitzacoder.kemiri.features.chat.CodeChatReviewStatus
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
@@ -194,12 +196,15 @@ import java.util.UUID
         }
     }, bottomBar = {
         Surface(shadowElevation = 4.dp) {
+            Column {
+            CodeChatReviewStatus()
             Row(Modifier.fillMaxWidth().navigationBarsPadding().height(48.dp).padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(draft.verdict == "request-changes", { save(draft.copy(verdict = "request-changes")) { tray = true } },
                     { Text("Request changes", maxLines = 1) }, enabled = ready && versions.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp))
                 FilterChip(draft.verdict == "approve", { save(draft.copy(verdict = "approve")) { tray = true } },
                     { Text("Approve", maxLines = 1) }, enabled = ready && versions.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp))
+                CodeChatReviewButton()
                 if (hasDraft) TextButton({ tray = true }, enabled = ready, modifier = Modifier.heightIn(min = 48.dp),
                     contentPadding = PaddingValues(horizontal = 4.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -207,6 +212,7 @@ import java.util.UUID
                         if (draft.comments.isNotEmpty()) Text(draftCount, style = MaterialTheme.typography.labelSmall)
                     }
                 }
+            }
             }
         }
     }) { padding ->

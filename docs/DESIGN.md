@@ -4358,6 +4358,31 @@ view for that root. Its title sheet shows `against <short hash> · as of <local 
 snapshotting it. **Browse files** in the menu opens the checkout. Viewed marks for working changes reset
 on refresh.
 
+#### Chat over code (T589, stage 1)
+
+Files, Changes (including the index and uncommitted diffs) and pull request review keep their code
+screen mounted while a chat peek bar or sheet is visible. `CodeChatScreen` selects the originating
+chat, or the task's coordinator from the live board for a task-scoped route. The worker's transcript
+is read-only, so the sheet uses its owning conversation. The pull request reader and its existing
+private review chat remain separate; the new bar names the regular chat recipient explicitly.
+
+`ChatConversation` contains the shared transcript and composer composables used by the ordinary chat
+and the code sheet. The peek uses the same watch, draft cache, draft sync and submission logic; the
+transcript UI is composed only when open. The admission IDs and unsent file references are saved
+above the navigation destinations, keyed by chat, so an uncertain submission is still retryable from
+ordinary chat after leaving a code screen. Opening task-scoped chat attaches its task to the draft
+without changing an unresolved admission's payload. The attachment is visible and removable.
+
+The bar shows one status: a question needing the owner, then an error, working (with the current tool
+when known), then an unread reply. It never opens automatically; a collapsed or typing sheet does
+not mark a reply read. Tap or swipe up for a roughly 55% sheet, then swipe up or use the expand button
+for full height. Swiping down lowers it. No horizontal swipe or dimming competes with code scroll.
+With the IME visible, only the recipient/status header, field and attachments take space above the
+keyboard. Back hides the keyboard, then closes the sheet before leaving the code screen. Task reviews
+keep the two verdict buttons and add a Chat button to their footer, with a slim live status line only
+when there is something to show. Quote, review comments, and private PR chat retain their existing
+navigation and message formats. There are no new server or protocol requirements.
+
 ### Project deployment feeds (T125, stage 5 of T120)
 
 Feature `task-deploys` adds optional `projects.configure.deployFeed`: an absolute trusted local

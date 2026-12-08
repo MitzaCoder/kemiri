@@ -58,6 +58,13 @@ export function scenarioResponse(request: TranscriptContext, root: string) {
 		}
 		return say(tool ? `Real ${tool} completed.` : `Background received: ${text}`);
 	}
+	// Code-sheet proof: genuine submit, committed reply, and a real board question on the scratch server.
+	if (input === "Why round the tax first?")
+		return say("Rounding tax separately keeps the invoice consistent with the ledger export. The test should cover the half-cent boundary.");
+	if (input === "Check the ledger rounding rule") {
+		if (!tool) return call("board", { action: "ask", text: "Should the ledger use half-even rounding?", options: ["Half-even", "Half-up"] });
+		return say("I will wait for the rounding decision.");
+	}
 	if (input === "R2 start") {
 		if (!tool) return call("board", { action: "add_task", title: TASK_TITLE, description: "Tool-driven real background proof" });
 		if (tool === "board") return call("thread_start", { title: "Contract proof", brief: "R2 background kickoff", onFinish: "review", taskId: "T1" });

@@ -15,6 +15,7 @@ object Lucide {
     val Network = LucideIcon("network", "M9 3h6v6H9Z", "M3 17h6v4H3Z", "M15 17h6v4h-6Z", "M12 9v4M6 17v-4h12v4")
     val Layers = LucideIcon("layers", "m12 3 10 5-10 5L2 8Z", "m2 12 10 5 10-5", "m2 16 10 5 10-5")
     val GripVertical = LucideIcon("grip-vertical", "M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01")
+    val MessageSquare = LucideIcon("message-square", "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z")
     val MoreHorizontal = LucideIcon("ellipsis", "M5 12h.01M12 12h.01M19 12h.01")
     val Archive = LucideIcon("archive", "M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-18a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1Z", "M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8", "M10 12h4")
     val ArrowDown = LucideIcon("arrow-down", "M12 5v14", "m19 12-7 7-7-7")

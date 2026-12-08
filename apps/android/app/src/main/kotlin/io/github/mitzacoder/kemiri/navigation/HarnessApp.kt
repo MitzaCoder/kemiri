@@ -97,6 +97,7 @@ private fun HarnessNavigation(
     val nestedBackTargets = remember { mutableStateListOf<NestedBackTarget>() }
     val scope = rememberCoroutineScope()
     val screenState = rememberSaveableStateHolder()
+    val chatAdmissions = rememberChatAdmissions()
     // Panel content moves between a Dialog and the tablet Row. An explicit registry key
     // preserves editors across Activity recreation even though those call sites differ.
     val panelState = rememberSaveableStateHolder()
@@ -306,7 +307,7 @@ private fun HarnessNavigation(
     var htmlArtifactViewport by remember(current) { mutableStateOf(false) }
     val apps = io.github.mitzacoder.kemiri.features.apps.rememberProjectApps(backend?.client, chat?.projectId)
     val tabs = if (backend != null) rememberPanelTabs(backend.client) else emptyList()
-    CompositionLocalProvider(LocalNestedBackTargets provides nestedBackTargets, io.github.mitzacoder.kemiri.features.apps.LocalProjectApps provides apps) {
+    CompositionLocalProvider(LocalChatAdmissions provides chatAdmissions, LocalNestedBackTargets provides nestedBackTargets, io.github.mitzacoder.kemiri.features.apps.LocalProjectApps provides apps) {
     LaunchedEffect(wide) { if (wide) drawer.snapTo(DrawerValue.Closed) }
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -411,11 +412,19 @@ private fun HarnessNavigation(
                                 else if (current.answerId == null) AnswersTab(context, { navigate(current.copy(answerId = it)) }, modifier)
                                 else AnswerPage(context, current.answerId, openAnswerList, modifier.consumeWindowInsets(padding))
                             is Destination.Artifact -> if (context != null) ArtifactScreen(context, current.artifactId, modifier, onBack = ::pop, onFullHeightChange = { htmlArtifactViewport = it }, onDiscuss = { discuss(context.route, it) }) else MissingBackend(modifier)
-                            is Destination.TaskChangesIndex -> if (context != null) io.github.mitzacoder.kemiri.features.changes.TaskChangesIndex(context, modifier.consumeWindowInsets(padding), ::pop) else MissingBackend(modifier)
-                            is Destination.PullReview -> if (context != null) io.github.mitzacoder.kemiri.features.changes.PullReviewScreen(context, current.ref, modifier.consumeWindowInsets(padding), ::pop) else MissingBackend(modifier)
+                            is Destination.TaskChangesIndex -> if (context != null) CodeChatScreen(context, current, modifier.consumeWindowInsets(padding)) { codeModifier ->
+                                io.github.mitzacoder.kemiri.features.changes.TaskChangesIndex(context, codeModifier, ::pop)
+                            } else MissingBackend(modifier)
+                            is Destination.PullReview -> if (context != null) CodeChatScreen(context, current, modifier.consumeWindowInsets(padding)) { codeModifier ->
+                                io.github.mitzacoder.kemiri.features.changes.PullReviewScreen(context, current.ref, codeModifier, ::pop)
+                            } else MissingBackend(modifier)
                             is Destination.Changes -> if (context != null) io.github.mitzacoder.kemiri.features.changes.ChangesScreen(context, current, modifier.consumeWindowInsets(padding), ::pop) else MissingBackend(modifier)
-                            is Destination.Files -> if (context != null) io.github.mitzacoder.kemiri.features.files.FilesScreen(context, current, modifier.consumeWindowInsets(padding), ::pop) else MissingBackend(modifier)
-                            is Destination.WorkingChanges -> if (context != null) io.github.mitzacoder.kemiri.features.changes.WorkingChangesScreen(context, current, modifier.consumeWindowInsets(padding), ::pop) else MissingBackend(modifier)
+                            is Destination.Files -> if (context != null) CodeChatScreen(context, current, modifier.consumeWindowInsets(padding)) { codeModifier ->
+                                io.github.mitzacoder.kemiri.features.files.FilesScreen(context, current, codeModifier, ::pop)
+                            } else MissingBackend(modifier)
+                            is Destination.WorkingChanges -> if (context != null) CodeChatScreen(context, current, modifier.consumeWindowInsets(padding)) { codeModifier ->
+                                io.github.mitzacoder.kemiri.features.changes.WorkingChangesScreen(context, current, codeModifier, ::pop)
+                            } else MissingBackend(modifier)
                             is Destination.Terminal -> sessions.firstOrNull { it.config.key == current.backendKey }
                                 ?.let { TerminalScreen(it, current, onBack = ::pop, modifier = modifier) } ?: MissingBackend(modifier)
                         }

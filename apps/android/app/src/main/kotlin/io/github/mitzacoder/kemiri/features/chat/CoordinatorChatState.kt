@@ -41,6 +41,15 @@ internal class CoordinatorChatState(
     val error = mutableStateOf<String?>(null)
 }
 
+/** The ordinary chat and code sheet share pending admission identities and unsent file references. */
+internal val LocalChatAdmissions = compositionLocalOf<SnapshotStateMap<String, String>?> { null }
+
+@Composable
+internal fun rememberChatAdmissions(): SnapshotStateMap<String, String> = rememberSaveable(saver = mapSaver(
+    save = { it.toMap() },
+    restore = { persisted -> mutableStateMapOf<String, String>().apply { persisted.forEach { (key, value) -> put(key, value as String) } } },
+)) { mutableStateMapOf<String, String>() }
+
 @Composable
 internal fun rememberCoordinatorChat(
     context: ProjectScreenContext,
@@ -50,11 +59,7 @@ internal fun rememberCoordinatorChat(
 ): Pair<CoordinatorChatState, List<ChatRow>> {
     val client = context.backend.client
     var recents by remember(client, context.route.projectId) { mutableStateOf(emptyList<ConversationTarget>()) }
-    // Unsent file references and ambiguous admission IDs outlive the bounded live watches.
-    val admission = rememberSaveable(saver = mapSaver(
-        save = { it.toMap() },
-        restore = { persisted -> mutableStateMapOf<String, String>().apply { persisted.forEach { (key, value) -> put(key, value as String) } } },
-    )) { mutableStateMapOf<String, String>() }
+    val admission = LocalChatAdmissions.current ?: rememberChatAdmissions()
     val target = context.target
     val visited = if (retain) visitCoordinator(recents, target, 4) else recents
     SideEffect { recents = visited }

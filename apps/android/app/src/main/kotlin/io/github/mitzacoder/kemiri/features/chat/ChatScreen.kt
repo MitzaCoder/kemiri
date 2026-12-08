@@ -73,7 +73,13 @@ import kotlinx.serialization.json.*
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
+fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) = ChatConversation(context, modifier)
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier, code: CodeChatContent? = null) {
+    var sheetHeight by remember(context.target) { mutableStateOf(CodeChatHeight.Peek) }
+    val chatVisible = code == null || sheetHeight != CodeChatHeight.Peek
     val artifacts = rememberTranscriptArtifacts(context)
     val connection by context.backend.client.state.collectAsStateWithLifecycle()
     val projectId = context.route.projectId
@@ -96,8 +102,8 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
         composerImeWasVisible = imeTargetVisible
     }
     val reviewFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-    LaunchedEffect(chatDraft, chatDraft.reviewFocus) {
-        if (chatDraft.reviewFocus) { reviewFocus.requestFocus(); chatDraft.reviewFocus = false }
+    LaunchedEffect(chatDraft, chatDraft.reviewFocus, chatVisible) {
+        if (chatVisible && chatDraft.reviewFocus) { reviewFocus.requestFocus(); chatDraft.reviewFocus = false }
     }
     // Typing on the soft keyboard never reaches the activity's key dispatch; the field says it instead.
     val notificationCenter = LocalNotificationCenter.current
@@ -107,6 +113,14 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
     fun setDraft(text: String) { chatDraft.setWireText(text) }
     // A message can be about one board task (main's chat only) and carry quotes from the transcript.
     var taskId by chatDraft::taskId
+    var attachedCodeTask by remember(code?.taskId, context.target) { mutableStateOf(false) }
+    LaunchedEffect(chatVisible, chatDraft.loaded, code?.taskId, chat.pending) {
+        if (chatVisible && chatDraft.loaded && !attachedCodeTask && code?.taskId != null && chat.pending == null) {
+            taskId = code.taskId
+            chatDraft.onContent(chatDraft.content())
+            attachedCodeTask = true
+        }
+    }
     var quotes by chatDraft::quotes
     var openQuote by remember(context.route) { mutableStateOf<Int?>(null) }
     var pickerListOpen by remember(context.route) { mutableStateOf(false) }
@@ -166,14 +180,14 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
             scope.launch { attachUris(uris) }
         }
     }
-    LaunchedEffect(watch, state.entries.lastOrNull()?.id) {
-        state.entries.lastOrNull { it.kind == "pi.assistant" }?.let { context.repository.markSeen(context.backend.config.key, context.route.projectId, it.id) }
+    LaunchedEffect(watch, state.entries.lastOrNull()?.id, chatVisible, imeTargetVisible) {
+        if (chatVisible && (code == null || !imeTargetVisible)) state.entries.lastOrNull { it.kind == "pi.assistant" }?.let { context.repository.markSeen(context.backend.config.key, context.route.projectId, it.id) }
     }
     val pushPresence = notificationCenter?.presence?.collectAsStateWithLifecycle()?.value
     val coordinatorId = context.route.threadId ?: MAIN_THREAD_ID
     val readThrough = state.entries.lastOrNull { it.kind == "pi.assistant" }?.id
     val readingChat = pushPresence?.let { it.visible && it.backendKey == context.backend.config.key && it.projectId == projectId &&
-        it.coordinatorId == coordinatorId && it.taskId == null } == true && context.route.workerId == null
+        (if (code != null) chatVisible && !imeTargetVisible else it.coordinatorId == coordinatorId && it.taskId == null) } == true && context.route.workerId == null
     LaunchedEffect(readThrough, readingChat, connection.generation, connection.status) {
         if (readThrough == null || !readingChat || connection.status != ConnectionStatus.Ready ||
             !connection.supports(RESOLVED_PUSH_FEATURE)) return@LaunchedEffect
@@ -193,13 +207,14 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
             runCatching { context.backend.client.request(SchedulesListRequest(projectId = context.route.projectId)).schedules }.onSuccess { list -> scheduleTitles = list.associate { it.id to it.title } }
     }
     val roster = coordinatorRoster(threads.takeIf { connection.supports("coordinators") }.orEmpty())
-    rememberCoordinatorVisit(context, coordinator, context.activePanel == null)
+    rememberCoordinatorVisit(context, coordinator, context.activePanel == null && chatVisible && (code == null || !imeTargetVisible))
     val realRows = remember(rows) { rows.filter { it.parts.firstOrNull()?.kind != "cacheWarm" } }
     val titlesBefore = remember(rows,workers) { workerTitlesBeforeSend(rows,workers) }
     val lineRows = remember(rows) { rows.map(::isTaskLineRow) }
     val taskLinks = LocalTaskLinks.current
     val board = context.board
     val initialQuestions = remember(board) { board.view.value.questions }
+    val codeTaskTitle by remember(board, code?.taskId) { board.select { view -> code?.taskId?.let(view::task)?.title } }.collectAsStateWithLifecycle(null)
     val questions by remember(board) { board.select { it.questions } }.collectAsStateWithLifecycle(initialQuestions)
     val onMain = context.route.workerId == null && sameThread(context.route.threadId,null)
     /** What the `#` picker offers; null hides it (a thread's chat, no board, a server without task reports). */
@@ -231,7 +246,7 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
     val live = state.status == WatchStatus.Live
     val shown = chat.shownRows
     val arrived = remember(shown,rows,live) { if(live) arrivedRows(shown.keys,realRows.map { it.key }) else emptySet() }
-    SideEffect { if(live) shown.keys = rows.map { it.key } }
+    SideEffect { if(live && chatVisible && (code == null || !imeTargetVisible)) shown.keys = rows.map { it.key } }
     val projects by context.backend.projects.collectAsStateWithLifecycle()
     val list = chat.list
     val viewportAnchor = remember(list) { TranscriptViewportAnchor() }
@@ -265,8 +280,9 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
         ((working && (!wideReplies || !hasLiveAgentReply)) || (completed && lastAvatar < 0))
     val firstPageLoaded = state.view != null
     val highlighting by rememberUpdatedState(transcriptHighlight != null && !highlightDone)
-    LaunchedEffect(watch,firstPageLoaded,realRows,showWorkingRow) {
-        if (highlighting || state.loadingEarlier || rows.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(watch,firstPageLoaded,realRows,showWorkingRow,chatVisible,imeTargetVisible,sheetHeight) {
+        if (!chatVisible || (code != null && imeTargetVisible) || highlighting || state.loadingEarlier || rows.isEmpty()) return@LaunchedEffect
+        if (code != null) withFrameNanos { }
         val lastIndex = rows.lastIndex + (if (earlierRow) 1 else 0) + (if (showWorkingRow) 1 else 0)
         scroll.latestAnchorIndex(firstPageLoaded, lastIndex)?.let { list.scrollToEnd(it) }
     }
@@ -297,8 +313,7 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
             }
         }
     }
-    ChatBackdrop(modifier) {
-    Column(Modifier.widthIn(max = 960.dp).fillMaxSize().align(Alignment.TopCenter).imePadding()) {
+    @Composable fun ColumnScope.ChatContents(typing: Boolean = false) {
         val activeThread = threads.find { it.id == context.route.threadId }
         val activeWorker = workers.find { it.id == context.route.workerId && sameThread(it.threadId,context.route.threadId) }
         val models by context.backend.models.collectAsStateWithLifecycle()
@@ -319,6 +334,7 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
             if(activeWorker?.status == "failed") activeWorker.failure?.let { failure -> ToneBanner(BannerTone.Error) { Text(failure,style = MaterialTheme.typography.bodySmall) } }
             error?.let { ToneBanner(BannerTone.Error) { Text(it,style = MaterialTheme.typography.bodySmall) } }
         }
+        @Composable fun ColumnScope.ChatTranscript() {
         // A worker's facts and banners under the header (web `WorkerTranscript`); its title and a way back are in the header.
         if(context.route.workerId != null) {
             activeWorker?.let { WorkerFacts(it,models,Modifier.padding(horizontal = 16.dp,vertical = 4.dp)) }
@@ -345,7 +361,9 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
         CompositionLocalProvider(LocalQuoteHandler provides onQuote) {
         if(rows.isEmpty() && state.status == WatchStatus.Live && !state.canLoadEarlier && context.route.workerId == null) {
-            if(sameThread(context.route.threadId,null)) ChatEmptyState(projects.firstOrNull { it.id == context.route.projectId }?.name ?: "Ready",
+            if (code != null) Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+                Text("No messages yet", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodyMedium)
+            } else if(sameThread(context.route.threadId,null)) ChatEmptyState(projects.firstOrNull { it.id == context.route.projectId }?.name ?: "Ready",
                 "Send a message to start the coordinator. It plans, delegates and reviews.",Modifier.fillMaxSize().padding(16.dp))
             else ChatEmptyState(activeThread?.title?.takeIf(String::isNotEmpty) ?: "Background job",
                 "A background job of Main chat. It reports to Main chat when it finishes; type here to steer it directly.",Modifier.fillMaxSize().padding(16.dp))
@@ -353,7 +371,7 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
             Modifier.fillMaxSize().layout { measurable, constraints ->
                 // A shrinking viewport (keyboard or composer) otherwise leaves the last row offscreen
                 // until the next scroll coroutine. Anchor before this frame's lazy measurement instead.
-                if (viewportAnchor.resized(constraints.maxHeight) && follow && !highlighting && !list.isScrollInProgress) {
+                if (code == null && viewportAnchor.resized(constraints.maxHeight) && follow && !highlighting && !list.isScrollInProgress) {
                     val last = list.layoutInfo.totalItemsCount - 1
                     list.layoutInfo.visibleItemsInfo.lastOrNull { it.index == last }?.let { tail ->
                         list.requestScrollToItem(last, tail.size)
@@ -415,13 +433,24 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
             }
         }
         }
+        }
+        if (!typing) ChatTranscript()
+        @Composable fun ChatComposer() {
         // Banners above the composer, in the web's order: the server's, the missing model, the transcript's state, errors.
         if(context.route.workerId == null) {
-            io.github.mitzacoder.kemiri.features.status.ChatServerBanners(context)
-            ChatBanners()
+            if (!typing) {
+                io.github.mitzacoder.kemiri.features.status.ChatServerBanners(context)
+                ChatBanners()
+            } else error?.let { ToneBanner(BannerTone.Error) { Text(it, style = MaterialTheme.typography.bodySmall) } }
         }
         if (context.route.workerId == null) {
-            if (coordinator != null || !isBackgroundJobPage(context.route)) BoardQuestionPin(context, coordinator?.let { threads })
+            if (!typing && (coordinator != null || !isBackgroundJobPage(context.route))) {
+                if (code == null) BoardQuestionPin(context, coordinator?.let { threads })
+                else BoxWithConstraints {
+                    // A tall question card scrolls inside the sheet; it must not squeeze the field out.
+                    Box(Modifier.heightIn(max = maxHeight * .58f)) { BoardQuestionPin(context, coordinator?.let { threads }) }
+                }
+            }
             (if (coordinator == null) backgroundJobComposerNote(context.route) else null)?.let {
                 Text(it, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgSubtle)
@@ -468,7 +497,7 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
                 attachLabel = if (connection.supports("chat-files-v1")) "Attach files" else "Attach images",
                 onAttach = if (connection.supports("chat-files-v1")) ({ filePicker.launch(arrayOf("*/*")) }) else intake.pick,
                 sendLabel = if(submitting) "Sending" else if(pending != null) "Retry" else if(busy) "Steer" else "Send",
-                sendEnabled = hasMessageContent && !submitting && !attaching && !chatDraft.imageLoading && retryMatches && ready && chatAllowed,
+                sendEnabled = (code?.taskId == null || attachedCodeTask || pendingSaved != null) && hasMessageContent && !submitting && !attaching && !chatDraft.imageLoading && retryMatches && ready && chatAllowed,
                 showSend = showChatSend(busy, hasMessageContent, submitting || pending != null),
                 onStop = if (busy) ({ scope.launch {
                     try { context.backend.client.request(ConversationAbortRequest(projectId = context.route.projectId, threadId = context.route.threadId)) }
@@ -506,7 +535,7 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
                         onRemove = chatDraft::removeDiscussion, onTask = { taskId = it })
                     if(attached != null && discussion == null) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp),verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("About",style = MaterialTheme.typography.labelSmall,color = Jarvis.colors.fgSubtle)
-                        TaskPill(attached,Modifier.weight(1f,fill = false),title = taskChoicesSource?.firstOrNull { it.id == attached }?.title,onRemove = { taskId = null })
+                        TaskPill(attached,Modifier.weight(1f,fill = false),title = taskChoicesSource?.firstOrNull { it.id == attached }?.title ?: codeTaskTitle.takeIf { attached == code?.taskId },onRemove = { taskId = null })
                     }
                     if(quotes.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -518,7 +547,7 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
                 afterInput = {
                     chatDraft.origin?.let { DraftOriginHint(it) }
                     AnimatedVisibility(
-                        visible = showComposerControls,
+                        visible = showComposerControls && !typing,
                         enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(220, easing = CubicBezierEasing(.05f, .7f, .1f, 1f)), expandFrom = Alignment.Top) +
                             fadeIn(tween(150, delayMillis = 70)) + slideInVertically(tween(150, delayMillis = 70)) { -with(density) { 6.dp.roundToPx() } },
                         exit = if (reducedMotion) ExitTransition.None else shrinkVertically(tween(180, easing = CubicBezierEasing(.3f, 0f, .8f, .15f)), shrinkTowards = Alignment.Top) + fadeOut(tween(90)),
@@ -551,7 +580,7 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
                             if (chatDraft.wireText == message) setDraft("")
                             setFiles(files.filter { it.id !in admission.fileIds })
                             if(chatDraft.images === sentImages) chatDraft.clearImages()
-                            if(taskId == sentTask) taskId = null
+                            if(taskId == sentTask) taskId = code?.taskId?.takeIf { it == sentTask }
                             if(quotes == sentQuotes) { quotes = emptyList(); openQuote = null }
                             if(PendingAdmission.restore(pendingSaved)?.requestId == requestId) pendingSaved = null
                             chatDraft.sent()
@@ -568,7 +597,37 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) {
                 LucideGlyph(Lucide.ArrowLeft,size = 16.dp); Spacer(Modifier.width(6.dp)); Text(if(thread) "Background job" else "Main chat")
             }
         }
+        }
+        ChatComposer()
     }
+    if (code == null) ChatBackdrop(modifier) {
+        Column(Modifier.widthIn(max = 960.dp).fillMaxSize().align(Alignment.TopCenter).imePadding()) { ChatContents() }
+    } else {
+        val activeThread = threads.find { it.id == (context.route.threadId ?: MAIN_THREAD_ID) }
+        val recipient = activeThread?.title ?: if (context.route.threadId == null) "Main chat" else context.route.threadId
+        val seenReplies by context.repository.collectSettings { it.seenReplies }
+        val threadSeen = coordinatorSeen(context.route, context.route.threadId ?: MAIN_THREAD_ID)
+        var readInSheet by remember(context.target) { mutableLongStateOf(0L) }
+        LaunchedEffect(chatVisible, imeTargetVisible, readThrough) {
+            if (chatVisible && !imeTargetVisible && readThrough != null) readInSheet = maxOf(readInSheet, readThrough)
+        }
+        val seen = maxOf(readInSheet, threadSeen, if (coordinator == null && context.route.threadId == null) seenReplies[context.backend.config.key]?.get(projectId) ?: 0L else 0L)
+        val question = questions.firstOrNull { q -> q.status == "open" && q.postponed != true && q.waitingOn != "agent" &&
+            (if (coordinator != null) coordinatorOfThread(q.threadId, threads) == coordinator.id else sameThread(q.threadId, context.route.threadId)) }
+        val lastReply = rows.asReversed().firstNotNullOfOrNull { row -> row.parts.lastOrNull { it.kind == "text" && it.text.isNotBlank() }?.text }
+        val activity = rows.asReversed().firstNotNullOfOrNull { row -> row.parts.lastOrNull { it.kind == "tool" && it.status in setOf("running", "preparing", "pending") }?.name }
+            ?: activeThread?.current?.takeIf { it.isNotBlank() } ?: "Agent is working"
+        val status = rememberCodeChatStatus(codeChatStatus(question?.text, error ?: state.error ?: activeThread?.failure ?: "Run failed".takeIf { runFailed || activeThread?.status == "failed" },
+            activity.takeIf { busy || activeThread?.status == "running" },
+            (lastReply ?: "Open chat").takeIf { (readThrough ?: 0L) > seen || (activeThread?.lastReplyEntryId ?: 0L) > seen }))
+        val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+        fun dismissKeyboard() { focusManager.clearFocus(); keyboard?.hide() }
+        val controls = CodeChatControls(recipient, status, sheetHeight) { next ->
+            if (next == CodeChatHeight.Peek) dismissKeyboard()
+            sheetHeight = next
+        }
+        BackHandler(enabled = chatVisible && !imeTargetVisible) { controls.setHeight(CodeChatHeight.Peek) }
+        CodeChatLayout(modifier, code, controls, imeTargetVisible && composerFocused, ::dismissKeyboard) { typing -> ChatContents(typing) }
     }
     if(discardPending) AlertDialog(onDismissRequest = { discardPending = false },title = { Text("Start a new admission?") },text = {
         Text("The previous message may already have been accepted. Sending again with a new ID can duplicate it. Check the transcript first.")
