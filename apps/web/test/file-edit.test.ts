@@ -43,7 +43,8 @@ test('The guard covers close, file and root switches, Back, and browser unload',
 		expect(guardFileNavigation(dirty,from,new URL(to,from),false)).toBe('confirm');
 		expect(guardFileNavigation(saved,from,new URL(to,from),false)).toBe('allow');
 	}
-	expect(guardFileNavigation(dirty,from,new URL('?file=hours.txt&line=4',from),false)).toBe('allow');
+	expect(guardFileNavigation(dirty,from,new URL('?file=hours.txt&line=4-5',from),false)).toBe('allow');
+	expect(guardFileNavigation(dirty,from,new URL('?file=hours.txt&line=4-5&at=deadbeef',from),false)).toBe('confirm');
 	expect(guardFileNavigation(dirty,from,undefined,true)).toBe('unload');
 	expect(guardFileNavigation(conflict,from,undefined,true)).toBe('unload');
 	expect(guardFileNavigation(clean,from,undefined,true)).toBe('allow');

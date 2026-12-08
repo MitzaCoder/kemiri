@@ -11,6 +11,7 @@ beforeAll(async () => {
 	directory = await mkdtemp(join(tmpdir(), 'harness-user-markdown-'));
 	const entry = join(directory, 'render.ts');
 	await Bun.write(entry, `
+		import { renderCodeLinks } from ${JSON.stringify(resolve(import.meta.dir, '../src/lib/markdown/code-links.ts'))};
 		import { toBlocks } from ${JSON.stringify(resolve(import.meta.dir, '../src/lib/markdown/parse.ts'))};
 		import { linkTaskMentions } from ${JSON.stringify(resolve(import.meta.dir, '../src/lib/task-chat.ts'))};
 		import { linkRefMentions } from ${JSON.stringify(resolve(import.meta.dir, '../src/lib/refs.ts'))};
@@ -22,6 +23,8 @@ beforeAll(async () => {
 			html: ['<img src=x onerror=alert(1)>\\n<script>alert(1)</script>\\n\\n[bad](javascript:alert(1))', true],
 			literal: ['hello <b>world</b>', true],
 			tasks: [linkRefMentions(linkTaskMentions('**T12** and EX-7; \`T12\`', {title: id => id === 'T12' ? 'Task twelve' : undefined}), {jiraSite:'https://example.atlassian.net',jiraProjects:['EX'],githubRepos:[]}), true],
+			codeLink: ['[Pinned source](kemiri:code/src/oven.ts?at=deadbeef#L8-L12) and [bad](kemiri:code/../secret#L1)', true],
+			references: ['Read src/oven.ts:8-12 and with commit \`src/oven.ts:8-12@deadbeef\`. [named](kemiri:code/src/oven.ts#L4-L6) and [external](https://example.test/a.ts:3).', true],
 			fence: ['', true]
 		};
 		// Build the fence separately to keep this test's template literal readable.
@@ -34,7 +37,8 @@ beforeAll(async () => {
 		for (const [name, [source, user, openTaskId]] of Object.entries(samples)) {
 			const blocks = toBlocks(source, false, user, name === 'chat' || openTaskId ? id => ['T12', 'T13'].includes(id) ? id : undefined : undefined, openTaskId);
 			const el = document.createElement('div');
-			el.innerHTML = blocks.filter(b => b.kind === 'html').map(b => b.html).join('');
+			const html = blocks.filter(b => b.kind === 'html').map(b => b.html).join('');
+			el.innerHTML = name === 'references' ? renderCodeLinks(html, ref => '/project?file=' + encodeURIComponent(ref.path) + '&line=' + ref.line + (ref.endLine ? '-' + ref.endLine : '') + (ref.commit ? '&at=' + ref.commit : '')) : html;
 			results[name] = {html:el.innerHTML,text:el.textContent,breaks:el.querySelectorAll('br').length,code:blocks.find(b => b.kind === 'code')?.code};
 		}
 		document.body.innerHTML = '<pre id="results">' + btoa(JSON.stringify(results)) + '</pre>';
@@ -81,6 +85,17 @@ describe('user Markdown through the shared renderer', () => {
 		expect(rendered.otherDetail!.html).toContain('aria-label="this task, T13"');
 		expect(rendered.otherDetail!.html).toContain('href="?task=T12"');
 		expect(rendered.chat!.html).not.toContain('this task');
+	});
+	test('code links are inert until the project renderer attaches a navigation target', () => {
+		expect(rendered.codeLink!.html).toContain('data-code-href="kemiri:code/src/oven.ts?at=deadbeef#L8-L12"');
+		expect(rendered.codeLink!.html).not.toContain('href="kemiri:code/../secret');
+		expect(rendered.codeLink!.html).not.toMatch(/\shref="kemiri:/);
+	});
+	test('renders range links in prose, inline code and named links without rewriting existing external anchors', () => {
+		expect(rendered.references!.html.match(/data-checkout-reference=/g)).toHaveLength(3);
+		expect(rendered.references!.html).toContain('line=8-12&amp;at=deadbeef');
+		expect(rendered.references!.html).toContain('line=4-6');
+		expect(rendered.references!.html).toContain('href="https://example.test/a.ts:3"');
 	});
 	test('keeps task chips and project reference links out of code', () => {
 		expect(rendered.tasks!.html).toContain('href="?task=T12"');

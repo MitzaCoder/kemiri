@@ -23,6 +23,7 @@ test("artifact link policy resolves only supported schemes and history-free frag
 function sandbox() {
 	const opens: unknown[][] = [];
 	const scrolls: string[] = [];
+	const messages: unknown[][] = [];
 	let click: (event: any) => void = () => {};
 	class Element {
 		constructor(readonly href: string) {}
@@ -37,8 +38,8 @@ function sandbox() {
 		getElementById(id: string) { return id === "update" ? { scrollIntoView() { scrolls.push(id); } } : null; },
 		getElementsByName() { return []; },
 	};
-	runInNewContext(ARTIFACT_LINK_PRELUDE, { document, Element, URL, location: { href: "about:srcdoc" }, window: { open: (...args: unknown[]) => opens.push(args), scrollTo: () => scrolls.push("top") } });
-	return { opens, scrolls, activate(href: string, overrides = {}) {
+	runInNewContext(ARTIFACT_LINK_PRELUDE, { document, Element, URL, location: { href: "about:srcdoc" }, window: { parent: { postMessage: (...args: unknown[]) => messages.push(args) }, open: (...args: unknown[]) => opens.push(args), scrollTo: () => scrolls.push("top") } });
+	return { opens, scrolls, messages, activate(href: string, overrides = {}) {
 		const event = { defaultPrevented: false, button: 0, composedPath: () => [{}, new Element(href)], preventDefault() { this.defaultPrevented = true; }, ...overrides };
 		click(event); return event.defaultPrevented;
 	} };
@@ -79,4 +80,14 @@ test("both web component paths carry the identical policy without adding sandbox
 	expect(component).toContain('artifactPageDocument(content, artifactTheme, blockRequests, fullSpace, roomy)');
 	expect(component).toContain('openArtifactPreview(content, artifact.name, { theme: artifactTheme, blockRequests })');
 	expect(ARTIFACT_FRAME_SANDBOX).not.toMatch(/allow-same-origin|allow-top-navigation/);
+});
+
+test('code links send only a trusted click to the parent, never a navigation or popup', () => {
+ const frame = sandbox();
+ const href = 'kemiri:code/src/oven.ts?at=deadbeef#L8-L12';
+ expect(frame.activate(href, { isTrusted: false })).toBe(true);
+ expect(frame.messages).toEqual([]);
+ expect(frame.activate(href, { isTrusted: true })).toBe(true);
+ expect(frame.messages).toEqual([[{ kind: 'kemiri:open-code', href }, '*']]);
+ expect(frame.opens).toEqual([]);
 });

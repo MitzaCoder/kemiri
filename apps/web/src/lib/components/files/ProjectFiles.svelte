@@ -8,6 +8,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { diffLines } from 'diff';
 	import type { CodeRoot, CodeSource, CodeSourcesListResponse, FileFindEntry } from '@kemiri/protocol';
+	import { formatCodeReference } from '@kemiri/protocol';
 	import { ClientError, type HarnessClient } from '@kemiri/client';
 	import X from '@lucide/svelte/icons/x';
 	import { focusCodeView } from '#lib/code/code-chat.js';
@@ -25,11 +26,11 @@
 	import type { CodeViewAction } from '#lib/code/phone-code-actions.js';
 	import CodeSourcePicker from './CodeSourcePicker.svelte';
 
-	let { file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, linkFor, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {}, sourceFactsSupported = false, sourceTasks = [], oncleanup }: {
+	let { file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {}, sourceFactsSupported = false, sourceTasks = [], oncleanup }: {
 		quickOpenEnabled?: boolean; sourcesEnabled?: boolean; sourceFactsSupported?: boolean; sourceTasks?: readonly SourceTask[]; oncleanup?: () => void; source?: CodeSource; catalog?: CodeSourcesListResponse; sourceLoading?: boolean; sourceError?: string; refreshSources?: () => void; onSource?: (source: CodeSource, root?: CodeRoot) => void;
 		file: FileLocation; client: HarnessClient; backendId: string; projectId: string; projectName: string; roots: RootChoice[];
 		taskId?: string; threadId?: string; changesHref?: string; autofocusSearch?: boolean; onselect: (file: FileLocation) => void;
-		onclose: () => void; onworking?: () => void; writesEnabled: boolean; ontellagent: (path: string) => void; onquote?: (quote: string) => void; linkFor: (file: FileLocation) => string;
+		onclose: () => void; onworking?: () => void; writesEnabled: boolean; ontellagent: (path: string) => void; onquote?: (quote: string) => void;
 	} = $props();
 	const phone = new MediaQuery('(max-width: 640px)');
 	let detailsOpen = $state(false);
@@ -156,7 +157,7 @@
 	const fileTitle = $derived(locationPath.split('/').at(-1) || projectName);
 	const sourceName = $derived(source?.label ?? choices.find(choice => codeRootKey(choice.root) === rootKey)?.label ?? rootKey);
 	const sourceSummary = $derived(sourcePresentation(source, sourceFactsSupported, sourceTasks.find(task => task.id === source?.taskId), root.kind !== 'revision'));
-	const subtitle = $derived(`${source?.taskId ? `${source.taskId} · ` : ''}${sourceSummary.title || sourceName} · ${sourceSummary.sentence}${sourceSummary.dirty ? ` · ${sourceSummary.dirty}` : ''}`);
+	const subtitle = $derived(root.kind === 'revision' ? `Pinned · ${root.commit.slice(0, 12)}` : `${source?.taskId ? `${source.taskId} · ` : ''}${sourceSummary.title || sourceName} · ${sourceSummary.sentence}${sourceSummary.dirty ? ` · ${sourceSummary.dirty}` : ''}`);
 	const markdownAction = $derived(!edit && preview?.kind === 'text' ? phoneActions.find(action => action.label === 'Show preview' || action.label === 'Show source') : undefined);
 	const headerActions = $derived<CodeViewAction[]>([
 		...(!edit && preview?.kind === 'text' ? phoneActions.filter(action => action !== markdownAction) : []),
@@ -249,8 +250,8 @@
 		if (!isQuickOpenShortcut(event)) return;
 		event.preventDefault(); event.stopPropagation(); showSearch();
 	}
-	async function copyLink(line: number) {
-		copyStatus = await copyText(new URL(linkFor({ ...file, line }), location.href).href) ? 'Link copied.' : 'Could not copy the link.';
+	async function copyLink(line: number, endLine: number) {
+		copyStatus = await copyText(formatCodeReference({ path: file.path, line, endLine: endLine === line ? undefined : endLine, commit: root.kind === 'revision' ? root.commit : undefined })) ? 'Link copied.' : 'Could not copy the link.';
 	}
 </script>
 
@@ -291,7 +292,7 @@
 					{#if !phone.current || edit || saved}<div class="file-heading">
 						{#if !phone.current}<nav aria-label="File breadcrumb"><button onclick={() => browse('')}>Root</button>{#each crumbs as crumb, index}<span aria-hidden="true">/</span><button onclick={() => browse(crumbs.slice(0, index + 1).join('/'))}>{crumb}</button>{/each}<span aria-hidden="true">/</span><strong title={file.path}>{file.path.split('/').at(-1)}</strong></nav>{/if}
 						<div class="file-edit-bar">
-							{#if !phone.current}<p>{language}{#if changedPaths.has(filePath)} <span class="changed-file">Changed here</span>{/if}{result ? ` · ${formatBytes(result.size)}` : ''}{#if !editable && !edit} <span>Read-only</span>{/if}</p>{/if}
+							{#if !phone.current}<p>{language}{#if changedPaths.has(filePath)} <span class="changed-file">Changed here</span>{/if}{#if root.kind === 'revision'} <span title={root.commit}>Pinned · {root.commit.slice(0, 12)}</span>{/if}{result ? ` · ${formatBytes(result.size)}` : ''}{#if !editable && !edit} <span>Read-only</span>{/if}</p>{/if}
 							{#if edit && !conflict}
 								<Button size="sm" variant="ghost" disabled={edit.kind === 'saving'} onclick={cancelEdit}>Cancel</Button>
 								<Button size="sm" disabled={!editable || (edit.kind !== 'dirty' && edit.kind !== 'error')} title="Save file (Ctrl or Command S)" aria-keyshortcuts="Control+s Meta+s" onclick={() => void save()}>{edit.kind === 'saving' ? 'Saving…' : 'Save'}</Button>
@@ -329,7 +330,7 @@
 					{:else if preview.kind === 'sensitive'}<div class="file-note"><strong>Hidden by default</strong><p>This filename may contain sensitive material.</p><Button variant="outline" onclick={() => revealedPath = file.path}>Show</Button></div>
 					{:else if preview.kind === 'binary'}<p class="file-note">Binary file · {preview.mimeType}</p>
 					{:else if preview.kind === 'too-large'}<p class="file-note">Too large to preview · {formatBytes(preview.size)}</p>
-					{:else if preview.kind === 'text'}{#key file.path}<CheckoutText bind:phoneActions {changedLines} {file} hash={preview.hash} text={preview.text} {backendId} {projectId} {taskId} {threadId} {client} markdown={language === 'markdown'} {onquote} oncopylink={line => void copyLink(line)} {onclose} />{/key}
+					{:else if preview.kind === 'text'}{#key file.path}<CheckoutText bind:phoneActions {changedLines} {file} hash={preview.hash} text={preview.text} {backendId} {projectId} {taskId} {threadId} {client} markdown={language === 'markdown'} {onquote} oncopylink={(line, endLine) => void copyLink(line, endLine)} {onclose} />{/key}
 					{:else}<p class="file-note">No text preview is available.</p>{/if}
 					{#if copyStatus}<p class="sr-only" role="status">{copyStatus}</p>{/if}
 				</section>

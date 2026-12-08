@@ -4128,11 +4128,35 @@ Loading, no results, failure and truncation are distinct states. Older backends 
 `files.search` without highlights; their empty palette displays locally remembered paths. Phone layouts drill into one
 folder at a time. Files and CodeMirror stay out of the chat page’s static imports.
 
-`?file=<path>&line=<line>&root=<root>` addresses a relative path and a named checkout. Read cards and Markdown
-path references open Files lazily; the browser does not probe paths while rendering chat. Sensitive names stay
-hidden until Show is pressed. Binary and oversized files show metadata, and Markdown can switch between
-rendered text and Source. File review anchors include the checkout, path and file hash. The browser never
-writes a checkout or includes file contents in a link.
+Code links use the shared `packages/protocol/src/code-links.ts` parser: `path:line`, `path:start-end`, and
+`path:start-end@commit` (also valid for a single line). Lines are inclusive, positive, ordered and at most
+999,999,999. A commit is a 4–64 character hexadecimal Git ID or unique prefix; the server resolves it in
+this project's repository and the app replaces it with the full pinned ID. The last colon separates lines
+from the filename. Windows paths, absolute paths, traversal, VCS metadata and backslashes are refused;
+ordinary prose recognition still requires a slash or dot and does not span whitespace. Explicit links can
+address filenames with spaces. The project file reader remains the authority on access and sensitive names.
+
+The project-relative URL contract is `?file=<path>&line=<start>[-<end>]&root=<root>` (optional `at=<commit>`
+resolves a pin). `root` defaults to `project`, or is `worker:<id>`, `thread:<id>`, `workspace:<id>` or
+`revision:<full-commit>`. `fileRoot` disambiguates a Files link from an underlying working Changes view.
+For the next diff-link stage, use the existing source routes (`changes=working&root=…`, `changes=<commit>`,
+`changes=<task>&part=<part>`, or `pullReview=<ref>`) with `diffPath=<path>&diffLine=<start>[-<end>]&diffSide=before|after`.
+These diff-anchor parameters are reserved; stage 1 does not interpret them as a Files location or open ranges in diffs.
+The shared typed `CodeAnchor` distinguishes a checkout, task part or pull request and the optional diff side.
+
+Read cards and Markdown path references in chat, reports and answers open Files lazily; the browser does not
+probe paths while rendering. The CodeMirror viewer scrolls to the first linked line and tints the inclusive
+range; ranges beyond the file report the actual line count. Missing files and unknown commits show notices.
+Copy link uses the selected first and last source lines and adds the full commit ID for a pinned source.
+The app-local explicit link form is `kemiri:code/<percent-encoded-relative-path>?at=<commit>#L<start>-L<end>`
+(the query and end are optional). Markdown sanitizes this to an inert marker before the project renderer
+attaches a local target. The HTML artifact link prelude posts a code-link click to the host. The host accepts it
+only from that artifact's opaque-origin frame with active user interaction, validates the link again, and derives
+the project and backend from the artifact, not from its message. The sandbox receives no new grants or file
+contents; the standalone new-tab preview has no project navigation capability. Neither form is an OS scheme.
+Sensitive names stay hidden until Show is pressed. Binary and oversized files show metadata, and Markdown can
+switch between rendered text and Source. File review anchors include the checkout, path and file hash. The
+browser never writes a checkout or includes file contents in a link.
 
 At the existing 640 CSS pixel phone breakpoint, Files and the task, commit and working Changes viewers
 use one compact header (T536). The title names the file or folder; the title opens a sheet. Files shows the

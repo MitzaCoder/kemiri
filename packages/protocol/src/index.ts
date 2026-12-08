@@ -2426,6 +2426,7 @@ export * from "./task-code-review.ts";
 export { type CodeReviewGetRequest, CodeReviewGetRequestSchema, type CodeReviewGetResponse, CodeReviewGetResponseSchema, type CodeReviewSaveDraftRequest, CodeReviewSaveDraftRequestSchema, type CodeReviewSaveDraftResponse, CodeReviewSaveDraftResponseSchema, type CodeReviewSetViewedRequest, CodeReviewSetViewedRequestSchema, type CodeReviewSetViewedResponse, CodeReviewSetViewedResponseSchema, type CodeReviewSubmitRequest, CodeReviewSubmitRequestSchema, type CodeReviewSubmitResponse, CodeReviewSubmitResponseSchema } from "./board.ts";
 
 export * from "./project-files.ts";
+export * from "./code-links.ts";
 export * from "./search-fuzzy.ts";
 
 export { ThreadMessageKindSchema, ThreadMessageSchema, type ThreadMessage, type ThreadMessageKind } from "./threads.ts";

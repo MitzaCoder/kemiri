@@ -15,8 +15,10 @@
 	import type { CodeReviewSource } from '#lib/code/code-review.js';
 	let { changedLines = [], file, hash, text, backendId, projectId, taskId, threadId, client, markdown, onquote, oncopylink, onclose, phoneActions = $bindable([]) }: {
 		phoneActions?: CodeViewAction[]; changedLines?: number[]; file: FileLocation; hash: string; text: string; backendId: string; projectId: string; taskId?: string; threadId?: string;
-		client: HarnessClient; markdown: boolean; onquote?: (quote: string) => void; oncopylink: (line: number) => void; onclose: () => void;
+		client: HarnessClient; markdown: boolean; onquote?: (quote: string) => void; oncopylink: (line: number, endLine: number) => void; onclose: () => void;
 	} = $props();
+	const lineCount = $derived(text.split(/\r\n|\r|\n/).length);
+	const rangeOutsideFile = $derived(file.line !== undefined && (file.endLine ?? file.line) > lineCount);
 	const phone = new MediaQuery('(max-width: 640px)');
 	let editorActions = $state<CodeViewAction[]>([]);
 	let sourceShown = $state(untrack(() => !markdown || !!file.line));
@@ -39,6 +41,7 @@
 	});
 </script>
 <div class="checkout-text">
+	{#if rangeOutsideFile}<p class="px-4 py-2 text-xs" role="alert">Linked lines {file.line}{file.endLine === undefined ? '' : `–${file.endLine}`} extend past the end of this file ({lineCount} lines).</p>{/if}
 	{#if markdown && !phone.current}
 		<div class="source-switch" role="group" aria-label="Markdown preview mode">
 			<button aria-pressed={!sourceShown} onclick={() => sourceShown = false}>Rendered</button>
@@ -51,13 +54,13 @@
 		<div class="source-and-review">
 			<div class="source-editor">
 				{#await loadCodeViewer() then {default: CodeViewer}}
-					<CodeViewer phoneHeader bind:phoneActions={editorActions} {changedLines} {text} path={file.path} roomy {lineReview} line={file.line} {oncopylink} onquote={onquote ? (quote) => { onquote?.(quote); onclose(); } : undefined} />
+					<CodeViewer phoneHeader bind:phoneActions={editorActions} {changedLines} {text} path={file.path} roomy {lineReview} line={file.line} endLine={file.endLine} {oncopylink} onquote={onquote ? (quote) => { onquote?.(quote); onclose(); } : undefined} />
 				{:catch}<p class="m-5" role="alert">Could not load the source viewer.</p>{/await}
 			</div>
 			{#if !phone.current}<CodeReviewTray session={review} ondraft={() => void draft()} />{/if}
 		</div>
 	{:else}
-		<p class="px-4 py-2 text-xs" role="status">This file exceeds the interactive editor limit. Showing plain text.</p>
+		<p class="px-4 py-2 text-xs" role="status">This file exceeds the interactive editor limit. Showing plain text.{#if file.line} The linked lines cannot be highlighted here.{/if}</p>
 		<pre class="overflow-auto p-4 text-xs whitespace-pre-wrap break-all">{text}</pre>
 	{/if}
 	{#if phone.current}<CodeReviewTray compactPhone session={review} ondraft={() => void draft()} />{/if}

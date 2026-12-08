@@ -37,6 +37,6 @@ export function guardFileNavigation(edit: FileEdit | undefined, from: URL, to: U
 	if (willUnload) return 'unload';
 	const fromFile = fileFromUrl(from), toFile = to && fileFromUrl(to);
 	return to?.pathname === from.pathname && fromFile && toFile && fromFile.path === toFile.path &&
-		codeRootKey(fromFile.root) === codeRootKey(toFile.root) ? 'allow' : 'confirm';
+		fromFile.commit === toFile.commit && codeRootKey(fromFile.root) === codeRootKey(toFile.root) ? 'allow' : 'confirm';
 }
 export const directEditDraft = (path: string): string => `I edited ${path.replace(/[\r\n\u2028\u2029]/g, ' ')} directly`;

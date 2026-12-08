@@ -22,6 +22,10 @@
 	import Markdown from '#lib/components/markdown/Markdown.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { page as route } from '$app/state';
+	import { goto } from '$app/navigation';
+	import { projectHref } from '#lib/backends.js';
+	import { PROJECT_ROOT, withFile } from '#lib/code/file-location.js';
+	import { parseCodeHref } from '@kemiri/protocol';
 	import { loadCodeViewer } from '#lib/code/load-viewer.js';
 	import { fitsCodeView } from '#lib/code/limits.js';
 	import type { SourceReview } from '#lib/code/source-review.js';
@@ -59,7 +63,19 @@
 		const stopTheme = observeArtifactTheme(theme => { artifactTheme = theme; });
 		// Keyboard events inside an opaque-origin frame cannot bubble to the dialog.
 		const closeFromFrame = (event: MessageEvent) => {
-			if (fullSpace && event.source === frame?.contentWindow && event.data === 'kemiri:close-artifact' && !review?.cancelTransient()) onclose?.();
+			if (!frame || event.source !== frame.contentWindow || event.origin !== 'null') return;
+			if (fullSpace && event.data === 'kemiri:close-artifact' && !review?.cancelTransient()) onclose?.();
+			if (event.data?.kind !== 'kemiri:open-code' || !navigator.userActivation.isActive) return;
+			const reference = typeof event.data.href === 'string' && event.data.href.length <= 15000 ? parseCodeHref(event.data.href) : undefined;
+			const backend = harness.backends.find(backend => backend.client === client);
+			if (!reference || !backend?.features?.includes('project-files') || !project) {
+				tabProblem = 'This code link is invalid or project files are unavailable.';
+				return;
+			}
+			// The owning project is taken from the artifact, never from the frame message.
+			const target = new URL(projectHref(backend.id, artifact.projectId), location.href);
+			onclose?.();
+			void goto(withFile(target, { root: PROJECT_ROOT, ...reference }), { reset: false, persistState: true });
 		};
 		window.addEventListener('message', closeFromFrame);
 		return () => {

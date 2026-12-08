@@ -202,7 +202,9 @@ describe('the viewers wire the new sizing and button up', () => {
 	});
 	test('only the current sandbox frame can request closing its modal', () => {
 		const text = source('../src/lib/components/artifacts/ArtifactText.svelte');
-		expect(text).toContain("fullSpace && event.source === frame?.contentWindow && event.data === 'kemiri:close-artifact'");
+		expect(text).toContain("if (!frame || event.source !== frame.contentWindow || event.origin !== 'null') return;");
+		expect(text).toContain("fullSpace && event.data === 'kemiri:close-artifact'");
+		expect(text).toContain("event.data?.kind !== 'kemiri:open-code' || !navigator.userActivation.isActive");
 		expect(text).toContain("window.removeEventListener('message', closeFromFrame)");
 	});
 	test('the artifact dialog sizes itself by kind and hands the text the dialog scroll', () => {

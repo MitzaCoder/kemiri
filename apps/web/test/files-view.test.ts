@@ -60,3 +60,13 @@ test('workspace and immutable revision links have distinct stable roots', () => 
  expect(fileFromUrl(new URL('?file=&root=workspace:../baker',url))).toBeUndefined();
  expect(fileFromUrl(new URL('?file=&root=revision:main',url))).toBeUndefined();
 });
+
+test('range and commit references survive URL round trips; invalid ranges do not open a file', () => {
+ const url = new URL('https://example.test/project?task=T4');
+ const file = {root: PROJECT_ROOT, path:'src/oven:timer.ts', line:7, endLine:11, commit:'deadbeef'};
+ const href = withFile(url, file);
+ expect(href).toContain('line=7-11');
+ expect(fileFromUrl(new URL(href,url))).toEqual(file);
+ expect(withFile(new URL(href,url))).toBe('/project?task=T4');
+ for (const range of ['0','3-1','1-0','1-','1-1000000000']) expect(fileFromUrl(new URL(`?file=src/oven.ts&line=${range}`,url))).toBeUndefined();
+});

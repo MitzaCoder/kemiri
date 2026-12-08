@@ -1,12 +1,13 @@
 /** Navigation choices for an untrusted, opaque-origin artifact document. */
 export type ArtifactLinkDecision =
 	| { kind: "scroll"; id: string }
-	| { kind: "open" | "mailto" | "tel"; url: string }
+	| { kind: "open" | "mailto" | "tel" | "code"; url: string }
 	| { kind: "block" };
 
 /** Self-contained: this exact function is also serialized into the sandbox prelude. */
 export function artifactLinkDecision(href: string, baseUrl: string): ArtifactLinkDecision {
 	const link = href.trim();
+	if (link.startsWith("kemiri:code/")) return { kind: "code", url: link };
 	if (link.startsWith("#")) {
 		try { return { kind: "scroll", id: decodeURIComponent(link.slice(1)) }; }
 		catch { return { kind: "block" }; }
@@ -35,6 +36,8 @@ function installArtifactLinks(decide: typeof artifactLinkDecision): void {
 		if (decision.kind === "scroll") {
 			if (!decision.id) window.scrollTo(0, 0);
 			else (document.getElementById(decision.id) ?? document.getElementsByName(decision.id)[0])?.scrollIntoView();
+		} else if (decision.kind === "code") {
+			if (event.isTrusted) window.parent.postMessage({ kind: "kemiri:open-code", href: decision.url }, "*");
 		} else if (decision.kind !== "block") {
 			// Ignore target (including <base target>): never replace the artifact or navigate its parent.
 			window.open(decision.url, "_blank", "noopener");

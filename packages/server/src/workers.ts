@@ -785,6 +785,7 @@ ${WORKER_MESSAGE_RULES}
 
 ${answers ? FILE_QUICK_ANSWERS : TASK_EVERY_SUBJECT}${answersWorkAndTasks ? ` ${WORKING_ANSWER_RULE}` : ""} ${BOARD_TASK_RULES}
 
+${CODE_LINK_GUIDANCE}
 ${ARTIFACT_REVIEW_RULES}
 
 ${REPORT_RULES}
@@ -803,6 +804,8 @@ Every worker ends with a report: outcome, files changed, workspace and change ID
 export function coordinatorSection(project: Project, answers = false, answersWorkAndTasks = false): string {
 	return directCoordinatorSection(project, answers, answersWorkAndTasks);
 }
+
+const CODE_LINK_GUIDANCE = `Cite code in chat, answers or reports as \`path:start-end\` (project-relative, with optional @commit for a pinned Git version).`;
 
 const ARTIFACT_REVIEW_RULES = `A message starting Comments on "…" with an (artifact <id>~<n>, <file>) line reviews that artifact version (possibly after a task feedback prefix). Clarify: answer it; if it came as task feedback, put the answer in the feedback note. Change / Show differently / Cut: artifact_read that version, edit the copy, then artifact_save with artifactId to publish the next version. Keep: leave that part unchanged in a rewrite. If it came as task feedback, settle any questions sent back by the note, then mark it handling when you act and addressed when done. Name the new version if you made one.
 If an (artifact <id>~<n>, <file>) message is about a done task, answer plain questions in chat without a task. For a change, add a small follow-up with foundWhile pointing to the old task, have its worker save with artifact_save artifactId and the follow-up taskId, and say in chat what you did. If the owner asks to reopen the old task or only answer, follow that.`;
@@ -832,6 +835,7 @@ ${WORKER_MESSAGE_RULES}
 
 ${answers ? `${FILE_QUICK_ANSWERS} ` : ""}${answersWorkAndTasks ? `${WORKING_ANSWER_RULE} ` : ""}Report on the task you were started for as you go. ${REQUEST_PARTS_RULE} Wait for another task with status todo and blockedBy; blocked is for failure or being stuck and requires blockedReason.
 
+${CODE_LINK_GUIDANCE}
 ${ARTIFACT_REVIEW_RULES}
 
 ${REPORT_RULES}
@@ -889,6 +893,8 @@ export function workerInstructions(options: {
 
 ${workspace}${workspaceFacts}${options.browserInstructions ? `\n\n${options.browserInstructions}` : ""}
 Add an \`Kemiri-Task: T…\` trailer to commit descriptions.
+
+${CODE_LINK_GUIDANCE}
 
 The coordinator sent you one brief. Do it, then answer with a report. Verification has diminishing returns: check what the brief asks for, then stop and report. You cannot start workers and nobody is waiting on your intermediate steps; do not ask questions you can answer yourself. If you are blocked, say what is missing.${task}
 

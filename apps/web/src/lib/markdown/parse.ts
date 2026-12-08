@@ -8,6 +8,7 @@
  * DOMPurify runs over every rendered token: model output is untrusted.
  */
 import DOMPurify from "dompurify";
+import { parseCodeHref } from "@kemiri/protocol";
 import { Marked, Renderer, type Token, type Tokens } from "marked";
 import remend from "remend";
 import { isTaskSelfReference } from '../task-reference-highlight.js';
@@ -45,9 +46,17 @@ let purifyConfigured = false;
 
 function purify(html: string): string {
 	if (!purifyConfigured) {
+		DOMPurify.addHook("uponSanitizeAttribute", (node, data) => {
+			if (node.nodeName === 'A' && data.attrName === 'href' && parseCodeHref(data.attrValue)) data.forceKeepAttr = true;
+		});
 		DOMPurify.addHook("afterSanitizeAttributes", (node) => {
 			// In-page anchors and task links open in place; anything else leaves the app in a new tab.
 			const href = node.getAttribute("href") ?? "";
+			if (node.tagName === 'A' && parseCodeHref(href)) {
+				node.setAttribute('data-code-href', href);
+				node.removeAttribute('href');
+				return;
+			}
 			if (node.tagName === "A" && !href.startsWith("#") && !href.startsWith("?task=")) {
 				node.setAttribute("target", "_blank");
 				node.setAttribute("rel", "noopener noreferrer");
