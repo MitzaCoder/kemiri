@@ -7971,6 +7971,11 @@ in that conversation. This is a display rule, not the outside-model approval cou
   header shows `← T12 · Parent title` (one line, truncated), naming the task actually opened from, not an inferred
   parent relation. Repeated drill-downs retain the trail. The control and browser/system Back pop the same entry;
   Forward can revisit the child. Fresh openings from lists, chat references and external links have no task Back.
+- **Reading position (T585).** Web attention links (`#task-steps`, `#task-needs-you`, `#task-question-…`)
+  reveal their target when the requested task and sheet are available. The scroll effect depends on the task ID,
+  anchor and sheet element, not on replacements of the task row. Board, report and timeline pushes and reconnects
+  therefore do not replay the navigation while the reader is farther down the same task. The existing scroll
+  container and its folded sections remain mounted; no scroll capture or restoration is needed for these updates.
 - **Frame and header.** The sheet still opens at the right, up to 74rem wide, and fills a phone. State in words is
   the status menu label; the title, edit pencil and refs stay in the header. A non-empty goal appears under the
   title as quiet prose on `task-fields` backends. The title and refs wrap. There is no section navigation. The
@@ -8151,6 +8156,8 @@ The choice is saved on this device for all projects and applies to an open task 
 Missing or unrecognized choices, including the retired `route` ID, display Classic. Each entry in
 `TaskViewDesigns` supplies a stable ID, label, description and composable. Designs share `TaskSheetState`
 for the open task, including its queries, actions and reply; each design decides how to lay it out.
+The Classic list state belongs to the task destination's saveable registry outside the dialog, and its sections have
+stable item keys. A same-task board update or reconnect does not recreate the list state (verified in T585).
 
 **Android record (T299).** With `task-delivery`, Android requests the delivery projection and uses the same
 explicit-citation and day-grouping rules as web. Decided expands to show the question, answer and attribution.

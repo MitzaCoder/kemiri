@@ -1,4 +1,5 @@
 import { tick, untrack } from 'svelte';
+import { watchTaskAttentionAnchor } from './attention-anchor.svelte.js';
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import { drillIntoTask } from '#lib/task-navigation.js';
@@ -252,16 +253,7 @@ export function createTaskViewModel(inputs: () => TaskViewInputs, getSheet: () =
 		lastPartMembership = { taskId, parts };
 	});
 
-	$effect(() => {
-		const hash = page.url.hash.slice(1);
-		const host = getSheet();
-		if (!task || requestedId !== task.id || !host || editing || !/^task-(?:steps|needs-you|question-[\w%-]+)$/.test(hash)) return;
-		let cancelled = false;
-		void tick().then(() => {
-			if (!cancelled) host.querySelector<HTMLElement>(`#${CSS.escape(hash)}`)?.scrollIntoView({ block: 'nearest' });
-		});
-		return () => { cancelled = true; };
-	});
+	watchTaskAttentionAnchor(() => ({ requestedId, taskId: task?.id, hash: page.url.hash.slice(1), host: getSheet() }));
 
 	async function updateArtifactTags(artifact: Artifact, tags: string[]): Promise<void> {
 		const row = await backend.client.updateArtifactTags(projectId, artifact.id, tags);

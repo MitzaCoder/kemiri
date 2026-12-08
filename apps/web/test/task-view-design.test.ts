@@ -14,6 +14,7 @@ let result: {
 	persisted: string;
 	otherTab: string;
 	openSheetUnchanged: boolean;
+	attentionAnchor: unknown;
 };
 
 beforeAll(async () => {
@@ -57,4 +58,13 @@ test('switching redraws the same open sheet and saves the choice', () => {
 	expect(result.persisted).toBe('second');
 	expect(result.otherTab).toBe('Classic: An example task');
 	expect(result.openSheetUnchanged).toBe(true);
+});
+
+test('attention navigation reveals the anchor once; same-task revisions preserve reading state', () => {
+	expect(result.attentionAnchor).toEqual({
+		firstReveal: true,
+		sameTask: { bodyUnchanged: true, scroll: 600, foldOpen: true, selection: 'Selected reading text', report: 'Updated report' },
+		newAnchorReveal: true,
+		newTaskReveal: true,
+	});
 });

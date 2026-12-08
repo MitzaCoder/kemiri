@@ -4,6 +4,7 @@ import { TASK_VIEW_DESIGNS, resolveTaskViewDesign } from '../../../src/lib/task-
 import { taskViewDesignPreference, TASK_VIEW_DESIGN_STORAGE_KEY } from '../../../src/lib/task-view/preference.svelte.js';
 import type { TaskViewDesign, TaskViewDesignProps } from '../../../src/lib/task-view/designs.js';
 import SecondDesign from './SecondDesign.svelte';
+import AttentionAnchor from './AttentionAnchor.svelte';
 
 const registered = TASK_VIEW_DESIGNS.map(design => design.id + ': ' + design.label);
 const fallbacks = [null, 'unknown-design', 'route'].map(id => resolveTaskViewDesign(id).id);
@@ -22,5 +23,9 @@ const otherTab = target.textContent.trim();
 const openSheetUnchanged = target === document.querySelector('main');
 const output = document.createElement('pre');
 output.id = 'result';
-output.textContent = JSON.stringify({ registered, fallbacks, initial, switched, persisted, otherTab, openSheetUnchanged });
-document.body.append(output);
+const anchorFixture = document.createElement('div');
+document.body.append(anchorFixture);
+mount(AttentionAnchor, { target: anchorFixture, props: { onresult: (attentionAnchor: unknown) => {
+	output.textContent = JSON.stringify({ registered, fallbacks, initial, switched, persisted, otherTab, openSheetUnchanged, attentionAnchor });
+	document.body.append(output);
+} } });
