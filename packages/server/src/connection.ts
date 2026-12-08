@@ -1465,7 +1465,7 @@ export class ClientConnection {
 						const root = request.root.kind === "revision" ? request.root.commit : await resolveCodeRoot(this.#manager, request.projectId, request.root, abort.signal);
 						if (abort.signal.aborted) return cancelled();
 						if (request.type === "files.find") {
-							const answer = await files.find(root, request.query, { showHidden: request.showHidden, recentPaths: request.recentPaths, signal: abort.signal });
+							const answer = await files.find(root, request.query, { showHidden: request.showHidden, recentPaths: request.recentPaths, suffixPath: request.suffixPath, signal: abort.signal });
 							if (abort.signal.aborted) return cancelled();
 							this.#respond({ type: request.type, id: request.id, ...answer });
 						} else {

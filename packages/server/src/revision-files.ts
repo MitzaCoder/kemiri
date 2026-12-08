@@ -8,6 +8,7 @@ import { gitHashPattern, type WorktreeGit } from "./git-worktree.ts";
 import { isSensitiveCodePath, type ProjectFiles } from "./project-files.ts";
 
 const MAX_TREE_BYTES = 8 * 1024 * 1024;
+const MAX_TREE_INVENTORY_BYTES = 32 * 1024 * 1024;
 
 export function* nulRecords(bytes: Buffer): Iterable<string> {
  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -38,7 +39,7 @@ export class RevisionFiles implements Pick<ProjectFiles, "list" | "search" | "fi
    try {
     if ((await this.git(["cat-file", "-t", commit], { maxBytes: 64 })).stdout.toString().trim() !== "commit") throw new Error("Not a commit");
    } catch { throw new ServerError("not_found", "No such commit"); }
-   const { stdout, truncated } = await this.git(["ls-tree", "-r", "-t", "-z", commit], { maxBytes: MAX_TREE_BYTES, keepPrefix: true });
+   const { stdout, truncated } = await this.git(["ls-tree", "-r", "-t", "-z", commit], { maxBytes: MAX_TREE_INVENTORY_BYTES, keepPrefix: true });
    function* paths(): Iterable<SearchFilePath> {
     for (const record of nulRecords(stdout)) {
      const entry = treeEntry(record);
@@ -78,7 +79,7 @@ export class RevisionFiles implements Pick<ProjectFiles, "list" | "search" | "fi
  }
  async find(commit: string, query: string, options: FileSearchOptions = {}) {
   if (options.signal?.aborted) return cancelledFileFind();
-  const inventory = await waitForFileInventory(this.#inventory(commit, options.showHidden === true), options.signal);
+  const inventory = await waitForFileInventory(this.#inventory(commit, options.suffixPath !== undefined || options.showHidden === true), options.signal);
   return inventory ? findFilePaths(inventory, query, options) : cancelledFileFind();
  }
  async search(commit: string, query: string, signal?: AbortSignal) {

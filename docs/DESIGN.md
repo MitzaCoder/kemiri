@@ -4058,7 +4058,8 @@ with the new rank order. Superseded searches settle with no entries (or paths fo
 ignore late answers. Cancellation checkpoints yield during ranking and do not stop another client's shared inventory.
 
 Quick open uses the same path-aware scorer as the folder picker, with a +14 recent-file boost and +2 for files over
-folders. Ties favor shorter names and then paths. The inventory contains up to 20,000 files and 20,000 directories,
+folders. A single basename query ranks exact names first, then prefixes, then other fuzzy matches, before
+those bonuses. Ties favor shorter names and then paths. The inventory contains up to 100,000 files and 100,000 directories,
 with at most 50 matches returned. Git sources use tracked and non-ignored untracked paths and their parent folders;
 pinned revisions use Git tree entries, including directories. Git-ignored untracked files stay out even with Show
 hidden on. Tracked files remain tracked despite ignore patterns. Repository metadata is always excluded, and links
@@ -4066,7 +4067,11 @@ are indexed as file names, never traversed. Git has no empty untracked directori
 inventories cache prepared paths for ten seconds per canonical checkout and hidden mode, and revision inventories
 are keyed by full commit ID and hidden mode. Projects without Git use a depth- and entry-bounded directory walk,
 including empty folders, skipping hidden names unless requested and never following links. No contents are searched.
-Git calls use argument arrays and bounded output and time. Non-colocated Git-backed jj workspaces use a private
+For missing code links, `files.find` accepts `suffixPath` (with an empty query) and returns `suffixMatch: true`
+with case-sensitive full trailing path segment matches within the selected source. This includes hidden names,
+not ignored untracked files or VCS metadata. The client only opens automatically if a single match is returned
+and the inventory is complete; multiple or incomplete matches require a choice. No matches keep the missing-file notice.
+Git inventory calls use argument arrays and bounded output (32 MiB) and time. Non-colocated Git-backed jj workspaces use a private
 scratch index based on their last snapshot; commands do not snapshot the workspace or alter its shared index.
 
 Reads return size and modification time, plus exact UTF-8 text and its SHA-256 up to 1 MiB. A NUL in the first 8 KiB

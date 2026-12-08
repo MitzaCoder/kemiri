@@ -61,6 +61,7 @@ test("code sources include forgotten jj workspaces and read pinned revisions wit
   expect(await client.request({ type: "files.find", projectId, root: workspace, query: "new" })).toMatchObject({ entries: [expect.objectContaining({ path: "new.txt", kind: "file" })] });
   expect(await client.request({ type: "files.find", projectId, root: revision, query: "env" })).toMatchObject({ entries: [] });
   expect(await client.request({ type: "files.find", projectId, root: revision, query: "env", showHidden: true })).toMatchObject({ entries: [expect.objectContaining({ path: ".env.sample", kind: "file" })] });
+  expect(await client.request({ type: "files.find", projectId, root: revision, query: "", suffixPath: "hours.txt" })).toMatchObject({ suffixMatch: true, entries: [{ path: "src/hours.txt" }], matchCount: 1, truncated: false });
   expect(await client.request({ type: "files.read", projectId, root: revision, path: "src/hours.txt" })).toMatchObject({ text: "Closed\n" });
   expect(await client.request({ type: "files.read", projectId, root: workspace, path: "src/hours.txt" })).toMatchObject({ text: "Weekend\n" });
   expect(await client.request({ type: "files.read", projectId, root: revision, path: ".env.sample" })).toMatchObject({ sensitive: true });

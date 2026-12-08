@@ -38,6 +38,7 @@ export const MAX_FILE_FIND_RECENT = 50;
 export const FilesFindRequestSchema = Type.Object({
 	type: Type.Literal("files.find"), ...requestFields, query: Type.String({ maxLength: 256 }),
 	showHidden: Type.Optional(Type.Boolean()),
+	suffixPath: Type.Optional(pathSchema), // Exact trailing segments for a missing code link.
 	recentPaths: Type.Optional(Type.Array(pathSchema, { maxItems: MAX_FILE_FIND_RECENT, description: "Recently opened paths, newest first, in this source." })),
 });
 export type FilesFindRequest = Static<typeof FilesFindRequestSchema>;
@@ -54,6 +55,7 @@ export const FilesFindResponseSchema = Type.Object({
 	matchCount: Type.Integer({ minimum: 0 }),
 	truncated: Type.Boolean({ description: "The inventory or returned results were cut at their limit." }),
 	cancelled: Type.Boolean({ description: "Superseded by another search on the connection." }),
+	suffixMatch: Type.Optional(Type.Literal(true)), // Confirms the server understood suffixPath.
 });
 export type FilesFindResponse = Static<typeof FilesFindResponseSchema>;
 export const FilesReadRequestSchema = Type.Object({

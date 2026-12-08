@@ -5532,6 +5532,7 @@ data class FilesFindRequest(
     val `root`: CodeRoot,
     val `query`: String,
     val `showHidden`: Boolean? = null,
+    val `suffixPath`: String? = null,
     val `recentPaths`: List<String>? = null
 )
 
@@ -5543,7 +5544,8 @@ data class FilesFindResponse(
     val `indexedCount`: Long,
     val `matchCount`: Long,
     val `truncated`: Boolean,
-    val `cancelled`: Boolean
+    val `cancelled`: Boolean,
+    val `suffixMatch`: Boolean? = null
 )
 
 @Serializable

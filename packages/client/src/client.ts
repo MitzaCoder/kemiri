@@ -1332,7 +1332,7 @@ export class HarnessClient {
 	}
 
 	/** Find files and folders in the chosen source. Needs `files-quick-open`. */
-	async findFiles(projectId: string, root: CodeRoot, query: string, options: { showHidden?: boolean; recentPaths?: string[] } = {}): Promise<Omit<FilesFindResponse, "type" | "id">> {
+	async findFiles(projectId: string, root: CodeRoot, query: string, options: { showHidden?: boolean; recentPaths?: string[]; suffixPath?: string } = {}): Promise<Omit<FilesFindResponse, "type" | "id">> {
 		const { type: _, id: __, ...matches } = await this.#call<FilesFindResponse>({ type: "files.find", projectId, root, query, ...options });
 		return matches;
 	}

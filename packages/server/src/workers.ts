@@ -805,7 +805,7 @@ export function coordinatorSection(project: Project, answers = false, answersWor
 	return directCoordinatorSection(project, answers, answersWorkAndTasks);
 }
 
-const CODE_LINK_GUIDANCE = `Cite code in chat, answers or reports as \`path:start-end\` (project-relative, with optional @commit for a pinned Git version).`;
+const CODE_LINK_GUIDANCE = `Cite code in chat, answers or reports as \`path:start-end\` (optional @commit for a pinned Git version). Always cite paths relative to the project root, never to a subfolder mentioned in the text.`;
 
 const ARTIFACT_REVIEW_RULES = `A message starting Comments on "…" with an (artifact <id>~<n>, <file>) line reviews that artifact version (possibly after a task feedback prefix). Clarify: answer it; if it came as task feedback, put the answer in the feedback note. Change / Show differently / Cut: artifact_read that version, edit the copy, then artifact_save with artifactId to publish the next version. Keep: leave that part unchanged in a rewrite. If it came as task feedback, settle any questions sent back by the note, then mark it handling when you act and addressed when done. Name the new version if you made one.
 If an (artifact <id>~<n>, <file>) message is about a done task, answer plain questions in chat without a task. For a change, add a small follow-up with foundWhile pointing to the old task, have its worker save with artifact_save artifactId and the follow-up taskId, and say in chat what you did. If the owner asks to reopen the old task or only answer, follow that.`;

@@ -14,10 +14,11 @@ import { serverSettings } from "./server-settings.ts";
 import { VcsCommandError } from "./task-changes.ts";
 import { findGitWorktree, jjCheckoutCommit, withScratchIndex, worktreeGit, type WorktreeGit } from "./git-worktree.ts";
 
-const MAX_WALK_ENTRIES = 25_000;
+const MAX_WALK_ENTRIES = 200_000;
 const MAX_WALK_DEPTH = 24;
 const MAX_DIRECTORY_SCAN = 20_000;
 const MAX_GIT_PATH_BYTES = 8 * 1024 * 1024;
+const MAX_GIT_INVENTORY_BYTES = 32 * 1024 * 1024;
 const SEARCH_CACHE_MS = 10_000;
 const MAX_CACHED_ROOTS = 8;
 const sensitiveName = /^(?:\.env.*|id_.*|\.netrc|\.npmrc)$|\.(?:pem|key)$|credentials/i;
@@ -161,7 +162,7 @@ export class ProjectFiles {
 		if (this.#searchCache.size >= MAX_CACHED_ROOTS) this.#searchCache.delete(this.#searchCache.keys().next().value!);
 		const inventory = withGitWorktree(root, async git => {
 			if (!git) return walkSearchPaths(root, showHidden);
-			const { stdout, truncated } = await git(["ls-files", "-co", "--exclude-standard", "-z"], { maxBytes: MAX_GIT_PATH_BYTES, keepPrefix: true });
+			const { stdout, truncated } = await git(["ls-files", "-co", "--exclude-standard", "-z"], { maxBytes: MAX_GIT_INVENTORY_BYTES, keepPrefix: true });
 			function* paths(): Iterable<SearchFilePath> {
 				for (const path of gitPaths(stdout)) yield { path, kind: "file" };
 			}
@@ -178,7 +179,7 @@ export class ProjectFiles {
 	find(root: string, query: string, options: FileSearchOptions = {}): Promise<FileFindPayload> {
 		return fileOperation(async () => {
 			if (options.signal?.aborted) return cancelledFileFind();
-			const inventory = await waitForFileInventory(this.#searchInventory(root, options.showHidden === true), options.signal);
+			const inventory = await waitForFileInventory(this.#searchInventory(root, options.suffixPath !== undefined || options.showHidden === true), options.signal);
 			return inventory ? findFilePaths(inventory, query, options) : cancelledFileFind();
 		});
 	}

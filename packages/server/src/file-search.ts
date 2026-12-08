@@ -1,13 +1,14 @@
 import { MAX_FILE_SEARCH_RESULTS, type FileFindEntry, type FilesFindResponse } from "@kemiri/protocol";
+import { ServerError } from "./errors.ts";
 import { isCodePath } from "./code-path.ts";
 import { pathQuery, pathScorer, searchablePath, type SearchablePath } from "./path-search.ts";
 
-export const MAX_FILE_INVENTORY_PATHS = 20_000;
-const MAX_INVENTORY_DIRECTORIES = 20_000;
+export const MAX_FILE_INVENTORY_PATHS = 100_000;
+const MAX_INVENTORY_DIRECTORIES = 100_000;
 export type SearchFilePath = { path: string; kind: FileFindEntry["kind"] };
 type SearchableFile = SearchablePath & SearchFilePath & { hidden: boolean };
 export type FileSearchInventory = { entries: SearchableFile[]; byPath: Map<string, SearchableFile>; truncated: boolean };
-export type FileSearchOptions = { showHidden?: boolean; recentPaths?: readonly string[]; filesOnly?: boolean; signal?: AbortSignal };
+export type FileSearchOptions = { showHidden?: boolean; recentPaths?: readonly string[]; filesOnly?: boolean; signal?: AbortSignal; suffixPath?: string };
 export type FileFindPayload = Omit<FilesFindResponse, "type" | "id">;
 export const cancelledFileFind = (): FileFindPayload => ({ entries: [], indexedCount: 0, matchCount: 0, truncated: false, cancelled: true });
 
@@ -51,20 +52,44 @@ export async function waitForFileInventory(inventory: Promise<FileSearchInventor
 	} finally { signal.removeEventListener("abort", abort); }
 }
 
-function compare(left: { entry: SearchableFile; score: number }, right: { entry: SearchableFile; score: number }): number {
+type RankedFile = { entry: SearchableFile; score: number; basenameRank: number };
+
+function compare(left: RankedFile, right: RankedFile): number {
 	const a = left.entry, b = right.entry;
-	return right.score - left.score || (a.path.length - a.nameStart) - (b.path.length - b.nameStart) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+	return right.basenameRank - left.basenameRank || right.score - left.score || (a.path.length - a.nameStart) - (b.path.length - b.nameStart) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+}
+
+/** Match complete trailing path segments, never fuzzy or case-insensitive alternatives. */
+async function findSuffixPaths(inventory: FileSearchInventory, path: string, signal?: AbortSignal): Promise<FileFindPayload> {
+	if (!path || !isCodePath(path) || path.split("/").some(part => !part || part === ".")) throw new ServerError("invalid_path", "Invalid code link path");
+	const suffix = `/${path}`;
+	const entries: FileFindEntry[] = [];
+	let matchCount = 0;
+	for (let i = 0; i < inventory.entries.length; i++) {
+		if (i % 2048 === 0) {
+			await new Promise<void>(resolve => setImmediate(resolve));
+			if (signal?.aborted) return cancelledFileFind();
+		}
+		const entry = inventory.entries[i]!;
+		if (entry.kind !== "file" || !entry.path.endsWith(suffix)) continue;
+		matchCount++;
+		if (entries.length < MAX_FILE_SEARCH_RESULTS) entries.push({ path: entry.path, kind: "file", ranges: [{ start: entry.path.length - path.length, end: entry.path.length }] });
+	}
+	entries.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+	return { entries, indexedCount: inventory.entries.length, matchCount, truncated: inventory.truncated || matchCount > entries.length, cancelled: false, suffixMatch: true };
 }
 
 /** Search only names, with no file reads. Keep a bounded sorted list, and compute highlights only for returned entries. */
 export async function findFilePaths(inventory: FileSearchInventory, query: string, options: FileSearchOptions = {}): Promise<FileFindPayload> {
+	if (options.suffixPath !== undefined) return findSuffixPaths(inventory, options.suffixPath, options.signal);
 	const words = pathQuery(query);
+	const basenameQuery = words.length === 1 && !words[0]!.includes("/") ? words[0] : undefined;
 	const scorer = pathScorer(words);
 	const recent = new Set(options.recentPaths ?? []);
 	const visible = (entry: SearchableFile) => (options.showHidden || !entry.hidden) && (!options.filesOnly || entry.kind === "file");
 	let indexedCount = 0;
 	let matchCount = 0;
-	const ranked: { entry: SearchableFile; score: number }[] = [];
+	const ranked: RankedFile[] = [];
 	for (let i = 0; i < inventory.entries.length; i++) {
 		if (i % 2048 === 0) {
 			await new Promise<void>(resolve => setImmediate(resolve));
@@ -78,7 +103,9 @@ export async function findFilePaths(inventory: FileSearchInventory, query: strin
 		if (matchScore === undefined) continue;
 		matchCount++;
 		const score = matchScore + (entry.kind === "file" ? 2 + (recent.has(entry.path) ? 14 : 0) : 0);
-		const match = { entry, score };
+		const name = entry.lower.slice(entry.nameStart);
+		const basenameRank = basenameQuery ? name === basenameQuery ? 2 : name.startsWith(basenameQuery) ? 1 : 0 : 0;
+		const match = { entry, score, basenameRank };
 		if (ranked.length >= MAX_FILE_SEARCH_RESULTS && compare(match, ranked[ranked.length - 1]!) >= 0) continue;
 		let low = 0, high = ranked.length;
 		while (low < high) {

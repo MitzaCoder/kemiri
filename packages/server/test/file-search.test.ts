@@ -84,3 +84,19 @@ test("slash query ranks tight paths and strong basename matches", async () => {
 		{ path: "src/lib/chat", kind: "dir" }, { path: "src/lib/ui/chat", kind: "dir" },
 	]);
 });
+
+
+test("exact basenames and prefixes outrank recent and fuzzy alternatives", async () => {
+	const paths = ["deep/long/sample.ts", "short/sample.tsx", "other/s-a-m-p-l-e.ts", "old/sample.ts-copy"];
+	const index = fileSearchInventory(paths.map(path => ({ path, kind: "file" })));
+	const result = await findFilePaths(index, "sample.ts", { recentPaths: paths.slice(1) });
+	expect(result.entries[0]?.path).toBe(paths[0]);
+	expect(result.entries.slice(1, 3).map(entry => entry.path).sort()).toEqual([paths[1], paths[3]].sort());
+});
+
+test("suffix results mark an incomplete inventory and cap ambiguous candidates", async () => {
+	const index = fileSearchInventory(Array.from({ length: 60 }, (_, i) => ({ path: `folder-${i}/nested/sample.ts`, kind: "file" })), true);
+	const result = await findFilePaths(index, "", { suffixPath: "nested/sample.ts" });
+	expect(result).toMatchObject({ suffixMatch: true, matchCount: 60, truncated: true });
+	expect(result.entries).toHaveLength(50);
+});

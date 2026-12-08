@@ -199,15 +199,36 @@ test("a non-repository uses a bounded walk and caches its inventory", async () =
 	});
 });
 
-test("file search caps the Git inventory at 20,000 paths", async () => {
-	await fixture(async ({ root, search }) => {
+test("quick open finds exact names beyond the old cap in a 60,000-file Git index", async () => {
+	await fixture(async ({ root, client, projectId }) => {
 		command(root, "git", "init", "-q");
 		const hash = command(root, "git", "hash-object", "-w", "--stdin");
-		const input = Array.from({ length: 20_001 }, (_, index) => `100644 ${hash}\tpage-${String(index).padStart(5, "0")}.txt\n`).join("");
+		const input = Array.from({ length: 60_000 }, (_, index) => `100644 ${hash}\tgroup-${String(Math.floor(index / 100)).padStart(3, "0")}/page-${String(index).padStart(5, "0")}.txt\n`).join("");
 		const update = Bun.spawnSync(["git", "update-index", "--index-info"], { cwd: root, stdin: Buffer.from(input) });
 		expect(update.exitCode).toBe(0);
-		expect(await search("page-19999.txt")).toMatchObject({ paths: ["page-19999.txt"] });
-		expect(await search("page-20000.txt")).toMatchObject({ paths: [] });
+		const find = (query: string) => client.request({ type: "files.find", projectId, root: projectRoot, query });
+		const start = performance.now();
+		expect(await find("page-59999.txt")).toMatchObject({ entries: [{ path: "group-599/page-59999.txt" }], truncated: false, indexedCount: 60_600 });
+		const cold = performance.now() - start;
+		const warmStart = performance.now();
+		expect(await find("page-59999.txt")).toMatchObject({ entries: [{ path: "group-599/page-59999.txt" }], truncated: false });
+		const warm = performance.now() - warmStart;
+		const broadStart = performance.now();
+		expect(await find("page")).toMatchObject({ truncated: true, matchCount: 60_000 });
+		console.log(`60,000 Git index files: cold exact ${cold.toFixed(1)} ms, warm exact ${warm.toFixed(1)} ms, warm broad ${(performance.now()-broadStart).toFixed(1)} ms`);
+	});
+});
+
+test("missing code link suffix search is exact, source-local, and reports ambiguity", async () => {
+	await fixture(async ({ root, client, projectId, write, read }) => {
+		for (const directory of ["alpha/nested", "beta/nested", "gamma/notnested"]) await mkdir(join(root, directory), { recursive: true });
+		for (const path of ["alpha/nested/sample.ts", "beta/nested/other.ts", "gamma/notnested/sample.ts"]) await write(path);
+		const suffix = (suffixPath: string) => client.request({ type: "files.find", projectId, root: projectRoot, query: "", suffixPath });
+		expect(await read("nested/sample.ts")).toMatchObject(denied("not_found"));
+		expect(await suffix("nested/sample.ts")).toMatchObject({ suffixMatch: true, entries: [{ path: "alpha/nested/sample.ts" }], matchCount: 1, truncated: false });
+		expect(await suffix("sample.ts")).toMatchObject({ suffixMatch: true, entries: [{ path: "alpha/nested/sample.ts" }, { path: "gamma/notnested/sample.ts" }], matchCount: 2 });
+		expect(await suffix("absent.ts")).toMatchObject({ suffixMatch: true, entries: [], matchCount: 0 });
+		expect(await suffix("../sample.ts")).toMatchObject(denied("invalid_path"));
 	});
 });
 
