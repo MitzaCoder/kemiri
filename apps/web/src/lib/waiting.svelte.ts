@@ -9,7 +9,7 @@
  */
 import type { HarnessClient, SubmitOptions } from "@kemiri/client";
 import { imageCountLabel, inputContent, type HeldImage } from "./chat/images.ts";
-import { splitFileMessage, type ChatFile, type ConversationView, type EntryRecord, type QueuedInput } from "@kemiri/protocol";
+import { splitFileMessage, type CodeContextAnchor, type ChatFile, type ConversationView, type EntryRecord, type QueuedInput } from "@kemiri/protocol";
 import {
 	UNLISTED_GRACE_MS,
 	departures,
@@ -32,7 +32,7 @@ export type WaitingDeps = {
 	/** Whether a run is going now. */
 	busy: () => boolean;
 	/** Put text, and the images that were with it, back in the composer. */
-	restore: (text: string, taskId?: string, images?: HeldImage[], files?: ChatFile[]) => void;
+	restore: (text: string, taskId?: string, images?: HeldImage[], files?: ChatFile[], codeAnchors?: CodeContextAnchor[]) => void;
 	/** Tell the user something about an action. */
 	notify: (message: string) => void;
 	now?: () => number;
@@ -95,6 +95,7 @@ export class WaitingMessages {
 		const send: LocalSend = {
 			requestId,
 			text,
+            ...(options.codeAnchors?.length ? { codeAnchors: options.codeAnchors } : {}),
 			...(files.length === 0 ? {} : { files: [...files] }),
 			...(taskId === undefined ? {} : { taskId }),
 			...(images.length === 0 ? {} : { images: [...images] }),
@@ -181,7 +182,7 @@ export class WaitingMessages {
 		const send = this.sends.find((entry) => sendKey(entry.requestId) === message.key);
 		const images = message.images ?? send?.images ?? [];
 		const parsed = splitFileMessage(message.text);
-		this.#deps.restore(parsed.text, message.taskId, [...images], message.files ?? send?.files ?? parsed.files);
+		this.#deps.restore(parsed.text, message.taskId, [...images], message.files ?? send?.files ?? parsed.files, message.codeAnchors ?? send?.codeAnchors);
 		const missing = (message.imageCount ?? 0) - images.length;
 		if (missing > 0) this.#deps.notify(`The ${imageCountLabel(missing)} of that message cannot be taken back; attach ${missing === 1 ? "it" : "them"} again.`);
 	}

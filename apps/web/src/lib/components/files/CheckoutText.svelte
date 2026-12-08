@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { useCodeChips, codeRangeChip, hiddenCodePath } from "#lib/code/code-chips.js";
+	import { codeLineDocument } from "#lib/code/code-review.js";
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { CodeViewAction } from '#lib/code/phone-code-actions.js';
 	import { untrack } from 'svelte';
@@ -13,11 +15,16 @@
 	import Markdown from '../markdown/Markdown.svelte';
 	import CodeReviewTray from '../review/CodeReviewTray.svelte';
 	import type { CodeReviewSource } from '#lib/code/code-review.js';
-	let { changedLines = [], file, hash, text, backendId, projectId, taskId, threadId, client, markdown, onquote, oncopylink, onclose, phoneActions = $bindable([]) }: {
+	let { changedLines = [], file, hash, text, backendId, projectId, taskId, threadId, client, markdown, sensitive = false, onquote, oncopylink, onclose, phoneActions = $bindable([]) }: {
 		phoneActions?: CodeViewAction[]; changedLines?: number[]; file: FileLocation; hash: string; text: string; backendId: string; projectId: string; taskId?: string; threadId?: string;
-		client: HarnessClient; markdown: boolean; onquote?: (quote: string) => void; oncopylink: (line: number, endLine: number) => void; onclose: () => void;
+		client: HarnessClient; markdown: boolean; sensitive?: boolean; onquote?: (quote: string) => void; oncopylink: (line: number, endLine: number) => void; onclose: () => void;
 	} = $props();
-	const lineCount = $derived(text.split(/\r\n|\r|\n/).length);
+	const chips = useCodeChips();
+ function ask(start: number, end: number) {
+  if ((sensitive || hiddenCodePath(file.path)) && !window.confirm('Attach selected lines from this hidden file to the chat?')) return;
+  chips?.ask([codeRangeChip(codeLineDocument(text), file.path, file.root, 'file', start, end, hash)]);
+ }
+ const lineCount = $derived(text.split(/\r\n|\r|\n/).length);
 	const rangeOutsideFile = $derived(file.line !== undefined && (file.endLine ?? file.line) > lineCount);
 	const phone = new MediaQuery('(max-width: 640px)');
 	let editorActions = $state<CodeViewAction[]>([]);
@@ -54,7 +61,7 @@
 		<div class="source-and-review">
 			<div class="source-editor">
 				{#await loadCodeViewer() then {default: CodeViewer}}
-					<CodeViewer phoneHeader bind:phoneActions={editorActions} {changedLines} {text} path={file.path} roomy {lineReview} line={file.line} endLine={file.endLine} {oncopylink} onquote={onquote ? (quote) => { onquote?.(quote); onclose(); } : undefined} />
+					<CodeViewer phoneHeader bind:phoneActions={editorActions} {changedLines} {text} path={file.path} roomy {lineReview} line={file.line} endLine={file.endLine} {oncopylink} onask={chips?.enabled() ? ask : undefined} onquote={!chips?.enabled() && onquote ? onquote : undefined} />
 				{:catch}<p class="m-5" role="alert">Could not load the source viewer.</p>{/await}
 			</div>
 			{#if !phone.current}<CodeReviewTray session={review} ondraft={() => void draft()} />{/if}

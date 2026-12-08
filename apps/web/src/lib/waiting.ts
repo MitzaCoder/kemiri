@@ -7,7 +7,7 @@
  * becomes the real user entry (matched by submission ID, never by text). Pure: the screen's `WaitingMessages` holds the
  * state and the requests.
  */
-import { fileMessageText, splitFileMessage, type ChatFile, type EntryRecord, type QueuedInput } from "@kemiri/protocol";
+import { fileMessageText, splitFileMessage, type CodeContextAnchor, type ChatFile, type EntryRecord, type QueuedInput } from "@kemiri/protocol";
 import { parseTaskReference, withTaskReference } from "@kemiri/client";
 import type { HeldImage } from "./chat/images.ts";
 import { isTypedInput, type TranscriptItem, type WaitingInfo } from "./transcript.ts";
@@ -17,6 +17,7 @@ export type LocalSend = {
 	/** The deduplication key of the request, reused by a retry so a message the server did admit is not sent twice. */
 	requestId: string;
 	files?: ChatFile[];
+ codeAnchors?: CodeContextAnchor[];
 	/** What was typed, without the task reference. */
 	text: string;
 	taskId?: string;
@@ -42,6 +43,7 @@ export type WaitingMessage = {
 	/** The element key; the entry it becomes is built with the same one. */
 	key: string;
 	files?: ChatFile[];
+ codeAnchors?: CodeContextAnchor[];
 	state: WaitingInfo["state"];
 	/** The text as typed, without the task reference. */
 	text: string;
@@ -74,7 +76,8 @@ function queuedMessage(item: QueuedInput, send: LocalSend | undefined): WaitingM
 	return {
 		key: send === undefined ? inputKey(item.id) : sendKey(send.requestId),
 		state: "waiting",
-		text: item.text,
+		text: send?.text ?? item.text,
+        ...(send?.codeAnchors?.length ? { codeAnchors: send.codeAnchors } : {}),
 		...(send?.files === undefined ? {} : { files: send.files }),
 		...(item.taskId === undefined ? {} : { taskId: item.taskId }),
 		...(send?.images === undefined ? {} : { images: send.images }),
@@ -120,6 +123,7 @@ export function waitingMessages(args: {
 		const base = {
 			key: sendKey(send.requestId),
 			text: send.text,
+            ...(send.codeAnchors?.length ? { codeAnchors: send.codeAnchors } : {}),
 			...(send.files === undefined ? {} : { files: send.files }),
 			...(send.taskId === undefined ? {} : { taskId: send.taskId }),
 			...(send.images === undefined ? {} : { images: send.images, imageCount: send.images.length }),
@@ -172,6 +176,7 @@ export function withWaiting(
 			kind: "user",
 			key: message.key,
 			text: rawText(message),
+            ...(message.codeAnchors?.length ? { codeAnchors: message.codeAnchors } : {}),
 			images: (message.images ?? []).map(({ data, mimeType }) => ({ data, mimeType })),
 			...(message.imageCount === undefined || message.imageCount <= (message.images?.length ?? 0) ? {} : { imageCount: message.imageCount }),
 			...(message.at === undefined ? {} : { timestamp: message.at }),

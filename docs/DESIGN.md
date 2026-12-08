@@ -9444,3 +9444,8 @@ Code chips (`code-chips`) attach up to eight explicit source anchors to chat dra
 A whole-file anchor contains no text; a range may carry at most 100 lines and 4,000 characters of exact quote.
 The server checks path and range syntax, pins the formatted code context before the message, and retains the anchors
 in the owner-chat entry data. No file is read and no tool permissions change when a chip is sent.
+
+The web composer shows removable file references and selected code ranges in its synced draft. Ask (Alt+A) keeps
+Files or Changes open and focuses the composer; Explain hunk prepares the before and after ranges and a preset question.
+Reply citations use the preceding chat message’s source and route to the selected diff side with `diffPath`, `diffLine`,
+and `diffSide`. Sensitive or hidden names do not get automatic references; selected text requires confirmation.

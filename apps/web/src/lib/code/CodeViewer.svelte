@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Compartment, EditorState } from '@codemirror/state';
-	import { Decoration, EditorView } from '@codemirror/view';
+	import { Decoration, EditorView, keymap } from '@codemirror/view';
 	import { openSearchPanel } from '@codemirror/search';
 	import { copyText } from '#lib/clipboard.js';
 	import type { CodeViewAction } from './phone-code-actions.js';
@@ -14,9 +14,9 @@
 	import { readonlyCodeExtensions } from './readonly-editor.js';
 	import { sourceOffsets, sourceSelection, type SourceReview } from './source-review.js';
 
-	let { changedLines = [], text, path, languageHint, compact = false, roomy = false, review = $bindable(), oncomment, ongeometry, lineReview, line, endLine, onquote, oncopylink, phoneHeader = false, phoneActions = $bindable([]) }: {
+	let { changedLines = [], text, path, languageHint, compact = false, roomy = false, review = $bindable(), oncomment, ongeometry, lineReview, line, endLine, onquote, onask, oncopylink, phoneHeader = false, phoneActions = $bindable([]) }: {
 		phoneHeader?: boolean; phoneActions?: CodeViewAction[]; changedLines?: number[]; text: string; path: string; languageHint?: string; compact?: boolean; roomy?: boolean; review?: SourceReview;
-		oncomment?: () => void; ongeometry?: () => void; lineReview?: LineReviewTarget; line?: number; endLine?: number; onquote?: (quote: string) => void; oncopylink?: (line: number, endLine: number) => void;
+		oncomment?: () => void; ongeometry?: () => void; lineReview?: LineReviewTarget; line?: number; endLine?: number; onquote?: (quote: string) => void; onask?: (line: number, endLine: number) => void; oncopylink?: (line: number, endLine: number) => void;
 	} = $props();
 	const phone = new MediaQuery('(max-width: 640px)');
 	let host = $state<HTMLDivElement>();
@@ -44,6 +44,7 @@
 		const position = view.state.doc.line(reveal).from;
 		view.dispatch({ selection: { anchor: position }, effects: EditorView.scrollIntoView(position, { y: 'start', yMargin: 12 }) });
 	});
+	function ask(view: EditorView) { const selected = selectedLines(view); onask?.(selected.line, selected.endLine); }
 	const language = $derived(languageHint ?? codeLanguageForPath(path));
 
 	$effect(() => {
@@ -56,6 +57,7 @@
 		let lastSelection: { from: number; to: number } | undefined;
 		const view = new EditorView({ parent, state: EditorState.create({ doc: source, extensions: readonlyCodeExtensions(label, languageExtension.of([]), [
 			changedExtension.of([]), linkedExtension.of([]),
+            keymap.of([{ key: "Alt-a", run: view => { if (!onask) return false; ask(view); return true; } }]),
 			...(target ? [lineReviewExtensions(target, 'file')] : []),
 			wrapExtension.of(untrack(() => wrap) ? EditorView.lineWrapping : []),
 			EditorView.updateListener.of(update => {
@@ -126,8 +128,9 @@
 			{ label: 'Wrap lines', pressed: wrap, run: () => wrap = !wrap },
 			{ label: 'Find', disabled: !editor, run: () => { if (editor) openSearchPanel(editor); } },
 			...(lineReview ? [{ label: 'Comment', shortcut: 'Alt+C', run: () => { if (editor && lineReview) commentOnVisibleCode(editor, lineReview, 'file'); } }] : []),
-			...(hasSelection && onquote ? [{ label: 'Quote in chat', run: () => { if (editor) onquote?.(selectedLines(editor).text); } }] : []),
-			...(hasSelection && oncopylink ? [{ label: 'Copy link', run: () => { if (editor) { const selection = selectedLines(editor); oncopylink?.(selection.line, selection.endLine); } } }] : []),
+			...(onask ? [{ label: 'Ask', shortcut: 'Alt+A', run: () => { if (editor) ask(editor); } }] : []),
+			...(hasSelection && onquote ? [{ label: 'Ask in chat', run: () => { if (editor) onquote?.(selectedLines(editor).text); } }] : []),
+			...((hasSelection || onask) && oncopylink ? [{ label: 'Copy link', run: () => { if (editor) { const selection = selectedLines(editor); oncopylink?.(selection.line, selection.endLine); } } }] : []),
 			{ label: 'Copy source', run: () => { void copyText(text); } },
 		];
 		return () => { phoneActions = []; };
@@ -140,8 +143,9 @@
 		<Button size="sm" variant="ghost" onclick={() => editor && openSearchPanel(editor)}>Find</Button>
 		<Button size="sm" variant="ghost" aria-pressed={wrap} onclick={() => wrap = !wrap}>Wrap</Button>
 		{#if lineReview}<Button size="sm" variant="ghost" aria-keyshortcuts="Alt+C" onclick={() => editor && lineReview && commentOnVisibleCode(editor, lineReview, 'file')}>Comment</Button>{:else if oncomment}<Button size="sm" variant="ghost" disabled={!hasSelection} onclick={oncomment} title="Select text to comment">Comment<span class="sr-only"> on selection</span></Button>{/if}
-		{#if hasSelection && onquote}<Button size="sm" variant="ghost" onclick={() => editor && onquote?.(selectedLines(editor).text)}>Quote in chat</Button>{/if}
-		{#if hasSelection && oncopylink}<Button size="sm" variant="ghost" onclick={() => { if (editor) { const selection = selectedLines(editor); oncopylink?.(selection.line, selection.endLine); } }}>Copy link</Button>{/if}
+		{#if onask}<Button size="sm" variant="ghost" aria-keyshortcuts="Alt+A" onclick={() => editor && ask(editor)}>Ask</Button>{/if}
+		{#if hasSelection && onquote}<Button size="sm" variant="ghost" onclick={() => editor && onquote?.(selectedLines(editor).text)}>Ask in chat</Button>{/if}
+		{#if (hasSelection || onask) && oncopylink}<Button size="sm" variant="ghost" onclick={() => { if (editor) { const selection = selectedLines(editor); oncopylink?.(selection.line, selection.endLine); } }}>Copy link</Button>{/if}
 		<CopyButton {text} label="Copy source" />
 	</div>{/if}
 	<div class="code-document" bind:this={host}></div>

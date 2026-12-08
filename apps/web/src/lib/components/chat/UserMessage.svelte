@@ -10,7 +10,7 @@
 	import { clockTime, fullTime } from '#lib/chat/time.js';
 	import ImageStrip from './ImageStrip.svelte';
 	import FileChips from './FileChips.svelte';
-	import { splitFileMessage } from '@kemiri/protocol';
+	import { formatCodeContext, type CodeContextAnchor, splitFileMessage } from '@kemiri/protocol';
 	import { dataUrl, imageCountLabel } from '#lib/chat/images.js';
 	import type { TranscriptImage, WaitingInfo } from '#lib/transcript.js';
 	import { waitingStatus } from '#lib/waiting.js';
@@ -27,7 +27,7 @@
 	 * start of the text are what the user quoted: they show as small quotes at the top of the bubble.
 	 */
 	let {
-		text: raw,
+		text: raw, codeAnchors = [],
 		messageKey,
 		images = [],
 		imageCount,
@@ -39,6 +39,7 @@
 		onretry
 	}: {
 		text: string;
+        codeAnchors?: readonly CodeContextAnchor[];
 		messageKey?: string;
 		images?: TranscriptImage[];
 		/** Images that cannot be drawn (a waiting message from another device): shown as a count. */
@@ -77,7 +78,7 @@
 
 	const attachedFiles = $derived(splitFileMessage(raw));
 	const reference = $derived(parseTaskReference(attachedFiles.text));
-	const text = $derived(reference.text);
+	const text = $derived(codeAnchors.length && reference.text.startsWith(formatCodeContext(codeAnchors)) ? reference.text.slice(formatCodeContext(codeAnchors).length).trimStart() : reference.text);
 	const getChat = getContext<(() => DiscussionChat | undefined) | undefined>(DISCUSSION_CHAT);
 	const chat = $derived(getChat?.());
 	const discussion = $derived(chat ? discussionReference(text) : undefined);
@@ -119,8 +120,11 @@
 			{#each parts.quotes as quote, index (index)}
 				<QuoteBlock {quote} />
 			{/each}
-			{#if parts.text}
-				<Markdown source={parts.text} userMessage />
+			{#each codeAnchors as anchor}
+                <details class="text-xs text-(--chat-fg-muted)"><summary>{anchor.path}{anchor.startLine === undefined ? ' · file' : `:${anchor.startLine}–${anchor.endLine} · ${anchor.side ?? 'file'}`}</summary><pre class="whitespace-pre-wrap">{JSON.stringify(anchor.source)}{anchor.quotedText === undefined ? '' : '\n'+anchor.quotedText}</pre></details>
+            {/each}
+            {#if parts.text}
+				<Markdown source={parts.text} userMessage {codeAnchors} />
 			{/if}
 			{#if discussion && chat}<DiscussionChip {discussion} backend={chat.backend} projectId={chat.projectId} />{/if}
 		</div>

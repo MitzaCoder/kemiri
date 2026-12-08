@@ -10,7 +10,7 @@
 	import DiscussionFolder from '#lib/components/artifacts/DiscussionFolder.svelte';
 	import { appendReviewDraft, REVIEW_DRAFT_EVENT, type ReviewDraftAppend } from '#lib/artifact-review-draft.js';
 	import { MediaQuery } from 'svelte/reactivity';
-	import type { ModelInfo, ModelRef, ProviderInfo, ThinkingLevel, WorkerModel } from '@kemiri/protocol';
+	import type { CodeContextAnchor, ModelInfo, ModelRef, ProviderInfo, ThinkingLevel, WorkerModel } from '@kemiri/protocol';
 	import ModelPicker from './ModelPicker.svelte';
 	import { hashTrigger, pickerChoices, withoutTrigger, type TaskOption } from '#lib/task-chat.js';
 	import { isEmptyDraft, loadDraft, loadDraftState, saveDraft, saveDraftState, type Draft } from '#lib/drafts.js';
@@ -63,6 +63,8 @@
 		tasks,
 		draftKey,
 		draftChannel,
+		codeChipsEnabled = false,
+		openFileAnchor,
 		discussionChat,
 		busy = false,
 		disabled = false,
@@ -107,6 +109,8 @@
 		draftKey?: string;
 		/** The backend's draft store for this chat (see `draft-channel.ts`); without it the draft stays on this device. */
 		draftChannel?: DraftChannel;
+		codeChipsEnabled?: boolean;
+		openFileAnchor?: CodeContextAnchor;
 		discussionChat?: { backend: BackendConnection; projectId: string };
 		/** The coordinator is working: the button becomes stop. */
 		busy?: boolean;
@@ -119,7 +123,7 @@
 		onWorkerModelChange?: (model: ModelInfo | null) => void;
 		onWorkerThinkingChange?: (level: ThinkingLevel | null) => void;
 		/** Resolves false when the message was not accepted, so the text and images are kept. */
-		onsend: (text: string, taskId?: string, images?: HeldImage[], files?: ChatFile[]) => Promise<boolean>;
+		onsend: (text: string, taskId?: string, images?: HeldImage[], files?: ChatFile[], codeAnchors?: CodeContextAnchor[]) => Promise<boolean>;
 		uploadFile?: (file: File) => Promise<ChatFile>;
 		onstop: () => void;
 	} = $props();
@@ -154,6 +158,27 @@
 
 	let taskId = $state<string | undefined>(restored?.taskId);
 	let quotes = $state<string[]>(restored?.quotes ?? []);
+ let codeAnchors = $state<CodeContextAnchor[]>(restored?.codeAnchors ?? []);
+ let automaticAnchor: string | undefined;
+ let expandedCodeChip = $state<number>();
+ $effect(() => {
+  const next = codeChipsEnabled && openFileAnchor ? JSON.stringify(openFileAnchor) : undefined;
+  if (next === automaticAnchor) return;
+  untrack(() => {
+   codeAnchors = codeAnchors.filter(anchor => JSON.stringify(anchor) !== automaticAnchor);
+   automaticAnchor = next;
+   if (next && openFileAnchor && codeAnchors.length < 8 && !codeAnchors.some(anchor => JSON.stringify(anchor) === next)) codeAnchors = [...codeAnchors, openFileAnchor];
+  });
+ });
+ export function addCodeAnchors(anchors: CodeContextAnchor[], preset?: string): boolean {
+  if (!codeChipsEnabled) return false;
+  const additions = anchors.filter(anchor => !codeAnchors.some(existing => JSON.stringify(existing) === JSON.stringify(anchor)));
+  if (codeAnchors.length + additions.length > 8) return false;
+  codeAnchors = [...codeAnchors, ...additions];
+  if (preset && !text.trim()) text = preset;
+  return true;
+ }
+
 	/** The images of the message being written; the draft holds them as references (`attachments`). */
 	const images = new MessageImages({ fetch: channel === undefined ? undefined : (id) => channel.readAttachment(id) });
 	images.setRefs(restored?.attachments ?? []);
@@ -181,7 +206,7 @@
 
 	function currentDraft(): Draft {
 		const attachments = images.refs();
-		return { text, quotes: [...quotes], ...(taskId === undefined ? {} : { taskId }), ...(attachments.length === 0 ? {} : { attachments }) };
+		return { text, quotes: [...quotes], ...(codeAnchors.length ? { codeAnchors: $state.snapshot(codeAnchors) } : {}), ...(taskId === undefined ? {} : { taskId }), ...(attachments.length === 0 ? {} : { attachments }) };
 	}
 
 	// The draft is kept on the backend when it keeps drafts and on this device always (see `drafts-sync.ts`).
@@ -200,6 +225,7 @@
 						text = draft.text;
 						taskId = draft.taskId;
 						quotes = draft.quotes;
+						codeAnchors = draft.codeAnchors ?? [];
 						images.setRefs(draft.attachments ?? []);
 						savedJson = JSON.stringify(currentDraft());
 						origin = channel === undefined ? undefined : draftOrigin(entry, channel.device.deviceId);
@@ -268,7 +294,7 @@
 	const attached = $derived(taskId === undefined || tasks === undefined ? undefined : (tasks.find((task) => task.id === taskId) ?? { id: taskId, title: '', status: 'todo' as const }));
 	const pickerOpen = $derived(!discussion && tasks !== undefined && (listOpen || trigger !== undefined));
 	const choices = $derived(tasks === undefined ? [] : pickerChoices(tasks, trigger?.query ?? ''));
-	const canSend = $derived(!sending && !disabled && uploading === 0 && files.length + images.count <= INPUT_MAX_FILES && images.ready && (messageBody.trim().length > 0 || quotes.length > 0 || images.count > 0 || files.length > 0));
+	const canSend = $derived(!sending && !disabled && (codeChipsEnabled || codeAnchors.length === 0) && uploading === 0 && files.length + images.count <= INPUT_MAX_FILES && images.ready && (messageBody.trim().length > 0 || quotes.length > 0 || images.count > 0 || files.length > 0));
 	/** The coordinator's model, when it is known not to read images: the pictures would reach it as a placeholder. */
 	const blindModel = $derived.by(() => {
 		if (!showModelPicker || model === null || images.count === 0) return false;
@@ -301,7 +327,8 @@
 	}
 
 	/** Put a message taken back from the queue in front of what is being written; its task too when none is attached. */
-	export function restore(message: string, task?: string, held: readonly HeldImage[] = [], restoredFiles: readonly ChatFile[] = []): void {
+	export function restore(message: string, task?: string, held: readonly HeldImage[] = [], restoredFiles: readonly ChatFile[] = [], restoredAnchors: CodeContextAnchor[] = []): void {
+        codeAnchors = restoredAnchors;
 		text = text.trim().length === 0 ? message : `${message}\n\n${text}`;
 		if (task !== undefined && taskId === undefined) taskId = task;
 		images.restore(held);
@@ -383,12 +410,14 @@
 		const sentTask = discussion ? taskId : attached?.id;
 		const sentDiscussion = discussion;
 		const sentQuotes = quotes;
+		const sentCodeAnchors = $state.snapshot(codeAnchors);
 		const sentImages = images.held();
 		const sentFiles = files;
 		files = [];
 		text = '';
 		taskId = undefined;
 		quotes = [];
+		codeAnchors = [];
 		images.clear();
 		openQuote = undefined;
 		closePicker();
@@ -399,13 +428,14 @@
 		sync?.flush();
 		try {
 			// On success the draft is already gone: emptying the fields above saved an empty draft.
-			if (!(await onsend(sentDiscussion ? discussionText(sentDiscussion.header, messageWithQuotes(sentQuotes, sentDiscussion.body)) : messageWithQuotes(sentQuotes, sent), sentTask, sentImages, sentFiles))) {
+			if (!(await onsend(sentDiscussion ? discussionText(sentDiscussion.header, messageWithQuotes(sentQuotes, sentDiscussion.body)) : messageWithQuotes(sentQuotes, sent), sentTask, sentImages, sentFiles, sentCodeAnchors))) {
 				// This composer may be gone (the user went to another chat): put the message back in its chat's draft, unless
 				// something newer was typed there since.
 				if (chatKey !== undefined && isEmptyDraft(loadDraft(localStorage, chatKey))) {
 					saveDraft(localStorage, chatKey, {
 						text: sent,
 						quotes: sentQuotes,
+						...(sentCodeAnchors.length ? { codeAnchors: sentCodeAnchors } : {}),
 						...(sentTask === undefined ? {} : { taskId: sentTask }),
 						...(sentImages.length === 0 ? {} : { attachments: sentImages.map(({ data: _data, ...ref }) => ref) })
 					});
@@ -413,6 +443,7 @@
 				text = sent;
 				taskId = sentTask;
 				quotes = sentQuotes;
+				codeAnchors = sentCodeAnchors;
 				images.restore(sentImages);
 				files = [...sentFiles, ...files];
 				requestAnimationFrame(autosize);
@@ -487,7 +518,21 @@
 			<TaskChip taskId={attached.id} title={attached.title} onremove={() => { taskId = undefined; textarea?.focus(); }} />
 		</div>
 	{/if}
-	{#if quotes.length > 0}
+	{#if codeAnchors.length > 0}
+  <div class="flex flex-wrap gap-1 px-4 pt-2 text-xs" aria-label="Code context">
+   {#each codeAnchors as anchor, index (index)}
+    <span class="inline-flex max-w-full items-center gap-1 rounded-md border border-(--chat-border) px-2 py-1" class:border-dashed={anchor.startLine === undefined}>
+     <button type="button" class="truncate text-left" title={anchor.quotedText ?? anchor.path} onclick={() => expandedCodeChip = expandedCodeChip === index ? undefined : index}>{anchor.path}{anchor.startLine === undefined ? ' · file' : `:${anchor.startLine}–${anchor.endLine}${anchor.side === 'before' || anchor.side === 'after' ? ' · '+anchor.side : ''}${anchor.quotedText === undefined ? ' · reference only' : ''}`}</button>
+     <button type="button" aria-label={`Remove code chip ${anchor.path}`} onclick={() => { codeAnchors = codeAnchors.filter((_, at) => at !== index); expandedCodeChip = undefined; }}>×</button>
+    </span>
+   {/each}
+  </div>
+  {#if expandedCodeChip !== undefined && codeAnchors[expandedCodeChip]}
+   {@const chip = codeAnchors[expandedCodeChip]}
+   <div class="mx-4 max-h-32 overflow-auto whitespace-pre-wrap break-all text-xs text-(--chat-fg-muted)">{JSON.stringify(chip.source)}{chip.quotedText !== undefined ? '\n'+chip.quotedText : '\nReference only — no text'}</div>
+  {/if}
+ {/if}
+ {#if quotes.length > 0}
 		<div class="flex min-w-0 flex-col gap-1.5 px-4 {attached ? 'pt-1.5' : 'pt-3'}" data-quotes>
 			<div class="flex min-w-0 flex-wrap items-center gap-1.5">
 				{#each quotes as quote, index (index)}

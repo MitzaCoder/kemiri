@@ -1,4 +1,7 @@
 <script lang="ts">
+ import { page } from "$app/state";
+ import { useCodeChips,hiddenCodePath } from "#lib/code/code-chips.js";
+ import type { CodeContextAnchor } from "@kemiri/protocol";
 	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { projectHref, threadHref } from '#lib/backends.js';
@@ -127,10 +130,18 @@
 		...(onfiles ? [{label:'Files',run:()=>onfiles?.()}] : []),
 		...(working ? [{label:'Refresh',disabled:refreshing,run:refresh}] : []),
 	]);
-	const lineReview = $derived.by((): LineReviewTarget | undefined => {
+	const chips = useCodeChips();
+ const chipSource = $derived<CodeContextAnchor['source'] | undefined>(pull ? undefined : activeSource?.kind === 'commit' ? {kind:'commit',commit:activeSource.hash} : activeSource?.kind === 'working' ? activeSource : activeSource?.kind === 'task' ? {kind:'part',taskId:activeSource.taskId,partId:activeSource.taskId} : undefined);
+ $effect(() => { const path=page.url.searchParams.get('diffPath'); if(path) chosenPath=path; });
+ $effect(() => {
+  if (!chips?.enabled() || pull) return;
+  chips.openFile(selected && file && chipSource && !file.sensitive && revealedPath !== selected.path && !hiddenCodePath(selected.path) ? {path:selected.path,source:chipSource} : undefined);
+  return () => chips.openFile();
+ });
+ const lineReview = $derived.by((): LineReviewTarget | undefined => {
 		if (!review || !reviewSource || !activeSource || !selected || !file || display?.kind !== 'compare') return;
 		return { session: review, source: activeSource.kind === 'working' ? reviewSource : activeSource, path: selected.path, previousPath: selected.previousPath,
-			disabledSides: [...(file.before ? [] : ['before'] as const), ...(file.after ? [] : ['after'] as const)] };
+			disabledSides: [...(file.before ? [] : ['before'] as const), ...(file.after ? [] : ['after'] as const)], sideHashes: { before: file.before?.hash, after: file.after?.hash } };
 	});
 	/** Task ranges and working checkouts can change; full commits cannot. */
 	async function recheckComments(): Promise<void> {
@@ -446,7 +457,7 @@
 							{#await loadCodeComparison()}
 								<p class="empty-state" role="status">Opening diff…</p>
 							{:then { default: CodeComparison }}
-								<CodeComparison onExplain={agentRead?.helpSupported&&pullMode==='all'&&!pullFile?.sensitive?question=>{explain={question};helpOpen=true;}:undefined} pullAgentNotes={inlineAgentNotes} onAgentNote={(id,action)=>void changeAgentNote(action,id)} pullDrafts={pullSubmit&&pullMode==='all'?pullDraftItems.filter(item=>item.kind==='line'&&item.anchor.path===selected?.path):undefined} onPullAnchor={pullSubmit && pullMode==='all' ? anchor=>{requestedAnchor=anchor;draftOpen=true;} : undefined} onPullReply={pullSubmit ? thread=>{requestedThread={id:thread};draftOpen=true;} : undefined} pullThreads={pullFile?.threads} phoneHeader bind:phoneActions path={selected.path} {layout} {lineReview} beforeLabel="Before" afterLabel="After" before={{ content: display.before, truncated: false }} after={{ content: display.after, truncated: false }} />
+								<CodeComparison {chipSource} sensitive={revealedPath===selected.path} onExplain={agentRead?.helpSupported&&pullMode==='all'&&!pullFile?.sensitive?question=>{explain={question};helpOpen=true;}:undefined} pullAgentNotes={inlineAgentNotes} onAgentNote={(id,action)=>void changeAgentNote(action,id)} pullDrafts={pullSubmit&&pullMode==='all'?pullDraftItems.filter(item=>item.kind==='line'&&item.anchor.path===selected?.path):undefined} onPullAnchor={pullSubmit && pullMode==='all' ? anchor=>{requestedAnchor=anchor;draftOpen=true;} : undefined} onPullReply={pullSubmit ? thread=>{requestedThread={id:thread};draftOpen=true;} : undefined} pullThreads={pullFile?.threads} phoneHeader bind:phoneActions path={selected.path} {layout} {lineReview} beforeLabel="Before" afterLabel="After" before={{ content: display.before, truncated: false }} after={{ content: display.after, truncated: false }} />
 							{:catch}
 								<p class="empty-state" role="alert">Could not load the diff viewer. Reload the app to try again.</p>
 							{/await}

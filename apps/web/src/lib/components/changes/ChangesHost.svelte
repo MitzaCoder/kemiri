@@ -19,7 +19,7 @@
 	const pullRef = $derived(backend.features?.includes("pull-diffs") ? page.url.searchParams.get("pullReview") ?? page.url.searchParams.get("pull") : null);
 	const sharedReview = $derived(taskReviewSupported(backend.features));
 	const start = $derived(sharedReview && changesStartFromUrl(page.url));
-	const scope = $derived(source?.kind === 'task' ? taskReviewScope(source.taskId, board?.tasks ?? []) : undefined);
+	const scope = $derived(source?.kind === 'task' ? taskReviewScope(page.url.searchParams.get('part') ?? source.taskId, board?.tasks ?? []) : undefined);
 	function selectTask(taskId: string) {
 		void goto(withChanges(page.url, { kind: 'task', taskId }), { replace: true, reset: false, persistState: true, state: page.state });
 	}

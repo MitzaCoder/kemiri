@@ -31,6 +31,7 @@ export function withChangesStart(url: Pick<URL, 'pathname' | 'search' | 'hash'>)
 
 export function withChanges(url: Pick<URL, 'pathname' | 'search' | 'hash'>, source?: ChangeRequestSource): string {
 	const params = new URLSearchParams(url.search);
+	for (const key of ['diffPath', 'diffLine', 'diffSide', 'part']) params.delete(key);
 	const wasWorking = params.get(CHANGE_PARAM) === 'working';
 	const fileRoot = params.has('file') ? params.get('fileRoot') ?? params.get('root') ?? 'project' : undefined;
 	params.delete('fileRoot');

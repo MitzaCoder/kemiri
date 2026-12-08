@@ -9,7 +9,7 @@
  * last knew to be on the backend (`rev`, `base`), so text typed offline is found and pushed later. Drafts that are empty
  * (and have nothing unsynced) or older than 30 days are dropped.
  */
-import { DRAFT_MAX_AGE_MS, type DraftAttachment } from "@kemiri/protocol";
+import { DRAFT_MAX_AGE_MS, type CodeContextAnchor, type DraftAttachment } from "@kemiri/protocol";
 
 export { DRAFT_MAX_AGE_MS };
 export const DRAFTS_STORAGE_KEY = "aiki.drafts.v1";
@@ -18,6 +18,7 @@ export interface Draft {
 	text: string;
 	taskId?: string;
 	quotes: string[];
+	codeAnchors?: CodeContextAnchor[];
 	attachments?: DraftAttachment[];
 }
 
@@ -48,7 +49,7 @@ export function draftKey(backendId: string, projectId: string, threadId?: string
 
 export function isEmptyDraft(draft: Draft): boolean {
 	return (
-		draft.text.trim().length === 0 && draft.taskId === undefined && draft.quotes.length === 0 && (draft.attachments?.length ?? 0) === 0
+		draft.text.trim().length === 0 && draft.taskId === undefined && draft.quotes.length === 0 && (draft.codeAnchors?.length ?? 0) === 0 && (draft.attachments?.length ?? 0) === 0
 	);
 }
 
@@ -66,13 +67,14 @@ function toDraft(value: unknown): Draft | undefined {
 					typeof item === "object" && item !== null && typeof (item as DraftAttachment).id === "string" && typeof (item as DraftAttachment).mimeType === "string",
 			)
 		: [];
-	return { text: entry.text, quotes, ...(taskId === undefined ? {} : { taskId }), ...(attachments.length === 0 ? {} : { attachments }) };
+	return { text: entry.text, quotes, ...(Array.isArray(entry.codeAnchors) && entry.codeAnchors.length ? { codeAnchors: entry.codeAnchors as CodeContextAnchor[] } : {}), ...(taskId === undefined ? {} : { taskId }), ...(attachments.length === 0 ? {} : { attachments }) };
 }
 
 function copy(draft: Draft): Draft {
 	return {
 		text: draft.text,
 		quotes: [...draft.quotes],
+		...(draft.codeAnchors?.length ? { codeAnchors: structuredClone(draft.codeAnchors) } : {}),
 		...(draft.taskId === undefined ? {} : { taskId: draft.taskId }),
 		...(draft.attachments === undefined || draft.attachments.length === 0 ? {} : { attachments: draft.attachments.map((item) => ({ ...item })) }),
 	};

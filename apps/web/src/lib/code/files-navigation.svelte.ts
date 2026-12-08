@@ -1,7 +1,9 @@
 import { getContext, setContext } from 'svelte';
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
-import type { CodeReference, CodeRoot } from '@kemiri/protocol';
+import type { CodeReference, CodeRoot, CodeContextAnchor } from '@kemiri/protocol';
+import { citationHref } from './code-citation.js';
+import { citationAnchor } from './code-chips.js';
 import { fileFromUrl, withFile, type FileLocation } from './file-location.js';
 
 const context = Symbol('file navigation');
@@ -9,8 +11,11 @@ export function provideFilesNavigation(available: () => boolean, root: () => Cod
 	const navigation = {
 		available, root, checkout,
 		href(path: string, line?: number) { return withFile(page.url, { root: root(), path, line }); },
-		referenceHref(reference: CodeReference) { return withFile(page.url, { root: root(), ...reference }); },
-		openReference(reference: CodeReference) { return navigation.open(reference.path, reference.line, false, root(), reference.endLine, reference.commit); },
+		referenceHref(reference: CodeReference, anchors: readonly CodeContextAnchor[] = []) { return citationHref(new URL(page.url.href), reference, anchors, root()); },
+		openReference(reference: CodeReference, anchors: readonly CodeContextAnchor[] = []) {
+   if (citationAnchor(reference, anchors)) return goto(navigation.referenceHref(reference, anchors), { replace: true, reset: false, persistState: true, state: page.state });
+   return navigation.open(reference.path, reference.line, false, root(), reference.endLine, reference.commit);
+  },
 		open(path = '', line?: number, search = false, checkoutRoot?: CodeRoot, endLine?: number, commit?: string) {
 			const from = withFile(page.url);
 			const openFile = fileFromUrl(page.url);
@@ -31,3 +36,4 @@ export function closeFiles(): void {
 	if (page.state.filesFrom === back) history.back();
 	else void goto(back, { replace: true, reset: false, persistState: true, state: page.state });
 }
+

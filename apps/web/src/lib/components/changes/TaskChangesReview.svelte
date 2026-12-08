@@ -1,4 +1,7 @@
 <script lang="ts">
+ import { page } from "$app/state";
+ import { useCodeChips,hiddenCodePath } from "#lib/code/code-chips.js";
+ import type { CodeContextAnchor } from "@kemiri/protocol";
  import { onDestroy, untrack, type Snippet } from 'svelte';
  import { MediaQuery } from 'svelte/reactivity';
  import type { HarnessClient } from '@kemiri/client';
@@ -93,6 +96,14 @@
  const runs = $derived(reviewRuns(changes));
  const stateCounts = $derived(Object.fromEntries(Object.keys(changeStateLabel).map(state=>[state,changes.filter(change=>change.state===state).length])));
  const summaryVerdict = $derived(task?.codeReview ?? (scope.kind==='part' ? parts.find(part=>part.id===taskId)?.codeReview : undefined));
+ const chips=useCodeChips();
+ const chipSource=$derived<CodeContextAnchor['source']>({kind:'part',taskId:scope.taskId,partId:scope.kind==='part'?scope.partId:scope.taskId});
+ $effect(()=>{const path=page.url.searchParams.get('diffPath');if(path){wantedPath=path;selectionKey=undefined;}});
+ $effect(()=>{
+  if(!chips?.enabled())return;
+  chips.openFile(selected&&file&&!file.sensitive&&!hiddenCodePath(selected.file.path)?{path:selected.file.path,source:chipSource}:undefined);
+  return ()=>chips.openFile();
+ });
  const lineReview = $derived.by((): LineReviewTarget|undefined => {
   if(!selected || !file || display?.kind!=='compare' || !review.loaded) return;
   return {session:review,source:review.source,path:selected.file.path,previousPath:selected.file.previousPath,
@@ -253,7 +264,7 @@
      {#if review.markProblem}<p class="notice" role="alert">{review.markProblem}</p>{/if}
      {#if outdated.length}<details class="outdated-comments"><summary>Earlier comments · {outdated.length} · Outdated lines</summary>{#each outdated as comment (comment.id)}<SavedLineComment {comment} session={review} compact/>{/each}</details>{/if}
      {#if fileProblem}<p class="empty" role="alert">{fileProblem}</p>{:else if !display}<p class="empty" role="status">Reading file…</p>{:else if display.kind==='compare'}
-      {#key selected.key}{#await loadCodeComparison()}<p class="empty">Opening diff…</p>{:then {default:CodeComparison}}<CodeComparison phoneHeader bind:phoneActions path={selected.file.path} layout={splitVisible?'split':'unified'} {lineReview} beforeLabel={selected.versions?'Reviewed version':'Before'} afterLabel={selected.versions?'Current version':'After'} before={{content:display.before,truncated:false}} after={{content:display.after,truncated:false}}/>{:catch}<p class="empty" role="alert">Could not load the diff viewer.</p>{/await}{/key}
+      {#key selected.key}{#await loadCodeComparison()}<p class="empty">Opening diff…</p>{:then {default:CodeComparison}}<CodeComparison {chipSource} phoneHeader bind:phoneActions path={selected.file.path} layout={splitVisible?'split':'unified'} {lineReview} beforeLabel={selected.versions?'Reviewed version':'Before'} afterLabel={selected.versions?'Current version':'After'} before={{content:display.before,truncated:false}} after={{content:display.after,truncated:false}}/>{:catch}<p class="empty" role="alert">Could not load the diff viewer.</p>{/await}{/key}
      {:else if display.kind==='binary'}<p class="empty">Binary or non-text file. No text diff.</p>{:else if display.kind==='patch'}<p class="notice">This file is too large to compare.{display.truncated?' Showing a truncated patch.':''}</p><pre class="plain-patch">{display.patch??'No patch available.'}</pre>{:else if display.kind==='text'}<div class="plain-sides"><pre class="plain-patch">{display.before}</pre><pre class="plain-patch">{display.after}</pre></div>{:else}<p class="empty">This file may contain sensitive material.</p>{/if}
     {/if}
    </section>

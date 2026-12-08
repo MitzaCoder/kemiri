@@ -5,7 +5,7 @@
 	import { untrack } from 'svelte';
 	import { commentOnVisibleCode, drawLineReview, lineReviewExtensions, reviewLineNumbers, type LineReviewTarget } from './line-review-editor.js';
 	import type { CodeSide } from './code-review.js';
-	import { EditorView, ViewPlugin, keymap } from '@codemirror/view';
+	import { Decoration, EditorView, ViewPlugin, keymap } from '@codemirror/view';
 	import { getChunks, goToNextChunk, goToPreviousChunk, MergeView, unifiedMergeView } from '@codemirror/merge';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -14,14 +14,23 @@
 	import { readonlyCodeExtensions } from './readonly-editor.js';
 	import type { PullReviewThreadPlacement, PullDraftAnchor, PullDraftItem, PullAgentNote } from '@kemiri/protocol';
 	import { drawPullThreads, pullThreadExtensions } from './pull-thread-editor.js';
-	import { comparisonState, type ComparisonText } from './artifact-comparison.js';
+	import { page } from '$app/state';
+ import { copyText } from '#lib/clipboard.js';
+ import { parseCodeLines, type CodeContextAnchor } from '@kemiri/protocol';
+ import { useCodeChips, codeRangeChip, hiddenCodePath } from './code-chips.js';
+ import { comparisonState, type ComparisonText } from './artifact-comparison.js';
 
-	let { before, after, path, beforeLabel, afterLabel, layout, lineReview, pullThreads, pullDrafts, pullAgentNotes, onAgentNote, onPullAnchor, onPullReply, onExplain, phoneHeader = false, phoneActions = $bindable([]) }: {
-		phoneHeader?: boolean; phoneActions?: CodeViewAction[]; before: ComparisonText; after: ComparisonText; path: string; beforeLabel: string; afterLabel: string; layout?: 'unified' | 'split'; lineReview?: LineReviewTarget; pullThreads?: PullReviewThreadPlacement[]; pullDrafts?:PullDraftItem[]; pullAgentNotes?:PullAgentNote[];onAgentNote?:(id:string,action:"accept"|"dismiss")=>void; onPullAnchor?:(anchor:PullDraftAnchor)=>void; onPullReply?:(threadId:string)=>void; onExplain?:(question:string)=>void;
+	let { before, after, path, beforeLabel, afterLabel, layout, lineReview, pullThreads, pullDrafts, pullAgentNotes, onAgentNote, onPullAnchor, onPullReply, onExplain, chipSource, sensitive = false, phoneHeader = false, phoneActions = $bindable([]) }: {
+		chipSource?: CodeContextAnchor['source']; sensitive?: boolean; phoneHeader?: boolean; phoneActions?: CodeViewAction[]; before: ComparisonText; after: ComparisonText; path: string; beforeLabel: string; afterLabel: string; layout?: 'unified' | 'split'; lineReview?: LineReviewTarget; pullThreads?: PullReviewThreadPlacement[]; pullDrafts?:PullDraftItem[]; pullAgentNotes?:PullAgentNote[];onAgentNote?:(id:string,action:"accept"|"dismiss")=>void; onPullAnchor?:(anchor:PullDraftAnchor)=>void; onPullReply?:(threadId:string)=>void; onExplain?:(question:string)=>void;
 	} = $props();
 	const wide = new MediaQuery('(min-width: 768px)');
 	let preferSplit = $state(false);
-	const split = $derived(layout !== undefined ? layout === 'split' : wide.current && preferSplit);
+	const chips = useCodeChips();
+ const linked = $derived(page.url.searchParams.get('diffPath') === path ? parseCodeLines(page.url.searchParams.get('diffLine') ?? '') : undefined);
+ const linkedBefore = $derived(page.url.searchParams.get('diffSide') === 'before');
+ const split = $derived(!!linked && linkedBefore || (layout !== undefined ? layout === 'split' : wide.current && preferSplit));
+ const canAsk = $derived(!!chipSource && chips?.enabled());
+ const linkedExtension = new Compartment();
 	const comparison = $derived(comparisonState(before, after));
 	let host = $state<HTMLDivElement>();
 	let editor = $state.raw<EditorView>();
@@ -77,21 +86,21 @@
 		failed = false;
 		void loadCodeLanguage(language).then(extension => {
 			if (disposed) return;
-			const extensions = (label: string, side: 'before' | 'after') => readonlyCodeExtensions(label, extension, [wrapExtension.of(untrack(() => !phoneHeader || !phone.current || wrap) ? EditorView.lineWrapping : []), accessibleCollapse,
-				keymap.of([{ key: 'Alt-ArrowDown', run: goToNextChunk }, { key: 'Alt-ArrowUp', run: goToPreviousChunk }]),
+			const extensions = (label: string, side: 'before' | 'after') => readonlyCodeExtensions(label, extension, [wrapExtension.of(untrack(() => !phoneHeader || !phone.current || wrap) ? EditorView.lineWrapping : []), accessibleCollapse, linkedExtension.of([]), EditorView.domEventHandlers({ focus: () => { lastSide = side; } }),
+				keymap.of([{ key: 'Alt-a', run: view => { if (!canAsk) return false; askSelection(view, side); return true; } }, { key: 'Alt-ArrowDown', run: goToNextChunk }, { key: 'Alt-ArrowUp', run: goToPreviousChunk }]),
 				...(threads||drafts||notes ? pullThreadExtensions : []),
 				...(target ? [lineReviewExtensions(target, side, !showSplit)] : [])], target ? reviewLineNumbers(target, side) : onPullAnchor ? {domEventHandlers:{click(view,line){const at=view.state.doc.lineAt(line.from);onPullAnchor?.({path,side,startLine:at.number,endLine:at.number,quote:at.text});return true;}}} : undefined);
 			if (showSplit) {
 				const merge = new MergeView({ parent,
 					a: { doc: oldText, extensions: extensions(oldLabel, 'before') }, b: { doc: newText, extensions: extensions(newLabel, 'after') },
-					diffConfig, collapseUnchanged: threads?.some(row=>row.line!==null)||drafts?.length||notes?.length ? undefined : collapseUnchanged, gutter: true });
+					diffConfig, collapseUnchanged: linked || threads?.some(row=>row.line!==null)||drafts?.length||notes?.length ? undefined : collapseUnchanged, gutter: true });
 				editor = merge.b;
 				beforeEditor = merge.a;
 				destroy = () => merge.destroy();
 			} else {
 				const view = new EditorView({ parent, state: EditorState.create({ doc: newText, extensions: [
 					extensions(`${oldLabel} to ${newLabel}, unified changes`, 'after'),
-					unifiedMergeView({ original: oldText, diffConfig, collapseUnchanged: threads?.some(row=>row.line!==null)||drafts?.length||notes?.length ? undefined : collapseUnchanged, mergeControls: false, gutter: true }),
+					unifiedMergeView({ original: oldText, diffConfig, collapseUnchanged: linked || threads?.some(row=>row.line!==null)||drafts?.length||notes?.length ? undefined : collapseUnchanged, mergeControls: false, gutter: true }),
 				] }) });
 				editor = view;
 				destroy = () => view.destroy();
@@ -131,17 +140,54 @@
 	}
 
  function explainHunk() {
-  const view=editor;if(!view||!onExplain)return;
+  const view=editor;if(!view||(!onExplain&&!canAsk))return;
   const chunks=getChunks(view.state)?.chunks??[];
   const position=view.state.selection.main.head;
   const chunk=chunks.find(row=>position>=row.fromB&&position<=row.toB)??chunks.find(row=>row.fromB>=position)??chunks.at(-1);
   if(!chunk)return;
   const oldDoc=Text.of(before.content.split(/\r\n?|\n/)), newDoc=view.state.doc;
   const range=(doc:Text,start:number,end:number)=>`${doc.lineAt(Math.min(start,doc.length)).number}–${doc.lineAt(Math.min(Math.max(start,end-1),doc.length)).number}`;
-  onExplain(`Explain the change in ${path}, before lines ${range(oldDoc,chunk.fromA,chunk.toA)}, after lines ${range(newDoc,chunk.fromB,chunk.toB)}.`);
+  if (canAsk && chipSource) {
+   if (!confirmCode()) return;
+   const anchors: CodeContextAnchor[] = [];
+   for (const [doc, start, end, side] of [[oldDoc,chunk.fromA,chunk.toA,'before'], [newDoc,chunk.fromB,chunk.toB,'after']] as const) {
+    if (end <= start) continue;
+    anchors.push(codeRangeChip(doc,path,chipSource,side,doc.lineAt(Math.min(start,doc.length)).number,doc.lineAt(Math.min(Math.max(start,end-1),doc.length)).number,lineReview?.sideHashes?.[side]));
+   }
+   if (anchors.length) chips?.ask(anchors,'Explain this change.');
+   return;
+  }
+  onExplain?.(`Explain the change in ${path}, before lines ${range(oldDoc,chunk.fromA,chunk.toA)}, after lines ${range(newDoc,chunk.fromB,chunk.toB)}.`);
  }
 
-	function comment() {
+	function confirmCode() { return !sensitive && !hiddenCodePath(path) || window.confirm('Attach selected lines from this hidden file to the chat?'); }
+ function selectedRange(view: EditorView) {
+  const { from, to } = view.state.selection.main;
+  return { start: view.state.doc.lineAt(from).number, end: view.state.doc.lineAt(to > from ? to - 1 : to).number };
+ }
+ function askSelection(view: EditorView, side: 'before' | 'after') {
+  if (!chipSource || !confirmCode()) return;
+  const range = selectedRange(view);
+  chips?.ask([codeRangeChip(view.state.doc,path,chipSource,side,range.start,range.end,lineReview?.sideHashes?.[side])]);
+ }
+ let lastSide = $state<'before'|'after'>('after');
+ function activeEditor() { return lastSide === 'before' ? beforeEditor ?? editor : editor; }
+ function ask() { const view = activeEditor(); if (view) askSelection(view, view === beforeEditor ? 'before' : 'after'); }
+ function copyLink() {
+  const view = activeEditor(); if (!view) return;
+  const range = selectedRange(view); const url = new URL(page.url.href);
+  url.searchParams.set('diffPath', path); url.searchParams.set('diffLine', `${range.start}-${range.end}`); url.searchParams.set('diffSide', view === beforeEditor ? 'before' : 'after');
+  void copyText(url.href);
+ }
+ $effect(() => {
+  const range = linked, view = linkedBefore ? beforeEditor : editor;
+  if (!view || !range) return;
+  const ranges = [];
+  for (let n=range.line; n<=Math.min(range.endLine??range.line,view.state.doc.lines); n++) ranges.push(Decoration.line({class:'linked-code-line'}).range(view.state.doc.line(n).from));
+  view.dispatch({effects:linkedExtension.reconfigure(EditorView.decorations.of(Decoration.set(ranges)))});
+  if (range.line <= view.state.doc.lines) view.dispatch({effects:EditorView.scrollIntoView(view.state.doc.line(range.line).from,{y:'center'})});
+ });
+ function comment() {
 		const old = beforeEditor?.hasFocus || lineReview?.disabledSides?.includes('after');
 		const view = old ? beforeEditor ?? editor : editor;
 		if (view && lineReview) commentOnVisibleCode(view, lineReview, old && beforeEditor ? 'before' : 'after');
@@ -156,7 +202,8 @@
 			{ label: 'Wrap lines', pressed: wrap, disabled: !ready, run: () => wrap = !wrap },
 			{ label: 'Find', disabled: !ready, run: () => { if (editor) openSearchPanel(editor); } },
 			...(lineReview ? [{ label: 'Comment', disabled: !ready, shortcut: 'Alt+C', run: comment }] : []),
-			...(onExplain ? [{label:'Explain hunk',disabled:!ready||count===0,run:explainHunk}] : []),
+			...(canAsk ? [{label:'Ask',shortcut:'Alt+A',disabled:!ready,run:ask},{label:'Copy link',disabled:!ready,run:copyLink}] : []),
+            ...(onExplain || canAsk ? [{label:'Explain hunk',disabled:!ready||count===0,run:explainHunk}] : []),
 			{ label: 'Previous change', disabled: !ready, run: () => goToChange('previous') },
 			{ label: 'Next change', disabled: !ready, run: () => goToChange('next') },
 		];
@@ -193,7 +240,8 @@
 			const view = old ? beforeEditor ?? editor : editor;
 			if (view && lineReview) commentOnVisibleCode(view, lineReview, old && beforeEditor ? 'before' : 'after');
 		}}>Comment</Button>{/if}
-		{#if onExplain}<Button size="sm" variant="outline" disabled={!ready||count===0} onclick={explainHunk}>Explain hunk</Button>{/if}
+		{#if canAsk}<Button size="sm" variant="ghost" aria-keyshortcuts="Alt+A" onclick={ask}>Ask</Button><Button size="sm" variant="ghost" onclick={copyLink}>Copy link</Button>{/if}
+        {#if onExplain || canAsk}<Button size="sm" variant="outline" disabled={!ready||count===0} onclick={explainHunk}>Explain hunk</Button>{/if}
 		<Button size="sm" variant="ghost" disabled={!ready} onclick={() => goToChange('previous')} aria-label="Previous change" title="Previous change (Alt+↑)">↑ Previous</Button>
 		<Button size="sm" variant="ghost" disabled={!ready} onclick={() => goToChange('next')} aria-label="Next change" title="Next change (Alt+↓)">↓ Next</Button>
 	</div>{/if}
@@ -204,7 +252,8 @@
 {/if}
 
 <style>
-	.comparison-controls, .version-headings { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 4px 10px; background: var(--chat-surface); border-bottom: 1px solid var(--chat-border); }
+	.comparison-content :global(.linked-code-line) { background: color-mix(in srgb, var(--accent-2) 20%, transparent); }
+ .comparison-controls, .version-headings { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 4px 10px; background: var(--chat-surface); border-bottom: 1px solid var(--chat-border); }
 	.version-headings span { flex: 1; padding: 0 8px; color: var(--chat-fg-muted); font-size: 12px; }
 	.comparison-content { min-height: 0; flex: 1; }
 	.comparison-content.split { overflow: auto; background: var(--code-view-bg, white); }

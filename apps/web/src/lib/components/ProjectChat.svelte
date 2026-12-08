@@ -108,6 +108,8 @@
 	import { projectMuteMenuState } from '#lib/alert-quiet.js';
 	import { notifications } from '#lib/notifications.svelte.js';
 	import { taskFromUrl, withTask } from '#lib/tasks.js';
+	import { provideCodeChips } from '#lib/code/code-chips.js';
+	import type { CodeContextAnchor } from '@kemiri/protocol';
 	import { codeViewOpen, codeTaskId, dockWidth, codeChatStatus, chatShortcut } from '#lib/code/code-chat.js';
 	import { changesFromUrl } from '#lib/code/project-changes.js';
 	import { fileFromUrl } from '#lib/code/file-location.js';
@@ -207,8 +209,14 @@
 		return () => alerts.clearComposerHeight(composerOwner);
 	});
 
-	let composer = $state<{ attachTask(id: string): void; focus(): void; addQuote(quote: string): void; restore(text: string, taskId?: string, images?: HeldImage[], files?: ChatFile[]): void } | undefined>(undefined);
-	setContext<() => DiscussionChat | undefined>(DISCUSSION_CHAT, () => isThread ? undefined : {
+	let composer = $state<{ attachTask(id: string): void; focus(): void; addQuote(quote: string): void; addCodeAnchors(anchors: CodeContextAnchor[], preset?: string): boolean; restore(text: string, taskId?: string, images?: HeldImage[], files?: ChatFile[], codeAnchors?: CodeContextAnchor[]): void } | undefined>(undefined);
+	let openFileAnchor = $state<CodeContextAnchor>();
+ provideCodeChips({ enabled: () => backend.supports('code-chips'), openFile: anchor => { openFileAnchor = anchor; }, ask: (anchors, preset) => {
+  if (!composer?.addCodeAnchors(anchors, preset)) { alertsMessage('Remove a code chip before adding more.'); return; }
+  setDockOpen(true); void afterRender().then(() => composer?.focus());
+ } });
+ function alertsMessage(message: string) { sendError = message; setDockOpen(true); }
+ setContext<() => DiscussionChat | undefined>(DISCUSSION_CHAT, () => isThread ? undefined : {
 		backend, projectId,
 		relevant(taskId, at) {
 			const task = board?.tasks.find(task => task.id === taskId) ?? artifactLibrary.entries.find(entry => entry.backendId === backend.id && entry.project.id === projectId && entry.task?.id === taskId)?.task;
@@ -718,7 +726,7 @@
 			...(threadId === undefined ? {} : { threadId }),
 			supported: () => backend.supports('queued-inputs'),
 			busy: () => busy,
-			restore: (text, task, images, files) => composer?.restore(text, task, images, files),
+			restore: (text, task, images, files, codeAnchors) => composer?.restore(text, task, images, files, codeAnchors),
 			notify: (message) => (sendError = message)
 		});
 		waiting = held;
@@ -998,7 +1006,7 @@
 		composer?.addQuote(text);
 	}
 
-	async function send(text: string, taskId?: string, images: HeldImage[] = [], files: ChatFile[] = []): Promise<boolean> {
+	async function send(text: string, taskId?: string, images: HeldImage[] = [], files: ChatFile[] = [], codeAnchors: CodeContextAnchor[] = []): Promise<boolean> {
 		const body = text.trim();
 		if (body.length === 0 && images.length === 0 && files.length === 0) return true;
 		if (savingThreadModelSettings) return false;
@@ -1023,6 +1031,7 @@
 			// user is never stuck behind a long-running tool call.
 			const options = {
 				whenBusy: 'steer' as const,
+                ...(codeAnchors.length ? { codeAnchors } : {}),
 				...(threadId === undefined ? {} : { threadId }),
 				...(defaults === undefined
 					? {}
@@ -1442,6 +1451,7 @@
 							bind:this={composer}
 							draftKey={draftKey(backend.id, projectId, threadId)}
 							draftChannel={draftChannel(backend, projectId, threadId)}
+                            codeChipsEnabled={backend.supports('code-chips')} {openFileAnchor}
 							discussionChat={isThread ? undefined : { backend, projectId }}
 							models={backend.models}
 							providers={backend.providers}

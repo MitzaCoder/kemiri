@@ -18,6 +18,7 @@ import {
 	type CacheMiss,
 	type ConversationView,
 	type EntryRecord,
+ type CodeContextAnchor,
 } from "@kemiri/protocol";
 import { parseBoardNotice } from "./board.ts";
 import { parseReportNotice, type ReportNotice } from "./report-notice.ts";
@@ -417,6 +418,7 @@ export type TranscriptItem =
 	| { kind: "cacheWarm"; key: string; stretch: CacheWarmStretch }
 	| {
 			kind: "user";
+            codeAnchors?: CodeContextAnchor[];
 			key: string;
 			text: string;
 			images: TranscriptImage[];
@@ -810,6 +812,7 @@ export function buildTranscript(
 				} else if (text.length > 0 || images.length > 0) {
 					items.push({
 						kind: "user",
+                        ...((entry.data as { codeAnchors?: CodeContextAnchor[] } | undefined)?.codeAnchors ? { codeAnchors: (entry.data as { codeAnchors: CodeContextAnchor[] }).codeAnchors } : {}),
 						key:
 							entry.submissionId === undefined
 								? `entry-${entry.id}`

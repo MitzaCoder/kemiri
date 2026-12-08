@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { beforeNavigate, goto } from '$app/navigation';
+	import { useCodeChips, hiddenCodePath } from '#lib/code/code-chips.js';
 	import { loadCodeComparison, loadEditableCode } from '#lib/code/load-viewer.js';
 	import { beginFileSave, canEditFile, changeFileEdit, finishFileSave, guardFileNavigation, hasUnfinishedFileEdit, openFileEdit, useDiskVersion, type FileEdit } from '#lib/code/file-edit.js';
 	import { untrack } from 'svelte';
@@ -75,7 +76,13 @@
 	const changedAfterCheck = $derived(!!tourMatch?.location && preview?.kind === 'text' && preview.hash !== tourMatch.location.fileHash);
 	const showSavedQuote = $derived(!!tourPosition?.step.pin && (tourMatch?.status === 'stale' || changedAfterCheck || !!readError || (preview && preview.kind !== 'text')));
 	const displayedFile = $derived(changedAfterCheck ? { ...file, line: undefined, endLine: undefined } : file);
-	const editable = $derived(resultPath === filePath && !!filePath && canEditFile(writesEnabled, root, result, revealedPath === filePath));
+	const chips = useCodeChips();
+ $effect(() => {
+  if (!chips?.enabled()) return;
+  chips.openFile(filePath && preview && preview.kind !== 'sensitive' && !hiddenCodePath(filePath) && revealedPath !== filePath ? { path: filePath, source: root } : undefined);
+  return () => chips.openFile();
+ });
+ const editable = $derived(resultPath === filePath && !!filePath && canEditFile(writesEnabled, root, result, revealedPath === filePath));
 	const conflict = $derived(edit?.kind === 'conflict' ? edit : undefined);
 	const language = $derived(codeLanguageForPath(file.path));
 	const crumbs = $derived((file.path ? parentFolder(file.path) : directory).split('/').filter(Boolean));
@@ -354,7 +361,7 @@
 						<div class="tour-code-pair">
 							{#if showSavedQuote && tour && tourPosition}<TourSavedQuote step={tourPosition.step} commit={tour.commit}/>{/if}
 							<div class="tour-current-code">{#if showSavedQuote}<p class="current-code-label">Current code · {changedAfterCheck ? 'not checked' : 'near saved range, not verified'}</p>{/if}
-								{#key file.path}<CheckoutText bind:phoneActions {changedLines} file={displayedFile} hash={preview.hash} text={preview.text} {backendId} {projectId} {taskId} {threadId} {client} markdown={language === 'markdown'} {onquote} oncopylink={(line, endLine) => void copyLink(line, endLine)} {onclose} />{/key}
+								{#key file.path}<CheckoutText bind:phoneActions {changedLines} file={displayedFile} hash={preview.hash} text={preview.text} {backendId} {projectId} {taskId} {threadId} {client} markdown={language === 'markdown'} sensitive={revealedPath === filePath} {onquote} oncopylink={(line, endLine) => void copyLink(line, endLine)} {onclose} />{/key}
 							</div>
 						</div>
 					{:else}<p class="file-note">No text preview is available.</p>{/if}

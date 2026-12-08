@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { useFilesNavigation } from '#lib/code/files-navigation.svelte.js';
-	import { parseCodeReference } from '@kemiri/protocol';
+	import { parseCodeReference, type CodeContextAnchor } from '@kemiri/protocol';
 	import { renderCodeLinks } from '#lib/markdown/code-links.js';
 	import { useOpenTaskId } from '#lib/task-detail-context.js';
 	import { renderInline, toBlocks } from '#lib/markdown/parse.js';
@@ -20,8 +20,8 @@
 		streaming = false,
 		userMessage = false,
 		inline = false,
-		class: className = ''
-	}: { source: string; streaming?: boolean; userMessage?: boolean; inline?: boolean; class?: string } = $props();
+		class: className = '', codeAnchors = []
+	}: { source: string; streaming?: boolean; userMessage?: boolean; inline?: boolean; class?: string; codeAnchors?: readonly CodeContextAnchor[] } = $props();
 
 	const refLinks = useRefLinks();
 	const taskLinks = useTaskLinks();
@@ -34,7 +34,7 @@
 	const blocks = $derived(toBlocks(linked, streaming, userMessage, taskLinks()?.title, openTaskId()));
 
 	function fileLinks(html: string): string {
-		return files?.available() ? renderCodeLinks(html, reference => files.referenceHref(reference)) : html;
+		return files?.available() ? renderCodeLinks(html, reference => files.referenceHref(reference, codeAnchors)) : html;
 	}
 	function openReference(event: MouseEvent) {
 		if (!files?.available() || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -44,7 +44,7 @@
 		const reference = parseCodeReference(label);
 		if (!reference) return;
 		event.preventDefault();
-		void files.openReference(reference);
+		void files.openReference(reference, codeAnchors);
 	}
 </script>
 

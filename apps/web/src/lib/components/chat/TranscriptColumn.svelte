@@ -260,13 +260,14 @@
 
 					{#each items as item, index (item.key)}
 						<div data-transcript-key={item.key} class={LINE_KINDS.has(item.kind) && LINE_KINDS.has(items[index - 1]?.kind ?? '') ? '-mt-[1.1rem]' : undefined}>
-							{@render transcriptItem(item)}
+							{@render transcriptItem(item, index)}
 						</div>
 					{/each}
-					{#snippet transcriptItem(item: (typeof items)[number])}
+					{#snippet transcriptItem(item: (typeof items)[number], index: number)}
 						{#if item.kind === 'user'}
 							<UserMessage
 								text={item.text}
+                                codeAnchors={item.codeAnchors}
 								messageKey={item.key}
 								images={item.images}
 								imageCount={item.imageCount}
@@ -285,6 +286,7 @@
 							</p>
 						{:else if item.kind === 'turn'}
 							<AssistantTurn
+                                codeAnchors={items.slice(0,index).findLast(item=>item.kind==='user')?.codeAnchors ?? []}
 								parts={item.parts}
 							{answerHref}
 								streaming={item.streaming === true}

@@ -9,7 +9,7 @@
 	import { clockTime, compactNumber, duration, fullTime } from '#lib/chat/time.js';
 	import { cacheMissDetail, cacheMissLine, turnUsageTitle } from '#lib/chat/cache.js';
 	import { groupTurnParts, turnText, type TurnPart, type TurnUsage } from '#lib/transcript.js';
-	import type { CacheMiss, MemoryScope, WorkerSummary } from '@kemiri/protocol';
+	import type { CodeContextAnchor, CacheMiss, MemoryScope, WorkerSummary } from '@kemiri/protocol';
 	import type { ThreadCards } from '#lib/threads.js';
 	import CallCard from './CallCard.svelte';
 	import CodingCalls from './CodingCalls.svelte';
@@ -22,7 +22,7 @@
 	 * thinking, its answer, tool calls, and how it ended.
 	 */
 	let {
-		parts, answerHref,
+		parts, answerHref, codeAnchors = [],
 		streaming = false,
 		motion,
 		cwd,
@@ -40,6 +40,7 @@
 		cacheMisses = []
 	}: {
 		parts: readonly TurnPart[];
+        codeAnchors?: readonly CodeContextAnchor[];
 		answerHref?: (id: string) => string;
 		streaming?: boolean;
 		motion?: AgentMotion;
@@ -114,7 +115,7 @@
 						{threadCards}
 					/>
 				{:else if row.part.type === 'text'}
-					<Markdown source={row.part.text} streaming={streaming && row.part.key === lastKey} class="my-2" />
+					<Markdown {codeAnchors} source={row.part.text} streaming={streaming && row.part.key === lastKey} class="my-2" />
 					{#if row.part.answerId && answerHref}
 						<a href={answerHref(row.part.answerId)} class="mb-2 inline-flex w-fit items-center gap-1.5 rounded-full border border-(--chat-border) bg-(--chat-surface-2)/50 px-2.5 py-1 text-xs font-medium text-(--chat-fg-muted) hover:border-(--accent-2) hover:text-(--chat-fg)">
 							<BookmarkCheck size={13} aria-hidden="true" /> Saved in Answers
