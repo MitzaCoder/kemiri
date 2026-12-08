@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { BoardTask } from '@kemiri/protocol';
-import { chatShortcut, codeChatRecipient, codeChatStatus, codeTaskId, codeViewOpen, dockWidth } from '../src/lib/code/code-chat.js';
+import type { BoardTask, ThreadSummary } from '@kemiri/protocol';
+import { chatShortcut, codeChatRecipient, codeChatStatus, codeTaskId, codeViewOpen, dockWidth, pullChatCoordinator } from '../src/lib/code/code-chat.js';
 
 const url = (query: string) => new URL(`https://example.test/project?${query}`);
 const features = ['project-files', 'project-changes', 'project-changes-working', 'task-code-review', 'task-change-sets', 'task-review-files', 'pull-diffs'];
@@ -35,10 +35,22 @@ test('peek and pill choose a single indication, prioritizing attention and failu
 
 test('dock width is bounded and Alt+M does not consume other Alt shortcuts', () => {
 	expect(dockWidth(200, 1440)).toBe(320);
-	expect(dockWidth(800, 1200)).toBe(480);
-	expect(dockWidth(800, 1600)).toBe(560);
+	expect(dockWidth(800, 1200)).toBe(600);
+	expect(dockWidth(800, 1600)).toBe(800);
+ expect(dockWidth(900, 1440)).toBe(720);
+ expect(dockWidth(720, 1000)).toBe(500);
+ expect(dockWidth(720, 1441)).toBe(720);
+ expect(dockWidth(100, 500)).toBe(250);
 	const key = { code: 'KeyM', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, repeat: false };
 	expect(chatShortcut(key)).toBe(true);
 	for (const code of ['KeyC', 'KeyJ', 'Digit1', 'BracketLeft', 'ArrowDown', 'KeyN']) expect(chatShortcut({ ...key, code })).toBe(false);
 	expect(chatShortcut({ ...key, shiftKey: true })).toBe(false);
 });
+
+ test('pull review switches only to a coordinator, not a background job', () => {
+  const threads = [{id:'billing',kind:'coordinator'},{id:'job',kind:'background',parentThreadId:'billing'}] as ThreadSummary[];
+  expect(pullChatCoordinator(undefined, [], 'job', threads)).toBe('billing');
+  expect(pullChatCoordinator(undefined, [], 'billing', threads)).toBe('billing');
+  expect(pullChatCoordinator(undefined, [], 'unknown', threads)).toBe('main');
+  expect(pullChatCoordinator('T1', [{id:'T1'}] as BoardTask[], 'job', threads)).toBe('main');
+ });

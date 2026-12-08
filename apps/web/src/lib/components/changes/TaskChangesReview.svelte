@@ -1,4 +1,7 @@
 <script lang="ts">
+ import { useCodeDock } from '#lib/code/code-dock.js';
+ const dock = useCodeDock();
+ $effect(() => dock?.register('timeline', historyPanel));
  import { page } from "$app/state";
  import { diffComparisonFromUrl } from "#lib/code/project-changes.js";
  import { useCodeChips,hiddenCodePath } from "#lib/code/code-chips.js";
@@ -219,8 +222,8 @@
 {/snippet}
 
 {#snippet historyPanel()}
- <aside class="history-panel" aria-label="Change history">
-  <header><div><strong>Changes</strong><p>{changes.length} {changes.length===1?'change':'changes'}, each counted once</p></div><Button size="icon" variant="ghost" aria-label="Close timeline" onclick={()=>showTimeline=false}><XIcon /></Button></header>
+ <aside class="history-panel" class:docked={!!dock} aria-label="Change history">
+  <header><div><strong>Changes</strong><p>{changes.length} {changes.length===1?'change':'changes'}, each counted once</p></div><Button size="icon" variant="ghost" aria-label="Close timeline" onclick={()=>{showTimeline=false;dock?.close();}}><XIcon /></Button></header>
   <div class="history-scroll">
    {#each changes.filter(change=>change.state!=='abandoned') as change (change.key)}{@render changeRow(change)}{/each}
    {#if stateCounts.abandoned}<details class="older"><summary>{stateCounts.abandoned} older {stateCounts.abandoned===1?'attempt':'attempts'}</summary>{#each changes.filter(change=>change.state==='abandoned') as change (change.key)}{@render changeRow(change)}{/each}</details>{/if}
@@ -242,7 +245,7 @@
     {#if selected}<p class="font-mono text-xs">{selected.file.previousPath?`${selected.file.previousPath} → `:''}{selected.file.path}</p><p>{selected.file.status} · {@render delta(selected)}{selected.label?` · ${selected.label}`:''}{selected.file.partIds?.length ? ` · ${selected.file.partIds.join(', ')}`:''}</p>{/if}
     {#if parts.length}<label class="scope-picker">Review scope<select value={taskId} disabled={!!review.editor||review.busy} onchange={event=>{const id=event.currentTarget.value;detailsOpen=false;void leave(()=>onselecttask(id));}}><option value={scope.taskId}>Whole request</option>{#each parts as part (part.id)}<option value={part.id}>{part.title}</option>{/each}</select></label>{/if}
     <div class="mode-picker" role="group" aria-label="Diff selection"><Button size="sm" variant="ghost" aria-pressed={mode==='all'} onclick={()=>{chooseMode('all');detailsOpen=false;}}>All files</Button><Button size="sm" variant="ghost" aria-pressed={mode==='since'} disabled={!previousReview||!!review.editor} onclick={()=>{chooseMode('since');detailsOpen=false;}}>Since my review{#if newer.length}<span class="new-count">{newer.length}</span>{/if}</Button></div>
-    <Button variant="outline" onclick={()=>{detailsOpen=false;review.trayOpen=false;showTimeline=true;}}><HistoryIcon size={15}/>Timeline</Button>
+    <Button variant="outline" onclick={()=>{detailsOpen=false;review.trayOpen=false;showTimeline=true;dock?.open('timeline');}}><HistoryIcon size={15}/>Timeline</Button>
    </PhoneCodeSheet>
    <PhoneCodeSheet bind:open={searchOpen} title="Go to file">{@render fileTree()}</PhoneCodeSheet>
   {:else}<header class="review-header">
@@ -251,7 +254,7 @@
     {#if parts.length}<label class="scope-picker"><span class="sr-only">Review scope</span><select value={taskId} disabled={!!review.editor||review.busy} onchange={event=>{const id=event.currentTarget.value;void leave(()=>onselecttask(id));}}><option value={scope.taskId}>Whole request</option>{#each parts as part (part.id)}<option value={part.id}>{part.title}</option>{/each}</select></label>{/if}
    </div>
    <div class="tools-row"><div class="mode-picker" role="group" aria-label="Diff selection"><Button size="sm" variant="ghost" aria-pressed={mode==='all'} onclick={()=>chooseMode('all')}>All files</Button><Button size="sm" variant="ghost" aria-pressed={mode==='since'} disabled={!previousReview||!!review.editor} onclick={()=>chooseMode('since')}>Since my review{#if newer.length}<span class="new-count">{newer.length}</span>{/if}</Button></div>
-    <span class="spacer"></span>{#if !wide.current}<Button variant="outline" size="sm" onclick={()=>{fileListOpen=true;showTimeline=false;}}>Files · {rows.length}</Button>{/if}<Button variant="ghost" size="sm" aria-pressed={timelineOpen&&!review.trayOpen} onclick={()=>{fileListOpen=false;review.trayOpen=false;showTimeline=!timelineOpen;}}><HistoryIcon size={15}/>Timeline</Button>{#if wide.current}<div class="mode-picker" role="group" aria-label="Diff layout"><Button size="sm" variant="ghost" aria-pressed={!splitVisible} onclick={()=>split=false}>Unified</Button><Button size="sm" variant="ghost" aria-pressed={splitVisible} onclick={()=>split=true}>Split</Button></div>{/if}</div>
+    <span class="spacer"></span>{#if !wide.current}<Button variant="outline" size="sm" onclick={()=>{fileListOpen=true;showTimeline=false;}}>Files · {rows.length}</Button>{/if}{#if !dock}<Button variant="ghost" size="sm" aria-pressed={timelineOpen&&!review.trayOpen} onclick={()=>{fileListOpen=false;review.trayOpen=false;showTimeline=!timelineOpen;}}><HistoryIcon size={15}/>Timeline</Button>{/if}{#if wide.current}<div class="mode-picker" role="group" aria-label="Diff layout"><Button size="sm" variant="ghost" aria-pressed={!splitVisible} onclick={()=>split=false}>Unified</Button><Button size="sm" variant="ghost" aria-pressed={splitVisible} onclick={()=>split=true}>Split</Button></div>{/if}</div>
   </header>{/if}
   <p class="sr-only">Review the task's attributed changes, compare versions and send a numbered review to its coordinator.</p>
   {#if mode==='compare'&&comparison}<p class="notice">Comparing versions of {comparison.subject} · {comparison.versions?.before.slice(0,8)} → {comparison.versions?.after.slice(0,8)}</p>{/if}
@@ -276,17 +279,17 @@
      {:else if display.kind==='binary'}<p class="empty">Binary or non-text file. No text diff.</p>{:else if display.kind==='patch'}<p class="notice">This file is too large to compare.{display.truncated?' Showing a truncated patch.':''}</p><pre class="plain-patch">{display.patch??'No patch available.'}</pre>{:else if display.kind==='text'}<div class="plain-sides"><pre class="plain-patch">{display.before}</pre><pre class="plain-patch">{display.after}</pre></div>{:else}<p class="empty">This file may contain sensitive material.</p>{/if}
     {/if}
    </section>
-   {#if timelineOpen&&!review.trayOpen}{@render historyPanel()}{/if}
+   {#if !dock&&timelineOpen&&!review.trayOpen}{@render historyPanel()}{/if}
    <TaskReviewTray session={review} onsend={send} inlineEditor={!!lineReview&&review.editor?.anchor.path===selected?.file.path}/>
   </div>
   {#if phone.current}<footer class="phone-verdict-bar verdict-bar">
    {#if review.status || review.problem || review.meaningful && (!review.stored || review.saving)}<div class="review-status" role="status">{review.problem || review.status || (review.saving?'Saving draft…':'Unsaved draft')}</div>{/if}
-   {#if review.meaningful || review.editor}<Button variant="outline" size="sm" aria-expanded={review.trayOpen} disabled={!review.loaded} onclick={()=>review.trayOpen=!review.trayOpen}>Review · {review.comments.length}</Button>{/if}
+   {#if review.meaningful || review.editor}<Button variant="outline" size="sm" aria-expanded={review.trayOpen} disabled={!review.loaded} onclick={()=>{if(dock)dock.open('review');else review.trayOpen=!review.trayOpen;}}>Review · {review.comments.length}</Button>{/if}
    <Button variant="outline" size="sm" class="request-verdict" aria-pressed={review.verdict==='request-changes'} disabled={!review.loaded||!listing||!!listProblem||review.busy} onclick={()=>review.chooseVerdict('request-changes',false)}>Request changes</Button>
    <Button variant="outline" size="sm" class="approve-verdict" aria-pressed={review.verdict==='approve'} disabled={!review.loaded||!listing||!!listProblem||review.busy} onclick={()=>review.chooseVerdict('approve',false)}>Approve</Button>
    {#if chatButton}{@render chatButton()}{/if}
    {#if review.meaningful}<Button size="sm" disabled={!review.canSend} onclick={()=>void send()}>{review.busy?'Sending…':'Send review'}</Button>{/if}
-  </footer>{:else}<footer class="verdict-bar"><div class="review-status" role="status">{review.status||(!review.loaded?'Reading review…':review.saving?'Saving draft…':review.meaningful&&review.stored?'Draft saved':review.meaningful?'Unsaved draft':'Review the code at these versions')}</div><Button variant="outline" size="sm" aria-expanded={review.trayOpen} disabled={!review.loaded} onclick={()=>review.trayOpen=!review.trayOpen}>Review · {review.comments.length}</Button><Button variant="outline" size="sm" class="request-verdict" aria-pressed={review.verdict==='request-changes'} disabled={!review.loaded||!listing||!!listProblem||review.busy} onclick={()=>review.chooseVerdict('request-changes')}>Request changes</Button><Button variant="outline" size="sm" class="approve-verdict" aria-pressed={review.verdict==='approve'} disabled={!review.loaded||!listing||!!listProblem||review.busy} onclick={()=>review.chooseVerdict('approve')}>Approve</Button></footer>{/if}
+  </footer>{:else}<footer class="verdict-bar"><div class="review-status" role="status">{review.status||(!review.loaded?'Reading review…':review.saving?'Saving draft…':review.meaningful&&review.stored?'Draft saved':review.meaningful?'Unsaved draft':'Review the code at these versions')}</div><Button variant="outline" size="sm" aria-expanded={review.trayOpen} disabled={!review.loaded} onclick={()=>{if(dock)dock.open('review');else review.trayOpen=!review.trayOpen;}}>Review · {review.comments.length}</Button><Button variant="outline" size="sm" class="request-verdict" aria-pressed={review.verdict==='request-changes'} disabled={!review.loaded||!listing||!!listProblem||review.busy} onclick={()=>review.chooseVerdict('request-changes')}>Request changes</Button><Button variant="outline" size="sm" class="approve-verdict" aria-pressed={review.verdict==='approve'} disabled={!review.loaded||!listing||!!listProblem||review.busy} onclick={()=>review.chooseVerdict('approve')}>Approve</Button></footer>{/if}
  </section>
 
 <style>
@@ -389,4 +392,5 @@
   .phone-verdict-bar{gap:4px;padding-inline:5px}
   .phone-verdict-bar :global(button){font-size:11px;padding-inline:5px;min-width:0}
  }
+ .history-panel.docked { position:static; flex:1; width:100%; height:100%; border:0; border-radius:0; }
 </style>

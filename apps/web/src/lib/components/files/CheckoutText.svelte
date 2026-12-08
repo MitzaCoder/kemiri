@@ -64,13 +64,13 @@
 					<CodeViewer phoneHeader bind:phoneActions={editorActions} {changedLines} {text} path={file.path} roomy {lineReview} line={file.line} endLine={file.endLine} {oncopylink} onask={chips?.enabled() ? ask : undefined} onquote={!chips?.enabled() && onquote ? onquote : undefined} />
 				{:catch}<p class="m-5" role="alert">Could not load the source viewer.</p>{/await}
 			</div>
-			{#if !phone.current}<CodeReviewTray session={review} ondraft={() => void draft()} />{/if}
+			
 		</div>
 	{:else}
 		<p class="px-4 py-2 text-xs" role="status">This file exceeds the interactive editor limit. Showing plain text.{#if file.line} The linked lines cannot be highlighted here.{/if}</p>
 		<pre class="overflow-auto p-4 text-xs whitespace-pre-wrap break-all">{text}</pre>
 	{/if}
-	{#if phone.current}<CodeReviewTray compactPhone session={review} ondraft={() => void draft()} />{/if}
+	<CodeReviewTray inCodeDock compactPhone session={review} ondraft={() => void draft()} />
 </div>
 <style>
 	.checkout-text, .source-and-review { display:flex; flex:1; min-height:0; min-width:0; }

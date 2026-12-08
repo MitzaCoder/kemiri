@@ -1,4 +1,9 @@
 <script lang="ts">
+ import { useCodeDock } from '#lib/code/code-dock.js';
+ import { untrack } from 'svelte';
+ const dock = useCodeDock();
+ $effect(() => dock?.register('review', panel));
+ $effect(() => { if (dock && session.trayOpen) untrack(() => { session.trayOpen = false; dock.open('review'); }); });
  import { tick } from 'svelte';
  import { MediaQuery } from 'svelte/reactivity';
  import XIcon from '@lucide/svelte/icons/x';
@@ -16,10 +21,10 @@
  $effect(() => { if(phone.current && session.trayOpen && panelClose){trayOpener=document.activeElement instanceof HTMLElement?document.activeElement:undefined;panelClose.focus();} });
  let sheet = $state<HTMLElement>();
  $effect(() => { if (phone.current && session.editor && sheet) sheet.focus({preventScroll:true}); });
- async function dismiss() { await session.flush(); if (session.stored) { session.trayOpen = false; await tick(); if (phone.current) trayOpener?.focus(); } }
+ async function dismiss() { await session.flush(); if (session.stored) { session.trayOpen = false; dock?.close(); await tick(); if (phone.current) trayOpener?.focus(); } }
 </script>
-{#if session.trayOpen}
- <aside class="task-review-tray" aria-label="Review draft">
+{#snippet panel()}
+ <aside class="task-review-tray" class:docked={!!dock} aria-label="Review draft">
   <header><div><h2>Review</h2><p>{session.comments.length} {session.comments.length === 1 ? 'comment' : 'comments'} · {session.saving ? 'Saving…' : session.stored ? 'Saved on the backend' : 'Unsaved changes'}</p></div><Button bind:ref={panelClose} size="icon" variant="ghost" aria-label="Close review draft" onclick={() => void dismiss()}><XIcon /></Button></header>
   <div class="tray-content">
    <div class="verdicts" role="group" aria-label="Review verdict">
@@ -40,7 +45,8 @@
    <p>Goes to the task's coordinator as feedback. Nothing is sent until Send review.</p>
   </footer>
  </aside>
-{/if}
+{/snippet}
+{#if !dock && session.trayOpen}{@render panel()}{/if}
 {#if phone.current && session.editor}
  <div class="comment-scrim"></div>
  <!-- svelte-ignore a11y_no_noninteractive_tabindex (focus the editor sheet without opening the keyboard) -->
@@ -67,4 +73,5 @@
  .overall textarea{font-size:16px}}
  .comment-scrim{position:absolute;inset:0;background:#0006;z-index:10}
  .phone-editor{position:absolute;inset:auto 0 0;z-index:11;max-height:86%;overflow:auto;padding:6px 6px max(6px,env(safe-area-inset-bottom));background:var(--chat-surface);border-radius:14px 14px 0 0}
+ .task-review-tray.docked { position:static; width:100%; flex:1; height:100%; max-height:none; border:0; border-radius:0; z-index:auto; }
 </style>

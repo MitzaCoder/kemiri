@@ -4083,10 +4083,12 @@ Draft sync, transcript paging, live runs, stop and sending use the existing conv
 URLs select the task's coordinator in `ProjectChats` and attach the selected task to the ordinary composer.
 Closing the code URL restores the route's chat or worker transcript. A worker's code URL uses the parent
 conversation while reading code. Task details and the project sidebar yield to code mode, and the existing
-review tray, Quote and private pull reader remain separate. No new server requests or code context are sent.
+review tray and task timeline share the existing dock as Review and Timeline tabs (T591). Code views
+opened from a task also offer Timeline in Files; a scoped task Changes timeline keeps its comparison controls.
 
-Desktop starts open at 1280 px and remembers the dock choice and 320–560 px width locally (at most 40% on
-wide windows). Narrow desktops overlay the dock. Split diffs keep their preference but render unified when
+Desktop starts open at 1280 px and remembers the dock choice and preferred width locally. The live code
+view width sets the maximum at 50%; the minimum is 320 px or the maximum on narrower windows.
+Narrow desktops overlay the dock but retain the resize handle. Split diffs keep their preference but render unified when
 an open dock leaves less than 720 px for the diff. The phone uses a peek bar, half-height and full-height
 sheet; the review footer has its own chat button next to the verdict controls. Focusing the message field
 hides the transcript and banners and uses the visual viewport to stay above the keyboard. A tap or vertical
@@ -6195,8 +6197,11 @@ GitHub. This is a changed-file pre-read, not a full repository agent checkout or
 ### Ask and follow up on pull requests (T579)
 
 The negotiated `pull-review-notes` response advertises `helpSupported` for newer clients. Ask opens a private
-chat beside the web diff or in a phone sheet. Explain hunk selects its before/after line ranges and sends a
-question explicitly. The chat sends up to eight previous question/answer pairs from the same head, and uses the
+chat in the existing code Chat tab or phone sheet, with the private reader as the default pull review recipient
+(T591). The explicit Coordinator recipient shows a warning naming the receiving model; the reader and coordinator
+keep separate drafts. Explain hunk prepares its before/after chips and a question for the selected recipient.
+The Review tab holds the existing private draft controls; the submit preview and hold remain unchanged.
+The reader never receives access to a coordinator transcript. The chat sends up to eight previous question/answer pairs from the same head, and uses the
 first worker model with the same one-tool restricted loop as pre-read. Ask accepts the shared `codeAnchors` array. Every chip must name a readable changed file in the same pull
 request; supplied ranges, hashes and quotes are checked against its pinned blob before model admission.
 The answer's line citations must match
@@ -9447,7 +9452,10 @@ A whole-file anchor contains no text; a range may carry at most 100 lines and 4,
 The server checks path and range syntax, pins the formatted code context before the message, and retains the anchors
 in the owner-chat entry data. No file is read and no tool permissions change when a chip is sent.
 
-The web composer shows removable file references and selected code ranges in its synced draft. Ask (Alt+A) keeps
+The web composer shows one removable automatic reference to the file currently being viewed, separate from
+selected code ranges in the synced draft. The automatic reference follows file navigation, is included only on
+message admission, and never displaces a selected chip. Older unqualified whole-file draft references are discarded
+on restore; explicitly taking back a queued message preserves its original file references. Ask (Alt+A) keeps
 Files or Changes open and focuses the composer; Explain hunk prepares the before and after ranges and a preset question.
 Reply citations use the preceding chat message’s source and route to the selected diff side with `diffPath`, `diffLine`,
 and `diffSide`. Sensitive or hidden names do not get automatic references; selected text requires confirmation.
@@ -9455,7 +9463,7 @@ and `diffSide`. Sensitive or hidden names do not get automatic references; selec
 Android uses the generated code anchors in its shared draft and pending admission record. Tapping a line opens
 Ask, Comment and Copy link. Explain hunk prepares both sides of the hunk in the code chat sheet. Reply links
 restore the question’s checkout or diff source, with inclusive side-specific highlights. Sent chips can be expanded
-to see the source and exact text. Pull request questions retain their separate recipient.
+to see the source and exact text. Pull request questions use the private reader by default, with an explicit switch to the coordinator.
 
 Desktop text selections in Files and either selectable diff editor side open a single Ask, Comment and Copy link
 menu attached to that selection. Alt+A still asks from the keyboard. The menu preserves the selected range and

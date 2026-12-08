@@ -16,7 +16,8 @@
 	import { isEmptyDraft, loadDraft, loadDraftState, saveDraft, saveDraftState, type Draft } from '#lib/drafts.js';
 	import { DraftSync, draftOrigin } from '#lib/drafts-sync.js';
 	import type { DraftChannel } from '#lib/draft-channel.js';
-	import { messageWithQuotes } from '#lib/chat/quotes.js';
+	import { codeChipsForMessage, draftCodeAnchors, openFileChipKey, restoredMessageCodeAnchors } from '#lib/code/code-chips.js';
+ import { messageWithQuotes } from '#lib/chat/quotes.js';
 	import { imageDrop } from '#lib/chat/image-drop.js';
 	import { MessageImages } from '#lib/chat/message-images.svelte.js';
 	import type { HeldImage } from '#lib/chat/images.js';
@@ -158,16 +159,16 @@
 
 	let taskId = $state<string | undefined>(restored?.taskId);
 	let quotes = $state<string[]>(restored?.quotes ?? []);
- let codeAnchors = $state<CodeContextAnchor[]>(restored?.codeAnchors ?? []);
- let automaticAnchor: string | undefined;
+ let codeAnchors = $state<CodeContextAnchor[]>(draftCodeAnchors(restored?.codeAnchors));
+ let dismissedFileKey = $state<string>();
  let expandedCodeChip = $state<number>();
+ const currentFileKey = $derived(openFileChipKey(codeChipsEnabled ? openFileAnchor : undefined));
+ const messageCodeAnchors = $derived(codeChipsForMessage(codeAnchors, codeChipsEnabled ? openFileAnchor : undefined, dismissedFileKey));
  $effect(() => {
-  const next = codeChipsEnabled && openFileAnchor ? JSON.stringify(openFileAnchor) : undefined;
-  if (next === automaticAnchor) return;
+  const key = currentFileKey;
   untrack(() => {
-   codeAnchors = codeAnchors.filter(anchor => JSON.stringify(anchor) !== automaticAnchor);
-   automaticAnchor = next;
-   if (next && openFileAnchor && codeAnchors.length < 8 && !codeAnchors.some(anchor => JSON.stringify(anchor) === next)) codeAnchors = [...codeAnchors, openFileAnchor];
+   if (dismissedFileKey !== key) dismissedFileKey = undefined;
+   expandedCodeChip = undefined;
   });
  });
  export function addCodeAnchors(anchors: CodeContextAnchor[], preset?: string): boolean {
@@ -177,6 +178,11 @@
   codeAnchors = [...codeAnchors, ...additions];
   if (preset && !text.trim()) text = preset;
   return true;
+ }
+ function removeCodeChip(index:number) {
+  if (index < codeAnchors.length) codeAnchors = codeAnchors.filter((_, at) => at !== index);
+  else dismissedFileKey = currentFileKey;
+  expandedCodeChip = undefined;
  }
 
 	/** The images of the message being written; the draft holds them as references (`attachments`). */
@@ -225,9 +231,9 @@
 						text = draft.text;
 						taskId = draft.taskId;
 						quotes = draft.quotes;
-						codeAnchors = draft.codeAnchors ?? [];
+						codeAnchors = draftCodeAnchors(draft.codeAnchors);
 						images.setRefs(draft.attachments ?? []);
-						savedJson = JSON.stringify(currentDraft());
+						savedJson = JSON.stringify((draft.codeAnchors?.length ?? 0) === codeAnchors.length ? currentDraft() : draft);
 						origin = channel === undefined ? undefined : draftOrigin(entry, channel.device.deviceId);
 						requestAnimationFrame(() => {
 							autosize();
@@ -328,7 +334,7 @@
 
 	/** Put a message taken back from the queue in front of what is being written; its task too when none is attached. */
 	export function restore(message: string, task?: string, held: readonly HeldImage[] = [], restoredFiles: readonly ChatFile[] = [], restoredAnchors: CodeContextAnchor[] = []): void {
-        codeAnchors = restoredAnchors;
+        codeAnchors = restoredMessageCodeAnchors(restoredAnchors);
 		text = text.trim().length === 0 ? message : `${message}\n\n${text}`;
 		if (task !== undefined && taskId === undefined) taskId = task;
 		images.restore(held);
@@ -410,7 +416,8 @@
 		const sentTask = discussion ? taskId : attached?.id;
 		const sentDiscussion = discussion;
 		const sentQuotes = quotes;
-		const sentCodeAnchors = $state.snapshot(codeAnchors);
+		const sentExplicitCodeAnchors = $state.snapshot(codeAnchors);
+		const sentCodeAnchors = $state.snapshot(messageCodeAnchors);
 		const sentImages = images.held();
 		const sentFiles = files;
 		files = [];
@@ -435,7 +442,7 @@
 					saveDraft(localStorage, chatKey, {
 						text: sent,
 						quotes: sentQuotes,
-						...(sentCodeAnchors.length ? { codeAnchors: sentCodeAnchors } : {}),
+						...(sentCodeAnchors.length ? { codeAnchors: restoredMessageCodeAnchors(sentCodeAnchors) } : {}),
 						...(sentTask === undefined ? {} : { taskId: sentTask }),
 						...(sentImages.length === 0 ? {} : { attachments: sentImages.map(({ data: _data, ...ref }) => ref) })
 					});
@@ -443,7 +450,8 @@
 				text = sent;
 				taskId = sentTask;
 				quotes = sentQuotes;
-				codeAnchors = sentCodeAnchors;
+				codeAnchors = sentCodeAnchors.length > sentExplicitCodeAnchors.length && (currentFileKey !== openFileChipKey(sentCodeAnchors.at(-1)) || dismissedFileKey === currentFileKey)
+					? restoredMessageCodeAnchors(sentCodeAnchors) : sentExplicitCodeAnchors;
 				images.restore(sentImages);
 				files = [...sentFiles, ...files];
 				requestAnimationFrame(autosize);
@@ -518,17 +526,17 @@
 			<TaskChip taskId={attached.id} title={attached.title} onremove={() => { taskId = undefined; textarea?.focus(); }} />
 		</div>
 	{/if}
-	{#if codeAnchors.length > 0}
+	{#if messageCodeAnchors.length > 0}
   <div class="flex flex-wrap gap-1 px-4 pt-2 text-xs" aria-label="Code context">
-   {#each codeAnchors as anchor, index (index)}
+   {#each messageCodeAnchors as anchor, index (index)}
     <span class="inline-flex max-w-full items-center gap-1 rounded-md border border-(--chat-border) px-2 py-1" class:border-dashed={anchor.startLine === undefined}>
      <button type="button" class="truncate text-left" title={anchor.quotedText ?? anchor.path} onclick={() => expandedCodeChip = expandedCodeChip === index ? undefined : index}>{anchor.path}{anchor.startLine === undefined ? ' · file' : `:${anchor.startLine}–${anchor.endLine}${anchor.side === 'before' || anchor.side === 'after' ? ' · '+anchor.side : ''}${anchor.quotedText === undefined ? ' · reference only' : ''}`}</button>
-     <button type="button" aria-label={`Remove code chip ${anchor.path}`} onclick={() => { codeAnchors = codeAnchors.filter((_, at) => at !== index); expandedCodeChip = undefined; }}>×</button>
+     <button type="button" aria-label={`Remove code chip ${anchor.path}`} onclick={() => removeCodeChip(index)}>×</button>
     </span>
    {/each}
   </div>
-  {#if expandedCodeChip !== undefined && codeAnchors[expandedCodeChip]}
-   {@const chip = codeAnchors[expandedCodeChip]}
+  {#if expandedCodeChip !== undefined && messageCodeAnchors[expandedCodeChip]}
+   {@const chip = messageCodeAnchors[expandedCodeChip]}
    <div class="mx-4 max-h-32 overflow-auto whitespace-pre-wrap break-all text-xs text-(--chat-fg-muted)">{JSON.stringify(chip.source)}{chip.quotedText !== undefined ? '\n'+chip.quotedText : '\nReference only — no text'}</div>
   {/if}
  {/if}

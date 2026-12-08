@@ -108,8 +108,9 @@
 	import { projectMuteMenuState } from '#lib/alert-quiet.js';
 	import { notifications } from '#lib/notifications.svelte.js';
 	import { taskFromUrl, withTask } from '#lib/tasks.js';
-	import { provideCodeChips } from '#lib/code/code-chips.js';
-	import type { CodeContextAnchor } from '@kemiri/protocol';
+	import { provideCodeDock, type DockTab, type ReaderPanel } from '#lib/code/code-dock.js';
+ import { provideCodeChips } from '#lib/code/code-chips.js';
+	import type { BoardTimelineEntry, CodeContextAnchor } from '@kemiri/protocol';
 	import { codeViewOpen, codeTaskId, dockWidth, codeChatStatus, chatShortcut } from '#lib/code/code-chat.js';
 	import { changesFromUrl } from '#lib/code/project-changes.js';
 	import { fileFromUrl } from '#lib/code/file-location.js';
@@ -211,7 +212,9 @@
 
 	let composer = $state<{ attachTask(id: string): void; focus(): void; addQuote(quote: string): void; addCodeAnchors(anchors: CodeContextAnchor[], preset?: string): boolean; restore(text: string, taskId?: string, images?: HeldImage[], files?: ChatFile[], codeAnchors?: CodeContextAnchor[]): void } | undefined>(undefined);
 	let openFileAnchor = $state<CodeContextAnchor>();
- provideCodeChips({ enabled: () => backend.supports('code-chips'), openFile: anchor => { openFileAnchor = anchor; }, ask: (anchors, preset) => {
+ provideCodeChips({ enabled: () => backend.supports('code-chips'), openFile: anchor => { openFileAnchor = readerSelected ? undefined : anchor; readerPanel?.openFile(anchor); }, ask: (anchors, preset) => {
+  selectDockTab('chat');
+  if (readerSelected) { readerPanel?.ask(anchors, preset); return; }
   if (!composer?.addCodeAnchors(anchors, preset)) { alertsMessage('Remove a code chip before adding more.'); return; }
   setDockOpen(true); void afterRender().then(() => composer?.focus());
  } });
@@ -508,8 +511,28 @@
 	let desktopDockOpen = $state(false);
 	let sheetHeight = $state<'peek' | 'half' | 'full'>('peek');
 	let preferredDockWidth = $state(380);
-	const chatDockWidth = $derived(dockWidth(preferredDockWidth, viewportWidth));
-	const dockOpen = $derived(phoneDock.current ? sheetHeight !== 'peek' : desktopDockOpen);
+ let codeLayoutWidth = $state(0);
+ const availableDockWidth = $derived(codeLayoutWidth || viewportWidth);
+	const chatDockWidth = $derived(dockWidth(preferredDockWidth, availableDockWidth));
+	let dockTab = $state<DockTab>('chat');
+ let reviewPanel = $state.raw<import('svelte').Snippet>();
+ let timelinePanel = $state.raw<import('svelte').Snippet>();
+ let readerPanel = $state.raw<ReaderPanel>();
+ let coordinatorSelected = $state(false);
+ const privatePull = $derived(inCode && pullReviewOpen && backend.supports('pull-review-notes'));
+ const readerSelected = $derived(privatePull && !coordinatorSelected);
+ const pullRef = $derived(page.url.searchParams.get('pullReview') ?? page.url.searchParams.get('pull'));
+ $effect(() => { pullRef; coordinatorSelected = false; dockTab = 'chat'; });
+ function selectDockTab(tab: DockTab) { dockTab = tab; if (!dockOpen) setDockOpen(true); }
+ let taskTimeline = $state.raw<BoardTimelineEntry[]>([]);
+ let taskTimelineError = $state('');
+ $effect(() => { const taskId = codeTask; if (!taskId || timelinePanel) return; let disposed = false; taskTimeline = []; taskTimelineError = ''; void backend.client.readTaskTimeline(projectId, taskId).then(result => {if(!disposed)taskTimeline=result.entries;},()=>{if(!disposed)taskTimelineError='Could not read the task timeline.';}); return () => {disposed=true;}; });
+ $effect(() => { if(dockTab==='timeline'&&!timelinePanel&&!codeTask) dockTab='chat'; });
+ provideCodeDock({register(tab, body) {
+  if (tab === 'review') reviewPanel = body; else timelinePanel = body;
+  return () => { if (tab === 'review' && reviewPanel === body) reviewPanel = undefined; if (tab === 'timeline' && timelinePanel === body) timelinePanel = undefined; };
+ }, registerReader(reader) { readerPanel = reader; return () => { if (readerPanel === reader) readerPanel = undefined; }; }, open: selectDockTab, close: () => setDockOpen(false)});
+ const dockOpen = $derived(phoneDock.current ? sheetHeight !== 'peek' : desktopDockOpen);
 	let chatColumn = $state<HTMLElement>();
 	let codeColumn = $state<HTMLElement>();
 	let codeFocus: HTMLElement | undefined;
@@ -518,7 +541,8 @@
 	const replyText = $derived(latestReply?.kind === 'turn' ? turnText(latestReply.parts) : undefined);
 	const recipient = $derived(isThread ? thread?.title ?? threadId ?? 'Chat' : viewingCoordinator?.title ?? 'General');
 	const dockNeedsYou = $derived((coordinatorChat ? scopedQuestions(board?.board?.questions ?? [], threadList, coordinatorId) : (board?.board?.questions ?? []).filter(question => (question.threadId ?? 'main') === (threadId ?? 'main'))).some(questionNeedsAnswer));
-	const dockStatus = $derived(codeChatStatus({ needsYou: dockNeedsYou, error: !!(sendError || live?.runFailure || backend.lastError), busy, tool: runningToolLabel, reply: replyText, unread: !!latestReply && latestSeenReply !== latestReply.key }));
+	const dockRecipient = $derived(readerSelected ? 'Private reader' : recipient);
+ const dockStatus = $derived(codeChatStatus({ needsYou: dockNeedsYou, error: !!(sendError || live?.runFailure || backend.lastError), busy, tool: runningToolLabel, reply: replyText, unread: !!latestReply && latestSeenReply !== latestReply.key }));
 	$effect(() => {
 		if (!inCode) return;
 		// Opening a phone view always starts at peek. Desktop remembers its last choice.
@@ -533,7 +557,7 @@
 		});
 	});
 	$effect(() => {
-		if (shown && (!inCode || dockOpen) && latestReply) latestSeenReply = latestReply.key;
+		if (shown && (!inCode || dockOpen && dockTab === 'chat' && !readerSelected) && latestReply) latestSeenReply = latestReply.key;
 	});
 	$effect(() => {
 		const task = codeTask;
@@ -557,8 +581,8 @@
 		const inChat = chatColumn?.contains(document.activeElement);
 		if (chatShortcut(event)) {
 			event.preventDefault(); event.stopPropagation();
-			if (inChat && dockOpen && document.activeElement?.matches('textarea')) returnToCode();
-			else { setDockOpen(true); void afterRender().then(() => composer?.focus()); }
+			if (inChat && dockOpen && dockTab === 'chat' && document.activeElement?.matches('textarea')) returnToCode();
+			else { selectDockTab('chat'); void afterRender().then(() => readerSelected ? readerPanel?.focus() : composer?.focus()); }
 		} else if (event.key === 'Escape' && inChat && dockOpen) {
 			event.preventDefault(); event.stopPropagation(); returnToCode();
 			if (phoneDock.current) sheetHeight = 'peek';
@@ -566,7 +590,7 @@
 	}
 	let dragStart: { x: number; width: number } | undefined;
 	function resizeDock(value: number) {
-		preferredDockWidth = dockWidth(value, viewportWidth);
+		preferredDockWidth = dockWidth(value, availableDockWidth);
 		try { localStorage.setItem('kemiri.code-chat-width', String(preferredDockWidth)); } catch { /* optional storage */ }
 	}
 	let swipeStart: number | undefined;
@@ -1189,16 +1213,16 @@
 	{#if !dockOpen && (waitingForUser || sendError || live?.runFailure || busy || (latestReply && latestSeenReply !== latestReply.key))}
 		<div class="review-chat-status truncate" title={dockStatus}>{recipient} · {dockStatus}</div>
 	{/if}
-	<button class="review-chat-button" aria-label={`Open chat with ${recipient}`} aria-expanded={dockOpen} onclick={() => setDockOpen(!dockOpen)}><MessageSquareIcon size={16}/> Chat</button>
+	<button class="review-chat-button" aria-label={`Open chat with ${dockRecipient}`} aria-expanded={dockOpen} onclick={() => dockOpen && dockTab === 'chat' ? setDockOpen(false) : selectDockTab('chat')}><MessageSquareIcon size={16}/> Chat</button>
 {/snippet}
 {#snippet dockButton()}
-	<button class="code-chat-pill" aria-label={`Open chat with ${recipient}`} aria-expanded={dockOpen} aria-keyshortcuts="Alt+M"
+	<button class="code-chat-pill" aria-label={`Open chat with ${dockRecipient}`} aria-expanded={dockOpen} aria-keyshortcuts="Alt+M"
 		onpointerdown={event => { swipeStart = event.clientY; swiped = false; event.currentTarget.setPointerCapture(event.pointerId); }} onpointerup={swipeEnd} onpointercancel={() => { swipeStart = undefined; }} onclick={tapSheet}>
-		<MessageSquareIcon size={16}/><span class="min-w-0 truncate font-semibold">{recipient}</span><span class="min-w-0 flex-1 truncate">· {dockStatus}</span><ChevronUpIcon size={16}/>
+		<MessageSquareIcon size={16}/><span class="min-w-0 truncate font-semibold">{dockRecipient}</span><span class="min-w-0 flex-1 truncate">· {readerSelected ? 'Read-only' : dockStatus}</span><ChevronUpIcon size={16}/>
 	</button>
 {/snippet}
 <svelte:window bind:innerWidth={viewportWidth} onkeydowncapture={event => { if (chatShortcut(event)) dockKeys(event); }} onkeydown={event => { if (!chatShortcut(event)) dockKeys(event); coordinatorKeys(event); }}/>
-<div class="flex h-full w-full overflow-hidden" class:code-chat-layout={inCode} class:phone-sheet-full={inCode && phoneDock.current && sheetHeight === 'full'} style:--code-chat-width={`${chatDockWidth}px`} bind:this={chatRoot} use:codeViewport>
+<div class="flex h-full w-full overflow-hidden" class:code-chat-layout={inCode} class:phone-sheet-full={inCode && phoneDock.current && sheetHeight === 'full'} style:--code-chat-width={`${chatDockWidth}px`} bind:this={chatRoot} bind:clientWidth={codeLayoutWidth} use:codeViewport>
 	{#if inCode}
 		<div class="code-chat-code" bind:this={codeColumn} onfocusin={event => { if (event.target instanceof HTMLElement) codeFocus = event.target; }}>
 
@@ -1209,7 +1233,7 @@
 		{#if !dockOpen && !reviewFooter}{@render dockButton()}{/if}
 		{#if dockOpen && !phoneDock.current}
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-			<div class="code-chat-resizer" role="separator" aria-label="Resize chat" aria-orientation="vertical" aria-valuemin={320} aria-valuemax={dockWidth(560, viewportWidth)} aria-valuenow={chatDockWidth} tabindex="0"
+			<div class="code-chat-resizer" role="separator" aria-label="Resize chat" aria-orientation="vertical" aria-valuemin={dockWidth(0, availableDockWidth)} aria-valuemax={dockWidth(Infinity, availableDockWidth)} aria-valuenow={chatDockWidth} tabindex="0"
 				onpointerdown={event => { if (event.button !== 0) return; dragStart = { x: event.clientX, width: chatDockWidth }; event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); }}
 				onpointermove={event => { if (dragStart) resizeDock(dragStart.width + dragStart.x - event.clientX); }} onpointerup={() => dragStart = undefined} onlostpointercapture={() => dragStart = undefined}
 				onkeydown={event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); resizeDock(chatDockWidth + (event.key === 'ArrowLeft' ? 16 : -16)); } }}></div>
@@ -1218,9 +1242,22 @@
 	<div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" class:code-chat-column={inCode} class:code-chat-collapsed={inCode && !dockOpen} bind:this={chatColumn} inert={inCode ? !dockOpen : sidebarOpen && sidebarExpanded && dockedSidebar.current}>
 		{#if inCode}
 			<header class="code-chat-header">
-				<button class="code-chat-handle" onclick={tapSheet} onpointerdown={event => { swipeStart = event.clientY; swiped = false; event.currentTarget.setPointerCapture(event.pointerId); }} onpointerup={swipeEnd} onpointercancel={() => swipeStart = undefined} aria-label={phoneDock.current && sheetHeight === 'half' ? 'Expand chat' : 'Collapse chat'}><MessageSquareIcon size={16}/> <span class="truncate">Chat · {recipient}</span>{#if phoneDock.current && sheetHeight === 'half'}<ChevronUpIcon size={16}/>{:else}<ChevronDownIcon size={16}/>{/if}</button>
+				<button class="code-chat-handle" onclick={tapSheet} onpointerdown={event => { swipeStart = event.clientY; swiped = false; event.currentTarget.setPointerCapture(event.pointerId); }} onpointerup={swipeEnd} onpointercancel={() => swipeStart = undefined} aria-label={phoneDock.current && sheetHeight === 'half' ? 'Expand chat' : 'Collapse chat'}><MessageSquareIcon size={16}/> <span class="truncate">{dockTab === 'chat' ? `Chat · ${dockRecipient}` : dockTab === 'review' ? 'Review' : 'Timeline'}</span>{#if phoneDock.current && sheetHeight === 'half'}<ChevronUpIcon size={16}/>{:else}<ChevronDownIcon size={16}/>{/if}</button>
 				{#if phoneDock.current}<button class="code-chat-close" aria-label="Collapse chat" onclick={() => setDockOpen(false)}><ChevronDownIcon size={16}/></button>{/if}
 			</header>
+   <nav aria-label="Code dock tabs" class="dock-tabs">
+    {#each [{id:'chat',label:'Chat'},{id:'review',label:'Review'},...(timelinePanel || codeTask ? [{id:'timeline',label:'Timeline'}] : [])] as tab}
+     <button aria-pressed={dockTab === tab.id} onclick={() => selectDockTab(tab.id as DockTab)}>{tab.label}</button>
+    {/each}
+   </nav>
+   {#if privatePull && dockTab === 'chat'}
+    <div class="recipient-picker"><label>Recipient <select value={coordinatorSelected ? 'coordinator' : 'reader'} onchange={event => {coordinatorSelected = event.currentTarget.value === 'coordinator';}}><option value="reader">Private reader</option><option value="coordinator">{recipient} · Coordinator</option></select></label>
+     {#if coordinatorSelected}<p role="status">Sending to {recipient} shares the pull request's quoted code with {chatModel ? modelLabel(chatModel, backend.models) : 'its model'}.</p>{/if}
+    </div>
+   {/if}
+   {#if dockTab === 'review'}<div class="dock-panel">{#if reviewPanel}{@render reviewPanel()}{:else}<p class="p-3 text-sm text-(--chat-fg-muted)">Open a file to review its code.</p>{/if}</div>{/if}
+   {#if dockTab === 'timeline'}<div class="dock-panel">{#if timelinePanel}{@render timelinePanel()}{:else}<div class="space-y-3 p-3 text-sm">{#if taskTimelineError}<p role="alert">{taskTimelineError}</p>{/if}{#each taskTimeline as entry}<article class="border-b border-(--chat-border) pb-2"><p class="text-xs text-(--chat-fg-muted)">{new Date(entry.at).toLocaleString()}</p><strong>{entry.label}</strong>{#if entry.detail}<p class="whitespace-pre-wrap break-words">{entry.detail}</p>{/if}</article>{:else}<p>No timeline entries yet.</p>{/each}</div>{/if}</div>{/if}
+   {#if readerPanel}<div class="dock-panel" class:hidden={dockTab !== 'chat' || !readerSelected}>{@render readerPanel.body()}</div>{:else if readerSelected && dockTab === 'chat'}<p class="p-3 text-sm">Reading pull request…</p>{/if}
 		{/if}
 		<div class={inCode ? "hidden" : "contents"}>
 			<header class="project-topbar relative z-10" aria-label="Project chat">
@@ -1326,7 +1363,7 @@
 			{/if}
 
 		</div>
-		<div class="chat-transcript flex min-h-0 flex-1 flex-col overflow-hidden">
+		<div class="chat-transcript flex min-h-0 flex-1 flex-col overflow-hidden" class:hidden={inCode && (dockTab !== 'chat' || readerSelected)}>
 				{#key session}
 				<TranscriptColumn
 					bind:this={transcript}
@@ -1361,7 +1398,7 @@
 				{/key}
 		</div>
 
-				<div class="{CHAT_COLUMN_CLASS} shrink-0 px-2 pb-[max(env(safe-area-inset-bottom),0.5rem)] sm:px-4 sm:pb-4" bind:clientHeight={composerHeight}>
+				<div class="{CHAT_COLUMN_CLASS} shrink-0 px-2 pb-[max(env(safe-area-inset-bottom),0.5rem)] sm:px-4 sm:pb-4" bind:clientHeight={composerHeight} class:hidden={inCode && (dockTab !== 'chat' || readerSelected)}>
 					<div class="chat-composer-banners mb-2 flex flex-col gap-2">
 						<UsagePauseBanner {backend} onreopenquestion={(id) => { sidebarOpen = false; questionPin?.openQuestion(id); }} />
 						{#if backend.supports('server-status')}
@@ -1677,7 +1714,15 @@
 	.code-chat-code { flex: 1; min-width: 0; min-height: 0; position: relative; overflow: hidden; display: flex; flex-direction: column; }
 	.code-chat-column { background: var(--chat-bg); border-inline-start: 1px solid var(--chat-border); flex: none; width: var(--code-chat-width); }
 	.code-chat-column.code-chat-collapsed { display: none; }
-	.code-chat-header { display: flex; align-items: center; gap: 4px; min-height: 44px; flex: none; border-bottom: 1px solid var(--chat-border); background: var(--chat-surface); }
+	.dock-tabs { display:flex; flex:none; padding:4px; gap:4px; border-bottom:1px solid var(--chat-border); background:var(--chat-surface); }
+ .dock-tabs button { flex:1; padding:7px; border-radius:6px; font-size:13px; color:var(--chat-fg-muted); }
+ .dock-tabs button[aria-pressed=true] { background:var(--chat-surface-2); color:var(--chat-fg); font-weight:650; }
+ .dock-panel { min-height:0; flex:1; overflow:auto; display:flex; flex-direction:column; }
+ .dock-panel.hidden { display:none; }
+ .recipient-picker { flex:none; padding:8px 12px; border-bottom:1px solid var(--chat-border); font-size:12px; }
+ .recipient-picker select { background:var(--chat-surface-2); border:1px solid var(--chat-border); padding:5px; border-radius:6px; max-width:100%; }
+ .recipient-picker p { color:var(--chat-warning); margin-top:6px; }
+ .code-chat-header { display: flex; align-items: center; gap: 4px; min-height: 44px; flex: none; border-bottom: 1px solid var(--chat-border); background: var(--chat-surface); }
 	.code-chat-handle { display: flex; flex: 1; align-items: center; gap: 8px; padding: 10px 12px; min-width: 0; font-size: 13px; font-weight: 600; touch-action: none; }
 	.code-chat-handle span { flex: 1; text-align: start; }
 	.code-chat-close { padding: 10px; }
@@ -1689,14 +1734,14 @@
 	.code-chat-resizer:hover, .code-chat-resizer:focus-visible { background: var(--accent-2); }
 	@media (641px <= width < 1100px) {
 		.code-chat-column { position: absolute; inset-block: 0; right: 0; z-index: 3; box-shadow: -5px 0 20px #0002; }
-		.code-chat-resizer { display: none; }
+		.code-chat-resizer { position:absolute; inset-block:0; right:var(--code-chat-width); z-index:4; }
 	}
 	@media (width <= 640px) {
 		.code-chat-layout { flex-direction: column; }
 		.code-chat-pill { position: static; max-width: none; border-radius: 0; min-height: 48px; border: 0; border-top: 1px solid var(--chat-border); box-shadow: none; flex: none; width: 100%; }
 		.code-chat-column { width: 100%; height: 55%; border-inline-start: 0; border-top: 1px solid var(--chat-border); }
 		.phone-sheet-full .code-chat-column { height: 100%; }
-		.code-chat-column:has(:global(textarea:focus)) { height: auto; max-height: 65%; }
+		.code-chat-column:has(:global(textarea[aria-label="Message"]:focus)) { height: auto; max-height: 65%; }
 		.code-chat-column:has(:global(textarea:focus)) .chat-transcript, .code-chat-column:has(:global(textarea:focus)) .chat-composer-banners { display: none; }
 	}
 </style>

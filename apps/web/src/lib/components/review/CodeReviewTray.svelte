@@ -1,4 +1,9 @@
 <script lang="ts">
+ import { useCodeDock } from '#lib/code/code-dock.js';
+ import { untrack } from 'svelte';
+ const codeDock = useCodeDock();
+ $effect(() => dock?.register('review', panel));
+ $effect(() => { if (dock && session.trayOpen) untrack(() => { session.trayOpen = false; dock.open('review'); }); });
 	import { MediaQuery } from 'svelte/reactivity';
 	import { tick } from 'svelte';
 	import XIcon from '@lucide/svelte/icons/x';
@@ -9,7 +14,8 @@
 	import LineReviewCard from './LineReviewCard.svelte';
 	import SavedLineComment from './SavedLineComment.svelte';
 
-	let { session, ondraft, onrecheck, inlineEditor = true, compactPhone = false }: { compactPhone?: boolean; session: CodeReviewSession; ondraft: () => void; onrecheck?: () => Promise<void>; inlineEditor?: boolean } = $props();
+	let { session, ondraft, onrecheck, inlineEditor = true, compactPhone = false, inCodeDock = false }: { inCodeDock?: boolean; compactPhone?: boolean; session: CodeReviewSession; ondraft: () => void; onrecheck?: () => Promise<void>; inlineEditor?: boolean } = $props();
+	const dock = untrack(() => inCodeDock ? codeDock : undefined);
 	const phone = new MediaQuery('(max-width: 640px)');
 	let toggle = $state<HTMLButtonElement | null>(null);
 	let panelClose = $state<HTMLButtonElement | null>(null);
@@ -19,7 +25,7 @@
 	const recipient = $derived(session.taskId ? `Goes to the coordinator as feedback on ${session.taskId}.` : session.recipient ? 'Goes to the chat this review was opened from.' : 'Goes to the main chat.');
 
 	async function openTray(): Promise<void> { session.openTray(); void onrecheck?.(); await tick(); panelClose?.focus(); }
-	async function closeTray(): Promise<void> { session.trayOpen = false; await tick(); (toggle ?? trayOpener)?.focus(); }
+	async function closeTray(): Promise<void> { session.trayOpen = false; dock?.close(); await tick(); (toggle ?? trayOpener)?.focus(); }
 	$effect(() => {
 		if (compactPhone && phone.current && session.trayOpen && panelClose) {
 			trayOpener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
@@ -31,9 +37,8 @@
 	});
 </script>
 
-<div class="review-host" class:tray={session.trayOpen} class:compact-phone={compactPhone && phone.current}>
-	{#if session.trayOpen}
-		<aside class="review-panel" aria-label="Code review tray">
+{#snippet panel()}
+		<aside class="review-panel" class:docked={!!dock} aria-label="Code review tray">
 			<header><div><strong>Review</strong><p>{reviewCommentCount(session.comments.length)} · Only on this device</p></div><Button bind:ref={panelClose} variant="ghost" size="icon" aria-label="Close review tray" onclick={() => void closeTray()}><XIcon /></Button></header>
 			<div class="review-list">
 				{#if !session.comments.length}<p class="text-sm text-(--chat-fg-muted)">No comments yet. Use a line's + or press Alt+C in the editor.</p>{/if}
@@ -52,10 +57,12 @@
 				<p class="destination">{recipient}</p>
 			</footer>
 		</aside>
-	{/if}
+{/snippet}
+<div class="review-host" class:tray={!dock && session.trayOpen} class:compact-phone={compactPhone && phone.current}>
+ {#if !dock && session.trayOpen}{@render panel()}{/if}
 	{#if !compactPhone || !phone.current || session.comments.length || session.editor || session.overall.trim() || session.status || session.problem}
 	<div class="review-bar">
-		<Button bind:ref={toggle} variant="outline" aria-expanded={session.trayOpen} onclick={() => void (session.trayOpen ? closeTray() : openTray())}><MessageSquareIcon size={15} />Review · {session.comments.length}</Button>
+		<Button bind:ref={toggle} variant="outline" aria-expanded={session.trayOpen} onclick={() => dock ? dock.open('review') : void (session.trayOpen ? closeTray() : openTray())}><MessageSquareIcon size={15} />Review · {session.comments.length}</Button>
 		{#if phone.current && !session.trayOpen && session.comments.length}<Button disabled={!maySend} onclick={() => void session.send(onrecheck)}>Send {session.comments.length}</Button>{/if}
 		{#if session.status}<span class="status" role="status">{session.status}</span>{/if}
 		{#if session.problem && !session.trayOpen && !session.editor}<span class="status text-(--chat-danger)" role="alert">{session.problem}</span>{/if}
@@ -94,4 +101,5 @@
 		.comment-scrim { position: absolute; z-index: 8; inset: 0; background: #0006; }
 		.phone-editor { position: absolute; z-index: 9; inset: auto 0 0; max-height: 84%; overflow: auto; padding: 4px 6px max(6px, env(safe-area-inset-bottom)); background: var(--chat-surface); border-radius: 12px 12px 0 0; }
 	}
+ .review-panel.docked { position:static; width:100%; flex:1; height:100%; max-height:none; border:0; border-radius:0; z-index:auto; }
 </style>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { diffComparisonFromUrl, withChanges } from '../src/lib/code/project-changes.js';
 import { citationHref } from '../src/lib/code/code-citation.js';
-import { codeRangeChip, hiddenCodePath } from '../src/lib/code/code-chips.js';
+import { codeRangeChip, hiddenCodePath, codeChipsForMessage, draftCodeAnchors, openFileChipKey, restoredMessageCodeAnchors } from '../src/lib/code/code-chips.js';
 import { codeLineDocument } from '../src/lib/code/code-review.js';
 import type { CodeContextAnchor } from '@kemiri/protocol';
 const root = { kind: 'project' } as const;
@@ -35,5 +35,33 @@ describe('code chips', () => {
   expect(diffComparisonFromUrl(new URL('https://example.test/?diffBefore=abc&diffAfter=def'))).toBeUndefined();
   const single = citationHref(url,reference,[{path:reference.path,source:{kind:'part',taskId:'T1',partId:'T1',commitHash:versions.after}}],root);
   expect(diffComparisonFromUrl(new URL(single,url))).toEqual({commitHash:versions.after});
+ });
+});
+
+describe('automatic file chip', () => {
+ const first: CodeContextAnchor = {path:'src/first.ts',source:root};
+ const second: CodeContextAnchor = {path:'src/second.ts',source:root};
+ const ask = codeRangeChip(codeLineDocument('first\nsecond'), first.path, root, 'file', 2, 2);
+ it('discards legacy automatic draft references but retains selected ranges on reload and remote draft sync', () => {
+  const draft = draftCodeAnchors([first, ask, second]);
+  expect(draft).toEqual([ask]);
+  expect(codeChipsForMessage(draft, first)).toEqual([ask, first]);
+  expect(codeChipsForMessage(draft, second)).toEqual([ask, second]);
+  expect(codeChipsForMessage(draft, undefined)).toEqual([ask]);
+  expect(draft).toEqual([ask]); // viewing and sending never mutate the stored draft
+ });
+ it('allows removing the current file without removing Ask chips', () => {
+  expect(codeChipsForMessage([ask], first, openFileChipKey(first))).toEqual([ask]);
+  expect(codeChipsForMessage([ask], second, openFileChipKey(first))).toEqual([ask, second]);
+ });
+ it('preserves a whole-file reference explicitly restored from a queued message without duplicating it', () => {
+  const restored = restoredMessageCodeAnchors([first, ask]);
+  expect(draftCodeAnchors(restored)).toEqual(restored);
+  expect(codeChipsForMessage(restored, first)).toEqual(restored);
+  expect(codeChipsForMessage(restored, second)).toEqual([...restored, second]);
+ });
+ it('never evicts a selected chip to make room for the automatic reference', () => {
+  const selected = Array.from({length:8}, (_, index) => ({...ask,path:`src/file${index}.ts`}));
+  expect(codeChipsForMessage(selected, first)).toEqual(selected);
  });
 });

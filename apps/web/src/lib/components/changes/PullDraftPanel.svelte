@@ -1,4 +1,9 @@
 <script lang="ts">
+ import { useCodeDock } from '#lib/code/code-dock.js';
+ import { untrack } from 'svelte';
+ const dock = useCodeDock();
+ $effect(() => dock?.register('review', draftContent));
+ $effect(() => {if(dock&&open)untrack(()=>dock.open('review'));});
  import { onMount } from 'svelte';
  import type { HarnessClient } from '@kemiri/client';
  import type { PullDraftAnchor, PullDraftItem, PullDraftState, PullReviewPreview, PullReviewSnapshot, PullReviewSource, PullReviewReadFileResponse, PullReviewVerdict } from '@kemiri/protocol';
@@ -19,11 +24,11 @@
  async function reload(){if(busy||reading)return;reading=true;const generation=readGeneration;try{const fresh=await client.readPullDraft(target);if(!busy&&generation===readGeneration)apply(fresh);}catch(e){error=e instanceof Error?e.message:'Could not read the draft.';}finally{reading=false;}}
  onMount(()=>{void reload();const timer=setInterval(()=>{now=Date.now();if(!busy&&(holding||submission?.state==='publishing'||(!editorKind&&summary===draftState?.draft.summary&&verdict===draftState?.draft.verdict&&!previewOpen)))void reload();},700);return()=>clearInterval(timer);});
  $effect(()=>{review.version.head;review.version.base;void reload();});
- $effect(()=>{const anchor=requestedAnchor;if(anchor){open=true;editorKind='line';side=anchor.side;start=anchor.startLine;end=anchor.endLine;body='';suggest=false;replacement='';editing=undefined;}});
- $effect(()=>{const id=requestedThread?.id;if(id){open=true;editorKind='reply';threadId=id;body='';suggest=false;editing=undefined;}});
+ $effect(()=>{const anchor=requestedAnchor;if(anchor){untrack(()=>dock?.open('review'));open=true;editorKind='line';side=anchor.side;start=anchor.startLine;end=anchor.endLine;body='';suggest=false;replacement='';editing=undefined;}});
+ $effect(()=>{const id=requestedThread?.id;if(id){untrack(()=>dock?.open('review'));open=true;editorKind='reply';threadId=id;body='';suggest=false;editing=undefined;}});
  async function run(action:()=>Promise<void>){if(busy)return;readGeneration++;busy=true;error='';try{await action();}catch(e){error=e instanceof Error?e.message:'Could not save the review.';}finally{busy=false;}}
  async function save(items:PullDraftItem[],nextSummary=summary,nextVerdict=verdict){if(!draftState)return;apply(await client.savePullDraft({...target,expectedRevision:draftState.draft.revision,items,summary:nextSummary,verdict:nextVerdict}));}
- function addLine(){if(!file||!path||mode!=='all')return;open=true;editorKind='line';side=file.after?'after':'before';start=1;end=1;body='';suggest=false;replacement='';editing=undefined;}
+ function addLine(){if(!file||!path||mode!=='all')return;dock?.open('review');open=true;editorKind='line';side=file.after?'after':'before';start=1;end=1;body='';suggest=false;replacement='';editing=undefined;}
  function addReply(id:string){open=true;editorKind='reply';threadId=id;body='';suggest=false;editing=undefined;}
  function addResolution(id:string,resolved:boolean){if(!draftState)return;void run(async()=>{await save([...draftState!.draft.items.filter(item=>item.kind!=='resolve'||item.threadId!==id),{kind:'resolve',id:crypto.randomUUID(),threadId:id,resolved}]);});}
  function edit(item:PullDraftItem){if(item.kind==='line'){if(item.anchor.path!==path){error='Open the drafted file to edit its lines.';return;}editorKind='line';side=item.anchor.side;start=item.anchor.startLine;end=item.anchor.endLine;body=item.body;suggest=item.suggestion!==undefined;replacement=item.suggestion??'';editing=item.id;}else if(item.kind==='reply'){editorKind='reply';threadId=item.threadId;body=item.body;editing=item.id;}}
@@ -33,7 +38,7 @@
  function undo(){if(!submission)return;void run(async()=>{apply(await client.cancelPullReview({...target,submissionId:submission!.id}));preview=undefined;});}
 </script>
 <div class="flex flex-wrap items-center gap-2 border-b border-(--chat-border) px-2 py-1 text-sm">
- <Button size="sm" variant="outline" onclick={()=>{open=true;void reload();}}>Private draft · {itemCount}</Button>
+ <Button size="sm" variant="outline" onclick={()=>{open=true;dock?.open('review');void reload();}}>Private draft · {itemCount}</Button>
  <Button size="sm" variant="outline" disabled={!draftState||locked||stale||mode!=='all'||!file||(!file.before&&!file.after)} onclick={addLine}>Draft comment</Button>
  <Button size="sm" disabled={!draftState?.posting||locked||stale||busy} onclick={()=>{open=true;openPreview();}}>Submit review…</Button>
  {#if holding}<Button size="sm" variant="outline" onclick={undo} disabled={busy||seconds===0}>Undo ({seconds}s)</Button>{/if}
@@ -41,7 +46,8 @@
  {#if error&&!open&&!previewOpen}<p role="alert" class="text-xs text-(--chat-warning)">{error}</p>{/if}
  {#if !draftState?.posting}<span class="text-xs text-(--chat-fg-muted)">Posting off</span>{/if}
 </div>
-<PhoneCodeSheet bind:open title="Private pull request draft">
+{#snippet draftContent()}
+ <div class="space-y-3 p-3">
  <p class="text-xs text-(--chat-fg-muted)">Nothing is posted until Submit review. Drafts are saved on this backend.</p>
  {#if error}<p role="alert" class="text-(--chat-warning)">{error}</p>{/if}
  {#if draftState}
@@ -59,7 +65,9 @@
   <label>Verdict<select class="draft-input" bind:value={verdict} disabled={locked||stale}><option value="COMMENT">Comment</option><option value="APPROVE" disabled={review.author===review.account||review.state!=="OPEN"}>Approve</option><option value="REQUEST_CHANGES" disabled={review.author===review.account||review.state!=="OPEN"}>Request changes</option></select></label>
   <div class="flex gap-2"><Button variant="outline" disabled={locked||stale||busy} onclick={()=>void run(()=>save(draftState!.draft.items))}>Save summary</Button><Button disabled={!draftState.posting||locked||stale||busy} onclick={openPreview}>Preview submit</Button></div>
  {/if}
-</PhoneCodeSheet>
+</div>
+{/snippet}
+{#if !dock}<PhoneCodeSheet bind:open title="Private pull request draft">{@render draftContent()}</PhoneCodeSheet>{/if}
 <PhoneCodeSheet bind:open={previewOpen} title={submission?.state==='posted'?'Review posted':'Submit review to GitHub'}>
  {#if error}<p role="alert" class="text-(--chat-warning)">{error}</p>{/if}
  {#if holding||submission?.state==='publishing'}<div role="status" class="rounded-xl border border-(--chat-border) bg-(--chat-surface-2) p-4 space-y-3"><p class="font-semibold">{holding&&seconds>0?`Posting in ${seconds} seconds`:'Preparing review…'}</p><p>{submission?.message}</p><Button disabled={!holding||busy||seconds===0} onclick={undo}>Undo</Button></div>

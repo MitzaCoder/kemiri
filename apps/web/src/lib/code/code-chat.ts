@@ -2,8 +2,8 @@ import { fileFromUrl } from './file-location.js';
 import { changesFromUrl, changesStartFromUrl } from './project-changes.js';
 import { taskFromUrl } from '../tasks.js';
 import { taskReviewSupported } from './task-code-review.js';
-import { taskCoordinator } from '../coordinators.js';
-import type { BoardTask } from '@kemiri/protocol';
+import { coordinatorOfThread, taskCoordinator } from '../coordinators.js';
+import type { BoardTask, ThreadSummary } from '@kemiri/protocol';
 
 export function codeViewOpen(url: { searchParams: Pick<URLSearchParams, 'get' | 'has'> }, features: readonly string[] = []): boolean {
 	const source = changesFromUrl(url);
@@ -23,8 +23,16 @@ export function codeChatRecipient(taskId: string | undefined, tasks: readonly Bo
 	return task ? taskCoordinator(task) : routeThread;
 }
 
-export function dockWidth(width: number, viewport: number): number {
-	return Math.round(Math.max(320, Math.min(width, 560, viewport * 0.4)));
+/** Pull review's alternative recipient is always a coordinator, never a background job. */
+export function pullChatCoordinator(taskId: string | undefined, tasks: readonly BoardTask[], routeThread: string, threads: readonly ThreadSummary[]): string {
+ const task = tasks.find(task => task.id === taskId);
+ return task ? taskCoordinator(task) : coordinatorOfThread(routeThread, threads);
+}
+
+export function dockWidth(width: number, codeViewWidth: number): number {
+ const maximum = Math.max(0, Math.floor(codeViewWidth / 2));
+ const minimum = Math.min(320, maximum);
+ return Math.round(Math.max(minimum, Math.min(width, maximum)));
 }
 
 export function codeChatStatus(input: { needsYou?: boolean; error?: boolean; busy?: boolean; tool?: string; reply?: string; unread?: boolean }): string {

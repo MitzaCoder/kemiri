@@ -1,4 +1,6 @@
 <script lang="ts">
+ import { useCodeDock } from '#lib/code/code-dock.js';
+ const dock = useCodeDock();
  import { page } from "$app/state";
  import { useCodeChips,hiddenCodePath } from "#lib/code/code-chips.js";
  import type { CodeContextAnchor } from "@kemiri/protocol";
@@ -131,10 +133,10 @@
 		...(working ? [{label:'Refresh',disabled:refreshing,run:refresh}] : []),
 	]);
 	const chips = useCodeChips();
- const chipSource = $derived<CodeContextAnchor['source'] | undefined>(pull ? undefined : activeSource?.kind === 'commit' ? {kind:'commit',commit:activeSource.hash} : activeSource?.kind === 'working' ? activeSource : activeSource?.kind === 'task' ? {kind:'part',taskId:activeSource.taskId,partId:activeSource.taskId} : undefined);
+ const chipSource = $derived<CodeContextAnchor['source'] | undefined>(source.kind === 'pull' ? (pullMode === 'all' && agentRead?.helpSupported && !file?.sensitive && revealedPath !== selected?.path && selected && !hiddenCodePath(selected.path) ? source : undefined) : activeSource?.kind === 'commit' ? {kind:'commit',commit:activeSource.hash} : activeSource?.kind === 'working' ? activeSource : activeSource?.kind === 'task' ? {kind:'part',taskId:activeSource.taskId,partId:activeSource.taskId} : undefined);
  $effect(() => { const path=page.url.searchParams.get('diffPath'); if(path) chosenPath=path; });
  $effect(() => {
-  if (!chips?.enabled() || pull) return;
+  if (!chips?.enabled()) return;
   chips.openFile(selected && file && chipSource && !file.sensitive && revealedPath !== selected.path && !hiddenCodePath(selected.path) ? {path:selected.path,source:chipSource} : undefined);
   return () => chips.openFile();
  });
@@ -383,7 +385,7 @@
 				<Button size="sm" variant={pullMode==='all' ? "secondary" : "ghost"} aria-pressed={pullMode==='all'} onclick={()=>{pullMode='all';chosenPath=undefined;}}>All changes</Button>
 				<Button size="sm" variant={pullMode==='since' ? "secondary" : "ghost"} disabled={!pullReview?.reviewed} aria-pressed={pullMode==='since'} onclick={()=>{pullMode='since';chosenPath=undefined;}}>Since my review</Button>
 				<Button size="sm" variant="outline" disabled={pullBusy} onclick={refresh}>Refresh</Button>
- {#if agentRead?.helpSupported}<Button size="sm" variant="outline" aria-pressed={helpOpen} onclick={()=>helpOpen=!helpOpen}>Ask about pull request</Button>{/if}
+ {#if agentRead?.helpSupported}<Button size="sm" variant="outline" aria-pressed={helpOpen} onclick={()=>{helpOpen=true;dock?.open('chat');}}>Ask about pull request</Button>{/if}
 				<Button size="sm" variant="outline" disabled={pullBusy||!pullReview||!!pullReview.error||!!pullReadError} onclick={()=>void rememberPull()}>Remember version</Button>
 			</div>
 			{#if pullSubmit && pullReview && source.kind==='pull'}<PullDraftPanel {client} {projectId} {source} review={pullReview} {backendName} path={selected?.path} file={pullFile} mode={pullMode} {requestedAnchor} {requestedThread} bind:open={draftOpen} bind:draftItems={pullDraftItems} onposted={refresh}/>{/if}
@@ -457,7 +459,7 @@
 							{#await loadCodeComparison()}
 								<p class="empty-state" role="status">Opening diff…</p>
 							{:then { default: CodeComparison }}
-								<CodeComparison {chipSource} sensitive={revealedPath===selected.path} onExplain={agentRead?.helpSupported&&pullMode==='all'&&!pullFile?.sensitive?question=>{explain={question};helpOpen=true;}:undefined} pullAgentNotes={inlineAgentNotes} onAgentNote={(id,action)=>void changeAgentNote(action,id)} pullDrafts={pullSubmit&&pullMode==='all'?pullDraftItems.filter(item=>item.kind==='line'&&item.anchor.path===selected?.path):undefined} onPullAnchor={pullSubmit && pullMode==='all' ? anchor=>{requestedAnchor=anchor;draftOpen=true;} : undefined} onPullReply={pullSubmit ? thread=>{requestedThread={id:thread};draftOpen=true;} : undefined} pullThreads={pullFile?.threads} phoneHeader bind:phoneActions path={selected.path} {layout} {lineReview} beforeLabel="Before" afterLabel="After" before={{ content: display.before, truncated: false }} after={{ content: display.after, truncated: false }} />
+								<CodeComparison {chipSource} sensitive={revealedPath===selected.path} onExplain={agentRead?.helpSupported&&pullMode==='all'&&!pullFile?.sensitive&&revealedPath!==selected.path&&!hiddenCodePath(selected.path)?question=>{explain={question};helpOpen=true;}:undefined} pullAgentNotes={inlineAgentNotes} onAgentNote={(id,action)=>void changeAgentNote(action,id)} pullDrafts={pullSubmit&&pullMode==='all'?pullDraftItems.filter(item=>item.kind==='line'&&item.anchor.path===selected?.path):undefined} onPullAnchor={pullSubmit && pullMode==='all' ? anchor=>{requestedAnchor=anchor;draftOpen=true;} : undefined} onPullReply={pullSubmit ? thread=>{requestedThread={id:thread};draftOpen=true;} : undefined} pullThreads={pullFile?.threads} phoneHeader bind:phoneActions path={selected.path} {layout} {lineReview} beforeLabel="Before" afterLabel="After" before={{ content: display.before, truncated: false }} after={{ content: display.after, truncated: false }} />
 							{:catch}
 								<p class="empty-state" role="alert">Could not load the diff viewer. Reload the app to try again.</p>
 							{/await}
@@ -466,11 +468,11 @@
 				{#if pullFile}<PullReviewThreads threads={pullFile.threads.filter(row=>row.line===null || display?.kind!=="compare")} title="Earlier threads"/>{/if}
 				</section>
 				{#if agentRead?.helpSupported&&pullReview&&source.kind==='pull'}<PullReviewHelp {client} {projectId} {source} review={pullReview} notes={agentRead} canDraft={pullSubmit} wide={wide.current} bind:open={helpOpen} {explain} onrefresh={next=>{pullReview=next;}}/>{/if}
-				{#if review}<CodeReviewTray compactPhone session={review} onrecheck={recheckComments} ondraft={() => void draftInChat()} inlineEditor={!!lineReview && !!review.editor && sameReviewSource(lineReview.source, review.editor.source) && lineReview.path === review.editor.anchor.path} />{/if}
+				{#if review}<CodeReviewTray inCodeDock compactPhone session={review} onrecheck={recheckComments} ondraft={() => void draftInChat()} inlineEditor={!!lineReview && !!review.editor && sameReviewSource(lineReview.source, review.editor.source) && lineReview.path === review.editor.anchor.path} />{/if}
 			</div>
 		{/if}
 		{#if agentRead?.helpSupported&&pullReview&&source.kind==='pull'&&!files.length}<div class="review-body"><PullReviewHelp {client} {projectId} {source} review={pullReview} notes={agentRead} canDraft={pullSubmit} wide={wide.current} bind:open={helpOpen} {explain} onrefresh={next=>{pullReview=next;}}/></div>{/if}
-		{#if review && (!files.length || !selected) && (review.comments.length || review.editor)}<CodeReviewTray compactPhone session={review} onrecheck={recheckComments} ondraft={() => void draftInChat()} />{/if}
+		{#if review && (!files.length || !selected)}<CodeReviewTray inCodeDock compactPhone session={review} onrecheck={recheckComments} ondraft={() => void draftInChat()} />{/if}
 	</section>
 
 <style>

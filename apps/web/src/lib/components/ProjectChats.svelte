@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
-	import { codeViewOpen, codeTaskId, codeChatRecipient } from '#lib/code/code-chat.js';
+	import { codeViewOpen, codeTaskId, codeChatRecipient, pullChatCoordinator } from '#lib/code/code-chat.js';
 	import type { BackendConnection, ProjectMemory, ProjectSchedules } from '#lib/harness.svelte.js';
 	import type { ProjectThreads } from '#lib/threads.svelte.js';
 	import type { ProjectBoard } from '#lib/board.svelte.js';
@@ -20,7 +20,8 @@
 	const limit = 4;
 	let recents = $state.raw<readonly string[]>([]);
 	const projectReads = $state<{ board?: ProjectBoard; threads?: ProjectThreads; memory?: ProjectMemory; schedules?: ProjectSchedules; refStatus?: ProjectRefStatus; peerLog?: ProjectThreadMessages; overview?: ProjectOverview }>({});
-	const shownId = $derived(codeViewOpen(page.url, backend.features) ? codeChatRecipient(codeTaskId(page.url), projectReads.board?.tasks ?? [], threadId || 'main') : threadId || 'main');
+	const pullReview = $derived(backend.supports('pull-diffs') && (page.url.searchParams.has('pullReview') || page.url.searchParams.has('pull')));
+ const shownId = $derived(pullReview ? pullChatCoordinator(codeTaskId(page.url), projectReads.board?.tasks ?? [], threadId || 'main', projectReads.threads?.threads ?? []) : codeViewOpen(page.url, backend.features) ? codeChatRecipient(codeTaskId(page.url), projectReads.board?.tasks ?? [], threadId || 'main') : threadId || 'main');
 	let answers = $state<ProjectAnswers>();
 	$effect(() => {
 		if (!answersSupported(backend.features)) { answers = undefined; return; }
