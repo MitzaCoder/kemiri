@@ -1,3 +1,4 @@
+import { agentCodeLinkSource } from "./agent-code-links.ts";
 import { recordOverviewLegacyWorker } from "./overview-records.ts";
 import { PROVIDER_UNREACHABLE } from "./provider-outage.ts";
 import type { AgentApps } from "./agent-apps.ts";
@@ -805,7 +806,7 @@ export function coordinatorSection(project: Project, answers = false, answersWor
 	return directCoordinatorSection(project, answers, answersWorkAndTasks);
 }
 
-const CODE_LINK_GUIDANCE = `Cite code in chat, answers or reports as \`path:start-end\` (optional @commit for a pinned Git version). Always cite paths relative to the project root, never to a subfolder mentioned in the text.`;
+const CODE_LINK_GUIDANCE = `Cite code in chat, answers or reports as \`path:start-end\` (optional @commit for a pinned Git version). Always cite full paths from the project root, never from a subfolder. Add @commit when reading a commit instead of the checkout. Take line numbers this turn from the cited source, never saved copies. Unpinned answers and reports open the coordinator checkout; pin commits from other sources. Broken links are refused.`;
 
 const ARTIFACT_REVIEW_RULES = `A message starting Comments on "…" with an (artifact <id>~<n>, <file>) line reviews that artifact version (possibly after a task feedback prefix). Clarify: answer it; if it came as task feedback, put the answer in the feedback note. Change / Show differently / Cut: artifact_read that version, edit the copy, then artifact_save with artifactId to publish the next version. Keep: leave that part unchanged in a rewrite. If it came as task feedback, settle any questions sent back by the note, then mark it handling when you act and addressed when done. Name the new version if you made one.
 If an (artifact <id>~<n>, <file>) message is about a done task, answer plain questions in chat without a task. For a change, add a small follow-up with foundWhile pointing to the old task, have its worker save with artifact_save artifactId and the follow-up taskId, and say in chat what you did. If the owner asks to reopen the old task or only answer, follow that.`;
@@ -1618,6 +1619,7 @@ export class WorkerService {
 							recordAcpActivity(tx, { conversationId, mainId: this.mainId as ConversationId, taskId, turnId }, update), BACKGROUND_CONTEXT) } : {}),
 						...(artifacts && coordinatorId !== undefined ? { mcpScope: { taskId, create: async () => officialAgentWorkerTools({
 							projectId, workerId: record.id, threadId, taskId, cwd, artifacts, harness: this.harness, mainId: this.mainId as ConversationId,
+							codeLinkSource: agentCodeLinkSource(this.project.path, threadId, checkout),
 							taskLive: this.#options.taskLive === true,
 							...(this.#options.apps === undefined ? {} : { apps: this.#options.apps, conversationId }),
 							managedWorkspace: record.workspacePath != null || (threadId !== "main" && checkout != null),
@@ -2967,6 +2969,7 @@ function createWorkerTaskExtension(service: WorkerService, taskLive: boolean): E
 			return workerTaskProgress(args, {
 				harness: service.harness, mainId: service.mainId as ConversationId, context, taskLive,
 				artifactScope: service.reportArtifactScope,
+				codeLinkSource: agentCodeLinkSource(service.project.path, place.threadId, service.coordinators.placeOfThread(place.threadId)?.checkout),
 				scope: { taskId, threadId: place.threadId, workerId: place.record.id },
 				key: `call:${api.conversationId}:${api.callId}`,
 				commit: change => api.commit(change, context),

@@ -155,7 +155,7 @@ test("proof scope is atomic, retries are durable, and history separates structur
 test("the official bridge shares the writer, honors scope and refuses stale runs", async () => integration(async setup => {
 	const { runtime, project } = await openFixture(setup);
 	let current = true;
-	const bridge = await officialAgentWorkerTools({ projectId: project.id, workerId: "fixture", threadId: "main", taskId: "T1", taskLive: true, cwd: setup.projectDir, managedWorkspace: false, harness: runtime.harness, mainId: runtime.conversation.id, artifacts: setup.server.artifacts, isCurrent: async () => current });
+	const bridge = await officialAgentWorkerTools({ projectId: project.id, workerId: "fixture", threadId: "main", taskId: "T1", taskLive: true, cwd: setup.projectDir, codeLinkSource: { projectPath: setup.projectDir, checkoutPath: setup.projectDir, label: "the project folder" }, managedWorkspace: false, harness: runtime.harness, mainId: runtime.conversation.id, artifacts: setup.server.artifacts, isCurrent: async () => current });
 	const call = (args: unknown, key: string) => bridge.call("task_progress", args, key, new AbortController().signal);
 	const addResultBlocks: ResultBlock[] = crowdedResults;
 	expect(await call({ taskId: "T2", addResultBlocks }, "spoof")).toMatchObject({ isError: true });

@@ -104,7 +104,7 @@ test("rejects invalid section views before writing any sections or a snapshot", 
 
 test("worker reads show the pinned view and both forms of real append detach it", () => withFixture(async ({ setup, project, runtime, save, write }) => {
 	const view = pointer(await save());
-	const bridge = await officialAgentWorkerTools({ projectId: project.id, workerId: "fixture", threadId: "main", taskId: "T1", taskLive: true, cwd: setup.projectDir, managedWorkspace: false, harness: runtime.harness, mainId: runtime.conversation.id, artifacts: setup.server.artifacts, isCurrent: async () => true });
+	const bridge = await officialAgentWorkerTools({ projectId: project.id, workerId: "fixture", threadId: "main", taskId: "T1", taskLive: true, cwd: setup.projectDir, codeLinkSource: { projectPath: setup.projectDir, checkoutPath: setup.projectDir, label: "the project folder" }, managedWorkspace: false, harness: runtime.harness, mainId: runtime.conversation.id, artifacts: setup.server.artifacts, isCurrent: async () => true });
 	const call = (args: unknown, key: string) => bridge.call("task_progress", args, key, new AbortController().signal);
 	await write({ blocks, sectionViews: { results: view, notDone: view } });
 	const read = await call({}, "read");

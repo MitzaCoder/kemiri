@@ -1,4 +1,4 @@
-import { REPORT_BLOCK_SECTIONS, ReportBlocksInputSchema, ResultBlockSchema, type BoardTaskReport, type ReportBlock, type ReportBlocks, type ReportBlockSection, type ResultBlock } from "@kemiri/protocol";
+import { parseCodeHref, REPORT_BLOCK_SECTIONS, ReportBlocksInputSchema, ResultBlockSchema, type BoardTaskReport, type ReportBlock, type ReportBlocks, type ReportBlockSection, type ResultBlock } from "@kemiri/protocol";
 import { Lexer, Marked, type Token, type Tokens } from "marked";
 import { Type } from "typebox";
 import { Check } from "typebox/value";
@@ -20,7 +20,7 @@ function safeProse(text: string): boolean {
 		if (token.type === "html" || token.type === "image" || token.type === "del") safe = false;
 		if (token.type === "link") {
 			const href = (token as Tokens.Link).href;
-			if (!/^(?:https?:\/\/|mailto:)/i.test(href) || signedArtifactUrl.test(href)) safe = false;
+			if ((!/^(?:https?:\/\/|mailto:)/i.test(href) && !parseCodeHref(href)) || signedArtifactUrl.test(href)) safe = false;
 		}
 	});
 	return safe;

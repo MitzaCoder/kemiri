@@ -1,3 +1,4 @@
+import { agentCodeLinkSource, validateAgentCodeLinks } from "./agent-code-links.ts";
 import { linkOverviewHistory, OverviewRecordsDoc, recordOverviewStatus, recordOverviewStepsWait, type OverviewRecords } from "./overview-records.ts";
 import { enqueueCoordinatorNotes, type PendingCoordinatorNote } from "./coordinator-notes.ts";
 import { AnswerStore, answerMatchesQuery, answerTitle, isOwnerQuestion, ownerQuestion, shouldFileAnswer, taskDescriptionFromAnswer, type OwnerQuestion } from "./answers.ts";
@@ -515,6 +516,15 @@ export type ReportWrite = {
 	waitsOn?: string[] | undefined;
 	milestone?: string | undefined;
 };
+
+/** Only newly submitted text is checked; old report sections remain readable and editable. */
+export function reportCodeLinkTexts(input: Omit<ReportWrite, "now">): (string | undefined)[] {
+	const { sections, blocks, addResult, addResultBlocks, mergeChecks, milestone } = input;
+	return [sections.now, sections.summary, sections.results, sections.notDone, sections.next, sections.steps,
+		...REPORT_BLOCK_SECTIONS.flatMap(section => blocks?.[section] ? [reportMarkdown(section, blocks[section]!, false)] : []),
+		addResult, addResultBlocks && reportMarkdown("results", addResultBlocks, false), milestone,
+		...[...(sections.checks ?? []), ...(mergeChecks ?? [])].flatMap(check => [check.name, check.note])];
+}
 
 type ReportContent = Pick<BoardTaskReport, (typeof REPORT_BLOCK_SECTIONS)[number] | "blocks">;
 
@@ -3429,6 +3439,11 @@ export class BoardService {
   });
 	}
 
+	async validateAgentLinks(threadId: string, texts: readonly (string | null | undefined)[]): Promise<void> {
+		const source = agentCodeLinkSource(this.#options.project().path, threadId, this.#options.coordinators?.placeOfThread(threadId)?.checkout);
+		await validateAgentCodeLinks(source, texts);
+	}
+
 	/**
 	 * Rewrite sections of a task's report inside the tool call's own commit, naming a milestone to snapshot it. `key` is
 	 * the call's, so a rerun after a restart saves the snapshot once.
@@ -3438,6 +3453,7 @@ export class BoardService {
 		input: Omit<ReportWrite, "now">,
 		key: string,
 	): Promise<BoardTask> {
+		if (input.by.author === "coordinator" || input.by.author === "worker") await this.validateAgentLinks(input.by.threadId ?? "main", reportCodeLinkTexts(input));
   const conversation = input.by.author === "coordinator" ? await this.#conversationOf(input.by.threadId) : undefined;
   const threadTitle = await this.#options.threadTitle?.(input.by.threadId ?? "main");
 		const writesSteps = this.#options.notifications && (input.sections.steps !== undefined || input.blocks?.steps !== undefined);
@@ -3614,13 +3630,16 @@ export class BoardService {
 		if (!this.answers || (!input.ownerJoined && !input.startedBy)) return false;
 		const coordinatorId = this.threadIdOf(input.conversationId);
 		const question = input.startedBy;
-		const fallback = question !== undefined && !this.isTaskAnswerQuestion(question) && input.reply.trim() && shouldFileAnswer(question.question, input.reply) ? {
+		let fallback = question !== undefined && !this.isTaskAnswerQuestion(question) && input.reply.trim() && shouldFileAnswer(question.question, input.reply) ? {
 			title: answerTitle(question.question),
 			...(question.answerId === undefined ? {} : { answerId: question.answerId }),
 			related: question.taskId === undefined ? [] : [question.taskId],
 			exchange: { question: question.question, questionEntryId: question.questionEntryId, entryId: input.entryId,
 				answer: input.reply, at: input.at, coordinatorId, coordinatorTitle: await this.answerCoordinatorTitle(coordinatorId), filedBy: "harness" as const },
 		} : undefined;
+		// Ordinary chat is never refused. Do not automatically copy broken links into saved answers.
+		if (fallback) try { await this.validateAgentLinks(coordinatorId, [input.reply]); }
+		catch { fallback = undefined; }
 		const answer = await this.answers.finishTurn(input.conversationId, {
 			first: input.first, entryId: input.entryId, ...(fallback === undefined ? {} : { fallback }),
 		}).catch(error => {
@@ -4928,6 +4947,7 @@ function createBoardExtension(service: BoardService): Extension {
 						if (working && !service.workAndTaskAnswersEnabled) throw new ServerError("bad_request", "Working answers are not enabled.");
 						const reply = working ? "Work is in progress." : need(input.answer, input.action, "answer");
 						if (!reply.trim()) throw new ServerError("bad_request", "Answer needs a non-blank reply.");
+						await service.validateAgentLinks(threadId, [input.title, reply]);
 						const at = new Date(api.now()).toISOString();
 						const first = (await api.snapshot(LiveDoc, api.conversationId, context))?.run?.first;
 						const question = first === undefined ? undefined : await service.questionForAnswer(api.conversationId, first, context);
@@ -5199,6 +5219,7 @@ function createBoardExtension(service: BoardService): Extension {
 						if (feedbackState === "working" || !COORDINATOR_FEEDBACK_STATES.includes(feedbackState)) {
 							return toolText("Only the user dismisses feedback. Set it to handling, addressed or open.", { isError: true });
 						}
+						await service.validateAgentLinks(threadId, [input.note, ...(input.commentReplies ?? []).map(reply => reply.reply)]);
 						const entry = await service.setFeedbackFor(
 							countTaskWrite(id, [input.note, ...(input.commentReplies ?? []).map(reply => reply.reply)], input.note?.trim() || input.commentReplies?.some(reply => reply.reply.trim()) ? { feedbackId } : undefined),
 							{ taskId: id, feedbackId, state: feedbackState, note: input.note ?? null, commentReplies: input.commentReplies },

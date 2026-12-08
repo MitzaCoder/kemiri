@@ -1,3 +1,4 @@
+import type { AgentCodeLinkSource } from "../agent-code-links.ts";
 import { TOUR_SAVE_GUIDANCE } from "../code-tours.ts";
 import { createHash } from "node:crypto";
 import { appPublishReceipt, type AgentApps, type AppAgent } from "../agent-apps.ts";
@@ -32,6 +33,7 @@ export async function officialAgentWorkerTools(options: {
 	taskId: string | null;
 	taskLive: boolean;
 	cwd: string;
+	codeLinkSource: AgentCodeLinkSource;
 	managedWorkspace: boolean;
 	proofDirectory?: string | undefined;
 	harness: Harness;
@@ -67,7 +69,7 @@ export async function officialAgentWorkerTools(options: {
 			if (name === taskProgress.name && taskId !== null) {
 				if (!Check(progressParameters, args) || Object.keys(args).some(key => !Object.hasOwn(progressParameters.properties, key))) return bridgeToolError("Invalid task_progress arguments.");
 				const result = await workerTaskProgress(args as Static<typeof progressParameters>, {
-					harness, mainId, context: BACKGROUND_CONTEXT, scope: { taskId, workerId, threadId }, taskLive, key, assignedTaskOnly: true, artifactScope: { store: artifacts, projectId },
+					harness, mainId, context: BACKGROUND_CONTEXT, scope: { taskId, workerId, threadId }, taskLive, key, assignedTaskOnly: true, artifactScope: { store: artifacts, projectId }, codeLinkSource: options.codeLinkSource,
 					commit: change => harness.commit(async tx => {
 						if (!await isCurrent(tx) || signal.aborted) throw new Error("This worker's bridge is no longer active.");
 						return change(tx);

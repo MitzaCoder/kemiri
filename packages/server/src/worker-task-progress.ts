@@ -1,9 +1,10 @@
+import { validateAgentCodeLinks, type AgentCodeLinkSource } from "./agent-code-links.ts";
 import { ReportResultAppendSchema, type ReportArtifactScope } from "./report-blocks.ts";
 import { describeReportSectionViews } from "./report-section-views.ts";
 import { Type, type Static } from "typebox";
 import type { Context } from "@earendil-works/chord/context";
 import type { ConversationId, Harness, Tx } from "@earendil-works/pi-durable";
-import { BoardDoc, type BoardState, ReportCheckInputSchema, boardView, describeTaskInFull, normalizeBoard, workerWriter, writeReportIn } from "./board.ts";
+import { BoardDoc, type BoardState, ReportCheckInputSchema, boardView, describeTaskInFull, normalizeBoard, workerWriter, reportCodeLinkTexts, writeReportIn, type ReportWrite } from "./board.ts";
 import { errorMessage } from "./errors.ts";
 import { LivePlanInputSchema, LivePlanTickSchema } from "./task-live-plan.ts";
 import { reportTextWarnings } from "./task-text-style.ts";
@@ -54,6 +55,7 @@ export async function workerTaskProgress(args: WorkerTaskProgressArgs, options: 
 	/** The bridge may see linked IDs, but not the titles/status of other tasks. */
 	assignedTaskOnly?: boolean;
 	artifactScope?: ReportArtifactScope | undefined;
+	codeLinkSource: AgentCodeLinkSource;
 }) {
 	const { harness, mainId, context, scope, taskLive, key, commit } = options;
 	const { taskId, threadId, workerId } = scope;
@@ -70,7 +72,7 @@ export async function workerTaskProgress(args: WorkerTaskProgressArgs, options: 
 	}
 	try {
 		const at = new Date().toISOString();
-		const task = await commit((tx) => writeReportIn(tx, mainId, {
+		const report: Omit<ReportWrite, "now"> = {
 			taskId,
 			sections: { now: args.now },
 			mergeChecks: args.checks,
@@ -80,7 +82,9 @@ export async function workerTaskProgress(args: WorkerTaskProgressArgs, options: 
 			coveredEventSeq: args.coveredEventSeq,
 			by: workerWriter(threadId, workerId),
 			milestone: args.milestone,
-		}, key, at, options.artifactScope));
+		};
+		await validateAgentCodeLinks(options.codeLinkSource, reportCodeLinkTexts(report));
+		const task = await commit((tx) => writeReportIn(tx, mainId, report, key, at, options.artifactScope));
 		const milestone = args.milestone === undefined ? "" : `; milestone "${args.milestone.trim()}" saved`;
 		const warnings = reportTextWarnings({ results: args.addResult }, { results: args.addResultBlocks });
 		const plan = planUpdate ? " Run plan updated." : "";

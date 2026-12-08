@@ -4167,6 +4167,20 @@ attaches a local target. The HTML artifact link prelude posts a code-link click 
 only from that artifact's opaque-origin frame with active user interaction, validates the link again, and derives
 the project and backend from the artifact, not from its message. The sandbox receives no new grants or file
 contents; the standalone new-tab preview has no project navigation capability. Neither form is an OS scheme.
+Agent-filed board answers, task report sections and typed blocks, steps, check and feedback notes, and worker
+`task_progress` writes are checked before any durable change. The same shared code-link parser recognizes links
+in rendered Markdown (including inline code, explicit code hrefs and entities); fenced code, existing non-code
+links and bare line fragments are not citations. Unpinned citations must name an exact path in the writing
+coordinator's checkout (General uses the project folder); pinned citations resolve a unique Git commit in the
+project repository. No suffix repair counts as a valid citation. The file must be readable text within the
+normal preview limit and the inclusive range must fit its actual line count. Duplicate reads are cached per
+filing, with at most 100 distinct links, 512 KiB of submitted text, four concurrent reads and a five-second
+validation budget. Refusals list all failed or unchecked links with the source and advice to re-read and pin the
+right source. Only newly submitted text is checked; historic reports remain readable. Chat is never refused;
+if automatic answer filing would include broken links, the reply stays in chat rather than becoming a saved
+answer. Both coordinator and worker prompts require project-root paths, commit pins for other sources, and
+line numbers read in the same turn rather than from saved copies.
+
 Sensitive names stay hidden until Show is pressed. Binary and oversized files show metadata, and Markdown can
 switch between rendered text and Source. File review anchors include the checkout, path and file hash. The
 browser never writes a checkout or includes file contents in a link.
