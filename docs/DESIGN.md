@@ -667,6 +667,9 @@ allocates an available proxy across all projects, skipping busy loopback listene
 Live assignments keep their port across backend restarts. Unpublishing, process stop and cleanup close the proxy
 and active connections. Ports can be reused for other apps, so an old URL is not a permanent app identity.
 Switching to an HTTPS mode updates running apps; switching away closes reserved proxies and updates their URLs.
+The reserved-mode integration test asks the OS for a free range of HTTPS and corresponding forwarder ports,
+then keeps one forwarder busy to exercise allocation fallback. Fixed test ports can collide with ephemeral
+TCP connections even when nothing is listening on them.
 
 Tailscale HTTPS (advanced, `tailscale-serve`) lets Kemiri change Serve at runtime. It requires separately granting
 the backend account operator permission. It allocates from the configured range, skipping host listeners, Serve

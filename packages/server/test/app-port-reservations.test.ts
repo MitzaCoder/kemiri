@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { APP_PORT_SETUP_COMMAND, DEFAULT_APP_SETTINGS } from "@kemiri/protocol";
 import { readAppSettings } from "../src/app-addresses.ts";
 import { listenAppForwarder } from "../src/app-forwarders.ts";
-import { appForwarderPort } from "../src/app-port-reservations.ts";
+import { appForwarderPort, validAppPortRange } from "../src/app-port-reservations.ts";
 import { AppPortSetup } from "../src/app-port-setup.ts";
 import { fakeTailscale } from "./fake-tailscale.ts";
 import { createSetup, TestClient } from "./support.ts";
@@ -106,11 +106,41 @@ else if (command === 'serve') {
 	expect(await Bun.file(configPath).json()).toEqual(changed);
 }, 20_000);
 
+// Ask the OS for a free forwarder, then bind the rest of its three-port range
+// and matching HTTPS ports. Even a non-listening TCP connection can occupy a port.
+function reserveTestAppPorts(backendPort: number) {
+	const listen = (port: number) => Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } });
+	for (let attempt = 0; attempt < 50; attempt++) {
+		const occupied = listen(0);
+		const startPort = occupied.port - appForwarderPort(0);
+		const range = { startPort, endPort: startPort + 2 };
+		const probes: ReturnType<typeof listen>[] = [];
+		const releaseProbes = () => { for (const probe of probes.splice(0)) probe.stop(true); };
+		try {
+			if (!validAppPortRange(range, backendPort)) {
+				occupied.stop(true);
+				continue;
+			}
+			for (let port = range.startPort; port <= range.endPort; port++) {
+				probes.push(listen(port));
+				if (port !== startPort) probes.push(listen(appForwarderPort(port)));
+			}
+			cleanups.push(() => occupied.stop(true), releaseProbes);
+			return { range, releaseProbes };
+		} catch (error) {
+			releaseProbes();
+			occupied.stop(true);
+			if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+		}
+	}
+	throw new Error("Could not reserve three free HTTPS and forwarder port pairs for the test");
+}
+
 test("reserved mode picks free forwarders, restores assignments, and shows safe fallbacks without changing Serve", async () => {
 	const fake = fakeTailscale();
 	const upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("Orders") });
 	cleanups.push(() => upstream.stop(true));
-	const setup = await createSetup({ terminals: false, appTailscale: fake.tailscale, appListenerSource: {
+	const setup = await createSetup({ terminals: false, reusePortOnRestart: true, appTailscale: fake.tailscale, appListenerSource: {
 		listeners: async () => [{ address: "127.0.0.1", port: upstream.port!, pids: [] }], cwd: async () => null, workspaces: async () => [],
 	} });
 	const client = await TestClient.open(setup.server);
@@ -122,8 +152,8 @@ test("reserved mode picks free forwarders, restores assignments, and shows safe 
 	const apps = setup.server.manager.apps!;
 	const dataDir = apps.options.store.dataDir;
 	const appPorts = new AppPortSetup(dataDir, setup.server.port, fake.tailscale, async () => new Set([upstream.port!]));
-	const startPort = 48140;
-	const range = { startPort, endPort: startPort + 2 };
+	const { range, releaseProbes } = reserveTestAppPorts(setup.server.port);
+	const { startPort } = range;
 	await client.request({ type: "apps.settings.set", settings: { ...DEFAULT_APP_SETTINGS, policy: "on" } });
 	const publish = (name: string) => apps.publish(projectId, { port: upstream.port!, name, path: "/orders" }, { publisher: {
 		kind: "coordinator", id: "main", threadId: "main", conversationId: 1,
@@ -143,8 +173,9 @@ test("reserved mode picks free forwarders, restores assignments, and shows safe 
 	fake.commands.length = 0;
 	fake.operator.value = false;
 	fake.writeDenied.value = true;
-	const occupied = Bun.listen({ hostname: "127.0.0.1", port: appForwarderPort(startPort), socket: { data() {} } });
-	cleanups.push(() => occupied.stop(true));
+	// The setup uses a fake listener snapshot. Now hand the free ports to the
+	// real forwarders, leaving the first forwarder deliberately occupied.
+	releaseProbes();
 	const second = await publish("Kitchen view");
 	expect(second.url).toBe(`https://${fake.hostname}:${startPort + 1}/orders`);
 	await expect(fetch(`http://127.0.0.1:${appForwarderPort(startPort + 1)}/orders`).then(response => response.text())).resolves.toBe("Orders");
