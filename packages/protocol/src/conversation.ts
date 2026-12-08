@@ -1,5 +1,6 @@
 /** The coordinator conversation: watch views, page the transcript, submit input, abort. */
 import { type Static, Type } from "typebox";
+import { CodeContextAnchorsSchema } from "./code-links.ts";
 import {
 	type ChordOp,
 	ChordOpSchema,
@@ -205,6 +206,7 @@ export const ConversationSubmitRequestSchema = Type.Object({
 	),
 	requestId: Type.String({ minLength: 1, description: "Client-chosen deduplication key, scoped to the conversation." }),
 	content: InputContentSchema,
+	codeAnchors: Type.Optional(CodeContextAnchorsSchema),
 	/** Uploaded via POST /attachments/<projectId>?threadId=…&name=…; scoped to this conversation. */
 	fileIds: Type.Optional(Type.Array(Type.String({ pattern: "^[a-f0-9]{32}$" }), { maxItems: 8 })),
 	whenBusy: Type.Optional(WhenBusySchema),

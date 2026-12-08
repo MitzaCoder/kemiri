@@ -257,6 +257,7 @@ export type ProjectChange = {
 };
 
 export type SubmitOptions = {
+	codeAnchors?: import("@kemiri/protocol").CodeContextAnchor[];
 	/** chat-files-v1: opaque IDs from HTTP uploads to this conversation. */
 	fileIds?: string[];
 	/** The background thread to send to; absent (or "main") for main. */
@@ -907,6 +908,7 @@ export class HarnessClient {
 			requestId,
 			content,
 			...(options.fileIds === undefined ? {} : { fileIds: options.fileIds }),
+			...(options.codeAnchors?.length ? { codeAnchors: options.codeAnchors } : {}),
 			...(options.whenBusy === undefined ? {} : { whenBusy: options.whenBusy }),
 			...(options.workerModel === undefined ? {} : { workerModel: options.workerModel }),
 			...(options.workerThinkingLevel === undefined

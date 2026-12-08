@@ -69,6 +69,23 @@ const changed = (message: ServerMessage, threadId: string, revision: number): bo
 	message.type === "drafts.changed" && message.threadId === threadId && message.draft.revision === revision;
 
 describe("chat drafts", () => {
+ it("stores code chips, pins their text in the model input, and refuses them without the feature", async () => {
+  const { test, client, projectId } = await start();
+  const codeAnchors = [{ path: "src/example.ts", source: { kind: "project" as const }, side: "file" as const, startLine: 2, endLine: 3, quotedText: "one\ntwo" }];
+  expect((await set(client, projectId, "main", content("", { codeAnchors }), 0)).draft?.content?.codeAnchors).toEqual(codeAnchors);
+  await client.request({ type: "projects.configure", projectId, coordinatorModel: { provider: "faux", modelId: "faux-1" } });
+  test.faux.setResponses([fauxAssistantMessage("ok")]);
+  const submitted = await client.request({ type: "conversation.submit", projectId, requestId: "chips", content: "Why?", codeAnchors });
+  expect(submitted.type).toBe("conversation.submit");
+  const page = await client.request({ type: "conversation.page", projectId });
+  expect(page.type).toBe("conversation.page");
+  expect(JSON.stringify(page)).toContain("[code 1] src/example.ts:2-3");
+  expect(JSON.stringify(page)).toContain("codeAnchors");
+  const off = await start({ features: HARNESS_FEATURES.filter(feature => feature !== "code-chips") });
+  expect(await off.client.request({ type: "conversation.submit", projectId: off.projectId, requestId: "chips", content: "Why?", codeAnchors })).toMatchObject({ type: "error", error: { code: "bad_request" } });
+  expect(await off.client.request({ type: "drafts.set", projectId: off.projectId, threadId: "main", content: content("", { codeAnchors }), baseRevision: 0 })).toMatchObject({ type: "error", error: { code: "bad_request" } });
+ }, 30_000);
+
 	it("is a feature, and without it every drafts request is unknown", async () => {
 		const { test } = await start();
 		expect(test.server.features).toContain("chat-drafts");

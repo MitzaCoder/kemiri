@@ -1,4 +1,6 @@
-import type { CodeRoot } from './project-files.ts';
+import { type Static, Type } from 'typebox';
+import type { InputContent } from './common.ts';
+import { CodeRootSchema, type CodeRoot } from './project-files.ts';
 
 /** One-based inclusive lines. A commit suffix is a Git object ID or an unambiguous hex prefix, never a ref expression. */
 export type CodeReference = { path: string; line: number; endLine?: number; commit?: string };
@@ -54,4 +56,66 @@ export function parseCodeHref(href: string): CodeReference | undefined {
 		const path = match[1]!.split('/').map(segment => decodeURIComponent(segment)).join('/');
 		return parseCodeReference(`${path}:${match[3]}${match[4] ? `-${match[4]}` : ''}${match[2] ? `@${match[2]}` : ''}`);
 	} catch { return; }
+}
+
+/** Chat context is a reference to a source, optionally with the exact selected lines. */
+export const CodeContextSourceSchema = Type.Union([
+ CodeRootSchema,
+ Type.Object({ kind: Type.Literal('working'), root: CodeRootSchema }),
+ Type.Object({ kind: Type.Literal('commit'), commit: Type.String({ pattern: '^(?:[a-f0-9]{40}|[a-f0-9]{64})$' }) }),
+ Type.Object({ kind: Type.Literal('part'), taskId: Type.String({ minLength: 1, maxLength: 128 }), partId: Type.String({ minLength: 1, maxLength: 128 }) }),
+ Type.Object({ kind: Type.Literal('pull'), ref: Type.String({ minLength: 1, maxLength: 512 }) }),
+]);
+export const CodeContextAnchorSchema = Type.Object({
+ path: Type.String({ minLength: 1, maxLength: 4096 }),
+ source: CodeContextSourceSchema,
+ side: Type.Optional(Type.Union([Type.Literal('file'), Type.Literal('before'), Type.Literal('after')])),
+ startLine: Type.Optional(Type.Integer({ minimum: 1, maximum: 999_999_999 })),
+ endLine: Type.Optional(Type.Integer({ minimum: 1, maximum: 999_999_999 })),
+ quotedText: Type.Optional(Type.String({ maxLength: 4000 })),
+ contentHash: Type.Optional(Type.String({ pattern: '^(?:[a-f0-9]{40}|[a-f0-9]{64})$' })),
+});
+export type CodeContextAnchor = Static<typeof CodeContextAnchorSchema>;
+export const CodeContextAnchorsSchema = Type.Array(CodeContextAnchorSchema, { maxItems: 8 });
+
+export function codeContextError(anchors: readonly CodeContextAnchor[]): string | undefined {
+ if (anchors.length > 8) return 'At most eight code chips can be sent.';
+ for (const anchor of anchors) {
+  if (!validFilePath(anchor.path) || /[\x00-\x1f\x7f]/.test(anchor.path)) return 'Invalid code chip path.';
+  const { startLine, endLine, quotedText } = anchor;
+  if (startLine === undefined || endLine === undefined) {
+   if (startLine !== endLine || quotedText !== undefined) return 'A file reference cannot include code text.';
+  } else {
+   if (!fileLine(startLine) || !fileLine(endLine) || endLine < startLine) return 'Invalid code chip range.';
+   if (quotedText !== undefined && (endLine - startLine >= 100 || quotedText.length > 4000 || quotedText.split('\n').length !== endLine - startLine + 1)) return 'Invalid code chip quote.';
+  }
+ }
+}
+function codeContextSourceLabel(source: CodeContextAnchor['source']): string {
+ switch (source.kind) {
+  case 'project': return 'project folder · uncommitted edits included';
+  case 'worker': return `worker ${JSON.stringify(source.workerId)} · uncommitted edits included`;
+  case 'thread': return `thread ${JSON.stringify(source.threadId)} · uncommitted edits included`;
+  case 'workspace': return `workspace ${JSON.stringify(source.workspaceId)} · uncommitted edits included`;
+  case 'revision': return `revision ${source.commit}`;
+  case 'commit': return `commit ${source.commit}`;
+  case 'working': return `working changes · ${codeContextSourceLabel(source.root)}`;
+  case 'part': return `task ${JSON.stringify(source.taskId)} · part ${JSON.stringify(source.partId)}`;
+  case 'pull': return `pull request ${JSON.stringify(source.ref)}`;
+ }
+}
+export function formatCodeContext(anchors: readonly CodeContextAnchor[]): string {
+ return anchors.map((anchor, index) => {
+  const { path, source, startLine, endLine, side, quotedText, contentHash } = anchor;
+  const link = startLine === undefined ? path : formatCodeReference({ path, line: startLine, endLine });
+  return [`[code ${index + 1}] ${link}${side ? ` · ${side}` : ''}${startLine === undefined ? ' · whole file' : ''}`,
+   `source: ${codeContextSourceLabel(source)}${contentHash ? ` · file ${contentHash.length === 64 ? 'sha256' : 'hash'} ${contentHash}` : ''}`,
+   ...(quotedText === undefined ? [] : quotedText.split('\n').map(line => `> ${line}`))].join('\n');
+ }).join('\n\n');
+}
+export function withCodeContext(content: InputContent, anchors: readonly CodeContextAnchor[]): InputContent {
+ if (!anchors.length) return content;
+ const prefix = formatCodeContext(anchors) + '\n\n';
+ if (typeof content === 'string') return prefix + content;
+ return [{ type: 'text', text: prefix }, ...content];
 }

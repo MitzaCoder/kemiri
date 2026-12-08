@@ -946,6 +946,136 @@ data class ConversationRecordOwner(
 )
 
 @Serializable
+data class CodeContextAnchor(
+    val `path`: String,
+    val `source`: CodeContextSource,
+    val `side`: String? = null,
+    val `startLine`: Long? = null,
+    val `endLine`: Long? = null,
+    val `quotedText`: String? = null,
+    val `contentHash`: String? = null
+)
+
+@Serializable(with = CodeContextSourceSerializer::class)
+sealed interface CodeContextSource { val `kind`: String }
+
+/** A CodeContextSource variant this build does not know, kept as it came. */
+data class UnknownCodeContextSource(override val raw: JsonObject) : CodeContextSource, UnknownVariant {
+    override val `kind`: String get() = raw["kind"]?.jsonPrimitive?.contentOrNull.orEmpty()
+}
+
+object CodeContextSourceSerializer : UnionSerializer<CodeContextSource>("CodeContextSource", "kind", mapOf(
+    "project" to CodeContextSourceProject.serializer(),
+    "worker" to CodeContextSourceWorker.serializer(),
+    "thread" to CodeContextSourceThread.serializer(),
+    "workspace" to CodeContextSourceWorkspace.serializer(),
+    "revision" to CodeContextSourceRevision.serializer(),
+    "working" to CodeContextSourceWorking.serializer(),
+    "commit" to CodeContextSourceCommit.serializer(),
+    "part" to CodeContextSourcePart.serializer(),
+    "pull" to CodeContextSourcePull.serializer(),
+), { it.`kind` }, ::UnknownCodeContextSource)
+
+@Serializable
+data class CodeContextSourceProject(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "project"
+) : CodeContextSource
+
+@Serializable
+data class CodeContextSourceWorker(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "worker",
+    val `workerId`: String
+) : CodeContextSource
+
+@Serializable
+data class CodeContextSourceThread(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "thread",
+    val `threadId`: String
+) : CodeContextSource
+
+@Serializable
+data class CodeContextSourceWorkspace(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "workspace",
+    val `workspaceId`: String
+) : CodeContextSource
+
+@Serializable
+data class CodeContextSourceRevision(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "revision",
+    val `commit`: String
+) : CodeContextSource
+
+@Serializable
+data class CodeContextSourceWorking(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "working",
+    val `root`: CodeRoot
+) : CodeContextSource
+
+@Serializable(with = CodeRootSerializer::class)
+sealed interface CodeRoot { val `kind`: String }
+
+/** A CodeRoot variant this build does not know, kept as it came. */
+data class UnknownCodeRoot(override val raw: JsonObject) : CodeRoot, UnknownVariant {
+    override val `kind`: String get() = raw["kind"]?.jsonPrimitive?.contentOrNull.orEmpty()
+}
+
+object CodeRootSerializer : UnionSerializer<CodeRoot>("CodeRoot", "kind", mapOf(
+    "project" to CodeRootProject.serializer(),
+    "worker" to CodeRootWorker.serializer(),
+    "thread" to CodeRootThread.serializer(),
+    "workspace" to CodeRootWorkspace.serializer(),
+    "revision" to CodeRootRevision.serializer(),
+), { it.`kind` }, ::UnknownCodeRoot)
+
+@Serializable
+data class CodeRootProject(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "project"
+) : CodeRoot
+
+@Serializable
+data class CodeRootWorker(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "worker",
+    val `workerId`: String
+) : CodeRoot
+
+@Serializable
+data class CodeRootThread(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "thread",
+    val `threadId`: String
+) : CodeRoot
+
+@Serializable
+data class CodeRootWorkspace(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "workspace",
+    val `workspaceId`: String
+) : CodeRoot
+
+@Serializable
+data class CodeRootRevision(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "revision",
+    val `commit`: String
+) : CodeRoot
+
+@Serializable
+data class CodeContextSourceCommit(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "commit",
+    val `commit`: String
+) : CodeContextSource
+
+@Serializable
+data class CodeContextSourcePart(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "part",
+    val `taskId`: String,
+    val `partId`: String
+) : CodeContextSource
+
+@Serializable
+data class CodeContextSourcePull(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "pull",
+    val `ref`: String
+) : CodeContextSource
+
+@Serializable
 data class CacheWarmStretch(
     val `id`: String,
     val `anchorEntryId`: Long,
@@ -1646,6 +1776,7 @@ data class ConversationSubmitRequest(
     val `threadId`: String? = null,
     val `requestId`: String,
     val `content`: JsonElement,
+    val `codeAnchors`: List<CodeContextAnchor>? = null,
     val `fileIds`: List<String>? = null,
     val `whenBusy`: String? = null,
     val `workerModel`: ModelRef? = null,
@@ -2669,6 +2800,7 @@ data class DraftAttachment(
 @Serializable
 data class DraftContent(
     val `text`: String,
+    val `codeAnchors`: List<CodeContextAnchor>? = null,
     val `taskId`: String? = null,
     val `quotes`: List<String>,
     val `attachments`: List<DraftAttachment>? = null
@@ -5267,51 +5399,6 @@ data class CodeSource(
     val `landedOnMain`: Boolean? = null,
     val `lastUsedAt`: String? = null
 )
-
-@Serializable(with = CodeRootSerializer::class)
-sealed interface CodeRoot { val `kind`: String }
-
-/** A CodeRoot variant this build does not know, kept as it came. */
-data class UnknownCodeRoot(override val raw: JsonObject) : CodeRoot, UnknownVariant {
-    override val `kind`: String get() = raw["kind"]?.jsonPrimitive?.contentOrNull.orEmpty()
-}
-
-object CodeRootSerializer : UnionSerializer<CodeRoot>("CodeRoot", "kind", mapOf(
-    "project" to CodeRootProject.serializer(),
-    "worker" to CodeRootWorker.serializer(),
-    "thread" to CodeRootThread.serializer(),
-    "workspace" to CodeRootWorkspace.serializer(),
-    "revision" to CodeRootRevision.serializer(),
-), { it.`kind` }, ::UnknownCodeRoot)
-
-@Serializable
-data class CodeRootProject(
-    @kotlinx.serialization.EncodeDefault override val `kind`: String = "project"
-) : CodeRoot
-
-@Serializable
-data class CodeRootWorker(
-    @kotlinx.serialization.EncodeDefault override val `kind`: String = "worker",
-    val `workerId`: String
-) : CodeRoot
-
-@Serializable
-data class CodeRootThread(
-    @kotlinx.serialization.EncodeDefault override val `kind`: String = "thread",
-    val `threadId`: String
-) : CodeRoot
-
-@Serializable
-data class CodeRootWorkspace(
-    @kotlinx.serialization.EncodeDefault override val `kind`: String = "workspace",
-    val `workspaceId`: String
-) : CodeRoot
-
-@Serializable
-data class CodeRootRevision(
-    @kotlinx.serialization.EncodeDefault override val `kind`: String = "revision",
-    val `commit`: String
-) : CodeRoot
 
 @Serializable
 data class CodeSourcesListRequest(

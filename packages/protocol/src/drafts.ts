@@ -7,6 +7,7 @@
  * uploaded once with `drafts.attachment.put`, never inline.
  */
 import { type Static, Type } from "typebox";
+import { CodeContextAnchorsSchema, codeContextError } from "./code-links.ts";
 import { ProjectIdSchema, RequestIdSchema } from "./common.ts";
 import { INPUT_IMAGE_MAX_BYTES, INPUT_IMAGE_MIME_TYPES, INPUT_MAX_IMAGES } from "./images.ts";
 
@@ -39,6 +40,7 @@ export type DraftAttachment = Static<typeof DraftAttachmentSchema>;
 /** Everything a composer holds before sending. Empty (no text, task, quotes or attachments) is never stored. */
 export const DraftContentSchema = Type.Object({
 	text: Type.String({ maxLength: DRAFT_TEXT_MAX_CHARS }),
+	codeAnchors: Type.Optional(CodeContextAnchorsSchema),
 	taskId: Type.Optional(Type.String({ minLength: 1, description: "The board task the message is about." })),
 	quotes: Type.Array(Type.String({ maxLength: DRAFT_QUOTE_MAX_CHARS }), { maxItems: DRAFT_MAX_QUOTES }),
 	attachments: Type.Optional(Type.Array(DraftAttachmentSchema, { maxItems: DRAFT_MAX_ATTACHMENTS })),
@@ -172,6 +174,7 @@ export function isEmptyDraftContent(content: DraftContent): boolean {
 		content.text.trim().length === 0 &&
 		content.taskId === undefined &&
 		content.quotes.length === 0 &&
+		(content.codeAnchors?.length ?? 0) === 0 &&
 		(content.attachments === undefined || content.attachments.length === 0)
 	);
 }
@@ -179,6 +182,7 @@ export function isEmptyDraftContent(content: DraftContent): boolean {
 /** Same text, task, quotes and attachments (a missing attachment list is an empty one); the `mimeType`/`name` of a ref does not count. */
 export function sameDraftContent(left: DraftContent | null, right: DraftContent | null): boolean {
 	if (left === null || right === null) return left === right;
+	if (JSON.stringify(left.codeAnchors ?? []) !== JSON.stringify(right.codeAnchors ?? [])) return false;
 	if (left.text !== right.text || left.taskId !== right.taskId) return false;
 	if (left.quotes.length !== right.quotes.length || left.quotes.some((quote, index) => quote !== right.quotes[index])) return false;
 	const leftFiles = left.attachments ?? [];
@@ -188,6 +192,8 @@ export function sameDraftContent(left: DraftContent | null, right: DraftContent 
 
 /** Why a draft is over the caps (the one `drafts.set` refuses with), or undefined. Clients check before writing. */
 export function draftLimitError(content: DraftContent): string | undefined {
+	const anchorError = codeContextError(content.codeAnchors ?? []);
+	if (anchorError) return anchorError;
 	if (content.text.length > DRAFT_TEXT_MAX_CHARS) return `A draft's text is at most ${DRAFT_TEXT_MAX_CHARS} characters`;
 	if (content.quotes.length > DRAFT_MAX_QUOTES) return `A draft holds at most ${DRAFT_MAX_QUOTES} quotes`;
 	if (content.quotes.some((quote) => quote.length > DRAFT_QUOTE_MAX_CHARS)) {

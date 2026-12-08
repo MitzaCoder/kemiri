@@ -25,3 +25,15 @@ test('artifact links decode a relative path and never accept other schemes or pr
 	expect(parseCodeHref('kemiri:code/docs/recipe%20notes.md?at=deadbeef#L2-L5')).toEqual({ path: 'docs/recipe notes.md', line: 2, endLine: 5, commit: 'deadbeef' });
 	for (const href of ['kemiri:code/%2e%2e/src/a.ts#L1', 'kemiri:code/C%3A/a.ts#L1', 'kemiri:code/src/.git/config#L1', 'kemiri:code/src/a.ts?project=other#L1', 'kemiri:code/src/a.ts#L3-L1', 'kemiri:code/%zz#L1', 'https://example.test/src/a.ts#L1']) expect(parseCodeHref(href)).toBeUndefined();
 });
+
+import { codeContextError, formatCodeContext, withCodeContext } from './code-links.ts';
+test('pins the exact explicit code context before the question without reading files', () => {
+ const anchors = [{path:'src/example.ts',source:{kind:'project' as const},side:'file' as const,startLine:2,endLine:3,quotedText:'one\ntwo'}, {path:'src/other.ts',source:{kind:'revision' as const,commit:'a'.repeat(40)}}];
+ const block = '[code 1] src/example.ts:2-3 · file\nsource: project folder · uncommitted edits included\n> one\n> two\n\n[code 2] src/other.ts · whole file\nsource: revision ' + 'a'.repeat(40);
+ expect(formatCodeContext(anchors)).toBe(block);
+ expect(withCodeContext('Why?',anchors)).toBe(block+'\n\nWhy?');
+ expect(codeContextError(anchors)).toBeUndefined();
+ expect(codeContextError([{...anchors[0]!,path:'../outside.ts'}])).toBeDefined();
+ expect(codeContextError([{...anchors[0]!,endLine:4}])).toBeDefined();
+ expect(codeContextError([{path:'secret.ts',source:{kind:'project'},quotedText:'not a reference'}])).toBeDefined();
+});

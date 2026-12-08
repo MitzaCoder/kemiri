@@ -58,6 +58,8 @@ import {
 	TERMINAL_FRAME,
 	TERMINAL_MAX_INPUT_BYTES,
 	draftThreadId,
+	codeContextError,
+	withCodeContext,
 	inputImagesError,
 	splitFileMessage,
 	decodeTerminalFrame,
@@ -1715,6 +1717,10 @@ export class ClientConnection {
 				}
 				case "conversation.submit": {
 					const receivedAt = this.#drafts?.now() ?? 0;
+					const codeAnchors = request.codeAnchors ?? [];
+					if (codeAnchors.length && !this.#features.includes("code-chips")) throw new ServerError("bad_request", "Code chips are not enabled.");
+					const codeError = codeContextError(codeAnchors);
+					if (codeError) throw new ServerError("bad_request", codeError);
 					const imagesError = inputImagesError(request.content);
 					if (imagesError !== undefined) throw new ServerError("bad_request", imagesError);
 					const project = await this.#manager.requireProject(request.projectId);
@@ -1775,7 +1781,8 @@ export class ClientConnection {
 									requestId: request.requestId,
 								});
 					const feedback = recorded?.feedback;
-					const referenced = taskId === undefined ? content : withTaskReference(content, taskId, feedback?.id);
+					const pinned = withCodeContext(content, codeAnchors);
+					const referenced = taskId === undefined ? pinned : withTaskReference(pinned, taskId, feedback?.id);
 					const questionChecks = recorded?.questionChecks ?? [];
 					const coordinatorContent = questionChecks.length ? [
 						...(typeof referenced === "string" ? [{ type: "text" as const, text: referenced }] : referenced),
@@ -1790,7 +1797,7 @@ export class ClientConnection {
 					const submission = await runtime.threads.submitOwner(conversation,
 						{
 							type: "input",
-							entry: { kind: OWNER_CHAT_ENTRY, ...(runtime.board.answers ? { data: { ownerQuestion: describeContent(ownerContent).text, ...(taskId === undefined ? {} : { taskId }), ...(feedback ? { feedbackId: feedback.id } : {}) } } : {}) },
+							entry: { kind: OWNER_CHAT_ENTRY, ...(runtime.board.answers || codeAnchors.length ? { data: { ownerQuestion: describeContent(ownerContent).text, ...(taskId === undefined ? {} : { taskId }), ...(feedback ? { feedbackId: feedback.id } : {}), ...(codeAnchors.length ? { codeAnchors } : {}) } } : {}) },
 							content: coordinatorContent,
 							requestId: request.requestId,
 							...(request.whenBusy === undefined ? {} : { whenBusy: request.whenBusy }),
@@ -1987,6 +1994,7 @@ export class ClientConnection {
 					return;
 				}
 				case "drafts.set": {
+					if (request.content?.codeAnchors?.length && !this.#features.includes("code-chips")) throw new ServerError("bad_request", "Code chips are not enabled.");
 					const drafts = this.#drafts;
 					if (drafts === undefined) return this.#unknownRequest(request);
 					await this.#manager.requireProject(request.projectId);

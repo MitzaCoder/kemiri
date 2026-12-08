@@ -9439,3 +9439,8 @@ project mutes still use `mutedProjects`, and Android omits new mute fields on ba
 ## Goal
 
 - Replace pi eventually.
+
+Code chips (`code-chips`) attach up to eight explicit source anchors to chat drafts and submitted messages.
+A whole-file anchor contains no text; a range may carry at most 100 lines and 4,000 characters of exact quote.
+The server checks path and range syntax, pins the formatted code context before the message, and retains the anchors
+in the owner-chat entry data. No file is read and no tool permissions change when a chip is sent.
