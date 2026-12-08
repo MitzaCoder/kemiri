@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import type { BackendConnection } from '#lib/harness.svelte.js';
@@ -10,9 +11,9 @@
 	import { taskFromUrl } from '#lib/tasks.js';
 	import { taskReviewScope, taskReviewSupported } from '#lib/code/task-code-review.js';
 	import { openWorkingChanges } from '#lib/code/working-changes-navigation.js';
-	let { backend, projectId, projectName, repository, board, navigation, threadId, workers = [], threads = [] }: {
+	let { backend, projectId, projectName, repository, board, navigation, threadId, workers = [], threads = [], chatButton, chatDockOpen = false }: {
 		backend: BackendConnection; projectId: string; projectName: string; repository?: boolean; board?: ProjectBoard;
-		navigation: FilesNavigation; threadId?: string; workers?: readonly WorkerSummary[]; threads?: readonly ThreadSummary[];
+		navigation: FilesNavigation; threadId?: string; workers?: readonly WorkerSummary[]; threads?: readonly ThreadSummary[]; chatButton?: Snippet; chatDockOpen?: boolean;
 	} = $props();
 	const source = $derived(changesFromUrl(page.url));
 	const pullRef = $derived(backend.features?.includes("pull-diffs") ? page.url.searchParams.get("pullReview") ?? page.url.searchParams.get("pull") : null);
@@ -37,7 +38,7 @@
 {#if pullRef && !filesShown}
 	{#await import('./ProjectChanges.svelte') then { default: ProjectChanges }}
 		{#key `${backend.id}:${projectId}:${pullRef}`}
-			<ProjectChanges backendId={backend.id} client={backend.client} {projectId} source={{kind:'pull',ref:pullRef}} agentNotesSupported={backend.features?.includes("pull-review-notes")} pullSubmit={backend.features?.includes("pull-review-submit")} backendName={backend.name} onclose={()=>{const url=new URL(page.url.href);url.searchParams.delete('pull');url.searchParams.delete('pullReview');void goto(url.pathname+url.search+url.hash,{replace:true,reset:false,persistState:true,state:page.state});}}/>
+			<ProjectChanges {chatDockOpen} backendId={backend.id} client={backend.client} {projectId} source={{kind:'pull',ref:pullRef}} agentNotesSupported={backend.features?.includes("pull-review-notes")} pullSubmit={backend.features?.includes("pull-review-submit")} backendName={backend.name} onclose={()=>{const url=new URL(page.url.href);url.searchParams.delete('pull');url.searchParams.delete('pullReview');void goto(url.pathname+url.search+url.hash,{replace:true,reset:false,persistState:true,state:page.state});}}/>
 		{/key}
 	{/await}
 {:else if start && !filesShown}
@@ -50,14 +51,14 @@
 	{#if available && sharedReview && source.kind === 'task' && scope}
 		{#await import('./TaskChangesReview.svelte') then { default: TaskChangesReview }}
 			{#key `${backend.id}:${projectId}:${JSON.stringify(scope)}`}
-				<TaskChangesReview backendId={backend.id} client={backend.client} {projectId} {scope} {board} onclose={close} onstart={openStart} onselecttask={selectTask}
+				<TaskChangesReview {chatButton} {chatDockOpen} backendId={backend.id} client={backend.client} {projectId} {scope} {board} onclose={close} onstart={openStart} onselecttask={selectTask}
 					onfiles={navigation.available() ? () => void navigation.open() : undefined} />
 			{/key}
 		{:catch}<div class="fixed inset-x-0 top-0 z-[60] bg-(--chat-surface) p-4" role="alert">Could not load task review. <button class="underline" onclick={close}>Close</button></div>{/await}
 	{:else if available}
 		{#await import('./ProjectChanges.svelte') then { default: ProjectChanges }}
 			{#key `${backend.id}:${projectId}:${changeSourceKey(source)}`}
-				<ProjectChanges backendId={backend.id} client={backend.client} {projectId} repository={working?.kind === 'project' || !working ? repository : undefined} {source} {rootName}
+				<ProjectChanges {chatDockOpen} backendId={backend.id} client={backend.client} {projectId} repository={working?.kind === 'project' || !working ? repository : undefined} {source} {rootName}
 					taskId={taskFromUrl(page.url) ?? undefined} sourceThreadId={working?.kind === 'thread' ? working.threadId : threadId}
 					taskTitle={source.kind === 'task' ? board?.task(source.taskId)?.title : undefined} onclose={close}
 					onfiles={navigation.available() ? () => void navigation.open('', undefined, false, working) : undefined} />

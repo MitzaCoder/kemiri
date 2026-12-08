@@ -4074,6 +4074,28 @@ or invalid UTF-8 gives a binary marker and MIME guess. Oversized reads return a 
 names require explicit `reveal: true`, even when a benign link name points to one. This is a display safeguard, not
 an authorization boundary. The requests do not write files or serve downloads.
 
+### Web code and chat layout (T588)
+
+Files, Changes (including the task index and reviews) and pull request diffs are lazy inline code surfaces,
+not focus-trapping dialogs over the conversation. The code layout fills the viewport but the same mounted
+`ProjectChat` transcript and composer occupy the dock; collapsed chat is hidden rather than recreated.
+Draft sync, transcript paging, live runs, stop and sending use the existing conversation state. Task review
+URLs select the task's coordinator in `ProjectChats` and attach the selected task to the ordinary composer.
+Closing the code URL restores the route's chat or worker transcript. A worker's code URL uses the parent
+conversation while reading code. Task details and the project sidebar yield to code mode, and the existing
+review tray, Quote and private pull reader remain separate. No new server requests or code context are sent.
+
+Desktop starts open at 1280 px and remembers the dock choice and 320–560 px width locally (at most 40% on
+wide windows). Narrow desktops overlay the dock. Split diffs keep their preference but render unified when
+an open dock leaves less than 720 px for the diff. The phone uses a peek bar, half-height and full-height
+sheet; the review footer has its own chat button next to the verdict controls. Focusing the message field
+hides the transcript and banners and uses the visual viewport to stay above the keyboard. A tap or vertical
+swipe changes sheet height. Alt+M opens and focuses chat; Escape returns focus to code before leaving it.
+Alt+N, Alt+J, Alt+digit and the code shortcuts retain their existing meanings. The pill/bar displays one
+status in priority order: attention, failure, work, then the latest reply, without opening the dock on updates.
+Alert popups render above code and use the global alert host while the chat banner is hidden. A code URL
+is not treated as the already-visible conversation for popup suppression. Device mute settings still apply.
+
 ### Web Files view
 
 The project conversation header opens Files when the backend advertises `project-files`. The code surface can
@@ -8947,7 +8969,7 @@ backlog gives one silent summary per backend instead. A hidden tab records new e
 
 The web policy defaults to `needs-me` (urgent and important). `everything` adds info, `urgent` keeps only urgent,
 and `off` disables pop-ups. Inbox-level events, compaction failures and maintenance failures never pop up. An alert
-for the coordinator chat or task on screen is suppressed within that backend and project. An alert from another
+for the coordinator chat or task on screen is suppressed within that backend and project, except while reading code. An alert from another
 coordinator in the same project can pop up, but silently. The fourth eligible live alert from one project within
 five seconds merges that burst into a count. A matching tag replaces the old card, and a resolution closes it.
 

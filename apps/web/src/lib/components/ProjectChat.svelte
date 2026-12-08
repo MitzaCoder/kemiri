@@ -27,7 +27,7 @@
 	import LandingTurn from './LandingTurn.svelte';
 	import { landingTurnPresentation, provideLandingTurn } from '#lib/landing-turn.js';
 	import CoordinatorManager from './CoordinatorManager.svelte';
-	import { coordinatorBadges, coordinatorHref, coordinatorOfThread, coordinatorRoster, coordinatorShortcut, coordinatorStorageKey, readCoordinatorPreference, saveCoordinatorPreference, scopedQuestions, scopedTasks } from '#lib/coordinators.js';
+	import { coordinatorBadges, coordinatorHref, coordinatorOfThread, coordinatorRoster, coordinatorShortcut, coordinatorStorageKey, readCoordinatorPreference, saveCoordinatorPreference, scopedQuestions, scopedTasks, taskCoordinator } from '#lib/coordinators.js';
 	import { provideCoordinatorTaskView } from '#lib/coordinator-task-view.js';
 	import type { ThreadSummary, ThreadsUpdateRequest } from '@kemiri/protocol';
 	import FolderIcon from '@lucide/svelte/icons/folder';
@@ -108,12 +108,21 @@
 	import { projectMuteMenuState } from '#lib/alert-quiet.js';
 	import { notifications } from '#lib/notifications.svelte.js';
 	import { taskFromUrl, withTask } from '#lib/tasks.js';
+	import { codeViewOpen, codeTaskId, dockWidth, codeChatStatus, chatShortcut } from '#lib/code/code-chat.js';
+	import { changesFromUrl } from '#lib/code/project-changes.js';
+	import { fileFromUrl } from '#lib/code/file-location.js';
+	import { taskReviewSupported } from '#lib/code/task-code-review.js';
+	import { questionNeedsAnswer } from '#lib/question-clarify.js';
+	import { taskSheetViewport } from '#lib/task-sheet-viewport.js';
+	import MessageSquareIcon from '@lucide/svelte/icons/message-square';
+	import ChevronUpIcon from '@lucide/svelte/icons/chevron-up';
+	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import { connectionView } from '#lib/connection.js';
 	import { headerHasRoomForApps, headerLayout, visibleHeaderActions } from '#lib/chat/header.js';
 	import { memoryExtractionFor, type MemoryExtraction } from '#lib/memory.js';
 	import { elapsedFor } from '#lib/relative-time.js';
 	import { CHAT_COLUMN_CLASS } from '#lib/chat/layout.js';
-	import { buildTranscript, liveState } from '#lib/transcript.js';
+	import { buildTranscript, liveState, turnText } from '#lib/transcript.js';
 	import { inputContent, type HeldImage } from '#lib/chat/images.js';
 	import { WaitingMessages } from '#lib/waiting.svelte.js';
 	import { withWaiting } from '#lib/waiting.js';
@@ -187,18 +196,18 @@
 	let chatBannerHost = $state<HTMLElement>();
 	$effect(() => {
 		const host = chatBannerHost;
-		if (!shown || !host) return;
+		if (!shown || !host || inCode) return;
 		alerts.chatBannerHost = host;
 		return () => { if (alerts.chatBannerHost === host) alerts.chatBannerHost = undefined; };
 	});
 	const composerOwner = {};
 	$effect(() => {
 		if (!shown) return;
-		alerts.setComposerHeight(composerOwner, composerHeight);
+		alerts.setComposerHeight(composerOwner, inCode && !dockOpen ? 96 : composerHeight);
 		return () => alerts.clearComposerHeight(composerOwner);
 	});
 
-	let composer = $state<{ focus(): void; addQuote(quote: string): void; restore(text: string, taskId?: string, images?: HeldImage[], files?: ChatFile[]): void } | undefined>(undefined);
+	let composer = $state<{ attachTask(id: string): void; focus(): void; addQuote(quote: string): void; restore(text: string, taskId?: string, images?: HeldImage[], files?: ChatFile[]): void } | undefined>(undefined);
 	setContext<() => DiscussionChat | undefined>(DISCUSSION_CHAT, () => isThread ? undefined : {
 		backend, projectId,
 		relevant(taskId, at) {
@@ -480,6 +489,101 @@
 				: threadActivityLine(thread, board?.board?.questions ?? [], now)
 			: runningTool === null ? undefined : `Running ${runningTool.name}${elapsedFor(runningTool.startedAt, now) ? ` \u00b7 ${elapsedFor(runningTool.startedAt, now)}` : ''}`
 	);
+
+	// One chat column stays mounted. Code changes its layout, never its draft or subscriptions.
+	const inCode = $derived(shown && codeViewOpen(page.url, backend.features));
+	const codeTask = $derived(inCode ? codeTaskId(page.url) : undefined);
+	const codeTaskOwnedHere = $derived(!!codeTask && board?.tasks.some(task => task.id === codeTask && taskCoordinator(task) === (threadId ?? 'main')) === true);
+	const phoneDock = new MediaQuery('(max-width: 640px)');
+	const reviewFooter = $derived(phoneDock.current && !fileFromUrl(page.url) && changesFromUrl(page.url)?.kind === 'task' && taskReviewSupported(backend.features));
+	let viewportWidth = $state(0);
+	let desktopDockOpen = $state(false);
+	let sheetHeight = $state<'peek' | 'half' | 'full'>('peek');
+	let preferredDockWidth = $state(380);
+	const chatDockWidth = $derived(dockWidth(preferredDockWidth, viewportWidth));
+	const dockOpen = $derived(phoneDock.current ? sheetHeight !== 'peek' : desktopDockOpen);
+	let chatColumn = $state<HTMLElement>();
+	let codeColumn = $state<HTMLElement>();
+	let codeFocus: HTMLElement | undefined;
+	let latestSeenReply = $state('');
+	const latestReply = $derived(items.findLast(item => item.kind === 'turn' && turnText(item.parts).trim()));
+	const replyText = $derived(latestReply?.kind === 'turn' ? turnText(latestReply.parts) : undefined);
+	const recipient = $derived(isThread ? thread?.title ?? threadId ?? 'Chat' : viewingCoordinator?.title ?? 'General');
+	const dockNeedsYou = $derived((coordinatorChat ? scopedQuestions(board?.board?.questions ?? [], threadList, coordinatorId) : (board?.board?.questions ?? []).filter(question => (question.threadId ?? 'main') === (threadId ?? 'main'))).some(questionNeedsAnswer));
+	const dockStatus = $derived(codeChatStatus({ needsYou: dockNeedsYou, error: !!(sendError || live?.runFailure || backend.lastError), busy, tool: runningToolLabel, reply: replyText, unread: !!latestReply && latestSeenReply !== latestReply.key }));
+	$effect(() => {
+		if (!inCode) return;
+		// Opening a phone view always starts at peek. Desktop remembers its last choice.
+		untrack(() => {
+			sheetHeight = 'peek';
+			try {
+				const saved = localStorage.getItem('kemiri.code-chat-open');
+				desktopDockOpen = saved === null ? window.innerWidth >= 1280 : saved === 'true';
+				const width = Number(localStorage.getItem('kemiri.code-chat-width'));
+				if (width > 0) preferredDockWidth = width;
+			} catch { desktopDockOpen = window.innerWidth >= 1280; }
+		});
+	});
+	$effect(() => {
+		if (shown && (!inCode || dockOpen) && latestReply) latestSeenReply = latestReply.key;
+	});
+	$effect(() => {
+		const task = codeTask;
+		const field = composer;
+		if (task && field && codeTaskOwnedHere) untrack(() => field.attachTask(task));
+	});
+	function setDockOpen(open: boolean) {
+		if (phoneDock.current) sheetHeight = open ? 'half' : 'peek';
+		else {
+			desktopDockOpen = open;
+			try { localStorage.setItem('kemiri.code-chat-open', String(open)); } catch { /* optional storage */ }
+		}
+		if (!open) returnToCode();
+	}
+	function returnToCode() {
+		if (codeFocus?.isConnected) codeFocus.focus();
+		else codeColumn?.querySelector<HTMLElement>('[aria-label="Close files"], [aria-label="Close changes"]')?.focus();
+	}
+	function dockKeys(event: KeyboardEvent) {
+		if (!inCode || event.defaultPrevented || document.querySelector('[data-state="open"][role="dialog"]')) return;
+		const inChat = chatColumn?.contains(document.activeElement);
+		if (chatShortcut(event)) {
+			event.preventDefault(); event.stopPropagation();
+			if (inChat && dockOpen && document.activeElement?.matches('textarea')) returnToCode();
+			else { setDockOpen(true); void afterRender().then(() => composer?.focus()); }
+		} else if (event.key === 'Escape' && inChat && dockOpen) {
+			event.preventDefault(); event.stopPropagation(); returnToCode();
+			if (phoneDock.current) sheetHeight = 'peek';
+		}
+	}
+	let dragStart: { x: number; width: number } | undefined;
+	function resizeDock(value: number) {
+		preferredDockWidth = dockWidth(value, viewportWidth);
+		try { localStorage.setItem('kemiri.code-chat-width', String(preferredDockWidth)); } catch { /* optional storage */ }
+	}
+	let swipeStart: number | undefined;
+	let swiped = false;
+	function swipeEnd(event: PointerEvent) {
+		if (swipeStart === undefined) return;
+		const delta = event.clientY - swipeStart; swipeStart = undefined;
+		if (!phoneDock.current || Math.abs(delta) < 35) return;
+		swiped = true;
+		if (delta < 0) sheetHeight = sheetHeight === 'peek' ? 'half' : 'full';
+		else if (sheetHeight === 'full') sheetHeight = 'half';
+		else setDockOpen(false);
+	}
+	function tapSheet() {
+		if (swiped) { swiped = false; return; }
+		if (phoneDock.current && sheetHeight === 'half') sheetHeight = 'full';
+		else setDockOpen(!dockOpen);
+	}
+	function codeViewport(element: HTMLElement) {
+		$effect(() => {
+			if (!inCode || !phoneDock.current) return;
+			const view = taskSheetViewport(element);
+			return () => { view.destroy(); element.style.height = ''; element.style.top = ''; };
+		});
+	}
 
 	function errorText(error: unknown): string {
 		return error instanceof Error ? error.message : String(error);
@@ -1072,8 +1176,44 @@
 		{workingJobs} onselect={selectSidebar} />
 {/snippet}
 
-<div class="flex h-full w-full overflow-hidden" bind:this={chatRoot}>
-	<div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" inert={sidebarOpen && sidebarExpanded && dockedSidebar.current}>
+{#snippet reviewChatButton()}
+	{#if !dockOpen && (waitingForUser || sendError || live?.runFailure || busy || (latestReply && latestSeenReply !== latestReply.key))}
+		<div class="review-chat-status truncate" title={dockStatus}>{recipient} · {dockStatus}</div>
+	{/if}
+	<button class="review-chat-button" aria-label={`Open chat with ${recipient}`} aria-expanded={dockOpen} onclick={() => setDockOpen(!dockOpen)}><MessageSquareIcon size={16}/> Chat</button>
+{/snippet}
+{#snippet dockButton()}
+	<button class="code-chat-pill" aria-label={`Open chat with ${recipient}`} aria-expanded={dockOpen} aria-keyshortcuts="Alt+M"
+		onpointerdown={event => { swipeStart = event.clientY; swiped = false; event.currentTarget.setPointerCapture(event.pointerId); }} onpointerup={swipeEnd} onpointercancel={() => { swipeStart = undefined; }} onclick={tapSheet}>
+		<MessageSquareIcon size={16}/><span class="min-w-0 truncate font-semibold">{recipient}</span><span class="min-w-0 flex-1 truncate">· {dockStatus}</span><ChevronUpIcon size={16}/>
+	</button>
+{/snippet}
+<svelte:window bind:innerWidth={viewportWidth} onkeydowncapture={event => { if (chatShortcut(event)) dockKeys(event); }} onkeydown={event => { if (!chatShortcut(event)) dockKeys(event); coordinatorKeys(event); }}/>
+<div class="flex h-full w-full overflow-hidden" class:code-chat-layout={inCode} class:phone-sheet-full={inCode && phoneDock.current && sheetHeight === 'full'} style:--code-chat-width={`${chatDockWidth}px`} bind:this={chatRoot} use:codeViewport>
+	{#if inCode}
+		<div class="code-chat-code" bind:this={codeColumn} onfocusin={event => { if (event.target instanceof HTMLElement) codeFocus = event.target; }}>
+
+	<FilesHost {backend} {projectId} projectName={project?.name ?? 'Project'} navigation={filesNavigation} repository={project?.repository} workers={workerList} threads={threadList} tasks={board?.tasks ?? []} {threadId} onquote={backend.supports('conversation') ? quote : undefined} />
+
+<ChangesHost chatDockOpen={dockOpen} chatButton={reviewFooter ? reviewChatButton : undefined} {backend} {projectId} projectName={project?.name ?? 'Project'} repository={project?.repository} {board} navigation={filesNavigation} {threadId} workers={workerList} threads={threadList} />
+		</div>
+		{#if !dockOpen && !reviewFooter}{@render dockButton()}{/if}
+		{#if dockOpen && !phoneDock.current}
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+			<div class="code-chat-resizer" role="separator" aria-label="Resize chat" aria-orientation="vertical" aria-valuemin={320} aria-valuemax={dockWidth(560, viewportWidth)} aria-valuenow={chatDockWidth} tabindex="0"
+				onpointerdown={event => { if (event.button !== 0) return; dragStart = { x: event.clientX, width: chatDockWidth }; event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); }}
+				onpointermove={event => { if (dragStart) resizeDock(dragStart.width + dragStart.x - event.clientX); }} onpointerup={() => dragStart = undefined} onlostpointercapture={() => dragStart = undefined}
+				onkeydown={event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); resizeDock(chatDockWidth + (event.key === 'ArrowLeft' ? 16 : -16)); } }}></div>
+		{/if}
+	{/if}
+	<div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" class:code-chat-column={inCode} class:code-chat-collapsed={inCode && !dockOpen} bind:this={chatColumn} inert={inCode ? !dockOpen : sidebarOpen && sidebarExpanded && dockedSidebar.current}>
+		{#if inCode}
+			<header class="code-chat-header">
+				<button class="code-chat-handle" onclick={tapSheet} onpointerdown={event => { swipeStart = event.clientY; swiped = false; event.currentTarget.setPointerCapture(event.pointerId); }} onpointerup={swipeEnd} onpointercancel={() => swipeStart = undefined} aria-label={phoneDock.current && sheetHeight === 'half' ? 'Expand chat' : 'Collapse chat'}><MessageSquareIcon size={16}/> <span class="truncate">Chat · {recipient}</span>{#if phoneDock.current && sheetHeight === 'half'}<ChevronUpIcon size={16}/>{:else}<ChevronDownIcon size={16}/>{/if}</button>
+				{#if phoneDock.current}<button class="code-chat-close" aria-label="Collapse chat" onclick={() => setDockOpen(false)}><ChevronDownIcon size={16}/></button>{/if}
+			</header>
+		{/if}
+		<div class={inCode ? "hidden" : "contents"}>
 			<header class="project-topbar relative z-10" aria-label="Project chat">
 				<div class="flex h-full min-w-0 flex-1 items-center gap-1" bind:this={headerRow}>
 					<ProjectsMenuButton />
@@ -1176,6 +1316,8 @@
 					parentTitle={supportsCoordinators ? viewingCoordinator?.title ?? 'General' : undefined} scheduleName={thread.scheduleId ? scheduleTitle(thread.scheduleId) : undefined} />
 			{/if}
 
+		</div>
+		<div class="chat-transcript flex min-h-0 flex-1 flex-col overflow-hidden">
 				{#key session}
 				<TranscriptColumn
 					bind:this={transcript}
@@ -1208,9 +1350,10 @@
 					waitingTarget={isThread ? 'thread' : 'coordinator'}
 				/>
 				{/key}
+		</div>
 
 				<div class="{CHAT_COLUMN_CLASS} shrink-0 px-2 pb-[max(env(safe-area-inset-bottom),0.5rem)] sm:px-4 sm:pb-4" bind:clientHeight={composerHeight}>
-					<div class="mb-2 flex flex-col gap-2">
+					<div class="chat-composer-banners mb-2 flex flex-col gap-2">
 						<UsagePauseBanner {backend} onreopenquestion={(id) => { sidebarOpen = false; questionPin?.openQuestion(id); }} />
 						{#if backend.supports('server-status')}
 							<DeployBanner
@@ -1319,7 +1462,7 @@
 							workerPickerDisabled={isThread ? !canPickModel || savingThreadModelSettings : workers?.loaded !== true}
 							tasks={taskChoices}
 							busy={busy || aborting}
-							disabled={!canSend || savingThreadModelSettings}
+							disabled={!canSend || savingThreadModelSettings || (inCode && !!codeTask && !codeTaskOwnedHere)}
 							placeholder={!canChat
 								? 'Choose a main chat model first'
 								: !backend.ready
@@ -1342,7 +1485,7 @@
 				</div>
 			</div>
 
-			{#if supportsSidebar}
+			{#if supportsSidebar && !inCode}
 				<ConversationSidebar
 					shown={shown && !pullReviewOpen}
 					bind:open={() => sidebarOpen, setSidebarOpen}
@@ -1476,14 +1619,11 @@
 		tasks={() => board?.tasks ?? []}
 	/>
 
-	{#if supportsTasks}
+	{#if supportsTasks && !inCode}
 		<TaskCloseDialog {board} />
 		<TaskSheet peerMessages={peerLog} {peerLinks} {backend} {projectId} projectName={project?.name} {board} workers={workers?.allWorkers ?? []} threads={threadList} workerHref={(worker) => workerLink(worker)} onquote={backend.supports('conversation') ? quote : undefined} onshowlinked={showLinkedTasks} />
 	{/if}
 
-	<FilesHost {backend} {projectId} projectName={project?.name ?? 'Project'} navigation={filesNavigation} repository={project?.repository} workers={workerList} threads={threadList} tasks={board?.tasks ?? []} {threadId} onquote={backend.supports('conversation') ? quote : undefined} />
-
-<ChangesHost {backend} {projectId} projectName={project?.name ?? 'Project'} repository={project?.repository} {board} navigation={filesNavigation} {threadId} workers={workerList} threads={threadList} />
 {/if}
 
 <style>
@@ -1522,13 +1662,40 @@
 		color: var(--chat-fg-muted);
 		border-radius: 999px;
 	}
+
+	.code-chat-layout { position: fixed; inset: 0; z-index: 50; background: var(--chat-bg); }
+	.code-chat-code { flex: 1; min-width: 0; min-height: 0; position: relative; overflow: hidden; display: flex; flex-direction: column; }
+	.code-chat-column { background: var(--chat-bg); border-inline-start: 1px solid var(--chat-border); flex: none; width: var(--code-chat-width); }
+	.code-chat-column.code-chat-collapsed { display: none; }
+	.code-chat-header { display: flex; align-items: center; gap: 4px; min-height: 44px; flex: none; border-bottom: 1px solid var(--chat-border); background: var(--chat-surface); }
+	.code-chat-handle { display: flex; flex: 1; align-items: center; gap: 8px; padding: 10px 12px; min-width: 0; font-size: 13px; font-weight: 600; touch-action: none; }
+	.code-chat-handle span { flex: 1; text-align: start; }
+	.code-chat-close { padding: 10px; }
+	.code-chat-pill { display: flex; align-items: center; gap: 7px; position: absolute; bottom: 60px; right: 12px; z-index: 2; max-width: min(380px, calc(100% - 24px)); padding: 10px 14px; border: 1px solid var(--chat-border-strong); border-radius: 24px; box-shadow: 0 3px 12px #0002; background: var(--chat-surface); color: var(--chat-fg); text-align: start; font-size: 13px; touch-action: none; }
+	.code-chat-pill :global(svg) { flex: none; }
+	.review-chat-status { order: -1; flex: 0 0 100%; font-size: 12px; color: var(--chat-fg-muted); }
+	.review-chat-button { display: flex; align-items: center; justify-content: center; gap: 4px; border: 1px solid var(--chat-border); border-radius: 6px; }
+	.code-chat-resizer { flex: none; width: 5px; cursor: col-resize; touch-action: none; background: var(--chat-surface); }
+	.code-chat-resizer:hover, .code-chat-resizer:focus-visible { background: var(--accent-2); }
+	@media (641px <= width < 1100px) {
+		.code-chat-column { position: absolute; inset-block: 0; right: 0; z-index: 3; box-shadow: -5px 0 20px #0002; }
+		.code-chat-resizer { display: none; }
+	}
+	@media (width <= 640px) {
+		.code-chat-layout { flex-direction: column; }
+		.code-chat-pill { position: static; max-width: none; border-radius: 0; min-height: 48px; border: 0; border-top: 1px solid var(--chat-border); box-shadow: none; flex: none; width: 100%; }
+		.code-chat-column { width: 100%; height: 55%; border-inline-start: 0; border-top: 1px solid var(--chat-border); }
+		.phone-sheet-full .code-chat-column { height: 100%; }
+		.code-chat-column:has(:global(textarea:focus)) { height: auto; max-height: 65%; }
+		.code-chat-column:has(:global(textarea:focus)) .chat-transcript, .code-chat-column:has(:global(textarea:focus)) .chat-composer-banners { display: none; }
+	}
 </style>
 
 {#if shown && backend.supports('apps')}
 	<RunningApps bind:open={appsDialogOpen} restoreFocus={restoreAppsFocus} tasks={board?.tasks ?? []} threads={threadList} workers={workerList} {now} />
 {/if}
 
-<svelte:window onkeydown={coordinatorKeys} />
+
 {#if shown && manager && threads && supportsCoordinators}
 	{#key manager}
 		<CoordinatorManager supportsSchedules={backend.supports('coordinator-schedules')} messages={peerLog ? peerFeed : undefined} mode={manager} store={threads} {roster} tasks={board?.tasks ?? []} models={backend.models.filter(model => !model.workerOnly && model.configured)}

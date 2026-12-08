@@ -115,3 +115,9 @@ test('time passes only in an actual visible slot, without hover or keyboard focu
 	expect(remaining).toBe(8_000);
 	expect(alertTimeRemaining(remaining, 9_000, true, false)).toBe(0);
 });
+
+test('code reading does not suppress an attention popup for the current conversation', () => {
+	const screen = { backendId: 'workshop', projectId: 'recipes', coordinatorId: 'main' };
+	expect(alertPopupDecision(alert(), { ...context, screen }).pop).toBe(false);
+	expect(alertPopupDecision(alert(), { ...context, screen: { ...screen, codeView: true } }).pop).toBe(true);
+});

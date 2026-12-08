@@ -10,7 +10,7 @@
 	import type { CodeRoot, CodeSource, CodeSourcesListResponse, FileFindEntry } from '@kemiri/protocol';
 	import { ClientError, type HarnessClient } from '@kemiri/client';
 	import X from '@lucide/svelte/icons/x';
-	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import { focusCodeView } from '#lib/code/code-chat.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { codeRootKey, type FileLocation } from '#lib/code/file-location.js';
 	import { fileReadState, folderKey, parentFolder, treeRows, type RootChoice, type FileListing, type FileTreeRow, type ReadFile } from '#lib/code/files-view.js';
@@ -258,20 +258,18 @@
 	<nav class="detail-path" aria-label="Folder breadcrumb"><span>Folder:</span><button onclick={() => { detailsOpen = false; browse(''); }}>Top</button>{#each crumbs as crumb, index}<span aria-hidden="true">›</span><button onclick={() => { detailsOpen = false; browse(crumbs.slice(0,index + 1).join('/')); }}>{crumb}</button>{/each}</nav>
 {/snippet}
 
-<Dialog.Root open onOpenChange={open => { if (!open) onclose(); }}>
-	<Dialog.Content showCloseButton={false} data-project-files onkeydowncapture={shortcut}
-		onOpenAutoFocus={event => { event.preventDefault(); if (autofocusSearch) showSearch(); else closeButton?.focus(); }}
-		class="inset-0 flex h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none p-0 ring-0 sm:max-w-none motion-reduce:animate-none">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions (keyboard shortcuts are scoped to code) -->
+<section aria-label="Files" data-project-files use:focusCodeView={autofocusSearch ? showSearch : undefined} onkeydowncapture={shortcut} onkeydown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); onclose(); } }} class="flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
 		{#if phone.current}
-			<Dialog.Title class="sr-only">{projectName} · Files</Dialog.Title>
+			<h2 class="sr-only">{projectName} · Files</h2>
 			<PhoneCodeHeader title={fileTitle} {subtitle} checkoutState={root.kind === 'revision' || source?.uncommitted === undefined ? 'neutral' : source.uncommitted ? 'dirty' : 'clean'} ondetails={showDetails} {detailsOpen} onsearch={showSearch} {onclose} closeLabel="Close files" actions={headerActions} primaryAction={markdownAction} bind:closeButton />
 		{:else}<header class="files-header">
 			<Button bind:ref={closeButton} size="icon" variant="ghost" aria-label="Close files" onclick={onclose}><X /></Button>
 			<nav aria-label="Code view" class="tabs">{#if changesHref}<a href={changesHref}>Changes</a>{/if}<span aria-current="page">Files</span></nav>
-			<Dialog.Title class="min-w-0 flex-1 truncate text-sm font-semibold">{projectName}</Dialog.Title>
+			<h2 class="min-w-0 flex-1 truncate text-sm font-semibold">{projectName}</h2>
 		</header>{/if}
 		<CodeSourcePicker compact={phone.current} bind:open={detailsOpen} details={locationDetails} {root} {source} {catalog} loading={sourceLoading} problem={sourceError} refresh={refreshSources} {client} {projectId} {backendId} onpick={onSource} {onworking} {oncleanup} factsSupported={sourceFactsSupported} tasks={sourceTasks} canResolve={sourcesEnabled} />
-		<Dialog.Description class="sr-only">Browse this checkout without changing it. Control or Command P finds a file.</Dialog.Description>
+		<p class="sr-only">Browse this checkout without changing it. Control or Command P finds a file.</p>
 		<div class="files-body">
 			{#if !phone.current || !file.path}<aside class:reading={!!file.path && phone.current} class="file-rail" aria-label="Browse checkout">
 				{#if !phone.current}<div class="rail-controls">
@@ -338,8 +336,7 @@
 			{:else if !phone.current}<div class="file-content file-note">Choose a file from the tree or use Go to file.</div>{/if}
 		</div>
 		<GoToFile bind:open={searchOpen} {client} {projectId} {root} {sourceName} {quickOpenEnabled} {showHidden} {recentPaths} onselect={selectSearchEntry} restoreFocus={restoreSearchFocus} />
-	</Dialog.Content>
-</Dialog.Root>
+	</section>
 
 <style>
 	.detail-path{display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:13px;color:var(--chat-fg-muted)}

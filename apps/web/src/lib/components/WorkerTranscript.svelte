@@ -11,9 +11,9 @@
 	import InfoIcon from '@lucide/svelte/icons/info';
 	import TerminalIcon from '@lucide/svelte/icons/terminal';
 	import FileDiffIcon from '@lucide/svelte/icons/file-diff';
-	import ChangesHost from './changes/ChangesHost.svelte';
+
 	import { openWorkingChanges } from '#lib/code/working-changes-navigation.js';
-	import FilesHost from './files/FilesHost.svelte';
+
 	import { provideFilesNavigation } from '#lib/code/files-navigation.svelte.js';
 	import { PROJECT_ROOT } from '#lib/code/file-location.js';
 	import { onMount } from 'svelte';
@@ -428,7 +428,6 @@
 
 <RefCardHost readDetails={backend.supports('ref-details') ? (ref) => backend.client.readRefDetails(projectId, ref) : undefined} />
 
-<FilesHost {backend} {projectId} projectName={project?.name ?? 'Project'} repository={project?.repository} navigation={filesNavigation} workers={workers?.workers ?? []} tasks={board?.tasks ?? []} {threadId} />
 
 <style>
 	.worker-icon {
@@ -437,4 +436,3 @@
 	}
 </style>
 
-<ChangesHost {backend} {projectId} projectName={project?.name ?? 'Project'} repository={project?.repository} navigation={filesNavigation} {threadId} workers={workers?.workers ?? []} {board} />

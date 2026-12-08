@@ -284,6 +284,10 @@
 					: 'Message Main chat…')
 	);
 
+	export function attachTask(id: string): void {
+		taskId = id;
+	}
+
 	export function focus(): void {
 		textarea?.focus();
 	}

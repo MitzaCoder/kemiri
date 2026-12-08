@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { page } from '$app/state';
+	import { codeViewOpen } from '#lib/code/code-chat.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { Portal } from 'bits-ui';
 	import { notificationUrl } from '@kemiri/client';
@@ -9,6 +11,7 @@
 	import AlertCard from './AlertCard.svelte';
 
 	const phone = new MediaQuery('(width < 640px)');
+	const overCode = $derived(!!page.params.id && !!page.params.backend && codeViewOpen(page.url, harness.backend(page.params.backend)?.features));
 	const chatBannerHost = $derived(phone.current && !alerts.taskSheet ? alerts.chatBannerHost : undefined);
 	const popupHost = $derived(alerts.taskSheet ?? chatBannerHost);
 	const connectedBackends = $derived(harness.backends.filter(backend => backend.ready).length);
@@ -94,7 +97,7 @@
 
 {#if alerts.visible && !alerts.inboxOpen && sorted.length}
 	<Portal to={popupHost} disabled={!popupHost}>
-		<section class="alert-stack" class:under-chat-app-bar={chatBannerHost !== undefined} aria-label="Notifications" bind:this={region}
+		<section class="alert-stack" class:over-code={overCode} class:under-chat-app-bar={chatBannerHost !== undefined} aria-label="Notifications" bind:this={region}
 			style:--alert-composer-height="{alerts.taskSheet ? alerts.taskComposerHeight : alerts.composerHeight}px">
 			{#if queued.length && (!phone.current || !cards.length)}
 				<button type="button" class="alert-overflow" onclick={(event) => alerts.showInbox(event.currentTarget)}
@@ -121,6 +124,7 @@
 		padding: 0.2rem;
 		pointer-events: none;
 	}
+	.alert-stack.over-code { z-index: 65; }
 	.alert-overflow {
 		align-self: end; pointer-events: auto; min-height: 1.8rem; padding-inline: 0.75rem;
 		border: 1px solid var(--chat-border-strong); border-radius: 1.2rem;

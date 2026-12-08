@@ -3,7 +3,7 @@
  import type { BoardTask } from '@kemiri/protocol';
  import type { ProjectBoard } from '#lib/board.svelte.js';
  import { Button } from '#lib/components/ui/button/index.js';
- import * as Dialog from '#lib/components/ui/dialog/index.js';
+ import { focusCodeView } from '#lib/code/code-chat.js';
  import XIcon from '@lucide/svelte/icons/x';
  import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
  import GitCompareArrowsIcon from '@lucide/svelte/icons/git-compare-arrows';
@@ -32,15 +32,16 @@
  {#each rows as entry (entry.task.id)}<article class="task-row"><button class="task-link" onclick={()=>ontask(entry.task.id)}><span class="task-id-chip">{entry.task.id}</span><span class="task-title"><b>{entry.task.title}</b><small>{entry.parts.length?`${entry.parts.length} ${entry.parts.length===1?'part':'parts'} with changes · `:''}{reviewStateLabel(entry.task.codeReview)}</small></span><ChevronRightIcon size={16}/></button>
   {#each entry.parts as part (part.id)}<button class="part-link" onclick={()=>ontask(part.id)}><span class="text-(--chat-fg-muted) text-xs">{part.id}</span><span>{part.title}</span><small>{reviewStateLabel(part.codeReview)}</small><ChevronRightIcon size={14}/></button>{/each}</article>{/each}
 {/snippet}
-<Dialog.Root open onOpenChange={open=>{if(!open)onclose();}}><Dialog.Content showCloseButton={false} class="inset-0 flex h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none p-0 ring-0 sm:max-w-none motion-reduce:animate-none motion-reduce:transition-none" data-changes-start>
- <header class="start-header"><Button size="icon" variant="ghost" aria-label="Close changes" onclick={onclose}><XIcon/></Button><nav aria-label="Code view">{#if onfiles}<button onclick={onfiles}>Files</button>{/if}<span aria-current="page">Changes</span></nav><Dialog.Title class="text-sm font-semibold truncate">{projectName}</Dialog.Title><Button size="sm" variant="ghost" onclick={()=>revision++}>Refresh</Button></header>
- <Dialog.Description class="sr-only">Choose a task with attributed code changes.</Dialog.Description>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions (keyboard shortcuts are scoped to code) -->
+<section aria-label="Choose changes" data-changes-start use:focusCodeView onkeydown={event => { if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();onclose();} }} class="flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
+ <header class="start-header"><Button size="icon" variant="ghost" aria-label="Close changes" onclick={onclose}><XIcon/></Button><nav aria-label="Code view">{#if onfiles}<button onclick={onfiles}>Files</button>{/if}<span aria-current="page">Changes</span></nav><h2 class="text-sm font-semibold truncate">{projectName}</h2><Button size="sm" variant="ghost" onclick={()=>revision++}>Refresh</Button></header>
+ <p class="sr-only">Choose a task with attributed code changes.</p>
  <main class="start-main"><div class="heading"><div><h1>Task changes</h1><p>Review changes by task and keep the verdict with the code.</p></div>{#if onworking}<Button variant="outline" size="sm" onclick={onworking}><GitCompareArrowsIcon size={15}/>Uncommitted changes</Button>{/if}</div>
  {#if problem}<p role="alert" class="message">{problem}</p>{:else if !ids||!board?.loaded}<p role="status" class="message">Reading tasks with changes…</p>{:else if !entries.length}<p role="status" class="message">No committed changes have been attributed to tasks yet.</p>{:else}
   {#if needsReview.length}<h2>Waiting for review</h2><div class="task-list">{@render taskRows(needsReview)}</div>{/if}
   {#if others.length}<h2>{needsReview.length?'Other tasks with changes':'Tasks with changes'}</h2><div class="task-list">{@render taskRows(others)}</div>{/if}
  {/if}</main>
-</Dialog.Content></Dialog.Root>
+</section>
 <style>
  .start-header{display:flex;align-items:center;gap:8px;flex:none;padding:max(6px,env(safe-area-inset-top)) 12px 7px;border-bottom:1px solid var(--chat-border);background:var(--chat-surface)}
  .start-header nav{display:flex;align-items:center;gap:4px;padding:2px;border:1px solid var(--chat-border);background:var(--chat-surface-2);border-radius:8px}

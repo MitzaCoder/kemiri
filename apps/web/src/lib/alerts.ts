@@ -6,7 +6,7 @@ export const ALERT_CATCH_UP_WINDOW_MS = 2 * 60_000;
 export const DEFAULT_ALERT_POPUPS = 'needs-me';
 export type AlertPopupSetting = 'everything' | 'needs-me' | 'urgent' | 'off';
 
-export type AlertScreen = { backendId: string; projectId: string; coordinatorId?: string; taskId?: string | null };
+export type AlertScreen = { backendId: string; projectId: string; coordinatorId?: string; taskId?: string | null; codeView?: boolean };
 export type AlertContext = {
 	backendId: string;
 	screen?: AlertScreen;
@@ -42,7 +42,7 @@ export function alertPopupDecision(alert: AlertPolicyInput, context: AlertContex
 	const { screen, setting, visible, backendId, soundAllowed } = context;
 	const sameProject = screen !== undefined && screen.backendId === backendId && screen.projectId === alert.projectId;
 	const coordinator = alert.coordinatorId ?? alert.threadId ?? 'main';
-	const onScreen = sameProject && (screen.taskId
+	const onScreen = sameProject && !screen.codeView && (screen.taskId
 		? screen.taskId === alert.taskId
 		: screen.coordinatorId === coordinator);
 	const allowed = alert.level !== 'inbox' && alert.kind !== 'compaction_failed' && alert.kind !== 'maintenance_failed' &&

@@ -10,6 +10,8 @@
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
 	import { artifactLibrary } from '#lib/artifact-library.svelte.js';
 	import { page } from '$app/state';
+	import { codeViewOpen } from '#lib/code/code-chat.js';
+	const codeOpen = $derived(!!page.params.id && !!page.params.backend && codeViewOpen(page.url, harness.backend(page.params.backend)?.features));
 	import { version as webVersion } from '../../../package.json';
 	import SelfUpdate from './SelfUpdate.svelte';
 	import { aikiVersionLabel, versionBackend } from '#lib/aiki-version.js';
@@ -410,13 +412,13 @@
 	<aside
 		class="flex h-full shrink-0 flex-col border-r border-(--chat-border) bg-(--chat-surface)/40 transition-[width] duration-200 ease-out motion-reduce:transition-none"
 		style:width={projectsNav.collapsed ? '3.5rem' : '16.5rem'}
-		aria-label="Projects sidebar"
+		aria-label="Projects sidebar" inert={codeOpen}
 	>
 		{@render navBody(projectsNav.collapsed, false)}
 	</aside>
 {:else}
 	<Dialog.Root
-		open={projectsNav.drawerOpen}
+		open={projectsNav.drawerOpen && !codeOpen}
 		onOpenChange={(open) => projectsNav.setDrawer(open)}
 	>
 		<Dialog.Content

@@ -7,6 +7,7 @@
 	import AlertStack from '#lib/components/alerts/AlertStack.svelte';
 	import AlertInbox from '#lib/components/alerts/AlertInbox.svelte';
 	import AttentionBadge from '#lib/components/alerts/AttentionBadge.svelte';
+	import { codeViewOpen } from '#lib/code/code-chat.js';
 	import { taskFromUrl } from '#lib/tasks.js';
 	import { installSettingsNavigation } from '#lib/settings-navigation.svelte.js';
 	import { page } from '$app/state';
@@ -118,7 +119,8 @@
 			const route = page.route.id;
 			const inChat = route === '/b/[backend]/projects/[id]' || route === '/b/[backend]/projects/[id]/threads/[threadId]';
 			return { ...project, coordinatorId: inChat ? page.params.threadId ?? 'main' : undefined,
-				taskId: inChat ? taskFromUrl(page.url) : null };
+				taskId: inChat ? taskFromUrl(page.url) : null,
+				codeView: codeViewOpen(page.url, harness.backend(project.backendId)?.features) };
 		});
 		alerts.observeBackends(harness.backends);
 		harness.start();

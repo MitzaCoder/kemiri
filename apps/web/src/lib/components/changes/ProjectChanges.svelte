@@ -26,15 +26,16 @@
 	import { orderChangedFiles } from '#lib/code/changed-file-tree.js';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
-	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import { focusCodeView } from '#lib/code/code-chat.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { loadCodeComparison } from '#lib/code/load-viewer.js';
 	import { changeCommitPicker, changeCounts, changeFileDisplay, changeReadProblem, pullReviewReadProblem,
 		readViewedChanges, setChangeViewed, viewedChangePrefix, refreshedWorkingSelection, workingChangeHeading, type ChangeFile, type ChangeList } from '#lib/code/project-changes.js';
 
-	let { backendId, client, projectId, repository, source, taskTitle, rootName, taskId, sourceThreadId, onclose, onfiles, agentNotesSupported=false,pullSubmit=false,backendName="Backend" }: {
+	let { backendId, client, projectId, repository, source, taskTitle, rootName, taskId, sourceThreadId, onclose, onfiles, agentNotesSupported=false,pullSubmit=false,backendName="Backend" , chatDockOpen = false }: {
 		agentNotesSupported?:boolean;pullSubmit?:boolean;backendName?:string;backendId: string; client: HarnessClient; projectId: string; repository?: boolean; source: ChangeRequestSource | PullReviewSource; rootName?: string;
 		taskTitle?: string; taskId?: string; sourceThreadId?: string; onclose: () => void; onfiles?: () => void;
+		chatDockOpen?: boolean;
 	} = $props();
 
 	const working = $derived(source.kind === 'working');
@@ -83,7 +84,8 @@
 	let phoneActions = $state<CodeViewAction[]>([]);
 	
 	let preferSplit = $state(false);
-	const layout = $derived(wide.current && preferSplit ? 'split' : 'unified');
+	let diffWidth = $state(0);
+	const layout = $derived(wide.current && preferSplit && (!chatDockOpen || !diffWidth || diffWidth >= 720) ? 'split' : 'unified');
 	let taskList = $state.raw<ChangeList>();
 	let workingList = $state.raw<ChangeList>();
 	let workingError = $state('');
@@ -98,9 +100,9 @@
 	let fileError = $state('');
 	let attempt = $state(0);
 	let viewed = $state.raw(new Set<string>());
-	let opener: HTMLElement | undefined;
+
 	let closeButton = $state<HTMLButtonElement | null>(null);
-	let contentRef = $state<HTMLElement | null>(null);
+	
 
 	const picker = $derived(taskList ? changeCommitPicker(taskList, chosenCommit) : undefined);
 	const commitHash = $derived(source.kind === 'commit' ? source.hash : picker?.commit?.hash);
@@ -318,13 +320,10 @@
 	<Button size="icon" variant="ghost" disabled={selectedIndex < 0 || selectedIndex >= files.length - 1} aria-label="Next file" title="Next file (Alt+])" aria-keyshortcuts="Alt+]" onclick={() => moveFile(1)}><ChevronRightIcon /></Button>
 {/snippet}
 
-<Dialog.Root open onOpenChange={open => { if (!open) onclose(); }}>
-	<Dialog.Content showCloseButton={false} bind:ref={contentRef} data-project-changes onkeydown={fileShortcut}
-		onOpenAutoFocus={event => { opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined; event.preventDefault(); closeButton?.focus(); }}
-		onCloseAutoFocus={event => { if (opener?.isConnected && !contentRef?.contains(opener)) { event.preventDefault(); opener.focus(); } }}
-		class="changes-dialog inset-0 flex h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none p-0 ring-0 sm:max-w-none motion-reduce:animate-none motion-reduce:transition-none">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions (keyboard shortcuts are scoped to code) -->
+<section aria-label="Changes" data-project-changes use:focusCodeView onkeydown={event => { fileShortcut(event); if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); onclose(); } }} class="changes-dialog flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
 		{#if !wide.current}
-			<Dialog.Title class="sr-only">{heading} · Changes</Dialog.Title>
+			<h2 class="sr-only">{heading} · Changes</h2>
 			<PhoneCodeHeader title={selected?.path.split('/').at(-1) ?? 'Changes'} subtitle={`${selected?.status ?? 'Changes'} · ${working ? phoneRootName : source.kind === 'task' ? source.taskId : pull ? 'Pull request' : 'Commit'} · ${selected ? parentFolder(selected.path) || 'Root' : ''}`} checkoutState={working ? 'dirty' : 'neutral'} ondetails={() => detailsOpen = true} {detailsOpen} onsearch={() => { fileQuery = ''; searchOpen = true; }} {onclose} closeLabel="Close changes" actions={headerActions} bind:closeButton />
 			<PhoneCodeSheet bind:open={detailsOpen} title="Change details">
 				<p class="font-semibold">{phoneHeading}</p>{#if pullReview}<PullReviewDetails review={pullReview}/>{/if}{#if list}<p>{counts.files} files · {@render delta(counts.additions, counts.deletions)}</p>{/if}
@@ -339,7 +338,7 @@
 				<div class="flex min-w-0 items-center gap-2">
 					<nav aria-label="Code view" class="view-label"><span aria-current="page">{pull ? "Pull request" : "Changes"}</span>{#if onfiles}<button onclick={onfiles}>Files</button>{/if}</nav>
 					{#if source.kind === 'task' && taskTitle}<span class="task-id-chip shrink-0">{source.taskId}</span>{/if}
-					<Dialog.Title class={working ? 'text-sm font-semibold' : 'truncate text-sm font-semibold'} title={heading}>{heading}</Dialog.Title>
+					<h2 class={working ? 'text-sm font-semibold' : 'truncate text-sm font-semibold'} title={heading}>{heading}</h2>
 				</div>
 				{#if list}
 					<p class="summary" aria-live="polite">{source.kind === 'task' && taskList ? `${taskList.commits.length} ${taskList.commits.length === 1 ? 'commit' : 'commits'} · ` : ''}{counts.files}{list.truncated ? '+' : ''} {counts.files === 1 ? 'file' : 'files'} · {@render delta(counts.additions, counts.deletions)}</p>
@@ -383,7 +382,7 @@
 			{#if pullReview && pullReadSlow}<p class="change-notice" role="status">Still fetching pull request changes…</p>{/if}
 			{#if pullReview?.reviewed}<p class="change-notice">Private review remembered {exactTime(pullReview.reviewed.at)}. Nothing is posted to GitHub.</p>{/if}
 		{/if}
-		<Dialog.Description class="sr-only">Read-only changes in this project. Alt plus left or right bracket changes file. Alt plus Up or Down moves between changes in the diff.</Dialog.Description>
+		<p class="sr-only">Read-only changes in this project. Alt plus left or right bracket changes file. Alt plus Up or Down moves between changes in the diff.</p>
 		{#if picker?.reason}<p class="change-notice" role="status">{picker.reason}</p>{/if}
 		{#if repository === false && !pull}
 			<p class="empty-state" role="status">This project has no Git repository to review.</p>
@@ -404,7 +403,7 @@
 					<aside id="changed-files-list" class="file-rail" style:--file-list-width={`${fileListWidth}px`}><ChangedFileTree groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={chooseFile} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)}/></aside>
 					<ChangedFileListResize bind:width={fileListWidth}/>
 				{/if}
-				<section class="file-review" aria-label="Selected file changes">
+				<section class="file-review" aria-label="Selected file changes" bind:clientWidth={diffWidth}>
 					{#if !wide.current}<div class="phone-file-row">
 						<Button size="icon" variant="ghost" disabled={selectedIndex <= 0} aria-label="Previous file" title="Previous file (Alt+[)" aria-keyshortcuts="Alt+[" onclick={() => moveFile(-1)}><ChevronLeftIcon /></Button>
 						<span>File {selectedIndex + 1} of {files.length} · {@render delta(selected.additions,selected.deletions)}</span><label class="viewed-option"><input type="checkbox" checked={isViewed} onchange={event => toggleViewed(selected!,event.currentTarget.checked)}/>Viewed</label>
@@ -461,8 +460,7 @@
 		{/if}
 		{#if agentRead?.helpSupported&&pullReview&&source.kind==='pull'&&!files.length}<div class="review-body"><PullReviewHelp {client} {projectId} {source} review={pullReview} notes={agentRead} canDraft={pullSubmit} wide={wide.current} bind:open={helpOpen} {explain} onrefresh={next=>{pullReview=next;}}/></div>{/if}
 		{#if review && (!files.length || !selected) && (review.comments.length || review.editor)}<CodeReviewTray compactPhone session={review} onrecheck={recheckComments} ondraft={() => void draftInChat()} />{/if}
-	</Dialog.Content>
-</Dialog.Root>
+	</section>
 
 <style>
 	.changes-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 7px max(10px, env(safe-area-inset-left)); border-bottom: 1px solid transparent; border-image: var(--chat-grad) 1; background: var(--chat-surface); }
