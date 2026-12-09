@@ -4534,9 +4534,11 @@ retrying an unconfirmed send without creating a second task note.
 
 Android keeps the same device-scoped tab-set model in `DeviceStore`, with a serialized code destination (source,
 review or tour identity and linked range) in each tab, the path, side, first visible line, offset, selection,
-preview/kept flag and last seen hash. One group holds one tab today. Its separate preferences include the folder
-list position, changed-file tree filter and collapsed folders, Hide viewed, Show hidden, wrap, review mode,
-selected commit, tour step/comparison and chat sheet height. The native diff remains unified and the mobile chat
+preview/kept flag and last seen hash. One primary group retains ordered tabs, MRU order and ten closed tabs.
+The native reducer uses the shared portable fixture (`packages/protocol/test-vectors/code-tabs.json`), with
+a phone limit of twelve open tabs; it evicts the least recently used kept tab, not the preview. Its separate preferences include the folder
+list position, changed-file tree filter and collapsed folders, Hide viewed, Show hidden, wrap and chat sheet height. Each tab retains its source/Markdown mode, review selection, selected commit and comparison,
+and a tour retains its step and comparison. The native diff remains unified and the mobile chat
 sheet has no separate desktop dock width. Up to 24 project/coordinator records are retained, newest first.
 The app repository keeps the current records in memory and writes through application scope, so leaving a screen
 cannot cancel a device-store save. Opening Files from a coordinator resumes its last code destination; Back through
@@ -4547,7 +4549,14 @@ review storage, separately from the bounded reading state; chat drafts and expli
 On a backend advertising `project-files`, **Files** in the project header or the Changes screen opens
 an Android back-stack destination. A successful chat read also links to its checkout-relative path and
 starting line. A fixed 56 dp header names the file or folder and shows the source, checkout state dot and
-parent folder. Tap the title to open the **You are looking at** card with the selected source's title,
+parent folder. The count button before Go to file opens the modal **Open files** sheet, ordered most recent first.
+The sheet shows each file name, folder, source or diff badge, an italic preview with **Keep**, and a close button.
+**Close others**, **Close all**, and **Reopen closed** use the same group rules. A tree tap reuses the preview;
+a long press offers **Open in a new tab**, and choosing a file in Go to file keeps it. Starting a line comment keeps
+its tab. Previous/Next in a review reuse a preview diff; a tour holds one kept tab across its steps. Tab switches
+replace the visible destination without adding to Back history. Only the visible file or diff is read, and returning
+restores its saved line, range and selection. No horizontal tab gestures compete with code scrolling.
+Tap the title to open the **You are looking at** card with the selected source's title,
 compact task ID chip and task mascot (or state mark when mascots are off), plain comparison sentence and
 a one-line Folder path with tappable crumbs starting at Top.
 Only a source with known uncommitted edits shows their count, the **Include uncommitted edits** switch

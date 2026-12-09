@@ -64,7 +64,7 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
         line.after?.let { pinLines["after" to it]?.forEach { pin -> add(pin.index + 1) } }
     }
     val resume = LocalCodeResume.current
-    val rememberedSelection = resume?.state?.tabs?.active?.takeIf { it.path==path }?.selection
+    val rememberedSelection = resume?.screenTab?.takeIf { it.path==path }?.selection
     val bands = remember(diff, pinLines, selection, inlineAnchors, linked, rememberedSelection) {
         val pinned = if (pinLines.isEmpty() && selection == null && inlineAnchors.isEmpty() && linked == null && rememberedSelection == null) emptySet() else buildSet {
             diff.lines.forEachIndexed { i, line ->
@@ -86,7 +86,7 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
     }
     val codeScroll = rememberCodeLineScroll(diff,path)
     LaunchedEffect(resume,selection) { selection?.let { resume?.selectRange(path,it.startLine,it.endLine,it.side) } }
-    val savedTab = remember(resume,path) { resume?.state?.tabs?.active?.takeIf { it.path == path } }
+    val savedTab = remember(resume,path) { resume?.screenTab?.takeIf { it.path == path } }
     val headerCount = 1 + if(diff.approximate) 1 else 0
     val first = savedTab?.firstVisibleLine?.let { line -> visibleBands.indexOfFirst { band ->
         val row = diff.lines[band.start]; (if(savedTab.side=="before") row.before else row.after) == line
@@ -117,7 +117,7 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
                 val line = diff.lines[band.start]
                 val highlighted = if (line.after != null) after.getOrNull(line.after - 1) else before.getOrNull(line.number - 1)
                 val selected = selection?.let { (if (it.side == "before") line.before else line.after) == it.startLine } == true || rememberedSelection?.let { range -> (if(range.side=="before") line.before else line.after)?.let { it in range.line..(range.endLine ?: range.line) } == true } == true || linked?.let { range -> (if(range.side == "before") line.before else line.after)?.let { it in range.line..(range.endLine ?: range.line) } == true } == true
-                ChangeDiffLine(line, highlighted, diff.wordMarks[band.start].orEmpty(), pins(line), selected, { chosen,range -> resume?.selectRange(path,chosen.number,chosen.number,chosen.side); onComment(chosen,range) }, onPin, wholeLineComment, codeScroll, readOnly)
+                ChangeDiffLine(line, highlighted, diff.wordMarks[band.start].orEmpty(), pins(line), selected, { chosen,range -> resume?.keep(); resume?.selectRange(path,chosen.number,chosen.number,chosen.side); onComment(chosen,range) }, onPin, wholeLineComment, codeScroll, readOnly)
                 inlineContent(line)
             }
         }

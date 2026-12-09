@@ -142,6 +142,7 @@ private val tourHttp = OkHttpClient()
             Text(reference?.path?.substringAfterLast('/') ?: "Code tour", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(if (comparisonRoot == null) "As written · ${tour.commit.take(12)}" else "Looking at · ${root.label()}", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgMuted, maxLines = 1)
         }
+        OpenCodeTabsButton()
         Box {
             JarvisIconButton(Lucide.MoreHorizontal, "Tour actions", { more = true })
             DropdownMenu(more, { more = false }) {
@@ -149,7 +150,7 @@ private val tourHttp = OkHttpClient()
                 DropdownMenuItem(text = { Text("Wrap lines") }, leadingIcon = { Checkbox(wrap.wraps, null) }, onClick = { wrap.toggle(); more = false })
                 DropdownMenuItem(text = { Text("Review comments") }, enabled = document?.text != null, onClick = { tray = true; more = false })
                 DropdownMenuItem(text = { Text("Show in folder") }, enabled = reference != null, onClick = { more = false; context.navigate(fileRoute.folderForFile()) })
-                DropdownMenuItem(text = { Text("Open file outside tour") }, enabled = reference != null, onClick = { more = false; context.navigate(fileRoute) })
+                DropdownMenuItem(text = { Text("Open file outside tour") }, enabled = reference != null, onClick = { more = false; if (resume != null) resume.openFile(fileRoute, kept = false) else context.navigate(fileRoute) })
             }
         }
     }

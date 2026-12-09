@@ -35,6 +35,7 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
                 }
                 Text(subtitle, style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            OpenCodeTabsButton(enabled = actionsEnabled)
             JarvisIconButton(Lucide.Search, if (quickOpen) "Go to file" else "Choose changed file", files, enabled = filesAvailable && actionsEnabled)
             Box {
                 JarvisIconButton(Lucide.MoreHorizontal, "More change actions", { expanded = true }, enabled = actionsEnabled)

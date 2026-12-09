@@ -3,6 +3,7 @@ package io.github.mitzacoder.kemiri.features.files
 import io.github.mitzacoder.kemiri.data.projectWorkers
 import io.github.mitzacoder.kemiri.data.projectThreads
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -60,7 +61,8 @@ import kotlinx.coroutines.launch
     when (val read = resolved) {
         is ChangesRead.Ready -> {
             val pinned = route.copy(root = read.document, commit = null, diskRoot = null)
-            LaunchedEffect(route, pinned) { context.replaceFiles?.invoke(route, pinned) }
+            val resume = LocalCodeResume.current
+            LaunchedEffect(route, pinned) { resume?.replaceLocation(pinned); context.replaceFiles?.invoke(route, pinned) }
             ResolvedFilesScreen(context, pinned, modifier, back)
         }
         else -> Column(modifier.windowInsetsPadding(WindowInsets.statusBars)) {
@@ -78,8 +80,9 @@ import kotlinx.coroutines.launch
     // Keep the corrected route for every file action while retaining the original Back destination.
     var openedSuffixPath by rememberSaveable(requestedRoute.root, requestedRoute.path) { mutableStateOf<String?>(null) }
     val route = openedSuffixPath?.let { requestedRoute.open(it, requestedRoute.line, requestedRoute.endLine) } ?: requestedRoute
+    val resume = LocalCodeResume.current
     LaunchedEffect(requestedRoute, route) {
-        if (route != requestedRoute) context.replaceFiles?.invoke(requestedRoute, route)
+        if (route != requestedRoute) { resume?.replaceLocation(route); context.replaceFiles?.invoke(requestedRoute, route) }
     }
     val client = context.backend.client
     val project = context.route.projectId
@@ -122,9 +125,8 @@ import kotlinx.coroutines.launch
     val path = route.path
     val language = path?.let { changeLanguage(it).ifEmpty { "Plain text" } }
     val markdown = language in setOf("markdown", "md", "mdx")
-    val resume = LocalCodeResume.current
     var sourceMode by rememberSaveable(route.root, path, route.line, route.endLine) { mutableStateOf(if(route.line != null) true else resume?.state?.sourceMode ?: !markdown) }
-    LaunchedEffect(resume,sourceMode) { resume?.update { it.copy(sourceMode=sourceMode) } }
+    LaunchedEffect(resume,sourceMode) { if (path != null) resume?.update { it.copy(sourceMode=sourceMode) } }
     var tray by rememberSaveable(route.root, path) { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var reveal by remember(route.root, path) { mutableStateOf(false) }
@@ -202,6 +204,7 @@ import kotlinx.coroutines.launch
                 }
                 if (markdown) JarvisIconButton(if (sourceMode) Lucide.FileText else Lucide.Code,
                     if (sourceMode) "Show Markdown preview" else "Show Markdown source", { sourceMode = !sourceMode }, enabled = textAvailable)
+                OpenCodeTabsButton(enabled = supported)
                 JarvisIconButton(Lucide.Search, "Go to file", { searching = true }, enabled = supported)
                 Box {
                     JarvisIconButton(Lucide.MoreHorizontal, "More file actions", { more = true }, enabled = supported)
@@ -271,8 +274,9 @@ import kotlinx.coroutines.launch
             if (count > 0 && diskRoot != null) {
                 val toggle: (Boolean) -> Unit = { include ->
                     rootMenu = false
-                    if (include && revision) context.navigate(route.copy(root = diskRoot, diskRoot = null))
-                    else if (!include && !revision && commit != null) context.navigate(route.copy(root = CodeRootRevision(commit = commit), diskRoot = diskRoot))
+                    val switched = if (include && revision) route.copy(root = diskRoot, diskRoot = null)
+                        else if (!include && !revision && commit != null) route.copy(root = CodeRootRevision(commit = commit), diskRoot = diskRoot) else null
+                    switched?.let { resume?.replaceLocation(it); (context.replaceCode ?: context.navigate)(it) }
                 }
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -287,12 +291,15 @@ import kotlinx.coroutines.launch
         val seeEdits: (() -> Unit)? = if (count > 0 && diskRoot != null && connection.supports(WORKING_CHANGES) && connection.supports(PROJECT_CHANGES)) {
             {
                 rootMenu = false
-                context.navigate(Destination.WorkingChanges(route.chat, diskRoot, checkout, source?.taskId ?: route.taskId))
+                context.navigate(Destination.WorkingChanges(route.chat, diskRoot, source?.label ?: diskRoot.label(), source?.taskId ?: route.taskId))
             }
         } else null
         val choose: (CodeRoot) -> Unit = {
             rootMenu = false
-            if (it != (route.diskRoot ?: route.root)) context.navigate(route.switchRoot(it))
+            if (it != (route.diskRoot ?: route.root)) {
+                val switched = route.switchRoot(it)
+                if (path != null && resume != null) { resume.keep(); resume.openFile(switched, kept = false) } else context.navigate(switched)
+            }
         }
         CodeSourcePicker(context, catalog, route.diskRoot ?: route.root, fallback, factsSupported, sourcesSupported,
             boardStates, { sourceAttempt++ }, { rootMenu = false }, details, editControl, seeEdits, cleanup = {
@@ -365,7 +372,8 @@ import kotlinx.coroutines.launch
                     val directory = entry.kind == "dir"
                     val type = when (entry.kind) { "dir" -> "folder"; "link" -> "link"; else -> "file" }
                     val marked = next in changed || (directory && next in changedFolders)
-                    CheckoutRow(entry.name, (if (directory) "Folder" else if (entry.kind == "link") "Link" else fileBytes(entry.size)) + if (marked) " · Changed here" else "", "${entry.name}, $type", selected = !directory && next == route.selectedPath) {
+                    CheckoutRow(entry.name, (if (directory) "Folder" else if (entry.kind == "link") "Link" else fileBytes(entry.size)) + if (marked) " · Changed here" else "", "${entry.name}, $type", selected = !directory && next == route.selectedPath,
+                        openKept = if (!directory && resume != null) ({ resume.openFile(route.open(next), kept = true, replace = false) }) else null) {
                         if (validCheckoutPath(next)) context.navigate(if (directory) route.browse(next) else route.open(next))
                     }
                 }
@@ -374,15 +382,22 @@ import kotlinx.coroutines.launch
     }
 }
 
-@Composable private fun CheckoutRow(title: String, detail: String, description: String, selected: Boolean = false, open: () -> Unit) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable private fun CheckoutRow(title: String, detail: String, description: String, selected: Boolean = false, openKept: (() -> Unit)? = null, open: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
     Row(Modifier.fillMaxWidth().background(if (selected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-        .clickable(role = Role.Button, onClick = open).heightIn(min = 48.dp)
+        .combinedClickable(role = Role.Button, onClick = open, onLongClick = openKept?.let { { menu = true } }, onLongClickLabel = "Open in a new tab").heightIn(min = 48.dp)
         .semantics { contentDescription = description; if (selected) this.selected = true }.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).clearAndSetSemantics {}) {
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(detail, color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (selected) LucideGlyph(Lucide.Check, size = 16.dp, tint = MaterialTheme.colorScheme.primary)
+    }
+    DropdownMenu(menu, { menu = false }) {
+        DropdownMenuItem(text = { Text("Open in a new tab") }, onClick = { menu = false; openKept?.invoke() })
+    }
     }
     HorizontalDivider(Modifier.padding(start = 16.dp), color = Jarvis.colors.border)
 }

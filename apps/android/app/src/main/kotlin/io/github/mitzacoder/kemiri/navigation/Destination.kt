@@ -36,10 +36,10 @@ sealed interface Destination {
     @Serializable @SerialName("io.github.mitzacoder.aiki.navigation.Destination.Artifact") data class Artifact(val chat: Chat, val artifactId: String) : Destination
     /** A task's sheet over the chat it was opened from (the web's `?task=` on main's or a thread's page); back closes it. */
     @Serializable @SerialName("io.github.mitzacoder.aiki.navigation.Destination.Task") data class Task(val chat: Chat, val taskId: String, val fromTaskId: String? = null, val attentionQuestionId: String? = null) : Destination
-    @Serializable data class PullReview(val chat: Chat, val ref: String) : Destination
+    @Serializable data class PullReview(val chat: Chat, val ref: String, val resumeTabId: String? = null) : Destination
     @Serializable data class TaskChangesIndex(val chat: Chat) : Destination
     @Serializable @SerialName("io.github.mitzacoder.kemiri.navigation.Destination.Changes")
-    data class Changes(val chat: Chat, val taskId: String, val title: String, val commitHash: String? = null, val requestId: String? = null, val diff: DiffLocation? = null) : Destination
+    data class Changes(val chat: Chat, val taskId: String, val title: String, val commitHash: String? = null, val requestId: String? = null, val diff: DiffLocation? = null, val resumeTabId: String? = null) : Destination
     @Serializable @SerialName("io.github.mitzacoder.kemiri.navigation.Destination.Files")
     data class Files(val chat: Chat, val root: CodeRoot = CodeRootProject(), val folder: String = "", val path: String? = null,
                      val line: Int? = null, val taskId: String? = null, val diskRoot: CodeRoot? = null, val endLine: Int? = null, val commit: String? = null, val tourId: String? = null,
@@ -50,7 +50,7 @@ sealed interface Destination {
         fun folderForFile(): Files = path?.let { browse(it.substringBeforeLast('/', "")).copy(selectedPath = it, tourId = null) } ?: this
     }
     @Serializable @SerialName("io.github.mitzacoder.kemiri.navigation.Destination.WorkingChanges")
-    data class WorkingChanges(val chat: Chat, val root: CodeRoot, val title: String, val taskId: String? = null, val diff: DiffLocation? = null) : Destination
+    data class WorkingChanges(val chat: Chat, val root: CodeRoot, val title: String, val taskId: String? = null, val diff: DiffLocation? = null, val resumeTabId: String? = null) : Destination
     /**
      * A backend's terminals (web `/b/<backend>/terminal`): [projectId] and [workerId] pick where a new terminal opens (the
      * project's folder, a worker's workspace); [session] attaches one by name. Not a chat: it has its own header.
@@ -70,6 +70,13 @@ sealed interface ChatHighlight {
     @Serializable data class Question(val questionId: String, val openedAt: Long) : ChatHighlight
     @Serializable data class PeerMessage(val messageId: String) : ChatHighlight
     @Serializable @SerialName("io.github.mitzacoder.aiki.navigation.ChatHighlight.Thread") data class Thread(val threadId: String) : ChatHighlight
+}
+
+/** Folders and the Changes index remain normal browsing destinations, not tabs. */
+internal fun Destination.isCodeTab(): Boolean = when (this) {
+    is Destination.Files -> path != null || tourId != null
+    is Destination.Changes, is Destination.WorkingChanges, is Destination.PullReview -> true
+    else -> false
 }
 
 /** The chat a destination shows or sits on, without its one-shot highlight; null outside a project. */

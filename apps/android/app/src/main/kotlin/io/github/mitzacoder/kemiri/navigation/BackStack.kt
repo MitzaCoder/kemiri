@@ -41,6 +41,15 @@ data class BackStack(
         return capped(withFileFolder(history, sibling) + sibling, visit?.withProject(sibling, current))
     }
 
+    /** A tab switch changes the visible code destination, never its Back history. */
+    fun replaceCodeTab(destination: Destination): BackStack {
+        val previous = entries.dropLast(1)
+        val folder = previous.lastOrNull() as? Destination.Files
+        val history = if (destination is Destination.Files && destination.path == null && destination.tourId == null &&
+            folder?.copy(selectedPath = null) == destination.copy(selectedPath = null)) previous.dropLast(1) else previous
+        return copy(entries = history + destination)
+    }
+
     /** Resolve only a newly opened index, never an Up, Back or restored entry. */
     fun withSettingsDefault(split: Boolean): BackStack {
         if (!split) return this

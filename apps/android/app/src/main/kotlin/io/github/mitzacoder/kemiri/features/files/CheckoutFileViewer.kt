@@ -61,7 +61,8 @@ import java.util.UUID
     var review by remember(reviewKey) { mutableStateOf(loadCodeReview(storage, reviewKey)) }
     val controls = LocalCodeChatControls.current
     val resume = LocalCodeResume.current
-    val rememberedSelection = resume?.state?.tabs?.active?.takeIf { it.path==path }?.selection
+    val rememberedSelection = resume?.screenTab?.takeIf { it.path==path }?.selection
+    val linkedRange = resume?.screenTab?.takeIf { it.path == path }?.linkedRange ?: route.line?.let { io.github.mitzacoder.kemiri.data.CodeResumeRange(it,route.endLine) }
     var selectedCode by remember { mutableStateOf<CodeComment?>(null) }
     val editorKey = "$reviewKey:editor"
     var editor by remember(editorKey) { mutableStateOf(loadCodeReview(storage,editorKey).comments.firstOrNull()) }
@@ -84,7 +85,7 @@ import java.util.UUID
         if (previous == null && review.comments.size >= MAX_CODE_COMMENTS) { status = "This review holds 40 comments."; setTray(true); return }
         val start = previous?.anchor?.startLine ?: number
         val anchor = anchorCodeLines(lines, path, "file", minOf(start, number), maxOf(start, number))
-        if (anchor != null) resume?.selectRange(path,anchor.startLine,anchor.endLine,"file")
+        if (anchor != null) { resume?.keep(); resume?.selectRange(path,anchor.startLine,anchor.endLine,"file") }
         if (anchor == null) { status = "Select up to 100 lines and 4,000 characters."; return }
         val draft = previous?.copy(anchor = anchor, replacement = extendReplacement(lines, anchor, previous))
             ?: CodeComment(UUID.randomUUID().toString(), source, anchor)
@@ -126,7 +127,7 @@ import java.util.UUID
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (!sourceMode) {
-                val initial = remember(resume,path) { resume?.state?.tabs?.active?.takeIf { it.path==path }?.pixelOffset ?: 0 }
+                val initial = remember(resume,path) { resume?.screenTab?.takeIf { it.path==path }?.pixelOffset ?: 0 }
                 val markdownScroll = rememberScrollState(initial.coerceAtLeast(0))
                 LaunchedEffect(resume,path,markdownScroll) { snapshotFlow { markdownScroll.value }.collect { offset -> resume?.place(path,0,offset,hash=file.hash) } }
                 HarnessMarkdown(file.text, Modifier.fillMaxWidth().verticalScroll(markdownScroll).padding(16.dp))
@@ -137,14 +138,14 @@ import java.util.UUID
                 val pins = remember(review.comments, source) {
                     review.comments.withIndex().filter { it.value.source == source && !it.value.outdated }.groupBy { it.value.anchor.startLine }
                 }
-                val focus = route.line?.coerceIn(1, lines.size)
+                val focus = linkedRange?.line?.coerceIn(1, lines.size)
                 val scroll = rememberResumedCodeList(path,((focus ?: 1)-3).coerceAtLeast(0),lines.size,file.hash)
                 val codeScroll = rememberCodeLineScroll(source,path)
                 LazyColumn(Modifier.codeListScroll(codeScroll), state = scroll, contentPadding = PaddingValues(vertical = 8.dp)) {
                     itemsIndexed(lines, key = { index, _ -> index }) { index, text ->
                         val number = index + 1
                         ReviewCodeLine(number, text, "Line $number", highlighted.getOrNull(index), pins = pins[number].orEmpty().map { it.index + 1 },
-                            selected = extending?.let { number == it.anchor.startLine } ?: rememberedSelection?.let { number in it.line..(it.endLine ?: it.line) } ?: (route.line?.let { number in it..(route.endLine ?: it) } == true), onComment = { comment(number, it) }, onPin = { setTray(true) }, codeScroll = codeScroll)
+                            selected = extending?.let { number == it.anchor.startLine } ?: rememberedSelection?.let { number in it.line..(it.endLine ?: it.line) } ?: (linkedRange?.let { number in it.line..(it.endLine ?: it.line) } == true), onComment = { comment(number, it) }, onPin = { setTray(true) }, codeScroll = codeScroll)
                     }
                 }
             }

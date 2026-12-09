@@ -52,6 +52,7 @@ private data class QuickOpenMatches(val entries: List<FileFindEntry>, val trunca
 
 /** Replaces the code surface until dismissed; no modal sheet or nested scrolling region. */
 @Composable internal fun QuickOpenScreen(context: ProjectScreenContext, route: Destination.Files, label: String, modifier: Modifier, close: () -> Unit, open: (Destination.Files) -> Unit = context.navigate) {
+    val resume = io.github.mitzacoder.kemiri.features.changes.LocalCodeResume.current
     val client = context.backend.client
     val connection by client.state.collectAsStateWithLifecycle()
     val findSupported = connection.supports(FILES_QUICK_OPEN)
@@ -124,7 +125,7 @@ private data class QuickOpenMatches(val entries: List<FileFindEntry>, val trunca
                             QuickOpenRow(entry, entry.path in recentPaths, parsed.line) {
                                 val destination = if (entry.kind == "dir") route.browse(entry.path) else route.open(entry.path, parsed.line)
                                 dismiss()
-                                open(destination)
+                                if (entry.kind == "file" && resume != null) resume.openFile(destination, kept = true, replace = route.path != null || resume.destination !is Destination.Files) else open(destination)
                             }
                         }
                     }

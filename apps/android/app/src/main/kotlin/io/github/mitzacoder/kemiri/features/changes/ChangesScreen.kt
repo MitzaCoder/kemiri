@@ -1,6 +1,7 @@
 package io.github.mitzacoder.kemiri.features.changes
 
 import androidx.compose.foundation.layout.*
+import io.github.mitzacoder.kemiri.data.RememberedTabView
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -70,8 +71,7 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     LaunchedEffect(editor == null) { if(editor == null) storage.remove(editorKey) }
     var extending by remember { mutableStateOf<CodeComment?>(null) }
     var chosenCommit by rememberSaveable { mutableStateOf(resume?.state?.chosenCommit ?: initialCommit) }
-    var chosenPath by rememberSaveable(linked) { mutableStateOf(linked?.path ?: resume?.state?.tabs?.active?.path?.takeIf { it.isNotEmpty() }) }
-    LaunchedEffect(resume,chosenCommit) { resume?.update { it.copy(chosenCommit=chosenCommit) } }
+    var chosenPath by rememberSaveable(linked) { mutableStateOf(linked?.path ?: resume?.screenTab?.path?.takeIf { it.isNotEmpty() }) }
     var attempt by remember { mutableIntStateOf(0) }
     val viewedStore = remember(storage) { ViewedChanges(storage) }
     var viewed by remember(viewedStore) { mutableStateOf(viewedStore.load()) }
@@ -109,7 +109,7 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     val files = remember(listedFiles) { changedTreeOrder(listedFiles) { it.path } }
     val counts = remember(files) { changeCounts(files) }
     val selected = selectChangedFile(files, chosenPath)
-    LaunchedEffect(resume,selected?.path,selected?.contentHash) { selected?.let { resume?.selectDiff(it.path,it.contentHash) } }
+    LaunchedEffect(resume,selected?.path,selected?.contentHash,hash) { selected?.let { resume?.selectDiff(it.path,it.contentHash,hash,RememberedTabView(chosenCommit = chosenCommit)) } }
     val index = selected?.let(files::indexOf) ?: -1
     val fileRead by key(request, selected?.path) {
         produceState<ChangesRead<ChangesFileResponse>>(ChangesRead.Loading, backend, project, supported, attempt) {
@@ -140,7 +140,7 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
         val comments = reconcileCodeComments(review.comments, source, selected.path, selected.previousPath, diff?.before.orEmpty(), diff?.after.orEmpty())
         if (comments != review.comments) update(review.copy(comments = comments))
     }
-    fun select(path: String) { chosenPath = path; extending = null; filesOpen = false }
+    fun select(path: String) { resume?.selectDiff(path,files.find { it.path == path }?.contentHash,hash,RememberedTabView(chosenCommit = chosenCommit)); chosenPath = path; extending = null; filesOpen = false }
     var workingViewed by remember(attempt) { mutableStateOf(emptySet<String>()) }
     val viewedKeys = remember(backend, project, source, listing) {
         listing?.takeIf { workingRoot == null }?.files?.associate { it.path to viewedChangeKey(backend.config.key, project, source, listing, it.path) }.orEmpty()
@@ -166,6 +166,8 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
             if (replacement != null && replacement.length > MAX_CODE_QUOTE) { status = "The replacement would be too long for this range."; return }
             previous.copy(anchor = anchor, replacement = replacement)
         }
+        resume?.keep()
+        resume?.selectRange(selected.path,anchor.startLine,anchor.endLine,side)
         status = null
         if (range && previous == null) extending = comment else { extending = null; if(controls?.chipsEnabled == true) selectedCode = comment else editor = comment }
     }

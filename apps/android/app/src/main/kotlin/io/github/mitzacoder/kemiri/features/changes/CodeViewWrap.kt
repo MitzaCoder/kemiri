@@ -45,7 +45,7 @@ internal class CodeLineScroll(initialOffset: Int = 0) {
     val width = LocalConfiguration.current.screenWidthDp
     val density = LocalDensity.current
     val resume = LocalCodeResume.current
-    val scroll = remember(document,wraps,width,density,resume,path) { if(wraps) null else CodeLineScroll(resume?.state?.tabs?.active?.takeIf { it.path == path }?.horizontalOffset ?: 0) }
+    val scroll = remember(document,wraps,width,density,resume,path) { if(wraps) null else CodeLineScroll(resume?.screenTab?.takeIf { it.path == path }?.horizontalOffset ?: 0) }
     if(scroll != null && path != null) LaunchedEffect(resume,scroll,path) { snapshotFlow { scroll.offset.roundToInt() }.collect { resume?.horizontal(path,it) } }
     return scroll
 }

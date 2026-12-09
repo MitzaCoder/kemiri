@@ -128,6 +128,11 @@ private fun HarnessNavigation(
         val next = if (requested is Destination.Panel && requested.pullRef != null && sessions.firstOrNull { it.config.key == requested.chat.backendKey }?.client?.state?.value?.supports("pull-diffs") == true) Destination.PullReview(requested.chat, requested.pullRef) else requested
         updateBackStack { previous ->
             if (previous.current is Destination.Panel && next is Destination.Panel) previous.replaceSibling(next)
+            else if (next != previous.current && previous.current.isCodeTab() && next.isCodeTab() &&
+                previous.current.chatRoute()?.let(::codeResumeScope) == next.chatRoute()?.let(::codeResumeScope)) {
+                screenState.removeState(previous.current.screenStateKey())
+                previous.replaceCodeTab(next)
+            }
             else if (next != previous.current) previous.push(next).withSettingsDefault(splitSettings)
             else previous
         }
@@ -207,7 +212,10 @@ private fun HarnessNavigation(
     val codeView = current is Destination.PullReview || current is Destination.TaskChangesIndex || current is Destination.Changes || current is Destination.WorkingChanges || current is Destination.Files
     val highlight = (current as? Destination.Chat)?.highlight
     val context = if (backend != null && chat != null) ProjectScreenContext(repository, backend, chat, navigate, highlight = highlight, goBack = if (backStack.canGoBack) ::pop else null, taskOrigin = (current as? Destination.Task)?.taskId, attentionQuestionId = (current as? Destination.Task)?.attentionQuestionId,
-        replaceFiles = { original, pinned -> updateBackStack { if (it.current == original) it.replaceSibling(pinned) else it } }, replaceCode = if (codeView) ({ next -> updateBackStack { it.replaceSibling(next) } }) else null) else null
+        replaceFiles = { original, pinned -> updateBackStack { if (it.current == original) it.replaceSibling(pinned) else it } }, replaceCode = if (codeView) ({ next ->
+            screenState.removeState(current.screenStateKey())
+            updateBackStack { it.replaceCodeTab(next) }
+        }) else null) else null
     // Only a tablet keeps the panel composed behind the task. Its saveable state survives the phone route.
     val panelUnderTask = (current as? Destination.Task)?.takeUnless { phoneTask }?.let { task ->
         panelBehindTask(stack.dropLast(1), task)

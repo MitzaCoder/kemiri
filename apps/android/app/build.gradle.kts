@@ -160,6 +160,7 @@ android {
 tasks.withType<Test>().configureEach {
     inputs.file(rootProject.file("../../packages/protocol/test-vectors/push-relay-v1.json"))
         .withPropertyName("pushRelayVectors")
+    inputs.file(rootProject.file("../../packages/protocol/test-vectors/code-tabs.json")).withPropertyName("codeTabVectors")
     inputs.file(rootProject.file("test-vectors/task-graph-bubble-v1.json")).withPropertyName("taskGraphBubbleVectors")
     inputs.file(rootProject.file("../../packages/protocol/src/notifications.ts")).withPropertyName("notificationPresetKinds")
 }

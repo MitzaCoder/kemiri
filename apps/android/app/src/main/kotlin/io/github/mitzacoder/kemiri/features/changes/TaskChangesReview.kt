@@ -2,6 +2,7 @@ package io.github.mitzacoder.kemiri.features.changes
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import io.github.mitzacoder.kemiri.data.RememberedTabView
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -59,13 +60,11 @@ import java.util.UUID
     var searching by rememberSaveable { mutableStateOf(false) }
     var timeline by rememberSaveable { mutableStateOf(false) }
     var sinceReview by rememberSaveable(route.diff) { mutableStateOf(resume?.state?.sinceReview ?: false) }
-    LaunchedEffect(resume,sinceReview) { resume?.update { it.copy(sinceReview=sinceReview) } }
     var historyComparison by remember(route.diff) { mutableStateOf(route.diff?.let { pin ->
         if (pin.versions != null || pin.commitHash != null) ReviewComparison(pin.versions, pin.commitHash, "Cited version") else null
     } ?: resume?.state?.let { saved -> if(saved.comparisonVersions != null || saved.comparisonCommit != null) ReviewComparison(saved.comparisonVersions,saved.comparisonCommit,saved.comparisonSubject ?: "Compared versions") else null }) }
-    LaunchedEffect(resume,historyComparison) { resume?.update { it.copy(comparisonVersions=historyComparison?.pair,comparisonCommit=historyComparison?.commitHash,comparisonSubject=historyComparison?.title) } }
     var selectedKey by rememberSaveable(route.diff) { mutableStateOf(resume?.state?.reviewSelection) }
-    var wantedPath by rememberSaveable(route.diff) { mutableStateOf(route.diff?.path ?: resume?.state?.tabs?.active?.path) }
+    var wantedPath by rememberSaveable(route.diff) { mutableStateOf(route.diff?.path ?: resume?.screenTab?.path) }
     val listingRead by produceState<ChangesRead<ChangesListResponse>>(ChangesRead.Loading, project, target, attempt, connection.generation) {
         value = ChangesRead.Loading
         value = fetchChanges { client.request(ChangesListRequest(projectId = project, source = target, changeSet = true)) }
@@ -104,7 +103,12 @@ import java.util.UUID
     val listedFiles = if (comparing) (comparisonsRead as? ChangesRead.Ready)?.document.orEmpty() else listing?.files.orEmpty().map { TaskReviewFile(it) }
     val files = remember(listedFiles, parts) { taskReviewTreeOrder(listedFiles, parts.map { it.id }) }
     val selected = files.firstOrNull { it.key == selectedKey } ?: files.firstOrNull { it.file.path == wantedPath } ?: files.firstOrNull { !it.file.binary } ?: files.firstOrNull()
-    LaunchedEffect(resume,selected?.key,selected?.file?.contentHash) { selected?.let { row -> resume?.selectDiff(row.file.path,row.file.contentHash); resume?.update { it.copy(reviewSelection=row.key) } } }
+    fun rememberReviewSelection(row: TaskReviewFile) {
+        resume?.selectDiff(row.file.path, row.file.contentHash, row.key, RememberedTabView(sinceReview = sinceReview,
+            reviewSelection = row.key, comparisonVersions = historyComparison?.pair, comparisonCommit = historyComparison?.commitHash,
+            comparisonSubject = historyComparison?.title))
+    }
+    LaunchedEffect(resume,selected?.key,selected?.file?.contentHash, sinceReview, historyComparison) { selected?.let(::rememberReviewSelection) }
     val index = files.indexOf(selected)
     val relatedPartIds = selected?.file?.partIds.orEmpty().filter { it != route.taskId }.distinct()
     val relatedRevisions = relatedPartIds.map { board.task(it)?.timelineRevision }
@@ -192,7 +196,7 @@ import java.util.UUID
             busy = false
         }
     }
-    fun select(row: TaskReviewFile) { selectedKey = row.key; wantedPath = row.file.path; filesOpen = false }
+    fun select(row: TaskReviewFile) { rememberReviewSelection(row); selectedKey = row.key; wantedPath = row.file.path; filesOpen = false }
     BackHandler(busy || pendingDraft != null) { /* Don't leave an unconfirmed draft write behind. */ }
     val lastVerdict = lastReview?.codeReview?.let { last ->
         if (last.verdict == "approve" && !sameReviewedVersions(last.versions, versions)) "Approved earlier" else verdictLabel(last.verdict)
@@ -290,6 +294,8 @@ import java.util.UUID
                                                 val first = previous?.startLine ?: number
                                                 val anchor = anchorCodeLines(codeLines(document.text),path,side,minOf(first,number),maxOf(first,number))
                                                 if(anchor != null) {
+                                                    resume?.keep()
+                                                    resume?.selectRange(path,anchor.startLine,anchor.endLine,side)
                                                     if(range && previous == null && controls?.chipsEnabled == true) extending = anchor
                                                     else {
                                                         extending = null

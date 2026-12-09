@@ -1,6 +1,7 @@
 package io.github.mitzacoder.kemiri.features.changes
 
 import androidx.compose.foundation.layout.*
+import io.github.mitzacoder.kemiri.data.RememberedTabView
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -41,8 +42,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
     var attempt by remember { mutableIntStateOf(0) }
     val resume = LocalCodeResume.current
     var mode by remember { mutableStateOf(if(resume?.state?.sinceReview == true) "since" else "all") }
-    var chosen by remember { mutableStateOf(resume?.state?.tabs?.active?.path) }
-    LaunchedEffect(resume,mode) { resume?.update { it.copy(sinceReview=mode=="since") } }
+    var chosen by remember { mutableStateOf(resume?.screenTab?.path) }
     var reveal by remember { mutableStateOf(false) }
     var filesOpen by remember { mutableStateOf(false) }
     val fileSheetState = rememberChangedFilesResumeState()
@@ -82,7 +82,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
     val listedFiles = if (mode == "since") current?.sinceFiles.orEmpty() else current?.files.orEmpty()
     val files = remember(listedFiles) { changedTreeOrder(listedFiles) { it.path } }
     val selected = files.find { it.path == chosen } ?: files.firstOrNull { !it.binary } ?: files.firstOrNull()
-    LaunchedEffect(resume,selected?.path,selected?.contentHash) { selected?.let { resume?.selectDiff(it.path,it.contentHash) } }
+    LaunchedEffect(resume,selected?.path,selected?.contentHash,mode) { selected?.let { resume?.selectDiff(it.path,it.contentHash,mode,RememberedTabView(sinceReview = mode == "since")) } }
     val index = files.indexOf(selected)
     val fileRead by produceState<ChangesRead<PullReviewReadFileResponse>>(ChangesRead.Loading, current?.version, selected?.path, mode, reveal, attempt, current?.reviewed) {
         value = ChangesRead.Loading
@@ -93,7 +93,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
         value = null
         if (response != null && response.binary != true && response.tooLarge != true && response.sensitive != true) value = withContext(Dispatchers.Default) { changeDiff(response.before?.text, response.after?.text) }
     }
-    fun select(path: String) { chosen = path; reveal = false; filesOpen = false }
+    fun select(path: String) { resume?.selectDiff(path,files.find { it.path == path }?.contentHash,mode,RememberedTabView(sinceReview = mode == "since")); chosen = path; reveal = false; filesOpen = false }
     val inlineNotes = if (agentRead?.stale == false) agentRead?.read?.notes.orEmpty().filter { it.status == "open" && it.path == selected?.path && (mode == "all" || it.side == "after") } else emptyList()
     fun viewed(path: String) = files.find { it.path == path }?.let { file -> current?.viewed?.any { it.path == path && it.contentHash == file.contentHash } } == true
     fun mark(path: String, check: Boolean) {
