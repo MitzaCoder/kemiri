@@ -145,6 +145,7 @@ private val tourHttp = OkHttpClient()
                 DropdownMenuItem(text = { Text("Tour details") }, onClick = { more = false; stepsOpen = true })
                 DropdownMenuItem(text = { Text("Wrap lines") }, leadingIcon = { Checkbox(wrap.wraps, null) }, onClick = { wrap.toggle(); more = false })
                 DropdownMenuItem(text = { Text("Review comments") }, enabled = document?.text != null, onClick = { tray = true; more = false })
+                DropdownMenuItem(text = { Text("Show in folder") }, enabled = reference != null, onClick = { more = false; context.navigate(fileRoute.folderForFile()) })
                 DropdownMenuItem(text = { Text("Open file outside tour") }, enabled = reference != null, onClick = { more = false; context.navigate(fileRoute) })
             }
         }

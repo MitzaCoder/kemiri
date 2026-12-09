@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -76,6 +78,9 @@ import kotlinx.coroutines.launch
     // Keep the corrected route for every file action while retaining the original Back destination.
     var openedSuffixPath by rememberSaveable(requestedRoute.root, requestedRoute.path) { mutableStateOf<String?>(null) }
     val route = openedSuffixPath?.let { requestedRoute.open(it, requestedRoute.line, requestedRoute.endLine) } ?: requestedRoute
+    LaunchedEffect(requestedRoute, route) {
+        if (route != requestedRoute) context.replaceFiles?.invoke(requestedRoute, route)
+    }
     val client = context.backend.client
     val project = context.route.projectId
     val connection by client.state.collectAsStateWithLifecycle()
@@ -150,6 +155,7 @@ import kotlinx.coroutines.launch
     if (searching && supported) {
         QuickOpenScreen(context, route, if (route.root is CodeRootRevision) route.root.label() else checkout, modifier, close = { searching = false }, open = { destination ->
             if (destination.path == path && destination.line != null) sourceMode = true
+            searching = false
             context.navigate(destination)
         })
         return
@@ -197,6 +203,7 @@ import kotlinx.coroutines.launch
                     JarvisIconButton(Lucide.MoreHorizontal, "More file actions", { more = true }, enabled = supported)
                     DropdownMenu(more, { more = false }) {
                         if (path != null) {
+                            DropdownMenuItem(text = { Text("Show in folder") }, onClick = { more = false; context.navigate(route.folderForFile()) })
                             if (route.line != null) DropdownMenuItem(text = { Text("Copy link") }, enabled = textAvailable && sourceMode,
                                 onClick = { copyFileLink(android, route, path, route.line, route.endLine ?: route.line); more = false })
                             DropdownMenuItem(text = { Text("Wrap lines") }, enabled = textAvailable && sourceMode,
@@ -245,7 +252,7 @@ import kotlinx.coroutines.launch
         val details: @Composable () -> Unit = {
             FileBreadcrumb(route.folder, path) { folder ->
                 rootMenu = false
-                if (path != null || folder != route.folder) context.navigate(route.browse(folder))
+                if (path != null || folder != route.folder) context.navigate(if (path != null && folder == route.folder) route.folderForFile() else route.browse(folder))
             }
             if (path != null) Text(listOfNotNull(language, document?.let { fileBytes(it.size) }, "Read-only").joinToString(" · "),
                 color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
@@ -321,32 +328,51 @@ import kotlinx.coroutines.launch
     when (val read = listing) {
         ChangesRead.Loading -> ChangesLoading()
         is ChangesRead.Failed -> ChangesNotice(read.message) { attempt++ }
-        is ChangesRead.Ready -> LazyColumn(Modifier.fillMaxSize()) {
-            if (route.folder.isNotEmpty()) item {
-                CheckoutRow("..", "Up one folder", "Up one folder") { context.navigate(route.browse(parentFolder(route.folder))) }
+        is ChangesRead.Ready -> {
+            val selectedName = route.selectedPath?.substringAfterLast('/')
+            val selectedIndex = read.document.entries.indexOfFirst { it.name == selectedName && it.kind != "dir" }
+            val listState = rememberLazyListState()
+            val rowOffset = (if (route.folder.isNotEmpty()) 1 else 0) + (if (read.document.truncated) 1 else 0)
+            LaunchedEffect(route.root, route.folder, route.selectedPath, selectedIndex) {
+                if (selectedIndex >= 0) {
+                    val target = selectedIndex + rowOffset
+                    val layout = snapshotFlow { listState.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }
+                    if (layout.visibleItemsInfo.none { it.index == target && it.offset >= layout.viewportStartOffset && it.offset + it.size <= layout.viewportEndOffset }) listState.scrollToItem(target)
+                }
             }
-            if (read.document.truncated) item { ChangesNotice("This folder reached the listing limit.") }
-            if (read.document.entries.isEmpty()) item { ChangesNotice("This folder is empty.") }
-            items(read.document.entries, key = { it.name }) { entry ->
-                val next = listOf(route.folder, entry.name).filter(String::isNotEmpty).joinToString("/")
-                val directory = entry.kind == "dir"
-                val type = when (entry.kind) { "dir" -> "folder"; "link" -> "link"; else -> "file" }
-                val marked = next in changed || (directory && next in changedFolders)
-                CheckoutRow(entry.name, (if (directory) "Folder" else if (entry.kind == "link") "Link" else fileBytes(entry.size)) + if (marked) " · Changed here" else "", "${entry.name}, $type") {
-                    if (validCheckoutPath(next)) context.navigate(if (directory) route.browse(next) else route.open(next))
+            LazyColumn(Modifier.fillMaxSize(), state = listState) {
+                if (route.folder.isNotEmpty()) item {
+                    CheckoutRow("..", "Up one folder", "Up one folder") { context.navigate(route.browse(parentFolder(route.folder))) }
+                }
+                if (read.document.truncated) item { ChangesNotice("This folder reached the listing limit.") }
+                if (read.document.entries.isEmpty()) item { ChangesNotice("This folder is empty.") }
+                if (route.selectedPath != null && selectedIndex < 0 && !read.document.truncated) item {
+                    Text(if (showHidden) "Opened file is not in this folder listing." else "Hidden file, shown because it was opened",
+                        Modifier.padding(16.dp), color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
+                }
+                items(read.document.entries, key = { it.name }) { entry ->
+                    val next = listOf(route.folder, entry.name).filter(String::isNotEmpty).joinToString("/")
+                    val directory = entry.kind == "dir"
+                    val type = when (entry.kind) { "dir" -> "folder"; "link" -> "link"; else -> "file" }
+                    val marked = next in changed || (directory && next in changedFolders)
+                    CheckoutRow(entry.name, (if (directory) "Folder" else if (entry.kind == "link") "Link" else fileBytes(entry.size)) + if (marked) " · Changed here" else "", "${entry.name}, $type", selected = !directory && next == route.selectedPath) {
+                        if (validCheckoutPath(next)) context.navigate(if (directory) route.browse(next) else route.open(next))
+                    }
                 }
             }
         }
     }
 }
 
-@Composable private fun CheckoutRow(title: String, detail: String, description: String, open: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).heightIn(min = 48.dp)
-        .semantics { contentDescription = description }.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+@Composable private fun CheckoutRow(title: String, detail: String, description: String, selected: Boolean = false, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(if (selected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+        .clickable(role = Role.Button, onClick = open).heightIn(min = 48.dp)
+        .semantics { contentDescription = description; if (selected) this.selected = true }.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).clearAndSetSemantics {}) {
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(detail, color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (selected) LucideGlyph(Lucide.Check, size = 16.dp, tint = MaterialTheme.colorScheme.primary)
     }
     HorizontalDivider(Modifier.padding(start = 16.dp), color = Jarvis.colors.border)
 }

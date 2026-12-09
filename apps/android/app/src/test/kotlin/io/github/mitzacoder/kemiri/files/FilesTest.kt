@@ -46,13 +46,30 @@ class FilesTest {
         val folder = root.browse("docs/recipes")
         val file = folder.open("src/hours.ts", 24)
         val trail = BackStack().push(chat).push(root).push(folder).push(file)
-        assertEquals(folder, Json.decodeFromString<BackStack>(Json.encodeToString(trail)).back().current)
+        val restored = Json.decodeFromString<BackStack>(Json.encodeToString(trail))
+        assertEquals(file.folderForFile(), restored.back().current)
+        assertEquals(folder, restored.back().back().current)
         assertEquals(24, file.line)
         assertEquals("src", file.folder)
         assertEquals("T12", file.switchRoot(project).taskId)
-        assertEquals("", file.switchRoot(project).folder)
-        assertNull(file.switchRoot(project).path)
+        assertEquals("src", file.switchRoot(project).folder)
+        assertEquals(file.path, file.switchRoot(project).path)
         assertEquals(listOf("Root" to "", "docs" to "docs", "recipes" to "docs/recipes"), checkoutBreadcrumb(folder.folder))
+    }
+
+    @Test fun `a file opened from chat returns to its marked folder before chat`() {
+        val file = Destination.Files(chat, root = worker).open("src/deep/cache.ts", 2)
+        val trail = BackStack().push(chat).push(file)
+        assertEquals(file.folderForFile(), trail.back().current)
+        assertEquals("src/deep/cache.ts", (trail.back().current as Destination.Files).selectedPath)
+        assertEquals(chat, trail.back().back().current)
+        val next = file.open("src/deep/other.ts")
+        val fromFolder = trail.back().push(next)
+        assertEquals(next.folderForFile(), fromFolder.back().current)
+        assertEquals(chat, fromFolder.back().back().current)
+        val corrected = file.open("other/cache.ts", 2)
+        assertEquals(corrected.folderForFile(), trail.replaceSibling(corrected).back().current)
+        assertEquals(chat, trail.replaceSibling(corrected).back().back().current)
     }
 
     @Test fun `root picker lists project then isolated workers and background checkouts`() {

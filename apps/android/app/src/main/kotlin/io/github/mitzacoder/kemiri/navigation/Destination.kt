@@ -42,10 +42,12 @@ sealed interface Destination {
     data class Changes(val chat: Chat, val taskId: String, val title: String, val commitHash: String? = null, val requestId: String? = null, val diff: DiffLocation? = null) : Destination
     @Serializable @SerialName("io.github.mitzacoder.kemiri.navigation.Destination.Files")
     data class Files(val chat: Chat, val root: CodeRoot = CodeRootProject(), val folder: String = "", val path: String? = null,
-                     val line: Int? = null, val taskId: String? = null, val diskRoot: CodeRoot? = null, val endLine: Int? = null, val commit: String? = null, val tourId: String? = null) : Destination {
-        fun browse(folder: String) = copy(folder = folder, path = null, line = null, endLine = null)
-        fun open(path: String, line: Int? = null, endLine: Int? = null) = copy(folder = path.substringBeforeLast('/', ""), path = path, line = line, endLine = endLine)
-        fun switchRoot(root: CodeRoot) = copy(root = root, folder = "", path = null, line = null, endLine = null, diskRoot = null, commit = null)
+                     val line: Int? = null, val taskId: String? = null, val diskRoot: CodeRoot? = null, val endLine: Int? = null, val commit: String? = null, val tourId: String? = null,
+                     val selectedPath: String? = null) : Destination {
+        fun browse(folder: String) = copy(folder = folder, path = null, line = null, endLine = null, selectedPath = null)
+        fun open(path: String, line: Int? = null, endLine: Int? = null) = copy(folder = path.substringBeforeLast('/', ""), path = path, line = line, endLine = endLine, selectedPath = null)
+        fun switchRoot(root: CodeRoot) = copy(root = root, diskRoot = null, commit = null)
+        fun folderForFile(): Files = path?.let { browse(it.substringBeforeLast('/', "")).copy(selectedPath = it, tourId = null) } ?: this
     }
     @Serializable @SerialName("io.github.mitzacoder.kemiri.navigation.Destination.WorkingChanges")
     data class WorkingChanges(val chat: Chat, val root: CodeRoot, val title: String, val taskId: String? = null, val diff: DiffLocation? = null) : Destination

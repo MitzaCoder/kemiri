@@ -27,13 +27,18 @@ data class BackStack(
         val visit = if (child.isSettings()) settingsVisit ?: if (current.isSettings()) {
             SettingsVisit(null, current.settingsFallback())
         } else SettingsVisit(entries.lastIndex, child.settingsFallback()) else null
-        return capped(entries + child, visit?.withProject(child, current))
+        return capped(withFileFolder(entries, child) + child, visit?.withProject(child, current))
     }
 
     fun replaceSibling(sibling: Destination): BackStack {
         if (sibling == current) return this
         val visit = if (sibling.isSettings()) settingsVisit ?: SettingsVisit(null, if (current.isSettings()) current.settingsFallback() else sibling.settingsFallback()) else null
-        return copy(entries = entries.dropLast(1) + sibling, settingsVisit = visit?.withProject(sibling, current))
+        val previous = entries.dropLast(1)
+        // Resolving a pinned revision or correcting a code link also corrects its Back folder.
+        val currentFile = current as? Destination.Files
+        val history = if (currentFile?.path != null && sibling is Destination.Files && sibling.path != null &&
+            previous.lastOrNull() == currentFile.folderForFile()) previous.dropLast(1) else previous
+        return capped(withFileFolder(history, sibling) + sibling, visit?.withProject(sibling, current))
     }
 
     /** Resolve only a newly opened index, never an Up, Back or restored entry. */
@@ -78,6 +83,14 @@ data class BackStack(
         return if (origin != null && origin in 0 until entries.lastIndex) trimTo(origin)
         else if (settingsVisit != null) BackStack(listOf(settingsVisit.fallback))
         else copy(entries = entries.dropLast(1) + current.settingsFallback())
+    }
+
+    private fun withFileFolder(history: List<Destination>, destination: Destination): List<Destination> {
+        if (destination !is Destination.Files || destination.path == null || destination.tourId != null) return history
+        val folder = destination.folderForFile()
+        val last = history.lastOrNull() as? Destination.Files
+        return if (last?.copy(selectedPath = null) == folder.copy(selectedPath = null)) history.dropLast(1) + folder
+        else history + folder
     }
 
     private fun trimTo(index: Int): BackStack = copy(

@@ -4467,9 +4467,14 @@ landing. More than 50 behind adds the same quiet older-code hint, including for 
 Without the capability, row comparisons retain their legacy landing wording and report missing comparisons
 as Not checked yet. On backends without `code-sources-facts`, the board supplies task state. Backends without
 `code-sources` use the same card and rows with the available checkout choices. Folder listings mark changed
-paths relative to integration and begin with an up-one-folder row except at the root. The backend remains
-authoritative about whether a checkout still exists. Each
-folder is loaded as it opens. The header magnifier replaces the code surface with full-screen **Go to file**,
+paths relative to integration and begin with an up-one-folder row except at the root. A file destination
+also supplies the containing folder to the back stack, with the opened path marked. Back from a file
+returns to this folder before returning to the original screen. When already in the containing folder,
+opening a file updates the existing folder entry rather than adding another. Source changes retain the
+file path; resolved revisions and corrected links update the folder in the same back-stack visit. The
+selected row is brought into view only when outside the visible list, and absent entries have a quiet note.
+The file and tour action menus offer Show in folder. The backend remains authoritative about whether a
+checkout still exists. Each folder is loaded as it opens. The header magnifier replaces the code surface with full-screen **Go to file**,
 with focus and the keyboard up. Searches use `files.find` as text changes; replacing the query cancels the
 previous coroutine and discards its state. An empty query lists up to 50 recent files recorded in DeviceStore,
 newest first and scoped by backend, project and source. The server validates their visibility. With older
