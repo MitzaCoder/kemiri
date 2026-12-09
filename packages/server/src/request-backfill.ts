@@ -7,8 +7,9 @@ import { stateKind } from "./state-identity.ts";
  * do not (`changes` and `retention` stay null).
  *
  * The project's `session.sqlite` is opened read-only through pi-durable's own storage, beside the Harness that may own
- * it: SQLite lets a reader in while the owner writes, and this never writes (`ReadOnlySqlite` refuses).
+ * it: SQLite lets a reader in while the owner writes. Legacy stores pass the guarded schema upgrade first.
  */
+import { ensureSessionSchema } from "./session-schema.ts";
 import { existsSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -102,6 +103,7 @@ class ReadOnlySqlite implements SqliteDatabase {
 
 /** A project's durable storage, opened for reading only. */
 export async function openStorageReadOnly(path: string): Promise<SqliteStorage> {
+	await ensureSessionSchema(path);
 	return SqliteStorage.open(new ReadOnlySqlite(path));
 }
 

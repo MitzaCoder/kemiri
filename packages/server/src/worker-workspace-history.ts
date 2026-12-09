@@ -13,7 +13,7 @@ export async function readForgottenWorkspaceRecords(sessionPath: string, kind: s
  const database = await openNodeSqliteDatabase(sessionPath, { mode: "read-only" });
  try {
   const records = await database.transaction(async tx => {
-   const document = await tx.get<{ id: number }>("SELECT id FROM documents WHERE kind = ? AND scope_kind = 'conversation' AND owner_id = ? AND retired_at IS NULL", JSON.stringify(kind), owner);
+   const document = await tx.get<{ id: number }>("SELECT id FROM documents WHERE kind = ? AND scope_kind = 'conversation' AND owner_id = ? AND retired_at IS NULL", kind, owner);
    if (!document) return [];
    let state: WorkersState | undefined;
    let seq = -1, version = -1;

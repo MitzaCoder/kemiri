@@ -1442,8 +1442,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		requestLog.prune();
 		pruneTimer = setInterval(() => requestLog.prune(), 24 * 60 * 60 * 1000);
 		pruneTimer.unref?.();
-		requestLogBackfill = store
-			.list()
+		requestLogBackfill = boardMaintenance
+			.then(() => store.list())
 			.then((projects) =>
 				backfillProjects({
 					requestLog,

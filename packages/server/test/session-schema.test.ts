@@ -7,6 +7,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { applySqliteMigrations, SQLITE_MIGRATIONS } from "@earendil-works/pi-durable/storage/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ensureSessionSchema, openSessionStorage } from "../src/session-schema.ts";
+import { openStorageReadOnly } from "../src/request-backfill.ts";
 import { createSetup } from "./support.ts";
 
 async function legacy(path: string, kind = "example"): Promise<void> {
@@ -82,3 +83,12 @@ test("startup converts closed and archived project stores without opening their 
 	}
 	expect((await server.manager.list()).filter(project => project.state === "open")).toHaveLength(0);
 });
+
+test("read-only access to a schema 2 store first takes a rollback copy and converts it", () => fixture(async path => {
+	await legacy(path);
+	const storage = await openStorageReadOnly(path);
+	try { expect(await storage.scanConversations({ order: "ascending" }, 1, undefined, BACKGROUND_CONTEXT)).toMatchObject({ items: [] }); }
+	finally { await storage.close(BACKGROUND_CONTEXT); }
+	expect(snapshot(path).version).toBe(3);
+	expect(snapshot((await copies(path))[0]!).version).toBe(2);
+}));

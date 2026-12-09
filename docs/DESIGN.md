@@ -7867,6 +7867,8 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   strings for upstream's refused surrogate and NUL escapes, reports affected columns and row IDs, and refuses the store
   without conversion if any exist. The legacy board maintenance worker visits all projects at startup, including closed
   and archived ones; any runtime opening a project shares that job. A low-space refusal logs and sends a disk warning.
+  Read-only transcript and artifact readers also pass through the same guard if they reach a legacy store before
+  maintenance; startup request-log read-back waits for maintenance. Raw worker-history lookups use plain text.
   Copies stay until manually removed. Code rollback alone cannot read schema 3: drain work before upgrading and see
   [RELEASE.md](RELEASE.md) for the per-backend restore procedure.
   The thinking-binding beta still uses `drop_block` for prefix edits; dropped thinking can raise
