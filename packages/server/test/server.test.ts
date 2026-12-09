@@ -256,6 +256,24 @@ describe("models and credentials", () => {
 });
 
 describe("coordinator conversation", () => {
+	it("preserves a removed saved model and lets the owner choose another without admitting a failing turn", async () => {
+		const test = await setup();
+		const client = await connect(test.server);
+		await greet(client);
+		const projectId = await addProject(client, test.projectDir);
+		const removed = { provider: "anthropic", modelId: "claude-sonnet-4-5" };
+		await test.server.manager.store.update(projectId, { coordinatorModel: removed });
+		const view = new ViewClient(client);
+		await view.start(projectId);
+		const refused = await client.request({ type: "conversation.submit", projectId, requestId: "removed-model", content: "hello" });
+		expect(errorOf(refused)).toMatchObject({ code: "unknown_model", message: expect.stringContaining("Model no longer available") });
+		expect(view.view?.entries).toEqual([]);
+		expect((await test.server.manager.store.require(projectId)).coordinator.model).toEqual(removed);
+		await configureProject(client, projectId);
+		test.faux.setResponses([fauxAssistantMessage("new model answer")]);
+		expect((await client.request({ type: "conversation.submit", projectId, requestId: "new-model", content: "hello" })).type).toBe("conversation.submit");
+		await view.waitForView(value => value.entries.some(entry => entryText(entry).includes("new model answer")));
+	});
 	it("requires a coordinator model, then answers through a watched view", async () => {
 		const test = await setup();
 		const client = await connect(test.server);

@@ -634,7 +634,7 @@ export class ProjectManager {
 	/** Persists a change and applies it to a Harness already open. A closed project picks it up when it opens. */
 	async configure(projectId: string, change: ProjectChange): Promise<ProjectSummary> {
 		const before = await this.store.require(projectId);
-		this.#validateModels(change);
+		this.#validateModels(change, before);
 		const archiving = change.archived === true && before.archived !== true;
 		const unarchiving = change.archived === false && before.archived === true;
 		if (archiving) await this.#requireNothingRunning(projectId);
@@ -1450,11 +1450,14 @@ export class ProjectManager {
 		});
 	}
 
-	#validateModels(change: ProjectChange): void {
+	#validateModels(change: ProjectChange, before: Project): void {
 		if (change.coordinatorModel !== undefined && change.coordinatorModel !== null) {
 			this.#requireModel(change.coordinatorModel, false);
 		}
-		for (const ref of change.workerModels ?? []) this.#requireModel(ref);
+		for (const ref of change.workerModels ?? []) {
+			// Removing one retired catalogue entry must work even if another remains in the saved list.
+			if (!before.workerModels.some(model => model.provider === ref.provider && model.modelId === ref.modelId)) this.#requireModel(ref);
+		}
   if (change.taskWatcher?.mode === "model") {
    if (!change.taskWatcher.model) throw new ServerError("bad_request", "Live news model mode requires a model");
    this.#requireModel(change.taskWatcher.model);
@@ -1468,7 +1471,7 @@ export class ProjectManager {
 	#requireModel(ref: ModelRef, allowWorkerOnly = true): void {
 		if (!allowWorkerOnly && isWorkerOnlyModel(this.models, ref)) throw new ServerError("bad_request", "Official-agent models run only in worker conversations.");
 		if (findModel(this.models, ref) === undefined) {
-			throw new ServerError("unknown_model", `Unknown model ${ref.provider}/${ref.modelId}`);
+			throw new ServerError("unknown_model", `Model no longer available: ${ref.provider}/${ref.modelId}. Choose another model.`);
 		}
 	}
 

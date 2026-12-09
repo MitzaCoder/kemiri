@@ -151,7 +151,7 @@
 				<span class="flex min-w-0 flex-1 basis-40 flex-col">
 					<span class="truncate text-sm font-semibold">{name}</span>
 					<span class="truncate font-mono text-xs text-muted-foreground">
-						{modelKey(model)}{officialAgentModel(model) ? ` · ${OFFICIAL_AGENT_LABEL}` : ''}
+						{modelKey(model)}{backend.modelsLoaded && !backend.models.some(entry => sameModel(entry, model)) ? ' · Model no longer available' : ''}{officialAgentModel(model) ? ` · ${OFFICIAL_AGENT_LABEL}` : ''}
 					</span>
 				</span>
 				<div class="flex w-full items-center gap-1 sm:w-auto">

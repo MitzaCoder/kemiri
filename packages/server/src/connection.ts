@@ -1,3 +1,4 @@
+import { findModel } from "./models.ts";
 import { reanchorTour } from "./tour-reanchor.ts";
 import { cancelledFileFind } from "./file-search.ts";
 import { isAbsolute } from "node:path";
@@ -1764,6 +1765,10 @@ export class ClientConnection {
 						threadId = await runtime.board.routeCoordinator(task?.ownerThreadId);
 					}
 					const conversation = await runtime.threads.conversation(threadId ?? "main");
+					const model = threadId && threadId !== "main" ? (await runtime.threads.record(threadId))?.model : project.coordinator.model;
+					if (model && !findModel(this.#manager.models, model)) {
+						throw new ServerError("unknown_model", `Model no longer available: ${model.provider}/${model.modelId}. Choose another model before sending.`);
+					}
 					if (!this.#authorized(0, request.id)) return;
 					const content = await this.#manager.files.message(request.projectId, conversation.id, ownerContent, request.fileIds);
 					if (!this.#authorized(0, request.id)) return;

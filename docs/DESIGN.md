@@ -7869,6 +7869,8 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   and archived ones; any runtime opening a project shares that job. A low-space refusal logs and sends a disk warning.
   Read-only transcript and artifact readers also pass through the same guard if they reach a legacy store before
   maintenance; startup request-log read-back waits for maintenance. Raw worker-history lookups use plain text.
+  Saved models missing from the new catalogue stay selected until replaced; chat disables sending and settings
+  identify the missing model. The server refuses new owner messages to a missing model before admission.
   Copies stay until manually removed. Code rollback alone cannot read schema 3: drain work before upgrading and see
   [RELEASE.md](RELEASE.md) for the per-backend restore procedure.
   The thinking-binding beta still uses `drop_block` for prefix edits; dropped thinking can raise

@@ -488,7 +488,8 @@
 	const working = $derived(busy && !items.some((item) => item.kind === 'turn' && item.live === true));
 	const empty = $derived(session !== undefined && session.status === 'live' && items.length === 0);
 	const canChat = $derived(project !== undefined && (isThread || project.coordinator.model !== null));
-	const canSend = $derived(canChat && !archivedCoordinator && backend.ready && backend.supports('conversation'));
+	const modelUnavailable = $derived(backend.modelsLoaded && chatModel !== null && !backend.models.some(model => model.provider === chatModel.provider && model.modelId === chatModel.modelId));
+	const canSend = $derived(canChat && !modelUnavailable && !archivedCoordinator && backend.ready && backend.supports('conversation'));
 
 	/** The coordinator's current tool call, for the header's "Running bash · 3m"; ticks with `now`. */
 	let now = $state(Date.now());
@@ -1346,6 +1347,10 @@
 							<span class="shrink-0">·</span>
 							<ReleaseLine release={backend.status.release} deploy={backend.status.deploy} compact class="shrink-0" />
 						{/if}
+						{#if modelUnavailable}
+							<Banner tone="warning">Model no longer available: {chatModel?.modelId}. {showsThreadModelSettings || !isThread ? 'Choose another model in the composer before sending.' : 'Choose another model in the conversation settings.'}</Banner>
+						{/if}
+
 						{#if session && session.status !== 'live'}
 							<span class="shrink-0">·</span>
 							<span class="text-(--chat-warning)">{session.status}</span>

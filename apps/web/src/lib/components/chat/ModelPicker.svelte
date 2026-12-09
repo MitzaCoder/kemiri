@@ -57,7 +57,7 @@
 	}
 
 	function apply(): void {
-		if (pickedModel === null || disabled) return;
+		if (pickedModel === null || !pickedInfo || disabled) return;
 		if (value === null || !sameModel(pickedModel, value) || pickedThinking !== thinkingLevel) {
 			onchange(pickedModel, pickedThinking);
 		}
@@ -104,7 +104,7 @@
 							<button type="button"
 								class="flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-(--chat-fg-muted) hover:bg-(--chat-surface-2) aria-pressed:bg-(--chat-surface-2) aria-pressed:text-(--chat-fg) disabled:opacity-50"
 								aria-pressed={pickedThinking === level}
-								disabled={disabled || pickedModel === null}
+								disabled={disabled || !pickedInfo}
 								onclick={() => pickedThinking = level}>
 								<span class="flex h-3 shrink-0 items-end gap-[2px]" aria-hidden="true">
 									{#each [1, 2, 3, 4] as bar (bar)}
@@ -117,7 +117,7 @@
 					</div>
 					<div class="mt-2 flex justify-end gap-2">
 						<button type="button" class="rounded-full px-3 py-2 text-xs font-medium text-(--chat-fg-muted) hover:bg-(--chat-surface-2)" onclick={() => open = false}>Cancel</button>
-						<button type="button" class="rounded-full bg-(--accent-2) px-4 py-2 text-xs font-semibold text-white disabled:opacity-50" disabled={disabled || pickedModel === null} onclick={apply}>Apply</button>
+						<button type="button" class="rounded-full bg-(--accent-2) px-4 py-2 text-xs font-semibold text-white disabled:opacity-50" disabled={disabled || !pickedInfo} onclick={apply}>Apply</button>
 					</div>
 				</div>
 			{/snippet}

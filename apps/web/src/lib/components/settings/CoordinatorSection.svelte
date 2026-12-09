@@ -73,6 +73,8 @@
 <SettingsSection title={section.label} term={section.term} description={section.hint} icon={section.icon}>
 	{#if project !== undefined && project.coordinator.model === null && pendingModel === undefined}
 		<Banner tone="warning">This project has no model for the main chat, so it cannot start a conversation. Choose one below.</Banner>
+	{:else if backend.modelsLoaded && modelValue && !info}
+		<Banner tone="warning">Model no longer available: {modelValue}. Choose another model below before sending messages.</Banner>
 	{/if}
 
 	<SettingsGroup title="Model">
