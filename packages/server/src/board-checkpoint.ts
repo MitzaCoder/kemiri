@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { apply, type Op } from "@earendil-works/chord/delta";
 import { ROOT_CONVERSATION_ID, type JsonObject } from "@earendil-works/pi-durable";
 import { SqliteStorage, type SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
-import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { openSessionDatabase } from "./session-schema.ts";
 import { MAX_BOARD_DELTAS } from "./board-checkpoint-policy.ts";
 import { serverSettings } from "./server-settings.ts";
 import { stateKind } from "./state-identity.ts";
@@ -65,7 +65,7 @@ async function readOversizedBoard(database: SqliteDatabase, documentId: number) 
 /** Run before the project's Harness opens. The manager gives this job exclusive write access to the session store. */
 export async function maintainBoardStorage(path: string, minimumReclaimBytes = MIN_RECLAIM_BYTES): Promise<BoardMaintenance> {
 	const result: BoardMaintenance = { removedDeltas: 0, reclaimedBytes: 0 };
-	const database = await openNodeSqliteDatabase(path);
+	const database = await openSessionDatabase(path);
 	try {
 		const storage = await SqliteStorage.open(database);
 		const board = await storage.findDocument({ kind: stateKind("board"), scope: { kind: "conversation", conversationId: ROOT_CONVERSATION_ID } }, "current", BACKGROUND_CONTEXT);

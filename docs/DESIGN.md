@@ -1098,7 +1098,7 @@ first PDF use and remains embedded in Bun-compiled executables. Extraction walks
 at most 200 pages and inlines at most 100 KiB UTF-8, with page count, truncation
 notice and original tool path. Image-only, encrypted or malformed PDFs keep their
 original path without extracted text; no OCR, rendering or archive expansion.
-Installed pi-ai 1.6.0's `UserMessage.content` is text/image only and its
+Installed pi-ai 1.8.0's `UserMessage.content` is text/image only and its
 `MODEL_INPUT_MODALITIES` is `["text", "image"]`. Its Anthropic, OpenAI and Codex
 adapters expose no document/file content block. Therefore **no current model gets
 native PDFs**. Upstream would need document/file user-content types, catalog PDF
@@ -1834,7 +1834,7 @@ of the exact executable, argument array, working directory and environment names
 (values masked). Changing the executable or arguments requires confirmation again.
 Commands run directly, never through a shell, with the backend user's PATH via
 `childEnvironment`. Environment overrides live only in `mcp:<id>` credentials,
-not definitions, diagnostics or prompts. The installed pi-mcp 1.6.0
+not definitions, diagnostics or prompts. The installed pi-mcp 1.8.0
 `StdioTransport` provides process-group shutdown, bounded framing and stderr capture.
 Connections start lazily on discovery/use or explicit refresh; idle children stop
 after five minutes. Crashes reconnect with 500 ms–30 s exponential backoff, never
@@ -1976,8 +1976,8 @@ never automatically retried after an ambiguous failure. Approval storage and boa
 routing sit behind a small interface. D72 permits command provisioning from any
 paired device after confirmation.
 
-Compatibility: standalone `@earendil-works/pi-mcp` 1.6.0 imports and runs under
-Bun with pi-ai/pi-durable/pi-codemode 1.6.0. Its client follows catalogue
+Compatibility: standalone `@earendil-works/pi-mcp` 1.8.0 imports and runs under
+Bun with pi-ai/pi-durable/pi-codemode 1.8.0. Its client follows catalogue
 pagination and its Streamable HTTP transport accepts an injected `AuthProvider`.
 The fake peer proves initialization, bearer auth, GET-stream list notifications,
 search/describe/call and restart. No CLI extension or fallback SDK is installed.
@@ -7856,11 +7856,19 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   once. OpenAI can drop replayed reasoning after a prefix edit such as compaction and now reports why.
   Kemiri's compaction policy and Anthropic-only zero-output keep-warm are unchanged.
   Pi-durable 1.6.0 migrates generation checkpoints to v3 and tool checkpoints to v4. SQLite's schema
-  stays at version 2. A tool result's duration now spans the whole task, including hooks, waits and
+  was version 2 in that release. A tool result's duration now spans the whole task, including hooks, waits and
   retries, not just its last attempt. The earlier 1.4.0 → 1.5.1 upgrade moved pi.live from v1 to v3,
   generation from v1 to v2 and tools from v1/v2 to v3.
-  Downgrading after writing newer checkpoints is not safe. Drain work and take a stopped-state backup
-  before upgrading so a rollback can restore the pre-upgrade store.
+  Pi-ai, pi-durable, pi-codemode, pi-mcp and chord now pin 1.8.0. Pi-durable's SQLite schema 3 stores
+  indexed task kinds, submission request IDs and document kinds/keys as plain text rather than JSON strings.
+  Before any legacy session store migrates, Kemiri holds SQLite's write lock, checks free disk space
+  (twice the logical database size plus 128 MiB), and takes a consistent `VACUUM INTO` copy including committed WAL data.
+  The dated schema-2 backup beside the store is synced and published before mutation. The migration checks indexed
+  strings for upstream's refused surrogate and NUL escapes, reports affected columns and row IDs, and refuses the store
+  without conversion if any exist. The legacy board maintenance worker visits all projects at startup, including closed
+  and archived ones; any runtime opening a project shares that job. A low-space refusal logs and sends a disk warning.
+  Copies stay until manually removed. Code rollback alone cannot read schema 3: drain work before upgrading and see
+  [RELEASE.md](RELEASE.md) for the per-backend restore procedure.
   The thinking-binding beta still uses `drop_block` for prefix edits; dropped thinking can raise
   costs. See [release facts and compatibility](research/fable-5-2.md)
   for the prefix-binding migration, 30-day retention and subscription quota caveats.
@@ -9491,7 +9499,7 @@ project mutes still use `mutedProjects`, and Android omits new mute fields on ba
   `@earendil-works/chord/delta`.
 
 - TypeScript on Bun. No Nix flake for now.
-- `@earendil-works/pi-durable` is experimental; pin its exact version (currently 1.6.0). Its Bun patch keeps
+- `@earendil-works/pi-durable` is experimental; pin its exact version (currently 1.8.0). Its Bun patch keeps
   tool updates minimal: a changed declaration is removed and re-added without re-sending the other tools. Replay
   appends the replacement and keeps unchanged tools in their relative order. Fresh and compacted baselines use
   registry order. Section ordering is unchanged. If Claude misses on one replacement, setting

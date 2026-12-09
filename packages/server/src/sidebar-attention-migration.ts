@@ -1,6 +1,6 @@
 import { stateKind } from "./state-identity.ts";
 /** One-time upgrade of pre-attention projects, before the server accepts connections. No Harness or agent starts. */
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { openSessionStorage } from "./session-schema.ts";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { boardView, type BoardState } from "./board.ts";
@@ -11,7 +11,7 @@ import { MAIN_THREAD_ID, type ProjectAttention, type ProjectActivity } from "@ke
 
 export async function readStoredAttention(file: string, now = Date.now(), activity?: ProjectActivity): Promise<ProjectAttention> {
 	if (!(await Bun.file(file).exists())) return { ...EMPTY_ATTENTION };
-	const storage = await openNodeSqliteStorage(file);
+	const storage = await openSessionStorage(file);
 	try {
 		const conversations = await storage.scanConversations({ order: "ascending" }, 1, undefined, BACKGROUND_CONTEXT);
 		const main = conversations.items[0];

@@ -5,7 +5,7 @@ import { maintainBoardStorage, type BoardMaintenance } from "./board-checkpoint.
 import { readArtifactBoardFacts, readArtifactTrail, readRequestPartIds } from "./artifact-board-facts.ts";
 import { readStoredAttention } from "./sidebar-attention-migration.ts";
 
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { openSessionStorage } from "./session-schema.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 
 export type BoardStorageRequest = { path: string } & (
@@ -29,7 +29,7 @@ async function dispatch(request: BoardStorageRequest): Promise<BoardStorageResul
 		case "maintenance": {
 			const maintained = await maintainBoardStorage(request.path);
 			if (request.overview) {
-				const storage = await openNodeSqliteStorage(request.path);
+				const storage = await openSessionStorage(request.path);
 				try { await (await import("./overview-records.ts")).backfillOverviewRecords(storage); } finally { await storage.close(BACKGROUND_CONTEXT); }
 			}
 			return maintained;

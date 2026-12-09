@@ -41,7 +41,7 @@ import { AgentExecutionEnv } from "./agent-execution-env.ts";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { packagedResources } from "./packaged-resources.ts";
 import { createPackagedPhotonImages } from "./binary-images.ts";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { SESSION_UPGRADE_SPACE_WARNING, openSessionStorage } from "./session-schema.ts";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import type { SetTimer } from "@earendil-works/pi-durable";
@@ -307,6 +307,8 @@ export type ProjectManagerOptions = {
 	workFinished?: { minWorkMs?: number; quietMs?: number };
 	/** One line per low disk, for main's check-ins. Default: none. */
 	diskWarnings?: () => string[];
+	/** A migration could not start because its rollback copy would not fit. */
+	onSessionUpgradeLowSpace?: (projectId: string, message: string) => void;
 	/** Fills in the link settings of projects whose user has not set them. Default: one over the host's git, jj and acli. */
 	linkDetector?: ProjectLinkDetector;
 	/** Reads the live state of tickets and pull requests. Default: one over the host's gh and acli. */
@@ -417,6 +419,8 @@ export class ProjectManager {
 	restartHolding = false;
 	readonly #workFinished: { minWorkMs: number; quietMs: number };
 	readonly #diskWarnings: (() => string[]) | undefined;
+	readonly #onSessionUpgradeLowSpace: ProjectManagerOptions["onSessionUpgradeLowSpace"];
+	readonly #sessionUpgradeWarnings = new Map<string, string>();
 	readonly #requestLog: RequestLog | undefined;
 	readonly #drainInvestigation: UsageDrainInvestigation | undefined;
 	readonly #usagePauseModels: UsagePauseModels | undefined;
@@ -482,7 +486,8 @@ export class ProjectManager {
 		this.#attentionStore = new ProjectAttentionStore((id) => options.store.projectDir(id), (error) => this.#log(`attention save failed: ${errorMessage(error)}`));
 		this.#toolCallCapMs = options.toolCallCapMs ?? DEFAULT_TOOL_CALL_CAP_MS;
 		this.drain = options.drain ?? new ToolCallDrain({ log: this.#log });
-		this.#diskWarnings = options.diskWarnings;
+		this.#diskWarnings = () => [...(options.diskWarnings?.() ?? []), ...this.#sessionUpgradeWarnings.values()];
+		this.#onSessionUpgradeLowSpace = options.onSessionUpgradeLowSpace;
 		this.#requestLog = options.requestLog;
 		this.#usagePauseModels = options.usagePauseModels;
 		this.#providerOutages = options.providerOutages;
@@ -580,7 +585,15 @@ export class ProjectManager {
  }
 
 	async #maintainBoard(projectId: string): Promise<void> {
-		const result = await this.#boardStorage.maintain(this.store.sessionPath(projectId), this.#coordinatorOverview);
+		const result = await this.#boardStorage.maintain(this.store.sessionPath(projectId), this.#coordinatorOverview).catch(error => {
+			const message = errorMessage(error);
+			if (message.startsWith(SESSION_UPGRADE_SPACE_WARNING)) {
+				if (!this.#sessionUpgradeWarnings.has(projectId)) this.#onSessionUpgradeLowSpace?.(projectId, message);
+				this.#sessionUpgradeWarnings.set(projectId, `Project ${projectId}: ${message}`);
+			}
+			throw error;
+		});
+		this.#sessionUpgradeWarnings.delete(projectId);
 		if (result?.removedDeltas || result?.reclaimedBytes) {
 			this.#log(`project ${projectId}: board checkpoint removed ${result.removedDeltas} deltas and reclaimed ${result.reclaimedBytes} bytes`);
 		}
@@ -1503,7 +1516,7 @@ export class ProjectManager {
 			this.#userSettings?.coordinatorCompaction,
 		);
 		await this.#maintainBoard(project.id);
-		const storage = await openNodeSqliteStorage(this.store.sessionPath(project.id));
+		const storage = await openSessionStorage(this.store.sessionPath(project.id));
 		let harness: Harness;
 		try {
 			harness = await HarnessImpl.open(

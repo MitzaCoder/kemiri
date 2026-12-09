@@ -159,3 +159,22 @@ metadata, excluding checksum files themselves. Upload manual files and replace
 only SHA256SUMS. Download everything again and verify hashes, exact 20-file list,
 installer bootstrap and native version probes before owner-approved publication.
 Do not replace workflow binaries with local builds. Do not publish partial runs.
+
+### Pi 1.8.0 session-store rollback
+
+The SQLite migration from schema 2 to 3 is one-way. Before upgrading, let work drain on each backend.
+Kemiri automatically creates a durable, consistent `session.sqlite.schema-2-<UTC date>-<unique id>.backup`
+next to each legacy project store, including archived projects. It requires free space equal to twice the
+logical database size plus 128 MiB before starting each migration (copies from earlier projects also occupy disk).
+If space is insufficient or an indexed string contains a refused escape, the legacy store stays unconverted.
+The copies are retained indefinitely, until the owner removes them manually. A `.partial` file is not a backup.
+
+Prefer a forward fix. For rollback to a release with pi-durable 1.6.0, the watcher restores code only.
+On **each backend** stop the server before restoring any data, including a backend that upgraded later.
+For every `session.sqlite` converted to schema 3, retain the current database and its `-wal` and `-shm` sidecars
+(if present) together in a separate directory. Restore the corresponding complete schema-2 backup to
+`session.sqlite` with the original permissions; do not leave the schema-3 sidecars beside it. Check the
+restored schema with `SELECT version FROM durable_schema WHERE singleton = 1` and restart the rolled-back
+server only once all converted stores have been restored. Stores still at schema 2 need no restore.
+This loses work written to those stores after their backup was taken. Keep the backups until rollback is no
+longer needed and remove only the dated `.backup` files, never the active stores.

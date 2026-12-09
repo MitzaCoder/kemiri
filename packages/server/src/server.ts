@@ -822,6 +822,9 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		outsideModelLimit: features.includes("outside-model-limit"),
 		projectRepository: features.includes("project-repository"),
 		diskWarnings: () => diskMonitor?.warnings() ?? [],
+		onSessionUpgradeLowSpace: (projectId, message) => notifications.notify({
+			kind: "disk_low", title: "Session store upgrade paused", body: message, projectId,
+		}),
 		store,
 		artifacts,
 		models,
