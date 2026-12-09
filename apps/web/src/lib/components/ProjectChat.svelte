@@ -1347,10 +1347,6 @@
 							<span class="shrink-0">·</span>
 							<ReleaseLine release={backend.status.release} deploy={backend.status.deploy} compact class="shrink-0" />
 						{/if}
-						{#if modelUnavailable}
-							<Banner tone="warning">Model no longer available: {chatModel?.modelId}. {showsThreadModelSettings || !isThread ? 'Choose another model in the composer before sending.' : 'Choose another model in the conversation settings.'}</Banner>
-						{/if}
-
 						{#if session && session.status !== 'live'}
 							<span class="shrink-0">·</span>
 							<span class="text-(--chat-warning)">{session.status}</span>
@@ -1440,6 +1436,10 @@
 								<a class="underline" href={projectSettingsHref(backend.id, project.id, 'coordinator')}>choose one in settings</a>, before sending
 								a message.
 							</Banner>
+						{/if}
+
+						{#if modelUnavailable}
+							<Banner tone="warning">Model no longer available: {chatModel?.modelId}. {showsThreadModelSettings || !isThread ? 'Choose another model in the composer before sending.' : 'Choose another model in the conversation settings.'}</Banner>
 						{/if}
 
 						{#if session && session.status !== 'live'}
