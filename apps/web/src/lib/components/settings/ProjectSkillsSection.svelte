@@ -7,6 +7,7 @@
   import SettingsGroup from './SettingsGroup.svelte';
   import Switch from './Switch.svelte';
   import StatusChip from './StatusChip.svelte';
+  import MarketplaceSettings from './MarketplaceSettings.svelte';
 
   let { backend, projectId }: { backend: BackendConnection; projectId: string } = $props();
   let snapshot = $state<SkillChoicesSnapshot>({ skills: [], loaded: false, saving: false, saved: false, error: '' });
@@ -34,6 +35,7 @@
   {#if !backend.supports('project-skills')}
     <Banner tone="warning">This backend does not offer project Skills settings.</Banner>
   {:else}
+    {#if backend.supports('skills-marketplace')}<MarketplaceSettings {backend} {projectId} />{/if}
     {#if snapshot.error}
       <Banner tone="error">{snapshot.error} {#if snapshot.loaded}Changes that could not be saved were reverted. {/if}<button class="underline" onclick={() => void choices.refresh()}>Refresh</button></Banner>
     {/if}
@@ -59,11 +61,13 @@
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <h3 class="text-sm font-medium">{skill.name}</h3>
-                  {#if !skill.decided}<StatusChip tone="info">New</StatusChip>{/if}
+                  {#if !skill.decided && !skill.marketplace?.removed}<StatusChip tone="info">New</StatusChip>{/if}
                   {#if skillSomeRoles(skill)}<span class="text-xs text-muted-foreground">Some roles</span>{/if}
                 </div>
                 <p class="mt-1 line-clamp-2 text-sm text-muted-foreground">{skill.description}</p>
                 <p class="mt-2 text-xs text-muted-foreground">{projectSkillLabel(skill)}</p>
+                {#if skill.marketplace?.removed}<p class="mt-1 text-xs text-muted-foreground">Removed upstream · choice retained</p>{/if}
+                {#if skill.marketplace?.replacedLocal}<p class="mt-1 text-xs text-muted-foreground">Local skill: Replaced by the synced copy</p>{/if}
                 {#if skill.hides.length > 0}<p class="mt-1 text-xs text-muted-foreground">also in {skill.hides.length} other folders, hidden by this one</p>{/if}
                 <details class="mt-2 text-xs text-muted-foreground">
                   <summary class="w-fit cursor-pointer rounded py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring">File details<span class="sr-only"> for {skill.name}</span></summary>
@@ -76,7 +80,7 @@
                   </div>
                 </details>
               </div>
-              <Switch label="Offer {skill.name}" checked={skillOffered(skill)} onchange={checked => choices.toggle(skill.name, checked)} />
+              <Switch label="Offer {skill.name}" checked={skillOffered(skill)} disabled={skill.marketplace?.removed} onchange={checked => choices.toggle(skill.name, checked)} />
             </div>
           {/each}
         </SettingsGroup>

@@ -2,12 +2,13 @@ import type { ProjectSkill, SkillRole } from '@kemiri/protocol';
 
 export const SKILL_FILTERS = ['All', 'Offered', 'Off', 'New'] as const;
 export type SkillFilter = (typeof SKILL_FILTERS)[number];
-export function skillOffered(skill: Pick<ProjectSkill, 'roles'>): boolean { return skill.roles.length > 0; }
+export function skillOffered(skill: Pick<ProjectSkill, 'roles' | 'marketplace'>): boolean { return !skill.marketplace?.removed && skill.roles.length > 0; }
 export function skillSwitchRoles(offered: boolean): SkillRole[] { return offered ? ['coordinator', 'workers', 'background'] : []; }
-export function skillSomeRoles(skill: Pick<ProjectSkill, 'roles'>): boolean {
+export function skillSomeRoles(skill: Pick<ProjectSkill, 'roles' | 'marketplace'>): boolean {
   return skillOffered(skill) && !skillSwitchRoles(true).every(role => skill.roles.includes(role));
 }
-export function projectSkillLabel(skill: Pick<ProjectSkill, 'origin' | 'source'>): string {
+export function projectSkillLabel(skill: Pick<ProjectSkill, 'origin' | 'source' | 'marketplace'>): string {
+  if (skill.marketplace) return `${skill.marketplace.marketplace} · ${skill.marketplace.plugin} · ${skill.marketplace.version}`;
   if (skill.origin === 'builtin') return 'Kemiri';
   const project = { harness: 'Kemiri', pi: '.pi/skills', claude: '.claude/skills', agents: '.agents/skills' };
   const global = { harness: 'Kemiri', pi: 'pi', claude: 'Claude Code', agents: '.agents' };
@@ -18,7 +19,7 @@ export function filterProjectSkills(skills: ProjectSkill[], query: string, filte
   return skills.filter(skill => {
     if (filter === 'Offered' && !skillOffered(skill)) return false;
     if (filter === 'Off' && skillOffered(skill)) return false;
-    if (filter === 'New' && skill.decided) return false;
+    if (filter === 'New' && (skill.decided || skill.marketplace?.removed)) return false;
     const text = `${skill.name} ${skill.description} ${projectSkillLabel(skill)}`.toLowerCase();
     return words.every(word => text.includes(word));
   });
