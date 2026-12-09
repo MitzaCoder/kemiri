@@ -25,20 +25,24 @@ internal fun MarketplaceSettings(backend: BackendSession, projectId: String, rea
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<MarketplaceRegistration?>(null) }
     var reviewing by remember { mutableStateOf<MarketplaceRegistration?>(null) }
+    var viewingHistory by remember { mutableStateOf<String?>(null) }
+    var rollingBack by remember { mutableStateOf<Pair<MarketplaceRegistration, MarketplaceHistoryEntry>?>(null) }
     var repository by remember { mutableStateOf("") }
     var ref by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    suspend fun call(action: String, marketplaceId: String? = null, candidateId: String? = null) {
+    suspend fun call(action: String, marketplaceId: String? = null, candidateId: String? = null, dailyCheck: Boolean? = null, snapshotId: String? = null) {
         if (busy) return
         busy = true; error = null
         try {
             val request = SkillsMarketplaceRequest(projectId = projectId, action = action, marketplaceId = marketplaceId,
-                repository = if (action == "add") repository else null, ref = if (action == "add" || action == "ref") ref else null, candidateId = candidateId)
+                repository = if (action == "add") repository else null, ref = if (action == "add" || action == "ref") ref else null,
+                candidateId = candidateId, dailyCheck = dailyCheck, snapshotId = snapshotId)
             val response = backend.client.exchange(request.id, wireJson.encodeToJsonElement(SkillsMarketplaceRequest.serializer(), request).jsonObject,
                 SkillsMarketplaceResponse.serializer(), timeoutMs = 150_000)
             marketplaces = response.marketplaces
             if (action == "add") adding = false
             if (action == "ref") editing = null
+            if (action == "rollback") { rollingBack = null; reviewing = null }
             if (action == "approve" || reviewing?.let { old -> marketplaces.find { it.id == old.id }?.candidateId != old.candidateId } == true) reviewing = null
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { error = failure.message ?: "Marketplace request failed" }
@@ -50,7 +54,7 @@ internal fun MarketplaceSettings(backend: BackendSession, projectId: String, rea
     }
     SettingsGroup(title = "Marketplaces", description = "Shared on this backend. Attach explicitly to this project.") {
         GroupRow {
-            Text("Auto-check daily · Review before applying", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
+            Text("Review before applying", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
             TextButton(enabled = ready && !busy, onClick = { repository = ""; ref = ""; adding = true }) { Text("+ Add marketplace") }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -71,7 +75,33 @@ internal fun MarketplaceSettings(backend: BackendSession, projectId: String, rea
                         OutlinedButton(enabled = !busy && ready, onClick = { scope.launch { call("sync", marketplace.id) } }) { Text("Sync now") }
                         OutlinedButton(enabled = !busy && ready, onClick = { ref = marketplace.ref; editing = marketplace }) { Text("Change ref / pin") }
                     }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Daily check", style = MaterialTheme.typography.titleSmall)
+                            Text("Sync now works even when off.", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
+                        }
+                        SettingsSwitch(marketplace.dailyCheck, { dailyCheck -> scope.launch { call("daily-check", marketplace.id, dailyCheck = dailyCheck) } }, "Daily check for ${marketplace.name ?: marketplace.repository}", enabled = ready && !busy)
+                    }
+                    if (marketplace.approvedPlugins.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text("Plugins in use", style = MaterialTheme.typography.titleSmall)
+                        marketplace.approvedPlugins.forEach { PluginSource(it) }
+                    }
                     marketplace.notices.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgMuted) }
+                    if (marketplace.history.isNotEmpty()) {
+                        OutlinedButton(onClick = { viewingHistory = if (viewingHistory == marketplace.id) null else marketplace.id }) {
+                            Text(if (viewingHistory == marketplace.id) "Hide approved history" else "Approved history · ${marketplace.history.size}")
+                        }
+                        if (viewingHistory == marketplace.id) {
+                            Text("Restore an approved snapshot without fetching or reviewing again. Applies to all attached projects.", style = MaterialTheme.typography.bodySmall)
+                            marketplace.history.forEach { snapshot ->
+                                HorizontalDivider()
+                                Text("Catalogue ${snapshot.commit.take(12)}", style = MaterialTheme.typography.bodySmall)
+                                snapshot.plugins.filter { it.remote }.forEach { plugin -> Text("${plugin.plugin} · ${plugin.repository} · ${plugin.commit.take(12)}", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted) }
+                                TextButton(enabled = !busy && ready, onClick = { rollingBack = marketplace to snapshot }) { Text("Rollback") }
+                            }
+                        }
+                    }
                     if (marketplace.candidateId != null) {
                         Text("${if (marketplace.approvedCommit == null) "Initial review" else "Update pending"} · ${marketplace.changes.size} ${if (marketplace.changes.size == 1) "file" else "files"}", style = MaterialTheme.typography.titleSmall)
                         Text("Candidate ${marketplace.candidateCommit}. Current skills unchanged.", style = MaterialTheme.typography.bodySmall)
@@ -93,11 +123,26 @@ internal fun MarketplaceSettings(backend: BackendSession, projectId: String, rea
             confirmButton = { Button(enabled = !busy && (!adding || repository.isNotBlank()), onClick = { scope.launch { call(if (adding) "add" else "ref", editing?.id) } }) { Text(if (busy) "Fetching…" else if (adding) "Fetch & review" else "Fetch ref") } },
             dismissButton = { TextButton(enabled = !busy, onClick = { adding = false; editing = null }) { Text("Cancel") } })
     }
+    rollingBack?.let { (marketplace, snapshot) ->
+        AlertDialog(onDismissRequest = { if (!busy) rollingBack = null }, title = { Text("Rollback marketplace?") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Restore this previously approved snapshot to ${marketplace.projects.size} attached project(s). Pending changes will be cleared.")
+                Text("Catalogue ${snapshot.commit.take(12)}")
+                snapshot.plugins.filter { it.remote }.forEach { plugin -> Text("${plugin.plugin} · ${plugin.repository} · ${plugin.commit.take(12)}", style = MaterialTheme.typography.bodySmall) }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            } },
+            confirmButton = { Button(enabled = !busy && ready, onClick = { scope.launch { call("rollback", marketplace.id, snapshotId = snapshot.snapshotId) } }) { Text("Confirm rollback") } },
+            dismissButton = { TextButton(enabled = !busy, onClick = { rollingBack = null }) { Text("Cancel") } })
+    }
     reviewing?.let { candidate ->
         AlertDialog(onDismissRequest = { reviewing = null }, title = { Text("Review changes") },
             text = { SelectionContainer { Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Approval applies this exact snapshot to ${candidate.projects.size} attached project(s). Review all files; skills can ask agents to run code.")
                 Text("${candidate.approvedCommit ?: "First review"} → ${candidate.candidateCommit}", style = MaterialTheme.typography.bodySmall)
+                if (candidate.candidatePlugins.isNotEmpty()) {
+                    Text("Candidate plugin sources", style = MaterialTheme.typography.titleSmall)
+                    candidate.candidatePlugins.forEach { PluginSource(it) }
+                }
                 candidate.changes.forEach { change ->
                     HorizontalDivider()
                     Text("${if (change.before == null) "Added" else if (change.after == null) "Removed" else "Changed"} · ${change.path}", style = MaterialTheme.typography.titleSmall)
@@ -108,4 +153,11 @@ internal fun MarketplaceSettings(backend: BackendSession, projectId: String, rea
             confirmButton = { Button(enabled = !busy && ready, onClick = { scope.launch { call("approve", candidate.id, candidate.candidateId) } }) { Text("Approve snapshot") } },
             dismissButton = { TextButton(onClick = { reviewing = null }) { Text("Keep current") } })
     }
+}
+
+@Composable
+private fun PluginSource(plugin: MarketplacePluginSource) {
+    Text(plugin.plugin, style = MaterialTheme.typography.labelLarge)
+    Text("github.com/${plugin.repository}${if (plugin.path.isNotBlank()) " · ${plugin.path}" else ""}", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
+    Text(plugin.commit, style = MaterialTheme.typography.bodySmall)
 }

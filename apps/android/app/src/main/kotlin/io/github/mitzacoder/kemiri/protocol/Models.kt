@@ -269,7 +269,27 @@ data class MarketplaceRegistration(
     val `changes`: List<MarketplaceFileChange>,
     val `notices`: List<String>,
     val `checkedAt`: Double? = null,
-    val `error`: String? = null
+    val `error`: String? = null,
+    val `dailyCheck`: Boolean,
+    val `approvedPlugins`: List<MarketplacePluginSource>,
+    val `candidatePlugins`: List<MarketplacePluginSource>,
+    val `history`: List<MarketplaceHistoryEntry>
+)
+
+@Serializable
+data class MarketplacePluginSource(
+    val `plugin`: String,
+    val `repository`: String,
+    val `commit`: String,
+    val `path`: String,
+    val `remote`: Boolean
+)
+
+@Serializable
+data class MarketplaceHistoryEntry(
+    val `snapshotId`: String,
+    val `commit`: String,
+    val `plugins`: List<MarketplacePluginSource>
 )
 
 @Serializable
@@ -288,7 +308,9 @@ data class SkillsMarketplaceRequest(
     val `marketplaceId`: String? = null,
     val `repository`: String? = null,
     val `ref`: String? = null,
-    val `candidateId`: String? = null
+    val `candidateId`: String? = null,
+    val `dailyCheck`: Boolean? = null,
+    val `snapshotId`: String? = null
 )
 
 @Serializable
