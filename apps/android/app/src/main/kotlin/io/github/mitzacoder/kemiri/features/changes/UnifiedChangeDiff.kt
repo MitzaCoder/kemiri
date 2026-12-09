@@ -63,12 +63,15 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
         line.before?.let { pinLines["before" to it]?.forEach { pin -> add(pin.index + 1) } }
         line.after?.let { pinLines["after" to it]?.forEach { pin -> add(pin.index + 1) } }
     }
-    val bands = remember(diff, pinLines, selection, inlineAnchors, linked) {
-        val pinned = if (pinLines.isEmpty() && selection == null && inlineAnchors.isEmpty() && linked == null) emptySet() else buildSet {
+    val resume = LocalCodeResume.current
+    val rememberedSelection = resume?.state?.tabs?.active?.takeIf { it.path==path }?.selection
+    val bands = remember(diff, pinLines, selection, inlineAnchors, linked, rememberedSelection) {
+        val pinned = if (pinLines.isEmpty() && selection == null && inlineAnchors.isEmpty() && linked == null && rememberedSelection == null) emptySet() else buildSet {
             diff.lines.forEachIndexed { i, line ->
                 if ((line.before != null && pinLines.containsKey("before" to line.before)) ||
                     (line.after != null && pinLines.containsKey("after" to line.after)) ||
                     (selection != null && (if (selection.side == "before") line.before else line.after) == selection.startLine) ||
+                    (rememberedSelection != null && (if(rememberedSelection.side=="before") line.before else line.after)?.let { it in rememberedSelection.line..(rememberedSelection.endLine ?: rememberedSelection.line) } == true) ||
                     (linked != null && (if (linked.side == "before") line.before else line.after)?.let { it in linked.line..(linked.endLine ?: linked.line) } == true) ||
                     inlineAnchors.any { (if (it.side == "before") line.before else line.after) == it.startLine }) add(i)
             }
@@ -81,10 +84,23 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
             if (band.folded && band.start in expanded) (band.start until band.endExclusive).map { DiffBand(it, it + 1) } else listOf(band)
         }
     }
-    val codeScroll = rememberCodeLineScroll(diff)
-    val list = rememberLazyListState()
+    val codeScroll = rememberCodeLineScroll(diff,path)
+    LaunchedEffect(resume,selection) { selection?.let { resume?.selectRange(path,it.startLine,it.endLine,it.side) } }
+    val savedTab = remember(resume,path) { resume?.state?.tabs?.active?.takeIf { it.path == path } }
+    val headerCount = 1 + if(diff.approximate) 1 else 0
+    val first = savedTab?.firstVisibleLine?.let { line -> visibleBands.indexOfFirst { band ->
+        val row = diff.lines[band.start]; (if(savedTab.side=="before") row.before else row.after) == line
+    }.takeIf { it >= 0 }?.plus(headerCount) } ?: savedTab?.listIndex ?: 0
+    val list = rememberLazyListState(first.coerceIn(0,(visibleBands.size+headerCount-1).coerceAtLeast(0)),savedTab?.pixelOffset?.coerceAtLeast(0) ?: 0)
+    LaunchedEffect(resume,path,visibleBands,list) {
+        snapshotFlow { list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset }.collect { (index,offset) ->
+            val band = visibleBands.getOrNull((index-headerCount).coerceAtLeast(0))
+            val line = band?.let { diff.lines[it.start] }
+            if(line != null) resume?.place(path,index,offset,line.after ?: line.before ?: 1,side=if(line.after != null) "after" else "before")
+        }
+    }
     LaunchedEffect(linked, visibleBands) {
-        if (linked != null) {
+        if (linked != null && savedTab?.firstVisibleLine == null) {
             val at = visibleBands.indexOfFirst { band -> !band.folded && (if(linked.side == "before") diff.lines[band.start].before else diff.lines[band.start].after) == linked.line }
             if (at >= 0) list.scrollToItem((at + 1 + if(diff.approximate) 1 else 0).coerceAtLeast(0))
         }
@@ -100,8 +116,8 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
             } else {
                 val line = diff.lines[band.start]
                 val highlighted = if (line.after != null) after.getOrNull(line.after - 1) else before.getOrNull(line.number - 1)
-                val selected = selection?.let { (if (it.side == "before") line.before else line.after) == it.startLine } == true || linked?.let { range -> (if(range.side == "before") line.before else line.after)?.let { it in range.line..(range.endLine ?: range.line) } == true } == true
-                ChangeDiffLine(line, highlighted, diff.wordMarks[band.start].orEmpty(), pins(line), selected, onComment, onPin, wholeLineComment, codeScroll, readOnly)
+                val selected = selection?.let { (if (it.side == "before") line.before else line.after) == it.startLine } == true || rememberedSelection?.let { range -> (if(range.side=="before") line.before else line.after)?.let { it in range.line..(range.endLine ?: range.line) } == true } == true || linked?.let { range -> (if(range.side == "before") line.before else line.after)?.let { it in range.line..(range.endLine ?: range.line) } == true } == true
+                ChangeDiffLine(line, highlighted, diff.wordMarks[band.start].orEmpty(), pins(line), selected, { chosen,range -> resume?.selectRange(path,chosen.number,chosen.number,chosen.side); onComment(chosen,range) }, onPin, wholeLineComment, codeScroll, readOnly)
                 inlineContent(line)
             }
         }

@@ -10,6 +10,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.request
+import io.github.mitzacoder.kemiri.data.wireJson
+import kotlinx.serialization.Serializable
 import io.github.mitzacoder.kemiri.features.files.*
 import io.github.mitzacoder.kemiri.features.chat.*
 import androidx.compose.ui.platform.LocalContext
@@ -22,6 +24,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
+
+@Serializable private data class OpenTaskReviewEditor(val comment: TaskCodeReviewCommentDraft,val index: Int? = null)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun TaskChangesReview(context: ProjectScreenContext, route: Destination.Changes, modifier: Modifier, back: () -> Unit) {
@@ -41,20 +45,27 @@ import java.util.UUID
     var pendingDraft by remember(reviewScope) { mutableStateOf<TaskCodeReviewDraft?>(null) }
     var selectedCode by remember { mutableStateOf<TaskCodeReviewCommentDraft?>(null) }
     var extending by remember { mutableStateOf<CodeAnchor?>(null) }
-    var editor by remember { mutableStateOf<TaskCodeReviewCommentDraft?>(null) }
-    var editingIndex by remember { mutableStateOf<Int?>(null) }
+    val editorStorage = LocalContext.current.let { android -> remember(android) { PreferenceReviewStorage(android.applicationContext,"kemiri-code-reviews") } }
+    val editorKey = remember(context.backend.config.key,project,reviewScope) { "task-editor:" + wireJson.encodeToString(listOf(context.backend.config.key,project,wireJson.encodeToString(TaskCodeReviewScope.serializer(),reviewScope))) }
+    val savedEditor = remember(editorKey) { runCatching { editorStorage.get(editorKey)?.let { wireJson.decodeFromString(OpenTaskReviewEditor.serializer(),it) } }.getOrNull() }
+    var editor by remember(editorKey) { mutableStateOf(savedEditor?.comment) }
+    var editingIndex by remember(editorKey) { mutableStateOf(savedEditor?.index) }
+    LaunchedEffect(editor == null) { if(editor == null) runCatching { editorStorage.remove(editorKey) } }
     var tray by rememberSaveable { mutableStateOf(false) }
     var detailsOpen by rememberSaveable { mutableStateOf(false) }
     var filesOpen by rememberSaveable { mutableStateOf(false) }
-    val fileSheetState = remember { ChangedFilesSheetState() }
+    val resume = LocalCodeResume.current
+    val fileSheetState = rememberChangedFilesResumeState()
     var searching by rememberSaveable { mutableStateOf(false) }
     var timeline by rememberSaveable { mutableStateOf(false) }
-    var sinceReview by rememberSaveable(route.diff) { mutableStateOf(false) }
+    var sinceReview by rememberSaveable(route.diff) { mutableStateOf(resume?.state?.sinceReview ?: false) }
+    LaunchedEffect(resume,sinceReview) { resume?.update { it.copy(sinceReview=sinceReview) } }
     var historyComparison by remember(route.diff) { mutableStateOf(route.diff?.let { pin ->
         if (pin.versions != null || pin.commitHash != null) ReviewComparison(pin.versions, pin.commitHash, "Cited version") else null
-    }) }
-    var selectedKey by rememberSaveable(route.diff) { mutableStateOf<String?>(null) }
-    var wantedPath by rememberSaveable(route.diff) { mutableStateOf(route.diff?.path) }
+    } ?: resume?.state?.let { saved -> if(saved.comparisonVersions != null || saved.comparisonCommit != null) ReviewComparison(saved.comparisonVersions,saved.comparisonCommit,saved.comparisonSubject ?: "Compared versions") else null }) }
+    LaunchedEffect(resume,historyComparison) { resume?.update { it.copy(comparisonVersions=historyComparison?.pair,comparisonCommit=historyComparison?.commitHash,comparisonSubject=historyComparison?.title) } }
+    var selectedKey by rememberSaveable(route.diff) { mutableStateOf(resume?.state?.reviewSelection) }
+    var wantedPath by rememberSaveable(route.diff) { mutableStateOf(route.diff?.path ?: resume?.state?.tabs?.active?.path) }
     val listingRead by produceState<ChangesRead<ChangesListResponse>>(ChangesRead.Loading, project, target, attempt, connection.generation) {
         value = ChangesRead.Loading
         value = fetchChanges { client.request(ChangesListRequest(projectId = project, source = target, changeSet = true)) }
@@ -93,6 +104,7 @@ import java.util.UUID
     val listedFiles = if (comparing) (comparisonsRead as? ChangesRead.Ready)?.document.orEmpty() else listing?.files.orEmpty().map { TaskReviewFile(it) }
     val files = remember(listedFiles, parts) { taskReviewTreeOrder(listedFiles, parts.map { it.id }) }
     val selected = files.firstOrNull { it.key == selectedKey } ?: files.firstOrNull { it.file.path == wantedPath } ?: files.firstOrNull { !it.file.binary } ?: files.firstOrNull()
+    LaunchedEffect(resume,selected?.key,selected?.file?.contentHash) { selected?.let { row -> resume?.selectDiff(row.file.path,row.file.contentHash); resume?.update { it.copy(reviewSelection=row.key) } } }
     val index = files.indexOf(selected)
     val relatedPartIds = selected?.file?.partIds.orEmpty().filter { it != route.taskId }.distinct()
     val relatedRevisions = relatedPartIds.map { board.task(it)?.timelineRevision }
@@ -337,9 +349,10 @@ import java.util.UUID
     editor?.let { comment ->
         TaskLineCommentSheet(comment, busy, problem, { if (!busy && pendingDraft == null) editor = null }, { next ->
             val comments = (reviewRead?.draft?.comments ?: emptyList()).toMutableList()
-            editingIndex?.let { comments[it] = next } ?: comments.add(next)
+            val index = editingIndex?.takeIf { i -> comments.getOrNull(i)?.let { it.path == comment.path && it.side == comment.side && it.startLine == comment.startLine } == true }
+            if (index != null) comments[index] = next else comments.add(next)
             save(draft.copy(comments = comments)) { editor = null; editingIndex = null }
-        }, discard = { pendingDraft = null; problem = null; editor = null; tray = false; attempt++ })
+        }, discard = { pendingDraft = null; problem = null; editor = null; tray = false; attempt++ }, onDraftChange = { next -> runCatching { editorStorage.set(editorKey,wireJson.encodeToString(OpenTaskReviewEditor.serializer(),OpenTaskReviewEditor(next,editingIndex))) } })
     }
     if (tray && editor == null && review != null && listing != null) TaskReviewSendSheet(draft, earlierDraft, busy, problem, pendingDraft != null, close = { if (!busy && pendingDraft == null) tray = false },
         save = { save(it) }, confirmVersions = { save(draft.copy(versions = versions)) }, send = { send() },

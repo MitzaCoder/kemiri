@@ -4465,6 +4465,18 @@ retrying an unconfirmed send without creating a second task note.
 
 ### Code view on Android: Files and uncommitted changes
 
+Android keeps the same device-scoped tab-set model in `DeviceStore`, with a serialized code destination (source,
+review or tour identity and linked range) in each tab, the path, side, first visible line, offset, selection,
+preview/kept flag and last seen hash. One group holds one tab today. Its separate preferences include the folder
+list position, changed-file tree filter and collapsed folders, Hide viewed, Show hidden, wrap, review mode,
+selected commit, tour step/comparison and chat sheet height. The native diff remains unified and the mobile chat
+sheet has no separate desktop dock width. Up to 24 project/coordinator records are retained, newest first.
+The app repository keeps the current records in memory and writes through application scope, so leaving a screen
+cannot cancel a device-store save. Opening Files from a coordinator resumes its last code destination; Back through
+the marked containing folder and earlier browsing screens does not erase the last viewed file. A missing opened
+file offers the project folder instead of a dead-end viewer. Comment editors keep unfinished text in the existing
+review storage, separately from the bounded reading state; chat drafts and explicit chips already use draft storage.
+
 On a backend advertising `project-files`, **Files** in the project header or the Changes screen opens
 an Android back-stack destination. A successful chat read also links to its checkout-relative path and
 starting line. A fixed 56 dp header names the file or folder and shows the source, checkout state dot and

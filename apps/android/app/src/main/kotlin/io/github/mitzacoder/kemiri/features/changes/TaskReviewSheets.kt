@@ -38,8 +38,9 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun TaskLineCommentSheet(comment: TaskCodeReviewCommentDraft, busy: Boolean, problem: String?, close: () -> Unit,
-                                              save: (TaskCodeReviewCommentDraft) -> Unit, discard: () -> Unit) {
+                                              save: (TaskCodeReviewCommentDraft) -> Unit, discard: () -> Unit, onDraftChange: (TaskCodeReviewCommentDraft) -> Unit = {}) {
     var note by rememberSaveable(comment) { mutableStateOf(comment.note) }
+    LaunchedEffect(note) { onDraftChange(comment.copy(note=note)) }
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !busy || it != SheetValue.Hidden })) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Comment on code", style = MaterialTheme.typography.titleLarge)

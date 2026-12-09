@@ -96,11 +96,13 @@ private val tourHttp = OkHttpClient()
     val project = route.chat.projectId
     val connection by client.state.collectAsStateWithLifecycle()
     val canCompare = connection.supports("tour-reanchor")
-    var stepId by rememberSaveable(id) { mutableStateOf(tour.path.first().id) }
+    val resume = LocalCodeResume.current
+    var stepId by rememberSaveable(id) { mutableStateOf(resume?.state?.tourStep ?: tour.path.first().id) }
     val position = tour.position(stepId)
     val step = position.step
     val pinnedRoot = CodeRootRevision(commit = tour.commit)
-    var comparisonKey by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    var comparisonKey by rememberSaveable(id) { mutableStateOf(resume?.state?.tourComparison) }
+    LaunchedEffect(resume,stepId,comparisonKey) { resume?.update { it.copy(tourStep=stepId,tourComparison=comparisonKey) } }
     val comparisonRoot = if (canCompare) comparisonKey?.let(::parseCodeRoot) else null
     var revision by remember { mutableIntStateOf(0) }
     var stepsOpen by remember { mutableStateOf(false) }
@@ -124,6 +126,7 @@ private val tourHttp = OkHttpClient()
         }
     }
     val document = (read as? ChangesRead.Ready)?.document
+    LaunchedEffect(resume,reference?.path,document?.hash) { reference?.let { resume?.selectDiff(it.path,document?.hash) } }
     val hashChanged = tourHashChanged(step, match, document)
     val quote = savedTourQuote(step, match, document, read is ChangesRead.Failed)
     val scope = rememberCoroutineScope()

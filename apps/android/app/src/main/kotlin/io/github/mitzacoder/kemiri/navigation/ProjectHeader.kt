@@ -280,7 +280,7 @@ fun RowScope.ProjectHeaderActions(context: ProjectScreenContext, panel: Destinat
         val checkout = io.github.mitzacoder.kemiri.features.files.preferredCheckout(checkoutWorker, checkoutWorker?.threadId ?: route.threadId)
         if (connection.supports("project-files")) {
             add(HeaderAction("files", "Browse files in this checkout", "Files", Lucide.FileText) {
-                context.navigate(Destination.Files(route, root = checkout, taskId = context.taskOrigin))
+                context.navigate(context.repository.resumeCode(route).takeIf { route.workerId == null } ?: Destination.Files(route, root = checkout, taskId = context.taskOrigin))
             })
             if (connection.supports("project-changes-working") && connection.supports("project-changes")) {
                 val title = when (checkout) {
@@ -289,7 +289,9 @@ fun RowScope.ProjectHeaderActions(context: ProjectScreenContext, panel: Destinat
                     else -> "Project folder"
                 }
                 add(HeaderAction("working-changes", "Changes", "Changes", Lucide.Code, overflowOnly = true) {
-                    if (checkout is CodeRootProject && connection.supportsTaskReview()) context.navigate(Destination.TaskChangesIndex(route))
+                    val remembered = context.repository.resumeCode(route, changesOnly = true).takeIf { route.workerId == null }
+                    if (remembered != null) context.navigate(remembered)
+                    else if (checkout is CodeRootProject && connection.supportsTaskReview()) context.navigate(Destination.TaskChangesIndex(route))
                     else context.navigate(Destination.WorkingChanges(route, checkout, title, taskId = checkoutWorker?.taskId))
                 })
             }

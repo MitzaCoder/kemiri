@@ -20,12 +20,14 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable internal fun CodeCommentSheet(comment: CodeComment, editing: Boolean, problem: String?, cancel: () -> Unit,
-                                          canExtend: Boolean, extend: (CodeComment) -> Unit, copyLink: (() -> Unit)? = null, save: (CodeComment) -> Unit) {
+                                          canExtend: Boolean, extend: (CodeComment) -> Unit, copyLink: (() -> Unit)? = null, onDraftChange: (CodeComment) -> Unit = {}, save: (CodeComment) -> Unit) {
     var intent by rememberSaveable(comment.id, comment.intent) { mutableStateOf(comment.intent) }
     var note by rememberSaveable(comment.id, comment.note) { mutableStateOf(comment.note) }
     var replacement by rememberSaveable(comment.id, comment.replacement) { mutableStateOf(comment.replacement) }
     val patch = remember(comment.anchor, replacement) { suggestedPatch(comment.anchor, replacement) }
     fun edited() = comment.copy(intent = intent, note = reviewText(note, 4000), replacement = replacement)
+    var lastDraft by remember(comment.id) { mutableStateOf<CodeComment?>(null) }
+    SideEffect { val next = edited(); if(next != lastDraft) { lastDraft = next; onDraftChange(next) } }
     ModalBottomSheet(onDismissRequest = cancel, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {

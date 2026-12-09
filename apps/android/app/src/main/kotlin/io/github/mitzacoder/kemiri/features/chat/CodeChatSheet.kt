@@ -17,6 +17,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.features.coordinators.*
+import io.github.mitzacoder.kemiri.features.changes.CodeResumeSession
+import io.github.mitzacoder.kemiri.features.changes.LocalCodeResume
+import io.github.mitzacoder.kemiri.features.changes.LocalCodeViewWrap
+import io.github.mitzacoder.kemiri.features.changes.CodeViewWrapChoice
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
@@ -89,6 +93,9 @@ internal fun codeChatTaskId(destination: Destination): String? = when (destinati
 
 @Composable
 internal fun CodeChatScreen(context: ProjectScreenContext, destination: Destination, modifier: Modifier, reviewFooter: Boolean = false, content: @Composable (Modifier) -> Unit) {
+    val resume = remember(context.route,destination) { CodeResumeSession(context,destination) }
+    SideEffect { resume.record() }
+    CompositionLocalProvider(LocalCodeResume provides resume, LocalCodeViewWrap provides CodeViewWrapChoice(resume.state.wrap) { choice -> resume.update { it.copy(wrap=choice) } }) {
     val taskId = codeChatTaskId(destination)
     val root = when (destination) {
         is Destination.WorkingChanges -> destination.root
@@ -99,7 +106,7 @@ internal fun CodeChatScreen(context: ProjectScreenContext, destination: Destinat
     // Don't mount a draft for a guessed recipient while the task catalogue is loading.
     if (taskId != null && !board.loaded) {
         content(modifier)
-        return
+        return@CompositionLocalProvider
     }
     val connection by context.backend.client.state.collectAsStateWithLifecycle()
     val threads = rememberCoordinatorThreads(context, connection.supports("threads"))
@@ -108,6 +115,7 @@ internal fun CodeChatScreen(context: ProjectScreenContext, destination: Destinat
     val reader = remember(destination) { if (destination is Destination.PullReview) PullReaderChat() else null }
     ChatConversation(context.copy(route = route, highlight = null, activePanel = null), modifier,
         CodeChatContent(taskId, reviewFooter, reader?.takeIf { connection.supports("pull-review-notes") }, content))
+    }
 }
 
 @Composable

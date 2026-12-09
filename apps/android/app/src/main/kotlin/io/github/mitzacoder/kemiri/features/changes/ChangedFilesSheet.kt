@@ -5,6 +5,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import io.github.mitzacoder.kemiri.data.RememberedChangeTree
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -21,9 +23,23 @@ import io.github.mitzacoder.kemiri.ui.components.Lucide
 import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 
-internal class ChangedFilesSheetState {
-    var hideViewed by mutableStateOf(false)
-    var collapsed by mutableStateOf(emptySet<Pair<String, String>>())
+internal class ChangedFilesSheetState(saved: RememberedChangeTree = RememberedChangeTree()) {
+    var hideViewed by mutableStateOf(saved.hideViewed)
+    var collapsed by mutableStateOf(saved.collapsed.toSet())
+    var filter by mutableStateOf(saved.filter)
+    var scrollIndex by mutableIntStateOf(saved.scrollIndex)
+    var scrollOffset by mutableIntStateOf(saved.scrollOffset)
+    fun snapshot(): RememberedChangeTree {
+        var chars = 0
+        val bounded = collapsed.toList().asReversed().take(100).takeWhile { (group,path) -> chars += group.length+path.length; chars <= 12_000 }
+        return RememberedChangeTree(filter.take(512),hideViewed,bounded.asReversed(),scrollIndex,scrollOffset)
+    }
+}
+@Composable internal fun rememberChangedFilesResumeState(): ChangedFilesSheetState {
+    val resume = LocalCodeResume.current
+    val state = remember(resume) { ChangedFilesSheetState(resume?.state?.changeTree ?: RememberedChangeTree()) }
+    LaunchedEffect(resume,state) { snapshotFlow { state.snapshot() }.collect { saved -> resume?.update { it.copy(changeTree=saved) } } }
+    return state
 }
 
 internal data class ChangedFilesGroup<T>(val id: String, val files: List<T>)
@@ -36,7 +52,7 @@ internal data class ChangedFilesGroup<T>(val id: String, val files: List<T>)
 ) {
     val trees = remember(groups) { groups.map { group -> group.id to changedFilesTree(group.files) { file(it).path } } }
     val ordered = remember(trees) { trees.flatMap { (_, nodes) -> nodes.flatMap { it.descendantFiles() } } }
-    var filter by remember { mutableStateOf("") }
+    val filter = state.filter
     var pathDetails by remember { mutableStateOf<ChangedFile?>(null) }
     val colors = Jarvis.colors
     val viewedCount = ordered.count(viewed)
@@ -51,8 +67,8 @@ internal data class ChangedFilesGroup<T>(val id: String, val files: List<T>)
             Text("$viewedCount of ${ordered.size} viewed", color = colors.fgMuted, style = MaterialTheme.typography.bodyMedium)
             LinearProgressIndicator(progress = { if (ordered.isEmpty()) 0f else viewedCount.toFloat() / ordered.size },
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp))
-            OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Filter files") },
-                trailingIcon = if (filter.isNotEmpty()) { { TextButton({ filter = "" }) { Text("Clear") } } } else null)
+            OutlinedTextField(filter, { state.filter = it },  Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Filter files") },
+                trailingIcon = if (filter.isNotEmpty()) { { TextButton({ state.filter = "" }) { Text("Clear") } } } else null)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Row(Modifier.heightIn(min = 48.dp).toggleable(state.hideViewed, role = Role.Switch, onValueChange = { state.hideViewed = it }),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -62,7 +78,9 @@ internal data class ChangedFilesGroup<T>(val id: String, val files: List<T>)
                 TextButton({ next?.let(open) }, enabled = next != null) { Text(if (next == null) "All viewed" else "Next unviewed") }
             }
             HorizontalDivider(color = colors.border)
-            LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
+            val listState = rememberLazyListState(state.scrollIndex.coerceIn(0,(visibleGroups.sumOf { it.second.size + 1 }-1).coerceAtLeast(0)),state.scrollOffset.coerceAtLeast(0))
+            LaunchedEffect(listState) { snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }.collect { (index,offset) -> state.scrollIndex=index; state.scrollOffset=offset } }
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), state=listState, contentPadding = PaddingValues(bottom = 16.dp)) {
                 if (visibleGroups.isEmpty()) item { Text("No matching files", Modifier.padding(vertical = 16.dp), color = colors.fgMuted) }
                 for ((id, visibleRows) in visibleGroups) {
                     item { groupHeading(id) }

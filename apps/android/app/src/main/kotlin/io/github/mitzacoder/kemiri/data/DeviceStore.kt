@@ -75,6 +75,13 @@ private val Context.deviceData by preferencesDataStore(name = "harness-device")
 class DeviceStore(context: Context) {
     private val data = context.applicationContext.deviceData
     private val key = stringPreferencesKey("settings-v1")
+    private val codeResumeKey = stringPreferencesKey("code-resume-v1")
+    internal suspend fun loadCodeResume(): List<RememberedCodeScope> = data.data.first()[codeResumeKey]?.let { raw ->
+        runCatching { wireJson.decodeFromString(ListSerializer(RememberedCodeScope.serializer()),raw).take(24) }.getOrNull()
+    }.orEmpty()
+    internal suspend fun saveCodeResume(scopes: List<RememberedCodeScope>) {
+        data.edit { it[codeResumeKey] = wireJson.encodeToString(ListSerializer(RememberedCodeScope.serializer()),scopes.take(24)) }
+    }
     suspend fun load(): DeviceSettings {
         val preferences = data.data.first()
         val existing = preferences[key]?.let { runCatching { wireJson.decodeFromString(DeviceSettings.serializer(), it) }.getOrNull() }

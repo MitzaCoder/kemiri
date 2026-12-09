@@ -61,13 +61,17 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     var tray by rememberSaveable { mutableStateOf(false) }
     var detailsOpen by rememberSaveable { mutableStateOf(false) }
     var filesOpen by rememberSaveable { mutableStateOf(false) }
-    val fileSheetState = remember { ChangedFilesSheetState() }
+    val resume = LocalCodeResume.current
+    val fileSheetState = rememberChangedFilesResumeState()
     var searching by rememberSaveable { mutableStateOf(false) }
     var selectedCode by remember { mutableStateOf<CodeComment?>(null) }
-    var editor by remember { mutableStateOf<CodeComment?>(null) }
+    val editorKey = "$reviewKey:editor"
+    var editor by remember(editorKey) { mutableStateOf(loadCodeReview(storage,editorKey).comments.firstOrNull()) }
+    LaunchedEffect(editor == null) { if(editor == null) storage.remove(editorKey) }
     var extending by remember { mutableStateOf<CodeComment?>(null) }
-    var chosenCommit by rememberSaveable { mutableStateOf(initialCommit) }
-    var chosenPath by rememberSaveable(linked) { mutableStateOf(linked?.path) }
+    var chosenCommit by rememberSaveable { mutableStateOf(resume?.state?.chosenCommit ?: initialCommit) }
+    var chosenPath by rememberSaveable(linked) { mutableStateOf(linked?.path ?: resume?.state?.tabs?.active?.path?.takeIf { it.isNotEmpty() }) }
+    LaunchedEffect(resume,chosenCommit) { resume?.update { it.copy(chosenCommit=chosenCommit) } }
     var attempt by remember { mutableIntStateOf(0) }
     val viewedStore = remember(storage) { ViewedChanges(storage) }
     var viewed by remember(viewedStore) { mutableStateOf(viewedStore.load()) }
@@ -105,6 +109,7 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     val files = remember(listedFiles) { changedTreeOrder(listedFiles) { it.path } }
     val counts = remember(files) { changeCounts(files) }
     val selected = selectChangedFile(files, chosenPath)
+    LaunchedEffect(resume,selected?.path,selected?.contentHash) { selected?.let { resume?.selectDiff(it.path,it.contentHash) } }
     val index = selected?.let(files::indexOf) ?: -1
     val fileRead by key(request, selected?.path) {
         produceState<ChangesRead<ChangesFileResponse>>(ChangesRead.Loading, backend, project, supported, attempt) {
@@ -287,7 +292,7 @@ catch (e: Exception) { ChangesRead.Failed(e.message?.take(300) ?: "Could not rea
     if (comment != null && supported) {
         CodeCommentSheet(comment, review.comments.any { it.id == comment.id }, status, { editor = null; status = null },
             canExtend = comment.anchor.startLine == comment.anchor.endLine && !comment.outdated && comment.source == source && comment.anchor.path == selected?.path && diff != null,
-            extend = { extending = it; editor = null; tray = false }, save = { saved ->
+            extend = { extending = it; editor = null; tray = false }, onDraftChange = { saveCodeReview(storage,editorKey,CodeReview(comments=listOf(it))) }, save = { saved ->
                 val comments = if (review.comments.any { it.id == saved.id }) review.comments.map { if (it.id == saved.id) saved else it } else review.comments + saved
                 val next = review.copy(comments = comments)
                 if (codeReviewFits(next)) { status = null; update(next); editor = null }

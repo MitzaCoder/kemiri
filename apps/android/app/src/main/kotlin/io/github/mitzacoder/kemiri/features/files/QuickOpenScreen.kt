@@ -40,10 +40,13 @@ internal const val FILES_QUICK_OPEN = "files-quick-open"
     return remember(android) { DeviceStore(android) }
 }
 
-@Composable internal fun fileShowHidden(context: ProjectScreenContext, store: DeviceStore): State<Boolean> =
-    remember(store, context.backend.config.key, context.route.projectId) {
+@Composable internal fun fileShowHidden(context: ProjectScreenContext, store: DeviceStore): State<Boolean> {
+    val resume = io.github.mitzacoder.kemiri.features.changes.LocalCodeResume.current
+    if(resume != null) return rememberUpdatedState(resume.state.showHidden)
+    return remember(store, context.backend.config.key, context.route.projectId) {
         store.fileShowHidden(context.backend.config.key, context.route.projectId)
     }.collectAsStateWithLifecycle(false)
+}
 
 private data class QuickOpenMatches(val entries: List<FileFindEntry>, val truncated: Boolean = false, val matchCount: Long? = null, val cancelled: Boolean = false)
 

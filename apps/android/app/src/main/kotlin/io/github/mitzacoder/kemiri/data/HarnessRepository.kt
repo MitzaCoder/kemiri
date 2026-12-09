@@ -7,6 +7,7 @@ import io.github.mitzacoder.kemiri.protocol.*
 import java.io.Closeable
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
@@ -163,11 +164,34 @@ class HarnessRepository(private val store: DeviceStore, private val authStore: D
     val settings = mutableSettings.asStateFlow()
     private val mutableLoaded = MutableStateFlow(false)
     val loaded = mutableLoaded.asStateFlow()
+    private val codeResumeWrites = Channel<Unit>(Channel.CONFLATED)
+    private val codeResumes = MutableStateFlow<List<RememberedCodeScope>>(emptyList())
+    internal fun codeResume(chat: io.github.mitzacoder.kemiri.navigation.Destination.Chat): CodeResumeState =
+        codeResumes.value.find { it.key == codeResumeScope(chat) }?.state ?: CodeResumeState(wrap = settings.value.codeViewWrap)
+    internal fun resumeCode(chat: io.github.mitzacoder.kemiri.navigation.Destination.Chat, changesOnly: Boolean = false) =
+        codeResumeDestination(codeResumes.value,chat,changesOnly)
+    internal fun updateCodeResume(chat: io.github.mitzacoder.kemiri.navigation.Destination.Chat, transform: (CodeResumeState) -> CodeResumeState) {
+        val key = codeResumeScope(chat)
+        codeResumes.update { old ->
+            val previous = old.find { it.key == key }?.state ?: CodeResumeState(wrap=settings.value.codeViewWrap)
+            val next = transform(previous)
+            if (next == previous) old else rememberCodeScope(old,key,next)
+        }
+        // Application scope: a screen leaving composition cannot cancel the durable write.
+        codeResumeWrites.trySend(Unit)
+    }
 
+    init { scope.launch {
+        for (ignored in codeResumeWrites) {
+            delay(100)
+            runCatching { store.saveCodeResume(codeResumes.value) }
+        }
+    } }
     init { scope.launch { lock.withLock {
         val saved = store.load()
         DeviceTimeFormat.current = saved.timeFormat
         mutableSettings.value = saved
+        codeResumes.value = store.loadCodeResume()
         reconcile(saved.backends)
         mutableLoaded.value = true
     } } }

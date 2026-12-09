@@ -39,11 +39,13 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
     var error by remember(ref) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
-    var mode by remember { mutableStateOf("all") }
-    var chosen by remember { mutableStateOf<String?>(null) }
+    val resume = LocalCodeResume.current
+    var mode by remember { mutableStateOf(if(resume?.state?.sinceReview == true) "since" else "all") }
+    var chosen by remember { mutableStateOf(resume?.state?.tabs?.active?.path) }
+    LaunchedEffect(resume,mode) { resume?.update { it.copy(sinceReview=mode=="since") } }
     var reveal by remember { mutableStateOf(false) }
     var filesOpen by remember { mutableStateOf(false) }
-    val fileSheetState = remember(ref) { ChangedFilesSheetState() }
+    val fileSheetState = rememberChangedFilesResumeState()
     var detailsOpen by remember { mutableStateOf(false) }
     var earlierOpen by remember { mutableStateOf(false) }
     LaunchedEffect(client, project, source, attempt) {
@@ -80,6 +82,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
     val listedFiles = if (mode == "since") current?.sinceFiles.orEmpty() else current?.files.orEmpty()
     val files = remember(listedFiles) { changedTreeOrder(listedFiles) { it.path } }
     val selected = files.find { it.path == chosen } ?: files.firstOrNull { !it.binary } ?: files.firstOrNull()
+    LaunchedEffect(resume,selected?.path,selected?.contentHash) { selected?.let { resume?.selectDiff(it.path,it.contentHash) } }
     val index = files.indexOf(selected)
     val fileRead by produceState<ChangesRead<PullReviewReadFileResponse>>(ChangesRead.Loading, current?.version, selected?.path, mode, reveal, attempt, current?.reviewed) {
         value = ChangesRead.Loading

@@ -78,7 +78,9 @@ fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) = C
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier, code: CodeChatContent? = null) {
-    var sheetHeight by remember(context.target) { mutableStateOf(CodeChatHeight.Peek) }
+    val codeResume = io.github.mitzacoder.kemiri.features.changes.LocalCodeResume.current
+    var sheetHeight by remember(context.target,codeResume) { mutableStateOf(codeResume?.state?.dockHeight?.let { runCatching { CodeChatHeight.valueOf(it) }.getOrNull() } ?: CodeChatHeight.Peek) }
+    LaunchedEffect(codeResume,sheetHeight) { if(code != null) codeResume?.update { it.copy(dockHeight=sheetHeight.name) } }
     val readerSelected = code?.reader?.coordinatorSelected == false
     val chatVisible = code == null || (sheetHeight != CodeChatHeight.Peek && !readerSelected)
     val artifacts = rememberTranscriptArtifacts(context)

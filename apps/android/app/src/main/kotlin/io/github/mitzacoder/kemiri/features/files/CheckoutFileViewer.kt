@@ -60,8 +60,12 @@ import java.util.UUID
     val lines by produceState(emptyList<String>(), file.hash) { value = withContext(Dispatchers.Default) { codeLines(file.text) } }
     var review by remember(reviewKey) { mutableStateOf(loadCodeReview(storage, reviewKey)) }
     val controls = LocalCodeChatControls.current
+    val resume = LocalCodeResume.current
+    val rememberedSelection = resume?.state?.tabs?.active?.takeIf { it.path==path }?.selection
     var selectedCode by remember { mutableStateOf<CodeComment?>(null) }
-    var editor by remember { mutableStateOf<CodeComment?>(null) }
+    val editorKey = "$reviewKey:editor"
+    var editor by remember(editorKey) { mutableStateOf(loadCodeReview(storage,editorKey).comments.firstOrNull()) }
+    LaunchedEffect(editor == null) { if(editor == null) storage.remove(editorKey) }
     var extending by remember { mutableStateOf<CodeComment?>(null) }
     var sending by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -80,6 +84,7 @@ import java.util.UUID
         if (previous == null && review.comments.size >= MAX_CODE_COMMENTS) { status = "This review holds 40 comments."; setTray(true); return }
         val start = previous?.anchor?.startLine ?: number
         val anchor = anchorCodeLines(lines, path, "file", minOf(start, number), maxOf(start, number))
+        if (anchor != null) resume?.selectRange(path,anchor.startLine,anchor.endLine,"file")
         if (anchor == null) { status = "Select up to 100 lines and 4,000 characters."; return }
         val draft = previous?.copy(anchor = anchor, replacement = extendReplacement(lines, anchor, previous))
             ?: CodeComment(UUID.randomUUID().toString(), source, anchor)
@@ -120,7 +125,12 @@ import java.util.UUID
             ChangesNotice("Linked lines ${route.line}${route.endLine?.let { "–$it" }.orEmpty()} extend past the end of this file (${lines.size} lines).")
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (!sourceMode) HarnessMarkdown(file.text, Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp))
+            if (!sourceMode) {
+                val initial = remember(resume,path) { resume?.state?.tabs?.active?.takeIf { it.path==path }?.pixelOffset ?: 0 }
+                val markdownScroll = rememberScrollState(initial.coerceAtLeast(0))
+                LaunchedEffect(resume,path,markdownScroll) { snapshotFlow { markdownScroll.value }.collect { offset -> resume?.place(path,0,offset,hash=file.hash) } }
+                HarnessMarkdown(file.text, Modifier.fillMaxWidth().verticalScroll(markdownScroll).padding(16.dp))
+            }
             else if (lines.isEmpty()) ChangesLoading()
             else {
                 val highlighted = highlightedChangeLines(lines, path)
@@ -128,14 +138,13 @@ import java.util.UUID
                     review.comments.withIndex().filter { it.value.source == source && !it.value.outdated }.groupBy { it.value.anchor.startLine }
                 }
                 val focus = route.line?.coerceIn(1, lines.size)
-                val scroll = rememberLazyListState(initialFirstVisibleItemIndex = ((focus ?: 1) - 3).coerceAtLeast(0))
-                LaunchedEffect(focus, route.endLine) { if (focus != null) scroll.scrollToItem((focus - 3).coerceAtLeast(0)) }
-                val codeScroll = rememberCodeLineScroll(source)
+                val scroll = rememberResumedCodeList(path,((focus ?: 1)-3).coerceAtLeast(0),lines.size,file.hash)
+                val codeScroll = rememberCodeLineScroll(source,path)
                 LazyColumn(Modifier.codeListScroll(codeScroll), state = scroll, contentPadding = PaddingValues(vertical = 8.dp)) {
                     itemsIndexed(lines, key = { index, _ -> index }) { index, text ->
                         val number = index + 1
                         ReviewCodeLine(number, text, "Line $number", highlighted.getOrNull(index), pins = pins[number].orEmpty().map { it.index + 1 },
-                            selected = extending?.let { number == it.anchor.startLine } ?: (route.line?.let { number in it..(route.endLine ?: it) } == true), onComment = { comment(number, it) }, onPin = { setTray(true) }, codeScroll = codeScroll)
+                            selected = extending?.let { number == it.anchor.startLine } ?: rememberedSelection?.let { number in it.line..(it.endLine ?: it.line) } ?: (route.line?.let { number in it..(route.endLine ?: it) } == true), onComment = { comment(number, it) }, onPin = { setTray(true) }, codeScroll = codeScroll)
                     }
                 }
             }
@@ -156,6 +165,7 @@ import java.util.UUID
     if (comment != null) CodeCommentSheet(comment, review.comments.any { it.id == comment.id }, status, { editor = null; status = null },
         canExtend = !comment.outdated && comment.anchor.startLine == comment.anchor.endLine,
         copyLink = { copyFileLink(android, route, path, comment.anchor.startLine, comment.anchor.endLine) },
+        onDraftChange = { saveCodeReview(storage,editorKey,CodeReview(comments=listOf(it))) },
         extend = { extending = it; setTray(false); editor = null; setSourceMode(true) }, save = { saved ->
             val existing = review.comments
             val next = review.copy(comments = if (existing.any { it.id == saved.id }) existing.map { if (it.id == saved.id) saved else it } else existing + saved)

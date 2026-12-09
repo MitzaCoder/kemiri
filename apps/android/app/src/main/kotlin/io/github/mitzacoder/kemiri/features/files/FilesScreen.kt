@@ -122,12 +122,15 @@ import kotlinx.coroutines.launch
     val path = route.path
     val language = path?.let { changeLanguage(it).ifEmpty { "Plain text" } }
     val markdown = language in setOf("markdown", "md", "mdx")
-    var sourceMode by rememberSaveable(route.root, path, route.line, route.endLine) { mutableStateOf(!markdown || route.line != null) }
+    val resume = LocalCodeResume.current
+    var sourceMode by rememberSaveable(route.root, path, route.line, route.endLine) { mutableStateOf(if(route.line != null) true else resume?.state?.sourceMode ?: !markdown) }
+    LaunchedEffect(resume,sourceMode) { resume?.update { it.copy(sourceMode=sourceMode) } }
     var tray by rememberSaveable(route.root, path) { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var reveal by remember(route.root, path) { mutableStateOf(false) }
     var attempt by remember(route.root, path) { mutableIntStateOf(0) }
     var suffixMatches by remember(route.root, path, attempt) { mutableStateOf<CodeLinkSuffixMatches?>(null) }
+    var missingLocation by remember(route.root,path,attempt) { mutableStateOf(false) }
     val canResolveSuffix = connection.supports("files-quick-open") && route.line != null && openedSuffixPath == null
     val read by key(route.root, path, reveal, attempt, supported) {
         produceState<ChangesRead<FilesReadResponse>>(ChangesRead.Loading) {
@@ -135,6 +138,7 @@ import kotlinx.coroutines.launch
                 try {
                     client.request(FilesReadRequest(projectId = project, root = route.root, path = path, reveal = true.takeIf { reveal }))
                 } catch (error: ClientException) {
+                    missingLocation = error.code == "not_found"
                     if (canResolveSuffix && error.code == "not_found") {
                         try {
                             val matches = codeLinkSuffixMatches(path, client.request(FilesFindRequest(projectId = project, root = route.root, query = "", suffixPath = path)))
@@ -212,7 +216,7 @@ import kotlinx.coroutines.launch
                                 onClick = { tray = true; more = false })
                         }
                         DropdownMenuItem(text = { Text("Show hidden") }, modifier = Modifier.semantics { stateDescription = if (showHidden) "On" else "Off" }, leadingIcon = { Checkbox(showHidden, null) },
-                            onClick = { scope.launch { store.setFileShowHidden(context.backend.config.key, project, !showHidden) }; more = false })
+                            onClick = { if(resume != null) resume.update { it.copy(showHidden=!showHidden) } else scope.launch { store.setFileShowHidden(context.backend.config.key, project, !showHidden) }; more = false })
                     }
                 }
             }
@@ -241,6 +245,9 @@ import kotlinx.coroutines.launch
                         OutlinedButton(onClick = { openedSuffixPath = match }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) { Text(match) }
                     }
                 }
+            } else if(missingLocation && read is ChangesRead.Failed) {
+                Text("The opened file or source is no longer available.",Modifier.padding(16.dp),color=Jarvis.colors.fgMuted,style=MaterialTheme.typography.bodySmall)
+                TextButton({ val folder=route.switchRoot(CodeRootProject()).browse(""); resume?.replaceLocation(folder); (context.replaceCode ?: context.navigate)(folder) }) { Text("Open project folder") }
             } else {
                 if (openedSuffixPath == path && document != null) Text("Opened $path", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodySmall)
                 if (suffixMatches?.truncated == true) Text("Results may be incomplete.", Modifier.padding(horizontal = 16.dp), color = Jarvis.colors.fgMuted)
@@ -331,7 +338,10 @@ import kotlinx.coroutines.launch
         is ChangesRead.Ready -> {
             val selectedName = route.selectedPath?.substringAfterLast('/')
             val selectedIndex = read.document.entries.indexOfFirst { it.name == selectedName && it.kind != "dir" }
-            val listState = rememberLazyListState()
+            val resume = LocalCodeResume.current
+            val initial = remember(resume,route.folder) { resume?.state }
+            val listState = rememberLazyListState((initial?.folderIndex ?: 0).coerceIn(0,(read.document.entries.size-1).coerceAtLeast(0)),initial?.folderOffset?.coerceAtLeast(0) ?: 0)
+            LaunchedEffect(resume,route.folder,listState) { snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }.collect { (index,offset) -> resume?.update { it.copy(folderIndex=index,folderOffset=offset) } } }
             val rowOffset = (if (route.folder.isNotEmpty()) 1 else 0) + (if (read.document.truncated) 1 else 0)
             LaunchedEffect(route.root, route.folder, route.selectedPath, selectedIndex) {
                 if (selectedIndex >= 0) {

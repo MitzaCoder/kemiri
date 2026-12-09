@@ -20,9 +20,10 @@ internal val LocalCodeViewWrap = compositionLocalOf { CodeViewWrapChoice(true) {
 
 /** One horizontal position for a lazy code list. Only composed rows contribute their measured overflow.
  * Keep the largest extent encountered so scrolling past a short row never snaps the position back. */
-internal class CodeLineScroll {
-    private var offset by mutableFloatStateOf(0f)
-    private var maxOffset = 0
+internal class CodeLineScroll(initialOffset: Int = 0) {
+    var offset by mutableFloatStateOf(initialOffset.coerceAtLeast(0).toFloat())
+        private set
+    private var maxOffset = initialOffset.coerceAtLeast(0)
 
     fun scrollBy(delta: Float): Float {
         val next = (offset - delta).coerceIn(0f, maxOffset.toFloat())
@@ -39,11 +40,14 @@ internal class CodeLineScroll {
     }
 }
 
-@Composable internal fun rememberCodeLineScroll(document: Any): CodeLineScroll? {
+@Composable internal fun rememberCodeLineScroll(document: Any, path: String? = null): CodeLineScroll? {
     val wraps = LocalCodeViewWrap.current.wraps
     val width = LocalConfiguration.current.screenWidthDp
     val density = LocalDensity.current
-    return remember(document, wraps, width, density) { if (wraps) null else CodeLineScroll() }
+    val resume = LocalCodeResume.current
+    val scroll = remember(document,wraps,width,density,resume,path) { if(wraps) null else CodeLineScroll(resume?.state?.tabs?.active?.takeIf { it.path == path }?.horizontalOffset ?: 0) }
+    if(scroll != null && path != null) LaunchedEffect(resume,scroll,path) { snapshotFlow { scroll.offset.roundToInt() }.collect { resume?.horizontal(path,it) } }
+    return scroll
 }
 
 /** Scroll the list, not each row: one gesture moves all code but leaves gutters and cards in place. */
