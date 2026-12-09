@@ -9,7 +9,7 @@
 	},
 	"types": "./src/index.ts",
 	"dependencies": {
-		"@earendil-works/chord": "1.5.2",
+		"@earendil-works/chord": "1.8.0",
 		"@kemiri/protocol": "workspace:*"
 	},
 	"devDependencies": {
