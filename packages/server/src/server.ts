@@ -822,9 +822,13 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		outsideModelLimit: features.includes("outside-model-limit"),
 		projectRepository: features.includes("project-repository"),
 		diskWarnings: () => diskMonitor?.warnings() ?? [],
-		onSessionUpgradeLowSpace: (projectId, message) => notifications.notify({
-			kind: "disk_low", title: "Session store upgrade paused", body: message, projectId,
-		}),
+		onSessionUpgradeLowSpace: (projectId, message) => {
+			// This is a backend storage warning even if the affected project is archived (project events are muted).
+			void store.load(projectId).catch(() => undefined).then(project => notifications.notify({
+				kind: "disk_low", title: `Session store upgrade paused · ${project?.name ?? projectId}`,
+				body: message, tag: `disk_low:session-upgrade:${projectId}`,
+			}));
+		},
 		store,
 		artifacts,
 		models,
