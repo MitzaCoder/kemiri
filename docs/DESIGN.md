@@ -8647,7 +8647,7 @@ Skills choices belong to the backend project, not a repo. Web Project settings â
 SettingsGroup, StatusChip and Switch, and is hidden (including its deep link) without `project-skills`. It shows
 found/offered counts, text search and All / Offered / Off / New chips. Winners group by This project, Built in,
 then On this backend, for every project; source labels distinguish Kemiri, pi, Claude Code and .agents. Read-only
-File details discloses SKILL.md and hidden duplicate paths. With the marketplace capability, the web Skills section adds a backend-wide registry, explicit attachment, ref/pin controls, sync, and a review of before/after file contents. Synced rows show marketplace, plugin, version, replaced local copies and removed-upstream status. Undecided skills are offered and marked New. A switch
+File details discloses SKILL.md and hidden duplicate paths. With the marketplace capability, the web Skills section adds a backend-wide registry, explicit attachment, ref/pin controls, sync, and a review of before/after file contents. Each registration has a daily-check switch (manual sync remains available), approved plugin repository and commit rows, candidate source provenance in review, unsupported-source notices, and a disclosure of approved history with explicit rollback confirmation. Synced rows show marketplace, plugin, version, replaced local copies and removed-upstream status. Undecided skills are offered and marked New. A switch
 is on for any nonempty role set; a subset says Some roles. Switching on selects coordinator, workers and background;
 off selects []. The protocol still allows role subsets and null reset; this UI does not edit those separately.
 
