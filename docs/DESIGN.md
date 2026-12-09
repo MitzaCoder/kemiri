@@ -4151,7 +4151,15 @@ the catalog while retaining previous rows. Unknown facts stay distinct from clea
 Without `code-sources`, worker and thread records furnish the same basic picker without revision resolution or checked facts.
 Changed-here marks identify paths and, for a text file small enough to compare, added/changed lines relative to the
 integration commit. A folder is listed when opened; Show hidden requests a
-separate listing. Go to file is a centered palette on desktop and a full-height sheet on phones. The desktop rail
+separate listing. The viewer's file location drives tree selection, including quick open, code links,
+URL restoration and tour steps. A desktop reveal requests just the root and ancestor listings together,
+sharing in-flight requests and cached entries with manual browsing. An obsolete reveal cannot expand
+folders after a different file opens; completed listings can still be reused. New ancestors are merged
+with existing expanded folders rather than closing them. Selection scrolls only the tree rail when the
+row is outside its viewport and does not move focus. A hidden or missing path is not synthesized into
+the tree; a quiet note explains the absent row. The sensitive-file preview policy still applies.
+Source switches retain the file and line range. Tours show the file tree below their step list on desktop.
+Changed-file reviews likewise reveal the selected path on navigation, without changing keyboard focus. Go to file is a centered palette on desktop and a full-height sheet on phones. The desktop rail
 button, phone magnifier and Ctrl+P (Cmd+P on Mac) all open it. Files and Changes intercept the print
 shortcut at window capture while either code view is open, including when the chat dock or composer has focus.
 In Changes, it opens Files quick open in the working source or selected revision, or the project source for a

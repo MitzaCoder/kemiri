@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { fileFromUrl, fileReferences, pathInCheckout, PROJECT_ROOT, withFile } from '../src/lib/code/file-location.js';
-import { fileReadState, fileRootChoices, folderKey, searchCursor, treeRows, type FileListing } from '../src/lib/code/files-view.js';
+import { fileReadState, fileRootChoices, folderKey, searchCursor, treeRows, fileAncestorFolders, fileTreeVisibility, fileTreeNote, revealFileAncestors, scrollTreeRowIntoView, type FileListing } from '../src/lib/code/files-view.js';
 import { anchorCodeLines, codeLineDocument, codeReviewKey, formatCodeReview, type CodeReviewSource } from '../src/lib/code/code-review.js';
 
 const metadata = { size: 12, modifiedAt: '2026-01-01T00:00:00Z' };
@@ -30,6 +30,51 @@ test('tree flattens opened folders only and separates hidden and checkout caches
 	expect(child.truncated).toBe(true);
 	expect(folderKey(worker, 'src', false)).not.toBe(folderKey(worker, 'src', true));
 	expect(folderKey(worker, 'src', false)).not.toBe(folderKey(PROJECT_ROOT, 'src', false));
+});
+test('opening a deep file requests only its ancestors in parallel and preserves manually opened folders', async () => {
+	const requested: string[] = [];
+	const pending: (() => void)[] = [];
+	let expanded = new Set(['docs']);
+	const reveal = revealFileAncestors('src/services/storage/cache.ts', path => {
+		requested.push(path);
+		return new Promise<void>(resolve => pending.push(resolve));
+	}, new AbortController().signal, folders => { expanded = new Set([...expanded, ...folders]); });
+	expect(requested).toEqual(fileAncestorFolders('src/services/storage/cache.ts'));
+	expect(new Set(requested)).toEqual(new Set(['', 'src', 'src/services', 'src/services/storage']));
+	expanded.add('examples'); // opened while the file's ancestors are loading
+	pending.forEach(resolve => resolve());
+	await reveal;
+	expect(expanded).toEqual(new Set(['docs', 'examples', 'src', 'src/services', 'src/services/storage']));
+});
+test('an obsolete reveal cannot expand the old file after another opens', async () => {
+	const old = new AbortController();
+	let finish!: () => void;
+	const pending = new Promise<void>(resolve => { finish = resolve; });
+	const expanded: string[][] = [];
+	const first = revealFileAncestors('old/deep/file.ts', () => pending, old.signal, folders => expanded.push([...folders]));
+	old.abort();
+	await revealFileAncestors('new/file.ts', async () => {}, new AbortController().signal, folders => expanded.push([...folders]));
+	finish(); await first;
+	expect(expanded).toEqual([['new']]);
+});
+test('hidden or absent entries are distinct from incomplete listings', () => {
+	const root: FileListing = { entries: [{ name: 'src', kind: 'dir', ...metadata }], truncated: false };
+	const child: FileListing = { entries: [], truncated: false };
+	const visibility = fileTreeVisibility('src/.hidden', path => path ? child : root);
+	expect(visibility).toBe('absent');
+	expect(fileTreeNote(visibility, true, false, false)).toBe('Hidden file, shown because it was opened');
+	expect(fileTreeNote('unknown', true, false, false)).toBe('');
+	expect(fileTreeNote('visible', false, true, false)).toBe('Opened file is not in this folder listing.');
+	expect(fileTreeVisibility('src/.hidden', path => path ? { ...child, truncated: true } : root)).toBe('unknown');
+	expect(fileTreeVisibility('src/.hidden', path => path ? undefined : root)).toBe('unknown');
+	expect(fileTreeVisibility('src/.hidden', path => path ? { ...child, entries: [{name: '.hidden', kind: 'file', ...metadata}] } : root)).toBe('visible');
+});
+test('revealing a row only scrolls the tree when needed and does not focus it', () => {
+	const rail = { scrollTop: 50, clientTop: 0, clientHeight: 100, getBoundingClientRect: () => ({ top: 10 }) } as unknown as HTMLElement;
+	const row = (top: number, bottom: number) => ({ getBoundingClientRect: () => ({ top, bottom }), focus: () => { throw Error('must not steal focus'); } }) as unknown as HTMLElement;
+	scrollTreeRowIntoView(rail, row(20, 40)); expect(rail.scrollTop).toBe(50);
+	scrollTreeRowIntoView(rail, row(100, 120)); expect(rail.scrollTop).toBe(60);
+	scrollTreeRowIntoView(rail, row(0, 20)); expect(rail.scrollTop).toBe(50);
 });
 test('root picker only offers workers with a workspace and active named background roots', () => {
 	const roots = fileRootChoices('Bakery', [{ id: 'bread-baker', title: 'Bake bread', workspacePath: '/fixture/bread' }, {id:'shared',title:'Shared',workspacePath:null}], [

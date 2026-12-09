@@ -24,6 +24,7 @@
 		workers?: readonly WorkerSummary[]; threads?: readonly ThreadSummary[]; tasks?: readonly SourceTask[]; threadId?: string; onquote?: (quote: string) => void; onTourRepairSent?: (taskId: string) => void;
 	} = $props();
 	const tourId = $derived(page.url.searchParams.get('tour'));
+	const expandedBySource = new Map<string, ReadonlySet<string>>();
 	let loadedTour = $state.raw<{ id: string; tour: CodeTour }>();
 	let tourProblem = $state('');
 	$effect(() => {
@@ -101,6 +102,7 @@
 		return () => { cancelled = true; };
 	});
 	const file = $derived(tour && position ? tourFile(tour, position.step.id, currentRoot, matches.get(position.step.id)) : requestedFile?.commit ? undefined : requestedFile);
+	const fileSourceKey = $derived(file ? `${backend.id}:${projectId}:${codeRootKey(file.root)}` : '');
 	const taskId = $derived(taskFromUrl(page.url) ?? undefined);
 	const writesEnabled = $derived(fileWritesEnabled(backend.features, backend.projects.find(project => project.id === projectId)?.allowFileWrites));
 	const roots = $derived(fileRootChoices(projectName, workers, threads));
@@ -144,7 +146,7 @@
 		selectedSource = row;
 		const root = version ?? row.root;
 		if (tour && position && canCompareTour) { navigateTour(root.kind === 'revision' && root.commit === tour.commit ? undefined : root, position.step.id); return; }
-		void selectFileLocation({ root: version ?? row.root, path: version ? file?.path ?? '' : '' });
+		void selectFileLocation({ root, path: file?.path ?? '', line: file?.line, endLine: file?.endLine });
 	}
 	const explicitChanges = $derived(changesFromUrl(page.url) || changesStartFromUrl(page.url));
 	const taskReview = $derived(backend.features?.includes('task-change-sets') && backend.features.includes('task-code-review') && backend.features.includes('task-review-files'));
@@ -186,8 +188,9 @@
 	</Dialog.Root>
 {:else if file}
 	{#await import('./ProjectFiles.svelte') then {default: ProjectFiles}}
-		{#key `${backend.id}:${projectId}:${codeRootKey(file.root)}`}
-			<ProjectFiles {tour} {tourComparison} tourPosition={position} onTourStep={pickStep} {file} client={backend.client} backendId={backend.id} {projectId} {projectName} {roots} {taskId} {threadId} writesEnabled={writesEnabled && !tour} ontellagent={tellAgent}
+		{#key fileSourceKey}
+			{@const sourceKey = fileSourceKey}
+			<ProjectFiles rememberedExpanded={expandedBySource.get(sourceKey)} onExpansionChange={folders => expandedBySource.set(sourceKey, folders)} {tour} {tourComparison} tourPosition={position} onTourStep={pickStep} {file} client={backend.client} backendId={backend.id} {projectId} {projectName} {roots} {taskId} {threadId} writesEnabled={writesEnabled && !tour} ontellagent={tellAgent}
 				{changesHref} quickOpenEnabled={backend.features?.includes('files-quick-open') === true} {sourcesEnabled} {sourceFactsSupported} sourceTasks={tasks} catalog={sourceCatalog} {source} {sourceLoading} {sourceError} {refreshSources} onSource={pickSource} onworking={backend.features?.includes('project-changes-working') && workingRoot && workingRoot.kind !== 'revision' && (workingRoot.kind !== 'project' || repository !== false) ? () => void openWorkingChanges(workingRoot!) : undefined} oncleanup={backend.supports('conversation') ? cleanupSources : undefined} autofocusSearch={page.state.searchFiles === true} onselect={file => void selectFileLocation(file)} onclose={closeFiles} onquote={quote} />
 		{/key}
 	{:catch}<div class="fixed inset-x-0 top-0 z-[60] bg-(--chat-surface) p-3" role="alert">Could not load Files. <button class="underline" onclick={closeFiles}>Close</button></div>{/await}

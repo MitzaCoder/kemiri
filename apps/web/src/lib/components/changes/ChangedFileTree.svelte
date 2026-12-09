@@ -1,5 +1,6 @@
 <script lang="ts">
  import { tick, untrack, type Snippet } from 'svelte';
+ import { scrollTreeRowIntoView } from '#lib/code/files-view.js';
  import Folder from '@lucide/svelte/icons/folder';
  import ChevronRight from '@lucide/svelte/icons/chevron-right';
  import Check from '@lucide/svelte/icons/check';
@@ -27,10 +28,15 @@
  }
  const visibleGroups = $derived(trees.map(tree => ({key:tree.key,rows:visibleRows(tree.nodes,tree.key)})).filter(group => group.rows.length));
  const visible = $derived(visibleGroups.flatMap(group => group.rows));
- // Reveal the new selection when navigating from the diff, without fighting an explicit collapse.
+ // Re-run when a selection arrives with its group/path, not on unrelated viewed marks.
+ const selectedLocation = $derived(JSON.stringify(groups.flatMap(group => group.entries.filter(entry => entry.key === selectedKey).map(entry => [group.key, entry.file.path]))));
  $effect(() => {
   const key = selectedKey;
+  selectedLocation;
+  let cancelled = false;
   untrack(() => {
+   const selected = entries.find(entry => entry.key === key);
+   if (selected && !matchesChangedFile(selected, query, hideViewed, key)) query = '';
    const open = new Set(collapsed);
    for (const tree of trees) {
     function expand(nodes: FileTreeNode<ChangedFileEntry>[]) {
@@ -41,8 +47,15 @@
     expand(tree.nodes);
    }
    if (open.size !== collapsed.size) collapsed = open;
-   void tick().then(()=>treeElement?.querySelector('[aria-current="true"]')?.scrollIntoView({block:'nearest'}));
+   void tick().then(() => {
+    if (cancelled) return;
+    const row = treeElement?.querySelector<HTMLElement>('[aria-current="true"]');
+    const rail = treeElement?.parentElement;
+    const tools = treeElement?.querySelector<HTMLElement>('.tree-tools');
+    if (row && rail) scrollTreeRowIntoView(rail, row, tools && getComputedStyle(tools).position === 'sticky' ? tools.offsetHeight : 0);
+   });
   });
+  return () => { cancelled = true; };
  });
  function toggleFolder(id: string, close: boolean) {
   const updated = new Set(collapsed);

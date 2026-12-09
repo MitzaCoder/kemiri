@@ -4,7 +4,7 @@
 	import Link from '@lucide/svelte/icons/link';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { tick } from 'svelte';
-	import type { FileTreeRow } from '#lib/code/files-view.js';
+	import { scrollTreeRowIntoView, type FileTreeRow } from '#lib/code/files-view.js';
 	let { changedPaths = new Set<string>(), changedFolders = new Set<string>(), rows, expanded, selected, phone, revealPath, onactivate, oncollapse }: {
 		changedPaths?: ReadonlySet<string>; changedFolders?: ReadonlySet<string>; rows: FileTreeRow[]; expanded: ReadonlySet<string>; selected: string; phone: boolean; revealPath?: string;
 		onactivate: (row: FileTreeRow) => void; oncollapse: (row: FileTreeRow) => void;
@@ -14,6 +14,29 @@
 	const activeIndex = $derived(Math.max(0, rows.findIndex(row => row.path === (activePath ?? selected))));
 	const treeId = $props.id();
 	let lastRevealed: string | undefined;
+	let lastSelection = '';
+	let scrolledSelection = false;
+	$effect(() => {
+		const path = selected;
+		if (lastSelection !== path) {
+			lastSelection = path;
+			scrolledSelection = false;
+		}
+		const index = rows.findIndex(row => row.path === path);
+		const element = tree;
+		if (index < 0 || scrolledSelection || !element) return;
+		let cancelled = false;
+		void tick().then(() => {
+			if (cancelled) return;
+			const row = element.querySelector<HTMLElement>('[aria-selected="true"]');
+			const rail = element.closest<HTMLElement>('[aria-label="Browse checkout"]');
+			if (row && rail) {
+				scrollTreeRowIntoView(rail, row);
+				scrolledSelection = true;
+			}
+		});
+		return () => { cancelled = true; };
+	});
 	$effect(() => {
 		const index = rows.findIndex(row => row.path === revealPath);
 		if (revealPath && index >= 0 && lastRevealed !== revealPath) {

@@ -16,7 +16,7 @@
 	import { focusCodeView } from '#lib/code/code-chat.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { codeRootKey, type FileLocation } from '#lib/code/file-location.js';
-	import { fileReadState, folderKey, parentFolder, treeRows, type RootChoice, type FileListing, type FileTreeRow, type ReadFile } from '#lib/code/files-view.js';
+	import { fileReadState, folderKey, parentFolder, treeRows, revealFileAncestors, fileTreeVisibility, fileTreeNote, type RootChoice, type FileListing, type FileTreeRow, type ReadFile } from '#lib/code/files-view.js';
 	import { codeLanguageForPath } from '#lib/code/languages.js';
 	import { formatBytes } from '#lib/artifacts.js';
 	import { copyText } from '#lib/clipboard.js';
@@ -33,8 +33,9 @@
 	import { tourNeighbor, type TourPosition, type TourComparison } from '#lib/code/code-tour.js';
 	import type { CodeTour } from '@kemiri/protocol';
 
-	let { tour, tourComparison, tourPosition, onTourStep, file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {}, sourceFactsSupported = false, sourceTasks = [], oncleanup }: {
+	let { tour, tourComparison, tourPosition, onTourStep, file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {}, sourceFactsSupported = false, sourceTasks = [], oncleanup, rememberedExpanded, onExpansionChange }: {
 		tour?: CodeTour; tourComparison?: TourComparison; tourPosition?: TourPosition; onTourStep?: (id: string) => void;
+		rememberedExpanded?: ReadonlySet<string>; onExpansionChange?: (folders: ReadonlySet<string>) => void;
 		quickOpenEnabled?: boolean; sourcesEnabled?: boolean; sourceFactsSupported?: boolean; sourceTasks?: readonly SourceTask[]; oncleanup?: () => void; source?: CodeSource; catalog?: CodeSourcesListResponse; sourceLoading?: boolean; sourceError?: string; refreshSources?: () => void; onSource?: (source: CodeSource, root?: CodeRoot) => void;
 		file: FileLocation; client: HarnessClient; backendId: string; projectId: string; projectName: string; roots: RootChoice[];
 		taskId?: string; threadId?: string; changesHref?: string; autofocusSearch?: boolean; onselect: (file: FileLocation) => void;
@@ -51,15 +52,17 @@
 	let recentPaths = $state.raw(loadRecentFiles(recentKey));
 	let closeButton = $state<HTMLButtonElement | null>(null);
 	let showHidden = $state(false);
-	let expanded = $state.raw(new Set<string>());
+	let expanded = $state.raw(new Set<string>(untrack(() => rememberedExpanded)));
+	$effect(() => { onExpansionChange?.(expanded); });
 	let listings = $state.raw(new Map<string, FileListing>());
 	let folderProblems = $state.raw(new Set<string>());
-	const requests = new Set<string>();
+	const requests = new Map<string, Promise<void>>();
 	let directory = $state(untrack(() => parentFolder(file.path)));
 	let revealedPath = $state<string>();
 	let result = $state.raw<ReadFile>();
 	let resultPath = $state<string>();
 	let readError = $state('');
+	let missingFile = $state(false);
 	let suffixMatches = $state<ReturnType<typeof codeLinkSuffixMatches>>();
 	let openedSuffixPath = $state<string>();
 	let copyStatus = $state('');
@@ -75,6 +78,8 @@
 	const rows = $derived(treeRows(phone.current ? directory : '', path => listings.get(folderKey(root, path, showHidden)), phone.current ? new Set() : expanded));
 	const truncated = $derived(currentListing?.truncated || rows.some(row => expanded.has(row.path) && listings.get(folderKey(root, row.path, showHidden))?.truncated));
 	const preview = $derived(result && resultPath === file.path ? fileReadState(result) : undefined);
+	const treeVisibility = $derived(filePath ? fileTreeVisibility(filePath, path => listings.get(folderKey(root, path, showHidden))) : 'unknown');
+	const treeNote = $derived(filePath ? fileTreeNote(treeVisibility, !!preview, missingFile, showHidden) : '');
 	const tourMatch = $derived(tourPosition ? tourComparison?.matches.get(tourPosition.step.id) : undefined);
 	const changedAfterCheck = $derived(!!tourMatch?.location && preview?.kind === 'text' && preview.hash !== tourMatch.location.fileHash);
 	const showSavedQuote = $derived(!!tourPosition?.step.pin && (tourMatch?.status === 'stale' || changedAfterCheck || !!readError || (preview && preview.kind !== 'text')));
@@ -134,17 +139,28 @@
 		return lines;
 	});
 
-	async function list(path: string) {
+	function list(path: string): Promise<void> {
 		const requestedRoot = root, hidden = showHidden, key = folderKey(requestedRoot, path, hidden);
-		if (requests.has(key) || listings.has(key)) return;
-		requests.add(key);
-		try {
-			const listing = await client.listFiles(projectId, requestedRoot, path, hidden);
+		if (listings.has(key)) return Promise.resolve();
+		const pending = requests.get(key);
+		if (pending) return pending;
+		const request = client.listFiles(projectId, requestedRoot, path, hidden).then(listing => {
 			listings = new Map(listings).set(key, listing);
 			if (folderProblems.has(key)) { const next = new Set(folderProblems); next.delete(key); folderProblems = next; }
-		} catch { folderProblems = new Set([...folderProblems, key]); }
-		finally { requests.delete(key); }
+		}, () => { folderProblems = new Set([...folderProblems, key]); }).finally(() => requests.delete(key));
+		requests.set(key, request);
+		return request;
 	}
+	$effect(() => {
+		const path = filePath;
+		rootKey; showHidden;
+		if (!path || phone.current) return;
+		const reveal = new AbortController();
+		untrack(() => void revealFileAncestors(path, list, reveal.signal, folders => {
+			expanded = new Set([...expanded, ...folders]);
+		}));
+		return () => reveal.abort();
+	});
 	$effect(() => {
 		const path = phone.current ? directory : '';
 		rootKey; showHidden;
@@ -153,10 +169,10 @@
 	});
 	$effect(() => {
 		const path = filePath, show = revealedPath === path;
-		const requestedRoot = untrack(() => root);
+		const requestedRoot = root;
 		const canResolveSuffix = untrack(() => !!file.line && !tour && quickOpenEnabled && openedSuffixPath !== path);
 		retry; tourMatch?.location?.fileHash;
-		result = undefined; readError = ''; suffixMatches = undefined; copyStatus = '';
+		result = undefined; readError = ''; missingFile = false; suffixMatches = undefined; copyStatus = '';
 		if (untrack(() => openedSuffixPath !== path)) openedSuffixPath = undefined;
 		if (!path) return;
 		let stopped = false;
@@ -174,7 +190,10 @@
 					if (suffixMatches?.unique) { openSuffixMatch(suffixMatches.unique); return; }
 				} catch { /* Preserve the original missing-file notice on older backends or lookup failure. */ }
 			}
-			if (!stopped) readError = error instanceof Error ? error.message : 'Could not open this file.';
+			if (!stopped) {
+				missingFile = error instanceof ClientError && error.code === 'not_found';
+				readError = error instanceof Error ? error.message : 'Could not open this file.';
+			}
 		});
 		return () => { stopped = true; };
 	});
@@ -309,8 +328,9 @@
         {/if}
 		<p class="sr-only">Browse this checkout without changing it. Control or Command P finds a file.</p>
 		<div class="files-body">
-			{#if tour && tourPosition && onTourStep}<aside class="tour-rail"><TourSteps {tour} position={tourPosition} onstep={onTourStep} comparison={tourComparison} /></aside>
-			{:else if !phone.current || !file.path}<aside class:reading={!!file.path && phone.current} class="file-rail" aria-label="Browse checkout">
+			{#if tour && tourPosition && onTourStep && phone.current}<aside class="tour-rail"><TourSteps {tour} position={tourPosition} onstep={onTourStep} comparison={tourComparison} /></aside>{/if}
+			{#if !phone.current || (!file.path && !tour)}<aside class:reading={!!file.path && phone.current} class="file-rail" aria-label="Browse checkout">
+				{#if tour && tourPosition && onTourStep}<TourSteps {tour} position={tourPosition} onstep={onTourStep} comparison={tourComparison} />{/if}
 				{#if !phone.current}<div class="rail-controls">
 					<Button bind:ref={searchButton} variant="outline" class="w-full justify-start gap-2" aria-label="Go to file" aria-haspopup="dialog" aria-keyshortcuts="Control+P Meta+P" onclick={showSearch}><Search size={16} />Go to file <kbd class="ml-auto text-xs text-muted-foreground">Ctrl P</kbd></Button>
 					{#if !file.path || !phone.current}<label class="hidden-toggle"><input type="checkbox" bind:checked={showHidden} />Show hidden</label>{/if}
@@ -322,7 +342,8 @@
 					{:else if !rows.length}<p class="listing-note">This folder is empty.</p>{/if}
 					{#if truncated}<p class="listing-note" role="status">Only the first 1,000 entries per folder are shown.</p>{/if}
 					{#if marksIncomplete}<p class="listing-note">Some changed-here marks are unavailable.</p>{/if}
-					<FileTree revealPath={revealedFolder} {changedPaths} {changedFolders} {rows} {expanded} selected={file.path} phone={phone.current} onactivate={activate} oncollapse={collapse} />
+					{#if treeNote}<p class="listing-note" role="status">{treeNote}</p>{/if}
+					<FileTree revealPath={revealedFolder} {changedPaths} {changedFolders} {rows} {expanded} selected={missingFile ? '' : file.path} phone={phone.current} onactivate={activate} oncollapse={collapse} />
 				{/if}
 			</aside>{/if}
 			{#if file.path || tour}
