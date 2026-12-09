@@ -23,3 +23,8 @@ test('tab shortcuts use physical keys and leave existing Alt shortcuts alone',()
  expect(key('BracketLeft',true)).toBe('previous');expect(key('BracketRight',true)).toBe('next');
  expect(key('KeyW')).toBe('close');expect(key('KeyK')).toBe('keep');expect(key('KeyO')).toBe('list');expect(key('KeyZ')).toBe('reopen');
 });
+test('browser-reserved chords are only claimed in installed app mode if delivered',()=>{
+ const key=(code:string,installed:boolean,shiftKey=false)=>codeTabShortcut({code,shiftKey,altKey:false,ctrlKey:true,metaKey:false,isComposing:false,defaultPrevented:false},installed);
+ for(const code of ['KeyW','Tab','PageUp','PageDown','Digit1','Digit9'])expect(key(code,false)).toBeUndefined();
+ expect(key('KeyW',true)).toBe('close');expect(key('Tab',true)).toBe('recent');expect(key('PageUp',true)).toBe('previous');expect(key('PageDown',true)).toBe('next');expect(key('Digit9',true)).toBe(9);expect(key('KeyT',true,true)).toBe('reopen');
+});

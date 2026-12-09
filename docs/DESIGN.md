@@ -4175,23 +4175,39 @@ with older entries pruned. Chat drafts, explicit code chips, Viewed marks and re
 stores. An unfinished task review line editor is also saved locally; its remote review draft still uses revision-checked
 saves and flushes on leaving.
 
-Desktop Files has a 34 px code tab bar inside the editor column. Single-clicking a tree file, citations and tours reuse
-one italic preview. Double-clicking a file or tab, middle-clicking or Ctrl-clicking a file, choosing a file with Go to file,
+Desktop Files and Changes share a 34 px code tab bar inside the editor column. Single-clicking a tree file, changed-file navigation (Next, Previous and Next unviewed), citations and tours reuse
+one italic preview. A tour keeps one identity by artifact, updates its step in place and is kept when opening another place. Double-clicking a file or tab, middle-clicking or Ctrl-clicking a file, choosing a file with Go to file,
 starting a comment or edit, or pressing Alt+K keeps it. A new tab goes next to the active one; a preview replacement
 keeps its position. Non-project sources carry a badge, with the full source in the tooltip. Selecting another source
 keeps the previous file for comparison; toggling uncommitted edits or repairing a suffix match replaces the identity
 in place. The close button, middle-click, Alt+W, and a right-click menu close one tab, others, those to its right or all.
 The next active tab after a close is the most recently used remaining tab. Alt+Z reopens the last closed tab with its
 place. Dragging a tab keeps it and changes its order; Alt+Shift+PageUp/PageDown moves it too. On opening more than
-30 tabs, the least recently used kept tab closes. The pure rules in `apps/web/src/lib/code/code-tabs.ts` are exercised
+30 tabs on desktop or 12 on phones, the least recently used kept tab closes. The pure rules in `apps/web/src/lib/code/code-tabs.ts` are exercised
 against the portable JSON cases in `packages/protocol/test-vectors/code-tabs.json` for the later Android implementation.
 The bar scrolls horizontally and the count button (Alt+O) opens a filterable list, initially selecting the previous tab.
 Alt+Shift+[ or ] moves between tabs in bar order, while Alt+[ or ] retains its meaning within Changes. These keys use
 physical key codes and do not claim shortcuts during composition or dialogs. The active tab alone supplies the URL,
 with tab switches replacing history; closing the code view leaves the tab set saved. The existing source-keyed tree
 and its per-source expansion and scroll preferences follow the active tab. The chat chip follows the active file, not
-all open tabs. Unsaved direct edits retain the existing leave confirmation. Diff and phone tab UI and installed-app
-VS Code shortcuts follow in later stages.
+all open tabs. Unsaved direct edits retain the existing leave confirmation. The tab navigation context is shared by
+Files, Changes and the phone header. The active tab supplies the editor and the active review's verdict controls.
+Switching tabs also follows its source in the rail. The Files/Changes switch changes just the browsing rail; the other
+rail reads listings but never creates an editor or updates the active file chip. On a phone the other rail opens in a
+modal sheet. Clicking a file in that rail opens its tab. Task review tab switches persist the line editor and flush the
+existing revision-checked draft before leaving. A missing diff stays open with a Close tab action.
+Diff tabs carry a review badge, diff icon, deleted-name strike-through and a Viewed check projected from the loaded
+review's marks, not from the saved tab record. The working scan exposes an already-read readable content hash in
+its existing optional field, so working Viewed marks survive switches on the same base and content; hidden or
+unhashed rows are not remembered as Viewed. Other review marks use their existing stores and are refreshed
+when the review is loaded. Inactive review marks are not fetched just to paint a tab after reload.
+At phone width the bar is replaced by a count button in the header, before Go to file. It opens an Open files modal
+sheet sorted by recent use, with a close control on each row, Keep on the preview, Close all and Reopen closed.
+The chat peek bar and sheet are unchanged and code has no tab swipe. In standalone or window-controls-overlay
+display mode, the app also handles delivered Ctrl+W, Ctrl+Tab, Ctrl+PageUp/PageDown, Ctrl+1–9, Ctrl+Shift+T and
+Ctrl+Shift+PageUp/PageDown while a code view is showing. Browser mode never claims these chords; Alt keys and
+visible controls always work. Actual app-window key delivery could not be probed under the isolated launcher's
+network-containment rules, so tooltips continue to name only the verified Alt shortcuts.
 
 The project conversation header opens Files when the backend advertises `project-files`. The code surface can
 switch back to Changes when a task or commit has changes. Files browses the project, isolated workers and
@@ -4250,7 +4266,14 @@ resolves a pin). `root` defaults to `project`, or is `worker:<id>`, `thread:<id>
 `revision:<full-commit>`. `fileRoot` disambiguates a Files link from an underlying working Changes view.
 For the next diff-link stage, use the existing source routes (`changes=working&root=…`, `changes=<commit>`,
 `changes=<task>&part=<part>`, or `pullReview=<ref>`) with `diffPath=<path>&diffLine=<start>[-<end>]&diffSide=before|after`.
-These diff-anchor parameters are reserved; stage 1 does not interpret them as a Files location or open ranges in diffs.
+These parameters now address a tab inside the review. `diffPath` is the destination path; `diffLine` is an optional
+inclusive range and `diffSide` selects the linked side. The comparison identity includes the review scope (task and
+part, working root, commit, or pull reference), path and optional `diffCommit` or `diffBefore`/`diffAfter` pair.
+`diffMode=all|since|compare` restores the browse mode when navigating in a task or pull review. The identity does
+not include the linked line or side. Explicit range links scroll to their selected side; a before link reveals its
+source side in split view. The first changed file gets an address after the list loads, and each subsequent row replaces
+the current history entry instead of building a history of diff walks. Switching to a source file removes the review
+parameters; legacy combined file/review links still resolve their file root.
 The shared typed `CodeAnchor` distinguishes a checkout, task part or pull request and the optional diff side.
 
 Read cards and Markdown path references in chat, reports and answers open Files lazily; the browser does not
@@ -4575,7 +4598,7 @@ Android uses the same code-reference grammar as the web: prose paths, inline Mar
 `kemiri:code/…` Markdown links resolve in the surrounding project and checkout. The shared native Markdown
 renderer enables them in chat, reports, answers and the code chat sheet, without adding links inside fenced
 code or existing links. A Files app link accepts `file`, `line`, `root` (or `fileRoot`) and optional `at`;
-diff-anchor parameters remain reserved. The destination carries the inclusive range and a pending commit ID.
+Android diff-anchor parameters are reserved until its diff-tabs stage. The destination carries the inclusive range and a pending commit ID.
 The backend resolves a unique hex prefix before reading the file, replacing the destination with its full
 immutable revision, without inserting another Back step. The header names that revision; the source viewer
 scrolls to and tints the linked lines. Missing linked files use the same exact suffix lookup as web: automatic opening requires a

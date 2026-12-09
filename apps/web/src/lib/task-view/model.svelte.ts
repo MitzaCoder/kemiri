@@ -1,4 +1,5 @@
-import { tick, untrack } from 'svelte';
+import { withoutCodeRoute } from '#lib/code/code-tab-route.js';
+	import { tick, untrack } from 'svelte';
 import { watchTaskAttentionAnchor } from './attention-anchor.svelte.js';
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
@@ -314,7 +315,7 @@ export function createTaskViewModel(inputs: () => TaskViewInputs, getSheet: () =
 		get backend() { return backend; },
 		get changesClient() { return changesClient; },
 		get reviewCodeEnabled() { return backend.supports('task-change-sets') && backend.supports('task-code-review') && backend.supports('task-review-files'); },
-		openCodeReview() { if (task) void goto(withChanges(page.url, { kind: 'task', taskId: task.id }), { reset: false, persistState: true, state: { ...page.state, changesFrom: withChanges(page.url) } }); },
+		openCodeReview() { if (task) void goto(withChanges(withoutCodeRoute(new URL(page.url.href)), { kind: 'task', taskId: task.id }), { reset: false, persistState: true, state: { ...page.state, changesFrom: withChanges(page.url) } }); },
 		get projectId() { return projectId; },
 		get projectName() { return projectName; },
 		get board() { return board; },

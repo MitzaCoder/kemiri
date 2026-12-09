@@ -33,6 +33,8 @@
 	import FolderIcon from '@lucide/svelte/icons/folder';
 	import FilesHost from './files/FilesHost.svelte';
 	import { provideFilesNavigation } from '#lib/code/files-navigation.svelte.js';
+	import PhoneCodeSheet from './files/PhoneCodeSheet.svelte';
+	import { provideCodeTabNavigation } from '#lib/code/code-tab-navigation.svelte.js';
 	import { provideCodeResume } from '#lib/code/code-resume-context.js';
 	import ChangesHost from './changes/ChangesHost.svelte';
 	import { openWorkingChanges } from '#lib/code/working-changes-navigation.js';
@@ -167,6 +169,7 @@
 	const project = $derived(backend.projects.find((entry) => entry.id === projectId));
 	setContext(PROJECT_WORKER_MODELS, () => project?.workerModels);
 	const codeResume = untrack(() => provideCodeResume(backend.id, projectId, threadId));
+	const codeTabs = provideCodeTabNavigation(codeResume);
 	beforeNavigate(() => { if (shown) codeResume?.flushPlace(); });
 	function reopenCode(tab?: 'files' | 'changes') {
 		const href = codeResume?.href(new URL(page.url.href), tab);
@@ -514,10 +517,12 @@
 
 	// One chat column stays mounted. Code changes its layout, never its draft or subscriptions.
 	const inCode = $derived(shown && codeViewOpen(page.url, backend.features));
-	$effect(() => { if (inCode) codeResume?.recordRoute(new URL(page.url.href)); });
+	$effect(() => { if (inCode) { const url=new URL(page.url.href); untrack(()=>{codeResume?.recordRoute(url,codeTabs?.limit); codeTabs?.syncRail(url);}); } });
 	const codeTask = $derived(inCode ? codeTaskId(page.url) : undefined);
 	const codeTaskOwnedHere = $derived(!!codeTask && board?.tasks.some(task => task.id === codeTask && taskCoordinator(task) === (threadId ?? 'main')) === true);
 	const phoneDock = new MediaQuery('(max-width: 640px)');
+	const activeCodeRail=$derived(fileFromUrl(page.url)||page.url.searchParams.has('tour')?'files':'changes');
+	const alternateRail=$derived(codeTabs&&codeTabs.rail!==activeCodeRail);
 	const reviewFooter = $derived(phoneDock.current && !fileFromUrl(page.url) && changesFromUrl(page.url)?.kind === 'task' && taskReviewSupported(backend.features));
 	let viewportWidth = $state(0);
 	let desktopDockOpen = $state(false);
@@ -1234,9 +1239,17 @@
 	{#if inCode}
 		<div class="code-chat-code" bind:this={codeColumn} onfocusin={event => { if (event.target instanceof HTMLElement) codeFocus = event.target; }}>
 
-	<FilesHost {backend} {projectId} projectName={project?.name ?? 'Project'} navigation={filesNavigation} repository={project?.repository} workers={workerList} threads={threadList} tasks={board?.tasks ?? []} {threadId} onquote={backend.supports('conversation') ? quote : undefined} onTourRepairSent={taskId => { const task = board?.tasks.find(task => task.id === taskId); if (!task || taskCoordinator(task) === (threadId ?? 'main')) setDockOpen(true); }} />
-
-<ChangesHost chatDockOpen={dockOpen} chatButton={reviewFooter ? reviewChatButton : undefined} {backend} {projectId} projectName={project?.name ?? 'Project'} repository={project?.repository} {board} navigation={filesNavigation} {threadId} workers={workerList} threads={threadList} />
+ {#snippet otherRail()}
+  {#if codeTabs?.rail==='files'}<FilesHost railOnly {backend} {projectId} projectName={project?.name ?? 'Project'} navigation={filesNavigation} repository={project?.repository} workers={workerList} threads={threadList} tasks={board?.tasks ?? []} {threadId} />{:else}<ChangesHost railOnly {backend} {projectId} projectName={project?.name ?? 'Project'} repository={project?.repository} {board} navigation={filesNavigation} {threadId} workers={workerList} threads={threadList} />{/if}
+ {/snippet}
+ <div class="code-surface-layout">
+  {#if alternateRail&&!phoneDock.current}<aside class="alternate-code-rail" aria-label="Browse other code">{@render otherRail()}</aside>{/if}
+  <div class="active-code-surface">
+   <FilesHost {backend} {projectId} projectName={project?.name ?? 'Project'} navigation={filesNavigation} repository={project?.repository} workers={workerList} threads={threadList} tasks={board?.tasks ?? []} {threadId} onquote={backend.supports('conversation') ? quote : undefined} onTourRepairSent={taskId => { const task = board?.tasks.find(task => task.id === taskId); if (!task || taskCoordinator(task) === (threadId ?? 'main')) setDockOpen(true); }} />
+   <ChangesHost chatDockOpen={dockOpen} chatButton={reviewFooter ? reviewChatButton : undefined} {backend} {projectId} projectName={project?.name ?? 'Project'} repository={project?.repository} {board} navigation={filesNavigation} {threadId} workers={workerList} threads={threadList} />
+  </div>
+ </div>
+ {#if alternateRail&&phoneDock.current&&codeTabs}<PhoneCodeSheet bind:open={codeTabs.railSheet} title={codeTabs.rail==='files'?'Browse files':'Browse changes'}>{@render otherRail()}</PhoneCodeSheet>{/if}
 		</div>
 		{#if !dockOpen && !reviewFooter}{@render dockButton()}{/if}
 		{#if dockOpen && !phoneDock.current}
@@ -1723,6 +1736,7 @@
 	}
 
 	.code-chat-layout { position: fixed; inset: 0; z-index: 50; background: var(--chat-bg); }
+	.code-surface-layout{display:flex;flex:1;min-width:0;min-height:0;overflow:hidden}.active-code-surface{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}.alternate-code-rail{flex:0 0 clamp(13rem,23vw,18rem);min-height:0;overflow:hidden;border-inline-end:1px solid var(--chat-border);background:var(--chat-surface)}
 	.code-chat-code { flex: 1; min-width: 0; min-height: 0; position: relative; overflow: hidden; display: flex; flex-direction: column; }
 	.code-chat-column { background: var(--chat-bg); border-inline-start: 1px solid var(--chat-border); flex: none; width: var(--code-chat-width); }
 	.code-chat-column.code-chat-collapsed { display: none; }

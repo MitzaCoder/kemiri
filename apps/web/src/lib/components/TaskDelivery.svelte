@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { withoutCodeRoute } from '#lib/code/code-tab-route.js';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import CircleIcon from '@lucide/svelte/icons/circle';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
@@ -40,7 +41,7 @@
 	function openChanges(event: MouseEvent, source: ChangeSource): void {
 		if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 		event.preventDefault();
-		void goto(withChanges(page.url, source), {
+		void goto(withChanges(withoutCodeRoute(new URL(page.url.href)), source), {
 			reset: false, persistState: true, state: { ...page.state, changesFrom: withChanges(page.url) },
 		});
 	}
@@ -69,7 +70,7 @@
 		<summary class="task-fold text-sm"><ChevronRightIcon class="size-4 shrink-0" aria-hidden="true" />Changes</summary>
 		{#if changesClient}
 			{@const source = { kind: 'task', taskId } as const}
-			<a class="review-changes" href={withChanges(page.url, source)} onclick={event => openChanges(event, source)}>Review changes</a>
+			<a class="review-changes" href={withChanges(withoutCodeRoute(new URL(page.url.href)), source)} onclick={event => openChanges(event, source)}>Review changes</a>
 		{/if}
 		{#if requestCommits.length}
 			{#if partCommits.length}<h4 class="pl-6 text-xs font-semibold">Request</h4>{/if}
@@ -94,7 +95,7 @@
 				<li>
 					{#if changesClient}
 						{@const source = { kind: 'commit', hash: commit } as const}
-						<a class="delivery-commit" href={withChanges(page.url, source)} onclick={event => openChanges(event, source)}>
+						<a class="delivery-commit" href={withChanges(withoutCodeRoute(new URL(page.url.href)), source)} onclick={event => openChanges(event, source)}>
 							{#if subject}<span class="font-medium text-(--chat-fg)">{subject}</span>{/if}
 							<span class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
 								<code title={commit}>{commit.slice(0, 12)}</code>

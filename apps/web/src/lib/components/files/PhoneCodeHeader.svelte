@@ -1,5 +1,6 @@
 <script lang="ts">
  import { tick } from 'svelte';
+ import CodeTabs from './CodeTabs.svelte';
  import X from '@lucide/svelte/icons/x';
  import Search from '@lucide/svelte/icons/search';
  import Ellipsis from '@lucide/svelte/icons/ellipsis';
@@ -23,6 +24,7 @@
   <span class="source"><span class="dot" data-state={checkoutState} aria-hidden="true"></span><span>{subtitle}</span></span>
  </button>
  {#if primaryAction}<button class="icon" aria-label={primaryAction.label} title={primaryAction.label} onclick={primaryAction.run}>{#if primaryAction.label==='Show source'}<FileCode size={19}/>{:else}<BookOpen size={19}/>{/if}</button>{/if}
+ <CodeTabs compact blocked={detailsOpen||menuOpen}/>
  <button class="icon" aria-label="Go to file" title="Go to file" aria-haspopup="dialog" onclick={onsearch}><Search size={20}/></button>
  <Popover.Root bind:open={menuOpen}>
   <Popover.Trigger class="icon" aria-label="Code view actions" title="More actions"><Ellipsis size={22}/></Popover.Trigger>

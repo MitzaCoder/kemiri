@@ -1,7 +1,8 @@
 import { formatCodeReference, isCodeTour, tourSteps, type CodeRoot, type CodeTour, type TourSide, type TourStep, type TourStepMatch } from '@kemiri/protocol';
 import type { HarnessClient } from '@kemiri/client';
 import { artifactBrowserUrl } from '../artifacts.js';
-import { withFile, type FileLocation } from './file-location.js';
+import { fileTabHref } from './code-tab-route.js';
+import { type FileLocation } from './file-location.js';
 
 export type TourPosition = { step: TourStep; parent?: TourStep; side?: TourSide; index: number; path: readonly TourStep[] };
 export function tourPosition(tour: CodeTour, id?: string | null): TourPosition {
@@ -23,7 +24,7 @@ export function tourFile(tour: CodeTour, id?: string | null, root?: CodeRoot, ma
  return { root: root ?? { kind: 'revision', commit: tour.commit }, path: step.at?.path ?? '', line: step.at?.lines[0], endLine: step.at?.lines[1] };
 }
 export function withTour(url: URL, tour: CodeTour, artifactId: string, stepId: string, root?: CodeRoot, match?: TourStepMatch) {
- const next = new URL(withFile(url, tourFile(tour, stepId, root, match)), url);
+ const next = new URL(fileTabHref(url, tourFile(tour, stepId, root, match)), url);
  if (root) next.searchParams.set('tourCurrent', '1');
  next.searchParams.set('tour', artifactId);
  next.searchParams.set('step', stepId);

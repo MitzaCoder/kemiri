@@ -99,16 +99,16 @@ test("working changes compare disk to Git HEAD without changing the index, objec
 		if (reply.type !== "changes.list") throw new Error(JSON.stringify(reply));
 		expect(reply.files).toEqual([
 			{ path: ".env.sample", status: "modified", additions: 0, deletions: 0, binary: false },
-			{ path: "added.txt", status: "added", additions: 1, deletions: 0, binary: false },
+			{ path: "added.txt", status: "added", additions: 1, deletions: 0, binary: false, contentHash: expect.any(String) },
 			{ path: "binary.dat", status: "added", additions: 0, deletions: 0, binary: true },
-			{ path: "deleted.txt", status: "deleted", additions: 0, deletions: 1, binary: false },
-			{ path: "edited.txt", status: "modified", additions: 2, deletions: 1, binary: false },
+			{ path: "deleted.txt", status: "deleted", additions: 0, deletions: 1, binary: false, contentHash: expect.any(String) },
+			{ path: "edited.txt", status: "modified", additions: 2, deletions: 1, binary: false, contentHash: expect.any(String) },
 			{ path: "escape.txt", status: "added", additions: 0, deletions: 0, binary: true },
 			{ path: "large.txt", status: "modified", additions: 0, deletions: 0, binary: false },
-			{ path: "odd\nuntracked.txt", status: "added", additions: 1, deletions: 0, binary: false },
-			{ path: "rename-new.txt", previousPath: "rename-old.txt", status: "renamed", additions: 0, deletions: 0, binary: false },
+			{ path: "odd\nuntracked.txt", status: "added", additions: 1, deletions: 0, binary: false, contentHash: expect.any(String) },
+			{ path: "rename-new.txt", previousPath: "rename-old.txt", status: "renamed", additions: 0, deletions: 0, binary: false, contentHash: expect.any(String) },
 		]);
-		expect(await file("edited.txt")).toMatchObject({ before: { text: "old\n" }, after: { text: "live\nnext\n" } });
+		expect(await file("edited.txt")).toMatchObject({ before: { text: "old\n" }, after: { text: "live\nnext\n", hash: reply.files.find(row=>row.path==="edited.txt")!.contentHash } });
 		expect(await file("deleted.txt")).toMatchObject({ before: { text: "goodbye\n" } });
 		expect(await file("rename-new.txt")).toMatchObject({ before: { text: "one\ntwo\nthree\nfour\n" }, after: { text: "one\ntwo\nthree\nfour\n" } });
 		expect(await file("binary.dat")).toMatchObject({ binary: true });

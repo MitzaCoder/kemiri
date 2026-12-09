@@ -6,8 +6,9 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { useCodeResume } from '#lib/code/code-resume-context.js';
-	import { restoreCodeRoute, type RememberedCodeTab } from '#lib/code/code-resume.js';
-	import { activateCodeTab, closeCodeTabs, keepCodeTab, moveCodeTab, reopenCodeTab, type CodeTabGroup } from '#lib/code/code-tabs.js';
+	import { useCodeTabNavigation } from '#lib/code/code-tab-navigation.svelte.js';
+	import { codeResumeRoute } from '#lib/code/code-resume.js';
+	import { fileTabHref, withoutCodeRoute } from '#lib/code/code-tab-route.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import type { BackendConnection } from '#lib/harness.svelte.js';
@@ -22,11 +23,13 @@
 	import { draftKey } from '#lib/drafts.js';
 	import { moveReviewToDraft } from '#lib/artifact-review-draft.js';
 	import { projectHref, threadHref } from '#lib/backends.js';
-	let { backend, projectId, projectName, repository, navigation, workers = [], threads = [], tasks = [], threadId, onquote, onTourRepairSent }: {
-		backend: BackendConnection; projectId: string; projectName: string; repository?: boolean; navigation: FilesNavigation;
+	let { railOnly=false, backend, projectId, projectName, repository, navigation, workers = [], threads = [], tasks = [], threadId, onquote, onTourRepairSent }: {
+		railOnly?:boolean; backend: BackendConnection; projectId: string; projectName: string; repository?: boolean; navigation: FilesNavigation;
 		workers?: readonly WorkerSummary[]; threads?: readonly ThreadSummary[]; tasks?: readonly SourceTask[]; threadId?: string; onquote?: (quote: string) => void; onTourRepairSent?: (taskId: string) => void;
 	} = $props();
-	const tourId = $derived(page.url.searchParams.get('tour'));
+	const tabs=useCodeTabNavigation();
+	const railUrl=$derived(railOnly ? tabs?.railUrl('files',new URL(page.url.href)) : undefined);
+	const tourId = $derived(railOnly?null:page.url.searchParams.get('tour'));
 	const expandedBySource = new Map<string, ReadonlySet<string>>();
 	let loadedTour = $state.raw<{ id: string; tour: CodeTour }>();
 	let tourProblem = $state('');
@@ -41,7 +44,7 @@
 	});
 	const tour = $derived(loadedTour?.id === tourId ? loadedTour?.tour : undefined);
 	const position = $derived(tour ? tourPosition(tour, page.url.searchParams.get('step')) : undefined);
-	const requestedFile = $derived(navigation.available() ? fileFromUrl(page.url) : undefined);
+	const requestedFile = $derived(navigation.available() ? railOnly ? fileFromUrl(railUrl??withoutCodeRoute(new URL(page.url.href)))??{root:navigation.root(),path:''} : fileFromUrl(page.url) : undefined);
 	const canCompareTour = $derived(backend.features?.includes('tour-reanchor') === true);
 	const currentKey = $derived(canCompareTour && page.url.searchParams.has('tourCurrent') && requestedFile ? codeRootKey(requestedFile.root) : undefined);
 	const currentRoot = $derived(currentKey ? parseCodeRoot(currentKey) : undefined);
@@ -90,7 +93,7 @@
 	$effect(() => {
 		const location = requestedFile;
 		const requested = location?.commit;
-		if (!requested || !location || tourId) return;
+		if (!requested || !location || tourId || railOnly) return;
 		let cancelled = false;
 		commitProblem = undefined;
 		void backend.client.resolveCodeSource(projectId, requested).then(source => {
@@ -100,7 +103,7 @@
 				return;
 			}
 			// Replace the abbreviation with the immutable full ID, including in a copied browser address.
-			void goto(withFile(page.url, { ...location, root: source.root, commit: undefined }), { replace: true, reset: false, persistState: true, state: page.state });
+			void goto(fileTabHref(new URL(page.url.href), { ...location, root: source.root, commit: undefined }), { replace: true, reset: false, persistState: true, state: page.state });
 		}, error => { if (!cancelled) commitProblem = { requested, error: error instanceof Error ? error.message : 'Could not find this commit.' }; });
 		return () => { cancelled = true; };
 	});
@@ -146,36 +149,16 @@
 		void goto(projectHref(backend.id, projectId), { reset: false });
 	}
  const resume = useCodeResume();
- let tabGroup = $state.raw(resume?.group());
- $effect(() => resume?.subscribe(() => { tabGroup=resume.group(); }));
- async function navigateGroup(group: CodeTabGroup<RememberedCodeTab>, href?: string) {
-  if (!resume) return;
-  const active=group.tabs.find(tab=>tab.id===group.activeTab);
-  const target=href ?? restoreCodeRoute(new URL(page.url.href),active?.route) ?? withFile(page.url,{root:file?.root ?? {kind:'project'},path:''});
-  if (target===page.url.pathname+page.url.search+page.url.hash) { resume.saveGroup(group); return; }
-  const cancel=resume.prepareNavigation(target,group);
-  try { await goto(target,{replace:true,reset:false,persistState:true,state:{...page.state,resumeCode:false,searchFiles:false}}); }
-  finally { cancel(); }
- }
+ $effect(()=>{const rows=sourceCatalog?.sources??roots;if(rows)untrack(()=>tabs?.setSourceLabels(rows));});
  function pickFile(location: NonNullable<typeof file>, kept=false, replace=false) {
-  if (!resume) { void selectFileLocation(location); return; }
-  resume.flushPlace();
-  const href=withFile(page.url,location);
-  const group=resume.group();
-  const existing=group.tabs.find(tab=>tab.route.tab==='files' && !tab.route.params.some(([key])=>key==='tour') && tab.path===location.path && codeRootKey(fileFromUrl({searchParams:new URLSearchParams(tab.route.params)})?.root ?? {kind:'project'})===codeRootKey(location.root));
-  if (existing && !location.line && !replace) { void navigateGroup(activateCodeTab(kept ? keepCodeTab(group,existing.id):group,existing.id)); return; }
-  void navigateGroup(resume.groupForRoute(new URL(href,page.url.href),kept,group,replace ? group.activeTab : undefined),href);
- }
- function changeTabs(change: (group: CodeTabGroup<RememberedCodeTab>)=>CodeTabGroup<RememberedCodeTab>) {
-  if (!resume) return;
-  resume.flushPlace();
-  const previous=resume.group(), next=change(previous);
-  if (previous.activeTab===next.activeTab) resume.saveGroup(next);
-  else void navigateGroup(next);
+  if(railOnly&&!location.path){const route=codeResumeRoute(new URL(fileTabHref(new URL(page.url.href),location),page.url.href));if(route)tabs?.setRailRoute(route);return;}
+  if (tabs) void tabs.openFile(location,kept,replace);
+  else void selectFileLocation(location);
  }
  function pickSource(row: CodeSource, version?: CodeRoot) {
   selectedSource = row;
   const root = version ?? row.root;
+  if(railOnly){const route=codeResumeRoute(new URL(fileTabHref(new URL(page.url.href),{root,path:''}),page.url.href));if(route)tabs?.setRailRoute(route);return;}
   if (tour && position && canCompareTour) { navigateTour(root.kind === 'revision' && root.commit === tour.commit ? undefined : root, position.step.id); return; }
   if (version) pickFile({root,path:file?.path ?? '',line:file?.line,endLine:file?.endLine},false,true);
   else {
@@ -225,7 +208,7 @@
 	{#await import('./ProjectFiles.svelte') then {default: ProjectFiles}}
 		{#key fileSourceKey}
 			{@const sourceKey = fileSourceKey}
-			<ProjectFiles {tabGroup} onActivateTab={id => changeTabs(group=>activateCodeTab(group,id))} onKeepTab={id => changeTabs(group=>keepCodeTab(group,id))} onCloseTabs={ids => changeTabs(group=>closeCodeTabs(group,ids))} onMoveTab={(id,index) => changeTabs(group=>moveCodeTab(group,id,index))} onReopenTab={() => changeTabs(group=>reopenCodeTab(group))} rememberedExpanded={expandedBySource.get(sourceKey)} onExpansionChange={folders => expandedBySource.set(sourceKey, folders)} {tour} {tourComparison} tourPosition={position} onTourStep={pickStep} {file} client={backend.client} backendId={backend.id} {projectId} {projectName} {roots} {taskId} {threadId} writesEnabled={writesEnabled && !tour} ontellagent={tellAgent}
+			<ProjectFiles {railOnly} rememberedExpanded={expandedBySource.get(sourceKey)} onExpansionChange={folders => expandedBySource.set(sourceKey, folders)} {tour} {tourComparison} tourPosition={position} onTourStep={pickStep} {file} client={backend.client} backendId={backend.id} {projectId} {projectName} {roots} {taskId} {threadId} writesEnabled={writesEnabled && !tour} ontellagent={tellAgent}
 				{changesHref} quickOpenEnabled={backend.features?.includes('files-quick-open') === true} {sourcesEnabled} {sourceFactsSupported} sourceTasks={tasks} catalog={sourceCatalog} {source} {sourceLoading} {sourceError} {refreshSources} onSource={pickSource} onworking={backend.features?.includes('project-changes-working') && workingRoot && workingRoot.kind !== 'revision' && (workingRoot.kind !== 'project' || repository !== false) ? () => void openWorkingChanges(workingRoot!) : undefined} oncleanup={backend.supports('conversation') ? cleanupSources : undefined} autofocusSearch={page.state.searchFiles === true} onselect={pickFile} onclose={closeFiles} onquote={quote} />
 		{/key}
 	{:catch}<div class="fixed inset-x-0 top-0 z-[60] bg-(--chat-surface) p-3" role="alert">Could not load Files. <button class="underline" onclick={closeFiles}>Close</button></div>{/await}

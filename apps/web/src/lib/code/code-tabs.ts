@@ -34,7 +34,7 @@ export function openCodeTab<T extends CodeTab>(group: CodeTabGroup<T>, tab: T, l
  else if (preview>=0) {
   mru=mru.filter(id=>id!==tabs[preview]!.id);
   tabs[preview]=tab;
- } else tabs.splice(tabs.findIndex(row=>row.id===group.activeTab)+1,0,tab);
+ } else tabs.splice(tabs.findIndex(row=>row.id===(group.activeTab||mru[0]))+1,0,tab);
  let next={...group,tabs,activeTab:tab.id,mru:[tab.id,...mru.filter(id=>id!==tab.id)],closed:(group.closed ?? []).filter(row=>row.id!==tab.id)};
  while (next.tabs.length>limit) {
   const oldest=[...next.mru].reverse().find(id=>id!==next.activeTab && next.tabs.some(row=>row.id===id && row.kept));
@@ -59,8 +59,14 @@ export function moveCodeTab<T extends CodeTab>(group: CodeTabGroup<T>, id: strin
 export function neighborCodeTab<T extends CodeTab>(group: CodeTabGroup<T>, direction: -1 | 1): string | undefined {
  return group.tabs[(group.tabs.findIndex(tab=>tab.id===group.activeTab)+direction+group.tabs.length)%group.tabs.length]?.id;
 }
-export function codeTabShortcut(event: Pick<KeyboardEvent,'code'|'altKey'|'ctrlKey'|'metaKey'|'shiftKey'|'isComposing'|'defaultPrevented'>): 'close'|'previous'|'next'|'list'|'reopen'|'keep'|'move-previous'|'move-next'|undefined {
- if (!event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.defaultPrevented) return;
+export function codeTabShortcut(event: Pick<KeyboardEvent,'code'|'altKey'|'ctrlKey'|'metaKey'|'shiftKey'|'isComposing'|'defaultPrevented'>, installed=false): number|'recent'|'close'|'previous'|'next'|'list'|'reopen'|'keep'|'move-previous'|'move-next'|undefined {
+ if(event.isComposing||event.defaultPrevented||event.metaKey)return;
+ if(installed && event.ctrlKey && !event.altKey){
+  if(event.shiftKey){if(event.code==='KeyT')return 'reopen';if(event.code==='PageUp')return 'move-previous';if(event.code==='PageDown')return 'move-next';return;}
+  if(/^Digit[1-9]$/.test(event.code))return Number(event.code.slice(-1));
+  return ({KeyW:'close',Tab:'recent',PageUp:'previous',PageDown:'next'} as const)[event.code as 'KeyW'|'Tab'|'PageUp'|'PageDown'];
+ }
+ if (!event.altKey || event.ctrlKey) return;
  if (event.shiftKey) return ({BracketLeft:'previous',BracketRight:'next',PageUp:'move-previous',PageDown:'move-next'} as const)[event.code as 'BracketLeft'|'BracketRight'|'PageUp'|'PageDown'];
  return ({KeyW:'close',KeyO:'list',KeyZ:'reopen',KeyK:'keep'} as const)[event.code as 'KeyW'|'KeyO'|'KeyZ'|'KeyK'];
 }

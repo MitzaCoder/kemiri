@@ -1,8 +1,8 @@
-import { parseCodeLines } from '@kemiri/protocol';
 import { codeRootKey, fileFromUrl } from './file-location.js';
 import { changesFromUrl, changesStartFromUrl } from './project-changes.js';
 
-import { emptyCodeTabGroup, openCodeTab, keepCodeTab, type CodeTabGroup } from './code-tabs.js';
+import { CODE_PARAMS, diffTabFromUrl, diffTabIdentity, fileTabHref } from './code-tab-route.js';
+import { DESKTOP_TAB_LIMIT, emptyCodeTabGroup, openCodeTab, keepCodeTab, type CodeTabGroup } from './code-tabs.js';
 
 const STORAGE_KEY = 'kemiri.code-resume.v1';
 const MAX_SCOPES = 24, MAX_SLOTS = 64, MAX_SLOT_BYTES = 96_000;
@@ -17,7 +17,7 @@ export type RememberedCodeTab = {
  linkedRange?: { line: number; endLine?: number }; kept: boolean; lastSeenContentHash?: string;
 };
 export type RememberedCodeTabSet = { activeGroup: string; groups: CodeTabGroup<RememberedCodeTab>[] }; 
-const CODE_PARAMS = ['file', 'root', 'fileRoot', 'line', 'at', 'tour', 'step', 'tourCurrent', 'changes', 'part', 'diffPath', 'diffLine', 'diffSide', 'diffBefore', 'diffAfter', 'diffCommit', 'pull', 'pullReview'];
+
 export const codeResumeScope = (backend: string, project: string, thread?: string) => JSON.stringify([backend, project, thread || 'main']);
 
 function readScopes(storage: Pick<Storage, 'getItem'>): Scope[] {
@@ -76,30 +76,35 @@ export class CodeResume {
   this.pendingNavigation = pending;
   return () => { if (this.pendingNavigation === pending) this.pendingNavigation = undefined; };
  }
- groupForRoute(url: URL, kept = false, group = this.group(), replaceId?: string): CodeTabGroup<RememberedCodeTab> {
+ groupForRoute(url: URL, kept = false, group = this.group(), replaceId?: string, limit = DESKTOP_TAB_LIMIT): CodeTabGroup<RememberedCodeTab> {
   const route = codeResumeRoute(url);
   if (!route) return group;
   const file = fileFromUrl(url);
   const tour = url.searchParams.get('tour');
   const pull = url.searchParams.get('pullReview') ?? url.searchParams.get('pull');
   const source = tour ? {kind:'tour',id:tour} : file ? {kind:'file',root:file.root,commit:file.commit} : changesFromUrl(url) ?? (pull ? {kind:'pull',ref:pull} : {kind:'review'});
-  const path = file?.path ?? url.searchParams.get('diffPath') ?? '';
-  if (!tour && file && !path) return {...group,activeTab:''};
+  const diff=diffTabFromUrl(url);
+  const path = file?.path ?? diff?.path ?? '';
+  if (!tour && !path) return {...group,activeTab:''};
   if (file?.commit && !tour) return group; // Wait for the canonical pinned root.
-  const id = tour ? JSON.stringify(['tour',tour]) : file ? JSON.stringify(['files',codeRootKey(file.root),path]) : JSON.stringify(['changes',source,path]);
+  const id = tour ? JSON.stringify(['tour',tour]) : file ? JSON.stringify(['files',codeRootKey(file.root),path]) : diffTabIdentity(url);
   // T606 used the full source object as identity. Match its location once, then use the canonical key.
-  const old = group.tabs.find(tab=>tab.id===id || (!tour && file && tab.route.tab==='files' && !tab.route.params.some(([key])=>key==='tour') && tab.path===path && JSON.stringify(tab.source)===JSON.stringify(source)));
-  const linkedRange = file?.line ? {line:file.line,endLine:file.endLine} : !file ? parseCodeLines(url.searchParams.get('diffLine') ?? '') : undefined;
-  const same = old && JSON.stringify(old.linkedRange)===JSON.stringify(linkedRange) && old.path===path;
-  const tab: RememberedCodeTab = {...(same ? old : {}),id,route,source,path,side:same ? old.side : file ? 'file' : url.searchParams.get('diffSide')==='before' ? 'before' : 'after',linkedRange,kept:kept || old?.kept===true};
+  // A tour starts as a preview, but leaving it for another place preserves the step.
+  const previousTour=group.tabs.find(tab=>tab.id===group.activeTab && tab.id!==id && tab.route.params.some(([key])=>key==='tour'));
+  if(previousTour)group=keepCodeTab(group,previousTour.id);
+  const old = group.tabs.find(tab=>tab.id===id || (!tour && file && tab.route.tab==='files' && !tab.route.params.some(([key])=>key==='tour') && tab.path===path && JSON.stringify(tab.source)===JSON.stringify(source)) || (!file && !tour && tab.route.tab==='changes' && diffTabIdentity({searchParams:new URLSearchParams(tab.route.params)})===id));
+  const linkedRange = file?.line ? {line:file.line,endLine:file.endLine} : !file && diff?.line ? {line:diff.line,endLine:diff.endLine} : undefined;
+  const side = file ? 'file' : diff?.side ?? 'after';
+  const same = old && JSON.stringify(old.linkedRange)===JSON.stringify(linkedRange) && old.path===path && (!linkedRange || file || (new URLSearchParams(old.route.params).get('diffSide')??'after')===side);
+  const tab: RememberedCodeTab = {...(same ? old : {}),id,route,source,path,side:same ? old.side : side,linkedRange,kept:kept || old?.kept===true};
   const replacing = replaceId ?? (old?.id!==id ? old?.id : undefined);
   if (replacing && replacing!==id && !group.tabs.some(row=>row.id===id)) {
    const previous=group.tabs.find(row=>row.id===replacing);
    if (previous) group={...group,tabs:group.tabs.map(row=>row.id===replacing ? {...tab,kept:tab.kept || previous.kept}:row),activeTab:id,mru:(group.mru ?? []).map(key=>key===replacing?id:key)};
   }
-  return openCodeTab(group,tab);
+  return openCodeTab(group,tab,limit);
  }
- recordRoute(url: URL): void {
+ recordRoute(url: URL, limit = DESKTOP_TAB_LIMIT): void {
   const route = codeResumeRoute(url);
   if (!route || (fileFromUrl(url)?.commit && !url.searchParams.has('tour'))) return;
   const href = url.pathname + url.search + url.hash;
@@ -108,25 +113,15 @@ export class CodeResume {
    this.pendingNavigation=undefined;
    this.saveGroup(pending.group);
   } else {
-   const group=this.groupForRoute(url);
+   const group=this.groupForRoute(url,false,this.group(),undefined,limit);
    this.saveGroup(group);
   }
   this.set('last-route',route);
+  this.set(`last-${route.tab}-route`,route);
  }
  private saveTab(tab: RememberedCodeTab, notify = true) {
   const group=this.group();
   this.saveGroup({...group,tabs:group.tabs.map(row=>row.id===tab.id ? tab:row)},notify);
- }
- rememberDiff(path: string, source?: unknown, hash?: string): void {
-  const tab = this.activeTab();
-  if (!tab || tab.route.tab !== 'changes') return;
-  const nextSource = source ?? tab.source;
-  const id = JSON.stringify(['changes',nextSource,path]);
-  if (tab.id === id) { if (hash && hash !== tab.lastSeenContentHash) this.updatePlace(id,{lastSeenContentHash:hash}); return; }
-  const samePath = tab.path === path;
-  const params = samePath ? [...tab.route.params] : tab.route.params.filter(([key]) => !['diffPath','diffLine','diffSide'].includes(key));
-  if (!params.some(([key])=>key==='diffPath')) params.push(['diffPath',path]);
-  this.saveGroup(openCodeTab(this.group(), {id, route:{tab:'changes',params}, source:nextSource, path, side:samePath ? tab.side : 'after', linkedRange:samePath ? tab.linkedRange : undefined, kept:false,lastSeenContentHash:hash}));
  }
  updatePlace(id: string, place: Partial<Pick<RememberedCodeTab,'firstVisibleLine'|'pixelOffset'|'horizontalOffset'|'selection'|'side'|'lastSeenContentHash'>>): void {
   const tab = this.activeTab();
@@ -142,7 +137,10 @@ export class CodeResume {
 export function codeResumeRoute(url: URL): CodeResumeRoute | undefined {
  const tab = fileFromUrl(url) || url.searchParams.has('tour') ? 'files' : changesFromUrl(url) || changesStartFromUrl(url) || url.searchParams.has('pullReview') || url.searchParams.has('pull') ? 'changes' : undefined;
  if (!tab) return;
- return { tab, params: [...url.searchParams].filter(([key]) => CODE_PARAMS.includes(key)) };
+ const file=fileFromUrl(url);
+ const normalized=file && !url.searchParams.has('tour') && ['changes','pull','pullReview','fileRoot'].some(key=>url.searchParams.has(key)) ? new URL(fileTabHref(url,file),url) : url;
+ const keys=tab==='files' ? ['file','root','fileRoot','line','at','tour','step','tourCurrent'] : CODE_PARAMS.filter(key=>!['file','fileRoot','line','at','tour','step','tourCurrent'].includes(key));
+ return { tab, params: [...normalized.searchParams].filter(([key]) => keys.includes(key)) };
 }
 export function restoreCodeRoute(url: URL, route: CodeResumeRoute | undefined): string | undefined {
  if (!route || !Array.isArray(route.params) || !['files', 'changes'].includes(route.tab)) return;

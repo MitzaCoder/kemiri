@@ -2,6 +2,9 @@
  import { useCodeDock } from '#lib/code/code-dock.js';
  const dock = useCodeDock();
  import { page } from "$app/state";
+ import CodeTabs from '../files/CodeTabs.svelte';
+ import { useCodeTabNavigation } from '#lib/code/code-tab-navigation.svelte.js';
+ import { diffTabFromUrl, diffTabHref } from '#lib/code/code-tab-route.js';
  import { useCodeChips,hiddenCodePath } from "#lib/code/code-chips.js";
  import type { CodeContextAnchor } from "@kemiri/protocol";
 	import { onMount, untrack } from 'svelte';
@@ -39,13 +42,16 @@
 	import { changeCommitPicker, changeCounts, changeFileDisplay, changeReadProblem, pullReviewReadProblem,
 		readViewedChanges, setChangeViewed, viewedChangePrefix, refreshedWorkingSelection, workingChangeHeading, type ChangeFile, type ChangeList } from '#lib/code/project-changes.js';
 
-	let { backendId, client, projectId, repository, source, taskTitle, rootName, taskId, sourceThreadId, onclose, onfiles, onquickopen, agentNotesSupported=false,pullSubmit=false,backendName="Backend" , chatDockOpen = false }: {
-		agentNotesSupported?:boolean;pullSubmit?:boolean;backendName?:string;backendId: string; client: HarnessClient; projectId: string; repository?: boolean; source: ChangeRequestSource | PullReviewSource; rootName?: string;
+	let { railOnly=false, routeUrl, backendId, client, projectId, repository, source, taskTitle, rootName, taskId, sourceThreadId, onclose, onfiles, onquickopen, agentNotesSupported=false,pullSubmit=false,backendName="Backend" , chatDockOpen = false }: {
+		railOnly?:boolean;routeUrl?:URL;agentNotesSupported?:boolean;pullSubmit?:boolean;backendName?:string;backendId: string; client: HarnessClient; projectId: string; repository?: boolean; source: ChangeRequestSource | PullReviewSource; rootName?: string;
 		taskTitle?: string; taskId?: string; sourceThreadId?: string; onclose: () => void; onfiles?: () => void; onquickopen?: (root?: CodeRoot) => void;
 		chatDockOpen?: boolean;
 	} = $props();
 
 	const resume = useCodeResume();
+	const tabs=useCodeTabNavigation();
+	const viewUrl=$derived(routeUrl??new URL(page.url.href));
+	const linkedDiff=$derived(diffTabFromUrl(viewUrl));
 	const resumeSlot = untrack(() => `changes:${JSON.stringify(source)}`);
 	const remembered = initialResume<{query:string;hideViewed:boolean;width:number;collapsed:string[];split:boolean;mode:'all'|'since';commit?:string;path?:string} | undefined>(resume, resumeSlot, undefined);
 	const scrollRail = resumeScroll(resume, `${resumeSlot}:scroll`);
@@ -56,7 +62,7 @@
 	let pullDraftItems=$state.raw<PullDraftItem[]>([]);
 	let draftOpen=$state(false);
 	let pullReview = $state.raw<PullReviewSnapshot>();
-	let pullMode = $state<'all' | 'since'>(remembered?.mode === 'since' ? 'since' : 'all');
+	let pullMode = $state<'all' | 'since'>(untrack(()=>linkedDiff?.mode==='since'||(!linkedDiff&&remembered?.mode==='since')?'since':'all'));
 	let pullError = $state('');
 	let pullReadError = $state('');
 	let pullBusy = $state(false);
@@ -77,14 +83,14 @@
   finally { agentBusy = false; }
  }
  $effect(() => {
-  if (!agentNotesSupported || !pullReview || source.kind !== 'pull') return;
+  if (railOnly || !agentNotesSupported || !pullReview || source.kind !== 'pull') return;
   const timer = setInterval(() => void changeAgentNote('get'), 2000);
   untrack(() => void changeAgentNote('get'));
   return () => clearInterval(timer);
  });
 	const reviewSource = $derived<CodeReviewSource | undefined>(source.kind === 'pull' ? undefined : source.kind === 'working' ? { kind: 'working', root: codeRootKey(source.root), name: (rootName ?? codeRootKey(source.root)).slice(0, 256) } : source);
 	const review = untrack(() => reviewSource ? new CodeReviewSession(reviewSource, backendId, projectId, client, source.kind === 'task' ? source.taskId : taskId, sourceThreadId) : undefined);
-	$effect(() => { review?.persist(); });
+	$effect(() => { if(!railOnly)review?.persist(); });
 	const wide = new MediaQuery('(min-width: 641px)');
 	let detailsOpen = $state(false);
 	let searchOpen = $state(false);
@@ -103,8 +109,8 @@
 	let refreshing = $state(false);
 	let revealedPath = $state<string>();
 	let commitList = $state.raw<ChangeList>();
-	let chosenCommit = $state<string | undefined>(remembered?.commit);
-	let chosenPath = $state<string | undefined>(remembered?.path);
+	let chosenCommit = $state<string | undefined>(untrack(()=>linkedDiff?.commitHash ?? remembered?.commit));
+	let chosenPath = $state<string | undefined>(untrack(()=>linkedDiff?.path ?? remembered?.path));
 	let file = $state.raw<ChangeFile>();
 	let taskError = $state('');
 	let commitError = $state('');
@@ -126,11 +132,16 @@
 	const files = $derived(orderChangedFiles(list?.files ?? [], row => row.path));
 	const counts = $derived(changeCounts(files));
 	const treeGroups = $derived([{key: 'changes', entries: files.map(file => ({key:file.path,file,viewed:rowViewed(file)}))}]);
-	const selected = $derived(files.find(row => row.path === chosenPath) ?? files.find(row => !row.binary) ?? files[0]);
+	const selected = $derived(files.find(row => row.path === chosenPath) ?? (tabs && linkedDiff ? undefined : files.find(row => !row.binary) ?? files[0]));
+ const missingDiff=$derived(!!tabs&&!!linkedDiff&&!!list&&!selected);
+ function rowHref(path:string){return diffTabHref(new URL(viewUrl.href),{path,...(source.kind==='task'&&commitHash?{commitHash}:{}),...(pull?{mode:pullMode}:{})});}
+ $effect(()=>{const row=selected;if(tabs&&!railOnly&&row&&!linkedDiff){const href=rowHref(row.path);untrack(()=>void tabs.openDiff(href));}});
+ $effect(()=>{if(tabs&&list){const url=new URL(viewUrl.href),rows=files.map(row=>({href:rowHref(row.path),viewed:rowViewed(row),deleted:row.status==='deleted'}));untrack(()=>tabs.publishDiffMarks(url,rows));}});
+ $effect(()=>{if(!railOnly&&(review?.editor || draftOpen && requestedAnchor))untrack(()=>resume?.keepActive());});
 	const selectedIndex = $derived(selected ? files.indexOf(selected) : -1);
 	$effect(() => {
 		resume?.set(resumeSlot, {query:fileQuery, hideViewed, width:fileListWidth, collapsed:[...collapsedFolders].slice(-200),split:preferSplit,mode:pullMode,commit:chosenCommit,path:selected?.path ?? chosenPath});
-		if (selected) resume?.rememberDiff(selected.path, activeSource ?? source, selected.contentHash);
+		
 	});
 	const prefix = $derived(activeSource && activeSource.kind !== 'working' && list ? viewedChangePrefix(backendId, projectId, activeSource, list) : '');
 	function rowViewed(row: ChangedFile): boolean { return pull ? !!pullReview?.viewed.some(mark => mark.path === row.path && mark.contentHash === row.contentHash) : viewed.has(prefix + row.path); }
@@ -144,9 +155,9 @@
 	]);
 	const chips = useCodeChips();
  const chipSource = $derived<CodeContextAnchor['source'] | undefined>(source.kind === 'pull' ? (pullMode === 'all' && agentRead?.helpSupported && !file?.sensitive && revealedPath !== selected?.path && selected && !hiddenCodePath(selected.path) ? source : undefined) : activeSource?.kind === 'commit' ? {kind:'commit',commit:activeSource.hash} : activeSource?.kind === 'working' ? activeSource : activeSource?.kind === 'task' ? {kind:'part',taskId:activeSource.taskId,partId:activeSource.taskId} : undefined);
- $effect(() => { const path=page.url.searchParams.get('diffPath'); if(path) chosenPath=path; });
+ $effect(() => { const diff=linkedDiff; if(diff){chosenPath=diff.path;revealedPath=undefined;if(source.kind==='task')chosenCommit=diff.commitHash;if(pull)pullMode=diff.mode==='since'?'since':'all';} });
  $effect(() => {
-  if (!chips?.enabled()) return;
+  if (railOnly||!chips?.enabled()) return;
   chips.openFile(selected && file && chipSource && !file.sensitive && revealedPath !== selected.path && !hiddenCodePath(selected.path) ? {path:selected.path,source:chipSource} : undefined);
   return () => chips.openFile();
  });
@@ -193,6 +204,8 @@
 	const phoneHeading = $derived(working ? workingChangeHeading(phoneRootName, workingList, exactTime) : heading);
 
 	onMount(() => { if (!working && !pull) viewed = readViewedChanges(localStorage); });
+	const workingViewedSlot=untrack(()=>`working-viewed:${JSON.stringify(source)}`);
+	$effect(()=>{if(working&&workingList){const marks=workingList.files.filter(row=>viewed.has(row.path)&&row.contentHash).map(row=>({path:row.path,hash:row.contentHash}));resume?.set(workingViewedSlot,{base:workingList.baseCommit,marks});}});
 
 	$effect(() => {
 		const requested = source, changesClient = client, id = projectId;
@@ -204,8 +217,9 @@
 		void changesClient.listChanges(id, requested).then(fresh => {
 			if (disposed) return;
 			const selection = refreshedWorkingSelection(workingList, fresh, selected?.path ?? chosenPath, viewed);
-			chosenPath = selection.selected;
-			viewed = selection.viewed;
+			chosenPath = linkedDiff?.path ?? selection.selected;
+   const saved=resume?.get<{base:string|null;marks:{path:string;hash:string}[]}>(workingViewedSlot);
+   viewed = saved && saved.base===fresh.baseCommit ? new Set(fresh.files.filter(row=>saved.marks.some(mark=>mark.path===row.path&&mark.hash===row.contentHash)).map(row=>row.path)) : selection.viewed;
 			workingList = fresh;
 			refreshing = false;
 		}, error => {
@@ -225,6 +239,7 @@
 
 	function chooseFile(path: string): void {
 		revealedPath = undefined;
+		if(tabs){void tabs.openDiff(rowHref(path));return;}
 		chosenPath = path;
 	}
 
@@ -260,7 +275,7 @@
 		if (requested?.kind === 'working' && refreshing) return;
 		file = undefined;
 		fileError = '';
-		if (!requested || !row) return;
+		if (railOnly || !requested || !row || tabs && !linkedDiff) return;
 		if (row.binary && requested.kind !== 'working') { file = { binary: true }; return; }
 		let disposed = false;
 		// The destination path is the server's lookup key for renames.
@@ -272,7 +287,8 @@
 	function selectCommit(event: Event & { currentTarget: HTMLSelectElement }): void {
 		chosenCommit = event.currentTarget.value || undefined;
 		chosenPath = undefined;
-	}
+  if(tabs){const url=new URL(viewUrl.href);for(const key of ['diffPath','diffLine','diffSide','diffBefore','diffAfter','diffCommit'])url.searchParams.delete(key);if(chosenCommit)url.searchParams.set('diffCommit',chosenCommit);void tabs.openHref(url.pathname+url.search+url.hash);}
+ }
 
 	function moveFile(step: number): void {
 		const target = files[selectedIndex + step];
@@ -299,6 +315,7 @@
 		}
 	}
 
+	function choosePullMode(mode:'all'|'since'){pullMode=mode;chosenPath=undefined;if(tabs){const url=new URL(viewUrl.href);for(const key of ['diffPath','diffLine','diffSide','diffBefore','diffAfter','diffCommit'])url.searchParams.delete(key);url.searchParams.set('diffMode',mode);void tabs.openHref(url.pathname+url.search+url.hash);}}
 	function toggleViewed(row: ChangedFile, checked: boolean): void {
 		if (pull && pullReview && source.kind === 'pull' && row.contentHash) {
 			const current = pullReview;
@@ -329,7 +346,7 @@
 		const reveal=path===revealedPath; attempt;
 		if(requested.kind!=='pull')return;
 		file=undefined;pullFile=undefined;fileError='';
-		if (!version || !account || !path) return;
+		if (railOnly || !version || !account || !path || tabs && !linkedDiff) return;
 		let disposed=false;
 		void client.readPullReviewFile({projectId,source:requested,version,account,path,mode,reveal}).then(result=>{if(!disposed){file=result;pullFile=result;}},error=>{if(!disposed)fileError=changeReadProblem(error);});
 		return ()=>{disposed=true;};
@@ -352,6 +369,7 @@
 	<Button size="icon" variant="ghost" disabled={selectedIndex < 0 || selectedIndex >= files.length - 1} aria-label="Next file" title="Next file (Alt+])" aria-keyshortcuts="Alt+]" onclick={() => moveFile(1)}><ChevronRightIcon /></Button>
 {/snippet}
 
+{#if railOnly}<section class="rail-only-changes" aria-label="Browse changes"><header><strong>{heading}</strong><Button size="sm" variant="ghost" onclick={refresh}>Refresh</Button></header>{#if list}<ChangedFileTree groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={chooseFile} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)}/>{:else}<p class="empty-state">{workingError||taskError||commitError||pullReadError||'Reading changes…'}</p>{/if}</section>{:else}
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (keyboard shortcuts are scoped to code) -->
 <section aria-label="Changes" data-project-changes use:focusCodeView use:captureQuickOpen={quickOpen} onkeydown={event => { fileShortcut(event); if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); onclose(); } }} class="changes-dialog flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
 		{#if !wide.current}
@@ -368,7 +386,7 @@
 			<Button bind:ref={closeButton} size="icon" variant="ghost" aria-label="Close changes" title="Close changes (Escape)" onclick={onclose}><XIcon /></Button>
 			<div class="changes-title">
 				<div class="flex min-w-0 items-center gap-2">
-					<nav aria-label="Code view" class="view-label"><span aria-current="page">{pull ? "Pull request" : "Changes"}</span>{#if onfiles}<button onclick={onfiles}>Files</button>{/if}</nav>
+					<nav aria-label="Code view" class="view-label"><button aria-current={tabs?.rail!=='files'?'page':undefined} onclick={()=>tabs?.selectRail('changes')}>{pull ? "Pull request" : "Changes"}</button>{#if onfiles}<button aria-current={tabs?.rail==='files'?'page':undefined} onclick={onfiles}>Files</button>{/if}</nav>
 					{#if source.kind === 'task' && taskTitle}<span class="task-id-chip shrink-0">{source.taskId}</span>{/if}
 					<h2 class={working ? 'text-sm font-semibold' : 'truncate text-sm font-semibold'} title={heading}>{heading}</h2>
 				</div>
@@ -401,8 +419,8 @@
 		{#if pull}
 			{#if wide.current}<PhoneCodeSheet bind:open={detailsOpen} title="Pull request details">{#if pullReview}<PullReviewDetails review={pullReview}/>{/if}</PhoneCodeSheet>{/if}
 			<div class="flex flex-wrap items-center gap-1 border-b border-(--chat-border) px-2 py-1">
-				<Button size="sm" variant={pullMode==='all' ? "secondary" : "ghost"} aria-pressed={pullMode==='all'} onclick={()=>{pullMode='all';chosenPath=undefined;}}>All changes</Button>
-				<Button size="sm" variant={pullMode==='since' ? "secondary" : "ghost"} disabled={!pullReview?.reviewed} aria-pressed={pullMode==='since'} onclick={()=>{pullMode='since';chosenPath=undefined;}}>Since my review</Button>
+				<Button size="sm" variant={pullMode==='all' ? "secondary" : "ghost"} aria-pressed={pullMode==='all'} onclick={()=>choosePullMode('all')}>All changes</Button>
+				<Button size="sm" variant={pullMode==='since' ? "secondary" : "ghost"} disabled={!pullReview?.reviewed} aria-pressed={pullMode==='since'} onclick={()=>choosePullMode('since')}>Since my review</Button>
 				<Button size="sm" variant="outline" disabled={pullBusy} onclick={refresh}>Refresh</Button>
  {#if agentRead?.helpSupported}<Button size="sm" variant="outline" aria-pressed={helpOpen} onclick={()=>{helpOpen=true;dock?.open('chat');}}>Ask about pull request</Button>{/if}
 				<Button size="sm" variant="outline" disabled={pullBusy||!pullReview||!!pullReview.error||!!pullReadError} onclick={()=>void rememberPull()}>Remember version</Button>
@@ -416,6 +434,7 @@
 		{/if}
 		<p class="sr-only">Read-only changes in this project. Alt plus left or right bracket changes file. Alt plus Up or Down moves between changes in the diff.</p>
 		{#if picker?.reason}<p class="change-notice" role="status">{picker.reason}</p>{/if}
+		{#if wide.current&&tabs&&(!list||!files.length||!!taskError||!!commitError||!!workingError)}<CodeTabs blocked={detailsOpen||searchOpen}/>{/if}
 		{#if repository === false && !pull}
 			<p class="empty-state" role="status">This project has no Git repository to review.</p>
 		{:else if taskError || commitError || workingError}
@@ -426,16 +445,18 @@
 			<div class="empty-state" role="alert"><p>{pullReadError}</p><Button size="sm" variant="outline" onclick={refresh}>Retry</Button></div>
 		{:else if !list}
 			<p class="empty-state" role="status">{pull ? pullReadSlow ? 'Still fetching pull request changes… Large repositories can take a few minutes.' : 'Fetching pull request changes…' : 'Reading changes…'}</p>
+		{:else if missingDiff}<section class="file-review" aria-label="Selected file changes">{#if wide.current&&files.length}<CodeTabs blocked={detailsOpen||searchOpen}/>{/if}<p class="empty-state" role="status">This file is no longer part of this change. <Button variant="outline" size="sm" onclick={()=>tabs?.close([tabs.active?.id??''])}>Close tab</Button></p></section>
 		{:else if !files.length || !selected}
 			<p class="empty-state" role="status">{working ? 'No uncommitted changes' : pull ? 'No file changes in this comparison.' : `No file changes in this ${commitHash ? 'commit' : 'task range'}.`}</p>
 		{:else}
 			{#if list.truncated}<p class="change-notice" role="status">Showing the first {files.length} changed files. Totals are for these files only.</p>{/if}
 			<div class="review-body">
-				{#if wide.current}
+				{#if wide.current&&(!tabs||tabs.rail==='changes')}
 					<aside id="changed-files-list" class="file-rail" use:scrollRail style:--file-list-width={`${fileListWidth}px`}><ChangedFileTree restoreSelection={!!remembered} groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={chooseFile} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)}/></aside>
 					<ChangedFileListResize bind:width={fileListWidth}/>
 				{/if}
 				<section class="file-review" aria-label="Selected file changes" bind:clientWidth={diffWidth}>
+     {#if wide.current&&tabs}<CodeTabs blocked={detailsOpen||searchOpen||draftOpen||!!review?.editor}/>{/if}
 					{#if !wide.current}<div class="phone-file-row">
 						<Button size="icon" variant="ghost" disabled={selectedIndex <= 0} aria-label="Previous file" title="Previous file (Alt+[)" aria-keyshortcuts="Alt+[" onclick={() => moveFile(-1)}><ChevronLeftIcon /></Button>
 						<span>File {selectedIndex + 1} of {files.length} · {@render delta(selected.additions,selected.deletions)}</span><label class="viewed-option"><input type="checkbox" checked={isViewed} onchange={event => toggleViewed(selected!,event.currentTarget.checked)}/>Viewed</label>
@@ -492,14 +513,15 @@
 		{/if}
 		{#if agentRead?.helpSupported&&pullReview&&source.kind==='pull'&&!files.length}<div class="review-body"><PullReviewHelp {client} {projectId} {source} review={pullReview} notes={agentRead} canDraft={pullSubmit} wide={wide.current} bind:open={helpOpen} {explain} onrefresh={next=>{pullReview=next;}}/></div>{/if}
 		{#if review && (!files.length || !selected)}<CodeReviewTray inCodeDock compactPhone session={review} onrecheck={recheckComments} ondraft={() => void draftInChat()} />{/if}
-	</section>
+	</section>{/if}
 
 <style>
+ .rail-only-changes{height:100%;overflow:auto;background:var(--chat-surface);min-width:0}.rail-only-changes header{display:flex;align-items:center;gap:4px;padding:8px;font-size:12px;border-bottom:1px solid var(--chat-border)}.rail-only-changes header strong{flex:1}
 	.changes-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 7px max(10px, env(safe-area-inset-left)); border-bottom: 1px solid transparent; border-image: var(--chat-grad) 1; background: var(--chat-surface); }
 	.changes-title { min-width: 0; flex: 1; }
 	.view-label { border: 1px solid var(--chat-border); background: var(--chat-surface-2); border-radius: 7px; padding: 3px 7px; font-size: .75rem; font-weight: 600; }
 	.view-label { display:flex; gap:8px; align-items:center; }
-	.view-label button { color:var(--chat-fg-muted); }
+	.view-label button { color:var(--chat-fg-muted); border-radius:4px; padding:2px 4px; }.view-label button[aria-current]{color:var(--chat-fg);background:var(--chat-bg)}
 	.view-label button:hover { text-decoration:underline; }
 	.summary, .file-position { margin-top: 1px; color: var(--chat-fg-muted); font-size: 12px; }
 	.changes-options { display: flex; gap: 8px; align-items: center; min-width: 0; }

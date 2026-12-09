@@ -1,7 +1,6 @@
 <script lang="ts">
 	import CodeTabs from './CodeTabs.svelte';
-	import type { CodeTabGroup } from '#lib/code/code-tabs.js';
-	import type { RememberedCodeTab } from '#lib/code/code-resume.js';
+	import { useCodeTabNavigation } from '#lib/code/code-tab-navigation.svelte.js';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { useCodeChips, hiddenCodePath } from '#lib/code/code-chips.js';
 	import { loadCodeComparison, loadEditableCode } from '#lib/code/load-viewer.js';
@@ -37,9 +36,8 @@
 	import { tourNeighbor, type TourPosition, type TourComparison } from '#lib/code/code-tour.js';
 	import type { CodeTour } from '@kemiri/protocol';
 
-	let { tabGroup, onActivateTab, onKeepTab, onCloseTabs, onMoveTab, onReopenTab, tour, tourComparison, tourPosition, onTourStep, file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {}, sourceFactsSupported = false, sourceTasks = [], oncleanup, rememberedExpanded, onExpansionChange, fallbackNote, onMissing }: {
-		tabGroup?: CodeTabGroup<RememberedCodeTab>; onActivateTab: (id:string)=>void; onKeepTab: (id:string)=>void; onCloseTabs:(ids:string[])=>void; onMoveTab:(id:string,index:number)=>void; onReopenTab:()=>void;
-		tour?: CodeTour; tourComparison?: TourComparison; tourPosition?: TourPosition; onTourStep?: (id: string) => void;
+	let { railOnly=false, tour, tourComparison, tourPosition, onTourStep, file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {}, sourceFactsSupported = false, sourceTasks = [], oncleanup, rememberedExpanded, onExpansionChange, fallbackNote, onMissing }: {
+		railOnly?:boolean; tour?: CodeTour; tourComparison?: TourComparison; tourPosition?: TourPosition; onTourStep?: (id: string) => void;
 		rememberedExpanded?: ReadonlySet<string>; onExpansionChange?: (folders: ReadonlySet<string>) => void;
 		fallbackNote?: string; onMissing?: () => void;
 		quickOpenEnabled?: boolean; sourcesEnabled?: boolean; sourceFactsSupported?: boolean; sourceTasks?: readonly SourceTask[]; oncleanup?: () => void; source?: CodeSource; catalog?: CodeSourcesListResponse; sourceLoading?: boolean; sourceError?: string; refreshSources?: () => void; onSource?: (source: CodeSource, root?: CodeRoot) => void;
@@ -58,6 +56,9 @@
 	let recentPaths = $state.raw(loadRecentFiles(recentKey));
 	let closeButton = $state<HTMLButtonElement | null>(null);
 	const resume = useCodeResume();
+	const codeTabs=useCodeTabNavigation();
+	const tabGroup=$derived(codeTabs?.group);
+	const showRail=$derived(railOnly||!codeTabs||codeTabs.rail==='files'||phone.current);
 	const treeSlot = untrack(() => `files-tree:${codeRootKey(file.root)}`);
 	const savedTree = initialResume<{expanded:string[]; directory:string; path:string} | undefined>(resume, treeSlot, undefined);
 	const scrollRail = resumeScroll(resume, `${treeSlot}:scroll`);
@@ -101,7 +102,7 @@
 	const displayedFile = $derived(changedAfterCheck ? { ...file, line: undefined, endLine: undefined } : file);
 	const chips = useCodeChips();
  $effect(() => {
-  if (!chips?.enabled()) return;
+  if (railOnly || !chips?.enabled()) return;
   chips.openFile(filePath && preview && preview.kind !== 'sensitive' && !hiddenCodePath(filePath) && revealedPath !== filePath ? { path: filePath, source: root } : undefined);
   return () => chips.openFile();
  });
@@ -192,7 +193,7 @@
 		retry; tourMatch?.location?.fileHash;
 		result = undefined; readError = ''; missingFile = false; suffixMatches = undefined; copyStatus = '';
 		if (untrack(() => openedSuffixPath !== path)) openedSuffixPath = undefined;
-		if (!path) return;
+		if (!path || railOnly) return;
 		let stopped = false;
 		void client.readFile(projectId, requestedRoot, path, show).then(row => { if (!stopped) {
 				resultPath = path; result = row;
@@ -232,7 +233,7 @@
 		...(!edit && preview?.kind === 'text' ? phoneActions.filter(action => action !== markdownAction) : []),
 		...(editable && !edit ? [{ label: 'Edit', run: startEdit }] : []),
 		{ label: 'Show hidden', pressed: showHidden, run: () => showHidden = !showHidden },
-		...(changesHref ? [{ label: 'Changes', run: () => { void goto(changesHref!); } }] : []),
+		...(changesHref||codeTabs?.changesRailRoute ? [{label:'Changes',run:()=>codeTabs?codeTabs.selectRail('changes'):void goto(changesHref!)}] : []),
 	]);
 	function showDetails() { detailsOpen = true; if (sourcesEnabled && !catalog && !sourceLoading) refreshSources(); }
 	function openSuffixMatch(path: string) { openedSuffixPath = path; onselect({ ...file, path },false,true); }
@@ -333,13 +334,13 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (keyboard shortcuts are scoped to code) -->
-<section aria-label="Files" data-project-files use:focusCodeView={autofocusSearch ? showSearch : undefined} use:captureQuickOpen={showSearch} onkeydowncapture={shortcut} onkeydown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); onclose(); } }} class="flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
-		{#if phone.current}
+<section aria-label="Files" data-project-files use:focusCodeView={autofocusSearch ? showSearch : undefined} use:captureQuickOpen={railOnly?undefined:showSearch} onkeydowncapture={shortcut} onkeydown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); onclose(); } }} class="flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
+		{#if railOnly}<header class="rail-only-title">Browse files</header>{:else if phone.current}
 			<h2 class="sr-only">{projectName} · Files</h2>
 			<PhoneCodeHeader title={fileTitle} {subtitle} checkoutState={root.kind === 'revision' || source?.uncommitted === undefined ? 'neutral' : source.uncommitted ? 'dirty' : 'clean'} ondetails={showDetails} {detailsOpen} onsearch={showSearch} {onclose} closeLabel="Close files" actions={headerActions} primaryAction={markdownAction} bind:closeButton />
 		{:else}<header class="files-header">
 			<Button bind:ref={closeButton} size="icon" variant="ghost" aria-label="Close files" onclick={onclose}><X /></Button>
-			<nav aria-label="Code view" class="tabs">{#if changesHref}<a href={changesHref}>Changes</a>{/if}<span aria-current={tour ? undefined : "page"}>Files</span>{#if tour}<span aria-current="page">Tours</span>{/if}</nav>
+			<nav aria-label="Code view" class="tabs">{#if changesHref||codeTabs?.changesRailRoute}<button aria-current={codeTabs?.rail==='changes'?'page':undefined} onclick={()=>codeTabs?codeTabs.selectRail('changes'):void goto(changesHref!)}>Changes</button>{/if}<button aria-current={codeTabs?.rail!=='changes'&&!tour ? "page" : undefined} onclick={()=>codeTabs?.selectRail('files')}>Files</button>{#if tour}<span aria-current="page">Tours</span>{/if}</nav>
 			<h2 class="min-w-0 flex-1 truncate text-sm font-semibold">{projectName}</h2>
 		</header>{/if}
 		{#if fallbackNote}<p class="listing-note" role="status">{fallbackNote}</p>{/if}
@@ -350,13 +351,13 @@
 		<p class="sr-only">Browse this checkout without changing it. Control or Command P finds a file.</p>
 		<div class="files-body">
 			{#if tour && tourPosition && onTourStep && phone.current}<aside class="tour-rail"><TourSteps {tour} position={tourPosition} onstep={onTourStep} comparison={tourComparison} /></aside>{/if}
-			{#if !phone.current || (!file.path && !tour)}<aside class:reading={!!file.path && phone.current} class="file-rail" aria-label="Browse checkout" use:scrollRail>
+			{#if showRail&&(!phone.current || railOnly || (!file.path && !tour))}<aside class:reading={!!file.path && phone.current} class="file-rail" class:rail-only={railOnly} aria-label="Browse checkout" use:scrollRail>
 				{#if tour && tourPosition && onTourStep}<TourSteps {tour} position={tourPosition} onstep={onTourStep} comparison={tourComparison} />{/if}
-				{#if !phone.current}<div class="rail-controls">
+				{#if !phone.current||railOnly}<div class="rail-controls">
 					<Button bind:ref={searchButton} variant="outline" class="w-full justify-start gap-2" aria-label="Go to file" aria-haspopup="dialog" aria-keyshortcuts="Control+P Meta+P" onclick={showSearch}><Search size={16} />Go to file <kbd class="ml-auto text-xs text-muted-foreground">Ctrl P</kbd></Button>
-					{#if !file.path || !phone.current}<label class="hidden-toggle"><input type="checkbox" bind:checked={showHidden} />Show hidden</label>{/if}
+					{#if !file.path || !phone.current || railOnly}<label class="hidden-toggle"><input type="checkbox" bind:checked={showHidden} />Show hidden</label>{/if}
 				</div>{/if}
-				{#if !file.path || !phone.current}
+				{#if !file.path || !phone.current || railOnly}
 					{#if phone.current && directory}<div class="folder-back"><Button size="sm" variant="ghost" onclick={() => directory = parentFolder(directory)}>↑ Up one folder</Button><span class="truncate">{directory}</span></div>{/if}
 					{#if folderError}<p class="listing-note" role="alert">Could not list this folder. <button class="underline" onclick={() => void list(phone.current ? directory : '')}>Retry</button></p>
 					{:else if !currentListing}<p class="listing-note" role="status">Reading folder…</p>
@@ -367,9 +368,9 @@
 					<FileTree preserveInitialScroll={savedTree?.path === file.path && !!resume?.get(`${treeSlot}:scroll`)} revealPath={revealedFolder} {changedPaths} {changedFolders} {rows} {expanded} selected={missingFile ? '' : file.path} phone={phone.current} onactivate={activate} oncollapse={collapse} />
 				{/if}
 			</aside>{/if}
-			{#if file.path || tour || !phone.current}
+			{#if !railOnly&&(file.path || tour || !phone.current)}
 				<section class="file-content" aria-label="Open file">
-					{#if tabGroup && !phone.current}<CodeTabs group={tabGroup} {catalog} {roots} {changedPaths} {root} {onActivateTab} {onKeepTab} {onCloseTabs} {onMoveTab} {onReopenTab} unsaved={hasUnfinishedFileEdit(edit)} blocked={searchOpen || detailsOpen} />{/if}
+					{#if tabGroup && !phone.current}<CodeTabs {changedPaths} {root} unsaved={hasUnfinishedFileEdit(edit)} blocked={searchOpen || detailsOpen} />{/if}
 					{#if file.path && (!phone.current || edit || saved)}<div class="file-heading">
 						{#if !phone.current}<nav aria-label="File breadcrumb"><button onclick={() => browse('')}>Root</button>{#each crumbs as crumb, index}<span aria-hidden="true">/</span><button onclick={() => browse(crumbs.slice(0, index + 1).join('/'))}>{crumb}</button>{/each}<span aria-hidden="true">/</span><strong title={file.path}>{file.path.split('/').at(-1)}</strong></nav>{/if}
 						<div class="file-edit-bar">
@@ -459,6 +460,8 @@
 	.tabs [aria-current] { background:var(--chat-bg); font-weight:700; }
 	.files-body { flex:1; min-height:0; display:flex; }
 	.tour-rail { flex:0 0 clamp(12rem,20vw,17rem); min-height:0; overflow:auto; border-inline-end:1px solid var(--chat-border); }
+	.rail-only-title{font-size:13px;font-weight:650;padding:10px 12px;background:var(--chat-surface)}
+	.file-rail.rail-only{flex:1;border:none}
 	.file-rail { flex:0 0 clamp(13rem,23vw,18rem); min-height:0; overflow:auto; border-inline-end:1px solid var(--chat-border); background:var(--chat-surface); }
 	.rail-controls { padding:8px; }
 	.hidden-toggle { display:flex; align-items:center; gap:6px; min-height:28px; margin-top:2px; font-size:12px; }

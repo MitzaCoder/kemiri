@@ -30,7 +30,7 @@ test('diff choice updates the active tab and discards an obsolete linked range',
  const resume=new CodeResume(storage(),'scope');
  resume.recordRoute(new URL('?changes=working&root=project&diffPath=src%2Fa.ts&diffSide=before&diffLine=8',chat));
  const old=resume.activeTab()!;
- resume.rememberDiff('src/b.ts');
+ resume.recordRoute(new URL('?changes=working&root=project&diffPath=src%2Fb.ts',chat));
  expect(resume.activeTab()).toMatchObject({path:'src/b.ts',side:'after'});
  expect(resume.activeTab()?.linkedRange).toBeUndefined();
  expect(resume.href(chat)).toContain('diffPath=src%2Fb.ts');expect(resume.href(chat)).not.toContain('diffLine');

@@ -56,10 +56,10 @@ export function handleQuickOpenKeydown(event: QuickOpenKeyboardEvent & Pick<Keyb
 }
 
 /** The code view owns Ctrl/Cmd+P even when focus is in its sibling chat dock. */
-export function captureQuickOpen(_element: HTMLElement, open: () => void) {
-	function shortcut(event: KeyboardEvent) { handleQuickOpenKeydown(event, open); }
+export function captureQuickOpen(_element: HTMLElement, open: (() => void) | undefined) {
+	function shortcut(event: KeyboardEvent) { if(open)handleQuickOpenKeydown(event, open); }
 	window.addEventListener('keydown', shortcut, true);
-	return { update(next: () => void) { open = next; }, destroy() { window.removeEventListener('keydown', shortcut, true); } };
+	return { update(next: (() => void) | undefined) { open = next; }, destroy() { window.removeEventListener('keydown', shortcut, true); } };
 }
 
 export type QuickOpenKeyAction = { kind: 'close' } | { kind: 'move' | 'select'; index: number };

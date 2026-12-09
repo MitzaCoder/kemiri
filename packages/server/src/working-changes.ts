@@ -187,7 +187,12 @@ export class WorkingChanges {
 
 	list(): Promise<Omit<ChangesListResponse, "type" | "id">> {
 		return this.#scan(async (_git, { deltas, truncated }, _scratch, baseCommit, readAt) => ({
-			commits: [], files: deltas.slice(0, MAX_CHANGE_FILES).map(({ file }) => file), truncated: truncated || deltas.length > MAX_CHANGE_FILES, baseCommit, readAt,
+			commits: [], files: deltas.slice(0, MAX_CHANGE_FILES).map(({ file, after, before, sensitive, denied }) => {
+    // The scan already read this content; expose its existing hash so the review's
+    // Viewed marks can survive tab switches without carrying over to changed text.
+    const contentHash = !sensitive && !denied ? after?.hash ?? (file.status === "deleted" ? before?.hash : undefined) : undefined;
+    return { ...file, ...(contentHash ? { contentHash } : {}) };
+   }), truncated: truncated || deltas.length > MAX_CHANGE_FILES, baseCommit, readAt,
 		}));
 	}
 

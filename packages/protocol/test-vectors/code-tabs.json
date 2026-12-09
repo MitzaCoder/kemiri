@@ -372,5 +372,212 @@
         "2"
       ]
     }
+  },
+  {
+    "name": "review walk reuses one diff preview beside a kept source file",
+    "limit": 30,
+    "steps": [
+      [
+        "open",
+        "file:project:src/a.ts",
+        true
+      ],
+      [
+        "open",
+        "diff:task:T1:src/a.ts",
+        false
+      ],
+      [
+        "open",
+        "diff:task:T1:src/b.ts",
+        false
+      ],
+      [
+        "keep",
+        "diff:task:T1:src/b.ts"
+      ],
+      [
+        "open",
+        "diff:task:T1:src/c.ts",
+        false
+      ],
+      [
+        "open",
+        "diff:task:T2:src/c.ts",
+        false
+      ],
+      [
+        "activate",
+        "file:project:src/a.ts"
+      ]
+    ],
+    "expected": {
+      "tabs": [
+        [
+          "file:project:src/a.ts",
+          true
+        ],
+        [
+          "diff:task:T1:src/b.ts",
+          true
+        ],
+        [
+          "diff:task:T2:src/c.ts",
+          false
+        ]
+      ],
+      "activeTab": "file:project:src/a.ts",
+      "mru": [
+        "file:project:src/a.ts",
+        "diff:task:T2:src/c.ts",
+        "diff:task:T1:src/b.ts"
+      ],
+      "closed": []
+    }
+  },
+  {
+    "name": "phone soft limit of twelve evicts least recent kept file on opening a diff",
+    "limit": 12,
+    "steps": [
+      [
+        "open",
+        "file:0",
+        true
+      ],
+      [
+        "open",
+        "file:1",
+        true
+      ],
+      [
+        "open",
+        "file:2",
+        true
+      ],
+      [
+        "open",
+        "file:3",
+        true
+      ],
+      [
+        "open",
+        "file:4",
+        true
+      ],
+      [
+        "open",
+        "file:5",
+        true
+      ],
+      [
+        "open",
+        "file:6",
+        true
+      ],
+      [
+        "open",
+        "file:7",
+        true
+      ],
+      [
+        "open",
+        "file:8",
+        true
+      ],
+      [
+        "open",
+        "file:9",
+        true
+      ],
+      [
+        "open",
+        "file:10",
+        true
+      ],
+      [
+        "open",
+        "file:11",
+        true
+      ],
+      [
+        "activate",
+        "file:0"
+      ],
+      [
+        "open",
+        "diff:task:T1:src/a.ts",
+        false
+      ]
+    ],
+    "expected": {
+      "tabs": [
+        [
+          "file:0",
+          true
+        ],
+        [
+          "diff:task:T1:src/a.ts",
+          false
+        ],
+        [
+          "file:2",
+          true
+        ],
+        [
+          "file:3",
+          true
+        ],
+        [
+          "file:4",
+          true
+        ],
+        [
+          "file:5",
+          true
+        ],
+        [
+          "file:6",
+          true
+        ],
+        [
+          "file:7",
+          true
+        ],
+        [
+          "file:8",
+          true
+        ],
+        [
+          "file:9",
+          true
+        ],
+        [
+          "file:10",
+          true
+        ],
+        [
+          "file:11",
+          true
+        ]
+      ],
+      "activeTab": "diff:task:T1:src/a.ts",
+      "mru": [
+        "diff:task:T1:src/a.ts",
+        "file:0",
+        "file:11",
+        "file:10",
+        "file:9",
+        "file:8",
+        "file:7",
+        "file:6",
+        "file:5",
+        "file:4",
+        "file:3",
+        "file:2"
+      ],
+      "closed": [
+        "file:1"
+      ]
+    }
   }
 ]

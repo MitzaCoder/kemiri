@@ -1,12 +1,12 @@
 import type { CodeContextAnchor, CodeReference, CodeRoot } from '@kemiri/protocol';
 import { withChanges } from './project-changes.js';
-import { withFile } from './file-location.js';
+import { fileTabHref, withoutCodeRoute } from './code-tab-route.js';
 import { citationAnchor } from './code-chips.js';
 export function citationHref(url: URL, reference: CodeReference, anchors: readonly CodeContextAnchor[], fallback: CodeRoot): string {
  const anchor = citationAnchor(reference, anchors);
- if (!anchor) return withFile(url, { root: fallback, ...reference });
+ if (!anchor) return fileTabHref(url, { root: fallback, ...reference });
  const source = anchor.source;
- const target = new URL(withChanges(new URL(withFile(url), url.href)), url.href);
+ const target = withoutCodeRoute(url);
  for (const key of ['diffPath','diffLine','diffSide','diffBefore','diffAfter','diffCommit','part','pull','pullReview']) target.searchParams.delete(key);
  if (source.kind === 'working' || source.kind === 'commit' || source.kind === 'part' || source.kind === 'pull') {
   if (source.kind === 'pull') target.searchParams.set('pullReview', source.ref);
@@ -25,5 +25,5 @@ export function citationHref(url: URL, reference: CodeReference, anchors: readon
   target.searchParams.set('diffSide', anchor.side === 'before' ? 'before' : 'after');
   return target.pathname + target.search + target.hash;
  }
- return withFile(target, { root: source, ...reference });
+ return fileTabHref(target, { root: source, ...reference });
 }

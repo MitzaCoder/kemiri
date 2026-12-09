@@ -1,4 +1,7 @@
 <script lang="ts">
+ import CodeTabs from '../files/CodeTabs.svelte';
+ import { MediaQuery } from 'svelte/reactivity';
+ import { useCodeTabNavigation } from '#lib/code/code-tab-navigation.svelte.js';
  import type { HarnessClient } from '@kemiri/client';
  import type { BoardTask } from '@kemiri/protocol';
  import type { ProjectBoard } from '#lib/board.svelte.js';
@@ -9,7 +12,8 @@
  import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
  import GitCompareArrowsIcon from '@lucide/svelte/icons/git-compare-arrows';
  import { reviewStateLabel } from '#lib/code/task-code-review.js';
- let {client,projectId,projectName,board,onclose,onfiles,onquickopen,onworking,ontask}:{client:HarnessClient;projectId:string;projectName:string;board?:ProjectBoard;onclose:()=>void;onfiles?:()=>void;onquickopen?:()=>void;onworking?:()=>void;ontask:(id:string)=>void}=$props();
+ let {railOnly=false,client,projectId,projectName,board,onclose,onfiles,onquickopen,onworking,ontask}:{railOnly?:boolean;client:HarnessClient;projectId:string;projectName:string;board?:ProjectBoard;onclose:()=>void;onfiles?:()=>void;onquickopen?:()=>void;onworking?:()=>void;ontask:(id:string)=>void}=$props();
+ const phone=new MediaQuery('(max-width:640px)');const tabs=useCodeTabNavigation();
  let ids=$state.raw<string[]>();let problem=$state('');let revision=$state(0);
  $effect(()=>{revision;let stale=false;problem='';void client.listChangedTasks(projectId).then(taskIds=>{if(!stale)ids=taskIds;},error=>{if(!stale)problem=error instanceof Error?error.message:'Could not read tasks.';});return()=>{stale=true;};});
  const entries=$derived.by(()=>{
@@ -34,10 +38,10 @@
   {#each entry.parts as part (part.id)}<button class="part-link" onclick={()=>ontask(part.id)}><span class="text-(--chat-fg-muted) text-xs">{part.id}</span><span>{part.title}</span><small>{reviewStateLabel(part.codeReview)}</small><ChevronRightIcon size={14}/></button>{/each}</article>{/each}
 {/snippet}
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (keyboard shortcuts are scoped to code) -->
-<section aria-label="Choose changes" data-changes-start use:focusCodeView use:captureQuickOpen={() => onquickopen?.()} onkeydown={event => { if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();onclose();} }} class="flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
- <header class="start-header"><Button size="icon" variant="ghost" aria-label="Close changes" onclick={onclose}><XIcon/></Button><nav aria-label="Code view">{#if onfiles}<button onclick={onfiles}>Files</button>{/if}<span aria-current="page">Changes</span></nav><h2 class="text-sm font-semibold truncate">{projectName}</h2><Button size="sm" variant="ghost" onclick={()=>revision++}>Refresh</Button></header>
+<section aria-label="Choose changes" data-changes-start use:focusCodeView use:captureQuickOpen={railOnly?undefined:()=>onquickopen?.()} onkeydown={event => { if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();onclose();} }} class="flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
+ {#if !railOnly}<header class="start-header"><Button size="icon" variant="ghost" aria-label="Close changes" onclick={onclose}><XIcon/></Button><nav aria-label="Code view">{#if onfiles}<button onclick={onfiles}>Files</button>{/if}<span aria-current="page">Changes</span></nav><h2 class="text-sm font-semibold truncate">{projectName}</h2><Button size="sm" variant="ghost" onclick={()=>revision++}>Refresh</Button>{#if phone.current&&tabs}<CodeTabs compact/>{/if}</header>{#if !phone.current&&tabs}<CodeTabs/>{/if}{/if}
  <p class="sr-only">Choose a task with attributed code changes.</p>
- <main class="start-main"><div class="heading"><div><h1>Task changes</h1><p>Review changes by task and keep the verdict with the code.</p></div>{#if onworking}<Button variant="outline" size="sm" onclick={onworking}><GitCompareArrowsIcon size={15}/>Uncommitted changes</Button>{/if}</div>
+ <main class="start-main" class:rail-only={railOnly}><div class="heading"><div><h1>Task changes</h1><p>Review changes by task and keep the verdict with the code.</p></div>{#if onworking}<Button variant="outline" size="sm" onclick={onworking}><GitCompareArrowsIcon size={15}/>Uncommitted changes</Button>{/if}</div>
  {#if problem}<p role="alert" class="message">{problem}</p>{:else if !ids||!board?.loaded}<p role="status" class="message">Reading tasks with changes…</p>{:else if !entries.length}<p role="status" class="message">No committed changes have been attributed to tasks yet.</p>{:else}
   {#if needsReview.length}<h2>Waiting for review</h2><div class="task-list">{@render taskRows(needsReview)}</div>{/if}
   {#if others.length}<h2>{needsReview.length?'Other tasks with changes':'Tasks with changes'}</h2><div class="task-list">{@render taskRows(others)}</div>{/if}
@@ -49,6 +53,7 @@
  .start-header nav button,.start-header nav span{font-size:12px;font-weight:600;padding:5px 9px}
  .start-header nav span{background:var(--chat-bg);border-radius:6px}
  .start-header :global([data-slot='dialog-title']){flex:1;min-width:0}
+ .start-main.rail-only{padding:8px}.start-main.rail-only .heading h1{font-size:14px}.start-main.rail-only .heading p{display:none}
  .start-main{height:100%;overflow:auto;width:100%;max-width:56rem;margin:0 auto;padding:24px 16px 40px}
  .heading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:24px}
  .heading h1{font-size:22px;font-weight:650}

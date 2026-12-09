@@ -1,8 +1,11 @@
 <script lang="ts">
  import { useCodeDock } from '#lib/code/code-dock.js';
  const dock = useCodeDock();
- $effect(() => dock?.register('timeline', historyPanel));
+ $effect(() => railOnly?undefined:dock?.register('timeline', historyPanel));
  import { page } from "$app/state";
+ import CodeTabs from '../files/CodeTabs.svelte';
+ import { useCodeTabNavigation } from '#lib/code/code-tab-navigation.svelte.js';
+ import { diffTabFromUrl,diffTabHref,diffTabIdentity } from '#lib/code/code-tab-route.js';
  import { diffComparisonFromUrl } from "#lib/code/project-changes.js";
  import { useCodeChips,hiddenCodePath } from "#lib/code/code-chips.js";
  import type { CodeContextAnchor } from "@kemiri/protocol";
@@ -36,11 +39,14 @@
  import ChangedFileListResize from './ChangedFileListResize.svelte';
  import { orderChangedFiles } from '#lib/code/changed-file-tree.js';
 
- let { backendId, client, projectId, scope, board, onclose, onfiles, onquickopen, onstart, onselecttask, chatButton, chatDockOpen = false }: {
-  backendId:string; client:HarnessClient; projectId:string; scope:TaskCodeReviewScope; board?:ProjectBoard;
+ let { railOnly=false,routeUrl,backendId, client, projectId, scope, board, onclose, onfiles, onquickopen, onstart, onselecttask, chatButton, chatDockOpen = false }: {
+  railOnly?:boolean;routeUrl?:URL;backendId:string; client:HarnessClient; projectId:string; scope:TaskCodeReviewScope; board?:ProjectBoard;
   onclose:()=>void; onfiles?:()=>void; onquickopen?:()=>void; onstart:()=>void; onselecttask:(taskId:string)=>void; chatButton?: Snippet; chatDockOpen?: boolean;
  } = $props();
  const resume = useCodeResume();
+ const tabs=useCodeTabNavigation();
+ const viewUrl=$derived(routeUrl??new URL(page.url.href));
+ const linkedDiff=$derived(diffTabFromUrl(viewUrl));
  const resumeSlot = untrack(() => `task-review:${JSON.stringify(scope)}`);
  const remembered = initialResume<{query:string;hideViewed:boolean;width:number;collapsed:string[];split:boolean;mode:'all'|'since'|'compare';comparison?:ReviewComparison;key?:string;path?:string;timeline?:boolean} | undefined>(resume,resumeSlot,undefined);
  const scrollRail = resumeScroll(resume, `${resumeSlot}:scroll`);
@@ -89,11 +95,16 @@
  const groups = $derived(groupReviewFiles(mode === 'all' ? allRows : comparedRows ?? [], parts));
  const rows = $derived(groups.flatMap(group=>orderChangedFiles(group.rows,row=>row.file.path)));
  const treeGroups = $derived(groups.map(group=>({key:group.key,entries:group.rows.map(row=>({key:row.key,file:row.file,label:row.label,viewed:isFileViewed(row,review.viewed),canMarkViewed:!!row.file.contentHash&&review.loaded}))})));
- const selected = $derived(rows.find(row=>row.key===selectionKey) ?? rows.find(row=>row.file.path===wantedPath) ?? rows.find(row=>!row.file.binary) ?? rows[0]);
+ function rowHref(row:TaskReviewFile){return diffTabHref(new URL(viewUrl.href),{path:row.file.path,versions:row.versions,commitHash:row.commitHash??(row.source.kind==='commit'?row.source.hash:undefined),mode});}
+ const selected = $derived(tabs&&linkedDiff ? rows.find(row=>diffTabIdentity(new URL(rowHref(row),page.url.href))===diffTabIdentity(viewUrl)) : rows.find(row=>row.key===selectionKey) ?? rows.find(row=>row.file.path===wantedPath) ?? rows.find(row=>!row.file.binary) ?? rows[0]);
+ $effect(()=>{if(tabs&&!railOnly&&selected&&!linkedDiff){const href=rowHref(selected);untrack(()=>void tabs.openDiff(href));}});
+ $effect(()=>{if(tabs&&listing&&review.loaded&&(mode==='all'||comparedRows)){const url=new URL(viewUrl.href),marks=rows.map(row=>({href:rowHref(row),viewed:isFileViewed(row,review.viewed),deleted:row.file.status==='deleted'}));untrack(()=>tabs.publishDiffMarks(url,marks));}});
+ $effect(()=>{if(!railOnly&&review.editor)untrack(()=>resume?.keepActive());});
+ $effect(()=>railOnly?undefined:tabs?.registerLeaveReview(async()=>{review.persist();const ok=await review.flush();if(!ok)review.openTray();return ok;}));
  const selectedIndex = $derived(selected ? rows.indexOf(selected) : -1);
  $effect(()=>{
   resume?.set(resumeSlot,{query:fileQuery,hideViewed,width:fileListWidth,collapsed:[...collapsedFolders].slice(-200),split,mode,comparison,key:selected?.key ?? selectionKey,path:selected?.file.path ?? wantedPath,timeline:showTimeline});
-  if(selected) resume?.rememberDiff(selected.file.path,{source:selected.source,versions:selected.versions,commitHash:selected.commitHash},selected.file.contentHash);
+  
  });
  const display = $derived(file ? changeFileDisplay(file) : undefined);
  const headerActions = $derived<CodeViewAction[]>([
@@ -114,14 +125,15 @@
  const chipSource=$derived<CodeContextAnchor['source']>({kind:'part',taskId:scope.taskId,partId:scope.kind==='part'?scope.partId:scope.taskId,
   ...(selected?.versions ? {versions:selected.versions} : selected?.source.kind==='commit' ? {commitHash:selected.source.hash} : selected?.commitHash ? {commitHash:selected.commitHash} : mode==='all' && listing?.diffMode==='range' && listing.commits.length===1 ? {commitHash:listing.commits[0]!.hash} : {})});
  $effect(()=>{
-  const path=page.url.searchParams.get('diffPath'), pin=diffComparisonFromUrl(page.url);
-  if(!path || (page.state.resumeCode && remembered?.path === path && !pin))return;
-  wantedPath=path; selectionKey=undefined;
-  if(pin) { comparison={key:pin.versions?`${pin.versions.before}:${pin.versions.after}`:pin.commitHash!,subject:'Cited version',...pin,partIds:[]}; mode='compare'; }
+  const diff=linkedDiff,pin=diffComparisonFromUrl(viewUrl), requestedMode=viewUrl.searchParams.get('diffMode');
+  if(!diff && !requestedMode)return;
+  wantedPath=diff?.path; selectionKey=undefined;
+  if(requestedMode==='since'){mode='since';comparison=undefined;}
+  else if(pin && requestedMode!=='all') { const key=pin.versions?`${pin.versions.before}:${pin.versions.after}`:pin.commitHash!;if(untrack(()=>comparison?.key)!==key)comparison={key,subject:'Cited version',...pin,partIds:[]}; mode='compare'; }
   else { mode='all'; comparison=undefined; }
  });
  $effect(()=>{
-  if(!chips?.enabled())return;
+  if(railOnly||!chips?.enabled())return;
   chips.openFile(selected&&file&&!file.sensitive&&!hiddenCodePath(selected.file.path)?{path:selected.file.path,source:chipSource}:undefined);
   return ()=>chips.openFile();
  });
@@ -145,7 +157,7 @@
   const row=selected, value=file, feedback=[...review.reviews,...relatedReviews];
   review.sentComments=row && value ? sentCommentsForFile(feedback,review.source,row,value) : [];
  });
- $effect(()=>{ review.persist(); });
+ $effect(()=>{ if(!railOnly)review.persist(); });
  $effect(()=>{
   const liveRevision=task?.timelineRevision; liveRevision; revision;
   void review.refresh();
@@ -178,7 +190,7 @@
  });
  $effect(()=>{
   const row=selected; revision; file=undefined;fileProblem='';
-  if(!row)return;
+  if(railOnly||!row||tabs&&!linkedDiff)return;
   let stale=false;
   void client.readChangeFile(projectId,row.source,row.file.path,undefined,row.source.kind==='task'?{changeSet:true,versions:row.versions,commitHash:row.commitHash}:undefined).then(result=>{if(!stale)file=result;},error=>{if(!stale)fileProblem=changeReadProblem(error);});
   return ()=>{stale=true;};
@@ -192,18 +204,19 @@
   ...boardTimeline.filter(entry=>entry.kind==='worker' || /landed|reverted|removed from/i.test(entry.label)).map((entry,index)=>({at:entry.at,key:`board:${index}`,title:entry.label,detail:''})),
  ].sort((a,b)=>a.at.localeCompare(b.at)));
  async function leave(action:()=>void){review.persist();if(await review.flush())action();else review.openTray();}
- function chooseFile(row:TaskReviewFile){selectionKey=row.key;wantedPath=row.file.path;fileListOpen=false;}
- function chooseMode(next:'all'|'since'){if(review.editor)return;wantedPath=selected?.file.path;selectionKey=undefined;mode=next;}
+ function chooseFile(row:TaskReviewFile){if(tabs){fileListOpen=false;void tabs.openDiff(rowHref(row));return;}selectionKey=row.key;wantedPath=row.file.path;fileListOpen=false;}
+ function chooseMode(next:'all'|'since'){if(review.editor)return;wantedPath=selected?.file.path;selectionKey=undefined;mode=next;if(tabs){const url=new URL(viewUrl.href);for(const key of ['diffPath','diffLine','diffSide','diffBefore','diffAfter','diffCommit'])url.searchParams.delete(key);url.searchParams.set('diffMode',next);void tabs.openHref(url.pathname+url.search+url.hash);}}
  function compareChange(change:TaskChangeSetEntry){
   const after=change.selectedHash??change.versions.filter(version=>version.available!==false).at(-1)?.hash;
   const before=previousReview?.versions.find(version=>version.changeKey===change.key && version.hash!==after)?.hash ?? change.versions.filter(version=>version.available!==false && version.hash!==after && version.firstSeen).at(-1)?.hash ?? change.versions.filter(version=>version.available!==false && version.hash!==after).at(-1)?.hash;
   if(!before||!after||review.editor)return;
   wantedPath=selected?.file.path;selectionKey=undefined;comparison={key:`${before}:${after}`,subject:change.subject,versions:{before,after},partIds:change.partIds};mode='compare';
+  if(tabs&&wantedPath)void tabs.openDiff(diffTabHref(new URL(viewUrl.href),{path:wantedPath,versions:{before,after},mode:'compare'}));
  }
  function moveFile(step:number){const row=rows[selectedIndex+step];if(row&&!review.editor)chooseFile(row);}
  function shortcuts(event:KeyboardEvent){if(event.key==='Escape'&&review.editor){event.preventDefault();event.stopPropagation();review.cancel();return;}if(!event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!(event.target instanceof HTMLElement)||event.target.closest('select,input:not([type=checkbox]),textarea'))return;if(event.code==='BracketLeft'||event.code==='BracketRight'){event.preventDefault();moveFile(event.code==='BracketLeft'?-1:1);}}
  async function toggleViewed(row:TaskReviewFile,input:HTMLInputElement){if(row.file.contentHash)await review.setViewed({path:row.file.path,contentHash:row.file.contentHash},input.checked);if(input.isConnected)input.checked=isFileViewed(row,review.viewed);}
- async function send(){const path=selected?.file.path;await review.send();if(review.status==='Review sent to the coordinator.'){wantedPath=path;selectionKey=undefined;mode='all';}}
+ async function send(){const path=selected?.file.path;await review.send();if(review.status==='Review sent to the coordinator.'){wantedPath=path;selectionKey=undefined;chooseMode('all');}}
  function partLabel(id:string){const part=parts.find(part=>part.id===id);if(!part)return '';return reviewStateLabel(part.codeReview,reviewedVersions(changes.filter(change=>change.partIds.includes(id))));}
  function timeLabel(at?:string){return at&&Number.isFinite(Date.parse(at))?formatTime(at,{hour:'numeric',minute:'2-digit'}):'';}
 </script>
@@ -216,7 +229,7 @@
  <div class="part-heading"><div><span>{group.partIds.join(' · ')}</span><h3>{!group.partIds.length&&scope.kind==='part'?title:!group.partIds.length&&parts.length?'On the request itself':group.title}</h3></div>{#if group.partIds.length===1}<span class="part-verdict" data-verdict={partLabel(group.partIds[0]!)}>{partLabel(group.partIds[0]!)}</span>{:else if group.partIds.length>1}<span class="part-verdict">Shared</span>{/if}</div>
 {/snippet}
 {#snippet fileTree()}
- <ChangedFileTree restoreSelection={!!remembered} groups={treeGroups} selectedKey={selected?.key} {groupHeading} disabled={!!review.editor} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={key=>{const row=rows.find(row=>row.key===key);if(row&&!review.editor){chooseFile(row);searchOpen=false;}}} onviewed={(entry,checked)=>{if(entry.file.contentHash)void review.setViewed({path:entry.file.path,contentHash:entry.file.contentHash},checked);}}/>
+ <ChangedFileTree restoreSelection={!!remembered} groups={treeGroups} selectedKey={selected?.key} {groupHeading} disabled={!railOnly&&!!review.editor} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={key=>{const row=rows.find(row=>row.key===key);if(row&&(railOnly||!review.editor)){chooseFile(row);searchOpen=false;}}} onviewed={(entry,checked)=>{if(entry.file.contentHash)void review.setViewed({path:entry.file.path,contentHash:entry.file.contentHash},checked);}}/>
 {/snippet}
 {#snippet fileRail()}
  <aside id="changed-files-list" class="file-rail" use:scrollRail style:--file-list-width={`${fileListWidth}px`}>
@@ -244,6 +257,7 @@
  </aside>
 {/snippet}
 
+{#if railOnly}<section class="rail-only-changes" aria-label="Browse task changes"><header><strong>{taskId} · {title}</strong><Button size="sm" variant="ghost" onclick={onstart}>All tasks</Button></header>{#if listing}{@render fileTree()}{:else}<p class="empty">{listProblem||'Reading changes…'}</p>{/if}</section>{:else}
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (keyboard shortcuts are scoped to code) -->
 <section aria-label="Task changes review" data-task-changes-review use:focusCodeView use:captureQuickOpen={() => { if(onquickopen) void leave(onquickopen); else if(phone.current) searchOpen=true; else { fileListOpen=true; void tick().then(()=>document.querySelector<HTMLInputElement>('[data-task-changes-review] input[aria-label="Filter changed files"]')?.focus()); } }} onkeydown={event => { shortcuts(event); if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); void leave(onclose); } }} bind:clientWidth={codeWidth} class="flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
   {#if phone.current}
@@ -259,7 +273,7 @@
    </PhoneCodeSheet>
    <PhoneCodeSheet bind:open={searchOpen} title="Go to file">{@render fileTree()}</PhoneCodeSheet>
   {:else}<header class="review-header">
-   <div class="topline"><Button bind:ref={closeButton} variant="ghost" size="icon" aria-label="Close changes" onclick={()=>void leave(onclose)}><XIcon /></Button><nav class="code-tabs" aria-label="Code view">{#if onfiles}<button onclick={()=>void leave(onfiles!)}>Files</button>{/if}<span aria-current="page">Changes</span></nav><Button size="sm" variant="ghost" onclick={()=>void leave(onstart)}><ListIcon size={15}/>All tasks</Button><span class="spacer"></span><Button size="sm" variant="ghost" onclick={()=>revision++}>Refresh</Button></div>
+   <div class="topline"><Button bind:ref={closeButton} variant="ghost" size="icon" aria-label="Close changes" onclick={()=>void leave(onclose)}><XIcon /></Button><nav class="code-tabs" aria-label="Code view">{#if onfiles}<button aria-current={tabs?.rail==='files'?'page':undefined} onclick={()=>void leave(onfiles!)}>Files</button>{/if}<button aria-current={tabs?.rail!=='files'?'page':undefined} onclick={()=>tabs?.selectRail('changes')}>Changes</button></nav><Button size="sm" variant="ghost" onclick={()=>void leave(onstart)}><ListIcon size={15}/>All tasks</Button><span class="spacer"></span><Button size="sm" variant="ghost" onclick={()=>revision++}>Refresh</Button></div>
    <div class="title-row"><div class="title-block"><div class="title"><span class="task-id-chip">{taskId}</span><h2 class="text-base font-semibold">{title}</h2></div><p>{scope.kind==='part'&&root?`Part of ${root.title} · `:''}{listing?`${changes.length} ${changes.length===1?'change':'changes'}${stateCounts['on-main']?` · ${stateCounts['on-main']} on main`:''}${stateCounts.waiting?` · ${stateCounts.waiting} waiting`:''}${stateCounts.reverted?` · ${stateCounts.reverted} reverted`:''}${stateCounts.abandoned?` · ${stateCounts.abandoned} abandoned`:''}`:'Reading changes…'}{#if summaryVerdict}<span class="verdict-summary" data-verdict={reviewStateLabel(summaryVerdict,currentVersions)}>{' · '}{reviewStateLabel(summaryVerdict,currentVersions)}</span>{/if}</p></div>
     {#if parts.length}<label class="scope-picker"><span class="sr-only">Review scope</span><select value={taskId} disabled={!!review.editor||review.busy} onchange={event=>{const id=event.currentTarget.value;void leave(()=>onselecttask(id));}}><option value={scope.taskId}>Whole request</option>{#each parts as part (part.id)}<option value={part.id}>{part.title}</option>{/each}</select></label>{/if}
    </div>
@@ -274,11 +288,13 @@
   {#if comparisonProblems.length}<div class="notice" role="alert">{comparisonProblems.join(' · ')}</div>{/if}
   {#if review.loadProblem}<p class="notice" role="alert">{review.loadProblem} <button class="compare-link" onclick={()=>void review.refresh()}>Retry</button></p>{/if}
   <div class="review-body">
-   {#if wide.current||fileListOpen}{@render fileRail()}{/if}
-   {#if wide.current}<ChangedFileListResize bind:width={fileListWidth}/>{/if}
+   {#if (wide.current||fileListOpen)&&(!tabs||tabs.rail==='changes'||phone.current)}{@render fileRail()}{/if}
+   {#if wide.current&&(!tabs||tabs.rail==='changes')}<ChangedFileListResize bind:width={fileListWidth}/>{/if}
    <section class="file-review" aria-label="Selected file changes" bind:clientWidth={diffWidth}>
+    {#if !phone.current&&tabs}<CodeTabs blocked={detailsOpen||searchOpen||!!review.editor}/>{/if}
     {#if listProblem}<p class="empty" role="alert">{listProblem} <Button variant="outline" size="sm" onclick={()=>revision++}>Retry</Button></p>
     {:else if !listing||mode!=='all'&&!comparedRows}<p class="empty" role="status">Reading changes…</p>
+    {:else if !selected&&linkedDiff&&tabs}<p class="empty" role="status">This file is no longer part of this review. <Button variant="outline" onclick={()=>tabs.close([tabs.active?.id??''])}>Close tab</Button></p>
     {:else if !selected}<p class="empty" role="status">{mode==='since'?(inactiveSinceReview?'No comparable active file changes. Previously reviewed changes are now inactive.':'No file content changed in the selected versions.'):changes.length?'No active file changes in this task.':'No commits have been attributed to this task yet.'}</p>
     {:else}
      {#if phone.current}<div class="phone-file-row"><Button size="icon" variant="ghost" aria-label="Previous file" aria-keyshortcuts="Alt+[" disabled={selectedIndex<=0||!!review.editor} onclick={()=>moveFile(-1)}><ChevronLeftIcon/></Button><span>File {selectedIndex+1} of {rows.length} · {@render delta(selected)}</span><label><input type="checkbox" checked={isFileViewed(selected,review.viewed)} disabled={!selected.file.contentHash||!review.loaded} onchange={event=>void toggleViewed(selected!,event.currentTarget)}/>Viewed</label><Button size="icon" variant="ghost" aria-label="Next file" aria-keyshortcuts="Alt+]" disabled={selectedIndex>=rows.length-1||!!review.editor} onclick={()=>moveFile(1)}><ChevronRightIcon/></Button></div>{:else}<div class="file-header"><div class="file-path"><b>{selected.file.path}</b><p>{selected.file.previousPath?`${selected.file.previousPath} → `:''}{selectedIndex+1} of {rows.length} · {@render delta(selected)}{#if selected.label}{' · '}{selected.label}{/if}</p></div><div class="file-actions"><label><input type="checkbox" checked={isFileViewed(selected,review.viewed)} disabled={!selected.file.contentHash||!review.loaded} onchange={event=>void toggleViewed(selected!,event.currentTarget)}/>Viewed</label><Button size="icon-sm" variant="ghost" aria-label="Previous file" disabled={selectedIndex<=0||!!review.editor} onclick={()=>moveFile(-1)}><ChevronLeftIcon/></Button><Button size="icon-sm" variant="ghost" aria-label="Next file" disabled={selectedIndex>=rows.length-1||!!review.editor} onclick={()=>moveFile(1)}><ChevronRightIcon/></Button></div></div>{/if}
@@ -300,16 +316,17 @@
    {#if chatButton}{@render chatButton()}{/if}
    {#if review.meaningful}<Button size="sm" disabled={!review.canSend} onclick={()=>void send()}>{review.busy?'Sending…':'Send review'}</Button>{/if}
   </footer>{:else}<footer class="verdict-bar"><div class="review-status" role="status">{review.status||(!review.loaded?'Reading review…':review.saving?'Saving draft…':review.meaningful&&review.stored?'Draft saved':review.meaningful?'Unsaved draft':'Review the code at these versions')}</div><Button variant="outline" size="sm" aria-expanded={review.trayOpen} disabled={!review.loaded} onclick={()=>{if(dock)dock.open('review');else review.trayOpen=!review.trayOpen;}}>Review · {review.comments.length}</Button><Button variant="outline" size="sm" class="request-verdict" aria-pressed={review.verdict==='request-changes'} disabled={!review.loaded||!listing||!!listProblem||review.busy} onclick={()=>review.chooseVerdict('request-changes')}>Request changes</Button><Button variant="outline" size="sm" class="approve-verdict" aria-pressed={review.verdict==='approve'} disabled={!review.loaded||!listing||!!listProblem||review.busy} onclick={()=>review.chooseVerdict('approve')}>Approve</Button></footer>{/if}
- </section>
+ </section>{/if}
 
 <style>
+ .rail-only-changes{height:100%;overflow:auto;background:var(--chat-surface);min-width:0}.rail-only-changes header{display:flex;align-items:center;gap:4px;padding:8px;font-size:12px;border-bottom:1px solid var(--chat-border)}.rail-only-changes header strong{flex:1}
 .review-header{flex:none;background:var(--chat-surface);border-bottom:1px solid var(--chat-border);padding:max(5px,env(safe-area-inset-top)) 12px 7px;display:grid;gap:6px}
  .topline,.title-row,.tools-row,.title{display:flex;align-items:center;gap:8px;min-width:0}
  .topline{gap:6px}
  .spacer{flex:1}
  .code-tabs,.mode-picker{display:flex;align-items:center;gap:3px;background:var(--chat-surface-2);border:1px solid var(--chat-border);border-radius:8px;padding:2px}
- .code-tabs button,.code-tabs span{padding:5px 9px;font-size:12px;font-weight:600}
- .code-tabs span,.mode-picker :global(button[aria-pressed='true']){background:var(--chat-bg);border-radius:6px;box-shadow:inset 0 0 0 1px var(--chat-border)}
+ .code-tabs button{padding:5px 9px;font-size:12px;font-weight:600}
+ .code-tabs button[aria-current],.mode-picker :global(button[aria-pressed='true']){background:var(--chat-bg);border-radius:6px;box-shadow:inset 0 0 0 1px var(--chat-border)}
  .code-tabs button{color:var(--chat-fg-muted)}
  .title-block{min-width:0;flex:1}
  .title-block p,.file-header p{font-size:12px;color:var(--chat-fg-muted);margin-top:3px}

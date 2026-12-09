@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { withoutCodeRoute } from '#lib/code/code-tab-route.js';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import type { BackendConnection } from '#lib/harness.svelte.js';
@@ -14,7 +15,7 @@
 	let error = $state('');
 	let opening = 0;
 	async function open(ref: string) {
-		if (backend.features?.includes('pull-diffs')) { const url=new URL(page.url.href); url.searchParams.set('pullReview',ref); void goto(url.pathname+url.search+url.hash,{reset:false,persistState:true,state:page.state}); return; }
+		if (backend.features?.includes('pull-diffs')) { const url=withoutCodeRoute(new URL(page.url.href)); url.searchParams.set('pullReview',ref); void goto(url.pathname+url.search+url.hash,{reset:false,persistState:true,state:page.state}); return; }
 		const request = ++opening;
 		error = ''; selected = undefined; details = undefined;
 		const matches = rows.filter(row => row.url.toLowerCase() === ref.toLowerCase() || `#${row.number}` === ref || `${row.repo.split('/')[1]}#${row.number}` === ref);
