@@ -31,6 +31,7 @@ internal fun ProjectSkillsSection(backend: BackendSession, projectId: String, sn
     }
     LaunchedEffect(state.error) { state.error?.let { snackbar.showSnackbar("Skills: $it") } }
     SettingsSectionPage("Skills", "What this project's agents know how to do.", SettingsIcon.Folder) {
+        if (connection.supports("skills-marketplace")) MarketplaceSettings(backend, projectId, connection.status == ConnectionStatus.Ready)
         if (!state.loaded) {
             if (state.error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             else TextButton(onClick = choices::refresh) { Text("Retry loading skills") }
@@ -57,12 +58,13 @@ internal fun ProjectSkillsSection(backend: BackendSession, projectId: String, sn
                                     Text(skill.description, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                         style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
                                     Text(projectSkillSourceLabel(skill), style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle)
-                                    if (!skill.decided) StatusChip("New", ChipTone.Info, dot = false)
+                                    if (!skill.decided && skill.marketplace?.removed != true) StatusChip("New", ChipTone.Info, dot = false)
                                     if (projectSkillSomeRoles(skill)) Text("Some roles", style = MaterialTheme.typography.labelSmall)
+                                    if (skill.marketplace?.removed == true) Text("Removed upstream · choice retained", style = MaterialTheme.typography.labelSmall)
                                     projectSkillHiddenNote(skill)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted) }
                                 }
                                 Switch(checked = projectSkillOffered(skill), onCheckedChange = { choices.setOffered(skill.name, it) },
-                                    enabled = connection.status == ConnectionStatus.Ready,
+                                    enabled = connection.status == ConnectionStatus.Ready && skill.marketplace?.removed != true,
                                     modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics {
                                         contentDescription = "Offer ${skill.name} to this project's agents"
                                     })

@@ -1904,7 +1904,7 @@ scroll region, the form column and the inputs may shrink below their content (`m
 the dialog scrolls sideways. Only the shared primary submit keeps the primary emphasis; Cancel and Back are ghost
 buttons. The server details view keeps the ordinary page scroll for its tool list.
 
-Android Project settings → Skills sits beside MCP and requires `project-skills`.
+Android Project settings → Skills sits beside MCP and requires `project-skills`. With `skills-marketplace`, it also exposes marketplace attach/detach, GitHub registration, sync and pinning, plus a scrollable review dialog for the exact candidate. Synced skill labels identify their marketplace, plugin, version, removal and replaced local copy.
 It shows found/offered counts, All/Offered/Off/New filters, project/built-in/global
 source groups, New decisions and shadowed-folder notes. Read-only details show
 the winning SKILL.md path and hidden paths. A switch is on for any non-empty

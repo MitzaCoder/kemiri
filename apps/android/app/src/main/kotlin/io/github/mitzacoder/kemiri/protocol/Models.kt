@@ -245,6 +245,60 @@ data class AnswersChangedEvent(
 ) : ProtocolEvent
 
 @Serializable
+data class MarketplaceSkill(
+    val `marketplace`: String,
+    val `plugin`: String,
+    val `version`: String,
+    val `commit`: String,
+    val `removed`: Boolean,
+    val `replacedLocal`: Boolean
+)
+
+@Serializable
+data class MarketplaceRegistration(
+    val `id`: String,
+    val `repository`: String,
+    val `ref`: String,
+    val `attached`: Boolean,
+    val `projects`: List<String>,
+    val `name`: String? = null,
+    val `owner`: String? = null,
+    val `approvedCommit`: String? = null,
+    val `candidateCommit`: String? = null,
+    val `candidateId`: String? = null,
+    val `changes`: List<MarketplaceFileChange>,
+    val `notices`: List<String>,
+    val `checkedAt`: Double? = null,
+    val `error`: String? = null
+)
+
+@Serializable
+data class MarketplaceFileChange(
+    val `path`: String,
+    val `before`: String? = null,
+    val `after`: String? = null
+)
+
+@Serializable
+data class SkillsMarketplaceRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "skills.marketplace",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `action`: String,
+    val `marketplaceId`: String? = null,
+    val `repository`: String? = null,
+    val `ref`: String? = null,
+    val `candidateId`: String? = null
+)
+
+@Serializable
+data class SkillsMarketplaceResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "skills.marketplace",
+    val `id`: String,
+    val `marketplaces`: List<MarketplaceRegistration>
+)
+
+@Serializable
 data class ProjectSkill(
     val `name`: String,
     val `description`: String,
@@ -253,7 +307,8 @@ data class ProjectSkill(
     val `source`: String,
     val `hides`: List<String>,
     val `roles`: List<String>,
-    val `decided`: Boolean
+    val `decided`: Boolean,
+    val `marketplace`: MarketplaceSkill? = null
 )
 
 @Serializable

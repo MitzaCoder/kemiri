@@ -36,6 +36,10 @@ suspend fun HarnessClient.request(value: AnswersTurnIntoTaskRequest, explicitNul
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(AnswersTurnIntoTaskRequest.serializer(), value).jsonObject, explicitNulls), AnswersTurnIntoTaskResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: SkillsMarketplaceRequest, explicitNulls: Set<String> = emptySet()): SkillsMarketplaceResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(SkillsMarketplaceRequest.serializer(), value).jsonObject, explicitNulls), SkillsMarketplaceResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: UserSettingsGetRequest, explicitNulls: Set<String> = emptySet()): UserSettingsGetResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(UserSettingsGetRequest.serializer(), value).jsonObject, explicitNulls), UserSettingsGetResponse.serializer()
 )
