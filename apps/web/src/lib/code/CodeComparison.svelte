@@ -3,6 +3,8 @@
 	import type { CodeViewAction } from './phone-code-actions.js';
 	import { openSearchPanel } from '@codemirror/search';
 	import { untrack } from 'svelte';
+	import { useCodeResume, initialResume } from './code-resume-context.js';
+	import { resumeEditor } from './code-resume-editor.js';
 	import { citationHref } from './code-citation.js';
 	import { codeSelectionMenu } from './code-selection-menu.js';
 	import { commentOnCode, commentOnVisibleCode, drawLineReview, lineReviewExtensions, reviewLineNumbers, type LineReviewTarget } from './line-review-editor.js';
@@ -38,7 +40,9 @@
 	let editor = $state.raw<EditorView>();
 	let beforeEditor = $state.raw<EditorView>();
 	const phone = new MediaQuery('(max-width: 640px)');
-	let wrap = $state(true);
+	const resume = useCodeResume();
+	let wrap = $state(initialResume(resume,'wrap',true));
+	$effect(()=>{if(phoneHeader) resume?.set('wrap',wrap);});
 	const wrapExtension = new Compartment();
 	let precise = $state(true);
 	let count = $state(0);
@@ -84,12 +88,13 @@
         if (!parent) return;
 		let disposed = false;
 		let destroy: (() => void) | undefined;
+		let stopResume: (() => void)[] = []; 
 		navigation = '';
 		ready = false;
 		failed = false;
 		void loadCodeLanguage(language).then(extension => {
 			if (disposed) return;
-			const extensions = (label: string, side: 'before' | 'after') => readonlyCodeExtensions(label, extension, [wrapExtension.of(untrack(() => !phoneHeader || !phone.current || wrap) ? EditorView.lineWrapping : []), accessibleCollapse, linkedExtension.of([]), EditorView.domEventHandlers({ focus: () => { lastSide = side; } }),
+			const extensions = (label: string, side: 'before' | 'after') => readonlyCodeExtensions(label, extension, [wrapExtension.of(untrack(() => wrap) ? EditorView.lineWrapping : []), accessibleCollapse, linkedExtension.of([]), EditorView.domEventHandlers({ focus: () => { lastSide = side; } }),
 				...(selectionMenu && !target?.disabledSides?.includes(side) ? [codeSelectionMenu({
                     ask: view => askSelection(view, side),
                     comment: view => { if (lineReview) commentOnCode(view, lineReview, side); },
@@ -113,6 +118,10 @@
 				editor = view;
 				destroy = () => view.destroy();
 			}
+			if (phoneHeader) {
+				stopResume.push(resumeEditor(resume,path,editor,'after',showSplit ? parent : editor.scrollDOM,target?.sideHashes?.after));
+				if (beforeEditor) stopResume.push(resumeEditor(resume,path,beforeEditor,'before',parent,target?.sideHashes?.before));
+			}
 			const chunks = getChunks(editor.state)?.chunks ?? [];
 			if (target) {
 				target.session.reconcile(target.source, path, 'before', target.disabledSides?.includes('before') ? undefined : Text.of(oldText.split(/\r\n?|\n/)), target.previousPath, target.sideHashes?.before);
@@ -123,7 +132,7 @@
 			precise = chunks.every(chunk => chunk.precise);
 			ready = true;
 		}).catch(() => { if (!disposed) failed = true; });
-		return () => { disposed = true; destroy?.(); editor = undefined; beforeEditor = undefined; };
+		return () => { disposed = true; stopResume.forEach(stop=>stop()); destroy?.(); editor = undefined; beforeEditor = undefined; };
 	});
 
 	$effect(() => {
@@ -178,7 +187,7 @@
   const range = selectedRange(view);
   chips?.ask([codeRangeChip(view.state.doc,path,chipSource,side,range.start,range.end,lineReview?.sideHashes?.[side])]);
  }
- let lastSide = $state<'before'|'after'>('after');
+ let lastSide = $state<'before'|'after'>(initialResume(resume,'tab-set',undefined) && resume?.activeTab()?.side === 'before' ? 'before' : 'after');
  function activeEditor() { return lastSide === 'before' ? beforeEditor ?? editor : editor; }
  function ask() { const view = activeEditor(); if (view) askSelection(view, view === beforeEditor ? 'before' : 'after'); }
  function copyLink(view = activeEditor(), side: 'before' | 'after' = view === beforeEditor ? 'before' : 'after') {
@@ -206,7 +215,7 @@
 		if (view && lineReview) commentOnVisibleCode(view, lineReview, old && beforeEditor ? 'before' : 'after');
 	}
 	$effect(() => {
-		const wrapping = !phoneHeader || !phone.current || wrap;
+		const wrapping = wrap;
 		for (const view of [editor, beforeEditor]) view?.dispatch({ effects: wrapExtension.reconfigure(wrapping ? EditorView.lineWrapping : []) });
 	});
 	$effect(() => {
@@ -248,6 +257,7 @@
 			<Button size="sm" variant="ghost" aria-pressed={!split} onclick={() => preferSplit = false}>Unified</Button>
 			<Button size="sm" variant="ghost" aria-pressed={split} onclick={() => preferSplit = true}>Split</Button>
 		{/if}
+		<Button size="sm" variant="ghost" aria-pressed={wrap} onclick={()=>wrap=!wrap}>Wrap</Button>
 		{#if lineReview}<Button size="sm" variant="ghost" disabled={!ready} title="Comment on selected or first visible lines (Alt+C)" aria-keyshortcuts="Alt+C" onclick={() => {
 			const old = beforeEditor?.hasFocus || lineReview?.disabledSides?.includes('after');
 			const view = old ? beforeEditor ?? editor : editor;

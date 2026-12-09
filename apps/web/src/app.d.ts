@@ -9,6 +9,7 @@ declare global {
 			changesFrom?: string;
 			filesFrom?: string;
 			searchFiles?: boolean;
+			resumeCode?: boolean;
 			taskTrail?: import('./lib/task-navigation.js').TaskVisit[];
 			navigation?: import('./lib/settings-navigation.js').NavigationEntry;
 			usage?: boolean;

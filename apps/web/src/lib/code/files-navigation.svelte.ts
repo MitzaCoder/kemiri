@@ -20,7 +20,7 @@ export function provideFilesNavigation(available: () => boolean, root: () => Cod
 			const from = withFile(page.url);
 			const openFile = fileFromUrl(page.url);
 			return goto(withFile(page.url, { root: checkoutRoot ?? openFile?.root ?? root(), path, line, endLine, commit }), { replace: !!openFile, reset: false, persistState: true,
-				state: { ...page.state, filesFrom: openFile ? page.state.filesFrom : from, searchFiles: search } });
+				state: { ...page.state, filesFrom: openFile ? page.state.filesFrom : from, searchFiles: search, resumeCode: false } });
 		},
 	};
 	setContext(context, navigation);
@@ -29,7 +29,7 @@ export function provideFilesNavigation(available: () => boolean, root: () => Cod
 export type FilesNavigation = ReturnType<typeof provideFilesNavigation>;
 export const useFilesNavigation = () => getContext<FilesNavigation | undefined>(context);
 export function selectFileLocation(file: FileLocation): Promise<void> {
-	return goto(withFile(page.url, file), { replace: !!fileFromUrl(page.url), reset: false, persistState: true, state: page.state });
+	return goto(withFile(page.url, file), { replace: !!fileFromUrl(page.url), reset: false, persistState: true, state: { ...page.state, resumeCode: false } });
 }
 export function closeFiles(): void {
 	const back = withFile(page.url);

@@ -33,6 +33,7 @@
 	import FolderIcon from '@lucide/svelte/icons/folder';
 	import FilesHost from './files/FilesHost.svelte';
 	import { provideFilesNavigation } from '#lib/code/files-navigation.svelte.js';
+	import { provideCodeResume } from '#lib/code/code-resume-context.js';
 	import ChangesHost from './changes/ChangesHost.svelte';
 	import { openWorkingChanges } from '#lib/code/working-changes-navigation.js';
 	import { withChanges, withChangesStart } from '#lib/code/project-changes.js';
@@ -165,6 +166,14 @@
 
 	const project = $derived(backend.projects.find((entry) => entry.id === projectId));
 	setContext(PROJECT_WORKER_MODELS, () => project?.workerModels);
+	const codeResume = untrack(() => provideCodeResume(backend.id, projectId, threadId));
+	function reopenCode(tab?: 'files' | 'changes') {
+		const href = codeResume?.href(new URL(page.url.href), tab);
+		if (!href) return false;
+		const from = page.url.pathname + page.url.search + page.url.hash;
+		void goto(href, { reset: false, persistState: true, state: { ...page.state, filesFrom: from, changesFrom: from, searchFiles: false, resumeCode: true } });
+		return true;
+	}
 	const filesNavigation = provideFilesNavigation(() => shown && backend.features?.includes('project-files') === true,
 		() => threadId ? { kind: 'thread', threadId } : PROJECT_ROOT, () => threadId ? undefined : project?.path);
 
@@ -504,6 +513,7 @@
 
 	// One chat column stays mounted. Code changes its layout, never its draft or subscriptions.
 	const inCode = $derived(shown && codeViewOpen(page.url, backend.features));
+	$effect(() => { if (inCode) codeResume?.recordRoute(new URL(page.url.href)); });
 	const codeTask = $derived(inCode ? codeTaskId(page.url) : undefined);
 	const codeTaskOwnedHere = $derived(!!codeTask && board?.tasks.some(task => task.id === codeTask && taskCoordinator(task) === (threadId ?? 'main')) === true);
 	const phoneDock = new MediaQuery('(max-width: 640px)');
@@ -523,12 +533,12 @@
  const privatePull = $derived(inCode && pullReviewOpen && backend.supports('pull-review-notes'));
  const readerSelected = $derived(privatePull && !coordinatorSelected);
  const pullRef = $derived(page.url.searchParams.get('pullReview') ?? page.url.searchParams.get('pull'));
- $effect(() => { pullRef; coordinatorSelected = false; dockTab = 'chat'; });
+ $effect(() => { pullRef; coordinatorSelected = false; });
  function selectDockTab(tab: DockTab) { dockTab = tab; if (!dockOpen) setDockOpen(true); }
  let taskTimeline = $state.raw<BoardTimelineEntry[]>([]);
  let taskTimelineError = $state('');
  $effect(() => { const taskId = codeTask; if (!taskId || timelinePanel) return; let disposed = false; taskTimeline = []; taskTimelineError = ''; void backend.client.readTaskTimeline(projectId, taskId).then(result => {if(!disposed)taskTimeline=result.entries;},()=>{if(!disposed)taskTimelineError='Could not read the task timeline.';}); return () => {disposed=true;}; });
- $effect(() => { if(dockTab==='timeline'&&!timelinePanel&&!codeTask) dockTab='chat'; });
+ $effect(() => { if(inCode&&dockTab==='timeline'&&!timelinePanel&&!codeTask) dockTab='chat'; });
  provideCodeDock({register(tab, body) {
   if (tab === 'review') reviewPanel = body; else timelinePanel = body;
   return () => { if (tab === 'review' && reviewPanel === body) reviewPanel = undefined; if (tab === 'timeline' && timelinePanel === body) timelinePanel = undefined; };
@@ -546,17 +556,15 @@
  const dockStatus = $derived(codeChatStatus({ needsYou: dockNeedsYou, error: !!(sendError || live?.runFailure || backend.lastError), busy, tool: runningToolLabel, reply: replyText, unread: !!latestReply && latestSeenReply !== latestReply.key }));
 	$effect(() => {
 		if (!inCode) return;
-		// Opening a phone view always starts at peek. Desktop remembers its last choice.
 		untrack(() => {
-			sheetHeight = 'peek';
-			try {
-				const saved = localStorage.getItem('kemiri.code-chat-open');
-				desktopDockOpen = saved === null ? window.innerWidth >= 1280 : saved === 'true';
-				const width = Number(localStorage.getItem('kemiri.code-chat-width'));
-				if (width > 0) preferredDockWidth = width;
-			} catch { desktopDockOpen = window.innerWidth >= 1280; }
+			const saved = codeResume?.get<{ open: boolean; width: number; tab: DockTab; height: typeof sheetHeight }>('dock');
+			sheetHeight = saved?.height ?? 'peek';
+			desktopDockOpen = saved?.open ?? window.innerWidth >= 1280;
+			preferredDockWidth = saved && saved.width > 0 ? saved.width : 380;
+			dockTab = saved?.tab ?? 'chat';
 		});
 	});
+	$effect(() => { if (inCode) codeResume?.set('dock', {open: desktopDockOpen, width: preferredDockWidth, tab: dockTab, height: sheetHeight}); });
 	$effect(() => {
 		if (shown && (!inCode || dockOpen && dockTab === 'chat' && !readerSelected) && latestReply) latestSeenReply = latestReply.key;
 	});
@@ -569,7 +577,6 @@
 		if (phoneDock.current) sheetHeight = open ? 'half' : 'peek';
 		else {
 			desktopDockOpen = open;
-			try { localStorage.setItem('kemiri.code-chat-open', String(open)); } catch { /* optional storage */ }
 		}
 		if (!open) returnToCode();
 	}
@@ -592,7 +599,6 @@
 	let dragStart: { x: number; width: number } | undefined;
 	function resizeDock(value: number) {
 		preferredDockWidth = dockWidth(value, availableDockWidth);
-		try { localStorage.setItem('kemiri.code-chat-width', String(preferredDockWidth)); } catch { /* optional storage */ }
 	}
 	let swipeStart: number | undefined;
 	let swiped = false;
@@ -692,15 +698,15 @@
 		const actions: HeaderAction[] = [];
 		if (filesNavigation.available()) actions.push({
 			id: 'files', kind: 'navigation', name: 'Files', label: 'Files', icon: FolderIcon,
-			onclick: () => { headerMenuOpen = false; void filesNavigation.open(); }
+			onclick: () => { headerMenuOpen = false; if (!reopenCode()) void filesNavigation.open(); }
 		});
 		if (backend.supports('task-change-sets') && backend.supports('task-code-review') && backend.supports('task-review-files') && project) actions.push({
 			id: 'task-changes', kind: 'navigation', name: 'Changes', label: 'Changes', icon: GitCompareArrowsIcon,
-			onclick: () => { headerMenuOpen = false; void goto(withChangesStart(page.url), { reset: false, persistState: true, state: { ...page.state, changesFrom: withChanges(page.url) } }); }
+			onclick: () => { headerMenuOpen = false; if (!reopenCode('changes')) void goto(withChangesStart(page.url), { reset: false, persistState: true, state: { ...page.state, changesFrom: withChanges(page.url) } }); }
 		});
 		else if (backend.supports('project-changes-working') && (threadId ? thread && !thread.archived : project)) actions.push({
 			id: 'working-changes', kind: 'navigation', name: 'Changes', label: 'Changes', icon: GitCompareArrowsIcon,
-			onclick: () => { headerMenuOpen = false; void openWorkingChanges(threadId ? { kind: 'thread', threadId } : PROJECT_ROOT); }
+			onclick: () => { headerMenuOpen = false; if (!reopenCode('changes')) void openWorkingChanges(threadId ? { kind: 'thread', threadId } : PROJECT_ROOT); }
 		});
 		if (project && backend.supports('terminal')) actions.push({
 			id: 'terminal', kind: 'navigation', name: 'Terminal', title: 'A terminal on this backend, in the project folder',

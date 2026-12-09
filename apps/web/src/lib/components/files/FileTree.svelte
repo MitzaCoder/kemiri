@@ -3,10 +3,10 @@
 	import File from '@lucide/svelte/icons/file';
 	import Link from '@lucide/svelte/icons/link';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { scrollTreeRowIntoView, type FileTreeRow } from '#lib/code/files-view.js';
-	let { changedPaths = new Set<string>(), changedFolders = new Set<string>(), rows, expanded, selected, phone, revealPath, onactivate, oncollapse }: {
-		changedPaths?: ReadonlySet<string>; changedFolders?: ReadonlySet<string>; rows: FileTreeRow[]; expanded: ReadonlySet<string>; selected: string; phone: boolean; revealPath?: string;
+	let { changedPaths = new Set<string>(), changedFolders = new Set<string>(), rows, expanded, selected, phone, revealPath, preserveInitialScroll = false, onactivate, oncollapse }: {
+		changedPaths?: ReadonlySet<string>; changedFolders?: ReadonlySet<string>; rows: FileTreeRow[]; expanded: ReadonlySet<string>; selected: string; phone: boolean; revealPath?: string; preserveInitialScroll?: boolean;
 		onactivate: (row: FileTreeRow) => void; oncollapse: (row: FileTreeRow) => void;
 	} = $props();
 	let activePath = $state<string>();
@@ -14,8 +14,8 @@
 	const activeIndex = $derived(Math.max(0, rows.findIndex(row => row.path === (activePath ?? selected))));
 	const treeId = $props.id();
 	let lastRevealed: string | undefined;
-	let lastSelection = '';
-	let scrolledSelection = false;
+	let lastSelection = untrack(() => preserveInitialScroll ? selected : '');
+	let scrolledSelection = untrack(() => preserveInitialScroll);
 	$effect(() => {
 		const path = selected;
 		if (lastSelection !== path) {

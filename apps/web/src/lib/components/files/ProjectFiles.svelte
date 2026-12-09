@@ -4,6 +4,7 @@
 	import { loadCodeComparison, loadEditableCode } from '#lib/code/load-viewer.js';
 	import { beginFileSave, canEditFile, changeFileEdit, finishFileSave, guardFileNavigation, hasUnfinishedFileEdit, openFileEdit, useDiskVersion, type FileEdit } from '#lib/code/file-edit.js';
 	import { untrack } from 'svelte';
+	import { useCodeResume, initialResume, resumeScroll } from '#lib/code/code-resume-context.js';
 	import Search from '@lucide/svelte/icons/search';
 	import { folderAncestors, captureQuickOpen, loadRecentFiles, recentFilesKey, rememberRecentFile, saveRecentFiles } from '#lib/code/quick-open.js';
 	import { codeLinkSuffixMatches } from '#lib/code/link-fallback.js';
@@ -33,9 +34,10 @@
 	import { tourNeighbor, type TourPosition, type TourComparison } from '#lib/code/code-tour.js';
 	import type { CodeTour } from '@kemiri/protocol';
 
-	let { tour, tourComparison, tourPosition, onTourStep, file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {}, sourceFactsSupported = false, sourceTasks = [], oncleanup, rememberedExpanded, onExpansionChange }: {
+	let { tour, tourComparison, tourPosition, onTourStep, file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {}, sourceFactsSupported = false, sourceTasks = [], oncleanup, rememberedExpanded, onExpansionChange, fallbackNote, onMissing }: {
 		tour?: CodeTour; tourComparison?: TourComparison; tourPosition?: TourPosition; onTourStep?: (id: string) => void;
 		rememberedExpanded?: ReadonlySet<string>; onExpansionChange?: (folders: ReadonlySet<string>) => void;
+		fallbackNote?: string; onMissing?: () => void;
 		quickOpenEnabled?: boolean; sourcesEnabled?: boolean; sourceFactsSupported?: boolean; sourceTasks?: readonly SourceTask[]; oncleanup?: () => void; source?: CodeSource; catalog?: CodeSourcesListResponse; sourceLoading?: boolean; sourceError?: string; refreshSources?: () => void; onSource?: (source: CodeSource, root?: CodeRoot) => void;
 		file: FileLocation; client: HarnessClient; backendId: string; projectId: string; projectName: string; roots: RootChoice[];
 		taskId?: string; threadId?: string; changesHref?: string; autofocusSearch?: boolean; onselect: (file: FileLocation) => void;
@@ -51,13 +53,20 @@
 	const recentKey = untrack(() => recentFilesKey(backendId, projectId, file.root));
 	let recentPaths = $state.raw(loadRecentFiles(recentKey));
 	let closeButton = $state<HTMLButtonElement | null>(null);
-	let showHidden = $state(false);
-	let expanded = $state.raw(new Set<string>(untrack(() => rememberedExpanded)));
+	const resume = useCodeResume();
+	const treeSlot = untrack(() => `files-tree:${codeRootKey(file.root)}`);
+	const savedTree = initialResume<{expanded:string[]; directory:string; path:string} | undefined>(resume, treeSlot, undefined);
+	const scrollRail = resumeScroll(resume, `${treeSlot}:scroll`);
+	let showHidden = $state(initialResume(resume, 'show-hidden', false));
+	let expanded = $state.raw(new Set<string>(Array.isArray(savedTree?.expanded) ? savedTree.expanded : untrack(() => rememberedExpanded)));
 	$effect(() => { onExpansionChange?.(expanded); });
 	let listings = $state.raw(new Map<string, FileListing>());
 	let folderProblems = $state.raw(new Set<string>());
 	const requests = new Map<string, Promise<void>>();
-	let directory = $state(untrack(() => parentFolder(file.path)));
+	let firstReveal = true;
+	let expandedForPath = $state(savedTree?.path ?? '');
+	let directory = $state(untrack(() => file.path ? parentFolder(file.path) : savedTree?.directory ?? ''));
+	$effect(() => { resume?.set('show-hidden', showHidden); resume?.set(treeSlot, {expanded:[...expanded].slice(-200), directory, path:expandedForPath}); });
 	let revealedPath = $state<string>();
 	let result = $state.raw<ReadFile>();
 	let resultPath = $state<string>();
@@ -147,17 +156,20 @@
 		const request = client.listFiles(projectId, requestedRoot, path, hidden).then(listing => {
 			listings = new Map(listings).set(key, listing);
 			if (folderProblems.has(key)) { const next = new Set(folderProblems); next.delete(key); folderProblems = next; }
-		}, () => { folderProblems = new Set([...folderProblems, key]); }).finally(() => requests.delete(key));
+		}, error => { folderProblems = new Set([...folderProblems, key]); if (!path && error instanceof ClientError && error.code === 'not_found') onMissing?.(); }).finally(() => requests.delete(key));
 		requests.set(key, request);
 		return request;
 	}
 	$effect(() => {
 		const path = filePath;
 		rootKey; showHidden;
-		if (!path || phone.current) return;
+		const restoring = firstReveal && savedTree?.path === path;
+		firstReveal = false;
+		if (!path || phone.current || restoring) return;
 		const reveal = new AbortController();
 		untrack(() => void revealFileAncestors(path, list, reveal.signal, folders => {
 			expanded = new Set([...expanded, ...folders]);
+			expandedForPath = path;
 		}));
 		return () => reveal.abort();
 	});
@@ -192,6 +204,7 @@
 			}
 			if (!stopped) {
 				missingFile = error instanceof ClientError && error.code === 'not_found';
+				if (missingFile) onMissing?.();
 				readError = error instanceof Error ? error.message : 'Could not open this file.';
 			}
 		});
@@ -322,6 +335,7 @@
 			<nav aria-label="Code view" class="tabs">{#if changesHref}<a href={changesHref}>Changes</a>{/if}<span aria-current={tour ? undefined : "page"}>Files</span>{#if tour}<span aria-current="page">Tours</span>{/if}</nav>
 			<h2 class="min-w-0 flex-1 truncate text-sm font-semibold">{projectName}</h2>
 		</header>{/if}
+		{#if fallbackNote}<p class="listing-note" role="status">{fallbackNote}</p>{/if}
 		<CodeSourcePicker compact={phone.current} bind:open={detailsOpen} details={locationDetails} {root} {source} {catalog} loading={sourceLoading} problem={sourceError} refresh={refreshSources} {client} {projectId} {backendId} onpick={onSource} {onworking} {oncleanup} factsSupported={sourceFactsSupported} tasks={sourceTasks} canResolve={sourcesEnabled} />
         {#if phone.current && source?.distance && root.kind !== 'revision'}
             <div class="phone-source-comparison">{sourceSummary.sentence}{#if sourceSummary.olderCodeHint}<span>{sourceSummary.olderCodeHint}</span>{/if}</div>
@@ -329,7 +343,7 @@
 		<p class="sr-only">Browse this checkout without changing it. Control or Command P finds a file.</p>
 		<div class="files-body">
 			{#if tour && tourPosition && onTourStep && phone.current}<aside class="tour-rail"><TourSteps {tour} position={tourPosition} onstep={onTourStep} comparison={tourComparison} /></aside>{/if}
-			{#if !phone.current || (!file.path && !tour)}<aside class:reading={!!file.path && phone.current} class="file-rail" aria-label="Browse checkout">
+			{#if !phone.current || (!file.path && !tour)}<aside class:reading={!!file.path && phone.current} class="file-rail" aria-label="Browse checkout" use:scrollRail>
 				{#if tour && tourPosition && onTourStep}<TourSteps {tour} position={tourPosition} onstep={onTourStep} comparison={tourComparison} />{/if}
 				{#if !phone.current}<div class="rail-controls">
 					<Button bind:ref={searchButton} variant="outline" class="w-full justify-start gap-2" aria-label="Go to file" aria-haspopup="dialog" aria-keyshortcuts="Control+P Meta+P" onclick={showSearch}><Search size={16} />Go to file <kbd class="ml-auto text-xs text-muted-foreground">Ctrl P</kbd></Button>
@@ -343,7 +357,7 @@
 					{#if truncated}<p class="listing-note" role="status">Only the first 1,000 entries per folder are shown.</p>{/if}
 					{#if marksIncomplete}<p class="listing-note">Some changed-here marks are unavailable.</p>{/if}
 					{#if treeNote}<p class="listing-note" role="status">{treeNote}</p>{/if}
-					<FileTree revealPath={revealedFolder} {changedPaths} {changedFolders} {rows} {expanded} selected={missingFile ? '' : file.path} phone={phone.current} onactivate={activate} oncollapse={collapse} />
+					<FileTree preserveInitialScroll={savedTree?.path === file.path && !!resume?.get(`${treeSlot}:scroll`)} revealPath={revealedFolder} {changedPaths} {changedFolders} {rows} {expanded} selected={missingFile ? '' : file.path} phone={phone.current} onactivate={activate} oncollapse={collapse} />
 				{/if}
 			</aside>{/if}
 			{#if file.path || tour}

@@ -142,6 +142,12 @@
 		moveReviewToDraft(localStorage, window, draftKey(backend.id, projectId), CLEANUP_SOURCE_DRAFT);
 		void goto(projectHref(backend.id, projectId), { reset: false });
 	}
+	let fallbackNote = $state('');
+	function missingResumeLocation() {
+		if (!page.state.resumeCode || !file || tour || (!file.path && file.root.kind === 'project')) return;
+		fallbackNote = 'The last opened file or source is no longer available. Showing the project folder.';
+		void selectFileLocation({root:{kind:'project'},path:''});
+	}
 	function pickSource(row: CodeSource, version?: CodeRoot) {
 		selectedSource = row;
 		const root = version ?? row.root;
@@ -190,7 +196,7 @@
 	{#await import('./ProjectFiles.svelte') then {default: ProjectFiles}}
 		{#key fileSourceKey}
 			{@const sourceKey = fileSourceKey}
-			<ProjectFiles rememberedExpanded={expandedBySource.get(sourceKey)} onExpansionChange={folders => expandedBySource.set(sourceKey, folders)} {tour} {tourComparison} tourPosition={position} onTourStep={pickStep} {file} client={backend.client} backendId={backend.id} {projectId} {projectName} {roots} {taskId} {threadId} writesEnabled={writesEnabled && !tour} ontellagent={tellAgent}
+			<ProjectFiles {fallbackNote} onMissing={missingResumeLocation} rememberedExpanded={expandedBySource.get(sourceKey)} onExpansionChange={folders => expandedBySource.set(sourceKey, folders)} {tour} {tourComparison} tourPosition={position} onTourStep={pickStep} {file} client={backend.client} backendId={backend.id} {projectId} {projectName} {roots} {taskId} {threadId} writesEnabled={writesEnabled && !tour} ontellagent={tellAgent}
 				{changesHref} quickOpenEnabled={backend.features?.includes('files-quick-open') === true} {sourcesEnabled} {sourceFactsSupported} sourceTasks={tasks} catalog={sourceCatalog} {source} {sourceLoading} {sourceError} {refreshSources} onSource={pickSource} onworking={backend.features?.includes('project-changes-working') && workingRoot && workingRoot.kind !== 'revision' && (workingRoot.kind !== 'project' || repository !== false) ? () => void openWorkingChanges(workingRoot!) : undefined} oncleanup={backend.supports('conversation') ? cleanupSources : undefined} autofocusSearch={page.state.searchFiles === true} onselect={file => void selectFileLocation(file)} onclose={closeFiles} onquote={quote} />
 		{/key}
 	{:catch}<div class="fixed inset-x-0 top-0 z-[60] bg-(--chat-surface) p-3" role="alert">Could not load Files. <button class="underline" onclick={closeFiles}>Close</button></div>{/await}

@@ -2,7 +2,7 @@ import type { HarnessClient } from '@kemiri/client';
 import type { BoardFeedback, ReviewedChangeVersion, TaskCodeReviewDraft, TaskCodeReviewScope, TaskCodeReviewVerdict, TaskCodeViewedMark } from '@kemiri/protocol';
 import { CodeReviewSession } from './code-review-session.svelte.js';
 import { commentToDraft, draftToComments, reviewTargetId, reviewVersionKey } from './task-code-review.js';
-import type { CodeAnchor, CodeReviewSource } from './code-review.js';
+import { codeReviewKey, readCodeReview, writeCodeReview, type CodeAnchor, type CodeReviewSource } from './code-review.js';
 
 function draftKey(draft: TaskCodeReviewDraft | null): string {
  return JSON.stringify(draft, (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
@@ -24,6 +24,7 @@ export class TaskReviewSession extends CodeReviewSession {
  loadProblem = $state('');
  markProblem = $state('');
  private savedKey = 'null';
+ private readonly editorKey: string;
  private timer?: ReturnType<typeof setTimeout>;
  private saveInFlight?: Promise<boolean>;
  private readGeneration = 0;
@@ -34,6 +35,7 @@ export class TaskReviewSession extends CodeReviewSession {
  constructor(readonly scope: TaskCodeReviewScope, backendId: string, projectId: string, private readonly reviewClient: HarnessClient) {
   const id = reviewTargetId(scope);
   super({ kind: 'task', taskId: id }, backendId, projectId, reviewClient, id, undefined, false);
+  this.editorKey = codeReviewKey(backendId,projectId,this.source) + ':editor';
  }
  get meaningful() { return this.verdict !== 'comment' || !!this.overall.trim() || this.comments.length > 0; }
  get canSend() { return this.loaded && this.currentVersionsKnown && !this.editor && !this.busy && !this.earlierDraft && !this.conflict && this.meaningful; }
@@ -61,7 +63,7 @@ export class TaskReviewSession extends CodeReviewSession {
    this.reviews = data.reviews;
    this.viewed = data.viewed;
    if (!this.loaded || reloadDraft || (!this.saving && data.draftRevision > this.revision && !this.editor && draftKey(this.payload()) === this.savedKey)) {
-    this.editor = undefined;
+    this.editor = !this.loaded && !reloadDraft ? readCodeReview(localStorage,this.editorKey).editor : undefined;
     this.applyDraft(data.draft, data.draftRevision);
     this.problem = '';
    }
@@ -91,7 +93,9 @@ export class TaskReviewSession extends CodeReviewSession {
  override add() { super.add(); void this.flush(); }
  override remove(id: string) { super.remove(id); void this.flush(); }
  override persist(): void {
-  if (!this.loaded || this.stopped || this.busy || this.conflict) return;
+  if (!this.loaded || this.stopped) return;
+  writeCodeReview(localStorage,this.editorKey,{comments:[],overall:'',editor:this.editor});
+  if (this.busy || this.conflict) return;
   try {
    const changed = draftKey(this.payload()) !== this.savedKey;
    if (!changed) return;

@@ -5,6 +5,7 @@
  import { useCodeChips,hiddenCodePath } from "#lib/code/code-chips.js";
  import type { CodeContextAnchor } from "@kemiri/protocol";
 	import { onMount, untrack } from 'svelte';
+	import { useCodeResume, initialResume, resumeScroll } from '#lib/code/code-resume-context.js';
 	import { goto } from '$app/navigation';
 	import { projectHref, threadHref } from '#lib/backends.js';
 	import { CodeReviewSession, sameReviewSource } from '#lib/code/code-review-session.svelte.js';
@@ -44,6 +45,10 @@
 		chatDockOpen?: boolean;
 	} = $props();
 
+	const resume = useCodeResume();
+	const resumeSlot = untrack(() => `changes:${JSON.stringify(source)}`);
+	const remembered = initialResume<{query:string;hideViewed:boolean;width:number;collapsed:string[];split:boolean;mode:'all'|'since';commit?:string;path?:string} | undefined>(resume, resumeSlot, undefined);
+	const scrollRail = resumeScroll(resume, `${resumeSlot}:scroll`);
 	const working = $derived(source.kind === 'working');
 	const pull = $derived(source.kind === 'pull');
 	let requestedAnchor=$state.raw<PullDraftAnchor>();
@@ -51,7 +56,7 @@
 	let pullDraftItems=$state.raw<PullDraftItem[]>([]);
 	let draftOpen=$state(false);
 	let pullReview = $state.raw<PullReviewSnapshot>();
-	let pullMode = $state<'all' | 'since'>('all');
+	let pullMode = $state<'all' | 'since'>(remembered?.mode === 'since' ? 'since' : 'all');
 	let pullError = $state('');
 	let pullReadError = $state('');
 	let pullBusy = $state(false);
@@ -83,13 +88,13 @@
 	const wide = new MediaQuery('(min-width: 641px)');
 	let detailsOpen = $state(false);
 	let searchOpen = $state(false);
-	let fileQuery = $state('');
-	let hideViewed = $state(false);
-	let fileListWidth = $state(240);
-	let collapsedFolders = $state.raw(new Set<string>());
+	let fileQuery = $state(remembered?.query ?? '');
+	let hideViewed = $state(remembered?.hideViewed ?? false);
+	let fileListWidth = $state(remembered?.width ?? 240);
+	let collapsedFolders = $state.raw(new Set<string>(Array.isArray(remembered?.collapsed) ? remembered.collapsed : []));
 	let phoneActions = $state<CodeViewAction[]>([]);
 	
-	let preferSplit = $state(false);
+	let preferSplit = $state(remembered?.split ?? false);
 	let diffWidth = $state(0);
 	const layout = $derived(wide.current && preferSplit && (!chatDockOpen || !diffWidth || diffWidth >= 720) ? 'split' : 'unified');
 	let taskList = $state.raw<ChangeList>();
@@ -98,8 +103,8 @@
 	let refreshing = $state(false);
 	let revealedPath = $state<string>();
 	let commitList = $state.raw<ChangeList>();
-	let chosenCommit = $state<string>();
-	let chosenPath = $state<string>();
+	let chosenCommit = $state<string | undefined>(remembered?.commit);
+	let chosenPath = $state<string | undefined>(remembered?.path);
 	let file = $state.raw<ChangeFile>();
 	let taskError = $state('');
 	let commitError = $state('');
@@ -123,6 +128,10 @@
 	const treeGroups = $derived([{key: 'changes', entries: files.map(file => ({key:file.path,file,viewed:rowViewed(file)}))}]);
 	const selected = $derived(files.find(row => row.path === chosenPath) ?? files.find(row => !row.binary) ?? files[0]);
 	const selectedIndex = $derived(selected ? files.indexOf(selected) : -1);
+	$effect(() => {
+		resume?.set(resumeSlot, {query:fileQuery, hideViewed, width:fileListWidth, collapsed:[...collapsedFolders].slice(-200),split:preferSplit,mode:pullMode,commit:chosenCommit,path:selected?.path ?? chosenPath});
+		if (selected) resume?.rememberDiff(selected.path, activeSource ?? source, selected.contentHash);
+	});
 	const prefix = $derived(activeSource && activeSource.kind !== 'working' && list ? viewedChangePrefix(backendId, projectId, activeSource, list) : '');
 	function rowViewed(row: ChangedFile): boolean { return pull ? !!pullReview?.viewed.some(mark => mark.path === row.path && mark.contentHash === row.contentHash) : viewed.has(prefix + row.path); }
 	const isViewed = $derived(selected ? rowViewed(selected) : false);
@@ -194,7 +203,7 @@
 		workingError = '';
 		void changesClient.listChanges(id, requested).then(fresh => {
 			if (disposed) return;
-			const selection = refreshedWorkingSelection(workingList, fresh, selected?.path, viewed);
+			const selection = refreshedWorkingSelection(workingList, fresh, selected?.path ?? chosenPath, viewed);
 			chosenPath = selection.selected;
 			viewed = selection.viewed;
 			workingList = fresh;
@@ -354,7 +363,7 @@
 				{#if source.kind === 'task' && taskList?.commits.length && picker}<label>Commit to review<select class="commit-picker w-full" value={picker.commit?.hash ?? ''} onchange={selectCommit}>{#if picker.allowAll}<option value="">All commits</option>{/if}{#each taskList.commits as commit (commit.hash)}<option value={commit.hash}>{commit.hash.slice(0,8)} · {commit.subject || 'Untitled commit'}</option>{/each}</select></label>{:else if source.kind === 'commit'}<code>{source.hash}</code>{/if}
 				{#if working}<Button variant="outline" disabled={refreshing} onclick={refresh}>Refresh</Button>{/if}
 			</PhoneCodeSheet>
-			<PhoneCodeSheet bind:open={searchOpen} title="Go to file"><ChangedFileTree groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={path=>{chooseFile(path);searchOpen=false;}} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)}/></PhoneCodeSheet>
+			<PhoneCodeSheet bind:open={searchOpen} title="Go to file"><ChangedFileTree restoreSelection={!!remembered} groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={path=>{chooseFile(path);searchOpen=false;}} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)}/></PhoneCodeSheet>
 		{:else}<header class="changes-header" class:working-header={working}>
 			<Button bind:ref={closeButton} size="icon" variant="ghost" aria-label="Close changes" title="Close changes (Escape)" onclick={onclose}><XIcon /></Button>
 			<div class="changes-title">
@@ -423,7 +432,7 @@
 			{#if list.truncated}<p class="change-notice" role="status">Showing the first {files.length} changed files. Totals are for these files only.</p>{/if}
 			<div class="review-body">
 				{#if wide.current}
-					<aside id="changed-files-list" class="file-rail" style:--file-list-width={`${fileListWidth}px`}><ChangedFileTree groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={chooseFile} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)}/></aside>
+					<aside id="changed-files-list" class="file-rail" use:scrollRail style:--file-list-width={`${fileListWidth}px`}><ChangedFileTree restoreSelection={!!remembered} groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={chooseFile} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)}/></aside>
 					<ChangedFileListResize bind:width={fileListWidth}/>
 				{/if}
 				<section class="file-review" aria-label="Selected file changes" bind:clientWidth={diffWidth}>

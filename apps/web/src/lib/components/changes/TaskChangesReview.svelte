@@ -7,6 +7,7 @@
  import { useCodeChips,hiddenCodePath } from "#lib/code/code-chips.js";
  import type { CodeContextAnchor } from "@kemiri/protocol";
  import { onDestroy, untrack, tick, type Snippet } from 'svelte';
+ import { useCodeResume, initialResume, resumeScroll } from '#lib/code/code-resume-context.js';
  import { MediaQuery } from 'svelte/reactivity';
  import type { HarnessClient } from '@kemiri/client';
  import type { BoardFeedback, BoardTimelineEntry, TaskChangeSetEntry, TaskCodeReviewScope } from '@kemiri/protocol';
@@ -39,6 +40,10 @@
   backendId:string; client:HarnessClient; projectId:string; scope:TaskCodeReviewScope; board?:ProjectBoard;
   onclose:()=>void; onfiles?:()=>void; onquickopen?:()=>void; onstart:()=>void; onselecttask:(taskId:string)=>void; chatButton?: Snippet; chatDockOpen?: boolean;
  } = $props();
+ const resume = useCodeResume();
+ const resumeSlot = untrack(() => `task-review:${JSON.stringify(scope)}`);
+ const remembered = initialResume<{query:string;hideViewed:boolean;width:number;collapsed:string[];split:boolean;mode:'all'|'since'|'compare';comparison?:ReviewComparison;key?:string;path?:string;timeline?:boolean} | undefined>(resume,resumeSlot,undefined);
+ const scrollRail = resumeScroll(resume, `${resumeSlot}:scroll`);
  const taskId = untrack(() => reviewTargetId(scope));
  const source = {kind:'task' as const,taskId};
  const review = untrack(() => new TaskReviewSession(scope,backendId,projectId,client));
@@ -46,10 +51,10 @@
  const phone = new MediaQuery('(max-width: 640px)');
  let detailsOpen = $state(false);
  let searchOpen = $state(false);
- let fileQuery = $state('');
- let hideViewed = $state(false);
- let fileListWidth = $state(240);
- let collapsedFolders = $state.raw(new Set<string>());
+ let fileQuery = $state(remembered?.query ?? '');
+ let hideViewed = $state(remembered?.hideViewed ?? false);
+ let fileListWidth = $state(remembered?.width ?? 240);
+ let collapsedFolders = $state.raw(new Set<string>(Array.isArray(remembered?.collapsed) ? remembered.collapsed : []));
  let phoneActions = $state<CodeViewAction[]>([]);
  
 
@@ -63,15 +68,15 @@
  let fileProblem = $state('');
  let file = $state.raw<ChangeFile>();
  let revision = $state(0);
- let mode = $state<'all'|'since'|'compare'>('all');
- let comparison = $state.raw<ReviewComparison>();
+ let mode = $state<'all'|'since'|'compare'>(remembered?.mode ?? 'all');
+ let comparison = $state.raw<ReviewComparison | undefined>(remembered?.comparison);
  let comparedRows = $state.raw<TaskReviewFile[]>();
  let comparisonProblems = $state<string[]>([]);
  let comparisonsTruncated = $state(false);
- let selectionKey = $state<string>();
- let wantedPath = $state<string>();
- let split = $state(false);
- let showTimeline = $state<boolean>();
+ let selectionKey = $state<string | undefined>(remembered?.key);
+ let wantedPath = $state<string | undefined>(remembered?.path);
+ let split = $state(remembered?.split ?? false);
+ let showTimeline = $state<boolean | undefined>(remembered?.timeline);
  let fileListOpen = $state(false);
  let boardTimeline = $state.raw<BoardTimelineEntry[]>([]);
  let closeButton = $state<HTMLButtonElement|null>(null);
@@ -86,6 +91,10 @@
  const treeGroups = $derived(groups.map(group=>({key:group.key,entries:group.rows.map(row=>({key:row.key,file:row.file,label:row.label,viewed:isFileViewed(row,review.viewed),canMarkViewed:!!row.file.contentHash&&review.loaded}))})));
  const selected = $derived(rows.find(row=>row.key===selectionKey) ?? rows.find(row=>row.file.path===wantedPath) ?? rows.find(row=>!row.file.binary) ?? rows[0]);
  const selectedIndex = $derived(selected ? rows.indexOf(selected) : -1);
+ $effect(()=>{
+  resume?.set(resumeSlot,{query:fileQuery,hideViewed,width:fileListWidth,collapsed:[...collapsedFolders].slice(-200),split,mode,comparison,key:selected?.key ?? selectionKey,path:selected?.file.path ?? wantedPath,timeline:showTimeline});
+  if(selected) resume?.rememberDiff(selected.file.path,{source:selected.source,versions:selected.versions,commitHash:selected.commitHash},selected.file.contentHash);
+ });
  const display = $derived(file ? changeFileDisplay(file) : undefined);
  const headerActions = $derived<CodeViewAction[]>([
   ...(display?.kind === 'compare' ? phoneActions : []),
@@ -106,7 +115,7 @@
   ...(selected?.versions ? {versions:selected.versions} : selected?.source.kind==='commit' ? {commitHash:selected.source.hash} : selected?.commitHash ? {commitHash:selected.commitHash} : mode==='all' && listing?.diffMode==='range' && listing.commits.length===1 ? {commitHash:listing.commits[0]!.hash} : {})});
  $effect(()=>{
   const path=page.url.searchParams.get('diffPath'), pin=diffComparisonFromUrl(page.url);
-  if(!path)return;
+  if(!path || (page.state.resumeCode && remembered?.path === path && !pin))return;
   wantedPath=path; selectionKey=undefined;
   if(pin) { comparison={key:pin.versions?`${pin.versions.before}:${pin.versions.after}`:pin.commitHash!,subject:'Cited version',...pin,partIds:[]}; mode='compare'; }
   else { mode='all'; comparison=undefined; }
@@ -182,7 +191,7 @@
   ...parts.filter(part=>scope.kind==='task'&&part.codeReview&&part.id!==taskId).map(part=>({at:part.codeReview!.at,key:`part-review:${part.id}:${part.codeReview!.feedbackId}`,title:`${part.title} · ${reviewVerdictLabel[part.codeReview!.verdict]}`,detail:`Review of ${part.codeReview!.versionCount} ${part.codeReview!.versionCount===1?'version':'versions'}`})),
   ...boardTimeline.filter(entry=>entry.kind==='worker' || /landed|reverted|removed from/i.test(entry.label)).map((entry,index)=>({at:entry.at,key:`board:${index}`,title:entry.label,detail:''})),
  ].sort((a,b)=>a.at.localeCompare(b.at)));
- async function leave(action:()=>void){if(review.editor){review.openTray();return;}if(await review.flush())action();else review.openTray();}
+ async function leave(action:()=>void){review.persist();if(await review.flush())action();else review.openTray();}
  function chooseFile(row:TaskReviewFile){selectionKey=row.key;wantedPath=row.file.path;fileListOpen=false;}
  function chooseMode(next:'all'|'since'){if(review.editor)return;wantedPath=selected?.file.path;selectionKey=undefined;mode=next;}
  function compareChange(change:TaskChangeSetEntry){
@@ -207,10 +216,10 @@
  <div class="part-heading"><div><span>{group.partIds.join(' · ')}</span><h3>{!group.partIds.length&&scope.kind==='part'?title:!group.partIds.length&&parts.length?'On the request itself':group.title}</h3></div>{#if group.partIds.length===1}<span class="part-verdict" data-verdict={partLabel(group.partIds[0]!)}>{partLabel(group.partIds[0]!)}</span>{:else if group.partIds.length>1}<span class="part-verdict">Shared</span>{/if}</div>
 {/snippet}
 {#snippet fileTree()}
- <ChangedFileTree groups={treeGroups} selectedKey={selected?.key} {groupHeading} disabled={!!review.editor} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={key=>{const row=rows.find(row=>row.key===key);if(row&&!review.editor){chooseFile(row);searchOpen=false;}}} onviewed={(entry,checked)=>{if(entry.file.contentHash)void review.setViewed({path:entry.file.path,contentHash:entry.file.contentHash},checked);}}/>
+ <ChangedFileTree restoreSelection={!!remembered} groups={treeGroups} selectedKey={selected?.key} {groupHeading} disabled={!!review.editor} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={key=>{const row=rows.find(row=>row.key===key);if(row&&!review.editor){chooseFile(row);searchOpen=false;}}} onviewed={(entry,checked)=>{if(entry.file.contentHash)void review.setViewed({path:entry.file.path,contentHash:entry.file.contentHash},checked);}}/>
 {/snippet}
 {#snippet fileRail()}
- <aside id="changed-files-list" class="file-rail" style:--file-list-width={`${fileListWidth}px`}>
+ <aside id="changed-files-list" class="file-rail" use:scrollRail style:--file-list-width={`${fileListWidth}px`}>
   {#if !wide.current}<header><strong>Files</strong><Button size="icon" variant="ghost" aria-label="Close files list" onclick={()=>fileListOpen=false}><XIcon /></Button></header>{/if}
   {@render fileTree()}
  </aside>

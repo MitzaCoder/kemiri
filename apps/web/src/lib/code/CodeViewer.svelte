@@ -14,6 +14,8 @@
 	import { loadCodeLanguage } from './language-extensions.js';
 	import { readonlyCodeExtensions } from './readonly-editor.js';
 	import { sourceOffsets, sourceSelection, type SourceReview } from './source-review.js';
+	import { useCodeResume, initialResume } from './code-resume-context.js';
+	import { resumeEditor } from './code-resume-editor.js';
 
 	let { changedLines = [], text, path, languageHint, compact = false, roomy = false, review = $bindable(), oncomment, ongeometry, lineReview, line, endLine, onquote, onask, oncopylink, phoneHeader = false, phoneActions = $bindable([]) }: {
 		phoneHeader?: boolean; phoneActions?: CodeViewAction[]; changedLines?: number[]; text: string; path: string; languageHint?: string; compact?: boolean; roomy?: boolean; review?: SourceReview;
@@ -22,7 +24,9 @@
 	const phone = new MediaQuery('(max-width: 640px)');
 	let host = $state<HTMLDivElement>();
 	let editor = $state.raw<EditorView>();
-	let wrap = $state(true);
+	const resume = useCodeResume();
+	let wrap = $state(initialResume(resume, 'wrap', true));
+	$effect(() => { if (phoneHeader) resume?.set('wrap', wrap); });
 	let hasSelection = $state(false);
 	const wrapExtension = new Compartment();
 	const languageExtension = new Compartment();
@@ -78,6 +82,7 @@
 			if (offset < source.length) return offsets.normalizedOffset(offset);
 		};
 		editor = view;
+		const stopResume = untrack(() => phoneHeader ? resumeEditor(resume, path, view, 'file', view.scrollDOM, target?.source.kind === 'file' ? target.source.hash : undefined) : () => {});
 		if (target) untrack(() => target.session.reconcile(target.source, target.path, 'file', view.state.doc));
 		hasSelection = false;
 		review = {
@@ -103,7 +108,7 @@
 				view.dispatch({ selection: { anchor: view.state.selection.main.head } });
 			},
 		};
-		return () => { view.destroy(); editor = undefined; review = undefined; };
+		return () => { stopResume(); view.destroy(); editor = undefined; review = undefined; };
 	});
 	$effect(() => {
 		const view = editor;

@@ -4,6 +4,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { CodeViewAction } from '#lib/code/phone-code-actions.js';
 	import { untrack } from 'svelte';
+	import { useCodeResume, initialResume, resumeScroll } from '#lib/code/code-resume-context.js';
 	import { goto } from '$app/navigation';
 	import type { HarnessClient } from '@kemiri/client';
 	import type { FileLocation } from '#lib/code/file-location.js';
@@ -28,8 +29,12 @@
 	const rangeOutsideFile = $derived(file.line !== undefined && (file.endLine ?? file.line) > lineCount);
 	const phone = new MediaQuery('(max-width: 640px)');
 	let editorActions = $state<CodeViewAction[]>([]);
-	let sourceShown = $state(untrack(() => !markdown || !!file.line));
+	const resume = useCodeResume();
+	const previewSlot = untrack(()=>`markdown:${codeRootKey(file.root)}:${file.path}`);
+	const scrollPreview = resumeScroll(resume,`${previewSlot}:scroll`);
+	let sourceShown = $state(initialResume(resume,previewSlot,untrack(() => !markdown || !!file.line)));
 	$effect(() => { if (file.line) sourceShown = true; });
+	$effect(() => { if(markdown) resume?.set(previewSlot,sourceShown); });
 	const source = $derived<CodeReviewSource>({ kind: 'file', root: codeRootKey(file.root), path: file.path, hash });
 	const review = untrack(() => new CodeReviewSession(source, backendId, projectId, client, taskId, threadId));
 	const lineReview = $derived({ session: review, source, path: file.path });
@@ -56,7 +61,7 @@
 		</div>
 	{/if}
 	{#if markdown && !sourceShown}
-		<div class="rendered"><Markdown source={text} /></div>
+		<div class="rendered" use:scrollPreview><Markdown source={text} /></div>
 	{:else if fitsCodeView(text)}
 		<div class="source-and-review">
 			<div class="source-editor">

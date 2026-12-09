@@ -4130,6 +4130,25 @@ is not treated as the already-visible conversation for popup suppression. Device
 
 ### Web Files view
 
+**Resume code on this device.** A small localStorage record is scoped by backend, project and coordinator/thread.
+The Files header action resumes the last code surface, whether Files, a task/pull/working Changes review, or a tour.
+The Changes action resumes a remembered review when it is the active surface. Explicit links still name their own
+file or review. Closing code does not clear the record, and unrelated chat/task URL parameters are never saved in it.
+A restored missing file or checkout falls back to the project folder with a quiet note. The sensitive-file reveal
+choice is never remembered. Source and diff selection, Markdown mode, wrap, Show hidden, review layout/mode, filters,
+Hide viewed, expanded/collapsed folders, rail scroll and dock tab/width/height are separate preferences alongside the tabs.
+
+The saved tab set already uses the future file-tabs shape: `activeGroup`, `groups[]`, each group with `id`,
+`activeTab` and `tabs[]`. Today there is one primary group and one preview tab. Each remembered tab contains its
+source and route, path, side, first visible line plus pixel/horizontal offset, selection endpoints (line and column),
+linked range, kept/preview flag and last seen content hash. It stores no editor instance or file text. Moving to a
+different source or path replaces the one preview tab; a new explicit linked range resets its place. Only the active
+file is read. Future tabs can append to the list without migrating the record. Scroll writes are coalesced and flushed
+on page hide/exit; a detached editor cannot overwrite a saved place. Records are bounded by 24 scopes, 64 preference
+slots per scope and an aggregate size limit, with older entries pruned. Chat drafts, explicit code chips, Viewed marks
+and review comments retain their own durable stores. An unfinished task review line editor is also saved locally;
+its remote review draft still uses revision-checked saves and flushes on leaving.
+
 The project conversation header opens Files when the backend advertises `project-files`. The code surface can
 switch back to Changes when a task or commit has changes. Files browses the project, isolated workers and
 background checkouts. The desktop Looking at bar opens a centered two-column source picker; the phone title

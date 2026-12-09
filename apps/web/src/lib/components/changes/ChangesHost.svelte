@@ -31,8 +31,8 @@
 		: working?.kind === 'thread' ? threads.find(thread => thread.id === working?.threadId)?.title ?? codeRootKey(working) : projectName);
 	function close() {
 		const back = withChanges(page.url);
-		if (page.state.changesFrom === back) history.back();
-		else void goto(back, { replace: true, reset: false, persistState: true, state: page.state });
+		// Close the view, not an arbitrary earlier code route in browser history.
+		void goto(back, { replace: true, reset: false, persistState: true, state: { ...page.state, resumeCode: false } });
 	}
 </script>
 {#if pullRef && !filesShown}

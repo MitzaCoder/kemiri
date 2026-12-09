@@ -5,9 +5,9 @@
  import ChevronRight from '@lucide/svelte/icons/chevron-right';
  import Check from '@lucide/svelte/icons/check';
  import { buildChangedFileTree, changedFileTotals, matchesChangedFile, middleTruncate, nextUnviewed, treeFileOrder, type ChangedFileEntry, type ChangedFileGroup, type FileTreeNode } from '#lib/code/changed-file-tree.js';
- let { groups, selectedKey, onselect, onviewed, disabled = false, query = $bindable(''), hideViewed = $bindable(false), collapsed = $bindable(new Set<string>()), groupHeading }: {
+ let { groups, selectedKey, onselect, onviewed, disabled = false, query = $bindable(''), hideViewed = $bindable(false), collapsed = $bindable(new Set<string>()), groupHeading, restoreSelection = false }: {
   groups: ChangedFileGroup[]; selectedKey?: string; onselect: (key: string) => void; onviewed: (entry: ChangedFileEntry, checked: boolean) => void;
-  disabled?: boolean; query?: string; hideViewed?: boolean; collapsed?: Set<string>; groupHeading?: Snippet<[string]>;
+  disabled?: boolean; query?: string; hideViewed?: boolean; collapsed?: Set<string>; groupHeading?: Snippet<[string]>; restoreSelection?: boolean;
  } = $props();
  const trees = $derived(groups.map(group => ({ key: group.key, nodes: buildChangedFileTree(group.entries, entry => entry.file.path) })));
  const entries = $derived(trees.flatMap(tree => treeFileOrder(tree.nodes)));
@@ -29,6 +29,7 @@
  const visibleGroups = $derived(trees.map(tree => ({key:tree.key,rows:visibleRows(tree.nodes,tree.key)})).filter(group => group.rows.length));
  const visible = $derived(visibleGroups.flatMap(group => group.rows));
  // Re-run when a selection arrives with its group/path, not on unrelated viewed marks.
+ let restoreInitialSelection = untrack(()=>restoreSelection);
  const selectedLocation = $derived(JSON.stringify(groups.flatMap(group => group.entries.filter(entry => entry.key === selectedKey).map(entry => [group.key, entry.file.path]))));
  $effect(() => {
   const key = selectedKey;
@@ -36,6 +37,7 @@
   let cancelled = false;
   untrack(() => {
    const selected = entries.find(entry => entry.key === key);
+   if (restoreInitialSelection && selected) { restoreInitialSelection = false; return; }
    if (selected && !matchesChangedFile(selected, query, hideViewed, key)) query = '';
    const open = new Set(collapsed);
    for (const tree of trees) {
