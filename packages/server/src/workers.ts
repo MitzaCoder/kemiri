@@ -1295,6 +1295,8 @@ export class WorkerService {
 
 	readonly #options: WorkerServiceOptions;
 	#reportAdmission: Promise<unknown> = Promise.resolve();
+	readonly #workspaceReservations = new Set<string>();
+ onWorkspaceReleased?: () => void;
 	readonly #workspaceOperations = new Map<string, { done: Promise<unknown>; release?: { coordinatorId: number; cancel: AbortController } }>();
 	readonly #workerListListeners = new Set<() => void>();
 
@@ -1473,9 +1475,10 @@ export class WorkerService {
 		const isolation: WorkerIsolation = args.isolation ?? "shared";
 		let workspace: string | null = null;
 		let workspaceRevision: string | null = null;
+  try {
 		if (isolation === "workspace") {
 			try {
-				workspace = await this.createWorkspace(args.id, place);
+				workspace = await this.createWorkspace(args.id, place, true);
 				workspaceRevision = await jjWorkspaceRevision(workspace);
 			} catch (error) {
 				return toolText(
@@ -1535,6 +1538,7 @@ export class WorkerService {
 			`Started worker "${args.id}" on ${model.provider}/${model.modelId}, working in ${where}${task === undefined ? "" : ` on ${task.id}`}.${modelNotice} Its report arrives as a message when it answers; keep going meanwhile.${created.boardNotices.length ? ` ${created.boardNotices.join(" ")}` : ""}${warning}`,
 			{ details: { workerId: args.id, conversationId: created.conversationId } },
 		);
+  } finally { if (workspace) this.#workspaceReservations.delete(workspace); }
 	}
 
 	/** Where a coordinator's workers work; undefined for anything that is not a coordinator. */
@@ -2267,9 +2271,10 @@ export class WorkerService {
 
 		let workspace: string | null = null;
 		let workspaceRevision: string | null = null;
+  try {
 		if (run.isolation === "workspace") {
 			try {
-				workspace = await this.createWorkspace(workerId, place);
+				workspace = await this.createWorkspace(workerId, place, true);
 				workspaceRevision = await jjWorkspaceRevision(workspace);
 			} catch (error) {
 				return {
@@ -2310,6 +2315,7 @@ export class WorkerService {
 		// The reporter is a background task created outside any run, so nothing would pick it up without this.
 		this.harness.resume();
 		return { ok: true, workerId, conversationId };
+  } finally { if (workspace) this.#workspaceReservations.delete(workspace); }
 	}
 
 	/** The repository a workspace isolation uses, or a clear error for the coordinator to fall back from. */
@@ -2325,7 +2331,7 @@ export class WorkerService {
 	}
 
 	workspaceOperationPending(path: string): boolean {
-		return this.#workspaceOperations.has(path);
+		return this.#workspaceOperations.has(path) || this.#workspaceReservations.has(path);
 	}
 
 	/** Don't let storage or a new worker with the same name take a checkout during release. */
@@ -2338,7 +2344,7 @@ export class WorkerService {
 	}
 
 	/** Create the worker's jj workspace in its thread's directory (main's by default) and return its path. Idempotent. */
-	async createWorkspace(workerId: string, place: CoordinatorPlace = this.#mainPlace()): Promise<string> {
+	async createWorkspace(workerId: string, place: CoordinatorPlace = this.#mainPlace(), reserve = false): Promise<string> {
 		const path = workspacePath(place.workspacesDir, workerId);
 		return this.withWorkspaceOperation(path, async () => {
 			const repo = await this.repository();
@@ -2347,6 +2353,7 @@ export class WorkerService {
 			try {
 				await ensureJjWorkspace({ repo, name: this.workspaceName(workerId, place), path });
 				await this.#options.taskChanges?.rememberWorkspace(path);
+    if (reserve) this.#workspaceReservations.add(path);
 			} catch (error) {
 				if (error instanceof JjError) throw new WorkerError(error.message);
 				throw error;
@@ -2386,13 +2393,14 @@ export class WorkerService {
 			await this.recordWorkspaceChanges(path, record, place.threadId, signal);
 			if (!remove) return;
 			await this.removeWorkspace(record.id, path, place, signal);
+   this.log(`worker ${record.id}: removed ${path}: coordinator explicitly requested removal on release`);
 			await this.harness.commit(async tx => {
 				const current = (await tx.doc(WorkersDoc, place.conversationId as ConversationId)).workers[record.id];
 				if (current?.conversationId === record.conversationId && current.status === "done") current.workspacePath = null;
 			}, BACKGROUND_CONTEXT);
 		}, { coordinatorId: place.conversationId, cancel }).catch(error => {
 			this.log(`worker ${record.id}: workspace cleanup did not complete: ${errorMessage(error)}`);
-		});
+		}).finally(() => { if (!remove) this.onWorkspaceReleased?.(); });
 	}
 
 	cancelWorkspaceCleanups(coordinatorId: number): void {
@@ -2499,7 +2507,7 @@ export function describeWorkerRecord(record: WorkerRecord): string {
 /** Keep the newest forgotten workers as history; earlier ones are dropped from the list. */
 function pruneDone(state: WorkersState): void {
 	const done = Object.values(state.workers)
-		.filter((record) => record.status === "done")
+		.filter((record) => record.status === "done" && record.workspacePath === null)
 		.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 	for (const record of done.slice(KEPT_DONE_WORKERS)) delete state.workers[record.id];
 }
@@ -2625,6 +2633,7 @@ function createWorkerExtension(service: WorkerService): Extension {
 				const doc = await tx.doc(WorkersDoc, api.conversationId);
 				const worker = doc.workers[args.id];
     if (!worker || worker.conversationId !== record.conversationId || worker.status === "done") throw new ServerError("bad_request", "The worker is no longer available.");
+    if (worker.workspacePath && service.workspaceOperationPending(worker.workspacePath)) throw new ServerError("bad_request", "The worker workspace is busy. Try again after cleanup finishes.");
     const reassigned = args.taskId !== undefined && args.taskId !== worker.taskId;
     if (reassigned) {
      if (!worker.taskId || worker.scheduleId || worker.status === "running") throw new ServerError("bad_request", "Reassignment needs a task-linked, non-scheduled worker that has finished its current answer.");
@@ -2825,7 +2834,7 @@ function createWorkerExtension(service: WorkerService): Extension {
 		parameters: Type.Object({
 			id: Type.String({ minLength: 1, description: "The worker's ID." }),
 			removeWorkspace: Type.Optional(
-				Type.Boolean({ description: "Default true. False keeps the workspace directory and its registration." }),
+				Type.Boolean({ description: "Default true. False retains the workspace for the safe finished-workspace sweep, which only removes it once its task is closed and its work is on main." }),
 			),
 		}),
 		// Repeating a forget after a crash could remove a workspace a newer worker reuses; not rerun.

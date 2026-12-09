@@ -164,11 +164,12 @@ export async function keepJjWorkspaceCurrent(options: {
 }
 
 /** Forget the workspace in the repository and delete its directory. Missing pieces are fine. */
-export async function removeJjWorkspace(options: { repo: string; name: string; path: string; signal?: AbortSignal }): Promise<void> {
+export async function removeJjWorkspace(options: { repo: string; name: string; path: string; signal?: AbortSignal; beforeRemove?: () => Promise<void> }): Promise<void> {
 	const { repo, name, path, signal } = options;
 	return serializeWorkspaceMutation(repo, async () => {
 		const listed = await run(["workspace", "list", "--ignore-working-copy"], repo, signal);
 		const registered = listed.stdout.split("\n").some((line) => line.startsWith(`${name}:`));
+		await options.beforeRemove?.();
 		if (registered) await run(["workspace", "forget", "--ignore-working-copy", name], repo, signal);
 		if (signal) {
 			// fs.rm does not support cancellation. Wait for the child to exit before allowing path reuse.

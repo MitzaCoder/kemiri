@@ -108,15 +108,20 @@ describe.skipIf(!Bun.which("git") || !Bun.which("jj"))("workspace storage cleanu
 		const setup = await createSetup();
 		try {
 			await run(setup.projectDir, "jj", "git", "init");
+   await run(setup.projectDir, "jj", "--config", 'user.name="Fixture"', "--config", 'user.email="fixture@example.invalid"', "commit", "-m", "Baseline");
+   await run(setup.projectDir, "jj", "bookmark", "set", "main", "-r", "@-");
 			const project = await setup.server.manager.store.add(setup.projectDir);
-			const { runtime } = await setup.server.manager.open(project.id); await runtime.board.saveTask({ task }, "harness");
+			const { runtime } = await setup.server.manager.open(project.id); const closing = await runtime.board.saveTask({ task }, "harness");
 			const path = await runtime.workers.createWorkspace("synthetic");
 			await writeFile(join(path, "feature.txt"), "synthetic\n");
 			await run(path, "jj", "--config", 'user.name="Fixture"', "--config", 'user.email="fixture@example.invalid"', "--config", 'signing.behavior="drop"', "commit", "-m", "feat: isolated");
 			const record: WorkerRecord = { id: "synthetic", title: "Synthetic", conversationId: 999, isolation: "workspace", workspacePath: path,
 				model: { provider: "faux", modelId: "faux-1" }, thinkingLevel: null, status: "done", taskId: "T1", spawnedByCallId: "synthetic-run", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), lastReport: null, failure: null, anchorTaskId: 1 };
-			await runtime.harness.commit(async tx => { (await tx.doc(WorkersDoc, runtime.conversation.id)).workers.synthetic = record; }, BACKGROUND_CONTEXT);
-			const cleaned = await runtime.storage.clean(["worker:main/synthetic"]); expect(cleaned.removed).toEqual(["worker:main/synthetic"]);
+			await runtime.harness.commit(async tx => { const doc = await tx.doc(WorkersDoc, runtime.conversation.id); record.conversationId = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id; doc.workers.synthetic = record; }, BACKGROUND_CONTEXT);
+   const head = await run(path, "jj", "log", "--no-graph", "-r", "@-", "-T", "commit_id");
+   await run(setup.projectDir, "jj", "bookmark", "set", "main", "-r", head);
+   await runtime.board.saveTask({ taskId: closing.id, expectedRevision: closing.revision, task: { ...task, status: "done" } }, "user");
+   await runtime.storage.sweep();
 			const ledger = JSON.parse(await readFile(join(setup.dataDir, "projects", project.id, TASK_CHANGES_FILE), "utf8")) as TaskChangeLedger;
 			expect(Object.values(ledger.repositories).flatMap(repository => repository.changes)).toMatchObject([{ taskId: "T1", source: "workspace", runId: "synthetic-run" }]);
 			expect(await Bun.file(join(path, "feature.txt")).exists()).toBe(false);

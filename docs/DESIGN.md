@@ -2749,8 +2749,29 @@ Status: backend, protocol, client and web UI done (milestone 2).
   that change into the project's working copy and hands conflicts to a new worker. Once the work is merged,
   `worker_forget` releases the worker after it stops and requests workspace removal. Cleanup has a ten-second budget
   including queue waits. Stop, shutdown, or that deadline cancels pending work and child processes. Failed or
-  interrupted cleanup is logged, not replayed on restart, and any remaining directory can be inspected through Storage.
-  Forgetting a workspace does not abandon its jj commits.
+  interrupted explicit cleanup is logged; a remaining directory can be inspected through Storage. Forgetting a workspace
+  does not abandon its jj commits. Explicit `worker_forget` removal remains the coordinator's deliberate discard operation.
+  With `removeWorkspace: false`, release retains the directory for the same conservative cleanup used by Settings → Storage.
+  The server sweeps on task closure, worker completion/release, startup and hourly. It opens projects with worker workspace
+  directories on the startup/hourly pass. The automatic pass skips the size walk and has a 60-second deadline per project;
+  concurrent lifecycle notifications coalesce. Both the owner action and sweep require a released worker or an inactive
+  worker of a done/dropped task. An idle taskless worker is still available, so release it first. A running/queued worker,
+  an open or missing task, and unknown workspace history are kept. Thread and coordinator checkouts never participate
+  in this sweep; explicit thread archive keeps its existing checkout-removal behavior. Worker creation reserves its path
+  until admission, and cleanup rechecks worker/task state transactionally before retiring the worker and forgetting jj.
+  Older releases pruned forgotten records regardless of their retained paths. On open, recover the last released record
+  for an absent name from surviving SQLite worker-document revisions, read-only in bounded pages; require the exact path
+  and a workspace marker older than the release. Restore these records into the worker list so task identity remains known.
+  If history is missing, incomplete or a directory was replaced, keep it. New releases retain forgotten records while
+  their workspace paths remain, and prune only the cleared ones.
+  Landing proof for deletion is deliberately stricter than advisory source-picker facts. It verifies the canonical
+  managed path, repository and jj workspace name, reads the local main bookmark, compares both registered and on-disk
+  (possibly stale) working-copy revisions without snapshots, and refuses any nonempty working copy or tracked/unignored
+  disk edits using a private scratch index. Ancestry, identical trees, exact final content at every workspace-touched
+  path (including squashes with unrelated main changes), or verbatim Git patch equivalence establish landed work.
+  Empty commits do not count; ambiguous merges, history beyond the proof budget or failed reads are kept. Each automatic
+  removal repeats the content proof inside the repository mutation queue, records provenance, forgets the workspace and
+  removes its directory using the same jj removal code, then clears the worker's path and logs the reason.
 - Model: the one named in `worker_spawn` or on the schedule, else the first available entry in the project's
   ordered `workerModels`. A composer pick changes the first entry, not a separate override. With no available
   model, the tool explains what to set. There are no built-in worker defaults.
@@ -6517,7 +6538,7 @@ re-certifying screenshots, reused a worker under a stale name, wrote dense jargo
 - **Resources.** `server.status` reports free disk for the data directory and every project's filesystem; below the
   threshold (default 15% or 10 GiB, whichever is smaller) main's check-ins carry one line about it and a `disk_low` notification goes out
   once. `projects.storage` measures each project's worker and thread workspaces, and `projects.storage.clean`
-  removes finished ones; archiving a thread removes its checkout. The harness warns and never blocks.
+  removes only proven-landed, inactive worker workspaces of closed tasks or released taskless workers, as described above. Explicit thread archive removes its checkout. The harness warns and never blocks.
 
 ## Scheduled tasks
 

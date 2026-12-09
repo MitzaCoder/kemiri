@@ -1416,6 +1416,16 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	// Catch up on runs missed while the process was off, then arm the timer for the next one.
 	await scheduleScheduler.start();
 	const boardMaintenance = manager.maintainClosedBoards().catch(error => log(`board maintenance: ${errorMessage(error)}`));
+ const stopWorkspaceSweeps = new AbortController();
+ let workspaceSweep: Promise<void> | undefined;
+ const sweepWorkspaces = () => {
+  workspaceSweep ??= manager.sweepFinishedWorkspaces(stopWorkspaceSweeps.signal)
+   .catch(error => log(`workspace cleanup: ${errorMessage(error)}`)).finally(() => { workspaceSweep = undefined; });
+ };
+ sweepWorkspaces();
+ const workspaceSweepTimer = setInterval(sweepWorkspaces, 60 * 60_000);
+ workspaceSweepTimer.unref?.();
+
 	// Event schedules listen from here: GitHub is read at once if one is enabled, and every two minutes while one is.
 	scheduleEvents.start();
 	manager.pullRequests?.start();
@@ -1477,6 +1487,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			stopped = true;
 			officialAgents.beginShutdown();
 			clearInterval(authTimer);
+   clearInterval(workspaceSweepTimer);
+   stopWorkspaceSweeps.abort();
 			await authControl?.drainSettings();
 			await apps?.stop();
 			scheduleScheduler.stop();
@@ -1502,6 +1514,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			await folderSearch.close();
 			await terminals?.stop().catch(() => undefined);
 			await manager.closeAll();
+   await workspaceSweep;
 			usagePause?.close();
 			await boardMaintenance;
 			await officialAgents.close();

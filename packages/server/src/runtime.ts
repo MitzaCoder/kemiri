@@ -135,6 +135,7 @@ import { LATER_INSTRUCTION } from "./attention-later.ts";
 import { ProjectAttentionStore, boardAttention, EMPTY_ATTENTION, projectNeedsYouCount } from "./sidebar-attention.ts";
 import type { ConversationIdentity, RequestLog } from "./request-log.ts";
 import { join } from "node:path";
+import { readdir } from "node:fs/promises";
 
 export type ProjectRuntime = {
 	readonly activeApps: ActiveApps;
@@ -559,6 +560,24 @@ export class ProjectManager {
 			await this.#maintainBoard(project.id).catch(error => this.#log(`project ${project.id}: board maintenance failed: ${errorMessage(error)}`));
 		}
 	}
+
+ /** Startup and hourly cleanup, including projects that have not been opened since restart. */
+ async sweepFinishedWorkspaces(signal: AbortSignal): Promise<void> {
+  const directories = async (path: string) => (await readdir(path, { withFileTypes: true }).catch(() => [])).filter(entry => entry.isDirectory());
+  for (const project of await this.store.list()) {
+   if (signal.aborted || this.#closing) break;
+   try {
+    const threads = join(this.store.projectDir(project.id), "threads");
+    let hasWorkers = (await directories(this.store.workspacesDir(project.id))).length > 0;
+    if (!hasWorkers) for (const thread of await directories(threads)) {
+     if ((await directories(join(threads, thread.name, "workers"))).length) { hasWorkers = true; break; }
+    }
+    if (!hasWorkers || signal.aborted || this.#closing) continue;
+    const { runtime } = await this.open(project.id);
+    if (!signal.aborted && !this.#closing) await runtime.storage.sweep();
+   } catch (error) { this.#log(`project ${project.id}: workspace sweep: ${errorMessage(error)}`); }
+  }
+ }
 
 	async #maintainBoard(projectId: string): Promise<void> {
 		const result = await this.#boardStorage.maintain(this.store.sessionPath(projectId), this.#coordinatorOverview);
@@ -1393,6 +1412,7 @@ export class ProjectManager {
 			await entry.stopWorkersWatch?.().catch(() => undefined);
 			await entry.stopBoardWatch?.().catch(() => undefined);
 			await entry.stopThreads?.().catch(() => undefined);
+			await runtime.storage.stop();
 			await runtime.workers.stopWorkspaceCleanups();
 			await entry.stopTaskChanges?.().catch(() => undefined);
 			await runtime.board.stop().catch(() => undefined);
@@ -1769,6 +1789,8 @@ export class ProjectManager {
 			log: (message) => this.#log(`project ${project.id}: ${message}`),
 		});
 		threads.attachStorage(projectStorage);
+  await projectStorage.restoreForgottenWorkers(this.store.sessionPath(project.id)).catch(error => this.#log(`project ${project.id}: workspace history recovery: ${errorMessage(error)}`));
+  workers.onWorkspaceReleased = () => { void projectStorage.sweep(); };
 		const schedules = new SchedulesService({
 			project: () => entry.project,
 			store: this.#schedules,
@@ -2085,8 +2107,12 @@ export class ProjectManager {
 			await Promise.all([extraction, ...threadExtractions.values()].map((service) => service.stop()));
 		};
 		entry.stopThreads = () => threads.stop();
-		entry.stopWorkersWatch = await workers
+		let finishedWorkers = "";
+  let closedTasks = "";
+  entry.stopWorkersWatch = await workers
 			.watch((list, defaults) => {
+    const finished = JSON.stringify(list.filter(worker => worker.workspacePath && worker.status !== "running").map(worker => [worker.workspacePath, worker.status, worker.taskId]).sort());
+    if (finished !== finishedWorkers) { finishedWorkers = finished; void projectStorage.sweep(); }
 				void reconcileApps();
 				this.#emitWorkers(project.id, list, defaults);
 				// The project's activity counts main's running workers; each thread counts its own in the thread list.
@@ -2102,6 +2128,8 @@ export class ProjectManager {
 			});
 		entry.stopBoardWatch = await board
 			.watch((view, openQuestions, legacyBoard, beforeLater, pendingLaterAt) => {
+    const closed = JSON.stringify(beforeLater.tasks.filter(task => task.status === "done" || task.status === "dropped").map(task => task.id).sort());
+    if (closed !== closedTasks) { closedTasks = closed; void projectStorage.sweep(); }
 				void reconcileApps();
 				this.#emitBoard(project.id, view, legacyBoard, beforeLater);
 				activity.setOpenQuestions(openQuestions);
@@ -2140,6 +2168,7 @@ export class ProjectManager {
 			current.state = end.kind === "failed" ? "failed" : "closed";
 			current.failure = end.kind === "failed" ? errorMessage(end.error) : undefined;
 			void (async () => {
+				await projectStorage.stop();
 				await taskDeploys.stop().catch(() => undefined);
 				await taskChanges.stop().catch(() => undefined);
 				await activity.stop().catch(() => undefined);

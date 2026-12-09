@@ -87,13 +87,15 @@ describe("project storage", () => {
 		expect(await treeBytes(join(dir, "missing"))).toBe(0);
 	});
 
-	it("lists worker workspaces, refuses a live worker's and removes finished and orphaned ones", async () => {
+	it("lists worker workspaces, refuses a live worker's and removes landed released ones while keeping unknown history", async () => {
 		const test = await setup();
 		const client = await connect(test);
 		const repo = join(test.root, "repo");
 		await mkdir(repo, { recursive: true });
 		await writeFile(join(repo, "README.md"), "# repo\n");
 		expect((await run(["jj", "git", "init"], repo)).code).toBe(0);
+  expect((await run(["jj", "commit", "-m", "Baseline"], repo)).code).toBe(0);
+  expect((await run(["jj", "bookmark", "set", "main", "-r", "@-"], repo)).code).toBe(0);
 		const added = await client.request({ type: "projects.add", path: repo });
 		if (added.type !== "projects.add") throw errorOf(added);
 		const projectId = added.project.id;
@@ -135,7 +137,7 @@ describe("project storage", () => {
 		const { runtime } = await test.server.manager.open(projectId);
 		await runtime.conversation.waitForIdle(BACKGROUND_CONTEXT);
 		await until(async () => (await listWorkers()).some((worker) => worker.id === "finished" && worker.status === "done" &&
-			worker.workspacePath !== null && !runtime.workers.workspaceOperationPending(worker.workspacePath)));
+			worker.workspacePath === null));
 
 		// A folder no worker claims, old enough not to be one being created right now.
 		const workspaces = join(test.dataDir, "projects", projectId, "workspaces");
@@ -149,8 +151,8 @@ describe("project storage", () => {
 		if (storage.type !== "projects.storage") throw errorOf(storage);
 		const byId = new Map(storage.items.map((item) => [item.id, item]));
 		expect(byId.get("worker:main/keeper")).toMatchObject({ kind: "worker", removable: false });
-		expect(byId.get("worker:main/finished")).toMatchObject({ kind: "worker", removable: true });
-		expect(byId.get("worker:main/orphan")).toMatchObject({ label: "orphan", removable: true });
+		expect(byId.has("worker:main/finished")).toBe(false);
+		expect(byId.get("worker:main/orphan")).toMatchObject({ label: "orphan", removable: false });
 		expect(storage.items[0]?.id).toBe("worker:main/orphan");
 		expect(storage.totalBytes).toBe(storage.items.reduce((sum, item) => sum + item.bytes, 0));
 
@@ -160,17 +162,17 @@ describe("project storage", () => {
 			itemIds: ["worker:main/keeper", "worker:main/finished", "worker:main/nope"],
 		});
 		if (cleaned.type !== "projects.storage.clean") throw errorOf(cleaned);
-		expect(cleaned.removed).toEqual(["worker:main/finished"]);
-		expect(cleaned.refused.map((refusal) => refusal.id)).toEqual(["worker:main/keeper", "worker:main/nope"]);
-		expect(cleaned.freedBytes).toBeGreaterThan(0);
+		expect(cleaned.removed).toEqual([]);
+		expect(cleaned.refused.map((refusal) => refusal.id)).toEqual(["worker:main/keeper", "worker:main/finished", "worker:main/nope"]);
+		expect(cleaned.freedBytes).toBe(0);
 		expect((await run(["jj", "workspace", "list"], repo)).stdout).not.toContain("harness-finished");
 		expect((await run(["jj", "workspace", "list"], repo)).stdout).toContain("harness-keeper");
 
-		// Without IDs, every removable one goes; the live worker's workspace stays.
+		// Without IDs, unknown history and the live worker are still protected.
 		const rest = await client.request({ type: "projects.storage.clean", projectId });
 		if (rest.type !== "projects.storage.clean") throw errorOf(rest);
-		expect(rest.removed).toEqual(["worker:main/orphan"]);
-		expect((await readdir(workspaces)).sort()).toEqual(["keeper"]);
+		expect(rest.removed).toEqual([]);
+		expect((await readdir(workspaces)).sort()).toEqual(["keeper", "orphan"]);
 	}, 60_000);
 });
 
