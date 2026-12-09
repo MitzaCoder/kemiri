@@ -697,6 +697,18 @@ export class ClientConnection {
 					this.#respond({ type: "models.list", id: request.id, ...catalog });
 					return;
 				}
+    case "skills.marketplace": {
+     if (!this.#features.includes("skills-marketplace")) return this.#unknownRequest(request);
+     await this.#manager.store.require(request.projectId);
+     const marketplaces = await this.#manager.skills.marketplaces.request(request);
+     if (request.action === "approve" || request.action === "attach") {
+      for (const marketplace of marketplaces) for (const projectId of marketplace.projects) {
+       await this.#manager.projectSkills(projectId).catch(() => undefined);
+      }
+     }
+     this.#respond({ type: request.type, id: request.id, marketplaces });
+     return;
+    }
     case "skills.project.get": case "skills.project.set": {
      if (!this.#features.includes("project-skills")) return this.#unknownRequest(request);
      await this.#manager.store.require(request.projectId);

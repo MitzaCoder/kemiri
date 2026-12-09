@@ -99,7 +99,7 @@ export const AGENT_CONTEXT_EXTENSION = serverSettings.KEMIRI_CONTEXT_EXTENSION |
  * A skill as the harness knows it: where it came from, and whether this conversation has read it — the latter is per
  * conversation, so `read` is added later.
  */
-export type LoadedSkill = Omit<SkillInfo, "read"> & { source: SkillSource; origin: ProjectSkill["origin"]; hides: string[] };
+export type LoadedSkill = Omit<SkillInfo, "read"> & { source: SkillSource; origin: ProjectSkill["origin"]; hides: string[]; pluginIdentity?: string; legacyName?: string; marketplace?: ProjectSkill["marketplace"] };
 
 export type LoadedAgentContext = {
 	/**
@@ -506,7 +506,7 @@ function readClaudePluginSkills(options: {
 				const single = readSkill(record.installPath, options.scope, "claude");
 				if (single !== undefined) found.push({ ...single, name: `${name}:${single.name}` });
 			}
-			skills.push(...found);
+			skills.push(...found.map(skill => ({ ...skill, pluginIdentity: `${id}:${skill.name.split(":").at(-1)}` })));
 		}
 	}
 	return skills;
@@ -558,6 +558,7 @@ export function loadAgentContext(options: {
 	claudeDir: string;
 	cwd: string;
 	homeDir?: string;
+ marketplaceSkills?: LoadedSkill[];
 	/** The backend's verified browser command, if available. */
 	agentBrowserCommand?: () => string | null;
 	/** The conversation's model, whose notes are read too; none without one. */
@@ -585,7 +586,17 @@ export function loadAgentContext(options: {
 		installedPlugins.size === 0
 			? []
 			: readClaudePluginSkills({ installed: installedPlugins, enabled: enabledPlugins, cwd: options.cwd, scope });
-	const skills = uniqueSkills([
+	const synced = options.marketplaceSkills ?? [];
+ const localPlugins = [...claudePluginSkills("global"), ...claudePluginSkills("project")];
+ const retainedLocal = localPlugins.filter(local => {
+  const winner = synced.find(skill => skill.pluginIdentity && skill.pluginIdentity === local.pluginIdentity);
+  if (!winner) return true;
+  winner.hides.push(local.path);
+  if (winner.marketplace) winner.marketplace.replacedLocal = true;
+  winner.legacyName = local.name;
+  return false;
+ });
+ const skills = uniqueSkills([
 		...readSkillsDir(join(options.configDir, SKILLS_DIR_NAME), "global", "harness"),
 		...readSkillsDir(join(options.cwd, PROJECT_HARNESS_DIR, SKILLS_DIR_NAME), "project", "harness"),
 		...readSkillsDir(join(options.agentDir, SKILLS_DIR_NAME), "global", "pi"),
@@ -593,11 +604,12 @@ export function loadAgentContext(options: {
 		...readSkillsDir(join(options.claudeDir, SKILLS_DIR_NAME), "global", "claude", {
 			skip: CLAUDE_SKIPPED_SKILL_DIRS,
 		}),
-		...claudePluginSkills("global"),
+		...synced,
+  ...retainedLocal.filter(skill => skill.scope === "global"),
 		...readSkillsDir(join(options.cwd, PROJECT_CLAUDE_DIR, SKILLS_DIR_NAME), "project", "claude", {
 			skip: CLAUDE_SKIPPED_SKILL_DIRS,
 		}),
-		...claudePluginSkills("project"),
+		...retainedLocal.filter(skill => skill.scope === "project"),
 		...readSkillsDir(join(options.homeDir ?? homedir(), ".agents", SKILLS_DIR_NAME), "global", "agents"),
 		...readSkillsDir(join(options.cwd, ".agents", SKILLS_DIR_NAME), "project", "agents"),
 		...readSkillsDir(builtinSkillsDirectory(options.configDir), "global", "harness")
@@ -711,7 +723,7 @@ export function createAgentContextExtension(options: {
 			section(SKILLS_SECTION, async (input) => {
 				const cwd = input.agent.cwd;
 				if (cwd === undefined) return undefined;
-				const skills = loadAgentContext({ ...options, cwd }).skills;
+				const skills = loadAgentContext({ ...options, cwd, marketplaceSkills: options.projectId ? options.skills?.marketplaces.skills(options.projectId, true) : undefined }).skills;
 				return renderSkills(options.skills && options.projectId && options.role
 					? options.skills.filter(options.projectId, await options.role(input.conversationId), skills)
 					: skills);
@@ -873,6 +885,7 @@ export async function readConversationContext(sources: ConversationContextSource
 		claudeDir: sources.claudeDir,
 		cwd,
 		model: agent.model,
+  marketplaceSkills: sources.skills?.marketplaces.skills(sources.project.id, true),
 		...(sources.agentBrowserCommand === undefined ? {} : { agentBrowserCommand: sources.agentBrowserCommand }),
 		...(sources.homeDir === undefined ? {} : { homeDir: sources.homeDir }),
 	});

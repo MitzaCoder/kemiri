@@ -767,6 +767,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		for (const connection of connections) connection.notifySkills(projectId);
 	});
 	await skills.open();
+ skills.marketplaces.start();
 	const userSettings = new UserSettingsStore(dataDir, settings => {
 		usageDrain?.settingsChanged();
 		for (const connection of connections) connection.notifyUserSettings(settings);
@@ -1526,6 +1527,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			await boardMaintenance;
 			await officialAgents.close();
 			await mcp.close();
+   await skills.marketplaces.close();
 			if (pruneTimer !== undefined) clearInterval(pruneTimer);
 			await requestLogBackfill;
 			await requestLog?.close().catch(() => undefined);

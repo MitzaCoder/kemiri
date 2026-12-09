@@ -2306,6 +2306,21 @@ feature) and get it pushed as `conversation.context.changed` while they watch th
   `SKILL.md` real path was already loaded is dropped too, so one symlinked into two places is offered once.
   Bundled skills are last-resort harness skills, after all of these sources; source and binary installs both offer
   stable, content-addressed paths under `<configDir>/builtin-skills/<content-hash>/` (see HTML artifact design above).
+- **GitHub skill marketplaces** (`skills-marketplace` capability): one private backend registry at
+  `marketplaces/registry.json`, with explicit project attachments and an optional tracking ref. `skills.marketplace`
+  lists, adds, attaches, detaches, syncs, changes ref and approves a candidate by commit plus digest. Git fetches
+  objects noninteractively, with the backend's gh credential helper scoped to GitHub, no checkout, submodules or hooks.
+  The resolved tree is parsed for relative plugins, default skills and explicitly declared directories; root explicit
+  paths restrict discovery. Remote plugin sources are not supported yet. Commands, agents, hooks, MCP and other
+  plugin components are not activated. A daily check (hourly retry after failure) stages a content-addressed private
+  snapshot; manual sync shares the same queue. Review displays old/new file contents and binary digests, including
+  manifests. Until approval, the previous snapshot stays in use, including after a failed sync. Identical content
+  advances provenance without moving the skill files. Retained snapshots preserve paths from earlier turns.
+  Approved skills use `plugin@marketplace:skill` choice keys, independent of version; exact installed Claude plugin
+  identities are shadowed and existing choices migrate to the synced key. Removed skills retain their choices and
+  old file paths in settings but are excluded from the offered catalogue. The same catalogue supplies every role.
+  Approval does not grant tools or isolate agent file access; skill instructions and supporting files remain untrusted
+  until reviewed, and even an approved skill is not a sandbox.
 - **Project skill choices (D82)**: `skills.project.get {projectId}` lists the winning skills with name, description,
   absolute path, origin (`project`, `global`, `builtin`), source (`harness`, `pi`, `claude`, `agents`), shadowed paths
   in `hides`, effective `roles` and `decided`. `skills.project.set {projectId, changes: [{name, roles}]}` returns the

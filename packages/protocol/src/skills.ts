@@ -6,6 +6,10 @@ import { McpRoleSchema } from "./mcp.ts";
 
 export const SkillRoleSchema = McpRoleSchema;
 export type SkillRole = Static<typeof SkillRoleSchema>;
+export const MarketplaceSkillSchema = Type.Object({
+ marketplace: Type.String(), plugin: Type.String(), version: Type.String(), commit: Type.String(),
+ removed: Type.Boolean(), replacedLocal: Type.Boolean(),
+});
 export const ProjectSkillSchema = Type.Object({
 	name: Type.String({ minLength: 1 }),
 	description: Type.String(),
@@ -15,6 +19,7 @@ export const ProjectSkillSchema = Type.Object({
 	hides: Type.Array(Type.String()),
 	roles: Type.Array(SkillRoleSchema),
 	decided: Type.Boolean(),
+ marketplace: Type.Optional(MarketplaceSkillSchema),
 });
 export type ProjectSkill = Static<typeof ProjectSkillSchema>;
 export const SkillsProjectGetRequestSchema = Type.Object({
@@ -38,3 +43,27 @@ export type SkillsProjectSetRequest = Static<typeof SkillsProjectSetRequestSchem
 export type SkillsProjectGetResponse = Static<typeof SkillsProjectGetResponseSchema>;
 export type SkillsProjectSetResponse = Static<typeof SkillsProjectSetResponseSchema>;
 export type SkillsProjectChangedEvent = Static<typeof SkillsProjectChangedEventSchema>;
+
+export const MarketplaceFileChangeSchema = Type.Object({
+ path: Type.String(), before: Type.Optional(Type.String()), after: Type.Optional(Type.String()),
+});
+export const MarketplaceRegistrationSchema = Type.Object({
+ id: Type.String(), repository: Type.String(), ref: Type.String(), attached: Type.Boolean(),
+ projects: Type.Array(Type.String()), name: Type.Optional(Type.String()), owner: Type.Optional(Type.String()),
+ approvedCommit: Type.Optional(Type.String()), candidateCommit: Type.Optional(Type.String()),
+ candidateId: Type.Optional(Type.String()), changes: Type.Array(MarketplaceFileChangeSchema),
+ notices: Type.Array(Type.String()), checkedAt: Type.Optional(Type.Number()), error: Type.Optional(Type.String()),
+});
+export const SkillsMarketplaceRequestSchema = Type.Object({
+ type: Type.Literal("skills.marketplace"), id: RequestIdSchema, projectId: Type.String(),
+ action: Type.Union([Type.Literal("list"), Type.Literal("add"), Type.Literal("attach"), Type.Literal("detach"), Type.Literal("sync"), Type.Literal("ref"), Type.Literal("approve")]),
+ marketplaceId: Type.Optional(Type.String()), repository: Type.Optional(Type.String()), ref: Type.Optional(Type.String()), candidateId: Type.Optional(Type.String()),
+});
+export const SkillsMarketplaceResponseSchema = Type.Object({
+ type: Type.Literal("skills.marketplace"), id: RequestIdSchema, marketplaces: Type.Array(MarketplaceRegistrationSchema),
+});
+export type MarketplaceRegistration = Static<typeof MarketplaceRegistrationSchema>;
+export type MarketplaceSkill = Static<typeof MarketplaceSkillSchema>;
+export type MarketplaceFileChange = Static<typeof MarketplaceFileChangeSchema>;
+export type SkillsMarketplaceRequest = Static<typeof SkillsMarketplaceRequestSchema>;
+export type SkillsMarketplaceResponse = Static<typeof SkillsMarketplaceResponseSchema>;

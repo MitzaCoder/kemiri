@@ -440,6 +440,10 @@ export class HarnessClient {
 		return (await this.#call<UserSettingsSetResponse>({ type: "user.settings.set", coordinatorCompaction })).settings;
 	}
 
+ async skillsMarketplace(request: Omit<import('@kemiri/protocol').SkillsMarketplaceRequest, 'type' | 'id'>): Promise<import('@kemiri/protocol').SkillsMarketplaceResponse> {
+  return this.#call<import('@kemiri/protocol').SkillsMarketplaceResponse>({ type: 'skills.marketplace', ...request }, 150_000);
+ }
+
 	async getProjectSkills(projectId: string): Promise<import('@kemiri/protocol').SkillsProjectGetResponse> {
 		return this.#call<import('@kemiri/protocol').SkillsProjectGetResponse>({ type: 'skills.project.get', projectId });
 	}

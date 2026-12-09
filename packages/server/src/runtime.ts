@@ -510,9 +510,12 @@ export class ProjectManager {
 	/** The project directory supplies the catalogue; choices always use the project ID. */
 	async projectSkills(projectId: string): Promise<ProjectSkill[]> {
 		const project = await this.store.require(projectId);
-		return this.skills.list(projectId, loadAgentContext({ agentDir: this.#agentDir, configDir: this.#configDir,
+		const catalogue = loadAgentContext({ agentDir: this.#agentDir, configDir: this.#configDir,
 			claudeDir: this.#claudeDir, cwd: project.path, agentBrowserCommand: this.browsers.availableCommand,
-			...(this.#homeDir === undefined ? {} : { homeDir: this.#homeDir }) }).skills);
+			marketplaceSkills: this.skills.marketplaces.skills(projectId, true),
+   ...(this.#homeDir === undefined ? {} : { homeDir: this.#homeDir }) }).skills;
+  await this.skills.migrate(projectId, catalogue);
+  return this.skills.list(projectId, catalogue);
 	}
 
 	/** Resolves a project ID to its stored record. */

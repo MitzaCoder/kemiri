@@ -68,7 +68,7 @@ import { CoordinatorCompactionSchema, UsageDrainModeSchema, UserSettingsSchema, 
 import { McpOAuthStartRequestSchema, McpOAuthStartResponseSchema, McpOAuthCompleteRequestSchema, McpOAuthCompleteResponseSchema, McpOAuthCancelRequestSchema, McpOAuthCancelResponseSchema, McpOAuthChangedEventSchema, McpOAuthFlowSchema } from "./mcp.ts";
 export * from "./mcp.ts";
 export * from "./skills.ts";
-import { SkillRoleSchema, ProjectSkillSchema, SkillsProjectGetRequestSchema, SkillsProjectSetRequestSchema, SkillsProjectGetResponseSchema, SkillsProjectSetResponseSchema, SkillsProjectChangedEventSchema } from "./skills.ts";
+import { MarketplaceSkillSchema, MarketplaceRegistrationSchema, MarketplaceFileChangeSchema, SkillsMarketplaceRequestSchema, SkillsMarketplaceResponseSchema, SkillRoleSchema, ProjectSkillSchema, SkillsProjectGetRequestSchema, SkillsProjectSetRequestSchema, SkillsProjectGetResponseSchema, SkillsProjectSetResponseSchema, SkillsProjectChangedEventSchema } from "./skills.ts";
 import { McpListRequestSchema, McpListResponseSchema, McpAddRequestSchema, McpAddResponseSchema, McpTokenSetRequestSchema, McpTokenSetResponseSchema, McpRefreshRequestSchema, McpRefreshResponseSchema, McpPolicySetRequestSchema, McpPolicySetResponseSchema, McpRemoveRequestSchema, McpRemoveResponseSchema, McpDisconnectRequestSchema, McpDisconnectResponseSchema, McpProjectGetRequestSchema, McpProjectGetResponseSchema, McpProjectSetRequestSchema, McpProjectSetResponseSchema } from "./mcp.ts";
 
 export { type NotificationRelayStatus, NotificationRelayStatusSchema } from "./notifications.ts";
@@ -1000,7 +1000,7 @@ export const ClientMessageSchema = Type.Union([
 	McpPolicySetRequestSchema,
 	McpRemoveRequestSchema,
 	McpDisconnectRequestSchema,
-	SkillsProjectGetRequestSchema, SkillsProjectSetRequestSchema,
+	SkillsProjectGetRequestSchema, SkillsProjectSetRequestSchema, SkillsMarketplaceRequestSchema,
 	McpProjectGetRequestSchema,
 	McpProjectSetRequestSchema,
 
@@ -1179,7 +1179,7 @@ export const ResponseSchema = Type.Union([
 	McpPolicySetResponseSchema,
 	McpRemoveResponseSchema,
 	McpDisconnectResponseSchema,
-	SkillsProjectGetResponseSchema, SkillsProjectSetResponseSchema,
+	SkillsProjectGetResponseSchema, SkillsProjectSetResponseSchema, SkillsMarketplaceResponseSchema,
 	McpProjectGetResponseSchema,
 	McpProjectSetResponseSchema,
 
@@ -1397,6 +1397,11 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	AnswersAskResponse: AnswersAskResponseSchema,
 	AnswersTurnIntoTaskResponse: AnswersTurnIntoTaskResponseSchema,
 	AnswersChangedEvent: AnswersChangedEventSchema,
+ MarketplaceSkill: MarketplaceSkillSchema,
+ MarketplaceRegistration: MarketplaceRegistrationSchema,
+ MarketplaceFileChange: MarketplaceFileChangeSchema,
+ SkillsMarketplaceRequest: SkillsMarketplaceRequestSchema,
+ SkillsMarketplaceResponse: SkillsMarketplaceResponseSchema,
  SkillRole: SkillRoleSchema,
  ProjectSkill: ProjectSkillSchema,
 
