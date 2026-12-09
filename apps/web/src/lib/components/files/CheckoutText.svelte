@@ -39,6 +39,7 @@
 	const review = untrack(() => new CodeReviewSession(source, backendId, projectId, client, taskId, threadId));
 	const lineReview = $derived({ session: review, source, path: file.path });
 	$effect(() => review.persist());
+	$effect(() => { if (review.editor) untrack(() => resume?.keepActive()); });
 	async function draft() {
 		await goto(review.recipient ? threadHref(backendId, projectId, review.recipient) : projectHref(backendId, projectId), { reset: false });
 	}

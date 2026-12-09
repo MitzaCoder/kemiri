@@ -4158,20 +4158,40 @@ is not treated as the already-visible conversation for popup suppression. Device
 The Files header action resumes the last code surface, whether Files, a task/pull/working Changes review, or a tour.
 The Changes action resumes a remembered review when it is the active surface. Explicit links still name their own
 file or review. Closing code does not clear the record, and unrelated chat/task URL parameters are never saved in it.
-A restored missing file or checkout falls back to the project folder with a quiet note. The sensitive-file reveal
+A restored missing file or checkout stays open with an explanation and an action to open it in the project folder. The sensitive-file reveal
 choice is never remembered. Source and diff selection, Markdown mode, wrap, Show hidden, review layout/mode, filters,
 Hide viewed, expanded/collapsed folders, rail scroll and dock tab/width/height are separate preferences alongside the tabs.
 
-The saved tab set already uses the future file-tabs shape: `activeGroup`, `groups[]`, each group with `id`,
-`activeTab` and `tabs[]`. Today there is one primary group and one preview tab. Each remembered tab contains its
+The saved tab set has `activeGroup`, `groups[]`, each group with `id`, `activeTab`, ordered `tabs[]`, MRU order
+and the last ten explicitly closed or evicted tabs. Today there is one primary group. Each remembered tab contains its
 source and route, path, side, first visible line plus pixel/horizontal offset, selection endpoints (line and column),
-linked range, kept/preview flag and last seen content hash. It stores no editor instance or file text. Moving to a
-different source or path replaces the one preview tab; a new explicit linked range resets its place. Only the active
-file is read. Future tabs can append to the list without migrating the record. Scroll writes are coalesced and flushed
-on page hide/exit; a detached editor cannot overwrite a saved place. Records are bounded by 24 scopes, 64 preference
-slots per scope and an aggregate size limit, with older entries pruned. Chat drafts, explicit code chips, Viewed marks
-and review comments retain their own durable stores. An unfinished task review line editor is also saved locally;
-its remote review draft still uses revision-checked saves and flushes on leaving.
+linked range, kept/preview flag and last seen content hash. It stores no editor instance or file text. The identity is
+kind, source and path, not the line range. The earlier single-tab record is read in place and its file key is canonicalized
+on opening it. Opening an existing identity activates it; an explicit different linked range resets its place.
+Only the active file is read. Scroll writes are coalesced and flushed before navigation and on page hide/exit;
+a detached editor cannot overwrite a saved place. When content changed, the editor restores the line rather than an
+obsolete selection. Records are bounded by 24 scopes, 64 preference slots per scope and an aggregate size limit,
+with older entries pruned. Chat drafts, explicit code chips, Viewed marks and review comments retain their own durable
+stores. An unfinished task review line editor is also saved locally; its remote review draft still uses revision-checked
+saves and flushes on leaving.
+
+Desktop Files has a 34 px code tab bar inside the editor column. Single-clicking a tree file, citations and tours reuse
+one italic preview. Double-clicking a file or tab, middle-clicking or Ctrl-clicking a file, choosing a file with Go to file,
+starting a comment or edit, or pressing Alt+K keeps it. A new tab goes next to the active one; a preview replacement
+keeps its position. Non-project sources carry a badge, with the full source in the tooltip. Selecting another source
+keeps the previous file for comparison; toggling uncommitted edits or repairing a suffix match replaces the identity
+in place. The close button, middle-click, Alt+W, and a right-click menu close one tab, others, those to its right or all.
+The next active tab after a close is the most recently used remaining tab. Alt+Z reopens the last closed tab with its
+place. Dragging a tab keeps it and changes its order; Alt+Shift+PageUp/PageDown moves it too. On opening more than
+30 tabs, the least recently used kept tab closes. The pure rules in `apps/web/src/lib/code/code-tabs.ts` are exercised
+against the portable JSON cases in `packages/protocol/test-vectors/code-tabs.json` for the later Android implementation.
+The bar scrolls horizontally and the count button (Alt+O) opens a filterable list, initially selecting the previous tab.
+Alt+Shift+[ or ] moves between tabs in bar order, while Alt+[ or ] retains its meaning within Changes. These keys use
+physical key codes and do not claim shortcuts during composition or dialogs. The active tab alone supplies the URL,
+with tab switches replacing history; closing the code view leaves the tab set saved. The existing source-keyed tree
+and its per-source expansion and scroll preferences follow the active tab. The chat chip follows the active file, not
+all open tabs. Unsaved direct edits retain the existing leave confirmation. Diff and phone tab UI and installed-app
+VS Code shortcuts follow in later stages.
 
 The project conversation header opens Files when the backend advertises `project-files`. The code surface can
 switch back to Changes when a task or commit has changes. Files browses the project, isolated workers and

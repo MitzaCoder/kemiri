@@ -7,7 +7,7 @@
 	import { scrollTreeRowIntoView, type FileTreeRow } from '#lib/code/files-view.js';
 	let { changedPaths = new Set<string>(), changedFolders = new Set<string>(), rows, expanded, selected, phone, revealPath, preserveInitialScroll = false, onactivate, oncollapse }: {
 		changedPaths?: ReadonlySet<string>; changedFolders?: ReadonlySet<string>; rows: FileTreeRow[]; expanded: ReadonlySet<string>; selected: string; phone: boolean; revealPath?: string; preserveInitialScroll?: boolean;
-		onactivate: (row: FileTreeRow) => void; oncollapse: (row: FileTreeRow) => void;
+		onactivate: (row: FileTreeRow, kept?: boolean) => void; oncollapse: (row: FileTreeRow) => void;
 	} = $props();
 	let activePath = $state<string>();
 	let tree = $state<HTMLElement>();
@@ -83,7 +83,7 @@
 		<div id={`${treeId}-${index}`} role="treeitem" tabindex="-1" aria-level={row.depth} aria-selected={selected === row.path}
 			aria-current={index === activeIndex ? 'location' : undefined} aria-expanded={folder && !phone ? expanded.has(row.path) : undefined}
 			aria-label={`${row.entry.name}${row.entry.kind === 'link' ? ', symbolic link' : ''}`} class="row" class:selected={selected === row.path}
-			style:--depth={row.depth - 1} title={row.path} onclick={() => { activePath = row.path; tree?.focus({ preventScroll: true }); onactivate(row); }}>
+			style:--depth={row.depth - 1} title={row.path} onclick={event => { activePath = row.path; tree?.focus({ preventScroll: true }); if (!folder && event.detail>1) return; onactivate(row, !folder && (event.ctrlKey || event.metaKey)); }} ondblclick={() => { if (!folder) onactivate(row,true); }} onauxclick={event => { if (!folder && event.button===1) { event.preventDefault(); onactivate(row,true); } }}>
 			{#if folder}<ChevronRight size={13} class={expanded.has(row.path) && !phone ? 'rotate-90' : ''} /><Folder size={15} />
 			{:else}<span class="w-[13px]"></span>{#if row.entry.kind === 'link'}<Link size={15} />{:else}<File size={15} />{/if}{/if}
 			<span class="truncate">{row.entry.name}</span>{#if changedPaths.has(row.path) || changedFolders.has(row.path)}<span class="changed-mark" title="Changed here compared with main" aria-label="Changed here">●</span>{/if}

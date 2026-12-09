@@ -19,7 +19,7 @@
 	import { page } from '$app/state';
 	import { projectsNav } from '#lib/projects-nav.svelte.js';
 	import { getCoordinatorCreation } from '#lib/coordinator-creation.js';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import CoordinatorMark from './CoordinatorMark.svelte';
 	import type { ProjectThreadMessages } from '#lib/thread-messages.svelte.js';
 	import { threadMessageHref, threadMessageAnchor, type ThreadMessageLinks } from '#lib/thread-messages.js';
@@ -167,6 +167,7 @@
 	const project = $derived(backend.projects.find((entry) => entry.id === projectId));
 	setContext(PROJECT_WORKER_MODELS, () => project?.workerModels);
 	const codeResume = untrack(() => provideCodeResume(backend.id, projectId, threadId));
+	beforeNavigate(() => { if (shown) codeResume?.flushPlace(); });
 	function reopenCode(tab?: 'files' | 'changes') {
 		const href = codeResume?.href(new URL(page.url.href), tab);
 		if (!href) return false;

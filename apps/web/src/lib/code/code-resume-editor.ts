@@ -19,7 +19,7 @@ export function resumeEditor(resume: CodeResume | undefined, path: string, view:
  function restore() {
   if (!pending || !tab?.firstVisibleLine) return;
   const line = view.state.doc.line(Math.max(1,Math.min(view.state.doc.lines,tab.firstVisibleLine)));
-  view.dispatch({ ...(tab.selection ? {selection:{anchor:offset(view,tab.selection.anchor),head:offset(view,tab.selection.head)}} : {}), effects:EditorView.scrollIntoView(line.from,{y:'start'}) });
+  view.dispatch({ ...(tab.selection && (!hash || !tab.lastSeenContentHash || hash === tab.lastSeenContentHash) ? {selection:{anchor:offset(view,tab.selection.anchor),head:offset(view,tab.selection.head)}} : {}), effects:EditorView.scrollIntoView(line.from,{y:'start'}) });
   frame = requestAnimationFrame(() => {
    scroll.scrollTop += tab.pixelOffset ?? 0;
    scroll.scrollLeft = tab.horizontalOffset ?? 0;
@@ -40,6 +40,7 @@ export function resumeEditor(resume: CodeResume | undefined, path: string, view:
  function queue() { clearTimeout(timer); timer=setTimeout(save,150); }
  function focus() { resume?.updatePlace(tab!.id,{side}); queue(); }
  scroll.addEventListener('scroll',queue,{passive:true}); view.dom.addEventListener('keyup',queue); view.dom.addEventListener('pointerup',queue); view.dom.addEventListener('focusin',focus);
+ const unregister = resume.registerPlaceCapture(save);
  window.addEventListener('pagehide',save);
- return () => { save(); clearTimeout(timer); cancelAnimationFrame(frame); scroll.removeEventListener('scroll',queue); view.dom.removeEventListener('keyup',queue); view.dom.removeEventListener('pointerup',queue); view.dom.removeEventListener('focusin',focus); window.removeEventListener('pagehide',save); };
+ return () => { unregister(); save(); clearTimeout(timer); cancelAnimationFrame(frame); scroll.removeEventListener('scroll',queue); view.dom.removeEventListener('keyup',queue); view.dom.removeEventListener('pointerup',queue); view.dom.removeEventListener('focusin',focus); window.removeEventListener('pagehide',save); };
 }

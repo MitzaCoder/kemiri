@@ -5,6 +5,9 @@
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
+	import { useCodeResume } from '#lib/code/code-resume-context.js';
+	import { restoreCodeRoute, type RememberedCodeTab } from '#lib/code/code-resume.js';
+	import { activateCodeTab, closeCodeTabs, keepCodeTab, moveCodeTab, reopenCodeTab, type CodeTabGroup } from '#lib/code/code-tabs.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import type { BackendConnection } from '#lib/harness.svelte.js';
@@ -142,18 +145,44 @@
 		moveReviewToDraft(localStorage, window, draftKey(backend.id, projectId), CLEANUP_SOURCE_DRAFT);
 		void goto(projectHref(backend.id, projectId), { reset: false });
 	}
-	let fallbackNote = $state('');
-	function missingResumeLocation() {
-		if (!page.state.resumeCode || !file || tour || (!file.path && file.root.kind === 'project')) return;
-		fallbackNote = 'The last opened file or source is no longer available. Showing the project folder.';
-		void selectFileLocation({root:{kind:'project'},path:''});
-	}
-	function pickSource(row: CodeSource, version?: CodeRoot) {
-		selectedSource = row;
-		const root = version ?? row.root;
-		if (tour && position && canCompareTour) { navigateTour(root.kind === 'revision' && root.commit === tour.commit ? undefined : root, position.step.id); return; }
-		void selectFileLocation({ root, path: file?.path ?? '', line: file?.line, endLine: file?.endLine });
-	}
+ const resume = useCodeResume();
+ let tabGroup = $state.raw(resume?.group());
+ $effect(() => resume?.subscribe(() => { tabGroup=resume.group(); }));
+ async function navigateGroup(group: CodeTabGroup<RememberedCodeTab>, href?: string) {
+  if (!resume) return;
+  const active=group.tabs.find(tab=>tab.id===group.activeTab);
+  const target=href ?? restoreCodeRoute(new URL(page.url.href),active?.route) ?? withFile(page.url,{root:file?.root ?? {kind:'project'},path:''});
+  if (target===page.url.pathname+page.url.search+page.url.hash) { resume.saveGroup(group); return; }
+  const cancel=resume.prepareNavigation(target,group);
+  try { await goto(target,{replace:true,reset:false,persistState:true,state:{...page.state,resumeCode:false,searchFiles:false}}); }
+  finally { cancel(); }
+ }
+ function pickFile(location: NonNullable<typeof file>, kept=false, replace=false) {
+  if (!resume) { void selectFileLocation(location); return; }
+  resume.flushPlace();
+  const href=withFile(page.url,location);
+  const group=resume.group();
+  const existing=group.tabs.find(tab=>tab.route.tab==='files' && !tab.route.params.some(([key])=>key==='tour') && tab.path===location.path && codeRootKey(fileFromUrl({searchParams:new URLSearchParams(tab.route.params)})?.root ?? {kind:'project'})===codeRootKey(location.root));
+  if (existing && !location.line && !replace) { void navigateGroup(activateCodeTab(kept ? keepCodeTab(group,existing.id):group,existing.id)); return; }
+  void navigateGroup(resume.groupForRoute(new URL(href,page.url.href),kept,group,replace ? group.activeTab : undefined),href);
+ }
+ function changeTabs(change: (group: CodeTabGroup<RememberedCodeTab>)=>CodeTabGroup<RememberedCodeTab>) {
+  if (!resume) return;
+  resume.flushPlace();
+  const previous=resume.group(), next=change(previous);
+  if (previous.activeTab===next.activeTab) resume.saveGroup(next);
+  else void navigateGroup(next);
+ }
+ function pickSource(row: CodeSource, version?: CodeRoot) {
+  selectedSource = row;
+  const root = version ?? row.root;
+  if (tour && position && canCompareTour) { navigateTour(root.kind === 'revision' && root.commit === tour.commit ? undefined : root, position.step.id); return; }
+  if (version) pickFile({root,path:file?.path ?? '',line:file?.line,endLine:file?.endLine},false,true);
+  else {
+   resume?.keepActive();
+   pickFile({ root, path: file?.path ?? '', line: file?.line, endLine: file?.endLine });
+  }
+ }
 	const explicitChanges = $derived(changesFromUrl(page.url) || changesStartFromUrl(page.url));
 	const taskReview = $derived(backend.features?.includes('task-change-sets') && backend.features.includes('task-code-review') && backend.features.includes('task-review-files'));
 	let hasTaskChanges = $state(false);
@@ -196,8 +225,8 @@
 	{#await import('./ProjectFiles.svelte') then {default: ProjectFiles}}
 		{#key fileSourceKey}
 			{@const sourceKey = fileSourceKey}
-			<ProjectFiles {fallbackNote} onMissing={missingResumeLocation} rememberedExpanded={expandedBySource.get(sourceKey)} onExpansionChange={folders => expandedBySource.set(sourceKey, folders)} {tour} {tourComparison} tourPosition={position} onTourStep={pickStep} {file} client={backend.client} backendId={backend.id} {projectId} {projectName} {roots} {taskId} {threadId} writesEnabled={writesEnabled && !tour} ontellagent={tellAgent}
-				{changesHref} quickOpenEnabled={backend.features?.includes('files-quick-open') === true} {sourcesEnabled} {sourceFactsSupported} sourceTasks={tasks} catalog={sourceCatalog} {source} {sourceLoading} {sourceError} {refreshSources} onSource={pickSource} onworking={backend.features?.includes('project-changes-working') && workingRoot && workingRoot.kind !== 'revision' && (workingRoot.kind !== 'project' || repository !== false) ? () => void openWorkingChanges(workingRoot!) : undefined} oncleanup={backend.supports('conversation') ? cleanupSources : undefined} autofocusSearch={page.state.searchFiles === true} onselect={file => void selectFileLocation(file)} onclose={closeFiles} onquote={quote} />
+			<ProjectFiles {tabGroup} onActivateTab={id => changeTabs(group=>activateCodeTab(group,id))} onKeepTab={id => changeTabs(group=>keepCodeTab(group,id))} onCloseTabs={ids => changeTabs(group=>closeCodeTabs(group,ids))} onMoveTab={(id,index) => changeTabs(group=>moveCodeTab(group,id,index))} onReopenTab={() => changeTabs(group=>reopenCodeTab(group))} rememberedExpanded={expandedBySource.get(sourceKey)} onExpansionChange={folders => expandedBySource.set(sourceKey, folders)} {tour} {tourComparison} tourPosition={position} onTourStep={pickStep} {file} client={backend.client} backendId={backend.id} {projectId} {projectName} {roots} {taskId} {threadId} writesEnabled={writesEnabled && !tour} ontellagent={tellAgent}
+				{changesHref} quickOpenEnabled={backend.features?.includes('files-quick-open') === true} {sourcesEnabled} {sourceFactsSupported} sourceTasks={tasks} catalog={sourceCatalog} {source} {sourceLoading} {sourceError} {refreshSources} onSource={pickSource} onworking={backend.features?.includes('project-changes-working') && workingRoot && workingRoot.kind !== 'revision' && (workingRoot.kind !== 'project' || repository !== false) ? () => void openWorkingChanges(workingRoot!) : undefined} oncleanup={backend.supports('conversation') ? cleanupSources : undefined} autofocusSearch={page.state.searchFiles === true} onselect={pickFile} onclose={closeFiles} onquote={quote} />
 		{/key}
 	{:catch}<div class="fixed inset-x-0 top-0 z-[60] bg-(--chat-surface) p-3" role="alert">Could not load Files. <button class="underline" onclick={closeFiles}>Close</button></div>{/await}
 {/if}

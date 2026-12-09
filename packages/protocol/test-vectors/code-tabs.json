@@ -1,0 +1,376 @@
+[
+  {
+    "name": "one preview is reused in place; kept opens beside active",
+    "limit": 30,
+    "steps": [
+      [
+        "open",
+        "a",
+        false
+      ],
+      [
+        "keep",
+        "a"
+      ],
+      [
+        "open",
+        "b",
+        false
+      ],
+      [
+        "open",
+        "c",
+        false
+      ],
+      [
+        "open",
+        "d",
+        true
+      ],
+      [
+        "activate",
+        "a"
+      ],
+      [
+        "open",
+        "e",
+        false
+      ],
+      [
+        "open",
+        "d",
+        false
+      ]
+    ],
+    "expected": {
+      "tabs": [
+        [
+          "a",
+          true
+        ],
+        [
+          "e",
+          false
+        ],
+        [
+          "d",
+          true
+        ]
+      ],
+      "activeTab": "d",
+      "mru": [
+        "d",
+        "e",
+        "a"
+      ],
+      "closed": []
+    }
+  },
+  {
+    "name": "close active selects MRU rather than neighbor; reopen preserves tab",
+    "limit": 30,
+    "steps": [
+      [
+        "open",
+        "a",
+        true
+      ],
+      [
+        "open",
+        "b",
+        true
+      ],
+      [
+        "open",
+        "c",
+        true
+      ],
+      [
+        "activate",
+        "a"
+      ],
+      [
+        "activate",
+        "c"
+      ],
+      [
+        "close",
+        [
+          "c"
+        ]
+      ],
+      [
+        "reopen"
+      ]
+    ],
+    "expected": {
+      "tabs": [
+        [
+          "a",
+          true
+        ],
+        [
+          "c",
+          true
+        ],
+        [
+          "b",
+          true
+        ]
+      ],
+      "activeTab": "c",
+      "mru": [
+        "c",
+        "a",
+        "b"
+      ],
+      "closed": []
+    }
+  },
+  {
+    "name": "drag keeps preview and retains active tab; close to right uses order",
+    "limit": 30,
+    "steps": [
+      [
+        "open",
+        "a",
+        true
+      ],
+      [
+        "open",
+        "b",
+        true
+      ],
+      [
+        "open",
+        "c",
+        false
+      ],
+      [
+        "move",
+        "c",
+        0
+      ],
+      [
+        "close",
+        [
+          "b"
+        ]
+      ]
+    ],
+    "expected": {
+      "tabs": [
+        [
+          "c",
+          true
+        ],
+        [
+          "a",
+          true
+        ]
+      ],
+      "activeTab": "c",
+      "mru": [
+        "c",
+        "a"
+      ],
+      "closed": [
+        "b"
+      ]
+    }
+  },
+  {
+    "name": "limit evicts least recently used kept tab, not preview",
+    "limit": 3,
+    "steps": [
+      [
+        "open",
+        "a",
+        true
+      ],
+      [
+        "open",
+        "b",
+        true
+      ],
+      [
+        "open",
+        "c",
+        false
+      ],
+      [
+        "activate",
+        "a"
+      ],
+      [
+        "open",
+        "d",
+        true
+      ]
+    ],
+    "expected": {
+      "tabs": [
+        [
+          "a",
+          true
+        ],
+        [
+          "d",
+          true
+        ],
+        [
+          "c",
+          false
+        ]
+      ],
+      "activeTab": "d",
+      "mru": [
+        "d",
+        "a",
+        "c"
+      ],
+      "closed": [
+        "b"
+      ]
+    }
+  },
+  {
+    "name": "same path in different sources is distinct; existing open stays kept",
+    "limit": 30,
+    "steps": [
+      [
+        "open",
+        "file:project:src/a.ts",
+        true
+      ],
+      [
+        "open",
+        "file:revision:src/a.ts",
+        false
+      ],
+      [
+        "open",
+        "file:project:src/a.ts",
+        false
+      ]
+    ],
+    "expected": {
+      "tabs": [
+        [
+          "file:project:src/a.ts",
+          true
+        ],
+        [
+          "file:revision:src/a.ts",
+          false
+        ]
+      ],
+      "activeTab": "file:project:src/a.ts",
+      "mru": [
+        "file:project:src/a.ts",
+        "file:revision:src/a.ts"
+      ],
+      "closed": []
+    }
+  },
+  {
+    "name": "close all leaves empty group and keeps last ten closed",
+    "limit": 30,
+    "steps": [
+      [
+        "open",
+        "0",
+        true
+      ],
+      [
+        "open",
+        "1",
+        true
+      ],
+      [
+        "open",
+        "2",
+        true
+      ],
+      [
+        "open",
+        "3",
+        true
+      ],
+      [
+        "open",
+        "4",
+        true
+      ],
+      [
+        "open",
+        "5",
+        true
+      ],
+      [
+        "open",
+        "6",
+        true
+      ],
+      [
+        "open",
+        "7",
+        true
+      ],
+      [
+        "open",
+        "8",
+        true
+      ],
+      [
+        "open",
+        "9",
+        true
+      ],
+      [
+        "open",
+        "10",
+        true
+      ],
+      [
+        "open",
+        "11",
+        true
+      ],
+      [
+        "close",
+        [
+          "0",
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "11"
+        ]
+      ]
+    ],
+    "expected": {
+      "tabs": [],
+      "activeTab": "",
+      "mru": [],
+      "closed": [
+        "11",
+        "10",
+        "9",
+        "8",
+        "7",
+        "6",
+        "5",
+        "4",
+        "3",
+        "2"
+      ]
+    }
+  }
+]

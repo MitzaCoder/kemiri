@@ -44,3 +44,30 @@ test('storage prunes old scopes and rejects malformed routes without breaking na
  expect(restoreCodeRoute(chat,{tab:'files',params:[['file','../outside']]})).toBeUndefined();
  device.setItem('kemiri.code-resume.v1','broken');expect(new CodeResume(device,'scope-29').href(chat)).toBeUndefined();
 });
+
+test('kept files, preview and closed history survive reopening a coordinator',()=>{
+ const device=storage(), resume=new CodeResume(device,'scope');
+ const a=new URL('?file=src/a.ts&line=8-12',chat), b=new URL('?file=src/b.ts',chat), c=new URL('?file=src/c.ts',chat);
+ resume.recordRoute(a);resume.keepActive();const first=resume.activeTab()!;
+ resume.updatePlace(first.id,{firstVisibleLine:41,selection:{anchor:{line:45,column:1},head:{line:48,column:2}}});
+ resume.recordRoute(b);resume.recordRoute(c);
+ expect(resume.group().tabs.map(tab=>tab.path)).toEqual(['src/a.ts','src/c.ts']);
+ const reopened=new CodeResume(device,'scope');
+ expect(new URL(reopened.href(chat)!,chat).searchParams.get('file')).toBe('src/c.ts');
+ reopened.recordRoute(a);
+ expect(reopened.activeTab()).toMatchObject({id:first.id,kept:true,firstVisibleLine:41,linkedRange:{line:8,endLine:12},selection:{anchor:{line:45,column:1},head:{line:48,column:2}}});
+ expect(reopened.group().tabs).toHaveLength(2);
+ reopened.recordRoute(new URL('?file=src/a.ts&line=30',chat));
+ expect(reopened.activeTab()?.firstVisibleLine).toBeUndefined();expect(reopened.activeTab()?.kept).toBe(true);
+});
+test('prepared tab switch preserves the whole group and a cancelled navigation does not change it',()=>{
+ const resume=new CodeResume(storage(),'scope');
+ const a=new URL('?file=src/a.ts',chat), b=new URL('?file=src/b.ts',chat);
+ resume.recordRoute(a);resume.keepActive();const first=resume.activeTab()!;
+ resume.recordRoute(b);const previous=resume.group();
+ const next={...previous,activeTab:first.id,tabs:[first],mru:[first.id]};
+ const cancel=resume.prepareNavigation(a.pathname+a.search,next);cancel();
+ expect(resume.group()).toEqual(previous);
+ resume.prepareNavigation(a.pathname+a.search,next);resume.recordRoute(a);
+ expect(resume.group().tabs).toEqual([first]);
+});

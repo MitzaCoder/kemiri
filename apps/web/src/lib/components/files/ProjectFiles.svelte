@@ -1,4 +1,7 @@
 <script lang="ts">
+	import CodeTabs from './CodeTabs.svelte';
+	import type { CodeTabGroup } from '#lib/code/code-tabs.js';
+	import type { RememberedCodeTab } from '#lib/code/code-resume.js';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { useCodeChips, hiddenCodePath } from '#lib/code/code-chips.js';
 	import { loadCodeComparison, loadEditableCode } from '#lib/code/load-viewer.js';
@@ -34,13 +37,14 @@
 	import { tourNeighbor, type TourPosition, type TourComparison } from '#lib/code/code-tour.js';
 	import type { CodeTour } from '@kemiri/protocol';
 
-	let { tour, tourComparison, tourPosition, onTourStep, file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {}, sourceFactsSupported = false, sourceTasks = [], oncleanup, rememberedExpanded, onExpansionChange, fallbackNote, onMissing }: {
+	let { tabGroup, onActivateTab, onKeepTab, onCloseTabs, onMoveTab, onReopenTab, tour, tourComparison, tourPosition, onTourStep, file, client, backendId, projectId, projectName, roots, taskId, threadId, changesHref, autofocusSearch = false, onselect, onclose, onquote, onworking, writesEnabled, ontellagent, quickOpenEnabled = false, sourcesEnabled = false, source, catalog, sourceLoading = false, sourceError, refreshSources = () => {}, onSource = () => {}, sourceFactsSupported = false, sourceTasks = [], oncleanup, rememberedExpanded, onExpansionChange, fallbackNote, onMissing }: {
+		tabGroup?: CodeTabGroup<RememberedCodeTab>; onActivateTab: (id:string)=>void; onKeepTab: (id:string)=>void; onCloseTabs:(ids:string[])=>void; onMoveTab:(id:string,index:number)=>void; onReopenTab:()=>void;
 		tour?: CodeTour; tourComparison?: TourComparison; tourPosition?: TourPosition; onTourStep?: (id: string) => void;
 		rememberedExpanded?: ReadonlySet<string>; onExpansionChange?: (folders: ReadonlySet<string>) => void;
 		fallbackNote?: string; onMissing?: () => void;
 		quickOpenEnabled?: boolean; sourcesEnabled?: boolean; sourceFactsSupported?: boolean; sourceTasks?: readonly SourceTask[]; oncleanup?: () => void; source?: CodeSource; catalog?: CodeSourcesListResponse; sourceLoading?: boolean; sourceError?: string; refreshSources?: () => void; onSource?: (source: CodeSource, root?: CodeRoot) => void;
 		file: FileLocation; client: HarnessClient; backendId: string; projectId: string; projectName: string; roots: RootChoice[];
-		taskId?: string; threadId?: string; changesHref?: string; autofocusSearch?: boolean; onselect: (file: FileLocation) => void;
+		taskId?: string; threadId?: string; changesHref?: string; autofocusSearch?: boolean; onselect: (file: FileLocation, kept?: boolean, replace?: boolean) => void;
 		onclose: () => void; onworking?: () => void; writesEnabled: boolean; ontellagent: (path: string) => void; onquote?: (quote: string) => void;
 	} = $props();
 	const phone = new MediaQuery('(max-width: 640px)');
@@ -87,6 +91,8 @@
 	const rows = $derived(treeRows(phone.current ? directory : '', path => listings.get(folderKey(root, path, showHidden)), phone.current ? new Set() : expanded));
 	const truncated = $derived(currentListing?.truncated || rows.some(row => expanded.has(row.path) && listings.get(folderKey(root, row.path, showHidden))?.truncated));
 	const preview = $derived(result && resultPath === file.path ? fileReadState(result) : undefined);
+	const previousHash = $derived(tabGroup?.tabs.find(tab=>tab.id===tabGroup?.activeTab)?.lastSeenContentHash);
+	const changedSinceOpened = $derived(!!previousHash && preview?.kind==='text' && previousHash!==preview.hash); 
 	const treeVisibility = $derived(filePath ? fileTreeVisibility(filePath, path => listings.get(folderKey(root, path, showHidden))) : 'unknown');
 	const treeNote = $derived(filePath ? fileTreeNote(treeVisibility, !!preview, missingFile, showHidden) : '');
 	const tourMatch = $derived(tourPosition ? tourComparison?.matches.get(tourPosition.step.id) : undefined);
@@ -229,7 +235,7 @@
 		...(changesHref ? [{ label: 'Changes', run: () => { void goto(changesHref!); } }] : []),
 	]);
 	function showDetails() { detailsOpen = true; if (sourcesEnabled && !catalog && !sourceLoading) refreshSources(); }
-	function openSuffixMatch(path: string) { openedSuffixPath = path; onselect({ ...file, path }); }
+	function openSuffixMatch(path: string) { openedSuffixPath = path; onselect({ ...file, path },false,true); }
 	function showSearch() {
 		if (searchOpen) { const input = document.querySelector<HTMLInputElement>('[data-quick-open] input'); input?.focus(); input?.select(); return; }
 		searchOpener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
@@ -240,7 +246,7 @@
 		else (searchButton ?? closeButton)?.focus();
 	}
 	function selectSearchEntry(entry: FileFindEntry, line?: number) {
-		if (entry.kind === 'file') { onselect({ root, path: entry.path, line }); return; }
+		if (entry.kind === 'file') { onselect({ root, path: entry.path, line },true); return; }
 		directory = entry.path;
 		if (phone.current) { if (file.path) pickFolder(); }
 		else {
@@ -270,6 +276,7 @@
 	}
 	function startEdit() {
 		if (!editable || preview?.kind !== 'text') return;
+		resume?.keepActive();
 		edit = openFileEdit({ text: preview.text, hash: preview.hash });
 	}
 	async function save(keepMine = false) {
@@ -300,11 +307,11 @@
 		try { ontellagent(filePath); }
 		catch { draftError = 'Could not save the chat draft.'; }
 	}
-	function pick(path: string) { onselect({ root, path }); }
+	function pick(path: string, kept = false) { onselect({ root, path },kept); }
 	function browse(path: string) { directory = path; if (file.path) pickFolder(); }
 	function pickFolder() { onselect({ root, path: '' }); }
-	function activate(row: FileTreeRow) {
-		if (row.entry.kind !== 'dir') { pick(row.path); return; }
+	function activate(row: FileTreeRow, kept = false) {
+		if (row.entry.kind !== 'dir') { pick(row.path,kept); return; }
 		if (phone.current) { directory = row.path; return; }
 		if (expanded.has(row.path)) collapse(row);
 		else expanded = new Set([...expanded, row.path]);
@@ -360,8 +367,9 @@
 					<FileTree preserveInitialScroll={savedTree?.path === file.path && !!resume?.get(`${treeSlot}:scroll`)} revealPath={revealedFolder} {changedPaths} {changedFolders} {rows} {expanded} selected={missingFile ? '' : file.path} phone={phone.current} onactivate={activate} oncollapse={collapse} />
 				{/if}
 			</aside>{/if}
-			{#if file.path || tour}
+			{#if file.path || tour || !phone.current}
 				<section class="file-content" aria-label="Open file">
+					{#if tabGroup && !phone.current}<CodeTabs group={tabGroup} {catalog} {roots} {changedPaths} {root} {onActivateTab} {onKeepTab} {onCloseTabs} {onMoveTab} {onReopenTab} unsaved={hasUnfinishedFileEdit(edit)} blocked={searchOpen || detailsOpen} />{/if}
 					{#if file.path && (!phone.current || edit || saved)}<div class="file-heading">
 						{#if !phone.current}<nav aria-label="File breadcrumb"><button onclick={() => browse('')}>Root</button>{#each crumbs as crumb, index}<span aria-hidden="true">/</span><button onclick={() => browse(crumbs.slice(0, index + 1).join('/'))}>{crumb}</button>{/each}<span aria-hidden="true">/</span><strong title={file.path}>{file.path.split('/').at(-1)}</strong></nav>{/if}
 						<div class="file-edit-bar">
@@ -402,19 +410,20 @@
 						{:catch}<p class="file-edit-note" role="alert">Could not load the editor.</p>{/await}
 					{:else if tourComparison?.current && (tourComparison.checking || tourComparison.problem)}<p class="file-note" role="status">{tourComparison.problem ? 'Could not compare this source. Refresh or choose As written.' : 'Checking the saved ranges against this source…'}</p>
 					{:else if !file.path && showSavedQuote && tour && tourPosition}<div class="tour-code-pair"><TourSavedQuote step={tourPosition.step} commit={tour.commit}/><p class="file-note">No current code to show at this anchor.</p></div>
-					{:else if !file.path}<p class="file-note">This step describes code outside the checkout.</p>
+					{:else if !file.path}<p class="file-note">{tour ? "This step describes code outside the checkout." : "Choose a file from the tree or use Go to file."}</p>
 					{:else if readError && suffixMatches?.paths.length}
 						<div class="file-note" aria-label="Matching code links">
 							<strong>Choose a matching file</strong><p>The linked path was not found at the root.</p>
 							{#if suffixMatches.truncated}<p role="status">Results may be incomplete.</p>{/if}
 							<div class="flex flex-col gap-2 mt-3 items-start">{#each suffixMatches.paths as path}<Button variant="outline" class="h-auto max-w-full whitespace-normal break-all text-left" onclick={() => openSuffixMatch(path)}>{path}</Button>{/each}</div>
 						</div>
-					{:else if readError}<div class="tour-code-pair">{#if showSavedQuote && tour && tourPosition}<TourSavedQuote step={tourPosition.step} commit={tour.commit}/>{/if}<div class="file-note" role="alert">{readError} {#if suffixMatches?.truncated}<p>Results may be incomplete.</p>{/if} <Button variant="outline" size="sm" onclick={() => retry++}>Retry</Button></div></div>
+					{:else if readError}<div class="tour-code-pair">{#if showSavedQuote && tour && tourPosition}<TourSavedQuote step={tourPosition.step} commit={tour.commit}/>{/if}<div class="file-note" role="alert">{readError} {#if suffixMatches?.truncated}<p>Results may be incomplete.</p>{/if} <Button variant="outline" size="sm" onclick={() => retry++}>Retry</Button>{#if missingFile || folderError}<Button variant="outline" size="sm" onclick={() => onselect({root:{kind:'project'},path:file.path})}>Open in the project folder</Button>{/if}</div></div>
 					{:else if !preview}<p class="file-note" role="status">Reading file…</p>
 					{:else if preview.kind === 'sensitive'}<div class="tour-code-pair">{#if showSavedQuote && tour && tourPosition}<TourSavedQuote step={tourPosition.step} commit={tour.commit}/>{/if}<div class="file-note"><strong>Hidden by default</strong><p>This filename may contain sensitive material.</p><Button variant="outline" onclick={() => revealedPath = file.path}>Show</Button></div></div>
 					{:else if preview.kind === 'binary'}<div class="tour-code-pair">{#if showSavedQuote && tour && tourPosition}<TourSavedQuote step={tourPosition.step} commit={tour.commit}/>{/if}<p class="file-note">Binary file · {preview.mimeType}</p></div>
 					{:else if preview.kind === 'too-large'}<div class="tour-code-pair">{#if showSavedQuote && tour && tourPosition}<TourSavedQuote step={tourPosition.step} commit={tour.commit}/>{/if}<p class="file-note">Too large to preview · {formatBytes(preview.size)}</p></div>
 					{:else if preview.kind === 'text'}
+						{#if changedSinceOpened && !tour}<p class="file-edit-note" role="status">This file changed since it was last opened.</p>{/if}
 						{#if changedAfterCheck}<p class="file-note" role="alert">Code changed since the anchors were checked. <Button size="sm" variant="outline" onclick={tourComparison?.refresh}>Refresh marks</Button></p>{/if}
 						<div class="tour-code-pair">
 							{#if showSavedQuote && tour && tourPosition}<TourSavedQuote step={tourPosition.step} commit={tour.commit}/>{/if}
@@ -425,7 +434,7 @@
 					{:else}<p class="file-note">No text preview is available.</p>{/if}
 					{#if copyStatus}<p class="sr-only" role="status">{copyStatus}</p>{/if}
 				</section>
-			{:else if !phone.current}<div class="file-content file-note">Choose a file from the tree or use Go to file.</div>{/if}
+			{/if}
 		</div>
 		<GoToFile bind:open={searchOpen} {client} {projectId} {root} {sourceName} {quickOpenEnabled} {showHidden} {recentPaths} onselect={selectSearchEntry} restoreFocus={restoreSearchFocus} />
 	</section>
