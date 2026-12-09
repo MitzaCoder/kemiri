@@ -128,6 +128,7 @@ export class ToolCallDrain {
 	/** The hook that holds and the wraps that count, for every tool named in `toolNames`. Install it last. */
 	extension(toolNames: Iterable<string>): Extension {
 		const wraps: Wrap[] = [...new Set(toolNames)].map((name) => ({
+			kind: "tool",
 			tool: name,
 			wrap: (tool: ToolRegistration) => this.#counted(tool),
 		}));

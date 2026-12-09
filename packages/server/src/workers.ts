@@ -561,7 +561,7 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
      // Admission, the timeline and task completion share one commit. A restart cannot replay one
 					// without the others, and a second reporter for this answer finds the existing submission.
 					if (report !== null && !await service.coordinators.queueWhileHeld?.(tx, owner.id, report, requestId)) {
-						await owner.submit(tx, recorded ? {
+						await owner.admit(tx, recorded ? {
 							type: "write", entry: { kind: "pi.user", model: [{ role: "user", content: report, timestamp: runtime.now() }] }, requestId,
 						} : { type: "input", content: report, whenBusy: "followUp", requestId });
 					}
@@ -1164,7 +1164,7 @@ function createCheckInTask(service: WorkerService): Task<null, CheckInState, nul
 						const requestId = `worker-checkin:${task.id}:${task.state.checkpoint.due}`;
 						await service.harness.commit(async tx => {
 							if (!await service.coordinators.queueWhileHeld?.(tx, coordinator.id, text, requestId)) {
-								await coordinator.submit(tx, { type: "input", content: text, whenBusy: "followUp", requestId });
+								await coordinator.admit(tx, { type: "input", content: text, whenBusy: "followUp", requestId });
 							}
 						}, context);
 					}

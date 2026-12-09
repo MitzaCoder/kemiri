@@ -113,7 +113,7 @@ export async function backfillOverviewRecords(storage: Storage, maxPages = Infin
   const write: StorageWrite = created ? { type: "document.change", id, content }
    : { type: "document.create", record: { ...address, id, history: "latest", fork: "initial" }, content };
   const receipt = await storage.commit([[write]], () => {}, BACKGROUND_CONTEXT);
-  if (receipt.stored !== 1) throw receipt.refused ?? new Error("Overview records were not saved");
+  if (receipt.stored !== 1) throw (receipt.kind === "refused" ? receipt.refused : undefined) ?? new Error("Overview records were not saved");
   created = true;
  };
  const pageSize = 32;

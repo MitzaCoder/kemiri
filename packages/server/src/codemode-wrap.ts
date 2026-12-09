@@ -105,13 +105,14 @@ export function flagOneCallScript(code: string, result: ToolExecutionResult): To
 
 /** Wraps the `codemode` tool so its result carries the note. */
 export const flagOneCallScriptWrap: Wrap = {
+	kind: "tool",
 	tool: "codemode",
 	wrap: (tool: ToolRegistration): ToolRegistration => ({
 		...tool,
 		async execute(args, api, context) {
 			const result = await tool.execute(args, api, context);
 			const code = (args as { code?: unknown }).code;
-			if (result.sleep !== undefined || result.wait !== undefined) return result;
+			if (result.kind !== undefined) return result;
 			return typeof code === "string" ? flagOneCallScript(code, result) : result;
 		},
 	}),

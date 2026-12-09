@@ -393,7 +393,7 @@ export class CompactionService {
 		compaction: BeforeCompact[0],
 		api: HookApi,
 		context: Context,
-	): Promise<{ summary: string } | undefined> {
+	): Promise<{ kind: "summary"; summary: string } | undefined> {
 		// Workers remove this extension; this is the second line of defense, as the worker and memory tools have.
 		const coordinators = this.#coordinators;
 		const isCoordinator =
@@ -416,6 +416,7 @@ export class CompactionService {
 		const stamps = compaction.messages.map((message) => message.timestamp).filter((stamp) => Number.isFinite(stamp));
 		const since = stamps.length === 0 ? null : Math.min(...stamps);
 		return {
+			kind: "summary",
 			summary: coordinatorSummary({
 				narrative,
 				userMessages: users.messages,

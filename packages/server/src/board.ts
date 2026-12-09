@@ -2945,7 +2945,7 @@ export class BoardService {
 	#submitInput(conversation: Conversation, input: { type: "input"; content: string; requestId: string; whenBusy: "steer" | "followUp" }, admit?: (tx: Tx) => Promise<boolean>) {
 		if (this.#options.submitInput) return this.#options.submitInput(conversation, input, admit);
 		if (!admit) return conversation.submit(input, BACKGROUND_CONTEXT);
-		return this.#options.harness.commit(async tx => await admit(tx) ? conversation.submit(tx, input) : undefined, BACKGROUND_CONTEXT)
+		return this.#options.harness.commit(async tx => await admit(tx) ? conversation.admit(tx, input) : undefined, BACKGROUND_CONTEXT)
 			.then(id => id === undefined ? undefined : { id });
 	}
 

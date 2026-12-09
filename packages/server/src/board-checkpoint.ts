@@ -78,7 +78,7 @@ export async function maintainBoardStorage(path: string, minimumReclaimBytes = M
 				type: "document.change", id: board.id,
 				content: { kind: "base", version: oversized.version, value: oversized.value },
 			}]], () => {}, BACKGROUND_CONTEXT);
-			if (receipt.stored !== 1) throw receipt.refused ?? new Error("Board checkpoint was not stored");
+			if (receipt.stored !== 1) throw (receipt.kind === "refused" ? receipt.refused : undefined) ?? new Error("Board checkpoint was not stored");
 			result.removedDeltas = oversized.deltas;
 		}
 		// SQLite reuses freed pages but does not release their disk space automatically. Checking the freelist also

@@ -1218,7 +1218,7 @@ threadTest("defaults a legacy v1 thread list without rewriting its shape or losi
 	await test.server.stop();
 	using db = new Database(path);
 	const row = db.query<{ id: number; seq: number }, [string]>(`SELECT documents.id, MAX(seq) AS seq FROM documents
-		JOIN document_revisions ON document_id = documents.id WHERE documents.kind = ? GROUP BY documents.id`).get(JSON.stringify(ThreadsDoc.definition.kind));
+		JOIN document_revisions ON document_id = documents.id WHERE documents.kind = ? GROUP BY documents.id`).get(ThreadsDoc.definition.kind);
 	if (!row) throw new Error("Fixture thread document not found");
 	db.transaction(() => {
 		db.run("DELETE FROM document_revisions WHERE document_id = ?", [row.id]);
@@ -1292,7 +1292,7 @@ threadTest("a previous-release v1 reader can edit new thread rows without droppi
 	await test.server.stop();
 	using db = new Database(path, { readonly: true });
 	const versions = db.query<{ version: number }, [string]>(`SELECT DISTINCT version FROM document_revisions
-		JOIN documents ON document_id = documents.id WHERE documents.kind = ?`).all(JSON.stringify(previousThreadsDoc.definition.kind));
+		JOIN documents ON document_id = documents.id WHERE documents.kind = ?`).all(previousThreadsDoc.definition.kind);
 	expect(versions).toEqual([{ version: 1 }]);
 });
 

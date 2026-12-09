@@ -18,7 +18,7 @@ const fixtureOptions = { taskCount: 30, closedCount: 20, reportBytes: 300, delta
 function boardRevisions(path: string): number {
 	const db = new DatabaseSync(path, { readOnly: true });
 	try {
-		return Number(db.prepare(`SELECT count(*) AS n FROM document_revisions r JOIN documents d ON d.id=r.document_id WHERE d.kind=?`).get(JSON.stringify(BoardDoc.definition.kind))?.n);
+		return Number(db.prepare(`SELECT count(*) AS n FROM document_revisions r JOIN documents d ON d.id=r.document_id WHERE d.kind=?`).get(BoardDoc.definition.kind)?.n);
 	} finally {
 		db.close();
 	}

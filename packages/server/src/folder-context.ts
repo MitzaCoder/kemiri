@@ -140,6 +140,7 @@ function wrapWithFolderContext<Tool extends ToolRegistration>(
  */
 export function createFolderContextExtension(options: { agentDir: string; configDir: string; claudeDir: string }): Extension {
 	const wraps: Wrap[] = ATTACHED_TOOLS.map((name) => ({
+		kind: "tool",
 		tool: name,
 		wrap: (tool: ToolRegistration) => wrapWithFolderContext(tool, options),
 	}));

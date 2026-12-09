@@ -261,7 +261,7 @@ const ThreadKickoff = defineTask<KickoffInput, { phase: "deliver" }, null>({
 				const state = await tx.doc(ThreadsDoc, runtime.conversationId);
 				const record = Object.values(state.threads).find(record => record.conversationId === conversationId);
 				if (!record?.archived && !(record && queueHeldInput(record, content, requestId))) {
-					await conversation?.submit(tx, { type: "input", content, whenBusy: "followUp", requestId });
+					await conversation?.admit(tx, { type: "input", content, whenBusy: "followUp", requestId });
 				}
 				return { status: "terminal", outcome: { status: "completed", result: null } };
 			}, context);
@@ -995,7 +995,7 @@ export class ThreadService {
 			const conversation = coordinatorId === MAIN_THREAD_ID ? this.coordinators.main : this.#landingTurnConversations.get(coordinatorId);
 			if (!conversation) continue;
 			turn.holder = { coordinatorId, takenAt: new Date(this.now()).toISOString(), ...(taskId ? { taskId } : {}), ...(note ? { note } : {}) };
-			await conversation.submit(tx, {
+			await conversation.admit(tx, {
 				type: "input", whenBusy: "steer", requestId: `landing-turn:${requestId}`,
 				content: `[turn] The landing turn is yours${taskId ? ` (${taskId})` : ""}.`,
 				entry: { kind: LANDING_TURN_GRANT_ENTRY },
@@ -1587,7 +1587,7 @@ export class ThreadService {
 		const id = await this.#options.harness.commit(async tx => {
 			if (admit && !await admit(tx)) return undefined;
 			if (canBeHeld && await this.coordinators.queueWhileHeld?.(tx, conversation.id, content, requestId)) return undefined;
-			return conversation.submit(tx, draft);
+			return conversation.admit(tx, draft);
 		}, context);
 		if (id === undefined) return undefined;
 		this.#options.harness.resume();
@@ -1606,7 +1606,7 @@ export class ThreadService {
 			if (current?.held && whileHeld === "refuse") return false;
 			if (await tx.submissionByRequest(conversation.id, requestId)) return true;
 			if (current?.held) queueHeldInput(current, content, requestId);
-			else await conversation.submit(tx, { type: "input", content, whenBusy: "steer", requestId });
+			else await conversation.admit(tx, { type: "input", content, whenBusy: "steer", requestId });
 			return true;
 		}, BACKGROUND_CONTEXT);
 		if (delivered) this.#options.harness.resume();
@@ -1650,11 +1650,11 @@ export class ThreadService {
 			const peerData = heldPeerData(items, draft.content);
 			this.#clearHold(record);
 			await this.#rosterNote(tx, threadId, conversation.id, record.title, "resumed");
-			if (queued) return conversation.submit(tx, { ...draft, ...(peerData && draft.entry ? { entry: { ...draft.entry, data: { ...(draft.entry.data as object | undefined), ...peerData } } } : {}), whenBusy: "followUp", content: typeof draft.content === "string"
+			if (queued) return conversation.admit(tx, { ...draft, ...(peerData && draft.entry ? { entry: { ...draft.entry, data: { ...(draft.entry.data as object | undefined), ...peerData } } } : {}), whenBusy: "followUp", content: typeof draft.content === "string"
 				? typeof queued === "string" ? `${draft.content}\n\n${queued}` : [{ type: "text", text: draft.content }, ...queued]
 				: [...draft.content, ...(typeof queued === "string" ? [{ type: "text" as const, text: queued }] : queued)] });
 		}
-		return conversation.submit(tx, draft);
+		return conversation.admit(tx, draft);
 	}
 
 	#clearHold(record: StoredThreadRecord): void {
@@ -1696,7 +1696,7 @@ export class ThreadService {
 					...(peerData ? { data: peerData } : {}),
 				} : undefined;
 				this.#clearHold(record);
-				if (content) await conversation.submit(tx, { type: "input", content, whenBusy: "followUp", requestId: `thread-resume:${requestId}`, ...(entry ? { entry } : {}) });
+				if (content) await conversation.admit(tx, { type: "input", content, whenBusy: "followUp", requestId: `thread-resume:${requestId}`, ...(entry ? { entry } : {}) });
 			}
 		}, BACKGROUND_CONTEXT);
 		this.#landingTurnChanged();
@@ -1955,7 +1955,7 @@ export class ThreadService {
 			const written = kind === "note" || (!wakes && live.run === undefined);
 			const held = receiver?.held === true && !written;
 			if (held) queueHeldInput(receiver, content, id, entry);
-			else await conversation.submit(tx, written ? {
+			else await conversation.admit(tx, written ? {
 				type: "write", entry: { ...entry, model: [{ role: "user", content, timestamp: now }] }, requestId: id,
 			} : { type: "input", content, whenBusy: "steer", entry, requestId: id });
 			if (answeredRequest) Object.assign(answeredRequest, { replied: true, replyId: id });

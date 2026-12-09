@@ -90,6 +90,7 @@ function capExecution<Tool extends ToolRegistration>(tool: Tool, capMs: number):
 export function createToolCapExtension(options?: { capMs?: number }): Extension {
 	const capMs = options?.capMs ?? DEFAULT_TOOL_CALL_CAP_MS;
 	const wraps: Wrap[] = CAPPED_TOOLS.map((name) => ({
+		kind: "tool",
 		tool: name,
 		wrap: (tool: ToolRegistration) => capExecution(tool, capMs),
 	}));

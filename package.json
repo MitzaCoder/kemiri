@@ -14,6 +14,6 @@
 		"typescript": "latest"
 	},
 	"patchedDependencies": {
-		"@earendil-works/pi-durable@1.6.0": "patches/@earendil-works%2Fpi-durable@1.6.0.patch"
+		"@earendil-works/pi-durable@1.8.0": "patches/@earendil-works%2Fpi-durable@1.8.0.patch"
 	}
 }

@@ -27,7 +27,7 @@ export async function seedBoardReplay(path: string, options: { taskCount: number
 	const closedTasks = board.tasks.slice(0, options.closedCount);
 	async function commit(batches: StorageWrite[][]) {
 		const receipt = await storage.commit(batches, () => {}, BACKGROUND_CONTEXT);
-		if (receipt.stored !== batches.length) throw receipt.refused ?? new Error("Could not seed board revisions");
+		if (receipt.stored !== batches.length) throw (receipt.kind === "refused" ? receipt.refused : undefined) ?? new Error("Could not seed board revisions");
 	}
 	try {
 		await commit([[
