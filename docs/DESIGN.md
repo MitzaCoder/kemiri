@@ -2308,14 +2308,23 @@ feature) and get it pushed as `conversation.context.changed` while they watch th
   stable, content-addressed paths under `<configDir>/builtin-skills/<content-hash>/` (see HTML artifact design above).
 - **GitHub skill marketplaces** (`skills-marketplace` capability): one private backend registry at
   `marketplaces/registry.json`, with explicit project attachments and an optional tracking ref. `skills.marketplace`
-  lists, adds, attaches, detaches, syncs, changes ref and approves a candidate by commit plus digest. Git fetches
-  objects noninteractively, with the backend's gh credential helper scoped to GitHub, no checkout, submodules or hooks.
-  The resolved tree is parsed for relative plugins, default skills and explicitly declared directories; root explicit
-  paths restrict discovery. Remote plugin sources are not supported yet. Commands, agents, hooks, MCP and other
-  plugin components are not activated. A daily check (hourly retry after failure) stages a content-addressed private
-  snapshot; manual sync shares the same queue. Review displays old/new file contents and binary digests, including
-  manifests. Until approval, the previous snapshot stays in use, including after a failed sync. Identical content
-  advances provenance without moving the skill files. Retained snapshots preserve paths from earlier turns.
+  lists, adds, attaches, detaches, syncs, changes ref, approves an exact candidate, switches daily checks on or off,
+  and restores a previously approved snapshot. Git fetches objects noninteractively over HTTPS, with the backend's gh
+  credential helper scoped to GitHub, no redirects, checkout, submodules or hooks. A sync shares a two-minute deadline
+  across all repositories; pack transfers are monitored against 32 MiB, trees/snapshots are limited to 4,000 files,
+  2 MiB per blob and 8 MiB combined contents. Relative plugins, `github`, GitHub HTTPS `url`, and `git-subdir`
+  sources resolve to separate pinned commits, with a full `sha` taking precedence over `ref`. Paths restrict discovery
+  to the plugin directory; root explicit skill directories restrict discovery. Remote files occupy separate per-plugin
+  directories inside the snapshot. Unsupported source kinds and non-GitHub URLs are listed with reasons. Commands,
+  agents, hooks, MCP and other plugin components are not activated. A daily check (hourly retry after failure) stages
+  a content-addressed private snapshot; it defaults on per marketplace, and manual sync works when off. Review displays
+  the candidate plugin repositories and exact commits, old/new file contents and binary digests, including manifests.
+  Until approval, the previous snapshot stays in use, including after a failed sync. Identical content advances local
+  catalogue provenance without moving skill files, but remote commit changes require review even with identical files.
+  The registry retains five preceding approved snapshots with exact per-plugin provenance. Rollback restores one without
+  fetching or reviewing again, clears pending changes, affects all attached projects, and leaves the tracking ref and
+  daily-check setting unchanged. A subsequent sync can stage an update for review. Retained snapshot files preserve
+  paths from earlier turns even when an entry ages out of the rollback history.
   Approved skills use `plugin@marketplace:skill` choice keys, independent of version; exact installed Claude plugin
   identities are shadowed and existing choices migrate to the synced key. Removed skills retain their choices and
   old file paths in settings but are excluded from the offered catalogue. The same catalogue supplies every role.

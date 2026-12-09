@@ -47,21 +47,32 @@ export type SkillsProjectChangedEvent = Static<typeof SkillsProjectChangedEventS
 export const MarketplaceFileChangeSchema = Type.Object({
  path: Type.String(), before: Type.Optional(Type.String()), after: Type.Optional(Type.String()),
 });
+export const MarketplacePluginSourceSchema = Type.Object({
+ plugin: Type.String(), repository: Type.String(), commit: Type.String(), path: Type.String(), remote: Type.Boolean(),
+});
+export const MarketplaceHistoryEntrySchema = Type.Object({
+ snapshotId: Type.String(), commit: Type.String(), plugins: Type.Array(MarketplacePluginSourceSchema),
+});
 export const MarketplaceRegistrationSchema = Type.Object({
  id: Type.String(), repository: Type.String(), ref: Type.String(), attached: Type.Boolean(),
  projects: Type.Array(Type.String()), name: Type.Optional(Type.String()), owner: Type.Optional(Type.String()),
  approvedCommit: Type.Optional(Type.String()), candidateCommit: Type.Optional(Type.String()),
  candidateId: Type.Optional(Type.String()), changes: Type.Array(MarketplaceFileChangeSchema),
  notices: Type.Array(Type.String()), checkedAt: Type.Optional(Type.Number()), error: Type.Optional(Type.String()),
+ dailyCheck: Type.Boolean(), approvedPlugins: Type.Array(MarketplacePluginSourceSchema), candidatePlugins: Type.Array(MarketplacePluginSourceSchema),
+ history: Type.Array(MarketplaceHistoryEntrySchema),
 });
 export const SkillsMarketplaceRequestSchema = Type.Object({
  type: Type.Literal("skills.marketplace"), id: RequestIdSchema, projectId: Type.String(),
- action: Type.Union([Type.Literal("list"), Type.Literal("add"), Type.Literal("attach"), Type.Literal("detach"), Type.Literal("sync"), Type.Literal("ref"), Type.Literal("approve")]),
+ action: Type.Union([Type.Literal("list"), Type.Literal("add"), Type.Literal("attach"), Type.Literal("detach"), Type.Literal("sync"), Type.Literal("ref"), Type.Literal("approve"), Type.Literal("daily-check"), Type.Literal("rollback")]),
  marketplaceId: Type.Optional(Type.String()), repository: Type.Optional(Type.String()), ref: Type.Optional(Type.String()), candidateId: Type.Optional(Type.String()),
+ dailyCheck: Type.Optional(Type.Boolean()), snapshotId: Type.Optional(Type.String()),
 });
 export const SkillsMarketplaceResponseSchema = Type.Object({
  type: Type.Literal("skills.marketplace"), id: RequestIdSchema, marketplaces: Type.Array(MarketplaceRegistrationSchema),
 });
+export type MarketplacePluginSource = Static<typeof MarketplacePluginSourceSchema>;
+export type MarketplaceHistoryEntry = Static<typeof MarketplaceHistoryEntrySchema>;
 export type MarketplaceRegistration = Static<typeof MarketplaceRegistrationSchema>;
 export type MarketplaceSkill = Static<typeof MarketplaceSkillSchema>;
 export type MarketplaceFileChange = Static<typeof MarketplaceFileChangeSchema>;

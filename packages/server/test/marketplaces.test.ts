@@ -12,7 +12,7 @@ const skill = (name: string, text: string) => `---\nname: ${name}\ndescription: 
 const catalogue = { name: 'studio', owner: { name: 'Example Studio' }, plugins: [
  { name: 'writing', source: './writing' },
  { name: 'root', source: './', strict: false, skills: ['./extras/summary'] },
- { name: 'remote', source: { source: 'git-subdir', url: 'example/repo', path: 'plugin' } },
+ { name: 'remote', source: { source: 'npm', package: 'example-plugin' } },
 ] };
 
 test('fetch, review, pin, precedence, failure, removal and retained preferences', async () => {
@@ -42,7 +42,7 @@ test('fetch, review, pin, precedence, failure, removal and retained preferences'
   expect(registration!.notices.join(' ')).toContain('commands — not used');
   expect(registration!.notices.join(' ')).toContain('hooks — not used');
   expect(registration!.notices.join(' ')).toContain('mcpServers — not used');
-  expect(registration!.notices.join(' ')).toContain('not supported yet');
+  expect(registration!.notices.join(' ')).toContain('Unsupported source kind: npm');
   const marketplaceId = registration!.id;
   const approve = async () => { [registration] = await request('approve', { marketplaceId, candidateId: registration!.candidateId }); };
   await approve();
@@ -79,6 +79,86 @@ test('fetch, review, pin, precedence, failure, removal and retained preferences'
   const restored = new MarketplaceRegistry(root, () => {}, async () => { throw Error('not fetched'); }); await restored.open();
   expect(restored.skills('p').find(s => s.name === old.name)?.path).toBe(old.path);
   expect((await restored.list('p'))[0]?.ref).toBe(first);
+ } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('remote plugins resolve independent pins, review changes, and restore approved history without a fetch', async () => {
+ const root = await mkdtemp(join(tmpdir(), 'marketplace-remotes-'));
+ try {
+  const pin = 'a'.repeat(40);
+  const plugins = [
+   { name: 'remote', source: { source: 'github', repo: 'example/editorial', ref: 'stable' } },
+   { name: 'pinned', source: { source: 'url', url: 'https://github.com/example/pinned.git', ref: 'ignored', sha: pin } },
+   { name: 'subdir', source: { source: 'git-subdir', url: 'https://github.com/example/tools.git', path: 'plugins/notes' } },
+   { name: 'local', source: './local' },
+   { name: 'unsupported', source: { source: 'npm', package: 'example' } },
+   { name: 'other-host', source: { source: 'url', url: 'https://example.com/repo' } },
+  ];
+  const bytes = (entries: Record<string, string>) => new Map(Object.entries(entries).map(([path, text]) => [path, Buffer.from(text)]));
+  let version = 1;
+  const fetched: string[] = [];
+  const fetch = async (repository: string, ref: string) => {
+   fetched.push(`${repository}:${ref}`);
+   switch (repository) {
+    case 'example/studio': return { commit: 'marketplace', files: bytes({ '.claude-plugin/marketplace.json': JSON.stringify({ ...catalogue, plugins }), 'local/skills/style/SKILL.md': skill('style', 'Local text') }) };
+    case 'example/editorial': return { commit: `editorial-${version}`, files: bytes({ 'skills/style/SKILL.md': skill('style', `Remote version ${version}`), 'helper.txt': 'Supporting file', '.claude-plugin/plugin.json': JSON.stringify({ name: 'remote', hooks: {} }) }) };
+    case 'example/pinned': return { commit: pin, files: bytes({ 'skills/style/SKILL.md': skill('style', 'Pinned text') }) };
+    case 'example/tools': return { commit: 'tools', files: bytes({ 'plugins/notes/skills/style/SKILL.md': skill('style', 'Subfolder text'), 'skills/unrelated/SKILL.md': skill('unrelated', 'Not installed') }) };
+    default: throw Error('Unexpected repository');
+   }
+  };
+  let registry = new MarketplaceRegistry(root, () => {}, fetch); await registry.open();
+  const request = (action: SkillsMarketplaceRequest['action'], fields: Partial<SkillsMarketplaceRequest> = {}) => registry.request({ type: 'skills.marketplace', id: 'req', projectId: 'p', action, ...fields });
+  let [registration] = await request('add', { repository: 'example/studio' });
+  const marketplaceId = registration!.id;
+  expect(fetched).toEqual(['example/studio:', 'example/editorial:stable', `example/pinned:${pin}`, 'example/tools:']);
+  expect(registration!.candidatePlugins).toMatchObject([
+   { plugin: 'remote', repository: 'example/editorial', commit: 'editorial-1' },
+   { plugin: 'pinned', repository: 'example/pinned', commit: pin },
+   { plugin: 'subdir', repository: 'example/tools', commit: 'tools', path: 'plugins/notes' },
+   { plugin: 'local', repository: 'example/studio', commit: 'marketplace' },
+  ]);
+  expect(registration!.notices.join(' ')).toContain('Unsupported source kind: npm');
+  expect(registration!.notices.join(' ')).toContain('Only HTTPS GitHub URLs are supported');
+  expect(registration!.notices.join(' ')).toContain('hooks — not used');
+  expect(registration!.changes.some(change => change.path.endsWith('helper.txt'))).toBe(true);
+  expect(registry.skills('p')).toEqual([]);
+  const approve = async () => { [registration] = await request('approve', { marketplaceId, candidateId: registration!.candidateId }); };
+  await approve();
+  const remoteSkill = () => registry.skills('p').find(s => s.name === 'remote@studio:style')!;
+  const original = remoteSkill();
+  expect(original.marketplace?.commit).toBe('editorial-1');
+  expect(registry.skills('p')).toHaveLength(4);
+  version = 2; [registration] = await request('sync', { marketplaceId });
+  const staleCandidate = registration!.candidateId;
+  expect(registration!.candidateCommit).toBe(registration!.approvedCommit);
+  expect(registration!.changes.find(c => c.path.includes('/remote/') && c.path.endsWith('SKILL.md'))).toMatchObject({ before: expect.stringContaining('Remote version 1'), after: expect.stringContaining('Remote version 2') });
+  expect(remoteSkill().path).toBe(original.path);
+  version = 3; [registration] = await request('sync', { marketplaceId });
+  await expect(request('approve', { marketplaceId, candidateId: staleCandidate })).rejects.toThrow('Candidate changed');
+  await approve();
+  const firstSnapshot = registration!.history[0]!.snapshotId;
+  [registration] = await request('daily-check', { marketplaceId, dailyCheck: false });
+  expect(registration!.dailyCheck).toBe(false);
+  const registryPath = join(root, 'marketplaces', 'registry.json');
+  const saved = JSON.parse(await readFile(registryPath, 'utf8')); saved[0].checkedAt = 0; await writeFile(registryPath, JSON.stringify(saved));
+  registry = new MarketplaceRegistry(root, () => {}, fetch); await registry.open();
+  const fetchCount = fetched.length;
+  registry.start(); await registry.close();
+  expect(fetched).toHaveLength(fetchCount);
+  [registration] = await request('rollback', { marketplaceId, snapshotId: firstSnapshot });
+  expect(fetched).toHaveLength(fetchCount);
+  expect(registration!.candidateId).toBeUndefined();
+  expect(remoteSkill().path).toBe(original.path);
+  expect(await readFile(remoteSkill().path, 'utf8')).toContain('Remote version 1');
+  expect(registration!.approvedPlugins[0]!.commit).toBe('editorial-1');
+  expect(registration!.history[0]!.plugins[0]!.commit).toBe('editorial-3');
+  [registration] = await request('sync', { marketplaceId });
+  expect(fetched.length).toBeGreaterThan(fetchCount);
+  expect(registration!.candidatePlugins[0]!.commit).toBe('editorial-3');
+  for (version = 4; version <= 10; version++) { [registration] = await request('sync', { marketplaceId }); await approve(); }
+  expect(registration!.history).toHaveLength(5);
+  await expect(request('rollback', { marketplaceId, snapshotId: firstSnapshot })).rejects.toThrow('no longer in history');
  } finally { await rm(root, { recursive: true, force: true }); }
 });
 

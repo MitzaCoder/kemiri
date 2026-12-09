@@ -1,15 +1,21 @@
 import { execFile } from 'node:child_process';
 import { childEnvironment } from './child-environment.ts';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
-import type { MarketplaceFileChange, MarketplaceRegistration, SkillsMarketplaceRequest } from '@kemiri/protocol';
+import type { MarketplaceFileChange, MarketplacePluginSource, MarketplaceRegistration, SkillsMarketplaceRequest } from '@kemiri/protocol';
 import type { LoadedSkill } from './context.ts';
 import { parseFrontmatter } from './frontmatter.ts';
 import { readJsonFile, writeJsonFile } from './fs-json.ts';
 
 const hash = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
+const maxTreeBytes = 8 * 1024 * 1024;
+const maxFileBytes = 2 * 1024 * 1024;
+const maxTreeFiles = 4000;
+const maxPackBytes = 32 * 1024 * 1024;
+const historyLimit = 5;
+const remoteRoot = ".kemiri-remote";
 const day = 24 * 60 * 60 * 1000;
 const cataloguePath = '.claude-plugin/marketplace.json';
 const manifestPath = '.claude-plugin/plugin.json';
@@ -38,51 +44,134 @@ function containedPath(root: string, path: unknown): string {
 const inside = (path: string, root: string) => !root || path === root || path.startsWith(root + '/');
 const paths = (value: unknown): unknown[] => value === undefined ? [] : Array.isArray(value) ? value : [value];
 export type MarketplaceTree = { commit: string; files: Map<string, Buffer> };
-export type MarketplaceFetch = (repository: string, ref: string) => Promise<MarketplaceTree>;
+export type MarketplaceFetch = (repository: string, ref: string, deadline?: number) => Promise<MarketplaceTree>;
 
 /** Fetch objects, not a checkout. No remote config, hooks, filters, submodules or plugin code runs. */
-export async function fetchMarketplace(repository: string, ref: string, source = `https://github.com/${repository}.git`): Promise<MarketplaceTree> {
+export async function fetchMarketplace(repository: string, ref: string, source = `https://github.com/${repository}.git`, deadline = Date.now() + 120_000): Promise<MarketplaceTree> {
  const directory = await mkdtemp(join(tmpdir(), 'kemiri-marketplace-'));
- const deadline = Date.now() + 120_000;
  const env = Object.fromEntries(Object.entries(childEnvironment()).filter(([key]) => !key.startsWith('GIT_')));
  Object.assign(env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' });
+ const packDirectory = join(directory, 'objects', 'pack');
+ const packSize = async () => (await Promise.all((await readdir(packDirectory)).map(async name => (await stat(join(packDirectory, name)).catch(() => undefined))?.size ?? 0))).reduce((sum, size) => sum + size, 0);
  const git = (...args: string[]) => new Promise<Buffer>((resolve, reject) => {
   if (Date.now() >= deadline) return reject(new Error('Marketplace fetch timed out'));
-  execFile('git', ['-c', 'credential.helper=', '-c', 'credential.https://github.com.helper=!gh auth git-credential', '-c', 'core.hooksPath=/dev/null', '-c', 'http.followRedirects=false', ...args], {
+  let packLimitExceeded = false;
+  let packCheck: ReturnType<typeof setInterval> | undefined;
+  let checkingPack = false;
+  const child = execFile('git', ['-c', 'credential.helper=', '-c', 'credential.https://github.com.helper=!gh auth git-credential', '-c', 'core.hooksPath=/dev/null', '-c', 'http.followRedirects=false', '-c', 'fetch.unpackLimit=1', ...args], {
    cwd: directory, env, timeout: deadline - Date.now(), killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024, encoding: 'buffer',
-  }, (error, stdout) => error ? reject(new Error('GitHub fetch failed or timed out. Check the backend GitHub login and reference.')) : resolve(stdout));
+  }, (error, stdout) => {
+   clearInterval(packCheck);
+   if (packLimitExceeded) reject(new Error('Repository pack exceeds marketplace size limit'));
+   else if (error) reject(new Error('GitHub fetch failed or timed out. Check the backend GitHub login and reference.'));
+   else resolve(stdout);
+  });
+  if (args[0] === 'fetch') {
+   // Git has no client-side receive-pack size setting. Monitor its temporary pack during transfer.
+   packCheck = setInterval(async () => {
+    if (checkingPack) return;
+    checkingPack = true;
+    try {
+     if (await packSize() > maxPackBytes) { packLimitExceeded = true; child.kill('SIGKILL'); }
+    } catch { /* Pack may have been renamed or removed as Git completes. */ }
+    finally { checkingPack = false; }
+   }, 100);
+   packCheck.unref();
+  }
  });
  try {
   await git('init', '--bare', '--template=');
   await git('fetch', '--no-tags', '--no-recurse-submodules', '--depth=1', '--', source, ref || 'HEAD');
+  if (await packSize() > maxPackBytes) throw new Error('Repository pack exceeds marketplace size limit');
   const commit = (await git('rev-parse', 'FETCH_HEAD^{commit}')).toString().trim();
   const entries = (await git('ls-tree', '-rz', commit)).toString().split('\0').filter(Boolean);
+  if (entries.length > maxTreeFiles) throw new Error("Repository has too many files");
   const files = new Map<string, Buffer>();
+  let treeBytes = 0;
   for (const entry of entries) {
    const match = /^(100644|100755) blob ([a-f0-9]+)\t([\s\S]+)$/.exec(entry);
    if (!match) throw new Error('Symlinks and submodules are not supported');
    const path = match[3]!;
    if (containedPath('', path) !== path || path.split('/').some(part => part.toLowerCase() === '.git')) throw new Error('Invalid tree path');
+   const size = Number((await git('cat-file', '-s', match[2]!)).toString());
+   treeBytes += size;
+   if (size > maxFileBytes || treeBytes > maxTreeBytes) throw new Error('Repository exceeds marketplace size limit');
    files.set(path, await git('cat-file', 'blob', match[2]!));
   }
   return { commit, files };
  } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
-type SnapshotSkill = { name: string; plugin: string; localName: string; description: string; relativePath: string; version: string };
-type Snapshot = { commit: string; digest: string; name: string; owner: string; skills: SnapshotSkill[]; notices: string[]; files: Record<string, string> };
-type Registration = { id: string; repository: string; ref: string; projects: string[]; approved?: Snapshot; candidate?: Snapshot; removed: (SnapshotSkill & { digest: string; commit: string })[]; checkedAt?: number; error?: string };
+type SnapshotSkill = { name: string; plugin: string; localName: string; description: string; relativePath: string; version: string; sourceCommit?: string };
+type Snapshot = { commit: string; digest: string; name: string; owner: string; skills: SnapshotSkill[]; notices: string[]; plugins?: MarketplacePluginSource[]; files: Record<string, string> };
+const snapshotId = (snapshot: Snapshot) => `${snapshot.commit}:${snapshot.digest}:${hash(JSON.stringify(snapshot.plugins ?? []))}`;
+const remoteProvenance = (snapshot: Snapshot) => JSON.stringify((snapshot.plugins ?? []).filter(plugin => plugin.remote));
+type Registration = { id: string; repository: string; ref: string; projects: string[]; approved?: Snapshot; candidate?: Snapshot; removed: (SnapshotSkill & { digest: string; commit: string })[]; checkedAt?: number; error?: string; dailyCheck?: boolean; history?: Snapshot[] };
 
-export function parseMarketplace(tree: MarketplaceTree): { snapshot: Snapshot; files: Map<string, Buffer> } {
- const json = (path: string) => { try { return object(JSON.parse(tree.files.get(path)?.toString() ?? 'null')); } catch { throw new Error(`Invalid JSON manifest: ${path}`); } };
- for (const path of tree.files.keys()) if (containedPath("", path) !== path || path.split("/").some(part => part.toLowerCase() === ".git")) throw new Error("Invalid tree path");
- const catalogue = json(cataloguePath);
+type RemoteSource = { repository: string; ref: string; path: string };
+function remoteSource(value: unknown): RemoteSource | string {
+ const source = object(value);
+ if (!['github', 'url', 'git-subdir'].includes(String(source.source))) return `Unsupported source kind: ${String(source.source)}`;
+ const repository = source.source === 'github' ? source.repo : source.url;
+ if (typeof repository !== 'string') return 'Missing GitHub repository';
+ if (source.source === 'url' && !repository.startsWith('https://github.com/')) return 'Only HTTPS GitHub URLs are supported';
+ let normalized: string;
+ try { normalized = githubRepository(repository); } catch { return 'Only GitHub repositories are supported'; }
+ const sha = source.sha;
+ if (sha !== undefined && (typeof sha !== 'string' || !/^[a-f0-9]{40}$/i.test(sha))) throw new Error('Invalid plugin commit pin');
+ if (source.ref !== undefined && typeof source.ref !== 'string') throw new Error('Invalid plugin ref');
+ const ref = typeof sha === 'string' ? sha.toLowerCase() : trackingRef(source.ref as string | undefined);
+ const path = containedPath('', source.path ?? '.');
+ return { repository: normalized, ref, path };
+}
+function checkTreeSize(tree: MarketplaceTree) {
+ let bytes = 0;
+ if (tree.files.size > maxTreeFiles) throw new Error('Repository has too many files');
+ for (const contents of tree.files.values()) {
+  bytes += contents.length;
+  if (contents.length > maxFileBytes || bytes > maxTreeBytes) throw new Error('Repository exceeds marketplace size limit');
+ }
+ return bytes;
+}
+async function resolveMarketplace(tree: MarketplaceTree, repository: string, fetch: MarketplaceFetch, deadline: number) {
+ let totalBytes = checkTreeSize(tree);
+ const catalogue = object(JSON.parse(tree.files.get(cataloguePath)?.toString() ?? 'null'));
+ if (!Array.isArray(catalogue.plugins)) throw new Error('Invalid marketplace manifest');
+ const remoteTrees = new Map<string, MarketplaceTree>();
+ const fetched = new Map<string, MarketplaceTree>();
+ for (const raw of catalogue.plugins) {
+  const entry = object(raw);
+  if (!validName(entry.name)) throw new Error('Invalid plugin name');
+  if (typeof entry.source === 'string') continue;
+  const source = remoteSource(entry.source);
+  if (typeof source === 'string') continue;
+  const key = JSON.stringify([source.repository, source.ref]);
+  let remote = fetched.get(key);
+  if (!remote) {
+   if (Date.now() >= deadline) throw new Error('Marketplace fetch timed out');
+   remote = await fetch(source.repository, source.ref, deadline);
+   if (source.ref.match(/^[a-f0-9]{40}$/i) && remote.commit.toLowerCase() !== source.ref.toLowerCase()) throw new Error(`Plugin commit pin did not resolve: ${entry.name}`);
+   totalBytes += checkTreeSize(remote);
+   if (totalBytes > maxTreeBytes) throw new Error('Marketplace exceeds combined repository size limit');
+   fetched.set(key, remote);
+  }
+  remoteTrees.set(entry.name, remote);
+ }
+ return parseMarketplace(tree, repository, remoteTrees);
+}
+
+export function parseMarketplace(marketplaceTree: MarketplaceTree, repository = '', remoteTrees = new Map<string, MarketplaceTree>()): { snapshot: Snapshot; files: Map<string, Buffer> } {
+ const json = (tree: MarketplaceTree, path: string) => { try { return object(JSON.parse(tree.files.get(path)?.toString() ?? 'null')); } catch { throw new Error(`Invalid JSON manifest: ${path}`); } };
+ const validateTree = (tree: MarketplaceTree) => { for (const path of tree.files.keys()) if (containedPath('', path) !== path || path.split('/').some(part => part.toLowerCase() === '.git') || inside(path, remoteRoot)) throw new Error('Invalid tree path'); };
+ validateTree(marketplaceTree);
+ const catalogue = json(marketplaceTree, cataloguePath);
  const owner = object(catalogue.owner).name;
  if (!validName(catalogue.name) || typeof owner !== 'string' || !owner.trim() || !Array.isArray(catalogue.plugins)) throw new Error('Invalid marketplace manifest');
  const marketplace = catalogue.name;
- const files = new Map<string, Buffer>([[cataloguePath, tree.files.get(cataloguePath)!]]);
+ const files = new Map<string, Buffer>([[cataloguePath, marketplaceTree.files.get(cataloguePath)!]]);
  const skills: SnapshotSkill[] = [];
  const notices: string[] = [];
+ const plugins: MarketplacePluginSource[] = [];
  const pluginNames = new Set<string>();
  const skillNames = new Set<string>();
  for (const raw of catalogue.plugins) {
@@ -90,15 +179,32 @@ export function parseMarketplace(tree: MarketplaceTree): { snapshot: Snapshot; f
   if (!validName(entry.name) || pluginNames.has(entry.name) || entry.source === undefined) throw new Error('Invalid or duplicate plugin name');
   const plugin = entry.name;
   pluginNames.add(plugin);
-  if (typeof entry.source !== 'string') { notices.push(`${plugin}: remote source — not supported yet`); continue; }
-  const pluginRoot = catalogue.metadata ? object(catalogue.metadata).pluginRoot : undefined;
-  const root = containedPath(typeof pluginRoot === 'string' && !entry.source.startsWith('.') ? containedPath('', pluginRoot) : '', entry.source);
+  let tree = marketplaceTree;
+  let pluginRepository = repository;
+  let root: string;
+  let prefix = '';
+  if (typeof entry.source === 'string') {
+   const pluginRoot = catalogue.metadata ? object(catalogue.metadata).pluginRoot : undefined;
+   root = containedPath(typeof pluginRoot === 'string' && !entry.source.startsWith('.') ? containedPath('', pluginRoot) : '', entry.source);
+  } else {
+   const source = remoteSource(entry.source);
+   if (typeof source === 'string') { notices.push(`${plugin}: ${source}`); continue; }
+   const remote = remoteTrees.get(plugin);
+   if (!remote) throw new Error(`Remote source not fetched: ${plugin}`);
+   tree = remote;
+   validateTree(tree);
+   pluginRepository = source.repository;
+   root = source.path;
+   prefix = posix.join(remoteRoot, plugin);
+  }
+  plugins.push({ plugin, repository: pluginRepository, commit: tree.commit, path: root, remote: Boolean(prefix) });
+  const storedPath = (path: string) => posix.join(prefix, path);
   if (!Array.from(tree.files.keys()).some(path => inside(path, root))) throw new Error(`Missing plugin directory: ${plugin}`);
   const manifestFile = posix.join(root, manifestPath);
-  const manifest = tree.files.has(manifestFile) ? json(manifestFile) : undefined;
+  const manifest = tree.files.has(manifestFile) ? json(tree, manifestFile) : undefined;
   if (manifest && !validName(manifest.name)) throw new Error(`Invalid plugin manifest: ${plugin}`);
   if (manifest && entry.strict === false && ['skills', ...components].some(key => entry[key] !== undefined)) throw new Error(`Conflicting plugin declarations: ${plugin}`);
-  if (manifest) files.set(manifestFile, tree.files.get(manifestFile)!);
+  if (manifest) files.set(storedPath(manifestFile), tree.files.get(manifestFile)!);
   for (const component of components) {
    const componentRoot = posix.join(root, componentPaths[component] ?? component);
    if (entry[component] !== undefined || manifest?.[component] !== undefined || [...tree.files.keys()].some(path => inside(path, componentRoot))) notices.push(`${plugin}: ${component} — not used`);
@@ -122,15 +228,17 @@ export function parseMarketplace(tree: MarketplaceTree): { snapshot: Snapshot; f
    if (skillNames.has(name)) throw new Error(`Duplicate skill: ${name}`);
    skillNames.add(name);
    const version = manifest?.version ?? entry.version;
-   skills.push({ name, plugin, localName: `${manifest?.name ?? plugin}:${skillName}`, description, relativePath: path, version: typeof version === 'string' ? version : '' });
+   skills.push({ name, plugin, localName: `${manifest?.name ?? plugin}:${skillName}`, description, relativePath: storedPath(path), sourceCommit: tree.commit, version: typeof version === 'string' ? version : '' });
    const directory = posix.dirname(path);
-   for (const [file, bytes] of tree.files) if (inside(file, directory === '.' ? '' : directory)) files.set(file, bytes);
+   for (const [file, bytes] of tree.files) if (inside(file, directory === '.' ? '' : directory)) files.set(storedPath(file), bytes);
   }
   // Preserve helper files outside skill folders in relative plugins. They are never put on PATH or loaded as components.
-  if (root && found.size) for (const [file, bytes] of tree.files) if (inside(file, root)) files.set(file, bytes);
+  if ((root || prefix) && found.size) for (const [file, bytes] of tree.files) if (inside(file, root)) files.set(storedPath(file), bytes);
  }
+ const uniqueBytes = [...files.values()].reduce((sum, bytes) => sum + bytes.length, 0);
+ if (uniqueBytes > maxTreeBytes || files.size > maxTreeFiles) throw new Error("Snapshot exceeds marketplace size limit");
  const digests = Object.fromEntries([...files].sort(([a], [b]) => a.localeCompare(b)).map(([path, bytes]) => [path, hash(bytes)]));
- return { snapshot: { commit: tree.commit, digest: hash(JSON.stringify(digests)), name: marketplace, owner, skills, notices, files: digests }, files };
+ return { snapshot: { commit: marketplaceTree.commit, digest: hash(JSON.stringify(digests)), name: marketplace, owner, skills, notices, plugins, files: digests }, files };
 }
 
 export class MarketplaceRegistry {
@@ -140,7 +248,7 @@ export class MarketplaceRegistry {
  #queue: Promise<unknown> = Promise.resolve();
  #syncJobs = new Map<string, Promise<void>>();
  #timer?: ReturnType<typeof setInterval>;
- constructor(dataDir: string, readonly changed: (projectId: string) => void, readonly fetch: MarketplaceFetch = fetchMarketplace) {
+ constructor(dataDir: string, readonly changed: (projectId: string) => void, readonly fetch: MarketplaceFetch = (repository, ref, deadline) => fetchMarketplace(repository, ref, undefined, deadline)) {
   this.#path = join(dataDir, 'marketplaces', 'registry.json');
   this.#snapshots = join(dataDir, 'marketplaces', 'snapshots');
  }
@@ -152,7 +260,7 @@ export class MarketplaceRegistry {
  async close() { clearInterval(this.#timer); await this.#queue; }
  #serialized<T>(fn: () => Promise<T>): Promise<T> { const run = this.#queue.then(fn); this.#queue = run.catch(() => {}); return run; }
  async #save(next: Registration[]) { await writeJsonFile(this.#path, next); this.#registrations = next; }
- #due(registration: Registration) { return !registration.checkedAt || Date.now() - registration.checkedAt >= (registration.error ? 60 * 60 * 1000 : day); }
+ #due(registration: Registration) { return registration.dailyCheck !== false && (!registration.checkedAt || Date.now() - registration.checkedAt >= (registration.error ? 60 * 60 * 1000 : day)); }
  #sync(id: string, dueOnly = false): Promise<void> {
   const existing = this.#syncJobs.get(id); if (existing) return existing;
   const job = this.#serialized(() => this.#update(id, undefined, dueOnly)).finally(() => this.#syncJobs.delete(id));
@@ -169,7 +277,8 @@ export class MarketplaceRegistry {
   if (dueOnly && !this.#due(old)) return;
   const registration = { ...old, ref: ref ?? old.ref, checkedAt: Date.now() };
   try {
-   const { snapshot, files } = parseMarketplace(await this.fetch(registration.repository, registration.ref));
+   const deadline = Date.now() + 120_000;
+   const { snapshot, files } = await resolveMarketplace(await this.fetch(registration.repository, registration.ref, deadline), registration.repository, this.fetch, deadline);
    if (this.#registrations.some(entry => entry.id !== id && [entry.approved?.name, entry.candidate?.name].includes(snapshot.name))) throw new Error('Marketplace name already registered');
    if (registration.approved && registration.approved.name !== snapshot.name) throw new Error('Marketplace name changed; register separately');
    await mkdir(this.#snapshots, { recursive: true, mode: 0o700 });
@@ -179,10 +288,20 @@ export class MarketplaceRegistry {
     try { await rename(staging, this.#directory(snapshot)); } catch (error) { if (!['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error; }
    } finally { await rm(staging, { recursive: true, force: true }); }
    delete registration.error;
-   if (registration.approved?.digest === snapshot.digest) { registration.approved = snapshot; delete registration.candidate; }
+   if (registration.approved?.digest === snapshot.digest && remoteProvenance(registration.approved) === remoteProvenance(snapshot)) { this.#activate(registration, snapshot); }
    else registration.candidate = snapshot;
   } catch (error) { registration.error = error instanceof Error ? error.message.slice(0, 500) : 'Sync failed'; if (ref !== undefined) delete registration.candidate; }
   await this.#replace(registration);
+ }
+ #activate(registration: Registration, snapshot: Snapshot) {
+  const present = new Set(snapshot.skills.map(skill => skill.name));
+  const previous = registration.approved;
+  registration.removed = [...new Map([...registration.removed, ...(previous?.skills ?? []).map(skill => ({ ...skill, digest: previous!.digest, commit: skill.sourceCommit ?? previous!.commit }))].filter(skill => !present.has(skill.name)).map(skill => [skill.name, skill])).values()];
+  const history = [...(registration.history ?? [])].filter(entry => snapshotId(entry) !== snapshotId(snapshot));
+  if (previous && snapshotId(previous) !== snapshotId(snapshot)) history.unshift(previous);
+  registration.history = history.filter((entry, index) => history.findIndex(other => snapshotId(other) === snapshotId(entry)) === index).slice(0, historyLimit);
+  registration.approved = snapshot;
+  delete registration.candidate;
  }
  async request(request: SkillsMarketplaceRequest): Promise<MarketplaceRegistration[]> {
   if (request.action === 'list') return this.list(request.projectId);
@@ -202,12 +321,21 @@ export class MarketplaceRegistry {
     else {
      if (action === 'attach') registration.projects = [...new Set([...old.projects, projectId])];
      if (action === 'detach') registration.projects = old.projects.filter(id => id !== projectId);
+     if (action === 'daily-check') {
+      if (request.dailyCheck === undefined) throw new Error('Choose whether to check daily');
+      registration.dailyCheck = request.dailyCheck;
+     }
      if (action === 'approve') {
       const candidate = old.candidate;
-      if (!candidate || `${candidate.commit}:${candidate.digest}` !== request.candidateId) throw new Error('Candidate changed. Review the latest snapshot.');
-      const present = new Set(candidate.skills.map(skill => skill.name));
-      registration.removed = [...new Map([...old.removed, ...(old.approved?.skills ?? []).map(skill => ({ ...skill, digest: old.approved!.digest, commit: old.approved!.commit }))].filter(skill => !present.has(skill.name)).map(skill => [skill.name, skill])).values()];
-      registration.approved = candidate; delete registration.candidate;
+      if (!candidate || snapshotId(candidate) !== request.candidateId) throw new Error('Candidate changed. Review the latest snapshot.');
+      this.#activate(registration, candidate);
+     }
+     if (action === 'rollback') {
+      const snapshot = old.history?.find(entry => snapshotId(entry) === request.snapshotId);
+      if (!snapshot) throw new Error('Approved snapshot no longer in history');
+      this.#activate(registration, snapshot);
+      registration.checkedAt = Date.now();
+      delete registration.error;
      }
      await this.#replace(registration); this.changed(projectId);
     }
@@ -232,7 +360,8 @@ export class MarketplaceRegistry {
    }
    return { id: registration.id, repository: registration.repository, ref: registration.ref, attached: registration.projects.includes(projectId), projects: registration.projects,
     name: (candidate ?? approved)?.name, owner: (candidate ?? approved)?.owner, approvedCommit: approved?.commit, candidateCommit: candidate?.commit,
-    candidateId: candidate ? `${candidate.commit}:${candidate.digest}` : undefined, changes, notices: (candidate ?? approved)?.notices ?? [], checkedAt: registration.checkedAt, error: registration.error };
+    candidateId: candidate ? snapshotId(candidate) : undefined, changes, notices: (candidate ?? approved)?.notices ?? [], checkedAt: registration.checkedAt, error: registration.error,
+    dailyCheck: registration.dailyCheck !== false, approvedPlugins: approved?.plugins ?? [], candidatePlugins: candidate?.plugins ?? [], history: (registration.history ?? []).map(snapshot => ({ snapshotId: snapshotId(snapshot), commit: snapshot.commit, plugins: snapshot.plugins ?? [] })) };
   }));
  }
  skills(projectId: string, includeRemoved = false): LoadedSkill[] {
@@ -242,7 +371,7 @@ export class MarketplaceRegistry {
    return [...snapshot.skills, ...(includeRemoved ? registration.removed : [])].map(skill => ({
     name: skill.name, description: skill.description, path: join(this.#snapshots, "digest" in skill ? String(skill.digest) : snapshot.digest, skill.relativePath), scope: 'project', origin: 'project', source: 'claude', hides: [],
     pluginIdentity: `${skill.plugin}@${snapshot.name}:${skill.localName.split(':').at(-1)}`, legacyName: skill.localName,
-    marketplace: { marketplace: snapshot.name, plugin: skill.plugin, version: skill.version || ("commit" in skill ? String(skill.commit) : snapshot.commit).slice(0, 12), commit: "commit" in skill ? String(skill.commit) : snapshot.commit, removed: !snapshot.skills.includes(skill), replacedLocal: false },
+    marketplace: { marketplace: snapshot.name, plugin: skill.plugin, version: skill.version || (skill.sourceCommit ?? ("commit" in skill ? String(skill.commit) : snapshot.commit)).slice(0, 12), commit: skill.sourceCommit ?? ("commit" in skill ? String(skill.commit) : snapshot.commit), removed: !snapshot.skills.includes(skill), replacedLocal: false },
    }));
   });
  }
