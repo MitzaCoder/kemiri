@@ -28,7 +28,7 @@ export async function recordAcpActivity(tx: Tx, scope: { conversationId: Convers
  if (turns.turnId !== scope.turnId) { turns.turnId = scope.turnId; turns.calls = {}; }
  const prior = turns.calls[update.callId];
  const kind = update.kind ?? prior?.kind ?? "other";
- const status = prior?.status === "completed" || prior?.status === "failed" || prior?.status === "in_progress" && update.status === "pending"
+ const status = (kind !== "subagent" && (prior?.status === "completed" || prior?.status === "failed")) || prior?.status === "in_progress" && update.status === "pending"
   ? prior.status : update.status ?? prior?.status ?? "pending";
  const paths = mergePaths(prior?.paths, [...update.paths, ...update.diffPaths]);
  const changedPaths = mergePaths(prior?.changedPaths, [

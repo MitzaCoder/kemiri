@@ -3,6 +3,7 @@ import { recordOverviewLegacyWorker } from "./overview-records.ts";
 import { PROVIDER_UNREACHABLE } from "./provider-outage.ts";
 import type { AgentApps } from "./agent-apps.ts";
 import type { ActiveApps } from "./app-tools.ts";
+import { OWNER_CHAT_ENTRY } from "./wire.ts";
 import { workerCommandIntent } from "./worker-command-intent.ts";
 import { acpToolLabel, acpToolStep } from "./official-agents/acp-activity.ts";
 import { recordAcpActivity } from "./official-agents/acp-recording.ts";
@@ -38,7 +39,7 @@ import { stateKind } from "./state-identity.ts";
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
-import type { AssistantMessage, Models } from "@earendil-works/pi-ai";import {
+import type { AssistantMessage, ImageContent, Models, TextContent } from "@earendil-works/pi-ai";import {
  GenerationTask, hook,
 	AssistantEntry,
 	type Conversation,
@@ -79,6 +80,7 @@ import { type Static, Type } from "typebox";
 import { mkdir } from "node:fs/promises";
 import {
 	BoardDoc,
+	type BoardService,
 	foldTaskLiveIn,
 	type BoardState,
 	HARNESS_WRITER,
@@ -284,7 +286,7 @@ type ReporterInput = {
 	conversationId: number;
 	/** The tool call that sent the message: request IDs derive from it, so a rerun cannot send it twice. */
 	callId: string;
-	message: string;
+	message: string | (TextContent | ImageContent)[];
 	/** Steer (false) or queue behind the current answer (true). */
 	followUp: boolean;
 	/**
@@ -649,11 +651,14 @@ export function resolveWorkerModel(options: {
 	projectModels: readonly WorkerModel[];
 	models: Models;
 }): ResolveWorkerModelResult {
-	const available = (ref: ModelRef): boolean => options.models.getModel(ref.provider, ref.modelId) !== undefined;
+	const highAntigravity = (ref: ModelRef) => ref.provider === "antigravity" && ref.modelId.endsWith("-high");
+	const normalized = (ref: ModelRef): ModelRef => ({ provider: ref.provider, modelId: highAntigravity(ref) ? ref.modelId.slice(0, -5) : ref.modelId });
+	const available = (ref: ModelRef): boolean => { const model = normalized(ref); return options.models.getModel(model.provider, model.modelId) !== undefined; };
 	const resolve = (model: ModelRef): ResolvedWorkerModel => ({
-		model: { provider: model.provider, modelId: model.modelId },
+		model: normalized(model),
 		thinkingLevel:
 			options.explicitThinkingLevel ??
+			(highAntigravity(model) ? "high" : undefined) ??
 			options.legacyDefaults?.thinkingLevel ??
 			projectWorkerModel(options.projectModels, model)?.thinkingLevel ??
 			null,
@@ -671,8 +676,7 @@ export function resolveWorkerModel(options: {
 
 	const fromThread = options.threadWorkerModel;
 	if (fromThread !== undefined && available(fromThread)) {
-		const { provider, modelId } = fromThread;
-		return { ok: true, value: { model: { provider, modelId }, thinkingLevel: options.explicitThinkingLevel ?? fromThread.thinkingLevel ?? null } };
+		return { ok: true, value: { model: normalized(fromThread), thinkingLevel: options.explicitThinkingLevel ?? (highAntigravity(fromThread) ? "high" : fromThread.thinkingLevel) ?? null } };
 	}
 
 	const fromUser = options.legacyDefaults?.model;
@@ -1198,6 +1202,7 @@ export type WorkerServiceOptions = {
 	harness: Harness;
 	/** The projects' model catalog, for resolving a worker's model before its conversation exists. */
 	models: Models;
+	board?: BoardService;
 	/** The coordinator conversation; its ID owns the workers document. */
 	coordinator: Conversation;
 	/**
@@ -1269,6 +1274,7 @@ type CreateWorkerInput = {
 	id: string;
 	title: string;
 	task: string;
+	images?: ImageContent[];
 	model: ModelRef;
 	thinkingLevel: ThinkingLevel | null;
 	isolation: WorkerIsolation;
@@ -1455,7 +1461,28 @@ export class WorkerService {
 			);
 		}
 
-		const resolved = resolveWorkerModel({
+		let images: ImageContent[] | undefined;
+  if (args.includeImages) {
+   const conversation = await this.harness.conversation(conversationId, context);
+   const first = (await this.harness.snapshot(LiveDoc, conversationId, context))?.run?.first;
+   const imageEntryId = previousConversationId === undefined ? undefined : args.imageEntryId;
+   const query = imageEntryId === undefined ? { minEntryId: first } : { minEntryId: imageEntryId as EntryId, maxEntryId: imageEntryId as EntryId };
+   if (conversation && (first !== undefined || imageEntryId !== undefined)) {
+    let cursor: Parameters<Conversation["entries"]>[2];
+    do {
+     const page = await conversation.entries(query, 100, cursor, context);
+     for (const entry of page.items) {
+      if (entry.kind !== OWNER_CHAT_ENTRY) continue;
+      const attached = (entry.model ?? []).flatMap(message => message.role === "user" && Array.isArray(message.content) ? message.content.filter((block): block is ImageContent => block.type === "image") : []);
+      if (attached.length) { images = attached; args = { ...args, imageEntryId: Number(entry.id) }; break; }
+     }
+     if (images) break;
+     cursor = page.next;
+    } while (cursor !== undefined);
+   }
+   if (!images?.length) return toolText("There is no pasted image in the selected owner message to forward.", { isError: true });
+  }
+  const resolved = resolveWorkerModel({
 			explicit: args.model,
 			explicitThinkingLevel: args.thinkingLevel,
 			legacyDefaults,
@@ -1509,6 +1536,7 @@ export class WorkerService {
 				id: args.id,
 				title,
 				task: args.task,
+				...(images === undefined ? {} : { images }),
 				model,
 				thinkingLevel,
 				isolation,
@@ -1618,7 +1646,8 @@ export class WorkerService {
 					const artifacts = this.#options.artifacts;
 					const taskId = record.taskId ?? null;
 					const turnId = String(api.taskId);
-					sessions.tag(last, { cwd, turnId, projectId, conversationId,
+					sessions.tag(last, { cwd, turnId, projectId, conversationId, thinkingLevel: record.thinkingLevel,
+						...(this.#options.board ? { askOwner: (question, signal, preserveOnAbort) => this.#options.board!.requestAcpAnswer({ ...question, conversationId, turnId, taskId, threadId }, signal, preserveOnAbort), finishQuestions: () => this.#options.board!.finishAcpQuestions(conversationId, turnId) } : {}),
 						...(taskId && this.#options.taskLive ? { recordActivity: update => this.harness.commit(tx =>
 							recordAcpActivity(tx, { conversationId, mainId: this.mainId as ConversationId, taskId, turnId }, update), BACKGROUND_CONTEXT) } : {}),
 						...(artifacts && coordinatorId !== undefined ? { mcpScope: { taskId, create: async () => officialAgentWorkerTools({
@@ -2220,7 +2249,7 @@ export class WorkerService {
 				workerId: input.id,
 				conversationId: conversation.id,
 				callId: input.callId,
-				message: input.task,
+				message: input.images?.length ? [{ type: "text", text: input.task }, ...input.images] : input.task,
 				followUp: input.followUp,
 				...(input.schedule === undefined ? {} : { schedule: input.schedule }),
 			},
@@ -2562,13 +2591,14 @@ const workerSpawnParameters = Type.Object({
 	),
 	model: Type.Optional(modelRefSchema),
 	thinkingLevel: Type.Optional(thinkingLevelSchema),
+	includeImages: Type.Optional(Type.Boolean({ description: "Forward pasted images from the latest owner message in this turn only when the owner wants them included in the worker brief." })),
 	taskId: Type.Optional(
 		Type.Union([Type.String({ minLength: 1 }), Type.Null()], {
 			description: "Pass the board task ID (T3) for board work. A linked start moves the task to in_progress, including from review or waiting; failure moves it to blocked. Omit to use an unambiguous task-scoped owner message or the thread's assigned task. Use null only for work with no board task. The worker's final report does not move it to review.",
 		}),
 	),
 });
-export type WorkerSpawnArgs = Omit<Static<typeof workerSpawnParameters>, "thinkingLevel"> & { thinkingLevel?: ThinkingLevel | undefined };
+export type WorkerSpawnArgs = Omit<Static<typeof workerSpawnParameters>, "thinkingLevel"> & { thinkingLevel?: ThinkingLevel | undefined; imageEntryId?: number };
 
 function createWorkerExtension(service: WorkerService): Extension {
 	const spawnTool = defineTool({

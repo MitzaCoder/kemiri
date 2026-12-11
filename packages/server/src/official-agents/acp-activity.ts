@@ -8,7 +8,7 @@ export const ACP_TOOL_ENTRY = "kemiri.acp-tool";
 const TOOL_LABELS = {
  read: "Reading a file", edit: "Editing a file", delete: "Deleting a file", move: "Moving a file",
  search: "Searching", execute: "Running a command", think: "Thinking", fetch: "Fetching content",
- switch_mode: "Switching mode", other: "Using an agent tool",
+ switch_mode: "Switching mode", other: "Using an agent tool", subagent: "Subagent working",
 } as const;
 type ToolKind = keyof typeof TOOL_LABELS;
 type ToolStatus = "pending" | "in_progress" | "completed" | "failed";
@@ -37,6 +37,11 @@ export function acpActivityUpdate(update: AcpUpdate, cwd: string): AcpActivityUp
   }
   if (plan.length || !update.entries.length) return { plan };
  }
+ if (update.sessionUpdate === "subagent_update" && typeof update.sessionId === "string") {
+  const childState = object(update.state);
+  const status = childState?.state === "running" || childState?.state === "requires_action" ? "in_progress" : childState?.state === "idle" ? childState.stopReason === "end_turn" ? "completed" : "failed" : undefined;
+  if (status) return { callId: createHash("sha256").update(`subagent:${update.sessionId}`).digest("hex"), kind: "subagent", status, paths: [], diffPaths: [], at: Date.now() };
+ }
  if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return;
  if (typeof update.toolCallId !== "string" || !update.toolCallId || update.toolCallId.length > 1024) return;
  const collectPaths = (entries: unknown, diffs = false) => Array.isArray(entries) ? entries.slice(0, 64).flatMap(entry => {
@@ -46,8 +51,9 @@ export function acpActivityUpdate(update: AcpUpdate, cwd: string): AcpActivityUp
   // Normalize absolute and relative paths from the same workspace to the same identity.
   return [relative(cwd, resolve(cwd, path))].filter(Boolean);
  }) : [];
- const kind = typeof update.kind === "string" && Object.hasOwn(TOOL_LABELS, update.kind) ? update.kind as ToolKind : undefined;
+ const child = typeof update._kemiriChildSession === "string" || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:call_/i.test(update.toolCallId);
+ const kind = child ? "subagent" : typeof update.kind === "string" && Object.hasOwn(TOOL_LABELS, update.kind) ? update.kind as ToolKind : undefined;
  const status = update.status === "pending" || update.status === "in_progress" || update.status === "completed" || update.status === "failed" ? update.status : undefined;
- return { callId: createHash("sha256").update(update.toolCallId).digest("hex"), ...(kind ? { kind } : {}), ...(status ? { status } : {}),
+ return { callId: createHash("sha256").update(`${typeof update._kemiriChildSession === "string" ? update._kemiriChildSession + ":" : ""}${update.toolCallId}`).digest("hex"), ...(kind ? { kind } : {}), ...(status ? { status } : {}),
   paths: collectPaths(update.locations), diffPaths: collectPaths(update.content, true), at: Date.now() };
 }

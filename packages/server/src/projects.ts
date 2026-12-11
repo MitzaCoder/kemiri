@@ -202,10 +202,13 @@ function parseWorkerModels(value: unknown): WorkerModel[] {
 			level === undefined ||
 			level === null ||
 			(typeof level === "string" && (THINKING_LEVELS as readonly string[]).includes(level));
+		const highAntigravity = record.provider === "antigravity" && record.modelId.endsWith("-high");
+		const modelId = highAntigravity ? record.modelId.slice(0, -5) : record.modelId;
+		if (models.some(model => model.provider === record.provider && model.modelId === modelId)) continue;
 		models.push({
 			provider: record.provider,
-			modelId: record.modelId,
-			...(valid && level !== undefined ? { thinkingLevel: level as ThinkingLevel | null } : {}),
+			modelId,
+			...(highAntigravity ? { thinkingLevel: "high" as const } : valid && level !== undefined ? { thinkingLevel: level as ThinkingLevel | null } : {}),
 		});
 	}
 	return models;

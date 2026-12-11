@@ -1687,6 +1687,7 @@ export class ProjectManager {
 
 		const drainTool = this.#drainInvestigation && usagePauseTool(this.#drainInvestigation, project.id, id => coordinators.isCoordinator(id));
 		const workers = new WorkerService({
+			board,
 			...(this.apps === undefined ? {} : { apps: { registry: this.apps, active: requirePublisher => activeApps(requirePublisher) } }),
 			taskLive: this.#taskLive,
 			answers: board.answers !== undefined,

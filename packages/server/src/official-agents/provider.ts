@@ -2,18 +2,19 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { contentText, createAssistantMessageEventStream, getCurrentSystemPrompt, type AssistantMessage, type CredentialStore, type Models, type Provider, type StreamOptions, type TranscriptContext, type Model, type Usage } from "@earendil-works/pi-ai";
-import type { ProviderInfo } from "@kemiri/protocol";
+import { createAssistantMessageEventStream, getCurrentSystemPrompt, type AssistantMessage, type CredentialStore, type Models, type Provider, type StreamOptions, type TranscriptContext, type Model, type Usage } from "@earendil-works/pi-ai";
+import type { ProviderInfo, ThinkingLevel } from "@kemiri/protocol";
+import type { AcpOwnerQuestion } from "./acp-interactions.ts";
 import { OfficialAgentAccounts, officialAgentAccounts, officialAgentEnvironment } from "./auth.ts";
 import { readJsonFile, writeJsonFile } from "../fs-json.ts";
 import { acpActivityUpdate, acpToolLabel, type AcpActivityUpdate } from "./acp-activity.ts";
-import { AcpClient, AcpProcessError, AcpProtocolError, AcpRpcError, type AcpUpdate } from "./acp-client.ts";
-import { OFFICIAL_AGENT_API, type OfficialAgentDefinition, type OfficialAgentLogin, type OfficialAgentModel } from "./definition.ts";
+import { AcpClient, AcpProcessError, AcpProtocolError, AcpRpcError, type AcpPromptBlock, type AcpUpdate } from "./acp-client.ts";
+import { ACP_THINKING_LEVELS, OFFICIAL_AGENT_API, type OfficialAgentDefinition, type OfficialAgentLogin, type OfficialAgentModel } from "./definition.ts";
 import type { OfficialAgentMcpBridge, OfficialAgentMcpGrant, OfficialAgentMcpScope } from "./mcp-bridge.ts";
 import { OfficialAgentAuthError } from "./auth-error.ts";
 import { tokenCatalogCost } from "../request-pricing.ts";
 
-export type OfficialAgentRequest = { projectId: string; conversationId: number; cwd: string; turnId: string; recordActivity?: (update: AcpActivityUpdate) => Promise<void>; mcpScope?: { taskId: string | null; create: () => Promise<OfficialAgentMcpScope> } };
+export type OfficialAgentRequest = { projectId: string; conversationId: number; cwd: string; turnId: string; thinkingLevel?: ThinkingLevel | null; askOwner?: (question: AcpOwnerQuestion, signal: AbortSignal, preserveOnAbort: () => boolean) => Promise<string | null>; finishQuestions?: () => Promise<void>; recordActivity?: (update: AcpActivityUpdate) => Promise<void>; mcpScope?: { taskId: string | null; create: () => Promise<OfficialAgentMcpScope> } };
 type OfficialAgentUsage = Usage & { tokenCountsReported?: boolean };
 type Turn = { state: "sent" } | { state: "done"; text: string; usage: OfficialAgentUsage } | { state: "failed"; error: string };
 type SessionJournal = { sessionId: string; cwd: string; modelId: string; loginMode: OfficialAgentLogin["mode"]; loginIdentity?: string; turns: Record<string, Turn> };
@@ -101,8 +102,9 @@ export class OfficialAgentSessions {
 
 	provider(definition: OfficialAgentDefinition): Provider {
 		const directory = join(this.dataDir, "official-agents", definition.id);
+		let clearCatalog = () => {};
 		const accounts = new OfficialAgentAccounts({
-			directory, definition, credentials: this.credentials, log: this.log,
+			directory, definition, credentials: this.credentials, log: this.log, onAccountChanged: () => clearCatalog(),
 			stopWorkers: async () => {
 				await Promise.all([...this.#sessions].filter(([, session]) => session.providerId === definition.id).map(async ([key, session]) => {
 					await this.#close(key, session);
@@ -115,23 +117,31 @@ export class OfficialAgentSessions {
 		const catalogPath = join(directory, "models.json");
 		const models = new Map(definition.models.map(model => [model.id, model]));
 		const updateCatalog = (reported: unknown): boolean => {
-			let changed = false;
-			if (!Array.isArray(reported)) return false;
-			for (const model of reported.slice(0, 256) as Partial<OfficialAgentModel>[]) {
-				if (typeof model?.id !== "string" || !/^[\w./:-]{1,160}$/.test(model.id) || typeof model.name !== "string" || !model.name || model.name.length > 160) continue;
-				if ((models.size >= 256 && !models.has(model.id)) || models.get(model.id)?.name === model.name) continue;
-				models.set(model.id, { id: model.id, name: model.name });
-				changed = true;
-			}
-			return changed;
-		};
-		try { updateCatalog(JSON.parse(readFileSync(catalogPath, "utf8"))); } catch { /* Retain the bootstrap catalog. */ }
-		let catalogWrite = Promise.resolve();
-		const publish = (reported: OfficialAgentModel[]) => {
-			if (updateCatalog(reported)) catalogWrite = catalogWrite
-				.then(() => writeJsonFile(catalogPath, [...models.values()]))
-				.catch(() => this.log("Could not save the official-agent model catalog."));
-		};
+   if (!Array.isArray(reported)) return false;
+   const offered = new Map<string, OfficialAgentModel>();
+   for (const model of reported.slice(0, 256) as Partial<OfficialAgentModel>[]) {
+    if (typeof model?.id !== "string" || !/^[\w./:-]{1,160}$/.test(model.id) || model.id.endsWith("-high") || typeof model.name !== "string" || !model.name || model.name.length > 160) continue;
+    const levels = Array.isArray(model.thinkingLevels) ? ACP_THINKING_LEVELS.filter(level => model.thinkingLevels!.includes(level)) : models.get(model.id)?.thinkingLevels;
+    offered.set(model.id, { id: model.id, name: model.name, ...(levels ? { thinkingLevels: levels } : {}), ...(typeof model.image === "boolean" ? { image: model.image } : {}) });
+   }
+   if (!offered.size || JSON.stringify([...offered.values()]) === JSON.stringify([...models.values()])) return false;
+   models.clear();
+   for (const model of offered.values()) models.set(model.id, model);
+   return true;
+  };
+  // Old cache files merged bootstrap entries into the account catalog and cannot be authoritative.
+  try { const cached = JSON.parse(readFileSync(catalogPath, "utf8")); if (cached.version === 2) updateCatalog(cached.models); } catch { /* Retain the bootstrap catalog. */ }
+  let catalogWrite = Promise.resolve();
+  const publish = (reported: OfficialAgentModel[]) => {
+   if (updateCatalog(reported)) catalogWrite = catalogWrite
+    .then(() => writeJsonFile(catalogPath, { version: 2, models: [...models.values()] }))
+    .catch(() => this.log("Could not save the official-agent model catalog."));
+  };
+		clearCatalog = () => {
+   models.clear();
+   for (const model of definition.models) models.set(model.id, model);
+   catalogWrite = catalogWrite.then(() => rm(catalogPath, { force: true })).catch(() => this.log("Could not clear the official-agent model catalog."));
+  };
 		let advertisedVersion: string | undefined;
 		const stream = (model: Model<string>, context: TranscriptContext, options?: StreamOptions) => {
 			const events = createAssistantMessageEventStream();
@@ -244,7 +254,7 @@ export class OfficialAgentSessions {
 						// A worker must never start an interactive OAuth flow on expiry.
 						const opened = await client.open(request.cwd, sameLogin ? journal.sessionId : undefined, login.mode === "api-key" ? definition.apiKeyMethod : undefined, running.mcp ? [running.mcp.server] : []);
 						if (typeof opened.version === "string" && /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(opened.version)) advertisedVersion = opened.version;
-						await client.selectModel(opened.session, model.id, publish);
+						await client.selectModel(opened.session, model.id, request.thinkingLevel ?? null, publish);
 						running.journal = sameLogin ? journal : { sessionId: opened.sessionId, cwd: request.cwd, modelId: model.id, loginMode: login.mode, loginIdentity: identity, turns: journal?.turns ?? {} };
 					}
 					const sessionJournal = running.journal!;
@@ -253,13 +263,26 @@ export class OfficialAgentSessions {
 					const boundary = context.messages.findLastIndex(message => message.role === "assistant" && message.stopReason !== "aborted");
 					// A new account never receives the previous account's unanswered inputs.
 					const userMessages = (journal && !sameLogin ? context.messages.slice(-1) : context.messages.slice(boundary + 1)).filter(message => message.role === "user");
-					if (!resumed && (!userMessages.length || userMessages.some(message => typeof message.content !== "string" && message.content.some(block => block.type !== "text")))) {
-						throw new AcpProtocolError("Official-agent workers need a text user input for this turn.");
-					}
-					const input = userMessages.map(message => contentText(message.content)).join("\n\n");
+					if (!resumed && !userMessages.length) throw new AcpProtocolError("Official-agent workers need a user input for this turn.");
 					const instructions = getCurrentSystemPrompt(context.messages);
-					const prompt = resumed ? RESUME_PROMPT : !sameLogin || Object.keys(sessionJournal.turns).length === 0
-						? `--- Worker instructions ---\n${instructions}\n--- End worker instructions ---\n\n--- User input ---\n${input}\n--- End user input ---` : input;
+					const first = !sameLogin || Object.keys(sessionJournal.turns).length === 0;
+					const prompt: AcpPromptBlock[] = resumed ? [{ type: "text", text: RESUME_PROMPT }] : [];
+					const addText = (text: string) => {
+						const previous = prompt.at(-1);
+						if (previous?.type === "text") previous.text += text; else prompt.push({ type: "text", text });
+					};
+					if (!resumed) {
+						if (first) addText(`--- Worker instructions ---\n${instructions}\n--- End worker instructions ---\n\n--- User input ---\n`);
+						for (const [index, message] of userMessages.entries()) {
+							if (index) addText("\n\n");
+							if (typeof message.content === "string") addText(message.content);
+							else for (const block of message.content) {
+								if (block.type === "text") addText(block.text);
+								else if (block.type === "image") prompt.push({ type: "image", data: block.data, mimeType: block.mimeType });
+							}
+						}
+						if (first) addText("\n--- End user input ---");
+					}
 					checkCancelled();
 					sessionJournal.turns[turnId] = { state: "sent" };
 					await writeJsonFile(journalPath, sessionJournal);
@@ -269,6 +292,9 @@ export class OfficialAgentSessions {
 					if (resumed) delta("text", RESUME_NOTE);
 					let usage: unknown;
 					let recorded = Promise.resolve();
+					const interactionStop = new AbortController();
+					const interactionSignal = AbortSignal.any([running.stop.signal, interactionStop.signal]);
+					const ask = (question: AcpOwnerQuestion) => request.askOwner?.(question, interactionSignal, () => this.#shuttingDown) ?? Promise.resolve(null);
 					const result = await running.client.prompt(prompt, update => {
 						const activity = acpActivityUpdate(update, request.cwd);
 						const record = request.recordActivity;
@@ -278,7 +304,11 @@ export class OfficialAgentSessions {
 						else if (activity && "callId" in activity && activity.status) delta("thinking", `${acpToolLabel(activity.kind ?? "other")} (${activity.status})\n`);
 						else streamUpdate(update, delta);
 						if (update.sessionUpdate === "usage_update" && ("usage" in update || "inputTokens" in update)) usage = update.usage ?? update;
-					}, kind => delta("thinking", `Permission: ${kind === "cancelled" ? "cancelled" : `approved (${kind})`}\n`)).finally(async () => { await recorded; });
+					}, kind => delta("thinking", `Permission: ${kind === "cancelled" ? "cancelled" : kind.startsWith("reject") ? "denied" : `approved (${kind})`}\n`), ask).finally(async () => {
+						interactionStop.abort();
+						await recorded;
+						if (!this.#shuttingDown) await request.finishQuestions?.();
+					});
 					checkCancelled();
 					if (result?.stopReason !== "end_turn") {
 						const reason = result?.stopReason;
@@ -335,8 +365,9 @@ export class OfficialAgentSessions {
 				refresh: async marker => marker,
 				toAuth: async () => ({}),
 			} },
-			getModels: () => [...models.values()].map(({ id, name }) => ({
-				id, name, api: OFFICIAL_AGENT_API, provider: definition.id, baseUrl: "", input: ["text"], reasoning: false,
+			getModels: () => [...models.values()].map(({ id, name, thinkingLevels = ACP_THINKING_LEVELS, image = true }) => ({
+				id, name, api: OFFICIAL_AGENT_API, provider: definition.id, baseUrl: "", input: image ? ["text", "image"] : ["text"], reasoning: thinkingLevels.length > 0,
+				thinkingLevelMap: { off: null, minimal: null, ...Object.fromEntries(ACP_THINKING_LEVELS.map(level => [level, thinkingLevels.includes(level) ? level : null])) },
 				cost: definition.modelRates?.(id, Date.now()) ?? zeroCost(), contextWindow: 0, maxTokens: 0,
 			})),
 			streamSimple: stream,

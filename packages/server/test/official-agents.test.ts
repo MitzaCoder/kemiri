@@ -15,7 +15,7 @@ import { OfficialAgentMcpBridge, type OfficialAgentMcpGrant } from "../src/offic
 import { BRIDGE_URL_ENV, BRIDGE_TOKEN_ENV, OFFICIAL_AGENT_MCP_COMMAND, bridgeCommand } from "../src/official-agents/mcp-bridge-command.ts";
 import { OfficialAgentSessions } from "../src/official-agents/provider.ts";
 import { FileCredentialStore } from "../src/credentials.ts";
-import type { AuthLogin, BoardDeltaEvent } from "@kemiri/protocol";
+import type { AuthLogin, BoardDeltaEvent, InputContent, ThinkingLevel } from "@kemiri/protocol";
 import { resultsParagraphWarning, wrappedReportParagraph } from "./fixtures/report-paragraph.ts";
 import { createSetup, entryText, errorOf, TestClient, ViewClient } from "./support.ts";
 
@@ -29,7 +29,7 @@ const authEvents = async (dataDir: string) => (await readFile(join(agentDir(data
 const subscriptionProfiles = async (dataDir: string) => (await readdir(agentDir(dataDir))).filter(name => name.startsWith("subscription-"));
 const setCredential = (store: FileCredentialStore) => store.modify(AGY.provider, async () => ({ type: "api_key", key: "synthetic-fixture" }));
 
-async function workerSetup(brief: string, options: { isolated?: boolean; signedOut?: boolean; taskless?: boolean; model?: typeof AGY; log?: (message: string) => void } = {}) {
+async function workerSetup(brief: string, options: { isolated?: boolean; signedOut?: boolean; taskless?: boolean; model?: typeof AGY; thinkingLevel?: ThinkingLevel; includeImages?: boolean; log?: (message: string) => void } = {}) {
 	const setup = await createSetup({ antigravityCommand: fakeAgent, ...(options.log ? { log: options.log } : {}) });
 	try {
 		await setCredential(setup.credentials);
@@ -40,7 +40,7 @@ async function workerSetup(brief: string, options: { isolated?: boolean; signedO
 		const added = await client.request({ type: "projects.add", path: setup.projectDir });
 		if (added.type !== "projects.add") throw new Error(JSON.stringify(added));
 		const projectId = added.project.id;
-		expect((await client.request({ type: "projects.configure", projectId, coordinatorModel: FAUX, workerModels: [options.model ?? AGY] })).type).toBe("projects.configure");
+		expect((await client.request({ type: "projects.configure", projectId, coordinatorModel: FAUX, workerModels: [{ ...(options.model ?? AGY), ...(options.thinkingLevel === undefined ? {} : { thinkingLevel: options.thinkingLevel }) }] })).type).toBe("projects.configure");
 		const { runtime } = await setup.server.manager.open(projectId);
 		await runtime.harness.commit(async tx => {
 			const board = await openBoard(tx, runtime.conversation.id);
@@ -49,7 +49,7 @@ async function workerSetup(brief: string, options: { isolated?: boolean; signedO
 			}
 		}, BACKGROUND_CONTEXT);
 		setup.faux.setResponses([
-			fauxAssistantMessage([fauxToolCall("worker_spawn", { id: "official", task: brief, ...(options.taskless ? {} : { taskId: "T1" }), isolation: options.isolated ? "workspace" : "shared" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("worker_spawn", { id: "official", task: brief, ...(options.includeImages ? { includeImages: true } : {}), ...(options.taskless ? {} : { taskId: "T1" }), isolation: options.isolated ? "workspace" : "shared" })], { stopReason: "toolUse" }),
 			...Array.from({ length: 16 }, () => (request: TranscriptContext) => {
 				const last = request.messages.at(-1);
 				if (last?.role === "user" && typeof last.content === "string") {
@@ -63,7 +63,7 @@ async function workerSetup(brief: string, options: { isolated?: boolean; signedO
 		]);
 		const view = new ViewClient(client);
 		await view.start(projectId);
-		return { setup, client, view, projectId, submit: (content = "Delegate.") => client.request({ type: "conversation.submit", projectId, requestId: content, content }), cleanup: async () => { client.close(); await setup.cleanup(); } };
+		return { setup, client, view, projectId, submit: (content: InputContent = "Delegate.") => client.request({ type: "conversation.submit", projectId, requestId: typeof content === "string" ? content : "image-fixture", content }), cleanup: async () => { client.close(); await setup.cleanup(); } };
 	} catch (error) { await setup.cleanup(); throw error; }
 }
 
@@ -604,4 +604,106 @@ for (const [brief, reported] of [["MISSING_USAGE", false], ["ZERO_USAGE", true]]
   await requestLog.flush();
   expect(requestLog.store.rows({ from: 0, to: Date.now() + 1, projectId: s.projectId }).find(row => row.provider === AGY.provider)).toMatchObject({ input: 0, output: 0, priced: reported });
  } finally { await s.cleanup(); }
+}, 30_000);
+
+async function waitAcpQuestion(client: TestClient, projectId: string, text: string) {
+ const deadline = Date.now() + 10_000;
+ while (Date.now() < deadline) {
+  const board = await client.request({ type: "board.get", projectId });
+  if (board.type === "board.get") {
+   const question = board.board.questions.find(question => question.status === "open" && question.text.includes(text));
+   if (question) return question;
+  }
+  await Bun.sleep(100);
+ }
+ throw new Error("ACP question did not reach the board");
+}
+
+for (const [answer, optionId] of [["Approve once", "once"], ["Deny", "deny"]] as const) test(`out-of-scope ACP permission waits for the owner: ${answer}`, async () => {
+ const s = await workerSetup("ASK_PERMISSION", { isolated: true });
+ try {
+  await s.submit();
+  const question = await waitAcpQuestion(s.client, s.projectId, "Edit outside the fixture");
+  expect(question).toMatchObject({ taskId: "T1", blocksWork: true, mcpApproval: true, options: ["Approve once", "Deny"] });
+  expect((await fixtureEvents(s.setup.dataDir)).some(event => event.event === "permission")).toBe(false);
+  const invalid = await s.client.request({ type: "board.question.answer", projectId: s.projectId, questionId: question.id, expectedRevision: question.revision, answer: "Always allow" });
+  expect(invalid.type).toBe("error");
+  expect(await s.client.request({ type: "board.question.answer", projectId: s.projectId, questionId: question.id, expectedRevision: question.revision, answer })).toMatchObject({ type: "board.question.answer" });
+  await s.view.waitForView(v => v.entries.some(entry => entryText(entry).includes("[worker official reported]")));
+  expect(await fixtureEvents(s.setup.dataDir)).toContainEqual({ event: "permission", selection: { outcome: "selected", optionId } });
+ } finally { await s.cleanup(); }
+}, 30_000);
+
+test("a forwarded subagent form reaches the owner and returns the native choice; subagent activity is visible", async () => {
+ const s = await workerSetup("ASK_FORM");
+ try {
+  await s.submit();
+  const question = await waitAcpQuestion(s.client, s.projectId, "Antigravity subagent asks");
+  expect(question.options).toEqual(["Small change", "Broad change", "Decline this form", "Cancel this form"]);
+  const live = await s.client.waitFor(message => message.type === "board.state" && message.board.tasks.some(task => task.id === "T1" && task.live?.pulse?.label === "Subagent working"));
+  expect(live.type).toBe("board.state");
+  expect(await s.client.request({ type: "board.question.answer", projectId: s.projectId, questionId: question.id, expectedRevision: question.revision, answer: "Small change" })).toMatchObject({ type: "board.question.answer" });
+  await s.view.waitForView(v => v.entries.some(entry => entryText(entry).includes("[worker official reported]")));
+  expect(await fixtureEvents(s.setup.dataDir)).toContainEqual({ event: "form-answer", result: { action: "accept", content: { approach: "small" } } });
+ } finally { await s.cleanup(); }
+}, 30_000);
+
+test("a native question is withdrawn when its worker stops", async () => {
+ const s = await workerSetup("ASK_PERMISSION");
+ try {
+  await s.submit();
+  const question = await waitAcpQuestion(s.client, s.projectId, "Edit outside the fixture");
+  await s.submit("Stop the worker.");
+  const { runtime } = await s.setup.server.manager.open(s.projectId);
+  const deadline = Date.now() + 10_000;
+  while ((await runtime.board.state()).questions.find(row => row.id === question.id)?.status === "open" && Date.now() < deadline) await Bun.sleep(100);
+  expect((await runtime.board.state()).questions.find(row => row.id === question.id)?.status).toBe("withdrawn");
+ } finally { await s.cleanup(); }
+}, 30_000);
+
+test("plain Neon uses the separate Extra thinking option and replaces the bootstrap catalog", async () => {
+ const s = await workerSetup("Read the fixture.", { model: { provider: "antigravity", modelId: "gemini-4-neon" }, thinkingLevel: "xhigh" });
+ try {
+  await s.submit();
+  await s.view.waitForView(v => v.entries.some(entry => entryText(entry).includes("[worker official reported]")));
+  const events = await fixtureEvents(s.setup.dataDir);
+  expect(events).toContainEqual({ event: "model", model: "gemini-4-neon" });
+  expect(events).toContainEqual({ event: "thinking", level: "extra" });
+  expect(events.findIndex(event => event.event === "model")).toBeLessThan(events.findIndex(event => event.event === "thinking"));
+  const catalog = await s.client.request({ type: "models.list" });
+  if (catalog.type !== "models.list") throw new Error("Expected catalog");
+  expect(catalog.models.filter(model => model.provider === "antigravity").map(model => model.modelId).sort()).toEqual(["gemini-3.8-flash", "gemini-4-neon", "other"]);
+  expect(catalog.models.find(model => model.modelId === "gemini-4-neon")).toMatchObject({ input: ["text", "image"], thinkingLevels: ["low", "medium", "high", "xhigh", "max"] });
+ } finally { await s.cleanup(); }
+}, 30_000);
+
+test("the owner can forward a pasted image in a worker brief through native ACP image content", async () => {
+ const s = await workerSetup("Describe this fixture image.", { includeImages: true });
+ try {
+  const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
+  await s.submit([{ type: "text", text: "Include this image in the worker brief." }, { type: "image", mimeType: "image/png", data }]);
+  await s.view.waitForView(v => v.entries.some(entry => entryText(entry).includes("[worker official reported]")));
+  expect(await fixtureEvents(s.setup.dataDir)).toContainEqual({ event: "image-prompt", images: [{ mimeType: "image/png", data }] });
+ } finally { await s.cleanup(); }
+}, 30_000);
+
+
+test("an unanswered native approval survives backend restart and the same turn consumes its answer once", async () => {
+ const s = await workerSetup("ASK_PERMISSION", { isolated: true });
+ let reopened: TestClient | undefined;
+ try {
+  await s.submit();
+  const before = await waitAcpQuestion(s.client, s.projectId, "Edit outside the fixture");
+  const server = await s.setup.restart();
+  reopened = await TestClient.open(server);
+  await reopened.hello();
+  const view = new ViewClient(reopened);
+  await view.start(s.projectId);
+  const resumed = await waitAcpQuestion(reopened, s.projectId, "Edit outside the fixture");
+  expect(resumed.id).toBe(before.id);
+  expect(await reopened.request({ type: "board.question.answer", projectId: s.projectId, questionId: resumed.id, expectedRevision: resumed.revision, answer: "Approve once" })).toMatchObject({ type: "board.question.answer" });
+  await view.waitForView(v => v.entries.some(entry => entryText(entry).includes("[worker official reported]")));
+  const events = await fixtureEvents(s.setup.dataDir);
+  expect(events.filter(event => event.event === "permission" && event.selection?.outcome === "selected")).toEqual([{ event: "permission", selection: { outcome: "selected", optionId: "once" } }]);
+ } finally { reopened?.close(); await s.cleanup(); }
 }, 30_000);

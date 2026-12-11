@@ -1,9 +1,11 @@
 import type { ProviderAuthInteraction } from "@earendil-works/pi-ai";
 import type { TokenRates } from "../request-pricing.ts";
+import type { ThinkingLevel } from "@kemiri/protocol";
 
 export const OFFICIAL_AGENT_API = "official-agent";
 
-export type OfficialAgentModel = { id: string; name: string };
+export type OfficialAgentModel = { id: string; name: string; thinkingLevels?: ThinkingLevel[]; image?: boolean };
+export const ACP_THINKING_LEVELS: ThinkingLevel[] = ["low", "medium", "high", "xhigh", "max"];
 export type OfficialAgentLogin = { mode: "api-key"; key: string } | { mode: "subscription" };
 
 export interface OfficialAgentDefinition {

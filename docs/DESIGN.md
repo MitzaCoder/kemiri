@@ -2894,10 +2894,14 @@ Antigravity is a worker-only pi-ai provider. The coordinator delegates the same 
 any worker. A generation hook tags its request with the worker's resolved cwd and durable generation task ID. The
 adapter owns one native process and session per pi-durable conversation session ID. The first ACP prompt carries the
 persisted worker instructions and brief as separately delimited text; later prompts carry only user input after the
-last assistant answer. A shared worker uses its coordinator's checkout; an isolated worker uses its own jj workspace.
+last assistant answer. `worker_spawn(includeImages: true)` explicitly forwards the latest owner-message images
+from the current coordinator run, freezing their source entry for a deferred model approval. The reporter keeps text
+and image blocks in durable input. ACP sends image content only when the agent advertised image prompts. A shared worker uses its coordinator's checkout; an isolated worker uses its own jj workspace.
 
 The agent owns its history, tools and tool loop. It gets no Kemiri browser launcher or project-configured MCP servers.
-Agent text streams into the worker transcript. Thoughts and permission decisions still appear as thinking. Without an
+Agent text streams into the worker transcript. Thoughts and permission decisions still appear as thinking. Announced
+ACP subagent states and child tool calls feed Live with subagent activity labels, without mixing child text or usage
+into the parent report. The 1.5.x flattened UUID-prefixed subagent tool IDs also get a subagent label. Without an
 assigned task or Live enabled, plans and fixed tool status labels appear as thinking too. The usual reporter takes the
 final text to the coordinator and associates it with the board task. Explicit agent failures block a linked task with a
 readable reason. No account, model or native-provider fallback is performed.
@@ -2949,12 +2953,25 @@ prompt and calls task progress and artifact retention. The task-bound grant rema
 no shared-profile MCP config or eager override is needed for this tested path. A signed-in 1.5.29 model invocation
 has not been verified.
 
-**First approval policy:** run unattended like native workers. Approve an ACP allow option, preferring allow once.
-Cancel when there is no allow option or the turn is stopping. Workspace separation is the guard against accidental
-edits to the coordinator's checkout; a jj workspace by itself is not a security sandbox. Antigravity also receives
-`--sandbox`, never `--dangerously-skip-permissions`. Use a trusted executable and project. The process gets an explicit
-PATH, locale, private temporary directory and tool-owned HOME, with only the selected credential added. Raw stderr is
-never logged; only a capped byte count is kept. Prompt text travels by stdio, not argv.
+**Native approval and questions (T615):** a located read, edit, delete or move inside the worker's canonical
+workspace may select `allow_once` automatically. The nearest existing ancestor is resolved for a new path; symlink
+escapes, commands, unknown or unlocated actions, and child-relative locations are not assumed to be in scope.
+Escalations use the existing board question surface with Approve once and Deny; never select a persistent allow.
+Only an owner answer can authorize the native request, and it is consumed before sending the response. Permission
+requests do not go to the coordinator as a steer. Form-mode `elicitation/create` is advertised and presented through
+the same question surface, one question per flat field, with explicit decline and cancel choices. Labels map back to
+native typed values. Unsupported schemas, credential requests and URL mode are declined or rejected; multi-select
+fields accept choice labels or a JSON array of labels. Announced child sessions and questions forwarded through the
+parent follow the same policy. See the [ACP elicitation](https://agentclientprotocol.com/rfds/elicitation) and
+[subagents](https://agentclientprotocol.com/rfds/subagents) specs and [Google's ACP guide](https://antigravity.google/docs/ide/extensions/acp/).
+The board stores a native request fingerprint, worker conversation and durable turn ID. A matching replay after
+backend restart finds the same unanswered question and consumes its answer once; a different request is not approved
+by earlier consent. On stop or normal turn completion, unanswered requests are withdrawn. During backend shutdown
+an open question survives the interrupted turn; the resumed agent must reissue the matching request.
+Workspace separation guards against accidental edits but a jj workspace by itself is not a security sandbox.
+Antigravity receives `--sandbox`, never `--dangerously-skip-permissions`. Use a trusted executable and project.
+The process gets an explicit PATH, locale, private temporary directory and tool-owned HOME, with only the selected
+credential added. Raw stderr is never logged; only a capped byte count is kept. Prompt content travels by stdio, not argv.
 
 **Interrupts and recovery:** a private atomic journal ties the ACP session and its workspace/model to the durable
 conversation session ID. A generation task ID identifies the same turn across retries, even if pi-durable preserves an
@@ -2968,14 +2985,16 @@ tools: an abrupt host crash may not stop every descendant before the next proces
 closes the official agent before removing the workspace. Server shutdown and ten minutes of idle time also close the
 process; the next turn uses `session/load`. Amendments reach the official agent at a prompt boundary, not mid-turn.
 
-**Models and accounting:** a bootstrap list is refreshed with choices reported by a session. Use the model config
-option or ACP's advertised model list and setter; fail when the chosen model is not advertised. Bootstrap IDs come
-from the pinned binary and [Google's model matrix](https://antigravity.google/docs/models/). Flash 3.8 is listed for
-Free and Plus. Paid Pro adds Neon, Argon, Hydrogen, Neon and Argon Orchestrators, and Claude Sonnet and Opus 5.5.
-Eligible premium-device Pro trials also list Neon, Argon and their Orchestrators. Ultra adds Carbon. The binary did
-not confirm a Carbon Orchestrator ID. Flash 3.7, Flash 3.6 and 3.1 Pro are listed for Enterprise. Catalog entries
-are not promises of subscription or API-key entitlement. Effort is off in Kemiri; model IDs with effort baked in
-are selected like any other advertised model. ACP prompt results or token usage updates supply per-turn counters.
+**Models and accounting:** bootstrap model IDs have no effort suffix. A successfully opened signed-in ACP session
+replaces the bootstrap catalog with its offered models, rather than merging it. Cached account choices are discarded
+when sign-in changes. The signed-out fallback remains available before discovery. Old stored project worker defaults
+ending in `-high` are read as the plain model with High effort. Select the ACP model option (or the advertised older
+model setter) first, then its separate `thought_level` config option. Kemiri Low, Medium, High, Extra high and Max map
+to Google's Low, Medium, High, Extra and Max; an absent level leaves the agent's default. The selected model's
+reported choices replace the provisional picker levels. An unoffered model or effort fails rather than silently
+falling back. Bootstrap choices are not promises of account entitlement; see [Google's model
+matrix](https://antigravity.google/docs/models/) and [ACP guide](https://antigravity.google/docs/ide/extensions/acp/).
+ACP prompt results or token usage updates supply per-turn counters.
 For Antigravity, separately reported thoughts are counted with output, and cached reads are priced separately.
 Confirmed single-model Gemini 4 choices use Google's published standard API rates at the request timestamp, not
 the subscription charge. A discovered or renamed choice keeps its price by ID. Multi-model orchestrators have no

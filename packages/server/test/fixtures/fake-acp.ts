@@ -40,13 +40,14 @@ if (process.argv.includes("--login")) {
 const record = (event: object) => appendFileSync(eventLog, JSON.stringify(event) + "\n");
 const send = (frame: object) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n");
 const update = (update: object) => send({ method: "session/update", params: { sessionId, update } });
-const modelOptions = { configOptions: [{ category: "model", id: "model", currentValue: "other", options: [{ value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" }, { value: "gemini-4-neon", name: "Renamed Neon from ACP" }, { value: "other", name: "Another model" }] }] };
+const modelOptions = { configOptions: [{ category: "model", id: "model", currentValue: "other", options: [{ value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" }, { value: "gemini-4-neon", name: "Renamed Neon from ACP" }, { value: "other", name: "Another model" }] }, { category: "thought_level", id: "thinking", currentValue: "low", options: [{ value: "low", name: "Low" }, { value: "medium", name: "Medium" }, { value: "high", name: "High" }, { value: "extra", name: "Extra" }, { value: "max", name: "Max" }] }] };
 let promptId: number;
 let hold = false;
 let neonUsage = false;
 let missingUsage = false;
 let zeroUsage = false;
 let servers: AcpStdioMcpServer[] = [];
+let resumeInteraction: string | undefined;
 
 function liveTaskUpdates() {
  const plan = (status: string) => update({ sessionUpdate: "plan", entries: [
@@ -109,7 +110,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 	switch (frame.method) {
 		case "initialize":
 			record({ event: "initialize", version: frame.params.protocolVersion, sanitized: !Object.keys(process.env).some(key => /^(AIKI_|KEMIRI_|ANTHROPIC_API_KEY|GOOGLE_API_KEY)/.test(key)), hasKey: Boolean(process.env.GEMINI_API_KEY), args: process.argv.slice(2) });
-			reply({ protocolVersion: 1, agentInfo: { version: "1.5.12" }, agentCapabilities: { loadSession: {}, auth: { logout: {} } }, authMethods: [{ id: "gemini-api-key" }, { id: "oauth-personal" }] });
+			reply({ protocolVersion: 1, agentInfo: { version: "1.5.12" }, agentCapabilities: { loadSession: {}, auth: { logout: {} }, promptCapabilities: { image: true } }, authMethods: [{ id: "gemini-api-key" }, { id: "oauth-personal" }] });
 			break;
 		case "logout":
 			audit({ event: "logout", method: frame.params.methodId, hadNativeAuth: existsSync(nativeAuth) });
@@ -126,6 +127,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 			audit({ event: "open", mode: settings.auth.type, usesSelectedAuth });
 			if (existsSync("signed-out") || !usesSelectedAuth) send({ id: frame.id, error: { code: -32000, message: "Authentication required" } });
 			else if (frame.method === "session/load") {
+    const previous = readFileSync(eventLog, "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(event => event.event === "prompt").at(-1)?.text;
+    resumeInteraction = ["ASK_PERMISSION", "ASK_FORM"].find(marker => typeof previous === "string" && previous.includes(marker));
 				update({ sessionUpdate: "config_option_update", ...modelOptions });
 				reply({});
 			} else reply({ sessionId, ...modelOptions });
@@ -135,14 +138,16 @@ for await (const line of createInterface({ input: process.stdin })) {
 			send({ id: frame.id, error: { code: -32000, message: "Authentication required" } });
 			break;
 		case "session/set_config_option":
-			record({ event: "model", model: frame.params.value });
+			if (frame.params.configId === "thinking") record({ event: "thinking", level: frame.params.value });
+			else record({ event: "model", model: frame.params.value });
 			reply(modelOptions);
 			break;
 		case "session/prompt": {
 			promptId = frame.id;
 			const text: string = frame.params.prompt[0].text;
 			record({ event: "prompt", text });
-			const input = text.split("--- User input ---\n").at(-1)!;
+			if (frame.params.prompt.some((block: { type: string }) => block.type === "image")) record({ event: "image-prompt", images: frame.params.prompt.filter((block: { type: string }) => block.type === "image").map((block: {mimeType: string; data: string}) => ({ mimeType: block.mimeType, data: block.data })) });
+			const input = text.split("--- User input ---\n").at(-1)! + (text.includes("Kemiri restarted while you worked") && resumeInteraction ? ` ${resumeInteraction}` : "");
 			// Model lazy discovery: the server is registered at session setup, but only
 			// connects, lists schemas and invokes tools once a prompt needs them.
 			await callMcp(text.includes("EXERCISE_MCP"));
@@ -161,7 +166,16 @@ for await (const line of createInterface({ input: process.stdin })) {
 				update({ sessionUpdate: "plan", entries: [{ content: "Read fixture", status: "in_progress" }] });
 				update({ sessionUpdate: "tool_call", toolCallId: "fake-read", kind: "read", title: "Read fixture", status: "in_progress" });
 			} else update({ sessionUpdate: "tool_call", toolCallId: "fake-read", kind: "read", status: "completed" });
-			send({ id: "permission", method: "session/request_permission", params: { sessionId, toolCall: { toolCallId: "fake-read" }, options: [{ optionId: "always", kind: "allow_always" }, { optionId: "once", kind: "allow_once" }] } });
+			if (input.includes("ASK_FORM")) {
+    update({ sessionUpdate: "subagent_update", sessionId: "fixture-child", state: { state: "running" } });
+    send({ id: "form", method: "elicitation/create", params: { sessionId: "fixture-child", mode: "form", message: "Which approach should the fixture use?", requestedSchema: { type: "object", properties: { approach: { type: "string", oneOf: [{ const: "small", title: "Small change" }, { const: "broad", title: "Broad change" }] } }, required: ["approach"] } } });
+    break;
+   }
+   if (input.includes("ASK_PERMISSION")) {
+    send({ id: "permission", method: "session/request_permission", params: { sessionId, toolCall: { toolCallId: "fixture-external", kind: "edit", title: "Edit outside the fixture", locations: [{ path: "../external-example.txt" }] }, options: [{ optionId: "once", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }] } });
+    break;
+   }
+   send({ id: "permission", method: "session/request_permission", params: { sessionId, toolCall: { toolCallId: "fake-read", kind: "read", title: "Read fixture", locations: [{ path: "fixture.txt" }] }, options: [{ optionId: "always", kind: "allow_always" }, { optionId: "once", kind: "allow_once" }] } });
 			break;
 		}
 		case "session/cancel":
@@ -169,8 +183,9 @@ for await (const line of createInterface({ input: process.stdin })) {
 			send({ id: "late-permission", method: "session/request_permission", params: { sessionId, options: [{ optionId: "once", kind: "allow_once" }] } });
 			break;
 		default:
-			if (frame.id === "permission" || frame.id === "late-permission") {
-				record({ event: frame.id, selection: frame.result.outcome });
+			if (frame.id === "permission" || frame.id === "late-permission" || frame.id === "form") {
+				if (frame.id === "form") { record({ event: "form-answer", result: frame.result }); update({ sessionUpdate: "subagent_update", sessionId: "fixture-child", state: { state: "idle", stopReason: "end_turn" } }); }
+				else record({ event: frame.id, selection: frame.result.outcome });
 				if (frame.id === "late-permission") send({ id: promptId!, result: { stopReason: "cancelled" } });
 				else if (!hold) {
 					update({ sessionUpdate: "tool_call_update", toolCallId: "fake-read", status: "completed" });

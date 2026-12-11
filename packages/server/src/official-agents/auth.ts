@@ -28,6 +28,7 @@ export class OfficialAgentAccounts {
 		definition: OfficialAgentDefinition;
 		credentials: CredentialStore;
 		stopWorkers: () => Promise<void>;
+		onAccountChanged?: () => void;
 		log: (message: string) => void;
 	}) {}
 
@@ -89,6 +90,7 @@ export class OfficialAgentAccounts {
 				const marker: OAuthCredential = { type: "oauth", access: "", refresh: "", expires: Number.MAX_SAFE_INTEGER, nativeProfile: id };
 				await credentials.modify(definition.id, async () => { signal.throwIfAborted(); return marker; }, { signal });
 				saved = true;
+				this.options.onAccountChanged?.();
 				if (previous) await this.#removeSubscription(previous).catch(() => this.options.log("Could not remove the previous Antigravity sign-in profile."));
 				return marker;
 			} catch (error) {
@@ -108,6 +110,7 @@ export class OfficialAgentAccounts {
 			const previous = subscriptionId(await credentials.read(definition.id));
 			if (previous) await this.#removeSubscription(previous);
 			await credentials.modify(definition.id, async () => ({ type: "api_key", key }));
+			this.options.onAccountChanged?.();
 		});
 	}
 
@@ -119,6 +122,7 @@ export class OfficialAgentAccounts {
 			const id = subscriptionId(previous);
 			if (id) await this.#removeSubscription(id);
 			await credentials.delete(definition.id);
+			this.options.onAccountChanged?.();
 			return previous !== undefined;
 		});
 	}

@@ -171,6 +171,8 @@ export type BoardState = {
 	/** When a clarification was returned without a reply, absent on older boards. */
 	questionWaitReturns?: Record<string, string[]>;
 	outsideModelApprovals?: Record<string, OutsideModelApproval>;
+	/** ACP requests tied to one worker turn. Consumed answers cannot authorize a later request. */
+	acpInteractions?: Record<string, { key: string; conversationId: number; turnId: string; consumed?: true; answersOnly?: boolean }>;
  clarificationReminders?: Record<string, { revision: number; reminded: boolean; pending?: boolean; feedbackIds?: string[]; feedbackThreadId?: string }>;
 	decisions: BoardDecision[];
 	/** The last number given to a task, question and decision; IDs are never reused. */
@@ -1997,6 +1999,11 @@ export function settleQuestion(
 			id: question.id,
 			revision: question.revision,
 		});
+	}
+	const acp = state.acpInteractions?.[question.id];
+	if (acp && input.answer !== null) {
+		if (!input.ownerApproval) throw new ServerError("bad_request", "Only the owner can answer this Antigravity request.");
+		if (acp.answersOnly && !question.options.includes(input.answer)) throw new ServerError("bad_request", "Pick one of the listed choices.");
 	}
 	if (question.usageDrainIncident) {
 		if (!input.ownerApproval) throw new ServerError("bad_request", "Only the owner can act on this drain question.");
@@ -3880,6 +3887,53 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
 		});
 	}
 
+ /** Keep the native request on the existing question surface while ACP's original turn is waiting. */
+ async requestAcpAnswer(input: { key: string; conversationId: number; turnId: string; taskId: string | null; threadId: string; text: string; options: string[]; answersOnly?: boolean }, signal: AbortSignal, preserveOnAbort: () => boolean): Promise<string | null> {
+  signal.throwIfAborted();
+  const question = await this.#commit(HARNESS_WRITER, state => {
+   state.acpInteractions ??= {};
+   const requests = state.acpInteractions;
+   const existing = state.questions.find(row => {
+    const request = requests[row.id];
+    return request?.key === input.key && request.conversationId === input.conversationId && request.turnId === input.turnId && !request.consumed;
+   });
+   if (existing) return plain(existing);
+   const created = askQuestion(state, { text: input.text, options: input.options, taskId: input.taskId, threadId: input.threadId, blocksWork: true, now: this.#iso() });
+   // Reuse the tool-approval presentation: no Ask back, reopen or Later for a live native RPC.
+   state.questions.find(row => row.id === created.id)!.mcpApproval = true;
+   requests[created.id] = { key: input.key, conversationId: input.conversationId, turnId: input.turnId, ...(input.answersOnly ? { answersOnly: true } : {}) };
+   return { ...created, mcpApproval: true };
+  });
+  if (question.status === "open") this.noticeQuestion(question);
+  try {
+   while (!signal.aborted) {
+    const row = (await this.state()).questions.find(row => row.id === question.id);
+    if (!row || row.status !== "open") return await this.#commit(HARNESS_WRITER, state => {
+     const request = state.acpInteractions?.[question.id];
+     const answered = state.questions.find(row => row.id === question.id);
+     if (!request || request.consumed || !answered || signal.aborted) return null;
+     request.consumed = true;
+     return answered.status === "answered" ? answered.answer : null;
+    });
+    await Bun.sleep(250);
+   }
+   return null;
+  } finally {
+   if (signal.aborted && !preserveOnAbort()) await this.withdrawMcpApproval(question.id);
+  }
+ }
+
+ async finishAcpQuestions(conversationId: number, turnId: string): Promise<void> {
+  await this.#commit(HARNESS_WRITER, state => {
+   for (const row of state.questions) {
+    const request = state.acpInteractions?.[row.id];
+    if (request?.conversationId !== conversationId || request.turnId !== turnId || request.consumed) continue;
+    request.consumed = true;
+    if (row.status === "open") settleQuestion(state, { questionId: row.id, answer: null, now: this.#iso(), actor: "coordinator" });
+   }
+  });
+ }
+
  async answer(input: { questionId: string; expectedRevision: number; answer: string }): Promise<BoardQuestion> {
 		const now = this.#iso();
 		const question = await this.#commit(USER_WRITER, (state) => this.#withQuestionRequest(settleQuestion(state, { ...input, now, actor: "user", ownerApproval: true }), state));
@@ -3891,6 +3945,8 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
 			this.onOutsideModelApprovalSettled?.();
 			return question;
 		}
+		// The original ACP request reads the durable answer; do not steer another conversation with it.
+		if ((await this.state()).acpInteractions?.[question.id]) return question;
 		await this.onMcpAnswer?.(question.id, input.answer);
 		const text = `${BOARD_PREFIX} The user answered ${question.id} (${JSON.stringify(clip(question.text, 200))}): ${input.answer}`;
 		try {
