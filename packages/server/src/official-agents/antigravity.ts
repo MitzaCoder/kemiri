@@ -90,6 +90,9 @@ export function antigravityDefinition(dataDir: string, command = serverSettings.
 		async prepareProfile(profile, login) {
 			await writeJsonFile(join(profile, "antigravity-acp", "settings.json"), {
 				auth: { type: login.mode === "api-key" ? "gemini-api-key" : "oauth-personal" },
+				// Let the native sandbox decide which terminal operations remain inside its scope.
+				// Its documented fallback when the sandbox is unavailable is request-review.
+				toolPermission: "proceed-in-sandbox",
 			});
 		},
 		environment(profile, login) {

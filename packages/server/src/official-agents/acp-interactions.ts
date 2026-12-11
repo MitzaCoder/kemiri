@@ -45,13 +45,16 @@ export async function acpPermission(request: AcpPermissionRequest, cwd: string, 
  // Commands, network, unknown tools, unlocated calls and persistent permission changes cannot be proven in scope.
  if ((!child || locations.every(path => typeof path === "string" && isAbsolute(path))) && ["read", "edit", "delete", "move"].includes(String(call?.kind)) && locations.length > 0 && locations.length <= 64 &&
      locations.every(path => typeof path === "string" && path.length > 0) && (await Promise.all(locations.map(path => containedPath(cwd, path as string)))).every(Boolean)) return allow;
- const title = boundedText(call?.title) || "Unspecified action";
- const paths = locations.map(path => boundedText(path, 300)).filter(Boolean).slice(0, 12);
- const raw = object(call?.rawInput);
- // Only the action summary, target paths and an explicit command are shown; arbitrary tool output is not copied.
- const command = boundedText(raw?.command, 1200);
+ // Escalations require reviewable details, not a truncated or credential-bearing command.
+ const title = boundedText(call?.title);
+ const paths = locations.map(path => boundedText(path, 1024));
+ const rawInput = call?.rawInput === undefined ? "" : JSON.stringify(call.rawInput);
+ if (!title || typeof call?.title !== "string" || call.title.length > 500 || locations.length > 12 ||
+     locations.some((path, index) => typeof path !== "string" || path !== paths[index]) || rawInput.length > 1800 || (!paths.length && !rawInput) ||
+     /password|secret|credential|(?:api|access|refresh)[_ -]?(?:key|token)|private[_ -]?key|[?&](?:token|key|code|sig|auth)=|"(?:authorization|cookie|token)"\s*:/i.test(`${title} ${rawInput}`)) return deny;
+ // JSON keeps the exact arguments together; never copy raw output into an approval.
  const text = [`Antigravity ${child ? "subagent" : "worker"} requests permission for an action outside its confirmed workspace scope. Allow once?`,
-  `Action: ${title}`, ...(paths.length ? [`Paths: ${paths.join(", ")}`] : []), ...(command ? [`Command: ${command}`] : [])].join("\n");
+  `Action: ${title}`, ...(paths.length ? [`Paths: ${paths.join(", ")}`] : []), ...(rawInput ? [`Arguments:\n\n    ${rawInput}`] : [])].join("\n");
  const answer = await ask({ key: digest(["permission", request.sessionId, call]), text, options: ["Approve once", "Deny"], answersOnly: true });
  return answer === "Approve once" ? allow : deny;
 }

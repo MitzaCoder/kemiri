@@ -94,6 +94,7 @@ export class AcpClient {
 	}
 
 	get alive(): boolean { return !this.#failure && !this.#closing; }
+	get supportsImages(): boolean { return this.#imagePrompts; }
 
 	async #initialize(): Promise<AcpInitialize> {
 		const initialized = await this.#request<AcpInitialize>("initialize", { protocolVersion: ACP_VERSION, clientCapabilities: { elicitation: { form: {} }, subagents: {} }, clientInfo: { name: "kemiri", version: "1" } });

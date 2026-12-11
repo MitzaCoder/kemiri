@@ -2969,7 +2969,7 @@ backend restart finds the same unanswered question and consumes its answer once;
 by earlier consent. On stop or normal turn completion, unanswered requests are withdrawn. During backend shutdown
 an open question survives the interrupted turn; the resumed agent must reissue the matching request.
 Workspace separation guards against accidental edits but a jj workspace by itself is not a security sandbox.
-Antigravity receives `--sandbox`, never `--dangerously-skip-permissions`. Use a trusted executable and project.
+Antigravity receives `--sandbox` and the documented [`toolPermission: "proceed-in-sandbox"`](https://antigravity.google/docs/cli/reference/) setting: the native sandbox admits scoped commands and asks when it cannot do so (including when the sandbox is unavailable). Never use `--dangerously-skip-permissions`. Escalation descriptions include reviewable arguments; oversized, unlocated or credential-like details are denied rather than silently truncated. Use a trusted executable and project.
 The process gets an explicit PATH, locale, private temporary directory and tool-owned HOME, with only the selected
 credential added. Raw stderr is never logged; only a capped byte count is kept. Prompt content travels by stdio, not argv.
 

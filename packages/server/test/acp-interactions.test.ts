@@ -22,6 +22,12 @@ test("only canonical, located file operations in the worker workspace can procee
   for (const path of ["../outside/file.txt", join(root, "outside", "file.txt"), "escape/file.txt", "broken", "escape/../file.txt"]) expect(await permission(path)).toEqual(options[2]);
   expect(await permission("file.txt", "execute")).toEqual(options[2]);
   expect(questions).toHaveLength(6);
+  const reviewable = await acpPermission({ toolCall: { kind: "execute", title: "Run fixture command", rawInput: { command: "printf fixture" } }, options }, cwd, async question => { questions.push(question); return "Approve once"; }, false);
+  expect(reviewable).toEqual(options[0]);
+  expect(questions.at(-1)?.text).toContain('"command":"printf fixture"');
+  for (const rawInput of [{ command: "x".repeat(1900) }, { token: "synthetic-fixture" }]) {
+   expect(await acpPermission({ toolCall: { kind: "execute", title: "Run fixture command", rawInput }, options }, cwd, async () => { throw new Error("Unreviewable request reached owner"); }, false)).toEqual(options[2]);
+  }
   const persistentOnly = await acpPermission({ toolCall: { kind: "read", locations: [{ path: "file.txt" }] }, options: [options[1]!] }, cwd, ask, false);
   expect(persistentOnly).toBeUndefined();
  } finally { await rm(root, { recursive: true, force: true }); }

@@ -283,6 +283,7 @@ export class OfficialAgentSessions {
 						}
 						if (first) addText("\n--- End user input ---");
 					}
+					if (!running.client.supportsImages && prompt.some(block => block.type === "image")) throw new AcpProtocolError("This agent does not accept image prompts.");
 					checkCancelled();
 					sessionJournal.turns[turnId] = { state: "sent" };
 					await writeJsonFile(journalPath, sessionJournal);
