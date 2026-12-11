@@ -355,7 +355,7 @@ function incompatibleSchemaPatterns(schema: unknown, path: string): { path: stri
 	});
 }
 
-test("official workers can update only their own task and retain only files inside the workspace", async () => {
+test("official workers lazily discover tools and can update only their own task and retain only files inside the workspace", async () => {
 	const s = await workerSetup("EXERCISE_MCP", { isolated: true });
 	const grants = observeBridgeGrant();
 	try {
@@ -364,6 +364,8 @@ test("official workers can update only their own task and retain only files insi
 		const events = await fixtureEvents(s.setup.dataDir);
 		const expectedTools = ["app_list", "app_publish", "app_start", "app_stop", "app_unpublish", "artifact_save", "task_progress"];
 		expect(events).toContainEqual({ event: "mcp-tools", tools: expectedTools });
+		expect(events.findIndex(event => event.event === "mcp-tools")).toBeGreaterThan(events.findIndex(event => event.event === "prompt"));
+		expect(events.findIndex(event => event.event === "mcp-call")).toBeGreaterThan(events.findIndex(event => event.event === "mcp-tools"));
 		const schemas = events.find(event => event.event === "mcp-tool-schemas")?.tools as { name: string; inputSchema: unknown }[] | undefined;
 		expect(schemas?.map(tool => tool.name).sort()).toEqual(expectedTools);
 		expect(schemas?.flatMap(tool => incompatibleSchemaPatterns(tool.inputSchema, tool.name))).toEqual([]);
@@ -531,7 +533,7 @@ test("first sign-in launches fake agy from a verified tar larger than 256 MiB", 
 	try {
 		const padding = 256 * 1024 * 1024;
 		const tar = Buffer.alloc(padding + 2560);
-		const launcher = `#!/bin/sh\nexec bun '${fakeAgent}' "$@"\n`;
+		const launcher = `#!/bin/sh\n[ "$1" = --version ] && { printf '1.5.12\\n'; exit; }\nexec bun '${fakeAgent}' "$@"\n`;
 		tar.write("antigravity");
 		tar.write(Buffer.byteLength(launcher).toString(8).padStart(11, "0") + "\0", 124);
 		tar[156] = 48;
@@ -565,11 +567,12 @@ test("first sign-in launches fake agy from a verified tar larger than 256 MiB", 
 test("the pin verifies SHA-512 before installing the one executable from its archive", async () => {
 	const dataDir = await mkdtemp(join(tmpdir(), "official-install-"));
 	try {
+		const launcher = "#!/bin/sh\nprintf '0.0.1\\n'\n";
 		const tar = Buffer.alloc(2048);
 		tar.write("antigravity");
-		tar.write("00000000004\0", 124);
+		tar.write(Buffer.byteLength(launcher).toString(8).padStart(11, "0") + "\0", 124);
 		tar[156] = 48;
-		tar.write("fake", 512);
+		tar.write(launcher, 512);
 		const archive = gzipSync(tar);
 		const sha512 = createHash("sha512").update(archive).digest("hex");
 		const release = { url: "https://example.com/agy.tar.gz", sha512 };
@@ -579,8 +582,26 @@ test("the pin verifies SHA-512 before installing the one executable from its arc
 		expect(await bad.installedVersion()).toBeNull();
 		const installer = new AntigravityInstaller({ ...options, pin: { version: "0.0.1", platforms: { linux_amd64: release } } });
 		const binary = await installer.ensure();
-		expect(await readFile(binary, "utf8")).toBe("fake");
+		expect(await readFile(binary, "utf8")).toBe(launcher);
+		const wrongVersion = new AntigravityInstaller({ ...options, pin: { version: "0.0.2", platforms: { linux_amd64: release } } });
+		await expect(wrongVersion.ensure()).rejects.toThrow("version check");
+		expect(await wrongVersion.installedVersion()).toBeNull();
+		expect(await readFile(binary, "utf8")).toBe(launcher);
 		expect(await installer.installedVersion()).toBe("0.0.1");
 		expect((await stat(binary)).mode & 0o777).toBe(0o755);
 	} finally { await rm(dataDir, { recursive: true, force: true }); }
 });
+
+for (const [brief, reported] of [["MISSING_USAGE", false], ["ZERO_USAGE", true]] as const) test(`ACP turn distinguishes ${brief} from measured token counts`, async () => {
+ const s = await workerSetup(brief, { model: { provider: "antigravity", modelId: "gemini-4-neon" } });
+ try {
+  await s.submit();
+  await s.view.waitForView(v => v.entries.some(entry => entryText(entry).includes("[worker official reported]")));
+  const transcript = new ViewClient(s.client);
+  await transcript.start(s.projectId, { workerId: "official" });
+  expect(JSON.stringify(transcript.view?.entries)).toContain(`"tokenCountsReported":${reported}`);
+  const requestLog = s.setup.server.requestLog!;
+  await requestLog.flush();
+  expect(requestLog.store.rows({ from: 0, to: Date.now() + 1, projectId: s.projectId }).find(row => row.provider === AGY.provider)).toMatchObject({ input: 0, output: 0, priced: reported });
+ } finally { await s.cleanup(); }
+}, 30_000);

@@ -18,7 +18,7 @@ import {
 } from "../src/lib/official-agents.ts";
 import { projectWorkerModelRows } from "../src/lib/worker-model-hint.ts";
 
-const WARNING = "Synthetic ban-risk warning. A Gemini API key avoids it.";
+const WARNING = "Synthetic provider warning.";
 
 function agentProvider(overrides: Partial<ProviderInfo> = {}): ProviderInfo {
 	return {
@@ -119,6 +119,11 @@ describe("the agent version", () => {
 });
 
 describe("the subscription warning", () => {
+	test("an empty vendor warning has no banner, even with a subscription in use", () => {
+		const base = agentProvider({ configured: true, authType: "oauth" });
+		const provider = { ...base, officialAgent: { ...base.officialAgent!, subscriptionWarning: "" } };
+		expect(officialAgentWarning(provider, true)).toBeUndefined();
+	});
 	test("shows while the subscription is in use, offered or not", () => {
 		const provider = agentProvider({ configured: true, authType: "oauth" });
 		expect(officialAgentWarning(provider, true)).toBe(WARNING);

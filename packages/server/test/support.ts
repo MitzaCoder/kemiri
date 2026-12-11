@@ -38,6 +38,7 @@ type TestSetupOptions = {
 	appListenerSource?: StartServerOptions["appListenerSource"];
 	appTailscale?: StartServerOptions["appTailscale"];
 	antigravityCommand?: string;
+	antigravityInstaller?: StartServerOptions["antigravityInstaller"];
 	updates?: StartServerOptions["updates"];
 	/** Register extra providers, for example a fake OAuth provider, on the setup's models. */
 	configureModels?: (models: MutableModels) => void;
@@ -140,6 +141,7 @@ async function startTestSetup(root: string, options?: TestSetupOptions): Promise
 			models,
 			credentials,
 			...(options?.antigravityCommand === undefined ? {} : { antigravityCommand: options.antigravityCommand }),
+			...(options?.antigravityInstaller === undefined ? {} : { antigravityInstaller: options.antigravityInstaller }),
 			images: null,
 			agentDir,
 			configDir,

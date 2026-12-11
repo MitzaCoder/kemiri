@@ -9,7 +9,7 @@ import org.junit.Test
 
 /** Official agents (T304 / D106): the login, version and warning wording and which pickers may offer a worker-only model. */
 class OfficialAgentsTest {
-    private val warning = "Synthetic warning: the subscription may be suspended. A key avoids that."
+    private val warning = "Synthetic provider warning."
     private fun agent(authType: String?, installed: String? = "1.5.12", configured: Boolean = authType != null, oauth: Boolean = true) = ProviderInfo(
         id = "antigravity", name = "Google Antigravity (official agent)", configured = configured, authType = authType,
         oauth = if (oauth) ProviderOAuthInfo(name = "Google AI subscription", loginLabel = "Sign in with Google", isSubscription = true) else null,
@@ -34,6 +34,11 @@ class OfficialAgentsTest {
         assertEquals("Official agent · agy 1.5.12", officialAgentHint(agent("api_key")))
         assertNull(officialAgentVersion(native))
         assertNull(officialAgentHint(native))
+    }
+
+    @Test fun anEmptyWarningHasNoBanner() {
+        val provider = agent("oauth")
+        assertNull(subscriptionWarning(provider.copy(officialAgent = provider.officialAgent!!.copy(subscriptionWarning = "")), canLogin = true))
     }
 
     @Test fun theWarningShowsWhileTheSubscriptionIsInUseAndBeforeSigningInToIt() {

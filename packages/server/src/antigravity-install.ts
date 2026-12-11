@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { regularTarMember } from "./agent-browser-install.ts";
 import { antigravityPin } from "./antigravity-pin.ts";
+import { childEnvironment } from "./child-environment.ts";
 import { OfficialAgentAuthError } from "./official-agents/auth-error.ts";
 
 // The unpacked Linux x64 1.5.12 tar is over 256 MiB. Keep a separate bound from agent-browser.
@@ -26,7 +27,8 @@ export class AntigravityInstaller {
 	async installedVersion(): Promise<string | null> {
 		try {
 			const marker = JSON.parse(await readFile(join(this.directory, "install.json"), "utf8"));
-			return marker.sha512 === this.pin.platforms[this.platform]?.sha512 ? this.pin.version : null;
+			const binary = await stat(join(this.directory, "agy"));
+			return marker.sha512 === this.pin.platforms[this.platform]?.sha512 && binary.isFile() && (binary.mode & 0o111) !== 0 ? this.pin.version : null;
 		} catch { return null; }
 	}
 
@@ -68,7 +70,21 @@ export class AntigravityInstaller {
 				}
 				throw new OfficialAgentAuthError("The verified Antigravity archive did not contain a usable executable.");
 			}
-			await writeFile(join(staging, "agy"), bytes, { mode: 0o755 });
+			const stagedBinary = join(staging, "agy");
+			await writeFile(stagedBinary, bytes, { mode: 0o755 });
+			// The candidate must identify itself before replacing anything. Never run this check
+			// in a managed sign-in profile, or inherit a Google credential from the backend.
+			const versionHome = await mkdtemp(join(staging, "version-"));
+			try {
+				const process = Bun.spawn([stagedBinary, "--version"], {
+					cwd: versionHome, env: { HOME: versionHome, TMPDIR: versionHome, PATH: childEnvironment().PATH ?? "/usr/bin:/bin", AGY_CLI_DISABLE_AUTO_UPDATE: "1" },
+					stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 10_000,
+				});
+				const [version, code] = await Promise.all([new Response(process.stdout).text(), process.exited]);
+				if (code !== 0 || version.trim() !== this.pin.version) throw new Error("Unexpected executable version");
+			} catch {
+				throw new OfficialAgentAuthError("Antigravity's verified download did not pass its version check. The previous installation was kept.");
+			} finally { await rm(versionHome, { recursive: true, force: true }); }
 			await writeFile(join(staging, "install.json"), JSON.stringify({ sha512: release.sha512, binarySha256: createHash("sha256").update(bytes).digest("hex") }), { mode: 0o600 });
 			await rm(this.directory, { recursive: true, force: true });
 			await rename(staging, this.directory);

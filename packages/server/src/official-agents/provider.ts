@@ -10,10 +10,12 @@ import { acpActivityUpdate, acpToolLabel, type AcpActivityUpdate } from "./acp-a
 import { AcpClient, AcpProcessError, AcpProtocolError, AcpRpcError, type AcpUpdate } from "./acp-client.ts";
 import { OFFICIAL_AGENT_API, type OfficialAgentDefinition, type OfficialAgentLogin, type OfficialAgentModel } from "./definition.ts";
 import type { OfficialAgentMcpBridge, OfficialAgentMcpGrant, OfficialAgentMcpScope } from "./mcp-bridge.ts";
+import { OfficialAgentAuthError } from "./auth-error.ts";
 import { tokenCatalogCost } from "../request-pricing.ts";
 
 export type OfficialAgentRequest = { projectId: string; conversationId: number; cwd: string; turnId: string; recordActivity?: (update: AcpActivityUpdate) => Promise<void>; mcpScope?: { taskId: string | null; create: () => Promise<OfficialAgentMcpScope> } };
-type Turn = { state: "sent" } | { state: "done"; text: string; usage: Usage } | { state: "failed"; error: string };
+type OfficialAgentUsage = Usage & { tokenCountsReported?: boolean };
+type Turn = { state: "sent" } | { state: "done"; text: string; usage: OfficialAgentUsage } | { state: "failed"; error: string };
 type SessionJournal = { sessionId: string; cwd: string; modelId: string; loginMode: OfficialAgentLogin["mode"]; loginIdentity?: string; turns: Record<string, Turn> };
 type AgentSession = {
 	providerId: string;
@@ -34,14 +36,15 @@ const RESUME_NOTE = "[Kemiri was interrupted and resumed this turn.]\n\n";
 const RESUME_PROMPT = "Kemiri restarted while you worked. Do not start the task over. Check what you already did in the workspace and in your session, finish the remaining work, then reply with your final report.";
 const digest = (key: string) => createHash("sha256").update(key).digest("hex");
 const zeroCost = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 });
-const tokens = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
-function acpUsage(usage: unknown, separateThoughtTokens = false): Usage {
+const reportedTokens = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+const tokens = (value: unknown) => reportedTokens(value) ?? 0;
+function acpUsage(usage: unknown, separateThoughtTokens = false): OfficialAgentUsage {
 	const reported = usage as Record<string, unknown> | undefined;
 	const input = tokens(reported?.inputTokens);
 	const thoughts = tokens(reported?.thoughtTokens);
 	const output = tokens(reported?.outputTokens) + (separateThoughtTokens ? thoughts : 0);
 	const cacheRead = tokens(reported?.cachedReadTokens ?? reported?.cacheReadTokens), cacheWrite = tokens(reported?.cachedWriteTokens ?? reported?.cacheWriteTokens);
-	return { input, output, cacheRead, cacheWrite, ...(typeof reported?.thoughtTokens === "number" ? { reasoning: Math.min(thoughts, output) } : {}), totalTokens: tokens(reported?.totalTokens) || input + output + cacheRead + cacheWrite, cost: zeroCost() };
+	return { input, output, cacheRead, cacheWrite, ...(typeof reported?.thoughtTokens === "number" ? { reasoning: Math.min(thoughts, output) } : {}), totalTokens: reportedTokens(reported?.totalTokens) ?? input + output + cacheRead + cacheWrite, tokenCountsReported: reportedTokens(reported?.inputTokens) !== undefined && reportedTokens(reported?.outputTokens) !== undefined, cost: zeroCost() };
 }
 
 const providerMetadata = new WeakMap<Provider, () => Promise<NonNullable<ProviderInfo["officialAgent"]>>>();
@@ -137,6 +140,12 @@ export class OfficialAgentSessions {
 				content: [], stopReason: "stop", usage: acpUsage(undefined), timestamp: Date.now(),
 			};
 			let text = "";
+			let started = false;
+			const start = () => {
+				if (started) return;
+				started = true;
+				events.push({ type: "start", partial: answer });
+			};
 			let block: { type: "text" | "thinking"; index: number } | undefined;
 			const endBlock = () => {
 				if (!block) return;
@@ -199,8 +208,8 @@ export class OfficialAgentSessions {
 					if (previous?.state === "done") {
 						answer.usage = { ...previous.usage };
 						const rates = definition.modelRates?.(model.id, answer.timestamp);
-						if (rates && answer.usage.cost.total === 0) answer.usage.cost = tokenCatalogCost(rates, answer.usage);
-						events.push({ type: "start", partial: answer });
+						if (rates && previous.usage.tokenCountsReported !== false && answer.usage.cost.total === 0) answer.usage.cost = tokenCatalogCost(rates, answer.usage);
+						start();
 						delta("text", previous.text);
 						return;
 					}
@@ -211,10 +220,12 @@ export class OfficialAgentSessions {
 					const sameLogin = journal && (journal.loginIdentity ?? journal.loginMode) === identity;
 					if (!sameLogin && previous?.state === "sent") throw new AcpProtocolError("Sign-in changed while a turn was interrupted. Inspect its workspace before sending a follow-up.");
 					if (!running.client) {
-						const binary = await definition.install().catch(error => {
-							// Installer errors are generated by Kemiri, but arbitrary OS/network diagnostics stay private.
-							const detail = error instanceof Error && /not executable|Unsupported Antigravity platform|SHA-512 mismatch|HTTP \d+/.test(error.message) ? ` ${error.message}.` : "";
-							throw new AcpProcessError(`${definition.name} is not installed.${detail}`);
+						const binary = await definition.install(message => {
+							start();
+							delta("thinking", `${message}\n`);
+						}).catch(error => {
+							// Only the installer's fixed descriptions may reach the conversation.
+							throw new AcpProcessError(error instanceof OfficialAgentAuthError ? error.message : `${definition.name} could not install.`);
 						});
 						checkCancelled();
 						await mkdir(profile, { recursive: true, mode: 0o700 });
@@ -254,7 +265,7 @@ export class OfficialAgentSessions {
 					await writeJsonFile(journalPath, sessionJournal);
 					sent = true;
 					checkCancelled();
-					events.push({ type: "start", partial: answer });
+					start();
 					if (resumed) delta("text", RESUME_NOTE);
 					let usage: unknown;
 					let recorded = Promise.resolve();
@@ -274,10 +285,11 @@ export class OfficialAgentSessions {
 						throw new AcpProtocolError(reason === "max_tokens" || reason === "max_turn_requests" ? "The agent reached its turn limit." : reason === "refusal" ? "The agent refused the turn." : "The agent did not finish the ACP turn.");
 					}
 					if (!text.slice(resumed ? RESUME_NOTE.length : 0).trim()) throw new AcpProtocolError("The agent finished without writing a report.");
-					answer.usage = acpUsage(result.usage ?? usage, definition.separateThoughtTokens);
+					const turnUsage = acpUsage(result.usage ?? usage, definition.separateThoughtTokens);
+					answer.usage = turnUsage;
 					const rates = definition.modelRates?.(model.id, answer.timestamp);
-					if (rates) answer.usage.cost = tokenCatalogCost(rates, answer.usage);
-					sessionJournal.turns[turnId] = { state: "done", text, usage: answer.usage };
+					if (rates && turnUsage.tokenCountsReported) answer.usage.cost = tokenCatalogCost(rates, answer.usage);
+					sessionJournal.turns[turnId] = { state: "done", text, usage: turnUsage };
 					await writeJsonFile(journalPath, sessionJournal);
 				} catch (error) {
 					let message = previous?.state === "failed" && !sent ? previous.error

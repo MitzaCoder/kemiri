@@ -71,7 +71,7 @@ export function officialAgentVersionLine(providerId: string, agent: OfficialAgen
 }
 
 /**
- * The ban-risk warning, or undefined when it does not apply. It shows while the subscription is in use, and whenever
+ * A nonempty provider warning, or undefined when none applies. It shows while the subscription is in use, and whenever
  * the subscription sign-in is on offer without a subscription login: next to the choice, before signing in.
  */
 export function officialAgentWarning(
@@ -79,7 +79,7 @@ export function officialAgentWarning(
 	signInOffered: boolean
 ): string | undefined {
 	const agent = provider.officialAgent;
-	if (agent === undefined || agent.subscriptionWarning.length === 0) return undefined;
+	if (agent === undefined || agent.subscriptionWarning.trim().length === 0) return undefined;
 	if (officialAgentLogin(provider) === 'subscription') return agent.subscriptionWarning;
 	return signInOffered && provider.oauth?.isSubscription === true ? agent.subscriptionWarning : undefined;
 }

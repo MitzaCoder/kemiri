@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { AntigravityInstaller } from "../src/antigravity-install.ts";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,7 +36,7 @@ if [ "$1" = --version ]; then
   test ! -e "$HOME/.gemini/antigravity-cli" || exit 4
   printf '${antigravityPin.version}\\n'; exit 0
 fi
-[ "$3 $4 $5 $6 $7" = '--sandbox --print /usage --output-format json' ] || exit 4
+[ "$1 $2" = 'usage --json' ] && [ "$#" = 2 ] || exit 4
 [ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] && [ "$SSH_TTY" = /dev/null ] || exit 4
 [ "$PWD" = "$TMPDIR" ] && [ ! -e "$HOME/.profile" ] || exit 4
 if IFS= read -r unexpected; then exit 4; fi
@@ -168,3 +171,39 @@ test("usage reads the managed subscription through agy and records scoped window
 		} finally { client?.close(); await setup.cleanup(); }
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+test("quota refresh installs the new pin once, publishes progress, then reads native quota without re-signing in", async () => {
+ const reset = new Date(Date.now() + hour).toISOString();
+ const script = fakeAgy(reset);
+ const tar = Buffer.alloc(512 + Math.ceil(Buffer.byteLength(script) / 512) * 512 + 1024);
+ tar.write("antigravity");
+ tar.write(Buffer.byteLength(script).toString(8).padStart(11, "0") + "\0", 124);
+ tar[156] = 48;
+ tar.write(script, 512);
+ const archive = gzipSync(tar);
+ const release = { url: "https://example.com/agy.tar.gz", sha512: createHash("sha512").update(archive).digest("hex") };
+ const downloading = Promise.withResolvers<void>();
+ let downloads = 0;
+ let installer!: AntigravityInstaller;
+ const setup = await createSetup({ antigravityInstaller: dataDir => installer = new AntigravityInstaller({ dataDir, platform: "linux_amd64",
+  pin: { version: antigravityPin.version, platforms: { linux_amd64: release } }, fetch: Object.assign(async () => { downloads++; await downloading.promise; return new Response(new Uint8Array(archive)); }, fetch),
+ }) });
+ const client = await TestClient.open(setup.server);
+ try {
+  await client.hello();
+  const nativeProfile = "a5fa596b-1b47-4188-b098-3191fe2f787f";
+  await profile(join(setup.dataDir, "official-agents", "antigravity", `subscription-${nativeProfile}`));
+  await setup.credentials.modify("antigravity", async () => ({ type: "oauth", access: "", refresh: "", expires: Number.MAX_SAFE_INTEGER, nativeProfile }));
+  const refresh = client.request({ type: "subscriptions.usage", refresh: true });
+  await client.waitFor(message => message.type === "subscriptions.usage.changed" && message.subscriptions.some(subscription => subscription.error === `Installing Antigravity ${antigravityPin.version}…`));
+  expect(await installer.installedVersion()).toBeNull();
+  const workerInstall = installer.ensure();
+  downloading.resolve();
+  expect(await workerInstall).toBe(join(installer.directory, "agy"));
+  expect(await refresh).toMatchObject({ type: "subscriptions.usage", subscriptions: [{ error: null, windows: [{ id: "gemini-weekly", usedPercent: 37.5 }, {}, {}] }] });
+  expect(await installer.installedVersion()).toBe(antigravityPin.version);
+  expect(await client.request({ type: "subscriptions.usage", refresh: true })).toMatchObject({ type: "subscriptions.usage", subscriptions: [{ error: null }] });
+  expect(downloads).toBe(1);
+ } finally { downloading.resolve(); client.close(); await setup.cleanup(); }
+}, 30_000);

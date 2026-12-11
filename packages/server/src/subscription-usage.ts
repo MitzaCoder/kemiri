@@ -82,7 +82,7 @@ export type SubscriptionUsageOptions = {
 	onCredentialsChanged?: (providerId: string) => void;
 	hasRecentRequests?: (providerId: string, from: number, through: number) => boolean;
 	fetch?: typeof fetch;
-	readAntigravityQuota?: (signal: AbortSignal) => Promise<UsageReading>;
+	readAntigravityQuota?: (signal: AbortSignal, onInstalling: (message: string) => void) => Promise<UsageReading>;
 	now?: () => number;
 	anthropicBaseUrl?: string;
 	chatgptBaseUrl?: string;
@@ -404,7 +404,12 @@ export class SubscriptionUsageService {
 		state.inFlight = (async () => {
 			try {
 				if (readNative) {
-					const reading = await readNative(this.#nativeReadAbort.signal);
+					const reading = await readNative(this.#nativeReadAbort.signal, message => {
+						if (this.#states.get(providerId) === state && !this.#stopped) {
+							state.usage = { ...state.usage, error: message };
+							this.#publishIfChanged();
+						}
+					});
 					if (this.#states.get(providerId) === state && !this.#stopped) this.#apply(providerId, reading, observedAt);
 					return;
 				}

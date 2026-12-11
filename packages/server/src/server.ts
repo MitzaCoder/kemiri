@@ -64,11 +64,11 @@ import { errorMessage } from "./errors.ts";
 import { OAuthLoginManager } from "./logins.ts";
 import { MemoryMaintenanceClock, MemoryMaintenanceService, MemoryMaintenanceStore } from "./memory-maintenance.ts";
 import { MemoryStore } from "./memory.ts";
+import type { AntigravityInstaller } from "./antigravity-install.ts";
 import { antigravityDefinition } from "./official-agents/antigravity.ts";
 import { OfficialAgentMcpBridge } from "./official-agents/mcp-bridge.ts";
 import { OfficialAgentSessions } from "./official-agents/provider.ts";
 import { officialAgentAccounts } from "./official-agents/auth.ts";
-import { OfficialAgentAuthError } from "./official-agents/auth-error.ts";
 import { readAntigravityQuota } from "./official-agents/antigravity-quota.ts";
 import { createHarnessModels } from "./models.ts";
 import {
@@ -122,6 +122,8 @@ export type StartServerOptions = {
 	appTailscale?: TailscaleServe;
 	/** Explicit executable override for isolated tests; production uses KEMIRI_ANTIGRAVITY_COMMAND. */
 	antigravityCommand?: string;
+	/** Inject a fake release installer in isolated tests. */
+	antigravityInstaller?: (dataDir: string) => AntigravityInstaller;
 	browsers?: WorkerBrowserService;
 	updates?: Omit<ReleaseUpdateOptions, "file" | "onChange">;
 	/** Usually `resolveDataDir()`; tests use a temp directory. */
@@ -338,11 +340,11 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	const sockets = new Set<ServerWebSocket<SocketData>>();
 	let pendingHandshakes = 0;
 	const officialAgents = new OfficialAgentSessions(dataDir, credentials, log, new OfficialAgentMcpBridge());
-	const antigravity = antigravityDefinition(dataDir, options.antigravityCommand);
+	const antigravity = antigravityDefinition(dataDir, options.antigravityCommand, options.antigravityInstaller?.(dataDir));
 	const officialAgent: Provider = officialAgents.provider(antigravity);
 	const antigravityAccounts = officialAgentAccounts.get(officialAgent)!;
 	const unobservedModels = options.models ?? createHarnessModels({ credentials, officialAgent });
-	if (options.models && options.antigravityCommand) {
+	if (options.models && (options.antigravityCommand || options.antigravityInstaller)) {
 		// Test setups supply a mutable catalog to retain their scripted coordinator provider.
 		if (!("setProvider" in options.models) || typeof options.models.setProvider !== "function") throw new Error("An injected Antigravity command requires mutable models");
 		options.models.setProvider(officialAgent);
@@ -414,9 +416,9 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		dataDir,
 		...options.subscriptionUsage,
 		...(unobservedModels.getProvider(antigravity.id) === officialAgent ? {
-			readAntigravityQuota: (signal: AbortSignal) => antigravityAccounts.readSubscription(signal, async (profile, readSignal) => {
-				const command = await antigravity.installedQuotaCommand();
-				if (!command) throw new OfficialAgentAuthError("The pinned Antigravity executable is not installed. Start an Antigravity worker or sign in again.");
+			readAntigravityQuota: (signal: AbortSignal, onInstalling: (message: string) => void) => antigravityAccounts.readSubscription(signal, async (profile, readSignal) => {
+				const command = await antigravity.install(onInstalling);
+				readSignal.throwIfAborted();
 				return readAntigravityQuota(command, antigravity.pinnedVersion, profile, readSignal);
 			}),
 		} : {}),

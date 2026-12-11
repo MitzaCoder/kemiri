@@ -237,7 +237,7 @@ export async function backfillRows(storage: Storage, options: BackfillOptions): 
 						const row = requests.request(message as never, { wake, retention: null, changes: null, source: "backfill" });
 						// A forked conversation sees its parent's entries too; those rows are the parent's.
 						if (entry.conversationId === record.id && row.at < options.before) {
-							row.priced = options.hasCatalogPrice?.(row.provider, row.model) ?? null;
+							row.priced = row.tokenCountsReported === false ? false : options.hasCatalogPrice?.(row.provider, row.model) ?? null;
 							rows.push(row);
 						}
 						userTexts = [];

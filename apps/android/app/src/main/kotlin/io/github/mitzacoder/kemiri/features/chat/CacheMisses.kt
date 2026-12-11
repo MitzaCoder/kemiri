@@ -172,7 +172,7 @@ fun cacheMissDetail(miss: CacheMiss): String {
 }
 
 /** What a turn's requests sent and got back, summed; [input] is the part of the prompt the cache did not cover. */
-data class TurnUsage(val input: Double = 0.0, val output: Double = 0.0, val cacheRead: Double = 0.0, val cacheWrite: Double = 0.0, val cost: Double = 0.0)
+data class TurnUsage(val input: Double = 0.0, val output: Double = 0.0, val cacheRead: Double = 0.0, val cacheWrite: Double = 0.0, val cost: Double = 0.0, val tokenCountsReported: Boolean? = null)
 
 /** Every count of a reply in full, for the opened footer. */
 fun turnUsageTitle(usage: TurnUsage): String {

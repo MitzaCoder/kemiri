@@ -772,3 +772,9 @@ test("projects a single retry notice and uses the friendly terminal banner inste
 	expect(items.filter(item => item.kind === "turn")).toHaveLength(0);
 	expect(items.filter(item => item.kind === "notice")).toEqual([expect.objectContaining({ text: "The last run stopped because it couldn't reach Anthropic.", detail: outage.error })]);
 });
+
+for (const tokenCountsReported of [true, false]) test(`turn retains explicit token-count availability: ${tokenCountsReported}`, () => {
+ const answer = assistantEntry(2, [{ type: "text", text: "Done." }]);
+ answer.model = [{ role: "assistant", content: [{ type: "text", text: "Done." }], model: "gemini-4-neon", usage: { input: 0, output: 0, tokenCountsReported } }];
+ expect(buildTranscript([userEntry(1, "Go on."), answer], undefined)).toContainEqual(expect.objectContaining({ kind: "turn", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, tokenCountsReported } }));
+});

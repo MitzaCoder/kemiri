@@ -43,7 +43,7 @@ type MessageLike = {
 	/** Milliseconds, from pi-ai. Used for the turn's time and duration. */
 	timestamp?: number;
 	model?: string;
-	usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } };
+	usage?: { tokenCountsReported?: boolean; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } };
 	/** Milliseconds a tool's execution took, measured by pi for a tool result. */
 	durationMs?: number;
 	/** A tool result's own details (pi-durable's `ToolExecutionResult.details`), carried on the message, not `entry.data`. */
@@ -572,7 +572,7 @@ function collectToolResults(entries: readonly EntryRecord[]): Map<string, ToolRe
 }
 
 /** What a turn's requests sent and got back, summed; `input` is the part of the prompt the cache did not cover. */
-export type TurnUsage = { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number };
+export type TurnUsage = { tokenCountsReported?: boolean; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number };
 
 type TurnBuilder = {
 	key: string;
@@ -597,6 +597,7 @@ function absorb(turn: TurnBuilder, message: MessageLike): void {
 	if (usage !== undefined) {
 		const current = turn.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
 		turn.usage = {
+			...(current.tokenCountsReported === false || usage.tokenCountsReported === false ? { tokenCountsReported: false } : current.tokenCountsReported === true || usage.tokenCountsReported === true ? { tokenCountsReported: true } : {}),
 			input: current.input + (usage.input ?? 0),
 			output: current.output + (usage.output ?? 0),
 			cacheRead: current.cacheRead + (usage.cacheRead ?? 0),

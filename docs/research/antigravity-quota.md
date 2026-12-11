@@ -19,7 +19,8 @@ Research snapshot: 19 November 2026. The missing gauge meant Kemiri had no reade
    guide](https://antigravity.google/docs/cli/headless/) says to run locally answered slash commands separately,
    not in the NDJSON input stream. [BB's agy plugin](https://github.com/ChezRD/bb-agy-usage) uses the official print
    command and does not read tokens. No verified ban was found for just the standalone read-only command. This
-   relative risk ranking does not grant Google approval for a third-party consumer integration or delegated workers.
+   relative risk ranking describes the November research. The [revised terms](https://antigravity.google/terms/)
+   explicitly permit use of the unmodified runtime through supported interfaces (11 December 2026).
 2. **Official ACP.** Also low risk as a read transport if Google adds quota to it. The signed-out pin negotiated ACP 1,
    advertised `loadSession`, session load/resume/list/close/additional directories, prompt image and embedded context,
    and logout. It did not advertise an account quota capability. The only Antigravity capability metadata was
@@ -56,8 +57,8 @@ Research snapshot: 19 November 2026. The missing gauge meant Kemiri had no reade
    allow loss of Antigravity and/or Gemini CLI access. This confirms enforcement against the pattern, not that
    Google specifically banned T3 Code or a named quota monitor. There is a [secondhand CodexBar suspension report](https://x.com/GergelyOrosz/status/2095453567955968398),
    without independent attribution or a confirmed source mode. No verified tool-specific T3 Code ban was found.
-   [Forum guidance](https://discuss.ai.google.dev/t/197131/3) about directly human-prompted T3/Zed sessions is narrower
-   than approval for OAuth quota calls or unattended consumer delegation. Kemiri does not implement these calls.
+   [Forum guidance](https://discuss.ai.google.dev/t/197131/3) about directly human-prompted T3/Zed sessions predates the revised terms, which still prohibit credential
+   use outside the official runtime. Kemiri does not implement these calls.
 
 ## Pinned Linux x64 CLI checks
 
@@ -114,3 +115,12 @@ A synthetic regression test checks that Kemiri keeps both measured windows and d
 Kemiri pins 1.5.17 using the six official manifest entries. On Linux x64 the real binary negotiated ACP 1,
 opened and reloaded a session, and reached Kemiri's stdio MCP `tools/list` under `--sandbox`. That smoke
 check used a synthetic API-key profile and made no model request.
+
+## Pin update (11 December 2026)
+
+Kemiri now pins 1.5.29 on all six platforms. Quota refresh installs the missing pin before invoking the existing
+zero-turn usage report, rather than requiring a worker or fresh sign-in to install it. Google documents
+[`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) from 1.5.22: “This produces the same output
+as `agy -p "/usage"`.” Kemiri uses this standalone command and retains the tested no-turn report parser. The Linux archive and signed-out ACP
+initialize passed; a fake archive and native quota report prove the install/refresh route without live credentials.
+Measured quota from the new binary itself still requires a signed-in check.

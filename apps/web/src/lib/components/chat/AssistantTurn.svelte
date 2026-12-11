@@ -74,7 +74,7 @@
 	/** The reply's time always shows; its duration, model, tokens and cost wait for a hover, a focus or a tap on the time. */
 	let metaOpen = $state(false);
 	const hasMeta = $derived(
-		(elapsed !== undefined && elapsed > 1000) || model !== undefined || (usage !== undefined && usage.output > 0)
+		(elapsed !== undefined && elapsed > 1000) || model !== undefined || (usage !== undefined && (usage.tokenCountsReported !== undefined || usage.output > 0))
 	);
 
 	function toggleMeta(event: MouseEvent): void {
@@ -194,7 +194,9 @@
 					{#if model}
 						<span>{model}</span>
 					{/if}
-					{#if usage !== undefined && usage.output > 0}
+					{#if usage?.tokenCountsReported === false}
+						<span>Token counts not reported</span>
+					{:else if usage !== undefined && (usage.tokenCountsReported === true || usage.output > 0)}
 						<span title={turnUsageTitle(usage)}
 							>↑{compactNumber(usage.input)} ↓{compactNumber(usage.output)}{#if usage.cacheRead > 0}<span
 									class="ml-2">{compactNumber(usage.cacheRead)} cached</span

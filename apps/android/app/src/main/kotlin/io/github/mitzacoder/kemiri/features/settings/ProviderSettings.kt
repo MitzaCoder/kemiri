@@ -290,7 +290,7 @@ internal fun AccountsPage(backend: BackendSession) {
                 configured.forEach { provider -> key(provider.id) {
                     val (howLabel, howTone) = providerHow(provider, credentials)
                     val open = provider.id in expanded || inProgress(provider)
-                    // The subscription's ban risk stays on screen while it is in use, even with the row closed.
+                    // A provider warning stays on screen while the subscription is in use, even with the row closed.
                     val warning = subscriptionWarning(provider, canLogin).takeIf { usesSubscription(provider) }
                     SettingsRow(
                         provider.name, hint = officialAgentHint(provider) ?: provider.oauth?.let { "${provider.id} · ${it.name}" } ?: provider.id, control = RowControl.Auto,
@@ -362,7 +362,7 @@ private fun OfficialAgentFacts(provider: ProviderInfo) {
     }
 }
 
-/** The ban-risk warning exactly as the server words it, in the app's warning card. */
+/** The provider warning exactly as the server words it, in the app's warning card. */
 @Composable
 private fun SubscriptionWarning(text: String) {
     ToneBanner(BannerTone.Warning) {

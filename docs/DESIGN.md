@@ -2937,13 +2937,17 @@ Saves infer the task from the capability (or keep conversation scope when unassi
 resolved paths stay within the worker's workspace or its own proof folder. No IDs for selecting another scope and
 no board-wide actions, memory, codemode, shell or credentials are exposed by this bridge.
 
-Pinned agy 1.5.17 starts an ACP-supplied stdio MCP server under `--sandbox`. In an isolated profile with a synthetic
+The earlier agy 1.5.17 probe started an ACP-supplied stdio MCP server under `--sandbox`. In an isolated profile with a synthetic
 key, both `session/new` and `session/load` reached `tools/list` through the scoped loopback bridge. A completely
 signed-out session returns `Authentication required` before loading MCP. The profile `config/mcp_config.json` also
 works, but Kemiri keeps the per-session ACP grant rather than placing task capabilities in a shared profile. The
 older real-run logs show that agy received one ACP server to preload, but not whether the model saw or chose the tool.
 Worker instructions now name the `kemiri` server explicitly and ask for a report if the tool is missing; Live evidence
-does not depend on a call to it.
+does not depend on a call to it. Since 1.5.26, [Google documents lazy MCP discovery](https://antigravity.google/docs/mcp/):
+the agent lists tool names and loads their schemas on demand. The fake ACP worker discovers `kemiri` only during the
+prompt and calls task progress and artifact retention. The task-bound grant remains available throughout the session;
+no shared-profile MCP config or eager override is needed for this tested path. A signed-in 1.5.29 model invocation
+has not been verified.
 
 **First approval policy:** run unattended like native workers. Approve an ACP allow option, preferring allow once.
 Cancel when there is no allow option or the turn is stopping. Workspace separation is the guard against accidental
@@ -2975,20 +2979,28 @@ are selected like any other advertised model. ACP prompt results or token usage 
 For Antigravity, separately reported thoughts are counted with output, and cached reads are priced separately.
 Confirmed single-model Gemini 4 choices use Google's published standard API rates at the request timestamp, not
 the subscription charge. A discovered or renamed choice keeps its price by ID. Multi-model orchestrators have no
-single catalog rate. Missing counters stay zero rather than being estimated from text. Model metadata is marked worker-only. Coordinator selection (including background threads), report
+single catalog rate. Missing input or output counters set `tokenCountsReported: false` in the turn and request log (an additive nullable
+column); they do not acquire a catalog cost. The chat footer says "Token counts not reported" instead of showing
+zero; reported zero remains zero. Older rows without the marker are not reclassified. Model metadata is marked worker-only. Coordinator selection (including background threads), report
 audits and memory jobs refuse it. Cache keep-warm already admits only native Anthropic coordinator requests.
 Disable pi-durable compaction for these workers: the ACP agent manages its own context and must never receive a
 Kemiri summary prompt. Ungated calls, including internal model jobs without a worker generation tag, are rejected.
 
-**Install and sign-in:** install Antigravity 1.5.17 on first use from the Google platform pin. Check SHA-512 before
-extracting just the regular executable, then publish a private staging directory by atomic rename. The verified
+**Install and sign-in:** install Antigravity 1.5.29 on first use (quota refresh, worker start or sign-in) from the
+Google platform pin. Check SHA-512 before extracting just the regular executable and require the candidate to
+report the pinned version in a disposable HOME before publishing the staging directory by atomic rename.
+Previous version directories stay in place. Concurrent callers share the installation; quota publishes an
+installing status while it waits, and workers show installation progress in their turn. The verified
 Antigravity tar has a 384 MiB unpacked limit. The Linux x64 tar for 1.5.12 exceeded the shared extractor's 256 MiB
 agent-browser limit and failed before agy could print a link (T332). Use
 `bun scripts/pin-antigravity.ts <version>` against Google's release manifests to advance the pin.
 `KEMIRI_ANTIGRAVITY_COMMAND` substitutes a trusted executable. The profile lives under the backend's data directory.
-Start with the Google AI subscription and show the warning in Accounts and API keys. Google does not support
-consumer subscription delegation and may suspend Antigravity or Gemini CLI access. A Gemini API key is also available
-and avoids that risk. See [the research](research/official-cli-harnesses.md).
+The Google AI subscription and Gemini API key are both supported login choices. The [Google Antigravity
+Additional Terms](https://antigravity.google/terms/) now say that "running the unmodified Antigravity harness through
+its supported interfaces—such as wrapping it with a third-party user interface (e.g., via agent client protocol),
+calling it as a tool or subagent from another harness" is permitted (checked 11 December 2026). The delegation
+warning is removed (the existing warning field is empty, which renders no card in the updated clients). The terms still prohibit credential reuse outside the official runtime, modification or raw model
+proxying, and sharing, pooling or reselling individual entitlements. See [the research](research/official-cli-harnesses.md).
 
 Subscription sign-in starts the pinned `agy acp --login` in a private profile with no browser or terminal. The signed-out
 CLI prints a Google sign-in link and waits on standard input. Kemiri shows the link and a manual-code prompt. Open
@@ -3005,16 +3017,17 @@ Saving a login replaces the previous one. An API key is stored by Kemiri and goe
 The next turn uses the new login and creates a fresh native session when switching profiles. An interrupted turn is
 not replayed against a different profile. If agy reports expired or failed refresh credentials, the turn says to sign
 in again; a worker never starts an interactive login or switches accounts automatically. Sign-out and API-key
-replacement try ACP `logout` and remove the old subscription profile without opening its files. Sign-out also deletes
+replacement try ACP `logout` (including the advertised empty-object capability) and remove the old subscription
+profile without opening its files. Sign-out also deletes
 the Kemiri credential. The signed-out probe verifies the code prompt, not persistence or refresh after Google consent.
 
-**Subscription quota (T341):** read the pinned `agy --print /usage --output-format json` with no prompt turn, not
-`session/prompt` or a Cloud Code API request. A detached, bounded subprocess gets an empty cwd and disposable HOME.
+**Subscription quota (T341):** read the pinned `agy usage --json` with no prompt turn, not `session/prompt` or a
+Cloud Code API request. [Google documents](https://antigravity.google/docs/cli/commands/usage/) that the standalone
+command introduced in 1.5.22 produces the same output as `agy -p "/usage"`. A detached, bounded subprocess gets an empty cwd and disposable HOME.
 Only after the version check, alias its `.gemini/antigravity-cli` directory to the selected Kemiri profile's
 `antigravity-acp` directory. This lets agy use and refresh its own native login in place, including atomic writes;
-Kemiri checks the token file's type but never opens, copies or sends it. The read cannot launch browser sign-in,
-install or update agy, or use a Gemini API key. After a pin update the first worker launch or sign-in installs
-that version; a quota refresh on its own does not install it. Switching accounts cancels and drains the read
+Kemiri checks the token file's type but never opens, copies or sends it. The read cannot launch browser sign-in, auto-update agy, or use a Gemini API key. The same managed installer
+used for worker launch and sign-in now supplies the pinned command before the quota subprocess starts. Switching accounts cancels and drains the read
 before profile removal. Request failures retain the last reading and show only a fixed diagnostic, not output
 from agy.
 
@@ -3027,15 +3040,13 @@ unverified zero-without-reset windows saved by older backends are not presented 
 This does not rewrite the historical limit ledger. Usage on web and Android shows the failure reason and marks
 any retained readings as last readings, not live quota. The report carries no verified plan label, account identity
 or catalog price. The Value ledger records scoped pools without treating one as a plan-wide binding window. This is
-quota visibility, not Google approval of consumer delegation. See [source and policy evidence](research/antigravity-quota.md).
+quota visibility, not a model inference endpoint. See [source and policy evidence](research/antigravity-quota.md).
 
 **Web presentation:** `apps/web/src/lib/official-agents.ts` holds the pure rules, tested in `official-agents.test.ts`.
 Accounts and API keys marks a provider with `officialAgent` with an "Official agent" chip (also in Add a provider) and
 drops the backend's "(official agent)" name suffix. Its panel shows the login in use from `authType` ("Google
-subscription", "Gemini API key" or "Not signed in"), the agent version ("agy 1.5.17", or "Installs agy 1.5.17 on first
-use" while `installedVersion` is null) and `subscriptionWarning` as a warning banner. The banner shows whenever the
-subscription is in use and beside the subscription sign-in before anyone signs in, so it stays above the sign-in
-button while an API key is stored. The sign-in flow itself is the generic one. Every picker that chooses a model for
+subscription", "Gemini API key" or "Not signed in"), the agent version ("agy 1.5.29", or "Installs agy 1.5.29 on first
+use" while `installedVersion` is null). The sign-in flow itself is the generic one. Every picker that chooses a model for
 Kemiri's own loop hides `workerOnly` models: the composer's coordinator model, Coordinator settings, memory
 maintenance, report audit and a background-job schedule (a schedule that runs a worker still lists them). The worker
 pickers (composer worker picker and its project rows, Workers settings) keep them with an "Official agent" hint.
@@ -3052,10 +3063,13 @@ sandbox. If agy rejects the ACP entry, the fallback is to write the same stdio d
 agent profile at launch and remove it at teardown, without putting the bearer in the shared sign-in profile. This
 fallback is not enabled speculatively; it needs the trial to confirm the native config and sandbox behavior.
 
+**Signed-out Linux x64 probe (1.5.29):** the archive verified against Google’s manifest and negotiated ACP 1
+with agent version 1.5.29, `loadSession: true`, `auth.logout: {}` and `mcpCapabilities.http: true`. No login or
+model request was made.
+
 **Android (T310):** Accounts and API keys marks an official agent in Ready to use and Add a provider. Its panel names the
-login in use (Google subscription, Gemini API key, Not signed in) and the agent version ("agy 1.5.17", or "Installs agy
-1.5.17 on first use"). The server's `subscriptionWarning` shows as a warning card while the subscription is in use, even
-with the row closed, and above the subscription sign-in button before signing in. The sign-in flow is unchanged.
+login in use (Google subscription, Gemini API key, Not signed in) and the agent version ("agy 1.5.29", or "Installs agy
+1.5.29 on first use"). The sign-in flow is unchanged.
 `ModelInfo.workerOnly` models are left out of every non-worker picker: the composer's Main chat model chip, Project →
 Coordinator, memory maintenance, the report-audit model and a schedule that starts a background job. Worker pickers (the
 composer's worker chip, Project → Workers, a worker schedule) keep them with an "Official agent" hint. Pure logic and
@@ -8829,7 +8843,7 @@ short choice shown whole (Prompt cache).
 | General | `appearance` | Theme cards (light and dark preview), light/dark follows the device. Stored in the browser. |
 | General | `backends` | Backends list (name, address, connection chip, link to its page), suggested backends, add a backend, connect another device (link + QR). |
 | General | `backends/<id>` | Status (release incl. the "catching up" note, machine/disk, deploy banner), name, address, link to Accounts and API keys with "N of M ready", automatic memory cleanup (switch, model, thinking, nightly time, after writes), remove from this browser. |
-| General | `backends/<id>/accounts` | Providers ready (signed in, API key, environment) with Manage; "Add a provider" (searchable); sign-in flow (OAuth prompts, code paste) and API key form per provider. An official agent (Antigravity) carries an "Official agent" chip and a panel with the login in use, the agent version and the ban-risk warning. |
+| General | `backends/<id>/accounts` | Providers ready (signed in, API key, environment) with Manage; "Add a provider" (searchable); sign-in flow (OAuth prompts, code paste) and API key form per provider. An official agent (Antigravity) carries an "Official agent" chip and a panel with the login in use and the agent version. |
 | General | `notifications` | This device on/off, one switch per event kind (+ reset), quiet hours (from, to, still notify failures), per-backend registration with a test push, muted projects. |
 | General | `archived` | Archived projects per backend with Unarchive. |
 | Project | `general` | Name, folder (copy), backend, archive/unarchive. |

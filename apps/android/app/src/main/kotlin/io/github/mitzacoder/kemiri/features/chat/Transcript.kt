@@ -85,7 +85,12 @@ fun transcript(entries: List<EntryRecord>, liveValue: JsonElement?, keepWarm: Li
         message["usage"].obj()?.let { usage ->
             fun n(o: JsonObject?, key: String) = (o?.get(key) as? JsonPrimitive)?.doubleOrNull ?: 0.0
             val sum = current.usage ?: TurnUsage()
-            current.usage = TurnUsage(sum.input + n(usage,"input"),sum.output + n(usage,"output"),sum.cacheRead + n(usage,"cacheRead"),sum.cacheWrite + n(usage,"cacheWrite"),sum.cost + n(usage["cost"].obj(),"total"))
+            val reported = when {
+                sum.tokenCountsReported == false || usage["tokenCountsReported"] == JsonPrimitive(false) -> false
+                sum.tokenCountsReported == true || usage["tokenCountsReported"] == JsonPrimitive(true) -> true
+                else -> null
+            }
+            current.usage = TurnUsage(sum.input + n(usage,"input"),sum.output + n(usage,"output"),sum.cacheRead + n(usage,"cacheRead"),sum.cacheWrite + n(usage,"cacheWrite"),sum.cost + n(usage["cost"].obj(),"total"), reported)
         }
     }
     fun tool(call: JsonObject, fallbackId: String) {

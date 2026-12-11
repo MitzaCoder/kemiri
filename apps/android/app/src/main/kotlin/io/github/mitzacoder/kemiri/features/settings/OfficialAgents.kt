@@ -34,7 +34,7 @@ internal fun usesSubscription(provider: ProviderInfo): Boolean = provider.offici
  */
 internal fun subscriptionWarning(provider: ProviderInfo, canLogin: Boolean): String? {
     val agent = provider.officialAgent ?: return null
-    return agent.subscriptionWarning.takeIf { usesSubscription(provider) || (canLogin && provider.oauth != null) }
+    return agent.subscriptionWarning.takeIf { it.isNotBlank() && (usesSubscription(provider) || (canLogin && provider.oauth != null)) }
 }
 
 /** The key field's label: the agent's key is a Gemini key. */

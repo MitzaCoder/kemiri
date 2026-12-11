@@ -12,6 +12,7 @@ export interface OfficialAgentDefinition {
 	vendor: string;
 	transport: "acp";
 	pinnedVersion: string;
+	/** Any current vendor warning, or an empty string when none applies. */
 	subscriptionWarning: string;
 	models: readonly OfficialAgentModel[];
 	/** API-equivalent rates for confirmed single-model choices, independent of ACP display names. */
@@ -24,7 +25,7 @@ export interface OfficialAgentDefinition {
 	subscriptionName: string;
 	loginSubscription(command: string, profile: string, scratch: string, interaction: ProviderAuthInteraction): Promise<void>;
 	signInRequired: string;
-	install(): Promise<string>;
+	install(onInstalling?: (message: string) => void): Promise<string>;
 	installedVersion(): Promise<string | null>;
 	launchArgs(profile: string): readonly string[];
 	prepareProfile(profile: string, login: OfficialAgentLogin): Promise<void>;

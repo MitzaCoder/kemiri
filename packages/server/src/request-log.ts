@@ -92,6 +92,7 @@ type AssistantLike = {
 	stopReason?: unknown;
 	durationMs?: unknown;
 	usage?: {
+		tokenCountsReported?: boolean;
 		input?: unknown;
 		output?: unknown;
 		cacheRead?: unknown;
@@ -164,6 +165,7 @@ export class ConversationRequests {
 		const cacheWrite = count(usage.cacheWrite);
 		const row: RequestRow = {
 			...this.identity,
+			...(usage.tokenCountsReported === undefined ? {} : { tokenCountsReported: usage.tokenCountsReported }),
 			at,
 			projectId: this.projectId,
 			conversationId: this.conversationId,
@@ -594,7 +596,7 @@ export class RequestLog {
 			changes,
 			source: "live",
 		});
-		await this.#writeLiveRow({ ...row, priced: hasCatalogPrice(request.warm.model) }, request.recorded);
+		await this.#writeLiveRow({ ...row, priced: request.message.usage?.tokenCountsReported !== false && hasCatalogPrice(request.warm.model) }, request.recorded);
 		live.fingerprint = fingerprint;
 		this.store.savePromptState(projectId, conversationId, fingerprint, row.at);
 		await this.warming.real({ ...request.warm, row, payload: request.payload });

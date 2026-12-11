@@ -77,6 +77,8 @@ export type RequestRow = ConversationIdentity & {
 	periodId?: number | null;
 	/** Null for legacy rows whose catalog price at the time of the request is unknown. */
 	priced?: boolean | null;
+	/** False when the native agent did not report input and output counters. */
+	tokenCountsReported?: boolean | null;
 	/** Internal calls have no transcript identity; ordinary roles derive from existing identity fields. */
 	purpose?: InternalUsagePurpose | null;
 	/** The response's timestamp (pi-ai stamps it when the request starts), ms since the epoch. */
@@ -115,6 +117,7 @@ type DbRow = {
 	billing: RequestBilling | null;
 	period_id: number | null;
 	priced: number | null;
+	token_counts_reported: number | null;
 	purpose: string | null;
 	at: number;
 	project_id: string;
@@ -153,6 +156,7 @@ const COLUMNS = [
 	"billing",
 	"period_id",
 	"priced",
+	"token_counts_reported",
 	"purpose",
 	"at",
 	"project_id",
@@ -192,6 +196,7 @@ function toDb(row: RequestRow): DbRow {
 		billing: row.billing ?? null,
 		period_id: row.periodId ?? null,
 		priced: row.priced == null ? null : Number(row.priced),
+		token_counts_reported: row.tokenCountsReported == null ? null : Number(row.tokenCountsReported),
 		purpose: row.purpose ?? null,
 		at: row.at,
 		project_id: row.projectId,
@@ -232,6 +237,7 @@ function fromDb(row: DbRow): RequestRow {
 		billing: row.billing ?? null,
 		periodId: row.period_id ?? null,
 		priced: row.priced == null ? null : row.priced === 1,
+		...(row.token_counts_reported == null ? {} : { tokenCountsReported: row.token_counts_reported === 1 }),
 		purpose: (row.purpose ?? null) as InternalUsagePurpose | null,
 		at: row.at,
 		projectId: row.project_id,
@@ -423,11 +429,13 @@ export class RequestLogStore {
 		try {
 			db.transaction(() => {
 				const schema = db.query<{ value: string }, []>("SELECT value FROM meta WHERE key = 'schema_version'").get();
-				if (Number(schema?.value) === SCHEMA_VERSION) return;
 				if (schema && Number(schema.value) > SCHEMA_VERSION) {
 					throw new Error(`request log schema ${schema.value} is newer than this release's ${SCHEMA_VERSION}`);
 				}
 				const columns = new Set(db.query<{ name: string }, []>("PRAGMA table_info(requests)").all().map(column => column.name));
+				// Additive nullable field: a rollback can still open the same log and insert its rows.
+				if (!columns.has("token_counts_reported")) db.exec("ALTER TABLE requests ADD COLUMN token_counts_reported INTEGER");
+				if (Number(schema?.value) === SCHEMA_VERSION) return;
 				for (const [name, type] of [["purpose", "TEXT"], ["billing", "TEXT"], ["period_id", "INTEGER"], ["priced", "INTEGER"]] as const) {
 					if (!columns.has(name)) db.exec(`ALTER TABLE requests ADD COLUMN ${name} ${type}`);
 				}
@@ -472,7 +480,7 @@ export class RequestLogStore {
 	}
 
 	#withCatalogCost(row: RequestRow): RequestRow {
-		if (row.cost !== 0 || row.provider !== this.catalogPricing?.provider) return row;
+		if (row.tokenCountsReported === false || row.cost !== 0 || row.provider !== this.catalogPricing?.provider) return row;
 		const rates = this.catalogPricing.modelRates(row.model, row.at);
 		if (!rates) return row;
 		const cost = tokenCatalogCost(rates, row);

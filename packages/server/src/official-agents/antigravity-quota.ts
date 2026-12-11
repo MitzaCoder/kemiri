@@ -8,7 +8,7 @@ import { OfficialAgentAuthError } from "./auth-error.ts";
 
 const MAX_REPORT_BYTES = 1024 * 1024;
 const QUOTA_TIMEOUT_MS = 20_000;
-const QUOTA_COMMAND_MINIMUM = [1, 1, 11]; // Google introduced no-turn print reports in 1.1.11.
+const QUOTA_COMMAND_MINIMUM = [1, 5, 22]; // Google introduced the standalone quota command in 1.5.22.
 
 function record(value: unknown): Record<string, unknown> | undefined {
 	return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -118,7 +118,8 @@ export async function readAntigravityQuota(command: string, pinnedVersion: strin
 		}
 		// Directory alias, not a token copy or file link: native atomic token refresh stays in the managed profile.
 		await symlink(app, join(gemini, "antigravity-cli"), "dir");
-		const report = await runAgy(command, ["--log-file", join(scratch, "agy.log"), "--sandbox", "--print", "/usage", "--output-format", "json"], scratch, env, deadline);
+		// Google documents the same JSON report as print-mode /usage, without starting an agent session.
+		const report = await runAgy(command, ["usage", "--json"], scratch, env, deadline);
 		let parsed: unknown;
 		try { parsed = JSON.parse(report); } catch { throw quotaReportError(); }
 		return parseAntigravityQuota(parsed, Date.now());

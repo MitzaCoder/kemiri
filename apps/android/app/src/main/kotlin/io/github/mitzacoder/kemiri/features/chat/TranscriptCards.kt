@@ -419,7 +419,7 @@ private fun stepIcon(part: ChatPart): LucideIcon = when {
         if(turn.streaming) return@Column
         val elapsed = if(turn.timestamp != null && turn.ended != null) turn.ended - turn.timestamp else null
         val usage = turn.usage
-        val hasMeta = (elapsed != null && elapsed > 1000) || turn.model != null || (usage != null && usage.output > 0)
+        val hasMeta = (elapsed != null && elapsed > 1000) || turn.model != null || (usage != null && (usage.tokenCountsReported != null || usage.output > 0))
         // The copy button's icon lines up with the reply's text, its touch target reaching past the edge (web `-ml-1.5`).
         FlowRow(if(turn.text.isNotEmpty()) Modifier.offset(x = (-12).dp) else Modifier,verticalArrangement = Arrangement.Center,horizontalArrangement = Arrangement.spacedBy(10.dp),itemVerticalAlignment = Alignment.CenterVertically) {
             if(turn.text.isNotEmpty()) CopyTextButton(turn.text,"Copy reply")
@@ -432,7 +432,7 @@ private fun stepIcon(part: ChatPart): LucideIcon = when {
                 val meta = MaterialTheme.typography.labelSmall
                 if(elapsed != null && elapsed > 1000) Text(shortDuration(elapsed),style = meta,color = Jarvis.colors.fgSubtle)
                 turn.model?.let { Text(it,style = meta,color = Jarvis.colors.fgSubtle) }
-                if(usage != null && usage.output > 0) Text("↑${compactNumber(usage.input)} ↓${compactNumber(usage.output)}${if(usage.cacheRead > 0) "  ${compactNumber(usage.cacheRead)} cached" else ""}",
+                if(usage != null && (usage.tokenCountsReported != null || usage.output > 0)) Text("↑${compactNumber(usage.input)} ↓${compactNumber(usage.output)}${if(usage.cacheRead > 0) "  ${compactNumber(usage.cacheRead)} cached" else ""}",
                     Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button,onClickLabel = "Show every count") { countsOpen = !countsOpen }.padding(horizontal = 4.dp,vertical = 8.dp),style = meta,color = Jarvis.colors.fgSubtle)
                 if(usage != null && usage.cost > 0) Text(turnCost(usage.cost),style = meta,color = Jarvis.colors.fgSubtle)
             }

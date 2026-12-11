@@ -147,6 +147,20 @@ class CacheMissesTest {
     private fun user(id: Long, at: Long) = EntryRecord(id, 1, "pi.user", listOf(buildJsonObject { put("role", "user"); put("content", "Go on."); put("timestamp", at) }))
     private fun answer(id: Long, at: Long, input: Int, cacheRead: Int, cacheWrite: Int) = EntryRecord(id, 1, "pi.assistant", listOf(reply(at, input, cacheRead, cacheWrite, text = "Done.")))
 
+    @Test fun nativeTurnRetainsMissingAndMeasuredZeroCounters() {
+        for (reported in listOf(false, true)) {
+            val answer = EntryRecord(2, 1, "pi.assistant", listOf(buildJsonObject {
+                put("role", "assistant")
+                put("timestamp", 1_000)
+                put("model", "gemini-4-neon")
+                put("content", buildJsonArray { add(buildJsonObject { put("type", "text"); put("text", "Done.") }) })
+                put("usage", buildJsonObject { put("input", 0); put("output", 0); put("tokenCountsReported", reported) })
+            }))
+            val usage = transcript(listOf(user(1, 0), answer), null).mapNotNull { it.turn }.single().usage
+            assertEquals(TurnUsage(tokenCountsReported = reported), usage)
+        }
+    }
+
     @Test fun aTurnAfterALongIdleGapCarriesItsMissAndAHitOrASmallMissNone() {
         val rows = transcript(listOf(
             user(1, 0), answer(2, 1_000, 10, 0, 80_000),

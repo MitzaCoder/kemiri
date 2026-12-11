@@ -44,6 +44,8 @@ const modelOptions = { configOptions: [{ category: "model", id: "model", current
 let promptId: number;
 let hold = false;
 let neonUsage = false;
+let missingUsage = false;
+let zeroUsage = false;
 let servers: AcpStdioMcpServer[] = [];
 
 function liveTaskUpdates() {
@@ -107,7 +109,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 	switch (frame.method) {
 		case "initialize":
 			record({ event: "initialize", version: frame.params.protocolVersion, sanitized: !Object.keys(process.env).some(key => /^(AIKI_|KEMIRI_|ANTHROPIC_API_KEY|GOOGLE_API_KEY)/.test(key)), hasKey: Boolean(process.env.GEMINI_API_KEY), args: process.argv.slice(2) });
-			reply({ protocolVersion: 1, agentInfo: { version: "1.5.12" }, agentCapabilities: { loadSession: true, auth: { logout: true } }, authMethods: [{ id: "gemini-api-key" }, { id: "oauth-personal" }] });
+			reply({ protocolVersion: 1, agentInfo: { version: "1.5.12" }, agentCapabilities: { loadSession: {}, auth: { logout: {} } }, authMethods: [{ id: "gemini-api-key" }, { id: "oauth-personal" }] });
 			break;
 		case "logout":
 			audit({ event: "logout", method: frame.params.methodId, hadNativeAuth: existsSync(nativeAuth) });
@@ -141,6 +143,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 			const text: string = frame.params.prompt[0].text;
 			record({ event: "prompt", text });
 			const input = text.split("--- User input ---\n").at(-1)!;
+			// Model lazy discovery: the server is registered at session setup, but only
+			// connects, lists schemas and invokes tools once a prompt needs them.
 			await callMcp(text.includes("EXERCISE_MCP"));
 			if (input.includes("DIE_DURING_TURN")) process.exit(42);
 			if (input.includes("FAIL_REFRESH")) {
@@ -149,6 +153,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 			}
 			hold = input.includes("HOLD_TURN");
 			neonUsage = input.includes("NEON_USAGE");
+			missingUsage = input.includes("MISSING_USAGE");
+			zeroUsage = input.includes("ZERO_USAGE");
 			if (input.includes("LIVE_TASK")) liveTaskUpdates();
 			update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Inspecting workspace.\n" } });
 			if (!input.includes("LIVE_TASK")) {
@@ -171,7 +177,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 					update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "## Report\n" } });
 					update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Outcome: done from ACP." } });
 					if (neonUsage) update({ sessionUpdate: "usage_update", usage: { inputTokens: 999_000 } });
-					send({ id: promptId!, result: { stopReason: "end_turn", usage: neonUsage
+					send({ id: promptId!, result: { stopReason: "end_turn", usage: missingUsage ? undefined : zeroUsage ? { inputTokens: 0, outputTokens: 0 } : neonUsage
 						? { inputTokens: 200_000, outputTokens: 40_000, thoughtTokens: 60_000, cachedReadTokens: 2_000_000 }
 						: { inputTokens: 11, outputTokens: 7 } } });
 				}

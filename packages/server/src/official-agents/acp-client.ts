@@ -23,7 +23,7 @@ type AcpSession = {
 type AcpInitialize = {
 	protocolVersion?: number;
 	agentInfo?: { version?: string };
-	agentCapabilities?: { loadSession?: boolean; auth?: { logout?: boolean } };
+	agentCapabilities?: { loadSession?: boolean | object; auth?: { logout?: boolean | object } };
 	authMethods?: { id: string }[];
 };
 
@@ -88,13 +88,13 @@ export class AcpClient {
 
 	async logout(methodId: string): Promise<void> {
 		const initialized = await this.#initialize();
-		if (initialized.agentCapabilities?.auth?.logout !== true) throw new AcpProtocolError("The agent did not advertise logout.");
+		if (!initialized.agentCapabilities?.auth?.logout) throw new AcpProtocolError("The agent did not advertise logout.");
 		await this.#request("logout", { methodId });
 	}
 
 	async open(cwd: string, previousId: string | undefined, authMethod?: string, mcpServers: AcpStdioMcpServer[] = []): Promise<{ sessionId: string; session: AcpSession; version?: string }> {
 		const initialized = await this.#initialize();
-		if (previousId && initialized.agentCapabilities?.loadSession !== true) throw new AcpProtocolError("The agent cannot reload its saved ACP session.");
+		if (previousId && !initialized.agentCapabilities?.loadSession) throw new AcpProtocolError("The agent cannot reload its saved ACP session.");
 		this.#sessionId = previousId;
 		const setup = () => previousId
 			? this.#request<AcpSession>("session/load", { sessionId: previousId, cwd, mcpServers })

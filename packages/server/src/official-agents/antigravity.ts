@@ -34,8 +34,7 @@ function gemini4Rates(modelId: string, at: number) {
 	}
 }
 
-export function antigravityDefinition(dataDir: string, command = serverSettings.KEMIRI_ANTIGRAVITY_COMMAND?.trim()): OfficialAgentDefinition & { installedQuotaCommand(): Promise<string | null> } {
-	const installer = new AntigravityInstaller({ dataDir });
+export function antigravityDefinition(dataDir: string, command = serverSettings.KEMIRI_ANTIGRAVITY_COMMAND?.trim(), installer = new AntigravityInstaller({ dataDir })): OfficialAgentDefinition {
 	const executable = () => command ? Bun.which(command, { PATH: childEnvironment().PATH ?? "" }) : null;
 	return {
 		id: ANTIGRAVITY_PROVIDER,
@@ -43,7 +42,7 @@ export function antigravityDefinition(dataDir: string, command = serverSettings.
 		vendor: "Google",
 		transport: "acp",
 		pinnedVersion: installer.pin.version,
-		subscriptionWarning: "Google does not support delegated work on consumer subscriptions and may suspend Antigravity or Gemini CLI access. A Gemini API key avoids that risk.",
+		subscriptionWarning: "",
 		models: [
 			{ id: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
 			{ id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)" },
@@ -71,16 +70,18 @@ export function antigravityDefinition(dataDir: string, command = serverSettings.
 			return loginAntigravity(binary, [...this.launchArgs(profile), "--login"], scratch,
 				{ ...officialAgentEnvironment(profile, scratch), ...this.environment(profile, { mode: "subscription" }) }, interaction);
 		},
-		async install() {
-			if (!command) return installer.ensure();
+		async install(onInstalling) {
+			if (!command) {
+				if (await installer.installedVersion() === null) onInstalling?.(`Installing Antigravity ${installer.pin.version}…`);
+				try { return await installer.ensure(); }
+				catch (error) {
+					if (error instanceof OfficialAgentAuthError) throw error;
+					throw new OfficialAgentAuthError("Antigravity could not install. Check that the backend's data directory is writable and has space.");
+				}
+			}
 			const binary = executable();
 			if (!binary) throw new OfficialAgentAuthError("The backend's KEMIRI_ANTIGRAVITY_COMMAND override is not executable.");
 			return binary;
-		},
-		async installedQuotaCommand() {
-			if (command) return executable();
-			if (await installer.installedVersion() === null) return null;
-			return Bun.which(join(installer.directory, "agy"));
 		},
 		installedVersion() {
 			if (!command) return installer.installedVersion();
