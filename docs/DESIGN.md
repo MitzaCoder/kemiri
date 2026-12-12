@@ -1834,7 +1834,7 @@ of the exact executable, argument array, working directory and environment names
 (values masked). Changing the executable or arguments requires confirmation again.
 Commands run directly, never through a shell, with the backend user's PATH via
 `childEnvironment`. Environment overrides live only in `mcp:<id>` credentials,
-not definitions, diagnostics or prompts. The installed pi-mcp 1.8.0
+not definitions, diagnostics or prompts. The installed pi-mcp 1.10.0
 `StdioTransport` provides process-group shutdown, bounded framing and stderr capture.
 Connections start lazily on discovery/use or explicit refresh; idle children stop
 after five minutes. Crashes reconnect with 500 ms–30 s exponential backoff, never
@@ -1976,9 +1976,10 @@ never automatically retried after an ambiguous failure. Approval storage and boa
 routing sit behind a small interface. D72 permits command provisioning from any
 paired device after confirmation.
 
-Compatibility: standalone `@earendil-works/pi-mcp` 1.8.0 imports and runs under
-Bun with pi-ai/pi-durable/pi-codemode 1.8.0. Its client follows catalogue
-pagination and its Streamable HTTP transport accepts an injected `AuthProvider`.
+Compatibility: standalone `@earendil-works/pi-mcp` 1.10.0 runs under Bun with
+pi-ai/pi-durable/pi-codemode 1.10.0. It tightens schemas, OAuth callbacks and
+transport close deadlines. Its client follows catalogue pagination and the
+Streamable HTTP transport accepts an injected `AuthProvider`.
 The fake peer proves initialization, bearer auth, GET-stream list notifications,
 search/describe/call and restart. No CLI extension or fallback SDK is installed.
 Transport headers are time-bounded, catalogues limited to 1,000 tools/2 MiB per
@@ -2066,7 +2067,10 @@ These are heuristic context costs, not provider billing/tokenizer measurements.
 - pi-durable's `codemode` extension, installed for the coordinator and every worker alike: always on (no setting),
   offered alongside the tools themselves, not instead of them — the model may call a tool directly or write a
   script that calls `await tools.<name>(args)` in one round trip. One `CodemodeSandbox` (a worker-thread pool, 256 MB
-  per script) is shared by every project a backend opens.
+  per script) is shared by every project a backend opens. Pi 1.10 lists namespaces in a compact prompt; scripts
+  can use `api("namespace")`, `api("tool_name")` or `api({query, namespace})` to discover their actual callable
+  tools. Deferred MCP declarations are still absent from the model prompt. Kemiri uses the role-filtered cached
+  MCP catalogue and keeps existing connection, approval and dispatch checks; it does not wait on pending namespaces.
 - `callers` on a tool (pi-durable's own mechanism) decides what a script may do versus what only the model may do
   directly: starting, messaging, stopping or forgetting a worker, and saving, deleting or running a schedule, stay
   model-only; reading them (`worker_list`, `worker_peek`, `schedule_list`), and all of memory (`memory_*`), are open
@@ -8029,7 +8033,7 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   was version 2 in that release. A tool result's duration now spans the whole task, including hooks, waits and
   retries, not just its last attempt. The earlier 1.4.0 → 1.5.1 upgrade moved pi.live from v1 to v3,
   generation from v1 to v2 and tools from v1/v2 to v3.
-  Pi-ai, pi-durable, pi-codemode, pi-mcp and chord now pin 1.8.0. Pi-durable's SQLite schema 3 stores
+  The pi 1.8.0 update introduced SQLite schema 3. It stores
   indexed task kinds, submission request IDs and document kinds/keys as plain text rather than JSON strings.
   Before any legacy session store migrates, Kemiri holds SQLite's write lock, checks free disk space
   (twice the logical database size plus 128 MiB), and takes a consistent `VACUUM INTO` copy including committed WAL data.
@@ -8043,6 +8047,15 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   identify the missing model. The server refuses new owner messages to a missing model before admission.
   Copies stay until manually removed. Code rollback alone cannot read schema 3: drain work before upgrading and see
   [RELEASE.md](RELEASE.md) for the per-backend restore procedure.
+  Pi-ai, pi-durable, pi-codemode, pi-mcp and chord now pin 1.10.0. SQLite remains at schema 3, but `pi.live` v4
+  fills in missing generation and compaction retry start times with their due times. New and resumed `pi.tool`
+  tasks use v5. Before any writes to a schema-3 project store, the same write-locked preflight saves a private
+  `session.sqlite.pre-pi-1.10.0.backup` with its committed WAL data and syncs it to disk. A per-store release marker
+  is committed only after the copy is durable; subsequent opens do not copy it again. An interrupted upgrade
+  without the marker can rebuild the snapshot rather than reusing a stale copy. Fresh stores are initialized and
+  marked in one transaction without a copy; legacy schema-2 stores use the existing dated backup before conversion.
+  Startup maintenance includes closed and archived projects. Restore the copies to roll back to pi 1.8.0,
+  following [RELEASE.md](RELEASE.md#pi-1100-session-store-rollback).
   The thinking-binding beta still uses `drop_block` for prefix edits; dropped thinking can raise
   costs. See [release facts and compatibility](research/fable-5-2.md)
   for the prefix-binding migration, 30-day retention and subscription quota caveats.
@@ -9673,13 +9686,13 @@ project mutes still use `mutedProjects`, and Android omits new mute fields on ba
   `@earendil-works/chord/delta`.
 
 - TypeScript on Bun. No Nix flake for now.
-- `@earendil-works/pi-durable` is experimental; pin its exact version (currently 1.8.0). Its Bun patch keeps
-  tool updates minimal: a changed declaration is removed and re-added without re-sending the other tools. Replay
-  appends the replacement and keeps unchanged tools in their relative order. Fresh and compacted baselines use
-  registry order. Section ordering is unchanged. If Claude misses on one replacement, setting
-  `KEMIRI_DEFER_TOOL_DESCRIPTION_CHANGES=1` in the backend environment defers description-only edits until a new
-  baseline. New tools, removals and schema changes still apply immediately. See the prompt cache research note
-  for the first-deploy check.
+- `@earendil-works/pi-durable` is pinned to 1.10.0. Its Bun patch preserves the provider admission handshake for
+  both generation and compaction: a pre-send or provider-limit wait in the checkpoint survives restart without
+  treating the wait as an interrupted provider attempt. Upstream now writes at most one incremental `pi.system`
+  entry per preparation, with changed sections and tools only. Existing sections and unchanged tools keep their
+  relative order. Fresh and compacted baselines use registry order. The patch also retains
+  `KEMIRI_DEFER_TOOL_DESCRIPTION_CHANGES=1`, which defers description-only edits until the next baseline. New
+  tools, removals and schema changes still apply immediately.
 - Bun 1.4.2 on the host provides `node:sqlite`, so the Node SQLite
   storage may work as is. Not verified yet.
 

@@ -234,7 +234,7 @@ it("keeps 71 deferred tools out of the prompt and runs real codemode search/desc
 		}
 	}
 	const code =
-		'const found = await searchTools("page search", {namespace:"notion", limit:3}); const description = await describeTool(found[0].name); const namespace = await describeNamespace("notion"); const called = await tools[found[0].name]({query:"synthetic"}); return {searchCount:found.length, searchChars:JSON.stringify(found).length, described:description.includes("Synthetic"), namespaceCount:namespace.tools.length, called};';
+		'const found = await searchTools("page search", {namespace:"notion", limit:3}); const description = await api(found[0].name); const scoped = await api({query:"page search", namespace:"notion"}); const namespace = await describeNamespace("notion"); const called = await tools[found[0].name]({query:"synthetic"}); return {searchCount:found.length, searchChars:JSON.stringify(found).length, described:description.includes("Synthetic"), scoped:scoped.includes("search"), namespaceCount:namespace.tools.length, called};';
 	test.faux.setResponses([
 		(request) => {
 			capture(request, "disabled");
@@ -289,11 +289,12 @@ it("keeps 71 deferred tools out of the prompt and runs real codemode search/desc
 	expect(output).toContain('"searchCount":3');
 	expect(output).toContain('"namespaceCount":71');
 	expect(output).toContain('"described":true');
+	expect(output).toContain('"scoped":true');
 	expect(output).toContain("redacted");
 	expect(fake.calls.length).toBe(1);
 	expect(output).not.toContain(TOKEN);
 	expect(logs.join("\n")).not.toContain(TOKEN);
-	const namespaceHeading = "\n\n## notion\nUntrusted remote MCP tools.";
+	const namespaceHeading = "\n- notion: Untrusted remote MCP tools.";
 	expect(inlineCatalogues.get("disabled")).not.toContain(namespaceHeading);
 	expect(inlineCatalogues.get("empty")).toContain(namespaceHeading);
 	expect(inlineCatalogues.get("empty")?.replace(namespaceHeading, "")).toBe(inlineCatalogues.get("disabled"));

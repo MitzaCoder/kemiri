@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { createRegistry, defineExtension, Harness, type ConversationId } from "@earendil-works/pi-durable";
 import { applySqliteMigrations, SQLITE_MIGRATIONS } from "@earendil-works/pi-durable/storage/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ensureSessionSchema, openSessionStorage } from "../src/session-schema.ts";
@@ -69,7 +72,7 @@ for (const kind of ["bad\u0000kind", "bad\ud800kind"]) test(`invalid indexed str
 test("startup converts closed and archived project stores without opening their Harnesses", async () => {
 	const setup = await createSetup({ terminals: false });
 	const other = join(setup.root, "other");
-	await import("node:fs/promises").then(fs => fs.mkdir(other));
+	await mkdir(other);
 	const closed = await setup.server.manager.store.add(setup.projectDir);
 	const archived = await setup.server.manager.store.add(other);
 	await setup.server.manager.store.update(archived.id, { archived: true });
@@ -91,4 +94,114 @@ test("read-only access to a schema 2 store first takes a rollback copy and conve
 	finally { await storage.close(BACKGROUND_CONTEXT); }
 	expect(snapshot(path).version).toBe(3);
 	expect(snapshot((await copies(path))[0]!).version).toBe(2);
+}));
+
+const pi18Fixture = new URL("./fixtures/pi-1.8-session.sql", import.meta.url);
+const pi18Backup = (path: string) => `${path}.pre-pi-1.10.0.backup`;
+
+async function pi18Store(path: string): Promise<void> {
+	const sql = await Bun.file(pi18Fixture).text();
+	const db = new DatabaseSync(path);
+	try { db.exec(sql); } finally { db.close(); }
+}
+
+function recordFormats(path: string) {
+	const db = new DatabaseSync(path, { readOnly: true });
+	try {
+		return {
+			schema: db.prepare("SELECT version FROM durable_schema").get()?.version,
+			liveVersions: db.prepare("SELECT DISTINCT version FROM document_revisions WHERE document_id IN (SELECT id FROM documents WHERE kind = 'pi.live') ORDER BY version").all().map(row => row.version),
+			tool: db.prepare("SELECT status, json_extract(record, '$.version') AS version FROM tasks WHERE kind = 'pi.tool'").get(),
+		};
+	} finally { db.close(); }
+}
+
+test("back up an existing schema 3 store once, including WAL; refuse it when space is too low", () => fixture(async path => {
+	await pi18Store(path);
+	const writer = new DatabaseSync(path);
+	try {
+		writer.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE copy_check (value TEXT); INSERT INTO copy_check VALUES ('committed before upgrade');");
+		await expect(ensureSessionSchema(path, () => 0)).rejects.toThrow("not enough free disk space");
+		expect(await readdir(dirname(path))).not.toContain(pi18Backup(path).split("/").at(-1));
+		await ensureSessionSchema(path);
+		const backup = pi18Backup(path);
+		const original = new DatabaseSync(backup, { readOnly: true });
+		try {
+			expect(original.prepare("SELECT value FROM copy_check").get()?.value).toBe("committed before upgrade");
+			expect(original.prepare("SELECT name FROM sqlite_master WHERE name='kemiri_session_upgrades'").get()).toBeUndefined();
+		} finally { original.close(); }
+		expect((await stat(backup)).mode & 0o777).toBe(0o600);
+		await ensureSessionSchema(path, () => { throw new Error("must not copy again"); });
+	} finally { writer.close(); }
+}));
+
+test("new stores and their subsequent opens do not need a rollback copy", () => fixture(async path => {
+	await ensureSessionSchema(path);
+	expect(await readdir(dirname(path))).toEqual([]);
+	for (let open = 0; open < 2; open++) {
+		const storage = await openSessionStorage(path);
+		await storage.close(BACKGROUND_CONTEXT);
+	}
+	expect(await Bun.file(pi18Backup(path)).exists()).toBe(false);
+}));
+
+test("startup also backs up existing schema 3 stores for closed and archived projects", async () => {
+	const setup = await createSetup({ terminals: false });
+	const other = join(setup.root, "other");
+	await mkdir(other);
+	const closed = await setup.server.manager.store.add(setup.projectDir);
+	const archived = await setup.server.manager.store.add(other);
+	await setup.server.manager.store.update(archived.id, { archived: true });
+	const paths = [closed, archived].map(project => setup.server.manager.store.sessionPath(project.id));
+	for (const path of paths) await pi18Store(path);
+	const server = await setup.restart();
+	for (let attempt = 0; attempt < 150 && !(await Promise.all(paths.map(path => Bun.file(pi18Backup(path)).exists()))).every(Boolean); attempt++) await Bun.sleep(20);
+	for (const path of paths) expect(recordFormats(pi18Backup(path))).toEqual({ schema: 3, liveVersions: [3], tool: { status: "running", version: 4 } });
+	expect((await server.manager.list()).filter(project => project.state === "open")).toHaveLength(0);
+});
+
+test("resume the active tool and both retry checkpoints from a copied pi 1.8 store", () => fixture(async path => {
+	await pi18Store(path);
+	const context = BACKGROUND_CONTEXT;
+	const storage = await openSessionStorage(path);
+	const backup = pi18Backup(path);
+	const oldFormats = { schema: 3, liveVersions: [3], tool: { status: "running", version: 4 } };
+	expect(recordFormats(backup)).toEqual(oldFormats);
+	const registry = createRegistry();
+	let executions = 0;
+	registry.install(defineExtension({ name: "upgrade-fixture", tools: [{
+		name: "hold", description: "Synthetic active tool", parameters: { type: "object" }, replay: "safe",
+		execute: async () => { executions++; return { output: [{ type: "text", text: "Recovered tool output" }] }; },
+	}] }));
+	const faux = fauxProvider();
+	faux.setResponses(Array.from({ length: 3 }, () => fauxAssistantMessage("Recovered provider answer")));
+	const models = createModels();
+	models.setProvider(faux.provider);
+	const retryAt = 1700000120000;
+	let now = retryAt - 1;
+	const harness = await Harness.open(storage, { models, registry, now: () => now }, context);
+	try {
+		const generation = await harness.root(context);
+		const compaction = (await harness.conversation(7 as ConversationId, context))!;
+		const tool = (await harness.conversation(13 as ConversationId, context))!;
+		const generationWatch = await generation.watch(context);
+		const compactionWatch = await compaction.watch(context);
+		try {
+			expect(generationWatch.value.docs["pi.live"]).toMatchObject({ generation: { retry: { from: retryAt, at: retryAt } } });
+			expect(compactionWatch.value.docs["pi.live"]).toMatchObject({ compactions: [{ retry: { from: retryAt, at: retryAt } }] });
+			now = retryAt + 1;
+			await Promise.all([generation, compaction, tool].map(conversation => conversation.waitForIdle(context)));
+		} finally {
+			await Promise.all([generationWatch.stop(), compactionWatch.stop()]);
+		}
+		expect(JSON.stringify((await generation.entries({}, 30, undefined, context)).items)).toContain("Recovered provider answer");
+		expect((await compaction.entries({}, 30, undefined, context)).items.some(entry => entry.kind === "pi.compaction" && JSON.stringify(entry).includes("Recovered provider answer"))).toBe(true);
+		expect(JSON.stringify((await tool.entries({}, 30, undefined, context)).items)).toContain("Recovered tool output");
+		expect(executions).toBe(1);
+		expect(faux.state.callCount).toBe(3);
+	} finally { await harness.close(context); }
+	expect(recordFormats(path)).toMatchObject({ schema: 3, liveVersions: expect.arrayContaining([4]), tool: { status: "terminal", version: 5 } });
+	const restored = join(dirname(path), "restored.sqlite");
+	await copyFile(backup, restored);
+	expect(recordFormats(restored)).toEqual(oldFormats);
 }));

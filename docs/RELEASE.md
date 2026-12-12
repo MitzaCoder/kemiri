@@ -6,6 +6,14 @@ Pilot.5 introduced canonical-only releases. Owner approval is required for publi
 Never move main, retarget a published tag, or deploy as a release step.
 Past release notes under `releases/` remain historical records.
 
+## Notes for the next release
+
+Pi 1.10.0 changes the saved format for active tools and retry waits without
+changing the SQLite schema number. Update when work is idle. Kemiri makes a
+rollback copy before first writing each existing project store, including
+closed and archived projects. A code-only rollback is not enough; see
+[Pi 1.10.0 session-store rollback](#pi-1100-session-store-rollback).
+
 ## Upgrade path
 
 **Pilot.3 and earlier must go through pilot.4.** Stop the old release, run
@@ -178,3 +186,37 @@ restored schema with `SELECT version FROM durable_schema WHERE singleton = 1` an
 server only once all converted stores have been restored. Stores still at schema 2 need no restore.
 This loses work written to those stores after their backup was taken. Keep the backups until rollback is no
 longer needed and remove only the dated `.backup` files, never the active stores.
+
+### Pi 1.10.0 session-store rollback
+
+Update at a quiet moment. Back up the whole backend's config and data while it
+is stopped. SQLite remains at schema 3, but pi 1.8.0 cannot read the newer
+`pi.live` and `pi.tool` records. The updater and deploy watcher roll back code,
+not data. Prefer a forward fix if possible.
+
+Each existing schema-3 `session.sqlite` gets a private, consistent
+`session.sqlite.pre-pi-1.10.0.backup`, including committed WAL data, before the
+new code writes to that store. The upgrade requires twice the logical database
+size plus 128 MiB of free space before copying each store. Copies from earlier
+projects also occupy space. An insufficient-space refusal leaves the store
+unupgraded. A file ending in `.partial` is not a rollback copy.
+
+To return to pi 1.8.0, do the following on **every backend** before starting
+old code, even if a backend upgraded later than the others:
+
+1. Stop the server. Keep each active `session.sqlite` and any `session.sqlite-wal`
+   and `session.sqlite-shm` sidecars together in a separate directory.
+2. Restore the corresponding `session.sqlite.pre-pi-1.10.0.backup` to
+   `session.sqlite` with its original permissions. Do not copy the newer WAL or
+   SHM alongside it. If the upgrade started with schema 2 instead, restore the
+   dated schema-2 copy from that upgrade. Pi 1.8.0 will convert it on open.
+3. Check `PRAGMA integrity_check` on the restored databases and restart only
+   after all affected stores are restored. An untouched store needs no restore.
+   For projects first used under 1.10.0, there is no older store to restore.
+   Keep their entire store aside for a forward recovery rather than opening it
+   on 1.8.0. Restore the full pre-upgrade data backup if the rollback must also
+   undo data written outside the session stores or remove newly created projects.
+
+Restoring a copy discards later changes in that store. Keep the saved files
+until rollback is no longer needed. Archive copies separately before updating
+again if they must survive a fresh snapshot.

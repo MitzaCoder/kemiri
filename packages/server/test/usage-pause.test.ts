@@ -3,7 +3,8 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { createHarnessModels } from "../src/models.ts";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import type { SetTimer } from "@earendil-works/pi-durable";
+import { createRegistry, Harness, type SetTimer } from "@earendil-works/pi-durable";
+import { openSessionStorage } from "../src/session-schema.ts";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -260,6 +261,55 @@ it("holds a coordinator across server restart, lets another project send, and ac
 		expect(subscription.state.callCount).toBe(3);
 	} finally { client.close(); }
 }, 25_000);
+
+it("holds pi's compaction request before a send across restart, and Stop cancels it", async () => {
+	const dataDir = await mkdtemp(join(tmpdir(), "compaction-admission-"));
+	const gate = await UsagePauseGate.open({ dataDir });
+	const context = BACKGROUND_CONTEXT;
+	const faux = fauxProvider({ provider: LOGIN });
+	const models = createModels();
+	models.setProvider(faux.provider);
+	const wrapped = new UsagePauseModels({ gate, label: () => "Synthetic plan", isSubscriptionLogin: async () => true }).wrap(models);
+	const open = async () => Harness.open(await openSessionStorage(join(dataDir, "session.sqlite")), {
+		models: wrapped, registry: createRegistry(), settings: { compaction: { keepRecentTokens: 1 } },
+	}, context);
+	let harness: Harness | undefined;
+	try {
+		harness = await open();
+		let conversation = await harness.root(context);
+		await conversation.configure({ model: { provider: LOGIN, modelId: faux.getModel().id } }, context);
+		faux.setResponses(Array.from({ length: 3 }, () => fauxAssistantMessage("History to summarize.")));
+		for (let index = 0; index < 3; index++) {
+			await (await conversation.submit({ type: "input", content: `Synthetic turn ${index}`, requestId: `turn-${index}` }, context)).wait(context);
+		}
+		const held = async () => (await harness!.inspect(context)).tasks.some(({ record }) => record.kind === "pi.compaction" &&
+			record.state.status === "running" && (record.state.checkpoint as { admission?: string }).admission === "before-send");
+		gate.pause(LOGIN, "Hold summary", { pausedBy: "owner" });
+		await conversation.compact(undefined, context);
+		await waitFor(held);
+		await conversation.abort(context);
+		expect(faux.state.callCount).toBe(3);
+
+		await conversation.compact(undefined, context);
+		await waitFor(held);
+		await harness.close(context);
+		harness = await open();
+		conversation = await harness.root(context);
+		harness.resume();
+		await waitFor(held);
+		expect(faux.state.callCount).toBe(3);
+		faux.setResponses([fauxAssistantMessage("Resumed summary.")]);
+		gate.resume(LOGIN, "Resume summary");
+		await conversation.waitForIdle(context);
+		expect(faux.state.callCount).toBe(4);
+		expect((await conversation.entries({}, 30, undefined, context)).items.some(entry =>
+			entry.kind === "pi.compaction" && JSON.stringify(entry).includes("Resumed summary."))).toBe(true);
+	} finally {
+		await harness?.close(context);
+		gate.close();
+		await rm(dataDir, { recursive: true, force: true });
+	}
+});
 
 it("turns off the gate and its requests on a backend without the feature", async () => {
 	const setup = await createSetup({ features: ["projects"] });

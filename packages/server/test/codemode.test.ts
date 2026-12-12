@@ -279,9 +279,11 @@ describe("who may call a tool from a script", () => {
 		expect(starting.output.toLowerCase()).toContain("worker_spawn");
 	});
 
-	it("lets a script read schedules, but not save, delete or run one", async () => {
-		const reading = await scriptResult("return await tools.schedule_list();");
+	it("lets a script discover and read schedules, but not save, delete or run one", async () => {
+		const reading = await scriptResult('return { namespace: await api("schedules"), schedules: await tools.schedule_list() };');
 		expect(reading.isError).toBe(false);
+		expect(reading.output).toContain("schedule_list");
+		for (const name of ["schedule_save", "schedule_delete", "schedule_run"]) expect(reading.output).not.toContain(`tools.${name}(`);
 
 		const saving = await scriptResult(
 			'return await tools.schedule_save({ id: "s1", title: "t", brief: "b", spec: { kind: "interval", minutes: 60 }, onReport: "record" });',
@@ -335,7 +337,7 @@ describe("the coordinator's tool cap applies to codemode as a whole", () => {
 		expect(text).toContain("worker_spawn");
 	}, 20_000);
 
-	it("never caps a worker's codemode call", async () => {
+	it("never caps a worker's codemode call and exposes the worker's own tool discovery", async () => {
 		const capMs = 150;
 		const workerSleepMs = 600;
 		const test = await setup({ toolCallCapMs: capMs });
@@ -346,14 +348,17 @@ describe("the coordinator's tool cap applies to codemode as a whole", () => {
 
 		const script: FauxResponseFactory = (request) => {
 			const { role, text } = lastMessage(request);
-			if (role === "toolResult") return fauxAssistantMessage("marker done");
+			if (role === "toolResult") return fauxAssistantMessage(text.includes("worker discovery verified") ? "marker done" : "Coordinator tool returned.");
 			if (text.includes("run a slow worker")) {
 				return fauxAssistantMessage([fauxToolCall("worker_spawn", { id: "runner", task: "sleep slowly, then answer" })], {
 					stopReason: "toolUse",
 				});
 			}
 			if (text.includes("sleep slowly")) {
-				const code = `await tools.bash({ command: "sleep ${workerSleepMs / 1000} && echo slept" }); return "slept";`;
+				const code = `await tools.bash({ command: "sleep ${workerSleepMs / 1000} && echo slept" });
+const discovery = await api("artifacts");
+if (!discovery.includes("artifact_save")) throw new Error(discovery);
+return "worker discovery verified";`;
 				return fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" });
 			}
 			if (text.includes("reported]")) return fauxAssistantMessage("Report reviewed.");
@@ -376,7 +381,7 @@ describe("the coordinator's tool cap applies to codemode as a whole", () => {
 });
 
 describe("the codemode prompt section", () => {
-	it("lists the tools a script can call, grouped by namespace, byte-identical across turns", async () => {
+	it("advertises compact namespace discovery, byte-identical across turns", async () => {
 		const test = await setup();
 		const client = await connect(test.server);
 		await greet(client);
@@ -393,9 +398,9 @@ describe("the codemode prompt section", () => {
 
 		await client.request({ type: "conversation.submit", projectId, requestId: "t1", content: "First turn." });
 		await until(() => prompts.length === 1);
-		expect(prompts[0]).toContain("worker_list");
-		expect(prompts[0]).toContain("memory_search");
-		expect(prompts[0]).toContain("schedule_list");
+		expect(prompts[0]).toContain('api("<namespace>")');
+		for (const namespace of ["workers", "schedules", "memory"]) expect(prompts[0]).toContain(`- ${namespace}:`);
+		expect(prompts[0]).not.toContain("schedule_list");
 
 		await client.request({ type: "conversation.submit", projectId, requestId: "t2", content: "Second turn." });
 		await until(() => prompts.length === 2);

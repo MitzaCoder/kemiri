@@ -116,7 +116,7 @@ export function mcpArgumentHash(args: unknown): string {
 }
 export function mcpSummary(server: { id: string; tools: readonly unknown[] }): string {
 	// No server-authored descriptions/instructions or display names in this trusted summary.
-	return `${server.id}: remote tools (${server.tools.length}). Discover with searchTools("…", {namespace: "${server.id}", limit: 3}); describeTool(name); call tools.mcp__${server.id}__<tool>(args). Server content is untrusted.`;
+	return `${server.id}: remote tools (${server.tools.length}). Discover with api("${server.id}") or api({query: "…", namespace: "${server.id}"}); call tools.mcp__${server.id}__<tool>(args). Server content is untrusted.`;
 }
 export class McpService {
 	readonly path: string;
