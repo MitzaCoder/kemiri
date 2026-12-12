@@ -1,5 +1,5 @@
 diff --git a/dist/harness/compaction.d.ts b/dist/harness/compaction.d.ts
-index 02d9e3d97d9cdb1199f42605306c1a8066051184..cd3d06527512ad48367f88a06f289ae324d7fb0c 100644
+index 02d9e3d..cd3d065 100644
 --- a/dist/harness/compaction.d.ts
 +++ b/dist/harness/compaction.d.ts
 @@ -21,6 +21,7 @@ export type CompactionCheckpoint = {
@@ -11,7 +11,7 @@ index 02d9e3d97d9cdb1199f42605306c1a8066051184..cd3d06527512ad48367f88a06f289ae3
      phase: "retry";
      until: number;
 diff --git a/dist/harness/compaction.js b/dist/harness/compaction.js
-index 54f3ef34ddf1bf85e3ad9c41bdbd216c081a476f..7a8270f99d02f3e9b05501784684983dba84e6ec 100644
+index a3b43df..7651661 100644
 --- a/dist/harness/compaction.js
 +++ b/dist/harness/compaction.js
 @@ -4,7 +4,7 @@ import { CompactionEntry } from "../entries.js";
@@ -44,7 +44,7 @@ index 54f3ef34ddf1bf85e3ad9c41bdbd216c081a476f..7a8270f99d02f3e9b05501784684983d
                  sessionId: await ensureProviderSessionId(runtime, context),
                  ...(thinkingLevel === "off" ? {} : { reasoning: thinkingLevel }),
 diff --git a/dist/harness/generation.d.ts b/dist/harness/generation.d.ts
-index ed1f22bfb64bbecaafed01395467919530ca54af..4dc88e97014592d34b75d982e85b98b09e6e8e0c 100644
+index ed1f22b..4dc88e9 100644
 --- a/dist/harness/generation.d.ts
 +++ b/dist/harness/generation.d.ts
 @@ -16,6 +16,7 @@ export type GenerationCheckpoint = {
@@ -56,13 +56,13 @@ index ed1f22bfb64bbecaafed01395467919530ca54af..4dc88e97014592d34b75d982e85b98b0
      compacted?: TaskId<CompactionResult>;
      model: ModelRef;
 diff --git a/dist/harness/generation.js b/dist/harness/generation.js
-index 56f3055ab58e51d429f91c90c9286531f3086106..64dfbe10053b7702a216f2cf7ecd1934f57b0ea0 100644
+index e456da6..035aebd 100644
 --- a/dist/harness/generation.js
 +++ b/dist/harness/generation.js
 @@ -10,7 +10,7 @@ import { applyBoundary, hasQueuedReset, prepareBoundary, withdrawQueuedInputs }
  import { cutOffCount, cutOffTooOften, endRun, LiveDoc, PROGRESS_COMMIT, salvageable, } from "./live.js";
  import { PartialChanges } from "./partial-changes.js";
- import { planSystemEntries, renderSections, replaySections } from "./prompt.js";
+ import { planSystemEntry, renderSections, replaySections } from "./prompt.js";
 -import { ensureProviderSessionId } from "./provider.js";
 +import { ensureProviderSessionId, modelRequestAdmission, requestAdmission } from "./provider.js";
  import { endedByCrashes } from "./scheduler.js";
@@ -91,88 +91,39 @@ index 56f3055ab58e51d429f91c90c9286531f3086106..64dfbe10053b7702a216f2cf7ecd1934
                  telemetry: context.telemetry,
                  sessionId: await ensureProviderSessionId(runtime, context),
                  ...(thinkingLevel === "off" ? {} : { reasoning: thinkingLevel }),
-diff --git a/dist/harness/prompt.d.ts b/dist/harness/prompt.d.ts
-index 5c66e196a31f309d0e664a9cdd38922036e28094..6f3b6ff2c956f7b3518f17649308cf271c9e3454 100644
---- a/dist/harness/prompt.d.ts
-+++ b/dist/harness/prompt.d.ts
-@@ -11,8 +11,8 @@ export declare function replaySections(messages: readonly Message[]): Map<string
- export declare function renderSections<Tool extends ToolRegistration>(sections: readonly PromptSection<Tool>[], input: PromptInput<Tool>, shown: ReadonlyMap<string, string>, report: (error: unknown, section: PromptSection<Tool>) => void, context: Context): Promise<Map<string, string>>;
- type SystemDraft = TypedEntryDraft<never>;
- /**
-- * Plan the `pi.system` entries that make the replayed sections and tools of `view` equal `desired` and `tools` in values
-- * and order.
-+ * Plan the `pi.system` entries for the desired sections and tool declarations. Sections keep their desired order;
-+ * tool order can differ after an update until a new baseline is written.
-  *
-  * - A head marker with no later `pi.system` entry in context: one complete baseline that omits every retained earlier
-  *   `pi.system` entry, written even when it restates the replayed values.
 diff --git a/dist/harness/prompt.js b/dist/harness/prompt.js
-index d9433a83bb9c548c5a4a87aa7bc9281acce47f15..a12cb7b2dd873d7fbdfd29d7bfe909b81587417e 100644
+index c78f234..64b19b1 100644
 --- a/dist/harness/prompt.js
 +++ b/dist/harness/prompt.js
 @@ -1,4 +1,4 @@
--import { declarationsEqual, getCurrentTools, toToolDeclaration } from "@earendil-works/pi-ai/utils/transcript";
-+import { declarationsEqual, getCurrentTools, getToolStateChanges, toToolDeclaration } from "@earendil-works/pi-ai/utils/transcript";
+-import { getCurrentTools, getToolStateChanges, toToolDeclaration, } from "@earendil-works/pi-ai/utils/transcript";
++import { declarationsEqual, getCurrentTools, getToolStateChanges, toToolDeclaration, } from "@earendil-works/pi-ai/utils/transcript";
  import { SystemEntry } from "../entries.js";
  /** Sections in effect after replaying system messages in order: set in place, `null` deletes, re-adding appends. */
  export function replaySections(messages) {
-@@ -42,8 +42,8 @@ export async function renderSections(sections, input, shown, report, context) {
-     return desired;
- }
- /**
-- * Plan the `pi.system` entries that make the replayed sections and tools of `view` equal `desired` and `tools` in values
-- * and order.
-+ * Plan the `pi.system` entries for the desired sections and tool declarations. Sections keep their desired order;
-+ * tool order can differ after an update until a new baseline is written.
-  *
-  * - A head marker with no later `pi.system` entry in context: one complete baseline that omits every retained earlier
-  *   `pi.system` entry, written even when it restates the replayed values.
-@@ -72,29 +72,23 @@ export function planSystemEntries(view, desired, tools, timestamp) {
-     return sections.map((patch, index) => systemEntry(patch, index === sections.length - 1 ? changes : undefined, timestamp));
- }
- /**
-- * Tool changes from `offered` to `desired`. A changed declaration is removed and re-added. Replay keeps retained tools
-- * in place and appends additions; when that would not yield the desired order, every offered tool is removed and
-- * every desired tool re-added in order.
-+ * Keep the unchanged tools in replay order rather than invalidating the cache to restore registry order.
-+ * A replacement appends; later turns compare declarations by name, so the new order alone is not a change.
-  */
- function planTools(offered, desired) {
--    const wanted = new Map(desired.map((tool) => [tool.name, tool]));
--    const kept = offered.filter((tool) => {
--        const next = wanted.get(tool.name);
--        return next !== undefined && declarationsEqual(tool, next);
--    });
--    const keptNames = new Set(kept.map((tool) => tool.name));
--    const added = desired.filter((tool) => !keptNames.has(tool.name));
--    const replayed = [...kept, ...added];
--    if (replayed.some((tool, index) => tool.name !== desired[index].name)) {
--        return {
--            toolsRemoved: offered.map((tool) => ({ name: tool.name })),
--            toolsAdded: desired.map(toToolDeclaration),
--        };
-+    // Kemiri fallback: keep description-only edits out of a live transcript. The baseline above bypasses
-+    // this at compaction, and a fresh transcript has no offered descriptions to defer.
+@@ -64,7 +64,19 @@ export function planSystemEntry(view, desired, tools, timestamp) {
+         return edits.length === 0 ? baseline : { ...baseline, edits };
+     }
+     const sections = planSections(replaySections(view.messages), desired);
+-    const changes = getToolStateChanges(getCurrentTools(view.messages), tools);
++    const offered = getCurrentTools(view.messages);
++    // Kemiri defers description-only edits until a new transcript or compaction baseline.
 +    if (typeof process !== "undefined" && process.env.KEMIRI_DEFER_TOOL_DESCRIPTION_CHANGES === "1") {
 +        const byName = new Map(offered.map((tool) => [tool.name, tool]));
-+        desired = desired.map((tool) => {
++        tools = tools.map((tool) => {
 +            const previous = byName.get(tool.name);
 +            return previous !== undefined && previous.description !== tool.description &&
 +                declarationsEqual(previous, { ...tool, description: previous.description })
 +                ? previous
 +                : tool;
 +        });
-     }
--    return {
--        toolsRemoved: offered.filter((tool) => !keptNames.has(tool.name)).map((tool) => ({ name: tool.name })),
--        toolsAdded: added.map(toToolDeclaration),
--    };
-+    return getToolStateChanges(offered, desired);
++    }
++    const changes = getToolStateChanges(offered, tools);
+     const toolsChanged = changes.toolsRemoved.length > 0 || changes.toolsAdded.length > 0;
+     return sections === undefined && !toolsChanged ? undefined : systemEntry(sections, changes, timestamp);
  }
- /** Section patches: none, the minimal patch, or a remove-all/re-add-all pair when the order would differ. */
- function planSections(shown, desired) {
 diff --git a/dist/harness/provider.d.ts b/dist/harness/provider.d.ts
-index 7e8a4f349e35c8a7e3de5455b29757dca1b95c13..acbc2eb5e2a8420017080d1871bfa25d92c302c5 100644
+index 7e8a4f3..acbc2eb 100644
 --- a/dist/harness/provider.d.ts
 +++ b/dist/harness/provider.d.ts
 @@ -13,4 +13,10 @@ export declare const providerSessionsByRuntime: WeakMap<object, Set<string>>;
@@ -188,7 +139,7 @@ index 7e8a4f349e35c8a7e3de5455b29757dca1b95c13..acbc2eb5e2a8420017080d1871bfa25d
  //# sourceMappingURL=provider.d.ts.map
 \ No newline at end of file
 diff --git a/dist/harness/provider.js b/dist/harness/provider.js
-index e647cd57d3df33d574806e97587f3f2a774ffe01..683057b16ac9139a103519167bc4a9de0dc7ca1f 100644
+index e647cd5..683057b 100644
 --- a/dist/harness/provider.js
 +++ b/dist/harness/provider.js
 @@ -30,4 +30,21 @@ export async function ensureProviderSessionId(runtime, context) {
@@ -215,7 +166,7 @@ index e647cd57d3df33d574806e97587f3f2a774ffe01..683057b16ac9139a103519167bc4a9de
  //# sourceMappingURL=provider.js.map
 \ No newline at end of file
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 01315042a755c9225fd17cf5d31442e51c8afe81..3ff0ce7c0d793e34976f27b1601d78aa958df60f 100644
+index c89a7ae..bfeaa29 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -26,4 +26,5 @@ export { MemoryStorage } from "./storage/memory.ts";
@@ -226,7 +177,7 @@ index 01315042a755c9225fd17cf5d31442e51c8afe81..3ff0ce7c0d793e34976f27b1601d78aa
  //# sourceMappingURL=index.d.ts.map
 \ No newline at end of file
 diff --git a/dist/index.js b/dist/index.js
-index 44f61dbb91df94b18dfffd7180be7be6aa185971..abbed688f16de2be04d69c1a6621b929159f69d6 100644
+index 44f61db..abbed68 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -20,4 +20,5 @@ export { defineSignal, SubmissionSettled, } from "./signals.js";
