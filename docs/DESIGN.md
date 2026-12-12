@@ -1098,7 +1098,7 @@ first PDF use and remains embedded in Bun-compiled executables. Extraction walks
 at most 200 pages and inlines at most 100 KiB UTF-8, with page count, truncation
 notice and original tool path. Image-only, encrypted or malformed PDFs keep their
 original path without extracted text; no OCR, rendering or archive expansion.
-Installed pi-ai 1.8.0's `UserMessage.content` is text/image only and its
+Installed pi-ai 1.10.0's `UserMessage.content` is text/image only and its
 `MODEL_INPUT_MODALITIES` is `["text", "image"]`. Its Anthropic, OpenAI and Codex
 adapters expose no document/file content block. Therefore **no current model gets
 native PDFs**. Upstream would need document/file user-content types, catalog PDF
@@ -8016,7 +8016,11 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   $2/$0.10/$2.50/$10 for Sol. Above 272K input tokens, input/cache rates double and output is 1.5×,
   matching OpenAI's [pricing](https://developers.openai.com/api/docs/pricing) (30-minute cache writes).
   Both pickers get low/medium/high/xhigh/max from the server. Kemiri still hides Codex's duplicate
-  Minimal → Low alias. The Anthropic user-agent override still matches pi-ai's Claude Code identity, 2.1.322.
+  Minimal → Low alias. [Pi 1.10.0](https://github.com/earendil-works/pi/releases/tag/v1.10.0) adds GPT-6.3 Astra
+  for OpenAI and OpenAI Codex. Both clients can pick it explicitly for chat or workers with those same five efforts;
+  Off and Minimal are not offered. The upstream GPT-6.3 context and prices are unchanged, as are the project's
+  defaults. No persistent reasoning or new input media is enabled. Google AI Ultra is not registered.
+  The Anthropic user-agent override still matches pi-ai's Claude Code identity, 2.1.322.
 
   Native Fable 5.2 supplies $8/$40 input/output, $0.20 cache reads, $10 short writes ($16 long writes),
   1M context and 128K output. Managed effort suppresses temperature without a local compat override.
@@ -8043,8 +8047,10 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   and archived ones; any runtime opening a project shares that job. A low-space refusal logs and sends a disk warning.
   Read-only transcript and artifact readers also pass through the same guard if they reach a legacy store before
   maintenance; startup request-log read-back waits for maintenance. Raw worker-history lookups use plain text.
-  Saved models missing from the new catalogue stay selected until replaced; chat disables sending and settings
-  identify the missing model. The server refuses new owner messages to a missing model before admission.
+  Saved models missing from the catalogue, including OpenCode Go's retired `hy3` and `hy4-preview`, keep their
+  IDs until explicitly replaced. Chat disables sending and settings identify the missing model. The server refuses
+  new owner messages to a missing model before admission and does not fall back from a saved explicit worker
+  override. Only later entries in the project's ordered worker list are intentional fallbacks.
   Copies stay until manually removed. Code rollback alone cannot read schema 3: drain work before upgrading and see
   [RELEASE.md](RELEASE.md) for the per-backend restore procedure.
   Pi-ai, pi-durable, pi-codemode, pi-mcp and chord now pin 1.10.0. SQLite remains at schema 3, but `pi.live` v4

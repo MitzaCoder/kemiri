@@ -82,6 +82,8 @@ internal fun CoordinatorSection(context: ProjectScreenContext, project: ProjectS
     SettingsSectionPage(ProjectSection.Coordinator) {
         if (project.coordinator.model == null && pendingModel == null) ToneBanner(BannerTone.Warning) {
             Text("This project has no Main chat model, so it cannot start a conversation. Choose one below.", style = MaterialTheme.typography.bodySmall)
+        } else if (modelValue.isNotEmpty() && catalog != null && info == null) ToneBanner(BannerTone.Warning) {
+            Text("Model no longer available: $modelValue. Choose another model below before sending.", style = MaterialTheme.typography.bodySmall)
         }
         SettingsGroup(title = "Model") {
             SettingsRow(
@@ -167,6 +169,7 @@ internal fun WorkersSection(context: ProjectScreenContext, project: ProjectSumma
             if (draft.isEmpty()) GroupNote("None yet. The coordinator then has to name a model when it delegates, or you pick one in the composer.")
             draft.forEachIndexed { index, model -> key(modelKey(model.provider, model.modelId)) {
                 val name = modelLabel(ModelRef(model.provider, model.modelId), models)
+                val unavailable = catalog?.models?.none { it.provider == model.provider && it.modelId == model.modelId } == true
                 GroupRow {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Box(Modifier.size(28.dp).background(Jarvis.colors.surface2, CircleShape), contentAlignment = Alignment.Center) {
@@ -175,6 +178,7 @@ internal fun WorkersSection(context: ProjectScreenContext, project: ProjectSumma
                         Column(Modifier.weight(1f)) {
                             Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(modelKey(model.provider, model.modelId), style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, color = Jarvis.colors.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (unavailable) Text("Model no longer available", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.warning)
                         }
                     }
                     Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {

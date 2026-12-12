@@ -19,7 +19,7 @@ const usage = (hour = false): Usage => ({
 });
 
 describe("pi model catalog", () => {
-	const gpt62Efforts: ThinkingLevel[] = ["low", "medium", "high", "xhigh", "max"];
+	const openAiEfforts: ThinkingLevel[] = ["low", "medium", "high", "xhigh", "max"];
 	for (const [factory, contextWindows] of [
 		[openaiProvider, [1_050_000, 1_050_000]],
 		[openaiCodexProvider, [272_000, 500_000]],
@@ -41,7 +41,7 @@ describe("pi model catalog", () => {
 				expect(model as Model<Api>).toEqual({ ...native, contextWindow, thinkingLevelMap: { ...native.thinkingLevelMap, minimal: null } });
 				expect(model).toMatchObject({ reasoning: true, input: ["text", "image"], cost, maxTokens: 128_000 });
 				expect(models.getAllModels(provider.id).filter(entry => entry.id === modelId)).toEqual([model]);
-				expect(catalog.models.find(entry => entry.provider === provider.id && entry.modelId === modelId)).toMatchObject({ contextWindow, maxTokens: 128_000, thinkingLevels: gpt62Efforts });
+				expect(catalog.models.find(entry => entry.provider === provider.id && entry.modelId === modelId)).toMatchObject({ contextWindow, maxTokens: 128_000, thinkingLevels: openAiEfforts });
 				const atThreshold = { ...usage(), input: 272_000, cacheRead: 0, cacheWrite: 0, totalTokens: 1_272_000 };
 				expect(calculateCost(model, atThreshold).output).toBe(cost.output);
 				expect(calculateCost(model, { ...atThreshold, input: 272_001 }).output).toBe(cost.output * 1.5);
@@ -95,7 +95,17 @@ describe("pi model catalog", () => {
 		expect(native.compat?.allowedFallbackModels).toEqual([expect.objectContaining({ model: "claude-opus-5" })]);
 	});
 
-	it("returns the model through models.list on a throwaway WebSocket server", async () => {
+	it("uses native GPT-6.3 Astra on both OpenAI providers and filters unsupported efforts", () => {
+		const models = createHarnessModels({ credentials: credentials() });
+		for (const provider of [openaiProvider(), openaiCodexProvider()]) {
+			const native = provider.getModels().find(model => model.id === "gpt-6.3-astra")!;
+			const astra = findModel(models, { provider: provider.id, modelId: native.id }) as Model<Api>;
+			expect(astra).toEqual({ ...native, thinkingLevelMap: { ...native.thinkingLevelMap, off: null, minimal: null } });
+			expect(models.getAllModels(provider.id).filter(model => model.id === native.id)).toEqual([astra]);
+		}
+	});
+
+	it("lists Astra and accepts an explicit choice for main chat and workers on both providers", async () => {
 		const setup = await createSetup({ configureModels: (models) => {
 			for (const provider of createHarnessModels({ credentials: credentials() }).getProviders()) models.setProvider(provider);
 		} });
@@ -105,15 +115,51 @@ describe("pi model catalog", () => {
 			const catalog = await client.request({ type: "models.list" });
 			if (catalog.type !== "models.list") throw new Error(`Unexpected ${catalog.type}`);
 			expect(catalog.models.find((model) => model.modelId === ref.modelId)).toMatchObject({ ...ref, name: "Claude Fable 5.2", contextWindow: 1_000_000, maxTokens: 128_000 });
+			const added = await client.request({ type: "projects.add", path: setup.projectDir });
+			if (added.type !== "projects.add") throw new Error(JSON.stringify(added));
+			const projectId = added.project.id;
 			for (const provider of ["openai", "openai-codex"]) {
-				for (const modelId of ["gpt-6.2-astra", "gpt-6.2-sol"]) {
-					expect(catalog.models.find(model => model.provider === provider && model.modelId === modelId)).toMatchObject({ thinkingLevels: gpt62Efforts, maxTokens: 128_000 });
+				for (const modelId of ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"]) {
+					expect(catalog.models.find(model => model.provider === provider && model.modelId === modelId)).toMatchObject({ thinkingLevels: openAiEfforts, maxTokens: 128_000 });
 				}
+				const astra = { provider, modelId: "gpt-6.3-astra" };
+				const selected = catalog.models.find(model => model.provider === astra.provider && model.modelId === astra.modelId);
+				expect(selected).toMatchObject({ name: "GPT-6.3 Astra", input: ["text", "image"] });
+				expect(selected?.workerOnly).toBeUndefined();
+				const configured = await client.request({ type: "projects.configure", projectId, coordinatorModel: astra,
+					coordinatorThinkingLevel: "max", workerModels: [{ ...astra, thinkingLevel: "high" }] });
+				expect(configured).toMatchObject({ type: "projects.configure", project: {
+					coordinator: { model: astra, thinkingLevel: "max" }, workerModels: [{ ...astra, thinkingLevel: "high" }],
+				} });
 			}
 		} finally {
 			client.close();
 			await setup.cleanup();
 		}
+	});
+
+	it("preserves saved OpenCode Go choices after hy3 and hy4-preview disappear", async () => {
+		const setup = await createSetup({ terminals: false, configureModels: models => {
+			models.setProvider(createHarnessModels({ credentials: credentials() }).getProviders().find(provider => provider.id === "opencode-go")!);
+		} });
+		const model = { provider: "opencode-go", modelId: "hy3" };
+		const workerModel = { provider: "opencode-go", modelId: "hy4-preview" };
+		const project = await setup.server.manager.store.add(setup.projectDir);
+		await setup.server.manager.store.update(project.id, { coordinatorModel: model, workerModels: [workerModel] });
+		const server = await setup.restart();
+		const client = await TestClient.open(server);
+		try {
+			await client.hello();
+			const catalog = await client.request({ type: "models.list" });
+			if (catalog.type !== "models.list") throw new Error(JSON.stringify(catalog));
+			expect(catalog.models.some(entry => entry.provider === "opencode-go" && [model.modelId, workerModel.modelId].includes(entry.modelId))).toBe(false);
+			const listed = await client.request({ type: "projects.list" });
+			expect(listed).toMatchObject({ type: "projects.list", projects: [{ id: project.id, coordinator: { model }, workerModels: [workerModel] }] });
+			expect(await client.request({ type: "conversation.submit", projectId: project.id, requestId: "retired-model", content: "Do not send" })).toMatchObject({
+				type: "error", error: { code: "unknown_model", message: "Model no longer available: opencode-go/hy3. Choose another model before sending." },
+			});
+			expect(setup.faux.state.callCount).toBe(0);
+		} finally { client.close(); }
 	});
 
 	it("builds adaptive, prefix-safe requests without sending any network request", async () => {

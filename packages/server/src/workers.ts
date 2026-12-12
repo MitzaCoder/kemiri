@@ -641,6 +641,7 @@ export const DELEGATED_THINKING_DESCRIPTION = "Leave out to use the chosen worke
 /**
  * Use the model named by the coordinator or schedule, else the thread's worker pick, else the first available
  * project worker model. A named thinking level wins; otherwise use the level stored for the chosen model.
+ * A saved explicit choice must still be offered; only the project's ordered list permits fallback.
  * A server without `worker-picker-project-default` still honors the legacy project composer override.
  */
 export function resolveWorkerModel(options: {
@@ -675,12 +676,14 @@ export function resolveWorkerModel(options: {
 	}
 
 	const fromThread = options.threadWorkerModel;
-	if (fromThread !== undefined && available(fromThread)) {
+	if (fromThread !== undefined) {
+		if (!available(fromThread)) return { ok: false, message: `Worker model no longer available: ${fromThread.provider}/${fromThread.modelId}. Choose another model.` };
 		return { ok: true, value: { model: normalized(fromThread), thinkingLevel: options.explicitThinkingLevel ?? (highAntigravity(fromThread) ? "high" : fromThread.thinkingLevel) ?? null } };
 	}
 
 	const fromUser = options.legacyDefaults?.model;
-	if (fromUser != null && available(fromUser)) {
+	if (fromUser != null) {
+		if (!available(fromUser)) return { ok: false, message: `Worker model no longer available: ${fromUser.provider}/${fromUser.modelId}. Choose another model.` };
 		return { ok: true, value: resolve(fromUser) };
 	}
 

@@ -330,15 +330,23 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     @Composable fun ColumnScope.ChatContents(typing: Boolean = false) {
         val activeThread = threads.find { it.id == context.route.threadId }
         val activeWorker = workers.find { it.id == context.route.workerId && sameThread(it.threadId,context.route.threadId) }
+        val catalog by context.backend.modelCatalog.collectAsStateWithLifecycle()
         val models by context.backend.models.collectAsStateWithLifecycle()
         val thread = !sameThread(context.route.threadId,null)
         val project = projects.firstOrNull { it.id == context.route.projectId }
+        val chatModel = if (thread) activeThread?.model else project?.coordinator?.model
+        val unavailableModel = chatModel?.takeIf { choice ->
+            catalog?.models?.none { it.provider == choice.provider && it.modelId == choice.modelId } == true
+        }
         val chatAllowed = canChat(project,thread) && coordinator?.archived != true
         val ready = connection.status == ConnectionStatus.Ready
         /** The banners: the missing model, the transcript's state, a worker gone or failed, errors (web order). */
         @Composable fun ChatBanners() = Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if(context.route.workerId == null && !thread && project != null && project.coordinator.model == null && connection.supports("models"))
                 NoCoordinatorBanner { context.navigate(Destination.ProjectSettings(context.route, io.github.mitzacoder.kemiri.features.settings.ProjectSection.Coordinator)) }
+            if (context.route.workerId == null && unavailableModel != null) ToneBanner(BannerTone.Warning) {
+                Text("Model no longer available: ${unavailableModel.modelId}. Choose another model before sending.", style = MaterialTheme.typography.bodySmall)
+            }
             transcriptBanner(state.status,state.error,worker = context.route.workerId != null)?.let { text ->
                 ToneBanner(BannerTone.Warning) { Text(text,style = MaterialTheme.typography.bodySmall) }
             }
@@ -516,7 +524,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 attachLabel = if (connection.supports("chat-files-v1")) "Attach files" else "Attach images",
                 onAttach = if (connection.supports("chat-files-v1")) ({ filePicker.launch(arrayOf("*/*")) }) else intake.pick,
                 sendLabel = if(submitting) "Sending" else if(pending != null) "Retry" else if(busy) "Steer" else "Send",
-                sendEnabled = (connection.supports("code-chips") || codeAnchors.isEmpty()) && (code?.taskId == null || attachedCodeTask || pendingSaved != null) && hasMessageContent && !submitting && !attaching && !chatDraft.imageLoading && retryMatches && ready && chatAllowed,
+                sendEnabled = (connection.supports("code-chips") || codeAnchors.isEmpty()) && (code?.taskId == null || attachedCodeTask || pendingSaved != null) && hasMessageContent && !submitting && !attaching && !chatDraft.imageLoading && retryMatches && ready && chatAllowed && unavailableModel == null,
                 showSend = showChatSend(busy, hasMessageContent, submitting || pending != null),
                 onStop = if (busy) ({ scope.launch {
                     try { context.backend.client.request(ConversationAbortRequest(projectId = context.route.projectId, threadId = context.route.threadId)) }

@@ -8,6 +8,12 @@ Past release notes under `releases/` remain historical records.
 
 ## Notes for the next release
 
+**Choose GPT-6.3 Astra.** Open the model picker in main chat, or choose it for
+workers, with OpenAI or OpenAI Codex. Its thinking choices are Low, Medium,
+High, Xhigh and Max. Existing model defaults stay as they are. OpenCode Go
+no longer offers `hy3` or `hy4-preview`. Saved choices are marked unavailable
+so they can be replaced deliberately.
+
 Pi 1.10.0 changes the saved format for active tools and retry waits without
 changing the SQLite schema number. Update when work is idle. Kemiri makes a
 rollback copy before first writing each existing project store, including

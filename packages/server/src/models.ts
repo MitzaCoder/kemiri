@@ -53,19 +53,22 @@ export function createHarnessModels(options: { credentials: CredentialStore; off
 		getAllModels: () => (anthropic.getAllModels?.() ?? anthropic.getModels()).map(model =>
 			model.type === undefined || model.type === "chat" ? anthropicChatModel(model) : model),
 	});
-	models.setProvider(withGpt62CatalogPolicy(openaiProvider()));
-	models.setProvider(withGpt62CatalogPolicy(openaiCodexProvider()));
+	models.setProvider(withOpenAiCatalogPolicy(openaiProvider()));
+	models.setProvider(withOpenAiCatalogPolicy(openaiCodexProvider()));
 	if (options.officialAgent) models.setProvider(options.officialAgent);
 	return models;
 }
 
 /** Keep the existing Kemiri limits and choices while using the native prices and request capabilities. */
-function withGpt62CatalogPolicy(provider: Provider): Provider {
+function withOpenAiCatalogPolicy(provider: Provider): Provider {
 	const applyPolicy = (model: Model<Api>): Model<Api> => {
+		if (model.id === "gpt-6.3-astra") {
+			// Both pickers offer Low through Max; Codex aliases Minimal to Low upstream.
+			return { ...model, thinkingLevelMap: { ...model.thinkingLevelMap, off: null, minimal: null } };
+		}
 		if (model.id !== "gpt-6.2-astra" && model.id !== "gpt-6.2-sol") return model;
-		// pi caps the direct API at the short pricing tier; Kemiri deliberately offers the full API context.
+		// Keep the full direct API context already offered for GPT-6.2.
 		if (provider.id === "openai") return { ...model, contextWindow: 1_050_000 };
-		// Codex aliases minimal to low; do not offer a duplicate effort in the picker.
 		return { ...model, thinkingLevelMap: { ...model.thinkingLevelMap, minimal: null } };
 	};
 	return {

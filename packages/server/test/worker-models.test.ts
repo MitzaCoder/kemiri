@@ -88,7 +88,8 @@ describe("resolveWorkerModel", () => {
 		const projectModels: WorkerModel[] = [{ ...FAUX, thinkingLevel: "high" }];
 		const threadWorkerModel = { ...OTHER, thinkingLevel: null };
 		expect(resolve({ projectModels, threadWorkerModel })).toEqual({ ok: true, value: { model: OTHER, thinkingLevel: null } });
-		expect(resolve({ projectModels, threadWorkerModel: { ...UNKNOWN, thinkingLevel: "low" } })).toEqual({ ok: true, value: { model: FAUX, thinkingLevel: "high" } });
+		expect(resolve({ projectModels, threadWorkerModel: { ...UNKNOWN, thinkingLevel: "low" } })).toEqual({ ok: false, message: "Worker model no longer available: nope/nope-1. Choose another model." });
+		expect(resolve({ projectModels, defaults: { model: UNKNOWN, thinkingLevel: null } })).toEqual({ ok: false, message: "Worker model no longer available: nope/nope-1. Choose another model." });
 		expect(resolve({ projectModels, threadWorkerModel, explicit: FAUX })).toEqual({ ok: true, value: { model: FAUX, thinkingLevel: "high" } });
 	});
 
