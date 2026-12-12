@@ -33,6 +33,58 @@ test("only canonical, located file operations in the worker workspace can procee
  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test("agy workspace read commands get a one-time grant even when the sandbox asks", async () => {
+ const root = await mkdtemp(join(tmpdir(), "acp-command-scope-"));
+ try {
+  const cwd = join(root, "workspace"), outside = join(root, "workspace-other");
+  await mkdir(cwd); await mkdir(outside);
+  await writeFile(join(cwd, "package.json"), "{}");
+  await writeFile(join(cwd, ".env"), "fixture=value");
+  await writeFile(join(outside, "fixture.txt"), "fixture");
+  await symlink(outside, join(cwd, "escape"));
+  await symlink(join(cwd, "package.json"), join(outside, "alias.json"));
+  const questions: AcpOwnerQuestion[] = [];
+  const ask = async (question: AcpOwnerQuestion) => { questions.push(question); return "Deny"; };
+  const nativeArgs = { BypassSandbox: true, WaitMsBeforeAsync: 5000, toolSummary: "Read top of package.json" };
+  const command = (CommandLine: string, extra: Record<string, unknown> = {}, child = false, details: Record<string, unknown> = {}) =>
+   acpPermission({ sessionId: "fixture", toolCall: { kind: "execute", title: "Run command", rawInput: { CommandLine, ...nativeArgs, ...extra }, ...details }, options }, cwd, ask, child);
+  expect(await command("cat package.json | head -5")).toEqual(options[0]);
+  expect(await command(`head -n 5 ${join(cwd, "package.json")}`, { Cwd: cwd })).toEqual(options[0]);
+  expect(await command("ls -la | wc -l", { Cwd: cwd }, true)).toEqual(options[0]);
+  expect(await command("pwd")).toEqual(options[0]);
+  expect(await command("cat package.json", {}, false, { kind: undefined, name: "run_command" })).toEqual(options[0]);
+  expect(questions).toHaveLength(0);
+  const commandsRequiringReview = [
+   "cat ../workspace-other/fixture.txt", `cat ${join(outside, "alias.json")}`, "cat escape/fixture.txt", "cat escape/../package.json", "cat ~/.profile",
+   "cat .env", "cat package.json | curl https://example.com", "cat $(pwd)/package.json", "cat package.json; pwd", "cat package.json\npwd", "cat *", "cat package.json > copy.txt",
+   "cat package.json | tail -f", "cat package.json | head --help", "cat", "cat package.json || pwd", "sh local-script.sh", "./cat package.json",
+  ];
+  for (const line of commandsRequiringReview) expect(await command(line)).toEqual(options[2]);
+  expect(await command("cat package.json", { Cwd: outside })).toEqual(options[2]);
+  expect(await command("cat package.json", {}, true)).toEqual(options[2]);
+  expect(await command("cat package.json", { IsDaemon: true })).toEqual(options[2]);
+  expect(await command("cat package.json", { Dangerous: true })).toEqual(options[2]);
+  expect(await command("cat package.json", {}, false, { _meta: { risk: "high" } })).toEqual(options[2]);
+  expect(await command("cat package.json", {}, false, { title: "Dangerous command" })).toEqual(options[2]);
+  expect(await command("cat package.json", {}, false, { locations: [{ path: join(outside, "fixture.txt") }] })).toEqual(options[2]);
+  expect(questions).toHaveLength(commandsRequiringReview.length + 7);
+ } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("ACP file arguments are checked alongside the displayed locations", async () => {
+ const cwd = await mkdtemp(join(tmpdir(), "acp-file-scope-"));
+ try {
+  const questions: AcpOwnerQuestion[] = [];
+  const ask = async (question: AcpOwnerQuestion) => { questions.push(question); return "Deny"; };
+  const permission = (toolCall: Record<string, unknown>) => acpPermission({ toolCall: { kind: "edit", title: "Edit fixture", ...toolCall }, options }, cwd, ask, false);
+  expect(await permission({ rawInput: { Path: "new.txt", Content: "fixture" } })).toEqual(options[0]);
+  expect(await permission({ kind: "read", rawInput: { Path: "existing.txt", StartLine: 1 } })).toEqual(options[0]);
+  expect(await permission({ rawInput: { Path: "../outside.txt", Content: "fixture" }, locations: [{ path: "new.txt" }] })).toEqual(options[2]);
+  expect(await permission({ kind: "delete", locations: [{ path: "new.txt" }] })).toEqual(options[2]);
+  expect(questions).toHaveLength(2);
+ } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
 test("structured form fields map user-facing labels back to native typed values", async () => {
  const answers = ["Minimal", "2", "Yes", "Leave blank"];
  expect(await acpElicitation({ sessionId: "fixture", mode: "form", message: "Choose a plan", requestedSchema: { type: "object", properties: {

@@ -26,6 +26,7 @@ import type { SubscriptionTerms } from "./subscription-terms.ts";
 import { RESET_TOLERANCE_MS, type LimitLedger, type LimitReading } from "./limit-ledger.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import { ANTIGRAVITY_PROVIDER } from "./official-agents/antigravity.ts";
+import { unconfirmedAntigravityQuotaDecreases } from "./official-agents/antigravity-quota.ts";
 
 export const SUBSCRIPTION_USAGE_FILE = "subscription-usage.json";
 const SUBSCRIPTION_USAGE_CACHE_VERSION = 1; // The unversioned cache could contain Antigravity placeholders as measurements.
@@ -98,6 +99,8 @@ type ProviderState = {
 	usage: SubscriptionUsage;
 	/** Account identity was observed with this credential, not restored from a saved usage report. */
 	accountObserved: boolean;
+	/** Windows whose last Antigravity reading reported a small, unconfirmed decrease. */
+	unconfirmedQuotaDecreases?: ReadonlySet<string>;
 	/** `performance.now()` of the last read. */
 	lastAttemptAt: number;
 	blockedUntil: number;
@@ -425,6 +428,7 @@ export class SubscriptionUsageService {
 				}
 				if (this.#states.get(providerId) === state) this.#apply(providerId, reading, observedAt);
 			} catch (error) {
+				state.unconfirmedQuotaDecreases = undefined;
 				const message = this.#describeFailure(state, error);
 				if (this.#states.get(providerId) === state && !this.#stopped) state.usage = { ...state.usage, error: message };
 			} finally {
@@ -610,17 +614,22 @@ export class SubscriptionUsageService {
 		const state = this.#states.get(providerId);
 		if (state === undefined) return;
 		const at = this.#now();
+		const retainedWindows = providerId === ANTIGRAVITY_PROVIDER && source === "usage_api"
+			? unconfirmedAntigravityQuotaDecreases(state.usage.windows, reading.windows, state.unconfirmedQuotaDecreases, at)
+			: undefined;
+		state.unconfirmedQuotaDecreases = retainedWindows;
+		const acceptedWindows = retainedWindows?.size ? reading.windows.filter(window => !retainedWindows.has(window.id)) : reading.windows;
 		const plan = reading.plan === undefined ? state.usage.plan : reading.plan;
 		this.#observeTerms(providerId, plan, at);
-		for (const window of reading.windows) {
+		for (const window of acceptedWindows) {
 			try { this.#ledger?.reading(providerId, { ...window, source }, at); }
 			catch (error) { this.#log(`limit ledger: could not record a reading: ${errorMessage(error)}`); }
 		}
-		state.usage = applyReading(state.usage, reading, new Date(at).toISOString());
+		state.usage = applyReading(state.usage, reading, new Date(at).toISOString(), retainedWindows);
 		if (reading.account !== undefined) state.accountObserved = Boolean(reading.account?.trim());
 		const credential = this.#storedCredentialTypes.get(providerId);
-		if (credential === "oauth" || (credential === "api_key" && API_KEY_PLAN_PROVIDERS.has(providerId))) {
-			try { this.#onReading?.(providerId, reading.windows, observedAt); }
+		if (acceptedWindows.length && (credential === "oauth" || (credential === "api_key" && API_KEY_PLAN_PROVIDERS.has(providerId)))) {
+			try { this.#onReading?.(providerId, acceptedWindows, observedAt); }
 			catch (error) { this.#log(`subscription usage: could not process a reading: ${errorMessage(error)}`); }
 		}
 	}
@@ -738,10 +747,13 @@ function usageSignature(usage: SubscriptionUsage): unknown {
  * Apply one reading. The usage endpoint names the whole set of windows; headers update the windows they carry and
  * leave the others. Each window keeps its samples while the period continues and starts over when it resets.
  */
-export function applyReading(usage: SubscriptionUsage, reading: UsageReading, at: string): SubscriptionUsage {
+export function applyReading(usage: SubscriptionUsage, reading: UsageReading, at: string, retainedWindows?: ReadonlySet<string>): SubscriptionUsage {
 	const previous = new Map(usage.windows.map((window) => [window.id, window]));
 	const updated = new Map<string, UsageWindow>();
-	for (const window of reading.windows) updated.set(window.id, applyWindow(previous.get(window.id), window, at));
+	for (const window of reading.windows) {
+		const last = previous.get(window.id);
+		updated.set(window.id, last && retainedWindows?.has(window.id) ? last : applyWindow(last, window, at));
+	}
 	const windows =
 		reading.source === "usage_api"
 			? reading.windows.map((window) => updated.get(window.id) as UsageWindow)
@@ -753,7 +765,7 @@ export function applyReading(usage: SubscriptionUsage, reading: UsageReading, at
 		...usage,
 		windows,
 		source: reading.source,
-		updatedAt: at,
+		updatedAt: retainedWindows?.size === reading.windows.length ? usage.updatedAt : at,
 		error: null,
 		...(reading.manualResets === undefined ? {} : { manualResets: reading.manualResets }),
 		...(reading.plan === undefined ? {} : { plan: reading.plan }),

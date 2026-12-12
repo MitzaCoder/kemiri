@@ -10,6 +10,7 @@ import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go"
 import { opencodeProvider } from "@earendil-works/pi-ai/providers/opencode";
 import type { SubscriptionUsage } from "@kemiri/protocol";
 import { FileCredentialStore } from "../src/credentials.ts";
+import { parseAntigravityQuota } from "../src/official-agents/antigravity-quota.ts";
 import {
 	appendSample,
 	parseAnthropicRateLimitHeaders,
@@ -199,6 +200,39 @@ async function ledgerFixture() {
 	cleanups.push(async () => { db.close(); store.close(); await rm(dir, { recursive: true, force: true }); });
 	return { db, ledger: store.ledger };
 }
+
+it("holds an alternating agy quota snapshot out of history without blocking a real rolling decrease or reset", async () => {
+ let remaining = 0.989998; // 1.0002% used, already in the normal report shape.
+ let resetAt = new Date(T0 + 100 * HOUR).toISOString();
+ const recorded: (number | null)[] = [], observed: (number | null)[] = [];
+ const fixture = await setupService({
+  readAntigravityQuota: async () => parseAntigravityQuota({ status: "SUCCESS", num_turns: 0, command: { name: "usage", data: {
+   groups: [{ name: "Gemini Models", buckets: [{ id: "gemini-weekly", window: "weekly", remaining_fraction: remaining, reset_time: resetAt }] }],
+  } } }, T0),
+  ledger: { manualReset() {}, reading(provider, reading) { if (provider === "antigravity") recorded.push(reading.usedPercent); } },
+  onReading(provider, windows) { if (provider === "antigravity") observed.push(...windows.map(window => window.usedPercent)); },
+ });
+ fixture.models.setProvider(subscriptionProvider("antigravity", "unused", []));
+ await fixture.credentials.modify("antigravity", async () => ({ type: "oauth", access: "", refresh: "", expires: Number.MAX_SAFE_INTEGER }));
+ const read = async (fraction: number) => {
+  remaining = fraction;
+  fixture.advance(5 * 60_000);
+  return byProvider(await fixture.service.usage({ refresh: true }), "antigravity");
+ };
+ const first = await read(0.989998);
+ expect(first.windows[0]?.usedPercent).toBe(1.0002);
+ const lagging = 0.999857; // 0.0143% used, not 1.43%; both CLI replies report remaining fractions.
+ expect(await read(lagging)).toEqual(first);
+ expect((await read(0.989998)).windows[0]?.usedPercent).toBe(1.0002);
+ expect((await read(lagging)).windows[0]?.usedPercent).toBe(1.0002);
+ expect(recorded).toEqual([1.0002, 1.0002]);
+ expect(observed).toEqual(recorded);
+ expect((await read(lagging)).windows[0]?.usedPercent).toBe(0.0143);
+ expect((await read(0.96)).windows[0]?.usedPercent).toBe(4);
+ expect((await read(0.98)).windows[0]?.usedPercent).toBe(2); // A larger rolling release is not delayed.
+ resetAt = new Date(T0 + 150 * HOUR).toISOString();
+ expect((await read(0.983)).windows[0]).toMatchObject({ resetsAt: resetAt, usedPercent: 1.7, samples: [{ usedPercent: 1.7 }] });
+});
 
 describe("saved subscription resets (fake HTTP only)", () => {
 	it("caches reset discovery separately, discovers without a marker and refreshes after explicit spend", async () => {

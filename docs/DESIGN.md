@@ -2953,11 +2953,22 @@ prompt and calls task progress and artifact retention. The task-bound grant rema
 no shared-profile MCP config or eager override is needed for this tested path. A signed-in 1.5.29 model invocation
 has not been verified.
 
-**Native approval and questions (T615):** a located read, edit, delete or move inside the worker's canonical
-workspace may select `allow_once` automatically. The nearest existing ancestor is resolved for a new path; symlink
-escapes, commands, unknown or unlocated actions, and child-relative locations are not assumed to be in scope.
-Escalations use the existing board question surface with Approve once and Deny; never select a persistent allow.
-Only an owner answer can authorize the native request, and it is consumed before sending the response. Permission
+**Native approval and questions (T615, T617):** a file read or edit inside the worker's canonical workspace may
+select `allow_once` automatically. Check ACP file locations and any native `Path` argument. Resolve the nearest
+existing ancestor for a new path. Parent traversal, paths outside the workspace (including symlinks), sensitive
+paths and relative child file locations are not treated as in scope.
+
+For agy `run_command` requests, including `BypassSandbox: true`, the worker's ACP session and process use the
+same cwd. An explicit `Cwd` must match that folder, and a child command must provide it. The fallback handles
+only literal `pwd`, `ls`, `cat`, `head`, `tail` and `wc` forms with vetted options and plain pipes. Canonically
+check each operand; reading from a special file, running a script, evaluating dynamic shell syntax, redirecting,
+and using a network or unknown tool all require review. Agent risk markers and unrecognized fields also need
+review. See [agy's native tool arguments](https://antigravity.google/docs/hooks/) and the
+[ACP permission options](https://agentclientprotocol.com/protocol/tool-calls#permission-options).
+
+Escalations use the existing board question surface with Approve once and Deny. ACP does not offer a standard
+workspace-only session grant: the agent decides the scope and lifetime of `allow_always`, which Kemiri never selects.
+An escalated request requires an owner answer, which is consumed before sending the response. Permission
 requests do not go to the coordinator as a steer. Form-mode `elicitation/create` is advertised and presented through
 the same question surface, one question per flat field, with explicit decline and cancel choices. Labels map back to
 native typed values. Unsupported schemas, credential requests and URL mode are declined or rejected; multi-select
@@ -2969,7 +2980,7 @@ backend restart finds the same unanswered question and consumes its answer once;
 by earlier consent. On stop or normal turn completion, unanswered requests are withdrawn. During backend shutdown
 an open question survives the interrupted turn; the resumed agent must reissue the matching request.
 Workspace separation guards against accidental edits but a jj workspace by itself is not a security sandbox.
-Antigravity receives `--sandbox` and the documented [`toolPermission: "proceed-in-sandbox"`](https://antigravity.google/docs/cli/reference/) setting: the native sandbox admits scoped commands and asks when it cannot do so (including when the sandbox is unavailable). Never use `--dangerously-skip-permissions`. Escalation descriptions include reviewable arguments; oversized, unlocated or credential-like details are denied rather than silently truncated. Use a trusted executable and project.
+Antigravity keeps `--sandbox` and the documented [`toolPermission: "proceed-in-sandbox"`](https://antigravity.google/docs/cli/reference/) setting. The workspace is already mounted by the native sandbox, so the launch adds no directory or network grants. The profile uses Default mode rather than Auto, which can read outside the workspace and approve some sandbox bypasses. When agy still requests permission (including on a host without sandbox support), the check above is an approval rule, not OS isolation. Never use `--dangerously-skip-permissions`. Escalation descriptions include reviewable arguments; oversized, unlocated or credential-like details are denied rather than silently truncated. Use a trusted executable and project.
 The process gets an explicit PATH, locale, private temporary directory and tool-owned HOME, with only the selected
 credential added. Raw stderr is never logged; only a capped byte count is kept. Prompt content travels by stdio, not argv.
 
@@ -3050,9 +3061,15 @@ used for worker launch and sign-in now supplies the pinned command before the qu
 before profile removal. Request failures retain the last reading and show only a fixed diagnostic, not output
 from agy.
 
-Read the enabled, measured buckets in a successful zero-turn `usage` command report. Convert remaining fraction
-into used percent, keep the provider's bucket ID and shared model group, and use the reported UTC reset if it is
-in the future. The pinned CLI can return success before quota loads. A bare 100%-remaining bucket with a moving
+Read the enabled, measured buckets in a successful zero-turn `usage` command report. Convert the CLI's
+`remaining_fraction` into used percent once, keep the provider's bucket ID and shared model group, and use the
+reported UTC reset if it is in the future. ACP usage counters are tokens, not a second quota source.
+[An upstream report](https://github.com/google-antigravity/antigravity-cli/issues/2479) documents approximately
+one percentage point of scatter between quota replicas in the same reset window. Hold a decrease of at most
+one point for an unchanged future reset until another reading agrees that usage is lower. The held reading does
+not enter the graph, value ledger or limit warnings. Increases, larger decreases and changed resets apply at
+once so genuine rolling-window releases are not pinned to a high-water mark.
+The pinned CLI can return success before quota loads. A bare 100%-remaining bucket with a moving
 full-window reset carries neither a measured balance nor a schedule. Omit these buckets from partial reports;
 when none are measured, report usage unavailable rather than adding zero samples. The usage cache is versioned so
 unverified zero-without-reset windows saved by older backends are not presented as measurements after upgrading.

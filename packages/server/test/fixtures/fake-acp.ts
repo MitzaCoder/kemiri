@@ -171,6 +171,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id: "form", method: "elicitation/create", params: { sessionId: "fixture-child", mode: "form", message: "Which approach should the fixture use?", requestedSchema: { type: "object", properties: { approach: { type: "string", oneOf: [{ const: "small", title: "Small change" }, { const: "broad", title: "Broad change" }] } }, required: ["approach"] } } });
     break;
    }
+   if (input.includes("WORKSPACE_COMMAND_PERMISSION")) {
+    send({ id: "permission", method: "session/request_permission", params: { sessionId, toolCall: { toolCallId: "fixture-command", kind: "execute", title: "Run command", rawInput: { BypassSandbox: true, CommandLine: "cat package.json | head -5", WaitMsBeforeAsync: 5000, toolSummary: "Read top of package.json" } }, options: [{ optionId: "always", kind: "allow_always" }, { optionId: "once", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }] } });
+    break;
+   }
    if (input.includes("ASK_PERMISSION")) {
     send({ id: "permission", method: "session/request_permission", params: { sessionId, toolCall: { toolCallId: "fixture-external", kind: "edit", title: "Edit outside the fixture", locations: [{ path: "../external-example.txt" }] }, options: [{ optionId: "once", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }] } });
     break;

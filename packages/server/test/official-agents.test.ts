@@ -88,7 +88,7 @@ test("official-agent worker receives its brief in its isolated workspace and rep
 		expect(events).toContainEqual({ event: "session/new", cwd: worker.workspacePath, actualCwd: worker.workspacePath, mcpServers: ["kemiri"] });
 		expect(events).toContainEqual({ event: "initialize", version: 1, sanitized: true, hasKey: true, args: ["acp", "--gemini-dir", join(s.setup.dataDir, "official-agents", "antigravity", "profile"), "--app-data-dir", "antigravity-acp", "--sandbox"] });
 		expect(events).toContainEqual({ event: "model", model: AGY.modelId });
-		expect(JSON.parse(await readFile(join(s.setup.dataDir, "official-agents", "antigravity", "profile", "antigravity-acp", "settings.json"), "utf8"))).toMatchObject({ toolPermission: "proceed-in-sandbox" });
+		expect(JSON.parse(await readFile(join(s.setup.dataDir, "official-agents", "antigravity", "profile", "antigravity-acp", "settings.json"), "utf8"))).toMatchObject({ agentMode: "", toolPermission: "proceed-in-sandbox" });
 		const prompt = events.find(e => e.event === "prompt").text;
 		expect(prompt).toContain('You are the worker "official"');
 		expect(prompt).toContain("Your first board task is T1. If reassigned, use the board task named in the new brief.");
@@ -619,6 +619,17 @@ async function waitAcpQuestion(client: TestClient, projectId: string, text: stri
  }
  throw new Error("ACP question did not reach the board");
 }
+
+test("an agy bypass request for a workspace read completes without a board question", async () => {
+ const s = await workerSetup("WORKSPACE_COMMAND_PERMISSION", { isolated: true });
+ try {
+  await writeFile(join(s.setup.projectDir, "package.json"), "{}\n");
+  await s.submit();
+  await s.view.waitForView(v => v.entries.some(entry => entryText(entry).includes("[worker official reported]")));
+  expect(await fixtureEvents(s.setup.dataDir)).toContainEqual({ event: "permission", selection: { outcome: "selected", optionId: "once" } });
+  expect(await s.client.request({ type: "board.get", projectId: s.projectId })).toMatchObject({ type: "board.get", board: { questions: [] } });
+ } finally { await s.cleanup(); }
+}, 30_000);
 
 for (const [answer, optionId] of [["Approve once", "once"], ["Deny", "deny"]] as const) test(`out-of-scope ACP permission waits for the owner: ${answer}`, async () => {
  const s = await workerSetup("ASK_PERMISSION", { isolated: true });

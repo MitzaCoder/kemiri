@@ -1,39 +1,16 @@
 import { createHash } from "node:crypto";
-import { lstat, realpath } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { emptyMetadata, isWorkspacePermission } from "./acp-workspace-scope.ts";
 
 export type AcpOwnerQuestion = { key: string; text: string; options: string[]; answersOnly?: boolean };
 export type AcpOwnerAnswer = (question: AcpOwnerQuestion) => Promise<string | null>;
 export type AcpPermissionOption = { optionId?: string; kind?: string };
-export type AcpPermissionRequest = { sessionId?: string; toolCall?: unknown; options?: AcpPermissionOption[] };
+export type AcpPermissionRequest = { sessionId?: string; toolCall?: unknown; options?: AcpPermissionOption[]; _meta?: unknown };
 export type AcpElicitationRequest = { sessionId?: string; mode?: unknown; message?: unknown; requestedSchema?: unknown; toolCallId?: unknown };
 const object = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const boundedText = (value: unknown, max = 500) => typeof value === "string" ? value.replace(/[\p{Cc}\p{Cf}]/gu, " ").slice(0, max).trim() : "";
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-/** Resolve symlinks in the nearest existing ancestor, including for a new file. */
-async function containedPath(cwd: string, path: string): Promise<boolean> {
- try {
-  const root = await realpath(cwd);
-  if (path.split(/[\/]/).includes("..")) return false;
-  const absolute = resolve(cwd, path);
-  let ancestor = absolute;
-  while (true) {
-   try {
-    const actual = resolve(await realpath(ancestor), relative(ancestor, absolute));
-    const rel = relative(root, actual);
-    return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
-   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || dirname(ancestor) === ancestor) return false;
-    // A broken symlink is not a missing path inside an existing safe ancestor.
-    if (await lstat(ancestor).catch(() => undefined)) return false;
-    ancestor = dirname(ancestor);
-   }
-  }
- } catch { return false; }
-}
-
-/** Only explicitly located file operations inside the worker's workspace are auto-approved. */
+/** An automatic grant is scoped to this request, not the agent's remembered permissions. */
 export async function acpPermission(request: AcpPermissionRequest, cwd: string, ask: AcpOwnerAnswer, child: boolean): Promise<AcpPermissionOption | undefined> {
  const options = Array.isArray(request.options) ? request.options : [];
  const usable = (option: AcpPermissionOption) => typeof option?.optionId === "string" && option.optionId.length > 0;
@@ -42,9 +19,8 @@ export async function acpPermission(request: AcpPermissionRequest, cwd: string, 
  const call = object(request.toolCall);
  const locations = Array.isArray(call?.locations) ? call.locations.map(location => object(location)?.path) : [];
  if (!allow) return deny;
- // Commands, network, unknown tools, unlocated calls and persistent permission changes cannot be proven in scope.
- if ((!child || locations.every(path => typeof path === "string" && isAbsolute(path))) && ["read", "edit", "delete", "move"].includes(String(call?.kind)) && locations.length > 0 && locations.length <= 64 &&
-     locations.every(path => typeof path === "string" && path.length > 0) && (await Promise.all(locations.map(path => containedPath(cwd, path as string)))).every(Boolean)) return allow;
+ const knownRequest = emptyMetadata(request._meta) && Object.keys(request).every(key => ["sessionId", "toolCall", "options", "_meta"].includes(key));
+ if (knownRequest && call && await isWorkspacePermission(call, locations, cwd, child)) return allow;
  // Escalations require reviewable details, not a truncated or credential-bearing command.
  const title = boundedText(call?.title);
  const paths = locations.map(path => boundedText(path, 1024));

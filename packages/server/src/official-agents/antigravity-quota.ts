@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { lstat, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import type { UsageWindow } from "@kemiri/protocol";
 import type { UsageReading, WindowReading } from "../subscription-usage.ts";
 import { officialAgentEnvironment } from "./auth.ts";
 import { OfficialAgentAuthError } from "./auth-error.ts";
@@ -43,6 +44,7 @@ export function parseAntigravityQuota(report: unknown, now: number): UsageReadin
 			const scope = group.name.trim();
 			windows.set(bucket.id, {
 				id: bucket.id, scope, label: `${scope} · ${windowMinutes === 300 ? "5-hour" : "Weekly"}`,
+				// The CLI's JSON reports remaining fraction for both fresh and lagging snapshots.
 				usedPercent: Math.round((1 - remaining) * 1e8) / 1e6,
 				resetsAt: Number.isFinite(reset) && reset > now ? new Date(reset).toISOString() : null,
 				windowMinutes,
@@ -54,6 +56,24 @@ export function parseAntigravityQuota(report: unknown, now: number): UsageReadin
 		throw quotaReportError();
 	}
 	return { source: "usage_api", windows: [...windows.values()] };
+}
+
+/** Different quota replicas can return up to a point more remaining quota for the same reset.
+ * Hold a small decrease once, but accept it on confirmation: weekly usage can really roll off.
+ * https://github.com/google-antigravity/antigravity-cli/issues/2479
+ */
+export function unconfirmedAntigravityQuotaDecreases(previous: UsageWindow[], windows: WindowReading[], pending: ReadonlySet<string> | undefined, now: number): Set<string> {
+	const lastById = new Map(previous.map(window => [window.id, window]));
+	const unconfirmed = new Set<string>();
+	for (const window of windows) {
+		const last = lastById.get(window.id);
+		if (last?.usedPercent == null || window.usedPercent == null || !window.resetsAt ||
+			last.resetsAt !== window.resetsAt || last.windowMinutes !== window.windowMinutes || Date.parse(window.resetsAt) <= now) continue;
+		if (window.usedPercent < last.usedPercent && window.usedPercent + 1 >= last.usedPercent && !pending?.has(window.id)) {
+			unconfirmed.add(window.id);
+		}
+	}
+	return unconfirmed;
 }
 
 function runAgy(command: string, args: string[], cwd: string, env: Record<string, string>, signal: AbortSignal): Promise<string> {
