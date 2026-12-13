@@ -9896,4 +9896,6 @@ explicitly calls `connect()`. `ConversationWatch` cancels any pending retry time
 client enters `closed` (still reattaching if the caller later explicitly calls `connect()`), and treats `unknown_project`,
 `unknown_worker`, `unknown_thread`, `bad_request`, `unsupported_protocol`, `unknown_model`, `unknown_provider`,
 `auth_required`, `auth_invalid`, `auth_expired`, `auth_revoked`, and `permission_denied` as permanent errors that move
-the watch to `ended` and stop retrying.
+the watch to `ended` and stop retrying. On Android, `core/Retry.kt` (`isPermanentWatchError`) matches that permanent
+error set, and `data/ConversationWatch.kt` cancels pending retry jobs (and avoids scheduling new ones) whenever the
+client leaves `Ready`.

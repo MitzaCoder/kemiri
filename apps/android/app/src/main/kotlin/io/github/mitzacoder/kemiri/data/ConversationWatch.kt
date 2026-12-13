@@ -175,6 +175,7 @@ class ConversationWatch(
                     if (stopped || token != generation) return@withLock
                     attaching = false
                     if (isPermanentWatchError((error as? ClientException)?.code)) {
+                        retry?.cancel(); retry = null
                         mutableState.value = state.value.copy(status = WatchStatus.Ended, error = error.message)
                     } else recover(error.message)
                 }
@@ -204,13 +205,14 @@ class ConversationWatch(
         previousConsumer?.cancel()
         watchEvents?.close(); watchEvents = null
         mutableState.value = state.value.copy(status = WatchStatus.Reconnecting, error = message)
-        if (stopped || retry?.isActive == true) return
+        if (stopped || retry?.isActive == true || client.state.value.status != ConnectionStatus.Ready) return
+        val retryToken = generation
         retry = scope.launch {
             delay(reconnectDelay(retryAttempt++))
             mutex.withLock {
                 retry = null
                 val current = client.state.value
-                if (!stopped && current.status == ConnectionStatus.Ready && state.value.status != WatchStatus.Ended) {
+                if (!stopped && retryToken == generation && current.status == ConnectionStatus.Ready && state.value.status != WatchStatus.Ended) {
                     attach(current.generation)
                 }
             }

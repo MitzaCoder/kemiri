@@ -10,5 +10,6 @@ fun reconnectDelay(attempt: Int, random: Double = Math.random()): Long {
 }
 fun isPermanentWatchError(code: String?) = code in setOf(
     "unknown_project", "unknown_worker", "unknown_thread", "bad_request",
-    "unsupported_protocol", "unknown_model", "unknown_provider"
+    "unsupported_protocol", "unknown_model", "unknown_provider",
+    "auth_required", "auth_invalid", "auth_expired", "auth_revoked", "permission_denied",
 )

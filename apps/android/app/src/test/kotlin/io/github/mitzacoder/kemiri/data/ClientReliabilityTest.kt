@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.data
 
+import io.github.mitzacoder.kemiri.core.isPermanentWatchError
 import io.github.mitzacoder.kemiri.features.apps.ProjectAppsFeed
 import io.github.mitzacoder.kemiri.features.settings.McpSession
 import io.github.mitzacoder.kemiri.features.status.ServerStatusStore
@@ -560,6 +561,170 @@ class ClientReliabilityTest {
             assertEquals("ProjectAppsFeed must refresh after conflated reconnect", listOf(3003L), feed.list?.detected?.map { it.port })
         } finally {
             feedScope.cancel()
+            client.close()
+        }
+    }
+
+    @Test
+    fun permanentAuthAndPermissionWatchErrorsStopRetrying() = runTest {
+        for (code in listOf("auth_required", "auth_invalid", "auth_expired", "auth_revoked", "permission_denied")) {
+            assertTrue("Expected $code to be treated as a permanent watch error", isPermanentWatchError(code))
+        }
+        assertFalse(isPermanentWatchError("internal"))
+        assertFalse(isPermanentWatchError("timeout"))
+        assertFalse(isPermanentWatchError(null))
+
+        val clientScheduler = TestCoroutineScheduler()
+        val clientDispatcher = StandardTestDispatcher(clientScheduler)
+        val watchScheduler = TestCoroutineScheduler()
+        val watchDispatcher = StandardTestDispatcher(watchScheduler)
+        var watchRequests = 0
+
+        val transport = FakeTransport { _, ws, req ->
+            val id = req.getValue("id").jsonPrimitive.content
+            when (req.getValue("type").jsonPrimitive.content) {
+                "hello" -> ws.deliverText(helloFrame(id))
+                "conversation.watch" -> {
+                    watchRequests++
+                    ws.deliverText("""{"type":"error","id":"$id","error":{"code":"auth_revoked","message":"Device sign-in revoked"}}""")
+                }
+            }
+        }
+
+        val client = HarnessClient(
+            BackendConfig("test", "https://backend.example.test"),
+            dispatcher = clientDispatcher,
+            requestTimeoutMs = 5_000,
+            webSocketFactory = transport,
+        )
+        val watch = ConversationWatch(client, ConversationTarget("p1"), dispatcher = watchDispatcher)
+        try {
+            client.connect()
+            clientScheduler.runCurrent()
+            watchScheduler.runCurrent()
+            clientScheduler.runCurrent()
+            watchScheduler.runCurrent()
+
+            assertEquals(WatchStatus.Ended, watch.state.value.status)
+            assertEquals("Device sign-in revoked", watch.state.value.error)
+            assertEquals(1, watchRequests)
+
+            // Advancing well past any retry backoff must not send another attach request.
+            watchScheduler.advanceTimeBy(30_000)
+            watchScheduler.runCurrent()
+            clientScheduler.runCurrent()
+            assertEquals(1, watchRequests)
+            assertEquals(WatchStatus.Ended, watch.state.value.status)
+        } finally {
+            watch.close()
+            watchScheduler.runCurrent()
+            clientScheduler.runCurrent()
+            client.close()
+        }
+    }
+
+    @Test
+    fun conversationWatchCancelsPendingRetryWhenLeavingReady() = runTest {
+        val clientScheduler = TestCoroutineScheduler()
+        val clientDispatcher = StandardTestDispatcher(clientScheduler)
+        val watchScheduler = TestCoroutineScheduler()
+        val watchDispatcher = StandardTestDispatcher(watchScheduler)
+        var socket0Attempts = 0
+        var socket1Attempts = 0
+
+        val transport = FakeTransport { socketIndex, ws, req ->
+            val id = req.getValue("id").jsonPrimitive.content
+            when (req.getValue("type").jsonPrimitive.content) {
+                "hello" -> ws.deliverText(helloFrame(id))
+                "conversation.watch" -> {
+                    if (socketIndex == 0) {
+                        socket0Attempts++
+                        ws.deliverText("""{"type":"error","id":"$id","error":{"code":"internal","message":"Temporary outage"}}""")
+                    } else {
+                        socket1Attempts++
+                        if (socket1Attempts == 1) {
+                            ws.deliverText("""{"type":"error","id":"$id","error":{"code":"internal","message":"Warming up"}}""")
+                        } else if (socket1Attempts == 2) {
+                            ws.deliverText("""{"type":"conversation.watch","id":"$id","watchId":"w2","conversationId":1,"view":{"conversation":{"id":1},"entries":[{"id":7,"conversationId":1,"kind":"pi.assistant"}],"before":null,"docs":{}}}""")
+                        } else {
+                            ws.deliverText("""{"type":"error","id":"$id","error":{"code":"internal","message":"Unexpected"}}""")
+                        }
+                    }
+                }
+            }
+        }
+
+        val client = HarnessClient(
+            BackendConfig("test", "https://backend.example.test"),
+            dispatcher = clientDispatcher,
+            requestTimeoutMs = 5_000,
+            webSocketFactory = transport,
+        )
+        val watch = ConversationWatch(client, ConversationTarget("p1"), dispatcher = watchDispatcher)
+        try {
+            client.connect()
+            clientScheduler.runCurrent()
+            watchScheduler.runCurrent()
+            clientScheduler.runCurrent()
+            watchScheduler.runCurrent()
+            assertEquals(1, socket0Attempts)
+
+            // Push socket 0 backoff past 3 seconds (attempts 0..3 -> next retry delay is 3.2s..4.8s).
+            repeat(4) {
+                watchScheduler.advanceTimeBy(3_000)
+                watchScheduler.runCurrent()
+                clientScheduler.runCurrent()
+                watchScheduler.runCurrent()
+            }
+            assertEquals(5, socket0Attempts)
+            assertEquals(WatchStatus.Reconnecting, watch.state.value.status)
+
+            // Drop socket 0 so the client leaves Ready before the 3.2s..4.8s retry timer fires.
+            transport.sockets[0].drop(1012, "network lost")
+            clientScheduler.runCurrent()
+            watchScheduler.runCurrent()
+            assertEquals(ConnectionStatus.Reconnecting, client.state.value.status)
+
+            // Reconnect on socket 1: first attach fails transiently, so if the old 3.2s..4.8s retry
+            // job was cancelled and backoff reset on leaving Ready, the retry fires within 350ms.
+            clientScheduler.advanceTimeBy(1_000)
+            clientScheduler.runCurrent()
+            assertEquals(ConnectionStatus.Ready, client.state.value.status)
+            assertEquals(2, client.state.value.generation)
+
+            watchScheduler.runCurrent()
+            clientScheduler.runCurrent()
+            watchScheduler.runCurrent()
+            assertEquals(1, socket1Attempts)
+
+            watchScheduler.advanceTimeBy(350)
+            watchScheduler.runCurrent()
+            clientScheduler.runCurrent()
+            watchScheduler.runCurrent()
+            assertEquals("Cancelled old retry must not block fresh 250ms retry", 2, socket1Attempts)
+            assertEquals(WatchStatus.Live, watch.state.value.status)
+            assertEquals(listOf(7L), watch.state.value.entries.map { it.id })
+
+            // Now force a pending retry via watchEnded, then close the client so it leaves Ready permanently.
+            transport.sockets[1].deliverText("""{"type":"conversation.watchEnded","watchId":"w2","reason":"closed","message":"Session closed"}""")
+            clientScheduler.runCurrent()
+            watchScheduler.runCurrent()
+            assertEquals(WatchStatus.Reconnecting, watch.state.value.status)
+
+            client.close()
+            clientScheduler.runCurrent()
+            watchScheduler.runCurrent()
+            assertEquals(ConnectionStatus.Closed, client.state.value.status)
+
+            watchScheduler.advanceTimeBy(30_000)
+            watchScheduler.runCurrent()
+            clientScheduler.runCurrent()
+            assertEquals("Pending retry must stay cancelled after client leaves Ready into Closed", 2, socket1Attempts)
+            assertEquals(2, transport.sockets.size)
+        } finally {
+            watch.close()
+            watchScheduler.runCurrent()
+            clientScheduler.runCurrent()
             client.close()
         }
     }
