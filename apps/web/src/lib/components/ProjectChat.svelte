@@ -76,7 +76,7 @@
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import Composer from '#lib/components/chat/Composer.svelte';
-	import { provideFileDownload } from '#lib/chat/file-scope.js';
+	import { provideAttachmentRead, provideFileDownload } from '#lib/chat/file-scope.js';
 	import type { ChatFile } from '@kemiri/protocol';
 	import { draftKey } from '#lib/drafts.js';
 	import { draftChannel } from '#lib/draft-channel.js';
@@ -181,6 +181,7 @@
 	const filesNavigation = provideFilesNavigation(() => shown && backend.features?.includes('project-files') === true,
 		() => threadId ? { kind: 'thread', threadId } : PROJECT_ROOT, () => threadId ? undefined : project?.path);
 
+	provideAttachmentRead(() => ({ backendId: backend.id, read: (url) => backend.attachmentRequest(url) }));
 	provideFileDownload(async file => {
 		const response = await backend.attachmentRequest(file.url);
 		const url = URL.createObjectURL(await response.blob());

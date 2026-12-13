@@ -1,7 +1,6 @@
 package io.github.mitzacoder.kemiri.features.chat
 
 import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
-import android.util.Base64
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,8 +18,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import io.github.mitzacoder.kemiri.ui.rememberAppTime
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
@@ -30,7 +27,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import io.github.mitzacoder.kemiri.navigation.*
 import io.github.mitzacoder.kemiri.features.tasks.rememberReducedMotion
 import io.github.mitzacoder.kemiri.protocol.Artifact
@@ -188,14 +184,11 @@ private const val ORB_MIN_WIDTH_DP = 640
             first.kind == "tool" && first.name in codingTools -> CompactCodingCard(row, scope)
             first.kind == "tool" -> ToolCallCard(first,scope)
             first.kind == "compaction" -> CompactionMarker(first,scope.context)
-            first.kind == "image" -> Box(Modifier.fillMaxWidth(),contentAlignment = Alignment.CenterEnd) {
-                val image = key(first.text) {
-                    produceState<ByteArray?>(null) {
-                        value = withContext(Dispatchers.Default) { runCatching { Base64.decode(first.text, Base64.DEFAULT) }.getOrNull() }
-                    }.value
-                }
-                AsyncImage(model = image,contentDescription = "Attached image",modifier = Modifier.fillMaxWidth(.85f).heightIn(max = 320.dp).clip(RoundedCornerShape(16.dp)))
-            }
+            first.kind == "image" -> TranscriptImageStrip(
+                images = first.images.ifEmpty { listOf(TranscriptImage(data = first.text, mimeType = first.name.ifBlank { "image/png" })) },
+                client = scope.context?.backend?.client,
+                alignment = Alignment.End,
+            )
             first.kind == "user" -> UserMessage(first, scope.context, scope.artifacts)
             else -> TaskMentions(streaming,source = first.text) { RichMarkdown(first.text,Modifier.fillMaxWidth()) }
         }
@@ -224,7 +217,7 @@ private const val ORB_MIN_WIDTH_DP = 640
         part.name.startsWith("thread_") -> ThreadToolCard(part,scope.threads.find { it.id == threadCallId(part) },context,scope.artifacts)
         publishedApp != null && apps != null -> io.github.mitzacoder.kemiri.features.apps.AppPublishCard(publishedApp, apps)
         part.name == "artifact_save" -> ArtifactCallCard(part,context,scope.artifacts)
-        part.name == "codemode" -> CodeModeCard(part)
+        part.name == "codemode" -> CodeModeCard(part, scope)
         part.name.startsWith("memory_") -> MemoryCallCard(part,context)
         board != null -> BoardCallLine(part,board,context)
         part.name in codingTools -> CompactCodingCard(ChatRow(part.key,listOf(part)), scope)
@@ -290,6 +283,7 @@ private fun stepIcon(part: ChatPart): LucideIcon = when {
             part.arguments?.let { args -> RichMarkdown("```json\n${prettyJson(args)}\n```") }
             part.viaScript?.let { RichMarkdown("Via script\n```javascript\n$it\n```") }
             if(part.text.isNotBlank()) RichMarkdown(part.text)
+            if(part.images.isNotEmpty()) TranscriptImageStrip(part.images, context?.backend?.client)
             visibleDiagnostics(part).forEach { diagnostic ->
                 Text(diagnostic.s("message"),color = when(diagnostic.s("severity")) { "error" -> Jarvis.colors.danger; "warn" -> Jarvis.colors.warning; else -> Jarvis.colors.fgMuted },style = MaterialTheme.typography.bodySmall)
             }

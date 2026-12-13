@@ -15,7 +15,33 @@ internal fun contentText(content: JsonElement?): String = when(content) {
     is JsonArray -> content.objects().filter { it.s("type") == "text" }.joinToString("\n") { it.s("text") }
     else -> ""
 }
-data class ChatPart(val key: String, val kind: String, val text: String = "", val name: String = "", val status: String = "", val arguments: JsonElement? = null, val details: JsonElement? = null, val nested: List<JsonObject> = emptyList(), val viaScript: String? = null, val sourceConversationId: Long? = null, val sourceEntryId: Long? = null, val diagnostics: List<JsonObject> = emptyList(), val timestamp: Long? = null, val durationMs: Long? = null, val detail: String? = null, val peerMessageId: String? = null, val errorCount: Int = 0, val retryAt: Long? = null, val tries: Int? = null, val codeAnchors: List<CodeContextAnchor> = emptyList())
+internal val ATTACHMENT_IMAGE_URL_REGEX = Regex("^/attachments/[a-z0-9][a-z0-9._-]*/[1-9][0-9]*/[a-f0-9]{32}$")
+
+/** An image carried in a transcript entry: either legacy inline base64 [data] or an authenticated backend [url]. */
+data class TranscriptImage(
+    val data: String? = null,
+    val url: String? = null,
+    val mimeType: String = "image/png",
+    val name: String? = null,
+    val size: Long? = null,
+)
+
+internal fun contentImages(content: JsonElement?): List<TranscriptImage> =
+    content.objects().mapNotNull { block ->
+        if (block.s("type") != "image") return@mapNotNull null
+        val mimeType = block.s("mimeType").ifBlank { return@mapNotNull null }
+        val data = block.s("data").takeIf { it.isNotEmpty() }
+        val url = block.s("url").takeIf { ATTACHMENT_IMAGE_URL_REGEX.matches(it) }
+        val name = block.s("name").takeIf { it.isNotBlank() }
+        val size = (block["size"] as? JsonPrimitive)?.longOrNull
+        when {
+            data != null -> TranscriptImage(data = data, mimeType = mimeType, name = name, size = size)
+            url != null -> TranscriptImage(url = url, mimeType = mimeType, name = name, size = size)
+            else -> null
+        }
+    }
+
+data class ChatPart(val key: String, val kind: String, val text: String = "", val name: String = "", val status: String = "", val arguments: JsonElement? = null, val details: JsonElement? = null, val nested: List<JsonObject> = emptyList(), val viaScript: String? = null, val sourceConversationId: Long? = null, val sourceEntryId: Long? = null, val diagnostics: List<JsonObject> = emptyList(), val timestamp: Long? = null, val durationMs: Long? = null, val detail: String? = null, val peerMessageId: String? = null, val errorCount: Int = 0, val retryAt: Long? = null, val tries: Int? = null, val codeAnchors: List<CodeContextAnchor> = emptyList(), val images: List<TranscriptImage> = emptyList())
 /**
  * What a turn (everything the coordinator did between two user messages) took, for the footer under its last row: its
  * start and end, the model, the tokens and cost summed over its requests, the requests that re-billed much of the
@@ -98,6 +124,7 @@ fun transcript(entries: List<EntryRecord>, liveValue: JsonElement?, keepWarm: Li
         if(!seen.add(id)) return
         val result = results[id]; val message = result?.first; val slot = slots[id]
         val output = message?.let { contentText(it["content"]) } ?: slot?.s("output").orEmpty()
+        val images = message?.let { contentImages(it["content"]) }.orEmpty()
         val diagnostics = (result?.second.obj()?.get("diagnostics").objects() + slot?.get("diagnostics").objects()).distinct()
         val error = message?.get("isError") == JsonPrimitive(true)
         val status = when {
@@ -115,7 +142,7 @@ fun transcript(entries: List<EntryRecord>, liveValue: JsonElement?, keepWarm: Li
             peers.forEach { parts += ChatPart("call-$id-peer-$it", "peerMessage", peerMessageId = it) }
             return
         }
-        parts += unwrapScript(ChatPart("call-$id","tool",output,call.s("name").ifBlank { message?.s("toolName") ?: "tool" },status,call["arguments"],details,children,diagnostics = diagnostics, timestamp = (message?.get("timestamp") as? JsonPrimitive)?.longOrNull, durationMs = (message?.get("durationMs") as? JsonPrimitive)?.longOrNull))
+        parts += unwrapScript(ChatPart("call-$id","tool",output,call.s("name").ifBlank { message?.s("toolName") ?: "tool" },status,call["arguments"],details,children,diagnostics = diagnostics, timestamp = (message?.get("timestamp") as? JsonPrimitive)?.longOrNull, durationMs = (message?.get("durationMs") as? JsonPrimitive)?.longOrNull, images = images))
     }
     fun assistant(message: JsonObject, key: String, active: Boolean = false, entryId: Long? = null) {
         ensureTurn()
@@ -183,9 +210,10 @@ fun transcript(entries: List<EntryRecord>, liveValue: JsonElement?, keepWarm: Li
                 val joined = ids.isNotEmpty() && ids.all(peerMessages::containsKey)
                 if (joined && i == 0) ids.forEach { parts += ChatPart("entry-${e.id}-peer-$it", "peerMessage", sourceEntryId = e.id, peerMessageId = it) }
                 val text = if (joined) contentText(e.data.obj()?.get("peerDisplayContent")) else contentText(m["content"])
-                val injected = m["content"].objects().none { it.s("type") == "image" } && injectedInput(text) != null
+                val images = contentImages(m["content"])
+                val injected = images.isEmpty() && injectedInput(text) != null
                 if(text.isNotEmpty()) parts += ChatPart("entry-${e.id}-$i",if(injected) "notice" else "user",text,sourceEntryId = e.id,codeAnchors = codeChipsFromEntry(e.data),timestamp = (m["timestamp"] as? JsonPrimitive)?.longOrNull)
-                m["content"].objects().filter { it.s("type") == "image" }.forEachIndexed { n,b -> parts += ChatPart("entry-${e.id}-$i-image-$n","image",b.s("data"),b.s("mimeType")) }
+                images.forEachIndexed { n, img -> parts += ChatPart("entry-${e.id}-$i-image-$n","image",img.data.orEmpty(),img.mimeType,images = listOf(img)) }
             }
             "pi.compaction" -> parts += ChatPart("entry-${e.id}","compaction",messages.map { contentText(it["content"]) }.filter(String::isNotBlank).joinToString("\n"),sourceConversationId = e.conversationId,sourceEntryId = e.id,
                 timestamp = messages.firstNotNullOfOrNull { (it["timestamp"] as? JsonPrimitive)?.longOrNull })

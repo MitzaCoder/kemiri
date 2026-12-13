@@ -991,6 +991,16 @@ data class ImageContent(
 )
 
 @Serializable
+data class TranscriptImageRef(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "image",
+    val `mimeType`: String,
+    val `url`: String,
+    val `attachmentId`: String,
+    val `size`: Long? = null,
+    val `name`: String? = null
+)
+
+@Serializable
 data class EntryRecord(
     val `id`: Long,
     val `conversationId`: Long,

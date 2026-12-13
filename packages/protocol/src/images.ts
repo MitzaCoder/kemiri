@@ -4,6 +4,7 @@
  * what is wrong in the composer. The model's own view of an image is smaller still (providers scale to about 1.5k px),
  * so `INPUT_IMAGE_MAX_EDGE` is the size clients shrink to, not a refusal.
  */
+import { type Static, Type } from "typebox";
 import type { InputContent } from "./common.ts";
 
 export const INPUT_IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
@@ -16,6 +17,46 @@ export const INPUT_MAX_IMAGES = 8;
 export const INPUT_IMAGES_MAX_BYTES = 20 * 1024 * 1024;
 /** Clients scale a larger image down to this many pixels on the long edge before sending. */
 export const INPUT_IMAGE_MAX_EDGE = 2000;
+
+/**
+ * Stored cap for tool-result screenshots externalized into conversation attachment storage:
+ * keeps up to 2560 px on the longest edge and 1.5 MiB raw (2 MiB base64) so crisp UI PNGs
+ * stay lossless while oversized screenshots are downscaled or re-encoded before storage.
+ */
+export const TOOL_IMAGE_MAX_EDGE = 2560;
+export const TOOL_IMAGE_MAX_BYTES = 1_572_864;
+export const TOOL_IMAGE_MAX_BASE64_BYTES = 2 * 1024 * 1024;
+
+/** Canonical backend-relative authenticated attachment URL (`/attachments/<project>/<conversation>/<id>`). */
+export const ATTACHMENT_URL_PATTERN = /^\/attachments\/([a-z0-9][a-z0-9._-]*)\/([1-9][0-9]*)\/([a-f0-9]{32})$/;
+
+export function isAttachmentImageUrl(url: string): boolean {
+	return ATTACHMENT_URL_PATTERN.test(url);
+}
+
+export function parseAttachmentUrl(
+	url: string,
+): { projectId: string; conversationId: number; attachmentId: string } | undefined {
+	const match = ATTACHMENT_URL_PATTERN.exec(url);
+	if (!match) return undefined;
+	const conversationId = Number(match[2]);
+	if (!Number.isSafeInteger(conversationId) || conversationId < 1) return undefined;
+	return { projectId: match[1]!, conversationId, attachmentId: match[3]! };
+}
+
+/** A transcript image stored by reference in the conversation's attachment store (no inline base64 `data`). */
+export const TranscriptImageRefSchema = Type.Object(
+	{
+		type: Type.Literal("image"),
+		mimeType: Type.String({ minLength: 1 }),
+		url: Type.String({ description: "Backend-relative authenticated attachment URL (/attachments/<project>/<conversation>/<id>)." }),
+		attachmentId: Type.String({ minLength: 32, maxLength: 32 }),
+		size: Type.Optional(Type.Integer({ minimum: 0 })),
+		name: Type.Optional(Type.String()),
+	},
+	{ description: "A transcript image stored by reference in the conversation's attachment store." },
+);
+export type TranscriptImageRef = Static<typeof TranscriptImageRefSchema>;
 
 export function isInputImageMimeType(value: string): value is InputImageMimeType {
 	return (INPUT_IMAGE_MIME_TYPES as readonly string[]).includes(value);

@@ -2227,8 +2227,10 @@ export class ClientConnection {
 				? this.#requestLog?.warmStretches(request.projectId, Number(conversation.id))
 				: undefined;
 		const outage = async () => (await runtime.harness.snapshot(ProviderOutageDoc, conversation.id, BACKGROUND_CONTEXT))?.outage;
+		const wireEntries = (entries: readonly (typeof initial.entries)[number][]) =>
+			Promise.all(entries.map((entry) => this.#manager.wireImages.externalize(wireEntry(entry), request.projectId, this.#manager.files)));
 		const initial = handle.value;
-		const view = tracker.initial(initial, await queue?.decorate(initial), warm(), await outage());
+		const view = tracker.initial(initial, await queue?.decorate(initial), warm(), await outage(), await wireEntries(initial.entries));
 		if (!this.#authorized()) { await handle.stop(); return; }
 		const watchId = `watch-${++this.#watchSequence}`;
 		const state: WatchState = { handle, tracker, explicitStop: false };
@@ -2243,7 +2245,7 @@ export class ClientConnection {
 		const refresh = () => refreshing = refreshing.then(async () => {
 			if (this.#closed || state.explicitStop) return;
 			const value = handle.value;
-			const update = tracker.update(value, await queue?.decorate(value), warm(), await outage());
+			const update = tracker.update(value, await queue?.decorate(value), warm(), await outage(), await wireEntries(value.entries));
 			if (!this.#closed && !state.explicitStop && update.ops.length) this.#respond({ type: "conversation.view", watchId, ops: update.ops });
 		}).catch(error => this.#log(`conversation view: ${errorMessage(error)}`));
 		const observation = runtime.harness.observeCommits({
@@ -2329,11 +2331,14 @@ export class ClientConnection {
 			request.cursor === undefined ? undefined : (request.cursor as DurableCursor),
 			BACKGROUND_CONTEXT,
 		);
+		const entries = await Promise.all(
+			page.items.map((entry) => this.#manager.wireImages.externalize(wireEntry(entry), request.projectId, this.#manager.files)),
+		);
 		this.#respond({
 			type: "conversation.page",
 			id: request.id,
 			keepWarm: this.#requestLog?.warmStretches(request.projectId, Number(conversation.id)),
-			entries: page.items.map(wireEntry),
+			entries,
 			...(page.next === undefined ? {} : { next: page.next as unknown as Cursor }),
 		});
 	}

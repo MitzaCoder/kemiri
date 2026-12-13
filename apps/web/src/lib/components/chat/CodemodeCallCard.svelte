@@ -9,6 +9,7 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import { slide } from 'svelte/transition';
 	import CodeBlock from '#lib/components/markdown/CodeBlock.svelte';
+	import TranscriptImages from './TranscriptImages.svelte';
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import { codemodeCallView, type CodemodeCallLine, type CodemodeCallStatus } from '#lib/chat/codemode.js';
 	import { duration } from '#lib/chat/time.js';
@@ -185,6 +186,12 @@
 				</div>
 			{:else if status === 'running' || status === 'preparing'}
 				<p class="shimmer-text px-3.5 py-2.5 text-xs">Running…</p>
+			{/if}
+			{#if part.images && part.images.length > 0}
+				<div class="section-label"><span>{part.images.length === 1 ? 'Image' : `Images (${part.images.length})`}</span></div>
+				<div class="px-3.5 py-2.5" data-tool-images>
+					<TranscriptImages images={part.images} size="large" align="start" />
+				</div>
 			{/if}
 		</div>
 	{/if}

@@ -225,6 +225,7 @@ export function singleCallOfScript(part: ToolPart): ToolPart | undefined {
 		status: "done",
 		diagnostics: [...part.diagnostics, ...diagnostics],
 		output: body.replace(ONE_CALL_NOTE, ""),
+		...(part.images === undefined ? {} : { images: part.images }),
 		isError: call.status === "error",
 		...(call.durationMs === undefined && part.durationMs === undefined ? {} : { durationMs: call.durationMs ?? part.durationMs }),
 		viaScript: { code },

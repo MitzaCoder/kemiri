@@ -1,6 +1,6 @@
 /** Durable private files, scoped to a project and pi conversation, not its working checkout. */
-import { randomBytes } from 'node:crypto';
-import { mkdir, open, readFile, readdir, rm, lstat } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdir, open, readFile, readdir, rename, rm, lstat } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
 import { INPUT_FILE_MAX_BYTES, INPUT_MAX_FILES, INPUT_TEXT_FILE_MAX_BYTES, fileMessageText, type ChatFile, type InputContent } from '@kemiri/protocol';
 import { ServerError } from './errors.ts';
@@ -35,7 +35,24 @@ export function pdfInputMode(_model: { input: readonly string[]; provider?: stri
 }
 
 export class ChatFileStore {
+	readonly #known = new Map<string, ChatFile>();
+	readonly #writing = new Map<string, Promise<ChatFile>>();
 	constructor(readonly dataDir: string) {}
+
+	#cacheKey(projectId: string, conversationId: number, id: string): string {
+		return `${projectId}/${conversationId}/${id}`;
+	}
+
+	#remember(projectId: string, conversationId: number, file: ChatFile): void {
+		const key = this.#cacheKey(projectId, conversationId, file.id);
+		this.#known.delete(key);
+		this.#known.set(key, file);
+		while (this.#known.size > 2000) {
+			const oldest = this.#known.keys().next().value;
+			if (oldest === undefined) break;
+			this.#known.delete(oldest);
+		}
+	}
 
 	directory(projectId: string, conversationId: number): string {
 		if (!/^[a-z0-9][a-z0-9._-]*$/.test(projectId) || !Number.isSafeInteger(conversationId) || conversationId < 1) throw new ServerError('bad_request', 'Invalid attachment conversation');
@@ -86,7 +103,83 @@ export class ChatFileStore {
 		} catch { throw new ServerError('not_found', 'Attachment not found in this conversation'); }
 	}
 
+	/**
+	 * Store bytes content-addressed by the first 32 hex chars of SHA-256 inside the conversation's attachment folder.
+	 * Idempotent and race-safe: identical bytes reuse the stored file without rewriting.
+	 */
+	async putBytes(projectId: string, conversationId: number, name: string, mimeType: string, bytes: Uint8Array): Promise<ChatFile> {
+		if (bytes.byteLength > INPUT_FILE_MAX_BYTES) throw new ServerError('bad_request', 'Each attachment must be at most 50 MB (50 MiB)');
+		const id = createHash('sha256').update(bytes).digest('hex').slice(0, 32);
+		const key = this.#cacheKey(projectId, conversationId, id);
+		const cached = this.#known.get(key);
+		if (cached !== undefined) return cached;
+		const inFlight = this.#writing.get(key);
+		if (inFlight !== undefined) return inFlight;
+		const task = (async (): Promise<ChatFile> => {
+			try {
+				const existing = await this.get(projectId, conversationId, id);
+				this.#remember(projectId, conversationId, existing);
+				return existing;
+			} catch {
+				// Not stored yet; fall through to write atomically.
+			}
+			const directory = this.directory(projectId, conversationId);
+			await mkdir(directory, { recursive: true, mode: 0o700 });
+			const own = join(directory, id);
+			await mkdir(own, { recursive: true, mode: 0o700 });
+			const safe = safeAttachmentName(name);
+			const path = join(own, `${id.slice(0, 8)}-${safe}`);
+			const nonce = randomBytes(6).toString('hex');
+			const tmpData = join(own, `.${nonce}.data.tmp`);
+			const tmpMeta = join(own, `.${nonce}.meta.tmp`);
+			try {
+				await Bun.write(tmpData, bytes, { mode: 0o600 });
+				await rename(tmpData, path);
+				const file: ChatFile = {
+					id,
+					name: safe,
+					size: bytes.byteLength,
+					mimeType: /^[\w.+-]+\/[\w.+-]+$/.test(mimeType) ? mimeType : 'application/octet-stream',
+					path,
+					url: `/attachments/${projectId}/${conversationId}/${id}`,
+				};
+				await Bun.write(tmpMeta, JSON.stringify(file), { mode: 0o600 });
+				await rename(tmpMeta, join(own, 'metadata.json'));
+				this.#remember(projectId, conversationId, file);
+				return file;
+			} catch (error) {
+				await rm(tmpData, { force: true }).catch(() => {});
+				await rm(tmpMeta, { force: true }).catch(() => {});
+				throw error;
+			}
+		})();
+		this.#writing.set(key, task);
+		try {
+			return await task;
+		} finally {
+			if (this.#writing.get(key) === task) this.#writing.delete(key);
+		}
+	}
+
+	async readBytes(projectId: string, conversationId: number, id: string): Promise<{ file: ChatFile; bytes: Uint8Array } | undefined> {
+		let file: ChatFile;
+		try {
+			file = await this.get(projectId, conversationId, id);
+		} catch (error) {
+			if (error instanceof ServerError && error.code === 'not_found') return undefined;
+			throw error;
+		}
+		try {
+			const bytes = await readFile(file.path);
+			return { file, bytes };
+		} catch {
+			return undefined;
+		}
+	}
+
 	async removeConversation(projectId: string, conversationId: number): Promise<void> {
+		const prefix = `${projectId}/${conversationId}/`;
+		for (const key of this.#known.keys()) if (key.startsWith(prefix)) this.#known.delete(key);
 		await rm(this.directory(projectId, conversationId), { recursive: true, force: true });
 	}
 

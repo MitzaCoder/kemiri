@@ -8,6 +8,7 @@
 	import { formatArguments, toolCardStatus, type ToolPart } from '#lib/transcript.js';
 	import { langFromPath, resultText, shortPath, splitNotice } from '#lib/chat/tools.js';
 	import DiffView from './DiffView.svelte';
+	import TranscriptImages from './TranscriptImages.svelte';
 
 	/**
 	 * What one tool call opens into: the command, the diff, the file content or
@@ -108,6 +109,13 @@
 	{/if}
 {:else if status === 'running' || status === 'preparing'}
 	<p class="shimmer-text px-3.5 py-2.5 text-xs">Running…</p>
+{/if}
+
+{#if part.images && part.images.length > 0}
+	<div class="section-label"><span>{part.images.length === 1 ? 'Image' : `Images (${part.images.length})`}</span></div>
+	<div class="px-3.5 py-2.5" data-tool-images>
+		<TranscriptImages images={part.images} size="large" align="start" />
+	</div>
 {/if}
 
 {#if checkoutPath && files && ['read', 'write', 'edit'].includes(part.name)}

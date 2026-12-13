@@ -12,8 +12,8 @@
  */
 import type { JsonValue } from "@earendil-works/chord/json";
 import { diffRevisions } from "@earendil-works/chord/delta";
-import type { LiveState, ConversationView as DurableConversationView, EntryRecord as DurableEntry } from "@earendil-works/pi-durable";
-import type { CacheWarmStretch, ChordOp, ConversationView } from "@kemiri/protocol";
+import type { LiveState, ConversationView as DurableConversationView } from "@earendil-works/pi-durable";
+import type { CacheWarmStretch, ChordOp, ConversationView, EntryRecord } from "@kemiri/protocol";
 import { ServerError } from "./errors.ts";
 import type { QueueDecoration } from "./queued-inputs.ts";
 import { PROVIDER_UNREACHABLE, type ProviderOutage } from "./provider-outage.ts";
@@ -38,7 +38,7 @@ export function resolveWindowBounds(min?: number, max?: number): WindowBounds {
 
 function toWireView(
 	raw: DurableConversationView,
-	entries: readonly DurableEntry[],
+	entries: readonly EntryRecord[],
 	queue: QueueDecoration | undefined,
 	keepWarm?: CacheWarmStretch[],
 	outage?: ProviderOutage,
@@ -53,9 +53,8 @@ function toWireView(
 	return {
 		conversation: wireConversation(raw.conversation),
 		...(keepWarm === undefined ? {} : { keepWarm }),
-		entries: entries.map((entry) => {
-			const wired = wireEntry(entry);
-			const submissionId = queue?.placed.get(entry.id);
+		entries: entries.map((wired) => {
+			const submissionId = queue?.placed.get(wired.id);
 			return submissionId === undefined ? wired : { ...wired, submissionId };
 		}),
 		// `before` is the dependency's: recomputing it from the entries cannot see the history outside the window.
@@ -76,15 +75,27 @@ export class WatchWindow {
 	#current: ConversationView | undefined;
 
 	/** The first value, exactly the window pi-durable opened for this client. */
-	initial(raw: DurableConversationView, queue?: QueueDecoration, keepWarm?: CacheWarmStretch[], outage?: ProviderOutage): ConversationView {
-		this.#current = toWireView(raw, raw.entries, queue, keepWarm, outage);
+	initial(
+		raw: DurableConversationView,
+		queue?: QueueDecoration,
+		keepWarm?: CacheWarmStretch[],
+		outage?: ProviderOutage,
+		entries: readonly EntryRecord[] = raw.entries.map(wireEntry),
+	): ConversationView {
+		this.#current = toWireView(raw, entries, queue, keepWarm, outage);
 		return this.#current;
 	}
 
 	/** The next value plus the ops that turn the previous value into it. */
-	update(raw: DurableConversationView, queue?: QueueDecoration, keepWarm?: CacheWarmStretch[], outage?: ProviderOutage): WindowUpdate {
+	update(
+		raw: DurableConversationView,
+		queue?: QueueDecoration,
+		keepWarm?: CacheWarmStretch[],
+		outage?: ProviderOutage,
+		entries: readonly EntryRecord[] = raw.entries.map(wireEntry),
+	): WindowUpdate {
 		const current = this.#current;
-		const value = toWireView(raw, raw.entries, queue, keepWarm, outage);
+		const value = toWireView(raw, entries, queue, keepWarm, outage);
 		if (current === undefined) {
 			this.#current = value;
 			return { value, ops: [] };

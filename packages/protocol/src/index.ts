@@ -144,6 +144,7 @@ export * from "./credentials.ts";
 export * from "./drafts.ts";
 export * from "./filesystem.ts";
 export * from "./images.ts";
+import { TranscriptImageRefSchema } from "./images.ts";
 export * from "./projects.ts";
 export * from "./refs.ts";
 export * from "./pull-requests.ts";
@@ -1496,6 +1497,7 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	ContentBlock: ContentBlockSchema,
 	TextContent: TextContentSchema,
 	ImageContent: ImageContentSchema,
+	TranscriptImageRef: TranscriptImageRefSchema,
 	InputContent: InputContentSchema,
 	Cursor: CursorSchema,
 	ChordPath: ChordPathSchema,

@@ -11,17 +11,21 @@
 	let {
 		images,
 		onremove,
-		size = 'small'
+		size = 'small',
+		align
 	}: {
 		images: { key: string; src?: string; label: string; status?: 'ready' | 'loading' | 'failed' }[];
 		onremove?: (key: string) => void;
 		size?: 'small' | 'large';
+		align?: 'start' | 'end';
 	} = $props();
+
+	const justifyEnd = $derived((align ?? (size === 'large' ? 'end' : 'start')) === 'end');
 
 	let opened = $state<{ src: string; label: string } | undefined>(undefined);
 </script>
 
-<ul class="flex min-w-0 flex-wrap gap-2 {size === 'large' ? 'justify-end' : ''}" aria-label="Attached images" data-image-strip>
+<ul class="flex min-w-0 flex-wrap gap-2 {justifyEnd ? 'justify-end' : ''}" aria-label="Attached images" data-image-strip>
 	{#each images as image (image.key)}
 		<li class="group/thumb relative" data-image-thumb data-status={image.status ?? 'ready'}>
 			{#if image.src !== undefined && (image.status ?? 'ready') === 'ready'}

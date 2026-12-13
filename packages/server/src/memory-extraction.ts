@@ -310,7 +310,7 @@ export class MemoryExtractionService {
 	async start(): Promise<void> {
 		this.#stopped = false;
 		try {
-			const handle = await this.#options.conversation.watch(BACKGROUND_CONTEXT);
+			const handle = await this.#options.conversation.watch(BACKGROUND_CONTEXT, { min: 5, max: 10 });
 			handle.start(async (call) => {
 				if (call.kind === "failed") throw call.error;
 				const view = call.value;

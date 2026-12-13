@@ -27,6 +27,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import TranscriptColumn from '#lib/components/chat/TranscriptColumn.svelte';
 	import { provideArtifactScope } from '#lib/artifacts.svelte.js';
+	import { provideAttachmentRead } from '#lib/chat/file-scope.js';
 	import { provideRefLinks } from '#lib/ref-links.svelte.js';
 	import RefCardHost from '#lib/components/RefCardHost.svelte';
 	import WorkerStatusBadge from '#lib/components/chat/WorkerStatusBadge.svelte';
@@ -74,6 +75,7 @@
 	const project = $derived(backend.projects.find((entry) => entry.id === projectId));
 	provideProjectApps(useProjectApps(() => backend.features?.includes('apps') ? { client: backend.client, projectId } : undefined));
 	provideArtifactScope(() => ({ client: backend.client, projectId, available: backend.supports('artifacts') }));
+	provideAttachmentRead(() => ({ backendId: backend.id, read: (url) => backend.attachmentRequest(url) }));
 	provideRefLinks(() => ({ links: project?.links, status: () => undefined }));
 	const supportsWorkers = $derived(backend.supports('workers'));
 	const supportsMemory = $derived(backend.supports('memory'));

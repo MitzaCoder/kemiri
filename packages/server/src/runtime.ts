@@ -22,6 +22,7 @@ import type { SkillRole, ProjectSkill } from "@kemiri/protocol";
 import { configureMcpRole, mcpRoleExtension, type McpService } from "./mcp.ts";
 import { DEFAULT_REPORT_AUDIT } from "@kemiri/protocol";
 import { ChatFileStore } from "./chat-files.ts";
+import { createTranscriptImagesExtension, WireImageExternalizer } from "./transcript-images.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import { chooseAuditModel, emptyAuditRecord, auditDay, type ReportAuditRecord } from "./report-audit.ts";
 /**
@@ -361,6 +362,7 @@ export class ProjectManager {
  readonly #homeDir: string | undefined;
 
 	readonly files: ChatFileStore;
+	readonly wireImages = new WireImageExternalizer();
 	readonly models: Models;
 	/** Every project's artifacts: `artifact_save` writes them, the `artifacts.*` requests read and delete them. */
 	readonly artifacts: ArtifactStore;
@@ -1315,7 +1317,7 @@ export class ProjectManager {
 				? await this.conversation(projectId, threadId)
 				: await this.workerConversation(projectId, workerId, threadId);
 		const thread = threadId ?? MAIN_THREAD_ID;
-		const handle = await conversation.watch(BACKGROUND_CONTEXT);
+		const handle = await conversation.watch(BACKGROUND_CONTEXT, { min: 1, max: 1 });
 		let published: string | undefined;
 		let signal = contextSignal(handle.value);
 		let stopped = false;
@@ -1484,6 +1486,8 @@ export class ProjectManager {
 		const registry: Registry = createRegistry();
 		let role: (id: number) => Promise<SkillRole> = async () => "coordinator";
 		registry.install(createCodingTools(images === undefined ? {} : { images }));
+		// Externalizes tool-result screenshots into per-conversation attachment storage and re-hydrates them before model requests.
+		registry.install(createTranscriptImagesExtension({ projectId: project.id, files: this.files, images }));
 		// Caps the coordinator's own bash/powershell calls so a slow or polling command can never keep it unreachable;
 		// removed for workers below, who keep the tools' own timeouts.
 		const toolCaps = createToolCapExtension({ capMs: this.#toolCallCapMs });

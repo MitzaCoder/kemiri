@@ -7235,6 +7235,38 @@ the picker, receiver and thumbnails):
   --ei width 1200 --ei height 700` draws a picture and puts it on the clipboard (an emulator cannot copy one); then
   `adb shell input keyevent KEYCODE_PASTE` with a message box focused, or tap the keyboard's "Image" suggestion.
 
+## Tool-result transcript images (T621)
+
+Screenshots returned by tools (such as `read` on PNG/JPEG files or code-mode `image()`) used to be written inline as
+base64 inside `pi.tool-result` entries and sent verbatim in `conversation.watch` and `conversation.page` responses. Even
+though `conversation.watch` already windows to the newest 50 entries (`min=50, max=100`, with `before` and on-demand
+`conversation.page` for older entries), 25–50 inline 1–4 MB screenshots in a single window produced 50–200 MB WebSocket
+frames and multi-hundred-megabyte SQLite transcripts.
+
+- **Stored by reference (`packages/server/src/transcript-images.ts`)**: the `transcript-images` extension is installed
+  for every conversation in a project (main, background threads and workers). Its `ToolTask` `afterTool` hook intercepts
+  model-issued tool results containing inline `image` blocks, caps oversized screenshots, writes them content-addressed
+  (SHA-256 prefix, 32 hex chars) via `ChatFileStore.putBytes` under `projects/<projectId>/attachments/<conversationId>/<id>`,
+  and replaces the stored output block with a `TranscriptImageRef` (`{ type: "image", mimeType, url, attachmentId, size?, name? }`,
+  omitting `data`). Nested tool calls are left untouched so code-mode scripts still receive raw image blocks.
+- **Size and fidelity cap (`TOOL_IMAGE_MAX_EDGE = 2560`, `TOOL_IMAGE_MAX_BYTES = 1.5 MiB` / `2 MiB` base64)**: a fast
+  header probe skips decoding when an inline PNG/JPEG/WebP/GIF already fits within 2560 px and 1.5 MiB raw, keeping
+  crisp UI screenshots lossless. Larger images go through Photon (`ImageProcessor.prepare`), which scales with Lanczos3
+  to fit 2560×2560, tries lossless PNG first, then falls back to JPEG (quality 80→70→55→40) and 3/4× steps until the
+  encoded size fits.
+- **Unchanged model context**: the extension's `GenerationTask` `beforeRequest` hook hydrates `TranscriptImageRef` blocks
+  from `ChatFileStore` back into standard inline `{ type: "image", data, mimeType }` blocks before every provider
+  request, preserving identical model inputs and prompt-cache prefixes. Missing attachment files degrade to a text
+  placeholder instead of failing the turn.
+- **Legacy inline images**: `WireImageExternalizer` lazily extracts inline `pi.tool-result` images from pre-existing
+  transcripts into `ChatFileStore` on `conversation.watch`, `conversation.view` and `conversation.page`, cached per
+  immutable entry so repeat watch updates cost O(1) and carry no base64 payloads.
+- **On-demand rendering (Web & Android)**: both clients parse both inline base64 and validated `/attachments/<project>/<conversation>/<id>`
+  image references in tool results (`ToolBody.svelte`, `CodemodeCallCard.svelte`, `CompactToolCards.kt`, `TranscriptCards.kt`)
+  and user messages. Because tool cards start collapsed, referenced images are fetched on demand over the existing
+  authenticated `attachmentRequest` path only when expanded, cached in bounded memory caches, and open in the existing
+  zoomable lightbox / `ImageViewer`.
+
 ## Terminals
 
 Decided with the user on 2026-11-08. The user can open a **terminal on a backend from the app**: a real PTY on that

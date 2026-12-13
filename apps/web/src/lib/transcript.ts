@@ -14,11 +14,12 @@ import { cacheWarmByAnchor } from "./chat/cache-warm.js";
  */
 import {
 	CacheMissTracker,
+	isAttachmentImageUrl,
 	isNotableCacheMiss,
 	type CacheMiss,
 	type ConversationView,
 	type EntryRecord,
- type CodeContextAnchor,
+	type CodeContextAnchor,
 } from "@kemiri/protocol";
 import { parseBoardNotice } from "./board.ts";
 import { parseReportNotice, type ReportNotice } from "./report-notice.ts";
@@ -29,7 +30,9 @@ import { singleCallOfScript } from "./chat/codemode.ts";
 type TextBlock = { type: "text"; text: string };
 type ThinkingBlock = { type: "thinking"; thinking: string; redacted?: boolean };
 type ToolCallBlock = { type: "toolCall"; id: string; name: string; arguments?: unknown; argumentsError?: string };
-type ImageBlock = { type: "image"; data: string; mimeType: string };
+type ImageBlock =
+	| { type: "image"; data: string; mimeType: string; name?: string }
+	| { type: "image"; url: string; mimeType: string; attachmentId?: string; size?: number; name?: string };
 type ContentBlock = TextBlock | ThinkingBlock | ToolCallBlock | ImageBlock | { type: string };
 
 type MessageLike = {
@@ -99,7 +102,9 @@ export type LiveState = {
 	providerOutage?: { label: string; retryAt: number; tries: number; error: string };
 };
 
-export type TranscriptImage = { data: string; mimeType: string };
+export type TranscriptImage =
+	| { data: string; mimeType: string; name?: string }
+	| { url: string; mimeType: string; attachmentId?: string; size?: number; name?: string };
 
 export type ToolStatus = "pending" | "running" | "done";
 
@@ -113,6 +118,8 @@ export type ToolPart = {
 	name: string;
 	arguments?: unknown;
 	output?: string;
+	/** Images returned by the tool (inline base64 or backend-relative attachment references). */
+	images?: TranscriptImage[];
 	isError?: boolean;
 	status: ToolStatus;
 	diagnostics: Diagnostic[];
@@ -515,9 +522,35 @@ function textOf(content: unknown): string {
 }
 
 function imagesOf(content: unknown): TranscriptImage[] {
-	return blocksOf(content)
-		.filter((block): block is ImageBlock => block.type === "image" && typeof (block as ImageBlock).data === "string")
-		.map((block) => ({ data: block.data, mimeType: block.mimeType }));
+	const images: TranscriptImage[] = [];
+	for (const block of blocksOf(content)) {
+		if (block.type !== "image") continue;
+		const candidate = block as {
+			data?: unknown;
+			url?: unknown;
+			mimeType?: unknown;
+			attachmentId?: unknown;
+			size?: unknown;
+			name?: unknown;
+		};
+		if (typeof candidate.mimeType !== "string" || candidate.mimeType.length === 0) continue;
+		if (typeof candidate.data === "string" && candidate.data.length > 0) {
+			images.push({
+				data: candidate.data,
+				mimeType: candidate.mimeType,
+				...(typeof candidate.name === "string" ? { name: candidate.name } : {}),
+			});
+		} else if (typeof candidate.url === "string" && isAttachmentImageUrl(candidate.url)) {
+			images.push({
+				url: candidate.url,
+				mimeType: candidate.mimeType,
+				...(typeof candidate.attachmentId === "string" ? { attachmentId: candidate.attachmentId } : {}),
+				...(typeof candidate.size === "number" ? { size: candidate.size } : {}),
+				...(typeof candidate.name === "string" ? { name: candidate.name } : {}),
+			});
+		}
+	}
+	return images;
 }
 
 function toolCallsOf(content: unknown): ToolCallBlock[] {
@@ -546,6 +579,7 @@ function messagesOf(entry: EntryRecord): MessageLike[] {
 type ToolResult = {
 	entryId: number;
 	output: string;
+	images?: TranscriptImage[];
 	isError: boolean;
 	diagnostics: Diagnostic[];
 	details?: unknown;
@@ -558,9 +592,11 @@ function collectToolResults(entries: readonly EntryRecord[]): Map<string, ToolRe
 		if (entry.kind !== "pi.tool-result") continue;
 		for (const message of messagesOf(entry)) {
 			if (message.role !== "toolResult" || typeof message.toolCallId !== "string") continue;
+			const images = imagesOf(message.content);
 			results.set(message.toolCallId, {
 				entryId: entry.id,
 				output: textOf(message.content),
+				...(images.length === 0 ? {} : { images }),
 				isError: message.isError === true,
 				diagnostics: diagnosticsOf(entry.data),
 				...(message.details === undefined ? {} : { details: message.details }),
@@ -707,6 +743,7 @@ export function buildTranscript(
 			status: toolOptions.status ?? (result === undefined ? "pending" : "done"),
 			diagnostics,
 			...(result === undefined ? {} : { output: result.output, isError: result.isError }),
+			...(result?.images === undefined ? {} : { images: result.images }),
 			...(result?.details === undefined ? {} : { details: result.details }),
 			...(result?.durationMs === undefined ? {} : { durationMs: result.durationMs }),
 			...(toolOptions.live === true ? { live: true } : {}),
@@ -872,6 +909,7 @@ export function buildTranscript(
 					if (message.role !== "toolResult" || typeof message.toolCallId !== "string") continue;
 					renderedCalls.add(message.toolCallId);
 					const builder = ensureTurn(`turn-${entry.id}`);
+					const images = imagesOf(message.content);
 					builder.parts.push({
 						type: "tool",
 						key: part(),
@@ -880,6 +918,7 @@ export function buildTranscript(
 						name: message.toolName ?? "tool",
 						status: "done",
 						output: textOf(message.content),
+						...(images.length === 0 ? {} : { images }),
 						isError: message.isError === true,
 						diagnostics: diagnosticsOf(entry.data),
 					});

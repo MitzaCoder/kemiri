@@ -8,10 +8,10 @@
 	import { parseTaskReference } from '@kemiri/client';
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import { clockTime, fullTime } from '#lib/chat/time.js';
-	import ImageStrip from './ImageStrip.svelte';
+	import TranscriptImages from './TranscriptImages.svelte';
 	import FileChips from './FileChips.svelte';
 	import { formatCodeContext, type CodeContextAnchor, splitFileMessage } from '@kemiri/protocol';
-	import { dataUrl, imageCountLabel } from '#lib/chat/images.js';
+	import { imageCountLabel } from '#lib/chat/images.js';
 	import type { TranscriptImage, WaitingInfo } from '#lib/transcript.js';
 	import { waitingStatus } from '#lib/waiting.js';
 	import { slide } from 'svelte/transition';
@@ -96,10 +96,7 @@
 	{/if}
 	{#if images.length > 0}
 		<div class="flex max-w-[85%] justify-end transition-opacity {waiting !== undefined ? 'opacity-70' : ''}" data-message-images>
-			<ImageStrip
-				size="large"
-				images={images.map((image, index) => ({ key: String(index), src: dataUrl(image), label: `Image ${index + 1} of ${images.length}`, status: 'ready' as const }))}
-			/>
+			<TranscriptImages {images} size="large" align="end" />
 		</div>
 	{/if}
 	{#if imageCount !== undefined && imageCount > 0}

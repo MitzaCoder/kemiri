@@ -100,4 +100,23 @@ class ChatTranscriptTest {
         assertEquals("fetch failed", terminal.detail)
     }
 
+    @Test fun toolResultsAndUserMessagesReadReferencedAndInlineImagesAndRejectUnsafeUrls() {
+        val url = "/attachments/proj-1/1/${"a".repeat(32)}"
+        val call = entry(1, "pi.assistant", """{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"read","arguments":{"path":"shot.png"}},{"type":"toolCall","id":"c2","name":"read","arguments":{"path":"legacy.png"}}]}""")
+        val refResult = entry(2, "pi.tool-result", """{"role":"toolResult","toolCallId":"c1","toolName":"read","content":[{"type":"image","mimeType":"image/png","url":"$url","attachmentId":"${"a".repeat(32)}","size":2048,"name":"shot.png"},{"type":"image","mimeType":"image/png","url":"https://evil.example/x.png"},{"type":"image","mimeType":"image/png","url":"/attachments/../escape"}]}""")
+        val inlineResult = entry(3, "pi.tool-result", """{"role":"toolResult","toolCallId":"c2","toolName":"read","content":[{"type":"image","mimeType":"image/png","data":"QUJD"}]}""")
+        val userRef = entry(4, "pi.user", """{"role":"user","content":[{"type":"image","mimeType":"image/webp","url":"$url","name":"pasted.webp"}]}""")
+
+        val rows = transcript(listOf(call, refResult, inlineResult, userRef), null)
+        val parts = rows.flatMap { it.parts }
+        val firstTool = parts.first { it.key == "call-c1" }
+        assertEquals(listOf(TranscriptImage(url = url, mimeType = "image/png", name = "shot.png", size = 2048L)), firstTool.images)
+
+        val secondTool = parts.first { it.key == "call-c2" }
+        assertEquals(listOf(TranscriptImage(data = "QUJD", mimeType = "image/png")), secondTool.images)
+
+        val userImage = parts.last { it.kind == "image" }
+        assertEquals(listOf(TranscriptImage(url = url, mimeType = "image/webp", name = "pasted.webp")), userImage.images)
+    }
+
 }

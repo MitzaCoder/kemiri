@@ -101,6 +101,7 @@ internal fun thinkingHeaderText(steps: Int, active: Boolean): String =
 @Composable private fun CodingBody(part: ChatPart, scope: TranscriptScope) {
     if(part.kind == "thinking") RichMarkdown(part.text)
     else codingSections(part).forEach { LiteralCodeBlock(it) }
+    if(part.images.isNotEmpty()) TranscriptImageStrip(part.images, scope.context?.backend?.client)
     OpenReadFile(part, scope)
     part.viaScript?.let { ScriptDisclosure(it,"Original script") }
     if(part.kind == "tool") ToolDiagnostics(part)
@@ -133,7 +134,7 @@ internal fun thinkingHeaderText(steps: Int, active: Boolean): String =
     TextButton(onClick = { show = !show }) { LucideGlyph(Lucide.Code); Spacer(Modifier.width(6.dp)); Text(if(show) "Hide $label" else label) }
     ToolDisclosure(show) { LiteralCodeBlock(LiteralSection("Script",script,"javascript")) }
 }
-@Composable internal fun CodeModeCard(part: ChatPart) {
+@Composable internal fun CodeModeCard(part: ChatPart, scope: TranscriptScope) {
     var open by rememberSaveable(part.key) { mutableStateOf(false) }
     var selectedCall by rememberSaveable(part.key) { mutableStateOf<Int?>(null) }
     val nestedLabel = part.nested.groupingBy { it.s("name").replace('_',' ') }.eachCount().entries.joinToString(" · ") { "${it.value} ${it.key}" }
@@ -154,6 +155,7 @@ internal fun thinkingHeaderText(steps: Int, active: Boolean): String =
                 }
             }
             if(part.text.isNotBlank()) LiteralCodeBlock(LiteralSection("Output",scriptOutput(part.text),wrap = true))
+            if(part.images.isNotEmpty()) TranscriptImageStrip(part.images, scope.context?.backend?.client)
             ToolDiagnostics(part)
         }
     }

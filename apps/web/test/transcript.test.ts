@@ -778,3 +778,74 @@ for (const tokenCountsReported of [true, false]) test(`turn retains explicit tok
  answer.model = [{ role: "assistant", content: [{ type: "text", text: "Done." }], model: "gemini-4-neon", usage: { input: 0, output: 0, tokenCountsReported } }];
  expect(buildTranscript([userEntry(1, "Go on."), answer], undefined)).toContainEqual(expect.objectContaining({ kind: "turn", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, tokenCountsReported } }));
 });
+
+describe("tool-result and referenced transcript images", () => {
+	const refUrl = `/attachments/proj-1/1/${"a".repeat(32)}`;
+
+	test("reads both referenced and legacy inline images on tool results and rejects unsafe URLs", () => {
+		const call = assistantEntry(1, [
+			{ type: "toolCall", id: "c1", name: "read", arguments: { path: "shot.png" } },
+			{ type: "toolCall", id: "c2", name: "read", arguments: { path: "legacy.png" } },
+		]);
+		const refResult: EntryRecord = {
+			id: 2,
+			conversationId: 1,
+			kind: "pi.tool-result",
+			model: [{
+				role: "toolResult",
+				toolCallId: "c1",
+				toolName: "read",
+				content: [
+					{ type: "image", mimeType: "image/png", url: refUrl, attachmentId: "a".repeat(32), size: 2048, name: "shot.png" },
+					{ type: "image", mimeType: "image/png", url: "https://evil.example/x.png" },
+					{ type: "image", mimeType: "image/png", url: "/attachments/../etc/passwd" },
+				],
+			}],
+		};
+		const inlineResult: EntryRecord = {
+			id: 3,
+			conversationId: 1,
+			kind: "pi.tool-result",
+			model: [{
+				role: "toolResult",
+				toolCallId: "c2",
+				toolName: "read",
+				content: [{ type: "image", mimeType: "image/png", data: "QUJD" }],
+			}],
+		};
+		const items = buildTranscript([call, refResult, inlineResult], undefined);
+		const turn = items[0];
+		if (turn?.kind !== "turn") throw new Error("expected a turn");
+		const [first, second] = turn.parts;
+		expect(first).toMatchObject({
+			type: "tool",
+			callId: "c1",
+			images: [{ url: refUrl, mimeType: "image/png", attachmentId: "a".repeat(32), size: 2048, name: "shot.png" }],
+		});
+		expect(second).toMatchObject({
+			type: "tool",
+			callId: "c2",
+			images: [{ data: "QUJD", mimeType: "image/png" }],
+		});
+	});
+
+	test("accepts referenced images in user entries alongside inline images", () => {
+		const items = buildTranscript(
+			[
+				userEntry(1, [
+					{ type: "text", text: "Compare these" },
+					{ type: "image", mimeType: "image/png", url: refUrl, attachmentId: "a".repeat(32), name: "shot.png" },
+					{ type: "image", mimeType: "image/jpeg", data: "AAAA" },
+				]),
+			],
+			undefined,
+		);
+		expect(items[0]).toMatchObject({
+			kind: "user",
+			images: [
+				{ url: refUrl, mimeType: "image/png", attachmentId: "a".repeat(32), name: "shot.png" },
+				{ data: "AAAA", mimeType: "image/jpeg" },
+			],
+		});
+	});
+});
