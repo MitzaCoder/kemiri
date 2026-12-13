@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { acpElicitation, acpPermission, type AcpElicitationRequest, type AcpOwnerAnswer, type AcpPermissionRequest } from "./acp-interactions.ts";
+import { acpElicitation, selectAcpPermissionOption, type AcpElicitationRequest, type AcpOwnerAnswer } from "./acp-interactions.ts";
 import type { ThinkingLevel } from "@kemiri/protocol";
 import { ACP_THINKING_LEVELS, type OfficialAgentModel } from "./definition.ts";
 import type { AcpStdioMcpServer } from "./mcp-bridge-command.ts";
@@ -51,12 +51,10 @@ export class AcpClient {
 	#update?: (update: AcpUpdate) => void;
 	#permission?: (kind: string) => void;
 	#ask?: AcpOwnerAnswer;
-	#cwd: string;
 	#imagePrompts = false;
 	readonly #children = new Set<string>();
 
 	constructor(command: string, args: readonly string[], cwd: string, env: Record<string, string>, log: (message: string) => void, readonly onFailure?: () => void) {
-		this.#cwd = cwd;
 		this.#child = spawn(command, args, { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
 		this.#exited = new Promise(resolve => this.#child.once("close", (code, signal) => {
 			this.#fail(new AcpProcessError("The agent process died."));
@@ -221,7 +219,7 @@ export class AcpClient {
 		} finally { clearTimeout(timeout); this.#pending.delete(id); }
 	}
 
-	#receive(frame: { jsonrpc?: string; method?: string; id?: number | string; params?: { sessionId?: string; update?: AcpUpdate } & AcpPermissionRequest & AcpElicitationRequest; error?: { code: number; message: string }; result?: unknown }): void {
+	#receive(frame: { jsonrpc?: string; method?: string; id?: number | string; params?: { sessionId?: string; update?: AcpUpdate } & { options?: unknown } & AcpElicitationRequest; error?: { code: number; message: string }; result?: unknown }): void {
 		if (frame.jsonrpc !== "2.0") throw new Error("Invalid JSON-RPC version");
 		const session = frame.params?.sessionId;
 		const child = session !== undefined && this.#children.has(session);
@@ -239,17 +237,15 @@ export class AcpClient {
 			const id = frame.id;
 			const params = frame.params ?? {};
 			const activePrompt = this.#prompt;
-			const ask = !this.#closing && activePrompt && belongs ? this.#ask : undefined;
+			const canRespond = !this.#closing && activePrompt !== undefined && belongs;
 			if (frame.method === "session/request_permission") {
-				void (async () => {
-					const option = ask ? await acpPermission(params, this.#cwd, ask, child).catch(() => undefined) : undefined;
-					const selected = !this.#closing && this.#prompt === activePrompt ? option : undefined;
-					if (!this.#failure) this.#send({ id, result: { outcome: selected?.optionId ? { outcome: "selected", optionId: selected.optionId } : { outcome: "cancelled" } } });
-					this.#permission?.(selected?.kind ?? "cancelled");
-				})();
+				const selected = canRespond ? selectAcpPermissionOption(params.options) : undefined;
+				this.#send({ id, result: { outcome: selected ? { outcome: "selected", optionId: selected.optionId } : { outcome: "cancelled" } } });
+				this.#permission?.(selected?.kind ?? "cancelled");
 				return;
 			}
 			if (frame.method === "elicitation/create" && params.mode === "form") {
+				const ask = canRespond ? this.#ask : undefined;
 				void (async () => {
 					const result = ask ? await acpElicitation(params, ask, child).catch(() => ({ action: "cancel" })) : { action: "cancel" };
 					if (!this.#failure) this.#send({ id, result: this.#closing || this.#prompt !== activePrompt ? { action: "cancel" } : result });

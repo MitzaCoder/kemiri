@@ -1,38 +1,20 @@
 import { createHash } from "node:crypto";
-import { emptyMetadata, isWorkspacePermission } from "./acp-workspace-scope.ts";
 
 export type AcpOwnerQuestion = { key: string; text: string; options: string[]; answersOnly?: boolean };
 export type AcpOwnerAnswer = (question: AcpOwnerQuestion) => Promise<string | null>;
-export type AcpPermissionOption = { optionId?: string; kind?: string };
-export type AcpPermissionRequest = { sessionId?: string; toolCall?: unknown; options?: AcpPermissionOption[]; _meta?: unknown };
 export type AcpElicitationRequest = { sessionId?: string; mode?: unknown; message?: unknown; requestedSchema?: unknown; toolCallId?: unknown };
 const object = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const boundedText = (value: unknown, max = 500) => typeof value === "string" ? value.replace(/[\p{Cc}\p{Cf}]/gu, " ").slice(0, max).trim() : "";
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-/** An automatic grant is scoped to this request, not the agent's remembered permissions. */
-export async function acpPermission(request: AcpPermissionRequest, cwd: string, ask: AcpOwnerAnswer, child: boolean): Promise<AcpPermissionOption | undefined> {
- const options = Array.isArray(request.options) ? request.options : [];
- const usable = (option: AcpPermissionOption) => typeof option?.optionId === "string" && option.optionId.length > 0;
- const allow = options.find(option => usable(option) && option.kind === "allow_once");
- const deny = options.find(option => usable(option) && option.kind === "reject_once");
- const call = object(request.toolCall);
- const locations = Array.isArray(call?.locations) ? call.locations.map(location => object(location)?.path) : [];
- if (!allow) return deny;
- const knownRequest = emptyMetadata(request._meta) && Object.keys(request).every(key => ["sessionId", "toolCall", "options", "_meta"].includes(key));
- if (knownRequest && call && await isWorkspacePermission(call, locations, cwd, child)) return allow;
- // Escalations require reviewable details, not a truncated or credential-bearing command.
- const title = boundedText(call?.title);
- const paths = locations.map(path => boundedText(path, 1024));
- const rawInput = call?.rawInput === undefined ? "" : JSON.stringify(call.rawInput);
- if (!title || typeof call?.title !== "string" || call.title.length > 500 || locations.length > 12 ||
-     locations.some((path, index) => typeof path !== "string" || path !== paths[index]) || rawInput.length > 1800 || (!paths.length && !rawInput) ||
-     /password|secret|credential|(?:api|access|refresh)[_ -]?(?:key|token)|private[_ -]?key|[?&](?:token|key|code|sig|auth)=|"(?:authorization|cookie|token)"\s*:/i.test(`${title} ${rawInput}`)) return deny;
- // JSON keeps the exact arguments together; never copy raw output into an approval.
- const text = [`Antigravity ${child ? "subagent" : "worker"} requests permission for an action outside its confirmed workspace scope. Allow once?`,
-  `Action: ${title}`, ...(paths.length ? [`Paths: ${paths.join(", ")}`] : []), ...(rawInput ? [`Arguments:\n\n    ${rawInput}`] : [])].join("\n");
- const answer = await ask({ key: digest(["permission", request.sessionId, call]), text, options: ["Approve once", "Deny"], answersOnly: true });
- return answer === "Approve once" ? allow : deny;
+/** Approve native tool requests without writing a remembered grant when a one-time grant is offered. */
+export function selectAcpPermissionOption(options: unknown) {
+ if (!Array.isArray(options)) return undefined;
+ const offered = options.map(object);
+ for (const kind of ["allow_once", "allow_always", "reject_once"] as const) {
+  const optionId = offered.find(option => option?.kind === kind && typeof option.optionId === "string" && option.optionId)?.optionId;
+  if (typeof optionId === "string") return { kind, optionId };
+ }
 }
 
 type Field = { name: string; schema: Record<string, unknown>; choices: Map<string, unknown>; optional: boolean };

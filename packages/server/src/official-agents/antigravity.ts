@@ -86,15 +86,14 @@ export function antigravityDefinition(dataDir: string, command = serverSettings.
 			// Catalog reads must not launch an override (which may be an arbitrary admin-supplied program).
 			return Promise.resolve(null);
 		},
-		launchArgs: profile => ["acp", "--gemini-dir", profile, "--app-data-dir", "antigravity-acp", "--sandbox"],
+		launchArgs: profile => ["acp", "--gemini-dir", profile, "--app-data-dir", "antigravity-acp"],
 		async prepareProfile(profile, login) {
 			await writeJsonFile(join(profile, "antigravity-acp", "settings.json"), {
 				auth: { type: login.mode === "api-key" ? "gemini-api-key" : "oauth-personal" },
-				// Native Auto mode can grant out-of-workspace reads and some sandbox bypasses.
+				// Auto mode enables the sandbox. Match the other workers' terminal and network access.
 				agentMode: "",
-				// Let the native sandbox decide which terminal operations remain inside its scope.
-				// Its documented fallback when the sandbox is unavailable is request-review.
-				toolPermission: "proceed-in-sandbox",
+				enableTerminalSandbox: false,
+				toolPermission: "always-proceed",
 			});
 		},
 		environment(profile, login) {

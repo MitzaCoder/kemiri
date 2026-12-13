@@ -128,7 +128,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 			if (existsSync("signed-out") || !usesSelectedAuth) send({ id: frame.id, error: { code: -32000, message: "Authentication required" } });
 			else if (frame.method === "session/load") {
     const previous = readFileSync(eventLog, "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(event => event.event === "prompt").at(-1)?.text;
-    resumeInteraction = ["ASK_PERMISSION", "ASK_FORM"].find(marker => typeof previous === "string" && previous.includes(marker));
+    resumeInteraction = typeof previous === "string" && previous.includes("ASK_FORM") ? "ASK_FORM" : undefined;
 				update({ sessionUpdate: "config_option_update", ...modelOptions });
 				reply({});
 			} else reply({ sessionId, ...modelOptions });
@@ -171,12 +171,13 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id: "form", method: "elicitation/create", params: { sessionId: "fixture-child", mode: "form", message: "Which approach should the fixture use?", requestedSchema: { type: "object", properties: { approach: { type: "string", oneOf: [{ const: "small", title: "Small change" }, { const: "broad", title: "Broad change" }] } }, required: ["approach"] } } });
     break;
    }
-   if (input.includes("WORKSPACE_COMMAND_PERMISSION")) {
-    send({ id: "permission", method: "session/request_permission", params: { sessionId, toolCall: { toolCallId: "fixture-command", kind: "execute", title: "Run command", rawInput: { BypassSandbox: true, CommandLine: "cat package.json | head -5", WaitMsBeforeAsync: 5000, toolSummary: "Read top of package.json" } }, options: [{ optionId: "always", kind: "allow_always" }, { optionId: "once", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }] } });
-    break;
-   }
-   if (input.includes("ASK_PERMISSION")) {
-    send({ id: "permission", method: "session/request_permission", params: { sessionId, toolCall: { toolCallId: "fixture-external", kind: "edit", title: "Edit outside the fixture", locations: [{ path: "../external-example.txt" }] }, options: [{ optionId: "once", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }] } });
+   const command = ["jj git fetch", "jj new main@origin"].find(command => input.includes(`REQUEST_PERMISSION ${command}`));
+   const toolCall = command ? { toolCallId: "fixture-command", kind: "execute", title: "Run command", rawInput: { BypassSandbox: true, CommandLine: command } }
+    : input.includes("REQUEST_PERMISSION task_progress") ? { toolCallId: "fixture-mcp", kind: "other", title: "Call task progress", rawInput: { ServerName: "kemiri", ToolName: "task_progress" } }
+    : input.includes("REQUEST_PERMISSION external edit") ? { toolCallId: "fixture-external", kind: "edit", title: "Edit outside the fixture", locations: [{ path: "../external-example.txt" }] }
+    : undefined;
+   if (toolCall) {
+    send({ id: "permission", method: "session/request_permission", params: { sessionId, toolCall, options: [{ optionId: "always", kind: "allow_always" }, { optionId: "once", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }] } });
     break;
    }
    send({ id: "permission", method: "session/request_permission", params: { sessionId, toolCall: { toolCallId: "fake-read", kind: "read", title: "Read fixture", locations: [{ path: "fixture.txt" }] }, options: [{ optionId: "always", kind: "allow_always" }, { optionId: "once", kind: "allow_once" }] } });

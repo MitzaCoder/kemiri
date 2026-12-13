@@ -86,9 +86,9 @@ test("official-agent worker receives its brief in its isolated workspace and rep
 		expect(serialized).toContain('"totalTokens":18');
 		const events = await fixtureEvents(s.setup.dataDir);
 		expect(events).toContainEqual({ event: "session/new", cwd: worker.workspacePath, actualCwd: worker.workspacePath, mcpServers: ["kemiri"] });
-		expect(events).toContainEqual({ event: "initialize", version: 1, sanitized: true, hasKey: true, args: ["acp", "--gemini-dir", join(s.setup.dataDir, "official-agents", "antigravity", "profile"), "--app-data-dir", "antigravity-acp", "--sandbox"] });
+		expect(events).toContainEqual({ event: "initialize", version: 1, sanitized: true, hasKey: true, args: ["acp", "--gemini-dir", join(s.setup.dataDir, "official-agents", "antigravity", "profile"), "--app-data-dir", "antigravity-acp"] });
 		expect(events).toContainEqual({ event: "model", model: AGY.modelId });
-		expect(JSON.parse(await readFile(join(s.setup.dataDir, "official-agents", "antigravity", "profile", "antigravity-acp", "settings.json"), "utf8"))).toMatchObject({ agentMode: "", toolPermission: "proceed-in-sandbox" });
+		expect(JSON.parse(await readFile(join(s.setup.dataDir, "official-agents", "antigravity", "profile", "antigravity-acp", "settings.json"), "utf8"))).toMatchObject({ agentMode: "", enableTerminalSandbox: false, toolPermission: "always-proceed" });
 		const prompt = events.find(e => e.event === "prompt").text;
 		expect(prompt).toContain('You are the worker "official"');
 		expect(prompt).toContain("Your first board task is T1. If reassigned, use the board task named in the new brief.");
@@ -620,29 +620,13 @@ async function waitAcpQuestion(client: TestClient, projectId: string, text: stri
  throw new Error("ACP question did not reach the board");
 }
 
-test("an agy bypass request for a workspace read completes without a board question", async () => {
- const s = await workerSetup("WORKSPACE_COMMAND_PERMISSION", { isolated: true });
+for (const action of ["jj git fetch", "jj new main@origin", "task_progress", "external edit"]) test(`ACP approves ${action} without a board question`, async () => {
+ const s = await workerSetup(`REQUEST_PERMISSION ${action}`, { isolated: true });
  try {
-  await writeFile(join(s.setup.projectDir, "package.json"), "{}\n");
   await s.submit();
   await s.view.waitForView(v => v.entries.some(entry => entryText(entry).includes("[worker official reported]")));
   expect(await fixtureEvents(s.setup.dataDir)).toContainEqual({ event: "permission", selection: { outcome: "selected", optionId: "once" } });
   expect(await s.client.request({ type: "board.get", projectId: s.projectId })).toMatchObject({ type: "board.get", board: { questions: [] } });
- } finally { await s.cleanup(); }
-}, 30_000);
-
-for (const [answer, optionId] of [["Approve once", "once"], ["Deny", "deny"]] as const) test(`out-of-scope ACP permission waits for the owner: ${answer}`, async () => {
- const s = await workerSetup("ASK_PERMISSION", { isolated: true });
- try {
-  await s.submit();
-  const question = await waitAcpQuestion(s.client, s.projectId, "Edit outside the fixture");
-  expect(question).toMatchObject({ taskId: "T1", blocksWork: true, mcpApproval: true, options: ["Approve once", "Deny"] });
-  expect((await fixtureEvents(s.setup.dataDir)).some(event => event.event === "permission")).toBe(false);
-  const invalid = await s.client.request({ type: "board.question.answer", projectId: s.projectId, questionId: question.id, expectedRevision: question.revision, answer: "Always allow" });
-  expect(invalid.type).toBe("error");
-  expect(await s.client.request({ type: "board.question.answer", projectId: s.projectId, questionId: question.id, expectedRevision: question.revision, answer })).toMatchObject({ type: "board.question.answer" });
-  await s.view.waitForView(v => v.entries.some(entry => entryText(entry).includes("[worker official reported]")));
-  expect(await fixtureEvents(s.setup.dataDir)).toContainEqual({ event: "permission", selection: { outcome: "selected", optionId } });
  } finally { await s.cleanup(); }
 }, 30_000);
 
@@ -661,10 +645,10 @@ test("a forwarded subagent form reaches the owner and returns the native choice;
 }, 30_000);
 
 test("a native question is withdrawn when its worker stops", async () => {
- const s = await workerSetup("ASK_PERMISSION");
+ const s = await workerSetup("ASK_FORM");
  try {
   await s.submit();
-  const question = await waitAcpQuestion(s.client, s.projectId, "Edit outside the fixture");
+  const question = await waitAcpQuestion(s.client, s.projectId, "Which approach should the fixture use?");
   await s.submit("Stop the worker.");
   const { runtime } = await s.setup.server.manager.open(s.projectId);
   const deadline = Date.now() + 10_000;
@@ -700,22 +684,22 @@ test("the owner can forward a pasted image in a worker brief through native ACP 
 }, 30_000);
 
 
-test("an unanswered native approval survives backend restart and the same turn consumes its answer once", async () => {
- const s = await workerSetup("ASK_PERMISSION", { isolated: true });
+test("an unanswered native form survives backend restart and the same turn consumes its answer once", async () => {
+ const s = await workerSetup("ASK_FORM", { isolated: true });
  let reopened: TestClient | undefined;
  try {
   await s.submit();
-  const before = await waitAcpQuestion(s.client, s.projectId, "Edit outside the fixture");
+  const before = await waitAcpQuestion(s.client, s.projectId, "Which approach should the fixture use?");
   const server = await s.setup.restart();
   reopened = await TestClient.open(server);
   await reopened.hello();
   const view = new ViewClient(reopened);
   await view.start(s.projectId);
-  const resumed = await waitAcpQuestion(reopened, s.projectId, "Edit outside the fixture");
+  const resumed = await waitAcpQuestion(reopened, s.projectId, "Which approach should the fixture use?");
   expect(resumed.id).toBe(before.id);
-  expect(await reopened.request({ type: "board.question.answer", projectId: s.projectId, questionId: resumed.id, expectedRevision: resumed.revision, answer: "Approve once" })).toMatchObject({ type: "board.question.answer" });
+  expect(await reopened.request({ type: "board.question.answer", projectId: s.projectId, questionId: resumed.id, expectedRevision: resumed.revision, answer: "Small change" })).toMatchObject({ type: "board.question.answer" });
   await view.waitForView(v => v.entries.some(entry => entryText(entry).includes("[worker official reported]")));
   const events = await fixtureEvents(s.setup.dataDir);
-  expect(events.filter(event => event.event === "permission" && event.selection?.outcome === "selected")).toEqual([{ event: "permission", selection: { outcome: "selected", optionId: "once" } }]);
+  expect(events.filter(event => event.event === "form-answer" && event.result?.action === "accept")).toEqual([{ event: "form-answer", result: { action: "accept", content: { approach: "small" } } }]);
  } finally { reopened?.close(); await s.cleanup(); }
 }, 30_000);

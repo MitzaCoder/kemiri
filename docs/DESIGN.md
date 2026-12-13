@@ -2957,34 +2957,31 @@ prompt and calls task progress and artifact retention. The task-bound grant rema
 no shared-profile MCP config or eager override is needed for this tested path. A signed-in 1.5.29 model invocation
 has not been verified.
 
-**Native approval and questions (T615, T617):** a file read or edit inside the worker's canonical workspace may
-select `allow_once` automatically. Check ACP file locations and any native `Path` argument. Resolve the nearest
-existing ancestor for a new path. Parent traversal, paths outside the workspace (including symlinks), sensitive
-paths and relative child file locations are not treated as in scope.
+**Native approvals and questions (T615, T623):** Antigravity uses the worker workspace as its cwd and runs terminal
+commands with the backend account's filesystem and network access, like pi workers. The managed profile uses Default
+mode (`agentMode: ""`), `enableTerminalSandbox: false` and `toolPermission: "always-proceed"`, and launches without
+`--sandbox`. [Google's CLI reference](https://antigravity.google/docs/cli/reference/) and
+[sandbox guide](https://antigravity.google/docs/sandbox/) distinguish permission prompts from OS containment.
+Removing the sandbox alone would leave the default review preset. Auto mode enables the sandbox and can still prompt.
+The managed settings let routine tools proceed natively without the blanket `--dangerously-skip-permissions` flag.
+Workspace separation guards against accidental edits but a jj workspace is not a security sandbox. Use a trusted
+executable and project. The Kemiri MCP bridge still enforces its own task-bound grant.
 
-For agy `run_command` requests, including `BypassSandbox: true`, the worker's ACP session and process use the
-same cwd. An explicit `Cwd` must match that folder, and a child command must provide it. The fallback handles
-only literal `pwd`, `ls`, `cat`, `head`, `tail` and `wc` forms with vetted options and plain pipes. Canonically
-check each operand; reading from a special file, running a script, evaluating dynamic shell syntax, redirecting,
-and using a network or unknown tool all require review. Agent risk markers and unrecognized fields also need
-review. See [agy's native tool arguments](https://antigravity.google/docs/hooks/) and the
-[ACP permission options](https://agentclientprotocol.com/protocol/tool-calls#permission-options).
+If agy still sends `session/request_permission` during an active turn, Kemiri responds immediately without opening a
+board question, even for requests marked `BypassSandbox`, outside-workspace paths and MCP calls. It prefers the
+[ACP option](https://agentclientprotocol.com/protocol/tool-calls#permission-options) `allow_once` and selects
+`allow_always` only if that is the only approval offered. If no valid approval is offered, it selects `reject_once`
+if available or cancels. It cancels requests from unrelated sessions or outside an active turn.
 
-Escalations use the existing board question surface with Approve once and Deny. ACP does not offer a standard
-workspace-only session grant: the agent decides the scope and lifetime of `allow_always`, which Kemiri never selects.
-An escalated request requires an owner answer, which is consumed before sending the response. Permission
-requests do not go to the coordinator as a steer. Form-mode `elicitation/create` is advertised and presented through
-the same question surface, one question per flat field, with explicit decline and cancel choices. Labels map back to
-native typed values. Unsupported schemas, credential requests and URL mode are declined or rejected; multi-select
-fields accept choice labels or a JSON array of labels. Announced child sessions and questions forwarded through the
-parent follow the same policy. See the [ACP elicitation](https://agentclientprotocol.com/rfds/elicitation) and
+Form-mode `elicitation/create` still uses the board question surface, one question per flat field, with explicit
+decline and cancel choices. Labels map back to native typed values. Unsupported schemas, credential requests and
+URL mode are declined or rejected. Multi-select fields accept choice labels or a JSON array of labels. Announced
+child sessions and questions forwarded through the parent follow the same policy. See the [ACP elicitation](https://agentclientprotocol.com/rfds/elicitation) and
 [subagents](https://agentclientprotocol.com/rfds/subagents) specs and [Google's ACP guide](https://antigravity.google/docs/ide/extensions/acp/).
 The board stores a native request fingerprint, worker conversation and durable turn ID. A matching replay after
-backend restart finds the same unanswered question and consumes its answer once; a different request is not approved
-by earlier consent. On stop or normal turn completion, unanswered requests are withdrawn. During backend shutdown
-an open question survives the interrupted turn; the resumed agent must reissue the matching request.
-Workspace separation guards against accidental edits but a jj workspace by itself is not a security sandbox.
-Antigravity keeps `--sandbox` and the documented [`toolPermission: "proceed-in-sandbox"`](https://antigravity.google/docs/cli/reference/) setting. The workspace is already mounted by the native sandbox, so the launch adds no directory or network grants. The profile uses Default mode rather than Auto, which can read outside the workspace and approve some sandbox bypasses. When agy still requests permission (including on a host without sandbox support), the check above is an approval rule, not OS isolation. Never use `--dangerously-skip-permissions`. Escalation descriptions include reviewable arguments; oversized, unlocated or credential-like details are denied rather than silently truncated. Use a trusted executable and project.
+backend restart finds the same unanswered question and consumes its answer once. On stop or normal turn completion,
+unanswered forms are withdrawn. During backend shutdown an open question survives the interrupted turn. The resumed
+agent must reissue the matching request.
 The process gets an explicit PATH, locale, private temporary directory and tool-owned HOME, with only the selected
 credential added. Raw stderr is never logged; only a capped byte count is kept. Prompt content travels by stdio, not argv.
 
