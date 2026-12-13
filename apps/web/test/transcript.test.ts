@@ -849,3 +849,18 @@ describe("tool-result and referenced transcript images", () => {
 		});
 	});
 });
+
+test("renders kemiri.recovery-note as a warning notice in the transcript", () => {
+	const note: EntryRecord = {
+		id: 3,
+		conversationId: 1,
+		kind: "kemiri.recovery-note",
+		data: { text: "This step was interrupted by a restart and was stopped", reason: "restart_cap" },
+	};
+	expect(buildTranscript([userEntry(1, "Continue."), note], undefined)).toContainEqual({
+		kind: "notice",
+		key: "entry-3",
+		tone: "warning",
+		text: "This step was interrupted by a restart and was stopped",
+	});
+});

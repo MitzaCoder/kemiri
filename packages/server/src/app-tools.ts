@@ -49,7 +49,7 @@ export function createAppExtension(options: {
 }) {
 	const { projectId, apps } = options;
 	const publish = defineTool({
-		name: APP_PUBLISH_TOOL, description: appPublishDescription, parameters: appPublishParameters, replay: "safe",
+		name: APP_PUBLISH_TOOL, description: appPublishDescription, parameters: appPublishParameters, replay: "unsafe",
 		execute: async (input, api, context) => {
 			try {
 				const agent = await options.agent(api.conversationId);
@@ -63,7 +63,7 @@ export function createAppExtension(options: {
 		},
 	});
 	const unpublish = defineTool({
-		name: APP_UNPUBLISH_TOOL, description: appUnpublishDescription, parameters: appUnpublishParameters, replay: "safe",
+		name: APP_UNPUBLISH_TOOL, description: appUnpublishDescription, parameters: appUnpublishParameters, replay: "unsafe",
 		execute: async ({ appId }, api) => {
 			try {
 				const agent = await options.agent(api.conversationId);
@@ -74,7 +74,7 @@ export function createAppExtension(options: {
 		},
 	});
 	const start = defineTool({
-		name: APP_START_TOOL, description: appStartDescription, parameters: appStartParameters, replay: "safe",
+		name: APP_START_TOOL, description: appStartDescription, parameters: appStartParameters, replay: "unsafe",
 		execute: async (input, api, context) => {
 			try {
 				const agent = await options.agent(api.conversationId);
@@ -87,7 +87,7 @@ export function createAppExtension(options: {
 		},
 	});
 	const stop = defineTool({
-		name: APP_STOP_TOOL, description: appStopDescription, parameters: appUnpublishParameters, replay: "safe",
+		name: APP_STOP_TOOL, description: appStopDescription, parameters: appUnpublishParameters, replay: "unsafe",
 		execute: async ({ appId }, api) => {
 			try {
 				const agent = await options.agent(api.conversationId);

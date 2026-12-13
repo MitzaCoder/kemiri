@@ -86,8 +86,20 @@ export class WorkFinishedWatch {
 	/** Reads what the last process knew; call before the first `update`. */
 	async start(): Promise<void> {
 		const stored = (await readJsonFile(this.#file).catch(() => undefined)) as Partial<WorkFile> | undefined;
-		this.#busySince = typeof stored?.busySince === "string" ? stored.busySince : null;
+		this.#busySince =
+			typeof stored?.busySince === "string" && Number.isFinite(Date.parse(stored.busySince))
+				? stored.busySince
+				: null;
 		this.#lastReply = typeof stored?.lastReply === "string" ? stored.lastReply : null;
+	}
+
+	/** Drop a persisted busy marker left by an inactive or aborted turn without sending `work_finished`. */
+	clearStale(): void {
+		if (this.#stopped) return;
+		this.#cancelQuiet();
+		if (this.#busySince === null) return;
+		this.#busySince = null;
+		this.#persist();
 	}
 
 	/** Whether workers or background threads still run: a reply then is not the end of the work, so it is not pushed. */

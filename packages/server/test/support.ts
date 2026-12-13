@@ -73,6 +73,8 @@ type TestSetupOptions = {
 	disks?: StartServerOptions["disks"];
 	/** When work_finished goes out: minimum work and how long the project must stay quiet. */
 	workFinished?: StartServerOptions["workFinished"];
+	/** Bounded startup recovery for replayed turns from a killed server. */
+	startupRecovery?: StartServerOptions["startupRecovery"];
 	/** Subscription usage reads: a fake HTTP server's URLs and short intervals. */
 	subscriptionUsage?: StartServerOptions["subscriptionUsage"];
 	/** Artifact limits, URL lifetime and the duration probe. */
@@ -160,6 +162,7 @@ async function startTestSetup(root: string, options?: TestSetupOptions): Promise
 			notifications: { fcmKeyFile: null, relayEndpoint: null, ...options?.notifications },
 			...(options?.toolCallCapMs === undefined ? {} : { toolCallCapMs: options.toolCallCapMs }),
 			...(options?.workFinished === undefined ? {} : { workFinished: options.workFinished }),
+			...(options?.startupRecovery === undefined ? {} : { startupRecovery: options.startupRecovery }),
 			...(options?.disks === undefined ? {} : { disks: options.disks }),
 			...(options?.subscriptionUsage === undefined ? {} : { subscriptionUsage: options.subscriptionUsage }),
 			...(options?.artifacts === undefined ? {} : { artifacts: options.artifacts }),

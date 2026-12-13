@@ -792,6 +792,8 @@ export class MemoryScopeStore {
 	#onCommit: MemoryScopeOptions["onCommit"];
 	#observeCommits: MemoryScopeOptions["observeCommits"];
 	#queue: Promise<unknown> = Promise.resolve();
+	/** Commit notices collected while `#queue` is held, dispatched after releasing it so callbacks never deadlock with project sessions. */
+	#pendingCommits: MemoryCommit[] = [];
 	#db: DatabaseSync | undefined;
 	#topics = new Map<string, MemoryTopic>();
 	#signature: string | undefined;
@@ -811,13 +813,32 @@ export class MemoryScopeStore {
 		this.#observeCommits = options.observeCommits;
 	}
 
-	#run<T>(work: () => Promise<T> | T): Promise<T> {
-		const run = this.#queue.then(work, work);
+	async #run<T>(work: () => Promise<T> | T): Promise<T> {
+		let published: MemoryCommit[] = [];
+		const execute = async () => {
+			try {
+				return await work();
+			} finally {
+				published = this.#pendingCommits.splice(0);
+			}
+		};
+		const run = this.#queue.then(execute, execute);
 		this.#queue = run.then(
 			() => undefined,
 			() => undefined,
 		);
-		return run;
+		let outcome: { ok: true; value: T } | { ok: false; error: unknown };
+		try {
+			outcome = { ok: true, value: await run };
+		} catch (error) {
+			outcome = { ok: false, error };
+		}
+		for (const commit of published) {
+			try { await this.#onCommit?.(commit); }
+			catch (error) { this.#log(`memory: could not queue commit ${commit.change.commit}: ${errorMessage(error)}`); }
+		}
+		if (!outcome.ok) throw outcome.error;
+		return outcome.value;
 	}
 
 	/** Every public operation ensures the directory, the repository and the index before it touches them. */
@@ -1469,7 +1490,7 @@ export class MemoryScopeStore {
 				kind: !after || (after.status !== "active" && before?.status === "active") ? "archived" : !before ? "new" : "edited" });
 		}
 		const target: MemoryTarget = this.projectId === null ? { scope: "global" } : { scope: "project", projectId: this.projectId };
-		await this.#onCommit?.({ target, change, topics });
+		this.#pendingCommits.push({ target, change, topics });
 	}
 
 }

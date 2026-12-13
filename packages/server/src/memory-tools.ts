@@ -398,7 +398,8 @@ function createMemoryExtension(service: MemoryService): Extension {
 				Type.Boolean({ description: "Start a new topic even when close matches exist. Default false." }),
 			),
 		}),
-		replay: "safe",
+		// Writes markdown files, updates the FTS index and creates git commits; never auto-replay after a kill.
+		replay: "unsafe",
 		execute: async (args, api) => {
 			if (!service.isCoordinator(api.conversationId)) {
 				return toolText(service.notCoordinatorMessage("memory_write"), { isError: true });
@@ -463,7 +464,8 @@ function createMemoryExtension(service: MemoryService): Extension {
 			scope: scopeSchema('Default "project".'),
 			reason: Type.Optional(Type.String({ description: "Why it is retired; goes into the commit message." })),
 		}),
-		replay: "safe",
+		// Archives a memory topic on disk and creates a git commit; never auto-replay after a kill.
+		replay: "unsafe",
 		execute: async (args, api) => {
 			if (!service.isCoordinator(api.conversationId)) {
 				return toolText(service.notCoordinatorMessage("memory_archive"), { isError: true });

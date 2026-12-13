@@ -935,6 +935,21 @@ export function buildTranscript(
 				});
 				break;
 			}
+			case "kemiri.recovery-note": {
+				const text =
+					typeof (entry.data as { text?: unknown } | undefined)?.text === "string"
+						? (entry.data as { text: string }).text
+						: "";
+				if (!text) break;
+				flush();
+				items.push({
+					kind: "notice",
+					key: `entry-${entry.id}`,
+					tone: "warning",
+					text,
+				});
+				break;
+			}
 			case "pi.compaction": {
 				flush();
 				const messages = messagesOf(entry);

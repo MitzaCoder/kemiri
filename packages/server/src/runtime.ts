@@ -115,6 +115,7 @@ import {
 } from "./notifications.ts";
 import { ProjectStorage } from "./storage.ts";
 import { DEFAULT_WORK_QUIET_MS, WorkFinishedWatch, resolveWorkFinishedMs } from "./work-finished.ts";
+import { StartupRecovery, type StartupRecoveryConfig } from "./startup-recovery.ts";
 import { OutsideModelApprovals } from "./outside-model-approvals.ts";
 import { isRepositoryPath, normalizeOutsideModelRunLimit, type Project, type ProjectChange, type ProjectStore } from "./projects.ts";
 import { ProjectLinkDetector } from "./project-links.ts";
@@ -209,6 +210,8 @@ type RuntimeEntry = {
 	stopExtraction?: () => Promise<void>;
 	/** Stops the watch that announces a project going quiet after a stretch of work. */
 	stopWorkFinished?: () => Promise<void>;
+	/** Stops startup crash-recovery timers and commit observation. */
+	stopStartupRecovery?: () => void;
 };
 
 export type ProjectManagerOptions = {
@@ -306,6 +309,8 @@ export type ProjectManagerOptions = {
 	 * and once the project stayed quiet for `quietMs` (default 30 s).
 	 */
 	workFinished?: { minWorkMs?: number; quietMs?: number };
+	/** Bounded startup recovery for replayed turns from a killed server. */
+	startupRecovery?: StartupRecoveryConfig;
 	/** One line per low disk, for main's check-ins. Default: none. */
 	diskWarnings?: () => string[];
 	/** A migration could not start because its rollback copy would not fit. */
@@ -420,6 +425,7 @@ export class ProjectManager {
 	/** Admission is held across the final idle recheck and restart. */
 	restartHolding = false;
 	readonly #workFinished: { minWorkMs: number; quietMs: number };
+	readonly #startupRecovery: StartupRecoveryConfig | undefined;
 	readonly #diskWarnings: (() => string[]) | undefined;
 	readonly #onSessionUpgradeLowSpace: ProjectManagerOptions["onSessionUpgradeLowSpace"];
 	readonly #sessionUpgradeWarnings = new Map<string, string>();
@@ -499,6 +505,7 @@ export class ProjectManager {
 			minWorkMs: options.workFinished?.minWorkMs ?? resolveWorkFinishedMs(),
 			quietMs: options.workFinished?.quietMs ?? DEFAULT_WORK_QUIET_MS,
 		};
+		this.#startupRecovery = options.startupRecovery;
 		this.#codemodeSandbox = createCodemodeSandbox();
 		this.#images = options.images;
 		this.linkDetector = options.linkDetector ?? new ProjectLinkDetector();
@@ -1425,6 +1432,7 @@ export class ProjectManager {
 			if (runtime === undefined) continue;
 			this.#requestLog?.warming.unregister(entry.project.id, true);
 			await entry.stopExtraction?.().catch(() => undefined);
+			entry.stopStartupRecovery?.();
 			await entry.stopWorkFinished?.().catch(() => undefined);
 			entry.stopMcp?.();
 			await entry.stopWorkersWatch?.().catch(() => undefined);
@@ -1527,6 +1535,7 @@ export class ProjectManager {
 		);
 		await this.#maintainBoard(project.id);
 		const storage = await openSessionStorage(this.store.sessionPath(project.id));
+		let startupRestartLimit: number | undefined;
 		let harness: Harness;
 		try {
 			harness = await HarnessImpl.open(
@@ -1543,6 +1552,7 @@ export class ProjectManager {
 						afterFailedRun: "continue",
 						// Read at each threshold check, including changes to the backend settings or coordinator models.
 						compaction: compactionSettings(),
+						...(startupRestartLimit === undefined ? {} : { restartLimit: startupRestartLimit }),
 					}),
 					...(this.#now === undefined ? {} : { now: this.#now }),
 					...(this.#setTimer === undefined ? {} : { setTimer: this.#setTimer }),
@@ -2011,6 +2021,22 @@ export class ProjectManager {
 		await work.start();
 		entry.stopWorkFinished = () => work.stop();
 
+		const startupRecovery = new StartupRecovery({
+			harness,
+			conversationIds: () => coordinators.places().map((place) => place.conversationId),
+			...(this.#startupRecovery?.restartCap === undefined ? {} : { restartCap: this.#startupRecovery.restartCap }),
+			...(this.#startupRecovery?.timeoutMs === undefined ? {} : { timeoutMs: this.#startupRecovery.timeoutMs }),
+			onMainIdleAfterAbort: () => {
+				if (!work.othersRunning) work.clearStale();
+			},
+			log: (message) => this.#log(`project ${project.id}: ${message}`),
+		});
+		entry.stopStartupRecovery = () => startupRecovery.stop();
+		await startupRecovery.prepare();
+		if (startupRecovery.requiredRestartLimit !== undefined) {
+			startupRestartLimit = startupRecovery.requiredRestartLimit;
+		}
+
 		await this.#attentionStore.read(project.id);
 		const updateAttention = (patch: Partial<import("@kemiri/protocol").ProjectAttention>, legacyPatch?: Partial<import("@kemiri/protocol").ProjectAttention>, pendingLaterAt?: string | null) => {
 			if (this.#attentionStore.update(project.id, patch, legacyPatch, pendingLaterAt)) void this.#emitProject(project.id);
@@ -2181,10 +2207,22 @@ export class ProjectManager {
 		await threads.startWatches();
 		await board.deliverUserMoveNotices();
 		void outsideModelApprovals.deliver();
-		// Continue any run the last process left unfinished.
-		harness.resume();
+		const runningMainJobs = (await threads.list(false)).filter(
+			(thread) => thread.kind === "job" && thread.parentThreadId === MAIN_THREAD_ID && thread.status === "running",
+		).length;
+		const mainLiveRunTaskId = (await harness.snapshot(LiveDoc, conversation.id, BACKGROUND_CONTEXT))?.run?.taskId;
+		const mainActiveAtOpen =
+			activity.current.coordinator === "working" &&
+			(startupRecovery.abortingMainRunTaskId === undefined || mainLiveRunTaskId !== startupRecovery.abortingMainRunTaskId);
+		if (!mainActiveAtOpen && runningWorkers === 0 && runningMainJobs === 0) {
+			work.clearStale();
+		}
+		// Defer resuming unfinished runs so open(), conversation.watch, and conversation.submit answer immediately
+		// with stored state and stream recovery updates as they land.
+		startupRecovery.scheduleStart();
 
 		void harness.closed.then((end) => {
+			startupRecovery.stop();
 			const current = this.#runtimes.get(project.id);
 			if (current?.runtime !== runtime) return;
 			current.stopMcp?.();

@@ -1272,6 +1272,8 @@ export type ScheduledRunResult =
 /** What a worker's creation commit needs, shared by the coordinator's `worker_spawn` and the schedule clock. */
 type CreateWorkerInput = {
 	browserAvailability: WorkerBrowserAvailability;
+	/** Standing project/global worker brief, read outside the session commit line to avoid lock inversion with memory writes. */
+	projectBrief: string;
  /** Optional transaction-local collector for the spawn tool reply. */
  boardNotices?: string[];
 	id: string;
@@ -1521,6 +1523,7 @@ export class WorkerService {
 		const title = args.title ?? args.task.split("\n")[0]?.slice(0, 120) ?? args.task.slice(0, 120);
 		const checkIn = await this.checkInNeeded(context, conversationId);
 		const browserAvailability = this.isOfficialAgent(model) ? "Official-agent worker" : await this.ensureBrowserReady();
+		const projectBrief = this.#options.memory === undefined ? "" : await readWorkerBrief(this.#options.memory, this.project.id, (message) => this.log(message));
 		const created = await commit(async (tx) => {
 			const current = (await tx.doc(WorkersDoc, conversationId)).workers[args.id];
 			if ((current?.conversationId ?? null) !== (existing?.conversationId ?? null) || (current && current.status !== "done")) {
@@ -1535,6 +1538,7 @@ export class WorkerService {
 			const boardNotices: string[] = [];
 			const workerConversationId = await this.createWorkerIn(tx, conversationId, {
 				browserAvailability,
+				projectBrief,
 				boardNotices,
 				id: args.id,
 				title,
@@ -2149,7 +2153,7 @@ export class WorkerService {
 		const project = this.project;
 		const place = this.placeOf(coordinatorId);
 		const checkout = place?.checkout ?? project.path;
-		const projectBrief = this.#options.memory === undefined ? "" : await readWorkerBrief(this.#options.memory, project.id, (message) => this.log(message));
+		const { projectBrief } = input;
 		// A transaction may not read tables after its first write, so the document comes first. The board is main's.
 		const doc = await tx.doc(WorkersDoc, coordinatorId as ConversationId);
 		const board = input.taskId === null ? undefined : await openBoard(tx, this.mainId as ConversationId);
@@ -2319,11 +2323,13 @@ export class WorkerService {
 		// A `record` run must not wake the coordinator, and a check-in would.
 		const checkIn = run.onReport === "review" ? await this.checkInNeeded(BACKGROUND_CONTEXT, ownerId) : false;
 		const browserAvailability = this.isOfficialAgent(model) ? "Official-agent worker" : await this.ensureBrowserReady();
+		const projectBrief = this.#options.memory === undefined ? "" : await readWorkerBrief(this.#options.memory, this.project.id, (message) => this.log(message));
 		const conversationId = await this.harness.commit(
 			async (tx) => {
 				await run.validateOwner?.(tx);
 				return this.createWorkerIn(tx, ownerId as ConversationId, {
 					browserAvailability,
+					projectBrief,
 					id: workerId,
 					title: run.title.slice(0, 120),
 					task: run.brief,
@@ -2614,7 +2620,8 @@ function createWorkerExtension(service: WorkerService): Extension {
 			"final report enters your context. Pick `isolation: \"workspace\"` when its edits must stay out of the project " +
 			"checkout until you merge them (needs a jj repository); `shared` runs in the project directory.",
 		parameters: workerSpawnParameters,
-		replay: "safe",
+		// Spawning creates workspaces, browser dirs, board updates and a worker conversation; never auto-replay after a kill.
+		replay: "unsafe",
 		execute: async (args, api, context) => {
 			const start = () => service.spawnAgentWorker(args, {
 				conversationId: api.conversationId, callId: api.callId, commit: change => api.commit(change, context),
@@ -2644,7 +2651,8 @@ function createWorkerExtension(service: WorkerService): Extension {
 				Type.String({ minLength: 1, description: "A new title for the worker list, when this message gives it a new task." }),
 			),
 		}),
-		replay: "safe",
+		// Sending creates a reporter task and mutates worker/board state; never auto-replay after a kill.
+		replay: "unsafe",
 		execute: async (args, api, context) => {
 			// A worker never gets these tools, and one selected into a worker conversation still cannot use them.
 			if (!service.isCoordinator(api.conversationId)) {

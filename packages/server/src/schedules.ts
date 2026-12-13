@@ -1421,7 +1421,8 @@ function createScheduleExtension(service: SchedulesService): Extension {
 			'(spec kind "github-review-requested"): one run for each new GitHub review request to the user, with its own ' +
 			"board task. Ask the user before creating one that writes to the project on its own.",
 		parameters: scheduleInputSchema,
-		replay: "safe",
+		// Omitting `id` allocates a fresh schedule ID on each run; never auto-replay after a kill.
+		replay: "unsafe",
 		execute: async (args, api) => {
 			const actorThreadId = service.coordinatorId(api.conversationId);
 			if (actorThreadId === undefined) {

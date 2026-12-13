@@ -9786,3 +9786,33 @@ editor’s built-in light default. Syntax tokens meet 4.5:1 against the selectio
 lines use a high-contrast foreground because diff tints layer over that surface. The selection menu anchors
 to the full visible range (including wrapped lines), preferring room inside the code viewport and placing
 it above or below the range without covering selected text.
+
+### Startup crash recovery
+
+When a server process is killed mid-turn, `Harness.open()` converts surviving `running` tasks to `pending` and
+increments their `restarts` counter while `waiting` generation tasks keep waiting on their tool children.
+`StartupRecovery` (`packages/server/src/startup-recovery.ts`) runs a fast pre-resume pass before `open()`
+returns and defers `harness.resume()` to the next macrotask so `conversation.watch` and `conversation.submit`
+answer immediately with stored state and stream updates as recovery lands:
+
+- **Restart cap and bounded replay timeout**: Replayed `pi.generation` and `pi.tool` task groups from a killed
+  turn (excluding generations intentionally parked on the provider admission handshake) are capped at
+  `restartCap` restarts (default `3`) and bounded by `timeoutMs` (default `30_000` ms). Groups already at or
+  past the cap are marked `abortRequested` before `harness.resume()` (raising pi-durable's `restartLimit`
+  above any pre-existing count so abort handlers run cleanly instead of faulting). Groups below the cap run
+  under the wall-clock limit and are aborted cleanly if they do not finish in time. Once an aborted turn
+  settles, recovery appends a display-only `kemiri.recovery-note` transcript entry (`"This step was
+  interrupted by a restart and was stopped"`), sets `pi.live.runFailure.detail`, clears stale `work.json`
+  state if idle, and kicks any queued `pi.inbox` inputs with a `continue` submission.
+- **Orphaned placed submissions and stale busy markers**: Before watches attach, startup recovery settles any
+  `submissions` row stuck in `placed` whose turn is no longer live (and clears any `pi.live.run` pointing at a
+  non-live task). `WorkFinishedWatch.clearStale()` clears a persisted `busySince` in `work.json` when startup
+  finds no live work or aborts a killed turn, without sending a spurious `work_finished` notification.
+- **Side-effecting tool replay modes and lock ordering**: Tools with external or stateful side effects
+  (`memory_write`, `memory_archive`, `worker_spawn`, `worker_send`, `schedule_save`, `coordinator_start`,
+  `thread_start`, `thread_archive`, `thread_send`, `app_publish`, `app_unpublish`, `app_start`, `app_stop`)
+  declare `replay: "unsafe"`. Read-only tools and explicitly receipt/idempotency-backed tools
+  (`artifact_save`, `thread_finish`, `project_turn`) remain `replay: "safe"`. To prevent AB-BA lock inversion
+  between `MemoryScopeStore.#queue` and pi-durable's session commit line, `MemoryScopeStore` dispatches
+  `onCommit` callbacks after releasing its scope queue and `WorkerService` reads `worker-brief` before
+  entering durable commits.

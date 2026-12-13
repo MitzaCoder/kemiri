@@ -2137,7 +2137,7 @@ function createThreadStartExtension(service: ThreadService): Extension {
 		`${tool} is main's: only the thread the user talks to starts, stops and archives background threads. A background thread cannot start threads (one level only); use workers, or ask main with thread_send.`;
 
 	const coordinatorStart = defineTool({
-		name: "coordinator_start", callers: ["model"], replay: "safe",
+		name: "coordinator_start", callers: ["model"], replay: "unsafe",
 		description: "Create an idle coordinator for a lasting area when the owner asks. Only General can do this.",
 		parameters: Type.Object({ title: Type.String({ minLength: 1, maxLength: 120 }), area: Type.String({ minLength: 1, maxLength: 2000 }),
 			paths: Type.Optional(Type.Array(Type.String())), model: Type.Optional(modelRefSchema), thinkingLevel: Type.Optional(thinkingLevelSchema) }),
@@ -2177,7 +2177,8 @@ function createThreadStartExtension(service: ThreadService): Extension {
 				description: "The board task (T3) the thread works on: it claims the task, moves it to in_progress and keeps its report. Add the task first.",
 			}),
 		}),
-		replay: "safe",
+		// Creates a workspace, claims a board task and starts a background thread; never auto-replay after a kill.
+		replay: "unsafe",
 		execute: async (args, api, context) => {
 			const parent = service.coordinators.placeOf(api.conversationId);
 			if (parent?.kind !== "coordinator") return toolText("Only coordinators can start background jobs; jobs cannot start jobs.", { isError: true });
@@ -2249,7 +2250,7 @@ function createThreadStartExtension(service: ThreadService): Extension {
 			id: Type.String({ minLength: 1, description: "The thread's ID." }),
 			archived: Type.Optional(Type.Boolean({ description: "Default true." })),
 		}),
-		replay: "safe",
+		replay: "unsafe",
 		execute: async (args, api, context) => {
 			const caller = service.coordinators.placeOf(api.conversationId);
 			if (!service.coordinators.isMain(api.conversationId) && (caller?.kind !== "coordinator" || (await service.record(args.id))?.parentThreadId !== caller.threadId)) {
@@ -2344,7 +2345,7 @@ function createThreadExtension(service: ThreadService): Extension {
 			taskId: Type.Optional(Type.String({ minLength: 1, description: 'The board task the message is about.' })),
 			reply: Type.Optional(Type.Boolean({ description: 'Legacy alias for kind "reply" when kind is omitted.' })),
 		}),
-		replay: "safe",
+		replay: "unsafe",
 		execute: async (args, api, context) => {
 			const sender = service.threadIdOf(api.conversationId);
 			if (sender === undefined) return toolText(notCoordinator("thread_send"), { isError: true });

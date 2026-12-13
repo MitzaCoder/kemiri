@@ -197,6 +197,8 @@ export type StartServerOptions = {
 	disks?: { read?: DiskReader; threshold?: DiskThreshold; intervalMs?: number };
 	/** When `work_finished` goes out; see `ProjectManagerOptions.workFinished`. */
 	workFinished?: { minWorkMs?: number; quietMs?: number };
+	/** Bounded startup recovery for replayed turns from a killed server. */
+	startupRecovery?: { restartCap?: number; timeoutMs?: number };
 	/** OAuth subscription logins. Defaults: a per-installation device ID in the data directory, 10 minute idle timeout. */
 	logins?: {
 		/** Stable installation ID for Sign in with ChatGPT. Default: `device-id` in the data directory. */
@@ -855,6 +857,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		claudeDir,
 		toolCallCapMs: options.toolCallCapMs ?? resolveToolCallCapMs(),
 		...(options.workFinished === undefined ? {} : { workFinished: options.workFinished }),
+		...(options.startupRecovery === undefined ? {} : { startupRecovery: options.startupRecovery }),
 		...(options.now === undefined ? {} : { now: options.now }),
 		...(options.setTimer === undefined ? {} : { setTimer: options.setTimer }),
 		log,
