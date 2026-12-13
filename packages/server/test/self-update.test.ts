@@ -125,3 +125,47 @@ test("rollback health failure is not reported as success", async () => {
 	await applySelfUpdate({ state: service.state, publish: state => { last = state; }, stop: async () => {}, activate: async () => {}, start: () => {}, health: async () => false, rollback: async () => {} });
 	expect(last?.phase).toBe("failed"); expect(last?.message).toContain("not healthy");
 });
+
+test("shutdown during update stops cleanly without rollback or false failure", async () => {
+	const { service } = fixture();
+	for (const interruptAt of ["stop", "health"] as const) {
+		const events: string[] = [];
+		const states: SelfUpdateState[] = [];
+		let stopping = false;
+		const outcome = await applySelfUpdate({
+			state: { ...service.state, toVersion: "v0.1.0-pilot.3" },
+			publish: state => states.push(state),
+			stop: async () => { events.push("stop"); if (interruptAt === "stop") stopping = true; },
+			activate: async () => { events.push("activate"); },
+			start: () => { events.push("start"); },
+			health: async () => { events.push("health"); if (interruptAt === "health") stopping = true; return false; },
+			rollback: async () => { events.push("rollback"); },
+			isStopping: () => stopping,
+		});
+		expect(outcome).toBe("interrupted");
+		expect(events).not.toContain("rollback");
+		expect(states.some(state => state.phase === "failed" || state.phase === "rolled_back")).toBe(false);
+		if (interruptAt === "stop") expect(events).toEqual(["stop"]);
+		else expect(events).toEqual(["stop", "activate", "start", "health", "stop"]);
+	}
+});
+
+test("shutdown during rollback finishes rollback without starting a server or falsely reporting failed", async () => {
+	const { service } = fixture();
+	const events: string[] = [];
+	const states: SelfUpdateState[] = [];
+	let stopping = false;
+	const outcome = await applySelfUpdate({
+		state: { ...service.state, toVersion: "v0.1.0-pilot.3" },
+		publish: state => states.push(state),
+		stop: async () => { events.push("stop"); },
+		activate: async () => { events.push("activate"); },
+		start: () => { events.push("start"); },
+		health: async () => { events.push("health"); return false; },
+		rollback: async () => { events.push("rollback"); stopping = true; },
+		isStopping: () => stopping,
+	});
+	expect(outcome).toBe("completed");
+	expect(events).toEqual(["stop", "activate", "start", "health", "stop", "rollback"]);
+	expect(states.at(-1)?.phase).toBe("rolled_back");
+});

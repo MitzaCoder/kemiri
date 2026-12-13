@@ -104,6 +104,7 @@ export class PushRelayStore {
 	readonly countersFile: string;
 	#state: RelayFile = { version: 1, routes: [], receipts: {}, selected: {}, revoked: {}, cleanupExpired: {}, sends: [], deletes: [] };
 	#counters: CounterFile = { version: 1, counters: {} };
+	#fileExists = false;
 	#writes: Promise<unknown> = Promise.resolve();
 
 	constructor(dir: string) {
@@ -150,6 +151,7 @@ export class PushRelayStore {
 				...(route.device.preferences.needsYouBadge === true ? { needsYouBadge: true } : {}) };
 		}
 		this.#state = state;
+		this.#fileExists = true;
 		if (counters !== undefined) {
 			const witness = counters as CounterFile;
 			if (witness.version !== 1 || !witness.counters) throw new Error("Invalid relay counters");
@@ -183,6 +185,7 @@ export class PushRelayStore {
 			const result = await change(draft);
 			await writeJsonFile(this.file, draft, 0o600);
 			this.#state = draft;
+			this.#fileExists = true;
 			return result;
 		});
 		this.#writes = run.catch(() => undefined);
@@ -303,9 +306,18 @@ export class PushRelayStore {
 						...(input.preferences.needsYouBadge === true ? { needsYouBadge: true } : {}) }, createdAt: new Date(now).toISOString(),
 					transport: "fcm-relay", lastDelivery: null },
 			};
+			const existingCounter = this.#counters.counters[input.keyId];
+			if (existingCounter !== undefined && existingCounter !== "0") invalid();
+			// Ensure the state file exists before creating the counter witness on a fresh install:
+			// a kill between the two writes must not leave push-relay-counters.json without push-relay.json.
+			if (!this.#fileExists) {
+				await writeJsonFile(this.file, this.#state, 0o600);
+				this.#fileExists = true;
+			}
 			// Witness first: a crash before the route write cannot cause a reused sequence/key.
-			this.#counters.counters[input.keyId] = "0";
-			await writeJsonFile(this.countersFile, this.#counters, 0o600);
+			const nextCounters: CounterFile = { version: 1, counters: { ...this.#counters.counters, [input.keyId]: "0" } };
+			await writeJsonFile(this.countersFile, nextCounters, 0o600);
+			this.#counters = nextCounters;
 			draft.routes.push(route);
 			draft.receipts[input.operationId] = {
 				sessionId, fingerprint, routeId: input.routeId, keyId: input.keyId, answer,
@@ -359,8 +371,9 @@ export class PushRelayStore {
 				return undefined;
 			}
 			route.nextSequence = (BigInt(sequence) + 1n).toString();
-			this.#counters.counters[route.context.keyId] = route.nextSequence;
-			await writeJsonFile(this.countersFile, this.#counters, 0o600);
+			const nextCounters: CounterFile = { version: 1, counters: { ...this.#counters.counters, [route.context.keyId]: route.nextSequence } };
+			await writeJsonFile(this.countersFile, nextCounters, 0o600);
+			this.#counters = nextCounters;
 			return { route: structuredClone(route), sequence };
 		});
 		if (!allocated) throw new ServerError("bad_request", "Relay route needs new keys");

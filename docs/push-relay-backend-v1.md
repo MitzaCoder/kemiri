@@ -126,8 +126,11 @@ source-ignored and the public guard rejects their filenames. No configuration/QR
 - Each delete: `routeId`, `sessionId`, `deleteBearer`, `absoluteExpiresAt`, `attempts`, `dueAt`; no send capability,
   transcript or key. The absolute-expiry-plus-24-hour deadline is scheduled even if Retry-After would defer HTTP longer.
 - `notifications/push-relay-counters.json`: `version:1`, `counters` mapping key IDs to next decimal sequence.
-  This independent high-water witness is committed before route allocation. A mismatch/missing witness or malformed
-  counter/key makes the route need new keys. Exact already-encrypted entries can still retry without a new sequence.
+  This independent high-water witness is committed before route allocation. On a fresh installation, first registration
+  atomically initializes an empty `push-relay.json` before creating `push-relay-counters.json` so a kill during initial
+  setup never leaves an orphaned witness blocking startup, while missing `push-relay.json` after real state loss stays
+  fail-closed. A mismatch/missing witness or malformed counter/key makes the route need new keys. Exact already-encrypted
+  entries can still retry without a new sequence.
 
 A sequence is durable before encryption; an exact envelope is durable before HTTP. Allocation gaps are safe. Each
 held event has a random encrypted event ID; retries reuse its stored envelope/event ID byte for byte. Rotation drops

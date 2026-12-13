@@ -22,6 +22,7 @@ export class OfficialAgentAccounts {
 	#queue: Promise<unknown> = Promise.resolve();
 	#changes = 0;
 	#subscriptionReader: AbortController | undefined;
+	readonly #logoutClients = new Set<AcpClient>();
 
 	constructor(readonly options: {
 		directory: string;
@@ -129,6 +130,16 @@ export class OfficialAgentAccounts {
 
 	async drain(): Promise<void> { await this.#queue; }
 
+	killNow(): void {
+		this.#subscriptionReader?.abort();
+		for (const client of this.#logoutClients) client.killNow();
+	}
+
+	async forceKill(exitTimeoutMs = 500): Promise<void> {
+		this.#subscriptionReader?.abort();
+		await Promise.all([...this.#logoutClients].map(client => client.forceKill(exitTimeoutMs)));
+	}
+
 	#profile(id: string): string { return join(this.options.directory, `subscription-${id}`); }
 
 	#change<T>(change: () => Promise<T>): Promise<T> {
@@ -149,6 +160,8 @@ export class OfficialAgentAccounts {
 				const binary = await definition.install();
 				const client = new AcpClient(binary, definition.launchArgs(profile), scratch,
 					{ ...officialAgentEnvironment(profile, scratch), ...definition.environment(profile, login) }, () => {});
+				this.#logoutClients.add(client);
+				void client.exited.then(() => this.#logoutClients.delete(client));
 				try { await client.logout(definition.subscriptionMethod); }
 				finally { await client.close(); }
 			} finally { await rm(scratch, { recursive: true, force: true }); }

@@ -8,7 +8,7 @@ import type { AcpOwnerQuestion } from "./acp-interactions.ts";
 import { OfficialAgentAccounts, officialAgentAccounts, officialAgentEnvironment } from "./auth.ts";
 import { readJsonFile, writeJsonFile } from "../fs-json.ts";
 import { acpActivityUpdate, acpToolLabel, type AcpActivityUpdate } from "./acp-activity.ts";
-import { AcpClient, AcpProcessError, AcpProtocolError, AcpRpcError, type AcpPromptBlock, type AcpUpdate } from "./acp-client.ts";
+import { AcpClient, AcpProcessError, AcpProtocolError, AcpRpcError, type AcpCloseOptions, type AcpPromptBlock, type AcpUpdate } from "./acp-client.ts";
 import { ACP_THINKING_LEVELS, OFFICIAL_AGENT_API, type OfficialAgentDefinition, type OfficialAgentLogin, type OfficialAgentModel } from "./definition.ts";
 import type { OfficialAgentMcpBridge, OfficialAgentMcpGrant, OfficialAgentMcpScope } from "./mcp-bridge.ts";
 import { OfficialAgentAuthError } from "./auth-error.ts";
@@ -33,6 +33,7 @@ type AgentSession = {
 };
 
 const IDLE_MS = 10 * 60_000;
+const SHUTDOWN_CANCEL_TIMEOUT_MS = 2_000;
 const RESUME_NOTE = "[Kemiri was interrupted and resumed this turn.]\n\n";
 const RESUME_PROMPT = "Kemiri restarted while you worked. Do not start the task over. Check what you already did in the workspace and in your session, finish the remaining work, then reply with your final report.";
 const digest = (key: string) => createHash("sha256").update(key).digest("hex");
@@ -70,7 +71,9 @@ export class OfficialAgentSessions {
 	readonly #requests = new WeakMap<object, OfficialAgentRequest>();
 	readonly #sessions = new Map<string, AgentSession>();
 	readonly #accounts = new Set<OfficialAgentAccounts>();
+	readonly #liveClients = new Set<AcpClient>();
 	#shuttingDown = false;
+	#shutdownDeadline: number | undefined;
 
 	constructor(readonly dataDir: string, readonly credentials: CredentialStore, readonly log: (message: string) => void = () => {}, readonly mcp?: OfficialAgentMcpBridge) {}
 
@@ -81,19 +84,62 @@ export class OfficialAgentSessions {
 			.map(([key, session]) => this.#close(key, session)));
 	}
 
-	beginShutdown(): void { this.#shuttingDown = true; this.mcp?.close(); }
+	beginShutdown(deadlineMs?: number): void {
+		this.#shuttingDown = true;
+		if (deadlineMs !== undefined) {
+			this.#shutdownDeadline = this.#shutdownDeadline === undefined ? deadlineMs : Math.min(this.#shutdownDeadline, deadlineMs);
+		}
+		this.mcp?.close();
+	}
+
 	async close(): Promise<void> {
 		this.beginShutdown();
 		await Promise.all([...this.#sessions].map(([key, session]) => this.#close(key, session)));
 		await Promise.all([...this.#accounts].map(accounts => accounts.drain()));
 	}
 
+	/** Synchronously SIGKILL every live official-agent process group (workers, logout and quota children). */
+	killNow(): void {
+		this.beginShutdown();
+		for (const session of this.#sessions.values()) {
+			clearTimeout(session.idle);
+			session.mcp?.revoke();
+			session.stop.abort();
+		}
+		for (const client of this.#liveClients) client.killNow();
+		for (const accounts of this.#accounts) accounts.killNow();
+	}
+
+	/** SIGKILL every live official-agent process group and briefly wait for OS reaping. */
+	async forceKill(exitTimeoutMs = 500): Promise<void> {
+		this.killNow();
+		await Promise.all([
+			...[...this.#liveClients].map(client => client.forceKill(exitTimeoutMs)),
+			...[...this.#accounts].map(accounts => accounts.forceKill(exitTimeoutMs)),
+		]);
+	}
+
+	#closeTimeouts(): AcpCloseOptions | undefined {
+		if (!this.#shuttingDown) return undefined;
+		if (this.#shutdownDeadline === undefined) return { cancelTimeoutMs: SHUTDOWN_CANCEL_TIMEOUT_MS, exitTimeoutMs: 1_000 };
+		const remaining = Math.max(0, this.#shutdownDeadline - Date.now());
+		return {
+			cancelTimeoutMs: Math.min(SHUTDOWN_CANCEL_TIMEOUT_MS, Math.max(0, Math.floor(remaining * 0.4))),
+			exitTimeoutMs: Math.min(1_000, Math.max(50, Math.floor(remaining * 0.2))),
+		};
+	}
+
 	#close(key: string, session: AgentSession): Promise<void> {
 		session.mcp?.revoke();
-		return session.closing ??= Promise.resolve().then(async () => {
+		const timeouts = this.#closeTimeouts();
+		if (session.closing) {
+			if (timeouts) void session.client?.close(timeouts);
+			return session.closing;
+		}
+		return session.closing = Promise.resolve().then(async () => {
 			clearTimeout(session.idle);
 			session.stop.abort();
-			await session.client?.close();
+			await session.client?.close(this.#closeTimeouts());
 			if (session.scratch) await rm(session.scratch, { recursive: true, force: true }).catch(() => this.log("Could not remove an official agent's temporary files."));
 			// A stopped in-flight turn still owns the journal until it has finished classifying its outcome.
 			if (!session.busy && this.#sessions.get(key) === session) this.#sessions.delete(key);
@@ -204,7 +250,7 @@ export class OfficialAgentSessions {
 				clearTimeout(running.idle);
 				const stop = () => { void this.#close(key, running); };
 				signal?.addEventListener("abort", stop, { once: true });
-				const cancelled = () => signal?.aborted || running.stop.signal.aborted;
+				const cancelled = () => this.#shuttingDown || signal?.aborted || running.stop.signal.aborted;
 				const checkCancelled = () => { if (cancelled()) throw new AcpProcessError("The agent turn was cancelled."); };
 				const turnId = digest(request.turnId);
 				let sent = false;
@@ -251,6 +297,8 @@ export class OfficialAgentSessions {
 							running.mcp = this.mcp.grant(scope);
 						}
 						const client = running.client = new AcpClient(binary, definition.launchArgs(profile), request.cwd, env, this.log, () => running.mcp?.revoke());
+						this.#liveClients.add(client);
+						void client.exited.then(() => this.#liveClients.delete(client));
 						// A worker must never start an interactive OAuth flow on expiry.
 						const opened = await client.open(request.cwd, sameLogin ? journal.sessionId : undefined, login.mode === "api-key" ? definition.apiKeyMethod : undefined, running.mcp ? [running.mcp.server] : []);
 						if (typeof opened.version === "string" && /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(opened.version)) advertisedVersion = opened.version;

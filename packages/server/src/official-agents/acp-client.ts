@@ -11,6 +11,7 @@ const CANCEL_TIMEOUT_MS = 10_000;
 
 export type AcpUpdate = Record<string, unknown>;
 export type AcpPromptBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+export type AcpCloseOptions = { cancelTimeoutMs?: number; exitTimeoutMs?: number };
 export class AcpRpcError extends Error {
 	constructor(readonly method: string, readonly code: number, message: string) { super(message); }
 }
@@ -47,6 +48,10 @@ export class AcpClient {
 	#sessionId?: string;
 	#loadedConfig?: AcpSession["configOptions"];
 	#closing?: Promise<void>;
+	#cancelBudgetMs = CANCEL_TIMEOUT_MS;
+	#cancelEndsAt = 0;
+	#cancelTimer?: ReturnType<typeof setTimeout>;
+	#cancelWake?: () => void;
 	#prompt?: Promise<unknown>;
 	#update?: (update: AcpUpdate) => void;
 	#permission?: (kind: string) => void;
@@ -92,6 +97,7 @@ export class AcpClient {
 	}
 
 	get alive(): boolean { return !this.#failure && !this.#closing; }
+	get exited(): Promise<void> { return this.#exited; }
 	get supportsImages(): boolean { return this.#imagePrompts; }
 
 	async #initialize(): Promise<AcpInitialize> {
@@ -172,17 +178,86 @@ export class AcpClient {
 		finally { this.#prompt = this.#update = this.#permission = this.#ask = undefined; }
 	}
 
-	close(): Promise<void> {
+	close(options?: AcpCloseOptions): Promise<void> {
+		const cancelTimeoutMs = Math.max(0, options?.cancelTimeoutMs ?? CANCEL_TIMEOUT_MS);
+		const exitTimeoutMs = Math.max(0, options?.exitTimeoutMs ?? 1_000);
+		if (this.#closing) {
+			this.#cancelBudgetMs = Math.min(this.#cancelBudgetMs, cancelTimeoutMs);
+			this.#shortenCancelWait(this.#cancelBudgetMs);
+			return this.#closing;
+		}
+		this.#cancelBudgetMs = cancelTimeoutMs;
 		// Publish closing before sending cancel so subsequent permission requests are cancelled.
-		return this.#closing ??= Promise.resolve().then(async () => {
-			if (this.#prompt && !this.#failure) {
+		return this.#closing = Promise.resolve().then(async () => {
+			if (this.#prompt && !this.#failure && this.#cancelBudgetMs > 0) {
 				this.#send({ method: "session/cancel", params: { sessionId: this.#sessionId } });
-				await this.#within(this.#prompt, CANCEL_TIMEOUT_MS);
+				await this.#waitCancel(this.#prompt, this.#cancelBudgetMs);
 			}
 			this.#killGroup();
 			this.#fail(new AcpProcessError("The agent process was closed."));
-			await this.#within(this.#exited, 1000);
+			if (exitTimeoutMs > 0) await this.#within(this.#exited, exitTimeoutMs);
 		});
+	}
+
+	/** Synchronously SIGKILL the detached process group; safe during shutdown timeouts or an in-flight close(). */
+	killNow(): void {
+		this.#cancelBudgetMs = 0;
+		clearTimeout(this.#cancelTimer);
+		this.#cancelTimer = undefined;
+		this.#cancelEndsAt = 0;
+		const wake = this.#cancelWake;
+		this.#cancelWake = undefined;
+		wake?.();
+		this.#killGroup();
+		this.#fail(new AcpProcessError("The agent process was closed."));
+	}
+
+	async forceKill(exitTimeoutMs = 500): Promise<void> {
+		this.killNow();
+		if (exitTimeoutMs > 0) await this.#within(this.#exited, exitTimeoutMs);
+	}
+
+	#shortenCancelWait(ms: number): void {
+		if (!this.#cancelWake) return;
+		const nextEnd = Date.now() + ms;
+		if (nextEnd >= this.#cancelEndsAt) return;
+		this.#cancelEndsAt = nextEnd;
+		clearTimeout(this.#cancelTimer);
+		if (ms <= 0) {
+			const wake = this.#cancelWake;
+			this.#cancelWake = undefined;
+			this.#cancelTimer = undefined;
+			wake();
+			return;
+		}
+		this.#cancelTimer = setTimeout(() => {
+			const wake = this.#cancelWake;
+			this.#cancelWake = undefined;
+			this.#cancelTimer = undefined;
+			wake?.();
+		}, ms);
+	}
+
+	async #waitCancel(promise: Promise<unknown>, ms: number): Promise<void> {
+		this.#cancelEndsAt = Date.now() + ms;
+		try {
+			await Promise.race([
+				promise.catch(() => undefined),
+				new Promise<void>(resolve => {
+					this.#cancelWake = resolve;
+					this.#cancelTimer = setTimeout(() => {
+						this.#cancelWake = undefined;
+						this.#cancelTimer = undefined;
+						resolve();
+					}, ms);
+				}),
+			]);
+		} finally {
+			clearTimeout(this.#cancelTimer);
+			this.#cancelTimer = undefined;
+			this.#cancelWake = undefined;
+			this.#cancelEndsAt = 0;
+		}
 	}
 
 	async #within(promise: Promise<unknown>, ms: number): Promise<void> {
@@ -204,7 +279,10 @@ export class AcpClient {
 		this.#pending.clear();
 	}
 
-	#send(frame: object): void { this.#child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`); }
+	#send(frame: object): void {
+		if (this.#child.stdin.destroyed || !this.#child.stdin.writable) return;
+		this.#child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
+	}
 
 	async #request<T>(method: string, params: object, timeoutMs = SETUP_TIMEOUT_MS): Promise<T> {
 		if (this.#failure) throw this.#failure;

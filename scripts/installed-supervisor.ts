@@ -25,6 +25,8 @@ export function selectRetainedRelease(installation: Installation, selected: stri
 	atomicInstallation(installation);
 }
 
+export type SelfUpdateOutcome = "completed" | "interrupted";
+
 type Transaction = {
 	state: SelfUpdateState;
 	publish: (state: SelfUpdateState) => void;
@@ -33,28 +35,76 @@ type Transaction = {
 	start: () => void;
 	health: () => Promise<boolean>;
 	rollback: () => Promise<void>;
+	isStopping?: () => boolean;
 };
 /** Restart boundary is injected so health/activation failures can be tested without touching a service. */
-export async function applySelfUpdate(transaction: Transaction): Promise<void> {
+export async function applySelfUpdate(transaction: Transaction): Promise<SelfUpdateOutcome> {
 	const { state, publish } = transaction;
+	const stopping = () => transaction.isStopping?.() ?? false;
 	try {
 		await transaction.stop();
+		if (stopping()) return "interrupted";
 		await transaction.activate();
+		if (stopping()) return "interrupted";
 		publish({ ...state, phase: "checking", message: "Checking the new release…" });
+		if (stopping()) return "interrupted";
 		transaction.start();
-		if (!await transaction.health()) throw new Error("New release did not pass its owner-socket health check within 30 seconds");
-		publish({ ...state, phase: "succeeded", agents: 0, message: `Updated to ${state.toVersion}` });
+		const healthy = await transaction.health();
+		if (healthy) {
+			publish({ ...state, phase: "succeeded", agents: 0, message: `Updated to ${state.toVersion}` });
+			return "completed";
+		}
+		if (stopping()) {
+			await transaction.stop();
+			return "interrupted";
+		}
+		throw new Error("New release did not pass its owner-socket health check within 30 seconds");
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
 		await transaction.stop();
 		try {
 			await transaction.rollback();
+			if (stopping()) {
+				publish({ ...state, phase: "rolled_back", message: `Update failed, rolled back: ${reason}` });
+				return "completed";
+			}
 			transaction.start();
 			const healthy = await transaction.health();
-			publish({ ...state, phase: healthy ? "rolled_back" : "failed", message: healthy ? `Update failed, rolled back: ${reason}` : `Rollback selected the old release but it is not healthy: ${reason}` });
+			if (healthy || stopping()) {
+				if (!healthy) await transaction.stop();
+				publish({ ...state, phase: "rolled_back", message: `Update failed, rolled back: ${reason}` });
+				return "completed";
+			}
+			publish({ ...state, phase: "failed", message: `Rollback selected the old release but it is not healthy: ${reason}` });
+			return "completed";
 		} catch (rollbackError) {
 			publish({ ...state, phase: "failed", message: `Update and rollback failed: ${reason}; ${String(rollbackError)}` });
+			return "completed";
 		}
+	}
+}
+
+type RecoveryJournal = {
+	installation: Installation;
+	selected: string;
+	candidate: string;
+	state: SelfUpdateState;
+	resume?: boolean;
+	resumed?: boolean;
+};
+
+function writeRecovery(path: string, recovery: RecoveryJournal): void {
+	const temporary = `${path}.incoming-${process.pid}`;
+	writeFileSync(temporary, JSON.stringify(recovery), { mode: 0o600 });
+	renameSync(temporary, path);
+}
+
+function validCandidateRelease(candidate: string, version: string): boolean {
+	try {
+		return /^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(version) &&
+			readFileSync(join(candidate, ".ready"), "utf8").trim() === version;
+	} catch {
+		return false;
 	}
 }
 
@@ -323,21 +373,59 @@ export async function superviseInstallation(
 		while (!stopping && Date.now() < deadline) {
 			if (isChildDead(child)) return false;
 			if (await probeServerHealth(installation.data, { expectedVersion: selected.version, timeoutMs: 1_500 })) return true;
-			await Bun.sleep(250);
+			if (stopping) return false;
+			await sleepInterruptible(250);
 		}
 		return false;
+	};
+	const gcReleases = () => {
+		const keep = new Set<string>([realpathSync(join(root, "current"))]);
+		if (existsSync(join(root, "previous"))) keep.add(realpathSync(join(root, "previous")));
+		for (const name of readdirSync(join(root, "releases"))) {
+			const release = join(root, "releases", name);
+			if (!keep.has(release) && existsSync(join(release, ".ready"))) rmSync(release, { recursive: true, force: true });
+		}
+	};
+	const runSelfUpdate = async (recovery: RecoveryJournal): Promise<SelfUpdateOutcome> => {
+		const { installation: old, selected, candidate, state } = recovery;
+		const outcome = await applySelfUpdate({
+			state,
+			publish: next => writeSelfUpdate(root, next),
+			stop,
+			activate: async () => { selectRetainedRelease({ ...old }, candidate, selected); },
+			start,
+			health,
+			rollback: async () => { selectRetainedRelease({ ...old }, selected, candidate); },
+			isStopping: () => stopping,
+		});
+		if (outcome === "interrupted") {
+			if (!recovery.resumed) writeRecovery(recoveryPath, { ...recovery, resume: true });
+			return outcome;
+		}
+		rmSync(recoveryPath, { force: true });
+		gcReleases();
+		backoffMs = initialBackoffMs;
+		return outcome;
 	};
 	const shutdown = () => { stopping = true; void stop(); };
 	process.on("SIGINT", shutdown); process.on("SIGTERM", shutdown);
 	try {
-		// Recovery journal predates activation. Even partial symlink/metadata writes restore known old code.
+		let childStarted = false;
+		// Recovery journal predates activation. Clean shutdown during switch resumes once; abrupt kill rolls back.
 		if (existsSync(recoveryPath)) {
-			const recovery = JSON.parse(readFileSync(recoveryPath, "utf8")) as { installation: Installation; selected: string; candidate: string; state: SelfUpdateState };
-			selectRetainedRelease(recovery.installation, recovery.selected, existsSync(recovery.candidate) ? recovery.candidate : recovery.selected);
-			writeSelfUpdate(root, { ...recovery.state, phase: "rolled_back", message: "Update failed, rolled back: supervisor interrupted during restart" });
-			rmSync(recoveryPath);
+			const recovery = JSON.parse(readFileSync(recoveryPath, "utf8")) as RecoveryJournal;
+			if (recovery.resume && existsSync(recovery.selected) && validCandidateRelease(recovery.candidate, recovery.state.toVersion)) {
+				const resumedRecovery: RecoveryJournal = { ...recovery, resume: false, resumed: true };
+				writeRecovery(recoveryPath, resumedRecovery);
+				const outcome = await runSelfUpdate(resumedRecovery);
+				childStarted = outcome === "completed";
+			} else {
+				selectRetainedRelease(recovery.installation, recovery.selected, existsSync(recovery.candidate) ? recovery.candidate : recovery.selected);
+				writeSelfUpdate(root, { ...recovery.state, phase: "rolled_back", message: "Update failed, rolled back: supervisor interrupted during restart" });
+				rmSync(recoveryPath, { force: true });
+			}
 		}
-		start();
+		if (!stopping && !childStarted) start();
 		while (!stopping) {
 			await Bun.sleep(pollIntervalMs);
 			if (stopping) break;
@@ -346,25 +434,14 @@ export async function superviseInstallation(
 				const old = JSON.parse(readFileSync(join(root, ".aiki-install.json"), "utf8")) as Installation;
 				const selected = realpathSync(join(root, "current"));
 				const candidate = join(root, "releases", state.toVersion);
-				try {
-					if (!/^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(state.toVersion) || readFileSync(join(candidate, ".ready"), "utf8").trim() !== state.toVersion) throw new Error("Invalid staged release");
-				} catch {
+				if (!validCandidateRelease(candidate, state.toVersion)) {
 					writeSelfUpdate(root, { ...state, phase: "failed", message: "Staged release is missing or invalid; running release unchanged." });
 					continue;
 				}
-				writeFileSync(recoveryPath, JSON.stringify({ installation: old, selected, candidate, state }), { mode: 0o600 });
-				await applySelfUpdate({ state, publish: next => writeSelfUpdate(root, next), stop,
-					activate: async () => { selectRetainedRelease({ ...old }, candidate, selected); },
-					start, health,
-					rollback: async () => { selectRetainedRelease(old, selected, candidate); },
-				});
-				rmSync(recoveryPath, { force: true });
-				const keep = new Set([realpathSync(join(root, "current")), realpathSync(join(root, "previous"))]);
-				for (const name of readdirSync(join(root, "releases"))) {
-					const release = join(root, "releases", name);
-					if (!keep.has(release) && existsSync(join(release, ".ready"))) rmSync(release, { recursive: true, force: true });
-				}
-				backoffMs = initialBackoffMs;
+				const recovery: RecoveryJournal = { installation: old, selected, candidate, state };
+				writeRecovery(recoveryPath, recovery);
+				const outcome = await runSelfUpdate(recovery);
+				if (outcome === "interrupted") break;
 				continue;
 			}
 			if (isChildDead(child)) {

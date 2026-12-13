@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { spawn, type ChildProcess } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { McpClient, StdioTransport } from "@earendil-works/pi-mcp";
 import type { AcpStdioMcpServer } from "../../src/official-agents/mcp-bridge-command.ts";
@@ -43,6 +44,8 @@ const update = (update: object) => send({ method: "session/update", params: { se
 const modelOptions = { configOptions: [{ category: "model", id: "model", currentValue: "other", options: [{ value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" }, { value: "gemini-4-neon", name: "Renamed Neon from ACP" }, { value: "other", name: "Another model" }] }, { category: "thought_level", id: "thinking", currentValue: "low", options: [{ value: "low", name: "Low" }, { value: "medium", name: "Medium" }, { value: "high", name: "High" }, { value: "extra", name: "Extra" }, { value: "max", name: "Max" }] }] };
 let promptId: number;
 let hold = false;
+let ignoreCancel = false;
+let keptBridge: ChildProcess | undefined;
 let neonUsage = false;
 let missingUsage = false;
 let zeroUsage = false;
@@ -157,7 +160,18 @@ for await (const line of createInterface({ input: process.stdin })) {
 				break;
 			}
 			hold = input.includes("HOLD_TURN");
+			ignoreCancel = input.includes("STUCK_CANCEL");
 			neonUsage = input.includes("NEON_USAGE");
+			if (ignoreCancel && servers[0] && !keptBridge) {
+				const server = servers[0];
+				keptBridge = spawn(server.command, server.args, {
+					cwd: process.cwd(),
+					env: Object.fromEntries(server.env.map(({ name, value }) => [name, value])),
+					stdio: ["pipe", "pipe", "ignore"],
+				});
+				keptBridge.stdin?.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "fake-acp", version: "1" } } })}\n`);
+				record({ event: "stuck-ready", pid: process.pid, bridgePid: keptBridge.pid });
+			}
 			missingUsage = input.includes("MISSING_USAGE");
 			zeroUsage = input.includes("ZERO_USAGE");
 			if (input.includes("LIVE_TASK")) liveTaskUpdates();
@@ -185,6 +199,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 		}
 		case "session/cancel":
 			record({ event: "cancel" });
+			if (ignoreCancel) break;
 			send({ id: "late-permission", method: "session/request_permission", params: { sessionId, options: [{ optionId: "once", kind: "allow_once" }] } });
 			break;
 		default:

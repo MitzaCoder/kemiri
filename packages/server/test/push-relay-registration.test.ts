@@ -1,11 +1,13 @@
-import { expect, test } from "bun:test";
-import { HARNESS_FEATURES, newRelayId, newRelaySecret } from "@kemiri/protocol";
-import { readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { expect, spyOn, test } from "bun:test";
+import { HARNESS_FEATURES, buildRelayBearer, deriveRelayKeys, exportRelayPublicKey, generateRelayKeyPair, newRelayId, newRelaySecret, relayConfirmation, relaySharedSecret, relayTranscript } from "@kemiri/protocol";
+import { mkdtemp, readFile, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { authClient, authSetup, httpEnroll } from "./device-auth-test-support.ts";
 import { relayPreferences, relaySetup, simulatedPhone } from "./push-relay-support.ts";
+import * as fsJson from "../src/fs-json.ts";
 import { resolvePushRelayEndpoint } from "../src/push-relay/settings.ts";
-import type { RelayFile } from "../src/push-relay/store.ts";
+import { PushRelayStore, type RelayFile } from "../src/push-relay/store.ts";
 
 const event = { kind: "reply" as const, title: "Private subject", body: "Private preview", projectId: null };
 
@@ -143,4 +145,97 @@ test("counter rollback against independent witness marks needs_new_keys and neve
 	expect(f.setup.server.notifications.relay!.status(f.credentials.sessionId).state).toBe("needs_new_keys");
 	expect((await f.setup.server.notifications.deliver(event)).deliveries[0]?.message).toBe("needs_new_keys");
 	expect(f.relay.sends()).toHaveLength(1);
+});
+
+test("kill at any point of first relay registration never blocks startup, while real state loss still fails closed", async () => {
+	const now = Date.UTC(2026, 0, 1, 12);
+	const sessionId = newRelayId();
+	const backendId = newRelayId();
+	const realWrite = fsJson.writeJsonFile;
+
+	async function freshRegistration() {
+		const pair = await generateRelayKeyPair();
+		const routeId = newRelayId();
+		const registration = {
+			operationId: newRelayId(), routeId, keyId: newRelayId(),
+			sendBearer: buildRelayBearer("send", routeId), deleteBearer: buildRelayBearer("delete", routeId),
+			leaseExpiresAt: Date.UTC(2026, 0, 31), absoluteExpiresAt: Date.UTC(2026, 3, 1),
+			phonePublicKey: await exportRelayPublicKey(pair.publicKey), salt: newRelaySecret(),
+			label: "Synthetic phone", backendKey: "synthetic-backend", preferences: relayPreferences(),
+		};
+		return { pair, registration };
+	}
+
+	async function confirmFromAnswer(
+		store: PushRelayStore,
+		candidate: Awaited<ReturnType<typeof freshRegistration>>,
+		answer: Awaited<ReturnType<PushRelayStore["register"]>>,
+	) {
+		const { pair, registration } = candidate;
+		const context = { backendId, sessionId, routeId: registration.routeId, keyId: registration.keyId };
+		const keys = await deriveRelayKeys(await relaySharedSecret(pair.privateKey, answer.backendPublicKey), registration.salt, context);
+		const transcript = await relayTranscript(context, registration.salt, registration.phonePublicKey, answer.backendPublicKey);
+		const confirmation = await relayConfirmation(keys["phone-confirm"], transcript);
+		await store.confirm(sessionId, registration.operationId, confirmation, now);
+	}
+
+	let boundariesTested = 0;
+	for (let killAfter = 1; killAfter <= 10; killAfter++) {
+		const dir = await mkdtemp(join(tmpdir(), "kemiri-relay-crash-"));
+		const candidate = await freshRegistration();
+		let writes = 0;
+		let killed = false;
+		const spy = spyOn(fsJson, "writeJsonFile").mockImplementation(async (path, value, mode) => {
+			await realWrite(path, value, mode);
+			writes++;
+			if (writes === killAfter) {
+				killed = true;
+				throw new Error(`simulated kill after write ${killAfter}`);
+			}
+		});
+		try {
+			const store = new PushRelayStore(dir);
+			await store.read(now);
+			try {
+				await store.register(sessionId, backendId, candidate.registration, now);
+			} catch (error) {
+				if (!(error instanceof Error) || !error.message.includes("simulated kill")) throw error;
+			}
+			spy.mockRestore();
+
+			// Restart into a fresh PushRelayStore on the crashed directory: startup must succeed.
+			const recovered = new PushRelayStore(dir);
+			await recovered.read(now);
+			const answer = await recovered.register(sessionId, backendId, candidate.registration, now);
+			await confirmFromAnswer(recovered, candidate, answer);
+			expect(recovered.status(sessionId).state).toBe("active");
+
+			boundariesTested++;
+			if (!killed) break;
+		} finally {
+			spy.mockRestore();
+			await rm(dir, { recursive: true, force: true });
+		}
+	}
+	expect(boundariesTested).toBeGreaterThanOrEqual(3);
+
+	// Real state loss (push-relay.json deleted while push-relay-counters.json remains) must still fail closed,
+	// both before and after any sequence allocation.
+	for (const allocateFirst of [false, true]) {
+		const dir = await mkdtemp(join(tmpdir(), "kemiri-relay-loss-"));
+		try {
+			const candidate = await freshRegistration();
+			const store = new PushRelayStore(dir);
+			await store.read(now);
+			const answer = await store.register(sessionId, backendId, candidate.registration, now);
+			await confirmFromAnswer(store, candidate, answer);
+			if (allocateFirst) await store.allocate(candidate.registration.routeId);
+			await unlink(store.file);
+
+			const reopened = new PushRelayStore(dir);
+			await expect(reopened.read(now)).rejects.toThrow("Relay state missing; restore requires fresh keys");
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	}
 });

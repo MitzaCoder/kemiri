@@ -1514,13 +1514,17 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 				const finish = () => {
 					if (finished) return;
 					finished = true;
+					try { logins.cancelAll(); } catch { /* Best-effort teardown during shutdown. */ }
+					try { officialAgents.killNow(); } catch { /* Best-effort teardown during shutdown. */ }
 					try { auth.close(); } catch { /* Best-effort teardown during shutdown. */ }
 					// Retain ownership through asynchronous shutdown writes; always release it before returning.
 					try { authControl?.stop(); } catch { /* Best-effort teardown during shutdown. */ }
 				};
 
+				const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
+				const shutdownDeadline = bounded ? Date.now() + timeoutMs : undefined;
 				const cleanup = (async () => {
-					officialAgents.beginShutdown();
+					officialAgents.beginShutdown(shutdownDeadline);
 					clearInterval(authTimer);
 					clearInterval(workspaceSweepTimer);
 					stopWorkspaceSweeps.abort();
@@ -1581,7 +1585,6 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 
 				let timer: ReturnType<typeof setTimeout> | undefined;
 				try {
-					const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
 					const outcome = bounded
 						? await Promise.race([
 							cleanup.then(() => "completed" as const),
@@ -1592,6 +1595,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 						: (await cleanup, "completed" as const);
 					if (outcome === "timed_out") {
 						log(`Kemiri: shutdown timed out after ${timeoutMs}ms while waiting for ${phase}; finishing teardown`);
+						logins.cancelAll();
+						await officialAgents.forceKill(500);
 					}
 				} finally {
 					if (timer !== undefined) clearTimeout(timer);

@@ -386,3 +386,133 @@ process.on("SIGTERM", () => {
 	expect(dupErr).toContain("Kemiri's supervisor is already running");
 	expect(supervisor.exitCode).toBe(null);
 }, 15_000);
+
+for (const brokenCandidate of [false, true]) test(`shutdown during self-update health check exits cleanly and ${brokenCandidate ? "rolls back a broken" : "completes a healthy"} candidate on next start`, async () => {
+	const home = await mkdtemp(join(tmpdir(), "aiki-supervisor-shutdown-update-"));
+	const root = join(home, "install");
+	const data = join(root, "data");
+	await mkdir(data, { recursive: true });
+	const baseline = "v0.1.0-pilot.2";
+	const target = "v0.1.0-pilot.3";
+
+	const baselineDir = join(root, "releases", baseline);
+	await mkdir(baselineDir, { recursive: true });
+	await writeFile(join(baselineDir, ".ready"), baseline);
+	await writeFile(join(baselineDir, "entry.ts"), `
+import { appendFileSync, rmSync, writeFileSync } from "node:fs";
+const root = process.env.KEMIRI_INSTALL_DIR!;
+writeFileSync(root + "/server.pid", String(process.pid));
+appendFileSync(root + "/starts.log", "baseline " + process.pid + "\\n");
+rmSync(root + "/data/auth.sock", { force: true });
+const server = Bun.serve({
+	unix: root + "/data/auth.sock",
+	fetch: () => Response.json({ answer: { type: "server.status", status: { updates: { installedVersion: ${JSON.stringify(baseline)} } } } }),
+});
+process.on("SIGTERM", () => {
+	server.stop(true);
+	rmSync(root + "/server.pid", { force: true });
+	rmSync(root + "/data/auth.sock", { force: true });
+	process.exit(0);
+});
+`);
+
+	const targetDir = join(root, "releases", target);
+	await mkdir(targetDir, { recursive: true });
+	await writeFile(join(targetDir, ".ready"), target);
+	await writeFile(join(targetDir, "entry.ts"), `
+import { appendFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
+const root = process.env.KEMIRI_INSTALL_DIR!;
+writeFileSync(root + "/server.pid", String(process.pid));
+appendFileSync(root + "/starts.log", "target " + process.pid + "\\n");
+if (existsSync(root + "/hold-candidate")) {
+	process.on("SIGTERM", () => {
+		rmSync(root + "/server.pid", { force: true });
+		process.exit(0);
+	});
+	await new Promise(() => {});
+}
+if (${JSON.stringify(brokenCandidate)}) {
+	rmSync(root + "/server.pid", { force: true });
+	process.exit(42);
+}
+rmSync(root + "/data/auth.sock", { force: true });
+const server = Bun.serve({
+	unix: root + "/data/auth.sock",
+	fetch: () => Response.json({ answer: { type: "server.status", status: { updates: { installedVersion: ${JSON.stringify(target)} } } } }),
+});
+process.on("SIGTERM", () => {
+	server.stop(true);
+	rmSync(root + "/server.pid", { force: true });
+	rmSync(root + "/data/auth.sock", { force: true });
+	process.exit(0);
+});
+`);
+
+	const launcher = join(home, "kemiri");
+	await writeFile(launcher, `#!/bin/sh\nexec '${process.execPath}' "$KEMIRI_INSTALL_DIR/current/entry.ts"\n`, { mode: 0o755 });
+	await symlink(`releases/${baseline}`, join(root, "current"));
+	const installation = { root, data, config: join(root, "config"), launcher, version: baseline, channel: "pilot" };
+	await writeFile(join(root, ".aiki-install.json"), JSON.stringify(installation));
+	await writeFile(join(root, "hold-candidate"), "1");
+
+	const spawnSupervisor = (inst: typeof installation) => Bun.spawn([
+		process.execPath, "-e",
+		`import { superviseInstallation } from ${JSON.stringify(join(import.meta.dir, "installed-supervisor.ts"))}; await superviseInstallation(${JSON.stringify(inst)}, {}, { pollIntervalMs: 50, healthCheckTimeoutMs: 5_000 });`,
+	], {
+		env: { HOME: home, PATH: process.env.PATH },
+		stdin: "ignore",
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+
+	const first = spawnSupervisor(installation);
+	let second: ReturnType<typeof spawnSupervisor> | undefined;
+	cleanups.push(async () => {
+		for (const proc of [first, second]) {
+			if (proc && proc.exitCode === null && proc.signalCode === null) {
+				proc.kill("SIGTERM");
+				await proc.exited;
+			}
+		}
+		await rm(home, { recursive: true, force: true });
+	});
+
+	await until(() => Bun.file(join(root, "starts.log")).exists());
+	const state: SelfUpdateState = {
+		schemaVersion: 1, enabled: true, disabledReason: null, phase: "restarting",
+		attempt: "shutdown-interrupt-attempt", fromVersion: baseline, toVersion: target,
+		notesUrl: "https://example.test/notes", agents: 0, message: "Updating…",
+	};
+	writeSelfUpdate(root, state);
+
+	// Wait until the candidate has started and the supervisor is probing its health.
+	await until(async () => {
+		if (readSelfUpdate(root)?.phase !== "checking") return false;
+		const lines = (await readFile(join(root, "starts.log"), "utf8")).trim().split("\n");
+		return lines.length >= 2 && lines[1]!.startsWith("target ");
+	});
+
+	// Shut down the supervisor mid-update.
+	first.kill("SIGTERM");
+	await first.exited;
+
+	// Must NOT roll back, start another server during shutdown, write phase "failed", or delete recovery journal.
+	const startsAfterShutdown = (await readFile(join(root, "starts.log"), "utf8")).trim().split("\n");
+	expect(startsAfterShutdown).toHaveLength(2);
+	expect(readSelfUpdate(root)?.phase).not.toBe("failed");
+	expect(await Bun.file(join(root, "self-update-recovery.json")).exists()).toBe(true);
+	expect(await Bun.file(join(root, "server.pid")).exists()).toBe(false);
+
+	// Release the candidate startup gate and restart the supervisor using the persisted installation metadata.
+	await rm(join(root, "hold-candidate"), { force: true });
+	const currentInstall = JSON.parse(await readFile(join(root, ".aiki-install.json"), "utf8")) as typeof installation;
+	second = spawnSupervisor(currentInstall);
+
+	await until(() => ["succeeded", "rolled_back", "failed"].includes(readSelfUpdate(root)?.phase ?? ""));
+	const outcome = readSelfUpdate(root)!;
+	expect(outcome.phase).toBe(brokenCandidate ? "rolled_back" : "succeeded");
+	expect(await Bun.file(join(root, "self-update-recovery.json")).exists()).toBe(false);
+	const installed = JSON.parse(await readFile(join(root, ".aiki-install.json"), "utf8")) as typeof installation;
+	expect(installed.version).toBe(brokenCandidate ? baseline : target);
+	expect(second.exitCode).toBe(null);
+}, 20_000);

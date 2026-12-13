@@ -1037,12 +1037,21 @@ distinguishes a live supervisor whose server is gone or unresponsive from a
 stopped installation. systemd and launchd keep supervising the
 same parent: no service-manager command or detached cgroup escape is needed.
 The small supervisor remains resident until a full stop/start; later releases must
-keep its transaction/health contract backward-compatible. An interrupted switch is recovered from the persisted transaction on next start.
+keep its transaction/health contract backward-compatible. `self-update-recovery.json`
+is written atomically before activation. If `SIGINT` or `SIGTERM` arrives while an
+update is stopping or health-checking its candidate, the supervisor exits cleanly
+without rolling back, starting another server during shutdown, deleting the recovery
+journal, or falsely publishing `failed`, and marks the journal to resume once on the
+next start (passing a healthy candidate or rolling back a broken one); an abrupt kill
+or a second consecutive interruption restores the previous release as `rolled_back`.
+If shutdown arrives after a genuine candidate failure during rollback, the supervisor
+finishes without starting a server and publishes `rolled_back` rather than `failed`.
 
 On `SIGINT` or `SIGTERM`, the server closes its HTTP/WebSocket listener and
 active client connections first so it stops answering immediately, then gives
 in-flight shutdown cleanup a bounded deadline (`KEMIRI_SHUTDOWN_TIMEOUT_MS`,
-default 10 s), releases `auth.sock` and exits regardless if cleanup hangs.
+default 10 s), force-kills any remaining official-agent process trees before
+returning, releases `auth.sock` and exits regardless if cleanup hangs.
 Clients reconnect normally and read the persisted outcome. Code rollback cannot
 undo data migrations; release authors must retain backward-compatible storage.
 
@@ -3013,8 +3022,12 @@ and annotate the final report. A crashed pi-durable request uses its normal retr
 continuation. A pre-prompt failure can be retried because no prompt ran. This is not exactly-once execution of native
 tools: an abrupt host crash may not stop every descendant before the next process opens the session. Stop sends
 `session/cancel`, rejects new permission requests, waits up to ten seconds, then kills the process group. Forget
-closes the official agent before removing the workspace. Server shutdown and ten minutes of idle time also close the
-process; the next turn uses `session/load`. Amendments reach the official agent at a prompt boundary, not mid-turn.
+closes the official agent before removing the workspace. Server shutdown budgets a shorter cancel grace inside
+`KEMIRI_SHUTDOWN_TIMEOUT_MS` (tightening any already-running cancel wait), prevents new spawns once shutdown
+begins, and force-kills every live official-agent process group (worker sessions with their MCP bridges, native
+logins, logout clients and quota reads) before `server.stop()` returns even when another teardown step times out.
+Ten minutes of idle time also closes the process; the next turn uses `session/load`. Amendments reach the official
+agent at a prompt boundary, not mid-turn.
 
 **Models and accounting:** bootstrap model IDs have no effort suffix. A successfully opened signed-in ACP session
 replaces the bootstrap catalog with its offered models, rather than merging it. Cached account choices are discarded
@@ -9179,7 +9192,10 @@ crash between files. Replacement removes old queued messages rather than replayi
 Backend-owned mode-0600 `notifications/push-relay.json` contains pending/active routes, operation receipts, public
 transcript material, purpose-separated derived keys, capabilities, counters, exact encrypted send outboxes and
 delete-only outboxes. `push-relay-counters.json` is an independent high-water witness; counter disagreement fails
-closed to new encryption and requires fresh keys. A coherent rollback of both files cannot be detected by local
+closed to new encryption and requires fresh keys. On a fresh installation, first registration atomically initializes
+an empty mode-0600 `push-relay.json` before creating `push-relay-counters.json` so a kill at any point of initial setup
+never leaves an orphaned witness that blocks startup, while real missing-state loss (`push-relay.json` absent with
+`push-relay-counters.json` present) remains fail-closed. A coherent rollback of both files cannot be detected by local
 storage alone; backup restoration must use fresh routes/keys. Neither file belongs in exports/support bundles.
 Writes are serialized atomic private-file replacements following the existing stores; sequence allocation is durable
 before encryption and exact envelope bytes are durable before sending. Retries never re-encrypt. Event IDs are

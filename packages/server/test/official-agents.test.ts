@@ -703,3 +703,70 @@ test("an unanswered native form survives backend restart and the same turn consu
   expect(events.filter(event => event.event === "form-answer" && event.result?.action === "accept")).toEqual([{ event: "form-answer", result: { action: "accept", content: { approach: "small" } } }]);
  } finally { reopened?.close(); await s.cleanup(); }
 }, 30_000);
+
+function pidAlive(pid: number): boolean {
+	try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+async function waitForStuckReady(dataDir: string): Promise<{ pid: number; bridgePid: number }> {
+	const deadline = Date.now() + 10_000;
+	while (Date.now() < deadline) {
+		try {
+			const ready = (await fixtureEvents(dataDir)).find(event => event.event === "stuck-ready") as { pid?: number; bridgePid?: number } | undefined;
+			if (typeof ready?.pid === "number" && typeof ready?.bridgePid === "number") return { pid: ready.pid, bridgePid: ready.bridgePid };
+		} catch { /* Event file not created yet. */ }
+		await Bun.sleep(50);
+	}
+	throw new Error("Timed out waiting for stuck ACP fixture");
+}
+
+test("server shutdown kills an official-agent process tree that ignores session/cancel within the shutdown deadline", async () => {
+	const logs: string[] = [];
+	const s = await workerSetup("HOLD_TURN STUCK_CANCEL", { log: message => logs.push(message) });
+	let pids: { pid: number; bridgePid: number } | undefined;
+	try {
+		await s.submit();
+		pids = await waitForStuckReady(s.setup.dataDir);
+		expect(pidAlive(pids.pid)).toBe(true);
+		expect(pidAlive(pids.bridgePid)).toBe(true);
+
+		await s.setup.server.stop({ timeoutMs: 1_500 });
+
+		expect(logs.some(line => line.includes("shutdown timed out"))).toBe(false);
+		expect(pidAlive(pids.pid)).toBe(false);
+		expect(pidAlive(pids.bridgePid)).toBe(false);
+	} finally {
+		if (pids) {
+			try { process.kill(-pids.pid, "SIGKILL"); } catch { /* already gone */ }
+			try { process.kill(pids.bridgePid, "SIGKILL"); } catch { /* already gone */ }
+		}
+		await s.cleanup();
+	}
+}, 20_000);
+
+test("server shutdown kills official-agent process trees even when an earlier teardown phase hangs", async () => {
+	const logs: string[] = [];
+	const s = await workerSetup("HOLD_TURN STUCK_CANCEL", { log: message => logs.push(message) });
+	let pids: { pid: number; bridgePid: number } | undefined;
+	const originalCloseAll = s.setup.server.manager.closeAll.bind(s.setup.server.manager);
+	try {
+		await s.submit();
+		pids = await waitForStuckReady(s.setup.dataDir);
+		expect(pidAlive(pids.pid)).toBe(true);
+		expect(pidAlive(pids.bridgePid)).toBe(true);
+
+		s.setup.server.manager.closeAll = () => new Promise<void>(() => {});
+		await s.setup.server.stop({ timeoutMs: 400 });
+
+		expect(pidAlive(pids.pid)).toBe(false);
+		expect(pidAlive(pids.bridgePid)).toBe(false);
+	} finally {
+		s.setup.server.manager.closeAll = originalCloseAll;
+		await originalCloseAll();
+		if (pids) {
+			try { process.kill(-pids.pid, "SIGKILL"); } catch { /* already gone */ }
+			try { process.kill(pids.bridgePid, "SIGKILL"); } catch { /* already gone */ }
+		}
+		await s.cleanup();
+	}
+}, 20_000);
