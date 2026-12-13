@@ -52,6 +52,7 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import io.github.mitzacoder.kemiri.ui.theme.TaskStatusTone
 import io.github.mitzacoder.kemiri.ui.theme.textStyle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -144,8 +145,8 @@ fun ProvideRefLinks(context: ProjectScreenContext?, content: @Composable () -> U
         if (statusSupported && store.want(boardRefs)) { delay(RefStatusStore.SETTLE_MS); store.refresh() }
     }
     LaunchedEffect(store) {
-        client.state.map { it.status == ConnectionStatus.Ready && it.supports(HarnessFeature.REF_STATUS) }.distinctUntilChanged()
-            .collect { ready -> if (ready) store.refresh() }
+        client.state.map { (it.status == ConnectionStatus.Ready && it.supports(HarnessFeature.REF_STATUS)) to it.generation }.distinctUntilChanged()
+            .collectLatest { (ready, _) -> if (ready) store.refresh() }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(store, lifecycle) {

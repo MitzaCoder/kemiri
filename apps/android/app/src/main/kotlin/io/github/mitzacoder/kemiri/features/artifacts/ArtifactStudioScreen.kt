@@ -53,7 +53,7 @@ internal fun ArtifactStudioScreen(context: ProjectScreenContext, artifactId: Str
             }
         }
     }
-    LaunchedEffect(client, artifactId, context.route.projectId, online, supported, trailRevision) {
+    LaunchedEffect(client, artifactId, context.route.projectId, online, connection.generation, supported, trailRevision) {
         if (!online) return@LaunchedEffect
         trailProblem = false
         try {

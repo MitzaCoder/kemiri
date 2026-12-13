@@ -215,7 +215,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val workers = workerList?.workers.orEmpty()
     val workersLoaded = workerList != null
     var scheduleTitles by remember(context.backend.client, projectId) { mutableStateOf<Map<String,String>>(emptyMap()) }
-    LaunchedEffect(connection.status, projectId,(workers.any { it.scheduleId != null } || threads.any { it.scheduleId != null })) {
+    LaunchedEffect(connection.status, connection.generation, projectId, (workers.any { it.scheduleId != null } || threads.any { it.scheduleId != null })) {
         // Scheduled jobs and workers share the catalog of display names.
         if(connection.status == ConnectionStatus.Ready && connection.supports("schedules") && (workers.any { it.scheduleId != null } || threads.any { it.scheduleId != null }))
             runCatching { context.backend.client.request(SchedulesListRequest(projectId = context.route.projectId)).schedules }.onSuccess { list -> scheduleTitles = list.associate { it.id to it.title } }

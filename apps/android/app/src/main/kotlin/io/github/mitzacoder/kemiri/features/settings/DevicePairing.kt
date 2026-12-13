@@ -79,21 +79,29 @@ fun DeviceApprovalDialogs(repository: HarnessRepository) {
     val scope = rememberCoroutineScope()
     sessions.forEach { backend ->
         LaunchedEffect(backend) {
+            val refreshes = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+            launch {
+                for (ignored in refreshes) {
+                    val pairings = try { backend.client.request(AuthPairingsListRequest()).pairings }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
+                    pairings?.let { list ->
+                        pending.keys.filter { pending[it]?.first === backend && list.none { pairing -> pairing.id == pending[it]?.second?.id && pairing.state == "claimed" } }.forEach { pending.remove(it) }
+                    }
+                }
+            }
             backend.client.events.collect { event ->
                 when (event) {
                     is AuthPairingRequestedEvent -> pending[backend.config.key + event.pairing.id] = backend to event.pairing
-                    is AuthDevicesChangedEvent -> {
-                        runCatching { backend.client.request(AuthPairingsListRequest()) }.getOrNull()?.pairings?.let { pairings ->
-                            pending.keys.filter { pending[it]?.first === backend && pairings.none { pairing -> pairing.id == pending[it]?.second?.id && pairing.state == "claimed" } }.forEach { pending.remove(it) }
-                        }
-                    }
+                    is AuthDevicesChangedEvent -> refreshes.trySend(Unit)
                     is AuthSessionRevokedEvent -> pending.keys.filter { pending[it]?.first === backend }.forEach { pending.remove(it) }
                     else -> Unit
                 }
             }
         }
-        LaunchedEffect(backend, backend.client.state.collectAsState().value.generation) {
-            if (backend.client.state.value.hello?.auth?.sessionId != null) {
+        val connection = backend.client.state.collectAsState().value
+        LaunchedEffect(backend, connection.status, connection.generation) {
+            if (connection.status == ConnectionStatus.Ready && connection.hello?.auth?.sessionId != null) {
                 runCatching { backend.client.request(AuthPairingsListRequest()) }.getOrNull()?.pairings?.filter { it.state == "claimed" }?.forEach {
                     pending[backend.config.key + it.id] = backend to it
                 }

@@ -4,6 +4,7 @@ import io.github.mitzacoder.kemiri.BuildConfig
 import io.github.mitzacoder.kemiri.data.*
 import io.github.mitzacoder.kemiri.protocol.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -11,6 +12,7 @@ import kotlinx.coroutines.sync.withLock
 /** In-memory only, owned by the backend session so Custom Tab return uses the initiating client. */
 class McpSession(private val client: HarnessClient, private val scope: CoroutineScope) {
     private val lock = Mutex()
+    private val refreshes = Channel<Unit>(Channel.CONFLATED)
     private val mutableServers = MutableStateFlow<List<McpOAuthCompleteResponseServer>>(emptyList())
     val servers = mutableServers.asStateFlow()
     private val mutablePresets = MutableStateFlow<List<McpListResponsePresetsItem>>(emptyList())
@@ -29,9 +31,12 @@ class McpSession(private val client: HarnessClient, private val scope: Coroutine
                 if (event is McpOAuthChangedEvent && client.state.value.supports(MCP_FEATURE)) {
                     mutableServers.update { rows -> rows.map { if (it.id == event.flow.serverId) it.copy(oauthFlow = event.flow) else it } }
                     if (event.flow.status != "pending" && pending?.flowId == event.flow.flowId) pending = null
-                    perform { reload() }
+                    refreshes.trySend(Unit)
                 }
             }
+        }
+        scope.launch {
+            refreshes.receiveAsFlow().collect { perform { reload() } }
         }
     }
     private fun requireSupported() { check(client.state.value.supports(MCP_FEATURE)) { "This backend does not support MCP servers." } }

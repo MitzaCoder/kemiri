@@ -45,7 +45,7 @@ internal fun MemoryMaintenanceGroup(backend: BackendSession) {
     val thinkingSave = rememberSaveState(backend)
     val timeSave = rememberSaveState(backend)
     val writesSave = rememberSaveState(backend)
-    LaunchedEffect(backend, connection.status) {
+    LaunchedEffect(backend, connection.status, connection.generation) {
         if (connection.status != ConnectionStatus.Ready) return@LaunchedEffect
         try {
             val status = backend.client.request(MemoryStatusRequest(scope = "global"))

@@ -9832,3 +9832,27 @@ answer immediately with stored state and stream updates as recovery lands:
   between `MemoryScopeStore.#queue` and pi-durable's session commit line, `MemoryScopeStore` dispatches
   `onCommit` callbacks after releasing its scope queue and `WorkerService` reads `worker-brief` before
   entering durable commits.
+
+### Android socket buffering and reconnect re-attachment
+
+- **Bounded non-blocking socket reader (`data/HarnessClient.kt`)**: `incoming` is a bounded channel
+  (default 1024 frames) rather than `Channel.UNLIMITED`. If incoming traffic overflows the channel before the
+  reader drains it, `HarnessClient` faults the active socket (`1008`, `incoming_overflow`), fails pending
+  requests, and reconnects instead of growing memory without limit or silently dropping wire frames.
+  `mutableEvents` uses `extraBufferCapacity = 256` with `BufferOverflow.DROP_OLDEST` and the reader emits with
+  non-suspending `tryEmit`, so no slow or stalled `client.events` collector can block RPC replies, binary
+  terminal frames, or healthy sibling collectors. Event collectors that trigger RPC refreshes (`McpSession`,
+  `ProjectAppsFeed`, `DevicePairing`, `DevicesPage`, `MarketplaceSettings`) signal a conflated refresh channel
+  instead of awaiting `client.request(...)` inline inside `client.events.collect`.
+- **Direct per-watch delivery (`data/HarnessClient.kt`, `data/ConversationWatch.kt`)**: `HarnessClient`
+  registers a per-watch `WatchSink` when `conversation.watch` replies (before waking the caller, mirroring
+  `terminal.open`) and routes `conversation.view` and `conversation.watchEnded` directly into that watch's
+  bounded channel (default 256 events) while still publishing on `client.events`. If a watch falls behind its
+  own bounded buffer, `WatchSink` closes the channel with an overflow fault so `ConversationWatch` re-attaches
+  cleanly from its last entry ID instead of silently dropping Chord ops.
+- **Generation-aware reconnect re-attachment**: Because `client.state` is a conflated `StateFlow`, a fast
+  network handoff (`Ready(gen=N) -> Reconnecting -> Ready(gen=N+1)`) can skip the intermediate non-ready state.
+  `ConversationWatch` tracks the socket `generation` it attached to and resets any stale watch state whenever
+  `Ready` arrives with a new generation. `ProjectAppsFeed`, `ServerStatusStore`, `NotificationCenter`,
+  `RefLinks`, `BackendSession`, and settings/chat/artifact `LaunchedEffect` readers key on `connection.generation`
+  alongside readiness so every watch, presence registration, and live feed re-syncs after any reconnect.

@@ -23,7 +23,7 @@ internal fun McpProjectSection(backend: BackendSession, projectId: String, openB
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(backend, projectId, connection.status) {
+    LaunchedEffect(backend, projectId, connection.status, connection.generation) {
         loaded = false
         if (connection.status == ConnectionStatus.Ready) try {
             backend.mcp.perform { backend.mcp.reload() }

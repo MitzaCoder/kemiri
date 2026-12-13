@@ -26,7 +26,7 @@ internal fun ProjectSkillsSection(backend: BackendSession, projectId: String, sn
     val state by choices.state.collectAsStateWithLifecycle()
     var filter by remember(backend, projectId) { mutableStateOf(ProjectSkillFilter.All) }
     var detail by remember(backend, projectId) { mutableStateOf<ProjectSkill?>(null) }
-    LaunchedEffect(choices, connection.status) {
+    LaunchedEffect(choices, connection.status, connection.generation) {
         if (connection.status == ConnectionStatus.Ready) choices.refresh()
     }
     LaunchedEffect(state.error) { state.error?.let { snackbar.showSnackbar("Skills: $it") } }

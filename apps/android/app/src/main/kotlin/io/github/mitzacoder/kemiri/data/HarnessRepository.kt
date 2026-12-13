@@ -102,13 +102,15 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
             }
         }
         scope.launch {
-            client.state.collect { connection ->
-                if (connection.status != ConnectionStatus.Ready) mutableProjectsLoaded.value = false
-                if (connection.status == ConnectionStatus.Ready) {
-                    if (connection.supports("user-settings")) runCatching { applyUserSettings(client.request(UserSettingsGetRequest()).settings) }
-                    runCatching { refreshProjects() }.onFailure { mutableError.value = it.message }
-                    if (connection.supports("models")) runCatching { refreshModels() }
-                    if (connection.supports("pull-requests")) runCatching { refreshPullRequests() }
+            client.state.map { (it.status == ConnectionStatus.Ready) to it.generation }.distinctUntilChanged().collectLatest { (ready, _) ->
+                if (!ready) {
+                    mutableProjectsLoaded.value = false
+                } else {
+                    val connection = client.state.value
+                    if (connection.supports("user-settings")) try { applyUserSettings(client.request(UserSettingsGetRequest()).settings) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                    try { refreshProjects() } catch (e: CancellationException) { throw e } catch (e: Exception) { mutableError.value = e.message }
+                    if (connection.supports("models")) try { refreshModels() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                    if (connection.supports("pull-requests")) try { refreshPullRequests() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
                 }
             }
         }

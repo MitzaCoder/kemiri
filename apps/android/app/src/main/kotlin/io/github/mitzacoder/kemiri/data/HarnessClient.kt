@@ -5,6 +5,7 @@ import io.github.mitzacoder.kemiri.protocol.*
 import java.io.Closeable
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.DeserializationStrategy
@@ -46,11 +47,20 @@ private sealed interface Incoming {
     class Binary(override val source: WebSocket, val bytes: ByteArray) : Incoming
 }
 
+private const val DEFAULT_INCOMING_CAPACITY = 1024
+private const val DEFAULT_EVENT_BUFFER_CAPACITY = 256
+
 internal data class WatchAttachment(
     val response: ConversationWatchResponse,
     val rawView: JsonElement,
     val release: () -> Unit,
 )
+
+/** Per-watch receiver registered before `conversation.watch` returns so deltas arrive in wire order without loss. */
+internal interface WatchSink {
+    fun onEvent(event: ProtocolEvent)
+    fun onConnectionLost()
+}
 
 /** One socket per backend, hello before any API request. Owns no Android/UI lifecycle. */
 class HarnessClient(
@@ -59,6 +69,9 @@ class HarnessClient(
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val requestTimeoutMs: Long = 30_000,
     val deviceAuth: DeviceAuth? = null,
+    private val webSocketFactory: WebSocket.Factory? = null,
+    private val incomingCapacity: Int = DEFAULT_INCOMING_CAPACITY,
+    private val eventBufferCapacity: Int = DEFAULT_EVENT_BUFFER_CAPACITY,
 ) : Closeable {
     /** Authenticated, same-backend file HTTP only. Never follow credential-bearing redirects. Caller closes response. */
     internal suspend fun attachmentRequest(path: String, body: RequestBody? = null): Response = withContext(Dispatchers.IO) {
@@ -77,14 +90,20 @@ class HarnessClient(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val mutableState = MutableStateFlow(ConnectionState())
     val state: StateFlow<ConnectionState> = mutableState.asStateFlow()
-    private val mutableEvents = MutableSharedFlow<ProtocolEvent>(extraBufferCapacity = 64)
+    private val mutableEvents = MutableSharedFlow<ProtocolEvent>(
+        extraBufferCapacity = eventBufferCapacity,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
     /** Events are typed; unknown future types survive as UnknownEvent. Collect before requesting snapshots. */
     val events: SharedFlow<ProtocolEvent> = mutableEvents.asSharedFlow()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
-    private val incoming = Channel<Incoming>(Channel.UNLIMITED)
+    private val incoming = Channel<Incoming>(incomingCapacity)
     /** The terminals attached on the current socket, by the ID the server gave them; see [openTerminal]. */
     private val terminalsById = ConcurrentHashMap<Long, TerminalSink>()
     private val terminalOpens = ConcurrentHashMap<String, TerminalSink>()
+    /** The conversation watches attached on the current socket, by server watchId; see [attachWatch]. */
+    private val watchesById = ConcurrentHashMap<String, WatchSink>()
+    private val watchOpens = ConcurrentHashMap<String, WatchSink>()
     @Volatile private var socket: WebSocket? = null
     private var connecting: Job? = null
     @Volatile private var closed = false
@@ -116,12 +135,16 @@ class HarnessClient(
                         if (type == "terminal.open") terminalOpens.remove(id)?.let { sink ->
                             raw["terminalId"]?.jsonPrimitive?.longOrNull?.let { terminalsById[it] = sink }
                         }
+                        // Register a conversation watch before waking the caller so deltas on the same tick arrive in order.
+                        if (type == "conversation.watch") watchOpens.remove(id)?.let { sink ->
+                            raw["watchId"]?.jsonPrimitive?.contentOrNull?.let { watchesById[it] = sink }
+                        }
                         if (type == "board.get" && raw["stream"] is JsonObject && pending.containsKey(id)) {
                             val read = wireJson.decodeFromJsonElement(BoardGetResponse.serializer(), raw)
                             read.stream?.let { position ->
                                 val snapshot = BoardStateEvent(projectId = position.projectId, board = read.board, sequence = position.sequence)
                                 boardStreams.accept(snapshot)
-                                mutableEvents.emit(snapshot)
+                                mutableEvents.tryEmit(snapshot)
                             }
                         }
                         pending.remove(id)?.complete(raw)
@@ -138,14 +161,22 @@ class HarnessClient(
                         when (val event = decodeProtocolEvent(raw, wireJson)) {
                             is BoardStateEvent -> {
                                 boardStreams.accept(event)
-                                mutableEvents.emit(event)
+                                mutableEvents.tryEmit(event)
                             }
                             is BoardDeltaEvent -> {
                                 val snapshot = boardStreams.apply(event)
-                                if (snapshot != null) mutableEvents.emit(snapshot)
+                                if (snapshot != null) mutableEvents.tryEmit(snapshot)
                                 else recoverBoard(source, event.projectId, boardRecoveries)
                             }
-                            else -> mutableEvents.emit(event)
+                            is ConversationViewEvent -> {
+                                watchesById[event.watchId]?.onEvent(event)
+                                mutableEvents.tryEmit(event)
+                            }
+                            is ConversationWatchEndedEvent -> {
+                                watchesById.remove(event.watchId)?.onEvent(event)
+                                mutableEvents.tryEmit(event)
+                            }
+                            else -> mutableEvents.tryEmit(event)
                         }
                     }
                 } catch (error: CancellationException) { throw error }
@@ -169,8 +200,8 @@ class HarnessClient(
                 val ended = CompletableDeferred<Throwable>()
                 val listener = object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) { opened.complete(Unit) }
-                    override fun onMessage(webSocket: WebSocket, text: String) { incoming.trySend(Incoming.Text(webSocket, text)) }
-                    override fun onMessage(webSocket: WebSocket, bytes: ByteString) { incoming.trySend(Incoming.Binary(webSocket, bytes.toByteArray())) }
+                    override fun onMessage(webSocket: WebSocket, text: String) { enqueueIncoming(webSocket, Incoming.Text(webSocket, text), ended) }
+                    override fun onMessage(webSocket: WebSocket, bytes: ByteString) { enqueueIncoming(webSocket, Incoming.Binary(webSocket, bytes.toByteArray()), ended) }
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                         opened.completeExceptionally(t); ended.complete(t)
                         if (webSocket === socket) failPending(t)
@@ -193,7 +224,7 @@ class HarnessClient(
                     attemptedWithAccess = accessToken != null
                     val origin = normalizeBackendOrigin(backend.url)
                     // OkHttp converts HTTP(S) to WS(S) for WebSocket upgrades. No browser Origin is spoofed.
-                    socket = socketHttp.newWebSocket(Request.Builder().url("$origin/ws").build(), listener)
+                    socket = (webSocketFactory ?: socketHttp).newWebSocket(Request.Builder().url("$origin/ws").build(), listener)
                     transportTimeout("WebSocket upgrade") { opened.await() }
                     val helloRequest = HelloRequest(
                         protocolVersion = 1,
@@ -226,9 +257,13 @@ class HarnessClient(
                 catch (error: Exception) { failure = error }
                 finally {
                     renewing?.cancel(); migrating?.cancel()
+                    val fault = failure ?: ClientException("disconnected", "Connection closed")
+                    ended.complete(fault)
                     socket?.cancel(); socket = null
-                    failPending(failure ?: ClientException("disconnected", "Connection closed"))
+                    while (incoming.tryReceive().isSuccess) { /* Discard frames from the closed socket. */ }
+                    failPending(fault)
                     dropTerminals()
+                    dropWatches()
                 }
                 if (closed) break
                 val failureCode = (failure as? ClientException)?.code
@@ -276,19 +311,25 @@ class HarnessClient(
         return wireJson.decodeFromJsonElement(response, exchangeOn(active, id, wireJson.encodeToJsonElement(serializer, value).jsonObject))
     }
 
-    internal suspend fun attachWatch(request: ConversationWatchRequest): WatchAttachment {
+    internal suspend fun attachWatch(request: ConversationWatchRequest, sink: WatchSink? = null): WatchAttachment {
         val active = socket ?: throw ClientException("disconnected", "No socket")
-        val raw = exchangeOn(active, request.id, wireJson.encodeToJsonElement(ConversationWatchRequest.serializer(), request).jsonObject)
-        val response = wireJson.decodeFromJsonElement(ConversationWatchResponse.serializer(), raw)
-        return WatchAttachment(response, raw.getValue("view")) {
-            // Cleanup belongs to the connection, not the screen's soon-to-be-cancelled scope.
-            scope.launch {
-                val unwatch = ConversationUnwatchRequest(watchId = response.watchId)
-                try {
-                    exchangeOn(active, unwatch.id, wireJson.encodeToJsonElement(ConversationUnwatchRequest.serializer(), unwatch).jsonObject)
-                } catch (error: CancellationException) { throw error }
-                catch (_: Exception) { /* A disconnected socket has already released its watches. */ }
+        if (sink != null) watchOpens[request.id] = sink
+        try {
+            val raw = exchangeOn(active, request.id, wireJson.encodeToJsonElement(ConversationWatchRequest.serializer(), request).jsonObject)
+            val response = wireJson.decodeFromJsonElement(ConversationWatchResponse.serializer(), raw)
+            return WatchAttachment(response, raw.getValue("view")) {
+                if (sink != null) watchesById.remove(response.watchId, sink)
+                // Cleanup belongs to the connection, not the screen's soon-to-be-cancelled scope.
+                scope.launch {
+                    val unwatch = ConversationUnwatchRequest(watchId = response.watchId)
+                    try {
+                        exchangeOn(active, unwatch.id, wireJson.encodeToJsonElement(ConversationUnwatchRequest.serializer(), unwatch).jsonObject)
+                    } catch (error: CancellationException) { throw error }
+                    catch (_: Exception) { /* A disconnected socket has already released its watches. */ }
+                }
             }
+        } finally {
+            if (sink != null) watchOpens.remove(request.id, sink)
         }
     }
 
@@ -315,6 +356,25 @@ class HarnessClient(
         val lost = terminalsById.values.toList()
         terminalsById.clear()
         lost.forEach { it.onConnectionLost() }
+    }
+
+    private fun dropWatches() {
+        val lost = watchesById.values.toList()
+        watchesById.clear()
+        watchOpens.clear()
+        lost.forEach { it.onConnectionLost() }
+    }
+
+    private fun enqueueIncoming(webSocket: WebSocket, frame: Incoming, ended: CompletableDeferred<Throwable>) {
+        if (closed || ended.isCompleted || (socket != null && webSocket !== socket)) return
+        val result = incoming.trySend(frame)
+        if (result.isSuccess || result.isClosed) return
+        // Never grow memory without limit or silently drop raw wire frames; fault the socket so watches and feeds resync.
+        val error = ClientException("incoming_overflow", "Incoming socket buffer overflowed")
+        ended.complete(error)
+        if (webSocket === socket) failPending(error)
+        webSocket.close(1008, "Incoming buffer overflow")
+        webSocket.cancel()
     }
 
     /** The receiver installs and emits the snapshot before fulfilling this read. Do not decode it again here. */
@@ -378,6 +438,7 @@ class HarnessClient(
         socket?.cancel(); socket = null
         failPending(ClientException("closed", "Client closed"))
         dropTerminals()
+        dropWatches()
         connecting?.cancel()
         incoming.close()
         scope.cancel()

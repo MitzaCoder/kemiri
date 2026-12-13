@@ -6,6 +6,12 @@ import io.github.mitzacoder.kemiri.data.*
 import io.github.mitzacoder.kemiri.protocol.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,10 +47,27 @@ internal fun appStateLabel(app: ProjectApp): String = when (app.state) {
 
 internal class ProjectAppsFeed(private val client: HarnessClient, val projectId: String) {
     private val reads = Mutex()
+    private val refreshes = Channel<Unit>(Channel.CONFLATED)
     var list by mutableStateOf<AppsListResponse?>(null)
         private set
     var error by mutableStateOf<String?>(null)
         private set
+
+    /** Subscribe to live updates and re-read on every ready socket generation without blocking client.events. */
+    suspend fun observe(): Unit = coroutineScope {
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            client.events.collect { event ->
+                if (event is AppsChangedEvent && event.projectId == projectId) refreshes.trySend(Unit)
+            }
+        }
+        launch {
+            refreshes.receiveAsFlow().collect { refresh() }
+        }
+        client.state
+            .map { (it.status == ConnectionStatus.Ready && it.supports(HarnessFeature.APPS)) to it.generation }
+            .distinctUntilChanged()
+            .collectLatest { (ready, _) -> if (ready) refreshes.trySend(Unit) }
+    }
 
     suspend fun refresh() = reads.withLock {
         try {
@@ -71,13 +94,7 @@ internal fun rememberProjectApps(client: HarnessClient?, projectId: String?): Pr
         if (client != null && projectId != null && ready) ProjectAppsFeed(client, projectId) else null
     }
     LaunchedEffect(feed) {
-        if (feed == null || client == null) return@LaunchedEffect
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            client.events.collect { event ->
-                if (event is AppsChangedEvent && event.projectId == feed.projectId) feed.refresh()
-            }
-        }
-        feed.refresh()
+        feed?.observe()
     }
     return feed
 }

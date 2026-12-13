@@ -338,10 +338,10 @@ class NotificationCenter(
     private suspend fun watchAlerts(session: BackendSession) = coroutineScope {
         val client = session.client
         val key = session.config.key
-        val live = Channel<ProtocolEvent>(Channel.UNLIMITED)
+        val live = Channel<ProtocolEvent>(256, kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
         launch(start = CoroutineStart.UNDISPATCHED) {
             client.events.collect { event ->
-                if (event is NotificationsAlertEvent || event is NotificationsResolvedEvent) live.send(event)
+                if (event is NotificationsAlertEvent || event is NotificationsResolvedEvent) live.trySend(event)
             }
         }
         val saved = synchronized(alertLock) { cursor(key) }
@@ -482,7 +482,8 @@ class NotificationCenter(
     private suspend fun watch(session: BackendSession) {
         val key = session.config.key
         // Every connection starts over: the server forgot this socket's presence and may have restarted with another key.
-        session.client.state.map { (it.status == ConnectionStatus.Ready) to it.hello }.distinctUntilChanged().collectLatest { (ready, _) ->
+        // Key on socket generation so a conflated Ready(gen)->Reconnecting->Ready(gen+1) handoff still restarts presence and catch-up.
+        session.client.state.map { (it.status == ConnectionStatus.Ready) to it.generation }.distinctUntilChanged().collectLatest { (ready, _) ->
             val connection = session.client.state.value
             setState(key) { it.copy(connected = ready, supportsNotifications = connection.supports("notifications"), supportsFcm = connection.supports("fcm-push"), supportsRelay = connection.supports("fcm-relay-v1"), configRead = it.configRead && ready) }
             if (!ready || !connection.supports("notifications")) return@collectLatest

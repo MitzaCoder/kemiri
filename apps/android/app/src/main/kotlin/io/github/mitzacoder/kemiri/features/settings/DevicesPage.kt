@@ -51,8 +51,18 @@ internal fun DevicesPage(repository: HarnessRepository, backend: BackendSession)
         catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { error = failure.message ?: "Device request failed." }
     } }
-    LaunchedEffect(backend, authenticated) { try { refresh() } catch (failure: Exception) { error = failure.message } }
-    LaunchedEffect(backend, authenticated) { backend.client.events.collect { if (it is AuthDevicesChangedEvent) try { refresh() } catch (failure: Exception) { error = failure.message } } }
+    LaunchedEffect(backend, authenticated, connection.generation) { try { refresh() } catch (cancelled: CancellationException) { throw cancelled } catch (failure: Exception) { error = failure.message } }
+    LaunchedEffect(backend, authenticated) {
+        val refreshes = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+        launch {
+            for (ignored in refreshes) {
+                try { refresh() }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) { error = failure.message }
+            }
+        }
+        backend.client.events.collect { if (it is AuthDevicesChangedEvent) refreshes.trySend(Unit) }
+    }
     SettingsSectionPage(ComputerSection.Devices) {
         auth?.notice?.let { notice -> ToneBanner(BannerTone.Warning) {
             Text(auth.comparisonCode?.let { "$notice · code $it" } ?: notice)

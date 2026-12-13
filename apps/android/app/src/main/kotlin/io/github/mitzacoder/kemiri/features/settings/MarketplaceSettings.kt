@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.mitzacoder.kemiri.data.*
@@ -48,9 +49,14 @@ internal fun MarketplaceSettings(backend: BackendSession, projectId: String, rea
         catch (failure: Exception) { error = failure.message ?: "Marketplace request failed" }
         finally { busy = false }
     }
-    LaunchedEffect(backend, projectId, ready) { if (ready) call("list") }
+    val connection by backend.client.state.collectAsStateWithLifecycle()
+    LaunchedEffect(backend, projectId, ready, connection.generation) { if (ready) call("list") }
     LaunchedEffect(backend, projectId) {
-        backend.client.events.collect { event -> if (event is SkillsProjectChangedEvent && event.projectId == projectId && !busy) call("list") }
+        val refreshes = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+        launch {
+            for (ignored in refreshes) { if (!busy) call("list") }
+        }
+        backend.client.events.collect { event -> if (event is SkillsProjectChangedEvent && event.projectId == projectId) refreshes.trySend(Unit) }
     }
     SettingsGroup(title = "Marketplaces", description = "Shared on this backend. Attach explicitly to this project.") {
         GroupRow {

@@ -60,7 +60,7 @@ internal fun ArtifactLibraryScreen(
                 }
             }
         }
-        LaunchedEffect(backend, connection.status, supported, if (supported) null else projects, revision, retry) {
+        LaunchedEffect(backend, connection.status, connection.generation, supported, if (supported) null else projects, revision, retry) {
             if (connection.status != ConnectionStatus.Ready) {
                 reads[id] = (reads[id] ?: LibraryRead()).copy(problem = "Offline", loaded = true)
                 return@LaunchedEffect

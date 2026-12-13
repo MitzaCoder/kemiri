@@ -159,7 +159,7 @@ internal fun rememberTaskSheetState(
     var timelineProblem by remember(taskId) { mutableStateOf<String?>(null) }
     var feedbackBusy by remember(taskId) { mutableStateOf(false) }
     var timelineRefresh by remember(taskId) { mutableIntStateOf(0) }
-    LaunchedEffect(linksEnabled, timelineGroupsEnabled, timelineKinds, connection.status, task.timelineRevision, task.feedback,
+    LaunchedEffect(linksEnabled, timelineGroupsEnabled, timelineKinds, connection.status, connection.generation, task.timelineRevision, task.feedback,
         task.status, task.report.revision, timelineRefresh, deliveryEnabled, digestSupported, task.partsDigest, activity?.kind.takeIf { deliveryEnabled }) {
         if (!linksEnabled) return@LaunchedEffect
         try {

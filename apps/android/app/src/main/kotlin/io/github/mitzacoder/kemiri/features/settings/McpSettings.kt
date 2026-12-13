@@ -56,7 +56,7 @@ internal fun McpServersPage(
         }
         session.reload(); adding = false; importing = false; commandForm = false; commandPreset = null
     } } }
-    LaunchedEffect(backend, connection.status) { if (connection.status == ConnectionStatus.Ready) session.perform { session.reload() } }
+    LaunchedEffect(backend, connection.status, connection.generation) { if (connection.status == ConnectionStatus.Ready) session.perform { session.reload() } }
     val selected = servers.firstOrNull { it.id == selectedId }
     fun backToServers() {
         when {

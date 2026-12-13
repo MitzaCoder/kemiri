@@ -230,7 +230,7 @@ internal fun rememberChatDraft(context: ProjectScreenContext): ChatDraftState {
     val connection by client.state.collectAsStateWithLifecycle()
     // The images a restored draft refers to: from the cache, else from the backend.
     val missing = state.images.filter { it.bytes == null }.map { it.ref.id }
-    LaunchedEffect(missing, ready, client, connection.status) {
+    LaunchedEffect(missing, ready, client, connection.status, connection.generation) {
         if (missing.isNotEmpty() && ready) loadImages(state, cache, client, projectId)
     }
     LaunchedEffect(state, sync) {
@@ -241,7 +241,7 @@ internal fun rememberChatDraft(context: ProjectScreenContext): ChatDraftState {
             if (event is DraftsChangedEvent && event.projectId == projectId && event.threadId == chatId) sync.pushed(event.draft)
         }
     }
-    LaunchedEffect(sync, connection.status, connection.supports("chat-drafts")) {
+    LaunchedEffect(sync, connection.status, connection.generation, connection.supports("chat-drafts")) {
         if (sync != null && connection.status == ConnectionStatus.Ready && connection.supports("chat-drafts")) sync.connectionChanged()
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle

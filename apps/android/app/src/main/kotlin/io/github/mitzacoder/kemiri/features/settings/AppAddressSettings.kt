@@ -7,6 +7,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.mitzacoder.kemiri.data.HarnessClient
@@ -51,7 +52,8 @@ internal fun AppAddressSettings(client: HarnessClient, ready: Boolean) {
         template = (value.addresses as? AppAddressesTemplate)?.template.orEmpty()
         policy = value.policy
     }
-    LaunchedEffect(client, ready, readAttempt) {
+    val connection by client.state.collectAsStateWithLifecycle()
+    LaunchedEffect(client, ready, connection.generation, readAttempt) {
         if (!ready) return@LaunchedEffect
         var pushReceived = false
         launch(start = CoroutineStart.UNDISPATCHED) {

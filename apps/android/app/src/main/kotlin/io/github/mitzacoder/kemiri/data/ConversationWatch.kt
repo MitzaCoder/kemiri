@@ -4,6 +4,7 @@ import io.github.mitzacoder.kemiri.core.*
 import io.github.mitzacoder.kemiri.protocol.*
 import java.io.Closeable
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,6 +22,9 @@ data class WatchState(
     val error: String? = null,
 )
 
+private const val DEFAULT_WATCH_BUFFER_CAPACITY = 256
+private class WatchBufferOverflowException : Exception("Live conversation buffer overflowed")
+
 /** Retains paged history across bounded window updates/reconnects, just like packages/client/watch.ts. */
 class ConversationWatch(
     val client: HarnessClient,
@@ -28,6 +32,7 @@ class ConversationWatch(
     private val min: Long = 50,
     private val max: Long = 100,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val watchBufferCapacity: Int = DEFAULT_WATCH_BUFFER_CAPACITY,
 ) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val mutex = Mutex()
@@ -36,41 +41,33 @@ class ConversationWatch(
     private var watchId: String? = null
     private var releaseWatch: (() -> Unit)? = null
     private var attachment: Job? = null
+    private var watchConsumer: Job? = null
+    private var watchEvents: Channel<ProtocolEvent>? = null
     private var rawView: JsonElement? = null
     private var cursor: Map<String, JsonElement>? = null
     private var initializedEarlier = false
     private var hasMore = false
     private var attaching = false
     private var generation = 0
+    private var attachedGeneration = -1
     private var stopped = false
     private var retryAttempt = 0
     private var retry: Job? = null
-    // The response and first event can arrive in the same socket tick. Never drop that event.
-    private val duringAttach = mutableListOf<ProtocolEvent>()
 
     init {
         require(min > 0 && max >= min)
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            client.events.collect { event ->
-                if (event !is ConversationViewEvent && event !is ConversationWatchEndedEvent) return@collect
-                mutex.withLock {
-                    if (stopped) return@withLock
-                    if (attaching && watchId == null) duringAttach.add(event) else accept(event)
-                }
-            }
-        }
         scope.launch {
             client.state.collect { connection ->
                 mutex.withLock {
                     if (stopped) return@withLock
                     if (connection.status == ConnectionStatus.Ready) {
-                        if (state.value.status != WatchStatus.Ended) attach()
+                        if (attachedGeneration != connection.generation) {
+                            // Even if Reconnecting conflated away between Ready(gen) and Ready(gen+1), re-attach cleanly.
+                            resetAttachment(clearRetry = true)
+                            if (state.value.status != WatchStatus.Ended) attach(connection.generation)
+                        }
                     } else {
-                        generation++
-                        watchId = null
-                        releaseWatch = null
-                        attaching = false
-                        duringAttach.clear()
+                        resetAttachment(clearRetry = true)
                         if (state.value.status == WatchStatus.Live) mutableState.value = state.value.copy(status = WatchStatus.Reconnecting)
                     }
                 }
@@ -78,21 +75,60 @@ class ConversationWatch(
         }
     }
 
+    /** Must hold mutex. */
+    private fun resetAttachment(clearRetry: Boolean) {
+        generation++
+        attachedGeneration = -1
+        watchId = null
+        releaseWatch = null
+        attaching = false
+        val previousConsumer = watchConsumer
+        watchConsumer = null
+        previousConsumer?.cancel()
+        watchEvents?.close(); watchEvents = null
+        if (clearRetry) {
+            retry?.cancel(); retry = null
+            retryAttempt = 0
+        }
+    }
+
     /** Must hold mutex; network work runs outside it. */
-    private fun attach() {
-        if (stopped || attaching || watchId != null || client.state.value.status != ConnectionStatus.Ready) return
+    private fun attach(socketGeneration: Int) {
+        val current = client.state.value
+        if (stopped || attaching || watchId != null || current.status != ConnectionStatus.Ready || current.generation != socketGeneration) return
         attaching = true
+        attachedGeneration = socketGeneration
         val token = generation
         val from = state.value.view?.entries?.lastOrNull()?.id // NOT oldest merged/page entry, not a revision.
         mutableState.value = state.value.copy(status = if (from == null) WatchStatus.Connecting else WatchStatus.Reconnecting)
+        val events = Channel<ProtocolEvent>(watchBufferCapacity)
+        val sink = object : WatchSink {
+            override fun onEvent(event: ProtocolEvent) {
+                val result = events.trySend(event)
+                if (!result.isSuccess && !result.isClosed) {
+                    events.close(WatchBufferOverflowException())
+                }
+            }
+            override fun onConnectionLost() {
+                events.close()
+            }
+        }
         attachment = scope.launch {
             try {
-                val attached = client.attachWatch(ConversationWatchRequest(projectId = target.projectId, threadId = target.threadId, workerId = target.workerId, from = from, min = min, max = max))
+                val attached = client.attachWatch(
+                    ConversationWatchRequest(projectId = target.projectId, threadId = target.threadId, workerId = target.workerId, from = from, min = min, max = max),
+                    sink = sink,
+                )
                 val response = attached.response
                 mutex.withLock {
-                    if (stopped || token != generation) { attached.release(); return@withLock }
+                    if (stopped || token != generation || client.state.value.generation != socketGeneration) {
+                        attached.release()
+                        events.close()
+                        return@withLock
+                    }
                     watchId = response.watchId
-                    releaseWatch = attached.release
+                    watchEvents = events
+                    releaseWatch = { events.close(); attached.release() }
                     rawView = attached.rawView
                     if (!initializedEarlier) { initializedEarlier = true; hasMore = response.view.before != null }
                     cursor = null
@@ -100,15 +136,44 @@ class ConversationWatch(
                     attaching = false
                     retryAttempt = 0
                     retry?.cancel(); retry = null
-                    val queued = duringAttach.toList(); duringAttach.clear()
-                    queued.forEach(::accept)
+                    var overflowed = false
+                    while (watchId == response.watchId) {
+                        val queued = events.tryReceive()
+                        val event = queued.getOrNull()
+                        if (event != null) {
+                            accept(event)
+                        } else {
+                            if (queued.exceptionOrNull() is WatchBufferOverflowException) overflowed = true
+                            break
+                        }
+                    }
+                    if (overflowed && watchId == response.watchId) {
+                        recover("Live conversation fell behind")
+                    } else if (watchId == response.watchId) {
+                        watchConsumer = scope.launch {
+                            try {
+                                for (event in events) {
+                                    mutex.withLock {
+                                        if (stopped || token != generation) return@launch
+                                        accept(event)
+                                    }
+                                }
+                            } catch (_: WatchBufferOverflowException) {
+                                mutex.withLock {
+                                    if (!stopped && token == generation && watchId == response.watchId) {
+                                        recover("Live conversation fell behind")
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             } catch (error: Exception) {
+                events.close()
                 if (error is CancellationException) throw error
                 mutex.withLock {
                     if (stopped || token != generation) return@withLock
                     attaching = false
-                    duringAttach.clear()
                     if (isPermanentWatchError((error as? ClientException)?.code)) {
                         mutableState.value = state.value.copy(status = WatchStatus.Ended, error = error.message)
                     } else recover(error.message)
@@ -133,12 +198,22 @@ class ConversationWatch(
     }
 
     private fun recover(message: String?) {
-        releaseWatch?.invoke(); releaseWatch = null; watchId = null
+        releaseWatch?.invoke(); releaseWatch = null; watchId = null; attaching = false
+        val previousConsumer = watchConsumer
+        watchConsumer = null
+        previousConsumer?.cancel()
+        watchEvents?.close(); watchEvents = null
         mutableState.value = state.value.copy(status = WatchStatus.Reconnecting, error = message)
         if (stopped || retry?.isActive == true) return
         retry = scope.launch {
             delay(reconnectDelay(retryAttempt++))
-            mutex.withLock { retry = null; attach() }
+            mutex.withLock {
+                retry = null
+                val current = client.state.value
+                if (!stopped && current.status == ConnectionStatus.Ready && state.value.status != WatchStatus.Ended) {
+                    attach(current.generation)
+                }
+            }
         }
     }
 
@@ -172,10 +247,13 @@ class ConversationWatch(
         scope.launch {
             val pendingAttachment = mutex.withLock {
                 if (stopped) return@launch
-                stopped = true; generation++
+                stopped = true; generation++; attachedGeneration = -1
                 retry?.cancel(); retry = null
+                val previousConsumer = watchConsumer
+                watchConsumer = null
+                previousConsumer?.cancel()
                 releaseWatch?.invoke(); releaseWatch = null; watchId = null
-                duringAttach.clear()
+                watchEvents?.close(); watchEvents = null
                 mutableState.value = state.value.copy(status = WatchStatus.Stopped, canLoadEarlier = false)
                 attachment
             }

@@ -32,8 +32,9 @@ class ServerStatusStore(private val client: HarnessClient, private val scope: Co
             }
         }
         scope.launch {
-            client.state.map { it.status == ConnectionStatus.Ready && it.supports(SERVER_STATUS_FEATURE) }.distinctUntilChanged()
-                .collect { ready -> if (ready) read() }
+            // Generation is part of the key: a fast reconnect can conflate away the intervening non-ready state.
+            client.state.map { (it.status == ConnectionStatus.Ready && it.supports(SERVER_STATUS_FEATURE)) to it.generation }.distinctUntilChanged()
+                .collectLatest { (ready, _) -> if (ready) read() }
         }
     }
 
