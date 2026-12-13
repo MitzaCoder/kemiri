@@ -1,17 +1,21 @@
 import type { CacheWarmStretch } from "@kemiri/protocol";
 import type { Context, Model, Models, ModelsSimpleStreamOptions, Usage } from "@earendil-works/pi-ai";
-import type { Conversation } from "@earendil-works/pi-durable";
+import type { Conversation, EntryId } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { CacheWarmSchedule, type CacheWarmClock } from "./cache-warm-schedule.ts";
 import { refreshAnthropicCache, supportsCacheWarm, zeroOutputPayload, type CacheWarmPayload } from "./cache-warm-transport.ts";
 import { hasCatalogPrice } from "./request-billing.ts";
 import { isKeepWarmSuccess, type RequestBilling, type RequestLogStore, type RequestRow } from "./request-log-store.ts";
 
+/** Keep-warm watches only docs (`pi.agent`, `pi.live`, `pi.inbox`) and the newest entry tail, never full history. */
+const WARM_WATCH_WINDOW = { min: 1, max: 4 } as const;
+const HEAD_ENTRY_KINDS = new Set(["pi.compaction", "pi.reset", "pi.system"]);
+
 type WarmProject = {
 	settings: () => { keepPromptCacheWarm: boolean; promptCacheWarmHours: number; archived?: boolean };
 	conversation: (id: number) => Promise<Conversation | undefined>;
 };
-type Armed = { schedule: CacheWarmSchedule; stopWatch: () => Promise<void>; preserveSnapshot: boolean };
+type Armed = { schedule: CacheWarmSchedule; stopWatch: () => Promise<void>; persist: () => void; preserveSnapshot: boolean };
 type WarmSnapshot = {
     request: Omit<WarmRequest, "models">; summary: CacheWarmStretch; agent: string; head?: number; ttlMs: number;
 };
@@ -37,12 +41,33 @@ export class CoordinatorCacheWarm {
 	}
 	useModels(models: Models): void { this.#models = models; }
 	skipWhileUsagePaused(isPaused: (provider: string) => boolean): void { this.#isUsagePaused = isPaused; }
+	/** Synchronous eligibility check so request-log skips header/payload capture when keep-warm cannot use it. */
+	wantsWarm(projectId: string, kind: RequestRow["kind"], model: Pick<Model<string>, "provider" | "api">): boolean {
+		if ((kind !== "main" && kind !== "thread") || !supportsCacheWarm(model)) return false;
+		const project = this.#projects.get(projectId);
+		if (project === undefined) return false;
+		const settings = project.settings();
+		return settings.keepPromptCacheWarm && !settings.archived;
+	}
+	isArmed(projectId: string, conversationId: number): boolean {
+		return this.#armed.has(`${projectId}:${conversationId}`);
+	}
 	async restore(projectId: string): Promise<void> {
 		if (this.#models === undefined) return;
 		for (const saved of this.#store.warmSnapshots(projectId) as WarmSnapshot[]) {
 			const model = this.#models.getModel(saved.request.row.provider, saved.request.row.model);
 			if (model === undefined || !supportsCacheWarm(model)) { this.#store.deleteWarmSnapshots(projectId, saved.request.row.conversationId); continue; }
-			await this.real({ ...saved.request, model, models: this.#models }, saved);
+			const latest = this.#store.warmStretch(projectId, saved.request.row.conversationId, saved.summary.id);
+			let summary = saved.summary;
+			if (latest !== undefined && latest.attempts > saved.summary.attempts) {
+				if (latest.stopped === "Server restarted" || latest.stopped === "Server stopped") {
+					const { stopped: _stopped, ...resumed } = latest;
+					summary = resumed;
+				} else {
+					summary = latest;
+				}
+			}
+			await this.real({ ...saved.request, model, models: this.#models }, { ...saved, summary });
 		}
 	}
 	register(projectId: string, project: WarmProject): void { this.#projects.set(projectId, project); }
@@ -56,6 +81,7 @@ export class CoordinatorCacheWarm {
 			if (!key.startsWith(`${projectId}:`) || (conversationId !== undefined && key !== `${projectId}:${conversationId}`)) continue;
 			this.#revision.set(key, (this.#revision.get(key) ?? 0) + 1);
 			armed.preserveSnapshot = preserveSnapshot;
+			if (preserveSnapshot) { try { armed.persist(); } catch {} }
 			armed.schedule.stop(reason);
 			void armed.stopWatch();
 			this.#armed.delete(key);
@@ -75,18 +101,44 @@ export class CoordinatorCacheWarm {
 			(row.kind !== "main" && row.kind !== "thread") || !supportsCacheWarm(request.model) ||
 			(row.stopReason !== "stop" && row.stopReason !== "length") || row.cacheRead + row.cacheWrite <= 0 ||
 			typeof request.payload !== "object" || request.payload === null) return;
-		const payload = structuredClone(request.payload) as CacheWarmPayload;
+		const payload = request.payload as CacheWarmPayload;
 		if (zeroOutputPayload(payload) === undefined) return;
 		const conversation = await project.conversation(row.conversationId);
 		if (conversation === undefined || this.#revision.get(key) !== revision) return;
-		const watch = await conversation.watch(BACKGROUND_CONTEXT);
+		const watch = await conversation.watch(BACKGROUND_CONTEXT, WARM_WATCH_WINDOW);
 		if (this.#revision.get(key) !== revision) { await watch.stop(); return; }
 		let view = watch.value;
 		const initialAgent = JSON.stringify(view.docs["pi.agent"]);
-		const initialHead = view.entries.filter(entry => ["pi.compaction", "pi.reset", "pi.system"].includes(entry.kind)).at(-1)?.id;
+		const headOf = (entries: readonly { id: unknown; kind: string }[]) =>
+			entries.filter(entry => HEAD_ENTRY_KINDS.has(entry.kind)).at(-1)?.id;
+		const initialHead = headOf(view.entries);
+		let offlineHeadChanged = false;
+		if (
+			restored !== undefined &&
+			restored.head === initialHead &&
+			restored.summary.anchorEntryId > 0 &&
+			Number(view.entries.at(-1)?.id ?? 0) > restored.summary.anchorEntryId &&
+			typeof conversation.entries === "function"
+		) {
+			let cursor: Parameters<Conversation["entries"]>[2];
+			do {
+				const page = await conversation.entries(
+					{ minEntryId: (restored.summary.anchorEntryId + 1) as EntryId },
+					100,
+					cursor,
+					BACKGROUND_CONTEXT,
+				);
+				if (page.items.some(entry => HEAD_ENTRY_KINDS.has(entry.kind))) {
+					offlineHeadChanged = true;
+					break;
+				}
+				cursor = page.next;
+			} while (cursor !== undefined);
+			if (this.#revision.get(key) !== revision) { await watch.stop(); return; }
+		}
 		// Only the committed conversation prefix matters. Rendered prompt updates are appended on the next turn,
 		// which invalidates this snapshot before sending a request.
-		if (restored !== undefined && (restored.agent !== initialAgent || restored.head !== initialHead)) {
+		if (restored !== undefined && (restored.agent !== initialAgent || restored.head !== initialHead || offlineHeadChanged)) {
 			if (restored.summary.attempts > 0) this.#store.saveWarmStretch(row.projectId, row.conversationId, { ...restored.summary, stopped: "Prompt or model changed while offline" });
 			await watch.stop(); return;
 		}
@@ -113,7 +165,7 @@ export class CoordinatorCacheWarm {
 			ping: async signal => {
 				if (this.#isUsagePaused(row.provider)) { schedule.stop("Subscription requests paused"); return false; }
 				if (!valid() || !idle()) { schedule.stop("Conversation changed"); return false; }
-				persist(); // Preflight the log before spending; a broken log disarms maintenance.
+				this.#store.checkWritable(); // Preflight the log before spending; a broken log disarms maintenance.
 				if (await project.conversation(row.conversationId) === undefined) { schedule.stop("Conversation unavailable"); return false; }
 				if (!valid() || !idle() || signal.aborted) return false;
 				const at = this.#clock?.now() ?? Date.now();
@@ -138,18 +190,17 @@ export class CoordinatorCacheWarm {
 					promptTokens: usage.input + usage.cacheRead + usage.cacheWrite, source: "keepWarm", wake: null, changes: null,
 					missTokens: 0, missCost: 0, missReason: null, idleMs: at - row.at, stopReason,
 					durationMs: (this.#clock?.now() ?? Date.now()) - at }, summary);
-				if (warm && valid()) persist();
 				return warm;
 			},
 		});
-		this.#armed.set(key, { schedule, stopWatch: async () => { await watch.stop(); }, preserveSnapshot: false });
+		this.#armed.set(key, { schedule, stopWatch: async () => { await watch.stop(); }, persist, preserveSnapshot: false });
 		let reachedIdle = false;
 		const update = () => {
 			if (!valid()) return schedule.stop("Setting changed");
 			if ((view.docs["pi.live"] as { compactions?: unknown[] } | undefined)?.compactions?.length) {
 				this.invalidate(row.projectId, "Compaction started", row.conversationId); return;
 			}
-			const head = view.entries.filter(entry => ["pi.compaction", "pi.reset", "pi.system"].includes(entry.kind)).at(-1)?.id;
+			const head = headOf(view.entries);
 			if (initialHead !== head || JSON.stringify(view.docs["pi.agent"]) !== initialAgent) {
 				this.invalidate(row.projectId, "Prompt or model changed", row.conversationId); return;
 			}
@@ -167,6 +218,6 @@ export class CoordinatorCacheWarm {
 			view = call.value; update();
 		});
 		void watch.closed.then(() => { schedule.stop("Conversation closed"); if (this.#armed.get(key)?.schedule === schedule) this.#armed.delete(key); });
-		try { persist(); update(); } catch { this.invalidate(row.projectId, "Request log unavailable", row.conversationId); }
+		try { this.#store.checkWritable(); update(); } catch { this.invalidate(row.projectId, "Request log unavailable", row.conversationId); }
 	}
 }

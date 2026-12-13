@@ -4,6 +4,8 @@ import { PROVIDER_UNREACHABLE } from "./provider-outage.ts";
 import type { AgentApps } from "./agent-apps.ts";
 import type { ActiveApps } from "./app-tools.ts";
 import { OWNER_CHAT_ENTRY } from "./wire.ts";
+import type { ChatFileStore } from "./chat-files.ts";
+import { isInlineImageBlock, isTranscriptImageRef } from "./transcript-images.ts";
 import { workerCommandIntent } from "./worker-command-intent.ts";
 import { acpToolLabel, acpToolStep } from "./official-agents/acp-activity.ts";
 import { recordAcpActivity } from "./official-agents/acp-recording.ts";
@@ -70,6 +72,7 @@ import {
 	type ScheduleOnReport,
 	THINKING_LEVELS,
 	type ThinkingLevel,
+	type TranscriptImageRef,
 	type WorkerDefaults,
 	type WorkerIsolation,
 	type WorkerModel,
@@ -286,7 +289,7 @@ type ReporterInput = {
 	conversationId: number;
 	/** The tool call that sent the message: request IDs derive from it, so a rerun cannot send it twice. */
 	callId: string;
-	message: string | (TextContent | ImageContent)[];
+	message: string | (TextContent | ImageContent | TranscriptImageRef)[];
 	/** Steer (false) or queue behind the current answer (true). */
 	followUp: boolean;
 	/**
@@ -339,7 +342,8 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 					await service.waitBrowser(conversationId);
 					const worker = await runtime.conversation(conversationId as ConversationId, context);
 					return worker?.submit(
-						{ type: "input", content: message, whenBusy: followUp ? "followUp" : "steer", requestId: `worker-message:${callId}` },
+						// Forwarded pasted images are TranscriptImageRef blocks hydrated in beforeRequest.
+						{ type: "input", content: message as unknown as string | (TextContent | ImageContent)[], whenBusy: followUp ? "followUp" : "steer", requestId: `worker-message:${callId}` },
 						context,
 					);
 				});
@@ -1213,6 +1217,8 @@ export type WorkerServiceOptions = {
 	 * `workspacesDir` for its workspaces.
 	 */
 	coordinators?: Coordinators;
+	/** Project attachment store, used to externalize any legacy inline owner images before forwarding them to workers. */
+	files?: ChatFileStore;
 	/** Directory for worker workspaces, inside the project's data directory and outside the repository. */
 	workspacesDir: string;
 	/** Records base/tip provenance before workspace cleanup. */
@@ -1279,7 +1285,7 @@ type CreateWorkerInput = {
 	id: string;
 	title: string;
 	task: string;
-	images?: ImageContent[];
+	images?: (ImageContent | TranscriptImageRef)[];
 	model: ModelRef;
 	thinkingLevel: ThinkingLevel | null;
 	isolation: WorkerIsolation;
@@ -1466,7 +1472,7 @@ export class WorkerService {
 			);
 		}
 
-		let images: ImageContent[] | undefined;
+		let images: (ImageContent | TranscriptImageRef)[] | undefined;
   if (args.includeImages) {
    const conversation = await this.harness.conversation(conversationId, context);
    const first = (await this.harness.snapshot(LiveDoc, conversationId, context))?.run?.first;
@@ -1478,8 +1484,38 @@ export class WorkerService {
      const page = await conversation.entries(query, 100, cursor, context);
      for (const entry of page.items) {
       if (entry.kind !== OWNER_CHAT_ENTRY) continue;
-      const attached = (entry.model ?? []).flatMap(message => message.role === "user" && Array.isArray(message.content) ? message.content.filter((block): block is ImageContent => block.type === "image") : []);
-      if (attached.length) { images = attached; args = { ...args, imageEntryId: Number(entry.id) }; break; }
+      const attached = (entry.model ?? []).flatMap(message => message.role === "user" && Array.isArray(message.content)
+       ? (message.content as readonly unknown[]).filter((block): block is ImageContent | TranscriptImageRef => isTranscriptImageRef(block) || isInlineImageBlock(block))
+       : []);
+      if (attached.length) {
+       const files = this.#options.files;
+       const forwarded: (ImageContent | TranscriptImageRef)[] = [];
+       let imageIndex = 0;
+       for (const block of attached) {
+        if (isTranscriptImageRef(block)) {
+         forwarded.push(block);
+         continue;
+        }
+        if (files !== undefined) {
+         const bytes = Buffer.from(block.data, "base64");
+         const ext = block.mimeType === "image/jpeg" ? "jpg" : (block.mimeType.split("/")[1] || "bin");
+         const stored = await files.putBytes(this.project.id, Number(conversationId), `image-${++imageIndex}.${ext}`, block.mimeType, bytes);
+         forwarded.push({
+          type: "image",
+          mimeType: stored.mimeType,
+          url: stored.url,
+          attachmentId: stored.id,
+          size: stored.size,
+          name: stored.name,
+         });
+        } else {
+         forwarded.push(block);
+        }
+       }
+       images = forwarded;
+       args = { ...args, imageEntryId: Number(entry.id) };
+       break;
+      }
      }
      if (images) break;
      cursor = page.next;

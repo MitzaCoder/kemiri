@@ -1,5 +1,6 @@
 import { type Static, Type } from 'typebox';
-import type { InputContent } from './common.ts';
+import type { ImageContent, TextContent } from './common.ts';
+import type { TranscriptImageRef } from './images.ts';
 import { CodeRootSchema, type CodeRoot } from './project-files.ts';
 import { ChangeVersionPairSchema } from './project-changes.ts';
 
@@ -115,8 +116,11 @@ export function formatCodeContext(anchors: readonly CodeContextAnchor[]): string
    ...(quotedText === undefined ? [] : quotedText.split('\n').map(line => `> ${line}`))].join('\n');
  }).join('\n\n');
 }
-export function withCodeContext(content: InputContent, anchors: readonly CodeContextAnchor[]): InputContent {
- if (!anchors.length) return content;
+export function withCodeContext(content: string, anchors: readonly CodeContextAnchor[]): string;
+export function withCodeContext(content: readonly (TextContent | ImageContent | TranscriptImageRef)[], anchors: readonly CodeContextAnchor[]): (TextContent | ImageContent | TranscriptImageRef)[];
+export function withCodeContext(content: string | readonly (TextContent | ImageContent | TranscriptImageRef)[], anchors: readonly CodeContextAnchor[]): string | (TextContent | ImageContent | TranscriptImageRef)[];
+export function withCodeContext(content: string | readonly (TextContent | ImageContent | TranscriptImageRef)[], anchors: readonly CodeContextAnchor[]): string | (TextContent | ImageContent | TranscriptImageRef)[] {
+ if (!anchors.length) return typeof content === 'string' ? content : [...content];
  const prefix = formatCodeContext(anchors) + '\n\n';
  if (typeof content === 'string') return prefix + content;
  return [{ type: 'text', text: prefix }, ...content];

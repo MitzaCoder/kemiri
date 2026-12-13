@@ -23,7 +23,7 @@ export function zeroOutputPayload(payload: CacheWarmPayload): CacheWarmPayload |
 	const choice = payload.tool_choice as { type?: string } | undefined;
 	if (thinking?.type === "enabled" || choice?.type === "any" || choice?.type === "tool" ||
 		(payload.output_config as { format?: unknown } | undefined)?.format !== undefined) return undefined;
-	const { thread: _thread, ...fullPayload } = structuredClone(payload);
+	const { thread: _thread, ...fullPayload } = payload;
 	return { ...fullPayload, max_tokens: 0, stream: false };
 }
 
@@ -38,7 +38,7 @@ export async function refreshAnthropicCache(options: {
 	const adaptedFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		options.signal.throwIfAborted();
 		if (!options.admit()) throw new Error("Cache refresh invalidated");
-		const headers = new Headers(new Request(input instanceof Request ? input.clone() : input, init).headers);
+		const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
 		if (options.cacheHeaders !== undefined) {
 			for (const name of ["anthropic-beta", "anthropic-version"]) {
 				const value = options.cacheHeaders[name];
@@ -59,9 +59,10 @@ export async function refreshAnthropicCache(options: {
 		});
 	}) as typeof fetch;
 	// Do not retain caller closures, a turn's signal, or its onPayload callback.
+	// adaptedFetch replaces the HTTP body directly, so pi-ai only needs to build auth/headers.
 	const { onPayload: _payload, onResponse: _response, fetch: _fetch, signal: _signal, ...requestOptions } = options.requestOptions;
 	return options.models.streamSimple(options.model, options.context, {
 		...requestOptions, signal: options.signal, maxRetries: 0, timeoutMs: 30_000, disableContinuation: true,
-		onPayload: () => structuredClone(options.payload), fetch: adaptedFetch,
+		fetch: adaptedFetch,
 	}).result();
 }

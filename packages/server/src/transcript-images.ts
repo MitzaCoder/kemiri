@@ -162,7 +162,7 @@ export function probeImageDimensions(bytes: Uint8Array): { width: number; height
 	return undefined;
 }
 
-function imageFileName(mimeType: string, index: number, hintPath?: string): string {
+function imageFileName(mimeType: string, index: number, hintPath?: string, prefix = "tool-image"): string {
 	const ext = MIME_EXTENSIONS[mimeType] ?? "bin";
 	if (hintPath) {
 		const rawBase = basename(hintPath.replaceAll("\\", "/"));
@@ -170,7 +170,7 @@ function imageFileName(mimeType: string, index: number, hintPath?: string): stri
 		const stem = (currentExt ? rawBase.slice(0, -currentExt.length) : rawBase).trim();
 		if (stem.length > 0) return `${stem}.${ext}`;
 	}
-	return `tool-image-${index + 1}.${ext}`;
+	return `${prefix}-${index + 1}.${ext}`;
 }
 
 export async function prepareStoredToolImage(
@@ -360,42 +360,39 @@ export class WireImageExternalizer {
 	}
 
 	async externalize(entry: EntryRecord, projectId: string, files: ChatFileStore): Promise<EntryRecord> {
-		if (entry.kind !== "pi.tool-result" || !Array.isArray(entry.model)) return entry;
+		if (entry.kind !== "pi.tool-result" && entry.kind !== "pi.user") return entry;
+		const model = Array.isArray(entry.model) ? entry.model : undefined;
 		let hasInline = false;
-		for (const message of entry.model) {
-			if (typeof message !== "object" || message === null) continue;
-			const content = (message as { content?: unknown }).content;
-			if (Array.isArray(content) && content.some(isInlineImageBlock)) {
-				hasInline = true;
-				break;
+		if (model !== undefined) {
+			for (const message of model) {
+				if (typeof message !== "object" || message === null) continue;
+				const content = (message as { content?: unknown }).content;
+				if (Array.isArray(content) && content.some(isInlineImageBlock)) {
+					hasInline = true;
+					break;
+				}
 			}
 		}
-		if (!hasInline) return entry;
+		const dataRecord = typeof entry.data === "object" && entry.data !== null ? (entry.data as Record<string, unknown>) : undefined;
+		const peerContent = Array.isArray(dataRecord?.peerDisplayContent) ? dataRecord.peerDisplayContent : undefined;
+		const hasPeerInline = peerContent !== undefined && peerContent.some(isInlineImageBlock);
+		if (!hasInline && !hasPeerInline) return entry;
 
 		const key = `${projectId}:${entry.conversationId}:${entry.id}`;
 		const cached = this.#cache.get(key);
 		if (cached !== undefined) return cached;
 
-		const nextModel: unknown[] = [];
+		const prefix = entry.kind === "pi.user" ? "image" : "tool-image";
 		let imageIndex = 0;
-		for (const message of entry.model) {
-			if (typeof message !== "object" || message === null) {
-				nextModel.push(message);
-				continue;
-			}
-			const record = message as { content?: unknown; toolName?: unknown };
-			if (!Array.isArray(record.content) || !record.content.some(isInlineImageBlock)) {
-				nextModel.push(message);
-				continue;
-			}
+		const externalizeBlocks = async (blocks: readonly unknown[]): Promise<unknown[]> => {
 			const nextContent: unknown[] = [];
-			for (const block of record.content) {
+			for (const block of blocks) {
 				if (!isInlineImageBlock(block)) {
 					nextContent.push(block);
 					continue;
 				}
 				const bytes = Buffer.from(block.data, "base64");
-				const fileName = imageFileName(block.mimeType, imageIndex++);
+				const fileName = imageFileName(block.mimeType, imageIndex++, undefined, prefix);
 				const stored = await files.putBytes(projectId, entry.conversationId, fileName, block.mimeType, bytes);
 				const ref: TranscriptImageRef = {
 					type: "image",
@@ -407,10 +404,37 @@ export class WireImageExternalizer {
 				};
 				nextContent.push(ref);
 			}
-			nextModel.push({ ...record, content: nextContent });
+			return nextContent;
+		};
+
+		let nextModel = entry.model;
+		if (hasInline && model !== undefined) {
+			const updated: unknown[] = [];
+			for (const message of model) {
+				if (typeof message !== "object" || message === null) {
+					updated.push(message);
+					continue;
+				}
+				const record = message as { content?: unknown; toolName?: unknown };
+				if (!Array.isArray(record.content) || !record.content.some(isInlineImageBlock)) {
+					updated.push(message);
+					continue;
+				}
+				updated.push({ ...record, content: await externalizeBlocks(record.content) });
+			}
+			nextModel = updated;
 		}
 
-		const result: EntryRecord = { ...entry, model: nextModel };
+		let nextData = entry.data;
+		if (hasPeerInline && dataRecord !== undefined && peerContent !== undefined) {
+			nextData = { ...dataRecord, peerDisplayContent: await externalizeBlocks(peerContent) };
+		}
+
+		const result: EntryRecord = {
+			...entry,
+			...(nextModel === entry.model ? {} : { model: nextModel }),
+			...(nextData === entry.data ? {} : { data: nextData }),
+		};
 		this.#cache.set(key, result);
 		while (this.#cache.size > this.#maxEntries) {
 			const oldest = this.#cache.keys().next().value;

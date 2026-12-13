@@ -67,14 +67,28 @@ describe('inline files and PDF fallback', () => {
 		expect(inlineFileText('a.md', 'text/plain', new Uint8Array(INPUT_TEXT_FILE_MAX_BYTES).fill(65))).toBeUndefined();
 		expect(inlineFileText('a.md', 'text/plain', utf8('```\ncontent\n```'))).toContain('````');
 	});
-	test('existing image clients retain native image blocks and also get a saved tool path', async () => {
+	test('pasted images are stored by reference, deduplicated in file metadata, and still carry a saved tool path', async () => {
 		const files = await store();
-		const image = { type: 'image' as const, data: Buffer.from('synthetic image bytes').toString('base64'), mimeType: 'image/png' };
-		const content = await files.message('project', 1, [{ type: 'text', text: 'Look' }, image]);
-		expect(Array.isArray(content) && content[1]).toEqual(image);
-		const suffix = (content as { type: string; text?: string }[]).at(-1)!.text!;
-		const saved = splitFileMessage(suffix).files[0]!;
+		const bytes = Buffer.from('synthetic image bytes');
+		const image = { type: 'image' as const, data: bytes.toString('base64'), mimeType: 'image/png' };
+		const content = await files.message('project', 1, [{ type: 'text', text: 'Look' }, image, image]);
+		expect(Array.isArray(content)).toBe(true);
+		const blocks = content as Array<Record<string, unknown>>;
+		const suffix = blocks.at(-1)!.text as string;
+		const savedFiles = splitFileMessage(suffix).files;
+		expect(savedFiles).toHaveLength(1);
+		const saved = savedFiles[0]!;
 		expect(await readFile(saved.path, 'utf8')).toBe('synthetic image bytes');
+		expect(blocks[1]).toEqual({
+			type: 'image',
+			mimeType: 'image/png',
+			url: saved.url,
+			attachmentId: saved.id,
+			size: bytes.byteLength,
+			name: saved.name,
+		});
+		expect('data' in blocks[1]!).toBe(false);
+		expect(blocks[2]).toEqual(blocks[1]);
 	});
 	test('Anthropic, OpenAI and Codex never mistake image support for native PDF input', () => {
 		for (const provider of ['anthropic', 'openai', 'openai-codex', 'faux']) for (const input of [['text'], ['text', 'image'], ['text', 'document']]) expect(pdfInputMode({ provider, input })).toBe('text-fallback');

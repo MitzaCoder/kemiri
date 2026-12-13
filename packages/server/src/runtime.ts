@@ -1740,6 +1740,7 @@ export class ProjectManager {
 			models: this.models,
 			coordinator: conversation,
 			coordinators,
+			files: this.files,
 			workspacesDir: this.store.workspacesDir(project.id),
 			// Workers get none of the coordinator's own tools. The schedule and thread tools are built below, on top of
 			// the workers they start, so this list is read at each spawn instead of captured here.

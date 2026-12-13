@@ -116,11 +116,11 @@
 			const cacheKey = reader ? `${reader.backendId}:${image.url}` : image.url;
 			const cached = blobCache.get(cacheKey);
 			if (cached !== undefined) {
-				return { key: image.url, src: cached, label, status: 'ready' as const };
+				return { key: `${index}:${image.url}`, src: cached, label, status: 'ready' as const };
 			}
 			const entry = resolved[cacheKey];
 			return {
-				key: image.url,
+				key: `${index}:${image.url}`,
 				src: entry?.src,
 				label,
 				status: entry?.status ?? (reader ? ('loading' as const) : ('failed' as const)),

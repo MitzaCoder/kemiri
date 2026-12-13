@@ -228,14 +228,17 @@ export function taskReference(taskId: string, feedbackId?: string): string {
  * A message's content with the task reference in front, unless it is already there. A content without text up front gets
  * a text block of its own.
  */
-export function withTaskReference(content: InputContent, taskId: string, feedbackId?: string): InputContent {
+export function withTaskReference(content: string, taskId: string, feedbackId?: string): string;
+export function withTaskReference<B extends { type: "text"; text: string } | { type: "image" }>(content: readonly B[], taskId: string, feedbackId?: string): (B | { type: "text"; text: string })[];
+export function withTaskReference<B extends { type: "text"; text: string } | { type: "image" }>(content: string | readonly B[], taskId: string, feedbackId?: string): string | (B | { type: "text"; text: string })[];
+export function withTaskReference<B extends { type: "text"; text: string } | { type: "image" }>(content: string | readonly B[], taskId: string, feedbackId?: string): string | (B | { type: "text"; text: string })[] {
 	const prefix = taskReference(taskId, feedbackId);
 	const named = `${TASK_REFERENCE_PREFIX}${taskId}`;
 	const has = (text: string): boolean => text.startsWith(`${named}]`) || text.startsWith(`${named},`);
 	if (typeof content === "string") return has(content) ? content : `${prefix}${content}`;
 	const first = content[0];
 	if (first?.type === "text") {
-		return has(first.text) ? content : [{ ...first, text: `${prefix}${first.text}` }, ...content.slice(1)];
+		return has(first.text) ? [...content] : [{ ...first, text: `${prefix}${first.text}` }, ...content.slice(1)];
 	}
 	return [{ type: "text", text: prefix.trimEnd() }, ...content];
 }

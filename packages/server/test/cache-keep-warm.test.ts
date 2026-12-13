@@ -319,19 +319,209 @@ it("disarms when a background job finishes and refuses to arm or restore it afte
 			projectId, conversationId: started.record.conversationId, kind: "thread", provider: model.provider, model: model.id,
 			at: Date.now(), stopReason: "stop", cacheRead: 0, cacheWrite: 100, cacheWrite1h: 100 } as RequestRow };
 		await log.warming.real(request);
+		expect(log.warming.isArmed(projectId, request.row.conversationId)).toBe(true);
+		expect(log.store.warmSnapshots(projectId)).toHaveLength(0);
+		// Capture a shutdown snapshot before finishing so we can also test restore refusing a finished job.
+		log.warming.invalidate(projectId, "Server stopped", request.row.conversationId, true);
 		const snapshots = log.store.warmSnapshots(projectId);
 		expect(snapshots).toHaveLength(1);
+		await log.warming.real(request);
+		expect(log.warming.isArmed(projectId, request.row.conversationId)).toBe(true);
 		await runtime.threads.finish(started.record, "Fixture checked.", "finish-fixture-job");
+		expect(log.warming.isArmed(projectId, request.row.conversationId)).toBe(false);
 		expect(log.store.warmSnapshots(projectId)).toHaveLength(0);
 		// A final response still in the log queue cannot start another stretch.
 		await log.warming.real(request);
+		expect(log.warming.isArmed(projectId, request.row.conversationId)).toBe(false);
 		expect(log.store.warmSnapshots(projectId)).toHaveLength(0);
 		log.store.saveWarmSnapshot(projectId, request.row.conversationId, snapshots[0]);
 		log.warming.useModels(models);
 		await log.warming.restore(projectId);
+		expect(log.warming.isArmed(projectId, request.row.conversationId)).toBe(false);
 		expect(log.store.warmSnapshots(projectId)).toHaveLength(0);
 	} finally {
 		client.close();
 		await test.cleanup();
 	}
+});
+
+describe("bounded Anthropic request capture and keep-warm work (T625)", () => {
+	it("skips payload deep-copying and fetch wrapping for workers and projects with keep-warm off", async () => {
+		const store = RequestLogStore.open(":memory:");
+		const log = new RequestLog({ store });
+		try {
+			let keepWarm = false;
+			log.warming.register("p", {
+				settings: () => ({ keepPromptCacheWarm: keepWarm, promptCacheWarmHours: 8 }),
+				conversation: async () => undefined,
+			});
+
+			for (const scenario of [
+				{ kind: "main" as const, keepWarmEnabled: false, conversationId: 1 },
+				{ kind: "worker" as const, keepWarmEnabled: true, conversationId: 2 },
+			]) {
+				keepWarm = scenario.keepWarmEnabled;
+				const extension = log.extension("p", async () => ({
+					kind: scenario.kind,
+					threadId: "main",
+					workerId: scenario.kind === "worker" ? "w1" : null,
+					taskId: null,
+					scheduleId: null,
+				}));
+				const beforeRequest = (extension.hooks?.[0] as {
+					handlers: { beforeRequest: (request: Context, api: { conversationId: number }) => Promise<void> };
+				}).handlers.beforeRequest;
+
+				const callerFetch = (async () => new Response()) as unknown as typeof fetch;
+				let observedFetch: unknown;
+				let jsonParseCallsDuringOnPayload = 0;
+				const fakeModels = {
+					streamSimple: (_model: unknown, _context: unknown, options: { fetch?: unknown; onPayload?: (body: unknown, model: unknown) => Promise<unknown> }) => {
+						observedFetch = options.fetch;
+						return {
+							result: async () => {
+								const origParse = JSON.parse;
+								JSON.parse = ((...args: Parameters<typeof JSON.parse>) => {
+									jsonParseCallsDuringOnPayload += 1;
+									return origParse(...args);
+								}) as typeof JSON.parse;
+								try {
+									await options.onPayload?.(
+										{ model: "claude-test", betas: ["b1"], messages: [{ role: "user", content: "hello" }], stream: true, max_tokens: 1024 },
+										_model,
+									);
+								} finally {
+									JSON.parse = origParse;
+								}
+								return {
+									provider: "anthropic",
+									model: "claude-test",
+									stopReason: "stop",
+									timestamp: Date.now(),
+									usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 100, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+								};
+							},
+						};
+					},
+				} as unknown as Models;
+
+				const observed = log.observeModels(fakeModels);
+				const model = { id: "claude-test", provider: "anthropic", api: "anthropic-messages" } as Model<string>;
+				const context: Context = { messages: [{ role: "user", content: "hello", timestamp: 1 }] };
+				await beforeRequest(context, { conversationId: scenario.conversationId });
+				await observed.streamSimple(model, context, { fetch: callerFetch }).result();
+				await log.flush();
+
+				expect(observedFetch).toBe(callerFetch);
+				expect(jsonParseCallsDuringOnPayload).toBe(0);
+			}
+		} finally {
+			await log.close();
+		}
+	});
+
+	it("uses a small watch window, avoids structuredClone, and persists snapshots on shutdown rather than every turn or ping", async () => {
+		const clock = new Clock();
+		const store = RequestLogStore.open(":memory:");
+		const warming = new CoordinatorCacheWarm(store, clock);
+		const origSave = store.saveWarmSnapshot.bind(store);
+		let snapshotWrites = 0;
+		store.saveWarmSnapshot = ((projectId: string, conversationId: number, snapshot: unknown) => {
+			snapshotWrites += 1;
+			return origSave(projectId, conversationId, snapshot);
+		}) as typeof store.saveWarmSnapshot;
+
+		const origClone = globalThis.structuredClone;
+		let structuredCloneCalls = 0;
+		globalThis.structuredClone = ((...args: Parameters<typeof structuredClone>) => {
+			structuredCloneCalls += 1;
+			return origClone(...args);
+		}) as typeof structuredClone;
+
+		try {
+			const watchWindows: unknown[] = [];
+			const view = {
+				conversation: { id: 1 },
+				entries: [{ id: 2, conversationId: 1, kind: "pi.assistant" }],
+				docs: { "pi.agent": { model: "claude" }, "pi.live": {} },
+			} as unknown as DurableView;
+			const conversation = {
+				watch: async (_ctx: unknown, window?: unknown) => {
+					watchWindows.push(window);
+					return { value: view, start: () => {}, stop: async () => {}, closed: new Promise(() => {}) };
+				},
+			} as unknown as Conversation;
+
+			const model = { id: "claude-test", provider: "anthropic", api: "anthropic-messages" } as Model<string>;
+			let pings = 0;
+			const models = {
+				getModel: () => model,
+				streamSimple: (_m: unknown, _c: unknown, options: { fetch?: typeof fetch }) => ({
+					result: async () => {
+						if (pings < 3) await options.fetch?.("http://fake.invalid", { method: "POST" });
+						pings += 1;
+						return {
+							usage: {
+								input: 0, output: 0, cacheRead: 100, cacheWrite: 0,
+								cost: { input: 0, output: 0, cacheRead: 0.04, cacheWrite: 0, total: 0.04 },
+							},
+							stopReason: "length",
+						};
+					},
+				}),
+			} as unknown as Models;
+			warming.useModels(models);
+			const project = {
+				settings: () => ({ keepPromptCacheWarm: true, promptCacheWarmHours: 8 }),
+				conversation: async () => conversation,
+			};
+			warming.register("p", project);
+
+			const row = {
+				projectId: "p", conversationId: 1, kind: "main", at: 0, cacheRead: 0, cacheWrite: 100, cacheWrite1h: 0,
+				provider: "anthropic", model: "claude-test", stopReason: "stop",
+			} as RequestRow;
+			await warming.real({
+				row,
+				models,
+				model,
+				context: { messages: [] },
+				payload: { messages: [{ role: "user", content: "hi" }], thinking: { type: "adaptive" }, max_tokens: 4096, stream: true },
+				options: { fetch: (async () => Response.json({ id: "fake", usage: { cache_read_input_tokens: 100 }, stop_reason: "max_tokens" })) as unknown as typeof fetch },
+			});
+
+			// Bounded watch window (not default 50..100 / undefined), zero structuredClone, zero snapshot writes on arming.
+			expect(watchWindows[0]).toEqual({ min: 1, max: 4 });
+			expect(structuredCloneCalls).toBe(0);
+			expect(snapshotWrites).toBe(0);
+
+			// Three 4-minute pings (5m TTL) do zero snapshot rewrites and zero structuredClones.
+			for (let i = 1; i <= 3; i++) {
+				await clock.advance(240_000);
+				for (let n = 0; n < 10; n++) await Promise.resolve();
+				expect(pings).toBe(i);
+			}
+			expect(snapshotWrites).toBe(0);
+			expect(structuredCloneCalls).toBe(0);
+
+			// Graceful shutdown persists the snapshot once; restart restores it with the accumulated refreshes.
+			warming.unregister("p", true);
+			expect(snapshotWrites).toBe(1);
+			expect(store.warmSnapshots("p")).toHaveLength(1);
+
+			const restarted = new CoordinatorCacheWarm(store, clock);
+			restarted.useModels(models);
+			restarted.register("p", project);
+			await restarted.restore("p");
+			await clock.advance(240_000);
+			for (let n = 0; n < 10; n++) await Promise.resolve();
+			expect(pings).toBe(4);
+			expect(store.warmStretches("p", 1)[0]?.refreshes).toBe(4);
+			restarted.close();
+		} finally {
+			globalThis.structuredClone = origClone;
+			warming.close();
+			store.close();
+		}
+	});
 });

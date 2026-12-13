@@ -379,3 +379,204 @@ describe("tool-result transcript images", () => {
 		expect(loaded?.bytes).toEqual(TINY_PNG);
 	});
 });
+
+describe("pasted user transcript images (T625)", () => {
+	it("stores pasted images by reference in SQLite and watch/page while hydrating inline base64 for the model", async () => {
+		const { test, client, projectId } = await openProject();
+		const firstPng = Buffer.from(deterministicPayload(1024 * 1024, 101), "base64");
+		const secondPng = Buffer.from(deterministicPayload(1024 * 1024, 202), "base64");
+		const firstB64 = firstPng.toString("base64");
+		const secondB64 = secondPng.toString("base64");
+
+		let seenUserImages: Array<{ type: string; data?: string; mimeType?: string; url?: string }> = [];
+		test.faux.setResponses([
+			(context) => {
+				const user = context.messages.find((message) => message.role === "user");
+				if (user && Array.isArray(user.content)) {
+					seenUserImages = user.content.filter((block) => block.type === "image") as typeof seenUserImages;
+				}
+				return fauxAssistantMessage("Saw both pasted images.");
+			},
+		]);
+
+		const view = new ViewClient(client);
+		await view.start(projectId);
+		const submitted = await client.request({
+			type: "conversation.submit",
+			projectId,
+			requestId: "paste-two",
+			content: [
+				{ type: "text", text: "Compare these two screenshots." },
+				{ type: "image", data: firstB64, mimeType: "image/png" },
+				{ type: "image", data: secondB64, mimeType: "image/png" },
+			],
+		});
+		expect(submitted.type).toBe("conversation.submit");
+		await view.waitForView((value) => value.entries.some((entry) => entryText(entry) === "Saw both pasted images."));
+
+		// 1. Model received both exact inline base64 images.
+		expect(seenUserImages).toHaveLength(2);
+		expect(seenUserImages[0]).toEqual({ type: "image", data: firstB64, mimeType: "image/png" });
+		expect(seenUserImages[1]).toEqual({ type: "image", data: secondB64, mimeType: "image/png" });
+
+		// 2. Wire watch payload stays tiny (references only, no multi-MiB base64).
+		const watchRes = await client.request({ type: "conversation.watch", projectId });
+		if (watchRes.type !== "conversation.watch") throw new Error(JSON.stringify(watchRes));
+		expect(JSON.stringify(watchRes).length).toBeLessThan(100_000);
+		const userEntry = watchRes.view.entries.find((entry) => entry.kind === "pi.user");
+		expect(userEntry).toBeDefined();
+		const userContent = ((userEntry?.model?.[0] as { content?: Array<Record<string, unknown>> })?.content ?? []);
+		const refs = userContent.filter((block) => block.type === "image") as TranscriptImageRef[];
+		expect(refs).toHaveLength(2);
+		for (const ref of refs) {
+			expect("data" in ref).toBe(false);
+			expect(ref.url).toMatch(/^\/attachments\/[a-z0-9][a-z0-9._-]*\/[1-9][0-9]*\/[a-f0-9]{32}$/);
+		}
+
+		// 3. Durable SQLite entry stores references (not inline base64).
+		const { conversation } = await test.server.manager.conversation(projectId);
+		const durablePage = await conversation.entries({ order: "descending" }, 10, undefined, BACKGROUND_CONTEXT);
+		const durableUser = durablePage.items.find((entry) => entry.kind === "kemiri.owner-chat");
+		expect(durableUser).toBeDefined();
+		const durableJson = JSON.stringify(durableUser);
+		expect(durableJson).not.toContain(firstB64.slice(0, 64));
+		expect(durableJson).not.toContain(secondB64.slice(0, 64));
+		expect(durableJson).toContain(refs[0]!.url);
+		expect(durableJson).toContain(refs[1]!.url);
+
+		// 4. conversation.page also sends references only, and HTTP returns exact original bytes.
+		const pageRes = await client.request({ type: "conversation.page", projectId, limit: 10, order: "descending" });
+		if (pageRes.type !== "conversation.page") throw new Error(JSON.stringify(pageRes));
+		expect(JSON.stringify(pageRes).length).toBeLessThan(100_000);
+		const fetchedFirst = await fetch(`${test.server.url}${refs[0]!.url}`);
+		const fetchedSecond = await fetch(`${test.server.url}${refs[1]!.url}`);
+		expect(fetchedFirst.status).toBe(200);
+		expect(fetchedSecond.status).toBe(200);
+		expect(Buffer.from(await fetchedFirst.arrayBuffer()).equals(firstPng)).toBe(true);
+		expect(Buffer.from(await fetchedSecond.arrayBuffer()).equals(secondPng)).toBe(true);
+	}, 20_000);
+
+	it("lazily externalizes legacy inline pasted images in pi.user entries on watch and page", async () => {
+		const { test, client, projectId } = await openProject();
+		const { conversation } = await test.server.manager.conversation(projectId);
+		const legacyRaw = Buffer.from(deterministicPayload(1024 * 1024, 303), "base64");
+		const legacyB64 = legacyRaw.toString("base64");
+
+		const written = await conversation.submit({
+			type: "write",
+			entry: {
+				kind: "kemiri.owner-chat",
+				model: [{
+					role: "user",
+					content: [
+						{ type: "text", text: "Legacy pasted screenshot" },
+						{ type: "image", data: legacyB64, mimeType: "image/png" },
+					],
+					timestamp: Date.now(),
+				}],
+			},
+		}, BACKGROUND_CONTEXT);
+		await written.status(BACKGROUND_CONTEXT);
+
+		const watchRes = await client.request({ type: "conversation.watch", projectId });
+		if (watchRes.type !== "conversation.watch") throw new Error(JSON.stringify(watchRes));
+		expect(JSON.stringify(watchRes).length).toBeLessThan(100_000);
+		const userEntry = watchRes.view.entries.find((entry) => entry.kind === "pi.user");
+		const ref = ((userEntry?.model?.[0] as { content?: Array<Record<string, unknown>> })?.content ?? []).find(
+			(block) => block.type === "image",
+		) as TranscriptImageRef | undefined;
+		expect(ref?.url).toMatch(/^\/attachments\//);
+		expect("data" in (ref ?? {})).toBe(false);
+
+		const pageRes = await client.request({ type: "conversation.page", projectId, limit: 10, order: "descending" });
+		if (pageRes.type !== "conversation.page") throw new Error(JSON.stringify(pageRes));
+		expect(JSON.stringify(pageRes).length).toBeLessThan(100_000);
+
+		const fetched = await fetch(`${test.server.url}${ref!.url}`);
+		expect(fetched.status).toBe(200);
+		expect(Buffer.from(await fetched.arrayBuffer()).equals(legacyRaw)).toBe(true);
+	}, 20_000);
+
+	it("forwards pasted images to workers by reference without copying base64 into worker SQLite or duplicating files", async () => {
+		const { test, client, projectId } = await openProject();
+		await client.request({
+			type: "projects.configure",
+			projectId,
+			workerModels: [{ provider: "faux", modelId: "faux-1" }],
+		});
+		const pastedPng = makeSyntheticPng(40, 30);
+		const pastedB64 = Buffer.from(pastedPng).toString("base64");
+
+		let workerSeenImage: { type: string; data?: string; mimeType?: string; url?: string } | undefined;
+		let spawned = false;
+		const reply = (context: { messages: ReadonlyArray<{ role: string; content: unknown }> }) => {
+			const textOf = (content: unknown) =>
+				typeof content === "string"
+					? content
+					: Array.isArray(content)
+						? content.filter((b): b is { type: "text"; text: string } => typeof b === "object" && b !== null && (b as { type?: unknown }).type === "text").map((b) => b.text).join("\n")
+						: "";
+			const firstUser = context.messages.find((message) => message.role === "user");
+			if (textOf(firstUser?.content).includes("Inspect the pasted image.")) {
+				if (firstUser && Array.isArray(firstUser.content)) {
+					workerSeenImage = firstUser.content.find((block) => block.type === "image") as typeof workerSeenImage;
+				}
+				return fauxAssistantMessage("Worker saw the image.");
+			}
+			const lastUser = [...context.messages].reverse().find((message) => message.role === "user");
+			if (textOf(lastUser?.content).includes("[worker img-worker reported]")) {
+				return fauxAssistantMessage("Worker reported back.");
+			}
+			if (!spawned) {
+				spawned = true;
+				return fauxAssistantMessage(
+					[{
+						type: "toolCall",
+						id: "call-spawn-img",
+						name: "worker_spawn",
+						arguments: { id: "img-worker", task: "Inspect the pasted image.", includeImages: true, isolation: "shared" },
+					}],
+					{ stopReason: "toolUse" },
+				);
+			}
+			return fauxAssistantMessage("Spawned worker.");
+		};
+		test.faux.setResponses([reply, reply, reply, reply]);
+
+		const view = new ViewClient(client);
+		await view.start(projectId);
+		const submitted = await client.request({
+			type: "conversation.submit",
+			projectId,
+			requestId: "forward-img",
+			content: [
+				{ type: "text", text: "Send this screenshot to a worker." },
+				{ type: "image", data: pastedB64, mimeType: "image/png" },
+			],
+		});
+		expect(submitted.type).toBe("conversation.submit");
+		await view.waitForView((value) => value.entries.some((entry) => entryText(entry) === "Worker reported back."));
+
+		// 1. Worker model received the exact hydrated inline base64 image.
+		expect(workerSeenImage).toEqual({ type: "image", data: pastedB64, mimeType: "image/png" });
+
+		// 2. Worker watch and durable SQLite entry hold the coordinator's TranscriptImageRef (zero inline base64).
+		const { conversation: coordinatorConv } = await test.server.manager.conversation(projectId);
+		const { conversation: workerConv } = await test.server.manager.workerConversation(projectId, "img-worker");
+		const workerWatch = await client.request({ type: "conversation.watch", projectId, workerId: "img-worker" });
+		if (workerWatch.type !== "conversation.watch") throw new Error(JSON.stringify(workerWatch));
+		const workerUserEntry = workerWatch.view.entries.find((entry) => entry.kind === "pi.user");
+		const workerRef = ((workerUserEntry?.model?.[0] as { content?: Array<Record<string, unknown>> })?.content ?? []).find(
+			(block) => block.type === "image",
+		) as TranscriptImageRef | undefined;
+		expect(workerRef).toBeDefined();
+		expect("data" in (workerRef ?? {})).toBe(false);
+		expect(workerRef?.url).toContain(`/attachments/${projectId}/${coordinatorConv.id}/`);
+
+		const workerDurable = await workerConv.entries({ order: "descending" }, 10, undefined, BACKGROUND_CONTEXT);
+		expect(JSON.stringify(workerDurable.items)).not.toContain(pastedB64);
+
+		// 3. No attachment directory was created for the worker (no duplicate copy on disk).
+		await expect(stat(test.server.manager.files.directory(projectId, Number(workerConv.id)))).rejects.toThrow();
+	}, 20_000);
+});

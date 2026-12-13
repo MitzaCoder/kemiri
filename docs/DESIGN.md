@@ -2647,22 +2647,29 @@ real request out of band. Project settings `keepPromptCacheWarm` and `promptCach
 old files default to true and 8 hours (choices 1/2/4/8). This is separate from `longPromptCache`. Unsupported providers
 remain inactive. The hint is “Uses cached-input tokens while idle. Claude only.”
 
-The request log captures the full Anthropic body from pi-ai's payload hook before it prepares a message thread.
-The isolated transport replays that body without `thread`, setting `stream: false` and `max_tokens: 0`.
-Pi-ai still builds authentication and headers. System, tools, the complete message prefix, thinking, tool choice
-and cache breakpoints stay unchanged. No synthetic user message or transcript entry is made. Unsupported
-zero-output shapes and old snapshots containing only a continuation are not replayed. Each attempted ping has a
-`keepWarm` request-log row with its outcome, cache read and write tokens and equivalent cost. Pings do not count as
-ordinary requests or misses.
+The request log captures Anthropic header/auth fingerprints only when keep-warm is enabled for that project and
+conversation role (`main` or `thread`, never `worker` or archived projects), and omits `betas` shallowly without
+deep-copying the request body (`pi-ai`'s thread preparation does not mutate the payload in place). The isolated
+transport replays that body without `thread`, setting `stream: false` and `max_tokens: 0` shallowly without
+`structuredClone`, letting `pi-ai` build only auth/headers while `adaptedFetch` sends the serialized body directly.
+System, tools, the complete message prefix, thinking, tool choice and cache breakpoints stay unchanged. No synthetic
+user message or transcript entry is made. Unsupported zero-output shapes and old snapshots containing only a
+continuation are not replayed. Each attempted ping has a `keepWarm` request-log row with its outcome, cache read and
+write tokens and equivalent cost. Pings do not count as ordinary requests or misses.
 Timers use the previous actual cache-write TTL (50 minutes for 1 hour, 4 minutes for 5 minutes), stop at the selected
 idle cap measured from the last real request, and never catch up an expired cache. Turns, compaction/reset, model or
-committed prompt changes, disable, close, errors and cold reads invalidate maintenance. Finishing a background job
-cancels its timer and deletes its snapshot. Finished, stopped, failed, held or archived threads cannot arm or restore.
-Restart restores private request snapshots for opened coordinator conversations only. Credentials and callbacks are
-never persisted. The current agent, committed context head, account/header fingerprint, actual TTL and idle cap must
-still match. A change to rendered instructions or tools alone does not invalidate the retained prefix: the next real
-turn appends the update and takes over. Overdue-but-live schedules wait a staggered 30–60 seconds. Expired snapshots
-are dropped, never replayed to rebuild a cold cache. Closed historic projects are not awakened.
+committed prompt changes, disable, close, errors and cold reads invalidate maintenance. While armed, `CoordinatorCacheWarm`
+watches the conversation with a minimal tail window (`{ min: 1, max: 4 }`) rather than the default 50–100 entry window,
+preflights request-log writability without rewriting the snapshot blob, and keeps the armed payload in memory instead of
+rewriting multi-MB snapshot rows to SQLite on every turn or ping. Finishing a background job cancels its timer and
+deletes any stored snapshot. Finished, stopped, failed, held or archived threads cannot arm or restore. Graceful shutdown
+(`unregister(..., true)` / `close()`) persists currently armed private snapshots once to `cache_warm_snapshots`; startup
+restores them for opened coordinator conversations only (checking offline tail entries if any landed after the anchor)
+and clears the consumed row once re-armed in memory. Credentials and callbacks are never persisted. The current agent,
+committed context head, account/header fingerprint, actual TTL and idle cap must still match. A change to rendered
+instructions or tools alone does not invalidate the retained prefix: the next real turn appends the update and takes
+over. Overdue-but-live schedules wait a staggered 30–60 seconds. Expired snapshots are dropped, never replayed to
+rebuild a cold cache. Closed historic projects are not awakened.
 
 Clients derive one quiet UI-only summary per idle stretch from request-log records, anchored to a real response.
 No pings means no line. Refresh updates do not scroll, notify, or mark a conversation busy. Detail includes time span,
@@ -2927,8 +2934,11 @@ any worker. A generation hook tags its request with the worker's resolved cwd an
 adapter owns one native process and session per pi-durable conversation session ID. The first ACP prompt carries the
 persisted worker instructions and brief as separately delimited text; later prompts carry only user input after the
 last assistant answer. `worker_spawn(includeImages: true)` explicitly forwards the latest owner-message images
-from the current coordinator run, freezing their source entry for a deferred model approval. The reporter keeps text
-and image blocks in durable input. ACP sends image content only when the agent advertised image prompts. A shared worker uses its coordinator's checkout; an isolated worker uses its own jj workspace.
+from the current coordinator run by `TranscriptImageRef` (externalizing any legacy inline owner image into the
+coordinator's attachment store rather than duplicating base64 or files), freezing their source entry for a deferred
+model approval. The reporter keeps text and image references in durable input, and `transcript-images`'s `beforeRequest`
+hook hydrates them back into inline image blocks before the model or ACP prompt sees them. ACP sends image content only
+when the agent advertised image prompts. A shared worker uses its coordinator's checkout; an isolated worker uses its own jj workspace.
 
 The agent owns its history, tools and tool loop. It gets no Kemiri browser launcher or project-configured MCP servers.
 Agent text streams into the worker transcript. Thoughts and permission decisions still appear as thinking. Announced
@@ -7248,37 +7258,50 @@ the picker, receiver and thumbnails):
   --ei width 1200 --ei height 700` draws a picture and puts it on the clipboard (an emulator cannot copy one); then
   `adb shell input keyevent KEYCODE_PASTE` with a message box focused, or tap the keyboard's "Image" suggestion.
 
-## Tool-result transcript images (T621)
+## Transcript images (T621, T625)
 
-Screenshots returned by tools (such as `read` on PNG/JPEG files or code-mode `image()`) used to be written inline as
-base64 inside `pi.tool-result` entries and sent verbatim in `conversation.watch` and `conversation.page` responses. Even
-though `conversation.watch` already windows to the newest 50 entries (`min=50, max=100`, with `before` and on-demand
-`conversation.page` for older entries), 25–50 inline 1–4 MB screenshots in a single window produced 50–200 MB WebSocket
-frames and multi-hundred-megabyte SQLite transcripts.
+Screenshots returned by tools (such as `read` on PNG/JPEG files or code-mode `image()`) and images pasted by the owner
+into chat used to be written inline as base64 inside `pi.tool-result` and `kemiri.owner-chat` / `pi.user` entries and
+sent verbatim in `conversation.watch` and `conversation.page` responses. Even though `conversation.watch` already
+windows to the newest 50 entries (`min=50, max=100`, with `before` and on-demand `conversation.page` for older entries),
+inline screenshots and pasted images produced multi-megabyte WebSocket frames and bloated SQLite transcripts.
 
-- **Stored by reference (`packages/server/src/transcript-images.ts`)**: the `transcript-images` extension is installed
-  for every conversation in a project (main, background threads and workers). Its `ToolTask` `afterTool` hook intercepts
-  model-issued tool results containing inline `image` blocks, caps oversized screenshots, writes them content-addressed
-  (SHA-256 prefix, 32 hex chars) via `ChatFileStore.putBytes` under `projects/<projectId>/attachments/<conversationId>/<id>`,
-  and replaces the stored output block with a `TranscriptImageRef` (`{ type: "image", mimeType, url, attachmentId, size?, name? }`,
-  omitting `data`). Nested tool calls are left untouched so code-mode scripts still receive raw image blocks.
+- **Tool-result images stored by reference (`packages/server/src/transcript-images.ts`)**: the `transcript-images`
+  extension is installed for every conversation in a project (main, background threads and workers). Its `ToolTask`
+  `afterTool` hook intercepts model-issued tool results containing inline `image` blocks, caps oversized screenshots,
+  writes them content-addressed (SHA-256 prefix, 32 hex chars) via `ChatFileStore.putBytes` under
+  `projects/<projectId>/attachments/<conversationId>/<id>`, and replaces the stored output block with a
+  `TranscriptImageRef` (`{ type: "image", mimeType, url, attachmentId, size?, name? }`, omitting `data`). Nested tool
+  calls are left untouched so code-mode scripts still receive raw image blocks.
+- **Pasted owner images stored and forwarded by reference (`packages/server/src/chat-files.ts`, `workers.ts`)**:
+  `ChatFileStore.message` stores pasted inline image blocks content-addressed via `putBytes` (deduplicating repeated
+  file IDs in the `[aiki-files-v1]` tool-path envelope) and replaces each inline image block in the stored user input
+  with a `TranscriptImageRef` before it enters `pi.inbox` or durable SQLite entries. `worker_spawn(includeImages: true)`
+  forwards those coordinator `TranscriptImageRef` blocks directly (externalizing any legacy inline owner image into the
+  coordinator's attachment store) so neither the reporter task nor the worker transcript stores base64 or duplicates the
+  file on disk.
 - **Size and fidelity cap (`TOOL_IMAGE_MAX_EDGE = 2560`, `TOOL_IMAGE_MAX_BYTES = 1.5 MiB` / `2 MiB` base64)**: a fast
   header probe skips decoding when an inline PNG/JPEG/WebP/GIF already fits within 2560 px and 1.5 MiB raw, keeping
-  crisp UI screenshots lossless. Larger images go through Photon (`ImageProcessor.prepare`), which scales with Lanczos3
-  to fit 2560×2560, tries lossless PNG first, then falls back to JPEG (quality 80→70→55→40) and 3/4× steps until the
-  encoded size fits.
-- **Unchanged model context**: the extension's `GenerationTask` `beforeRequest` hook hydrates `TranscriptImageRef` blocks
-  from `ChatFileStore` back into standard inline `{ type: "image", data, mimeType }` blocks before every provider
-  request, preserving identical model inputs and prompt-cache prefixes. Missing attachment files degrade to a text
-  placeholder instead of failing the turn.
-- **Legacy inline images**: `WireImageExternalizer` lazily extracts inline `pi.tool-result` images from pre-existing
-  transcripts into `ChatFileStore` on `conversation.watch`, `conversation.view` and `conversation.page`, cached per
-  immutable entry so repeat watch updates cost O(1) and carry no base64 payloads.
-- **On-demand rendering (Web & Android)**: both clients parse both inline base64 and validated `/attachments/<project>/<conversation>/<id>`
-  image references in tool results (`ToolBody.svelte`, `CodemodeCallCard.svelte`, `CompactToolCards.kt`, `TranscriptCards.kt`)
-  and user messages. Because tool cards start collapsed, referenced images are fetched on demand over the existing
-  authenticated `attachmentRequest` path only when expanded, cached in bounded memory caches, and open in the existing
-  zoomable lightbox / `ImageViewer`.
+  crisp UI screenshots lossless. Larger tool screenshots go through Photon (`ImageProcessor.prepare`), which scales with
+  Lanczos3 to fit 2560×2560, tries lossless PNG first, then falls back to JPEG (quality 80→70→55→40) and 3/4× steps
+  until the encoded size fits.
+- **Unchanged model context**: the extension's `GenerationTask` `beforeRequest` hook runs before request-log,
+  cache-retention and official-agent hooks, hydrating `TranscriptImageRef` blocks in both `toolResult` and `user`
+  messages from `ChatFileStore` (scoped to the same project, supporting cross-conversation coordinator→worker references)
+  back into standard inline `{ type: "image", data, mimeType }` blocks before every provider or ACP request, preserving
+  identical model inputs and prompt-cache prefixes. Missing attachment files degrade to a text placeholder instead of
+  failing the turn.
+- **Legacy inline images**: `WireImageExternalizer` lazily extracts inline images from pre-existing `pi.tool-result` and
+  `pi.user` entries (including legacy `peerDisplayContent`) into `ChatFileStore` on `conversation.watch`,
+  `conversation.view` and `conversation.page`, cached per immutable entry so repeat watch updates cost O(1) and carry no
+  base64 payloads.
+- **On-demand rendering (Web & Android)**: both clients parse both inline base64 and validated
+  `/attachments/<project>/<conversation>/<id>` image references in tool results (`ToolBody.svelte`,
+  `CodemodeCallCard.svelte`, `CompactToolCards.kt`, `TranscriptCards.kt`) and user messages (`UserMessage.svelte`,
+  `TranscriptImages.svelte`, `Transcript.kt`, `TranscriptImages.kt`). Because tool cards start collapsed, referenced
+  images are fetched on demand over the existing authenticated `attachmentRequest` path only when expanded, cached in
+  bounded memory caches, and open in the existing zoomable lightbox / `ImageViewer`. `TranscriptImages.svelte` keys
+  items by index + URL so duplicate content-addressed images in the same message render cleanly.
 
 ## Terminals
 

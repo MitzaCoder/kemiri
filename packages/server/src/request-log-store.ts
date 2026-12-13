@@ -831,6 +831,10 @@ export class RequestLogStore {
 		`).get(query.from, query.to, ...project)?.cost ?? null;
 	}
 
+    /** Lightweight write preflight: confirms the database is open and writable without writing snapshot blobs. */
+    checkWritable(): void {
+        this.#db.exec("BEGIN IMMEDIATE; ROLLBACK;");
+    }
     saveWarmSnapshot(projectId: string, conversationId: number, snapshot: unknown): void {
         this.#db.query("INSERT OR REPLACE INTO cache_warm_snapshots VALUES (?, ?, ?)").run(projectId, conversationId, JSON.stringify(snapshot));
     }
@@ -846,6 +850,12 @@ export class RequestLogStore {
         this.#db.query("INSERT OR REPLACE INTO cache_warm_stretches VALUES (?, ?, ?, ?, ?)")
             .run(projectId, conversationId, summary.id, summary.lastAt, JSON.stringify(summary));
 		queueMicrotask(() => { for (const listener of this.#warmListeners) listener(); });
+    }
+    warmStretch(projectId: string, conversationId: number, id: string): CacheWarmStretch | undefined {
+        const row = this.#db.query<{summary: string}, [string, number, string]>(
+            "SELECT summary FROM cache_warm_stretches WHERE project_id = ? AND conversation_id = ? AND id = ?",
+        ).get(projectId, conversationId, id);
+        return row === null ? undefined : JSON.parse(row.summary) as CacheWarmStretch;
     }
     warmStretches(projectId: string, conversationId: number): CacheWarmStretch[] {
         return this.#db.query<{summary: string}, [string, number]>("SELECT summary FROM cache_warm_stretches WHERE project_id = ? AND conversation_id = ? ORDER BY at")

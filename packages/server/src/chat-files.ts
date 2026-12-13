@@ -2,9 +2,18 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, open, readFile, readdir, rename, rm, lstat } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
-import { INPUT_FILE_MAX_BYTES, INPUT_MAX_FILES, INPUT_TEXT_FILE_MAX_BYTES, fileMessageText, type ChatFile, type InputContent } from '@kemiri/protocol';
+import { INPUT_FILE_MAX_BYTES, INPUT_MAX_FILES, INPUT_TEXT_FILE_MAX_BYTES, fileMessageText, type ChatFile, type InputContent, type TextContent, type TranscriptImageRef } from '@kemiri/protocol';
 import { ServerError } from './errors.ts';
 import { extractPdfText } from './pdf-text.ts';
+
+export type StoredInputContent = string | (TextContent | TranscriptImageRef)[];
+
+const IMAGE_MIME_EXTENSIONS: Record<string, string> = {
+	'image/png': 'png',
+	'image/jpeg': 'jpg',
+	'image/webp': 'webp',
+	'image/gif': 'gif',
+};
 
 export function safeAttachmentName(name: string): string {
 	const safe = basename(name.replaceAll('\\', '/')).normalize('NFC').replace(/[\x00-\x1f\x7f<>:"|?*]/g, '_').replace(/^\.+/, '').replace(/[. ]+$/, '').slice(0, 160);
@@ -191,15 +200,39 @@ export class ChatFileStore {
 		for (const folder of folders) if (/^[1-9][0-9]*$/.test(folder) && !(await exists(Number(folder)))) await this.removeConversation(projectId, Number(folder));
 	}
 
-	async message(projectId: string, conversationId: number, content: InputContent, ids: readonly string[] = []): Promise<InputContent> {
+	async message(projectId: string, conversationId: number, content: InputContent, ids: readonly string[] = []): Promise<StoredInputContent> {
 		const images = typeof content === 'string' ? [] : content.filter(block => block.type === 'image');
 		if (ids.length + images.length > INPUT_MAX_FILES) throw new ServerError('bad_request', `A message holds at most ${INPUT_MAX_FILES} attachments (including images and PDFs)`);
 		const files = await Promise.all([...new Set(ids)].map(id => this.get(projectId, conversationId, id)));
-		for (const [index, image] of images.entries()) {
-			const bytes = Buffer.from(image.data, 'base64');
-			files.push(await this.put(projectId, conversationId, `image-${index + 1}.${image.mimeType.split('/')[1] ?? 'bin'}`, image.mimeType, new Blob([bytes]).stream(), bytes.length));
+		const seenIds = new Set(files.map(file => file.id));
+		let nextContent: StoredInputContent = content as StoredInputContent;
+		if (typeof content !== 'string' && images.length > 0) {
+			const blocks: (TextContent | TranscriptImageRef)[] = [];
+			let imageIndex = 0;
+			for (const block of content) {
+				if (block.type !== 'image') {
+					blocks.push(block);
+					continue;
+				}
+				const bytes = Buffer.from(block.data, 'base64');
+				const ext = IMAGE_MIME_EXTENSIONS[block.mimeType] ?? (block.mimeType.split('/')[1] || 'bin');
+				const stored = await this.putBytes(projectId, conversationId, `image-${++imageIndex}.${ext}`, block.mimeType, bytes);
+				if (!seenIds.has(stored.id)) {
+					seenIds.add(stored.id);
+					files.push(stored);
+				}
+				blocks.push({
+					type: 'image',
+					mimeType: stored.mimeType,
+					url: stored.url,
+					attachmentId: stored.id,
+					size: stored.size,
+					name: stored.name,
+				});
+			}
+			nextContent = blocks;
 		}
-		if (files.length === 0) return content;
+		if (files.length === 0) return nextContent;
 		const inline: string[] = [];
 		for (const file of files) {
 			if (file.mimeType === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
@@ -214,6 +247,6 @@ export class ChatFileStore {
 			}
 		}
 		const suffix = fileMessageText(files, inline);
-		return typeof content === 'string' ? content + suffix : [...content, { type: 'text', text: suffix }];
+		return typeof nextContent === 'string' ? nextContent + suffix : [...nextContent, { type: 'text', text: suffix }];
 	}
 }

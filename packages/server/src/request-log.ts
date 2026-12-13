@@ -202,6 +202,7 @@ type RequestTag = { projectId: string; conversationId: number; identity: Convers
 
 type PendingRequest = {
 	recorded?: () => void;
+	captureWarm: boolean;
 	warm: Omit<WarmRequest, "row" | "payload">;
 	tag: RequestTag;
 	messages: readonly unknown[];
@@ -394,10 +395,11 @@ export class RequestLog {
 				let authFingerprint: string | undefined;
 				let cacheHeaders: Record<string, string> | undefined;
 				const sentModel = model as WarmRequest["model"];
-				const canKeepWarm = supportsCacheWarm(sentModel);
+				const isAnthropic = supportsCacheWarm(sentModel);
+				const captureWarm = this.warming.wantsWarm(tag.projectId, tag.identity.kind, sentModel);
 				const transport = (options?.fetch as typeof fetch | undefined) ?? globalThis.fetch;
 				const captureFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-					const { headers } = new Request(input instanceof Request ? input.clone() : input, init);
+					const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
 					authFingerprint = cacheWarmAuthFingerprint(headers);
 					cacheHeaders = cacheWarmHeaders(headers);
 					return transport(input, init);
@@ -405,15 +407,15 @@ export class RequestLog {
 				const given = options?.onPayload as ((payload: unknown, model: unknown) => unknown) | undefined;
 				const observed = {
 					...options,
-					...(canKeepWarm ? { fetch: captureFetch } : {}),
+					...(captureWarm ? { fetch: captureFetch } : {}),
 					onPayload: async (body: unknown, bodyModel: unknown) => {
 						const replaced = await given?.(body, bodyModel);
 						const sentBody = replaced ?? body;
-						if (canKeepWarm && isRecord(sentBody)) {
-							// Thread preparation trims the prefix after this hook. The SDK moves betas to a header,
-							// which captureFetch records separately from the body.
+						if (isAnthropic && isRecord(sentBody)) {
+							// The SDK moves betas to a header, which captureFetch records when keep-warm is on.
+							// Shallowly omit betas without deep-copying: pi-ai thread preparation does not mutate sentBody.
 							const { betas: _betas, ...fullBody } = sentBody;
-							payload = JSON.parse(JSON.stringify(fullBody));
+							payload = fullBody;
 						} else payload = sentBody;
 						return replaced;
 					},
@@ -433,7 +435,7 @@ export class RequestLog {
 					if (!stream.result) recorded();
 					void stream
 						.result?.()
-						.then((message) => this.#enqueue({ recorded, tag: by, messages: sent, payload, message: message as AssistantLike, retention, warm: { models, model: sentModel, context: { messages: [] }, ...(authFingerprint === undefined ? {} : { authFingerprint }), ...(cacheHeaders === undefined ? {} : { cacheHeaders }), options: { ...options } as WarmRequest["options"] } }))
+						.then((message) => this.#enqueue({ recorded, captureWarm, tag: by, messages: sent, payload, message: message as AssistantLike, retention, warm: { models, model: sentModel, context: { messages: [] }, ...(authFingerprint === undefined ? {} : { authFingerprint }), ...(cacheHeaders === undefined ? {} : { cacheHeaders }), options: { ...options } as WarmRequest["options"] } }))
 						.catch(recorded);
 				} catch {
 					recorded();
@@ -599,7 +601,7 @@ export class RequestLog {
 		await this.#writeLiveRow({ ...row, priced: request.message.usage?.tokenCountsReported !== false && hasCatalogPrice(request.warm.model) }, request.recorded);
 		live.fingerprint = fingerprint;
 		this.store.savePromptState(projectId, conversationId, fingerprint, row.at);
-		await this.warming.real({ ...request.warm, row, payload: request.payload });
+		await this.warming.real({ ...request.warm, row, payload: request.captureWarm ? request.payload : undefined });
 	}
 	async #writeLiveRow(row: RequestRow, recorded?: () => void): Promise<void> {
 		const billing = await this.#billingFor(row.provider);

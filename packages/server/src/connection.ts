@@ -1818,7 +1818,8 @@ export class ClientConnection {
 						{
 							type: "input",
 							entry: { kind: OWNER_CHAT_ENTRY, ...(runtime.board.answers || codeAnchors.length ? { data: { ownerQuestion: describeContent(ownerContent).text, ...(taskId === undefined ? {} : { taskId }), ...(feedback ? { feedbackId: feedback.id } : {}), ...(codeAnchors.length ? { codeAnchors } : {}) } } : {}) },
-							content: coordinatorContent,
+							// Pasted images are stored as TranscriptImageRef and hydrated back to inline base64 in beforeRequest.
+							content: coordinatorContent as unknown as Parameters<typeof runtime.threads.submitOwner>[1]["content"],
 							requestId: request.requestId,
 							...(request.whenBusy === undefined ? {} : { whenBusy: request.whenBusy }),
 						},
