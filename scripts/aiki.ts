@@ -2,12 +2,12 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { defaultProductDirectory } from "../packages/server/src/data-dir.ts";
+import { defaultProductDirectory, discoverInstallRecord } from "../packages/server/src/data-dir.ts";
 import { normalizeEnvironment } from "../packages/server/src/environment-aliases.ts";
 import { childEnvironment } from "../packages/server/src/child-environment.ts";
 import { packagedResources } from "../packages/server/src/packaged-resources.ts";
 import { mkdtempSync } from "node:fs";
-import { superviseInstallation, selectRetainedRelease } from "./installed-supervisor.ts";
+import { inspectInstallationStatus, inspectPidFile, superviseInstallation, selectRetainedRelease } from "./installed-supervisor.ts";
 
 import { fetchChannelRelease, releaseChannel, type UpdateChannel } from "../packages/protocol/src/release-versions.ts";
 
@@ -236,7 +236,9 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 		}
 		console.log(`Kemiri ${version} activated.`); return;
 	}
-	const root = resolve(command === "uninstall" ? rest[0]! : normalizeEnvironment(process.env).KEMIRI_INSTALL_DIR || defaultProductDirectory(process.env.XDG_DATA_HOME || join(homedir(), ".local/share")));
+	const processEnv = normalizeEnvironment(process.env);
+	const discovered = !processEnv.KEMIRI_INSTALL_DIR && command !== "uninstall" ? discoverInstallRecord(processEnv) : undefined;
+	const root = resolve(command === "uninstall" ? rest[0]! : processEnv.KEMIRI_INSTALL_DIR || discovered?.root || defaultProductDirectory(process.env.XDG_DATA_HOME || join(homedir(), ".local/share")));
 	const installation = metadata(root);
 	// Use T82's one environment boundary and private loader, not mutable process settings.
 	const { loadServerEnv, resolvedServerConfig } = await import("../packages/server/src/server-env.ts");
@@ -260,13 +262,20 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 	const url = `http://127.0.0.1:${port}`;
 	switch (command) {
 		case "start": {
-			if (normalizeEnvironment(process.env).KEMIRI_UPDATE_CHILD !== "1") { await superviseInstallation(installation, settings); break; }
+			const effective = resolvedServerConfig(settings);
+			const recordPath = join(root, ".aiki-install.json");
+			if (normalizeEnvironment(process.env).KEMIRI_UPDATE_CHILD !== "1") {
+				console.log(`Kemiri data: ${effective.dataDir} (from ${recordPath})\nKemiri config: ${effective.configDir}`);
+				await superviseInstallation(installation, settings);
+				break;
+			}
 			requireStopped(root);
+			const existingServerPid = inspectPidFile(join(root, "server.pid"));
+			if (existingServerPid.state === "dead") rmSync(join(root, "server.pid"), { force: true });
 			try { writeFileSync(join(root, "server.pid"), String(process.pid), { mode: 0o600, flag: "wx" }); }
 			catch { throw new Error("server.pid already exists. If a previous process crashed, confirm it is stopped before removing this stale file."); }
 			process.on("exit", () => { try { rmSync(join(root, "server.pid")); } catch { /* already removed */ } });
-			const effective = resolvedServerConfig(settings);
-			console.log(`Kemiri data: ${effective.dataDir}\nKemiri config: ${effective.configDir}`);
+			console.log(`Kemiri data: ${effective.dataDir} (from ${recordPath})\nKemiri config: ${effective.configDir}`);
 			// Resolve the selected release now; a running process never changes imports underneath itself.
 			await installedServerEntry(root, settings, []); break;
 		}
@@ -305,7 +314,17 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 				const response = await fetch(`${url}/aiki-local.json`, { signal: AbortSignal.timeout(2000) });
 				if (!response.ok || (await response.json() as { local?: boolean }).local !== true) throw new Error("Not a Kemiri local server");
 				console.log(`Running at ${url}; selected release ${installation.version}`);
-			} catch { console.log(`Not responding at ${url}. Run kemiri start or inspect your user service.`); process.exitCode = 1; }
+			} catch {
+				const state = await inspectInstallationStatus(installation);
+				if (state.supervisor.state === "alive" && state.server.state !== "alive") {
+					console.log(`Supervisor (PID ${state.supervisor.pid}) is running, but the Kemiri server is not running (not responding at ${url}). Run kemiri start to recover or inspect your user service.`);
+				} else if (state.supervisor.state === "alive" && state.server.state === "alive") {
+					console.log(`Supervisor (PID ${state.supervisor.pid}) and server (PID ${state.server.pid}) are running, but Kemiri is not responding at ${url} (starting up or unresponsive). Run kemiri start to recover if it stays unresponsive.`);
+				} else {
+					console.log(`Not responding at ${url}. Run kemiri start or inspect your user service.`);
+				}
+				process.exitCode = 1;
+			}
 			break;
 		}
 		case "version": console.log(`Kemiri ${installation.version}\nBun ${Bun.version} (pinned ${BUN_VERSION})`); break;
@@ -350,7 +369,7 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 			for (const path of [...installationLaunchers(root, installation.launcher), join(homedir(), ".local/bin/aiki")]) {
 				if (existsSync(path) && ownsLauncher(path, root)) rmSync(path);
 			}
-			for (const path of ["current", "previous", "releases", "runtime", "tools", "server.pid", "service.log"]) rmSync(join(root, path), { recursive: true, force: true });
+			for (const path of ["current", "previous", "releases", "runtime", "tools", "server.pid", "supervisor.pid", "self-update-recovery.json", "service.log"]) rmSync(join(root, path), { recursive: true, force: true });
 			if (rest[1] === "1") {
 				rmSync(installation.data, { recursive: true, force: true });
 				rmSync(installation.config, { recursive: true, force: true });

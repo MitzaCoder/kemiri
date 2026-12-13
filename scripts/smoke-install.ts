@@ -112,12 +112,17 @@ async function checkBackend(installation: Instance, version: string): Promise<vo
 		console.log(`PASS installed ${version}: status, owner health/update identity, Welcome shell, required auth and service definition`);
 	} finally {
 		clearTimeout(timer);
+		const supervisorPid = existsSync(join(installation.root, "supervisor.pid"))
+			? Number(await readFile(join(installation.root, "supervisor.pid"), "utf8"))
+			: undefined;
 		if (!pid && existsSync(join(installation.root, "server.pid"))) pid = Number(await readFile(join(installation.root, "server.pid"), "utf8"));
-		if (pid) process.kill(pid, "SIGTERM"); else child.kill();
-		const shutdown = setTimeout(() => { if (pid) process.kill(pid, "SIGKILL"); }, 15_000);
+		const targetPid = supervisorPid || pid;
+		if (targetPid) process.kill(targetPid, "SIGTERM"); else child.kill();
+		const shutdown = setTimeout(() => { if (targetPid) process.kill(targetPid, "SIGKILL"); }, 15_000);
 		await child.exited; clearTimeout(shutdown); await collect;
 		const stderr = await errors; if (stderr) console.log(stderr);
 		assert.equal(existsSync(join(installation.root, "server.pid")), false);
+		assert.equal(existsSync(join(installation.root, "supervisor.pid")), false);
 	}
 }
 

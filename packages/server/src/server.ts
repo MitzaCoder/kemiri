@@ -53,6 +53,7 @@ import { UsagePauseModels } from "./usage-pause-models.ts";
 import type { UsagePause } from "@kemiri/protocol";
 import {
 	DEFAULT_HOSTNAME,
+	DEFAULT_SHUTDOWN_TIMEOUT_MS,
 	ensureDataDir,
 	resolveAgentDir,
 	resolveClaudeDir,
@@ -117,7 +118,11 @@ import { DiskMonitor, type DiskReader, type DiskThreshold, diskLowNotification }
 import { TerminalHost, type TerminalHostOptions, terminalsEnabled } from "./terminals.ts";
 import { resolveToolCallCapMs } from "./tool-caps.ts";
 
+export { DEFAULT_SHUTDOWN_TIMEOUT_MS };
+
 export type StartServerOptions = {
+	/** Maximum time `stop()` waits for in-flight shutdown cleanup after closing the HTTP listener. Default 10 s. */
+	shutdownTimeoutMs?: number;
 	appListenerSource?: AppListenerSource;
 	appTailscale?: TailscaleServe;
 	/** Explicit executable override for isolated tests; production uses KEMIRI_ANTIGRAVITY_COMMAND. */
@@ -311,7 +316,7 @@ export type HarnessServer = {
 	readonly requestLog: RequestLog | undefined;
 	/** Resolves once every project's transcripts were read back into the request log. */
 	readonly requestLogBackfill: Promise<void>;
-	stop(): Promise<void>;
+	stop(options?: { timeoutMs?: number }): Promise<void>;
 };
 
 type SocketData = {
@@ -1463,7 +1468,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			)
 			.catch((error: unknown) => log(`request log: read-back failed: ${errorMessage(error)}`));
 	}
-	let stopped = false;
+	let stopPromise: Promise<void> | undefined;
 	const handle: HarnessServer = {
 		hostname,
 		port: actualPort,
@@ -1492,51 +1497,105 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		terminals,
 		requestLog,
 		requestLogBackfill,
-		async stop() {
-			if (stopped) return;
-			stopped = true;
-			officialAgents.beginShutdown();
-			clearInterval(authTimer);
-   clearInterval(workspaceSweepTimer);
-   stopWorkspaceSweeps.abort();
-			await authControl?.drainSettings();
-			await apps?.stop();
-			scheduleScheduler.stop();
-			scheduleEvents.stop();
-			manager.pullRequests?.stop();
-			await manager.pullReviewSubmit?.stop();
-			maintenanceClock.stop();
-			usagePause?.stopBackgroundWaits();
-			await memoryMaintenance.stop().catch(() => undefined);
-			await releaseUpdates.stop();
-			serverStatus.stop();
-			selfUpdate.stop();
-			manager.drain.stop();
-			diskMonitor?.stop();
-			await drainInvestigation?.close();
-			notifications.stop();
-			await notifications.flush().catch(() => undefined);
-			logins.cancelAll();
-			await subscriptionUsage.stop().catch(() => undefined);
-			await memory.close().catch(() => undefined);
-			for (const connection of [...connections]) connection.close();
-			connections.clear();
-			await folderSearch.close();
-			await terminals?.stop().catch(() => undefined);
-			await manager.closeAll();
-   await workspaceSweep;
-			usagePause?.close();
-			await boardMaintenance;
-			await officialAgents.close();
-			await mcp.close();
-   await skills.marketplaces.close();
-			if (pruneTimer !== undefined) clearInterval(pruneTimer);
-			await requestLogBackfill;
-			await requestLog?.close().catch(() => undefined);
-			server.stop(true);
-			auth.close();
-			// Retain ownership through every asynchronous shutdown write, so an overlapping start waits safely.
-			authControl?.stop();
+		stop(stopOptions?: { timeoutMs?: number }) {
+			if (stopPromise !== undefined) return stopPromise;
+			const timeoutMs = stopOptions?.timeoutMs ?? options.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
+			stopPromise = (async () => {
+				// Close the HTTP + WebSocket listener and active connections first so the server stops answering immediately.
+				for (const connection of [...connections]) connection.close();
+				connections.clear();
+				void Promise.resolve(server.stop(true)).catch(() => undefined);
+
+				let phase = "beginShutdown";
+				let finished = false;
+				const finish = () => {
+					if (finished) return;
+					finished = true;
+					try { auth.close(); } catch { /* Best-effort teardown during shutdown. */ }
+					// Retain ownership through asynchronous shutdown writes; always release it before returning.
+					try { authControl?.stop(); } catch { /* Best-effort teardown during shutdown. */ }
+				};
+
+				const cleanup = (async () => {
+					officialAgents.beginShutdown();
+					clearInterval(authTimer);
+					clearInterval(workspaceSweepTimer);
+					stopWorkspaceSweeps.abort();
+					phase = "authControl.drainSettings";
+					await authControl?.drainSettings();
+					phase = "apps.stop";
+					await apps?.stop();
+					scheduleScheduler.stop();
+					scheduleEvents.stop();
+					manager.pullRequests?.stop();
+					phase = "manager.pullReviewSubmit.stop";
+					await manager.pullReviewSubmit?.stop();
+					maintenanceClock.stop();
+					usagePause?.stopBackgroundWaits();
+					phase = "memoryMaintenance.stop";
+					await memoryMaintenance.stop().catch(() => undefined);
+					phase = "releaseUpdates.stop";
+					await releaseUpdates.stop();
+					serverStatus.stop();
+					selfUpdate.stop();
+					manager.drain.stop();
+					diskMonitor?.stop();
+					phase = "drainInvestigation.close";
+					await drainInvestigation?.close();
+					notifications.stop();
+					phase = "notifications.flush";
+					await notifications.flush().catch(() => undefined);
+					logins.cancelAll();
+					phase = "subscriptionUsage.stop";
+					await subscriptionUsage.stop().catch(() => undefined);
+					phase = "memory.close";
+					await memory.close().catch(() => undefined);
+					phase = "folderSearch.close";
+					await folderSearch.close();
+					phase = "terminals.stop";
+					await terminals?.stop().catch(() => undefined);
+					phase = "manager.closeAll";
+					await manager.closeAll();
+					phase = "workspaceSweep";
+					await workspaceSweep;
+					usagePause?.close();
+					phase = "boardMaintenance";
+					await boardMaintenance;
+					phase = "officialAgents.close";
+					await officialAgents.close();
+					phase = "mcp.close";
+					await mcp.close();
+					phase = "skills.marketplaces.close";
+					await skills.marketplaces.close();
+					if (pruneTimer !== undefined) clearInterval(pruneTimer);
+					phase = "requestLogBackfill";
+					await requestLogBackfill;
+					phase = "requestLog.close";
+					await requestLog?.close().catch(() => undefined);
+				})();
+				// Swallow late rejections if cleanup settles after a forced timeout.
+				cleanup.catch(() => undefined);
+
+				let timer: ReturnType<typeof setTimeout> | undefined;
+				try {
+					const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
+					const outcome = bounded
+						? await Promise.race([
+							cleanup.then(() => "completed" as const),
+							new Promise<"timed_out">((resolve) => {
+								timer = setTimeout(() => resolve("timed_out"), timeoutMs);
+							}),
+						])
+						: (await cleanup, "completed" as const);
+					if (outcome === "timed_out") {
+						log(`Kemiri: shutdown timed out after ${timeoutMs}ms while waiting for ${phase}; finishing teardown`);
+					}
+				} finally {
+					if (timer !== undefined) clearTimeout(timer);
+					finish();
+				}
+			})();
+			return stopPromise;
 		},
 	};
 	return handle;

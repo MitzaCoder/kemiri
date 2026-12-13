@@ -1024,10 +1024,25 @@ No URL, shell argument or service name comes from a client.
 main process. It owns its child, stops it before activation, starts the selected
 release and probes the owner-only health socket for up to 30 seconds. Failed
 activation/startup/health restores the retained release using the same code swap
-as `kemiri rollback`, then starts it again. systemd and launchd keep supervising the
+as `kemiri rollback`, then starts it again. Outside a self-update switch, the
+supervisor detects both exited and signal-killed children (`signalCode` as well
+as `exitCode`) and periodically probes `auth.sock`, restarting a dead or
+unresponsive server with exponential backoff (1 s–30 s, resetting after a stable
+healthy run). If `kemiri start` finds a live `supervisor.pid` whose server is
+missing or unresponsive after a short grace window, it checks that the recorded
+PID is a Kemiri process, replaces the wedged supervisor (yielding if `launchd`
+or `systemd` immediately respawns a healthy one) and starts fresh; when the
+existing server is healthy it still refuses as already running. `kemiri status`
+distinguishes a live supervisor whose server is gone or unresponsive from a
+stopped installation. systemd and launchd keep supervising the
 same parent: no service-manager command or detached cgroup escape is needed.
 The small supervisor remains resident until a full stop/start; later releases must
 keep its transaction/health contract backward-compatible. An interrupted switch is recovered from the persisted transaction on next start.
+
+On `SIGINT` or `SIGTERM`, the server closes its HTTP/WebSocket listener and
+active client connections first so it stops answering immediately, then gives
+in-flight shutdown cleanup a bounded deadline (`KEMIRI_SHUTDOWN_TIMEOUT_MS`,
+default 10 s), releases `auth.sock` and exits regardless if cleanup hangs.
 Clients reconnect normally and read the persisted outcome. Code rollback cannot
 undo data migrations; release authors must retain backward-compatible storage.
 
@@ -1240,7 +1255,11 @@ back up before upgrades. Uninstall preserves data/config unless explicitly purge
 independent; no installer action uses its units, roots or watcher.
 
 Both runtime types use T137's `.aiki-install.json` version/channel, explicit data/config targeting and installed
-private settings. Executable presence selects runtime, not identity. Explicit same-tag runtime changes use
+private settings. When started directly without `KEMIRI_DATA_DIR`, the launcher and server check the installation
+record (`.kemiri-install.json` or legacy `.aiki-install.json`, from `KEMIRI_INSTALL_DIR`, an enclosing install
+binary path, or `${XDG_DATA_HOME:-~/.local/share}/{kemiri,aiki}` under the same canonical/legacy compatibility
+and ambiguity rules; never auto-discovered under `KEMIRI_CHILD_PROCESS=1`) before falling back to bare default
+directories, and log the resolved data folder and its source at startup. Executable presence selects runtime, not identity. Explicit same-tag runtime changes use
 `TAG-bun`/`TAG-binary` release directories, with an optional directory name in that same metadata; normal releases
 keep the legacy version-only layout. Each current/previous link, metadata file and launcher is replaced
 atomically; they are not one filesystem transaction.
