@@ -1,6 +1,8 @@
 package io.github.mitzacoder.kemiri.data
 
 import io.github.mitzacoder.kemiri.protocol.*
+import kotlin.math.pow
+import kotlin.math.roundToLong
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,7 +27,7 @@ enum class TerminalStatus {
     Reconnecting,
     /** The session ended: the shell exited, it was detached from inside, or it was killed. */
     Ended,
-    /** It cannot be attached (no zellij, a limit, a bad folder); [TerminalState.error] says why. */
+    /** It cannot be attached (no zellij, a limit, a bad folder, or repeated attach failures); [TerminalState.error] says why. */
     Failed,
     /** Closed by this client; the session keeps running on the backend. */
     Detached,
@@ -39,6 +41,8 @@ data class TerminalState(
     val created: Boolean? = null,
     val error: String? = null,
     val errorCode: String? = null,
+    /** True when [status] is [TerminalStatus.Failed] after a transient attach failure and [TerminalHandle.retry] can try again. */
+    val retryable: Boolean = false,
     /** Why it ended, when [status] is [TerminalStatus.Ended]: `exited`, `killed` or `error`. */
     val endedReason: String? = null,
     val exitCode: Long? = null,
@@ -52,7 +56,15 @@ interface TerminalConsumer {
 }
 
 /** Errors that will not get better by trying again when the socket comes back. */
-internal val TERMINAL_FINAL_CODES = setOf("terminal_unavailable", "terminal_limit", "invalid_path", "unknown_request", "bad_request")
+internal val TERMINAL_FINAL_CODES = setOf(
+    "terminal_unavailable", "terminal_limit", "invalid_path", "unknown_request", "bad_request",
+    "permission_denied", "auth_required", "auth_invalid", "auth_revoked",
+)
+internal const val DEFAULT_ATTACH_RETRIES = 2
+internal fun defaultAttachRetryDelay(attempt: Int, random: Double = Math.random()): Long {
+    val base = minOf(4_000.0, 500.0 * 2.0.pow(attempt.coerceAtLeast(0).coerceAtMost(30)))
+    return (base * (0.8 + random.coerceIn(0.0, 1.0) * 0.4)).roundToLong()
+}
 private const val ACK_BATCH_BYTES = 16 * 1024
 private const val ACK_DELAY_MS = 25L
 
@@ -65,6 +77,8 @@ class TerminalHandle(
     private val cwd: String?,
     cols: Int,
     rows: Int,
+    private val maxAttachRetries: Int = DEFAULT_ATTACH_RETRIES,
+    private val attachRetryDelay: (Int) -> Long = ::defaultAttachRetryDelay,
 ) : TerminalSink {
     private val lock = Any()
     private val mutableState = MutableStateFlow(TerminalState(TerminalStatus.Attaching, session))
@@ -74,12 +88,15 @@ class TerminalHandle(
     private var cols = cols
     private var rows = rows
     private var attached = false
+    private var hadAttached = false
     private var attaching = false
     /** The socket closed while an open was in flight: the answer, if it still arrives, names a terminal that is gone. */
     private var lostDuringAttach = false
     private var stopped = false
     /** The next output repaints the whole screen: tell the consumer before it. Set when a session is attached again. */
     private var resetBeforeOutput = false
+    private var retryAttempt = 0
+    private var retryJob: Job? = null
     private var unacked = 0L
     private var ackTimer: Job? = null
     private var watching: Job? = null
@@ -88,9 +105,38 @@ class TerminalHandle(
     fun start() {
         watching = scope.launch {
             client.state.collect { connection ->
-                if (connection.status == ConnectionStatus.Ready) attach() else connectionLost()
+                if (connection.status == ConnectionStatus.Ready) {
+                    val shouldAttach = synchronized(lock) {
+                        if (stopped || mutableState.value.status == TerminalStatus.Failed) false
+                        else {
+                            clearRetryLocked()
+                            retryAttempt = 0
+                            !attached && !attaching
+                        }
+                    }
+                    if (shouldAttach) launchAttach()
+                } else {
+                    connectionLost()
+                }
             }
         }
+    }
+
+    /** Try attaching again after a retryable failure. */
+    fun retry() {
+        val shouldAttach = synchronized(lock) {
+            if (stopped || attached || attaching) return
+            val current = mutableState.value
+            if (current.status != TerminalStatus.Failed || !current.retryable) return
+            clearRetryLocked()
+            retryAttempt = 0
+            mutableState.value = TerminalState(
+                status = if (hadAttached) TerminalStatus.Reconnecting else TerminalStatus.Attaching,
+                session = session,
+            )
+            client.state.value.status == ConnectionStatus.Ready
+        }
+        if (shouldAttach) launchAttach()
     }
 
     /** Type into the terminal. False when it is not attached (what was typed is not kept). */
@@ -139,6 +185,7 @@ class TerminalHandle(
             id = terminalId
             terminalId = null
             attached = false
+            clearRetryLocked()
             clearAck()
         }
         watching?.cancel()
@@ -165,6 +212,7 @@ class TerminalHandle(
             if (stopped) return
             attached = false
             terminalId = null
+            clearRetryLocked()
             clearAck()
             stopped = true
         }
@@ -179,14 +227,18 @@ class TerminalHandle(
 
     // --- internals -------------------------------------------------------------------------------------------------
 
+    private fun launchAttach() {
+        scope.launch { attach() }
+    }
+
     private suspend fun attach() {
         val request: TerminalOpenRequest
         val reattach: Boolean
         synchronized(lock) {
-            if (attaching || attached || stopped) return
+            if (attaching || attached || stopped || mutableState.value.status == TerminalStatus.Failed) return
             attaching = true
             lostDuringAttach = false
-            reattach = session != null && mutableState.value.status == TerminalStatus.Reconnecting
+            reattach = session != null && (hadAttached || mutableState.value.status == TerminalStatus.Reconnecting)
             request = TerminalOpenRequest(
                 session = session,
                 prefix = if (session == null) prefix else null,
@@ -206,7 +258,10 @@ class TerminalHandle(
                     terminalId = response.terminalId
                     session = response.session
                     attached = true
+                    hadAttached = true
                     unacked = 0
+                    retryAttempt = 0
+                    clearRetryLocked()
                     false
                 }
             }
@@ -226,23 +281,85 @@ class TerminalHandle(
             throw error
         } catch (error: Exception) {
             val code = (error as? ClientException)?.code
+            val message = error.message ?: error.toString()
             if (code != null && code in TERMINAL_FINAL_CODES) {
-                val gone = synchronized(lock) { (stopped).also { stopped = true } }
+                val gone = synchronized(lock) {
+                    clearRetryLocked()
+                    (stopped).also { stopped = true }
+                }
                 if (!gone) {
                     watching?.cancel()
                     client.releaseTerminal(this)
-                    mutableState.value = TerminalState(TerminalStatus.Failed, session = session, error = error.message, errorCode = code)
+                    mutableState.value = TerminalState(
+                        TerminalStatus.Failed, session = session, error = message, errorCode = code, retryable = false,
+                    )
+                }
+            } else if (code == "closed") {
+                synchronized(lock) {
+                    clearRetryLocked()
+                    retryAttempt = 0
+                }
+            } else {
+                var scheduleDelay: Long? = null
+                var nextState: TerminalState? = null
+                synchronized(lock) {
+                    if (!stopped && !lostDuringAttach && client.state.value.status == ConnectionStatus.Ready) {
+                        if (retryAttempt < maxAttachRetries) {
+                            scheduleDelay = attachRetryDelay(retryAttempt++)
+                            nextState = TerminalState(
+                                status = if (hadAttached) TerminalStatus.Reconnecting else TerminalStatus.Attaching,
+                                session = session,
+                                error = message,
+                                errorCode = code,
+                            )
+                        } else {
+                            nextState = TerminalState(
+                                status = TerminalStatus.Failed,
+                                session = session,
+                                error = message,
+                                errorCode = code,
+                                retryable = true,
+                            )
+                        }
+                    }
+                }
+                nextState?.let { mutableState.value = it }
+                scheduleDelay?.let { waitMs ->
+                    synchronized(lock) {
+                        if (!stopped && retryJob == null) {
+                            retryJob = scope.launch {
+                                delay(waitMs)
+                                synchronized(lock) { retryJob = null }
+                                if (client.state.value.status == ConnectionStatus.Ready) launchAttach()
+                            }
+                        }
+                    }
                 }
             }
-            // Anything else is a dropped connection or a timeout: the next ready connection tries again.
         } finally {
-            synchronized(lock) { attaching = false }
+            val retryNow = synchronized(lock) {
+                attaching = false
+                val lost = lostDuringAttach
+                lostDuringAttach = false
+                if (lost && !stopped && !attached && retryJob == null &&
+                    mutableState.value.status != TerminalStatus.Failed &&
+                    client.state.value.status == ConnectionStatus.Ready
+                ) {
+                    retryAttempt = 0
+                    true
+                } else false
+            }
+            if (retryNow) launchAttach()
         }
     }
 
     private fun connectionLost() {
+        var markReconnecting = false
         synchronized(lock) {
-            if (stopped || (!attached && !attaching)) return
+            val hadRetry = retryJob != null
+            clearRetryLocked()
+            retryAttempt = 0
+            if (stopped || (!attached && !attaching && !hadRetry)) return
             if (attaching) lostDuringAttach = true
             attached = false
             terminalId = null
@@ -250,8 +367,16 @@ class TerminalHandle(
             unacked = 0
             // What zellij draws after the next attach replaces the screen, whether or not this handle noticed in time.
             if (session != null) resetBeforeOutput = true
+            markReconnecting = mutableState.value.status != TerminalStatus.Failed
         }
-        mutableState.value = mutableState.value.copy(status = TerminalStatus.Reconnecting)
+        if (markReconnecting) {
+            mutableState.value = TerminalState(status = TerminalStatus.Reconnecting, session = session)
+        }
+    }
+
+    private fun clearRetryLocked() {
+        retryJob?.cancel()
+        retryJob = null
     }
 
     private fun flushAck() {

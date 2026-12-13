@@ -216,6 +216,8 @@ export class ConversationWatch {
 		}
 		if (state.status === "reconnecting" || state.status === "closed") {
 			this.#serverWatchId = undefined;
+			this.#clearRetry();
+			if (state.status === "closed") this.#retryAttempt = 0;
 			if (this.#status === "live") {
 				this.#status = "reconnecting";
 				this.#emit();
@@ -225,7 +227,9 @@ export class ConversationWatch {
 
 	async #attach(): Promise<void> {
 		if (this.#stopped || this.#attaching || this.#serverWatchId !== undefined) return;
+		if (this.#host.state().status === "closed") return;
 		this.#attaching = true;
+		let reattachWhenDone = false;
 		this.#status = this.#retryAttempt === 0 ? "connecting" : "reconnecting";
 		this.#emit();
 		const from = this.#resumeFrom();
@@ -253,7 +257,20 @@ export class ConversationWatch {
 			this.#serverWatchId = undefined;
 			this.#error = errorMessage(error);
 			if (isPermanent(error)) {
+				this.#clearRetry();
 				this.#status = "ended";
+				this.#emit();
+				return;
+			}
+			// A closed client must stay closed until an explicit connect() makes it ready again.
+			if ((error instanceof ClientError && error.code === "closed") || this.#host.state().status === "closed") {
+				this.#clearRetry();
+				this.#retryAttempt = 0;
+				if (this.#host.state().status === "ready") {
+					reattachWhenDone = true;
+					return;
+				}
+				this.#status = "reconnecting";
 				this.#emit();
 				return;
 			}
@@ -262,6 +279,15 @@ export class ConversationWatch {
 			this.#scheduleRetry();
 		} finally {
 			this.#attaching = false;
+			if (
+				reattachWhenDone &&
+				!this.#stopped &&
+				this.#serverWatchId === undefined &&
+				this.#status !== "ended" &&
+				this.#host.state().status === "ready"
+			) {
+				void this.#attach();
+			}
 		}
 	}
 
@@ -273,7 +299,7 @@ export class ConversationWatch {
 	}
 
 	#scheduleRetry(): void {
-		if (this.#stopped || this.#retryTimer !== undefined) return;
+		if (this.#stopped || this.#retryTimer !== undefined || this.#host.state().status === "closed") return;
 		const retry = this.#options.retry;
 		if (!canRetry(this.#retryAttempt, retry)) {
 			this.#status = "ended";
@@ -313,15 +339,22 @@ export class ConversationWatch {
 	}
 }
 
-/** Errors retrying cannot fix (a bad project ID, for example). */
+const PERMANENT_WATCH_CODES = new Set([
+	"unknown_project",
+	"unknown_worker",
+	"unknown_thread",
+	"bad_request",
+	"unsupported_protocol",
+	"unknown_model",
+	"unknown_provider",
+	"auth_required",
+	"auth_invalid",
+	"auth_expired",
+	"auth_revoked",
+	"permission_denied",
+]);
+
+/** Errors retrying cannot fix (a bad project/thread ID or an auth failure, for example). */
 function isPermanent(error: unknown): boolean {
-	if (!(error instanceof ClientError)) return false;
-	return (
-		error.code === "unknown_project" ||
-		error.code === "unknown_worker" ||
-		error.code === "bad_request" ||
-		error.code === "unsupported_protocol" ||
-		error.code === "unknown_model" ||
-		error.code === "unknown_provider"
-	);
+	return error instanceof ClientError && PERMANENT_WATCH_CODES.has(error.code);
 }

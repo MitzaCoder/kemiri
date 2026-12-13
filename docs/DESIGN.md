@@ -7383,7 +7383,13 @@ here and nothing depends on xterm.js.
   new tab, copy copies the selection (Ctrl-Shift-C / Cmd-C) and paste reaches the PTY as one input. On a phone a key
   bar sits above the soft keyboard: Esc, Tab, Ctrl (sticky), Alt (sticky), the arrows, `|`, `~`, `/`, `-`. When the
   socket drops the view says so and reattaches by itself with the same session names once the connection is back (the
-  client library does this: `openTerminal` returns a handle that reopens on `ready`).
+  client library does this: `openTerminal` returns a handle that reopens on `ready`). When `terminal.open` times out or
+  fails transiently while the socket stays `ready`, `TerminalSession` retries automatically with bounded exponential
+  backoff (default 2 retries, 500 ms base, 4 s cap) while showing a retrying status pill, and if retries are exhausted
+  transitions to `failed` with `retryable: true` so the view presents the error and a **Try again** button (`retry()`)
+  instead of spinning forever; final errors (`terminal_unavailable`, `terminal_limit`, `invalid_path`, `unknown_request`,
+  `bad_request`, `permission_denied`, `auth_required`, `auth_invalid`, `auth_revoked`) fail immediately with
+  `retryable: false`.
   Browser WebSockets expose no ping API, and silent transport loss need not deliver a close event. The shared
   TypeScript client therefore checks a correlated, read-only `server.status` round trip every 30 seconds with a
   10-second deadline (`heartbeat` options shorten these in tests). Even an unsupported-request response proves the
@@ -7451,7 +7457,9 @@ the Termux app itself is GPLv3, and these two libraries are its stated exception
   client's connection, which now carries a `generation` that changes with every socket that became ready, and to the socket
   drop itself, so a drop that is over before the state flow is read is still noticed), acks what the emulator has *consumed*,
   chunks input at 64 KiB, and reports `attaching / attached / reconnecting / ended / failed / detached` with the same final
-  error codes as the web. One difference from the web library: the reset before a repaint travels *in order with the
+  error codes, bounded ready-socket attach retries, and `retryable` `failed` state with `retry()` / **Try again** as the
+  web (running `attach()` outside `client.state.collect` so connection drops during an in-flight open are observed
+  immediately). One difference from the web library: the reset before a repaint travels *in order with the
   output* (the handle tells its consumer "reset" ahead of the first output after a reattach), because output can reach the
   reader thread before the open call returns.
 - **Tabs** live in a `TerminalDeck` per backend session (like the project board), not in the screen. The activity is
@@ -9832,7 +9840,6 @@ answer immediately with stored state and stream updates as recovery lands:
   between `MemoryScopeStore.#queue` and pi-durable's session commit line, `MemoryScopeStore` dispatches
   `onCommit` callbacks after releasing its scope queue and `WorkerService` reads `worker-brief` before
   entering durable commits.
-
 ### Android socket buffering and reconnect re-attachment
 
 - **Bounded non-blocking socket reader (`data/HarnessClient.kt`)**: `incoming` is a bounded channel
@@ -9856,3 +9863,14 @@ answer immediately with stored state and stream updates as recovery lands:
   `Ready` arrives with a new generation. `ProjectAppsFeed`, `ServerStatusStore`, `NotificationCenter`,
   `RefLinks`, `BackendSession`, and settings/chat/artifact `LaunchedEffect` readers key on `connection.generation`
   alongside readiness so every watch, presence registration, and live feed re-syncs after any reconnect.
+
+### Closed client and watch lifecycle
+
+In `packages/client`, closing a `HarnessClient` (via `close()`, a fatal handshake/auth rejection, or exhausted reconnect
+attempts) puts the client into `closed`, and `request()`, `whenReady()`, and `openTerminal()` never silently call
+`connect()` to reopen a closed client — they reject with `ClientError("closed")` (or stay idle) until the caller
+explicitly calls `connect()`. `ConversationWatch` cancels any pending retry timer and pauses without retrying when the
+client enters `closed` (still reattaching if the caller later explicitly calls `connect()`), and treats `unknown_project`,
+`unknown_worker`, `unknown_thread`, `bad_request`, `unsupported_protocol`, `unknown_model`, `unknown_provider`,
+`auth_required`, `auth_invalid`, `auth_expired`, `auth_revoked`, and `permission_denied` as permanent errors that move
+the watch to `ended` and stop retrying.

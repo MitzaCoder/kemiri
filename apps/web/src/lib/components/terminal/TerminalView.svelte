@@ -261,6 +261,11 @@
 		term?.focus();
 	}
 
+	function retry(): void {
+		handle?.retry();
+		term?.focus();
+	}
+
 	const reconnecting = $derived(sessionState.status === 'reconnecting');
 	const opening = $derived(sessionState.status === 'attaching');
 	const finished = $derived(sessionState.status === 'ended' || sessionState.status === 'failed');
@@ -277,8 +282,8 @@
 
 	{#if opening}
 		<div class="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center">
-			<span class="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs text-muted-foreground shadow-sm">
-				<Spinner class="size-3" /> Opening a terminal…
+			<span class="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs text-muted-foreground shadow-sm" role="status">
+				<Spinner class="size-3" /> {sessionState.error ? 'Retrying terminal…' : 'Opening a terminal…'}
 			</span>
 		</div>
 	{:else if reconnecting}
@@ -297,6 +302,8 @@
 				<div class="flex flex-wrap gap-2">
 					{#if sessionState.status === 'ended'}
 						<Button size="sm" onclick={onrestart}>Start a new session</Button>
+					{:else if sessionState.retryable}
+						<Button size="sm" onclick={retry}>Try again</Button>
 					{/if}
 					<Button size="sm" variant="outline" onclick={onclose}>Close tab</Button>
 				</div>

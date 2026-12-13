@@ -605,7 +605,9 @@ export class HarnessClient {
 	/** Wait until the handshake has completed, or reject on timeout or a closed client. */
 	whenReady(timeoutMs = this.#requestTimeoutMs): Promise<void> {
 		if (this.#state.status === "ready") return Promise.resolve();
-		if (this.#fatal) return Promise.reject(new ClientError("closed", this.#state.error ?? "Connection closed"));
+		if (this.#closedByUser || this.#fatal || this.#state.status === "closed") {
+			return Promise.reject(new ClientError("closed", this.#state.error ?? "Connection closed"));
+		}
 		this.connect();
 		return new Promise((resolve, reject) => {
 			const finish = (): void => {
@@ -700,7 +702,9 @@ export class HarnessClient {
 
 	/** Send one request (an ID is added when absent) and return its response, errors included. */
 	async request<T extends Response = Response>(message: ClientRequest, timeoutMs = this.#requestTimeoutMs): Promise<T | ErrorResponse> {
-		if (this.#fatal) throw new ClientError("closed", this.#state.error ?? "Connection closed");
+		if (this.#closedByUser || this.#fatal || this.#state.status === "closed") {
+			throw new ClientError("closed", this.#state.error ?? "Connection closed");
+		}
 		this.connect();
 		await this.whenReady(timeoutMs);
 		const socket = this.#socket;
@@ -1908,7 +1912,7 @@ export class HarnessClient {
 			subscribe: (listener) => {
 				const unsubscribe = this.subscribe((state) => listener(state.status === "ready"));
 				if (this.#state.status === "ready") listener(true);
-				else this.connect();
+				else if (this.#state.status === "idle") this.connect();
 				return unsubscribe;
 			},
 			open: async (terminal, request) => {

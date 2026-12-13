@@ -93,15 +93,20 @@ fun TerminalPane(
             input.selecting = current.isSelectingText
         }
         if (current != null) LaunchedEffect(current) { current.requestFocus() }
-        Overlays(state, onClose, onRestart)
+        Overlays(state, onClose, onRestart, onRetry = { session.retry() })
     }
 }
 
 @Composable
-private fun BoxScope.Overlays(state: io.github.mitzacoder.kemiri.data.TerminalState, onClose: () -> Unit, onRestart: () -> Unit) {
+private fun BoxScope.Overlays(
+    state: io.github.mitzacoder.kemiri.data.TerminalState,
+    onClose: () -> Unit,
+    onRestart: () -> Unit,
+    onRetry: () -> Unit,
+) {
     val colors = Jarvis.colors
     when (state.status) {
-        TerminalStatus.Attaching -> Pill("Opening a terminal…", colors.fgMuted, Modifier.align(Alignment.TopCenter))
+        TerminalStatus.Attaching -> Pill(if (state.error != null) "Retrying terminal…" else "Opening a terminal…", colors.fgMuted, Modifier.align(Alignment.TopCenter))
         TerminalStatus.Reconnecting -> Pill("Connection lost. Reattaching to the session…", colors.warning, Modifier.align(Alignment.TopCenter), live = true)
         TerminalStatus.Ended, TerminalStatus.Failed -> Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.background.copy(alpha = .7f)), contentAlignment = Alignment.Center) {
             Surface(
@@ -112,6 +117,7 @@ private fun BoxScope.Overlays(state: io.github.mitzacoder.kemiri.data.TerminalSt
                     Text(endedText(state), style = MaterialTheme.typography.bodyMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (state.status == TerminalStatus.Ended) Button(onClick = onRestart) { Text("Start a new session") }
+                        else if (state.status == TerminalStatus.Failed && state.retryable) Button(onClick = onRetry) { Text("Try again") }
                         OutlinedButton(onClick = onClose) { Text("Close tab") }
                     }
                 }

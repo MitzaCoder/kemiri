@@ -26,6 +26,7 @@ class TerminalHandleTest {
         val frames = CopyOnWriteArrayList<ByteArray>()
         val sockets = CopyOnWriteArrayList<WebSocket>()
         var openError: String? = null
+        var ignoreOpens = 0
         private var nextTerminal = 7L
 
         fun listener() = object : WebSocketListener() {
@@ -38,6 +39,7 @@ class TerminalHandleTest {
                 when (request.getValue("type").jsonPrimitive.content) {
                     "hello" -> webSocket.send("""{"type":"hello","id":"$id","protocolVersion":1,"server":{"name":"stub","version":"1"},"features":["terminal"]}""")
                     "terminal.open" -> {
+                        if (ignoreOpens > 0) { ignoreOpens--; return }
                         val error = openError
                         if (error != null) { webSocket.send("""{"type":"error","id":"$id","error":{"code":"$error","message":"zellij is not installed on this backend"}}"""); return }
                         val session = request["session"]?.jsonPrimitive?.content ?: "demo-1"
@@ -60,12 +62,12 @@ class TerminalHandleTest {
 
     private suspend fun waitFor(condition: () -> Boolean) = within { while (!condition()) delay(10) }
 
-    private inline fun withBackend(stub: Stub, sockets: Int = 1, block: (HarnessClient, CoroutineScope) -> Unit) {
+    private inline fun withBackend(stub: Stub, sockets: Int = 1, requestTimeoutMs: Long = 30_000, block: (HarnessClient, CoroutineScope) -> Unit) {
         val server = MockWebServer()
         repeat(sockets) { server.enqueue(MockResponse.Builder().webSocketUpgrade(stub.listener()).build()) }
         server.start()
         val http = OkHttpClient()
-        val client = HarnessClient(BackendConfig("test", server.url("/").toString().trimEnd('/')), http)
+        val client = HarnessClient(BackendConfig("test", server.url("/").toString().trimEnd('/')), http, requestTimeoutMs = requestTimeoutMs)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             client.connect()
@@ -169,6 +171,54 @@ class TerminalHandleTest {
                 val failed = within { handle.state.first { it.status == TerminalStatus.Failed } }
                 assertEquals("terminal_unavailable", failed.errorCode)
                 assertEquals("zellij is not installed on this backend", failed.error)
+                assertFalse(failed.retryable)
+                handle.retry()
+                delay(50)
+                assertEquals(1, stub.requests.count { it["type"]?.jsonPrimitive?.content == "terminal.open" })
+            }
+        }
+    }
+
+    @Test fun aTimedOutOpenRetriesAutomaticallyWhileTheSocketStaysReady() = runBlocking {
+        val stub = Stub().apply { ignoreOpens = 1 }
+        withBackend(stub, requestTimeoutMs = 120) { client, scope ->
+            runBlocking {
+                val collected = Collected()
+                val handle = TerminalHandle(
+                    client, scope, collected, session = null, prefix = "term", cwd = null, cols = 80, rows = 24,
+                    maxAttachRetries = 2, attachRetryDelay = { 10L },
+                )
+                handle.start()
+                within { handle.state.first { it.status == TerminalStatus.Attached } }
+                assertEquals(2, stub.requests.count { it["type"]?.jsonPrimitive?.content == "terminal.open" })
+                assertEquals(1, stub.sockets.size)
+                assertNull(handle.state.value.error)
+                handle.detach()
+            }
+        }
+    }
+
+    @Test fun repeatedOpenTimeoutsFailAsRetryableAndRetryRecovers() = runBlocking {
+        val stub = Stub().apply { ignoreOpens = 3 }
+        withBackend(stub, requestTimeoutMs = 80) { client, scope ->
+            runBlocking {
+                val handle = TerminalHandle(
+                    client, scope, Collected(), session = null, prefix = "term", cwd = null, cols = 80, rows = 24,
+                    maxAttachRetries = 2, attachRetryDelay = { 10L },
+                )
+                handle.start()
+                val failed = within { handle.state.first { it.status == TerminalStatus.Failed } }
+                assertTrue(failed.retryable)
+                assertEquals("timeout", failed.errorCode)
+                assertEquals(3, stub.requests.count { it["type"]?.jsonPrimitive?.content == "terminal.open" })
+                delay(80)
+                assertEquals(3, stub.requests.count { it["type"]?.jsonPrimitive?.content == "terminal.open" })
+                handle.retry()
+                within { handle.state.first { it.status == TerminalStatus.Attached } }
+                assertEquals(4, stub.requests.count { it["type"]?.jsonPrimitive?.content == "terminal.open" })
+                assertFalse(handle.state.value.retryable)
+                assertNull(handle.state.value.error)
+                handle.detach()
             }
         }
     }

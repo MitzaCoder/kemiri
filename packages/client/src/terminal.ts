@@ -13,7 +13,8 @@ import {
 	type TerminalClosedEvent,
 	type TerminalOpenResponse,
 } from "@kemiri/protocol";
-import { ClientError } from "./errors.ts";
+import { backoffDelay, canRetry, type BackoffOptions } from "./backoff.ts";
+import { ClientError, errorMessage } from "./errors.ts";
 
 export type TerminalStatus =
 	/** The first attach is under way. */
@@ -23,7 +24,7 @@ export type TerminalStatus =
 	| "reconnecting"
 	/** The session ended: the shell exited, it was detached from inside, or it was killed. */
 	| "ended"
-	/** It cannot be attached (no zellij, a limit, a bad folder); `error` says why. */
+	/** It cannot be attached (no zellij, a limit, a bad folder, or repeated attach failures); `error` says why. */
 	| "failed"
 	/** Closed by this client; the session keeps running on the backend. */
 	| "detached";
@@ -36,6 +37,8 @@ export type TerminalState = {
 	created?: boolean;
 	error?: string;
 	errorCode?: string;
+	/** True when `status` is `failed` after a transient attach failure and `retry()` can try again. */
+	retryable?: boolean;
 	/** Why it ended, when status is `ended`. */
 	endedReason?: TerminalClosedEvent["reason"];
 	exitCode?: number;
@@ -51,6 +54,8 @@ export type TerminalOpenOptions = {
 	rows: number;
 	/** Ack output as soon as the listeners returned. Set false to call `processed` after rendering. Default true. */
 	autoAcknowledge?: boolean;
+	/** Backoff for retrying a failed `terminal.open` while the socket stays ready. Default: up to 2 retries. */
+	retry?: BackoffOptions;
 };
 
 /** What a terminal needs from the client that owns it. */
@@ -69,7 +74,24 @@ export type TerminalHostApi = {
 };
 
 /** Errors that will not get better by trying again when the socket comes back. */
-const FINAL_CODES = new Set(["terminal_unavailable", "terminal_limit", "invalid_path", "unknown_request", "bad_request"]);
+const FINAL_CODES = new Set([
+	"terminal_unavailable",
+	"terminal_limit",
+	"invalid_path",
+	"unknown_request",
+	"bad_request",
+	"permission_denied",
+	"auth_required",
+	"auth_invalid",
+	"auth_revoked",
+]);
+const DEFAULT_ATTACH_RETRY: BackoffOptions = {
+	initialDelayMs: 500,
+	maxDelayMs: 4_000,
+	factor: 2,
+	jitter: 0.2,
+	maxAttempts: 2,
+};
 const ACK_BATCH_BYTES = 16 * 1024;
 const ACK_DELAY_MS = 25;
 
@@ -86,8 +108,12 @@ export class TerminalSession {
 	#rows: number;
 	#session: string | undefined;
 	#attached = false;
+	#hadAttached = false;
 	#attaching = false;
+	#lostDuringAttach = false;
 	#unsubscribe: (() => void) | undefined;
+	#retryAttempt = 0;
+	#retryTimer: ReturnType<typeof setTimeout> | undefined;
 	#unacked = 0;
 	#ackTimer: ReturnType<typeof setTimeout> | undefined;
 	#stopped = false;
@@ -105,9 +131,28 @@ export class TerminalSession {
 	start(): void {
 		this.#unsubscribe = this.#host.subscribe((ready) => {
 			if (this.#stopped) return;
-			if (ready) void this.#attach();
-			else this.#connectionLost();
+			if (ready) {
+				if (this.#state.status === "failed") return;
+				this.#clearRetry();
+				this.#retryAttempt = 0;
+				void this.#attach();
+			} else {
+				this.#connectionLost();
+			}
 		});
+	}
+
+	/** Try attaching again after a retryable failure. */
+	retry(): void {
+		if (this.#stopped || this.#attached || this.#attaching) return;
+		if (this.#state.status !== "failed" || !this.#state.retryable) return;
+		this.#clearRetry();
+		this.#retryAttempt = 0;
+		this.#set({
+			status: this.#hadAttached ? "reconnecting" : "attaching",
+			...(this.#session === undefined ? {} : { session: this.#session }),
+		});
+		if (this.#host.isReady()) void this.#attach();
 	}
 
 	get state(): TerminalState {
@@ -175,6 +220,7 @@ export class TerminalSession {
 	async detach(): Promise<void> {
 		if (this.#stopped) return;
 		this.#stopped = true;
+		this.#clearRetry();
 		this.#unsubscribe?.();
 		this.#clearAck();
 		const id = this.#terminalId;
@@ -210,6 +256,7 @@ export class TerminalSession {
 		if (this.#stopped) return;
 		this.#attached = false;
 		this.#terminalId = undefined;
+		this.#clearRetry();
 		this.#clearAck();
 		this.#stopped = true;
 		this.#unsubscribe?.();
@@ -226,9 +273,10 @@ export class TerminalSession {
 	// --- internals ----------------------------------------------------------------------------------------------
 
 	async #attach(): Promise<void> {
-		if (this.#attaching || this.#attached || this.#stopped) return;
+		if (this.#attaching || this.#attached || this.#stopped || this.#state.status === "failed") return;
 		this.#attaching = true;
-		const reattach = this.#session !== undefined && this.#state.status === "reconnecting";
+		this.#lostDuringAttach = false;
+		const reattach = this.#session !== undefined && (this.#hadAttached || this.#state.status === "reconnecting");
 		try {
 			const response = await this.#host.open(this, {
 				...(this.#session === undefined ? {} : { session: this.#session }),
@@ -242,10 +290,16 @@ export class TerminalSession {
 				void this.#host.close(response.terminalId).catch(() => undefined);
 				return;
 			}
+			if (this.#lostDuringAttach) {
+				throw new ClientError("disconnected", "Connection lost while attaching");
+			}
 			this.#terminalId = response.terminalId;
 			this.#session = response.session;
 			this.#attached = true;
+			this.#hadAttached = true;
 			this.#unacked = 0;
+			this.#retryAttempt = 0;
+			this.#clearRetry();
 			if (reattach) this.#reset();
 			this.#set({ status: "attached", session: response.session, created: response.created });
 			// The size may have changed while it was away.
@@ -255,25 +309,83 @@ export class TerminalSession {
 		} catch (error) {
 			if (this.#stopped) return;
 			const code = error instanceof ClientError ? error.code : undefined;
+			const message = errorMessage(error);
 			if (code !== undefined && FINAL_CODES.has(code)) {
 				this.#stopped = true;
+				this.#clearRetry();
 				this.#unsubscribe?.();
 				this.#host.release(this, undefined);
-				this.#set({ status: "failed", ...(this.#session === undefined ? {} : { session: this.#session }), error: error instanceof Error ? error.message : String(error), errorCode: code });
+				this.#set({
+					status: "failed",
+					...(this.#session === undefined ? {} : { session: this.#session }),
+					error: message,
+					errorCode: code,
+					retryable: false,
+				});
+			} else if (code === "closed") {
+				this.#clearRetry();
+				this.#retryAttempt = 0;
+			} else if (!this.#lostDuringAttach && this.#host.isReady()) {
+				// The socket stayed ready, so no new `ready` event will arrive. Retry with bounded backoff, then fail retryably.
+				const retry = { ...DEFAULT_ATTACH_RETRY, ...this.#options.retry };
+				if (canRetry(this.#retryAttempt, retry)) {
+					const delay = backoffDelay(this.#retryAttempt, retry);
+					this.#retryAttempt += 1;
+					this.#set({
+						status: this.#hadAttached ? "reconnecting" : "attaching",
+						...(this.#session === undefined ? {} : { session: this.#session }),
+						error: message,
+						...(code === undefined ? {} : { errorCode: code }),
+					});
+					this.#retryTimer = setTimeout(() => {
+						this.#retryTimer = undefined;
+						if (!this.#stopped && this.#host.isReady()) void this.#attach();
+					}, delay);
+				} else {
+					this.#set({
+						status: "failed",
+						...(this.#session === undefined ? {} : { session: this.#session }),
+						error: message,
+						...(code === undefined ? {} : { errorCode: code }),
+						retryable: true,
+					});
+				}
 			}
-			// Anything else is a dropped connection or a timeout: the next `ready` tries again.
 		} finally {
+			const lost = this.#lostDuringAttach;
 			this.#attaching = false;
+			this.#lostDuringAttach = false;
+			if (
+				lost &&
+				!this.#stopped &&
+				!this.#attached &&
+				this.#retryTimer === undefined &&
+				this.#host.isReady()
+			) {
+				this.#retryAttempt = 0;
+				void this.#attach();
+			}
 		}
 	}
 
 	#connectionLost(): void {
-		if (!this.#attached && !this.#attaching) return;
+		const hadRetry = this.#retryTimer !== undefined;
+		this.#clearRetry();
+		this.#retryAttempt = 0;
+		if (!this.#attached && !this.#attaching && !hadRetry) return;
+		if (this.#attaching) this.#lostDuringAttach = true;
 		this.#attached = false;
 		this.#terminalId = undefined;
 		this.#clearAck();
 		this.#unacked = 0;
-		this.#set({ ...this.#state, status: "reconnecting" });
+		if (this.#state.status !== "failed") {
+			this.#set({ ...(this.#session === undefined ? {} : { session: this.#session }), status: "reconnecting" });
+		}
+	}
+
+	#clearRetry(): void {
+		if (this.#retryTimer !== undefined) clearTimeout(this.#retryTimer);
+		this.#retryTimer = undefined;
 	}
 
 	#reset(): void {

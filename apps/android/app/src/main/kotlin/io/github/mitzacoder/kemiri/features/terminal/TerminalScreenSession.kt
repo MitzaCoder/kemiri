@@ -101,6 +101,11 @@ class TerminalScreenSession(
         view?.invalidate()
     }
 
+    /** Try attaching again after a retryable failure. */
+    fun retry() {
+        if (!closed) handle.retry()
+    }
+
     /** Stop everything: detach from the backend (the session keeps running there) and drop the queue. */
     fun close() {
         closed = true
