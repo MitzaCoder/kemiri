@@ -65,7 +65,7 @@ fun groupParts(parts: List<ChatPart>): List<ChatRow> {
             while(i < parts.size) {
                 val next = parts[i]
                 if(next.kind == "tool" && next.name in coding) group += parts[i++]
-                else if(next.kind == "thinking" && parts.drop(i).firstOrNull { it.kind != "thinking" }?.let { it.kind == "tool" && it.name in coding } == true) group += parts[i++]
+                else if(next.kind == "thinking" && nextNonThinking(parts, i)?.let { it.kind == "tool" && it.name in coding } == true) group += parts[i++]
                 else break
             }
         } else if(first.kind == "tool" && first.name !in standaloneTools) {
@@ -75,6 +75,28 @@ fun groupParts(parts: List<ChatPart>): List<ChatRow> {
         rows += ChatRow(first.key,group)
     }
     return rows
+}
+
+private fun nextNonThinking(parts: List<ChatPart>, start: Int): ChatPart? {
+    var k = start
+    while (k < parts.size && parts[k].kind == "thinking") k++
+    return parts.getOrNull(k)
+}
+
+/**
+ * Code anchors from the most recent preceding-or-current user message for every row, in one O(N) pass.
+ * Keeps visible transcript rows O(1) per frame instead of rescanning `rows.take(index + 1)` and `entries`.
+ */
+internal fun replyCodeAnchors(rows: List<ChatRow>): List<List<CodeContextAnchor>> {
+    if (rows.isEmpty()) return emptyList()
+    var current: List<CodeContextAnchor> = emptyList()
+    return ArrayList<List<CodeContextAnchor>>(rows.size).apply {
+        for (row in rows) {
+            val user = row.parts.firstOrNull { it.kind == "user" }
+            if (user != null) current = user.codeAnchors
+            add(current)
+        }
+    }
 }
 
 /** Pure projection over retained history. Results and live slots enrich a single stable call identity. */

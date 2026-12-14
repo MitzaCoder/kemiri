@@ -1,7 +1,7 @@
 package io.github.mitzacoder.kemiri.features.chat
 
 import android.os.Build
-import android.util.Base64
+import java.util.Base64
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
@@ -16,7 +16,9 @@ import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -114,7 +116,7 @@ internal class ChatDraftState {
      * are one image.
      */
     suspend fun attach(cache: DraftCache, bytes: ByteArray, mimeType: String, name: String?): String? {
-        val id = sha256Hex(bytes)
+        val id = withContext(Dispatchers.Default) { sha256Hex(bytes) }
         if (images.any { it.ref.id == id }) return null
         messageLimitError(images.size, images.sumOf { it.ref.size.toInt() }, bytes.size, name)?.let { return it }
         cache.writeImage(id, bytes)
@@ -131,7 +133,7 @@ internal class ChatDraftState {
 internal fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
 internal fun imageBlock(mimeType: String, bytes: ByteArray): JsonObject =
-    buildJsonObject { put("type", "image"); put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)); put("mimeType", mimeType) }
+    buildJsonObject { put("type", "image"); put("data", Base64.getEncoder().encodeToString(bytes)); put("mimeType", mimeType) }
 
 /** One chat's line to the backend's draft store. */
 private class DraftChannel(
@@ -154,7 +156,10 @@ private class DraftChannel(
                 if (ref.id in uploaded) continue
                 // Bytes this device does not have came from the backend, which has them.
                 val bytes = cache.readImage(ref.id)
-                if (bytes != null) client.request(DraftsAttachmentPutRequest(projectId = projectId, mimeType = ref.mimeType, data = Base64.encodeToString(bytes, Base64.NO_WRAP), name = ref.name))
+                if (bytes != null) {
+                    val encoded = withContext(Dispatchers.Default) { Base64.getEncoder().encodeToString(bytes) }
+                    client.request(DraftsAttachmentPutRequest(projectId = projectId, mimeType = ref.mimeType, data = encoded, name = ref.name))
+                }
                 uploaded += ref.id
             }
             val response = client.request(
@@ -259,7 +264,8 @@ private suspend fun loadImages(state: ChatDraftState, cache: DraftCache, client:
         val ref = image.ref
         try {
             val bytes = cache.readImage(ref.id) ?: runCatching {
-                Base64.decode(client.request(DraftsAttachmentGetRequest(projectId = projectId, attachmentId = ref.id)).data, Base64.DEFAULT)
+                val encoded = client.request(DraftsAttachmentGetRequest(projectId = projectId, attachmentId = ref.id)).data
+                withContext(Dispatchers.Default) { Base64.getMimeDecoder().decode(encoded) }
             }.getOrNull()?.also { cache.writeImage(ref.id, it) }
             if (bytes != null) state.gotImage(ref.id, bytes)
         } catch (e: CancellationException) { throw e }

@@ -10020,3 +10020,40 @@ client leaves `Ready`.
   `archived` in memory and discarding stale in-flight archived reads if `showArchived` is turned off. `drafts.ts` guards
   `storage.getItem` in `try/catch` (matching `setItem`) and reads storage once per `saveDraft`.
 
+### Android streaming, artifact, auth, and composer efficiency
+
+- **Incremental watch view decoding and sorted entry merge (`apps/android/.../data/ConversationWatch.kt`)**: When a
+  live `conversation.view` Chord delta modifies only `docs` (the normal token-streaming path), `applyChord` preserves
+  object identity for untouched top-level fields (`entries`, `conversation`, `keepWarm`, `before`, `queued`).
+  `ConversationWatch` reuses the prior `ConversationView` fields and retained `entries` list by reference instead of
+  re-decoding all window entries and re-sorting the entire retained history on every frame. When `entries` does change
+  (tail append, `loadEarlier` prepend, or overlapping window update), `mergeEntries` performs a binary-search +
+  two-pointer sorted merge without hash-map churn or re-sorting sorted wire slices, and returns the existing list
+  unchanged when no entry changed.
+- **Linear per-row code-anchor lookup (`apps/android/.../features/chat/Transcript.kt`, `ChatScreen.kt`,
+  `CoordinatorChatState.kt`)**: `replyCodeAnchors(rows)` precomputes the nearest preceding-or-current user row's
+  already-decoded `codeAnchors` in a single `O(N)` pass remembered on `rows`, replacing the per-visible-item
+  `rows.take(index + 1)` allocation, `state.entries.firstOrNull` scan, and repeated `codeChipsFromEntry` decoding.
+  `groupParts` scans ahead by index instead of allocating `parts.drop(i)` slices for thinking runs, and
+  `rememberCoordinatorChat` keys transcript projection on `entries`, `docs["pi.live"]`, and `keepWarm` rather than the
+  whole `ConversationView`.
+- **Single-download text/HTML artifact session (`apps/android/.../features/chat/ArtifactViewerSession.kt`,
+  `ArtifactScreen.kt`)**: Text and HTML artifacts (up to 20 MiB) are fetched once per immutable content identity
+  (`artifactVersionAddress`, `size`, `createdAt`, `mimeType`) and do not run a periodic signed-URL renewal loop once
+  loaded. Foreground lifecycle checks fire only on `ON_STOP` → `ON_START` transitions (ignoring the initial observer
+  callback), refresh metadata without clearing loaded text, and re-download only when the viewed version's identity
+  changes or the user explicitly retries; if metadata omits the artifact, a lightweight `artifacts.url` probe detects
+  deletion without re-downloading bytes. Streamed media (`video`, `audio`, `image`) keep periodic signed-URL renewal
+  and reuse an unexpired signed URL across foreground returns.
+- **Non-blocking device-auth approval polling (`apps/android/.../data/DeviceAuth.kt`)**: `prepare()` and `redeem()`
+  hold `mutex` only around durable state reads/writes and token rotation/refresh, releasing it across `/auth/status`,
+  `/auth/pairings/redeem`, `/auth/bootstrap/redeem`, `/auth/claims/poll` delays, and `/auth/claims/ack`. Concurrent
+  `refresh()` and `signedOut()` calls complete immediately while approval polling is waiting; `signOutGeneration` and
+  pending-claim checks prevent late approval replies from overwriting a sign-out or newer pairing, and concurrent
+  `prepare()` joins an already-active `redeem()` for the same claim instead of issuing duplicate redeem requests.
+- **Off-main-thread composer image digest and send encoding (`apps/android/.../features/chat/PendingAdmission.kt`,
+  `ChatDraft.kt`, `ChatScreen.kt`)**: When a failed send is pending retry, `ChatScreen` computes
+  `PendingAdmission.digestOfDraftImages(images)` once on `Dispatchers.Default` keyed only on `(pending != null, images)`
+  and evaluates `canRetryWithDigest` on draft keystrokes with zero Base64 encoding or SHA-256 hashing on the main
+  thread. `onSend` Base64-encodes image blocks and builds the admission payload on `Dispatchers.Default`, and draft
+  attachment hashing/sync Base64 encoding/decoding also run on `Dispatchers.Default`.

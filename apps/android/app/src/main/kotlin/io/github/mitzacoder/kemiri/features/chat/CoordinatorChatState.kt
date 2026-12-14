@@ -76,8 +76,10 @@ internal fun rememberCoordinatorChat(
         val scroll = remember(watch) { TranscriptScrollState() }
         val chat = remember(watch, draft) { CoordinatorChatState(watch, watchState, list, scroll, draft, scope, admission, route.screenStateKey()) }
         val state = watchState.value
-        val rows = remember(state.entries, state.view, messages, memoryNotes) {
-            transcript(state.entries, state.view?.docs?.get("pi.live"), state.view?.keepWarm.orEmpty(), messages, memoryNotes && retained.workerId == null)
+        val liveDoc = state.view?.docs?.get("pi.live")
+        val keepWarm = state.view?.keepWarm
+        val rows = remember(state.entries, liveDoc, keepWarm, messages, memoryNotes) {
+            transcript(state.entries, liveDoc, keepWarm.orEmpty(), messages, memoryNotes && retained.workerId == null)
         }
         if (retained == target) selected = chat to rows
     }

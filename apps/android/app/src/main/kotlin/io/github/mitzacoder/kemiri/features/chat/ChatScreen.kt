@@ -153,7 +153,25 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val files = remember(savedFiles) { runCatching { wireJson.decodeFromString(kotlinx.serialization.builtins.ListSerializer(ChatFile.serializer()), savedFiles) }.getOrDefault(emptyList()) }
     fun setFiles(next: List<ChatFile>) { savedFiles = wireJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(ChatFile.serializer()), next) }
     val fileIds = files.map { it.id }
-    val retryMatches = remember(pendingSaved,pending,draft,images,admissionScope,taskId,quotes,fileIds,codeAnchors) { pendingSaved == null || pending?.canRetry(admissionScope,draft,chatDraft.imageBlocks(),taskId,quotes,fileIds,codeAnchors) == true }
+    val retryImageDigestState by produceState<Pair<List<DraftImage>, String?>?>(
+        initialValue = if (pending == null || images.isEmpty()) images to null else null,
+        key1 = pending != null,
+        key2 = images,
+    ) {
+        value = if (pending == null || images.isEmpty()) images to null
+        else {
+            val digest = withContext(Dispatchers.Default) { PendingAdmission.digestOfDraftImages(images) }
+            images to digest
+        }
+    }
+    val retryMatches = remember(pendingSaved, pending, draft, images, retryImageDigestState, admissionScope, taskId, quotes, fileIds, codeAnchors) {
+        if (pendingSaved == null) true
+        else {
+            val resolved = retryImageDigestState
+            resolved != null && resolved.first === images &&
+                pending?.canRetryWithDigest(admissionScope, draft, resolved.second, taskId, quotes, fileIds, codeAnchors) == true
+        }
+    }
     var workerDefaults by remember(context.route) { mutableStateOf(WorkerDefaults(null,null)) }
     // Pictures come from the attach button's picker, a paste (long press or keyboard) and the keyboard's own images.
     val intake = rememberImageIntake { files ->
@@ -199,7 +217,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     }
     val pushPresence = notificationCenter?.presence?.collectAsStateWithLifecycle()?.value
     val coordinatorId = context.route.threadId ?: MAIN_THREAD_ID
-    val readThrough = state.entries.lastOrNull { it.kind == "pi.assistant" }?.id
+    val readThrough = remember(state.entries) { state.entries.lastOrNull { it.kind == "pi.assistant" }?.id }
     val readingChat = pushPresence?.let { it.visible && it.backendKey == context.backend.config.key && it.projectId == projectId &&
         (if (code != null) chatVisible && !imeTargetVisible else it.coordinatorId == coordinatorId && it.taskId == null) } == true && context.route.workerId == null
     LaunchedEffect(readThrough, readingChat, connection.generation, connection.status) {
@@ -225,6 +243,8 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val realRows = remember(rows) { rows.filter { it.parts.firstOrNull()?.kind != "cacheWarm" } }
     val titlesBefore = remember(rows,workers) { workerTitlesBeforeSend(rows,workers) }
     val lineRows = remember(rows) { rows.map(::isTaskLineRow) }
+    val rowAnchors = remember(rows) { replyCodeAnchors(rows) }
+    val rowKeys = remember(rows) { rows.map { it.key } }
     val taskLinks = LocalTaskLinks.current
     val board = context.board
     val initialQuestions = remember(board) { board.view.value.questions }
@@ -243,8 +263,8 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val working = isWorking(state.view?.docs?.get("pi.live"),worker = context.route.workerId != null)
     val wideReplies = showsTurnOrbs()
     val orbs = if(wideReplies) remember(rows) { turnOrbs(rows) } else null
-    val lastAvatar = orbs?.indexOfLast { it?.first == true } ?: -1
-    val hasLiveAgentReply = rows.any { it.turn?.streaming == true } || state.view?.docs?.get("pi.live").obj()?.get("tools").objects().isNotEmpty()
+    val lastAvatar = remember(orbs) { orbs?.indexOfLast { it?.first == true } ?: -1 }
+    val hasLiveAgentReply = remember(rows) { rows.any { it.turn?.streaming == true } } || state.view?.docs?.get("pi.live").obj()?.get("tools").objects().isNotEmpty()
     val waitingForUser = agentWaitingForUser(questions,context.route.threadId,workers.find { it.id == context.route.workerId }?.taskId,context.route.workerId != null)
     val runFailed = rows.lastOrNull()?.parts?.any { it.kind == "error" || it.status == "error" || it.text == "Stopped." } == true || state.view?.docs?.get("pi.live").obj()?.get("runFailure") != null
     var previouslyRunning by remember(context.route) { mutableStateOf(busy) }
@@ -260,7 +280,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val live = state.status == WatchStatus.Live
     val shown = chat.shownRows
     val arrived = remember(shown,rows,live) { if(live) arrivedRows(shown.keys,realRows.map { it.key }) else emptySet() }
-    SideEffect { if(live && chatVisible && (code == null || !imeTargetVisible)) shown.keys = rows.map { it.key } }
+    SideEffect { if(live && chatVisible && (code == null || !imeTargetVisible)) shown.keys = rowKeys }
     val projects by context.backend.projects.collectAsStateWithLifecycle()
     val list = chat.list
     val viewportAnchor = remember(list) { TranscriptViewportAnchor() }
@@ -423,10 +443,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 // Decided when the row first shows, so it rises once and not again when scrolled back into view.
                 val rises = remember(row.key) { row.key in arrived }
                 Box(Modifier.riseIn(rises && !reducedMotion).padding(top = gap).clip(RoundedCornerShape(12.dp)).background(flash)) {
-                    val userEntry = rows.take(index + 1).asReversed().firstNotNullOfOrNull { previous -> previous.parts.firstOrNull { it.kind == "user" }?.sourceEntryId }
-                    val entry = state.entries.firstOrNull { it.id == userEntry }
-                    val anchors = remember(entry?.data) { codeChipsFromEntry(entry?.data) }
-                    io.github.mitzacoder.kemiri.features.files.ProvideReplyCodeLinks(context, anchors) {
+                    io.github.mitzacoder.kemiri.features.files.ProvideReplyCodeLinks(context, rowAnchors[index]) {
                     TranscriptRow(row,transcriptScope,streaming = busy && index == rows.lastIndex,orb = orbs?.get(index),motion = when { index == lastAvatar && busy && hasLiveAgentReply -> if(waitingForUser) AgentMotion.Waiting else AgentMotion.Working; completed && index == lastAvatar -> AgentMotion.Done; else -> AgentMotion.Idle })
                     }
                 }
@@ -597,21 +614,29 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                     }
                 },
                 onSend = send@{
+                    if (submitting) return@send
                     val message = draft
                     val sentImages = images
-                    val blocks = chatDraft.imageBlocks()
                     val sentTask = taskId
                     val sentQuotes = quotes
                     val sentCodeAnchors = codeAnchors
-                    val admission = pending ?: PendingAdmission.create(admissionScope,message,blocks,workerDefaults,taskId = sentTask,quotes = sentQuotes,fileIds = fileIds,codeAnchors = sentCodeAnchors)
-                    val content = admission.content(blocks)
-                    if(content == null || !admission.canRetry(admissionScope,message,blocks,sentTask,sentQuotes,fileIds,sentCodeAnchors)) return@send
-                    pendingSaved = admission.save()
-                    val requestId = admission.requestId
+                    val sentFileIds = fileIds
+                    val sentPending = pending
+                    val sentWorkerDefaults = workerDefaults
                     submitting = true; error = null
                     closePicker()
                     scope.launch {
                         try {
+                            val prepared = withContext(Dispatchers.Default) {
+                                val blocks = sentImages.mapNotNull { image -> image.bytes?.let { imageBlock(image.ref.mimeType, it) } }
+                                val admission = sentPending ?: PendingAdmission.create(admissionScope,message,blocks,sentWorkerDefaults,taskId = sentTask,quotes = sentQuotes,fileIds = sentFileIds,codeAnchors = sentCodeAnchors)
+                                val content = admission.content(blocks)
+                                if(content == null || !admission.canRetry(admissionScope,message,blocks,sentTask,sentQuotes,sentFileIds,sentCodeAnchors)) null
+                                else admission to content
+                            } ?: return@launch
+                            val (admission, content) = prepared
+                            pendingSaved = admission.save()
+                            val requestId = admission.requestId
                             context.backend.client.request(ConversationSubmitRequest(projectId = context.route.projectId, threadId = context.route.threadId,
                                 requestId = requestId, content = content, whenBusy = "steer",workerModel = admission.workerDefaults.model,workerThinkingLevel = admission.workerDefaults.thinkingLevel,taskId = admission.taskId,fileIds = admission.fileIds,codeAnchors = admission.codeAnchors.takeIf { it.isNotEmpty() }))
                             if (chatDraft.wireText == message) setDraft("")

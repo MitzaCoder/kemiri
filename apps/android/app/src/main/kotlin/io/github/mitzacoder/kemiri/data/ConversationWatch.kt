@@ -132,7 +132,7 @@ class ConversationWatch(
                     rawView = attached.rawView
                     if (!initializedEarlier) { initializedEarlier = true; hasMore = response.view.before != null }
                     cursor = null
-                    mutableState.value = state.value.copy(status = WatchStatus.Live, view = response.view, entries = merge(state.value.entries, response.view.entries), canLoadEarlier = hasMore, error = null)
+                    mutableState.value = state.value.copy(status = WatchStatus.Live, view = response.view, entries = mergeEntries(state.value.entries, response.view.entries), canLoadEarlier = hasMore, error = null)
                     attaching = false
                     retryAttempt = 0
                     retry?.cancel(); retry = null
@@ -187,10 +187,14 @@ class ConversationWatch(
         when (event) {
             is ConversationViewEvent -> if (event.watchId == watchId) {
                 try {
-                    val nextRaw = applyChord(rawView ?: return, event.ops.map { it.jsonArray })
-                    val next = wireJson.decodeFromJsonElement(ConversationView.serializer(), nextRaw)
+                    val previousRaw = rawView ?: return
+                    val previousState = state.value
+                    val nextRaw = applyChord(previousRaw, event.ops.map { it.jsonArray })
+                    val next = decodeUpdatedView(previousRaw, previousState.view, nextRaw)
                     rawView = nextRaw
-                    mutableState.value = state.value.copy(view = next, entries = merge(state.value.entries, next.entries), error = null)
+                    val entries = if (next.entries === previousState.view?.entries) previousState.entries
+                        else mergeEntries(previousState.entries, next.entries)
+                    mutableState.value = previousState.copy(view = next, entries = entries, error = null)
                 } catch (error: Exception) { recover("Could not apply view update: ${error.message}") }
             }
             is ConversationWatchEndedEvent -> if (event.watchId == watchId) recover(event.message ?: "Watch ended (${event.reason})")
@@ -231,7 +235,7 @@ class ConversationWatch(
             mutex.withLock {
                 cursor = response.next
                 hasMore = response.next != null && response.entries.isNotEmpty()
-                mutableState.value = state.value.copy(entries = merge(state.value.entries, response.entries), earlierError = null)
+                mutableState.value = state.value.copy(entries = mergeEntries(state.value.entries, response.entries), earlierError = null)
             }
             response.entries.isNotEmpty()
         } catch (error: Exception) {
@@ -266,5 +270,87 @@ class ConversationWatch(
     }
 }
 
-private fun merge(older: List<EntryRecord>, incoming: List<EntryRecord>): List<EntryRecord> =
-    (older.associateBy { it.id } + incoming.associateBy { it.id }).values.sortedBy { it.id }
+private fun decodeUpdatedView(previousRaw: JsonElement, previousView: ConversationView?, nextRaw: JsonElement): ConversationView {
+    if (previousView != null && previousRaw is JsonObject && nextRaw is JsonObject &&
+        nextRaw["entries"] === previousRaw["entries"] &&
+        nextRaw["conversation"] === previousRaw["conversation"] &&
+        nextRaw["keepWarm"] === previousRaw["keepWarm"] &&
+        nextRaw["before"] === previousRaw["before"] &&
+        nextRaw["queued"] === previousRaw["queued"]
+    ) {
+        val nextDocs = nextRaw["docs"]
+        if (nextDocs is JsonObject) return previousView.copy(docs = nextDocs)
+    }
+    return wireJson.decodeFromJsonElement(ConversationView.serializer(), nextRaw)
+}
+
+/**
+ * Merges [incoming] into the already-sorted [older] history without hash-map churn or re-sorting when [incoming]
+ * is already strictly ascending by ID (the wire order from `conversation.watch`, `conversation.view`, and `conversation.page`).
+ * Returns [older] unchanged (preserving reference identity) when [incoming] introduces no new or modified entries.
+ */
+internal fun mergeEntries(older: List<EntryRecord>, incoming: List<EntryRecord>): List<EntryRecord> {
+    if (incoming.isEmpty()) return older
+    val sorted = normalizeIncoming(incoming)
+    if (older.isEmpty()) return sorted
+    if (sorted.first().id > older.last().id) {
+        return ArrayList<EntryRecord>(older.size + sorted.size).apply { addAll(older); addAll(sorted) }
+    }
+    if (sorted.last().id < older.first().id) {
+        return ArrayList<EntryRecord>(sorted.size + older.size).apply { addAll(sorted); addAll(older) }
+    }
+    val start = lowerBound(older, sorted.first().id)
+    if (!hasChanges(older, start, sorted)) return older
+    val merged = ArrayList<EntryRecord>(older.size + sorted.size)
+    if (start > 0) merged.addAll(older.subList(0, start))
+    var oi = start
+    var ii = 0
+    while (oi < older.size && ii < sorted.size) {
+        val existing = older[oi]
+        val next = sorted[ii]
+        when {
+            existing.id < next.id -> { merged.add(existing); oi++ }
+            next.id < existing.id -> { merged.add(next); ii++ }
+            else -> { merged.add(next); oi++; ii++ }
+        }
+    }
+    if (oi < older.size) merged.addAll(older.subList(oi, older.size))
+    if (ii < sorted.size) merged.addAll(sorted.subList(ii, sorted.size))
+    return merged
+}
+
+private fun normalizeIncoming(incoming: List<EntryRecord>): List<EntryRecord> {
+    for (i in 1 until incoming.size) {
+        if (incoming[i].id <= incoming[i - 1].id) {
+            return incoming.associateBy { it.id }.values.sortedBy { it.id }
+        }
+    }
+    return incoming
+}
+
+private fun lowerBound(entries: List<EntryRecord>, targetId: Long): Int {
+    var lo = 0
+    var hi = entries.size
+    while (lo < hi) {
+        val mid = (lo + hi) ushr 1
+        if (entries[mid].id < targetId) lo = mid + 1 else hi = mid
+    }
+    return lo
+}
+
+private fun hasChanges(older: List<EntryRecord>, start: Int, sorted: List<EntryRecord>): Boolean {
+    var oi = start
+    var ii = 0
+    while (ii < sorted.size) {
+        val next = sorted[ii]
+        while (oi < older.size && older[oi].id < next.id) oi++
+        if (oi < older.size && older[oi].id == next.id) {
+            if (older[oi] != next) return true
+            oi++
+            ii++
+        } else {
+            return true
+        }
+    }
+    return false
+}

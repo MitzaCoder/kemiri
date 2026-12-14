@@ -40,22 +40,26 @@ fun ArtifactScreen(
     onDiscuss: ((Artifact) -> Unit)? = null,
     belowViewer: (@Composable (root: Artifact, viewed: Artifact, selectVersion: (Long) -> Unit) -> Unit)? = null,
 ) {
-    var latestArtifact by remember(context.route,artifactId) { mutableStateOf<Artifact?>(null) }
+    val session = remember(context.route, artifactId) { ArtifactViewerSession() }
+    val viewer by session.state.collectAsStateWithLifecycle()
+    val latestArtifact = viewer.latestArtifact
     var selectedVersion by rememberSaveable(context.route,artifactId) { mutableStateOf<Long?>(null) }
     val artifact = latestArtifact?.let { selectedArtifactVersion(it, selectedVersion) }
     val versions = latestArtifact?.let(::artifactVersions).orEmpty()
     val review = rememberArtifactReview(context, artifact)
     if (review != null && artifact != null) key(artifact.id) { ArtifactReviewSheets(review, context, artifact) }
 
-    var signed by remember(context.route,artifactId) { mutableStateOf<ArtifactsUrlResponse?>(null) }
-    var error by remember(context.route,artifactId) { mutableStateOf<String?>(null) }
-    var text by remember(context.route,artifactId) { mutableStateOf<String?>(null) }
-    var textTruncated by remember(context.route,artifactId) { mutableStateOf(false) }
+    val signed = viewer.signed
+    val error = viewer.error
+    val text = viewer.text
+    val textTruncated = viewer.textTruncated
+    val imageRevision = viewer.imageRevision
+    val deleted = viewer.deleted
     var refresh by remember(context.route,artifactId) { mutableIntStateOf(0) }
-    var imageRevision by remember(context.route,artifactId) { mutableIntStateOf(0) }
+    var lastForcedRefresh by remember(context.route,artifactId) { mutableIntStateOf(0) }
+    var foregroundCheck by remember(context.route,artifactId) { mutableIntStateOf(0) }
     var imageAttempts by remember(context.route,artifactId) { mutableIntStateOf(0) }
     var imageError by remember(context.route,artifactId) { mutableStateOf<String?>(null) }
-    var deleted by remember(context.route,artifactId) { mutableStateOf(false) }
     var deletion by remember(context.route,artifactId) { mutableStateOf(ArtifactDeleteState.Idle) }
     var actionStatus by remember(context.route,artifactId) { mutableStateOf<String?>(null) }
     var viewing by remember(context.route,artifactId) { mutableStateOf(false) }
@@ -69,8 +73,9 @@ fun ArtifactScreen(
     } }
     fun discard() {
         ChatArtifactMetadata.remove(context.backend.config.key,context.route.projectId,artifactId)
-        deleted = true; deletion = ArtifactDeleteState.Gone; signed = null; latestArtifact = null; text = null
-        imageError = null; error = null; actionStatus = null
+        session.discard()
+        deletion = ArtifactDeleteState.Gone
+        imageError = null; actionStatus = null
     }
     val connection by context.backend.client.state.collectAsStateWithLifecycle()
     val pin = rememberArtifactPinAction(context, latestArtifact)
@@ -80,85 +85,58 @@ fun ArtifactScreen(
         context.backend.client.events.collect { event ->
             if(event is ArtifactsChangedEvent && event.projectId == context.route.projectId && event.artifact.id == artifactId) {
                 if (event.deleted) discard()
-                else if (!deleted) {
-                    val previous = latestArtifact
+                else if (!session.state.value.deleted) {
                     ChatArtifactMetadata.keep(context.backend.config.key, event.artifact)
-                    latestArtifact = event.artifact
                     // A living mark or a tag change does not change the viewed bytes.
-                    if (previous == null || previous.version != event.artifact.version || previous.versions != event.artifact.versions) refresh++
+                    if (session.onArtifactChanged(event.artifact)) foregroundCheck++
                 }
             }
         }
     }
-    LaunchedEffect(context.route,artifactId,connection,refresh,deleted,selectedVersion) {
-        if(deleted || connection.status != ConnectionStatus.Ready) return@LaunchedEffect
-        try {
-            val cached = ChatArtifactMetadata.find(context.backend.config.key,context.route.projectId,artifactId)
-            val recent = try {
-                context.backend.client.request(ArtifactsListRequest(projectId = context.route.projectId,artifactId = artifactId)).artifacts
-            } catch(e: CancellationException) { throw e }
-            catch(_: Exception) { emptyList() }
-            if (deleted) return@LaunchedEffect
-            latestArtifact = recent.find { it.id == artifactId } ?: cached ?: artifactForViewing(context.route.projectId,artifactId,recent)
-            if(latestArtifact!!.size >= 0) ChatArtifactMetadata.keep(context.backend.config.key,latestArtifact!!)
-            val viewed = selectedArtifactVersion(latestArtifact!!, selectedVersion)
-            signed = null
-            text = null
+    val ready = connection.status == ConnectionStatus.Ready
+    LaunchedEffect(context.route,artifactId,ready,connection.generation,refresh,foregroundCheck,deleted,selectedVersion) {
+        if(deleted || !ready) return@LaunchedEffect
+        val forceReload = refresh != lastForcedRefresh || imageError != null
+        lastForcedRefresh = refresh
+        if (forceReload) {
             imageAttempts = 0
             imageError = null
-            while(isActive) {
-                val renewed = context.backend.client.request(ArtifactsUrlRequest(projectId = context.route.projectId,artifactId = if (viewed.isCodeTour()) artifactVersionAddress(viewed) else viewed.id))
-                if (deleted) return@LaunchedEffect
-                signed = renewed
-                imageRevision++
-                error = null
-                delay(artifactRefreshDelay(signed!!.expiresAt,System.currentTimeMillis()))
-            }
-        } catch(e: CancellationException) { throw e }
-        catch(e: ClientException) {
-            if(e.code == "unknown_artifact") { discard() }
-            else error = "Could not load artifact. Reconnect or retry."
         }
-        catch(_: Exception) { error = "Could not load artifact. Reconnect or retry." }
+        val cached = ChatArtifactMetadata.find(context.backend.config.key,context.route.projectId,artifactId)
+        session.sync(
+            projectId = context.route.projectId,
+            artifactId = artifactId,
+            selectedVersion = selectedVersion,
+            cached = cached,
+            forceReload = forceReload,
+            listMetadata = { context.backend.client.request(ArtifactsListRequest(projectId = context.route.projectId, artifactId = artifactId)).artifacts },
+            mintUrl = { address -> context.backend.client.request(ArtifactsUrlRequest(projectId = context.route.projectId, artifactId = address)) },
+            downloadText = { readUrl, html, size ->
+                withContext(Dispatchers.IO) {
+                    artifactHttp.newCall(Request.Builder().url(readUrl).build()).execute().use { response ->
+                        if (response.code in listOf(401, 403, 410)) null else {
+                            check(response.isSuccessful)
+                            artifactPreview(response.body.byteStream().readAtMost(artifactTextReadLimit(html) + 1), html, size)
+                        }
+                    }
+                }
+            },
+            onMetadataResolved = { resolved -> ChatArtifactMetadata.keep(context.backend.config.key, resolved) },
+            onDeleted = { discard() },
+        )
     }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle,artifactId) {
+        var backgrounded = false
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if(event == androidx.lifecycle.Lifecycle.Event.ON_START) refresh++
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) backgrounded = true
+            else if (event == androidx.lifecycle.Lifecycle.Event.ON_START && backgrounded) {
+                backgrounded = false
+                foregroundCheck++
+            }
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
-    }
-    LaunchedEffect(signed?.url,artifact?.kind) {
-        text = null
-        textTruncated = false
-        val url = signed?.url ?: return@LaunchedEffect
-        if(artifact?.kind == "text") {
-            // Pages need complete source, including embedded images; other text stays a bounded preview.
-            val html = artifact?.let { isHtmlArtifact(it.name, it.mimeType) } == true
-            try {
-                var readUrl = url
-                var preview: ArtifactPreview? = null
-                for (attempt in 0..2) {
-                    preview = withContext(Dispatchers.IO) {
-                        artifactHttp.newCall(Request.Builder().url(readUrl).build()).execute().use { response ->
-                            if (response.code in listOf(401, 403, 410) && attempt < 2) null else {
-                                check(response.isSuccessful)
-                                artifactPreview(response.body.byteStream().readAtMost(artifactTextReadLimit(html) + 1), html, artifact?.size ?: -1)
-                            }
-                        }
-                    }
-                    if (preview != null) break
-                    // Keep the retry local: changing signed would cancel this read effect.
-                    readUrl = context.backend.client.request(ArtifactsUrlRequest(
-                        projectId = context.route.projectId, artifactId = artifact?.let { if (it.isCodeTour()) artifactVersionAddress(it) else it.id } ?: artifactId,
-                    )).url
-                }
-                val loaded = checkNotNull(preview)
-                if (!deleted) { text = loaded.text; textTruncated = loaded.truncated; error = null }
-            } catch(e: CancellationException) { textTruncated = false; throw e }
-            catch(_: Exception) { textTruncated = false; error = "Text preview unavailable. Reconnect or retry." }
-        }
     }
     if (deletion == ArtifactDeleteState.Confirming || deletion == ArtifactDeleteState.Sending) {
         AlertDialog(onDismissRequest = { deletion = deletion.cancel() },
@@ -224,12 +202,12 @@ fun ArtifactScreen(
                 val index = versions.indexOfFirst { it.id == artifact.id }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center) {
-                    IconButton(enabled = index > 0, onClick = { selectedVersion = versions[index - 1].version; signed = null; text = null }) {
+                    IconButton(enabled = index > 0, onClick = { selectedVersion = versions[index - 1].version; session.clearForVersionSwitch() }) {
                         Text("←", modifier = Modifier.semantics { contentDescription = "Previous version" })
                     }
                     Text("v${artifact.version ?: 1} of ${latestArtifact?.versionCount ?: versions.size} · ${io.github.mitzacoder.kemiri.features.tasks.relativeTime(artifact.createdAt)}",
                         style = MaterialTheme.typography.bodySmall)
-                    IconButton(enabled = index < versions.lastIndex, onClick = { selectedVersion = versions[index + 1].version; signed = null; text = null }) {
+                    IconButton(enabled = index < versions.lastIndex, onClick = { selectedVersion = versions[index + 1].version; session.clearForVersionSwitch() }) {
                         Text("→", modifier = Modifier.semantics { contentDescription = "Next version" })
                     }
                 }
@@ -248,40 +226,43 @@ fun ArtifactScreen(
                 TextButton(onClick = { imageAttempts = 0; imageError = null; refresh++ }) { Text("Retry image") }
             }
             val url = signed?.url
-            if(url != null) when(artifact?.kind) {
-                "image" -> {
-                    val android = LocalContext.current
-                    val request = remember(url,imageRevision) { coil3.request.ImageRequest.Builder(android).data(url).diskCachePolicy(coil3.request.CachePolicy.DISABLED).memoryCachePolicy(coil3.request.CachePolicy.DISABLED).build() }
-                    if (viewing) ImageViewer(request, artifact?.let(::artifactTitle) ?: "Image") { viewing = false }
-                    AsyncImage(model = request,contentDescription = "${artifact?.name}, opens full screen",modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 480.dp)
-                            .clip(RoundedCornerShape(16.dp)).clickable(onClickLabel = "Open full screen") { viewing = true },
-                        onSuccess = { imageError = null; imageAttempts = 0 },
-                        onError = {
-                            imageError = "Image preview could not load."
-                            if(imageCanRenew(imageAttempts)) { imageAttempts++; refresh++ }
-                        })
-                }
-                "video" -> key(artifact?.id) {
-                    val memoryKey = videoKey(context.route.projectId, artifact?.id ?: artifactId)
-                    val playsOn = remember { InlineVideos.playsOn(memoryKey) }
-                    ArtifactMedia(url, { refresh++ }, memoryKey = memoryKey, seeks = seeks, onDuration = { videoDuration = it }, autoplay = playsOn)
-                }
-                "audio" -> key(artifact?.id) { ArtifactMedia(url, { refresh++ }) }
+            when (artifact?.kind) {
                 "text" -> text?.let { loaded ->
-                    val tourArtifact = artifact?.takeIf { it.isCodeTour() }
+                    val tourArtifact = artifact.takeIf { it.isCodeTour() }
                     if (tourArtifact != null) TourOverview(context, tourArtifact, loaded, textTruncated) else {
-                    val markdown = artifact?.let { item -> isMarkdownArtifact(item.name, item.mimeType) } == true
-                    val html = artifact?.let { item -> isHtmlArtifact(item.name, item.mimeType) } == true
-                    ArtifactTextPreview(artifact?.name ?: "Text", loaded, markdown = markdown, html = html, truncated = textTruncated,
-                        size = artifact?.size ?: -1, blockRequests = blockArtifactRequests, copy = { copy(loaded) },
+                    val markdown = isMarkdownArtifact(artifact.name, artifact.mimeType)
+                    val html = isHtmlArtifact(artifact.name, artifact.mimeType)
+                    ArtifactTextPreview(artifact.name, loaded, markdown = markdown, html = html, truncated = textTruncated,
+                        size = artifact.size, blockRequests = blockArtifactRequests, copy = { copy(loaded) },
                         onReviewSelection = review?.let { state -> { selection -> state.comment(selection) } },
                         reviewCount = review?.review?.comments?.size ?: 0,
                         reviewComments = review?.review?.comments.orEmpty(), onReviewPin = { review?.preview(it) },
                         onReviewTray = { review?.showTray() })
                     }
-                } ?: Text("Loading text…")
-                else -> artifact?.let { ArtifactFileRow(it) }
-            } else if(error == null) CircularProgressIndicator()
+                } ?: if (error == null) Text("Loading text…") else Unit
+                "image", "video", "audio" -> if (url != null) when (artifact.kind) {
+                    "image" -> {
+                        val android = LocalContext.current
+                        val request = remember(url,imageRevision) { coil3.request.ImageRequest.Builder(android).data(url).diskCachePolicy(coil3.request.CachePolicy.DISABLED).memoryCachePolicy(coil3.request.CachePolicy.DISABLED).build() }
+                        if (viewing) ImageViewer(request, artifactTitle(artifact)) { viewing = false }
+                        AsyncImage(model = request,contentDescription = "${artifact.name}, opens full screen",modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 480.dp)
+                                .clip(RoundedCornerShape(16.dp)).clickable(onClickLabel = "Open full screen") { viewing = true },
+                            onSuccess = { imageError = null; imageAttempts = 0 },
+                            onError = {
+                                imageError = "Image preview could not load."
+                                if(imageCanRenew(imageAttempts)) { imageAttempts++; refresh++ }
+                            })
+                    }
+                    "video" -> key(artifact.id) {
+                        val memoryKey = videoKey(context.route.projectId, artifact.id)
+                        val playsOn = remember { InlineVideos.playsOn(memoryKey) }
+                        ArtifactMedia(url, { refresh++ }, memoryKey = memoryKey, seeks = seeks, onDuration = { videoDuration = it }, autoplay = playsOn)
+                    }
+                    "audio" -> key(artifact.id) { ArtifactMedia(url, { refresh++ }) }
+                } else if (error == null) CircularProgressIndicator()
+                null -> if (error == null) CircularProgressIndicator()
+                else -> ArtifactFileRow(artifact)
+            }
             if(artifact?.size == -1L) Text("Metadata is outside the recent list. You can still save this artifact by its ID.",style = MaterialTheme.typography.bodySmall)
             artifact?.takeIf { belowViewer == null || it.kind == "video" }?.let { item ->
                 // A video's note links its times ("at 1:05") to the player.
@@ -294,7 +275,7 @@ fun ArtifactScreen(
             val root = latestArtifact
             if (belowViewer != null && root != null && artifact != null) {
                 belowViewer(root, artifact) { version ->
-                    if (version != (artifact.version ?: 1)) { signed = null; text = null; selectedVersion = version }
+                    if (version != (artifact.version ?: 1)) { session.clearForVersionSwitch(); selectedVersion = version }
                 }
             }
             actionStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
