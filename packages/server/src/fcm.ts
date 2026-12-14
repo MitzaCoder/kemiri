@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import type { Environment } from "./data-dir.ts";
 import { errorMessage } from "./errors.ts";
 import { readJsonFile } from "./fs-json.ts";
+import { createRequestSignal, isAbortError, isTimeoutError, raceSignal, readResponseText } from "./http-timeout.ts";
 
 /** Names the service-account key file outright; else `<data>/notifications/fcm-service-account.json`. */
 export const FCM_KEY_FILE_ENV = "KEMIRI_FCM_KEY_FILE";
@@ -22,6 +23,8 @@ export const FCM_KEY_FILE_NAME = "fcm-service-account.json";
 export const FCM_ENDPOINT = "https://fcm.googleapis.com";
 export const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
 export const GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token";
+/** Per-request deadline for OAuth token exchange and FCM message delivery. */
+export const DEFAULT_FCM_TIMEOUT_MS = 10_000;
 /** An access token is used until this long before it expires. */
 const TOKEN_MARGIN_MS = 5 * 60 * 1000;
 
@@ -144,6 +147,7 @@ export type FcmMessage = {
 	data: Record<string, string>;
 	ttlSeconds: number;
 	priority?: "normal";
+	signal?: AbortSignal;
 };
 
 export type FcmResult = {
@@ -162,6 +166,8 @@ export type FcmSenderOptions = {
 	fetch?: Fetch;
 	now?: () => number;
 	log?: (message: string) => void;
+	/** Per-request deadline for token exchange and sends. Default: `DEFAULT_FCM_TIMEOUT_MS` (10 s). */
+	requestTimeoutMs?: number;
 };
 
 /** Google's error body: `{ error: { code, message, status, details: [{ errorCode }] } }`. */
@@ -199,6 +205,8 @@ export class FcmSender {
 	readonly #fetch: Fetch;
 	readonly #now: () => number;
 	readonly #log: (message: string) => void;
+	readonly #requestTimeoutMs: number;
+	#inFlight = new AbortController();
 	#token: { value: string; expiresAt: number } | undefined;
 	#renewing: Promise<string> | undefined;
 
@@ -208,29 +216,47 @@ export class FcmSender {
 		this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));
 		this.#now = options.now ?? Date.now;
 		this.#log = options.log ?? (() => undefined);
+		this.#requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_FCM_TIMEOUT_MS;
 	}
 
 	get projectId(): string {
 		return this.#account.projectId;
 	}
 
+	/** Cancel all in-flight OAuth token exchanges and FCM sends (for shutdown); later sends start fresh. */
+	abort(): void {
+		const previous = this.#inFlight;
+		this.#inFlight = new AbortController();
+		previous.abort(new DOMException("FCM requests aborted", "AbortError"));
+	}
+
 	async send(message: FcmMessage): Promise<FcmResult> {
+		if (message.signal?.aborted) return { status: null, message: "FCM send aborted", unregistered: false };
 		let token: string;
 		try {
-			token = await this.#accessToken();
+			token = await this.#accessToken(message.signal);
 		} catch (error) {
-			const text = "Token exchange failed";
+			const text = isTimeoutError(error)
+				? "Token exchange timed out"
+				: isAbortError(error)
+					? "Token exchange aborted"
+					: "Token exchange failed";
 			this.#log(`notifications: FCM sign-in failed: ${text}`);
 			return { status: null, message: `FCM sign-in failed: ${text}`, unregistered: false };
 		}
 		let result = await this.#post(message, token);
-		if (result.status === 401) {
+		if (result.status === 401 && !message.signal?.aborted) {
 			// The token was revoked or the clock jumped: one fresh token, one more try.
 			this.#token = undefined;
 			try {
-				result = await this.#post(message, await this.#accessToken());
+				result = await this.#post(message, await this.#accessToken(message.signal));
 			} catch (error) {
-				return { status: null, message: "FCM sign-in failed", unregistered: false };
+				const text = isTimeoutError(error)
+					? "Token exchange timed out"
+					: isAbortError(error)
+						? "Token exchange aborted"
+						: "Token exchange failed";
+				return { status: null, message: `FCM sign-in failed: ${text}`, unregistered: false };
 			}
 		}
 		return result;
@@ -247,16 +273,21 @@ export class FcmSender {
 				android: { priority: message.priority === "normal" ? "NORMAL" : "HIGH", ttl: `${message.ttlSeconds}s` },
 			},
 		};
+		const { signal, done } = createRequestSignal(this.#requestTimeoutMs, this.#inFlight.signal, message.signal);
 		try {
-			const response = await this.#fetch(
-				`${this.#endpoint}/v1/projects/${encodeURIComponent(this.#account.projectId)}/messages:send`,
-				{
-					method: "POST",
-					headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
-					body: JSON.stringify(body),
-				},
+			const response = await raceSignal(
+				this.#fetch(
+					`${this.#endpoint}/v1/projects/${encodeURIComponent(this.#account.projectId)}/messages:send`,
+					{
+						method: "POST",
+						headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+						body: JSON.stringify(body),
+						signal,
+					},
+				),
+				signal,
 			);
-			const text = (await response.text().catch(() => "")).trim();
+			const text = (await readResponseText(response, signal)).trim();
 			if (response.ok) return { status: response.status, message: null, unregistered: false };
 			const error = fcmError(text);
 			const unregistered =
@@ -271,34 +302,54 @@ export class FcmSender {
 			};
 		} catch (error) {
 			return { status: null, message: errorMessage(error), unregistered: false };
+		} finally {
+			done();
 		}
 	}
 
-	#accessToken(): Promise<string> {
+	#accessToken(signal?: AbortSignal): Promise<string> {
+		if (signal?.aborted) {
+			return Promise.reject(signal.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+		}
 		const cached = this.#token;
 		if (cached !== undefined && cached.expiresAt - TOKEN_MARGIN_MS > this.#now()) return Promise.resolve(cached.value);
-		this.#renewing ??= this.#renew().finally(() => {
-			this.#renewing = undefined;
-		});
-		return this.#renewing;
+		if (this.#renewing === undefined) {
+			const tracked = this.#renew().finally(() => {
+				if (this.#renewing === tracked) this.#renewing = undefined;
+			});
+			// Avoid an unhandled rejection if all waiters aborted via their own signals while renewal finishes.
+			tracked.catch(() => undefined);
+			this.#renewing = tracked;
+		}
+		return signal === undefined ? this.#renewing : raceSignal(this.#renewing, signal);
 	}
 
 	async #renew(): Promise<string> {
-		const now = this.#now();
-		const assertion = await serviceAccountAssertion(this.#account, now);
-		const response = await this.#fetch(this.#account.tokenUri, {
-			method: "POST",
-			headers: { "content-type": "application/x-www-form-urlencoded" },
-			body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }).toString(),
-		});
-		const text = await response.text().catch(() => "");
-		if (!response.ok) throw new Error(`the token endpoint answered ${response.status}`);
-		const parsed = JSON.parse(text) as { access_token?: unknown; expires_in?: unknown };
-		if (typeof parsed.access_token !== "string" || parsed.access_token.length === 0) {
-			throw new Error("the token endpoint answered without an access_token");
+		const { signal, done } = createRequestSignal(this.#requestTimeoutMs, this.#inFlight.signal);
+		try {
+			const now = this.#now();
+			const assertion = await serviceAccountAssertion(this.#account, now);
+			if (signal.aborted) throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+			const response = await raceSignal(
+				this.#fetch(this.#account.tokenUri, {
+					method: "POST",
+					headers: { "content-type": "application/x-www-form-urlencoded" },
+					body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }).toString(),
+					signal,
+				}),
+				signal,
+			);
+			const text = await readResponseText(response, signal);
+			if (!response.ok) throw new Error(`the token endpoint answered ${response.status}`);
+			const parsed = JSON.parse(text) as { access_token?: unknown; expires_in?: unknown };
+			if (typeof parsed.access_token !== "string" || parsed.access_token.length === 0) {
+				throw new Error("the token endpoint answered without an access_token");
+			}
+			const lifetime = typeof parsed.expires_in === "number" ? parsed.expires_in : 3600;
+			this.#token = { value: parsed.access_token, expiresAt: now + lifetime * 1000 };
+			return parsed.access_token;
+		} finally {
+			done();
 		}
-		const lifetime = typeof parsed.expires_in === "number" ? parsed.expires_in : 3600;
-		this.#token = { value: parsed.access_token, expiresAt: now + lifetime * 1000 };
-		return parsed.access_token;
 	}
 }

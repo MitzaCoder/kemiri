@@ -267,6 +267,8 @@ export type StartServerOptions = {
 		subject?: string;
 		/** How a push is posted. Default: `fetch`. */
 		send?: PushTransport;
+		/** Per-request deadline for Web Push HTTP sends. Default: `DEFAULT_PUSH_TIMEOUT_MS` (10 s). */
+		requestTimeoutMs?: number;
 		/** Default: 12 hours. */
 		ttlSeconds?: number;
 		/** The clock quiet hours are read against. Default: the server clock. */
@@ -288,6 +290,8 @@ export type StartServerOptions = {
 		/** FCM's origin and `fetch`, which tests point at a fake. Default: `https://fcm.googleapis.com` and `fetch`. */
 		fcmEndpoint?: string;
 		fcmFetch?: (input: string, init: RequestInit) => Promise<Response>;
+		/** Per-request deadline for FCM token exchange and sends. Default: `DEFAULT_FCM_TIMEOUT_MS` (10 s). */
+		fcmRequestTimeoutMs?: number;
 	};
 };
 
@@ -570,6 +574,9 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 					account: fcmAccount,
 					...(options.notifications?.fcmEndpoint === undefined ? {} : { endpoint: options.notifications.fcmEndpoint }),
 					...(options.notifications?.fcmFetch === undefined ? {} : { fetch: options.notifications.fcmFetch }),
+					...(options.notifications?.fcmRequestTimeoutMs === undefined
+						? {}
+						: { requestTimeoutMs: options.notifications.fcmRequestTimeoutMs }),
 					log,
 				});
 	let relay: PushRelayTransport | undefined;
@@ -614,6 +621,9 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		...(options.notifications?.holdMs === undefined ? {} : { holdMs: options.notifications.holdMs }),
 		...(options.notifications?.schedule === undefined ? {} : { schedule: options.notifications.schedule }),
 		...(options.notifications?.send === undefined ? {} : { send: options.notifications.send }),
+		...(options.notifications?.requestTimeoutMs === undefined
+			? {}
+			: { requestTimeoutMs: options.notifications.requestTimeoutMs }),
 		...(options.notifications?.ttlSeconds === undefined ? {} : { ttlSeconds: options.notifications.ttlSeconds }),
 		...(fcm === undefined ? {} : { fcm }),
 		isArchived: async (projectId) => (await store.load(projectId).catch(() => undefined))?.archived === true,

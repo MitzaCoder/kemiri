@@ -3,7 +3,9 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { ModelRef } from "@kemiri/protocol";
-import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { chmod, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -538,6 +540,236 @@ describe("memory store", () => {
 		await expect(store.write({ target: PROJECT_TARGET, fileId: "outside", text: "nope" })).rejects.toMatchObject({
 			code: "unknown_memory",
 		});
+	});
+
+	it("times out a hung git command, unblocks the scope queue, and recovers stale locks for later writes", async () => {
+		const root = await mkdtemp(join(tmpdir(), "aiki-memory-timeout-"));
+		cleanups.push(() => rm(root, { recursive: true, force: true }));
+		const marker = join(root, "hung-once");
+		const pidFile = join(root, "hung-pid");
+		const fakeGit = join(root, "fake-git");
+		const realGit = Bun.which("git") ?? "/usr/bin/git";
+		await writeFile(
+			fakeGit,
+			[
+				"#!/bin/sh",
+				`REAL_GIT=${JSON.stringify(realGit)}`,
+				`MARKER=${JSON.stringify(marker)}`,
+				`PID_FILE=${JSON.stringify(pidFile)}`,
+				'REPO_DIR=""',
+				'PREV=""',
+				'IS_COMMIT=0',
+				'for arg in "$@"; do',
+				'  if [ "$PREV" = "-C" ]; then REPO_DIR="$arg"; fi',
+				'  if [ "$arg" = "commit" ]; then IS_COMMIT=1; fi',
+				'  PREV="$arg"',
+				"done",
+				'if [ "$IS_COMMIT" = "1" ] && [ ! -f "$MARKER" ]; then',
+				'  touch "$MARKER"',
+				'  touch "$REPO_DIR/.git/index.lock"',
+				'  trap "" TERM',
+				"  sleep 60 &",
+				'  echo "$!" > "$PID_FILE"',
+				"  wait",
+				"fi",
+				'exec "$REAL_GIT" "$@"',
+			].join("\n"),
+			{ mode: 0o755 },
+		);
+		await chmod(fakeGit, 0o755);
+
+		const logs: string[] = [];
+		const store = new MemoryStore({ dataDir: root, gitTimeoutMs: 200, gitBinary: fakeGit, log: (line) => logs.push(line) });
+		cleanups.push(() => store.close());
+
+		const started = Date.now();
+		const first = await store.write({
+			target: PROJECT_TARGET,
+			fileId: "first",
+			title: "First",
+			text: "Written while git hangs.",
+		});
+		expect(Date.now() - started).toBeLessThan(3000);
+		expect(first.kind).toBe("created");
+		if (first.kind !== "created") throw new Error("unreachable");
+		expect(first.commit).toBeNull();
+		expect(logs.some((line) => line.includes("timed out"))).toBe(true);
+		expect(existsSync(join(store.projectDir("proj-1"), ".git", "index.lock"))).toBe(false);
+
+		const childPid = Number((await readFile(pidFile, "utf8")).trim());
+		expect(Number.isInteger(childPid) && childPid > 0).toBe(true);
+		await until(() => {
+			try { process.kill(childPid, 0); return false; }
+			catch { return true; }
+		}, 2000);
+
+		const second = await store.write({
+			target: PROJECT_TARGET,
+			fileId: "second",
+			title: "Second",
+			text: "Commits cleanly after timeout recovery.",
+			create: true,
+		});
+		expect(second.kind).toBe("created");
+		if (second.kind !== "created") throw new Error("unreachable");
+		expect(second.commit).toMatch(/^[0-9a-f]{40}$/);
+		expect((await store.history("project", "proj-1", 10)).length).toBeGreaterThanOrEqual(1);
+	});
+
+	it("aborts an in-flight hung git command on memory.close() so shutdown does not hang", async () => {
+		const root = await mkdtemp(join(tmpdir(), "aiki-memory-close-"));
+		cleanups.push(() => rm(root, { recursive: true, force: true }));
+		const readyFile = join(root, "git-ready");
+		const pidFile = join(root, "git-pid");
+		const fakeGit = join(root, "fake-git");
+		const realGit = Bun.which("git") ?? "/usr/bin/git";
+		await writeFile(
+			fakeGit,
+			[
+				"#!/bin/sh",
+				`REAL_GIT=${JSON.stringify(realGit)}`,
+				`READY=${JSON.stringify(readyFile)}`,
+				`PID_FILE=${JSON.stringify(pidFile)}`,
+				'for arg in "$@"; do',
+				'  if [ "$arg" = "log" ]; then',
+				'    echo "$$" > "$PID_FILE"',
+				'    touch "$READY"',
+				"    sleep 60",
+				"  fi",
+				"done",
+				'exec "$REAL_GIT" "$@"',
+			].join("\n"),
+			{ mode: 0o755 },
+		);
+		await chmod(fakeGit, 0o755);
+
+		const store = new MemoryStore({ dataDir: root, gitTimeoutMs: 30_000, gitBinary: fakeGit });
+		await store.write({ target: PROJECT_TARGET, fileId: "topic", title: "Topic", text: "Initial." });
+
+		const hungHistory = store.history("project", "proj-1", 10).catch((error: unknown) => error);
+		await until(() => existsSync(readyFile), 5000);
+
+		const closeStarted = Date.now();
+		await store.close();
+		expect(Date.now() - closeStarted).toBeLessThan(2500);
+		await hungHistory;
+
+		const gitPid = Number((await readFile(pidFile, "utf8")).trim());
+		await until(() => {
+			try { process.kill(gitPid, 0); return false; }
+			catch { return true; }
+		}, 2000);
+	});
+
+	it("recovers stale .git/index.lock, .git/HEAD.lock, and orphaned .tmp files at startup after a kill", async () => {
+		const { store, root } = await storeAt();
+		await store.write({ target: PROJECT_TARGET, fileId: "testing", title: "Testing", text: "First." });
+		const dir = store.projectDir("proj-1");
+		await store.close();
+
+		const indexLock = join(dir, ".git", "index.lock");
+		const headLock = join(dir, ".git", "HEAD.lock");
+		const orphanTmp = join(dir, ".orphan-topic.md.tmp");
+		const keepDotfile = join(dir, ".keep");
+		await writeFile(indexLock, "");
+		await writeFile(headLock, "");
+		await writeFile(orphanTmp, "partial write before SIGKILL");
+		await writeFile(keepDotfile, "untouched");
+
+		const logs: string[] = [];
+		const reopened = new MemoryStore({ dataDir: root, log: (line) => logs.push(line) });
+		cleanups.push(() => reopened.close());
+
+		const written = await reopened.write({
+			target: PROJECT_TARGET,
+			fileId: "after-kill",
+			title: "After kill",
+			text: "Commits cleanly after startup recovery.",
+			create: true,
+		});
+		expect(written.kind).toBe("created");
+		if (written.kind !== "created") throw new Error("unreachable");
+		expect(written.commit).toMatch(/^[0-9a-f]{40}$/);
+		expect(existsSync(indexLock)).toBe(false);
+		expect(existsSync(headLock)).toBe(false);
+		expect(existsSync(orphanTmp)).toBe(false);
+		expect(existsSync(keepDotfile)).toBe(true);
+		expect(logs.some((line) => line.includes("removed stale git lock"))).toBe(true);
+		expect(logs.some((line) => line.includes("removed orphaned temporary file"))).toBe(true);
+
+		const tracked = Bun.spawnSync(["git", "-C", dir, "ls-files"], { stdout: "pipe", stderr: "pipe" });
+		expect(new TextDecoder().decode(tracked.stdout)).not.toContain(".orphan-topic.md.tmp");
+	});
+
+	it("leaves .git/index.lock untouched at startup when held by a live process or live git", async () => {
+		const { store, root } = await storeAt();
+		await store.write({ target: PROJECT_TARGET, fileId: "testing", title: "Testing", text: "First." });
+		const dir = store.projectDir("proj-1");
+		await store.close();
+
+		// Case 1: a live process holds an open file descriptor on .git/index.lock.
+		const indexLock = join(dir, ".git", "index.lock");
+		const fdReady = join(root, "fd-ready");
+		const holder = spawn(
+			process.execPath,
+			[
+				"-e",
+				`import { openSync, writeFileSync } from "node:fs";
+				const fd = openSync(process.argv[1], "wx");
+				writeFileSync(process.argv[2], String(fd));
+				setInterval(() => {}, 1000);`,
+				indexLock,
+				fdReady,
+			],
+			{ stdio: "ignore" },
+		);
+		cleanups.push(async () => { try { holder.kill("SIGKILL"); } catch {} });
+		await until(() => existsSync(fdReady), 5000);
+
+		const withOpenFd = new MemoryStore({ dataDir: root });
+		await withOpenFd.scope(PROJECT_TARGET).ensure();
+		expect(existsSync(indexLock)).toBe(true);
+		await withOpenFd.close();
+
+		holder.kill("SIGKILL");
+		await new Promise<void>((resolve) => holder.once("exit", () => resolve()));
+
+		// Case 2: a live git process targets the repo even when the lock fd is closed.
+		const gitReady = join(root, "live-git-ready");
+		const fakeGitDir = join(root, "bin");
+		const liveGitBin = join(fakeGitDir, "git");
+		await writeFile(indexLock, "");
+		await Bun.write(
+			liveGitBin,
+			`#!/bin/sh\ntouch ${JSON.stringify(gitReady)}\nsleep 60\n`,
+		);
+		await chmod(liveGitBin, 0o755);
+		const liveGit = spawn(liveGitBin, ["-C", dir, "commit"], { stdio: "ignore" });
+		cleanups.push(async () => { try { liveGit.kill("SIGKILL"); } catch {} });
+		await until(() => existsSync(gitReady), 5000);
+
+		const withLiveGit = new MemoryStore({ dataDir: root });
+		await withLiveGit.scope(PROJECT_TARGET).ensure();
+		expect(existsSync(indexLock)).toBe(true);
+		await withLiveGit.close();
+
+		liveGit.kill("SIGKILL");
+		await new Promise<void>((resolve) => liveGit.once("exit", () => resolve()));
+
+		// Once no live process holds the lock or runs git on the repo, startup removes it and writes commit cleanly.
+		const recovered = new MemoryStore({ dataDir: root });
+		cleanups.push(() => recovered.close());
+		const written = await recovered.write({
+			target: PROJECT_TARGET,
+			fileId: "recovered",
+			title: "Recovered",
+			text: "Committed after live git exited.",
+			create: true,
+		});
+		expect(written.kind).toBe("created");
+		if (written.kind !== "created") throw new Error("unreachable");
+		expect(written.commit).toMatch(/^[0-9a-f]{40}$/);
+		expect(existsSync(indexLock)).toBe(false);
 	});
 });
 

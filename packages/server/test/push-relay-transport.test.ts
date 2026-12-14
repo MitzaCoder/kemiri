@@ -350,3 +350,27 @@ test("unregister and session expiry both leave delete-only cleanup, independent 
 	expect(f.setup.server.notifications.relay!.store.snapshot().routes).toHaveLength(0);
 	expect(f.relay.sends()).toHaveLength(5);
 });
+
+test("stop() aborts an in-flight stalled relay send so flush() finishes quickly without losing the queued send", async () => {
+	let arrivedResolve!: () => void;
+	const arrived = new Promise<void>((resolve) => { arrivedResolve = resolve; });
+	const f = await relaySetup({
+		notifications: {
+			relayRequestTimeoutMs: 30_000,
+			relayFetch: ((_input: unknown, init?: RequestInit) => {
+				arrivedResolve();
+				return new Promise<Response>((_resolve, reject) => {
+					init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new DOMException("Aborted", "AbortError")), { once: true });
+				});
+			}) as typeof fetch,
+		},
+	});
+	await (await simulatedPhone()).activate(f.client);
+	f.setup.server.notifications.notify(event);
+	await arrived;
+	const stopStarted = Date.now();
+	f.setup.server.notifications.stop();
+	await f.setup.server.notifications.flush();
+	expect(Date.now() - stopStarted).toBeLessThan(2000);
+	expect(f.setup.server.notifications.relay!.store.snapshot().sends).toHaveLength(1);
+});

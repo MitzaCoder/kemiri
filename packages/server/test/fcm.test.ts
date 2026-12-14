@@ -331,6 +331,141 @@ describe("sending", () => {
 		expect(saved.devices.find((device) => device.deviceId === "quiet")).toMatchObject({ fcmToken: "token-quiet" });
 		expect(saved.devices.find((device) => device.deviceId === "quiet")?.subscription).toBeUndefined();
 	});
+
+	it("times out a stalled OAuth token fetch, unblocks concurrent sends, and recovers on the next send", async () => {
+		const { json, publicKey } = await serviceAccount("http://placeholder/token");
+		let tokenCalls = 0;
+		const received: string[] = [];
+		const server = Bun.serve({
+			port: 0,
+			hostname: "127.0.0.1",
+			async fetch(request) {
+				const url = new URL(request.url);
+				if (url.pathname === "/token") {
+					tokenCalls += 1;
+					if (tokenCalls === 1) return new Promise<Response>(() => undefined);
+					const form = new URLSearchParams(await request.text());
+					const [header, claims, signature] = (form.get("assertion") ?? "").split(".");
+					const ok = await crypto.subtle.verify(
+						"RSASSA-PKCS1-v1_5",
+						publicKey,
+						fromBase64url(signature ?? ""),
+						new TextEncoder().encode(`${header}.${claims}`),
+					);
+					if (!ok) return Response.json({ error: "invalid_grant" }, { status: 400 });
+					return Response.json({ access_token: "fresh-token", expires_in: 3600, token_type: "Bearer" });
+				}
+				if (url.pathname.endsWith("/messages:send")) {
+					received.push(request.headers.get("authorization") ?? "");
+					return Response.json({ name: "projects/harness-test/messages/1" });
+				}
+				return new Response("not found", { status: 404 });
+			},
+		});
+		cleanups.push(async () => { server.stop(true); });
+		const base = `http://127.0.0.1:${server.port}`;
+		const account = parseFcmServiceAccount({ ...json, token_uri: `${base}/token` });
+		if (typeof account === "string") throw new Error(account);
+		const sender = new FcmSender({ account, endpoint: base, requestTimeoutMs: 120 });
+
+		const started = Date.now();
+		const [first, second] = await Promise.all([
+			sender.send({ token: "device-1", data: { payload: "{}" }, ttlSeconds: 60 }),
+			sender.send({ token: "device-2", data: { payload: "{}" }, ttlSeconds: 60 }),
+		]);
+		expect(Date.now() - started).toBeLessThan(2000);
+		expect(first).toEqual({ status: null, message: "FCM sign-in failed: Token exchange timed out", unregistered: false });
+		expect(second).toEqual({ status: null, message: "FCM sign-in failed: Token exchange timed out", unregistered: false });
+		expect(tokenCalls).toBe(1);
+
+		const third = await sender.send({ token: "device-3", data: { payload: "{}" }, ttlSeconds: 60 });
+		expect(third).toEqual({ status: 200, message: null, unregistered: false });
+		expect(tokenCalls).toBe(2);
+		expect(received).toEqual(["Bearer fresh-token"]);
+	});
+
+	it("times out stalled FCM message sends on both headers and response body without blocking later sends", async () => {
+		const { json } = await serviceAccount("http://placeholder/token");
+		let sendCalls = 0;
+		const server = Bun.serve({
+			port: 0,
+			hostname: "127.0.0.1",
+			fetch(request) {
+				const url = new URL(request.url);
+				if (url.pathname === "/token") {
+					return Response.json({ access_token: "ok-token", expires_in: 3600, token_type: "Bearer" });
+				}
+				if (url.pathname.endsWith("/messages:send")) {
+					sendCalls += 1;
+					if (sendCalls === 1) return new Promise<Response>(() => undefined);
+					if (sendCalls === 2) {
+						return new Response(new ReadableStream({ start(controller) { controller.enqueue("partial"); } }), { status: 200 });
+					}
+					return Response.json({ name: "projects/harness-test/messages/3" });
+				}
+				return new Response("not found", { status: 404 });
+			},
+		});
+		cleanups.push(async () => { server.stop(true); });
+		const base = `http://127.0.0.1:${server.port}`;
+		const account = parseFcmServiceAccount({ ...json, token_uri: `${base}/token` });
+		if (typeof account === "string") throw new Error(account);
+		const sender = new FcmSender({ account, endpoint: base, requestTimeoutMs: 120 });
+
+		const stalledHeaders = await sender.send({ token: "device-1", data: { payload: "{}" }, ttlSeconds: 60 });
+		expect(stalledHeaders.status).toBeNull();
+		expect(stalledHeaders.unregistered).toBe(false);
+
+		const stalledBody = await sender.send({ token: "device-2", data: { payload: "{}" }, ttlSeconds: 60 });
+		expect(stalledBody.status).toBeNull();
+		expect(stalledBody.unregistered).toBe(false);
+
+		const recovered = await sender.send({ token: "device-3", data: { payload: "{}" }, ttlSeconds: 60 });
+		expect(recovered).toEqual({ status: 200, message: null, unregistered: false });
+	});
+
+	it("aborts an in-flight stalled FCM push on notifier.stop() so notifications.flush() does not hang shutdown", async () => {
+		const { json } = await serviceAccount("http://placeholder/token");
+		let tokenArrived!: () => void;
+		const arrived = new Promise<void>((resolve) => { tokenArrived = resolve; });
+		const server = Bun.serve({
+			port: 0,
+			hostname: "127.0.0.1",
+			fetch(request) {
+				if (new URL(request.url).pathname === "/token") {
+					tokenArrived();
+					return new Promise<Response>(() => undefined);
+				}
+				return new Response("not found", { status: 404 });
+			},
+		});
+		cleanups.push(async () => { server.stop(true); });
+		const base = `http://127.0.0.1:${server.port}`;
+		const account = parseFcmServiceAccount({ ...json, token_uri: `${base}/token` });
+		if (typeof account === "string") throw new Error(account);
+		const dir = await tempDir();
+		const notifier = new Notifier({
+			store: new NotificationStore({ dir }),
+			state: new NotificationStateStore({ dir }),
+			vapid: await createVapidKeys(),
+			subject: "https://harness.test",
+			fcm: new FcmSender({ account, endpoint: base, requestTimeoutMs: 30_000 }),
+		});
+		await notifier.register({
+			deviceId: "android-1",
+			label: "Pixel",
+			backendKey: "desk",
+			fcmToken: "token-1",
+			preferences: preferences(),
+		});
+
+		notifier.notify({ kind: "reply", title: "Done", body: "Ready", projectId: "p1" });
+		await arrived;
+		const stopStarted = Date.now();
+		notifier.stop();
+		await notifier.flush();
+		expect(Date.now() - stopStarted).toBeLessThan(2000);
+	});
 });
 
 describe("the requests", () => {

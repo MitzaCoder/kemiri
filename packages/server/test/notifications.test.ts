@@ -29,6 +29,7 @@ import {
 	Notifier,
 	boardQuestionNotification,
 	createVapidKeys,
+	fetchPush,
 	inQuietHours,
 	loadOrCreateVapidKeys,
 	notificationBlocked,
@@ -1533,5 +1534,119 @@ describe("the activity watch", () => {
 		]);
 		expect(replies).toEqual([]);
 		await service.stop();
+	});
+});
+
+describe("Web Push timeouts and shutdown", () => {
+	it("times out stalled Web Push requests (headers and body) without blocking later deliveries", async () => {
+		const okRequests: string[] = [];
+		const server = Bun.serve({
+			port: 0,
+			hostname: "127.0.0.1",
+			fetch(request) {
+				const url = new URL(request.url);
+				if (url.pathname === "/hang-headers") return new Promise<Response>(() => undefined);
+				if (url.pathname === "/hang-body") {
+					return new Response(new ReadableStream({ start(controller) { controller.enqueue("partial"); } }), { status: 201 });
+				}
+				okRequests.push(url.pathname);
+				return new Response("", { status: 201 });
+			},
+		});
+		cleanups.push(async () => { server.stop(true); });
+		const base = `http://127.0.0.1:${server.port}`;
+
+		const headersResult = await fetchPush({
+			endpoint: `${base}/hang-headers`,
+			headers: {},
+			body: new Uint8Array(),
+			timeoutMs: 120,
+		});
+		expect(headersResult.status).toBeNull();
+
+		const bodyResult = await fetchPush({
+			endpoint: `${base}/hang-body`,
+			headers: {},
+			body: new Uint8Array(),
+			timeoutMs: 120,
+		});
+		expect(bodyResult.status).toBeNull();
+
+		const dir = await tempDir();
+		const notifier = new Notifier({
+			store: new NotificationStore({ dir }),
+			state: new NotificationStateStore({ dir }),
+			vapid: await createVapidKeys(),
+			subject: APP_ORIGIN,
+			requestTimeoutMs: 120,
+		});
+		cleanups.push(async () => { notifier.stop(); await notifier.flush(); });
+		const fakeBrowserKeys = async () => {
+			const keys = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+			const pub = new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey));
+			return { p256dh: base64url(pub), auth: base64url(crypto.getRandomValues(new Uint8Array(16))) };
+		};
+		await notifier.register({
+			deviceId: "stalled-browser",
+			label: "Stalled",
+			backendKey: "desk",
+			subscription: { endpoint: `${base}/hang-headers`, keys: await fakeBrowserKeys() },
+			preferences: preferences(),
+		});
+		await notifier.register({
+			deviceId: "healthy-browser",
+			label: "Healthy",
+			backendKey: "desk",
+			subscription: { endpoint: `${base}/ok`, keys: await fakeBrowserKeys() },
+			preferences: preferences(),
+		});
+
+		const started = Date.now();
+		const result = await notifier.deliver({ kind: "reply", title: "Hi", body: "Done", projectId: "p1" });
+		expect(Date.now() - started).toBeLessThan(2000);
+		expect(result.deliveries.find((d) => d.deviceId === "stalled-browser")).toMatchObject({ ok: false, status: null });
+		expect(result.deliveries.find((d) => d.deviceId === "healthy-browser")).toMatchObject({ ok: true, status: 201 });
+		expect(okRequests).toEqual(["/ok"]);
+	});
+
+	it("aborts in-flight stalled Web Push requests on notifier.stop() so flush() finishes quickly", async () => {
+		let arrivedResolve!: () => void;
+		const arrived = new Promise<void>((resolve) => { arrivedResolve = resolve; });
+		const server = Bun.serve({
+			port: 0,
+			hostname: "127.0.0.1",
+			fetch() {
+				arrivedResolve();
+				return new Promise<Response>(() => undefined);
+			},
+		});
+		cleanups.push(async () => { server.stop(true); });
+		const keys = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+		const pub = new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey));
+		const dir = await tempDir();
+		const notifier = new Notifier({
+			store: new NotificationStore({ dir }),
+			state: new NotificationStateStore({ dir }),
+			vapid: await createVapidKeys(),
+			subject: APP_ORIGIN,
+			requestTimeoutMs: 30_000,
+		});
+		await notifier.register({
+			deviceId: "browser-1",
+			label: "Browser",
+			backendKey: "desk",
+			subscription: {
+				endpoint: `http://127.0.0.1:${server.port}/push`,
+				keys: { p256dh: base64url(pub), auth: base64url(crypto.getRandomValues(new Uint8Array(16))) },
+			},
+			preferences: preferences(),
+		});
+
+		notifier.notify({ kind: "reply", title: "Hi", body: "Done", projectId: "p1" });
+		await arrived;
+		const stopStarted = Date.now();
+		notifier.stop();
+		await notifier.flush();
+		expect(Date.now() - stopStarted).toBeLessThan(2000);
 	});
 });

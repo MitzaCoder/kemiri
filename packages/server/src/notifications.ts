@@ -49,6 +49,7 @@ import type { Environment } from "./data-dir.ts";
 import { ServerError, errorMessage } from "./errors.ts";
 import type { FcmSender } from "./fcm.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
+import { createRequestSignal, raceSignal, readResponseText } from "./http-timeout.ts";
 import { NotificationClearQueue, type MatchesPushCard, type PushCard } from "./notification-clears.ts";
 import { notificationAlertLevel, type NotificationRecentStore } from "./notification-alerts.ts";
 import { serverSettings } from "./server-settings.ts";
@@ -1402,23 +1403,39 @@ export function testNotification(): NotificationEvent {
 
 // --- sending ------------------------------------------------------------------------------------------------------
 
+/** Per-request deadline for Web Push HTTP delivery. */
+export const DEFAULT_PUSH_TIMEOUT_MS = 10_000;
+
 /** The POST a push service gets: what `web-push` built, handed to `fetch` (or to a test's fake endpoint). */
-export type PushRequest = { endpoint: string; headers: Record<string, string>; body: Uint8Array<ArrayBuffer> };
+export type PushRequest = {
+	endpoint: string;
+	headers: Record<string, string>;
+	body: Uint8Array<ArrayBuffer>;
+	signal?: AbortSignal;
+	timeoutMs?: number;
+};
 export type PushResponse = { status: number | null; message: string | null };
 export type PushTransport = (request: PushRequest) => Promise<PushResponse>;
 
-/** The default transport: the request `web-push` built, sent as it is. */
+/** The default transport: the request `web-push` built, bounded by timeout and optional abort signal. */
 export const fetchPush: PushTransport = async (request) => {
+	const { signal, done } = createRequestSignal(request.timeoutMs ?? DEFAULT_PUSH_TIMEOUT_MS, request.signal);
 	try {
-		const response = await fetch(request.endpoint, {
-			method: "POST",
-			headers: request.headers,
-			body: request.body,
-		});
-		const text = (await response.text().catch(() => "")).trim();
+		const response = await raceSignal(
+			fetch(request.endpoint, {
+				method: "POST",
+				headers: request.headers,
+				body: request.body,
+				signal,
+			}),
+			signal,
+		);
+		const text = (await readResponseText(response, signal)).trim();
 		return { status: response.status, message: text.length === 0 ? null : text.slice(0, 300) };
 	} catch (error) {
 		return { status: null, message: errorMessage(error) };
+	} finally {
+		done();
 	}
 };
 
@@ -1458,6 +1475,8 @@ export type NotifierOptions = {
 	now?: () => number;
 	log?: (message: string) => void;
 	send?: PushTransport;
+	/** Per-request deadline for Web Push sends. Default: `DEFAULT_PUSH_TIMEOUT_MS` (10 s). */
+	requestTimeoutMs?: number;
 	ttlSeconds?: number;
 	/** FCM for Android devices; undefined when this backend has no service-account key (FCM off). */
 	fcm?: FcmSender;
@@ -1500,6 +1519,7 @@ export class Notifier {
 	readonly #now: () => number;
 	readonly #log: (message: string) => void;
 	readonly #send: PushTransport;
+	readonly #requestTimeoutMs: number;
 	readonly #ttlSeconds: number;
 	readonly #fcm: FcmSender | undefined;
 	readonly #isArchived: ((projectId: string) => Promise<boolean>) | undefined;
@@ -1512,6 +1532,7 @@ export class Notifier {
 	#clearTimer: { at: number; cancel: () => void } | undefined;
 	#sendingClears = false;
 	#stopped = false;
+	#shutdown = new AbortController();
 	#registrations: Promise<unknown> = Promise.resolve();
 	#alertBroadcasts = Promise.resolve();
 
@@ -1528,6 +1549,7 @@ export class Notifier {
 		this.#now = options.now ?? Date.now;
 		this.#log = options.log ?? (() => undefined);
 		this.#send = options.send ?? fetchPush;
+		this.#requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_PUSH_TIMEOUT_MS;
 		this.#ttlSeconds = options.ttlSeconds ?? NOTIFICATION_TTL_SECONDS;
 		this.#fcm = options.fcm;
 		this.#isArchived = options.isArchived;
@@ -1743,7 +1765,7 @@ export class Notifier {
 		try {
 			const badge = relayDevices.some(device => device.preferences.needsYouBadge) || this.#store.list().some(device => device.fcmToken !== undefined && device.preferences.needsYouBadge) ? await this.#badgeSnapshot() : {};
 			for (const device of this.#store.list()) {
-				if (active?.handled) break;
+				if (this.#stopped || active?.handled) break;
 				if (device.sessionId && this.relay?.store.selected(device.sessionId)) continue;
 				if (notificationBlocked(device, event, { at }) !== undefined) continue;
 				const result = await this.#push(device, event, atIso, badge);
@@ -1751,7 +1773,7 @@ export class Notifier {
 				if (result.ok && card && device.preferences.quietResolutions) this.#rememberPush(device.deviceId, card, active?.handled === true);
 			}
 			for (const device of relayDevices) {
-				if (active?.handled) break;
+				if (this.#stopped || active?.handled) break;
 				if (notificationBlocked(device, event, { at }) !== undefined) continue;
 				deliveries.push(await this.relay!.send(device.deviceId, { ...notificationPayload(device, event, atIso, this.#computerName), ...(device.preferences.needsYouBadge ? badge : {}) },
 					event, atIso, eventId, device.preferences.quietResolutions ? card : undefined));
@@ -1900,14 +1922,17 @@ export class Notifier {
 	 */
 	restore(): void {
 		this.#stopped = false;
+		if (this.#shutdown.signal.aborted) this.#shutdown = new AbortController();
 		this.relay?.start();
 		this.#armClears();
 		for (const held of this.#state.held.values()) if (!this.#holdTimers.has(held.id)) this.#armHold(held);
 	}
 
-	/** Cancel the hold timers (a shutdown); held events stay in the state file for `restore`. */
+	/** Cancel hold timers and abort in-flight push requests (a shutdown); held events stay in the state file for `restore`. */
 	stop(): void {
 		this.#stopped = true;
+		this.#shutdown.abort(new DOMException("Notifications stopped", "AbortError"));
+		this.#fcm?.abort?.();
 		this.#clearTimer?.cancel();
 		this.#clearTimer = undefined;
 		this.relay?.stop();
@@ -1975,6 +2000,7 @@ export class Notifier {
 	async #sendDirect(device: StoredDevice, payload: NotificationPayload): Promise<DeliveryOutcome> {
 		const at = payload.at;
 		const quiet = payload.kind === "resolved";
+		if (this.#stopped) return { deviceId: device.deviceId, ok: false, status: null, message: "stopped" };
 		if (
 			this.#store.get(device.deviceId)?.sessionId !== device.sessionId ||
 			(device.sessionId && !this.#sessionActive?.(device.sessionId))
@@ -2011,11 +2037,16 @@ export class Notifier {
 			await this.#store.setLastDelivery(device.deviceId, { at, ok: false, status: null, message });
 			return { deviceId: device.deviceId, ok: false, status: null, message };
 		}
-		const response = await this.#send({
-			endpoint: subscription.endpoint,
-			headers: details.headers,
-			body: bytesOf(details.body),
-		});
+		const response = await raceSignal(
+			this.#send({
+				endpoint: subscription.endpoint,
+				headers: details.headers,
+				body: bytesOf(details.body),
+				signal: this.#shutdown.signal,
+				timeoutMs: this.#requestTimeoutMs,
+			}),
+			this.#shutdown.signal,
+		).catch((error: unknown) => ({ status: null, message: errorMessage(error) }));
 		// The push service forgot the subscription (uninstalled, permission revoked, profile gone): stop trying.
 		return await this.#record(device, payload, at, response, response.status === 404 || response.status === 410);
 	}
@@ -2033,16 +2064,20 @@ export class Notifier {
 			await this.#store.setLastDelivery(device.deviceId, { at, ok: false, status: null, message: FCM_OFF_MESSAGE });
 			return { deviceId: device.deviceId, ok: false, status: null, message: FCM_OFF_MESSAGE };
 		}
-		const result = await this.#fcm.send({
-			token,
-			authorized: () =>
-				this.#store.get(device.deviceId)?.sessionId === device.sessionId &&
-				(!device.sessionId || !this.relay?.store.selected(device.sessionId)) &&
-				(!device.sessionId || this.#sessionActive?.(device.sessionId) === true),
-			data: { payload: JSON.stringify(payload) },
-			ttlSeconds: quiet ? RESOLVED_PUSH_TTL_MS / 1000 : this.#ttlSeconds,
-			...(quiet || payload.kind === "later_back" ? { priority: "normal" as const } : {}),
-		});
+		const result = await raceSignal(
+			this.#fcm.send({
+				token,
+				authorized: () =>
+					this.#store.get(device.deviceId)?.sessionId === device.sessionId &&
+					(!device.sessionId || !this.relay?.store.selected(device.sessionId)) &&
+					(!device.sessionId || this.#sessionActive?.(device.sessionId) === true),
+				data: { payload: JSON.stringify(payload) },
+				ttlSeconds: quiet ? RESOLVED_PUSH_TTL_MS / 1000 : this.#ttlSeconds,
+				...(quiet || payload.kind === "later_back" ? { priority: "normal" as const } : {}),
+				signal: this.#shutdown.signal,
+			}),
+			this.#shutdown.signal,
+		).catch((error: unknown) => ({ status: null, message: errorMessage(error), unregistered: false }));
 		return await this.#record(device, payload, at, result, result.unregistered);
 	}
 
@@ -2054,6 +2089,9 @@ export class Notifier {
 		response: PushResponse,
 		gone: boolean,
 	): Promise<DeliveryOutcome> {
+		if (this.#stopped && response.status === null) {
+			return { deviceId: device.deviceId, ok: false, status: null, message: "Push delivery aborted" };
+		}
 		if (response.message) response = { ...response, message: "Push delivery failed" };
 		const ok = response.status !== null && response.status >= 200 && response.status < 300;
 		if (gone) {

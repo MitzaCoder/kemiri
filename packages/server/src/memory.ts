@@ -14,6 +14,7 @@
  * (`^[a-z0-9][a-z0-9._-]*$`) resolved inside the scope's directory, never a path, and symlinks are refused. Git and
  * index writes are serialized per scope, so two writes cannot interleave their commits or rebuilds.
  */
+import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	type FSWatcher,
@@ -22,12 +23,15 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	readlinkSync,
+	realpathSync,
 	renameSync,
 	statSync,
+	unlinkSync,
 	watch,
 	writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { childEnvironment } from "./child-environment.ts";
 import { DatabaseSync } from "node:sqlite";
 import type {
@@ -56,6 +60,11 @@ const GIT_AUTHOR = ["-c", "user.name=aiki", "-c", "user.email=memory@aiki.invali
 const GIT_COMMIT_OPTIONS = [...GIT_AUTHOR, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"];
 /** How long a burst of filesystem events waits for the write that caused it to settle. */
 export const MEMORY_WATCH_DEBOUNCE_MS = 150;
+/** Per-command deadline for memory git subprocesses so a hung git never wedges a scope or shutdown. */
+export const DEFAULT_MEMORY_GIT_TIMEOUT_MS = 10_000;
+/** Grace period between SIGTERM and SIGKILL so a responsive git can clean up its own lockfile. */
+const GIT_KILL_GRACE_MS = 500;
+const TMP_FILE_PATTERN = /^\.([a-z0-9][a-z0-9._-]*)\.md\.tmp$/;
 /** FTS5 markers around a snippet's matches, as the protocol promises. */
 const SNIPPET_START = "\u0002";
 const SNIPPET_END = "\u0003";
@@ -428,20 +437,312 @@ function ftsQuery(query: string): string | undefined {
 
 // --- git ----------------------------------------------------------------------------------------------------------
 
-type GitResult = { code: number; stdout: string; stderr: string };
+type GitResult = { code: number; stdout: string; stderr: string; timedOut: boolean; aborted: boolean };
+type GitOptions = { timeoutMs: number; signal?: AbortSignal; forceKillSignal?: AbortSignal; binary?: string };
 
-async function git(dir: string, args: readonly string[]): Promise<GitResult> {
-	const proc = Bun.spawn(["git", "-C", dir, ...args], {
-		stdout: "pipe",
-		stderr: "pipe",
-		env: { ...childEnvironment(), GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "true" },
+function killProcessGroup(pid: number | undefined, child: ChildProcess, signal: "SIGTERM" | "SIGKILL"): void {
+	if (pid !== undefined && process.platform !== "win32") {
+		try {
+			process.kill(-pid, signal);
+			return;
+		} catch {
+			// Fall through to killing the child directly if the group is already gone.
+		}
+	}
+	try {
+		child.kill(signal);
+	} catch {
+		// Already exited.
+	}
+}
+
+async function git(dir: string, args: readonly string[], options: GitOptions): Promise<GitResult> {
+	if (options.signal?.aborted || options.forceKillSignal?.aborted) {
+		return { code: -1, stdout: "", stderr: "git aborted", timedOut: false, aborted: true };
+	}
+	const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 1;
+	return await new Promise<GitResult>((resolve) => {
+		let stdout = "";
+		let stderr = "";
+		let timedOut = false;
+		let aborted = false;
+		let settled = false;
+		let killTimer: ReturnType<typeof setTimeout> | undefined;
+
+		const child = spawn(options.binary ?? "git", ["-C", dir, ...args], {
+			detached: process.platform !== "win32",
+			stdio: ["ignore", "pipe", "pipe"],
+			env: { ...childEnvironment(), GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "true" },
+		});
+
+		const terminate = () => {
+			killProcessGroup(child.pid, child, "SIGTERM");
+			if (killTimer === undefined) {
+				const grace = Math.min(GIT_KILL_GRACE_MS, Math.max(50, Math.floor(timeoutMs / 2)));
+				killTimer = setTimeout(() => {
+					killProcessGroup(child.pid, child, "SIGKILL");
+				}, grace);
+				killTimer.unref?.();
+			}
+		};
+
+		const timeoutTimer = setTimeout(() => {
+			timedOut = true;
+			terminate();
+		}, timeoutMs);
+		timeoutTimer.unref?.();
+
+		const onAbort = () => {
+			aborted = true;
+			terminate();
+		};
+		options.signal?.addEventListener("abort", onAbort, { once: true });
+
+		const onForceKill = () => {
+			aborted = true;
+			killProcessGroup(child.pid, child, "SIGKILL");
+		};
+		options.forceKillSignal?.addEventListener("abort", onForceKill, { once: true });
+
+		const finish = (code: number) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timeoutTimer);
+			if (killTimer !== undefined) clearTimeout(killTimer);
+			options.signal?.removeEventListener("abort", onAbort);
+			options.forceKillSignal?.removeEventListener("abort", onForceKill);
+			if (timedOut || aborted) killProcessGroup(child.pid, child, "SIGKILL");
+			const fallback = timedOut
+				? `git timed out after ${timeoutMs}ms`
+				: aborted
+					? "git aborted"
+					: stderr;
+			resolve({
+				code: timedOut || aborted ? -1 : code,
+				stdout,
+				stderr: stderr.trim().length > 0 ? stderr : fallback,
+				timedOut,
+				aborted,
+			});
+		};
+
+		child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+			stdout += chunk;
+		});
+		child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+			stderr += chunk;
+		});
+		child.once("error", (error) => {
+			if (stderr.length === 0) stderr = errorMessage(error);
+			finish(-1);
+		});
+		child.once("close", (code) => {
+			finish(code ?? -1);
+		});
 	});
-	const [stdout, stderr, code] = await Promise.all([
-		new Response(proc.stdout).text(),
-		new Response(proc.stderr).text(),
-		proc.exited,
-	]);
-	return { code, stdout, stderr };
+}
+
+// --- stale lock and temporary-file recovery -----------------------------------------------------------------------
+
+type FileIdentity = { dev: bigint; ino: bigint; mtimeMs: bigint };
+
+function sameUserRegularFile(path: string): FileIdentity | undefined {
+	try {
+		const stat = lstatSync(path, { bigint: true });
+		if (!stat.isFile()) return undefined;
+		if (process.getuid !== undefined && stat.uid !== BigInt(process.getuid())) return undefined;
+		return { dev: stat.dev, ino: stat.ino, mtimeMs: stat.mtimeMs };
+	} catch {
+		return undefined;
+	}
+}
+
+function canInspectProc(): boolean {
+	return process.platform === "linux" && existsSync("/proc/self/fd");
+}
+
+function pathWithin(candidate: string, root: string): boolean {
+	return candidate === root || candidate.startsWith(`${root}/`);
+}
+
+function isFileOpenInProc(target: { dev: bigint; ino: bigint }): boolean {
+	let entries: string[];
+	try {
+		entries = readdirSync("/proc");
+	} catch {
+		// Fail safe: when procfs cannot be read, assume the file may be held by a live process.
+		return true;
+	}
+	for (const entry of entries) {
+		if (!/^\d+$/.test(entry)) continue;
+		let fds: string[];
+		try {
+			fds = readdirSync(`/proc/${entry}/fd`);
+		} catch {
+			continue;
+		}
+		for (const fd of fds) {
+			try {
+				const stat = statSync(`/proc/${entry}/fd/${fd}`, { bigint: true });
+				if (stat.dev === target.dev && stat.ino === target.ino) return true;
+			} catch {
+				continue;
+			}
+		}
+	}
+	return false;
+}
+
+function hasLiveGitForRepoInProc(repoDir: string, gitBinary?: string): boolean {
+	let entries: string[];
+	try {
+		entries = readdirSync("/proc");
+	} catch {
+		return true;
+	}
+	const repoPaths = new Set<string>([repoDir]);
+	try {
+		repoPaths.add(realpathSync(repoDir));
+	} catch {
+		// Use the raw path when realpath is unavailable.
+	}
+	const gitDirs = [...repoPaths].map((root) => join(root, ".git"));
+	const binaryBase = gitBinary === undefined ? undefined : basename(gitBinary);
+	const isGitArg = (arg: string | undefined): boolean => {
+		if (!arg) return false;
+		const base = basename(arg);
+		if (base === "git") return true;
+		return gitBinary !== undefined && (arg === gitBinary || base === binaryBase);
+	};
+
+	for (const entry of entries) {
+		if (!/^\d+$/.test(entry)) continue;
+		if (Number(entry) === process.pid) continue;
+		let rawCmdline: string;
+		try {
+			rawCmdline = readFileSync(`/proc/${entry}/cmdline`, "utf8");
+		} catch {
+			continue;
+		}
+		if (rawCmdline.length === 0) continue; // Kernel threads and zombies have an empty cmdline.
+		const argv = rawCmdline.split("\0").filter((part) => part.length > 0);
+		if (argv.length === 0) continue;
+		let comm = "";
+		try {
+			comm = readFileSync(`/proc/${entry}/comm`, "utf8").trim();
+		} catch {
+			// Ignore missing comm.
+		}
+		if (comm !== "git" && !isGitArg(argv[0]) && !isGitArg(argv[1])) continue;
+		try {
+			const cwd = readlinkSync(`/proc/${entry}/cwd`);
+			for (const root of repoPaths) if (pathWithin(cwd, root)) return true;
+		} catch {
+			// Fall back to checking argv when cwd cannot be read.
+		}
+		for (const arg of argv) {
+			for (const root of repoPaths) {
+				if (
+					pathWithin(arg, root) ||
+					arg.startsWith(`--git-dir=${root}`) ||
+					arg.startsWith(`--work-tree=${root}`)
+				) {
+					return true;
+				}
+			}
+			for (const gitDir of gitDirs) {
+				if (pathWithin(arg, gitDir)) return true;
+			}
+		}
+	}
+	return false;
+}
+
+function removeStaleGitLock(
+	lockPath: string,
+	repoDir: string,
+	gitBinary: string | undefined,
+	log: (message: string) => void,
+): boolean {
+	const before = sameUserRegularFile(lockPath);
+	if (before === undefined) return false;
+	if (!canInspectProc()) {
+		log(`memory: leaving ${lockPath} untouched (cannot verify whether a live git process owns it)`);
+		return false;
+	}
+	if (isFileOpenInProc(before) || hasLiveGitForRepoInProc(repoDir, gitBinary)) {
+		log(`memory: leaving active git lock ${lockPath} untouched`);
+		return false;
+	}
+	const after = sameUserRegularFile(lockPath);
+	if (
+		after === undefined ||
+		after.dev !== before.dev ||
+		after.ino !== before.ino ||
+		after.mtimeMs !== before.mtimeMs
+	) {
+		return false;
+	}
+	try {
+		unlinkSync(lockPath);
+		log(`memory: removed stale git lock ${lockPath}`);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function recoverStaleGitLocks(repoDir: string, gitBinary: string | undefined, log: (message: string) => void): void {
+	const gitDir = join(repoDir, ".git");
+	try {
+		if (!lstatSync(gitDir).isDirectory()) return;
+	} catch {
+		return;
+	}
+	const candidates = [join(gitDir, "index.lock"), join(gitDir, "HEAD.lock")];
+	const headsDir = join(gitDir, "refs", "heads");
+	try {
+		for (const name of readdirSync(headsDir)) {
+			if (name.endsWith(".lock")) candidates.push(join(headsDir, name));
+		}
+	} catch {
+		// No refs/heads directory yet.
+	}
+	for (const lockPath of candidates) {
+		if (existsSync(lockPath)) removeStaleGitLock(lockPath, repoDir, gitBinary, log);
+	}
+}
+
+function recoverOrphanedTmpFiles(repoDir: string, log: (message: string) => void): void {
+	let names: string[];
+	try {
+		names = readdirSync(repoDir);
+	} catch {
+		return;
+	}
+	for (const name of names) {
+		const match = TMP_FILE_PATTERN.exec(name);
+		if (match === null || !isMemoryFileId(match[1]!)) continue;
+		const tmpPath = join(repoDir, name);
+		const before = sameUserRegularFile(tmpPath);
+		if (before === undefined) continue;
+		if (canInspectProc() && isFileOpenInProc(before)) continue;
+		const after = sameUserRegularFile(tmpPath);
+		if (
+			after === undefined ||
+			after.dev !== before.dev ||
+			after.ino !== before.ino ||
+			after.mtimeMs !== before.mtimeMs
+		) {
+			continue;
+		}
+		try {
+			unlinkSync(tmpPath);
+			log(`memory: removed orphaned temporary file ${tmpPath}`);
+		} catch {
+			// Already gone or unreadable.
+		}
+	}
 }
 
 /** The commit a scope gets for edits made by hand, before a tool write commits its own change. */
@@ -775,6 +1076,10 @@ export type MemoryScopeOptions = {
 	onChange?: () => void;
 	onCommit?: (commit: MemoryCommit) => Promise<void>;
 	observeCommits?: () => boolean;
+	/** Per-command deadline for git subprocesses. Default: `DEFAULT_MEMORY_GIT_TIMEOUT_MS` (10 s). */
+	gitTimeoutMs?: number;
+	/** Git executable path; tests may substitute a wrapper without mutating PATH. Default: `"git"`. */
+	gitBinary?: string;
 };
 
 /**
@@ -789,6 +1094,10 @@ export class MemoryScopeStore {
 
 	readonly #log: (message: string) => void;
 	readonly #onChange: (() => void) | undefined;
+	readonly #gitTimeoutMs: number;
+	readonly #gitBinary: string | undefined;
+	readonly #closeAbort = new AbortController();
+	readonly #forceKillAbort = new AbortController();
 	#onCommit: MemoryScopeOptions["onCommit"];
 	#observeCommits: MemoryScopeOptions["observeCommits"];
 	#queue: Promise<unknown> = Promise.resolve();
@@ -809,8 +1118,29 @@ export class MemoryScopeStore {
 		this.indexFile = options.indexFile;
 		this.#log = options.log ?? (() => undefined);
 		this.#onChange = options.onChange;
+		this.#gitTimeoutMs = options.gitTimeoutMs ?? DEFAULT_MEMORY_GIT_TIMEOUT_MS;
+		this.#gitBinary = options.gitBinary;
 		this.#onCommit = options.onCommit;
 		this.#observeCommits = options.observeCommits;
+	}
+
+	async #git(args: readonly string[]): Promise<GitResult> {
+		const result = await git(this.dir, args, {
+			timeoutMs: this.#gitTimeoutMs,
+			signal: this.#closeAbort.signal,
+			forceKillSignal: this.#forceKillAbort.signal,
+			...(this.#gitBinary === undefined ? {} : { binary: this.#gitBinary }),
+		});
+		if (result.timedOut && !this.#closed) {
+			this.#log(`memory: git ${args[0] ?? ""} in ${this.dir} timed out after ${this.#gitTimeoutMs}ms`);
+			recoverStaleGitLocks(this.dir, this.#gitBinary, this.#log);
+		}
+		return result;
+	}
+
+	#recoverLeftovers(): void {
+		recoverOrphanedTmpFiles(this.dir, this.#log);
+		recoverStaleGitLocks(this.dir, this.#gitBinary, this.#log);
 	}
 
 	async #run<T>(work: () => Promise<T> | T): Promise<T> {
@@ -860,7 +1190,9 @@ export class MemoryScopeStore {
 		if (this.#ensured) return;
 		mkdirSync(this.dir, { recursive: true, mode: 0o700 });
 		mkdirSync(dirname(this.indexFile), { recursive: true, mode: 0o700 });
+		this.#recoverLeftovers();
 		await this.#ensureRepository();
+		if (this.#closed) throw new ServerError("internal", "This memory scope is closed");
 		this.#openIndex();
 		this.#refresh();
 		this.#ensured = true;
@@ -869,6 +1201,7 @@ export class MemoryScopeStore {
 
 	async close(): Promise<void> {
 		this.#closed = true;
+		this.#closeAbort.abort();
 		if (this.#watchTimer !== undefined) clearTimeout(this.#watchTimer);
 		this.#watchTimer = undefined;
 		this.#watcher?.close();
@@ -879,9 +1212,11 @@ export class MemoryScopeStore {
 		}).catch(() => undefined);
 	}
 
-	/** Synchronously close watchers and the SQLite index if graceful close timed out. */
+	/** Synchronously abort/kill in-flight git calls and close watchers and the SQLite index if graceful close timed out. */
 	forceClose(): void {
 		this.#closed = true;
+		this.#closeAbort.abort();
+		this.#forceKillAbort.abort();
 		if (this.#watchTimer !== undefined) clearTimeout(this.#watchTimer);
 		this.#watchTimer = undefined;
 		this.#watcher?.close();
@@ -894,7 +1229,7 @@ export class MemoryScopeStore {
 
 	async #ensureRepository(): Promise<void> {
 		if (existsSync(join(this.dir, ".git"))) return;
-		const result = await git(this.dir, ["init", "-q", "-b", "main"]);
+		const result = await this.#git(["init", "-q", "-b", "main"]);
 		if (result.code !== 0) {
 			// Memory must still work without git; only the history and undo are lost, and that is worth a log line.
 			this.#log(`memory: git init in ${this.dir} failed: ${result.stderr.trim() || result.code}`);
@@ -902,7 +1237,7 @@ export class MemoryScopeStore {
 	}
 
 	#openIndex(): void {
-		if (this.#db !== undefined) return;
+		if (this.#db !== undefined || this.#closed) return;
 		const db = new DatabaseSync(this.indexFile);
 		db.exec("PRAGMA journal_mode = WAL");
 		db.exec("PRAGMA busy_timeout = 5000");
@@ -937,6 +1272,7 @@ export class MemoryScopeStore {
 
 	/** Read the files, and rebuild the index when any of them changed since the last look. */
 	#refresh(): void {
+		if (this.#closed) return;
 		const topics = new Map<string, MemoryTopic>();
 		const hash = createHash("sha256");
 		let names: string[];
@@ -1034,6 +1370,7 @@ export class MemoryScopeStore {
 	}
 
 	#emit(): void {
+		if (this.#closed) return;
 		if (this.#onChange === undefined) return;
 		try {
 			this.#onChange();
@@ -1138,7 +1475,7 @@ export class MemoryScopeStore {
 	}
 
 	async #historyNow(limit: number, fileId?: string): Promise<MemoryChange[]> {
-		const result = await git(this.dir, [
+		const result = await this.#git([
 			"log",
 			"-n",
 			String(limit),
@@ -1159,7 +1496,7 @@ export class MemoryScopeStore {
 	/** The commit `HEAD` names, or null before the first one. */
 	async head(): Promise<string | null> {
 		return this.#runReady(async () => {
-			const result = await git(this.dir, ["rev-parse", "HEAD"]);
+			const result = await this.#git(["rev-parse", "HEAD"]);
 			return result.code === 0 ? result.stdout.trim() : null;
 		});
 	}
@@ -1167,8 +1504,7 @@ export class MemoryScopeStore {
 	/** How many commits were made after `since` (the scope's whole history when it is null). */
 	async commitsSince(since: string | null): Promise<number> {
 		return this.#runReady(async () => {
-			const result = await git(
-				this.dir,
+			const result = await this.#git(
 				since === null ? ["rev-list", "--count", "HEAD"] : ["rev-list", "--count", `${since}..HEAD`],
 			);
 			if (result.code !== 0) return 0;
@@ -1365,12 +1701,15 @@ export class MemoryScopeStore {
 			if (!/^[0-9a-f]{7,40}$/.test(target)) {
 				throw new ServerError("unknown_memory", `Not a memory commit: "${target}"`, { commit: target });
 			}
-			const shown = await git(this.dir, [
+			const shown = await this.#git([
 				"show",
 				"-s",
 				`--format=%H%x1f%an%x1f%(trailers:key=${COMMIT_KIND_TRAILER},valueonly)`,
 				target,
 			]);
+			if (shown.timedOut || shown.aborted) {
+				throw new ServerError("internal", `Could not inspect memory commit "${target}": ${shown.stderr.trim()}`);
+			}
 			if (shown.code !== 0) {
 				throw new ServerError("unknown_memory", `No memory commit "${target}" in the ${this.scope} scope`, {
 					commit: target,
@@ -1399,9 +1738,9 @@ export class MemoryScopeStore {
 					{ commit: full, files: overlap },
 				);
 			}
-			const reverted = await git(this.dir, ["revert", "--no-commit", full]);
+			const reverted = await this.#git(["revert", "--no-commit", full]);
 			if (reverted.code !== 0) {
-				await git(this.dir, ["revert", "--abort"]).catch(() => undefined);
+				await this.#git(["revert", "--abort"]).catch(() => undefined);
 				throw new ServerError("memory_conflict", `Reverting that change failed: ${reverted.stderr.trim()}`, {
 					commit: full,
 				});
@@ -1426,7 +1765,7 @@ export class MemoryScopeStore {
 
 	/** The files any commit after `since` touched, so an undo never reverts over someone else's edit. */
 	async #touchedSince(since: string): Promise<Set<string>> {
-		const result = await git(this.dir, ["log", "--name-only", "--format=", `${since}..HEAD`]);
+		const result = await this.#git(["log", "--name-only", "--format=", `${since}..HEAD`]);
 		const files = new Set<string>();
 		if (result.code !== 0) return files;
 		for (const line of result.stdout.split("\n")) {
@@ -1455,24 +1794,34 @@ export class MemoryScopeStore {
 			});
 		}
 		const temporary = join(this.dir, `.${topic.fileId}.md.tmp`);
-		writeFileSync(temporary, renderTopic(topic), { mode: 0o600 });
-		renameSync(temporary, path);
+		try {
+			writeFileSync(temporary, renderTopic(topic), { mode: 0o600 });
+			renameSync(temporary, path);
+		} catch (error) {
+			try {
+				unlinkSync(temporary);
+			} catch {
+				// Best-effort cleanup of a partial write.
+			}
+			throw error;
+		}
 	}
 
 	async #commit(message: string): Promise<string | null> {
-		const added = await git(this.dir, ["add", "-A", "--", "."]);
+		if (this.#closed) return null;
+		const added = await this.#git(["add", "-A", "--", "."]);
 		if (added.code !== 0) {
 			this.#log(`memory: git add in ${this.dir} failed: ${added.stderr.trim() || added.code}`);
 			return null;
 		}
-		const status = await git(this.dir, ["status", "--porcelain"]);
+		const status = await this.#git(["status", "--porcelain"]);
 		if (status.code !== 0 || status.stdout.trim().length === 0) return null;
-		const commit = await git(this.dir, [...GIT_COMMIT_OPTIONS, "commit", "-q", "-m", message]);
+		const commit = await this.#git([...GIT_COMMIT_OPTIONS, "commit", "-q", "-m", message]);
 		if (commit.code !== 0) {
 			this.#log(`memory: git commit in ${this.dir} failed: ${commit.stderr.trim() || commit.code}`);
 			return null;
 		}
-		const rev = await git(this.dir, ["rev-parse", "HEAD"]);
+		const rev = await this.#git(["rev-parse", "HEAD"]);
 		if (rev.code !== 0) return null;
 		const hash = rev.stdout.trim();
 		if (this.#observeCommits?.()) {
@@ -1483,12 +1832,12 @@ export class MemoryScopeStore {
 	}
 
 	async #topicAt(ref: string, fileId: string): Promise<MemoryTopic | undefined> {
-		const shown = await git(this.dir, ["show", `${ref}:${fileId}.md`]);
+		const shown = await this.#git(["show", `${ref}:${fileId}.md`]);
 		return shown.code === 0 ? parseMemoryFile(fileId, shown.stdout, "") : undefined;
 	}
 
 	async #publishCommit(hash: string): Promise<void> {
-		const shown = await git(this.dir, ["show", "--name-only", `--format=${MEMORY_LOG_FORMAT}`, hash]);
+		const shown = await this.#git(["show", "--name-only", `--format=${MEMORY_LOG_FORMAT}`, hash]);
 		const change = shown.code === 0 ? parseHistory(shown.stdout, 1)[0] : undefined;
 		if (!change?.files.length) return;
 		const topics: MemoryCommit["topics"] = [];
@@ -1514,6 +1863,10 @@ export type MemoryStoreOptions = {
 	log?: (message: string) => void;
 	/** Called whenever a scope's files changed, a tool write or an edit by hand. */
 	onChange?: (scope: MemoryScope, projectId: string | null) => void;
+	/** Per-command deadline for git subprocesses. Default: `DEFAULT_MEMORY_GIT_TIMEOUT_MS` (10 s). */
+	gitTimeoutMs?: number;
+	/** Git executable path; tests may substitute a wrapper without mutating PATH. Default: `"git"`. */
+	gitBinary?: string;
 };
 
 /** Both scopes of one backend: one instance per scope, so their locks are shared by every caller. */
@@ -1521,6 +1874,8 @@ export class MemoryStore {
 	readonly dataDir: string;
 	readonly #log: (message: string) => void;
 	readonly #onChange: ((scope: MemoryScope, projectId: string | null) => void) | undefined;
+	readonly #gitTimeoutMs: number | undefined;
+	readonly #gitBinary: string | undefined;
 	readonly #scopes = new Map<string, MemoryScopeStore>();
 	readonly #commitListeners = new Set<(commit: MemoryCommit) => Promise<void>>();
 
@@ -1532,6 +1887,8 @@ export class MemoryStore {
 		this.dataDir = options.dataDir;
 		this.#log = options.log ?? (() => undefined);
 		this.#onChange = options.onChange;
+		this.#gitTimeoutMs = options.gitTimeoutMs;
+		this.#gitBinary = options.gitBinary;
 	}
 
 	/** The global scope's directory. */
@@ -1559,6 +1916,8 @@ export class MemoryStore {
 			onChange: () => this.#onChange?.(target.scope, projectId),
 			observeCommits: () => this.#commitListeners.size > 0,
 			onCommit: async commit => { for (const listener of this.#commitListeners) await listener(commit); },
+			...(this.#gitTimeoutMs === undefined ? {} : { gitTimeoutMs: this.#gitTimeoutMs }),
+			...(this.#gitBinary === undefined ? {} : { gitBinary: this.#gitBinary }),
 		});
 		this.#scopes.set(key, store);
 		return store;
@@ -1577,7 +1936,7 @@ export class MemoryStore {
 		}));
 	}
 
-	/** Synchronously close any remaining scope watchers and SQLite handles on forced shutdown. */
+	/** Synchronously abort/kill remaining scope git calls and close watchers and SQLite handles on forced shutdown. */
 	forceClose(): void {
 		const scopes = [...this.#scopes.values()];
 		this.#scopes.clear();

@@ -7639,7 +7639,15 @@ builds its context from only the parts relevant to the task.
   came from), and `status` (active, superseded by another, or archived).
 - The files are the source of truth. The web Memory tab reads them and can edit existing sections with a revision check.
 - Each memory directory is a git repository; every write is a commit. That
-  gives history and undo without extra code.
+  gives history and undo without extra code. Every memory `git` subprocess runs
+  in its own process group with a 10-second per-command timeout (`DEFAULT_MEMORY_GIT_TIMEOUT_MS`)
+  and is aborted on `MemoryScopeStore.close()` (`SIGTERM` then `SIGKILL` after
+  a short grace), so a hung git cannot wedge a scope's queue or block shutdown.
+  On scope startup (and after a timed-out git), `MemoryScopeStore` removes
+  orphaned `.<fileId>.md.tmp` files and stale `.git/index.lock`, `.git/HEAD.lock`
+  and `.git/refs/heads/*.lock` files only after confirming they are same-user
+  regular files not held open by any live process and with no live `git` process
+  targeting that repository.
 
 **Search**
 
@@ -9380,7 +9388,12 @@ provider shutdown are operator configuration/drills in DEPLOY.md/checklist, neve
 
 Web Push, behind one server-side `Notifier` that every event source calls: the activity watch (a reply, a failed
 compaction), the worker reporter, the schedule runner, the deploy status, the login prompts and memory maintenance.
-APNs/FCM would replace the transport, not the interface.
+APNs/FCM would replace the transport, not the interface. Every outbound push HTTP request — Web Push (`fetchPush`,
+`DEFAULT_PUSH_TIMEOUT_MS` 10 s), direct FCM OAuth token exchange and `messages:send` (`DEFAULT_FCM_TIMEOUT_MS` 10 s),
+and the encrypted push relay — enforces a bounded deadline across both response headers and body reads so a stalled
+endpoint cannot hang later pushes (clearing `#renewing` on token timeout) or block shutdown; `Notifier.stop()` aborts
+all in-flight push requests across direct Web Push, FCM and the relay before `notifications.flush()` settles durable
+state writes.
 Web notification enablement explains a push-service `AbortError` with Brave’s “Use Google services for push messaging”
 setting, restart and retry steps; the raw error remains a small secondary detail. Other errors are unchanged.
 

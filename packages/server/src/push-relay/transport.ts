@@ -13,6 +13,7 @@ import {
 } from "@kemiri/protocol";
 import type { MatchesPushCard, PushCard } from "../notification-clears.ts";
 import { ServerError } from "../errors.ts";
+import { createRequestSignal, raceSignal, readResponseText } from "../http-timeout.ts";
 import type { DeliveryOutcome, HoldScheduler, NotificationEvent } from "../notifications.ts";
 import { PUSH_RELAY_CLEANUP_MS, PUSH_RELAY_PENDING_MS, PushRelayStore,
 	type RelayRegistration, type RelayRegistrationAnswer, type RelayRoute,
@@ -51,6 +52,7 @@ export class PushRelayTransport {
 		async () => false;
 	#cancel: (() => void) | undefined;
 	#stopped = false;
+	#shutdown = new AbortController();
 	#quietCapability: { until: number; supported: boolean } | undefined;
 	#quietCapabilityProbe: Promise<boolean> | undefined;
 	readonly #sending = new Set<string>();
@@ -248,31 +250,40 @@ export class PushRelayTransport {
 		if (this.#quietCapability && this.#quietCapability.until > this.#now()) return Promise.resolve(this.#quietCapability.supported);
 		return this.#quietCapabilityProbe ??= (async () => {
 			let supported = false;
+			const { signal, done } = createRequestSignal(Math.min(this.#options.requestTimeoutMs ?? 2000, 2000), this.#shutdown.signal);
 			try {
-				const response = await (this.#options.fetch ?? fetch)(`${this.#options.endpoint}capabilities`, {
-					method: "POST", redirect: "error", signal: AbortSignal.timeout(Math.min(this.#options.requestTimeoutMs ?? 2000, 2000)),
-					headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" }, body: "{}",
-				});
+				const response = await raceSignal(
+					(this.#options.fetch ?? fetch)(`${this.#options.endpoint}capabilities`, {
+						method: "POST", redirect: "error", signal,
+						headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" }, body: "{}",
+					}),
+					signal,
+				);
 				supported = response.status === 204 && response.headers.get("X-Kemiri-Relay-Quiet-Clears") === "1";
 				void response.body?.cancel().catch(() => undefined);
 			} catch { /* Only a positive capability answer enables a quiet send. */ }
+			finally { done(); }
 			this.#quietCapability = { supported, until: this.#now() + RELAY_CAPABILITY_CACHE_MS };
 			return supported;
 		})().finally(() => { this.#quietCapabilityProbe = undefined; });
 	}
 
 	async #http(path: string, bearer: string, body: string): Promise<HttpResult> {
+		const { signal, done } = createRequestSignal(this.#options.requestTimeoutMs ?? 10_000, this.#shutdown.signal);
 		try {
-			const response = await (this.#options.fetch ?? fetch)(`${this.#options.endpoint}${path}`, {
-				method: "POST", redirect: "error", signal: AbortSignal.timeout(this.#options.requestTimeoutMs ?? 10_000),
-				headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/octet-stream", "Cache-Control": "no-store" },
-				body,
-			});
+			const response = await raceSignal(
+				(this.#options.fetch ?? fetch)(`${this.#options.endpoint}${path}`, {
+					method: "POST", redirect: "error", signal,
+					headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/octet-stream", "Cache-Control": "no-store" },
+					body,
+				}),
+				signal,
+			);
 			const retry = response.headers.get("Retry-After");
 			const seconds = retry === null ? NaN : Number(retry);
 			const retryAfter = Math.max(0, Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retry ?? "") - this.#now());
 			// Never retain upstream text/errors. Bounded JSON fields are mapped to a fixed safe vocabulary.
-			const text = await response.text();
+			const text = await readResponseText(response, signal, { throwOnReadError: true });
 			let code = "", state = "";
 			if (text.length <= 8192) {
 				try {
@@ -285,6 +296,8 @@ export class PushRelayTransport {
 			return { status: response.status, code, state, retryAfter: Number.isFinite(retryAfter) ? retryAfter : 0 };
 		} catch {
 			return { status: null, code: "", state: "", retryAfter: 0 };
+		} finally {
+			done();
 		}
 	}
 
@@ -331,6 +344,7 @@ export class PushRelayTransport {
 				return outcome("message_expired");
 			}
 			const result = await this.#http("send", route.registration.sendBearer, entry.body);
+			if (this.#stopped && result.status === null) return outcome("retrying");
 			const accepted = result.status === 200 && result.state === "accepted";
 			const transient = result.status === null || result.status === 429 ||
 				(result.status !== null && result.status >= 500) || (result.status === 200 && result.state === "pending");
@@ -375,6 +389,7 @@ export class PushRelayTransport {
 		this.#deleting.add(routeId);
 		try {
 			const result = await this.#http("delete", entry.deleteBearer, JSON.stringify({ routeId }));
+			if (this.#stopped && result.status === null) return;
 			await this.store.transaction((draft) => {
 				if (result.status === 204) draft.deletes = draft.deletes.filter((d) => d.routeId !== routeId);
 				else {
@@ -390,6 +405,7 @@ export class PushRelayTransport {
 	/** Resume outboxes and prune expired/revoked sessions; call only after policy is installed. */
 	start(): void {
 		this.#stopped = false;
+		if (this.#shutdown.signal.aborted) this.#shutdown = new AbortController();
 		this.#launch(this.#pump());
 	}
 
@@ -441,9 +457,10 @@ export class PushRelayTransport {
 			Math.max(0, Math.min(...times) - this.#now()));
 	}
 
-	/** Cancel scheduling; exact pending bytes and delete-only secrets remain durable for restart. */
+	/** Cancel scheduling and abort in-flight HTTP requests; exact pending bytes and delete-only secrets remain durable for restart. */
 	stop(): void {
 		this.#stopped = true;
+		this.#shutdown.abort(new DOMException("Push relay stopped", "AbortError"));
 		this.#cancel?.();
 		this.#cancel = undefined;
 	}
