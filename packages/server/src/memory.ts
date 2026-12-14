@@ -25,14 +25,13 @@ import {
 	readFileSync,
 	readlinkSync,
 	realpathSync,
-	renameSync,
 	statSync,
 	unlinkSync,
 	watch,
-	writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { childEnvironment } from "./child-environment.ts";
+import { writeFileAtomicSync } from "./fs-json.ts";
 import { DatabaseSync } from "node:sqlite";
 import type {
 	MemoryChange,
@@ -1793,18 +1792,7 @@ export class MemoryScopeStore {
 				fileId: topic.fileId,
 			});
 		}
-		const temporary = join(this.dir, `.${topic.fileId}.md.tmp`);
-		try {
-			writeFileSync(temporary, renderTopic(topic), { mode: 0o600 });
-			renameSync(temporary, path);
-		} catch (error) {
-			try {
-				unlinkSync(temporary);
-			} catch {
-				// Best-effort cleanup of a partial write.
-			}
-			throw error;
-		}
+		writeFileAtomicSync(path, renderTopic(topic), 0o600);
 	}
 
 	async #commit(message: string): Promise<string | null> {

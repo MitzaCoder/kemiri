@@ -157,13 +157,17 @@ export class McpService {
 		for (const server of this.#state.servers) server.status = "disconnected";
 	}
 	/** Leaf lock: serializes synchronous in-memory mutations, persistence and publishing. Never awaits external subsystems. */
-	#mutate<T>(change: (markDirty: () => void) => T, alwaysPersist = true): Promise<T> {
+	#mutate<T>(change: (markDirty: (republish?: boolean) => void) => T, alwaysPersist = true, publishByDefault = true): Promise<T> {
 		const run = this.#chain.then(async () => {
 			let dirty = alwaysPersist;
-			const result = change(() => { dirty = true; });
+			let publish = alwaysPersist && publishByDefault;
+			const result = change((republish = publishByDefault) => {
+				dirty = true;
+				if (republish) publish = true;
+			});
 			if (dirty) {
 				await writeJsonFile(this.path, this.#state, 0o600);
-				this.#publish();
+				if (publish) this.#publish();
 			}
 			return result;
 		});
@@ -273,6 +277,7 @@ export class McpService {
 			server.policies[name] = policy;
 			for (const approval of this.#state.approvals)
 				if (approval.serverId === id && approval.tool === name) approval.consumed = true;
+			this.#state.approvals = this.#state.approvals.filter((approval) => !approval.consumed);
 		});
 		return this.view(id);
 	}
@@ -309,10 +314,13 @@ export class McpService {
 		this.#clients.delete(id);
 		await client?.close().catch(() => undefined);
 		await pending;
-		await this.#mutate(() => {
-			server.status = "disconnected";
-			server.active = false;
-		});
+		await this.#mutate((markDirty) => {
+			if (server.status !== "disconnected" || server.active !== false) {
+				server.status = "disconnected";
+				server.active = false;
+				markDirty();
+			}
+		}, false);
 		return this.view(id);
 	}
 	async remove(id: string): Promise<void> {
@@ -393,9 +401,13 @@ export class McpService {
 				// Never log a server-controlled exception, challenge, response body or URL.
 				client.onError(() => {
 					if (!current()) return;
-					void this.#mutate(() => {
-						if (server.status !== "needs_sign_in") { server.status = "error"; server.lastError = "MCP connection failed"; }
-					}).catch(() => undefined);
+					void this.#mutate((markDirty) => {
+						if (server.status !== "needs_sign_in" && (server.status !== "error" || server.lastError !== "MCP connection failed")) {
+							server.status = "error";
+							server.lastError = "MCP connection failed";
+							markDirty();
+						}
+					}, false).catch(() => undefined);
 				});
 				if (transport instanceof StdioTransport) {
  this.#stdio.set(id, transport);
@@ -440,12 +452,13 @@ export class McpService {
 			this.#clients.delete(id);
 			await client?.close().catch(() => undefined);
 			if (!current()) return;
-			await this.#mutate(() => {
+			await this.#mutate((markDirty) => {
 				if (server.status !== "needs_sign_in") {
 					server.status = "error";
 					server.lastError = "MCP connection or catalogue failed; check configuration and credential";
+					markDirty();
 				}
-			});
+			}, false);
  if (server.command && server.active) this.#scheduleRestart(id);
 		}
 	}
@@ -586,6 +599,7 @@ export class McpService {
 						| { kind: "recheck" }
 						| { kind: "request" } => {
 						const checkNow = this.#now();
+						let removedConsumed = false;
 						for (const approval of this.#state.approvals.filter(
 							(approval) =>
 								approval.projectId === binding.projectId &&
@@ -595,11 +609,17 @@ export class McpService {
 								approval.expires > checkNow,
 						)) {
 							if (answers.get(approval.questionId) === "Always allow this tool") {
+								approval.consumed = true;
+								removedConsumed = true;
 								if (server.policies[tool.name] !== "allow") {
 									server.policies[tool.name] = "allow";
-									markDirty();
+									markDirty(true);
 								}
 							}
+						}
+						if (removedConsumed) {
+							this.#state.approvals = this.#state.approvals.filter((candidate) => !candidate.consumed);
+							markDirty(false);
 						}
 						const policy = server.policies[tool.name] ?? defaultPolicy(tool);
 						admittedPolicy = policy;
@@ -620,11 +640,16 @@ export class McpService {
 							const answer = answers.get(approval.questionId);
 							if (answer === "Approve once" || answer === "Always allow this tool") {
 								approval.consumed = true;
+								let policyChanged = false;
 								if (answer === "Always allow this tool") {
-									server.policies[tool.name] = "allow";
+									if (server.policies[tool.name] !== "allow") {
+										server.policies[tool.name] = "allow";
+										policyChanged = true;
+									}
 									admittedPolicy = "allow";
 								}
-								markDirty();
+								this.#state.approvals = this.#state.approvals.filter((candidate) => candidate !== approval && !candidate.consumed);
+								markDirty(policyChanged);
 								return { kind: "allow" };
 							}
 							if (answer !== undefined) return { kind: "message", text: `MCP approval denied (${approval.questionId})` };
@@ -648,7 +673,30 @@ export class McpService {
 								server.id,
 								`MCP approval: ${server.id} / ${tool.name}\nExact arguments:\n${JSON.stringify(argumentsObject)}\nAsking conversation: ${api.conversationId}. Retry only after approval; no call has been made.`,
 							);
-							return binding.board.request({ key, threadId, options: APPROVAL_OPTIONS, text });
+							const questionId = await binding.board.request({ key, threadId, options: APPROVAL_OPTIONS, text });
+							const staleTargets = await this.#mutate((markDirty) => {
+								if (this.#state.approvals.some(approval => approval.projectId === binding.projectId && approval.questionId === questionId)) {
+									return [];
+								}
+								const stillValid =
+									this.#state.servers.includes(server) &&
+									server.tools.some(candidate => candidate.name === tool.name);
+								const approval: Approval = {
+									projectId: binding.projectId,
+									conversationId: api.conversationId,
+									serverId: server.id,
+									tool: tool.name,
+									hash,
+									questionId,
+									expires: stillValid ? this.#now() + 7 * 24 * 60 * 60_000 : this.#now(),
+									consumed: false,
+								};
+								this.#state.approvals.push(approval);
+								markDirty(false);
+								return stillValid ? [] : [{ projectId: binding.projectId, questionId, approval }];
+							}, false);
+							if (staleTargets.length) await this.#deliverWithdrawals(staleTargets);
+							return questionId;
 						})();
 						this.#pendingRequests.set(requestScope, pending);
 						void pending.finally(() => {
@@ -656,28 +704,6 @@ export class McpService {
 						}).catch(() => undefined);
 					}
 					const questionId = await pending;
-					const staleTargets = await this.#mutate((markDirty) => {
-						if (this.#state.approvals.some(approval => approval.projectId === binding.projectId && approval.questionId === questionId)) {
-							return [];
-						}
-						const stillValid =
-							this.#state.servers.includes(server) &&
-							server.tools.some(candidate => candidate.name === tool.name);
-						const approval: Approval = {
-							projectId: binding.projectId,
-							conversationId: api.conversationId,
-							serverId: server.id,
-							tool: tool.name,
-							hash,
-							questionId,
-							expires: stillValid ? this.#now() + 7 * 24 * 60 * 60_000 : this.#now(),
-							consumed: false,
-						};
-						this.#state.approvals.push(approval);
-						markDirty();
-						return stillValid ? [] : [{ projectId: binding.projectId, questionId, approval }];
-					}, false);
-					if (staleTargets.length) await this.#deliverWithdrawals(staleTargets);
 					decision = `MCP approval requested (${questionId}); retry exactly these arguments after approval. No call was made.`;
 					break;
 				}
@@ -714,7 +740,7 @@ export class McpService {
 		};
 	}
 	async applyAnswer(projectId: string, questionId: string, answer: string): Promise<void> {
-		await this.#mutate(() => {
+		await this.#mutate((markDirty) => {
 			const approval = this.#state.approvals.find(
 				(approval) =>
 					approval.projectId === projectId && approval.questionId === questionId && approval.expires > this.#now(),
@@ -722,11 +748,17 @@ export class McpService {
 			if (approval && !approval.consumed) {
 				approval.expires = this.#now() + 15 * 60_000;
 				if (answer === "Always allow this tool") {
-					this.#server(approval.serverId).policies[approval.tool] = "allow";
+					const server = this.#server(approval.serverId);
+					const policyChanged = server.policies[approval.tool] !== "allow";
+					server.policies[approval.tool] = "allow";
 					approval.consumed = true;
+					this.#state.approvals = this.#state.approvals.filter((candidate) => candidate !== approval && !candidate.consumed);
+					markDirty(policyChanged);
+				} else {
+					markDirty(false);
 				}
 			}
-		});
+		}, false);
 	}
 	#expireApprovals(matches: (approval: Approval) => boolean): {
 		changed: boolean;
@@ -778,25 +810,34 @@ export class McpService {
 			}
 			if (!consumed.length) return;
 			await this.#mutate((markDirty) => {
+				let changed = false;
 				for (const approval of consumed) {
 					if (!approval.consumed) {
 						approval.consumed = true;
-						markDirty();
+						changed = true;
 					}
 				}
+				const before = this.#state.approvals.length;
+				this.#state.approvals = this.#state.approvals.filter((approval) => !approval.consumed);
+				if (changed || this.#state.approvals.length !== before) markDirty(false);
 			}, false);
 		}));
 	}
 	/** Also run on list/call/reconnect so restored pending questions are cleaned up. */
 	async pruneApprovals(projectId?: string): Promise<void> {
 		const targets = await this.#mutate((markDirty) => {
+			const before = this.#state.approvals.length;
+			this.#state.approvals = this.#state.approvals.filter(
+				(approval) => !approval.consumed || (projectId !== undefined && approval.projectId !== projectId),
+			);
+			const purged = this.#state.approvals.length !== before;
 			const result = this.#expireApprovals(
 				approval =>
 					(projectId === undefined || approval.projectId === projectId) &&
 					(approval.expires <= this.#now() ||
 						!this.#state.servers.some(server => server.id === approval.serverId && server.tools.some(tool => tool.name === approval.tool))),
 			);
-			if (result.changed) markDirty();
+			if (purged || result.changed) markDirty(false);
 			return result.targets;
 		}, false);
 		if (targets.length) await this.#deliverWithdrawals(targets);

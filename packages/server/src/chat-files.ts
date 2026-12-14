@@ -1,9 +1,10 @@
 /** Durable private files, scoped to a project and pi conversation, not its working checkout. */
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, open, readFile, readdir, rename, rm, lstat } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, rm, lstat } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
 import { INPUT_FILE_MAX_BYTES, INPUT_MAX_FILES, INPUT_TEXT_FILE_MAX_BYTES, fileMessageText, type ChatFile, type InputContent, type TextContent, type TranscriptImageRef } from '@kemiri/protocol';
 import { ServerError } from './errors.ts';
+import { writeFileAtomic, writeJsonFile } from './fs-json.ts';
 import { extractPdfText } from './pdf-text.ts';
 
 export type StoredInputContent = string | (TextContent | TranscriptImageRef)[];
@@ -91,7 +92,7 @@ export class ChatFileStore {
 			}
 			if (declaredSize !== undefined && size !== declaredSize) throw new ServerError('bad_request', 'Attachment upload was incomplete');
 			const file: ChatFile = { id, name: safe, size, mimeType: /^[\w.+-]+\/[\w.+-]+$/.test(mimeType) ? mimeType : 'application/octet-stream', path, url: `/attachments/${projectId}/${conversationId}/${id}` };
-			await Bun.write(join(own, 'metadata.json'), JSON.stringify(file), { mode: 0o600 });
+			await writeJsonFile(join(own, 'metadata.json'), file, 0o600);
 			return file;
 		} catch (error) {
 			await reader.cancel().catch(() => {});
@@ -138,29 +139,18 @@ export class ChatFileStore {
 			await mkdir(own, { recursive: true, mode: 0o700 });
 			const safe = safeAttachmentName(name);
 			const path = join(own, `${id.slice(0, 8)}-${safe}`);
-			const nonce = randomBytes(6).toString('hex');
-			const tmpData = join(own, `.${nonce}.data.tmp`);
-			const tmpMeta = join(own, `.${nonce}.meta.tmp`);
-			try {
-				await Bun.write(tmpData, bytes, { mode: 0o600 });
-				await rename(tmpData, path);
-				const file: ChatFile = {
-					id,
-					name: safe,
-					size: bytes.byteLength,
-					mimeType: /^[\w.+-]+\/[\w.+-]+$/.test(mimeType) ? mimeType : 'application/octet-stream',
-					path,
-					url: `/attachments/${projectId}/${conversationId}/${id}`,
-				};
-				await Bun.write(tmpMeta, JSON.stringify(file), { mode: 0o600 });
-				await rename(tmpMeta, join(own, 'metadata.json'));
-				this.#remember(projectId, conversationId, file);
-				return file;
-			} catch (error) {
-				await rm(tmpData, { force: true }).catch(() => {});
-				await rm(tmpMeta, { force: true }).catch(() => {});
-				throw error;
-			}
+			await writeFileAtomic(path, bytes, 0o600);
+			const file: ChatFile = {
+				id,
+				name: safe,
+				size: bytes.byteLength,
+				mimeType: /^[\w.+-]+\/[\w.+-]+$/.test(mimeType) ? mimeType : 'application/octet-stream',
+				path,
+				url: `/attachments/${projectId}/${conversationId}/${id}`,
+			};
+			await writeJsonFile(join(own, 'metadata.json'), file, 0o600);
+			this.#remember(projectId, conversationId, file);
+			return file;
 		})();
 		this.#writing.set(key, task);
 		try {

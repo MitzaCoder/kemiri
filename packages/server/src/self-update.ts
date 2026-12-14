@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ReleaseUpdateState, SelfUpdateState, ServerUpdateRequest } from "@kemiri/protocol";
 import type { ToolCallDrain } from "./drain.ts";
@@ -19,9 +20,24 @@ export function readSelfUpdate(root: string): SelfUpdateState | undefined {
 }
 export function writeSelfUpdate(root: string, state: SelfUpdateState): void {
 	const path = join(root, SELF_UPDATE_FILE);
-	const temporary = `${path}.${process.pid}.incoming`;
-	writeFileSync(temporary, JSON.stringify(state, null, 2), { mode: 0o600 });
-	renameSync(temporary, path);
+	const temporary = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.incoming`;
+	const fd = openSync(temporary, "wx", 0o600);
+	try {
+		writeFileSync(fd, JSON.stringify(state, null, 2));
+		try { fsyncSync(fd); } catch { /* Best-effort on filesystems without fsync. */ }
+	} catch (error) {
+		try { closeSync(fd); } catch { /* Already closed. */ }
+		try { unlinkSync(temporary); } catch { /* Already removed. */ }
+		throw error;
+	}
+	closeSync(fd);
+	try {
+		chmodSync(temporary, 0o600);
+		renameSync(temporary, path);
+	} catch (error) {
+		try { unlinkSync(temporary); } catch { /* Already removed. */ }
+		throw error;
+	}
 }
 
 export function selfUpdateDisabledReason(env: Readonly<Record<string, string | undefined>>, deployed: boolean): string | null {

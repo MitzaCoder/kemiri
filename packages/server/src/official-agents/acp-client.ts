@@ -172,6 +172,8 @@ export class AcpClient {
 		this.#update = update;
 		this.#permission = permission;
 		this.#ask = ask;
+		// Deliberately untimed (0): a worker turn may run long builds/tests or wait on owner elicitation;
+		// cancellation, child exit, shutdown deadlines and idle close bound its lifetime externally.
 		const prompt = this.#request<{ stopReason?: string; usage?: unknown }>("session/prompt", { sessionId: this.#sessionId, prompt: blocks }, 0);
 		this.#prompt = prompt;
 		try { return await prompt; }

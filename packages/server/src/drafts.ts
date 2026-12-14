@@ -9,7 +9,7 @@
  * after every write. Writes to one project run one at a time.
  */
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
 	type ChatDraft,
@@ -26,7 +26,7 @@ import {
 	sameDraftContent,
 } from "@kemiri/protocol";
 import { ServerError, errorMessage } from "./errors.ts";
-import { readJsonFile, writeJsonFile } from "./fs-json.ts";
+import { readJsonFile, writeFileAtomic, writeJsonFile } from "./fs-json.ts";
 
 export const DRAFTS_FILE = "drafts.json";
 export const DRAFT_ATTACHMENTS_DIR = "draft-attachments";
@@ -170,8 +170,7 @@ export class DraftStore {
 		const id = createHash("sha256").update(bytes).digest("hex");
 		await this.#run(projectId, async () => {
 			const dir = this.#attachmentsDir(projectId);
-			await mkdir(dir, { recursive: true, mode: 0o700 });
-			await writeFile(join(dir, `${id}.${extension}`), bytes, { mode: 0o600 });
+			await writeFileAtomic(join(dir, `${id}.${extension}`), bytes, 0o600);
 		});
 		return { id, mimeType: mimeType as DraftAttachment["mimeType"], size: bytes.length, ...(name === undefined ? {} : { name }) };
 	}

@@ -23,7 +23,7 @@ import { DeviceAuth, DeviceAuthError, type Identity } from "./device-auth.ts";
 /**
  * One WebSocket connection: handshake, request dispatch, and the watches that push conversation views.
  */
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { CredentialStore } from "@earendil-works/pi-ai";
 import {
 	ConversationBusy,
@@ -315,6 +315,7 @@ export class ClientConnection {
 	#watchSequence = 0;
 	#revoked = false;
 	readonly #queuedSubmissions = new Map<string, () => Promise<unknown>>();
+	readonly #closeAbort = new AbortController();
 
 	constructor(options: ClientConnectionOptions) {
 		this.#userSettings = options.userSettings;
@@ -533,6 +534,8 @@ export class ClientConnection {
 	close(): void {
 		if (this.#closed) return;
 		this.#closed = true;
+		this.#closeAbort.abort();
+		this.#queuedSubmissions.clear();
 		this.#folderSearchAbort?.abort();
 		this.#fileSearchAbort?.abort();
 		this.#overviewSubscriptions.clear();
@@ -1882,7 +1885,18 @@ export class ClientConnection {
 					if (status === "queued") {
 						const abort = () => runtime.harness.abortSubmission(submission.id, BACKGROUND_CONTEXT, conversation.id);
 						if (this.#revoked) await abort();
-						else this.#queuedSubmissions.set(String(submission.id), abort);
+						else if (!this.#closed) {
+							const key = String(submission.id);
+							if (!this.#queuedSubmissions.has(key)) {
+								this.#queuedSubmissions.set(key, abort);
+								void submission
+									.wait(withAbortSignal(this.#closeAbort.signal, BACKGROUND_CONTEXT))
+									.catch(() => undefined)
+									.finally(() => {
+										if (this.#queuedSubmissions.get(key) === abort) this.#queuedSubmissions.delete(key);
+									});
+							}
+						}
 						queueClock(runtime.harness).stamp(conversation.id, submission.id);
 					}
 					// The message is on its way, so what was typed for it is spent, on every device. A draft written after the message
@@ -1913,6 +1927,7 @@ export class ClientConnection {
 						BACKGROUND_CONTEXT,
 						conversation.id,
 					);
+					this.#queuedSubmissions.delete(String(request.submissionId));
 					// A submission that is settled without an answer was withdrawn (or never ran): nothing to take back.
 					const record =
 						result === "settled" || result === "already_placed"

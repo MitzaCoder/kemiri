@@ -75,7 +75,11 @@ async function fileTail(path: string, bytes: number): Promise<Buffer> {
 
 export class ManagedAppProcesses {
 	readonly #scope = new UserScopeProbe(userScopeEnvironment, runUserScopeCommand);
-	constructor(readonly dataDir: string, readonly scopeBinary: () => Promise<string | undefined> = () => this.#scope.binary()) {}
+	constructor(
+		readonly dataDir: string,
+		readonly scopeBinary: () => Promise<string | undefined> = () => this.#scope.binary(),
+		readonly launchTimeoutMs = 5000,
+	) {}
 
 	directory(appId: string) {
 		if (!validManagedAppId(appId)) throw new Error("Invalid managed app ID");
@@ -111,14 +115,22 @@ export class ManagedAppProcesses {
 			supervisor.once("exit", () => { exited = true; });
 			supervisor.once("error", error => { exited = true; failure = error.message; });
 			supervisor.unref();
-			const deadline = Date.now() + 5000;
+			const deadline = Date.now() + this.launchTimeoutMs;
 			while (true) {
 				const owned = await this.identity(appId);
 				if (owned) return owned; // No fallback after the command has potentially executed.
 				if (exited) break;
 				if (Date.now() >= deadline) {
-					// ChildProcess uses its own handle rather than a persisted PID here. Do not retry an ambiguous start.
-					supervisor.kill("SIGKILL");
+					// ChildProcess uses its own handle rather than a persisted PID here. Kill the detached
+					// process group (and user scope, if created) so grandchildren do not survive a launch timeout.
+					const pid = supervisor.pid;
+					if (pid !== undefined && process.platform !== "win32") {
+						try { process.kill(-pid, "SIGKILL"); }
+						catch { supervisor.kill("SIGKILL"); }
+					} else {
+						supervisor.kill("SIGKILL");
+					}
+					if (unit) await runUserScopeCommand(["systemctl", "--user", "stop", unit], 2000);
 					throw new Error(failure);
 				}
 				await Bun.sleep(30);

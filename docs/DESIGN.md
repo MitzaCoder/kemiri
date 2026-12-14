@@ -9937,12 +9937,13 @@ client leaves `Ready`.
   `mcp/servers.json` persistence, and registry publication. It never awaits per-project board calls
   (`board.request`, `board.answer`, `board.withdraw`, `thread`), credential writes, or transport I/O. Approval
   expiries mark receipts expired inside `#mutate`, then deliver board withdrawals per project concurrently outside
-  `#chain` (deduplicated per project/question) and record `consumed = true` per project as withdrawals finish,
-  keeping tombstones for closed or failing projects. `mcp.list()` triggers approval pruning without blocking on
-  slow project boards, and tool execution prunes only its own project. Prompt rendering (`mcp_servers`) kicks off
-  lazy command-server refreshes in the background instead of awaiting `refresh()` inline, so a hung stdio server
-  never stalls turns or `conversation.context`; `codemode` awaits lazy command-server startup (with abort support
-  and live MCP role-extension refresh) only when a script explicitly references an enabled uncached command server.
+  `#chain` (deduplicated per project/question) and remove withdrawn receipts per project as withdrawals finish,
+  keeping unconsumed tombstones only for closed or failing projects. `mcp.list()` triggers approval pruning without
+  blocking on slow project boards, and tool execution prunes only its own project. Prompt rendering (`mcp_servers`)
+  kicks off lazy command-server refreshes in the background instead of awaiting `refresh()` inline, so a hung stdio
+  server never stalls turns or `conversation.context`; `codemode` awaits lazy command-server startup (with abort
+  support and live MCP role-extension refresh) only when a script explicitly references an enabled uncached command
+  server.
 - **Per-worker report admission (`packages/server/src/workers.ts`, `packages/server/src/storage.ts`)**:
   `WorkerService.withReportAdmission` serializes per worker `conversationId` rather than project-wide, and wraps
   only durable admission/release commits. `waitBrowser`, `recordWorkspaceChanges`, lesson capture, notifications,
@@ -10057,3 +10058,31 @@ client leaves `Ready`.
   and evaluates `canRetryWithDigest` on draft keystrokes with zero Base64 encoding or SHA-256 hashing on the main
   thread. `onSend` Base64-encodes image blocks and builds the admission payload on `Dispatchers.Default`, and draft
   attachment hashing/sync Base64 encoding/decoding also run on `Dispatchers.Default`.
+
+### Idle disk hygiene, atomic state writes, and lifecycle cleanup
+
+- **Zero idle MCP disk churn and approval purging (`packages/server/src/mcp.ts`)**:
+  `McpService.#mutate` tracks dirty state and whether registry publication is needed separately. Approval-only updates
+  (pending registration, one-time consumption, withdrawal completion, and pruning) persist without republishing role
+  extensions, `applyAnswer()` skips persistence when a board question does not match an active MCP approval, and
+  consumed/withdrawn approvals are deleted immediately from `mcp/servers.json` (with legacy `consumed: true` entries
+  purged on prune) so idle 60 s `pruneApprovals()` ticks perform no disk writes or extension reinstalls.
+- **Crash-safe atomic state writes (`packages/server/src/fs-json.ts` and callers)**:
+  `writeFileAtomic` and `writeFileAtomicSync` write to a same-directory `wx` temporary file with a random nonce,
+  `fsync`, apply permissions before publish, clean up the temporary file on error, and publish via `rename` (or
+  `link` + temp unlink when `exclusive: true` prevents racing startups from overwriting each other). `writeJsonFile`
+  delegates to `writeFileAtomic`. State and metadata writers across `device-auth.ts` (`auth.delivery-key`, also
+  recovering truncated keys), `worker-browser.ts` (`${key}.json`, `browser.launcher`, `saved-proof.json`),
+  `terminals.ts` (`HARNESS_ZELLIJ_CONFIG`), `artifacts.ts` (`loadOrCreateArtifactSecret`), `device-id.ts`
+  (`loadOrCreateDeviceId`), `drafts.ts` (`putAttachment`), `chat-files.ts`, `builtin-skills.ts`,
+  `pull-review-repository.ts`, and `memory.ts` use these helpers (`self-update.ts` applies the same `wx` temp +
+  `fsync` + `chmod` + `rename` pattern standalone so minimal supervisor bundles stay self-contained).
+- **Bounded maps and process-group cleanup (`packages/server/src/connection.ts`, `worker-browser.ts`, `managed-app-process.ts`, `official-agents/acp-client.ts`)**:
+  `ClientConnection.#queuedSubmissions` removes entries as soon as `submission.wait()` settles (cancelled on `close()`
+  via a connection-scoped `AbortController` without aborting queued inputs) or on `conversation.withdraw`.
+  `WorkerBrowserService.#cleanup(..., forget = true)` clears `#resumed`, `#preparing`, and `#creationKeys`.
+  `ManagedAppProcesses.launch()` sends `SIGKILL` to the detached process group (`-pid`, falling back to `supervisor.kill`)
+  and stops any transient systemd user scope on launch timeout so grandchildren cannot survive as orphans.
+  `AcpClient.prompt()` intentionally passes `timeoutMs = 0` because a single ACP turn covers long multi-step runs and
+  owner elicitation waits; its lifetime is bounded externally by abort/cancel (`session/cancel` + `CANCEL_TIMEOUT_MS` +
+  group `SIGKILL`), child exit, shutdown deadlines, and idle close.

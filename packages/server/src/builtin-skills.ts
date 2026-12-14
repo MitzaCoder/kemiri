@@ -1,7 +1,8 @@
 /** Bundled lazy skills: private, content-addressed copies shared by source and compiled releases. */
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { writeFileAtomicSync } from "./fs-json.ts";
 import { packagedResources } from "./packaged-resources.ts";
 
 /** Availability gates only bundled fallbacks, never project or personal skills. */
@@ -51,7 +52,7 @@ export function builtinSkillsDirectory(configDir: string, sourceDirectory = join
 		// Repair missing/changed copies, but don't rewrite them on every prompt render.
 		let same = false;
 		try { same = readFileSync(path).equals(bytes); } catch { /* First materialization. */ }
-		if (!same) writeFileSync(path, bytes, { mode: 0o600 });
+		if (!same) writeFileAtomicSync(path, bytes, 0o600);
 	}
 	return directory;
 }

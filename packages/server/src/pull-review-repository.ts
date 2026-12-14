@@ -1,4 +1,5 @@
-import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { writeFileAtomic } from "./fs-json.ts";
 import { join } from "node:path";
 import { normalizeGithubRepo } from "@kemiri/protocol";
 import { GitChanges } from "./project-changes.ts";
@@ -66,9 +67,9 @@ export class PullReviewRepository {
 			const objects = join(store, "objects");
 			if (/[\r\n]/.test(objects) || await local(["rev-parse", "--show-object-format"]) !== "sha1" || !(await stat(objects)).isDirectory()) return;
 			// Git negotiates using refs in the alternate repository as haves. Only the private copy is written.
-			await writeFile(this.#alternates, `${objects}\n`, { mode: 0o600 });
+			await writeFileAtomic(this.#alternates, `${objects}\n`, 0o600);
 		} catch { /* A missing or inaccessible local clone is an optional optimization. */ }
-		finally { await writeFile(this.#checkedAlternates, "", { mode: 0o600 }); }
+		finally { await writeFileAtomic(this.#checkedAlternates, "", 0o600); }
 	}
 
 	async #fetch(refspecs: string[], refetch = false) {

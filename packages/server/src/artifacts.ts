@@ -24,7 +24,7 @@ import type { PartProofCount } from "@kemiri/protocol";
 import { ARTIFACT_LIVING_VERSION_LIMIT, type Artifact, type ArtifactKind, type ArtifactsChangedEvent, isHtmlArtifact, normalizeTags } from "@kemiri/protocol";
 import { isTourArtifact, type CodeTour } from "@kemiri/protocol";
 import { ServerError, errorMessage } from "./errors.ts";
-import { readJsonFile, writeJsonFile } from "./fs-json.ts";
+import { readJsonFile, writeFileAtomic, writeJsonFile } from "./fs-json.ts";
 import { isOriginAllowed, normalizeOrigin } from "./origins.ts";
 
 export const ARTIFACTS_DIR = "artifacts";
@@ -614,15 +614,24 @@ export type ArtifactDisposition = "inline" | "attachment";
 /** The HMAC secret, created on first use and kept in the data directory so URLs survive a restart. */
 export async function loadOrCreateArtifactSecret(dataDir: string): Promise<Buffer> {
 	const path = join(dataDir, ARTIFACTS_SECRET_FILE);
-	try {
-		const text = (await readFile(path, "utf8")).trim();
-		if (/^[0-9a-f]{64}$/.test(text)) return Buffer.from(text, "hex");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	for (let attempt = 0; attempt < 2; attempt += 1) {
+		let corrupt = false;
+		try {
+			const text = (await readFile(path, "utf8")).trim();
+			if (/^[0-9a-f]{64}$/.test(text)) return Buffer.from(text, "hex");
+			corrupt = true;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		}
+		const secret = randomBytes(32);
+		try {
+			await writeFileAtomic(path, `${secret.toString("hex")}\n`, { mode: 0o600, exclusive: !corrupt });
+			return secret;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		}
 	}
-	const secret = randomBytes(32);
-	await writeFile(path, `${secret.toString("hex")}\n`, { mode: 0o600 });
-	return secret;
+	throw new Error(`Could not read or create artifact signing secret at ${path}`);
 }
 
 export class ArtifactUrlSigner {

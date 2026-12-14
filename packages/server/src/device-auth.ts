@@ -3,8 +3,9 @@ import type { Environment } from "./data-dir.ts";
 import { serverSettings } from "./server-settings.ts";
 import { Database } from "bun:sqlite";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { writeFileAtomicSync } from "./fs-json.ts";
 import { deviceComparisonCode, type AuthDevice, type AuthPairing, type DeviceAuthMode } from "@kemiri/protocol";
 
 const MINUTE = 60_000,
@@ -176,9 +177,23 @@ export class DeviceAuth {
 		const origins = options.backendOrigins ?? configuredBackendOrigins(serverSettings);
 		if (origins) this.#state.hosts = [...new Set(origins.map(validateBackendOrigin))];
 		const keyFile = join(dir, "auth.delivery-key");
-		if (!existsSync(keyFile)) writeFileSync(keyFile, randomBytes(32), { mode: 0o600, flag: "wx" });
-		chmodSync(keyFile, 0o600);
-		this.#key = readFileSync(keyFile);
+		let key: Buffer | undefined;
+		if (existsSync(keyFile)) {
+			chmodSync(keyFile, 0o600);
+			const stored = readFileSync(keyFile);
+			if (stored.length === 32) key = stored;
+		}
+		if (!key) {
+			try {
+				writeFileAtomicSync(keyFile, randomBytes(32), { mode: 0o600, exclusive: !existsSync(keyFile) });
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			}
+			chmodSync(keyFile, 0o600);
+			key = readFileSync(keyFile);
+			if (key.length !== 32) throw new Error("Invalid auth delivery key");
+		}
+		this.#key = key;
 		this.sweep();
 		this.save();
 	}

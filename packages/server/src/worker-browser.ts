@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile, lstat, realpath, rename } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, lstat, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname, basename, relative, isAbsolute } from "node:path";
 import { AgentBrowserInstaller } from "./agent-browser-install.ts";
 import { findBrowserExecutable } from "./agent-browser.ts";
 import { childEnvironment } from "./child-environment.ts";
+import { writeFileAtomic, writeJsonFile } from "./fs-json.ts";
 import { serverSettings } from "./server-settings.ts";
 
 export type UnsavedProof = { directory: string; names: string[]; total: number };
@@ -95,6 +96,7 @@ export class WorkerBrowserService {
 	#verified: Exclude<WorkerBrowserAvailability, string> | undefined;
 	#ensuring: Promise<WorkerBrowserAvailability> | undefined;
 	readonly #preparing = new Map<string, Promise<{ browser: WorkerBrowser | string; key: string }>>();
+	readonly #creationKeys = new Map<string, string>();
 	constructor(readonly options: { dataDir: string; log: (message: string) => void; installer?: WorkerBrowserInstaller;
 		findBrowser?: () => string | null; command?: () => string | undefined; allowedDomains?: string }) {
 		this.#installer = options.installer ?? new AgentBrowserInstaller({ dataDir: options.dataDir });
@@ -170,14 +172,18 @@ export class WorkerBrowserService {
 			const previous = await pending;
 			if (previous && typeof previous.browser !== "string" && await this.#read(previous.key)) {
 				if (previous.key !== key) {
-					await writeFile(join(this.#root, `${key}.json`), JSON.stringify(previous.browser), { mode: 0o600 });
+					await writeJsonFile(join(this.#root, `${key}.json`), previous.browser, 0o600);
 					await rm(join(this.#root, `${previous.key}.json`), { force: true });
 					this.#resumed.delete(previous.key);
+					this.#creationKeys.delete(previous.key);
 				}
 				this.#resumed.set(key, Promise.resolve());
+				this.#creationKeys.set(key, creationKey);
 				return { browser: previous.browser, key };
 			}
-			return { browser: await this.#prepare(key, availability), key };
+			const browser = await this.#prepare(key, availability);
+			if (typeof browser !== "string") this.#creationKeys.set(key, creationKey);
+			return { browser, key };
 		})().catch(error => ({ browser: this.#setupFailure(error), key }));
 		this.#preparing.set(creationKey, preparation);
 		return (await preparation).browser;
@@ -192,8 +198,8 @@ export class WorkerBrowserService {
 				allowedDomains: this.options.allowedDomains ?? (serverSettings.KEMIRI_BROWSER_ALLOWED_DOMAINS?.trim() || "localhost,127.0.0.1,[::1],::1") };
 			try {
 				for (const name of ["home", "s", "proof", "tmp"]) await mkdir(join(directory, name), { mode: 0o700 });
-				await writeFile(browser.launcher, workerBrowserLauncher(binary, chromium, browser), { mode: 0o700 });
-				await writeFile(join(this.#root, `${key}.json`), JSON.stringify(browser), { mode: 0o600 });
+				await writeFileAtomic(browser.launcher, workerBrowserLauncher(binary, chromium, browser), 0o700);
+				await writeJsonFile(join(this.#root, `${key}.json`), browser, 0o600);
 			} catch (error) { await rm(directory, { recursive: true, force: true }); throw error; }
 			this.#resumed.set(key, Promise.resolve());
 			return browser;
@@ -219,9 +225,9 @@ export class WorkerBrowserService {
 			const reason = workerBrowserInstructions(availability);
 			this.options.log(`agent-browser resume: ${reason}`);
 			// Fail closed rather than running the preceding release's pin. Retry at a later spawn/restart, not each prompt.
-			await writeFile(browser.launcher, `#!/bin/sh\nprintf '%s\\n' ${quote(reason)} >&2\nexit 1\n`, { mode: 0o700 }).catch(() => undefined);
+			await writeFileAtomic(browser.launcher, `#!/bin/sh\nprintf '%s\\n' ${quote(reason)} >&2\nexit 1\n`, 0o700).catch(() => undefined);
 		} else {
-			await writeFile(browser.launcher, workerBrowserLauncher(availability.binary, availability.chromium, browser), { mode: 0o700 })
+			await writeFileAtomic(browser.launcher, workerBrowserLauncher(availability.binary, availability.chromium, browser), 0o700)
 				.catch(error => this.options.log(`agent-browser resume: ${error}`));
 		}
 	}
@@ -242,8 +248,7 @@ export class WorkerBrowserService {
 			const receipt = join(browser.directory, "saved-proof.json");
 			const saved = await this.#savedProof(browser);
 			saved.add(path);
-			await writeFile(`${receipt}.partial`, JSON.stringify([...saved]), { mode: 0o600 });
-			await rename(`${receipt}.partial`, receipt);
+			await writeJsonFile(receipt, [...saved], 0o600);
 		});
 		this.#proofWrites.set(key, write);
 		try { await write; } finally { if (this.#proofWrites.get(key) === write) this.#proofWrites.delete(key); }
@@ -300,7 +305,15 @@ export class WorkerBrowserService {
 				await mkdir(join(browser.directory, "tmp"), { mode: 0o700 });
 				if (forget) await rm(browser.directory, { recursive: true, force: true });
 			}
-			if (forget) await rm(join(this.#root, `${key}.json`), { force: true });
+			if (forget) {
+				await rm(join(this.#root, `${key}.json`), { force: true });
+				this.#resumed.delete(key);
+				const creationKey = this.#creationKeys.get(key);
+				if (creationKey !== undefined) {
+					this.#creationKeys.delete(key);
+					this.#preparing.delete(creationKey);
+				}
+			}
 		}).catch(error => this.options.log(`agent-browser cleanup: ${error}`));
 		this.#closing.set(key, cleanup);
 		void cleanup.finally(() => { if (this.#closing.get(key) === cleanup) this.#closing.delete(key); });

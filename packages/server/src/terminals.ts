@@ -14,9 +14,9 @@
  * says so (`survivesRestart: false`).
  */
 import { existsSync } from "node:fs";
-import { mkdir, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
 	TERMINAL_MAX_COLS,
 	TERMINAL_MAX_OUTPUT_FRAME_BYTES,
@@ -29,6 +29,7 @@ import {
 	terminalPrefix,
 } from "@kemiri/protocol";
 import { ServerError, errorMessage } from "./errors.ts";
+import { writeFileAtomic } from "./fs-json.ts";
 import { childEnvironment } from "./child-environment.ts";
 import { serverSettings } from "./server-settings.ts";
 import { scopeCommand, UserScopeProbe, userRuntimeDirectory } from "./user-scopes.ts";
@@ -229,8 +230,7 @@ export class TerminalHost {
 	async #ensureConfig(): Promise<void> {
 		const file = this.#env().ZELLIJ_CONFIG_FILE;
 		if (file === undefined || file !== this.#configFile || existsSync(file)) return;
-		await mkdir(dirname(file), { recursive: true });
-		await Bun.write(file, HARNESS_ZELLIJ_CONFIG);
+		await writeFileAtomic(file, HARNESS_ZELLIJ_CONFIG, 0o600);
 	}
 
 	#loginShell(): string {
