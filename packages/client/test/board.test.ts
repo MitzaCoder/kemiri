@@ -298,6 +298,37 @@ describe("board.state", () => {
 		socket.push({ type: "board.state", projectId: "project-1", board: BOARD });
 		expect(reached).toBe(1);
 	});
+
+	it("ignores out-of-sync board.delta for unopened projects and recovers opened projects", async () => {
+		const { client, socket } = clientFor((message) => {
+			if (message.type === "board.get") {
+				return {
+					type: "board.get",
+					id: message.id,
+					board: BOARD,
+					stream: { projectId: message.projectId, sequence: 10 },
+				};
+			}
+			return undefined;
+		});
+		const seen: { projectId: string; board: Board }[] = [];
+		client.onBoardState((state) => seen.push(state));
+		client.connect();
+		await client.whenReady();
+
+		// Unopened project: out-of-sync delta must not trigger board.get.
+		socket.push({ type: "board.delta", projectId: "unopened-project", baseSequence: 5, sequence: 6, updatedAt: "2026-11-05T12:00:00.000Z" });
+		await Bun.sleep(20);
+		expect(socket.sent.filter((message) => message.type === "board.get")).toHaveLength(0);
+
+		// Opened project: baseline established via readBoard, then out-of-sync delta triggers recovery board.get.
+		await client.readBoard("opened-project");
+		const getsBefore = socket.sent.filter((message) => message.type === "board.get" && message.projectId === "opened-project").length;
+		socket.push({ type: "board.delta", projectId: "opened-project", baseSequence: 99, sequence: 100, updatedAt: "2026-11-05T12:01:00.000Z" });
+		await Bun.sleep(20);
+		expect(socket.sent.filter((message) => message.type === "board.get" && message.projectId === "opened-project").length).toBe(getsBefore + 1);
+		expect(seen.some((entry) => entry.projectId === "opened-project")).toBe(true);
+	});
 });
 
 describe("board helpers", () => {

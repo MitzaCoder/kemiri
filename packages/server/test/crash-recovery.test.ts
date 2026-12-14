@@ -743,6 +743,12 @@ describe("startup crash recovery", () => {
 		const sessionPath = setup.server.manager.store.sessionPath(projectId);
 		await setup.server.stop();
 		const injected = injectKilledGeneration(sessionPath, 0);
+		// Queue responses before restart so startup recovery's replayed generation (call 1) consumes the first entry
+		// even if it resumes during startup, and the submitted follow-up (call 2) always receives the second.
+		hangingProvider.setResponses([
+			fauxAssistantMessage("Never sent"),
+			fauxAssistantMessage("Recovered cleanly on next turn."),
+		]);
 
 		await setup.restart();
 		const restartedClient = await TestClient.open(setup.server);
@@ -754,10 +760,6 @@ describe("startup crash recovery", () => {
 			expect(performance.now() - watchStart).toBeLessThan(1_000);
 
 			// Submit while the replayed generation is stalling: must answer immediately.
-			hangingProvider.setResponses([
-				fauxAssistantMessage("Never sent"),
-				fauxAssistantMessage("Recovered cleanly on next turn."),
-			]);
 			const submitStart = performance.now();
 			const submitted = await restartedClient.request({
 				type: "conversation.submit",

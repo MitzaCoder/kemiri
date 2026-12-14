@@ -36,33 +36,33 @@ export function resolveWindowBounds(min?: number, max?: number): WindowBounds {
 	return { min: lower, max: upper };
 }
 
-function toWireView(
+function applyOutageDocs(
 	raw: DurableConversationView,
-	entries: readonly EntryRecord[],
-	queue: QueueDecoration | undefined,
-	keepWarm?: CacheWarmStretch[],
-	outage?: ProviderOutage,
-): ConversationView {
+	outage: ProviderOutage | undefined,
+): { docs: DurableConversationView["docs"]; hasOverlay: boolean } {
 	const live = raw.docs["pi.live"] as LiveState | undefined;
-	let docs = raw.docs;
 	if (outage?.retryAt !== undefined && live?.run?.taskId === outage.taskId) {
-		docs = { ...docs, "pi.live": { ...live, providerOutage: { label: outage.label, retryAt: outage.retryAt, tries: outage.tries, error: outage.error } } };
-	} else if (outage && live?.runFailure?.taskId === outage.taskId && live.runFailure.detail === PROVIDER_UNREACHABLE) {
-		docs = { ...docs, "pi.live": { ...live, runFailure: { ...live.runFailure, reason: "network_error", detail: outage.error, providerLabel: outage.label, assistantError: PROVIDER_UNREACHABLE } } };
+		return {
+			docs: { ...raw.docs, "pi.live": { ...live, providerOutage: { label: outage.label, retryAt: outage.retryAt, tries: outage.tries, error: outage.error } } },
+			hasOverlay: true,
+		};
 	}
-	return {
-		conversation: wireConversation(raw.conversation),
-		...(keepWarm === undefined ? {} : { keepWarm }),
-		entries: entries.map((wired) => {
-			const submissionId = queue?.placed.get(wired.id);
-			return submissionId === undefined ? wired : { ...wired, submissionId };
-		}),
-		// `before` is the dependency's: recomputing it from the entries cannot see the history outside the window.
-		...(raw.before === undefined ? {} : { before: raw.before }),
-		docs: docs as unknown as ConversationView["docs"],
-		// Empty values are never sent, so a client that sees no `queued` has nothing waiting.
-		...(queue === undefined || queue.queued.length === 0 ? {} : { queued: queue.queued }),
-	};
+	if (outage && live?.runFailure?.taskId === outage.taskId && live.runFailure.detail === PROVIDER_UNREACHABLE) {
+		return {
+			docs: { ...raw.docs, "pi.live": { ...live, runFailure: { ...live.runFailure, reason: "network_error", detail: outage.error, providerLabel: outage.label, assistantError: PROVIDER_UNREACHABLE } } },
+			hasOverlay: true,
+		};
+	}
+	return { docs: raw.docs, hasOverlay: false };
+}
+
+function isPureDocOps(ops: readonly ChordOp[]): boolean {
+	for (const op of ops) {
+		if (op[0] === "r") return false;
+		const path = op[1];
+		if (path.length === 0 || path[0] !== "docs") return false;
+	}
+	return true;
 }
 
 export type WindowUpdate = {
@@ -73,6 +73,60 @@ export type WindowUpdate = {
 /** Forwards pi-durable's window as protocol values and says what changed since the previous one. */
 export class WatchWindow {
 	#current: ConversationView | undefined;
+	#lastRawConversation: DurableConversationView["conversation"] | undefined;
+	#wiredConversation: ConversationView["conversation"] | undefined;
+	#lastEntriesInput: readonly EntryRecord[] | undefined;
+	#lastPlacedVersion: number | undefined;
+	#decoratedEntries: EntryRecord[] | undefined;
+	#hadOutageOverlay = false;
+
+	#conversation(raw: DurableConversationView["conversation"]): ConversationView["conversation"] {
+		if (raw === this.#lastRawConversation && this.#wiredConversation !== undefined) {
+			return this.#wiredConversation;
+		}
+		this.#lastRawConversation = raw;
+		this.#wiredConversation = wireConversation(raw);
+		return this.#wiredConversation;
+	}
+
+	#entries(entries: readonly EntryRecord[], queue: QueueDecoration | undefined): EntryRecord[] {
+		const placedSize = queue?.placed.size ?? 0;
+		const placedVersion = placedSize === 0 ? -1 : (queue?.placedVersion ?? Number.NaN);
+		if (entries === this.#lastEntriesInput && placedVersion === this.#lastPlacedVersion && this.#decoratedEntries !== undefined) {
+			return this.#decoratedEntries;
+		}
+		const decorated = placedSize === 0
+			? [...entries]
+			: entries.map((wired) => {
+				const submissionId = queue!.placed.get(wired.id);
+				return submissionId === undefined ? wired : { ...wired, submissionId };
+			});
+		this.#lastEntriesInput = entries;
+		this.#lastPlacedVersion = placedVersion;
+		this.#decoratedEntries = decorated;
+		return decorated;
+	}
+
+	#buildView(
+		raw: DurableConversationView,
+		entries: readonly EntryRecord[],
+		queue: QueueDecoration | undefined,
+		keepWarm: CacheWarmStretch[] | undefined,
+		outage: ProviderOutage | undefined,
+	): { value: ConversationView; hasOverlay: boolean } {
+		const { docs, hasOverlay } = applyOutageDocs(raw, outage);
+		const value: ConversationView = {
+			conversation: this.#conversation(raw.conversation),
+			...(keepWarm === undefined ? {} : { keepWarm }),
+			entries: this.#entries(entries, queue),
+			// `before` is the dependency's: recomputing it from the entries cannot see the history outside the window.
+			...(raw.before === undefined ? {} : { before: raw.before }),
+			docs: docs as unknown as ConversationView["docs"],
+			// Empty values are never sent, so a client that sees no `queued` has nothing waiting.
+			...(queue === undefined || queue.queued.length === 0 ? {} : { queued: queue.queued }),
+		};
+		return { value, hasOverlay };
+	}
 
 	/** The first value, exactly the window pi-durable opened for this client. */
 	initial(
@@ -82,8 +136,10 @@ export class WatchWindow {
 		outage?: ProviderOutage,
 		entries: readonly EntryRecord[] = raw.entries.map(wireEntry),
 	): ConversationView {
-		this.#current = toWireView(raw, entries, queue, keepWarm, outage);
-		return this.#current;
+		const built = this.#buildView(raw, entries, queue, keepWarm, outage);
+		this.#current = built.value;
+		this.#hadOutageOverlay = built.hasOverlay;
+		return built.value;
 	}
 
 	/** The next value plus the ops that turn the previous value into it. */
@@ -93,15 +149,38 @@ export class WatchWindow {
 		keepWarm?: CacheWarmStretch[],
 		outage?: ProviderOutage,
 		entries: readonly EntryRecord[] = raw.entries.map(wireEntry),
+		rawOps?: readonly ChordOp[],
 	): WindowUpdate {
 		const current = this.#current;
-		const value = toWireView(raw, entries, queue, keepWarm, outage);
-		if (current === undefined) {
-			this.#current = value;
-			return { value, ops: [] };
+		if (current !== undefined && rawOps !== undefined && rawOps.length > 0 && isPureDocOps(rawOps)) {
+			const placedSize = queue?.placed.size ?? 0;
+			const placedVersion = placedSize === 0 ? -1 : (queue?.placedVersion ?? Number.NaN);
+			const queued = queue === undefined || queue.queued.length === 0 ? undefined : queue.queued;
+			const { docs, hasOverlay } = applyOutageDocs(raw, outage);
+			if (
+				raw.conversation === this.#lastRawConversation &&
+				entries === this.#lastEntriesInput &&
+				placedVersion === this.#lastPlacedVersion &&
+				raw.before === current.before &&
+				keepWarm === current.keepWarm &&
+				queued === current.queued &&
+				!this.#hadOutageOverlay &&
+				!hasOverlay
+			) {
+				const value: ConversationView = { ...current, docs: docs as unknown as ConversationView["docs"] };
+				this.#current = value;
+				return { value, ops: [...rawOps] };
+			}
 		}
-		const ops = diffRevisions(current as unknown as JsonValue, value as unknown as JsonValue) as ChordOp[];
-		this.#current = value;
-		return { value, ops };
+		const built = this.#buildView(raw, entries, queue, keepWarm, outage);
+		if (current === undefined) {
+			this.#current = built.value;
+			this.#hadOutageOverlay = built.hasOverlay;
+			return { value: built.value, ops: [] };
+		}
+		const ops = diffRevisions(current as unknown as JsonValue, built.value as unknown as JsonValue) as ChordOp[];
+		this.#current = built.value;
+		this.#hadOutageOverlay = built.hasOverlay;
+		return { value: built.value, ops };
 	}
 }

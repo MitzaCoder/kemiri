@@ -34,8 +34,12 @@ import {
 import type { WatchEnd } from "@earendil-works/pi-durable";
 import {
 	type AuthLogin,
+	type CacheWarmStretch,
+	type ChordOp,
 	type ClientMessage,
+	type ConversationView,
 	type Cursor,
+	type EntryRecord,
 	type ErrorCode,
 	PROTOCOL_VERSION,
 	type ProjectSummary,
@@ -92,7 +96,7 @@ import type { Notifier } from "./notifications.ts";
 import { PushRelayError } from "@kemiri/protocol";
 import type { ProjectManager } from "./runtime.ts";
 import { QueuedInputs, describeContent, queueClock, splitTaskReference } from "./queued-inputs.ts";
-import { ProviderOutageDoc } from "./provider-outage.ts";
+import { ProviderOutageDoc, type ProviderOutage } from "./provider-outage.ts";
 import { WatchWindow, resolveWindowBounds } from "./window.ts";
 import { FEEDBACK_QUESTION_CHECK_PREFIX, OWNER_CHAT_ENTRY, wireEntry } from "./wire.ts";
 import type { TerminalAttachment, TerminalHost } from "./terminals.ts";
@@ -286,6 +290,10 @@ export class ClientConnection {
 	readonly #io: ConnectionIO;
 	readonly #log: (message: string) => void;
 	readonly #answerSubscriptions = new Set<string>();
+	readonly #boardProjects = new Set<string>();
+	readonly #workerProjects = new Set<string>();
+	readonly #threadProjects = new Set<string>();
+	readonly #scheduleProjects = new Set<string>();
 	readonly #watches = new Map<string, WatchState>();
 	/** The terminals this connection has attached, by the ID its binary frames use. */
 	readonly #terminals = new Map<number, TerminalAttachment>();
@@ -373,8 +381,14 @@ export class ClientConnection {
 		this.#respond({ type: "project.state", project: summary });
 	}
 
-	/** Push a project's whole worker list when it changes. */
+	/** Whether this connection is subscribed to schedule pushes for a project. */
+	watchesSchedules(projectId: string): boolean {
+		return !this.#closed && this.#scheduleProjects.has(projectId);
+	}
+
+	/** Push a project's whole worker list when it changes, only to connections watching that project's workers. */
 	notifyWorkers(projectId: string, workers: WorkerSummary[], defaults: WorkerDefaults): void {
+		if (!this.#workerProjects.has(projectId)) return;
 		this.#respond({ type: "workers.state", projectId, workers, defaults });
 	}
 
@@ -383,10 +397,12 @@ export class ClientConnection {
 		if (this.#answerSubscriptions.has(projectId)) this.#respond({ type: "answers.changed", projectId, answerId, ...(deleted ? { deleted } : {}) });
 	}
 
-	/** Push a project's board (without archived tasks) when it changes. */
-	notifyBoard(projectId: string, board: Board, legacyBoard: Board, beforeLater = board): void {
-		this.#respond({ type: "board.state", projectId, board: this.#clientSupportsAttentionLater ? board : this.#clientSupportsRequestAttention ? beforeLater : legacyBoard });
-		this.notifyOverview(projectId);
+	/** Push a project's board (without archived tasks) when it changes, only to connections watching that project's board. */
+	notifyBoard(projectId: string, board: Board, legacyBoard: Board, beforeLater = board, liveOnly = false): void {
+		if (this.#boardProjects.has(projectId)) {
+			this.#respond({ type: "board.state", projectId, board: this.#clientSupportsAttentionLater ? board : this.#clientSupportsRequestAttention ? beforeLater : legacyBoard });
+		}
+		if (!liveOnly) this.notifyOverview(projectId);
 	}
 
  /** Reuse board publications; coalesce changes that arrive while a snapshot is being built. */
@@ -414,17 +430,19 @@ export class ClientConnection {
   })();
  }
 
-	/** Push a project's threads (without archived ones) when any changes. */
+	/** Push a project's threads (without archived ones) when any changes, only to connections watching that project's threads. */
 	notifyThreads(projectId: string, threads: ThreadSummary[], landingTurn: LandingTurn): void {
+		if (!this.#threadProjects.has(projectId)) return;
 		this.#respond({ type: "threads.state", projectId, threads: threads.map(thread => this.#threadForClient(projectId, thread)), ...(this.#features.includes("landing-turn") ? { landingTurn } : {}) });
 	}
 
 	notifyThreadMessage(event: ThreadsMessageEvent): void {
-		if (this.#clientSupportsThreadMessages) this.#respond(event);
+		if (this.#clientSupportsThreadMessages && this.#threadProjects.has(event.projectId)) this.#respond(event);
 	}
 
-	/** Push a project's whole schedule list when a schedule or its runs change. */
+	/** Push a project's whole schedule list when a schedule or its runs change, only to connections watching that project's schedules. */
 	notifySchedules(projectId: string, schedules: Schedule[], timezone: string): void {
+		if (!this.#scheduleProjects.has(projectId)) return;
 		this.#respond({ type: "schedules.state", projectId, schedules, timezone });
 	}
 
@@ -519,6 +537,10 @@ export class ClientConnection {
 		this.#fileSearchAbort?.abort();
 		this.#overviewSubscriptions.clear();
 		this.#answerSubscriptions.clear();
+		this.#boardProjects.clear();
+		this.#workerProjects.clear();
+		this.#threadProjects.clear();
+		this.#scheduleProjects.clear();
 		this.#stopPullRequests?.();
 		this.#notifications.presence.remove(this);
 		const watches = [...this.#watches.values()];
@@ -533,6 +555,35 @@ export class ClientConnection {
 		for (const terminal of terminals) void terminal.detach().catch(() => undefined);
 	}
 
+	#trackProjectInterest(request: ClientMessage): () => void {
+		if (!("projectId" in request) || typeof request.projectId !== "string") return () => undefined;
+		const projectId = request.projectId;
+		const targets: Set<string>[] = [];
+		const type = request.type;
+		if (type.startsWith("board.") || type === "artifacts.list" || type === "conversation.submit" || (type === "answers.list" && request.subscribe === true)) {
+			targets.push(this.#boardProjects);
+		}
+		if (type.startsWith("workers.") || type === "conversation.submit" || (type === "answers.list" && request.subscribe === true)) {
+			targets.push(this.#workerProjects);
+		}
+		if (type.startsWith("threads.") || type === "conversation.submit") {
+			targets.push(this.#threadProjects);
+		}
+		if (type.startsWith("schedules.")) {
+			targets.push(this.#scheduleProjects);
+		}
+		const added: Set<string>[] = [];
+		for (const set of targets) {
+			if (!set.has(projectId)) {
+				set.add(projectId);
+				added.push(set);
+			}
+		}
+		return () => {
+			for (const set of added) set.delete(projectId);
+		};
+	}
+
 	async #dispatch(request: ClientMessage): Promise<void> {
 		if (!this.#authorized(request.type === "auth.renew" ? 60_000 : 0, request.id)) return;
 		if (request.type === "hello") {
@@ -544,6 +595,7 @@ export class ClientConnection {
 			return;
 		}
 
+		const undoInterest = this.#trackProjectInterest(request);
 		try {
 			if (this.#updateHolding?.() && !request.type.startsWith("auth.") && request.type !== "server.status" && request.type !== "server.drain" && !/\.(list|get|watch|page)$/.test(request.type)) throw new Error("Kemiri is restarting for an update. Try again after reconnecting.");
 			if (
@@ -2061,6 +2113,7 @@ export class ClientConnection {
 				}
 			}
 		} catch (error) {
+			undoInterest();
 			if (error instanceof DeviceAuthError) {
 				this.#error(
 					request.id,
@@ -2224,18 +2277,97 @@ export class ClientConnection {
 		const tracker = new WatchWindow();
 		// A worker's conversation takes no input from the app, so it has no waiting messages to show.
 		const queue = request.workerId === undefined ? new QueuedInputs(runtime.harness, conversation.id) : undefined;
-		const warm = () =>
+		const readWarm = () =>
 			request.workerId === undefined
 				? this.#requestLog?.warmStretches(request.projectId, Number(conversation.id))
 				: undefined;
-		const outage = async () => (await runtime.harness.snapshot(ProviderOutageDoc, conversation.id, BACKGROUND_CONTEXT))?.outage;
-		const wireEntries = (entries: readonly (typeof initial.entries)[number][]) =>
-			Promise.all(entries.map((entry) => this.#manager.wireImages.externalize(wireEntry(entry), request.projectId, this.#manager.files)));
+		const readOutage = async () => (await runtime.harness.snapshot(ProviderOutageDoc, conversation.id, BACKGROUND_CONTEXT))?.outage;
+
+		// Cache wired entries by durable entry reference; streamed token commits reuse handle.value.entries by reference
+		// and skip entry wiring and image externalization completely.
+		const wiredEntryCache = new WeakMap<(typeof handle.value.entries)[number], EntryRecord>();
+		let cachedRawEntries: typeof handle.value.entries | undefined;
+		let cachedWiredEntries: EntryRecord[] = [];
+		const wireEntries = async (entries: typeof handle.value.entries): Promise<EntryRecord[]> => {
+			if (entries === cachedRawEntries) return cachedWiredEntries;
+			let hasUncached = false;
+			for (const entry of entries) {
+				if (!wiredEntryCache.has(entry)) {
+					hasUncached = true;
+					break;
+				}
+			}
+			const result = !hasUncached
+				? entries.map((entry) => wiredEntryCache.get(entry)!)
+				: await Promise.all(
+					entries.map(async (entry) => {
+						const cached = wiredEntryCache.get(entry);
+						if (cached !== undefined) return cached;
+						const wired = await this.#manager.wireImages.externalize(wireEntry(entry), request.projectId, this.#manager.files);
+						wiredEntryCache.set(entry, wired);
+						return wired;
+					}),
+				);
+			cachedRawEntries = entries;
+			cachedWiredEntries = result;
+			return result;
+		};
+
+		let warmDirty = false;
+		let outageDirty = false;
+		let refreshMetadata: (() => void) | undefined;
+		let cachedWarm: CacheWarmStretch[] | undefined;
+		let cachedOutage: ProviderOutage | undefined;
+
+		// Attach outage and warm listeners before the initial reads so updates during initial setup are never missed,
+		// and only re-query warmStretches() or ProviderOutageDoc when their own sources actually change.
+		const observation = runtime.harness.observeCommits({
+			advance: ({ changes }) => {
+				if (changes.some(change => change.type === "document" && change.conversationId === conversation.id && change.record.kind === ProviderOutageDoc.definition.kind)) {
+					outageDirty = true;
+					refreshMetadata?.();
+				}
+			},
+			end: () => undefined,
+		});
+		const stopWarm = request.workerId === undefined
+			? this.#requestLog?.store.onWarmChange(
+				(changedProjectId, changedConversationId) => {
+					if (changedProjectId !== undefined && (changedProjectId !== request.projectId || changedConversationId !== Number(conversation.id))) return;
+					warmDirty = true;
+					refreshMetadata?.();
+				},
+				{ projectId: request.projectId, conversationId: Number(conversation.id) },
+			)
+			: undefined;
+
 		const initial = handle.value;
-		const view = tracker.initial(initial, await queue?.decorate(initial), warm(), await outage(), await wireEntries(initial.entries));
-		if (!this.#authorized()) { await handle.stop(); return; }
+		let view: ConversationView;
+		try {
+			cachedWarm = readWarm();
+			cachedOutage = await readOutage();
+			view = tracker.initial(initial, await queue?.decorate(initial), cachedWarm, cachedOutage, await wireEntries(initial.entries));
+		} catch (error) {
+			observation.detach();
+			stopWarm?.();
+			await handle.stop().catch(() => undefined);
+			throw error;
+		}
+		if (!this.#authorized()) {
+			observation.detach();
+			stopWarm?.();
+			await handle.stop();
+			return;
+		}
 		const watchId = `watch-${++this.#watchSequence}`;
-		const state: WatchState = { handle, tracker, explicitStop: false, disposed: false };
+		const state: WatchState = {
+			handle,
+			tracker,
+			explicitStop: false,
+			disposed: false,
+			stopOutage: () => observation.detach(),
+			...(stopWarm === undefined ? {} : { stopWarm }),
+		};
 		this.#watches.set(watchId, state);
 
 		// The response carries the initial value; from here on the client only applies ops to it.
@@ -2244,19 +2376,22 @@ export class ClientConnection {
 		// Commits to a Kemiri document don't advance pi-durable's built-in conversation view.
 		// Serialize both watches and always read the newest view, so their notifications cannot reorder patches.
 		let refreshing = Promise.resolve();
-		const refresh = () => refreshing = refreshing.then(async () => {
+		const applyUpdate = (value: typeof handle.value, rawOps?: readonly ChordOp[]) => refreshing = refreshing.then(async () => {
 			if (this.#closed || state.explicitStop || state.disposed) return;
-			const value = handle.value;
-			const update = tracker.update(value, await queue?.decorate(value), warm(), await outage(), await wireEntries(value.entries));
+			if (warmDirty) {
+				warmDirty = false;
+				cachedWarm = readWarm();
+			}
+			if (outageDirty) {
+				outageDirty = false;
+				cachedOutage = await readOutage();
+			}
+			const entries = await wireEntries(value.entries);
+			const decoration = await queue?.decorate(value);
+			const update = tracker.update(value, decoration, cachedWarm, cachedOutage, entries, rawOps);
 			if (!this.#closed && !state.explicitStop && !state.disposed && update.ops.length) this.#respond({ type: "conversation.view", watchId, ops: update.ops });
 		}).catch(error => this.#log(`conversation view: ${errorMessage(error)}`));
-		const observation = runtime.harness.observeCommits({
-			advance: ({ changes }) => {
-				if (changes.some(change => change.type === "document" && change.conversationId === conversation.id && change.record.kind === ProviderOutageDoc.definition.kind)) void refresh();
-			},
-			end: () => undefined,
-		});
-		state.stopOutage = () => observation.detach();
+		refreshMetadata = () => { void applyUpdate(handle.value); };
 		void handle.closed.then((end) => {
 			if (this.#watches.get(watchId) === state) this.#watches.delete(watchId);
 			void this.#disposeWatch(state, false);
@@ -2271,10 +2406,10 @@ export class ClientConnection {
 		});
 		handle.start(async (call) => {
 			if (call.kind === "failed") throw call.error;
-			await refresh();
+			await applyUpdate(call.value, call.ops as readonly ChordOp[]);
 		});
-		// Cover a commit between the initial read and attaching the observer.
-		void refresh();
+		// Cover an outage or warm change that arrived during the initial reads before refreshMetadata was wired.
+		if (warmDirty || outageDirty) void applyUpdate(handle.value);
 
 		// The same conversation's context is pushed while it is watched, so the app sees a skill being read and the prompt
 		// changing with the files. A failure here must not cost the transcript watch.
@@ -2298,7 +2433,6 @@ export class ClientConnection {
 			return;
 		}
 		state.stopContext = stopContext;
-		state.stopWarm = this.#requestLog?.store.onWarmChange(() => { void refresh(); });
 	}
 
 	async #disposeWatch(state: WatchState, stopHandle: boolean): Promise<void> {

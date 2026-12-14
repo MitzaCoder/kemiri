@@ -900,9 +900,9 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		onOverviewBoardChange: (projectId) => {
 			for (const connection of connections) connection.notifyOverview(projectId);
 		},
-		onBoardState: (projectId, board, legacyBoard, beforeLater) => {
-			for (const connection of connections) connection.notifyBoard(projectId, board, legacyBoard, beforeLater);
-			manager.pullRequests?.boardChanged(projectId, board);
+		onBoardState: (projectId, board, legacyBoard, beforeLater, liveOnly = false) => {
+			for (const connection of connections) connection.notifyBoard(projectId, board, legacyBoard, beforeLater, liveOnly);
+			if (!liveOnly) manager.pullRequests?.boardChanged(projectId, board);
 		},
 		onThreadsMessage: event => {
 			for (const connection of connections) connection.notifyThreadMessage(event);
@@ -979,8 +979,13 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		log,
 	});
 	manager.scheduleEvents = scheduleEvents;
-	// Any change to a schedule reaches every connection and wakes the clock, so a save takes effect at once.
+	// Any change to a schedule reaches connections watching that project's schedules and wakes the clock, so a save takes effect at once.
 	const pushSchedules = (projectId: string): void => {
+		let watched = false;
+		for (const connection of connections) {
+			if (connection.watchesSchedules(projectId)) { watched = true; break; }
+		}
+		if (!watched) return;
 		void (async () => {
 			try {
 				const list = await schedules.list(projectId);

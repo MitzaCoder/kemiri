@@ -183,14 +183,17 @@ export const CONTEXT_PUSH_INTERVAL_MS = 1_000;
  * agent settings (cwd, model, tools, instructions). Live output (`pi.live`) and the other documents cannot change the
  * context, so streaming updates do not trigger a recomputation at all.
  */
-function contextSignal(value: ConversationView): string {
+function compactingCount(value: ConversationView): number {
+	const live = value.docs["pi.live"] as { compactions?: unknown[] } | undefined;
+	return Array.isArray(live?.compactions) ? live.compactions.length : 0;
+}
+
+function contextSignal(value: ConversationView, agentJson = JSON.stringify(value.docs["pi.agent"] ?? null)): string {
 	const first = value.entries[0]?.id;
 	const last = value.entries.at(-1)?.id;
 	// The number of running compactions decides `usage.compacting`, and nothing else of `pi.live` reaches the context, so
 	// only that count is part of the signal: streaming output still never triggers a recomputation.
-	const live = value.docs["pi.live"] as { compactions?: unknown[] } | undefined;
-	const compacting = Array.isArray(live?.compactions) ? live.compactions.length : 0;
-	return `${value.entries.length}:${first ?? ""}:${last ?? ""}:${compacting}:${JSON.stringify(value.docs["pi.agent"] ?? null)}`;
+	return `${value.entries.length}:${first ?? ""}:${last ?? ""}:${compactingCount(value)}:${agentJson}`;
 }
 
 type RuntimeEntry = {
@@ -264,7 +267,7 @@ export type ProjectManagerOptions = {
 	/** Called whenever a project's board changes (without archived tasks), so connections can push `board.state`. */
 	coordinatorOverview?: boolean;
 	onOverviewBoardChange?: (projectId: string) => void;
-	onBoardState?: (projectId: string, board: Board, legacyBoard: Board, beforeLater: Board) => void;
+	onBoardState?: (projectId: string, board: Board, legacyBoard: Board, beforeLater: Board, liveOnly?: boolean) => void;
 	answersWorkAndTasks?: boolean;
 	onAnswersChanged?: (projectId: string, answerId: string, deleted?: true) => void;
 	/** Called whenever a project's threads change (without archived ones), so connections can push `threads.state`. */
@@ -1326,7 +1329,11 @@ export class ProjectManager {
 		const thread = threadId ?? MAIN_THREAD_ID;
 		const handle = await conversation.watch(BACKGROUND_CONTEXT, { min: 1, max: 1 });
 		let published: string | undefined;
-		let signal = contextSignal(handle.value);
+		let lastEntries = handle.value.entries;
+		let lastAgentDoc = handle.value.docs["pi.agent"];
+		let lastAgentJson = JSON.stringify(lastAgentDoc ?? null);
+		let lastCompacting = compactingCount(handle.value);
+		let signal = contextSignal(handle.value, lastAgentJson);
 		let stopped = false;
 		let running = false;
 		let dirty = false;
@@ -1389,8 +1396,16 @@ export class ProjectManager {
 		handle.start(async (call) => {
 			if (call.kind === "failed") throw call.error;
 			const value = call.value;
-			// Streamed output commits many times per answer; only a finished entry or an agent-settings change can matter.
-			const next = contextSignal(value);
+			// Streamed output commits many times per answer; only a finished entry, compaction count, or agent-settings change can matter.
+			const compacting = compactingCount(value);
+			if (value.entries === lastEntries && value.docs["pi.agent"] === lastAgentDoc && compacting === lastCompacting) return;
+			lastEntries = value.entries;
+			lastCompacting = compacting;
+			if (value.docs["pi.agent"] !== lastAgentDoc) {
+				lastAgentDoc = value.docs["pi.agent"];
+				lastAgentJson = JSON.stringify(lastAgentDoc ?? null);
+			}
+			const next = contextSignal(value, lastAgentJson);
 			if (next === signal) return;
 			signal = next;
 			schedule();
@@ -2200,11 +2215,15 @@ export class ProjectManager {
 				return async () => undefined;
 			});
 		entry.stopBoardWatch = await board
-			.watch((view, openQuestions, legacyBoard, beforeLater, pendingLaterAt) => {
+			.watch((view, openQuestions, legacyBoard, beforeLater, pendingLaterAt, liveOnly) => {
+				if (liveOnly) {
+					this.#emitBoard(project.id, view, legacyBoard, beforeLater, true);
+					return;
+				}
     const closed = JSON.stringify(beforeLater.tasks.filter(task => task.status === "done" || task.status === "dropped").map(task => task.id).sort());
     if (closed !== closedTasks) { closedTasks = closed; void projectStorage.sweep(); }
 				void reconcileApps();
-				this.#emitBoard(project.id, view, legacyBoard, beforeLater);
+				this.#emitBoard(project.id, view, legacyBoard, beforeLater, false);
 				activity.setOpenQuestions(openQuestions);
 				updateAttention(boardAttention(view, true), boardAttention(beforeLater, false), pendingLaterAt);
 				threads.boardChanged(view, legacyBoard, beforeLater);
@@ -2395,10 +2414,10 @@ export class ProjectManager {
 		}
 	}
 
-	#emitBoard(projectId: string, board: Board, legacyBoard: Board, beforeLater: Board): void {
+	#emitBoard(projectId: string, board: Board, legacyBoard: Board, beforeLater: Board, liveOnly = false): void {
 		if (this.#onBoardState === undefined) return;
 		try {
-			this.#onBoardState(projectId, board, legacyBoard, beforeLater);
+			this.#onBoardState(projectId, board, legacyBoard, beforeLater, liveOnly);
 		} catch (error) {
 			this.#log(`project ${projectId}: board state listener failed: ${errorMessage(error)}`);
 		}

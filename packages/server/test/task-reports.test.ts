@@ -298,6 +298,7 @@ describe("reports through the tools", () => {
 		const hello = await current.request({ type: "hello", protocolVersion: 1, client: { name: "test", features: ["task-steps"] } });
 		if (hello.type !== "hello") throw errorOf(hello);
 		expect(hello.features).toContain("task-steps");
+		await current.request({ type: "board.get", projectId });
 
 		const taskInput = { title: "Update a setting", description: "", acceptance: null, status: "todo", blockedBy: [], blockedReason: null, writeScopes: [] };
 		const parent = await legacy.request({ type: "board.task.save", projectId, task: taskInput });

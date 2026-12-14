@@ -251,6 +251,7 @@ describe("schedules", () => {
 		await greet(second);
 		const projectId = await addProject(client, test.projectDir);
 		await configure(client, projectId);
+		await listSchedules(second, projectId);
 		test.faux.setResponses(Array.from({ length: 40 }, () => script()));
 
 		const saved = await saveSchedule(client, projectId, { title: "Nightly dependency check", brief: BRIEF });

@@ -93,7 +93,11 @@ export type QueueDecoration = {
 	queued: QueuedInput[];
 	/** Entry ID -> the submission it was placed from, for entries placed while this watch ran. */
 	placed: ReadonlyMap<number, number>;
+	/** Incremented whenever `placed` changes, so `WatchWindow` can skip re-decorating unchanged entries. */
+	placedVersion?: number;
 };
+
+const UNINITIALIZED_INBOX = Symbol("uninitialized-inbox");
 
 /** One watch's view of the queue. Not shared: it remembers what the previous view held. */
 export class QueuedInputs {
@@ -104,6 +108,9 @@ export class QueuedInputs {
 	#previous = new Set<number>();
 	readonly #requestIds = new Map<number, string | undefined>();
 	readonly #placed = new Map<number, number>();
+	#placedVersion = 0;
+	#lastInbox: unknown = UNINITIALIZED_INBOX;
+	#lastDecoration: QueueDecoration | undefined;
 
 	constructor(harness: Harness, conversationId: number) {
 		this.#harness = harness;
@@ -113,19 +120,27 @@ export class QueuedInputs {
 
 	/** The decoration of a view. Reads the submission records of items that are new or just left; never throws. */
 	async decorate(raw: DurableView): Promise<QueueDecoration> {
+		const inbox = raw.docs["pi.inbox"];
+		if (inbox === this.#lastInbox && this.#lastDecoration !== undefined) {
+			return this.#lastDecoration;
+		}
 		const items = inboxItems(raw).filter((item) => item.mode === "steer" || item.mode === "followUp");
 		const waiting = new Set(items.map((item) => item.id));
 
 		for (const id of this.#previous) {
 			if (waiting.has(id)) continue;
 			const entry = await this.#placedEntry(id);
-			if (entry !== undefined) this.#placed.set(entry, id);
+			if (entry !== undefined && this.#placed.get(entry) !== id) {
+				this.#placed.set(entry, id);
+				this.#placedVersion += 1;
+			}
 			this.#requestIds.delete(id);
 		}
 		while (this.#placed.size > KEPT_PLACEMENTS) {
 			const oldest = this.#placed.keys().next().value;
 			if (oldest === undefined) break;
 			this.#placed.delete(oldest);
+			this.#placedVersion += 1;
 		}
 
 		const queued: QueuedInput[] = [];
@@ -146,7 +161,9 @@ export class QueuedInputs {
 		}
 		this.#previous = waiting;
 		this.#clock.retain(this.#conversationId, waiting);
-		return { queued, placed: this.#placed };
+		this.#lastInbox = inbox;
+		this.#lastDecoration = { queued, placed: this.#placed, placedVersion: this.#placedVersion };
+		return this.#lastDecoration;
 	}
 
 	async #requestId(id: number): Promise<string | undefined> {

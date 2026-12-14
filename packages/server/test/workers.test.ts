@@ -1025,6 +1025,7 @@ describe("worker defaults without a message", () => {
 		test.models.setProvider(third.provider);
 		const thirdModel = { provider: "third", modelId: "third-1", thinkingLevel: "low" } as const;
 		await configure(client, projectId, [FAUX, OTHER, thirdModel, { ...OTHER, thinkingLevel: "low" }, FAUX]);
+		await listWorkers(watcher, projectId);
 
 		const response = await client.request({
 			type: "workers.defaults.set",

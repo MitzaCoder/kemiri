@@ -1438,6 +1438,7 @@ threadTest("awaited peer replies wake idle askers, with durable task history and
 	const { client: legacy, projectId } = await openProject(test);
 	const client = await connect(test.server);
 	await client.request({ type: "hello", protocolVersion: 1, client: { name: "test", features: ["coordinator-messages"] } });
+	await client.request({ type: "threads.list", projectId });
 	let { runtime } = await test.server.manager.open(projectId);
 	const { id: packing } = await runtime.threads.create({ title: "Packing", area: "Pack orders." }, "peer-packing");
 	const { id: stock } = await runtime.threads.create({ title: "Stock", area: "Count orders." }, "peer-stock");
@@ -1527,6 +1528,7 @@ for (const lifecycle of ["pause", "stop", "archive", "fail"] as const) {
 		const test = await setup();
 		script(test, turn => turn.text === "Fail this turn." ? fauxAssistantMessage("", { stopReason: "error", errorMessage: "Fixture failure" }) : undefined);
 		const { client, projectId } = await openProject(test);
+		await client.request({ type: "threads.list", projectId });
 		const { runtime } = await test.server.manager.open(projectId);
 		const { id: holder } = await runtime.threads.create({ title: "Packing", area: "Pack orders." }, "holder");
 		const { id: skipped } = await runtime.threads.create({ title: "Stock", area: "Count orders." }, "skipped");

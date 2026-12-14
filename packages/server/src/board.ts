@@ -4249,7 +4249,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
  }
 
 	/** Push the board without archived tasks whenever the document changes. Resolves to a stop function. */
-	async watch(onChange: (board: Board, openQuestions: number, legacyBoard: Board, beforeLater: Board, pendingLaterAt: string | null) => void, onHiddenChange?: () => void): Promise<() => Promise<void>> {
+	async watch(onChange: (board: Board, openQuestions: number, legacyBoard: Board, beforeLater: Board, pendingLaterAt: string | null, liveOnly: boolean) => void, onHiddenChange?: () => void): Promise<() => Promise<void>> {
 		const watch = await this.#options.harness.watchDoc(BoardDoc, this.coordinator.id, BACKGROUND_CONTEXT);
 		if (watch === undefined) return async () => undefined;
 		const stops: (() => Promise<void>)[] = [];
@@ -4310,7 +4310,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
 			if (encoded !== current || legacyEncoded !== legacyCurrent) {
     current = encoded;
     legacyCurrent = legacyEncoded;
-    onChange(board, openQuestionCount(state, true), legacyBoard, beforeLater, pendingLaterAt ?? null);
+    onChange(board, openQuestionCount(state, true), legacyBoard, beforeLater, pendingLaterAt ?? null, liveOnly);
    } else if (!liveOnly && value !== previouslyPublishedState) onHiddenChange?.();
    previouslyPublishedState = value;
    if (liveOnly) return;

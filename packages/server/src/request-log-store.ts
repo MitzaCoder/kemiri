@@ -326,8 +326,23 @@ export class RequestLogStore {
 	#closed = false;
 	readonly ledger: LimitLedger;
 	readonly subscriptionTerms: SubscriptionTerms;
-	readonly #warmListeners = new Set<() => void>();
+	readonly #warmListeners = new Set<(projectId?: string, conversationId?: number) => void>();
+	readonly #scopedWarmListeners = new Map<string, Set<(projectId?: string, conversationId?: number) => void>>();
 	readonly #insert: ReturnType<Database["prepare"]>;
+	#globalUsageVersion = 0;
+	readonly #projectUsageVersion = new Map<string, number>();
+	readonly #projectMaxRequestAt = new Map<string, number>();
+	#initialMaxRequestAt = Number.NEGATIVE_INFINITY;
+	readonly #overviewUsageCache = new Map<string, {
+		globalVersion: number;
+		projectVersion: number;
+		from: number;
+		now: number;
+		weekByTask: Map<string, { apiValue: number; unpricedRequests: number }>;
+		lifetimeByTask: Map<string, { apiValue: number; unpricedRequests: number }>;
+		weekByThread: Array<{ threadId: string | null; apiValue: number; unpricedRequests: number }>;
+		modelRequestsByThread: Array<{ threadId: string | null; errors: number; aborted: number }>;
+	}>();
 
 	private constructor(db: Database, private readonly catalogPricing?: RequestCatalogPricing) {
 		this.#db = db;
@@ -338,6 +353,8 @@ export class RequestLogStore {
 		this.#insert = db.prepare(
 			`INSERT INTO requests (${columns.join(", ")}) VALUES (${columns.map((column) => `$${column}`).join(", ")})`,
 		);
+		const maxRow = db.query<{ at: number | null }, []>("SELECT MAX(at) AS at FROM requests").get();
+		if (maxRow?.at !== null && maxRow?.at !== undefined) this.#initialMaxRequestAt = maxRow.at;
 	}
 
 	/**
@@ -556,6 +573,9 @@ export class RequestLogStore {
 			this.#db.query("UPDATE limit_periods SET api_value = api_value + ?, requests = requests + 1 WHERE id = ?")
 				.run(row.cost, row.periodId);
 		}
+		this.#projectUsageVersion.set(row.projectId, (this.#projectUsageVersion.get(row.projectId) ?? 0) + 1);
+		const prevMax = this.#projectMaxRequestAt.get(row.projectId) ?? this.#initialMaxRequestAt;
+		if (row.at > prevMax) this.#projectMaxRequestAt.set(row.projectId, row.at);
 	}
 
 	insertMany(rows: readonly RequestRow[]): void {
@@ -644,11 +664,16 @@ export class RequestLogStore {
 	prune(now: number, keepDays: number = REQUEST_LOG_KEEP_DAYS): number {
 		const cutoff = now - keepDays * DAY_MS;
 		this.#db.query("DELETE FROM cache_warm_snapshots WHERE json_extract(snapshot, '$.request.row.at') < ?").run(now - 8 * 3_600_000);
-		this.#db.query("DELETE FROM cache_warm_stretches WHERE at < ?").run(cutoff);
+		const prunedStretches = this.#db.query("DELETE FROM cache_warm_stretches WHERE at < ?").run(cutoff).changes;
 		this.ledger.closeExpired(now, cutoff);
 		const removed = this.#db.query("DELETE FROM requests WHERE at < ?").run(cutoff).changes;
 		this.#db.query("DELETE FROM prompt_state WHERE updated_at < ?").run(cutoff);
 		this.#db.query("DELETE FROM limit_samples WHERE at < ?").run(cutoff);
+		if (removed > 0) {
+			this.#globalUsageVersion += 1;
+			this.#overviewUsageCache.clear();
+		}
+		if (prunedStretches > 0) this.#notifyWarm(undefined, undefined);
 		return removed;
 	}
 
@@ -777,33 +802,62 @@ export class RequestLogStore {
 	overviewUsage(projectId: string, from: number, now: number, coordinatorOf: (threadId: string | null) => string, coordinatorThreads: readonly string[]): OverviewUsage {
 		const firstDay = new Date(from).toISOString().slice(0, 10);
 		const lastDay = new Date(now).toISOString().slice(0, 10);
-		type Usage = { id: string; apiValue: number; unpricedRequests: number };
-		const taskUsage = (week: boolean) => new Map(this.#db.query<Usage, [string, string, ...string[]]>(`
-			SELECT task_id AS id, SUM(cost) AS apiValue, SUM(unpriced_requests) AS unpricedRequests
-			FROM usage_rollup WHERE project_id = ? AND task_id IS NOT NULL AND (role IN ('worker', 'scheduled') OR (role = 'thread' AND thread_id NOT IN (SELECT value FROM json_each(?))))
-			${week ? "AND day BETWEEN ? AND ?" : ""} GROUP BY task_id
-		`).all(projectId, JSON.stringify(coordinatorThreads), ...(week ? [firstDay, lastDay] : [])).map(({ id, ...amount }) => [id, amount]));
-		const weekByCoordinator = new Map<string, Omit<Usage, "id">>();
-		for (const amount of this.#db.query<Omit<Usage, "id"> & { threadId: string | null }, [string, string, string, string]>(`
-			SELECT thread_id AS threadId, SUM(cost) AS apiValue, SUM(unpriced_requests) AS unpricedRequests
-			FROM usage_rollup WHERE project_id = ? AND (role = 'coordinator' OR (role = 'thread' AND thread_id IN (SELECT value FROM json_each(?))))
-			AND day BETWEEN ? AND ? GROUP BY thread_id
-		`).all(projectId, JSON.stringify(coordinatorThreads), firstDay, lastDay)) {
+		const threadsJson = JSON.stringify(coordinatorThreads);
+		const projectVersion = this.#projectUsageVersion.get(projectId) ?? 0;
+		const projectMaxAt = this.#projectMaxRequestAt.get(projectId) ?? this.#initialMaxRequestAt;
+		const cacheKey = `${projectId}\0${firstDay}\0${lastDay}\0${threadsJson}`;
+		let entry = this.#overviewUsageCache.get(cacheKey);
+		const cacheHit = entry !== undefined &&
+			entry.globalVersion === this.#globalUsageVersion &&
+			entry.projectVersion === projectVersion &&
+			entry.from === from &&
+			(entry.now === now || (projectMaxAt <= entry.now && projectMaxAt <= now));
+		if (!cacheHit) {
+			type Usage = { id: string; apiValue: number; unpricedRequests: number };
+			const taskUsage = (week: boolean) => new Map(this.#db.query<Usage, [string, string, ...string[]]>(`
+				SELECT task_id AS id, SUM(cost) AS apiValue, SUM(unpriced_requests) AS unpricedRequests
+				FROM usage_rollup WHERE project_id = ? AND task_id IS NOT NULL AND (role IN ('worker', 'scheduled') OR (role = 'thread' AND thread_id NOT IN (SELECT value FROM json_each(?))))
+				${week ? "AND day BETWEEN ? AND ?" : ""} GROUP BY task_id
+			`).all(projectId, threadsJson, ...(week ? [firstDay, lastDay] : [])).map(({ id, ...amount }) => [id, amount]));
+			const weekByThread = this.#db.query<{ threadId: string | null; apiValue: number; unpricedRequests: number }, [string, string, string, string]>(`
+				SELECT thread_id AS threadId, SUM(cost) AS apiValue, SUM(unpriced_requests) AS unpricedRequests
+				FROM usage_rollup WHERE project_id = ? AND (role = 'coordinator' OR (role = 'thread' AND thread_id IN (SELECT value FROM json_each(?))))
+				AND day BETWEEN ? AND ? GROUP BY thread_id
+			`).all(projectId, threadsJson, firstDay, lastDay);
+			const modelRequestsByThread = this.#db.query<{ threadId: string | null; errors: number; aborted: number }, [number, number, string]>(`
+				SELECT thread_id AS threadId, SUM(stop_reason = 'error') AS errors, SUM(stop_reason = 'aborted') AS aborted
+				FROM requests WHERE at >= ? AND at <= ? AND project_id = ? AND stop_reason IN ('error','aborted')
+				AND conversation_kind IN ('main','thread','worker') GROUP BY thread_id
+			`).all(from, now, projectId);
+			entry = {
+				globalVersion: this.#globalUsageVersion,
+				projectVersion,
+				from,
+				now,
+				weekByTask: taskUsage(true),
+				lifetimeByTask: taskUsage(false),
+				weekByThread,
+				modelRequestsByThread,
+			};
+			if (this.#overviewUsageCache.size >= 64) {
+				const oldest = this.#overviewUsageCache.keys().next().value;
+				if (oldest !== undefined) this.#overviewUsageCache.delete(oldest);
+			}
+			this.#overviewUsageCache.set(cacheKey, entry);
+		}
+		const weekByCoordinator = new Map<string, { apiValue: number; unpricedRequests: number }>();
+		for (const amount of entry!.weekByThread) {
 			const id = coordinatorOf(amount.threadId);
 			const previous = weekByCoordinator.get(id);
 			weekByCoordinator.set(id, { apiValue: (previous?.apiValue ?? 0) + amount.apiValue, unpricedRequests: (previous?.unpricedRequests ?? 0) + amount.unpricedRequests });
 		}
 		const modelRequestsByCoordinator = new Map<string, { errors: number; aborted: number }>();
-		for (const row of this.#db.query<{ threadId: string | null; errors: number; aborted: number }, [number, number, string]>(`
-			SELECT thread_id AS threadId, SUM(stop_reason = 'error') AS errors, SUM(stop_reason = 'aborted') AS aborted
-			FROM requests WHERE at >= ? AND at <= ? AND project_id = ? AND stop_reason IN ('error','aborted')
-			AND conversation_kind IN ('main','thread','worker') GROUP BY thread_id
-		`).all(from, now, projectId)) {
+		for (const row of entry!.modelRequestsByThread) {
 			const id = coordinatorOf(row.threadId);
 			const previous = modelRequestsByCoordinator.get(id);
 			modelRequestsByCoordinator.set(id, { errors: (previous?.errors ?? 0) + row.errors, aborted: (previous?.aborted ?? 0) + row.aborted });
 		}
-		return { weekByTask: taskUsage(true), lifetimeByTask: taskUsage(false), weekByCoordinator, modelRequestsByCoordinator };
+		return { weekByTask: entry!.weekByTask, lifetimeByTask: entry!.lifetimeByTask, weekByCoordinator, modelRequestsByCoordinator };
 	}
 
 	/** Rows in `[from, to)`, oldest first; one project's when `projectId` is given. */
@@ -846,11 +900,45 @@ export class RequestLogStore {
         if (conversationId === undefined) this.#db.query("DELETE FROM cache_warm_snapshots WHERE project_id = ?").run(projectId);
         else this.#db.query("DELETE FROM cache_warm_snapshots WHERE project_id = ? AND conversation_id = ?").run(projectId, conversationId);
     }
-    onWarmChange(listener: () => void): () => void { this.#warmListeners.add(listener); return () => { this.#warmListeners.delete(listener); }; }
+    #notifyWarm(projectId: string | undefined, conversationId: number | undefined): void {
+        queueMicrotask(() => {
+            if (projectId !== undefined && conversationId !== undefined) {
+                const scoped = this.#scopedWarmListeners.get(`${projectId}:${conversationId}`);
+                if (scoped !== undefined) for (const listener of scoped) listener(projectId, conversationId);
+            } else {
+                for (const scoped of this.#scopedWarmListeners.values()) {
+                    for (const listener of scoped) listener(undefined, undefined);
+                }
+            }
+            for (const listener of this.#warmListeners) listener(projectId, conversationId);
+        });
+    }
+    onWarmChange(
+        listener: (projectId?: string, conversationId?: number) => void,
+        scope?: { projectId: string; conversationId: number },
+    ): () => void {
+        if (scope !== undefined) {
+            const key = `${scope.projectId}:${scope.conversationId}`;
+            let listeners = this.#scopedWarmListeners.get(key);
+            if (listeners === undefined) {
+                listeners = new Set();
+                this.#scopedWarmListeners.set(key, listeners);
+            }
+            listeners.add(listener);
+            return () => {
+                listeners.delete(listener);
+                if (listeners.size === 0 && this.#scopedWarmListeners.get(key) === listeners) {
+                    this.#scopedWarmListeners.delete(key);
+                }
+            };
+        }
+        this.#warmListeners.add(listener);
+        return () => { this.#warmListeners.delete(listener); };
+    }
     saveWarmStretch(projectId: string, conversationId: number, summary: CacheWarmStretch): void {
         this.#db.query("INSERT OR REPLACE INTO cache_warm_stretches VALUES (?, ?, ?, ?, ?)")
             .run(projectId, conversationId, summary.id, summary.lastAt, JSON.stringify(summary));
-		queueMicrotask(() => { for (const listener of this.#warmListeners) listener(); });
+        this.#notifyWarm(projectId, conversationId);
     }
     warmStretch(projectId: string, conversationId: number, id: string): CacheWarmStretch | undefined {
         const row = this.#db.query<{summary: string}, [string, number, string]>(

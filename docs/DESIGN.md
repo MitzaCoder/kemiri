@@ -9954,3 +9954,37 @@ client leaves `Ready`.
   `CacheKeepWarm`, and `ProjectManager.watchContext`) similarly check stop/generation state after async setup
   awaits and stop handles on setup errors or `closed` endings.
 
+### Streaming watch efficiency and project-scoped broadcasts
+
+- **O(1) per-token conversation watch updates (`packages/server/src/connection.ts`, `window.ts`, `queued-inputs.ts`, `request-log-store.ts`, `runtime.ts`)**:
+  `ClientConnection.#watch` attaches commit observation (`ProviderOutageDoc`) and scoped `RequestLogStore.onWarmChange`
+  listeners (keyed by `(projectId, conversationId)`, omitted for worker watches) before its initial reads, and
+  only re-queries `warmStretches()` or snapshots `ProviderOutageDoc` when their own source changes. Wired entries
+  are cached per durable entry object reference in a `WeakMap` and by `entries` array identity so streamed token
+  commits skip `wireEntry` and `WireImageExternalizer.externalize`. `QueuedInputs.decorate` returns its cached
+  `QueueDecoration` (with a `placedVersion` counter) whenever `docs["pi.inbox"]` keeps object identity.
+  `WatchWindow.update` forwards pure-document `ChordOp` batches from `pi-durable`'s watch directly when
+  `conversation`, `entries`, `before`, `keepWarm`, `queued`, and outage overlays are unchanged, and preserves
+  field identity on the fallback `diffRevisions` path so unchanged subtrees short-circuit. `ProjectManager.watchContext`
+  likewise skips `JSON.stringify(docs["pi.agent"])` when `entries`, `docs["pi.agent"]`, and compaction count are unchanged.
+- **Project-scoped state pushes and bounded worker summaries (`packages/server/src/connection.ts`, `server.ts`, `workers.ts`, `packages/client/src/client.ts`)**:
+  `project.state` continues to broadcast to every connected client so sidebar badges stay live across all projects.
+  Per-project streams (`board.state`/`board.delta`, `workers.state`, `threads.state`/`threads.message`, and
+  `schedules.state`) are pushed only to connections that have read, watched, or mutated that project's matching
+  channel (`board.*`/`artifacts.list`/`answers.list(subscribe: true)`/`conversation.submit`, `workers.*`,
+  `threads.*`, `schedules.*`), keeping full compatibility with older web and Android clients without changing
+  wire schemas. `server.ts` skips reading `schedules.list` on schedule changes when no connection watches that
+  project's schedules. `workerSummary` caps wire `WorkerSummary.lastReport` at `1_000` characters (matching the
+  4-line UI previews while keeping the full report in `WorkersDoc` and the worker transcript). In
+  `packages/client`, an out-of-sync `board.delta` triggers `board.get` recovery only when the client has board
+  listeners and previously opened or baselined that project.
+- **Live-only board ticks and cached overview usage (`packages/server/src/board.ts`, `runtime.ts`, `server.ts`, `connection.ts`, `request-log-store.ts`)**:
+  `BoardService.watch` passes `liveOnly` to its listener so `TaskLiveWatch` 2-second trail/pulse ticks forward
+  board updates to subscribed board watchers without running `coordinatorOverview()`, `overviewUsage()`,
+  `reconcileApps()`, `threads.boardChanged()`, `updateAttention()`, or `pullRequests.boardChanged()`.
+  `RequestLogStore.overviewUsage` caches its four SQLite aggregation queries per `(projectId, from, firstDay,
+  lastDay, coordinatorThreads)` invalidated per-project on request inserts and globally on prunes, guarded by
+  per-project maximum request timestamps so repeated overview reads across subscribed clients incur zero SQLite
+  queries between model requests.
+
+

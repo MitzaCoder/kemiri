@@ -233,6 +233,14 @@ export function emptyWorkersState(): WorkersState {
 	return WorkersDoc.definition.initial() as WorkersState;
 }
 
+/** Cap wire `WorkerSummary.lastReport` (clamped to 4 lines in web/Android previews); full reports stay in the transcript. */
+export const MAX_WORKER_SUMMARY_REPORT_CHARS = 1_000;
+
+function summaryReport(report: string | null): string | null {
+	if (report === null || report.length <= MAX_WORKER_SUMMARY_REPORT_CHARS) return report;
+	return `${report.slice(0, MAX_WORKER_SUMMARY_REPORT_CHARS - 1).trimEnd()}…`;
+}
+
 export function workerSummary(record: WorkerRecord, threadId?: string): WorkerSummary {
 	return {
 		...(threadId === undefined ? {} : { threadId }),
@@ -249,7 +257,7 @@ export function workerSummary(record: WorkerRecord, threadId?: string): WorkerSu
 		spawnedByCallId: record.spawnedByCallId,
 		createdAt: record.createdAt,
 		updatedAt: record.updatedAt,
-		lastReport: record.lastReport,
+		lastReport: summaryReport(record.lastReport),
 		failure: record.failure,
 	};
 }

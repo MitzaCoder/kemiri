@@ -667,6 +667,7 @@ it.each([[true, true], [true, false], [false, true]])("gates request attention (
   tasks: Omit<BoardState["tasks"][number], "requestId">[];
   questions: Omit<BoardState["questions"][number], "requestId">[];
  }>({ ...BoardDoc.definition, scope: "conversation", history: "latest", fork: "initial" });
+ await client.request({ type: "board.get", projectId });
  await runtime.harness.commit(async tx => {
   const state = await tx.doc(BoardDoc, runtime.conversation.id) as BoardState;
   add(state, { title: "Ship the boxes" }); add(state, { title: "Pack boxes", parent: "T1" });
@@ -705,6 +706,8 @@ it("projects live parts, drops and reports on the request without touching evide
  const project = await integration(undefined, features);
  const { setup, client, runtime, projectId, hello } = project;
  const legacy = await TestClient.open(setup.server); cleanups.push(async () => legacy.close()); await legacy.hello();
+ await client.request({ type: "board.get", projectId });
+ await legacy.request({ type: "board.get", projectId });
  expect(hello.type === "hello" && hello.features).toContain("request-digest");
  expect(LEGACY_HARNESS_FEATURES).not.toContain("request-digest");
  const oldBoard = defineDoc<Omit<BoardState, "taskClosures" | "tasks"> & {

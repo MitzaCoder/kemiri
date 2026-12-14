@@ -365,6 +365,7 @@ export class HarnessClient {
 	readonly #overviewListeners = new Set<(overview: Overview) => void>();
 	readonly #boardListeners = new Set<(state: BoardUpdate) => void>();
 	readonly #boardStreams = new Map<string, { board: Board; sequence: number }>();
+	readonly #requestedBoards = new Set<string>();
 	readonly #boardRecoveries = new Map<string, Promise<ServerMessage>>();
 	readonly #threadMessageListeners = new Set<(event: ThreadsMessageEvent) => void>();
 	readonly #threadListeners = new Set<(state: ThreadsSnapshot & { projectId: string }) => void>();
@@ -639,6 +640,7 @@ export class HarnessClient {
 		const socket = this.#socket;
 		this.#socket = undefined;
 		this.#boardStreams.clear();
+		this.#requestedBoards.clear();
 		this.#boardRecoveries.clear();
 		if (socket !== undefined) {
 			try {
@@ -2084,6 +2086,9 @@ export class HarnessClient {
 	#sendOn(socket: HarnessWebSocket, message: ClientRequest, timeoutMs: number): Promise<ServerMessage> {
 		const id = message.id ?? this.#nextRequestId();
 		const payload = { ...message, id } as ClientMessage;
+		if (payload.type === "board.get" && payload.includeArchived !== true) {
+			this.#requestedBoards.add(payload.projectId);
+		}
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
 				this.#pending.delete(id);
@@ -2243,7 +2248,7 @@ export class HarnessClient {
 					? applyBoardDelta(before.board, message) : undefined;
 				if (!board) {
 					this.#boardStreams.delete(projectId);
-					if (this.#socket && !this.#boardRecoveries.has(projectId)) {
+					if (this.#socket && this.#boardListeners.size > 0 && (before !== undefined || this.#requestedBoards.has(projectId)) && !this.#boardRecoveries.has(projectId)) {
 						const recovery = this.#sendOn(this.#socket, { type: "board.get", projectId }, this.#requestTimeoutMs);
 						this.#boardRecoveries.set(projectId, recovery);
 						void recovery.catch(() => { /* The next delta or reconnect retries. */ }).finally(() => {
@@ -2409,6 +2414,7 @@ export class HarnessClient {
 		this.#clearHeartbeat();
 		this.#socket = undefined;
 		this.#boardStreams.clear();
+		this.#requestedBoards.clear();
 		this.#boardRecoveries.clear();
 		if (this.#readySince !== undefined && Date.now() - this.#readySince >= 60_000) this.#attempt = 0;
 		this.#readySince = undefined;
