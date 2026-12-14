@@ -1578,8 +1578,16 @@ export class HarnessClient {
 	}
 
 	/** One page of artifacts across this backend, including archived projects. */
-	readArtifactLibrary(before?: string): Promise<ArtifactsLibraryResponse> {
-		return this.#call<ArtifactsLibraryResponse>({ type: "artifacts.library", ...(before === undefined ? {} : { before }) });
+	readArtifactLibrary(
+		before?: string,
+		options: { projectIds?: readonly string[]; limit?: number } = {},
+	): Promise<ArtifactsLibraryResponse> {
+		return this.#call<ArtifactsLibraryResponse>({
+			type: "artifacts.library",
+			...(before === undefined ? {} : { before }),
+			...(options.projectIds === undefined ? {} : { projectIds: [...options.projectIds] }),
+			...(options.limit === undefined ? {} : { limit: options.limit }),
+		});
 	}
 
 	readArtifactTrail(projectId: string, artifactId: string): Promise<ArtifactsTrailResponse> {

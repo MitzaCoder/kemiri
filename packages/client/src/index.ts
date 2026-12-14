@@ -136,7 +136,7 @@ export { ClientError, errorFromResponse, errorMessage } from "./errors.ts";
 export type { ClientErrorCode } from "./errors.ts";
 export { backoffDelay, canRetry, DEFAULT_BACKOFF } from "./backoff.ts";
 export type { BackoffOptions } from "./backoff.ts";
-export { ConversationWatch } from "./watch.ts";
+export { ConversationWatch, DEFAULT_MAX_WATCH_ENTRIES } from "./watch.ts";
 export type {
 	ClientConnectionStatus,
 	ConversationWatchOptions,

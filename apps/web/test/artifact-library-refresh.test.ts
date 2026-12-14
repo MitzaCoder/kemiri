@@ -1,35 +1,32 @@
 import { expect, test } from 'bun:test';
 import { ArtifactLibraryRefresh } from '../src/lib/artifact-library-refresh.js';
 
-test('catalogue loads on route entry, not for background artifact pushes or retries', async () => {
+test('catalogue loads on route entry and manual retry, never while inactive', async () => {
 	let loads = 0;
-	const refresh = new ArtifactLibraryRefresh(async () => { loads++; }, 5);
-	refresh.artifactsChanged();
+	const refresh = new ArtifactLibraryRefresh(async () => { loads++; });
 	refresh.refresh();
-	await Bun.sleep(15);
+	await Bun.sleep(10);
 	expect(loads).toBe(0);
 	refresh.setActive(true);
 	expect(loads).toBe(1);
-	refresh.artifactsChanged();
-	refresh.artifactsChanged();
-	await Bun.sleep(15);
+	refresh.refresh();
+	await Bun.sleep(10);
 	expect(loads).toBe(2);
-	refresh.artifactsChanged();
 	refresh.setActive(false);
-	await Bun.sleep(15);
+	refresh.refresh();
+	await Bun.sleep(10);
 	expect(loads).toBe(2);
 	refresh.setActive(true);
 	expect(loads).toBe(3);
 	refresh.setActive(false);
 });
 
-test('route exit and changes invalidate pagination without overlapping requests', async () => {
+test('route exit and refreshes invalidate pagination without overlapping requests', async () => {
 	const pages: { isCurrent(): boolean; settle(): void }[] = [];
-	const refresh = new ArtifactLibraryRefresh(isCurrent => new Promise<void>(settle => pages.push({ isCurrent, settle })), 5);
+	const refresh = new ArtifactLibraryRefresh(isCurrent => new Promise<void>(settle => pages.push({ isCurrent, settle })));
 	refresh.setActive(true);
 	expect(pages[0]!.isCurrent()).toBe(true);
-	refresh.artifactsChanged();
-	await Bun.sleep(15);
+	refresh.refresh();
 	expect(pages[0]!.isCurrent()).toBe(false);
 	expect(pages).toHaveLength(1);
 	pages[0]!.settle();

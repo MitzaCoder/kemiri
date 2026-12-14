@@ -117,3 +117,98 @@ test('board deltas reconstruct the web store and a missing sequence requests a f
 		} finally { store.stop(); }
 	} finally { client.close(); await vite.close(); }
 }, 20000);
+
+test('ProjectBoard does not refetch archived tasks on normal live pushes, but refreshes when archived rows may change', async () => {
+	const vite = await createServer({ root: import.meta.dir + '/..', server: { middlewareMode: true }, logLevel: 'error' });
+	try {
+		const { ProjectBoard } = await vite.ssrLoadModule('/src/lib/board.svelte.ts');
+		let onBoard: ((state: { projectId: string; board: Board; liveOnly?: boolean }) => void) | undefined;
+		let onState: ((state: ClientState) => void) | undefined;
+		let archivedReads = 0;
+		let archivedSnapshot: BoardTask[] = [{ ...parent, id: 'T0', title: 'Archived oven repair', status: 'done', archived: true, settledAt: at }];
+		let liveSnapshot: Board = { tasks: [parent], questions: [], decisions: [], updatedAt: at };
+		let pendingArchivedResolve: ((board: Board) => void) | undefined;
+		let holdNextArchived = false;
+		const clientState = ready(['board', 'board-delta', 'task-state', 'task-part-states']);
+
+		const client: Pick<HarnessClient, 'state' | 'connected' | 'onBoardState' | 'subscribe' | 'readBoard'> = {
+			get state() { return clientState; },
+			get connected() { return true; },
+			onBoardState: listener => { onBoard = listener; return () => { onBoard = undefined; }; },
+			subscribe: listener => { onState = listener; return () => { onState = undefined; }; },
+			readBoard: async (_projectId, options) => {
+				if (options?.includeArchived) {
+					archivedReads += 1;
+					if (holdNextArchived) {
+						holdNextArchived = false;
+						return new Promise<Board>(resolve => { pendingArchivedResolve = resolve; });
+					}
+					return { ...liveSnapshot, tasks: [...liveSnapshot.tasks, ...archivedSnapshot] };
+				}
+				onBoard?.({ projectId: 'bakery', board: liveSnapshot });
+				return liveSnapshot;
+			},
+		};
+
+		const store = new ProjectBoard(client, 'bakery');
+		try {
+			await Promise.resolve();
+			await store.setShowArchived(true);
+			expect(archivedReads).toBe(1);
+			expect(store.archived.map((task: BoardTask) => task.id)).toEqual(['T0']);
+
+			// Normal non-live pushes (live task progress, new live task, question, decision) must not refetch archived.
+			const t2: BoardTask = { ...parent, id: 'T2', title: 'Knead dough', order: 2 };
+			const push = (board: Board, liveOnly?: boolean) => {
+				liveSnapshot = board;
+				onBoard?.({ projectId: 'bakery', board, ...(liveOnly ? { liveOnly } : {}) });
+			};
+			push({ ...liveSnapshot, tasks: [{ ...parent, revision: 2, report: { ...parent.report, now: 'Working', revision: 1 } }], updatedAt: '2026-11-01T10:01:00Z' });
+			push({ ...liveSnapshot, tasks: [liveSnapshot.tasks[0]!, t2], updatedAt: '2026-11-01T10:02:00Z' });
+			push({
+				...liveSnapshot,
+				questions: [{ id: 'Q1', revision: 1, text: 'Sourdough?', options: [], taskId: 'T2', status: 'open', answer: null, askedAt: at, answeredAt: null }],
+				updatedAt: '2026-11-01T10:03:00Z',
+			});
+			push({ ...liveSnapshot, updatedAt: '2026-11-01T10:03:00Z' }, true);
+			await Bun.sleep(10);
+			expect(archivedReads).toBe(1);
+
+			// Reopening an archived task (T0 appears in live board) prunes it from archived in-memory with 0 refetches.
+			const reopenedT0: BoardTask = { ...archivedSnapshot[0]!, archived: false, status: 'in_progress', revision: 2 };
+			push({ ...liveSnapshot, tasks: [...liveSnapshot.tasks, reopenedT0], updatedAt: '2026-11-01T10:04:00Z' });
+			await Bun.sleep(10);
+			expect(archivedReads).toBe(1);
+			expect(store.archived).toEqual([]);
+
+			// When a live task disappears (ages out into archived), archived tasks refresh once.
+			archivedSnapshot = [{ ...t2, status: 'done', archived: true, settledAt: at }];
+			push({ ...liveSnapshot, tasks: [liveSnapshot.tasks[0]!, reopenedT0], updatedAt: '2026-11-01T10:05:00Z' });
+			await Bun.sleep(10);
+			expect(archivedReads).toBe(2);
+			expect(store.archived.map((task: BoardTask) => task.id)).toEqual(['T2']);
+
+			// Remote edit to an already-archived task updates `updatedAt` without changing live rows -> refreshes once.
+			archivedSnapshot = [{ ...t2, title: 'Knead sourdough', status: 'done', archived: true, settledAt: at, revision: 2 }];
+			push({ ...liveSnapshot, updatedAt: '2026-11-01T10:06:00Z' });
+			await Bun.sleep(10);
+			expect(archivedReads).toBe(3);
+			expect(store.archived[0]?.title).toBe('Knead sourdough');
+
+			// Reconnect refreshes archived once when showArchived is on.
+			onState?.(clientState);
+			await Bun.sleep(10);
+			expect(archivedReads).toBe(4);
+
+			// Toggling showArchived off while an archived read is in flight discards the stale response.
+			holdNextArchived = true;
+			push({ ...liveSnapshot, updatedAt: '2026-11-01T10:07:00Z' });
+			await Promise.resolve();
+			expect(archivedReads).toBe(5);
+			await store.setShowArchived(false);
+			pendingArchivedResolve?.({ ...liveSnapshot, tasks: [...liveSnapshot.tasks, ...archivedSnapshot] });
+			await Bun.sleep(10);
+			expect(store.archived).toEqual([]);
+		} finally { store.stop(); }
+	} finally { await vite.close(); }
+}, 20000);

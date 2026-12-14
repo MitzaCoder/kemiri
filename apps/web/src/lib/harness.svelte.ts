@@ -789,8 +789,8 @@ export class ChatSession {
 	readonly threadId: string | undefined;
 	readonly watch: ReturnType<HarnessClient["watchConversation"]>;
 
-	entries = $state<readonly EntryRecord[]>([]);
-	view = $state<ConversationView | undefined>(undefined);
+	entries = $state.raw<readonly EntryRecord[]>([]);
+	view = $state.raw<ConversationView | undefined>(undefined);
 	status = $state<WatchStatus>("connecting");
 	error = $state<string | undefined>(undefined);
 	loadingEarlier = $state(false);

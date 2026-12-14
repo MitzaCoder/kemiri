@@ -105,12 +105,27 @@ function parse(raw: string | null, now: number): Record<string, StoredDraft> {
 	}
 }
 
+function read(storage: DraftStorage, now: number): Record<string, StoredDraft> {
+	try {
+		return parse(storage.getItem(DRAFTS_STORAGE_KEY), now);
+	} catch {
+		// Storage blocked or unavailable: treat as empty rather than crashing the composer.
+		return {};
+	}
+}
+
 function write(storage: DraftStorage, all: Record<string, StoredDraft>): void {
 	try {
 		storage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(all));
 	} catch {
 		// Storage full or blocked: the draft is only lost on reload.
 	}
+}
+
+function setSyncedEntry(all: Record<string, StoredDraft>, key: string, draft: Draft, synced: SyncedDraft, now: number): void {
+	const base = synced.content === null || isEmptyDraft(synced.content) ? undefined : copy(synced.content);
+	if (isEmptyDraft(draft) && base === undefined) delete all[key];
+	else all[key] = { ...copy(draft), at: now, rev: synced.revision, base: base ?? copy(NO_DRAFT) };
 }
 
 /** The draft saved for a chat, or an empty one. */
@@ -120,7 +135,7 @@ export function loadDraft(storage: DraftStorage, key: string, now = Date.now()):
 
 /** The draft saved for a chat with what this device last knew the backend held (revision 0 and nothing, if never synced). */
 export function loadDraftState(storage: DraftStorage, key: string, now = Date.now()): { draft: Draft; synced: SyncedDraft } {
-	const found = parse(storage.getItem(DRAFTS_STORAGE_KEY), now)[key];
+	const found = read(storage, now)[key];
 	if (found === undefined) return { draft: copy(NO_DRAFT), synced: { revision: 0, content: null } };
 	return {
 		draft: copy(found),
@@ -130,24 +145,23 @@ export function loadDraftState(storage: DraftStorage, key: string, now = Date.no
 
 /** Saves a chat's draft and what the backend is known to hold for it. Expired drafts of other chats go too. */
 export function saveDraftState(storage: DraftStorage, key: string, draft: Draft, synced: SyncedDraft, now = Date.now()): void {
-	const all = parse(storage.getItem(DRAFTS_STORAGE_KEY), now);
-	const base = synced.content === null || isEmptyDraft(synced.content) ? undefined : copy(synced.content);
-	if (isEmptyDraft(draft) && base === undefined) delete all[key];
-	else all[key] = { ...copy(draft), at: now, rev: synced.revision, base: base ?? copy(NO_DRAFT) };
+	const all = read(storage, now);
+	setSyncedEntry(all, key, draft, synced, now);
 	write(storage, all);
 }
 
 /** Saves a chat's draft, keeping what is known of the backend's copy; an empty one removes it (unless that is unsynced). */
 export function saveDraft(storage: DraftStorage, key: string, draft: Draft, now = Date.now()): void {
-	const known = parse(storage.getItem(DRAFTS_STORAGE_KEY), now)[key];
+	const all = read(storage, now);
+	const known = all[key];
 	if (known?.rev === undefined) {
-		const all = parse(storage.getItem(DRAFTS_STORAGE_KEY), now);
 		if (isEmptyDraft(draft)) delete all[key];
 		else all[key] = { ...copy(draft), at: now };
 		write(storage, all);
 		return;
 	}
-	saveDraftState(storage, key, draft, { revision: known.rev, content: known.base ?? null }, now);
+	setSyncedEntry(all, key, draft, { revision: known.rev, content: known.base ?? null }, now);
+	write(storage, all);
 }
 
 export function clearDraft(storage: DraftStorage, key: string, now = Date.now()): void {

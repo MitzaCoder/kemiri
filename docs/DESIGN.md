@@ -920,9 +920,12 @@ and it does not block explicit deletion. A pinned page must be unpinned before i
 `/artifacts` merges all connected backends (D121). Keys include backend and project so an artifact or task ID on
 one backend never collides with another. The sidebar only shows a catalogue count while Artifacts is open. A backend
 without `artifact-library` contributes up to 500 files per project and task facts from any readable board, including
-archived work. Entering Artifacts or reconnecting there loads the catalogue. Artifact changes refresh it with a short
-debounce. Board pushes do not reload it. At most one page is in flight per backend; leaving Artifacts cancels queued
-refreshes and stops pagination when the current response returns. The old backend still has a Studio, without Keep
+archived work. Entering Artifacts or reconnecting there loads the catalogue. Artifact pushes (`artifacts.changed`) apply incrementally
+without re-paging the full catalogue; missing task or archived-project metadata is hydrated on demand with a single
+targeted `artifacts.trail` or single-project `artifacts.library` (`limit: 1`) read (or one project's board on legacy
+backends). Pushes arriving while initial pagination is in flight are replayed onto the loaded snapshot without restarting
+pagination. Board pushes do not reload it. At most one full load is in flight per backend; leaving Artifacts cancels
+queued refreshes and stops pagination when the current response returns. The old backend still has a Studio, without Keep
 alive or the server comment trail.
 
 Vitrine's task, kind, time, before-and-after and living lenses share project, tag and search filters. A done task
@@ -9987,4 +9990,33 @@ client leaves `Ready`.
   per-project maximum request timestamps so repeated overview reads across subscribed clients incur zero SQLite
   queries between model requests.
 
+### Web client retention, streaming and refetch efficiency
+
+- **Bounded live window and skip-unchanged merge (`packages/client/src/watch.ts`, `apps/web/src/lib/harness.svelte.ts`)**:
+  `ConversationWatch.applyOps` checks whether `applyImmutable` preserved `view.entries` by reference and skips merging
+  completely on streaming token deltas that only touch `view.docs`, keeping `watch.entries` referentially stable. When
+  entries do change, `#merge` performs a linear O(N + M) sorted merge (handling ascending live windows and descending
+  `conversation.page` slices without sorting) and trims live growth from the front to `maxEntries` (default 500,
+  `DEFAULT_MAX_WATCH_ENTRIES`), setting `canLoadEarlier = true` and clearing stale `earlierCursor` values so older
+  entries can be paged back on demand. Explicit `loadEarlier()` calls do not trim newly fetched pages. `ChatSession`
+  stores `entries` and `view` with `$state.raw` instead of deep `$state` proxies.
+- **LRU markdown block cache and ResizeObserver fast path (`apps/web/src/lib/markdown/parse.ts`,
+  `apps/web/src/lib/components/chat/TranscriptColumn.svelte`)**:
+  `toBlocks` keeps the 2,000-block HTML cache as a true LRU map (evicting only the oldest entry instead of calling
+  `cache.clear()`), routes the still-streaming trailing block through a single-slot cache so partial token prefixes never
+  pollute or evict finished blocks, and only serializes `JSON.stringify(token)` for cache keys on tokens actually mutated
+  by `linkTaskTokens`. `TranscriptColumn.svelte` reads sizes directly from `ResizeObserverEntry.borderBoxSize` /
+  `contentRect`, skips `[data-cache-warm]` DOM scans and `getBoundingClientRect()` unless the reactive cache-warm
+  signature or container width changed, short-circuits `prefetchEarlier()` before DOM reads when paging cannot run or
+  the pinned view is already past the prefetch threshold, and precomputes `codeAnchorsBefore` once per item list with a
+  shared empty array.
+- **Targeted refreshes and guarded draft reads (`apps/web/src/lib/artifact-library.svelte.ts`,
+  `apps/web/src/lib/board.svelte.ts`, `apps/web/src/lib/drafts.ts`)**:
+  `BackendArtifactLibrary` applies `artifacts.changed` incrementally, replays events that race with initial pagination,
+  and only issues a single targeted `artifacts.trail` or single-project `artifacts.library` (`limit: 1`) read when a
+  push names an unknown task or archived project. `ProjectBoard` only refreshes archived tasks on toggle-on, reconnect,
+  or board pushes where archived rows could have changed (a previously-live task leaving `board.tasks`, an unknown or
+  changed `archivedLinks` entry, or an `updatedAt` change with identical live rows), pruning reopened tasks from
+  `archived` in memory and discarding stale in-flight archived reads if `showArchived` is turned off. `drafts.ts` guards
+  `storage.getItem` in `try/catch` (matching `setItem`) and reads storage once per `saveDraft`.
 

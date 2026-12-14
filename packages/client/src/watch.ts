@@ -17,11 +17,16 @@ import { ClientError, errorMessage } from "./errors.ts";
 
 export type WatchStatus = "connecting" | "live" | "reconnecting" | "ended" | "stopped";
 
+/** Default cap on entries kept in memory during live growth; older entries can be paged back in on demand. */
+export const DEFAULT_MAX_WATCH_ENTRIES = 500;
+
 export type ConversationWatchOptions = {
 	/** Window floor requested from the server. Defaults to the server's 50. */
 	min?: number;
 	/** Window ceiling requested from the server. Defaults to twice `min`. */
 	max?: number;
+	/** Maximum entries retained in memory during live growth. Defaults to 500 (or `max` if larger). */
+	maxEntries?: number;
 	/** Page size for "load earlier". Default 50. */
 	earlierPageSize?: number;
 	/** Backoff for reattaching after a drop or a failed watch. */
@@ -64,6 +69,7 @@ export class ConversationWatch {
 
 	readonly #host: WatchHost;
 	readonly #options: ConversationWatchOptions;
+	readonly #maxEntries: number;
 	readonly #listeners = new Set<(watch: ConversationWatch) => void>();
 	#unsubscribeClient: (() => void) | undefined;
 	#serverWatchId: string | undefined;
@@ -87,6 +93,7 @@ export class ConversationWatch {
 		this.workerId = host.workerId;
 		this.threadId = host.threadId;
 		this.#options = options;
+		this.#maxEntries = resolveMaxEntries(options);
 		this.#unsubscribeClient = host.subscribe((state) => this.#onClientState(state));
 		void this.#attach();
 	}
@@ -95,7 +102,7 @@ export class ConversationWatch {
 		return this.#view;
 	}
 
-	/** Every entry seen, oldest first: the server's window plus anything paged in and kept across updates. */
+	/** Retained entries, oldest first: the live window (bounded during live growth) plus anything paged in. */
 	get entries(): readonly EntryRecord[] {
 		return this.#entries;
 	}
@@ -144,7 +151,7 @@ export class ConversationWatch {
 				...(this.#earlierCursor === undefined ? {} : { cursor: this.#earlierCursor }),
 				...(this.#earlierCursor === undefined && earliest !== undefined ? { before: earliest } : {}),
 			});
-			this.#merge(response.entries);
+			this.#merge(response.entries, false);
 			this.#earlierCursor = response.next;
 			this.#hasMore = response.next !== undefined && response.entries.length > 0;
 			return response.entries.length > 0;
@@ -182,8 +189,12 @@ export class ConversationWatch {
 	applyOps(ops: readonly ChordOp[]): void {
 		if (this.#view === undefined) return;
 		try {
+			const previousEntries = this.#view.entries;
 			this.#view = applyImmutable(this.#view as never, ops as unknown as Op[]) as unknown as ConversationView;
-			this.#merge(this.#view.entries);
+			// Streaming tokens only touch `docs`; skip merging when `applyImmutable` kept `entries` intact.
+			if (this.#view.entries !== previousEntries) {
+				this.#merge(this.#view.entries, true);
+			}
 			this.#error = undefined;
 			this.#emit();
 		} catch (error) {
@@ -241,11 +252,11 @@ export class ConversationWatch {
 			}
 			this.#serverWatchId = response.watchId;
 			this.#view = response.view;
-			this.#merge(response.view.entries);
 			if (!this.#initializedEarlier) {
 				this.#initializedEarlier = true;
 				this.#hasMore = response.view.before !== undefined && response.view.before !== null;
 			}
+			this.#merge(response.view.entries, true);
 			this.#status = "live";
 			this.#error = undefined;
 			this.#retryAttempt = 0;
@@ -320,12 +331,36 @@ export class ConversationWatch {
 		this.#retryTimer = undefined;
 	}
 
-	#merge(incoming: readonly EntryRecord[]): void {
+	#merge(incoming: readonly EntryRecord[], trim: boolean): void {
 		if (incoming.length === 0) return;
-		const byId = new Map<number, EntryRecord>();
-		for (const entry of this.#entries) byId.set(entry.id, entry);
-		for (const entry of incoming) byId.set(entry.id, entry);
-		this.#entries = [...byId.values()].sort((left, right) => left.id - right.id);
+		let ordered = normalizeAscending(incoming);
+		let trimmed = false;
+		if (trim && ordered.length > this.#maxEntries) {
+			ordered = ordered.slice(ordered.length - this.#maxEntries);
+			trimmed = true;
+		}
+		const current = this.#entries;
+		let merged: EntryRecord[];
+		if (current.length === 0) {
+			merged = ordered === incoming ? [...ordered] : ordered;
+		} else if (ordered[0]!.id > current[current.length - 1]!.id) {
+			merged = [...current, ...ordered];
+		} else if (ordered[ordered.length - 1]!.id < current[0]!.id) {
+			merged = [...ordered, ...current];
+		} else {
+			merged = mergeSortedEntries(current, ordered);
+		}
+		if (trim && merged.length > this.#maxEntries) {
+			merged = merged.slice(merged.length - this.#maxEntries);
+			trimmed = true;
+		}
+		if (trimmed) {
+			this.#hasMore = true;
+			this.#earlierCursor = undefined;
+		}
+		if (!sameEntries(current, merged)) {
+			this.#entries = merged;
+		}
 	}
 
 	#emit(): void {
@@ -357,4 +392,67 @@ const PERMANENT_WATCH_CODES = new Set([
 /** Errors retrying cannot fix (a bad project/thread ID or an auth failure, for example). */
 function isPermanent(error: unknown): boolean {
 	return error instanceof ClientError && PERMANENT_WATCH_CODES.has(error.code);
+}
+
+function resolveMaxEntries(options: ConversationWatchOptions): number {
+	if (options.maxEntries !== undefined && Number.isFinite(options.maxEntries) && options.maxEntries >= 1) {
+		return Math.floor(options.maxEntries);
+	}
+	return Math.max(DEFAULT_MAX_WATCH_ENTRIES, options.max ?? 0);
+}
+
+/** Normalize an incoming slice to strictly ascending ID order (last entry wins on duplicate IDs) without sorting ordered inputs. */
+function normalizeAscending(entries: readonly EntryRecord[]): EntryRecord[] {
+	if (entries.length <= 1) return entries as EntryRecord[];
+	let ascending = true;
+	let descending = true;
+	for (let i = 1; i < entries.length; i += 1) {
+		const previous = entries[i - 1]!.id;
+		const current = entries[i]!.id;
+		if (current <= previous) ascending = false;
+		if (current >= previous) descending = false;
+		if (!ascending && !descending) break;
+	}
+	if (ascending) return entries as EntryRecord[];
+	if (descending) {
+		const reversed = new Array<EntryRecord>(entries.length);
+		for (let i = 0; i < entries.length; i += 1) reversed[i] = entries[entries.length - 1 - i]!;
+		return reversed;
+	}
+	const byId = new Map<number, EntryRecord>();
+	for (const entry of entries) byId.set(entry.id, entry);
+	return [...byId.values()].sort((left, right) => left.id - right.id);
+}
+
+/** Linear O(N + M) merge of two strictly ascending entry slices, with `incoming` replacing matching IDs. */
+function mergeSortedEntries(current: readonly EntryRecord[], incoming: readonly EntryRecord[]): EntryRecord[] {
+	const merged: EntryRecord[] = [];
+	let i = 0;
+	let j = 0;
+	while (i < current.length && j < incoming.length) {
+		const left = current[i]!;
+		const right = incoming[j]!;
+		if (left.id < right.id) {
+			merged.push(left);
+			i += 1;
+		} else if (right.id < left.id) {
+			merged.push(right);
+			j += 1;
+		} else {
+			merged.push(right);
+			i += 1;
+			j += 1;
+		}
+	}
+	while (i < current.length) merged.push(current[i++]!);
+	while (j < incoming.length) merged.push(incoming[j++]!);
+	return merged;
+}
+
+function sameEntries(left: readonly EntryRecord[], right: readonly EntryRecord[]): boolean {
+	if (left.length !== right.length) return false;
+	for (let i = 0; i < left.length; i += 1) {
+		if (left[i] !== right[i]) return false;
+	}
+	return true;
 }

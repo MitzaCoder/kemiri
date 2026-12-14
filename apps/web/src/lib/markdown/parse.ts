@@ -123,44 +123,81 @@ function isClosedFence(token: Tokens.Code): boolean {
 	return raw.includes("\n") && lastLine.startsWith(fence[0]) && lastLine.length >= fence.length;
 }
 
-/** Rendered HTML of top-level tokens, keyed by their raw source. */
+/** Rendered HTML of top-level tokens, keyed by their raw source (LRU-bounded). */
 const cache = new Map<string, string>();
 const CACHE_LIMIT = 2000;
+/** Single-slot cache for the currently streaming tail block so partial prefixes never pollute or evict finished blocks. */
+let lastStreamingKey: string | undefined;
+let lastStreamingHtml: string | undefined;
 
-function renderToken(token: Token, userMessage: boolean, taskMentions = false): string {
-	const key = `${userMessage}\u0000${token.type}\u0000${taskMentions ? JSON.stringify(token) : token.raw}`;
-	let html = cache.get(key);
-	if (html === undefined) {
-		html = purify((userMessage ? userMarkdown : marked).parser([token]));
-		if (cache.size >= CACHE_LIMIT) cache.clear();
-		cache.set(key, html);
+function cacheGet(key: string): string | undefined {
+	const html = cache.get(key);
+	if (html === undefined) return undefined;
+	cache.delete(key);
+	cache.set(key, html);
+	return html;
+}
+
+function cacheSet(key: string, html: string): void {
+	if (cache.has(key)) {
+		cache.delete(key);
+	} else if (cache.size >= CACHE_LIMIT) {
+		const oldest = cache.keys().next().value;
+		if (oldest !== undefined) cache.delete(oldest);
+	}
+	cache.set(key, html);
+}
+
+function renderToken(token: Token, userMessage: boolean, mutated = false, cacheable = true): string {
+	const key = mutated
+		? `${userMessage}\u0000${token.type}\u0000m\u0000${JSON.stringify(token)}`
+		: `${userMessage}\u0000${token.type}\u0000${token.raw}`;
+	const cached = cacheGet(key);
+	if (cached !== undefined) return cached;
+	if (!cacheable && key === lastStreamingKey && lastStreamingHtml !== undefined) return lastStreamingHtml;
+	const html = purify((userMessage ? userMarkdown : marked).parser([token]));
+	if (cacheable) {
+		cacheSet(key, html);
+	} else {
+		lastStreamingKey = key;
+		lastStreamingHtml = html;
 	}
 	return html;
 }
 
-/** Link only parsed text, never code, destinations, HTML, images or existing link labels. */
-function linkTaskTokens(tokens: Token[], title: (id: string) => string | undefined, streamingTail?: string, openTaskId?: string): void {
+/** Link only parsed text, never code, destinations, HTML, images or existing link labels. Returns true if any token changed. */
+function linkTaskTokens(tokens: Token[], title: (id: string) => string | undefined, streamingTail?: string, openTaskId?: string): boolean {
+	let mutated = false;
 	for (const token of tokens) {
 		if (token.type === "link" || token.type === "codespan") {
 			const id = token.type === "link" ? /^\?task=(T\d+)$/.exec(token.href)?.[1] : token.text;
-			if (id !== undefined && isTaskSelfReference(id, openTaskId)) (token as SelfReferenceToken).selfReferenceId = id;
+			if (id !== undefined && isTaskSelfReference(id, openTaskId)) {
+				(token as SelfReferenceToken).selfReferenceId = id;
+				mutated = true;
+			}
 			continue;
 		}
 		if (["image", "code", "html", "escape"].includes(token.type)) continue;
 		if (token.type === "table") {
-			for (const cell of [...token.header, ...token.rows.flat()]) linkTaskTokens(cell.tokens, title, streamingTail, openTaskId);
+			for (const cell of [...token.header, ...token.rows.flat()]) {
+				if (linkTaskTokens(cell.tokens, title, streamingTail, openTaskId)) mutated = true;
+			}
 		} else if (token.type === "list") {
-			for (const item of token.items) linkTaskTokens(item.tokens, title, streamingTail, openTaskId);
+			for (const item of token.items) {
+				if (linkTaskTokens(item.tokens, title, streamingTail, openTaskId)) mutated = true;
+			}
 		} else if ("tokens" in token && token.tokens !== undefined) {
-			linkTaskTokens(token.tokens, title, streamingTail, openTaskId);
+			if (linkTaskTokens(token.tokens, title, streamingTail, openTaskId)) mutated = true;
 		} else if (token.type === "text") {
 			const linked = linkTaskMentions(token.text, { title, streaming: streamingTail !== undefined && streamingTail.endsWith(token.raw) });
 			if (linked !== token.text) {
 				token.tokens = marked.Lexer.lexInline(linked);
 				linkTaskTokens(token.tokens, title, streamingTail, openTaskId);
+				mutated = true;
 			}
 		}
 	}
+	return mutated;
 }
 
 /**
@@ -175,10 +212,21 @@ export function toBlocks(source: string, streaming: boolean, userMessage = false
 	const text = streaming ? completeStreamingTable(remend(source, { linkMode: "text-only" })) : source;
 	const tokens = (userMessage ? userMarkdown : marked).lexer(text);
 	const taskMentions = taskTitle !== undefined || openTaskId !== undefined;
-	if (taskMentions) linkTaskTokens(tokens, id => isTaskSelfReference(id, openTaskId) ? '' : taskTitle?.(id), streaming ? source : undefined, openTaskId);
+	const resolveTaskTitle = taskMentions ? (id: string) => isTaskSelfReference(id, openTaskId) ? '' : taskTitle?.(id) : undefined;
+	const streamingTail = streaming ? source : undefined;
 	const blocks: Block[] = [];
+	let lastNonSpace = -1;
+	if (streaming) {
+		for (let i = tokens.length - 1; i >= 0; i -= 1) {
+			if (tokens[i]!.type !== "space") {
+				lastNonSpace = i;
+				break;
+			}
+		}
+	}
 
-	for (const token of tokens) {
+	for (let i = 0; i < tokens.length; i += 1) {
+		const token = tokens[i]!;
 		if (token.type === "space") continue;
 		const key = String(blocks.length);
 		if (token.type === "code") {
@@ -190,7 +238,8 @@ export function toBlocks(source: string, streaming: boolean, userMessage = false
 				closed: !streaming || isClosedFence(token as Tokens.Code),
 			});
 		} else {
-			blocks.push({ kind: "html", key, html: renderToken(token, userMessage, taskMentions) });
+			const mutated = resolveTaskTitle !== undefined && linkTaskTokens([token], resolveTaskTitle, streamingTail, openTaskId);
+			blocks.push({ kind: "html", key, html: renderToken(token, userMessage, mutated, i !== lastNonSpace) });
 		}
 	}
 	return blocks;

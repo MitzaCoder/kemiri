@@ -1,10 +1,12 @@
 import { saveWithCloseChoice, type TaskSaveOptions, type OpenPartsChoice } from "./task-close.js";
 import { taskStateSupported, taskWithStateSupport } from "./task-state.js";
 /**
- * One project's board, live: the server pushes the whole board on every change (`board.state`), so a screen replaces
- * what it holds; `board.get` fills it in on connect and after a reconnect. Archived tasks are not pushed, so they are
- * read when the user asks for them and again after each push while they are shown. Saves and answers go through here and
- * report a conflict as an outcome, with the newer row read back, instead of throwing.
+ * One project's board, live: the server pushes the live board on every change (`board.state` / `board.delta`), so a
+ * screen replaces what it holds; `board.get` fills it in on connect and after a reconnect. Archived tasks are not
+ * pushed, so they are read when the user asks for them, on reconnect while shown, and only on pushes that could have
+ * changed archived rows (a live task leaving the board, a changed `archivedLinks` entry, or an archived-only edit).
+ * Saves and answers go through here and report a conflict as an outcome, with the newer row read back, instead of
+ * throwing.
  */
 import { taskActivitySupported } from './task-activity.js';
 import { boardConflict, boardStateIsFor, errorFromResponse, type ClientState, type HarnessClient } from "@kemiri/client";
@@ -83,6 +85,9 @@ export class ProjectBoard {
 	readonly #client: HarnessClient;
 	readonly #unsubscribeBoard: () => void;
 	readonly #unsubscribeState: () => void;
+	#lastRawBoard: Board | undefined;
+	#archivedSequence = 0;
+	#archivedInFlight: Promise<void> | undefined;
 	#stopped = false;
 
 	setLater = (target: LaterTarget, deadline: LaterDeadline) => writeLater(this.#client, this.projectId, target, deadline, workDay.start);
@@ -97,8 +102,15 @@ export class ProjectBoard {
 		this.#client = client;
 		this.#unsubscribeBoard = client.onBoardState((state) => {
 			if (this.#stopped || !boardStateIsFor(state, projectId)) return;
+			const previous = this.#lastRawBoard;
+			this.#lastRawBoard = state.board;
 			this.#apply(state.board);
-			if (this.showArchived && !state.liveOnly) void this.#readArchived();
+			if (this.showArchived) {
+				this.#pruneLiveFromArchived(state.board);
+				if (!state.liveOnly && this.#shouldRefreshArchived(previous, state.board)) {
+					void this.#readArchived();
+				}
+			}
 		});
 		const loadWithCapabilities = (state: ClientState) => {
 			if (state.status !== "ready") return;
@@ -124,10 +136,12 @@ export class ProjectBoard {
 			// The live read is delivered through the same listener as deltas, in wire order.
 			if (this.#client.state.features?.includes("board-delta")) {
 				await this.#client.readBoard(this.projectId);
+				if (!this.#stopped && this.showArchived) await this.#readArchived();
 				return;
 			}
 			const board = await this.#client.readBoard(this.projectId, { includeArchived: this.showArchived });
 			if (this.#stopped) return;
+			this.#lastRawBoard = board;
 			this.#apply(board);
 			if (this.showArchived) this.archived = board.tasks.filter((task) => task.archived).map(task => taskWithStateSupport(task, this.stateEnabled, this.partsEnabled));
 		} catch (error) {
@@ -138,6 +152,7 @@ export class ProjectBoard {
 
 	async setShowArchived(show: boolean): Promise<void> {
 		this.showArchived = show;
+		this.#archivedSequence += 1;
 		if (show) await this.#readArchived();
 		else this.archived = [];
 	}
@@ -264,12 +279,50 @@ export class ProjectBoard {
 	}
 
 	async #readArchived(): Promise<void> {
-		try {
-			const board = await this.#client.readBoard(this.projectId, { includeArchived: true });
-			if (!this.#stopped) this.archived = board.tasks.filter((task) => task.archived).map(task => taskWithStateSupport(task, this.stateEnabled, this.partsEnabled));
-		} catch (error) {
-			if (!this.#stopped) this.error = messageOf(error);
+		if (this.#archivedInFlight !== undefined) return this.#archivedInFlight;
+		const sequence = this.#archivedSequence;
+		const run = (async () => {
+			try {
+				const board = await this.#client.readBoard(this.projectId, { includeArchived: true });
+				if (!this.#stopped && this.showArchived && sequence === this.#archivedSequence) {
+					this.archived = board.tasks
+						.filter((task) => task.archived)
+						.map(task => taskWithStateSupport(task, this.stateEnabled, this.partsEnabled));
+				}
+			} catch (error) {
+				if (!this.#stopped && this.showArchived && sequence === this.#archivedSequence) {
+					this.error = messageOf(error);
+				}
+			}
+		})();
+		let tracked!: Promise<void>;
+		tracked = run.finally(() => {
+			if (this.#archivedInFlight === tracked) this.#archivedInFlight = undefined;
+		});
+		this.#archivedInFlight = tracked;
+		return tracked;
+	}
+
+	#pruneLiveFromArchived(board: Board): void {
+		if (this.archived.length === 0) return;
+		const liveIds = new Set(board.tasks.filter((task) => !task.archived).map((task) => task.id));
+		if (this.archived.some((task) => liveIds.has(task.id))) {
+			this.archived = this.archived.filter((task) => !liveIds.has(task.id));
 		}
+	}
+
+	#shouldRefreshArchived(previous: Board | undefined, next: Board): boolean {
+		if (previous === undefined) return false;
+		const nextLiveIds = new Set(next.tasks.filter((task) => !task.archived).map((task) => task.id));
+		if (previous.tasks.some((task) => !task.archived && !nextLiveIds.has(task.id))) return true;
+		const archivedById = new Map(this.archived.map((task) => [task.id, task]));
+		if ((next.archivedLinks ?? []).some((link) => {
+			const known = archivedById.get(link.id);
+			return known === undefined || known.title !== link.title || known.status !== link.status;
+		})) return true;
+		// An edit to an already-archived task updates `updatedAt` without changing any live row.
+		if (next.updatedAt !== previous.updatedAt && sameLiveBoardContent(previous, next)) return true;
+		return false;
 	}
 
 	#apply(board: Board): void {
@@ -280,6 +333,11 @@ export class ProjectBoard {
 
 	#upsertTask(task: BoardTask): void {
 		task = taskWithStateSupport(task, this.stateEnabled, this.partsEnabled);
+		if (this.showArchived) {
+			const rest = this.archived.filter((entry) => entry.id !== task.id);
+			if (task.archived) this.archived = [...rest, task].sort((left, right) => left.order - right.order);
+			else if (rest.length !== this.archived.length) this.archived = rest;
+		}
 		if (this.board === undefined) return;
 		const tasks = [...this.board.tasks];
 		const index = tasks.findIndex((entry) => entry.id === task.id);
@@ -293,4 +351,48 @@ export class ProjectBoard {
 		const questions = this.board.questions.map((entry) => (entry.id === question.id && entry.revision <= question.revision ? question : entry));
 		this.board = { ...this.board, questions };
 	}
+}
+
+function sameLiveBoardContent(previous: Board, next: Board): boolean {
+	if (previous.tasks === next.tasks && previous.questions === next.questions && previous.decisions === next.decisions) {
+		return true;
+	}
+	if (
+		previous.tasks.length !== next.tasks.length ||
+		previous.questions.length !== next.questions.length ||
+		(previous.decisions?.length ?? 0) !== (next.decisions?.length ?? 0)
+	) {
+		return false;
+	}
+	for (let i = 0; i < previous.tasks.length; i += 1) {
+		const a = previous.tasks[i]!;
+		const b = next.tasks[i]!;
+		if (a === b) continue;
+		if (
+			a.id !== b.id ||
+			a.revision !== b.revision ||
+			a.order !== b.order ||
+			a.status !== b.status ||
+			a.updatedAt !== b.updatedAt ||
+			a.report.revision !== b.report.revision
+		) {
+			return false;
+		}
+	}
+	for (let i = 0; i < previous.questions.length; i += 1) {
+		const a = previous.questions[i]!;
+		const b = next.questions[i]!;
+		if (a === b) continue;
+		if (a.id !== b.id || a.revision !== b.revision) return false;
+	}
+	const prevDecisions = previous.decisions ?? [];
+	const nextDecisions = next.decisions ?? [];
+	for (let i = 0; i < prevDecisions.length; i += 1) {
+		const a = prevDecisions[i]!;
+		const b = nextDecisions[i]!;
+		if (a === b) continue;
+		if (a.id !== b.id || a.text !== b.text || a.why !== b.why) return false;
+	}
+	return JSON.stringify([previous.tasks, previous.questions, prevDecisions]) ===
+		JSON.stringify([next.tasks, next.questions, nextDecisions]);
 }

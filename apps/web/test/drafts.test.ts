@@ -93,4 +93,33 @@ describe("draft cache with what the backend holds", () => {
 		storage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify({ old: { text: "v1", quotes: ["q"], at: Date.now() } }));
 		expect(loadDraftState(storage, "old")).toEqual({ draft: { text: "v1", quotes: ["q"] }, synced: { revision: 0, content: null } });
 	});
+	test("blocked storage that throws on getItem or setItem degrades safely without throwing", () => {
+		const blocked: DraftStorage = {
+			getItem() { throw new DOMException("Storage disabled", "SecurityError"); },
+			setItem() { throw new DOMException("Storage disabled", "SecurityError"); },
+		};
+		expect(loadDraft(blocked, "x")).toEqual({ text: "", quotes: [] });
+		expect(loadDraftState(blocked, "x")).toEqual({ draft: { text: "", quotes: [] }, synced: { revision: 0, content: null } });
+		expect(() => saveDraft(blocked, "x", { text: "hello", quotes: [] })).not.toThrow();
+		expect(() => saveDraftState(blocked, "x", { text: "hello", quotes: [] }, { revision: 1, content: null })).not.toThrow();
+		expect(() => clearDraft(blocked, "x")).not.toThrow();
+	});
+	test("saveDraft reads storage once instead of parsing twice", () => {
+		const map = new Map<string, string>();
+		let reads = 0;
+		const storage: DraftStorage = {
+			getItem: (key) => { reads += 1; return map.get(key) ?? null; },
+			setItem: (key, value) => void map.set(key, value),
+		};
+		saveDraft(storage, "x", { text: "hello", quotes: [] });
+		expect(reads).toBe(1);
+		saveDraftState(storage, "x", { text: "hello", quotes: [] }, { revision: 2, content: { text: "h", quotes: [] } });
+		reads = 0;
+		saveDraft(storage, "x", { text: "hello world", quotes: [] });
+		expect(reads).toBe(1);
+		expect(loadDraftState(storage, "x")).toEqual({
+			draft: { text: "hello world", quotes: [] },
+			synced: { revision: 2, content: { text: "h", quotes: [] } },
+		});
+	});
 });

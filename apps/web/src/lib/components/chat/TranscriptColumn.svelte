@@ -6,9 +6,8 @@
 	import { tick, untrack, onDestroy, type Snippet } from 'svelte';
 	import { agentFinished, agentTurnWorking, showsAgentActivityRow } from '#lib/agent-activity.js';
 	import { loadEarlierPage, shouldPrefetchEarlier } from '#lib/chat/earlier-paging.js';
-	import type { WorkerSummary } from '@kemiri/protocol';
+	import type { CodeContextAnchor, MemoryScope, WorkerSummary } from '@kemiri/protocol';
 	import type { MemoryExtraction } from '#lib/memory.js';
-	import type { MemoryScope } from '@kemiri/protocol';
 	import AgentMascot from '#lib/components/AgentMascot.svelte';
 	import { CHAT_COLUMN_CLASS } from '#lib/chat/layout.js';
 	import type { TranscriptItem } from '#lib/transcript.js';
@@ -126,7 +125,30 @@
 	let content = $state<HTMLDivElement | null>(null);
 	/** Follow new output while the reader is at the bottom; leave their position alone otherwise. */
 	let stick = $state(true);
+	const EMPTY_CODE_ANCHORS: readonly CodeContextAnchor[] = [];
 	const workerTitlesBefore = $derived(workerTitlesBeforeSend(items, workers));
+	const codeAnchorsBefore = $derived.by(() => {
+		const byKey = new Map<string, readonly CodeContextAnchor[]>();
+		let lastAnchors: readonly CodeContextAnchor[] | undefined;
+		for (const item of items) {
+			if (item.kind === 'user') lastAnchors = item.codeAnchors;
+			else if (item.kind === 'turn' && lastAnchors?.length) byKey.set(item.key, lastAnchors);
+		}
+		return byKey;
+	});
+	const warmSignature = $derived.by(() => {
+		let signature = '';
+		for (const item of items) {
+			if (item.kind === 'cacheWarm') {
+				signature += `${item.key}:${item.stretch.attempts}:${item.stretch.refreshes}:${item.stretch.stopped ?? ''}|`;
+			}
+		}
+		return signature;
+	});
+	let latestWarmSignature = '';
+	$effect.pre(() => {
+		latestWarmSignature = warmSignature;
+	});
 	$effect(() => {
 		const element = scroller;
 		if (!element) return;
@@ -160,19 +182,63 @@
 	// New output, code that finished highlighting, a growing composer: follow it while stuck to the bottom.
 	$effect(() => {
 		const element = content;
+		const scrollEl = scroller;
 		if (element == null) return;
-		let previousHeight = element.getBoundingClientRect().height;
-        let previousWarmHeight = 0;
-        const observer = new ResizeObserver(() => {
-            const warmHeight = [...element.querySelectorAll('[data-cache-warm]')].reduce((total, line) => total + line.getBoundingClientRect().height + 24, 0);
-            const height = element.getBoundingClientRect().height;
-            const onlyWarmChanged = warmHeight !== previousWarmHeight && Math.abs((height - previousHeight) - (warmHeight - previousWarmHeight)) < 3;
-            previousHeight = height; previousWarmHeight = warmHeight;
-			if (stick && !onlyWarmChanged) scrollToBottom();
-			prefetchEarlier();
+		let previousHeight = -1;
+		let previousInlineSize = -1;
+		let previousScrollerHeight = -1;
+		let previousWarmHeight = 0;
+		let previousWarmSignature = '';
+		const observer = new ResizeObserver((entries) => {
+			let height = previousHeight;
+			let inlineSize = previousInlineSize;
+			let scrollerHeight = previousScrollerHeight;
+			for (const entry of entries) {
+				const box = entry.borderBoxSize?.[0];
+				const blockSize = box ? box.blockSize : entry.contentRect.height;
+				const widthSize = box ? box.inlineSize : entry.contentRect.width;
+				if (entry.target === element) {
+					height = blockSize;
+					inlineSize = widthSize;
+				} else if (entry.target === scrollEl) {
+					scrollerHeight = blockSize;
+				}
+			}
+			const currentWarmSignature = latestWarmSignature;
+			const warmMayHaveChanged =
+				currentWarmSignature !== previousWarmSignature ||
+				(currentWarmSignature !== '' && inlineSize !== previousInlineSize);
+			let warmHeight = previousWarmHeight;
+			if (warmMayHaveChanged) {
+				warmHeight = currentWarmSignature === ''
+					? 0
+					: [...element.querySelectorAll('[data-cache-warm]')].reduce(
+						(total, line) => total + line.getBoundingClientRect().height + 24,
+						0,
+					);
+				previousWarmSignature = currentWarmSignature;
+			}
+			const onlyWarmChanged =
+				previousHeight >= 0 &&
+				warmHeight !== previousWarmHeight &&
+				Math.abs((height - previousHeight) - (warmHeight - previousWarmHeight)) < 3;
+			const sizeChanged = height !== previousHeight || scrollerHeight !== previousScrollerHeight;
+			previousHeight = height;
+			previousInlineSize = inlineSize;
+			previousScrollerHeight = scrollerHeight;
+			previousWarmHeight = warmHeight;
+			if (stick && !onlyWarmChanged && sizeChanged && scrollEl) {
+				// `content` is `scroller`'s only child; writing its observed block size pins to the bottom without forcing a layout read.
+				scrollEl.scrollTop = Math.ceil(height);
+			}
+			if (canLoadEarlier && !loadingEarlier && !earlierPage.loading && !earlierPage.failed) {
+				const pinnedPastPrefetch =
+					stick && !onlyWarmChanged && height > 0 && scrollerHeight > 0 && height - scrollerHeight > scrollerHeight * 1.5;
+				if (!pinnedPastPrefetch) prefetchEarlier();
+			}
 		});
 		observer.observe(element);
-		if (scroller) observer.observe(scroller);
+		if (scrollEl) observer.observe(scrollEl);
 		return () => observer.disconnect();
 	});
 
@@ -180,8 +246,8 @@
 	const earlierPage = $state({ loading: false, failed: false });
 	function prefetchEarlier(): void {
 		const element = scroller;
-		if (element && shouldPrefetchEarlier(element.scrollTop, element.clientHeight, canLoadEarlier,
-			loadingEarlier || earlierPage.loading, earlierPage.failed)) void loadEarlier();
+		if (!element || !canLoadEarlier || loadingEarlier || earlierPage.loading || earlierPage.failed) return;
+		if (shouldPrefetchEarlier(element.scrollTop, element.clientHeight, canLoadEarlier, false, false)) void loadEarlier();
 	}
 
 	async function loadEarlier(): Promise<void> {
@@ -286,7 +352,7 @@
 							</p>
 						{:else if item.kind === 'turn'}
 							<AssistantTurn
-                                codeAnchors={items.slice(0,index).findLast(item=>item.kind==='user')?.codeAnchors ?? []}
+								codeAnchors={codeAnchorsBefore.get(item.key) ?? EMPTY_CODE_ANCHORS}
 								parts={item.parts}
 							{answerHref}
 								streaming={item.streaming === true}
