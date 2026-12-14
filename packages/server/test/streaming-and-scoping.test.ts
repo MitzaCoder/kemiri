@@ -254,6 +254,63 @@ describe("project-scoped broadcasts, worker lastReport cap, and overview caching
 		expect(clientB.messages.slice(startB).length).toBeGreaterThan(0);
 	});
 
+	it("pushes board updates to connections that opened an artifact trail from the cross-project library", async () => {
+		const setup = await createSetup({ terminals: false });
+		const projectDirB = await mkdtemp(join(tmpdir(), "scoping-studio-b-"));
+		cleanups.push(setup.cleanup, () => rm(projectDirB, { recursive: true, force: true }));
+
+		const admin = await openClient(setup.server);
+		const addedA = await admin.request({ type: "projects.add", path: setup.projectDir });
+		const addedB = await admin.request({ type: "projects.add", path: projectDirB });
+		if (addedA.type !== "projects.add" || addedB.type !== "projects.add") throw new Error("add failed");
+		const projectA = addedA.project.id;
+		const projectB = addedB.project.id;
+		await setup.server.manager.open(projectA);
+		const { runtime: runtimeB } = await setup.server.manager.open(projectB);
+
+		const notePath = join(projectDirB, "notes.md");
+		await Bun.write(notePath, "# Studio note\n");
+		const saved = await setup.server.manager.artifacts.save({
+			projectId: projectB,
+			sourcePath: notePath,
+			title: "Studio note",
+			threadId: "main",
+			workerId: null,
+			taskId: null,
+		});
+
+		const features = ["board-delta", "artifact-library", "attention-later", "request-attention"];
+		const studioClient = await openClient(setup.server, features);
+		// Open the cross-project library, then open Project B's artifact in Studio without ever calling board.get for B.
+		const library = await studioClient.request({ type: "artifacts.library" });
+		expect(library.type).toBe("artifacts.library");
+		const trail = await studioClient.request({ type: "artifacts.trail", projectId: projectB, artifactId: saved.id });
+		expect(trail.type).toBe("artifacts.trail");
+
+		// Mutate Project A and Project B boards; Studio receives B's board push and not A's.
+		const { runtime: runtimeA } = await setup.server.manager.open(projectA);
+		await runtimeA.harness.commit(async tx => {
+			const board = await openBoard(tx, runtimeA.conversation.id);
+			saveTask(board, {
+				task: { title: "Unrelated A task", description: "", acceptance: null, status: "todo", blockedBy: [], blockedReason: null, writeScopes: [] },
+				author: "coordinator", now: new Date().toISOString(),
+			});
+		}, BACKGROUND_CONTEXT);
+		await runtimeB.harness.commit(async tx => {
+			const board = await openBoard(tx, runtimeB.conversation.id);
+			saveTask(board, {
+				task: { title: "Studio B task", description: "", acceptance: null, status: "done", blockedBy: [], blockedReason: null, writeScopes: [] },
+				author: "user", now: new Date().toISOString(),
+			});
+		}, BACKGROUND_CONTEXT);
+
+		const pushB = await studioClient.waitFor(m => (m.type === "board.state" || m.type === "board.delta") && m.projectId === projectB);
+		expect(pushB.type === "board.state" || pushB.type === "board.delta").toBe(true);
+		if (pushB.type === "board.state" || pushB.type === "board.delta") expect(pushB.projectId).toBe(projectB);
+		await Bun.sleep(50);
+		expect(studioClient.messages.some(m => (m.type === "board.state" || m.type === "board.delta") && m.projectId === projectA)).toBe(false);
+	});
+
 	it("does not run coordinatorOverview or overviewUsage on TaskLiveWatch live-only ticks", async () => {
 		const setup = await createSetup({ terminals: false });
 		cleanups.push(setup.cleanup);

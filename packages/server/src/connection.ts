@@ -563,7 +563,7 @@ export class ClientConnection {
 		const projectId = request.projectId;
 		const targets: Set<string>[] = [];
 		const type = request.type;
-		if (type.startsWith("board.") || type === "artifacts.list" || type === "conversation.submit" || (type === "answers.list" && request.subscribe === true)) {
+		if (type.startsWith("board.") || type === "artifacts.list" || type === "artifacts.trail" || type === "conversation.submit" || (type === "answers.list" && request.subscribe === true)) {
 			targets.push(this.#boardProjects);
 		}
 		if (type.startsWith("workers.") || type === "conversation.submit" || (type === "answers.list" && request.subscribe === true)) {

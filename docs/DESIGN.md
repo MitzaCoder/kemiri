@@ -9975,7 +9975,7 @@ client leaves `Ready`.
   `project.state` continues to broadcast to every connected client so sidebar badges stay live across all projects.
   Per-project streams (`board.state`/`board.delta`, `workers.state`, `threads.state`/`threads.message`, and
   `schedules.state`) are pushed only to connections that have read, watched, or mutated that project's matching
-  channel (`board.*`/`artifacts.list`/`answers.list(subscribe: true)`/`conversation.submit`, `workers.*`,
+  channel (`board.*`/`artifacts.list`/`artifacts.trail`/`answers.list(subscribe: true)`/`conversation.submit`, `workers.*`,
   `threads.*`, `schedules.*`), keeping full compatibility with older web and Android clients without changing
   wire schemas. `server.ts` skips reading `schedules.list` on schedule changes when no connection watches that
   project's schedules. `workerSummary` caps wire `WorkerSummary.lastReport` at `1_000` characters (matching the
