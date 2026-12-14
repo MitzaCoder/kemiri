@@ -65,16 +65,22 @@ export class TaskLiveWatch {
  }
 
  async #watch(conversationId: ConversationId): Promise<() => Promise<void>> {
+  let watch: Awaited<ReturnType<NonNullable<Awaited<ReturnType<Harness["conversation"]>>>["watch"]>> | undefined;
   try {
    const owner = this.#watches.get(conversationId);
+   if (!owner || this.#stopped) return async () => {};
    const conversation = await this.harness.conversation(conversationId, BACKGROUND_CONTEXT);
-   const watch = conversation && await conversation.watch(BACKGROUND_CONTEXT, { min: 1, max: 1 });
-   if (!conversation || !watch || !owner) return async () => { await watch?.stop(); };
+   if (!conversation || this.#stopped || this.#watches.get(conversationId) !== owner) return async () => {};
+   watch = await conversation.watch(BACKGROUND_CONTEXT, { min: 1, max: 1 });
+   if (this.#stopped || this.#watches.get(conversationId) !== owner) {
+    await watch.stop().catch(() => undefined);
+    return async () => {};
+   }
    let signature: string | undefined;
    let lastEntry: EntryId | undefined;
    const update = async (view: NonNullable<typeof watch>["value"]) => {
     const live = view.docs["pi.live"] as Readonly<LiveState> | undefined;
-    if (this.#watches.get(conversationId) !== owner) return;
+    if (this.#stopped || this.#watches.get(conversationId) !== owner) return;
     const active = live?.run && !live.run.afterRun ? live.run : undefined;
     const runId = active ? String(active.first ?? active.taskId) : undefined;
     const writing = live?.generation?.message?.content.some(part => part.type === "text" && !!part.text);
@@ -103,12 +109,21 @@ export class TaskLiveWatch {
     }
     if (owner.watcher && runId && lastEntry !== previousEntry) await this.onSteps?.(conversationId, runId, owner.watcher);
     run?.updatePulse(live ?? null, observedAt);
-    if (this.#watches.get(conversationId) === owner) this.#requestPush();
+    if (!this.#stopped && this.#watches.get(conversationId) === owner) this.#requestPush();
    };
    await update(watch.value).catch(this.log);
-   watch.start(async event => { if (event.kind === "failed") this.log(event.error); else await update(event.value).catch(this.log); });
-   return async () => { await watch.stop(); };
-  } catch (error) { this.log(error); return async () => {}; }
+   if (this.#stopped || this.#watches.get(conversationId) !== owner) {
+    await watch.stop().catch(() => undefined);
+    return async () => {};
+   }
+   const handle = watch;
+   handle.start(async event => { if (event.kind === "failed") this.log(event.error); else await update(event.value).catch(this.log); });
+   return async () => { await handle.stop(); };
+  } catch (error) {
+   await watch?.stop().catch(() => undefined);
+   this.log(error);
+   return async () => {};
+  }
  }
 
  project(board: Board, state: Readonly<BoardState>): Board {

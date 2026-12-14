@@ -9926,3 +9926,31 @@ client enters `closed` (still reattaching if the caller later explicitly calls `
 the watch to `ended` and stop retrying. On Android, `core/Retry.kt` (`isPermanentWatchError`) matches that permanent
 error set, and `data/ConversationWatch.kt` cancels pending retry jobs (and avoids scheduling new ones) whenever the
 client leaves `Ready`.
+
+### Lock isolation and watch cleanup
+
+- **Leaf MCP state lock and non-blocking prompt rendering (`packages/server/src/mcp.ts`, `packages/server/src/codemode.ts`)**:
+  `McpService.#mutate` accepts only synchronous state updates, making `#chain` a leaf lock over in-memory state,
+  `mcp/servers.json` persistence, and registry publication. It never awaits per-project board calls
+  (`board.request`, `board.answer`, `board.withdraw`, `thread`), credential writes, or transport I/O. Approval
+  expiries mark receipts expired inside `#mutate`, then deliver board withdrawals per project concurrently outside
+  `#chain` (deduplicated per project/question) and record `consumed = true` per project as withdrawals finish,
+  keeping tombstones for closed or failing projects. `mcp.list()` triggers approval pruning without blocking on
+  slow project boards, and tool execution prunes only its own project. Prompt rendering (`mcp_servers`) kicks off
+  lazy command-server refreshes in the background instead of awaiting `refresh()` inline, so a hung stdio server
+  never stalls turns or `conversation.context`; `codemode` awaits lazy command-server startup (with abort support
+  and live MCP role-extension refresh) only when a script explicitly references an enabled uncached command server.
+- **Per-worker report admission (`packages/server/src/workers.ts`, `packages/server/src/storage.ts`)**:
+  `WorkerService.withReportAdmission` serializes per worker `conversationId` rather than project-wide, and wraps
+  only durable admission/release commits. `waitBrowser`, `recordWorkspaceChanges`, lesson capture, notifications,
+  `worker.abort`, and `closeOfficialAgent` run outside the lock (`worker_forget` commits `status = "done"` and
+  clears pending inbox items before aborting the worker and closing its official-agent process, so no reporter
+  can admit new work in the meantime).
+- **Idempotent watch teardown (`packages/server/src/connection.ts`, `runtime.ts`, `activity.ts`, `memory-extraction.ts`, `task-live-watch.ts`, `cache-keep-warm.ts`, `board.ts`)**:
+  `ClientConnection.#watch` registers `handle.closed` cleanup before awaiting `manager.watchContext`, uses a
+  single idempotent `#disposeWatch` helper across `handle.closed`, `#unwatch`, and `close()`, and immediately
+  stops `stopContext` without attaching `onWarmChange` if the watch ended while `watchContext` was in flight.
+  Background watchers (`ProjectActivityService`, `MemoryExtractionService`, `TaskLiveWatch`, `BoardService.watch`,
+  `CacheKeepWarm`, and `ProjectManager.watchContext`) similarly check stop/generation state after async setup
+  awaits and stop handles on setup errors or `closed` endings.
+

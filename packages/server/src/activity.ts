@@ -359,13 +359,19 @@ export class ProjectActivityService {
 		if (this.#current.lastReplyEntryId === null) {
 			// The active view no longer holds the last answer after a compaction; the durable history still does.
 			this.#recovered = await this.#findLastReply(context);
+			if (this.#stopped) return;
 		}
 		let watch;
 		try {
 			watch = await this.#conversation.watch(context);
 		} catch (error) {
+			if (this.#stopped) return;
 			this.#log(`activity watch failed: ${error instanceof Error ? error.message : String(error)}`);
 			this.#publish();
+			return;
+		}
+		if (this.#stopped) {
+			await watch.stop().catch(() => undefined);
 			return;
 		}
 		this.#view = watch.value;

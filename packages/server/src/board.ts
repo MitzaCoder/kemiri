@@ -4189,7 +4189,12 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
    await this.#deliverTaskStepsNotices(conversationId);
    if (latest?.runFailure) await this.endClarifications(threadId, new Map(), `clarification-failed:${conversationId}:${JSON.stringify(latest.runFailure)}`, true);
   };
-  await update(watch.value);
+  try {
+   await update(watch.value);
+  } catch (error) {
+   await watch.stop().catch(() => undefined);
+   throw error;
+  }
   watch.start(async call => { if (call.kind === "failed") throw call.error; await update(call.value); });
   return async () => { await watch.stop(); };
  }
@@ -4248,16 +4253,43 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
 		const watch = await this.#options.harness.watchDoc(BoardDoc, this.coordinator.id, BACKGROUND_CONTEXT);
 		if (watch === undefined) return async () => undefined;
 		const stops: (() => Promise<void>)[] = [];
+		let stopped = false;
+		let unlisten: (() => void) | undefined;
+		let unwatchSaves: (() => void) | undefined;
+		let liveWatch: TaskLiveWatch | undefined;
+		let expiry: ReturnType<typeof setTimeout> | undefined;
+		const stopAll = async (stopWatch: boolean): Promise<void> => {
+			if (stopped) {
+				if (stopWatch) await watch.stop().catch(() => undefined);
+				return;
+			}
+			stopped = true;
+			unlisten?.();
+			unlisten = undefined;
+			unwatchSaves?.();
+			unwatchSaves = undefined;
+			if (this.#liveWatch === liveWatch) this.#liveWatch = undefined;
+			const currentLive = liveWatch;
+			liveWatch = undefined;
+			if (expiry) clearTimeout(expiry);
+			expiry = undefined;
+			await currentLive?.stop();
+			await Promise.all(stops.splice(0).map(stop => stop().catch(() => undefined)));
+			if (stopWatch) await watch.stop().catch(() => undefined);
+		};
+		try {
 		await this.#deliverTaskStepsNotices();
   const attach = async (conversationId: number, threadId: string): Promise<void> => {
+   if (stopped) return;
    await this.#reconcileWorkerRecords(conversationId, threadId);
+   if (stopped) return;
    const stop = await this.#watchTaskFocus(conversationId, threadId);
+   if (stopped) { await stop().catch(() => undefined); return; }
    stops.push(stop);
   };
   for (const place of this.#options.coordinators?.places() ?? [{ conversationId: this.coordinator.id, threadId: "main" }]) await attach(place.conversationId, place.threadId);
-  const unlisten = this.#options.coordinators?.onAdded(place => { void attach(place.conversationId, place.threadId).catch(error => this.#options.log(`board activity: ${errorMessage(error)}`)); });
+  unlisten = this.#options.coordinators?.onAdded(place => { void attach(place.conversationId, place.threadId).catch(error => this.#options.log(`board activity: ${errorMessage(error)}`)); });
   let current = "";
-  let expiry: ReturnType<typeof setTimeout> | undefined;
   let legacyCurrent = "";
   let watcherStatus = "";
 		let boardState = watch.value;
@@ -4327,7 +4359,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
 			this.#armWaiting(state);
 			this.#armReports(state);
 		};
-  const liveWatch = this.#options.taskLive === false ? undefined : new TaskLiveWatch(this.#options.harness,
+  liveWatch = this.#options.taskLive === false ? undefined : new TaskLiveWatch(this.#options.harness,
    () => publish(boardState, true), error => this.#options.log(`task live: ${errorMessage(error)}`), this.#options.taskArtifactSaves?.read, this.#watcher ? async (conversationId, runId, run) => {
     const at = this.#options.now();
     const candidates = (boardState?.tasks ?? []).filter(task => task.status === "in_progress" && watcherCanPublish(boardState!, task.id, at)).flatMap(task =>
@@ -4344,22 +4376,19 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
     }, BACKGROUND_CONTEXT);
    } : undefined);
   this.#liveWatch = liveWatch;
-  const unwatchSaves = liveWatch && this.#options.taskArtifactSaves?.watch(() => liveWatch.savesChanged());
+  unwatchSaves = liveWatch && this.#options.taskArtifactSaves?.watch(() => liveWatch?.savesChanged());
+		void watch.closed.then(() => stopAll(false));
 		publish(boardState);
 		watch.start(async (call) => {
 			if (call.kind === "failed") throw call.error;
 			boardState = call.value;
 			publish(boardState);
 		});
-		return async () => {
-			unlisten?.();
-   unwatchSaves?.();
-   this.#liveWatch = undefined;
-   await liveWatch?.stop();
-   if (expiry) clearTimeout(expiry);
-   await Promise.all(stops.map(stop => stop()));
-   await watch.stop().catch(() => undefined);
-		};
+		return () => stopAll(true);
+		} catch (error) {
+			await stopAll(true);
+			throw error;
+		}
 	}
 
 	// --- the user's edits, as one input ---------------------------------------------------------------------------

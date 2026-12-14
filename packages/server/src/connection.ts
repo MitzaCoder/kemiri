@@ -103,8 +103,10 @@ type WatchState = {
 	handle: ConversationWatch;
 	tracker: WatchWindow;
 	explicitStop: boolean;
-	/** Pushes `conversation.context.changed` for the same conversation; absent when that watch could not start. */
+	disposed: boolean;
+	/** Pushes `conversation.context.changed` for the same conversation; absent while starting or when it failed. */
 	stopContext?: () => Promise<void>;
+	stopWarm?: () => void;
 	stopOutage?: () => void;
 };
 
@@ -516,15 +518,14 @@ export class ClientConnection {
 		this.#folderSearchAbort?.abort();
 		this.#fileSearchAbort?.abort();
 		this.#overviewSubscriptions.clear();
+		this.#answerSubscriptions.clear();
 		this.#stopPullRequests?.();
 		this.#notifications.presence.remove(this);
 		const watches = [...this.#watches.values()];
 		this.#watches.clear();
 		for (const watch of watches) {
 			watch.explicitStop = true;
-			watch.stopOutage?.();
-			void watch.handle.stop().catch(() => undefined);
-			void watch.stopContext?.().catch(() => undefined);
+			void this.#disposeWatch(watch, true);
 		}
 		// Detach only: the sessions and what runs in them stay.
 		const terminals = [...this.#terminals.values()];
@@ -2234,7 +2235,7 @@ export class ClientConnection {
 		const view = tracker.initial(initial, await queue?.decorate(initial), warm(), await outage(), await wireEntries(initial.entries));
 		if (!this.#authorized()) { await handle.stop(); return; }
 		const watchId = `watch-${++this.#watchSequence}`;
-		const state: WatchState = { handle, tracker, explicitStop: false };
+		const state: WatchState = { handle, tracker, explicitStop: false, disposed: false };
 		this.#watches.set(watchId, state);
 
 		// The response carries the initial value; from here on the client only applies ops to it.
@@ -2244,10 +2245,10 @@ export class ClientConnection {
 		// Serialize both watches and always read the newest view, so their notifications cannot reorder patches.
 		let refreshing = Promise.resolve();
 		const refresh = () => refreshing = refreshing.then(async () => {
-			if (this.#closed || state.explicitStop) return;
+			if (this.#closed || state.explicitStop || state.disposed) return;
 			const value = handle.value;
 			const update = tracker.update(value, await queue?.decorate(value), warm(), await outage(), await wireEntries(value.entries));
-			if (!this.#closed && !state.explicitStop && update.ops.length) this.#respond({ type: "conversation.view", watchId, ops: update.ops });
+			if (!this.#closed && !state.explicitStop && !state.disposed && update.ops.length) this.#respond({ type: "conversation.view", watchId, ops: update.ops });
 		}).catch(error => this.#log(`conversation view: ${errorMessage(error)}`));
 		const observation = runtime.harness.observeCommits({
 			advance: ({ changes }) => {
@@ -2256,40 +2257,9 @@ export class ClientConnection {
 			end: () => undefined,
 		});
 		state.stopOutage = () => observation.detach();
-		handle.start(async (call) => {
-			if (call.kind === "failed") throw call.error;
-			await refresh();
-		});
-		// Cover a commit between the initial read and attaching the observer.
-		void refresh();
-
-		// The same conversation's context is pushed while it is watched, so the app sees a skill being read and the prompt
-		// changing with the files. A failure here must not cost the transcript watch.
-		state.stopContext = await this.#manager
-			.watchContext(
-				request.projectId,
-				request.workerId,
-				(context) => {
-					if (this.#closed || state.explicitStop) return;
-					this.#respond({ type: "conversation.context.changed", context });
-				},
-				request.threadId,
-			)
-			.catch((error: unknown) => {
-				this.#log(`context watch for ${request.projectId} failed: ${errorMessage(error)}`);
-				return async () => undefined;
-			});
-
-		const stopWarm = this.#requestLog?.store.onWarmChange(() => { void refresh(); });
-		const stopContext = state.stopContext;
-		state.stopContext = async () => {
-			stopWarm?.();
-			await stopContext?.();
-		};
 		void handle.closed.then((end) => {
-			state.stopOutage?.();
-			stopWarm?.();
-			this.#watches.delete(watchId);
+			if (this.#watches.get(watchId) === state) this.#watches.delete(watchId);
+			void this.#disposeWatch(state, false);
 			if (this.#closed || state.explicitStop) return;
 			const message = endMessage(end);
 			this.#respond({
@@ -2299,6 +2269,50 @@ export class ClientConnection {
 				...(message === undefined ? {} : { message }),
 			});
 		});
+		handle.start(async (call) => {
+			if (call.kind === "failed") throw call.error;
+			await refresh();
+		});
+		// Cover a commit between the initial read and attaching the observer.
+		void refresh();
+
+		// The same conversation's context is pushed while it is watched, so the app sees a skill being read and the prompt
+		// changing with the files. A failure here must not cost the transcript watch.
+		const stopContext = await this.#manager
+			.watchContext(
+				request.projectId,
+				request.workerId,
+				(context) => {
+					if (this.#closed || state.explicitStop || state.disposed) return;
+					this.#respond({ type: "conversation.context.changed", context });
+				},
+				request.threadId,
+			)
+			.catch((error: unknown) => {
+				this.#log(`context watch for ${request.projectId} failed: ${errorMessage(error)}`);
+				return async () => undefined;
+			});
+
+		if (this.#closed || state.explicitStop || state.disposed) {
+			await stopContext().catch(() => undefined);
+			return;
+		}
+		state.stopContext = stopContext;
+		state.stopWarm = this.#requestLog?.store.onWarmChange(() => { void refresh(); });
+	}
+
+	async #disposeWatch(state: WatchState, stopHandle: boolean): Promise<void> {
+		state.disposed = true;
+		const stopOutage = state.stopOutage;
+		const stopWarm = state.stopWarm;
+		const stopContext = state.stopContext;
+		state.stopOutage = undefined;
+		state.stopWarm = undefined;
+		state.stopContext = undefined;
+		stopOutage?.();
+		stopWarm?.();
+		if (stopHandle) await state.handle.stop().catch(() => undefined);
+		await stopContext?.().catch(() => undefined);
 	}
 
 	async #unwatch(id: string, watchId: string): Promise<void> {
@@ -2306,9 +2320,7 @@ export class ClientConnection {
 		if (state !== undefined) {
 			state.explicitStop = true;
 			this.#watches.delete(watchId);
-			state.stopOutage?.();
-			await state.handle.stop().catch(() => undefined);
-			await state.stopContext?.().catch(() => undefined);
+			await this.#disposeWatch(state, true);
 		}
 		this.#respond({ type: "conversation.unwatch", id, watchId });
 	}

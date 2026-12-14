@@ -311,6 +311,10 @@ export class MemoryExtractionService {
 		this.#stopped = false;
 		try {
 			const handle = await this.#options.conversation.watch(BACKGROUND_CONTEXT, { min: 5, max: 10 });
+			if (this.#stopped) {
+				await handle.stop().catch(() => undefined);
+				return;
+			}
 			handle.start(async (call) => {
 				if (call.kind === "failed") throw call.error;
 				const view = call.value;
@@ -327,7 +331,7 @@ export class MemoryExtractionService {
 		} catch (error) {
 			this.#log(`could not watch the conversation for compactions: ${errorMessage(error)}`);
 		}
-		this.wake();
+		if (!this.#stopped) this.wake();
 	}
 
 	/** Stop watching and wait for a run in progress, so nothing writes after the owner is gone. */

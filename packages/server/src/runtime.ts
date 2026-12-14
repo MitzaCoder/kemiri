@@ -1370,12 +1370,18 @@ export class ProjectManager {
 		};
 
 		// The caller has just read the context, so the first recomputation only records it: nothing changes yet.
-		published = JSON.stringify(await this.#readContext(project, runtime, conversation, workerId ?? null, thread));
+		try {
+			published = JSON.stringify(await this.#readContext(project, runtime, conversation, workerId ?? null, thread));
+		} catch (error) {
+			await handle.stop().catch(() => undefined);
+			throw error;
+		}
 		lastRunAt = Date.now();
 		const stopSettings = this.#userSettings?.onCompactionChanged(schedule);
 		const dispose = (): void => {
-			stopSettings?.();
+			if (stopped) return;
 			stopped = true;
+			stopSettings?.();
 			if (timer !== undefined) clearTimeout(timer);
 			timer = undefined;
 		};
@@ -1912,7 +1918,12 @@ export class ProjectManager {
     } },
    });
   }
-  registry.install(createHarnessCodemodeExtension(this.#codemodeSandbox));
+  registry.install(
+   createHarnessCodemodeExtension(
+    this.#codemodeSandbox,
+    this.mcp ? { registry, prepareForScript: (conversationId, code, signal) => this.mcp!.prepareCommandServers(project.id, conversationId, code, signal) } : undefined,
+   ),
+  );
 		// Tags each turn's model request with its conversation for the request log. Hooks only, no section or tool, so
 		// no prompt changes with it; workers and threads keep it.
 		if (this.#requestLog !== undefined) {

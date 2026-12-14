@@ -274,7 +274,7 @@ export class ProjectStorage {
     if (unlanded) throw new Error(unlanded);
     await this.#options.workers.recordWorkspaceChanges(candidate.path, record, candidate.threadId, signal);
     // Retire atomically before deletion. The normal worker-send transaction can no longer admit another run.
-    retire = () => this.#options.workers.withReportAdmission(() => this.#options.workers.harness.commit(async tx => {
+    retire = () => this.#options.workers.withReportAdmission(worker.workerConversationId, () => this.#options.workers.harness.commit(async tx => {
      const current = (await tx.doc(WorkersDoc, worker.conversationId as ConversationId)).workers[worker.workerId];
      const board = await tx.doc(BoardDoc, this.#options.workers.mainId as ConversationId);
      if (current?.conversationId !== record.conversationId || current.workspacePath !== candidate.path || workerCleanupReason(current, board.tasks)) throw new Error("Its worker or task changed.");

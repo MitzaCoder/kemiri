@@ -106,6 +106,8 @@ export class CoordinatorCacheWarm {
 		const conversation = await project.conversation(row.conversationId);
 		if (conversation === undefined || this.#revision.get(key) !== revision) return;
 		const watch = await conversation.watch(BACKGROUND_CONTEXT, WARM_WATCH_WINDOW);
+		let armed = false;
+		try {
 		if (this.#revision.get(key) !== revision) { await watch.stop(); return; }
 		let view = watch.value;
 		const initialAgent = JSON.stringify(view.docs["pi.agent"]);
@@ -194,6 +196,7 @@ export class CoordinatorCacheWarm {
 			},
 		});
 		this.#armed.set(key, { schedule, stopWatch: async () => { await watch.stop(); }, persist, preserveSnapshot: false });
+		armed = true;
 		let reachedIdle = false;
 		const update = () => {
 			if (!valid()) return schedule.stop("Setting changed");
@@ -219,5 +222,9 @@ export class CoordinatorCacheWarm {
 		});
 		void watch.closed.then(() => { schedule.stop("Conversation closed"); if (this.#armed.get(key)?.schedule === schedule) this.#armed.delete(key); });
 		try { this.#store.checkWritable(); update(); } catch { this.invalidate(row.projectId, "Request log unavailable", row.conversationId); }
+		} catch (error) {
+			if (!armed) await watch.stop().catch(() => undefined);
+			throw error;
+		}
 	}
 }

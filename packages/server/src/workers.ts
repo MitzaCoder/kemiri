@@ -322,7 +322,13 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 		phases: {
 			deliver: async (reporter, runtime, context) => {
 				const { workerId, conversationId, callId, message, followUp } = reporter.input;
-				const submission = await service.withReportAdmission(async () => {
+				const initial = (await runtime.snapshot(WorkersDoc, runtime.conversationId, context))?.workers[workerId];
+				if (initial === undefined || initial.status === "done" || initial.conversationId !== conversationId) {
+					await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), context);
+					return;
+				}
+				await service.waitBrowser(conversationId);
+				const submission = await service.withReportAdmission(conversationId, async () => {
 					let forgotten = false;
 					await runtime.commit(async (tx) => {
 						const state = await tx.doc(WorkersDoc, runtime.conversationId);
@@ -334,12 +340,11 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 							noteTaskFact(board, worker.taskId, { actor: "coordinator", kind: "worker_resume", reason: "worker resumed", at: new Date().toISOString() });
 						}
 						if (worker.status !== "running") worker.activityRunId = callId;
-      worker.status = "running";
+						worker.status = "running";
 						worker.updatedAt = new Date().toISOString();
-      await syncWorkerActivity(tx, service, worker, runtime.conversationId);
+						await syncWorkerActivity(tx, service, worker, runtime.conversationId);
 					}, context);
 					if (forgotten) return null;
-					await service.waitBrowser(conversationId);
 					const worker = await runtime.conversation(conversationId as ConversationId, context);
 					return worker?.submit(
 						// Forwarded pasted images are TranscriptImageRef blocks hydrated in beforeRequest.
@@ -415,18 +420,22 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 				let answered = false;
 				let stopped = false;
 				try {
-					const submission = await service.withReportAdmission(async () => {
-						const place = await service.workerOf(conversationId, context);
-						stopped = place === undefined || place.record.status === "stopped" || place.record.status === "done";
-						if (stopped) return undefined;
+					const initial = await service.workerOf(conversationId, context);
+					stopped = initial === undefined || initial.record.status === "stopped" || initial.record.status === "done";
+					if (!stopped) {
 						await service.waitBrowser(conversationId);
-						const worker = await runtime.conversation(conversationId as ConversationId, context);
-						return worker?.submit({ type: "input", content: notice, whenBusy: "followUp",
-							requestId: `worker-proof:${conversationId}:${answerId ?? callId}` }, context);
-					});
-					const settled = await submission?.wait(context);
-					if (settled?.status === "done") { nextAnswer = settled.answer; answered = true; }
-					else if (settled?.status === "unanswered" && settled.reason === "aborted") stopped = true;
+						const submission = await service.withReportAdmission(conversationId, async () => {
+							const place = await service.workerOf(conversationId, context);
+							stopped = place === undefined || place.record.status === "stopped" || place.record.status === "done";
+							if (stopped) return undefined;
+							const worker = await runtime.conversation(conversationId as ConversationId, context);
+							return worker?.submit({ type: "input", content: notice, whenBusy: "followUp",
+								requestId: `worker-proof:${conversationId}:${answerId ?? callId}` }, context);
+						});
+						const settled = await submission?.wait(context);
+						if (settled?.status === "done") { nextAnswer = settled.answer; answered = true; }
+						else if (settled?.status === "unanswered" && settled.reason === "aborted") stopped = true;
+					}
 				} catch (error) { service.log(`worker proof reminder: ${errorMessage(error)}`); }
 				// Never re-enter the proof phase for the reminder's answer, even if files remain unsaved.
 				await runtime.commit(async tx => {
@@ -450,7 +459,7 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 						phase: "notify", recorded: false, notify: true, decisionPending: true },
 				}), context);
 			},
-			notify: async (reporter, runtime, context) => service.withReportAdmission(async () => {
+			notify: async (reporter, runtime, context) => {
 				const { workerId, callId, schedule, conversationId } = reporter.input;
 				const { text, status, failure } = reporter.state.checkpoint;
 				// Bounded cleanup never delays the durable report or notifications.
@@ -474,7 +483,7 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 				let notify = false;
 				let notificationTaskId: string | null = null;
 				let lessonReport: { taskId: string | null; at: string } | undefined;
-				await runtime.commit(async (tx) => {
+				await service.withReportAdmission(conversationId, () => runtime.commit(async (tx) => {
 					// A steer can settle several submissions with one final answer. Their sending call IDs differ;
 					// the answer entry does not. Recover it for checkpoints written before answerId was stored too.
 					const sent = await tx.submissionByRequest(conversationId as ConversationId, `worker-message:${callId}`);
@@ -572,7 +581,7 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 						} : { type: "input", content: report, whenBusy: "followUp", requestId });
 					}
 					return terminal;
-				}, context);
+				}, context));
 				if (lessonReport !== undefined && text !== null) {
 					service.captureLesson({ workerId, report: text, ...lessonReport,
 						threadId: service.coordinators.threadIdOf(runtime.conversationId) ?? null });
@@ -583,7 +592,7 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 						...(threadId === undefined ? {} : { threadId }),
 					});
 				}
-			}),
+			},
 		},
 		abort: (_reporter, runtime, context) =>
 			runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
@@ -1311,7 +1320,7 @@ export class WorkerService {
  taskArtifactSaves(): Promise<readonly TaskArtifactSave[]> { return this.#options.taskArtifactSaves?.() ?? Promise.resolve([]); }
 
 	readonly #options: WorkerServiceOptions;
-	#reportAdmission: Promise<unknown> = Promise.resolve();
+	readonly #reportAdmission = new Map<number, Promise<unknown>>();
 	readonly #workspaceReservations = new Set<string>();
  onWorkspaceReleased?: () => void;
 	readonly #workspaceOperations = new Map<string, { done: Promise<unknown>; release?: { coordinatorId: number; cancel: AbortController } }>();
@@ -1367,10 +1376,15 @@ export class WorkerService {
 		return this.#options.browsers?.cleanup(this.project.id, conversationId, forget) ?? Promise.resolve();
 	}
 
-	/** Serialize only admission and release, never a worker's answer or workspace cleanup. */
-	withReportAdmission<T>(work: () => Promise<T>): Promise<T> {
-		const result = this.#reportAdmission.then(work);
-		this.#reportAdmission = result.catch(() => undefined);
+	/** Serialize only durable admission and release for one worker, never across workers or across slow waits. */
+	withReportAdmission<T>(conversationId: number, work: () => Promise<T>): Promise<T> {
+		const previous = this.#reportAdmission.get(conversationId) ?? Promise.resolve();
+		const result = previous.then(work);
+		const tail = result.catch(() => undefined);
+		this.#reportAdmission.set(conversationId, tail);
+		void tail.finally(() => {
+			if (this.#reportAdmission.get(conversationId) === tail) this.#reportAdmission.delete(conversationId);
+		});
 		return result;
 	}
 
@@ -2928,17 +2942,12 @@ function createWorkerExtension(service: WorkerService): Extension {
 
 			const remove = args.removeWorkspace !== false;
 			const path = record.workspacePath;
-			const didRelease = await service.withReportAdmission(async () => {
-				const latest = (await api.snapshot(WorkersDoc, api.conversationId, context))?.workers[args.id];
-				if (latest?.conversationId !== record.conversationId || latest.status === "done") return false;
-				// Do not let a reporter deliver another message between aborting the turn and releasing the worker.
-				const worker = await api.conversation(record.conversationId as ConversationId, context);
-				await worker?.abort(context);
-				await service.closeOfficialAgent(record.conversationId);
-				await api.commit(async (tx) => {
+			const didRelease = await service.withReportAdmission(record.conversationId, () =>
+				api.commit(async (tx) => {
 					const doc = await tx.doc(WorkersDoc, api.conversationId);
+					const current = doc.workers[args.id];
+					if (current?.conversationId !== record.conversationId || current.status === "done") return false;
 					const inbox = await tx.doc(InboxDoc, record.conversationId as ConversationId);
-					const current = doc.workers[args.id]!;
 					current.status = "done";
 					current.updatedAt = new Date().toISOString();
 					await syncWorkerActivity(tx, service, current, api.conversationId);
@@ -2948,10 +2957,14 @@ function createWorkerExtension(service: WorkerService): Extension {
 					}
 					inbox.items = inbox.items.filter(item => item.mode === "write");
 					pruneDone(doc);
-				}, context);
-				return true;
-			});
+					return true;
+				}, context),
+			);
 			if (!didRelease) return toolText(`Worker "${args.id}" is already forgotten.`);
+			// With status committed as done, no reporter can admit new work while abort and process shutdown run.
+			const worker = await api.conversation(record.conversationId as ConversationId, context);
+			await worker?.abort(context);
+			await service.closeOfficialAgent(record.conversationId);
 			void service.cleanupBrowser(record.conversationId, true);
 			await api.details({ workerId: args.id, conversationId: record.conversationId }, context);
 			context.abortSignal?.throwIfAborted();
