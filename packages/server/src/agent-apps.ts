@@ -130,6 +130,12 @@ export class AgentApps {
 		this.#forwarders.close();
 	}
 
+	/** Synchronously stop polling and close TCP forwarders if graceful stop timed out. */
+	forceClose(): void {
+		clearInterval(this.#timer);
+		this.#forwarders.close();
+	}
+
 	async refresh(leavingOperatorMode = false): Promise<void> {
 		await this.#releaseOrphans(leavingOperatorMode);
 		const projects = await this.options.store.list();

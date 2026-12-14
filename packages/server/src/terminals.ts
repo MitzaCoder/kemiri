@@ -454,9 +454,15 @@ export class TerminalHost {
 	}
 
 	/** Detach everything (the server is stopping). Sessions keep running. */
-	async stop(): Promise<void> {
+	async stop(options?: { graceMs?: number }): Promise<void> {
 		this.#stopped = true;
-		await Promise.all([...this.#attachments].map((attachment) => attachment.detach()));
+		await Promise.all([...this.#attachments].map((attachment) => attachment.detach(options?.graceMs)));
+	}
+
+	/** Synchronously SIGKILL any remaining attached terminal client processes on forced shutdown. */
+	killNow(): void {
+		this.#stopped = true;
+		for (const attachment of [...this.#attachments]) attachment.killNow();
 	}
 }
 
@@ -641,11 +647,21 @@ export class TerminalAttachment {
 	}
 
 	/** Stop this client; the session and its processes keep running. No `closed` is reported. */
-	async detach(): Promise<void> {
+	async detach(graceMs = 2_000): Promise<void> {
 		if (this.#detached) return;
 		this.#detached = true;
 		this.#clear();
-		await this.#stopProcess();
+		await this.#stopProcess(graceMs);
+		this.#finish();
+	}
+
+	/** Immediately SIGKILL the attached terminal process on forced shutdown. */
+	killNow(): void {
+		this.#detached = true;
+		this.#clear();
+		if (!this.#exited) {
+			try { this.#process.kill("SIGKILL"); } catch { /* Already exited. */ }
+		}
 		this.#finish();
 	}
 
@@ -655,11 +671,13 @@ export class TerminalAttachment {
 		void this.#stopProcess();
 	}
 
-	async #stopProcess(): Promise<void> {
+	async #stopProcess(graceMs = 2_000): Promise<void> {
 		if (this.#exited) return;
 		// SIGHUP is what closing a terminal window does; zellij's client leaves and the server carries on.
-		this.#process.kill("SIGHUP");
-		const killer = setTimeout(() => this.#process.kill("SIGKILL"), 2_000);
+		try { this.#process.kill("SIGHUP"); } catch { return; }
+		const killer = setTimeout(() => {
+			try { this.#process.kill("SIGKILL"); } catch { /* Already exited. */ }
+		}, Math.max(0, graceMs));
 		try {
 			await this.#process.exited;
 		} finally {

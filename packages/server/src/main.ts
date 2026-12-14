@@ -5,7 +5,7 @@ import { loadServerEnv, resolvedServerConfig } from "./server-env.ts";
 import { configureServerSettings, serverSettings } from "./server-settings.ts";
 
 export function registerShutdownHandlers(
-	server: { stop(options?: { timeoutMs?: number }): Promise<void> },
+	server: { stop(options?: { timeoutMs?: number; throwOnTimeout?: boolean }): Promise<void> },
 	options: {
 		timeoutMs?: number;
 		exit?: (code: number) => void;
@@ -28,7 +28,7 @@ export function registerShutdownHandlers(
 			exit(1);
 		}, timeoutMs + 1000);
 		try {
-			await server.stop({ timeoutMs });
+			await server.stop({ timeoutMs, throwOnTimeout: true });
 			clearTimeout(hardTimer);
 			exit(0);
 		} catch (error) {

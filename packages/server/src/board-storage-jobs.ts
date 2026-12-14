@@ -7,6 +7,7 @@ import type { BoardStorageRequest, BoardStorageResults } from "./board-storage-w
 /** One job at a time avoids competing reads of a legacy board and concurrent multi-gigabyte VACUUMs. */
 export class BoardStorageJobs {
 	readonly #maintenance = new Map<string, Promise<BoardMaintenance | undefined>>();
+	readonly #workers = new Set<Worker>();
 	#tail: Promise<unknown> = Promise.resolve();
 	#closed = false;
 
@@ -36,10 +37,20 @@ export class BoardStorageJobs {
 		await this.#tail;
 	}
 
+	/** Terminate any active storage worker threads if graceful shutdown timed out. */
+	forceClose(): void {
+		this.#closed = true;
+		for (const worker of [...this.#workers]) {
+			this.#workers.delete(worker);
+			void worker.terminate().catch(() => undefined);
+		}
+	}
+
 	async #run<Request extends BoardStorageRequest>(request: Request): Promise<BoardStorageResults[Request["type"]]> {
 		const worker = new Worker(packagedResources.boardWorker ?? new URL("./board-storage-worker.ts", import.meta.url).pathname, {
 			workerData: { request, stateNamespace: serverSettings.KEMIRI_STATE_NAMESPACE, sqliteTmpDir: serverSettings.SQLITE_TMPDIR },
 		});
+		this.#workers.add(worker);
 		try {
 			return await new Promise((resolve, reject) => {
 				worker.once("message", reply => "error" in reply ? reject(new Error(reply.error)) : resolve(reply.result));
@@ -47,6 +58,7 @@ export class BoardStorageJobs {
 				worker.once("exit", code => reject(new Error(`Board storage worker exited before replying (${code})`)));
 			});
 		} finally {
+			this.#workers.delete(worker);
 			await worker.terminate();
 		}
 	}

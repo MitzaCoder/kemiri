@@ -496,6 +496,13 @@ export class RequestLog {
 		this.store.close();
 	}
 
+	/** Synchronously stop warming and close the SQLite handle if graceful close timed out. */
+	forceClose(): void {
+		this.#closed = true;
+		this.warming.close();
+		this.store.close();
+	}
+
 	/** Forget rows older than the kept days. */
 	prune(): void {
 		try {

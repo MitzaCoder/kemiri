@@ -879,6 +879,17 @@ export class MemoryScopeStore {
 		}).catch(() => undefined);
 	}
 
+	/** Synchronously close watchers and the SQLite index if graceful close timed out. */
+	forceClose(): void {
+		this.#closed = true;
+		if (this.#watchTimer !== undefined) clearTimeout(this.#watchTimer);
+		this.#watchTimer = undefined;
+		this.#watcher?.close();
+		this.#watcher = undefined;
+		try { this.#db?.close(); } catch { /* Best-effort forced close during shutdown. */ }
+		this.#db = undefined;
+	}
+
 	// --- files and index ---------------------------------------------------------------------------------------
 
 	async #ensureRepository(): Promise<void> {
@@ -1559,9 +1570,18 @@ export class MemoryStore {
 	}
 
 	async close(): Promise<void> {
+		const entries = [...this.#scopes.entries()];
+		await Promise.allSettled(entries.map(async ([key, scope]) => {
+			try { await scope.close(); }
+			finally { if (this.#scopes.get(key) === scope) this.#scopes.delete(key); }
+		}));
+	}
+
+	/** Synchronously close any remaining scope watchers and SQLite handles on forced shutdown. */
+	forceClose(): void {
 		const scopes = [...this.#scopes.values()];
 		this.#scopes.clear();
-		for (const scope of scopes) await scope.close().catch(() => undefined);
+		for (const scope of scopes) scope.forceClose();
 	}
 
 	/** The scopes a request addresses; `both` needs the project for its project half. */

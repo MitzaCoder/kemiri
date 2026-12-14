@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { SelfUpdateState } from "../packages/protocol/src/server-status.ts";
 import { childEnvironment } from "../packages/server/src/child-environment.ts";
@@ -164,30 +164,147 @@ export async function inspectInstallationStatus(installation: Installation): Pro
 	return { supervisor, server, healthy };
 }
 
-function readProcessCommand(pid: number): string | undefined {
+export type ProcessInfo = {
+	argv?: readonly string[];
+	command?: string;
+	env?: Readonly<Record<string, string>>;
+};
+
+function readProcessInfo(pid: number): ProcessInfo | undefined {
 	if (process.platform === "linux") {
 		try {
-			const raw = readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ").trim();
-			if (raw.length > 0) return raw;
-		} catch { /* Fall through to ps if /proc is unavailable. */ }
+			const raw = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+			const argv = raw.split("\0").filter(part => part.length > 0);
+			if (argv.length === 0) return undefined;
+			let env: Record<string, string> | undefined;
+			try {
+				const rawEnv = readFileSync(`/proc/${pid}/environ`, "utf8");
+				for (const entry of rawEnv.split("\0")) {
+					if (entry.startsWith("KEMIRI_INSTALL_DIR=")) {
+						(env ??= {}).KEMIRI_INSTALL_DIR = entry.slice("KEMIRI_INSTALL_DIR=".length);
+					} else if (entry.startsWith("AIKI_INSTALL_DIR=")) {
+						(env ??= {}).AIKI_INSTALL_DIR = entry.slice("AIKI_INSTALL_DIR=".length);
+					}
+				}
+			} catch { /* Ignore unreadable environ (e.g. different user or permissions). */ }
+			return { argv, command: argv.join(" "), ...(env ? { env } : {}) };
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code === "ENOENT" || code === "ESRCH") return undefined;
+			/* Fall through to ps only if /proc is unavailable. */
+		}
 	}
 	try {
 		const result = Bun.spawnSync(["ps", "-p", String(pid), "-o", "command="], { env: childEnvironment(), stdout: "pipe", stderr: "ignore" });
 		if (result.exitCode !== 0) return undefined;
 		const text = new TextDecoder().decode(result.stdout).trim();
-		return text.length > 0 ? text : undefined;
+		return text.length > 0 ? { command: text } : undefined;
 	} catch {
 		return undefined;
 	}
 }
 
-function looksLikeKemiriProcess(command: string | undefined, installation: Installation): boolean {
-	if (!command) return false;
-	if (command.includes(installation.root) || command.includes(installation.launcher)) return true;
-	return /\b(kemiri|aiki|bun)\b|installed-supervisor|aiki\.ts/i.test(command);
+function canonicalPaths(path: string): string[] {
+	const paths = [path];
+	try {
+		const resolved = realpathSync(path);
+		if (resolved !== path) paths.push(resolved);
+	} catch { /* Path may not exist yet or be unreadable. */ }
+	return paths.filter(entry => entry.length > 0);
 }
 
-async function terminateProcess(pid: number, graceMs = 5_000): Promise<boolean> {
+function pathInsideOrEqual(candidate: string, target: string): boolean {
+	return candidate === target || candidate.startsWith(`${target}/`);
+}
+
+function referencesPath(text: string, target: string): boolean {
+	if (!target) return false;
+	let start = 0;
+	while (start <= text.length - target.length) {
+		const index = text.indexOf(target, start);
+		if (index === -1) return false;
+		const before = index === 0 ? "" : text[index - 1]!;
+		const after = index + target.length >= text.length ? "" : text[index + target.length]!;
+		const beforeOk = before === "" || /[\s"'=:(\[,{]/.test(before);
+		const afterOk = after === "" || /[\s/"')\].,;:]/.test(after) || after === "}";
+		if (beforeOk && afterOk) return true;
+		start = index + 1;
+	}
+	return false;
+}
+
+const SHELL_EXECUTABLES = new Set(["sh", "bash", "dash", "zsh", "ash"]);
+
+export function looksLikeKemiriProcess(info: ProcessInfo | string | undefined, installation: Installation): boolean {
+	if (!info) return false;
+	const parsed: ProcessInfo = typeof info === "string" ? { command: info } : info;
+	const command = (parsed.command ?? parsed.argv?.join(" ") ?? "").trim();
+	if (!command) return false;
+
+	const roots = canonicalPaths(installation.root);
+	const launchers = canonicalPaths(installation.launcher);
+	const argv0 = parsed.argv?.[0] ?? command.split(/\s+/, 1)[0] ?? "";
+	const restCommand = parsed.argv ? parsed.argv.slice(1).join(" ") : command.slice(argv0.length).trim();
+
+	// 1. Executable is a binary/runtime inside this installation root or this installation's launcher itself.
+	if (
+		roots.some(root => pathInsideOrEqual(argv0, root) || command.startsWith(`${root}/`)) ||
+		launchers.some(launcher => argv0 === launcher || command === launcher || command.startsWith(`${launcher} `))
+	) {
+		return true;
+	}
+
+	const execBase = basename(argv0).toLowerCase();
+
+	// 2. Shell temporarily executing this installation's launcher before `exec`.
+	if (SHELL_EXECUTABLES.has(execBase) && launchers.some(launcher => referencesPath(restCommand, launcher))) {
+		return true;
+	}
+
+	// 3. Bun runtime explicitly executing a script or entrypoint tied to this installation.
+	const isBun = execBase === "bun" || execBase === basename(process.execPath).toLowerCase();
+	if (!isBun) return false;
+
+	if (roots.some(root => referencesPath(restCommand, root)) || launchers.some(launcher => referencesPath(restCommand, launcher))) {
+		return true;
+	}
+
+	const envRoot = parsed.env?.KEMIRI_INSTALL_DIR || parsed.env?.AIKI_INSTALL_DIR;
+	if (envRoot) {
+		const envRoots = canonicalPaths(envRoot);
+		const matchesThisInstall = envRoots.some(candidate => roots.includes(candidate));
+		if (matchesThisInstall && /(?:aiki|kemiri)\.ts|installed-supervisor|packages\/server\/src\/main\.ts/i.test(restCommand)) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+function removePidFileIfMatches(path: string, pid: number): void {
+	try {
+		if (readFileSync(path, "utf8").trim() === String(pid)) rmSync(path, { force: true });
+	} catch { /* Already removed or replaced. */ }
+}
+
+function isSelfUpdateInProgress(root: string, maxAgeMs: number): boolean {
+	const now = Date.now();
+	const recoveryPath = join(root, "self-update-recovery.json");
+	try {
+		if (existsSync(recoveryPath) && now - statSync(recoveryPath).mtimeMs <= maxAgeMs) return true;
+	} catch { /* Ignore transient stat errors. */ }
+	const state = readSelfUpdate(root);
+	if (state?.phase === "restarting" || state?.phase === "checking") {
+		try {
+			const statePath = join(root, "self-update.json");
+			if (now - statSync(statePath).mtimeMs <= maxAgeMs) return true;
+		} catch { /* Ignore transient stat errors. */ }
+	}
+	return false;
+}
+
+async function terminateProcess(pid: number, graceMs = 5_000, confirmIdentity?: () => boolean): Promise<boolean> {
+	if (confirmIdentity && !confirmIdentity()) return false;
 	try { process.kill(pid, "SIGTERM"); }
 	catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ESRCH") return true;
@@ -199,6 +316,7 @@ async function terminateProcess(pid: number, graceMs = 5_000): Promise<boolean> 
 		catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return true; }
 		await Bun.sleep(50);
 	}
+	if (confirmIdentity && !confirmIdentity()) return false;
 	try { process.kill(pid, "SIGKILL"); }
 	catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ESRCH") return true;
@@ -211,6 +329,35 @@ async function terminateProcess(pid: number, graceMs = 5_000): Promise<boolean> 
 		await Bun.sleep(50);
 	}
 	return false;
+}
+
+async function yieldToActiveSupervisor(
+	pid: number,
+	lock: string,
+	installation: Installation,
+	graceMs: number,
+	updateActiveWindowMs: number,
+	log: (message: string) => void,
+): Promise<boolean> {
+	const deadline = Date.now() + Math.max(0, graceMs);
+	while (true) {
+		if (await probeServerHealth(installation.data, { timeoutMs: Math.min(1_000, Math.max(200, graceMs)) })) {
+			log(`Kemiri: service manager restarted supervisor (PID ${pid}); server is healthy.`);
+			return true;
+		}
+		if (isSelfUpdateInProgress(installation.root, updateActiveWindowMs)) {
+			throw new Error("Kemiri's supervisor is already running (self-update in progress)");
+		}
+		const current = inspectPidFile(lock);
+		if (current.state === "dead" || current.state === "missing") return false;
+		if (current.state === "invalid") {
+			throw new Error("Invalid supervisor.pid; inspect the installation before removing it");
+		}
+		if (Date.now() >= deadline) {
+			throw new Error(`Kemiri's supervisor is already running (PID ${current.pid})`);
+		}
+		await Bun.sleep(Math.min(200, Math.max(10, deadline - Date.now())));
+	}
 }
 
 export type SupervisorOptions = {
@@ -245,76 +392,111 @@ export async function superviseInstallation(
 	const unresponsiveFailures = options.unresponsiveFailures ?? 3;
 	const stopTimeoutMs = options.stopTimeoutMs ?? 20_000;
 	const healthCheckTimeoutMs = options.healthCheckTimeoutMs ?? 30_000;
-	const existingSupervisorGraceMs = options.existingSupervisorGraceMs ?? 3_000;
+	const existingSupervisorGraceMs = options.existingSupervisorGraceMs ?? healthGraceMs;
+	const updateActiveWindowMs = stopTimeoutMs + healthCheckTimeoutMs;
 	const log = options.log ?? ((message: string) => console.error(message));
 
 	const lock = join(root, "supervisor.pid");
 	const serverPidPath = join(root, "server.pid");
+	let replacedWedgedSupervisor = false;
 	const existing = inspectPidFile(lock);
 	if (existing.state === "invalid") {
 		throw new Error("Invalid supervisor.pid; inspect the installation before removing it");
 	}
-	if (existing.state === "dead") {
-		rmSync(lock, { force: true });
+	if (existing.state === "dead" || (existing.state === "alive" && existing.pid === process.pid)) {
+		removePidFileIfMatches(lock, existing.pid);
 	} else if (existing.state === "alive") {
 		let healthy = await probeServerHealth(installation.data, { timeoutMs: Math.min(2_000, Math.max(200, existingSupervisorGraceMs)) });
+		if (healthy) {
+			throw new Error("Kemiri's supervisor is already running");
+		}
+		// Reject a recycled non-Kemiri PID or an active self-update immediately instead of waiting or killing it.
+		const initialCheck = inspectPidFile(lock);
+		if (initialCheck.state === "alive" && initialCheck.pid !== process.pid) {
+			const info = readProcessInfo(initialCheck.pid);
+			if (!looksLikeKemiriProcess(info, installation)) {
+				throw new Error(
+					`supervisor.pid points to live PID ${initialCheck.pid}${info?.command ? ` (${info.command})` : ""}, which does not look like Kemiri; inspect before removing ${lock}`,
+				);
+			}
+			if (isSelfUpdateInProgress(root, updateActiveWindowMs)) {
+				throw new Error("Kemiri's supervisor is already running (self-update in progress)");
+			}
+		}
 		if (!healthy && existingSupervisorGraceMs > 0) {
 			const graceDeadline = Date.now() + existingSupervisorGraceMs;
 			while (!healthy && Date.now() < graceDeadline) {
-				if (inspectPidFile(lock).state !== "alive") break;
+				const current = inspectPidFile(lock);
+				if (current.state !== "alive" || current.pid === process.pid) break;
+				if (isSelfUpdateInProgress(root, updateActiveWindowMs)) {
+					throw new Error("Kemiri's supervisor is already running (self-update in progress)");
+				}
 				await Bun.sleep(Math.min(200, Math.max(10, graceDeadline - Date.now())));
 				healthy = await probeServerHealth(installation.data, { timeoutMs: 1_000 });
 			}
 		}
 		const rechecked = inspectPidFile(lock);
-		if (rechecked.state === "dead" || rechecked.state === "missing") {
-			rmSync(lock, { force: true });
+		if (rechecked.state === "dead" || (rechecked.state === "alive" && rechecked.pid === process.pid)) {
+			removePidFileIfMatches(lock, rechecked.pid);
+		} else if (rechecked.state === "missing") {
+			// Already gone.
 		} else if (rechecked.state === "invalid") {
 			throw new Error("Invalid supervisor.pid; inspect the installation before removing it");
 		} else if (healthy) {
 			throw new Error("Kemiri's supervisor is already running");
+		} else if (isSelfUpdateInProgress(root, updateActiveWindowMs)) {
+			throw new Error("Kemiri's supervisor is already running (self-update in progress)");
 		} else {
-			// Existing supervisor is alive, but its server is dead or unresponsive after the grace window.
-			const cmd = readProcessCommand(rechecked.pid);
-			if (!looksLikeKemiriProcess(cmd, installation)) {
+			// Existing supervisor is alive, but its server is dead or unresponsive after the full startup grace window.
+			const info = readProcessInfo(rechecked.pid);
+			if (!looksLikeKemiriProcess(info, installation)) {
 				throw new Error(
-					`supervisor.pid points to live PID ${rechecked.pid}${cmd ? ` (${cmd})` : ""}, which does not look like Kemiri; inspect before removing ${lock}`,
+					`supervisor.pid points to live PID ${rechecked.pid}${info?.command ? ` (${info.command})` : ""}, which does not look like Kemiri; inspect before removing ${lock}`,
 				);
 			}
 			log(`Kemiri: supervisor (PID ${rechecked.pid}) is running but the server is not responding; replacing the wedged supervisor.`);
-			const terminated = await terminateProcess(rechecked.pid, Math.min(stopTimeoutMs, 5_000));
+			const terminated = await terminateProcess(
+				rechecked.pid,
+				Math.min(stopTimeoutMs, 5_000),
+				() => looksLikeKemiriProcess(readProcessInfo(rechecked.pid), installation),
+			);
 			if (!terminated) {
 				throw new Error(`Could not stop unresponsive supervisor (PID ${rechecked.pid}); inspect before restarting`);
 			}
-			// If a user service manager (launchd/systemd) immediately respawned a healthy supervisor, let it own the installation.
+			// If a user service manager (launchd/systemd) immediately respawned a supervisor, yield to it and NEVER touch server.pid.
 			const afterStop = inspectPidFile(lock);
 			if (afterStop.state === "alive" && afterStop.pid !== rechecked.pid) {
-				const takeoverDeadline = Date.now() + Math.max(2_000, existingSupervisorGraceMs);
-				while (Date.now() < takeoverDeadline) {
-					if (await probeServerHealth(installation.data, { timeoutMs: 1_000 })) {
-						log(`Kemiri: service manager restarted supervisor (PID ${afterStop.pid}); server is healthy.`);
-						return;
-					}
-					await Bun.sleep(200);
-				}
+				const handedOver = await yieldToActiveSupervisor(afterStop.pid, lock, installation, existingSupervisorGraceMs, updateActiveWindowMs, log);
+				if (handedOver) return;
+			} else if (afterStop.state === "invalid") {
+				throw new Error("Invalid supervisor.pid; inspect the installation before removing it");
 			}
-			// Stop any orphaned/hung server process left behind by the wedged supervisor.
-			const staleServer = inspectPidFile(serverPidPath);
-			if (staleServer.state === "alive") {
-				const serverCmd = readProcessCommand(staleServer.pid);
-				if (looksLikeKemiriProcess(serverCmd, installation)) {
-					await terminateProcess(staleServer.pid, Math.min(stopTimeoutMs, 5_000));
-				}
-			}
-			if (inspectPidFile(serverPidPath).state === "dead") rmSync(serverPidPath, { force: true });
 			const lockNow = inspectPidFile(lock);
-			if (lockNow.state === "dead" || (lockNow.state === "alive" && lockNow.pid === rechecked.pid)) {
-				rmSync(lock, { force: true });
+			if (lockNow.state === "dead" && lockNow.pid === rechecked.pid) {
+				removePidFileIfMatches(lock, rechecked.pid);
 			}
+			replacedWedgedSupervisor = true;
 		}
 	}
 
-	writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
+	// Claim supervisor.pid atomically BEFORE touching any orphaned server.pid so a concurrent service-manager respawn can never lose its server child.
+	try {
+		writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+			const raced = inspectPidFile(lock);
+			if (raced.state === "alive" && raced.pid !== process.pid) {
+				const handedOver = await yieldToActiveSupervisor(raced.pid, lock, installation, existingSupervisorGraceMs, updateActiveWindowMs, log);
+				if (handedOver) return;
+				removePidFileIfMatches(lock, raced.pid);
+				writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
+			} else {
+				throw error;
+			}
+		} else {
+			throw error;
+		}
+	}
 	const recoveryPath = join(root, "self-update-recovery.json");
 	let child: ReturnType<typeof Bun.spawn> | undefined;
 	let childDead = false;
@@ -410,6 +592,27 @@ export async function superviseInstallation(
 	const shutdown = () => { stopping = true; void stop(); };
 	process.on("SIGINT", shutdown); process.on("SIGTERM", shutdown);
 	try {
+		if (replacedWedgedSupervisor) {
+			// Now that we exclusively own supervisor.pid, stop any orphaned Kemiri server left by the wedged supervisor.
+			const staleServer = inspectPidFile(serverPidPath);
+			if (staleServer.state === "alive") {
+				const serverInfo = readProcessInfo(staleServer.pid);
+				if (!looksLikeKemiriProcess(serverInfo, installation)) {
+					throw new Error(
+						`server.pid points to live PID ${staleServer.pid}${serverInfo?.command ? ` (${serverInfo.command})` : ""}, which does not look like Kemiri; inspect before removing ${serverPidPath}`,
+					);
+				}
+				const stopped = await terminateProcess(
+					staleServer.pid,
+					Math.min(stopTimeoutMs, 5_000),
+					() => looksLikeKemiriProcess(readProcessInfo(staleServer.pid), installation),
+				);
+				if (!stopped) {
+					throw new Error(`Could not stop orphaned server (PID ${staleServer.pid}); inspect before restarting`);
+				}
+			}
+			if (inspectPidFile(serverPidPath).state === "dead") rmSync(serverPidPath, { force: true });
+		}
 		let childStarted = false;
 		// Recovery journal predates activation. Clean shutdown during switch resumes once; abrupt kill rolls back.
 		if (existsSync(recoveryPath)) {
@@ -492,7 +695,7 @@ export async function superviseInstallation(
 			}
 		}
 	} finally {
-		stopping = true; await stop(); rmSync(lock, { force: true });
+		stopping = true; await stop(); removePidFileIfMatches(lock, process.pid);
 		process.off("SIGINT", shutdown); process.off("SIGTERM", shutdown);
 	}
 }

@@ -1029,9 +1029,14 @@ supervisor detects both exited and signal-killed children (`signalCode` as well
 as `exitCode`) and periodically probes `auth.sock`, restarting a dead or
 unresponsive server with exponential backoff (1 s–30 s, resetting after a stable
 healthy run). If `kemiri start` finds a live `supervisor.pid` whose server is
-missing or unresponsive after a short grace window, it checks that the recorded
-PID is a Kemiri process, replaces the wedged supervisor (yielding if `launchd`
-or `systemd` immediately respawns a healthy one) and starts fresh; when the
+missing or unresponsive, it first checks that the recorded PID belongs to this
+installation's Kemiri runtime or launcher (never matching bare `bun` or another
+installation) and refuses immediately when a self-update is actively in
+progress; only after waiting the full startup grace window (`healthGraceMs`,
+default 30 s) does it replace a wedged supervisor. After stopping a wedged
+supervisor, it claims `supervisor.pid` atomically before touching any orphaned
+`server.pid`, and yields without touching `server.pid` if `launchd` or `systemd`
+respawns a new supervisor (whether already healthy or still starting); when the
 existing server is healthy it still refuses as already running. `kemiri status`
 distinguishes a live supervisor whose server is gone or unresponsive from a
 stopped installation. systemd and launchd keep supervising the
@@ -1047,11 +1052,20 @@ or a second consecutive interruption restores the previous release as `rolled_ba
 If shutdown arrives after a genuine candidate failure during rollback, the supervisor
 finishes without starting a server and publishes `rolled_back` rather than `failed`.
 
-On `SIGINT` or `SIGTERM`, the server closes its HTTP/WebSocket listener and
-active client connections first so it stops answering immediately, then gives
-in-flight shutdown cleanup a bounded deadline (`KEMIRI_SHUTDOWN_TIMEOUT_MS`,
-default 10 s), force-kills any remaining official-agent process trees before
-returning, releases `auth.sock` and exits regardless if cleanup hangs.
+On `SIGINT` or `SIGTERM`, the server closes its HTTP/WebSocket listener,
+active client connections, and all periodic timers synchronously first so it
+stops answering and stops starting new work immediately. Independent teardown
+phases (`AgentApps`, notifications flush, release updates, terminals, folder
+search, background sweeps and board maintenance) run concurrently rather than
+serially so no single slow phase can starve later phases. Dependent chains
+(`memoryMaintenance` → `memory.close`, `manager.closeAll` → `officialAgents`
+and `mcp`, and `manager.closeAll` + `requestLogBackfill` → `requestLog.close`)
+bound their predecessors inside the shared deadline
+(`KEMIRI_SHUTDOWN_TIMEOUT_MS`, default 10 s) so resource-releasing steps always
+run; if any phase still exceeds the deadline, forced teardown kills remaining
+official-agent, MCP stdio, and terminal child processes, terminates active
+board-storage worker threads, closes app forwarders and SQLite handles
+(`memory`, `requestLog`, `auth`), releases `auth.sock`, and exits non-zero.
 Clients reconnect normally and read the persisted outcome. Code rollback cannot
 undo data migrations; release authors must retain backward-compatible storage.
 

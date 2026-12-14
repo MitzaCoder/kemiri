@@ -1426,10 +1426,10 @@ export class ProjectManager {
 		this.#attentionTimers.clear();
 		const entries = [...this.#runtimes.values()];
 		this.#runtimes.clear();
-		for (const entry of entries) {
+		await Promise.allSettled(entries.map(async (entry) => {
 			if (entry.opening !== undefined) await entry.opening.catch(() => undefined);
 			const runtime = entry.runtime;
-			if (runtime === undefined) continue;
+			if (runtime === undefined) return;
 			this.#requestLog?.warming.unregister(entry.project.id, true);
 			await entry.stopExtraction?.().catch(() => undefined);
 			entry.stopStartupRecovery?.();
@@ -1438,8 +1438,8 @@ export class ProjectManager {
 			await entry.stopWorkersWatch?.().catch(() => undefined);
 			await entry.stopBoardWatch?.().catch(() => undefined);
 			await entry.stopThreads?.().catch(() => undefined);
-			await runtime.storage.stop();
-			await runtime.workers.stopWorkspaceCleanups();
+			await runtime.storage.stop().catch(() => undefined);
+			await runtime.workers.stopWorkspaceCleanups().catch(() => undefined);
 			await entry.stopTaskChanges?.().catch(() => undefined);
 			await runtime.board.stop().catch(() => undefined);
 			await runtime.activity.stop().catch(() => undefined);
@@ -1452,15 +1452,26 @@ export class ProjectManager {
 			await runtime.harness.close(BACKGROUND_CONTEXT).catch((error: unknown) => {
 				this.#log(`project ${entry.project.id}: close failed: ${errorMessage(error)}`);
 			});
-		}
-		await this.#boardStorage.close();
-		await this.browsers.sweep();
-		await this.#attentionStore.flush();
-		// A script in flight resumes with the next process's sandbox (pi-durable's codemode docs), so closing this one is
-		// not an outcome for it; this only frees the worker-thread pool.
-		await this.#codemodeSandbox.close().catch((error: unknown) => {
-			this.#log(`codemode sandbox: close failed: ${errorMessage(error)}`);
-		});
+		}));
+		await Promise.allSettled([
+			this.#boardStorage.close(),
+			this.browsers.sweep(),
+			this.#attentionStore.flush(),
+			// A script in flight resumes with the next process's sandbox (pi-durable's codemode docs), so closing this one is
+			// not an outcome for it; this only frees the worker-thread pool.
+			this.#codemodeSandbox.close().catch((error: unknown) => {
+				this.#log(`codemode sandbox: close failed: ${errorMessage(error)}`);
+			}),
+		]);
+	}
+
+	/** Force-terminate background storage workers and free the codemode sandbox if graceful close timed out. */
+	forceClose(): void {
+		this.#closing = true;
+		for (const timer of this.#attentionTimers.values()) clearTimeout(timer);
+		this.#attentionTimers.clear();
+		this.#boardStorage.forceClose();
+		void this.#codemodeSandbox.close().catch(() => undefined);
 	}
 
 	#validateModels(change: ProjectChange, before: Project): void {

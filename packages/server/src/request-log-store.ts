@@ -323,6 +323,7 @@ export type BackfillRecord = { projectId: string; doneAt: number; rows: number; 
 
 export class RequestLogStore {
 	readonly #db: Database;
+	#closed = false;
 	readonly ledger: LimitLedger;
 	readonly subscriptionTerms: SubscriptionTerms;
 	readonly #warmListeners = new Set<() => void>();
@@ -865,6 +866,8 @@ export class RequestLogStore {
         this.#db.transaction(() => { this.#insertRequest(row); this.saveWarmStretch(row.projectId, row.conversationId, summary); })();
     }
 	close(): void {
+		if (this.#closed) return;
+		this.#closed = true;
 		this.#db.close();
 	}
 }

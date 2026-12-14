@@ -671,8 +671,28 @@ export class McpService {
 		this.#bindings.clear();
 		await Promise.allSettled([...this.#clients.values()].map((client) => client.close()));
 		this.#clients.clear();
+		this.#stdio.clear();
 		await Promise.allSettled([...this.#connecting.values()]);
 		await this.oauth.close();
 		await this.#chain;
+	}
+
+	/** Synchronously SIGKILL any remaining stdio MCP child process groups on forced shutdown. */
+	killNow(): void {
+		this.#closed = true;
+		clearInterval(this.#approvalTimer);
+		clearInterval(this.#idleTimer);
+		for (const timer of this.#restartTimers.values()) clearTimeout(timer);
+		this.#restartTimers.clear();
+		this.#bindings.clear();
+		for (const transport of this.#stdio.values()) {
+			const pid = transport.pid;
+			if (pid === undefined) continue;
+			if (process.platform !== "win32") {
+				try { process.kill(-pid, "SIGKILL"); continue; } catch { /* Fall back to direct PID. */ }
+			}
+			try { process.kill(pid, "SIGKILL"); } catch { /* Already exited. */ }
+		}
+		this.#stdio.clear();
 	}
 }

@@ -120,6 +120,24 @@ import { resolveToolCallCapMs } from "./tool-caps.ts";
 
 export { DEFAULT_SHUTDOWN_TIMEOUT_MS };
 
+export type StopServerOptions = {
+	timeoutMs?: number;
+	/** Throw `ShutdownTimeoutError` after forced teardown completes when any shutdown phase exceeds the deadline. */
+	throwOnTimeout?: boolean;
+};
+
+export class ShutdownTimeoutError extends Error {
+	readonly timeoutMs: number;
+	readonly timedOutPhases: readonly string[];
+
+	constructor(timeoutMs: number, timedOutPhases: readonly string[]) {
+		super(`Shutdown timed out after ${timeoutMs}ms (unfinished: ${timedOutPhases.join(", ")})`);
+		this.name = "ShutdownTimeoutError";
+		this.timeoutMs = timeoutMs;
+		this.timedOutPhases = timedOutPhases;
+	}
+}
+
 export type StartServerOptions = {
 	/** Maximum time `stop()` waits for in-flight shutdown cleanup after closing the HTTP listener. Default 10 s. */
 	shutdownTimeoutMs?: number;
@@ -318,7 +336,7 @@ export type HarnessServer = {
 	readonly requestLog: RequestLog | undefined;
 	/** Resolves once every project's transcripts were read back into the request log. */
 	readonly requestLogBackfill: Promise<void>;
-	stop(options?: { timeoutMs?: number }): Promise<void>;
+	stop(options?: StopServerOptions): Promise<void>;
 };
 
 type SocketData = {
@@ -1471,7 +1489,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			)
 			.catch((error: unknown) => log(`request log: read-back failed: ${errorMessage(error)}`));
 	}
-	let stopPromise: Promise<void> | undefined;
+	let stopOutcomePromise: Promise<{ timedOut: boolean; timedOutPhases: string[]; timeoutMs: number }> | undefined;
 	const handle: HarnessServer = {
 		hostname,
 		port: actualPort,
@@ -1500,110 +1518,184 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		terminals,
 		requestLog,
 		requestLogBackfill,
-		stop(stopOptions?: { timeoutMs?: number }) {
-			if (stopPromise !== undefined) return stopPromise;
-			const timeoutMs = stopOptions?.timeoutMs ?? options.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
-			stopPromise = (async () => {
-				// Close the HTTP + WebSocket listener and active connections first so the server stops answering immediately.
-				for (const connection of [...connections]) connection.close();
-				connections.clear();
-				void Promise.resolve(server.stop(true)).catch(() => undefined);
+		async stop(stopOptions?: StopServerOptions): Promise<void> {
+			if (stopOutcomePromise === undefined) {
+				const timeoutMs = stopOptions?.timeoutMs ?? options.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
+				stopOutcomePromise = (async () => {
+					const startedAt = Date.now();
+					// Close the HTTP + WebSocket listener and active connections first so the server stops answering immediately.
+					for (const connection of [...connections]) connection.close();
+					connections.clear();
+					void Promise.resolve(server.stop(true)).catch(() => undefined);
 
-				let phase = "beginShutdown";
-				let finished = false;
-				const finish = () => {
-					if (finished) return;
-					finished = true;
-					try { logins.cancelAll(); } catch { /* Best-effort teardown during shutdown. */ }
-					try { officialAgents.killNow(); } catch { /* Best-effort teardown during shutdown. */ }
-					try { auth.close(); } catch { /* Best-effort teardown during shutdown. */ }
-					// Retain ownership through asynchronous shutdown writes; always release it before returning.
-					try { authControl?.stop(); } catch { /* Best-effort teardown during shutdown. */ }
-				};
+					const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
+					const shutdownDeadline = bounded ? startedAt + timeoutMs : undefined;
+					const forceReserveMs = bounded ? Math.min(500, Math.max(50, Math.floor(timeoutMs * 0.2))) : 0;
+					const releaseReserveMs = bounded ? Math.min(2_000, Math.max(100, Math.floor(timeoutMs * 0.25))) : 0;
+					const forceDeadline = bounded ? startedAt + Math.max(1, timeoutMs - forceReserveMs) : undefined;
+					const predecessorDeadline = bounded ? startedAt + Math.max(1, timeoutMs - forceReserveMs - releaseReserveMs) : undefined;
+					const remainingUntil = (deadline: number | undefined): number =>
+						deadline === undefined ? Number.POSITIVE_INFINITY : Math.max(0, deadline - Date.now());
 
-				const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
-				const shutdownDeadline = bounded ? Date.now() + timeoutMs : undefined;
-				const cleanup = (async () => {
-					officialAgents.beginShutdown(shutdownDeadline);
-					clearInterval(authTimer);
-					clearInterval(workspaceSweepTimer);
-					stopWorkspaceSweeps.abort();
-					phase = "authControl.drainSettings";
-					await authControl?.drainSettings();
-					phase = "apps.stop";
-					await apps?.stop();
-					scheduleScheduler.stop();
-					scheduleEvents.stop();
-					manager.pullRequests?.stop();
-					phase = "manager.pullReviewSubmit.stop";
-					await manager.pullReviewSubmit?.stop();
-					maintenanceClock.stop();
-					usagePause?.stopBackgroundWaits();
-					phase = "memoryMaintenance.stop";
-					await memoryMaintenance.stop().catch(() => undefined);
-					phase = "releaseUpdates.stop";
-					await releaseUpdates.stop();
-					serverStatus.stop();
-					selfUpdate.stop();
-					manager.drain.stop();
-					diskMonitor?.stop();
-					phase = "drainInvestigation.close";
-					await drainInvestigation?.close();
-					notifications.stop();
-					phase = "notifications.flush";
-					await notifications.flush().catch(() => undefined);
-					logins.cancelAll();
-					phase = "subscriptionUsage.stop";
-					await subscriptionUsage.stop().catch(() => undefined);
-					phase = "memory.close";
-					await memory.close().catch(() => undefined);
-					phase = "folderSearch.close";
-					await folderSearch.close();
-					phase = "terminals.stop";
-					await terminals?.stop().catch(() => undefined);
-					phase = "manager.closeAll";
-					await manager.closeAll();
-					phase = "workspaceSweep";
-					await workspaceSweep;
-					usagePause?.close();
-					phase = "boardMaintenance";
-					await boardMaintenance;
-					phase = "officialAgents.close";
-					await officialAgents.close();
-					phase = "mcp.close";
-					await mcp.close();
-					phase = "skills.marketplaces.close";
-					await skills.marketplaces.close();
-					if (pruneTimer !== undefined) clearInterval(pruneTimer);
-					phase = "requestLogBackfill";
-					await requestLogBackfill;
-					phase = "requestLog.close";
-					await requestLog?.close().catch(() => undefined);
-				})();
-				// Swallow late rejections if cleanup settles after a forced timeout.
-				cleanup.catch(() => undefined);
+					const timedOutSet = new Set<string>();
+					const pendingTasks = new Set<string>();
 
-				let timer: ReturnType<typeof setTimeout> | undefined;
-				try {
-					const outcome = bounded
-						? await Promise.race([
-							cleanup.then(() => "completed" as const),
-							new Promise<"timed_out">((resolve) => {
-								timer = setTimeout(() => resolve("timed_out"), timeoutMs);
-							}),
-						])
-						: (await cleanup, "completed" as const);
-					if (outcome === "timed_out") {
-						log(`Kemiri: shutdown timed out after ${timeoutMs}ms while waiting for ${phase}; finishing teardown`);
+					const runTracked = (name: string, fn: () => Promise<unknown> | undefined): Promise<void> => {
+						pendingTasks.add(name);
+						return Promise.resolve()
+							.then(fn)
+							.then(() => undefined, () => undefined)
+							.finally(() => { pendingTasks.delete(name); });
+					};
+
+					const waitUntil = async (task: Promise<unknown>, deadline: number | undefined): Promise<boolean> => {
+						if (deadline === undefined) {
+							await task;
+							return true;
+						}
+						const waitMs = remainingUntil(deadline);
+						if (waitMs <= 0) return false;
+						let timer: ReturnType<typeof setTimeout> | undefined;
+						try {
+							const result = await Promise.race([
+								task.then(() => "done" as const),
+								new Promise<"timeout">((resolve) => {
+									timer = setTimeout(() => resolve("timeout"), waitMs);
+								}),
+							]);
+							return result === "done";
+						} finally {
+							if (timer !== undefined) clearTimeout(timer);
+						}
+					};
+
+					let finished = false;
+					const finish = () => {
+						if (finished) return;
+						finished = true;
+						try { logins.cancelAll(); } catch { /* Best-effort teardown during shutdown. */ }
+						try { usagePause?.close(); } catch { /* Best-effort teardown during shutdown. */ }
+						try { terminals?.killNow(); } catch { /* Best-effort teardown during shutdown. */ }
+						try { mcp.killNow(); } catch { /* Best-effort teardown during shutdown. */ }
+						try { officialAgents.killNow(); } catch { /* Best-effort teardown during shutdown. */ }
+						try { apps?.forceClose(); } catch { /* Best-effort teardown during shutdown. */ }
+						try { memory.forceClose(); } catch { /* Best-effort teardown during shutdown. */ }
+						try { requestLog?.forceClose(); } catch { /* Best-effort teardown during shutdown. */ }
+						try { auth.close(); } catch { /* Best-effort teardown during shutdown. */ }
+						// Retain ownership through asynchronous shutdown writes; always release it before returning.
+						try { authControl?.stop(); } catch { /* Best-effort teardown during shutdown. */ }
+					};
+
+					try {
+						// Stop every periodic timer, background trigger and new-work gate synchronously before any await.
+						officialAgents.beginShutdown(predecessorDeadline);
+						clearInterval(authTimer);
+						clearInterval(workspaceSweepTimer);
+						if (pruneTimer !== undefined) clearInterval(pruneTimer);
+						stopWorkspaceSweeps.abort();
+						scheduleScheduler.stop();
+						scheduleEvents.stop();
+						manager.pullRequests?.stop();
+						maintenanceClock.stop();
+						usagePause?.stopBackgroundWaits();
+						serverStatus.stop();
+						selfUpdate.stop();
+						manager.drain.stop();
+						diskMonitor?.stop();
+						notifications.stop();
 						logins.cancelAll();
-						await officialAgents.forceKill(500);
+
+						const terminalGraceMs = bounded ? Math.min(2_000, Math.max(50, Math.floor(remainingUntil(forceDeadline) * 0.5))) : 2_000;
+
+						// Run independent drains and standalone resource closers concurrently so one slow step cannot starve others.
+						const independentTasks: Promise<void>[] = [
+							runTracked("authControl.drainSettings", () => authControl?.drainSettings()),
+							runTracked("apps.stop", () => apps?.stop()),
+							runTracked("manager.pullReviewSubmit.stop", () => manager.pullReviewSubmit?.stop()),
+							runTracked("releaseUpdates.stop", () => releaseUpdates.stop()),
+							runTracked("drainInvestigation.close", () => drainInvestigation?.close()),
+							runTracked("notifications.flush", () => notifications.flush()),
+							runTracked("subscriptionUsage.stop", () => subscriptionUsage.stop()),
+							runTracked("workspaceSweep", () => workspaceSweep),
+							runTracked("boardMaintenance", () => boardMaintenance),
+							runTracked("skills.marketplaces.close", () => skills.marketplaces.close()),
+							runTracked("folderSearch.close", () => folderSearch.close()),
+							runTracked("terminals.stop", () => terminals?.stop({ graceMs: terminalGraceMs })),
+						];
+
+						// Bound predecessors to `predecessorDeadline` so dependent resource-release phases always get time to run.
+						const managerCloseTask = runTracked("manager.closeAll", () => manager.closeAll());
+						const backfillTask = runTracked("requestLogBackfill", () => requestLogBackfill);
+						const memoryMaintenanceTask = runTracked("memoryMaintenance.stop", () => memoryMaintenance.stop());
+
+						const memoryChain = (async () => {
+							const done = await waitUntil(memoryMaintenanceTask, predecessorDeadline);
+							if (!done && pendingTasks.has("memoryMaintenance.stop")) timedOutSet.add("memoryMaintenance.stop");
+							await runTracked("memory.close", () => memory.close());
+						})();
+
+						const coreChain = (async () => {
+							const managerDone = await waitUntil(managerCloseTask, predecessorDeadline);
+							if (!managerDone && pendingTasks.has("manager.closeAll")) {
+								timedOutSet.add("manager.closeAll");
+								try { manager.forceClose(); } catch { /* Best-effort forced teardown. */ }
+							}
+							try { usagePause?.close(); } catch { /* Best-effort teardown. */ }
+							await Promise.all([
+								runTracked("officialAgents.close", () => officialAgents.close()),
+								runTracked("mcp.close", () => mcp.close()),
+							]);
+						})();
+
+						const requestLogChain = (async () => {
+							const [managerDone, backfillDone] = await Promise.all([
+								waitUntil(managerCloseTask, predecessorDeadline),
+								waitUntil(backfillTask, predecessorDeadline),
+							]);
+							if (!managerDone && pendingTasks.has("manager.closeAll")) timedOutSet.add("manager.closeAll");
+							if (!backfillDone && pendingTasks.has("requestLogBackfill")) timedOutSet.add("requestLogBackfill");
+							await runTracked("requestLog.close", () => requestLog?.close());
+						})();
+
+						const allWork = Promise.all([
+							...independentTasks,
+							memoryChain,
+							coreChain,
+							requestLogChain,
+							managerCloseTask,
+							backfillTask,
+							memoryMaintenanceTask,
+						]);
+						allWork.catch(() => undefined);
+
+						const allDone = await waitUntil(allWork, forceDeadline);
+						if (!allDone) {
+							for (const name of pendingTasks) timedOutSet.add(name);
+						}
+
+						const timedOutPhases = [...timedOutSet];
+						if (timedOutPhases.length > 0) {
+							log(`Kemiri: shutdown timed out after ${timeoutMs}ms (unfinished: ${timedOutPhases.join(", ")}); finishing forced teardown`);
+							logins.cancelAll();
+							try { terminals?.killNow(); } catch { /* Best-effort teardown. */ }
+							try { mcp.killNow(); } catch { /* Best-effort teardown. */ }
+							try { apps?.forceClose(); } catch { /* Best-effort teardown. */ }
+							try { manager.forceClose(); } catch { /* Best-effort teardown. */ }
+							try { memory.forceClose(); } catch { /* Best-effort teardown. */ }
+							try { requestLog?.forceClose(); } catch { /* Best-effort teardown. */ }
+							const forceBudgetMs = bounded ? Math.max(50, remainingUntil(shutdownDeadline)) : 500;
+							await officialAgents.forceKill(forceBudgetMs);
+						}
+						return { timedOut: timedOutPhases.length > 0, timedOutPhases, timeoutMs };
+					} finally {
+						finish();
 					}
-				} finally {
-					if (timer !== undefined) clearTimeout(timer);
-					finish();
-				}
-			})();
-			return stopPromise;
+				})();
+			}
+			const outcome = await stopOutcomePromise;
+			if (stopOptions?.throwOnTimeout && outcome.timedOut) {
+				throw new ShutdownTimeoutError(outcome.timeoutMs, outcome.timedOutPhases);
+			}
 		},
 	};
 	return handle;
