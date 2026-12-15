@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.BackendSession
 import io.github.mitzacoder.kemiri.data.HarnessFeature
 import io.github.mitzacoder.kemiri.data.HarnessRepository
+import io.github.mitzacoder.kemiri.features.settings.*
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.ServerStatus
@@ -137,22 +138,22 @@ fun DeployBanner(repository: HarnessRepository, backend: BackendSession, modifie
     }
 }
 
-/** The entire strip opens Storage when cleanup is available. Only a healthy status can clear it. */
+/** The entire strip opens Storage when available. Only a healthy status can clear it. */
 @Composable
 private fun DiskWarningStrip(backend: BackendSession, openStorage: (() -> Unit)?) {
     val status by backend.serverStatus.status.collectAsStateWithLifecycle()
     val label = diskStripLabel(status) ?: return
     val colors = Jarvis.colors
-    val cleanupAction = if (openStorage != null) Modifier.clickable(role = Role.Button, onClickLabel = "Open storage cleanup", onClick = openStorage) else Modifier
+    val storageAction = if (openStorage != null) Modifier.clickable(role = Role.Button, onClickLabel = "Open storage", onClick = openStorage) else Modifier
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = colors.warning.copy(alpha = .10f),
         border = BorderStroke(1.dp, colors.warning.copy(alpha = .35f))) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 38.dp).then(cleanupAction)
+        Row(Modifier.fillMaxWidth().heightIn(min = 38.dp).then(storageAction)
             .semantics { diskWarning(status)?.let { contentDescription = it } }.padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             LucideGlyph(Lucide.CircleAlert, size = 16.dp, tint = colors.warning)
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.fg,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (openStorage != null) Text("Clean up", style = MaterialTheme.typography.labelMedium, color = colors.link,
+            if (openStorage != null) Text("View storage", style = MaterialTheme.typography.labelMedium, color = colors.link,
                 fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
@@ -168,12 +169,16 @@ fun ChatServerBanners(context: ProjectScreenContext, modifier: Modifier = Modifi
     val connection by backend.client.state.collectAsStateWithLifecycle()
     val hasStatus = connection.supports(SERVER_STATUS_FEATURE)
     if (hasStatus) LaunchedEffect(backend) { while (true) { delay(SERVER_STATUS_REFRESH_MS); backend.serverStatus.refresh() } }
-    val openStorage = if (connection.supports(HarnessFeature.STORAGE)) { { context.navigate(Destination.ProjectSettings(context.route, io.github.mitzacoder.kemiri.features.settings.ProjectSection.Advanced, advancedGroup = io.github.mitzacoder.kemiri.features.settings.AdvancedGroup.Storage)) } } else null
+    val storage = when {
+        connection.supports(HarnessFeature.STORAGE_SUMMARY) -> Destination.Settings(computerPage(backend.config.key, ComputerSection.Storage))
+        connection.supports(HarnessFeature.STORAGE) -> Destination.ProjectSettings(context.route, ProjectSection.Advanced, advancedGroup = AdvancedGroup.Storage)
+        else -> null
+    }
     Column(modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         io.github.mitzacoder.kemiri.features.usage.UsagePauseBanners(context)
         if (hasStatus) {
             DeployBanner(context.repository, backend)
-            DiskWarningStrip(backend, openStorage)
+            DiskWarningStrip(backend, storage?.let { { context.navigate(it) } })
         }
     }
 }

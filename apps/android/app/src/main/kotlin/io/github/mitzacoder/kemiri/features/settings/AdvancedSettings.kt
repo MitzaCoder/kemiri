@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import androidx.compose.runtime.*
+import io.github.mitzacoder.kemiri.data.HarnessFeature
 import io.github.mitzacoder.kemiri.data.ProjectSetting
 import io.github.mitzacoder.kemiri.data.configureProject
 import io.github.mitzacoder.kemiri.protocol.ProjectSummary
@@ -65,9 +66,14 @@ internal fun AdvancedSection(context: ProjectScreenContext, project: ProjectSumm
                 else -> SettingsGroup(title = "Tickets and pull requests") { GroupNote("This computer does not offer this settings group.") }
             }
         }
-        if (support.supports("storage") || focus == AdvancedGroup.Storage) AdvancedAnchor(focus == AdvancedGroup.Storage) {
-            if (support.supports("storage")) StorageGroups(backend, project.id)
-            else SettingsGroup(title = "Storage") { GroupNote("This computer does not offer this settings group.") }
+        val summary = support.supports(HarnessFeature.STORAGE_SUMMARY)
+        val cleanup = support.supports(HarnessFeature.STORAGE)
+        if (summary || cleanup || focus == AdvancedGroup.Storage) AdvancedAnchor(focus == AdvancedGroup.Storage) {
+            when {
+                summary -> StorageView(backend, project.id, context.navigate)
+                cleanup -> StorageGroups(backend, project.id)
+                else -> SettingsGroup(title = "Storage") { GroupNote("This computer does not offer this settings group.") }
+            }
         }
     }
 }

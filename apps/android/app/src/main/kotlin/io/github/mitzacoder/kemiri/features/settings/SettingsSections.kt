@@ -29,6 +29,7 @@ enum class GeneralSection(override val id: String, override val label: String, o
 enum class ComputerSection(override val id: String, override val label: String, override val hint: String, override val icon: SettingsIcon, override val term: String? = null) : SettingsSectionInfo {
     Overview("overview", "Overview", "Status and software updates", SettingsIcon.Server),
     Accounts("accounts", "AI accounts", "Sign in to AI providers or add API keys", SettingsIcon.KeyRound, "Accounts and API keys"),
+    Storage("storage", "Storage", "Disk use by kind and project", SettingsIcon.HardDrive),
     You("you", "You and memory", "Your name and automatic memory cleanup", SettingsIcon.Users),
     Mcp("mcp", "Connected apps", "Outside tools agents can use", SettingsIcon.Server, "MCP servers"),
     Devices("devices", "Devices", "Signed-in devices and pairing", SettingsIcon.Users),
@@ -51,7 +52,7 @@ enum class ProjectSection(override val id: String, override val label: String, o
     // Saved back stacks write "Delivery" and can still read the old standalone "Cache" section.
     @SerialName("Delivery")
     @JsonNames("Cache")
-    Advanced("advanced", "Advanced", "Page privacy, conversation cache, proof of screen changes, report checks, live lines, code delivery", SettingsIcon.Settings),
+    Advanced("advanced", "Advanced", "Page privacy, conversation cache, proof of screen changes, report checks, live lines, code delivery, tickets and storage", SettingsIcon.Settings),
 }
 
 fun generalSectionFor(id: String?): GeneralSection? = GeneralSection.entries.firstOrNull { it.id == id }

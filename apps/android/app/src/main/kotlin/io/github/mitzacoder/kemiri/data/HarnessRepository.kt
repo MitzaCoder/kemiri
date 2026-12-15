@@ -47,6 +47,15 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
     }
     private val mutableProjects = MutableStateFlow<List<ProjectSummary>>(emptyList())
     val projects = mutableProjects.asStateFlow()
+    // Only the storage views subscribe. Keep their saved snapshot between visits, including pushes.
+    private val mutableStorage = MutableStateFlow<StorageSummary?>(null)
+    internal val storageSummary = mutableStorage.asStateFlow()
+    internal suspend fun readStorageSummary() {
+        val prior = mutableStorage.value
+        val saved = client.request(StorageSummaryRequest()).summary
+        // A push while waiting already replaced the snapshot.
+        mutableStorage.compareAndSet(prior, saved)
+    }
     private val mutablePullRequests = MutableStateFlow<PullRequestCatalogue?>(null)
     val pullRequests = mutablePullRequests.asStateFlow()
     suspend fun setPullRequestLater(request: PullRequestsLaterRequest): PullRequestsLaterResponse {
@@ -99,6 +108,7 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
                 if (event is SkillsProjectChangedEvent && client.state.value.supports("project-skills")) {
                     skills[event.projectId]?.refresh()
                 }
+                if (event is StorageSummaryEvent) mutableStorage.value = event.summary
                 if (event is PullRequestsChangedEvent) mutablePullRequests.value = event.catalogue
                 if (event is UserSettingsChangedEvent) applyUserSettings(event.settings)
                 if (event is ProjectStateEvent) {

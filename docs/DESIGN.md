@@ -6981,10 +6981,13 @@ request and cleanup are separate. Workspace IDs match that request, but **finish
   or resumed work. It retains multiply linked file identities so shared blocks in walked trees count once, even when
   the first workspace to receive the charge disappears. The compressed cache is not part of the wire summary.
 
-**Web view.** This computer → Storage and the project Advanced → Storage group share `StorageView`. The web
-client retains the last summary per connection, reads on visit and reconnect, and applies pushed replacements.
+**Web and Android.** This computer → Storage and the project Advanced → Storage group share a `StorageView`
+on each platform. Both clients retain the last summary per connection, read on visit and reconnect, and apply
+pushed replacements. On Android `BackendSession` shares the snapshot across settings screens. The view requests
+it again when the socket generation changes, even if the disconnected state was too brief to observe.
 The hero shows binary units, measurement age, the split by kind and a thinner whole-disk gauge when comparable.
-By project separates shared costs. Project links go to `advanced#storage`, where workspaces start expanded.
+By project separates shared costs. Project links go to `advanced#storage` (`AdvancedGroup.Storage` on Android),
+where workspaces start expanded.
 Workspaces start with five rows, then show up to 50 more at a time. Categories with no detail are plain rows.
 The background pass joins the sweep's optional `cleanupCheckedAt` and `keepReason` by project and workspace ID.
 A running worker or an update after the sweep suppresses stale reasons. No missing reason, finish state or ignored
@@ -9032,7 +9035,7 @@ The shared section order and route names (a quiet technical term follows the pla
 | This device | About (Android: About and licences) | `about` | Kemiri versions; licences on Android |
 | This computer | Overview | `overview` | Connection, release, disk, deploy and software updates |
 | This computer | AI accounts (Accounts and API keys) | `accounts` | Sign-in, API keys and monthly plan prices |
-| This computer | Storage | `storage` | Cached disk use by kind and project (`storage-summary`, web) |
+| This computer | Storage | `storage` | Cached disk use by kind and project (`storage-summary`) |
 | This computer | You and memory | `you` | Your name and automatic memory cleanup |
 | This computer | Connected apps (MCP servers) | `mcp` | Outside tools and their computer-wide policies |
 | This computer | Devices | `devices` | Signed-in devices, add a device and pending pairings |
@@ -9172,7 +9175,7 @@ Every section has a URL; the last segment is the section name, which Android reu
 - A schedule notification links to `.../settings#schedule-<id>` (Android's route parser knows only `.../settings`);
   the project settings index sends that address on to Scheduled tasks with the fragment, and the list scrolls to the
   schedule.
-- Links go to the section they mean: the web disk banner to computer Storage (`.../settings/advanced#storage` without `storage-summary`), the missing main chat model banner to
+- Links go to the section they mean: the low-disk banner on web and Android to computer Storage (project Advanced → Storage without `storage-summary`), the missing main chat model banner to
   `.../settings/coordinator`, the Usage modal's sign-in link to `/settings/backends/<id>/accounts`.
 
 - The project's Connected apps link pushes the computer's Connected apps in the same visit, so Back returns.

@@ -17,6 +17,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProtocolRegressionTest {
+    @Test fun storageReadsOnlyTheSavedSummaryAndDoesNotOverwriteAPushWhileWaiting() = runBlocking {
+        Stub(timeoutMs = 5_000, features = listOf("storage", "storage-summary"), onRequest = { _, socket, request ->
+            if (request.type == "projects.list") reply(socket, request, """{"projects":[]}""")
+        }).use { stub ->
+            BackendSession(stub.client.backend, stub.client).use { backend ->
+                withTimeout(3_000) { backend.projectsLoaded.first { it } }
+                assertFalse(stub.requests.any { it.second.type == "storage.summary" })
+                val pending = async { backend.readStorageSummary() }
+                val request = stub.awaitRequest("storage.summary")
+                val socket = stub.sockets.single()
+                val totals = StorageTotals(20, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+                val saved = StorageSummary("2026-01-01T00:00:00Z", false, null, null, totals, emptyList())
+                socket.send(wireJson.encodeToString(StorageSummaryEvent.serializer(), StorageSummaryEvent(summary = saved)))
+                withTimeout(3_000) { backend.storageSummary.first { it == saved } }
+                reply(socket, request, """{"summary":null}""")
+                pending.await()
+                assertEquals(saved, backend.storageSummary.value)
+                assertFalse(stub.requests.any { it.second.type.startsWith("projects.storage") })
+            }
+        }
+    }
+
     @Test fun unansweredHelloTimesOutAndReconnectsHelloFirst() = runBlocking {
         Stub(answerHello = { it != 1 }).use { stub ->
             stub.client.connect()

@@ -133,7 +133,7 @@ class NotificationsTest {
         assertEquals(listOf(main, Destination.ProjectSettings(main)), open("https://${io.github.mitzacoder.kemiri.features.notifications.APP_LINK_HOST}/b/harness-pc/projects/proj-1/settings"))
         assertEquals(listOf(main, Destination.ProjectSettings(main, ProjectSection.Coordinator)), open("https://${io.github.mitzacoder.kemiri.features.notifications.APP_LINK_HOST}/b/harness-pc/projects/proj-1/settings/coordinator"))
         for ((route, group) in mapOf("cache" to AdvancedGroup.ConversationCache, "delivery" to AdvancedGroup.CodeDelivery,
-            "tickets" to AdvancedGroup.Tickets, "storage" to AdvancedGroup.Storage, "advanced" to null)) {
+            "tickets" to AdvancedGroup.Tickets, "storage" to AdvancedGroup.Storage, "advanced#storage" to AdvancedGroup.Storage, "advanced" to null)) {
             val destinations = open("https://${APP_LINK_HOST}/b/harness-pc/projects/proj-1/settings/$route")
             assertEquals(listOf(main, Destination.ProjectSettings(main, ProjectSection.Advanced, advancedGroup = group)), destinations)
             assertEquals(main, settingsLinkStack(destinations.last()).back().current)

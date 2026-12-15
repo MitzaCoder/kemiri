@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
  * own checkout is never touched. Shown only with the `storage` feature (web `StorageSection.svelte`).
  */
 @Composable
-internal fun StorageGroups(backend: BackendSession, projectId: String) {
+internal fun StorageGroups(backend: BackendSession, projectId: String, review: Boolean = false) {
     val client = backend.client
     val connection by client.state.collectAsStateWithLifecycle()
     val ready = connection.status == ConnectionStatus.Ready
@@ -56,12 +56,12 @@ internal fun StorageGroups(backend: BackendSession, projectId: String) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         error?.let { ToneBanner(BannerTone.Error) { Text(it, style = MaterialTheme.typography.bodySmall) } }
         notice?.let { ToneBanner(if (it.warning) BannerTone.Warning else null) { Text(it.text, style = MaterialTheme.typography.bodySmall) } }
-        SettingsGroup(title = "Storage", description = "Finished workspaces and disk use.") {
+        SettingsGroup(title = if (review) "Workspace cleanup" else "Storage", description = "Live safety check for finished workspaces.") {
             SettingsRow(
                 storage?.let { storageSize(it.totalBytes) } ?: if (loading) "Measuring…" else "Not measured",
                 hint = storage?.let { "in ${if (items.size == 1) "1 workspace" else "${items.size} workspaces"} · measured ${relativeTime(it.measuredAt, rememberNow())}" },
                 control = RowControl.Auto,
-                learn = { Text("Worker workspaces and background-thread checkouts live in the backend's data folder and can grow large. Finished ones are safe to remove; the project's own checkout is never touched.") },
+                learn = { Text("Worker workspaces and background-thread checkouts live in the backend's data folder and can grow large. Only workspaces that pass the live safety check can be removed; the project's own checkout is never touched.") },
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     OutlinedButton(onClick = { cleanError = null; confirm = true to null }, enabled = ready && summary.count > 0 && !cleaning, modifier = Modifier.heightIn(min = 44.dp)) {

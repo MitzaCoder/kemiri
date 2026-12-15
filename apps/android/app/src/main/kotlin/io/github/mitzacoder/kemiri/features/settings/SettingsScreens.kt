@@ -37,10 +37,11 @@ internal fun GeneralSettingsScreen(
     val chips = generalChips(counts.first, notifications.enabled, counts.second)
     val backend = sessions.firstOrNull { it.config.key == page.backendKey }
     val computer = page.backendKey != null
+    val hasStorage = backend?.client?.state?.collectAsStateWithLifecycle()?.value?.supports(HarnessFeature.STORAGE_SUMMARY) == true
     val parent = generalParent(page)
     val activeId = page.unavailableSection ?: if (computer) page.activeComputerSection?.id else page.section?.id
     SettingsShell(
-        if (computer) ComputerSection.entries.map { SettingsNavItem(it) } else GeneralSection.entries.map { SettingsNavItem(it, chips[it]) },
+        if (computer) ComputerSection.entries.filter { it != ComputerSection.Storage || hasStorage }.map { SettingsNavItem(it) } else GeneralSection.entries.map { SettingsNavItem(it, chips[it]) },
         activeId, if (computer) "This computer sections" else "This device sections",
         parent?.let { if (it.backendKey != null) "This computer" else it.section?.label ?: "This device" },
         parent?.let { { navigator.up(Destination.Settings(it)) } },
@@ -65,6 +66,9 @@ internal fun GeneralSettingsScreen(
             else key(backend.config.key) {
                 when (computerSectionFor(active)) {
                     ComputerSection.Accounts -> AccountsPage(backend)
+                    ComputerSection.Storage -> SettingsSectionPage(ComputerSection.Storage) {
+                        StorageView(backend, navigate = navigator.open)
+                    }
                     ComputerSection.Devices -> DevicesPage(repository, backend)
                     ComputerSection.Mcp -> McpServersPage(backend, navigate, navigator, scopes.visitProject, scopes.projectMcpParent)
                     ComputerSection.You -> ComputerYouAndMemory(backend)
