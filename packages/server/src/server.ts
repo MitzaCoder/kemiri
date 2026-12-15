@@ -115,6 +115,7 @@ import { FcmSender, loadFcmServiceAccount, resolveFcmKeyFile } from "./fcm.ts";
 import { resolvePushRelayEndpoint, validatePushRelayEndpoint } from "./push-relay/settings.ts";
 import { PushRelayStore } from "./push-relay/store.ts";
 import { PushRelayTransport } from "./push-relay/transport.ts";
+import { releaseDirectory, StorageMonitor } from "./storage-summary.ts";
 import { DiskMonitor, type DiskReader, type DiskThreshold, diskLowNotification } from "./disks.ts";
 import { CommandMeter, type CommandMeterOptions } from "./command-meter.ts";
 import { CommandMemoryAlerts } from "./command-memory-alerts.ts";
@@ -334,6 +335,7 @@ export type HarnessServer = {
 	readonly maintenanceClock: MemoryMaintenanceClock;
 	/** The release, deploy outcome and busy state this server reports. */
 	readonly serverStatus: ServerStatusService;
+	readonly storageMonitor: StorageMonitor;
 	readonly releaseUpdates: ReleaseUpdates;
 	/** The user's devices and the pushes to them. */
 	readonly notifications: Notifier;
@@ -1095,6 +1097,18 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		log,
 	});
 	await diskMonitor.start(options.disks?.intervalMs);
+	const storageMonitor = new StorageMonitor({
+		dataDir, log,
+		inputs: async () => ({
+			workspaces: await manager.workspaceStates(),
+			disk: diskMonitor?.disks.find(disk => disk.path === dataDir),
+			releases: serverStatus.release ? await releaseDirectory(serverStatus.releaseRoot) : undefined,
+			requestLog: options.requestLog ? options.requestLog.file : undefined,
+		}),
+		onChange: summary => {
+			for (const connection of connections) connection.notifyStorageSummary(summary);
+		},
+	});
 	// The deploy status the file holds now: an attempt that failed or rolled back before this process started is news
 	// after a restart too, and the persisted marker keeps it to once per attempt.
 	void notifications.deployProblem(serverStatus.deploy);
@@ -1123,6 +1137,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		notifications,
 		features,
 		serverStatus: () => serverStatus.status(),
+		storageSummary: () => storageMonitor.summary,
 		releaseUpdates,
 		selfUpdate,
 		updateHolding: () => selfUpdate.holding,
@@ -1512,6 +1527,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
  sweepWorkspaces();
  const workspaceSweepTimer = setInterval(sweepWorkspaces, 60 * 60_000);
  workspaceSweepTimer.unref?.();
+	if (features.includes("storage-summary")) await storageMonitor.start();
 
 	// Event schedules listen from here: GitHub is read at once if one is enabled, and every two minutes while one is.
 	scheduleEvents.start();
@@ -1564,6 +1580,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		memoryMaintenance,
 		maintenanceClock,
 		serverStatus,
+		storageMonitor,
 		releaseUpdates,
 		notifications,
 		commandMeter,
@@ -1667,6 +1684,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 						// Run independent drains and standalone resource closers concurrently so one slow step cannot starve others.
 						const independentTasks: Promise<void>[] = [
 							runTracked("authControl.drainSettings", () => authControl?.drainSettings()),
+							runTracked("storageMonitor.stop", () => storageMonitor.stop()),
 							runTracked("apps.stop", () => apps?.stop()),
 							runTracked("manager.pullReviewSubmit.stop", () => manager.pullReviewSubmit?.stop()),
 							runTracked("releaseUpdates.stop", () => releaseUpdates.stop()),

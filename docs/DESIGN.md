@@ -6950,6 +6950,37 @@ refuses or caps a command.
   applies to the next command started; changing the alert setting applies to the next qualifying episode. The
   `KEMIRI_COMMAND_PRIORITY` environment switch remains as a backend-wide off switch.
 
+### Computer storage summary
+
+`storage-summary` advertises a separate, read-only path. `storage.summary` returns the last `StorageSummary` from
+memory (null until the first pass) and subscribes that connection to full `storage.summary.changed` replacements.
+Read again after reconnect. The TypeScript client offers `readStorageSummary` and `onStorageSummaryChanged`.
+Opening this view never schedules work, opens projects or runs the landing proof. The older `projects.storage`
+request and cleanup are separate. Workspace IDs match that request, but **finished is not proof of landing**.
+
+- The backend loads `storage-summary.json` at startup. After 30 seconds, then every 15 minutes, `StorageMonitor`
+  passes the data disk's latest free/total sample and workspace labels and states from already-open runtimes to a
+  separate Bun process. No new SQLite connections. The child runs at nice 19, with Linux `ionice -c 3` where
+  available or macOS `taskpolicy -b`. It measures one directory tree at a time without following symlinks.
+  A 30-second budget per walk lets later rows proceed. A five-minute deadline or shutdown kills the process group,
+  including Git. Passes never overlap. A failed pass leaves the prior snapshot, and missing measurements mark a
+  partial summary. The server publishes only after an atomic private save.
+- `totals` covers all projects plus shared storage. Per-project totals cover worker and thread checkouts, session
+  stores and sidecars, upgrade copies, indexed artifacts including retained versions (largest 50 per project),
+  attachments including drafts, attributable editable artifact copies and other files. Shared costs include current
+  and legacy request logs, agent tools and private profiles, registered worker browser temp folders and the running
+  backend's sibling releases when the deployment layout is known. Arbitrary temp files, shared developer caches and
+  manual backups outside the data directory are not attributed. Sizes are estimates: allocated file blocks except
+  artifact payloads, whose byte sizes come from the index. Free space refers to the data disk, not any other mount.
+- `ignoredDirectoryBytes` is **inside** `workspaceBytes`. Git `check-ignore --no-index` evaluates directory names
+  against the workspace's rules, not a list of known build tools. Single ignored files do not qualify. Null on a
+  workspace means unknown; totals include only known matches. These estimates never authorize deletion.
+- Workspace rows have their own measurement times. Active and temporary trees refresh after six hours. An inactive
+  worker with a closed task (or a released taskless worker) gets a final measurement, as does a finished thread.
+  `storage-trees.zst` privately caches sizes by path, directory identity and finish timestamp until removal, replacement
+  or resumed work. It retains multiply linked file identities so shared blocks in walked trees count once, even when
+  the first workspace to receive the charge disappears. The compressed cache is not part of the wire summary.
+
 ## Scheduled tasks
 
 Status: protocol, app (`packages/client`, `apps/web`) and backend (`packages/server`) done; event triggers are built

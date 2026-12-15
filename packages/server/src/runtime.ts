@@ -115,7 +115,8 @@ import {
 	compactionFailureNotification,
 	replyNotification,
 } from "./notifications.ts";
-import { ProjectStorage } from "./storage.ts";
+import type { WorkspaceState } from "./storage-measure.ts";
+import { ProjectStorage, workerCleanupReason } from "./storage.ts";
 import { DEFAULT_WORK_QUIET_MS, WorkFinishedWatch, resolveWorkFinishedMs } from "./work-finished.ts";
 import { StartupRecovery, type StartupRecoveryConfig } from "./startup-recovery.ts";
 import { OutsideModelApprovals } from "./outside-model-approvals.ts";
@@ -819,6 +820,29 @@ export class ProjectManager {
 	async stopThread(projectId: string, threadId: string): Promise<ThreadSummary> {
 		const { runtime } = await this.open(projectId);
 		return runtime.threads.stopThread(threadId);
+	}
+
+	/** Existing runtime snapshots only. No project opens or landing checks for disk measurement. */
+	async workspaceStates(): Promise<Record<string, WorkspaceState>> {
+		const states: Record<string, WorkspaceState> = {};
+		for (const { runtime, state } of this.#runtimes.values()) {
+			if (state !== "open" || !runtime) continue;
+			const board = await runtime.harness.snapshot(BoardDoc, runtime.conversation.id, BACKGROUND_CONTEXT);
+			const threads = Object.values((await runtime.threads.state()).threads);
+			for (const thread of threads) {
+				states[thread.checkout] = { label: thread.title, updatedAt: thread.updatedAt,
+					state: thread.status === "running" ? "running" : thread.archived || thread.status === "done" || thread.status === "stopped" ? "finished" : "idle" };
+			}
+			for (const owner of [runtime.workers.mainId, ...threads.map(thread => thread.conversationId)]) {
+				const { workers } = await runtime.workers.state(BACKGROUND_CONTEXT, owner);
+				for (const worker of Object.values(workers)) {
+					if (!worker.workspacePath) continue;
+					states[worker.workspacePath] = { label: worker.title, updatedAt: worker.updatedAt,
+						state: worker.status === "running" ? "running" : workerCleanupReason(worker, board?.tasks ?? []) ? "idle" : "finished" };
+				}
+			}
+		}
+		return states;
 	}
 
 	async storage(projectId: string): Promise<{ totalBytes: number; items: StorageItem[]; measuredAt: string }> {

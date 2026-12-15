@@ -1997,6 +1997,80 @@ data class ContextFile(
 )
 
 @Serializable
+data class StorageTotals(
+    val `totalBytes`: Long,
+    val `workspaceBytes`: Long,
+    val `ignoredDirectoryBytes`: Long,
+    val `conversationBytes`: Long,
+    val `upgradeCopyBytes`: Long,
+    val `artifactBytes`: Long,
+    val `attachmentBytes`: Long,
+    val `requestLogBytes`: Long,
+    val `agentToolBytes`: Long,
+    val `releaseBytes`: Long,
+    val `temporaryBytes`: Long,
+    val `otherBytes`: Long
+)
+
+@Serializable
+data class WorkspaceUsage(
+    val `id`: String,
+    val `label`: String,
+    val `state`: String,
+    val `updatedAt`: String,
+    val `measuredAt`: String,
+    val `bytes`: Long,
+    val `ignoredDirectoryBytes`: Long?
+)
+
+@Serializable
+data class StorageEntry(
+    val `id`: String,
+    val `label`: String,
+    val `bytes`: Long
+)
+
+@Serializable
+data class ProjectStorageUsage(
+    val `projectId`: String,
+    val `name`: String,
+    val `totals`: StorageTotals,
+    val `partial`: Boolean,
+    val `workspaces`: List<WorkspaceUsage>,
+    val `largestArtifacts`: List<StorageEntry>,
+    val `upgradeCopies`: List<StorageEntry>
+)
+
+@Serializable
+data class StorageSummary(
+    val `measuredAt`: String,
+    val `partial`: Boolean,
+    val `diskFreeBytes`: Long?,
+    val `diskTotalBytes`: Long?,
+    val `totals`: StorageTotals,
+    val `projects`: List<ProjectStorageUsage>
+)
+
+@Serializable
+data class StorageSummaryRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "storage.summary",
+    val `id`: String = java.util.UUID.randomUUID().toString()
+)
+
+@Serializable
+data class StorageSummaryResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "storage.summary",
+    val `id`: String,
+    val `summary`: StorageSummary?
+)
+
+@Serializable
+data class StorageSummaryEvent(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "storage.summary.changed",
+    val `summary`: StorageSummary
+) : ProtocolEvent
+
+@Serializable
 data class StorageItem(
     val `id`: String,
     val `kind`: String,
@@ -7131,6 +7205,7 @@ fun decodeProtocolEvent(raw: JsonObject, json: Json): ProtocolEvent = when(raw["
     "conversation.view" -> json.decodeFromJsonElement(ConversationViewEvent.serializer(), raw)
     "conversation.watchEnded" -> json.decodeFromJsonElement(ConversationWatchEndedEvent.serializer(), raw)
     "workers.state" -> json.decodeFromJsonElement(WorkersStateEvent.serializer(), raw)
+    "storage.summary.changed" -> json.decodeFromJsonElement(StorageSummaryEvent.serializer(), raw)
     "apps.changed" -> json.decodeFromJsonElement(AppsChangedEvent.serializer(), raw)
     "apps.settings.changed" -> json.decodeFromJsonElement(AppsSettingsChangedEvent.serializer(), raw)
     "artifacts.changed" -> json.decodeFromJsonElement(ArtifactsChangedEvent.serializer(), raw)

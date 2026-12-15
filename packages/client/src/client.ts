@@ -136,6 +136,8 @@ import type {
 	ServerStatusResponse,
 	ProjectsStorageCleanResponse,
 	ProjectsStorageResponse,
+	StorageSummary,
+	StorageSummaryResponse,
 	SubscriptionUsage,
 	SubscriptionsUsageResponse,
 	UsageTaskResponse,
@@ -361,6 +363,7 @@ export class HarnessClient {
 	readonly #answersChangedListeners = new Set<(event: import("@kemiri/protocol").AnswersChangedEvent) => void>();
 	readonly #notificationAlertListeners = new Set<(event: NotificationsAlertEvent) => void>();
 	readonly #notificationResolvedListeners = new Set<(event: NotificationsResolvedEvent) => void>();
+	readonly #storageListeners = new Set<(summary: StorageSummary) => void>();
 	readonly #serverStatusListeners = new Set<(status: ServerStatus) => void>();
 	readonly #memoryListeners = new Set<(event: MemoryChangedEvent) => void>();
 	readonly #scheduleListeners = new Set<(state: SchedulesSnapshot & { projectId: string }) => void>();
@@ -1499,6 +1502,16 @@ export class HarnessClient {
 		return response.context;
 	}
 
+	/** Subscribe on this connection and return the cached summary, or null during the first pass. */
+	async readStorageSummary(): Promise<StorageSummary | null> {
+		return (await this.#call<StorageSummaryResponse>({ type: "storage.summary" })).summary;
+	}
+
+	onStorageSummaryChanged(listener: (summary: StorageSummary) => void): () => void {
+		this.#storageListeners.add(listener);
+		return () => this.#storageListeners.delete(listener);
+	}
+
 	/**
 	 * This server's own status: the release it runs, how its last deploy went, and what a restart would interrupt right
 	 * now. Follow the pushed changes with `onServerStatusChanged`; after a reconnect ask again, because a deploy restarts
@@ -2351,6 +2364,12 @@ export class HarnessClient {
 			case "notifications.resolved": {
 				for (const listener of this.#notificationResolvedListeners) { try { listener(message); } catch { /* Isolate listeners. */ } }
 				break;
+			}
+			case "storage.summary.changed": {
+				for (const listener of this.#storageListeners) {
+					try { listener(message.summary); } catch { /* Isolate listeners. */ }
+				}
+				return;
 			}
 			case "server.status.changed": {
 				for (const listener of this.#serverStatusListeners) {

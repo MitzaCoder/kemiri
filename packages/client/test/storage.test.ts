@@ -51,7 +51,7 @@ function clientFor(answer: (message: StubMessage) => unknown): { client: Harness
 				id: message.id,
 				protocolVersion: 1,
 				server: { name: "stub", version: "0" },
-				features: ["projects", "storage"],
+				features: ["projects", "storage", "storage-summary"],
 			};
 		}
 		return answer(message);
@@ -101,6 +101,26 @@ function status(disks: DiskStatus[] | undefined): ServerStatus {
 		...(disks === undefined ? {} : { disks }),
 	};
 }
+
+it("reads the saved computer summary and follows replacements without polling", async () => {
+	const { client, socket } = clientFor(({ type, id }) => type === "storage.summary" ? { type, id, summary: null } : undefined);
+	client.connect();
+	await client.whenReady();
+	const received: string[] = [];
+	const stop = client.onStorageSummaryChanged(summary => received.push(summary.measuredAt));
+	expect(await client.readStorageSummary()).toBeNull();
+	const measuredAt = "2026-11-05T10:01:00.000Z";
+	const summary = {
+		measuredAt, partial: false, diskFreeBytes: 40, diskTotalBytes: 100, projects: [],
+		totals: { totalBytes: 1, workspaceBytes: 0, ignoredDirectoryBytes: 0, conversationBytes: 0, upgradeCopyBytes: 0,
+			artifactBytes: 0, attachmentBytes: 0, requestLogBytes: 0, agentToolBytes: 1, releaseBytes: 0, temporaryBytes: 0, otherBytes: 0 },
+	};
+	socket.push({ type: "storage.summary.changed", summary });
+	stop();
+	socket.push({ type: "storage.summary.changed", summary });
+	expect(received).toEqual([measuredAt]);
+	expect(socket.sent.map(message => message.type)).toEqual(["hello", "storage.summary"]);
+});
 
 describe("projects.storage", () => {
 	it("reads a project's storage and cleans finished items", async () => {

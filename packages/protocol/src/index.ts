@@ -890,6 +890,16 @@ import {
 	ArtifactsTrailResponseSchema,
 } from "./artifacts.ts";
 import {
+	type StorageTotals, StorageTotalsSchema,
+	type WorkspaceUsage, WorkspaceUsageSchema,
+	type StorageEntry, StorageEntrySchema,
+	type ProjectStorageUsage, ProjectStorageUsageSchema,
+	type StorageSummary, StorageSummarySchema,
+	type StorageSummaryRequest, StorageSummaryRequestSchema,
+	type StorageSummaryResponse, StorageSummaryResponseSchema,
+	type StorageSummaryEvent, StorageSummaryEventSchema,
+} from "./storage-summary.ts";
+import {
 	type StorageItem,
 	StorageItemSchema,
 	type ProjectsStorageRequest,
@@ -1116,6 +1126,7 @@ export const ClientMessageSchema = Type.Union([
 	PullRequestsLaterRequestSchema,
 	PullReviewNotesRequestSchema, PullReviewGetRequestSchema, PullReviewReadFileRequestSchema, PullReviewSetViewedRequestSchema, PullReviewRememberRequestSchema,
 	PullPostingRequestSchema, PullDraftGetRequestSchema, PullDraftSaveRequestSchema, PullPreviewRequestSchema, PullSubmitRequestSchema, PullCancelRequestSchema,
+	StorageSummaryRequestSchema,
 	ProjectsStorageRequestSchema,
 	ProjectsStorageCleanRequestSchema,
 	AppsListRequestSchema,
@@ -1295,6 +1306,7 @@ export const ResponseSchema = Type.Union([
 	PullRequestsLaterResponseSchema,
 	PullReviewNotesResponseSchema, PullReviewGetResponseSchema, PullReviewReadFileResponseSchema, PullReviewSetViewedResponseSchema, PullReviewRememberResponseSchema,
 	PullPostingResponseSchema, PullDraftGetResponseSchema, PullDraftSaveResponseSchema, PullPreviewResponseSchema, PullSubmitResponseSchema, PullCancelResponseSchema,
+	StorageSummaryResponseSchema,
 	ProjectsStorageResponseSchema,
 	ProjectsStorageCleanResponseSchema,
 	AppsListResponseSchema,
@@ -1348,6 +1360,7 @@ export const ServerEventSchema = Type.Union([
 	CredentialsLoginEventSchema,
 	WorkersStateEventSchema,
 	ConversationContextEventSchema,
+	StorageSummaryEventSchema,
 	ServerStatusEventSchema,
 	MemoryChangedEventSchema,
 	SchedulesStateEventSchema,
@@ -1596,6 +1609,14 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	WorkersDefaultsSetRequest: WorkersDefaultsSetRequestSchema,
 	WorkersDefaultsSetResponse: WorkersDefaultsSetResponseSchema,
 	ContextFile: ContextFileSchema,
+	StorageTotals: StorageTotalsSchema,
+	WorkspaceUsage: WorkspaceUsageSchema,
+	StorageEntry: StorageEntrySchema,
+	ProjectStorageUsage: ProjectStorageUsageSchema,
+	StorageSummary: StorageSummarySchema,
+	StorageSummaryRequest: StorageSummaryRequestSchema,
+	StorageSummaryResponse: StorageSummaryResponseSchema,
+	StorageSummaryEvent: StorageSummaryEventSchema,
 	StorageItem: StorageItemSchema,
 	ProjectsStorageRequest: ProjectsStorageRequestSchema,
 	ProjectsStorageCleanRequest: ProjectsStorageCleanRequestSchema,
@@ -2167,6 +2188,14 @@ export type {
 	WorkersDefaultsSetResponse,
 	ContextFile,
 	ContextFileKind,
+	StorageTotals,
+	WorkspaceUsage,
+	StorageEntry,
+	ProjectStorageUsage,
+	StorageSummary,
+	StorageSummaryRequest,
+	StorageSummaryResponse,
+	StorageSummaryEvent,
 	StorageItem,
 	ProjectsStorageRequest,
 	ProjectsStorageCleanRequest,
@@ -2457,3 +2486,5 @@ export { NotificationRecentEntrySchema };
 
 export { PartsDigestSchema, type PartsDigest } from "./board.ts";
 export type { PartProofCount } from "./artifacts.ts";
+
+export { StorageSummarySchema };

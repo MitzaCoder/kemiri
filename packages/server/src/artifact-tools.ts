@@ -13,7 +13,7 @@ import { TOUR_SAVE_GUIDANCE } from "./code-tours.ts";
 import type { Context } from "@earendil-works/chord/context";
 import { type Extension, type ToolRegistration, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { type Artifact, MAIN_THREAD_ID } from "@kemiri/protocol";
-import { createHash } from "node:crypto";
+import { artifactCopyFolder } from "./artifact-copy.ts";
 import { constants } from "node:fs";
 import { access, chmod, copyFile, lstat, mkdir, mkdtemp, realpath, rename, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -149,10 +149,7 @@ function toolText(text: string, isError = false, details?: { artifactId: string 
 
 /** Publish an editable copy, never a link to the immutable store. Replace rather than follow an old copy's links. */
 async function copyArtifactForReading(store: ArtifactStore, artifact: Artifact): Promise<string> {
-	const key = createHash("sha256").update(JSON.stringify([
-		resolve(store.dataDir), artifact.projectId, artifact.id.split("~")[0], artifact.version ?? 1,
-	])).digest("hex");
-	const directory = join(tmpdir(), `kemiri-artifact-read-${process.getuid?.() ?? "user"}-${key}`);
+	const directory = join(tmpdir(), artifactCopyFolder(store.dataDir, artifact.projectId, artifact.id, artifact.version));
 	try {
 		await mkdir(directory, { mode: 0o700 });
 	} catch (error) {

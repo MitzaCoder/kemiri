@@ -1,3 +1,4 @@
+import type { StorageSummary } from "@kemiri/protocol";
 import { findModel } from "./models.ts";
 import { reanchorTour } from "./tour-reanchor.ts";
 import { cancelledFileFind } from "./file-search.ts";
@@ -137,6 +138,7 @@ export type ClientConnectionOptions = {
 	features: readonly string[];
 	/** The server's release, deploy outcome and busy state, for `server.status`. */
 	serverStatus: () => Promise<ServerStatus>;
+	storageSummary?: () => StorageSummary | null;
 	releaseUpdates?: ReleaseUpdates;
 	selfUpdate?: import("./self-update.ts").SelfUpdate;
 	updateHolding?: () => boolean;
@@ -273,6 +275,8 @@ export class ClientConnection {
 	readonly #releaseUpdates: ReleaseUpdates | undefined;
 	readonly #selfUpdate: import("./self-update.ts").SelfUpdate | undefined;
 	readonly #updateHolding: (() => boolean) | undefined;
+	readonly #storageSummary?: () => StorageSummary | null;
+	#watchingStorage = false;
 	readonly #serverStatus: () => Promise<ServerStatus>;
 	readonly #drain: ClientConnectionOptions["drain"];
 	readonly #subscriptionUsage: SubscriptionUsageService | undefined;
@@ -330,6 +334,7 @@ export class ClientConnection {
 		this.#features = options.features;
 		this.#folderSearch = options.folderSearch;
 		this.#serverStatus = options.serverStatus;
+		this.#storageSummary = options.storageSummary;
 		this.#releaseUpdates = options.releaseUpdates;
 		this.#selfUpdate = options.selfUpdate;
 		this.#updateHolding = options.updateHolding;
@@ -463,6 +468,10 @@ export class ClientConnection {
 	/** Push the release or deploy outcome when it changed; `busy` rides along for whoever reads it. */
 	notifyServerStatus(status: ServerStatus): void {
 		this.#respond({ type: "server.status.changed", status });
+	}
+
+	notifyStorageSummary(summary: StorageSummary): void {
+		if (this.#watchingStorage) this.#respond({ type: "storage.summary.changed", summary });
 	}
 
 	notifyUsagePause(pauses: UsagePause[]): void {
@@ -1393,6 +1402,12 @@ export class ClientConnection {
 				case "threads.stop": {
 					const thread = await this.#manager.stopThread(request.projectId, request.threadId);
 					this.#respond({ type: "threads.stop", id: request.id, thread: this.#threadForClient(request.projectId, thread) });
+					return;
+				}
+				case "storage.summary": {
+					if (!this.#storageSummary || !this.#features.includes("storage-summary")) return this.#unknownRequest(request);
+					this.#watchingStorage = true;
+					this.#respond({ type: "storage.summary", id: request.id, summary: this.#storageSummary() });
 					return;
 				}
 				case "projects.storage": {
