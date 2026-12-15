@@ -12,6 +12,7 @@ type ResizeResult = {
 	rectDuringStreaming: number;
 	pinnedToBottom: boolean;
 	warmAddedDidNotScroll: boolean;
+	codeFold: { streamingRows: number; previewRows: number; expandedRows: number; preservedPosition: boolean };
 };
 
 let directory: string;
@@ -91,10 +92,12 @@ beforeAll(async () => {
 	directory = await mkdtemp(join(tmpdir(), 'kemiri-tc-resize-'));
 	const root = resolve(import.meta.dir, '..');
 	const tcPath = resolve(root, 'src/lib/components/chat/TranscriptColumn.svelte');
+	const foldPath = resolve(root, 'src/lib/components/markdown/FoldableCode.svelte');
 	const entry = join(directory, 'entry.ts');
 	await Bun.write(entry, `
 		import { mount, flushSync } from 'svelte';
 		import TranscriptColumn from ${JSON.stringify(tcPath)};
+		import FoldableCode from ${JSON.stringify(foldPath)};
 
 		let qsaWarmCalls = 0;
 		let rectCalls = 0;
@@ -110,7 +113,7 @@ beforeAll(async () => {
 		};
 
 		const style = document.createElement('style');
-		style.textContent = '.relative{position:relative}.absolute{position:absolute}.inset-0{inset:0}.flex{display:flex}.flex-col{flex-direction:column}.flex-1{flex:1}.min-h-0{min-height:0}.min-h-full{min-height:100%}.overflow-y-auto{overflow-y:auto}.gap-6{gap:24px}';
+		style.textContent = '.relative{position:relative}.absolute{position:absolute}.inset-0{inset:0}.flex{display:flex}.flex-col{flex-direction:column}.flex-1{flex:1}.min-h-0{min-height:0}.min-h-full{min-height:100%}.overflow-y-auto{overflow-y:auto}.gap-6{gap:24px}.fold-test pre{font:13px/20px monospace;white-space:pre-wrap}';
 		document.head.appendChild(style);
 		const container = document.createElement('div');
 		container.style.cssText = 'position:relative;width:720px;height:400px;display:flex;flex-direction:column;';
@@ -179,7 +182,23 @@ beforeAll(async () => {
 		for (let i = 0; i < 3; i += 1) await new Promise(r => requestAnimationFrame(r));
 		const warmAddedDidNotScroll = scroller.scrollTop === scrollTopBeforeWarm;
 
-		const res = { roFires, qsaWarmDuringStreaming, rectDuringStreaming, pinnedToBottom, warmAddedDidNotScroll };
+		const foldHost = growth.appendChild(document.createElement('div'));
+		foldHost.className = 'fold-test';
+		const foldProps = $state({ text: Array.from({ length: 10 }, (_, i) => 'example-' + i).join('\\n'), wrapped: true, canFold: false });
+		mount(FoldableCode, { target: foldHost, props: foldProps });
+		flushSync();
+		const code = foldHost.querySelector('code')!;
+		for (let i = 0; i < 3; i += 1) await new Promise(r => requestAnimationFrame(r));
+		const streamingRows = code.clientHeight / 20;
+		flushSync(() => { foldProps.canFold = true; });
+		for (let i = 0; i < 3; i += 1) await new Promise(r => requestAnimationFrame(r));
+		const previewRows = code.clientHeight / 20;
+		const scrollTopBeforeOpen = scroller.scrollTop;
+		foldHost.querySelector('button')!.click();
+		for (let i = 0; i < 3; i += 1) await new Promise(r => requestAnimationFrame(r));
+		const codeFold = { streamingRows, previewRows, expandedRows: code.clientHeight / 20, preservedPosition: scroller.scrollTop === scrollTopBeforeOpen };
+
+		const res = { roFires, qsaWarmDuringStreaming, rectDuringStreaming, pinnedToBottom, warmAddedDidNotScroll, codeFold };
 		document.body.innerHTML = '<pre id="out">' + btoa(JSON.stringify(res)) + '</pre>';
 	`);
 
@@ -196,8 +215,8 @@ beforeAll(async () => {
 					path: args.path === 'svelte' ? realpathSync(resolve(root, 'node_modules/svelte/src/index-client.js')) : Bun.resolveSync(args.path, root),
 				}));
 				build.onLoad({ filter: /\.svelte$/ }, async ({ path: filename }) => {
-					if (filename === tcPath) {
-						return { contents: compile(await Bun.file(filename).text(), { filename, generate: 'client' }).js.code, loader: 'js' };
+					if (filename === tcPath || filename === foldPath) {
+						return { contents: compile(await Bun.file(filename).text(), { filename, generate: 'client', css: 'injected' }).js.code, loader: 'js' };
 					}
 					return { contents: stubComponent, loader: 'js' };
 				});
@@ -227,4 +246,8 @@ test('TranscriptColumn avoids per-frame DOM queries and getBoundingClientRect wh
 	expect(result.rectDuringStreaming).toBe(0);
 	expect(result.pinnedToBottom).toBe(true);
 	expect(result.warmAddedDidNotScroll).toBe(true);
+});
+
+test('closed wrapped code folds to four visual rows and Show all preserves the transcript position', () => {
+	expect(result.codeFold).toEqual({ streamingRows: 10, previewRows: 4, expandedRows: 10, preservedPosition: true });
 });

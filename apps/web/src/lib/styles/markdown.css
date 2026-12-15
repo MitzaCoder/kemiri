@@ -137,6 +137,15 @@
 	background: var(--chat-surface);
 	font-family: var(--font-mono);
 	font-size: 0.85em;
+	white-space: break-spaces;
+}
+.md .md-inline-copy {
+	display: inline-grid;
+	width: 1.5rem;
+	height: 1.5rem;
+	margin-inline-start: .2em;
+	vertical-align: middle;
+	user-select: none;
 }
 .md img {
 	max-width: 100%;
@@ -324,12 +333,12 @@
 	white-space: normal;
 }
 .code-block.wrap pre.plain code {
-	white-space: pre-wrap;
+	white-space: break-spaces;
 }
 .code-block.wrap .line {
 	display: block;
 	position: relative;
-	white-space: pre-wrap;
+	white-space: break-spaces;
 	min-height: 1lh;
 	padding-left: 2ch;
 	text-indent: -2ch;

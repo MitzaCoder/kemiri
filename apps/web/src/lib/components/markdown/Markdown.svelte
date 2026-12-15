@@ -2,13 +2,16 @@
 	import { useFilesNavigation } from '#lib/code/files-navigation.svelte.js';
 	import { parseCodeReference, type CodeContextAnchor } from '@kemiri/protocol';
 	import { renderCodeLinks } from '#lib/markdown/code-links.js';
-	import { splitCodeSlots, type CodeSlotNode } from '#lib/markdown/code-slots.js';
+	import { markdownDisplayNodes, type MarkdownDisplayNode } from '#lib/markdown/display-nodes.js';
+	import { copyCodeSelection } from '#lib/markdown/value-breaks.js';
+	import { shortCodeWraps } from '#lib/markdown/value-display.js';
 	import { useOpenTaskId } from '#lib/task-detail-context.js';
 	import { renderInline, toBlocks } from '#lib/markdown/parse.js';
 	import { useRefLinks } from '#lib/ref-links.svelte.js';
 	import { linkRefMentions } from '#lib/refs.js';
 	import DiffView from '../chat/DiffView.svelte';
 	import CodeBlock from './CodeBlock.svelte';
+	import CopyButton from '#lib/components/CopyButton.svelte';
 	import { useTaskLinks } from '#lib/task-links.svelte.js';
 	import { overlayScrollWithin } from '#lib/scrollbars.js';
 
@@ -60,21 +63,23 @@
 </script>
 
 {#snippet codeCard({ lang, code, closed }: { lang: string; code: string; closed: boolean })}
-	{#if lang.trim().split(/\s+/)[0]?.toLowerCase() === 'diff'}
+	{#snippet patchBody()}
 		<DiffView diff={code} format="patch" enhanced={closed} />
-	{:else}
-		<CodeBlock {code} {lang} streaming={!closed} />
-	{/if}
+	{/snippet}
+	<CodeBlock {code} {lang} streaming={!closed} wrapByDefault={shortCodeWraps(code)} canFold={!streaming} markdown
+		scrollingBody={lang.trim().split(/\s+/)[0]?.toLowerCase() === 'diff' ? patchBody : undefined} />
 {/snippet}
 
-{#snippet codeSlots(nodes: CodeSlotNode[])}
+{#snippet displayNodes(nodes: MarkdownDisplayNode[])}
 	{#each nodes as node, index (index)}
 		{#if node.kind === 'container'}
 			<svelte:element this={node.tag} use:containerAttributes={node.attributes}>
-				{@render codeSlots(node.children)}
+				{@render displayNodes(node.children)}
 			</svelte:element>
 		{:else if node.kind === 'code'}
 			{@render codeCard(node.content)}
+		{:else if node.kind === 'inline-copy'}
+			<CopyButton text={node.text} class="md-inline-copy" label="Copy inline code" />
 		{:else}
 			<!-- Already sanitized by toBlocks(). -->
 			{@html node.html}
@@ -83,19 +88,15 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (delegates native anchor clicks) -->
-<div onclick={openReference} class="md {className}" class:streaming class:md-user={userMessage} use:overlayScrollWithin={'.md-table'}>
+<div onclick={openReference} oncopy={copyCodeSelection} class="md {className}" class:streaming class:md-user={userMessage} use:overlayScrollWithin={'.md-table'}>
 	{#if inline}
-		<!-- Sanitized with DOMPurify in renderInline(). -->
-		{@html fileLinks(renderInline(inlineSource, taskLinks()?.title, openTaskId()))}
+		{@render displayNodes(markdownDisplayNodes(fileLinks(renderInline(inlineSource, taskLinks()?.title, openTaskId()))))}
 	{:else}
 		{#each blocks as block (block.key)}
 			{#if block.kind === 'code'}
 				{@render codeCard(block)}
-			{:else if block.nestedCode}
-				{@render codeSlots(splitCodeSlots(fileLinks(block.html), block.nestedCode))}
 			{:else}
-				<!-- Sanitized with DOMPurify in toBlocks(). -->
-				{@html fileLinks(block.html)}
+				{@render displayNodes(markdownDisplayNodes(fileLinks(block.html), block.nestedCode))}
 			{/if}
 		{/each}
 	{/if}

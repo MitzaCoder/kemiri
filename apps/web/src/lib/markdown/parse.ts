@@ -66,7 +66,7 @@ function purify(html: string): string {
 		});
 		purifyConfigured = true;
 	}
-	return DOMPurify.sanitize(html, { ADD_ATTR: ["target"] });
+	return DOMPurify.sanitize(html, { ADD_ATTR: ["target"], ADD_TAGS: ["wbr"] });
 }
 
 type CodeContent = { lang: string; code: string; closed: boolean };

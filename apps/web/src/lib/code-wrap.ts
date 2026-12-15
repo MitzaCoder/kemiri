@@ -30,8 +30,7 @@ export function saveCodeWrap(storage: Pick<Storage, "setItem"> | undefined, pref
 }
 
 /**
- * One preference for every block. A block that has a default of its own (a bash command wraps) follows it until the
- * reader has chosen; a fenced block scrolls until then.
+ * One preference for every block. Each block follows its own default until the reader has chosen.
  */
 export function effectiveWrap(preference: CodeWrapPreference, defaultWrap: boolean): boolean {
 	return preference === undefined ? defaultWrap : preference === "wrap";

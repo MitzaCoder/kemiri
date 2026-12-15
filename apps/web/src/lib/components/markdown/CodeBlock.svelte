@@ -1,7 +1,9 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { overlayScrollWithin } from '#lib/scrollbars.js';
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import WrapToggle from '#lib/components/WrapToggle.svelte';
+	import FoldableCode from './FoldableCode.svelte';
 	import { codeWrap } from '#lib/code-wrap.svelte.js';
 	import { scrollFade } from '#lib/code-wrap.js';
 	import { highlight, normalizeLang, type HighlightedCode } from '#lib/markdown/highlight.js';
@@ -16,7 +18,10 @@
 		lang = '',
 		streaming = false,
 		bare = false,
-		wrapByDefault = false
+		wrapByDefault = false,
+		canFold = false,
+		markdown = false,
+		scrollingBody
 	}: {
 		code: string;
 		lang?: string;
@@ -24,8 +29,13 @@
 		streaming?: boolean;
 		/** Without the header, e.g. inside tool cards that have their own. */
 		bare?: boolean;
-		/** Wraps until the reader chooses otherwise (a bash command); fenced code scrolls. */
+		/** Used until the reader chooses otherwise. */
 		wrapByDefault?: boolean;
+		/** Only closed Markdown fences fold; tool and output cards keep their own layout. */
+		canFold?: boolean;
+		markdown?: boolean;
+		/** A patch keeps its numbered view when it is not wrapped. */
+		scrollingBody?: Snippet;
 	} = $props();
 
 	const wrapped = $derived(codeWrap.wraps(wrapByDefault));
@@ -102,7 +112,7 @@
 	$effect(() => {
 		void code;
 		void lang;
-		void run();
+		if (!scrollingBody || wrapped) void run();
 	});
 </script>
 
@@ -122,8 +132,10 @@
 		</div>
 	{/if}
 	<div class="code-body" bind:this={body} data-fade-start={fade.start} data-fade-end={fade.end}>
-		<!-- Keep the same pre so a highlighting update cannot reset horizontal scroll or focus. -->
-		<!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling) -->
-		<pre class="shiki" class:plain={!highlighted} style={highlighted?.preStyle} tabindex="0"><code>{#if highlighted}{@html highlighted.html}{:else}{code}{/if}</code></pre>
+		{#if scrollingBody && !wrapped}
+			{@render scrollingBody()}
+		{:else}
+			<FoldableCode text={code} {wrapped} valueBreaks={markdown} canFold={canFold && !streaming} {highlighted} focusable />
+		{/if}
 	</div>
 </div>

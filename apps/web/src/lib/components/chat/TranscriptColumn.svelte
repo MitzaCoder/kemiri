@@ -153,8 +153,13 @@
 		const element = scroller;
 		if (!element) return;
 		const restore = (event: Event) => { stick = (event as CustomEvent<{ follow: boolean }>).detail.follow; };
+		const preservePosition = () => { stick = false; };
 		element.addEventListener('conversation-scroll-restore', restore);
-		return () => element.removeEventListener('conversation-scroll-restore', restore);
+		element.addEventListener('preserve-transcript-position', preservePosition);
+		return () => {
+			element.removeEventListener('conversation-scroll-restore', restore);
+			element.removeEventListener('preserve-transcript-position', preservePosition);
+		};
 	});
 
 	export function scrollToBottom(behavior: ScrollBehavior = 'instant'): void {

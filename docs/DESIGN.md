@@ -8499,10 +8499,11 @@ in that conversation. This is a display rule, not the outside-model approval cou
   Markdown including its task/feedback prefix. Fenced blocks share the same Wrap preference and scrolling controls as
   assistant code. User links use readable foreground colours against the bubble in either theme.
 - **Code in the chat: wrap or scroll (D21).** A bash command in a tool card wraps by default (a command is read, not
-  column-aligned); a fenced block scrolls sideways. Every code block has a "Wrap" toggle (the bash card's Command row
-  has one too), always shown, `aria-pressed`. One device-wide choice, `wrap code` (web `localStorage`
-  `aiki.code-wrap.v1`, Android DataStore): until the reader chooses, a bash command wraps and a fenced block
-  scrolls; after that every block follows the choice. Wrapped code marks each soft wrap with a small muted `↳` in the
+  column-aligned). On web, Markdown fences with at most three source lines wrap by default; longer listings scroll.
+  Patches keep the numbered diff view when set to scroll and show literal code when wrapped. The "Wrap" toggle
+  (also in the bash card's Command row) shows the current mode with `aria-pressed`. One device-wide
+  choice, `wrap code` (web `localStorage` `aiki.code-wrap.v1`, Android DataStore), wins over each card's default.
+  Wrapped code marks each soft wrap with a small muted `↳` in the
   hanging indent of the continuation row, so it differs from a real newline; the mark is drawn (CSS mask / canvas), never
   text, so copy and selection give the original. A scrolling block fades the edge that has more behind it (right at
   the start, left at the end, both between) and keeps its scrollbar visible while the pointer is over it (web).
@@ -8510,6 +8511,12 @@ in that conversation. This is a display rule, not the outside-model approval cou
   numbering and quote structure, and DOMPurify sanitizes the markup before the renderer fills its code slots.
   The cards and their horizontal scrollers stay mounted as the reply grows. Copy uses the code token's source,
   not highlighted or wrapped text. Raw Markdown `<pre>` elements also scroll within the column.
+  On web, a wrapped Markdown fence taller than six visual rows shows the first four when the reply is no longer
+  streaming. **Show all · N characters** expands in place without following the transcript to the bottom. Report step
+  copy blocks use the same fold. Wrapped code, inline code and full link labels use text-free `<wbr>` breaks after
+  `, / ? & = : ; _` and before dots, with anywhere wrapping as the fallback. Compact comma lists in wrapped code keep
+  entries together when they fit. Inline code of at least 40 characters has its own Copy button. Selections copied
+  within code use the DOM range's source text if browser row serialization would change it.
   Markdown tables, tool output and write/read bodies keep their own behaviour.
 - Every backend shows its release where it is listed and in the chat's header
   line: the short commit, the commit's description and when it was deployed
