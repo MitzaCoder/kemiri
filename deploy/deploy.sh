@@ -502,7 +502,7 @@ function share_vapid_key() {
 		log "WARNING: $T_LABEL backend: cannot resolve its notification key path"
 		return 0
 	fi
-	if vapid_output=$(DEPLOY_REMOTE_VAPID_PATH="$destination" DEPLOY_SSH_OPTIONS="${SSH_OPTS[*]}" DEPLOY_SSH_SHELL=$T_SHELL bash "$REPO_DIR/deploy/vapid-key.sh" "$T_SSH"); then
+	if vapid_output=$(DEPLOY_REMOTE_VAPID_PATH="$destination" DEPLOY_SSH_OPTIONS="${SSH_OPTS[*]}" DEPLOY_SSH_SHELL=$T_SHELL DEPLOY_SSH_PATH=$T_REMOTE_PATH bash "$REPO_DIR/deploy/vapid-key.sh" "$T_SSH"); then
 		[[ -n $vapid_output ]] && printf '%s\n' "$vapid_output"
 		if grep -q -e 'copied the key to' -e 'replaced the key on' <<<"$vapid_output"; then VAPID_CHANGED=1; fi
 	else
@@ -627,6 +627,8 @@ for index in "${ACTIVE[@]}"; do
 	use_target "$index"
 	if [[ $T_UNIT == user ]]; then
 		LOGS+="; $T_LABEL server: ssh $T_SSH journalctl --user -u $T_SERVICE"
+	elif [[ $T_UNIT == launchd ]]; then
+		LOGS+="; $T_LABEL server: see the configured launchd logs for $T_SERVICE"
 	else
 		LOGS+="; $T_LABEL server: ssh $T_SSH journalctl -u $T_SERVICE"
 	fi

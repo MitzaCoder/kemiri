@@ -14,8 +14,8 @@
  *   - `ssh`      what `ssh` is given: `user@host`, or a host alias from ~/.ssh/config.
  *   - `tailnet`  the host the deploy requests over HTTP afterwards (a warning only); empty or absent skips that check.
  *   - `unit`     `user` (a systemd --user unit that deploy installs from tools/) or `system` (a system unit that belongs to
- *                nix-config, which deploy only restarts).
- *   - `bun`      the remote `bun` for a `system` unit, as the remote shell reads it. User units use the deploy-pinned
+ *                nix-config, which deploy only restarts), or `launchd` (a host-managed KeepAlive system job).
+ *   - `bun`      the remote `bun` for a `system` or `launchd` unit, as the remote shell reads it. User units use the deploy-pinned
  *                `$HOME/.local/bin/bun`, regardless of this field.
  *   - `identity` a private key for this target, passed as `-i <key> -o IdentitiesOnly=yes` (`~` is this host's home).
  *   - `optional` an intermittent target (a laptop): when it does not answer a quick probe it is skipped and left pending,
@@ -34,7 +34,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export type Unit = "user" | "system";
+export type Unit = "user" | "system" | "launchd";
 
 export type Target = {
 	name: string;
@@ -106,7 +106,7 @@ export function parseTargets(source: string, env: Environment = process.env, whe
 		}
 		const override = (field: string): string | undefined => env[overrideVariable(name, field)];
 		const unit = text(entry, "unit", at);
-		if (unit !== "user" && unit !== "system") throw new Error(`${at}: "unit" must be "user" or "system"`);
+		if (unit !== "user" && unit !== "system" && unit !== "launchd") throw new Error(`${at}: "unit" must be "user", "system" or "launchd"`);
 		if (entry.optional !== undefined && typeof entry.optional !== "boolean") throw new Error(`${at}: "optional" must be true or false`);
 		if (entry.enabled !== undefined && typeof entry.enabled !== "boolean") throw new Error(`${at}: "enabled" must be true or false`);
 		const enabled = flag(override("ENABLED")) ?? entry.enabled ?? true;

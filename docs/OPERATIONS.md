@@ -456,8 +456,8 @@ outcome without reading the deploy log.
 
 `deploy/local/targets.json` lists the remote backends: `name`, `label` (log lines say "VM backend: …"), `ssh` (`user@host`),
 `tailnet` (the host the deploy requests over HTTP afterwards), `unit` (`user`: a systemd user unit that the deploy
-installs from `tools/`; `system`: nix-config's unit, which the deploy only restarts), `bun` (the remote `bun` for a
-system unit), `identity` (a private key, passed as `-i … -o IdentitiesOnly=yes`), `shell` (the remote login shell when it
+installs from `tools/`; `system`: nix-config's unit, which the deploy only restarts; `launchd`: see below), `bun` (the remote `bun` for a
+system or launchd unit), `identity` (a private key, passed as `-i … -o IdentitiesOnly=yes`), `shell` (the remote login shell when it
 is not bash: commands then go through `bash -c`), `port`, `optional` and `enabled`. `deploy/targets.ts` reads it. The
 overrides that existed before still steer the VM (`DEPLOY_SSH_TARGET`, `DEPLOY_TAILNET_HOST`, empty skips the tailnet
 check), and every target answers `DEPLOY_<NAME>_SSH_TARGET`, `_TAILNET_HOST`, `_BUN`, `_IDENTITY`, `_SHELL`, `_PORT`,
@@ -467,6 +467,27 @@ Each target also accepts `_ROOT`, `_SERVICE`, `_ENV_FILE`, `_ENV_DEST`, `_USER_U
 Use `_HEALTH_ENV_FILE` to match a unit that reads a different file. Required-auth checks only reach local addresses;
 discovery uses the built-in loopback HTTP Host and private checks go through the owner Unix socket.
 The optional external tailnet check cannot query a raw IP that the backend does not approve as an HTTP host.
+
+For a macOS target use `"unit": "launchd"`, the actual login `shell` (including `fish`), an absolute
+`bun` path and `optional: true` for intermittent links. Start disabled until the host is ready.
+
+- Provision a system LaunchDaemon (`_SERVICE`, default `org.kemiri.backend`) outside the releases.
+  Use RunAtLoad, unconditional KeepAlive and a short throttle. Run as the unprivileged SSH account,
+  with the same HOME. The stable launcher must wait for prerequisites including `_ROOT/current`,
+  then **exec** the backend in that release, not fork it. Set `_ENV_DEST` and `_HEALTH_ENV_FILE`
+  to the same private file read by the daemon. Omit `_HEALTH_USER` or use the SSH account.
+- `_PATH` defaults to `/run/current-system/sw/bin:/usr/bin:/bin:/usr/sbin:/sbin`. Use absolute directories
+  without spaces. Provision Bash 5, GNU coreutils (including kill, tee, mv and sha256sum), GNU findutils,
+  Perl with Fcntl, tar, awk, Bun and optional zellij on the host. Include runtime tools in the daemon's
+  own PATH as well. The watcher never installs Linux tools or a unit on this target.
+- Verify the account can inspect `system/<label>` with launchctl and signal its own job. The watcher
+  filters the job report to its PID and checks ownership before SIGTERM. KeepAlive starts the release;
+  no privileged commands are required. Publishing the first `current` releases the waiting launcher
+  without a signal or drain. During backoff a loaded job with no PID gets time to start via
+  the normal health retry window. Status and unchanged deploys also require a live job owned by the SSH
+  account after the health check. An answering port alone does not count. Inspect configured daemon
+  logs locally; raw launchctl output may contain private values. Confirm actual restart, cold boot,
+  logout and rollback on the host before relying on it.
 
 The laptop is `optional`: it is often asleep or away.
 

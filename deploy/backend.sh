@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The backend half of a deploy. Runs on one machine that hosts a aiki backend: this NixOS host (system
-# service, mode `system`) or the remote VM (remote user service, mode `user`). deploy/deploy.sh copies it, with
+# service, mode `system`), a remote VM (`user`) or a macOS system job (`launchd`). deploy/deploy.sh copies it, with
 # health-check.ts and deploy-status.ts, to the target's ~/.local/share/aiki-deploy/tools/ and calls it there, so
 # the tooling is the deploying host's copy rather than the release's: a release that cannot start can still be rolled back.
 #
@@ -41,8 +41,8 @@ set -euo pipefail
 
 MODE=${1:-}
 case $MODE in
-system | user) shift ;;
-*) echo "usage: backend.sh system|user release|unchanged|rollback|list|status|health ..." >&2; exit 2 ;;
+system | user | launchd) shift ;;
+*) echo "usage: backend.sh system|user|launchd release|unchanged|rollback|list|status|health ..." >&2; exit 2 ;;
 esac
 
 BUN_VERSION=${DEPLOY_BUN_VERSION:-1.4.2}
@@ -79,13 +79,22 @@ if [[ $MODE == user ]]; then
 	UNIT_DIR=$HOME/.config/systemd/user
 	UNIT=$UNIT_DIR/${SERVICE%.service}.service
 	UNIT_SOURCE=$TOOLS/aiki.service
+elif [[ $MODE == launchd ]]; then
+	SERVICE=${DEPLOY_BACKEND_SERVICE:-org.kemiri.backend}
+	BUN=${BUN:-bun}
+	[[ $SERVICE =~ ^[a-zA-Z0-9._-]+$ && $EUID != 0 && ${DEPLOY_HEALTH_USER:-$(id -un)} == "$(id -un)" ]] || {
+		echo 'launchd requires a job label and matching unprivileged deploy and health accounts' >&2
+		exit 2
+	}
 else
 	SERVICE=${DEPLOY_BACKEND_SERVICE:-${DEPLOY_HOST_SERVICE:-${KEMIRI_SERVICE:-aiki.service}}}
 	BUN=${BUN:-bun}
 fi
 
-: "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"
-export XDG_RUNTIME_DIR
+if [[ $MODE != launchd ]]; then
+	: "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"
+	export XDG_RUNTIME_DIR
+fi
 
 function log() { printf '%s [deploy:%s] %s\n' "$(date -Is)" "$MODE" "$*"; }
 function die() { log "ERROR: $*"; exit 1; }
@@ -120,12 +129,53 @@ function require_safe_release() {
 	return 1
 }
 
+# Never log the full launchctl report: it can include the job's environment.
+# Only a top-level pid belongs to the job. No pid is normal during KeepAlive backoff.
+function launchd_pid() {
+	local pid owner
+	pid=$(launchctl print "system/$SERVICE" 2>/dev/null | awk '/^\tpid = / {print $3}') || return 1
+	[[ -n $pid ]] || return 0
+	[[ $pid =~ ^[1-9][0-9]*$ && $pid != 1 ]] || return 1
+	owner=$(ps -p "$pid" -o uid=) || return 1
+	[[ ${owner//[[:space:]]/} == "$EUID" ]] || return 1
+	printf '%s' "$pid"
+}
+
+# A listener alone is not evidence that KeepAlive has brought this job up.
+function confirm_running_job() {
+	[[ $MODE == launchd ]] || return 0
+	local pid
+	if ! pid=$(launchd_pid) || [[ -z $pid ]]; then
+		log "cannot confirm an owned process for system/$SERVICE"
+		return 1
+	fi
+}
+
+function restart_service() {
+	if [[ $MODE != launchd ]]; then sc restart "$SERVICE"; return; fi
+	local pid current deadline
+	pid=$(launchd_pid) || return 1
+	[[ -n $pid ]] || return 0
+	env kill -TERM "$pid" || return 1
+	# A same-commit restart must not pass health against the old process.
+	deadline=$((SECONDS + 30))
+	while ((SECONDS < deadline)); do
+		if current=$(launchd_pid) && [[ $current != "$pid" ]]; then return 0; fi
+		sleep 0.2
+	done
+	return 1
+}
+
 function service_exists() {
 	sc cat "$SERVICE" >/dev/null 2>&1
 }
 
 function require_service() {
 	[[ $MODE == user ]] && return 0
+	if [[ $MODE == launchd ]]; then
+		launchd_pid >/dev/null || die "cannot verify system/$SERVICE as an owned launchd job"
+		return 0
+	fi
 	service_exists || die "system service $SERVICE is not installed; nix-config creates it"
 }
 
@@ -193,7 +243,7 @@ function write_deploy_status() { # <state> <sha> <description> [message] [writer
 
 # Bun, same version as the development host, under ~/.local so nothing touches the Nix store.
 function ensure_bun() {
-	if [[ $MODE == system ]]; then
+	if [[ $MODE != user ]]; then
 		command -v "$BUN" >/dev/null 2>&1 || die "bun is not on PATH; set BUN"
 		return 0
 	fi
@@ -249,6 +299,7 @@ function system_unit_has_zellij() {
 # only says whether the service's PATH has one (the host's nix-config provides it). A missing zellij never fails a deploy:
 # the app says "zellij is not installed on this backend" where the terminal would be.
 function ensure_zellij() {
+	[[ $MODE == launchd ]] && return 0
 	if [[ $MODE == system ]]; then
 		# The service's PATH is the unit's own (nix-config), not this ssh session's, so look there first. Only a warning:
 		# a deploy never fails for want of zellij, the app says so where the terminal would be.
@@ -286,7 +337,7 @@ function ensure_zellij() {
 
 function install_unit() {
 	# The host's unit belongs to nix-config; deploy only restarts it.
-	[[ $MODE == system ]] && return 0
+	[[ $MODE != user ]] && return 0
 	[[ -f $UNIT_SOURCE ]] || die "no unit file at $UNIT_SOURCE"
 	mkdir -p "$UNIT_DIR"
 	install -m 0644 "$UNIT_SOURCE" "$UNIT"
@@ -351,7 +402,7 @@ function record_open_projects() {
 
 function wait_for_idle() {
 	local output
-	if ! sc is-active --quiet "$SERVICE"; then
+	if [[ $MODE != launchd ]] && ! sc is-active --quiet "$SERVICE"; then
 		log "not waiting for $SERVICE to be idle: it is not running"
 		return 0
 	fi
@@ -364,18 +415,26 @@ function wait_for_idle() {
 
 function restart_and_verify() {
 	local name=$1 dir=$RELEASES/$1 output commit
-	wait_for_idle
-	record_open_projects
-	log "restarting $SERVICE"
-	if ! sc restart "$SERVICE"; then
-		log "$SERVICE failed to start"
-		unit_logs
-		return 1
+	if [[ $MODE == launchd && ${2:-restart} == first ]]; then
+		# Publishing current already unblocks the waiting launcher. Do not drain
+		# or terminate the process that has just started the first release.
+		: >"$OPEN_PROJECTS"
+		log "waiting for $SERVICE to start its first release"
+	else
+		wait_for_idle
+		record_open_projects
+		log "restarting $SERVICE"
+		if ! restart_service; then
+			log "$SERVICE failed to start"
+			unit_logs
+			return 1
+		fi
 	fi
 	# A release from before RELEASE.json existed reports no commit; the deep check then skips that comparison.
 	commit=$(release_field "$dir" commit)
 	if output=$(health "--bound-port=$PORT" "--timeout-ms=$HEALTH_TIMEOUT_MS" --deep \
 		"--open-projects=$OPEN_PROJECTS" ${commit:+"--expect-commit=$commit"} 2>&1); then
+		confirm_running_job || return 1
 		log "healthy: $output"
 		return 0
 	fi
@@ -385,6 +444,10 @@ function restart_and_verify() {
 }
 
 function unit_logs() {
+	if [[ $MODE == launchd ]]; then
+		log "see the configured launchd logs for system/$SERVICE"
+		return 0
+	fi
 	if command -v journalctl >/dev/null 2>&1; then
 		if [[ $MODE == user ]]; then
 			journalctl --user -u "$SERVICE" -n 30 --no-pager || true
@@ -437,7 +500,9 @@ function command_release() {
 	fi
 	install_unit
 	switch_current "$name"
-	if restart_and_verify "$name"; then
+	local startup=restart
+	if [[ -z $previous ]]; then startup=first; fi
+	if restart_and_verify "$name" "$startup"; then
 		log "deployed $name (${sha:0:12})${subject:+ — $subject}"
 		write_deploy_status ok "$sha" "$subject"
 		prune
@@ -558,6 +623,13 @@ function command_status() {
 	log "current: $(current_release || echo none)"
 	log "release: $(release_field "$CURRENT" name) $(release_field "$CURRENT" commit)"
 	log "last attempt: $(status_summary)"
+	if [[ $MODE == launchd ]]; then
+		local pid
+		pid=$(launchd_pid) || die "cannot verify system/$SERVICE as an owned launchd job"
+		log "system/$SERVICE: ${pid:-not running}"
+		command_health
+		return
+	fi
 	if [[ $MODE == user ]]; then
 		log "linger: $(loginctl show-user "$USER" --property=Linger --value 2>/dev/null || echo unknown)"
 	fi
@@ -573,7 +645,8 @@ function command_status() {
 }
 
 function command_health() {
-	health "--bound-port=$PORT" "--timeout-ms=${1:-5000}"
+	health "--bound-port=$PORT" "--timeout-ms=${1:-5000}" || return 1
+	confirm_running_job
 }
 
 # For a target reached over an unreliable link (a laptop): DEPLOY_SURVIVE_DISCONNECT=1 makes release, unchanged and
@@ -582,11 +655,21 @@ function command_health() {
 # is needed. So SIGHUP and SIGPIPE are ignored, the output goes through a `tee` that keeps writing to its file when
 # the pipe is gone (`last-deploy.log` in the deploy root, the last run only), and a second run waits out the first by
 # refusing (a lock) instead of racing it.
+function lock_backend() {
+	if [[ $MODE == launchd ]]; then
+		# macOS has flock(2), not the Linux CLI. Keep the shared open file
+		# description alive on fd 8 in Bash until verification/rollback ends.
+		perl -MFcntl=:flock -e 'flock(STDOUT, LOCK_EX | LOCK_NB) or exit 1' >&8
+	else
+		flock -n 8
+	fi
+}
+
 function survive_disconnect() {
 	trap '' HUP PIPE
 	mkdir -p "$ROOT"
 	exec 8>"$ROOT/.backend.lock"
-	if ! flock -n 8; then
+	if ! lock_backend; then
 		log "another backend.sh is still running here (lock $ROOT/.backend.lock); not starting a second"
 		exit 75
 	fi
@@ -594,7 +677,7 @@ function survive_disconnect() {
 }
 case ${1:-} in
 release | unchanged | rollback)
-	if [[ ${DEPLOY_SURVIVE_DISCONNECT:-} == 1 ]]; then survive_disconnect; fi
+	if [[ $MODE == launchd || ${DEPLOY_SURVIVE_DISCONNECT:-} == 1 ]]; then survive_disconnect; fi
 	;;
 esac
 

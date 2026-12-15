@@ -29,18 +29,12 @@ REMOTE_VAPID_PATH=${DEPLOY_REMOTE_VAPID_PATH:-\"$REMOTE_DATA_DIR/notifications/v
 
 # shellcheck disable=SC2206 # split on purpose
 SSH_OPTIONS=(${DEPLOY_SSH_OPTIONS:-})
-SSH_SHELL=${DEPLOY_SSH_SHELL:-}
+source "$(dirname -- "${BASH_SOURCE[0]}")/targets.sh"
+T_SHELL=${DEPLOY_SSH_SHELL:-}
+T_REMOTE_PATH=${DEPLOY_SSH_PATH:-}
 
-# ssh runs a command through the user's login shell; a shell that is not bash gets a bash of its own to run it.
 function remote() { # <command>
-	local command=$1
-	if [[ $SSH_SHELL == fish ]]; then
-		command=${command//\\/\\\\}
-		command="bash -c '${command//\'/\\\'}'"
-	elif [[ -n $SSH_SHELL && $SSH_SHELL != bash ]]; then
-		command="bash -c '${command//\'/\'\\\'\'}'"
-	fi
-	ssh "${SSH_OPTIONS[@]}" "$SSH_TARGET" "$command"
+	ssh "${SSH_OPTIONS[@]}" "$SSH_TARGET" "$(remote_command "$1")"
 }
 
 function log() { printf '%s [vapid] %s\n' "$(date -Is)" "$*"; }

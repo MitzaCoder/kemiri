@@ -86,6 +86,13 @@ function use_target() { # <index>
 	T_VAPID_KEY_FILE=${!vapid_file_variable:-}
 	REMOTE_ROOT=${!root_variable:-${DEPLOY_REMOTE_ROOT:-'$HOME/.local/share/aiki-deploy'}}
 	T_SERVICE=${!service_variable:-${DEPLOY_REMOTE_SERVICE:-aiki.service}}
+	T_REMOTE_PATH=
+	if [[ $T_UNIT == launchd ]]; then
+		local path_variable=${prefix}_PATH
+		T_REMOTE_PATH=${!path_variable:-/run/current-system/sw/bin:/usr/bin:/bin:/usr/sbin:/sbin}
+		[[ $T_REMOTE_PATH =~ ^/[a-zA-Z0-9._+/-]+(:/[a-zA-Z0-9._+/-]+)*$ ]] || die "invalid ${prefix}_PATH"
+		T_SERVICE=${!service_variable:-org.kemiri.backend}
+	fi
 	# A target that is not optional gets exactly `ssh <target> <command>`, as before targets were a list.
 	SSH_OPTS=()
 	if [[ -n $T_IDENTITY ]]; then SSH_OPTS+=(-i "$T_IDENTITY" -o IdentitiesOnly=yes); fi
@@ -98,16 +105,20 @@ function use_target() { # <index>
 # A command for the remote shell. ssh runs it through the user's login shell; when that is not bash (fish on the Laptop has
 # no `tmp=$(...)` and a different `if`), the command goes to a bash of its own, single-quoted.
 function remote_command() { # <command>
-	local command=$1
-	if [[ -z $T_SHELL || $T_SHELL == bash ]]; then
+	local command=$1 interpreter=bash
+	# Set PATH before Bash lookup, even for a noninteractive fish login without a Nix profile.
+	if [[ -n ${T_REMOTE_PATH:-} ]]; then
+		interpreter="/usr/bin/env PATH=$T_REMOTE_PATH bash"
+	fi
+	if [[ $interpreter == bash && ( -z $T_SHELL || $T_SHELL == bash ) ]]; then
 		printf '%s' "$command"
 	elif [[ $T_SHELL == fish ]]; then
 		# fish single quotes treat \\ and \' as escapes and have no '\'' trick: escape both inside the quotes.
 		local quoted=${command//\\/\\\\}
 		quoted=${quoted//\'/\\\'}
-		printf "bash -c '%s'" "$quoted"
+		printf "%s -c '%s'" "$interpreter" "$quoted"
 	else
-		printf "bash -c '%s'" "${command//\'/\'\\\'\'}"
+		printf "%s -c '%s'" "$interpreter" "${command//\'/\'\\\'\'}"
 	fi
 }
 

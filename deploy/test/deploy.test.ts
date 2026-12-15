@@ -1281,6 +1281,93 @@ describe("deploy.sh", () => {
 			expect(existsSync(join(root, "last-deploy.log"))).toBe(true);
 		}, 30_000);
 
+		test("launchd sets PATH before Bash and only signals the owned KeepAlive process", async () => {
+			const fish = Bun.which("fish");
+			const login = fish ? `${fish} --no-config` : Bun.which("bash");
+			const machine = makeMachine();
+			const sshLog = addTargetsSshStub(machine);
+			const { dir, sha } = await repositoryWithWeb();
+			const root = join(laptopHome(machine), "private");
+			const backend = startBackend({ deployRoot: root, features: DRAIN_FEATURES });
+			const env = targetsEnvironment(machine, sshLog, backend, false);
+			const label = "org.example.backend";
+			const pid = join(machine.dir, "pid");
+			const source = join(machine.dir, "fixture.env");
+			const destination = join(laptopHome(machine), "settings.env");
+			writeFileSync(source, "KEMIRI_STATE_NAMESPACE=fixture\n");
+			writeFileSync(pid, "90000000\n");
+			writeFileSync(env.DEPLOY_TARGETS_FILE!, JSON.stringify([{
+				name: "laptop", ssh: Laptop_SSH, unit: "launchd", shell: fish ? "fish" : "bash", optional: true,
+				bun: laptopBun(machine), port: String(port(backend)),
+			}]));
+			Object.assign(env, {
+				DEPLOY_LAPTOP_PATH: env.PATH, DEPLOY_LAPTOP_ROOT: root, DEPLOY_LAPTOP_SERVICE: label,
+				DEPLOY_LAPTOP_ENV_FILE: source, DEPLOY_LAPTOP_ENV_DEST: destination,
+				DEPLOY_HEALTH_TIMEOUT_MS: "800", STUB_PID: pid,
+			});
+			writeScript(join(machine.bin, "ssh"), [
+				'while [[ $1 == -* ]]; do shift 2; done',
+				'printf "%s\\n" "$2" >> "$STUB_SSH_LOG"',
+				'[[ ! -s $STUB_SSH_DOWN ]] || exit 255',
+				'if [[ $2 == *"tar -x -C "*"/incoming/"* && -n ${STUB_INTERRUPT_UPLOAD:-} ]]; then',
+				'  mkdir -p "$DEPLOY_LAPTOP_ROOT/incoming/partial"; echo offline > "$STUB_SSH_DOWN"; exit 255',
+				'fi',
+				`exec env HOME="$STUB_Laptop_HOME" PATH=/bin ${login} -c "$2"`,
+			].join("\n"));
+			writeScript(join(machine.bin, "launchctl"), [
+				`[[ $* == 'print system/${label}' ]] || exit 1`,
+				'printf "\\tenvironment = {\\n\\t\\tPRIVATE => synthetic-marker\\n\\t}\\n\\tchild = {\\n\\t\\tpid = 90000999\\n\\t}\\n"',
+				'if [[ -s $STUB_PID ]]; then printf "\\tpid = %s\\n" "$(<"$STUB_PID")"; fi',
+			].join("\n"));
+			writeScript(join(machine.bin, "ps"), 'echo "${STUB_OWNER:-$EUID}"');
+			writeScript(join(machine.bin, "kill"), [
+				// The temporary Perl process has exited but Bash must still hold the lock.
+				'if flock -n "$DEPLOY_LAPTOP_ROOT/.backend.lock" true; then exit 1; fi',
+				'[[ $1 == -TERM && $2 == "$(<"$STUB_PID")" ]] || exit 1',
+				'echo "$2" >> "$STUB_RESTARTS"; echo "$(( $2 + 1 ))" > "$STUB_PID"',
+			].join("\n"));
+			const publish = (commit: string) => run(["bash", join(dir, "deploy/deploy.sh"), "--only=laptop", commit], env);
+			const rollback = (...args: string[]) => run(["bash", join(dir, "deploy/rollback.sh"), "--target=laptop", ...args], env);
+			env.STUB_INTERRUPT_UPLOAD = "1";
+			expect((await publish(sha)).code).toBe(0);
+			expect(existsSync(join(root, "current"))).toBe(false);
+			expect(existsSync(join(root, "incoming/partial"))).toBe(true);
+			expect(existsSync(pendingFile(machine))).toBe(true);
+			delete env.STUB_INTERRUPT_UPLOAD;
+			setDown(machine);
+			const first = await run(["bash", join(dir, "deploy/deploy.sh"), "--catch-up", sha], env);
+			expect(existsSync(join(root, "incoming/partial"))).toBe(false);
+			expect(existsSync(pendingFile(machine))).toBe(false);
+			expect(first.stdout + first.stderr).not.toContain("synthetic-marker");
+			expect(first.code).toBe(0);
+			expect(backend.requests.some(({ type }) => type === "server.drain")).toBe(false);
+			expect(restarts(machine)).toEqual([]);
+			expect(existsSync(join(root, "tools/aiki.service"))).toBe(false);
+			expect(statSync(destination).mode & 0o777).toBe(0o600);
+			expect(readFileSync(sshLog, "utf8")).toContain(`/usr/bin/env PATH=${env.PATH} bash -c`);
+			const status = await rollback("--status");
+			expect(status.code).toBe(0);
+			expect(status.stdout).toContain(`system/${label}: 90000000`);
+			expect(status.stdout).not.toContain("synthetic-marker");
+			// The fake listener still answers while the job is in KeepAlive backoff.
+			writeFileSync(pid, "");
+			const stopped = await rollback("--status");
+			expect(stopped.stdout).toContain(`system/${label}: not running`);
+			expect(stopped.code).not.toBe(0);
+			writeFileSync(pid, "90000000\n");
+			const previous = readJson<FakeRelease>(join(root, "current/RELEASE.json"));
+			const second = await commitChanges(dir, ["packages/server/src/change.ts"]);
+			backend.state.releaseFromFile = join(machine.dir, "running.json");
+			writeFileSync(backend.state.releaseFromFile, JSON.stringify(previous));
+			expect((await publish(second)).code).not.toBe(0);
+			expect(backend.requests.some(({ type }) => type === "server.drain")).toBe(true);
+			expect(readJson<RecordedStatus>(join(root, "deploy-status.json"))).toMatchObject({ state: "rolled_back", commit: second });
+			expect((await rollback(previous.name)).code).toBe(0);
+			env.STUB_OWNER = "0";
+			expect((await rollback(previous.name)).code).not.toBe(0);
+			expect(restarts(machine)).toEqual(["90000000", "90000001", "90000002"]);
+		}, 30_000);
+
 		test("a laptop that answers and then fails its health check is a failure, not a skip", async () => {
 			const machine = makeMachine();
 			const sshLog = addTargetsSshStub(machine);

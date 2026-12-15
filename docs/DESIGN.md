@@ -1578,6 +1578,14 @@ Health/drain negotiate protocol features, never the server's display name. The w
 need not change. A deploy-only change updates tools without restarting otherwise unchanged, healthy backends
 or swapping the published web release when the backend suggestions are unchanged.
 
+The private watcher also accepts a remote `launchd` target. A system KeepAlive job runs as the SSH
+account and execs the server directly. The watcher only reads that label's PID and sends SIGTERM
+after an ownership check. It waits for the old PID to leave before checking the new release, including
+on automatic or manual rollback. Neither the plist nor logs nor service environment travel back.
+Every SSH payload (including VAPID and journal reads) selects the Nix toolchain before Bash starts.
+The same incoming, current-link, drain, owner-health and status paths serve all three modes. See
+`docs/OPERATIONS.md` for tool and service requirements.
+
 Hosted builds can supply `deploy/local/web.env` with `AIKI_LEGACY_STORAGE_PREFIX`: before stores load, browser state
 is copied to empty `aiki.*` keys without removing the source. Service-worker registration state is copied too; old
 shell caches are not reused. Public builds configure no legacy prefix. Native builds can override application ID,
