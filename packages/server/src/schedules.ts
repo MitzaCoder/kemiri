@@ -58,6 +58,7 @@ import { Value } from "typebox/value";
 import { ServerError, errorMessage } from "./errors.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import { serverSettings } from "./server-settings.ts";
+import { isValidTimezone } from "./local-time.ts";
 import { type Notifier, scheduleProblemNotification } from "./notifications.ts";
 import type { ProjectStore } from "./projects.ts";
 import {
@@ -119,15 +120,7 @@ function formatterFor(timezone: string): Intl.DateTimeFormat {
 	return formatter;
 }
 
-/** Whether `Intl` knows this zone. */
-export function isValidTimezone(timezone: string): boolean {
-	try {
-		formatterFor(timezone);
-		return true;
-	} catch {
-		return false;
-	}
-}
+export { isValidTimezone };
 
 /**
  * The backend's timezone: `KEMIRI_TIMEZONE` when it names a zone, else what this host's clock is set to, else

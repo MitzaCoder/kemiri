@@ -16,6 +16,7 @@ import { WorkingChanges } from "./working-changes.ts";
 import { ProjectChanges } from "./project-changes.ts";
 import { gitRepository } from "./task-changes.ts";
 import type { UserSettingsStore } from "./user-settings.ts";
+import { isValidTimezone } from "./local-time.ts";
 import type { UserSettings } from "@kemiri/protocol";
 import { MCP_PRESETS } from "@kemiri/protocol";
 import { MCP_CREDENTIAL_PREFIX } from "./mcp.ts";
@@ -2186,6 +2187,19 @@ export class ClientConnection {
 			return false;
 		}
 	}
+	/** Keep the last zone an owner client reported, so agents speak times in it even from a UTC backend. */
+	async #rememberClientTimezone(request: Extract<ClientMessage, { type: "hello" }>): Promise<void> {
+		const zone = request.client?.timezone?.trim();
+		if (zone === undefined || zone.length === 0 || !this.#userSettings || !isValidTimezone(zone)) return;
+		const auth = this.#deviceAuth;
+		if (auth !== undefined && auth.store.mode !== "off" && auth.identity === undefined && auth.localOwner !== true) return;
+		try {
+			await this.#userSettings.setReaderTimezone(zone);
+		} catch (error) {
+			this.#log(`Could not remember the client's time zone: ${errorMessage(error)}`);
+		}
+	}
+
 	async #hello(request: Extract<ClientMessage, { type: "hello" }>): Promise<void> {
 		if (this.#ready) {
 			this.#error(request.id, "bad_request", "Already greeted on this connection");
@@ -2209,6 +2223,7 @@ export class ClientConnection {
 		this.#clientSupportsStatusDetails = this.#features.includes("task-status-details") && request.client?.features?.includes("task-status-details") === true;
 		this.#clientSupportsTaskSteps = this.#features.includes("task-steps") && request.client?.features?.includes("task-steps") === true;
 		this.#clientSupportsApps = this.#features.includes("apps") && request.client?.features?.includes("apps") === true;
+		await this.#rememberClientTimezone(request);
 		this.#clientSupportsInAppAlerts = this.#features.includes("in-app-alerts") && request.client?.features?.includes("in-app-alerts") === true;
 		this.#clientSupportsModelCatalogDrift = request.client?.features?.includes("model-catalog-drift") === true;
 		this.#clientSupportsPullSubmit = this.#features.includes("pull-review-submit") && request.client?.features?.includes("pull-review-submit") === true && request.client?.features?.includes("pull-diffs") === true;

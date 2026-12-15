@@ -3,6 +3,7 @@ package io.github.mitzacoder.kemiri.data
 import io.github.mitzacoder.kemiri.core.reconnectDelay
 import io.github.mitzacoder.kemiri.protocol.*
 import java.io.Closeable
+import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.BufferOverflow
@@ -228,7 +229,7 @@ class HarnessClient(
                     transportTimeout("WebSocket upgrade") { opened.await() }
                     val helloRequest = HelloRequest(
                         protocolVersion = 1,
-                        client = HelloRequestClient(name = "harness-android", version = "0.1.0", features = listOf("pull-review-notes", "pull-review-submit", "pull-diffs", "pull-requests", HarnessFeature.APPS, HarnessFeature.ANSWERS, HarnessFeature.ANSWERS_BULK_READ, HarnessFeature.ANSWERS_WORK_AND_TASKS, HarnessFeature.TASK_STEPS, HarnessFeature.TASK_STATUS_DETAILS, HarnessFeature.BOARD_DELTA, HarnessFeature.TASK_LIVE_WATCHER, "coordinator-messages", io.github.mitzacoder.kemiri.features.notifications.IN_APP_ALERTS_FEATURE, HarnessFeature.USAGE_PAUSE, HarnessFeature.REQUEST_ATTENTION, HarnessFeature.REQUEST_DIGEST, HarnessFeature.ATTENTION_LATER, "model-catalog-drift")),
+                        client = HelloRequestClient(name = "harness-android", version = "0.1.0", features = listOf("pull-review-notes", "pull-review-submit", "pull-diffs", "pull-requests", HarnessFeature.APPS, HarnessFeature.ANSWERS, HarnessFeature.ANSWERS_BULK_READ, HarnessFeature.ANSWERS_WORK_AND_TASKS, HarnessFeature.TASK_STEPS, HarnessFeature.TASK_STATUS_DETAILS, HarnessFeature.BOARD_DELTA, HarnessFeature.TASK_LIVE_WATCHER, "coordinator-messages", io.github.mitzacoder.kemiri.features.notifications.IN_APP_ALERTS_FEATURE, HarnessFeature.USAGE_PAUSE, HarnessFeature.REQUEST_ATTENTION, HarnessFeature.REQUEST_DIGEST, HarnessFeature.ATTENTION_LATER, "model-catalog-drift"), timezone = ZoneId.systemDefault().id),
                         auth = accessToken?.let { HelloRequestAuth(accessToken = it) },
                     )
                     val hello = exchange(helloRequest.id, wireJson.encodeToJsonElement(HelloRequest.serializer(), helloRequest).jsonObject, HelloResponse.serializer(), allowBeforeReady = true)

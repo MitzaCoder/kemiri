@@ -1538,6 +1538,8 @@ export class ProjectManager {
 		registry.install(
 			createAgentContextExtension({
 				userName: () => this.#userSettings?.get().userName ?? "",
+				readerTimezone: () => this.#userSettings?.readerTimezone,
+				now: () => this.#now === undefined ? Date.now() : this.#now(),
 				projectId: project.id,
 				skills: this.skills,
 				agentBrowserCommand: this.browsers.availableCommand,

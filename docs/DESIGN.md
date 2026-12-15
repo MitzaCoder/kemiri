@@ -2315,6 +2315,34 @@ thread summaries, board descriptions and questions, schedule handoffs and artifa
 without substituting names into tool schemas or changing their cache keys. Generated UI Now/nudge
 lines remain second person; stored task/report text is never rewritten for a name change.
 
+## Reader's local time (T644)
+
+Agents write to the owner in the owner's time zone, even when the backend's clock is set to UTC (for example on a VM).
+Before this, agents knew only what the backend clock and ISO timestamps in tool results said: no prompt section gave
+a time zone, and board and log times are ISO UTC. Clients already knew their zone (`Intl` in the browser, `ZoneId` on
+Android).
+
+Every `hello` may carry the client's current IANA zone as optional `hello.client.timezone` (web and Android send it on
+each handshake, so moving a device updates it on reconnect). The server accepts a valid zone from an owner or local
+connection, ignores invalid or missing values, and keeps the last one privately as `readerTimezone` in
+`user-settings.json`; it is not part of the public `user.settings` shape and needs no feature flag (older servers ignore
+the optional field and older clients leave the stored zone alone).
+
+The common context extension adds a content-only `local_time` system section after `user_identity` for every
+coordinator, background thread and worker (official-agent worker instructions include the same system prompt). It
+names the stored zone and its current UTC offset (for example "Europe/Bucharest (UTC+2 right now)") and instructs the
+agent to convert UTC or ISO timestamps from logs, tools and the board before giving the owner a time in chat, task
+reports or answers, while keeping stored values and tool arguments in ISO 8601 with an explicit offset or Z, or the
+zone a tool names. The section depends only on the zone and the offset at the current instant: unchanged turns render
+byte-identical text and write no `pi.system` entry, so the provider's prompt cache stays hit. It changes only when the
+owner reports another zone or a daylight-saving switch moves the offset. Without a known zone the section is omitted.
+
+Stored data and tool parameters do not change: board and protocol timestamps stay ISO UTC, date-only `waitUntil`
+stays midnight UTC, and schedules stay in the backend's timezone. Rejected alternatives: putting the current clock in
+the prompt (it changes every turn and breaks the prompt cache); rewriting agent prose in each client (unreliable for
+arbitrary text and stored reports, and different clients would disagree); hardcoding or reading the owner's zone from
+the backend's own clock or environment (wrong for a UTC VM and not generic for any user).
+
 ## Context
 
 What a conversation's model is given besides the transcript. Clients read it with `conversation.context` (the `context`

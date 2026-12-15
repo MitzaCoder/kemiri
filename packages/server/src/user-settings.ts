@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import { readUsageDrainMode } from "./server-settings.ts";
 import { readAppSettings, validateAppSettings } from "./app-addresses.ts";
+import { isValidTimezone, TIMEZONE_MAX_LENGTH } from "./local-time.ts";
 
 function validateCompaction(thresholds: CoordinatorCompaction): CoordinatorCompaction {
 	const { backgroundPercent, blockingPercent } = thresholds;
@@ -19,6 +20,8 @@ export class UserSettingsStore {
 	readonly file: string;
 	#settings: UserSettings = { userName: "" };
 	#apps: AppSettings = DEFAULT_APP_SETTINGS;
+	/** The owner's IANA time zone, reported by their clients; not part of the public user settings. */
+	#readerTimezone: string | undefined;
 	readonly #compactionListeners = new Set<() => void>();
 	#pending: Promise<unknown> = Promise.resolve();
 	constructor(dataDir: string, readonly changed: (settings: UserSettings) => void = () => {},
@@ -36,14 +39,42 @@ export class UserSettingsStore {
 			if (stored.coordinatorCompaction !== undefined) {
 				this.#settings.coordinatorCompaction = validateCompaction(stored.coordinatorCompaction);
 			}
+			const readerTimezone = (stored as { readerTimezone?: unknown }).readerTimezone;
+			if (typeof readerTimezone === "string") {
+				const zone = readerTimezone.trim();
+				if (zone.length <= TIMEZONE_MAX_LENGTH && isValidTimezone(zone)) this.#readerTimezone = zone;
+			}
 		}
 	}
 	get appSettings(): AppSettings { return structuredClone(this.#apps); }
+	get readerTimezone(): string | undefined { return this.#readerTimezone; }
+
+	#document(settings: UserSettings, apps: AppSettings | undefined, readerTimezone = this.#readerTimezone): Record<string, unknown> {
+		return {
+			...settings,
+			...(apps === undefined ? {} : { apps, appAddressesVersion: 2 }),
+			...(readerTimezone === undefined ? {} : { readerTimezone }),
+		};
+	}
+
+	/** Record a client's zone when it changed. Returns false for an invalid zone, or the same one. */
+	setReaderTimezone(timezone: string): Promise<boolean> {
+		const zone = timezone.trim();
+		if (zone.length === 0 || zone.length > TIMEZONE_MAX_LENGTH || !isValidTimezone(zone)) return Promise.resolve(false);
+		const write = this.#pending.then(async () => {
+			if (zone === this.#readerTimezone) return false;
+			await writeJsonFile(this.file, this.#document(this.#settings, this.#apps === DEFAULT_APP_SETTINGS ? undefined : this.#apps, zone));
+			this.#readerTimezone = zone;
+			return true;
+		});
+		this.#pending = write.catch(() => undefined);
+		return write;
+	}
 
 	setAppSettings(settings: AppSettings): Promise<AppSettings> {
 		const write = this.#pending.then(async () => {
 			const apps = validateAppSettings(settings, this.backendPort());
-			await writeJsonFile(this.file, { ...this.#settings, apps, appAddressesVersion: 2 });
+			await writeJsonFile(this.file, this.#document(this.#settings, apps));
 			this.#apps = apps;
 			this.appsChanged(this.appSettings);
 			return this.appSettings;
@@ -77,7 +108,7 @@ export class UserSettingsStore {
 			if (backgroundPercent !== DEFAULT_COORDINATOR_COMPACTION.backgroundPercent || blockingPercent !== DEFAULT_COORDINATOR_COMPACTION.blockingPercent) {
 				settings.coordinatorCompaction = { backgroundPercent, blockingPercent };
 			}
-			await writeJsonFile(this.file, { ...settings, ...(this.#apps === DEFAULT_APP_SETTINGS ? {} : { apps: this.#apps, appAddressesVersion: 2 }) });
+			await writeJsonFile(this.file, this.#document(settings, this.#apps === DEFAULT_APP_SETTINGS ? undefined : this.#apps));
 			this.#settings = settings;
 			this.changed(this.get());
 			if (compactionChanged) for (const listener of this.#compactionListeners) listener();

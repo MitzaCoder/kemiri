@@ -1212,7 +1212,8 @@ data class HelloRequestAuth(
 data class HelloRequestClient(
     val `name`: String,
     val `version`: String? = null,
-    val `features`: List<String>? = null
+    val `features`: List<String>? = null,
+    val `timezone`: String? = null
 )
 
 @Serializable

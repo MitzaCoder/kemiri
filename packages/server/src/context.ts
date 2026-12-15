@@ -1,4 +1,5 @@
 import { userNameInstructions } from "./user-settings.ts";
+import { readerTimeInstructions } from "./local-time.ts";
 /**
  * What a conversation's model is told besides the transcript: pi's system prompt files (SYSTEM.md and
  * APPEND_SYSTEM.md), the AGENTS.md files of the project and of the agent directory, and the skills it may read on demand.
@@ -680,6 +681,9 @@ export function renderSkills(skills: readonly LoadedSkill[]): string | undefined
 export function createAgentContextExtension(options: {
 	/** Backend identity is content-only and re-read at each prompt build for every role. */
 	userName?: () => string;
+	/** The owner's IANA time zone, from their last reporting client; renders the stable `local_time` section. */
+	readerTimezone?: () => string | undefined;
+	now?: () => number;
 	agentDir: string;
 	configDir: string;
 	claudeDir: string;
@@ -703,6 +707,7 @@ export function createAgentContextExtension(options: {
 				{ tag: false },
 			),
 			section("user_identity", () => userNameInstructions(options.userName?.() ?? "")),
+			section("local_time", () => readerTimeInstructions(options.readerTimezone?.() ?? "", options.now?.() ?? Date.now())),
 			section(ADDENDUM_SECTION, (input) => {
 				const cwd = input.agent.cwd;
 				if (cwd === undefined) return undefined;

@@ -216,6 +216,8 @@ export type HarnessClientOptions = {
 	clientVersion?: string;
 	/** Wire features the caller can read; opt in only once it handles the new shapes. */
 	clientFeatures?: readonly string[];
+	/** IANA zone reported in hello; defaults to this platform's current zone at each handshake. */
+	timezone?: string;
 	/** Protocol version to announce. Default: this client's compiled-in version. */
 	protocolVersion?: number;
 	requestTimeoutMs?: number;
@@ -377,6 +379,7 @@ export class HarnessClient {
 	readonly #draftListeners = new Set<(event: DraftsChangedEvent) => void>();
 	readonly #loginListeners = new Set<(login: AuthLogin) => void>();
 	readonly #projectSkillsListeners = new Set<(event: import('@kemiri/protocol').SkillsProjectChangedEvent) => void>();
+	readonly #timezone: string | undefined;
 	readonly #mcpOAuthListeners = new Set<(flow: import('@kemiri/protocol').McpOAuthFlow) => void>();
 	readonly #errorListeners = new Set<(error: ClientError) => void>();
 	readonly #pending = new Map<string, Pending>();
@@ -399,6 +402,7 @@ export class HarnessClient {
 		this.#clientName = options.clientName ?? "aiki-client";
 		this.#clientVersion = options.clientVersion;
 		this.#clientFeatures = [...new Set([...(options.clientFeatures ?? []), "in-app-alerts"])];
+		this.#timezone = options.timezone;
 		this.#protocolVersion = options.protocolVersion ?? PROTOCOL_VERSION;
 		this.#requestTimeoutMs = options.requestTimeoutMs ?? 20_000;
 		this.#reconnect = options.reconnect !== false;
@@ -2028,6 +2032,7 @@ export class HarnessClient {
 
 	async #handshake(socket: HarnessWebSocket, accessToken?: string): Promise<void> {
 		try {
+			const timezone = clientTimezone(this.#timezone);
 			const response = await this.#sendOn(
 				socket,
 				{
@@ -2038,6 +2043,7 @@ export class HarnessClient {
 						name: this.#clientName,
 						...(this.#clientVersion === undefined ? {} : { version: this.#clientVersion }),
 						features: [...this.#clientFeatures],
+						...(timezone === undefined ? {} : { timezone }),
 					},
 				},
 				this.#requestTimeoutMs,
@@ -2516,6 +2522,17 @@ function binaryOf(data: unknown): Uint8Array | undefined {
 	if (data instanceof ArrayBuffer) return new Uint8Array(data);
 	if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
 	return undefined;
+}
+
+/** The configured zone, else this platform's current IANA zone. */
+function clientTimezone(configured: string | undefined): string | undefined {
+	if (configured !== undefined && configured.trim().length > 0) return configured.trim();
+	try {
+		const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		return typeof zone === "string" && zone.length > 0 ? zone : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 function textOf(data: unknown): string {

@@ -254,6 +254,7 @@ export const HelloRequestSchema = Type.Object({
 		name: Type.String(),
 		version: Type.Optional(Type.String()),
 		features: Type.Optional(Type.Array(Type.String(), { description: "Wire features the client can read. Omit for legacy behavior." })),
+		timezone: Type.Optional(Type.String({ maxLength: 100, description: "The client's current IANA time zone, e.g. Europe/Bucharest. The backend keeps the last one it sees so agents speak times in the owner's zone." })),
 	})),
 });
 export type HelloRequest = Static<typeof HelloRequestSchema>;
