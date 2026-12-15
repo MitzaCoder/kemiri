@@ -73,6 +73,8 @@ type TestSetupOptions = {
 	toolCallCapMs?: StartServerOptions["toolCallCapMs"];
 	/** Free disk space: a fake reader, the threshold and the poll interval. */
 	disks?: StartServerOptions["disks"];
+	/** The command meter: tests may inject one with fake readings. */
+	commandMeter?: StartServerOptions["commandMeter"];
 	/** When work_finished goes out: minimum work and how long the project must stay quiet. */
 	workFinished?: StartServerOptions["workFinished"];
 	/** Bounded startup recovery for replayed turns from a killed server. */
@@ -167,6 +169,7 @@ async function startTestSetup(root: string, options?: TestSetupOptions): Promise
 			...(options?.workFinished === undefined ? {} : { workFinished: options.workFinished }),
 			...(options?.startupRecovery === undefined ? {} : { startupRecovery: options.startupRecovery }),
 			...(options?.disks === undefined ? {} : { disks: options.disks }),
+			...(options?.commandMeter === undefined ? {} : { commandMeter: options.commandMeter }),
 			...(options?.subscriptionUsage === undefined ? {} : { subscriptionUsage: options.subscriptionUsage }),
 			...(options?.artifacts === undefined ? {} : { artifacts: options.artifacts }),
 			githubReviews: options?.githubReviews ?? { run: async () => ({ exitCode: 1, stdout: "", stderr: "No fake GitHub configured", missing: true }) },

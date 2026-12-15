@@ -2138,7 +2138,7 @@ export class WorkerService {
 			CHECK_IN_PREFIX,
 			`${count} still running. Decide whether any is stuck or on a wrong path: steer it with worker_send (interrupt: true), stop it with worker_stop, or say nothing when it is making progress. Do not answer just to acknowledge.`,
 		];
-		return checkInText(header, this.#checkInBody(running, digests), [question, ...this.#diskLines(conversationId)]);
+		return checkInText(header, this.#checkInBody(running, digests), [question, ...this.#commandLines(), ...this.#diskLines(conversationId)]);
 	}
 
 	/** Show model and usage for all workers before the activity tails that may be cut for space. */
@@ -2172,9 +2172,15 @@ export class WorkerService {
 
 	/** Main's check-ins carry one line per low disk; set by the server. */
 	diskWarnings: (() => string[]) | undefined;
+	/** Check-ins carry one line about running commands' load; set by the server. */
+	commandLoad: (() => string[]) | undefined;
 
 	#diskLines(conversationId: number): string[] {
 		return this.#coordinators.isMain(conversationId) ? (this.diskWarnings?.() ?? []) : [];
+	}
+
+	#commandLines(): string[] {
+		return this.commandLoad?.() ?? [];
 	}
 
 	/** Main's check-in while background threads run too: their digests after the workers'. */
@@ -2195,7 +2201,7 @@ export class WorkerService {
 			`${workers}${threads} ${verb} still running. Decide whether any is stuck or on a wrong path: steer a worker with worker_send (interrupt: true) or stop it with worker_stop; steer a thread with thread_send or stop it with thread_stop; say nothing when it is making progress. Do not answer just to acknowledge.`,
 		];
 		const body = this.#checkInBody(running, [...digests, ...threadDigests.map((digest) => `thread ${digest}`)]);
-		return checkInText(header, body, [question, ...this.#diskLines(conversationId)]);
+		return checkInText(header, body, [question, ...this.#commandLines(), ...this.#diskLines(conversationId)]);
 	}
 
 	/**

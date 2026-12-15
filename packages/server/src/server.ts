@@ -116,6 +116,7 @@ import { resolvePushRelayEndpoint, validatePushRelayEndpoint } from "./push-rela
 import { PushRelayStore } from "./push-relay/store.ts";
 import { PushRelayTransport } from "./push-relay/transport.ts";
 import { DiskMonitor, type DiskReader, type DiskThreshold, diskLowNotification } from "./disks.ts";
+import { CommandMeter } from "./command-meter.ts";
 import { TerminalHost, type TerminalHostOptions, terminalsEnabled } from "./terminals.ts";
 import { resolveToolCallCapMs } from "./tool-caps.ts";
 
@@ -216,6 +217,8 @@ export type StartServerOptions = {
 	githubReviews?: { run?: RunCommand; pollIntervalMs?: number; remote?: (repo: string) => string };
 	/** Free disk space: how it is read, the low threshold and the poll interval. Defaults: statfs, the env, 3 minutes. */
 	disks?: { read?: DiskReader; threshold?: DiskThreshold; intervalMs?: number };
+	/** The command meter. Tests may inject one with fake readings; otherwise one over the data directory is created. */
+	commandMeter?: CommandMeter;
 	/** When `work_finished` goes out; see `ProjectManagerOptions.workFinished`. */
 	workFinished?: { minWorkMs?: number; quietMs?: number };
 	/** Bounded startup recovery for replayed turns from a killed server. */
@@ -841,6 +844,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		changed: projectId => { for (const connection of connections) connection.notifyApps(projectId); },
 		...(options.now === undefined ? {} : { now: options.now }),
 	}) : undefined;
+	const commandMeter = options.commandMeter ?? new CommandMeter({ dataDir, log });
+	await commandMeter.open();
 	const manager = new ProjectManager({
 		apps,
 		officialAgents,
@@ -862,6 +867,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		workerPickerProjectDefault: features.includes("worker-picker-project-default"),
 		outsideModelLimit: features.includes("outside-model-limit"),
 		projectRepository: features.includes("project-repository"),
+		commandMeter,
 		diskWarnings: () => diskMonitor?.warnings() ?? [],
 		onSessionUpgradeLowSpace: (projectId, message) => {
 			// This is a backend storage warning even if the affected project is archived (project events are muted).
@@ -1639,6 +1645,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 							runTracked("drainInvestigation.close", () => drainInvestigation?.close()),
 							runTracked("notifications.flush", () => notifications.flush()),
 							runTracked("subscriptionUsage.stop", () => subscriptionUsage.stop()),
+							runTracked("commandMeter.stop", () => commandMeter.stop()),
 							runTracked("workspaceSweep", () => workspaceSweep),
 							runTracked("boardMaintenance", () => boardMaintenance),
 							runTracked("skills.marketplaces.close", () => skills.marketplaces.close()),

@@ -1396,6 +1396,7 @@ exact-statement regression guards the capture/child-environment boundaries again
 | `AIKI_PUSH_RELAY_ENDPOINT` | `push-relay/settings.ts` |
 | `AIKI_VAPID_KEY_FILE`, `AIKI_VAPID_SUBJECT` | `notifications.ts` |
 | `AIKI_DISK_LOW_PERCENT`, `AIKI_DISK_LOW_BYTES` | `disks.ts` |
+| `KEMIRI_COMMAND_PRIORITY` | `command-meter.ts`; `off`, `normal`, `0` or `false` turns lower CPU priority off |
 | `AIKI_WORK_FINISHED_MINUTES` | `work-finished.ts` |
 | `AIKI_TOOL_CALL_CAP_MINUTES` | `tool-caps.ts` |
 | `AIKI_DEPLOY_STATUS_FILE` | `server-status.ts` |
@@ -2847,7 +2848,8 @@ Status: backend, protocol, client and web UI done (milestone 2).
   boundary. Nothing is sent while no worker runs, and at most one check-in waits in the inbox at a time. The wait is a
   durable sleep in a background task (`aiki.worker-checkin`), and the input's request ID derives from the task and the
   deadline, so a restart neither loses a check-in nor repeats one; the next deadline is computed from the current time,
-  so a paused process cannot burst a backlog.
+  so a paused process cannot burst a backlog. While commands run, the closing lines also carry one line about their
+  load (processes, memory, recent CPU, longest elapsed and machine memory pressure).
 - The list is a durable document on the coordinator conversation (`aiki.workers`), so it and the statuses survive a
   restart. Statuses: `running`, `idle` (answered, waiting), `failed`, `stopped`, `done` (forgotten; the last 20 stay as
   history).
@@ -6844,6 +6846,69 @@ re-certifying screenshots, reused a worker under a stale name, wrote dense jargo
   threshold (default 15% or 10 GiB, whichever is smaller) main's check-ins carry one line about it and a `disk_low` notification goes out
   once. `projects.storage` measures each project's worker and thread workspaces, and `projects.storage.clean`
   removes only proven-landed, inactive worker workspaces of closed tasks or released taskless workers, as described above. Explicit thread archive removes its checkout. The harness warns and never blocks.
+
+### Command meter and lower CPU priority
+
+Status: backend done (T652 rule, T653 meter, 2026-12-15). No UI or protocol change. Nothing in the meter stops, refuses
+or caps a command; alerts wait for T654.
+
+- **Sampling.** One server-wide `CommandMeter` (`packages/server/src/command-meter.ts`) samples every 5 s while at least
+  one agent command runs and is idle otherwise: no timer and no reading when no command is active. One `ps` call per
+  sample builds the process table; the system memory reading runs in parallel. A command's processes are its detached
+  process group (the shell's group ID) plus descendants found by walking parents, so a child that calls `setsid` is
+  still counted. A daemon that fully detaches is missed; figures are a floor. On a Linux host with 912 processes the
+  pair of readings took 47 ms median (mean 47 ms, min 44 ms, max 55 ms), under 1% of one core at one sample per 5 s.
+- **Linux readings.** Process memory is resident memory (RSS) and CPU time is `ps` cumulative CPU time, turned into
+  recent cores between consecutive samples. System memory comes from `/proc/pressure/memory` (PSI `some`/`full`
+  avg10) and `/proc/meminfo` (`MemTotal`, `MemAvailable`, swap). Distress is the kernel's own signal: PSI `some`
+  avg10 >= 10 or `full` avg10 >= 2 is warning, `some` >= 40 or `full` >= 10 is critical; available memory below 10%
+  of total is warning and below 5% is critical. Missing `/proc/pressure/memory` still uses the available-memory
+  fallback; a missing or failing reading is treated as no reading, never an error.
+- **macOS readings (unverified — no Mac was available).** Built defensively and behind injectable readers:
+  `ps -ax -o pid=,ppid=,pgid=,rss=,time=,ni=,comm=` for the process table; `sysctl -n
+  kern.memorystatus_vm_pressure_level` (1 normal, 2 warning, 4 critical) for the system signal; `sysctl -n hw.memsize`
+  and `vm_stat` (free + inactive + speculative pages) for numbers; `sysctl -n vm.swapusage` for swap; and an optional
+  `top -l 1 -stats pid,mem` pass to try the physical footprint that includes compressed memory, falling back to `ps`
+  RSS if its output does not parse. `renice` lowers priority as on Linux. None of these macOS commands, value formats,
+  footprint figures or their cost have been checked on a Mac; every failed read silently yields no reading. A Mac
+  spike should verify them before anyone relies on macOS alerts.
+- **Receipt line.** `AgentExecutionEnv` registers each command with the meter around `exec` and wraps the command so
+  the shell writes its PID to a private file under `<data>/command-pids/` before running the original command (the
+  original text and exit status are preserved, and nothing extra reaches stdout/stderr). After the command settles,
+  one line is appended to its output stream only when it was notable: at least 10 s, at least 4 processes, at least
+  1 GiB peak memory, or the machine ran short of memory while it ran. The line carries duration, sampled peak
+  processes, peak memory, and whether the machine ran short; ordinary commands add nothing. Missing sample fields are
+  omitted quietly. The line is added to the same stream the tool keeps, before the result is built, so it sits in the
+  retained tail and saved log.
+- **Check-in line.** While commands run, each check-in's closing lines carry one line: command count, latest total
+  processes, memory and CPU cores, longest elapsed time, known worker/coordinator labels, and the machine's distress
+  level when short. It is attached by `WorkerService.commandLoad` like the disk warning lines.
+- **Lower CPU priority.** Unless `KEMIRI_COMMAND_PRIORITY` is `off`, `normal`, `0` or `false`, the shell runs
+  `renice -n 10 -p $$` before the command. Children inherit the niceness, so the owner's apps and the Kemiri server win
+  contention while a free machine still runs commands at full speed. There is no CPU cap. String commands keep their
+  own shell and syntax; argv commands are wrapped through a POSIX shell that applies the preamble and `exec "$@"`, so
+  their arguments are unchanged. Failures of the preamble are ignored and never fail the command.
+- **Memory-distress episodes.** A contiguous span of samples where the system reports warning or critical while at
+  least one command runs is one episode, closed when the system recovers or the last command ends. Each is appended to
+  `<data>/command-episodes.json` (private atomic JSON, last 100 episodes, up to the 30 largest commands each) with
+  start/end times, duration, peak level, distressed and critical milliseconds, minimum available memory, max swap
+  used, peak PSI figures, and each command's agent (project ID/name, conversation, role, worker ID and title when
+  known), duration, processes, memory and CPU. Commands are ordered largest memory first. `CommandMeter` also exposes
+  an `onEpisode(episode, change)` callback with `started`/`updated`/`ended`, shaped for T654's immediate coordinator
+  wake-up and one owner notification per episode. Episodes are triggered only by memory distress, never by CPU use,
+  job size or duration.
+- **Rejected alternatives.** Hard per-command memory/CPU limits (`ulimit -v`, cgroups) were rejected because they
+  block intended heavy jobs, `ulimit -v` breaks common runtimes as measured, and macOS has no equivalent; they remain
+  a later opt-in stage. Pausing commands on distress (`SIGSTOP`) was rejected for this stage because it makes the
+  harness decide size before evidence exists and blocks the worker; it waits for the episode log. A default time
+  limit was rejected because time is not the harm. Alerting on CPU use, job size or duration was rejected because the
+  same job is fine on a large server and wrong on a small laptop; only the machine's own memory signal triggers.
+  Running every command in a container or VM was rejected as heavy and as cutting agents off from devices, browsers
+  and credentials. Wrapping strings with the `nice` binary was rejected because it breaks shell builtins, variable
+  assignments and `&&` chains; lowering priority on the already-spawned shell PID via `renice` keeps shell semantics.
+  Extending the pi-durable patch to expose the child PID was rejected because every pi upgrade must carry the patch
+  forward; the PID file is written by the shell Kemiri already controls. Tool-specific checks (counting test suites,
+  rewriting `| head`) were rejected because they are fragile and the agent owns its command.
 
 ## Scheduled tasks
 

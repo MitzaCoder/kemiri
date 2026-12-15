@@ -39,6 +39,7 @@ import type { Models } from "@earendil-works/pi-ai";
 import type { Conversation, ConversationView, Harness, Registry } from "@earendil-works/pi-durable";
 import { Harness as HarnessImpl, LiveDoc, createRegistry, defineExtension, section } from "@earendil-works/pi-durable";
 import { AgentExecutionEnv } from "./agent-execution-env.ts";
+import type { CommandAgent, CommandMeter } from "./command-meter.ts";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { packagedResources } from "./packaged-resources.ts";
 import { createPackagedPhotonImages } from "./binary-images.ts";
@@ -317,6 +318,8 @@ export type ProjectManagerOptions = {
 	startupRecovery?: StartupRecoveryConfig;
 	/** One line per low disk, for main's check-ins. Default: none. */
 	diskWarnings?: () => string[];
+	/** The server-wide command meter. Default: none (commands still run at lower priority). */
+	commandMeter?: CommandMeter;
 	/** A migration could not start because its rollback copy would not fit. */
 	onSessionUpgradeLowSpace?: (projectId: string, message: string) => void;
 	/** Fills in the link settings of projects whose user has not set them. Default: one over the host's git, jj and acli. */
@@ -431,6 +434,7 @@ export class ProjectManager {
 	readonly #workFinished: { minWorkMs: number; quietMs: number };
 	readonly #startupRecovery: StartupRecoveryConfig | undefined;
 	readonly #diskWarnings: (() => string[]) | undefined;
+	readonly #commandMeter: CommandMeter | undefined;
 	readonly #onSessionUpgradeLowSpace: ProjectManagerOptions["onSessionUpgradeLowSpace"];
 	readonly #sessionUpgradeWarnings = new Map<string, string>();
 	readonly #requestLog: RequestLog | undefined;
@@ -499,6 +503,7 @@ export class ProjectManager {
 		this.#toolCallCapMs = options.toolCallCapMs ?? DEFAULT_TOOL_CALL_CAP_MS;
 		this.drain = options.drain ?? new ToolCallDrain({ log: this.#log });
 		this.#diskWarnings = () => [...(options.diskWarnings?.() ?? []), ...this.#sessionUpgradeWarnings.values()];
+		this.#commandMeter = options.commandMeter;
 		this.#onSessionUpgradeLowSpace = options.onSessionUpgradeLowSpace;
 		this.#requestLog = options.requestLog;
 		this.#usagePauseModels = options.usagePauseModels;
@@ -1571,6 +1576,7 @@ export class ProjectManager {
 		await this.#maintainBoard(project.id);
 		const storage = await openSessionStorage(this.store.sessionPath(project.id));
 		let startupRestartLimit: number | undefined;
+		let commandAgentFor: (conversationId: number) => Promise<CommandAgent | undefined> = async () => undefined;
 		let harness: Harness;
 		try {
 			harness = await HarnessImpl.open(
@@ -1591,7 +1597,13 @@ export class ProjectManager {
 					}),
 					...(this.#now === undefined ? {} : { now: this.#now }),
 					...(this.#setTimer === undefined ? {} : { setTimer: this.#setTimer }),
-					env: ({ cwd }) => new AgentExecutionEnv({ cwd: cwd ?? project.path }),
+					env: ({ cwd, conversationId }) => new AgentExecutionEnv({
+						cwd: cwd ?? project.path,
+						...(this.#commandMeter === undefined ? {} : {
+							meter: this.#commandMeter,
+							agent: () => commandAgentFor(conversationId),
+						}),
+					}),
 					onReport: (report) => {
 						const detail = report.kind === "storage_failed" ? `: ${errorMessage(report.error)}` : "";
 						this.#log(`project ${project.id}: ${report.kind}${detail}`);
@@ -1819,6 +1831,24 @@ export class ProjectManager {
 			onMessage: this.#onThreadsMessage,
 			log: (message) => this.#log(`project ${project.id}: ${message}`),
 		});
+		commandAgentFor = async (conversationId) => {
+			const name = project.name;
+			const worker = await workers.workerOf(conversationId).catch(() => undefined);
+			if (worker !== undefined) {
+				return {
+					projectId: project.id, projectName: name, conversationId, role: "worker",
+					workerId: worker.record.id, title: worker.record.title, threadId: worker.threadId,
+				};
+			}
+			const place = coordinators.placeOf(conversationId);
+			if (place !== undefined) {
+				return {
+					projectId: project.id, projectName: name, conversationId,
+					role: place.kind === "coordinator" ? "coordinator" : "thread", threadId: place.threadId,
+				};
+			}
+			return { projectId: project.id, projectName: name, conversationId };
+		};
 		const outsideModelApprovals = new OutsideModelApprovals(board, workers, threads, this.#outsideModelLimit);
 		workers.outsideModelApprovals = outsideModelApprovals;
 		board.onUsageDrainAnswer = incidentId => this.#drainInvestigation?.ownerAnswered(incidentId);
@@ -1849,6 +1879,10 @@ export class ProjectManager {
 		}));
 		workers.attachThreadCheckIns(threads.checkIns);
 		workers.diskWarnings = this.#diskWarnings;
+		workers.commandLoad = () => {
+			const line = this.#commandMeter?.loadLine();
+			return line === undefined ? [] : [line];
+		};
 		const projectStorage = new ProjectStorage({
 			projectPath: () => entry.project.path,
 			workspacesDir: this.store.workspacesDir(project.id),
