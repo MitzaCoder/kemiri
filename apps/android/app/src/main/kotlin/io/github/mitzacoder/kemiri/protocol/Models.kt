@@ -2018,6 +2018,7 @@ data class WorkspaceUsage(
     val `label`: String,
     val `state`: String,
     val `updatedAt`: String,
+    val `keepReason`: String? = null,
     val `measuredAt`: String,
     val `bytes`: Long,
     val `ignoredDirectoryBytes`: Long?
@@ -2036,6 +2037,7 @@ data class ProjectStorageUsage(
     val `name`: String,
     val `totals`: StorageTotals,
     val `partial`: Boolean,
+    val `cleanupCheckedAt`: String? = null,
     val `workspaces`: List<WorkspaceUsage>,
     val `largestArtifacts`: List<StorageEntry>,
     val `upgradeCopies`: List<StorageEntry>

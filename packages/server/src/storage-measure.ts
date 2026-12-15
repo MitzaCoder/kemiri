@@ -92,6 +92,22 @@ async function measureTree(root: string, timeout: number, projectPath?: string):
 	return tree;
 }
 
+/** The last sweep is a diagnostic only. Never run a landing proof to build the summary. */
+function attachCleanupReasons(root: string, project: ProjectStorageUsage) {
+	try {
+		const { checkedAt, kept } = json(join(root, "workspace-cleanup.json"));
+		if (typeof checkedAt !== "string" || !Number.isFinite(Date.parse(checkedAt)) || !Array.isArray(kept)) return;
+		project.cleanupCheckedAt = checkedAt;
+		const reasons = new Map<string, string>();
+		for (const row of kept) if (typeof row?.id === "string" && typeof row.reason === "string") reasons.set(row.id, row.reason);
+		for (const workspace of project.workspaces) {
+			const reason = reasons.get(workspace.id);
+			// A later run or replacement invalidates the old decision, even if the worker has the same name.
+			if (reason && workspace.state !== "running" && Date.parse(workspace.updatedAt) <= Date.parse(checkedAt)) workspace.keepReason = reason;
+		}
+	} catch { /* No completed sweep yet, or a missing diagnostic. Byte counts are still valid. */ }
+}
+
 function readCache(file?: string): { previous: Cache; compressed?: Buffer } {
 	if (file) {
 		try {
@@ -221,6 +237,7 @@ export async function measureStorage(input: StorageInputs): Promise<StorageSnaps
 					}
 				} catch { project.partial = true; }
 			}
+			attachCleanupReasons(root, project);
 			project.workspaces.sort(byBytes);
 			project.upgradeCopies.sort(byBytes);
 			summary.partial ||= project.partial;

@@ -2,6 +2,7 @@
  import { page } from '$app/state';
  import { tick } from 'svelte';
  import TicketsGroup from './TicketsGroup.svelte';
+ import StorageView from './StorageView.svelte';
  import StorageGroup from './StorageGroup.svelte';
  import ConversationCacheGroup from './ConversationCacheGroup.svelte';
  import ReportAuditGroup from './ReportAuditGroup.svelte';
@@ -108,5 +109,9 @@
 			<p class="p-4 text-sm text-muted-foreground">{note}</p>
 		</SettingsGroup>
 	{/if}
-	{#if backend.supports('storage')}<StorageGroup {backend} {projectId} />{/if}
+	{#if backend.supports('storage-summary')}
+		{#key projectId}<StorageView {backend} {projectId} />{/key}
+	{:else if backend.supports('storage')}
+		<StorageGroup {backend} {projectId} />
+	{/if}
 </SettingsSection>

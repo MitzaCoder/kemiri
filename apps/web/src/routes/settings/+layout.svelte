@@ -37,7 +37,7 @@
 	});
 
 	const items = $derived<SettingsNavItem[]>(location?.scope === 'computer'
-		? computer ? COMPUTER_SECTIONS.map(section => ({ ...section, href: backendSettingsHref(computer.id, section.id) })) : []
+		? computer ? COMPUTER_SECTIONS.filter(section => section.id !== 'storage' || computer.supports('storage-summary')).map(section => ({ ...section, href: backendSettingsHref(computer.id, section.id) })) : []
 		: GENERAL_SECTIONS.map(section => ({ ...section, href: generalSettingsHref(section.id), chip: chips[section.id] })));
 
 </script>

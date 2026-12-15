@@ -13,7 +13,7 @@
 	<Banner tone="warning" class="py-1.5 text-xs">
 		<p data-disk-warning>
 			{warning}
-			{#if settingsHref}<a class="underline" href={settingsHref}>Clean up finished workspaces</a>{/if}
+			{#if settingsHref}<a class="underline" href={settingsHref}>View storage</a>{/if}
 		</p>
 	</Banner>
 {/if}

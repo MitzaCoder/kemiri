@@ -51,6 +51,7 @@ export type GeneralSectionId = (typeof GENERAL_SECTIONS)[number]["id"];
 export const COMPUTER_SECTIONS = [
 	{ id: "overview", label: "Overview", hint: "Status and software updates", icon: "server" },
 	{ id: "accounts", ...COMPUTER_ACCOUNTS, icon: "key-round" },
+	{ id: "storage", label: "Storage", hint: "Disk use by kind and project", icon: "hard-drive" },
 	{ id: "you", label: "You and memory", hint: "Your name and automatic memory cleanup", icon: "users" },
 	{ id: "mcp", ...COMPUTER_APPS, icon: "server" },
 	{ id: "devices", label: "Devices", hint: "Signed-in devices and adding a device", icon: "users" },
@@ -228,7 +229,7 @@ export function projectSectionAvailable(
 		case "general":
 			return true;
 		case "advanced":
-			return has.pagePrivacy === true || has.longPromptCache || has.supports("report-audit") || has.supports("task-live-watcher") || has.supports("storage") ||
+			return has.pagePrivacy === true || has.longPromptCache || has.supports("report-audit") || has.supports("task-live-watcher") || has.supports("storage") || has.supports("storage-summary") ||
 				(projectHasCodingSettings(has.repository) && (has.links || ["ui-proof", "task-changes", "task-deploys"].some((feature) => has.supports(feature))));
 		case "coordinator":
 			return has.supports("projects") && has.supports("models");

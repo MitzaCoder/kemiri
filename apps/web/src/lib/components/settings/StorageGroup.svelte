@@ -20,7 +20,7 @@
 	 * "Clean up finished" and a remove button per finished one. Both ask first; the project checkout is never touched.
 	 * Only shown when the backend advertises the `storage` feature.
 	 */
-	let { backend, projectId }: { backend: BackendConnection; projectId: string } = $props();
+	let { backend, projectId, review = false }: { backend: BackendConnection; projectId: string; review?: boolean } = $props();
 
 	let storage = $state<ProjectStorage | undefined>(undefined);
 	let loading = $state(false);
@@ -84,13 +84,13 @@
 	}
 </script>
 
-<div id={ADVANCED_GROUPS.storage} class="flex flex-col gap-4">
+<div id={review ? undefined : ADVANCED_GROUPS.storage} class="flex flex-col gap-4">
 	{#if error}<Banner tone="error">{error}</Banner>{/if}
 	{#if notice}
 		<Banner tone={notice.tone}><p data-storage-notice>{notice.text}</p></Banner>
 	{/if}
 
-	<SettingsGroup title="Storage" description="What this project’s workspaces take on disk.">
+	<SettingsGroup title={review ? "Workspace cleanup" : "Storage"} description={review ? "Only finished workspaces verified on main can be removed." : "What this project’s workspaces take on disk."}>
 		<SettingsRow
 			label={storage ? storageSize(storage.totalBytes) : loading ? 'Measuring…' : 'Not measured'}
 			hint={storage

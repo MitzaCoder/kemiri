@@ -32,7 +32,7 @@ describe("settings routes", () => {
 			["archived", "Archived projects"], ["about", "About"],
 		]);
 		expect(COMPUTER_SECTIONS.map(({ id, label }) => [id, label])).toEqual([
-			["overview", "Overview"], ["accounts", "AI accounts"], ["you", "You and memory"],
+			["overview", "Overview"], ["accounts", "AI accounts"], ["storage", "Storage"], ["you", "You and memory"],
 			["mcp", "Connected apps"], ["devices", "Devices"], ["advanced", "Advanced"],
 		]);
 		expect(PROJECT_SECTIONS.map(({ id, label }) => [id, label])).toEqual([

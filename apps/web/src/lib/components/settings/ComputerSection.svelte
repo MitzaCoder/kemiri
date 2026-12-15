@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StorageView from './StorageView.svelte';
 	import UsageDrainRow from "./UsageDrainRow.svelte";
 	import CommandSettingsGroup from "./CommandSettingsGroup.svelte";
 	import AppSettingsGroup from './AppSettingsGroup.svelte';
@@ -63,6 +64,8 @@
 	</SettingsGroup>
 
 	<SoftwareUpdatesGroup {backend} />
+{:else if section === 'storage'}
+	<StorageView {backend} />
 {:else if section === 'you'}
 	<YourNameGroup {backend} />
 	{#if backend.supports('memory-maintenance')}<MemoryMaintenanceGroup {backend} />{/if}

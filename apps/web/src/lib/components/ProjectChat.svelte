@@ -92,7 +92,7 @@
 	import { boardTaskLinks, provideTaskLinks } from '#lib/task-links.svelte.js';
 	import { type ProjectRefStatus, provideRefLinks } from '#lib/ref-links.svelte.js';
 	import { projectHref, threadHref, workerHref } from '#lib/backends.js';
-	import { projectAdvancedHref, projectSettingsHref } from '#lib/settings.js';
+	import { backendSettingsHref, projectAdvancedHref, projectSettingsHref } from '#lib/settings.js';
 	import { terminalHref } from '#lib/terminal.js';
 	import {
 		harness,
@@ -1431,7 +1431,7 @@
 							/>
 							<DiskBanner
 								status={backend.status}
-								settingsHref={backend.supports('storage') ? projectAdvancedHref(backend.id, projectId, 'storage') : undefined}
+								settingsHref={backend.supports('storage-summary') ? backendSettingsHref(backend.id, 'storage') : backend.supports('storage') ? projectAdvancedHref(backend.id, projectId, 'storage') : undefined}
 							/>
 						{/if}
 

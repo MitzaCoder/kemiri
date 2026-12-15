@@ -51,6 +51,7 @@ import {
 	type ScheduleInput,
 	type ScheduleRun,
 	type ServerStatus,
+	type StorageSummary,
 	type WorkerDefaults,
 	type WorkerSummary,
 } from "@kemiri/protocol";
@@ -158,6 +159,8 @@ export class BackendConnection {
 	 */
 	status = $state<ServerStatus | undefined>(undefined);
 	statusLoaded = $state(false);
+	/** Read on first visit, then replaced by pushes. Never shared across computers. */
+	storageSummary = $state.raw<StorageSummary | null | undefined>(undefined);
 	/**
 	 * The backend's memory maintenance settings and its timezone, from `memory.status`. Undefined until it answers; a
 	 * backend without `memory-maintenance` never fills them.
@@ -266,6 +269,7 @@ export class BackendConnection {
 		});
 		this.client.onUserSettingsChanged(settings => this.#applyUserSettings(settings));
 		this.client.onProjectState((project) => this.upsertProject(project));
+		this.client.onStorageSummaryChanged(summary => { this.storageSummary = summary; });
 		this.client.onServerStatusChanged((status) => {
 			this.status = status;
 			this.statusLoaded = true;

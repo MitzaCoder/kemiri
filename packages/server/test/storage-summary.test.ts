@@ -92,6 +92,18 @@ test("finished sizes survive restarts, shared inodes transfer to a surviving wor
 	expect(resumed.summary.totals.workspaceBytes).toBe(saved.summary.totals.workspaceBytes + await size(join(workspace, "new")));
 });
 
+test("the summary reports saved keep reasons without carrying them over to a new run", async () => {
+	const { input, project, workspace } = await fixture();
+	const checkedAt = "2026-02-01T10:00:00Z";
+	const reason = "Work is not proven on main.";
+	await writeFile(join(project, "workspace-cleanup.json"), JSON.stringify({ checkedAt, kept: [{ id: "worker:main/worker", reason }] }));
+	const { summary } = await measureStorage(input);
+	expect(summary.projects[0]?.cleanupCheckedAt).toBe(checkedAt);
+	expect(summary.projects[0]?.workspaces[0]?.keepReason).toBe(reason);
+	input.workspaces[workspace]!.updatedAt = "2026-02-02T10:00:00Z";
+	expect((await measureStorage(input)).summary.projects[0]?.workspaces[0]?.keepReason).toBeUndefined();
+});
+
 test("a folder timeout is partial and does not lose the following stores", async () => {
 	const { input, project } = await fixture();
 	await writeFile(join(project, "session.sqlite"), payload);
