@@ -81,7 +81,9 @@ describe('read-only code view', () => {
 		// Samples of the layered changed-word tints over a selected line, in both themes.
 		expect(contrastRatio(codeSelectionText(false), '#99c6c4')).toBeGreaterThanOrEqual(4.5);
 		expect(contrastRatio(codeSelectionText(true), '#285e5d')).toBeGreaterThanOrEqual(4.5);
-		expect(await highlight('const price = 10', 'typescript')).toContain('--shiki-light:');
+		const { html, preStyle } = await highlight('const price = 10', 'typescript');
+		expect(html).toContain('--shiki-light:');
+		expect(preStyle).toContain('--shiki-dark:');
 		const tokens = await highlightRows('const price = 10', 'typescript');
 		expect(tokens[0]?.[0]?.htmlStyle?.['--shiki-dark']).toBeTruthy();
 	});

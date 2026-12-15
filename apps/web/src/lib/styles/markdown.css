@@ -142,6 +142,13 @@
 	max-width: 100%;
 	border-radius: 0.75rem;
 }
+/* Raw HTML can still include a pre that did not come from a Markdown code token. */
+.md pre {
+	box-sizing: border-box;
+	max-inline-size: 100%;
+	min-inline-size: 0;
+	overflow-x: auto;
+}
 .md .md-table {
 	overflow-x: auto;
 	border: 1px solid var(--chat-border);

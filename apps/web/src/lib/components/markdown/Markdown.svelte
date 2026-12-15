@@ -2,6 +2,7 @@
 	import { useFilesNavigation } from '#lib/code/files-navigation.svelte.js';
 	import { parseCodeReference, type CodeContextAnchor } from '@kemiri/protocol';
 	import { renderCodeLinks } from '#lib/markdown/code-links.js';
+	import { splitCodeSlots, type CodeSlotNode } from '#lib/markdown/code-slots.js';
 	import { useOpenTaskId } from '#lib/task-detail-context.js';
 	import { renderInline, toBlocks } from '#lib/markdown/parse.js';
 	import { useRefLinks } from '#lib/ref-links.svelte.js';
@@ -26,12 +27,22 @@
 	const refLinks = useRefLinks();
 	const taskLinks = useTaskLinks();
 	const openTaskId = useOpenTaskId();
-	const linked = $derived.by(() => {
-		const links = refLinks()?.links;
-		return links === undefined ? source : linkRefMentions(source, links, { streaming });
-	});
+	const projectLinks = $derived(refLinks()?.links);
 	const files = useFilesNavigation();
-	const blocks = $derived(toBlocks(linked, streaming, userMessage, taskLinks()?.title, openTaskId()));
+	const blocks = $derived(toBlocks(source, streaming, userMessage, taskLinks()?.title, openTaskId(), projectLinks));
+	const inlineSource = $derived(projectLinks === undefined ? source : linkRefMentions(source, projectLinks, { streaming }));
+
+	function containerAttributes(element: Element, attributes: [string, string][]) {
+		// These are DOMPurify's attributes. Set them as HTML attributes, not Svelte component props.
+		function update(next: [string, string][]) {
+			const names = new Set(next.map(([name]) => name));
+			for (const [name] of attributes) if (!names.has(name)) element.removeAttribute(name);
+			for (const [name, value] of next) if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+			attributes = next;
+		}
+		update(attributes);
+		return { update };
+	}
 
 	function fileLinks(html: string): string {
 		return files?.available() ? renderCodeLinks(html, reference => files.referenceHref(reference, codeAnchors)) : html;
@@ -48,19 +59,40 @@
 	}
 </script>
 
+{#snippet codeCard({ lang, code, closed }: { lang: string; code: string; closed: boolean })}
+	{#if lang.trim().split(/\s+/)[0]?.toLowerCase() === 'diff'}
+		<DiffView diff={code} format="patch" enhanced={closed} />
+	{:else}
+		<CodeBlock {code} {lang} streaming={!closed} />
+	{/if}
+{/snippet}
+
+{#snippet codeSlots(nodes: CodeSlotNode[])}
+	{#each nodes as node, index (index)}
+		{#if node.kind === 'container'}
+			<svelte:element this={node.tag} use:containerAttributes={node.attributes}>
+				{@render codeSlots(node.children)}
+			</svelte:element>
+		{:else if node.kind === 'code'}
+			{@render codeCard(node.content)}
+		{:else}
+			<!-- Already sanitized by toBlocks(). -->
+			{@html node.html}
+		{/if}
+	{/each}
+{/snippet}
+
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (delegates native anchor clicks) -->
 <div onclick={openReference} class="md {className}" class:streaming class:md-user={userMessage} use:overlayScrollWithin={'.md-table'}>
 	{#if inline}
 		<!-- Sanitized with DOMPurify in renderInline(). -->
-		{@html fileLinks(renderInline(linked, taskLinks()?.title, openTaskId()))}
+		{@html fileLinks(renderInline(inlineSource, taskLinks()?.title, openTaskId()))}
 	{:else}
 		{#each blocks as block (block.key)}
 			{#if block.kind === 'code'}
-				{#if block.lang.trim().split(/\s+/)[0]?.toLowerCase() === 'diff'}
-					<DiffView diff={block.code} format="patch" enhanced={block.closed} />
-				{:else}
-					<CodeBlock code={block.code} lang={block.lang} streaming={!block.closed} />
-				{/if}
+				{@render codeCard(block)}
+			{:else if block.nestedCode}
+				{@render codeSlots(splitCodeSlots(fileLinks(block.html), block.nestedCode))}
 			{:else}
 				<!-- Sanitized with DOMPurify in toBlocks(). -->
 				{@html fileLinks(block.html)}

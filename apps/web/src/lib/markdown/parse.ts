@@ -2,15 +2,16 @@
  * Markdown to independent, sanitized blocks.
  *
  * Each top-level token renders on its own and is cached by its source, so a
- * streaming reply only re-renders the block that is still arriving. Code fences
- * are handed to the highlighter instead of being rendered here.
+ * streaming reply only re-renders the block that is still arriving. Code blocks
+ * nested in lists or quotes leave slots in the sanitized HTML.
  *
  * DOMPurify runs over every rendered token: model output is untrusted.
  */
 import DOMPurify from "dompurify";
-import { parseCodeHref } from "@kemiri/protocol";
-import { Marked, Renderer, type Token, type Tokens } from "marked";
+import { parseCodeHref, type ProjectLinks } from "@kemiri/protocol";
+import { Marked, Parser, Renderer, type Token, type Tokens } from "marked";
 import remend from "remend";
+import { linkRefMentions } from '../refs.js';
 import { isTaskSelfReference } from '../task-reference-highlight.js';
 import { linkTaskMentions } from "../task-chat.ts";
 
@@ -35,12 +36,13 @@ const renderer = {
 };
 const marked = new Marked({ gfm: true, renderer });
 // User text uses the same blocks and sanitiser, but chat newlines are intentional and HTML is literal text.
-const userMarkdown = new Marked({ gfm: true, breaks: true, renderer: {
+const userRenderer = {
 	...renderer,
 	html({ text }: Tokens.HTML | Tokens.Tag) {
 		return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 	},
-} });
+};
+const userMarkdown = new Marked({ gfm: true, breaks: true, renderer: userRenderer });
 
 let purifyConfigured = false;
 
@@ -67,9 +69,12 @@ function purify(html: string): string {
 	return DOMPurify.sanitize(html, { ADD_ATTR: ["target"] });
 }
 
+type CodeContent = { lang: string; code: string; closed: boolean };
+export type NestedCode = { slotAttribute: string; codeBlocks: CodeContent[] };
+type RenderedToken = { html: string; nestedCode?: { slotAttribute: string; tokens: Tokens.Code[] } };
 export type Block =
-	| { kind: "html"; key: string; html: string }
-	| { kind: "code"; key: string; lang: string; code: string; closed: boolean };
+	| { kind: "html"; key: string; html: string; nestedCode?: NestedCode }
+	| ({ kind: "code"; key: string } & CodeContent);
 
 const TABLE_ROW = /^\s*\|.*$/;
 const DELIMITER_CELL = /^\s*:?-*:?\s*$/;
@@ -115,54 +120,75 @@ function inFence(lines: string[]): boolean {
 	return open;
 }
 
-function isClosedFence(token: Tokens.Code): boolean {
-	const raw = token.raw.trimEnd();
-	const fence = /^ {0,3}(`{3,}|~{3,})/.exec(token.raw)?.[1];
-	if (!fence) return true; // indented code block
-	const lastLine = raw.slice(raw.lastIndexOf("\n") + 1).trim();
-	return raw.includes("\n") && lastLine.startsWith(fence[0]) && lastLine.length >= fence.length;
+const FENCE_OPENING = /^ {0,3}(`{3,}|~{3,})/;
+
+function codeContent(token: Tokens.Code, streaming: boolean): CodeContent {
+	const opening = FENCE_OPENING.exec(token.raw)?.[1];
+	const closing = /\n {0,3}(`{3,}|~{3,})[ \t\n]*$/.exec(token.raw)?.[1];
+	return {
+		lang: token.lang ?? "",
+		code: token.text,
+		closed: !streaming || !opening || (closing !== undefined && closing[0] === opening[0] && closing.length >= opening.length),
+	};
 }
 
-/** Rendered HTML of top-level tokens, keyed by their raw source (LRU-bounded). */
-const cache = new Map<string, string>();
+/** Rendered top-level tokens, keyed by their raw source (LRU-bounded). */
+const cache = new Map<string, RenderedToken>();
 const CACHE_LIMIT = 2000;
 /** Single-slot cache for the currently streaming tail block so partial prefixes never pollute or evict finished blocks. */
 let lastStreamingKey: string | undefined;
-let lastStreamingHtml: string | undefined;
+let lastStreamingToken: RenderedToken | undefined;
 
-function cacheGet(key: string): string | undefined {
-	const html = cache.get(key);
-	if (html === undefined) return undefined;
+function cacheGet(key: string): RenderedToken | undefined {
+	const rendered = cache.get(key);
+	if (rendered === undefined) return undefined;
 	cache.delete(key);
-	cache.set(key, html);
-	return html;
+	cache.set(key, rendered);
+	return rendered;
 }
 
-function cacheSet(key: string, html: string): void {
+function cacheSet(key: string, rendered: RenderedToken): void {
 	if (cache.has(key)) {
 		cache.delete(key);
 	} else if (cache.size >= CACHE_LIMIT) {
 		const oldest = cache.keys().next().value;
 		if (oldest !== undefined) cache.delete(oldest);
 	}
-	cache.set(key, html);
+	cache.set(key, rendered);
 }
 
-function renderToken(token: Token, userMessage: boolean, mutated = false, cacheable = true): string {
-	const key = mutated
-		? `${userMessage}\u0000${token.type}\u0000m\u0000${JSON.stringify(token)}`
-		: `${userMessage}\u0000${token.type}\u0000${token.raw}`;
+function renderToken(token: Token, userMessage: boolean, mutated = false, cacheable = true): RenderedToken {
+	const tokenSource = mutated ? JSON.stringify(token) : token.raw;
+	const key = `${userMessage}\u0000${token.type}\u0000${mutated ? "m\u0000" : ""}${tokenSource}`;
 	const cached = cacheGet(key);
 	if (cached !== undefined) return cached;
-	if (!cacheable && key === lastStreamingKey && lastStreamingHtml !== undefined) return lastStreamingHtml;
-	const html = purify((userMessage ? userMarkdown : marked).parser([token]));
+	if (!cacheable && key === lastStreamingKey && lastStreamingToken !== undefined) return lastStreamingToken;
+	const engine = userMessage ? userMarkdown : marked;
+	let rendered: RenderedToken;
+	if (token.type === "list" || token.type === "blockquote") {
+		// Use an attribute name absent from the source so raw HTML cannot claim a generated code slot.
+		const source = tokenSource.toLowerCase();
+		let slotAttribute = "data-markdown-code-slot";
+		for (let suffix = 1; source.includes(slotAttribute); suffix += 1) slotAttribute = `data-markdown-code-slot-${suffix}`;
+		const codeTokens: Tokens.Code[] = [];
+		const options = { ...engine.defaults };
+		options.renderer = Object.assign(new Renderer(options), userMessage ? userRenderer : renderer, {
+			code(code: Tokens.Code) {
+				return `<div ${slotAttribute}="${codeTokens.push(code) - 1}"></div>\n`;
+			},
+		});
+		const html = purify(Parser.parse([token], options));
+		rendered = { html, nestedCode: codeTokens.length ? { slotAttribute, tokens: codeTokens } : undefined };
+	} else {
+		rendered = { html: purify(engine.parser([token])) };
+	}
 	if (cacheable) {
-		cacheSet(key, html);
+		cacheSet(key, rendered);
 	} else {
 		lastStreamingKey = key;
-		lastStreamingHtml = html;
+		lastStreamingToken = rendered;
 	}
-	return html;
+	return rendered;
 }
 
 /** Link only parsed text, never code, destinations, HTML, images or existing link labels. Returns true if any token changed. */
@@ -200,17 +226,32 @@ function linkTaskTokens(tokens: Token[], title: (id: string) => string | undefin
 	return mutated;
 }
 
+function fenceSources(engine: Marked, tokens: Token[]): string[] {
+	const fences: string[] = [];
+	engine.walkTokens(tokens, token => {
+		if (token.type === "code" && FENCE_OPENING.test(token.raw)) fences.push(token.raw);
+	});
+	return fences;
+}
+
 /**
- * Split markdown into independently rendered top-level blocks.
- *
- * While streaming, unterminated inline syntax is completed first (remend), so
- * partial bold, links or code spans render as they will when finished. A
- * block's HTML only changes when its own source does, so earlier blocks are not
- * re-rendered as text streams in.
+ * Split markdown into independently rendered top-level blocks. Cache the sanitized
+ * markup independently of streaming state, and always take fence text from Marked's
+ * code tokens rather than the HTML or its highlighted display.
  */
-export function toBlocks(source: string, streaming: boolean, userMessage = false, taskTitle?: (id: string) => string | undefined, openTaskId?: string): Block[] {
-	const text = streaming ? completeStreamingTable(remend(source, { linkMode: "text-only" })) : source;
-	const tokens = (userMessage ? userMarkdown : marked).lexer(text);
+export function toBlocks(source: string, streaming: boolean, userMessage = false, taskTitle?: (id: string) => string | undefined, openTaskId?: string, projectLinks?: ProjectLinks): Block[] {
+	const linked = projectLinks === undefined ? source : linkRefMentions(source, projectLinks, { streaming });
+	const text = streaming ? completeStreamingTable(remend(linked, { linkMode: "text-only" })) : linked;
+	const engine = userMessage ? userMarkdown : marked;
+	let tokens = engine.lexer(text);
+	if (text !== source && /```|~~~/.test(source)) {
+		// Source-level prose repair/linking can misread nested fences (e.g. shorter backticks
+		// inside a longer fence). Prefer the original parse if a transform touched any fence.
+		const original = engine.lexer(source);
+		const originalFences = fenceSources(engine, original);
+		const renderedFences = fenceSources(engine, tokens);
+		if (originalFences.length !== renderedFences.length || originalFences.some((fence, i) => fence !== renderedFences[i])) tokens = original;
+	}
 	const taskMentions = taskTitle !== undefined || openTaskId !== undefined;
 	const resolveTaskTitle = taskMentions ? (id: string) => isTaskSelfReference(id, openTaskId) ? '' : taskTitle?.(id) : undefined;
 	const streamingTail = streaming ? source : undefined;
@@ -230,16 +271,17 @@ export function toBlocks(source: string, streaming: boolean, userMessage = false
 		if (token.type === "space") continue;
 		const key = String(blocks.length);
 		if (token.type === "code") {
-			blocks.push({
-				kind: "code",
-				key,
-				lang: token.lang ?? "",
-				code: token.text,
-				closed: !streaming || isClosedFence(token as Tokens.Code),
-			});
+			blocks.push({ kind: "code", key, ...codeContent(token as Tokens.Code, streaming) });
 		} else {
 			const mutated = resolveTaskTitle !== undefined && linkTaskTokens([token], resolveTaskTitle, streamingTail, openTaskId);
-			blocks.push({ kind: "html", key, html: renderToken(token, userMessage, mutated, i !== lastNonSpace) });
+			const { html, nestedCode } = renderToken(token, userMessage, mutated, i !== lastNonSpace);
+			blocks.push({
+				kind: "html", key, html,
+				nestedCode: nestedCode && {
+					slotAttribute: nestedCode.slotAttribute,
+					codeBlocks: nestedCode.tokens.map(code => codeContent(code, streaming)),
+				},
+			});
 		}
 	}
 	return blocks;

@@ -4,7 +4,7 @@
 	import WrapToggle from '#lib/components/WrapToggle.svelte';
 	import { codeWrap } from '#lib/code-wrap.svelte.js';
 	import { scrollFade } from '#lib/code-wrap.js';
-	import { highlight, normalizeLang } from '#lib/markdown/highlight.js';
+	import { highlight, normalizeLang, type HighlightedCode } from '#lib/markdown/highlight.js';
 
 	/**
 	 * A fenced code block with shiki highlighting, a language label and a copy
@@ -32,7 +32,7 @@
 	let body = $state<HTMLElement>();
 	let fade = $state({ start: false, end: false });
 
-	let html = $state<string>();
+	let highlighted = $state<HighlightedCode>();
 	let running = false;
 	let dirty = false;
 
@@ -50,12 +50,12 @@
 				const source = code;
 				const language = lang;
 				const result = await highlight(source, language);
-				if (source === code && language === lang) html = result;
+				if (source === code && language === lang) highlighted = result;
 				else dirty = true;
 				if (streaming && dirty) await new Promise((resolve) => setTimeout(resolve, 120));
 			} while (dirty);
 		} catch {
-			html = undefined;
+			highlighted = undefined;
 		} finally {
 			running = false;
 		}
@@ -92,7 +92,7 @@
 	});
 
 	$effect(() => {
-		void html;
+		void highlighted;
 		void code;
 		void wrapped;
 		const frame = requestAnimationFrame(updateFade);
@@ -122,11 +122,8 @@
 		</div>
 	{/if}
 	<div class="code-body" bind:this={body} data-fade-start={fade.start} data-fade-end={fade.end}>
-		{#if html}
-			<!-- Shiki's output: the code inside is escaped by the highlighter. -->
-			{@html html}
-		{:else}
-			<pre class="shiki plain"><code>{code}</code></pre>
-		{/if}
+		<!-- Keep the same pre so a highlighting update cannot reset horizontal scroll or focus. -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling) -->
+		<pre class="shiki" class:plain={!highlighted} style={highlighted?.preStyle} tabindex="0"><code>{#if highlighted}{@html highlighted.html}{:else}{code}{/if}</code></pre>
 	</div>
 </div>

@@ -77,16 +77,27 @@ async function ensureLanguage(highlighter: Highlighter, lang: string): Promise<b
 	return pending;
 }
 
-/** Highlight code with both themes; the CSS variables switch with `.dark`. */
-export async function highlight(code: string, lang: string | undefined): Promise<string> {
+export type HighlightedCode = { html: string; preStyle?: string };
+
+/** Highlight both themes without replacing the card's scroll element when the code changes. */
+export async function highlight(code: string, lang: string | undefined): Promise<HighlightedCode> {
 	const instance = await getHighlighter();
 	const name = normalizeLang(lang);
 	const known = await ensureLanguage(instance, name);
-	return instance.codeToHtml(code, {
+	let preStyle: string | undefined;
+	const html = instance.codeToHtml(code, {
 		lang: known ? name : "plaintext",
 		themes: { light: LIGHT_THEME, dark: DARK_THEME },
 		defaultColor: false,
+		transformers: [{
+			root(root) {
+				const style = this.pre.properties.style;
+				if (typeof style === "string") preStyle = style;
+				return { ...root, children: this.code.children };
+			},
+		}],
 	});
+	return { html, preStyle };
 }
 
 /** Token rows for chat diffs. Svelte escapes the text; no HTML is passed through the diff model. */

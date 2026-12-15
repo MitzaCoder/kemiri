@@ -8506,6 +8506,10 @@ in that conversation. This is a display rule, not the outside-model approval cou
   hanging indent of the continuation row, so it differs from a real newline; the mark is drawn (CSS mask / canvas), never
   text, so copy and selection give the original. A scrolling block fades the edge that has more behind it (right at
   the start, left at the end, both between) and keeps its scrollbar visible while the pointer is over it (web).
+  On web, fences inside lists and quotes use the same cards as top-level fences. Marked keeps the surrounding
+  numbering and quote structure, and DOMPurify sanitizes the markup before the renderer fills its code slots.
+  The cards and their horizontal scrollers stay mounted as the reply grows. Copy uses the code token's source,
+  not highlighted or wrapped text. Raw Markdown `<pre>` elements also scroll within the column.
   Markdown tables, tool output and write/read bodies keep their own behaviour.
 - Every backend shows its release where it is listed and in the chat's header
   line: the short commit, the commit's description and when it was deployed
