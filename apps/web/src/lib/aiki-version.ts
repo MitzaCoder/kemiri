@@ -24,6 +24,13 @@ export function aikiVersionLabel(helloVersion: string | undefined, status: Serve
 	return `${identity}${available}${backend === web ? "" : ` · web ${web}`}`;
 }
 
+/** The compact footer form of the identity label: the web version when shown, else the backend version. */
+export function shortVersionLabel(label: string): string {
+	const web = label.lastIndexOf(" · web ");
+	if (web >= 0) return label.slice(web + 7);
+	return label.startsWith("Kemiri ") ? label.slice(7) : label;
+}
+
 /** An open project's backend wins, even while reconnecting. */
 export function versionBackend<T extends { id: string; ready: boolean }>(backends: readonly T[], projectBackendId?: string): T | undefined {
 	return backends.find(backend => backend.id === projectBackendId) ?? backends.find(backend => backend.ready) ?? backends[0];

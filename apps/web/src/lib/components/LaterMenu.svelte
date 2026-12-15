@@ -8,13 +8,15 @@
  import { laterUndo } from '#lib/later-undo.svelte.js';
  import { workDay } from '#lib/work-day.svelte.js';
 
- let { target, label, load, save, compact = false }: {
+ let { target, label, load, save, compact = false, openRequest = 0 }: {
   target?: LaterTarget;
   /** Label for a grouped attention row that loads its own targets. */
   label?: string;
   load?: () => Promise<LaterTarget[]>;
   save: (target: LaterTarget, deadline: LaterDeadline) => Promise<Pick<BoardLaterSetResponse, 'revision' | 'later'>>;
   compact?: boolean;
+  /** Increment to open the picker, e.g. from a long press on a quiet sidebar row. */
+  openRequest?: number;
  } = $props();
  let open = $state(false);
  let loading = $state(false);
@@ -26,6 +28,7 @@
  let problem = $state<string>();
  let now = $state(new Date());
  let loadSequence = 0;
+ let handledRequest = 0;
  const selected = $derived(target ?? picked ?? (targets.length === 1 ? targets[0] : undefined));
  const choices = $derived(selected ? laterChoices(now, workDay.start, selected) : []);
  const menuButton = 'flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-sm hover:bg-(--chat-surface-2) focus-visible:outline-2 focus-visible:outline-(--accent-2) disabled:opacity-50';
@@ -49,6 +52,12 @@
    if (loadSequence === sequence) problem = error instanceof Error ? error.message : 'Could not read what needs attention.';
   } finally { if (loadSequence === sequence) loading = false; }
  }
+
+ $effect(() => {
+  if (openRequest === 0 || openRequest === handledRequest) return;
+  handledRequest = openRequest;
+  if (!open) void changeOpen(true);
+ });
 
  async function submit(deadline: LaterDeadline) {
   if (!selected || pending) return;

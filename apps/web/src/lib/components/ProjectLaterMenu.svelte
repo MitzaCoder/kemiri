@@ -6,13 +6,14 @@
  import type { BackendConnection } from '#lib/harness.svelte.js';
  import type { ThreadSummary } from '@kemiri/protocol';
 
- let { backend, projectId, label, kind, coordinatorId, threads = [] }: {
+ let { backend, projectId, label, kind, coordinatorId, threads = [], openRequest = 0 }: {
   backend: BackendConnection;
   projectId: string;
   label: string;
   kind?: string;
   coordinatorId?: string;
   threads?: readonly ThreadSummary[];
+  openRequest?: number;
  } = $props();
 
  async function load() {
@@ -29,5 +30,5 @@
 </script>
 
 {#if backend.ready && backend.supports('attention-later')}
- <LaterMenu {label} {load} {save} compact />
+ <LaterMenu {label} {load} {save} {openRequest} compact />
 {/if}

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ReleaseUpdateState, ServerStatus } from "@kemiri/protocol";
-import { aikiVersionLabel, backendVersion, versionBackend, versionLabel } from "../src/lib/aiki-version.ts";
+import { aikiVersionLabel, backendVersion, shortVersionLabel, versionBackend, versionLabel } from "../src/lib/aiki-version.ts";
 
 const updates: ReleaseUpdateState = { schemaVersion: 1, enabled: true, installedVersion: "v0.1.0-pilot.2", channel: "pilot", available: null, dismissedVersion: null };
 const source: ServerStatus = { release: null, deploy: null, busy: { conversations: 0, workers: 0 }, startedAt: "2026-01-01T00:00:00Z" };
@@ -22,6 +22,13 @@ test("up-to-date label omits a matching web build, shows a differing build witho
 	expect(aikiVersionLabel("old", installed, "0.1.0-pilot.1")).toBe("Kemiri v0.1.0-pilot.2 · web v0.1.0-pilot.1");
 	expect(aikiVersionLabel(undefined, undefined, "0.1.0-pilot.2")).toBe("Kemiri · web v0.1.0-pilot.2");
 	expect(aikiVersionLabel("old", source, "0.1.0-pilot.2")).toBe("Kemiri dev · web v0.1.0-pilot.2");
+});
+
+test("the toolbar shows the short version while the tooltip keeps the full identity", () => {
+	expect(shortVersionLabel("Kemiri dev · web v0.1.0-pilot.8")).toBe("v0.1.0-pilot.8");
+	expect(shortVersionLabel("Kemiri v0.1.0-pilot.2 · web v0.1.0-pilot.1")).toBe("v0.1.0-pilot.1");
+	expect(shortVersionLabel("Kemiri v0.1.0-pilot.2")).toBe("v0.1.0-pilot.2");
+	expect(shortVersionLabel("Kemiri dev")).toBe("dev");
 });
 
 test("update announcement respects disabled checks, version dismissal, schema and later updates", () => {

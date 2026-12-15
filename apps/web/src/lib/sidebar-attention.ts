@@ -93,3 +93,38 @@ export function sidebarStatus(project: ProjectSummary, row: ProjectRow): { label
 	if ((project.attention?.waitingTasks ?? 0) > 0) return { label: `${project.attention!.waitingTasks} waiting`, glyph: "◷", urgent: false, working };
 	return { label: [row.label, row.detail].filter(Boolean).join(" · "), glyph: "·", urgent: row.tone === "warn" || row.tone === "error", working };
 }
+
+/** Which tint a project or coordinator count pill takes: failure red, review-only grey, anything else amber. */
+export type AttentionNumberTone = "warn" | "calm" | "bad";
+
+export function projectAttentionTone(project: ProjectSummary): AttentionNumberTone {
+	const actions = projectAttentionActions(project);
+	if (actions.some(action => action.kind === "coordinator" || action.kind === "worker" || action.kind === "thread")) return "bad";
+	return actions.length > 0 && actions.every(action => action.kind === "review") ? "calm" : "warn";
+}
+
+export function coordinatorAttentionTone(thread: { status: string; attention?: { questions: number; warnings: number; steps: number; review: number; failed: number } }): AttentionNumberTone {
+	const attention = thread.attention;
+	if (thread.status === "failed" || (attention?.failed ?? 0) > 0) return "bad";
+	const asks = (attention?.questions ?? 0) + (attention?.warnings ?? 0) + (attention?.steps ?? 0);
+	return asks === 0 && (attention?.review ?? 0) > 0 ? "calm" : "warn";
+}
+
+/** How many workers run across a project's coordinators. */
+export function projectRunningWorkers(project: ProjectSummary): number {
+	return project.attention?.runningWorkers ?? project.activity?.runningWorkers ?? 0;
+}
+
+/** A quiet project's short age where the count sits: now, 4m, 3h, 38d. Empty when it never answered. */
+export function compactAgo(iso: string | null | undefined, now: number): string {
+	if (iso === null || iso === undefined) return "";
+	const at = Date.parse(iso);
+	if (Number.isNaN(at)) return "";
+	const seconds = Math.max(0, Math.round((now - at) / 1000));
+	if (seconds < 45) return "now";
+	const minutes = Math.round(seconds / 60);
+	if (minutes < 60) return `${minutes}m`;
+	const hours = Math.round(minutes / 60);
+	if (hours < 24) return `${hours}h`;
+	return `${Math.round(hours / 24)}d`;
+}

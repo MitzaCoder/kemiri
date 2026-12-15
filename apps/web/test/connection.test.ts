@@ -3,7 +3,7 @@
  * The badge component and the projects sidebar's rail both read these.
  */
 import { describe, expect, test } from "bun:test";
-import { connectionBadgeClass, connectionDotClass, connectionView } from "../src/lib/connection.ts";
+import { connectionBadgeClass, connectionDotClass, connectionStatusLabel, connectionView } from "../src/lib/connection.ts";
 
 describe("connection view", () => {
 	test("names each state and its tone", () => {
@@ -20,6 +20,14 @@ describe("connection view", () => {
 	test("counts reconnect attempts so a stuck backend is visible", () => {
 		expect(connectionView({ status: "reconnecting", attempt: 0 }).label).toBe("Reconnecting…");
 		expect(connectionView({ status: "reconnecting", attempt: 3 }).label).toBe("Reconnecting (3)…");
+	});
+
+	test("the sidebar status drops the retry counter while the tooltip and Settings keep it", () => {
+		expect(connectionStatusLabel({ status: "reconnecting", attempt: 1341 })).toBe("Reconnecting…");
+		expect(connectionView({ status: "reconnecting", attempt: 1341 }).label).toBe("Reconnecting (1341)…");
+		expect(connectionStatusLabel({ status: "connecting", attempt: 0 })).toBe("Connecting…");
+		expect(connectionStatusLabel({ status: "closed", attempt: 0 })).toBe("Offline");
+		expect(connectionStatusLabel({ status: "ready", attempt: 0 })).toBe("Connected");
 	});
 
 	test("the tooltip prefers what went wrong over the server's name", () => {

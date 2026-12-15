@@ -1078,13 +1078,15 @@ its APK. Native macOS service behavior requires native rehearsal.
 
 ## Version in navigation (T155)
 
-The desktop projects sidebar and phone drawer reserve a quiet footer link below
-Usage and Settings for the connected backend's identity. It opens Settings →
-About, where update notices remain available with release notes, the exact
-manual `kemiri update` instructions and per-version dismissal. An enabled,
-undismissed update changes the footer to `Kemiri v… → v… available` plus an accent
-dot; dismissal removes that announcement, not the running version or About's
-details. Eligible installed backends also expose T139's Update now control here
+The desktop projects sidebar and phone drawer keep a quiet version link in the
+footer toolbar beside Usage and Settings for the connected backend's identity
+(T655). It opens Settings → About, where update notices remain available with
+release notes, the exact manual `kemiri update` instructions and per-version
+dismissal. The toolbar displays the short web or backend version (such as
+`v0.1.0-pilot.8`); its title and accessible name keep the full identity. An
+enabled, undismissed update changes the footer to the full
+`Kemiri v… → v… available` announcement plus an accent dot; dismissal removes
+that announcement, not the running version or About's details. Eligible installed backends also expose T139's Update now control here
 and beside this navigation footer. The former chat update banner is removed on both clients to avoid a
 duplicate notice. Existing Android updates also use notes/manual backend update
 instructions; no APK installer path is introduced. The collapsed rail uses `v` with
@@ -1829,15 +1831,36 @@ counts are rebuilt once from durable documents, without opening Harnesses or sta
 A closed project's next waiting deadline has a small server timer: only when due does it open that project and let
 the board's existing return-to-review transaction run. Archived projects never arm this timer.
 
-The sidebar gathers questions, warnings, failures, Your steps and reviews across backends in a warm **Needs you**
-panel, with a count of outstanding actions (not just rows). It shows three rows, with a keyboard-accessible
-more disclosure. Empty means no panel. Questions and failures lead, then steps, then reviews. A steps or review
-row opens the first matching task when known; otherwise it opens the project. Waiting tasks are not urgent until the
-server returns them to review. Below are calm project rows with one glyph, one status line and an unread dot.
-Backend connection labels appear only when disconnected; backend groups, Add and archives remain.
-The 56px rail carries per-project action counts; the phone drawer uses the same attention panel.
-Both clients show the Your steps row and fall back to activity for older backends. When Android already has a
-live derived board, it lists those steps separately from its combined count of the other tasks that need attention.
+The sidebar gathers questions, warnings, failures, Your steps and reviews across backends in a warm, borderless
+**Needs you** tint (T655), with a count pill for outstanding actions (not just rows). Each item is one line: its kind
+icon, its words (for example “1 question” or “2 with your steps”), the project name in muted text, and the always
+visible Later clock at the right; the warm tint replaces the old border, shadow and jump arrow. Three rows show, with a
+keyboard-accessible “N more” disclosure; empty means no panel. Questions and failures lead, then steps, then reviews.
+A steps or review row opens the first matching task when known; otherwise it opens the project. Waiting tasks are not
+urgent until the server returns them to review. Later rows stay one line with their return date.
+
+Below are one-line 32 px rows on desktop and 44 px in the phone drawer (T655): each project and each coordinator is a
+picture or colour mark, its name, and a trailing indicator aligned at the right edge. The indicator is one count pill
+(amber for questions, warnings and steps; red for a failure; grey for a review-only project), or for a working project
+a spinner with the worker count, or for a quiet project its compact age (`38d`); an unread dot sits beside it. Tooltips
+spell out the full status; the row itself no longer names the ask kind, because the mascot badge, tooltip and Needs you
+list carry it. The open project and its coordinators share one soft card; the coordinator the page is in is the raised
+row, and New coordinator is a quiet row without a dashed box. The Later clock hides until row hover or keyboard focus
+on desktop (120 ms fade) and opens on a 500 ms touch long press; Needs you rows keep it visible. A number fades when it
+changes, the coordinator list slides and fades over 160 ms, and reduced motion turns all of it off. An open background
+job stays in the row's tooltip and accessible name. Older backends without coordinator totals keep their background-jobs
+note when no count or age shows and in the tooltip. Project order stays fixed.
+
+Backend headings are one line at 28 px (32 px on phones). A backend that is not ready shows one quiet status beside its
+name — “Reconnecting…” with an amber pulse while it retries — and no separate waiting line; the retry counter stays in
+the tooltip and Settings. Add stays a small icon. Archived is a quiet “Archived” and count row at the same smaller
+height, with indented archived rows, their open link and Unarchive control. The collapsed 56 px rail keeps its stacked
+icons and per-project counts; the phone drawer uses the same expanded panel with the taller touch sizes.
+
+The footer is one toolbar (T655): Usage and Settings chips with icons, and the short version link at the right; the
+former descriptions “Subscription limits”, “Project, computer, device” and the full identity stay as tooltips and
+accessible names, and an active self-update control still sits above the toolbar. The 56 px rail keeps its stacked
+footer buttons. Backend groups and Add remain; the Needs you count and rail counts use the same summary.
 
 **Actionable failures (T473).** The coordinator Tasks badge and project sidebar use the same server failure
 selection. Failed workers and jobs with a task count only while that task is open and unarchived. Taskless failed
@@ -8519,11 +8542,11 @@ in that conversation. This is a display rule, not the outside-model approval cou
   restores its stored tab, while `?answer=` opens Answers and `?task=` opens the separate task sheet.
   Coordinator chips scroll horizontally when needed; the transcript and composer keep their shared centred width
   (`CHAT_COLUMN_CLASS`, `max-w-4xl`).
-- Every project is one click away: a persistent left sidebar lists every backend's projects, grouped by backend, with
-  the current one highlighted, each row's coordinator status (working, failed, workers running, when it last answered)
-  and an unread mark for a reply this browser has not seen. It collapses to an icon rail on a wide screen (remembered per
-  browser) and becomes a drawer opened from a page header below 64rem. The home route is the backends page: add or
-  remove servers, add a project, pick a theme.
+- Every project is one click away: a persistent left sidebar lists every backend's projects, grouped by backend, as
+  one-line rows with a picture, name and one trailing indicator (attention count, working spinner, unread mark or a
+  quiet age). The open project and its coordinators share one soft card. It collapses to an icon rail on a wide screen
+  (remembered per browser) and becomes a drawer opened from a page header below 64rem. The home route is the backends
+  page: add or remove servers, add a project, pick a theme.
 - Backends are configured per browser (name + HTTPS origin, in `localStorage`), and the user rarely remembers their
   addresses. Three things spare them typing:
   - **Published list.** `deploy/backends.json` is built into the app as `/backends.json` and fetched at startup. A

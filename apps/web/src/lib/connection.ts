@@ -62,3 +62,9 @@ export function connectionDotClass(tone: ConnectionTone): string {
 			return "bg-muted-foreground/50";
 	}
 }
+
+/** The projects sidebar's short status words: no retry counter (the tooltip and Settings keep it). */
+export function connectionStatusLabel(state: Pick<ClientState, "status" | "attempt" | "error" | "server">): string {
+	if (state.status === "reconnecting") return "Reconnecting…";
+	return connectionView(state).label;
+}

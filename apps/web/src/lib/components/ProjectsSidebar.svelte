@@ -4,6 +4,7 @@
 	import ChevronsLeftIcon from '@lucide/svelte/icons/chevrons-left';
 	import ChevronsRightIcon from '@lucide/svelte/icons/chevrons-right';
 	import GaugeIcon from '@lucide/svelte/icons/gauge';
+	import PauseIcon from '@lucide/svelte/icons/pause';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import XIcon from '@lucide/svelte/icons/x';
@@ -14,26 +15,36 @@
 	const codeOpen = $derived(!!page.params.id && !!page.params.backend && codeViewOpen(page.url, harness.backend(page.params.backend)?.features));
 	import { version as webVersion } from '../../../package.json';
 	import SelfUpdate from './SelfUpdate.svelte';
-	import { aikiVersionLabel, versionBackend } from '#lib/aiki-version.js';
+	import { aikiVersionLabel, shortVersionLabel, versionBackend } from '#lib/aiki-version.js';
 	import { visibleReleaseUpdate } from '#lib/release-updates.js';
 	import { MediaQuery } from 'svelte/reactivity';
+	import { prefersReducedMotion } from 'svelte/motion';
+	import { fade, slide } from 'svelte/transition';
 	import { usageModal } from '#lib/usage-modal.svelte.js';
-	import ConnectionBadge from '#lib/components/ConnectionBadge.svelte';
 	import ArchivedProjects from '#lib/components/ArchivedProjects.svelte';
 	import FolderPicker from '#lib/components/FolderPicker.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { coordinatorBadges, coordinatorHref, coordinatorRoster, coordinatorStorageKey, projectEntryHref } from '#lib/coordinators.js';
-	import CoordinatorBadges from './CoordinatorBadges.svelte';
 	import CoordinatorMark from './CoordinatorMark.svelte';
-	import { connectionDotClass, connectionView } from '#lib/connection.js';
+	import { connectionDotClass, connectionStatusLabel, connectionView } from '#lib/connection.js';
 	import { harness, type BackendConnection } from '#lib/harness.svelte.js';
 	import { openBackgroundJobLabel } from '#lib/background-job-page.js';
 	import type { ProjectThreads } from '#lib/threads.svelte.js';
 	import { backgroundJobsText } from '#lib/threads.js';
 	import TaskStateMascot from './TaskStateMascot.svelte';
 	import { projectMascotKind } from '#lib/task-mascot.js';
-	import { attentionCount, needsYouLinks, pullLaterLinks, projectLaterLinks, sidebarStatus } from '#lib/sidebar-attention.js';
+	import {
+		attentionCount,
+		compactAgo,
+		coordinatorAttentionTone,
+		needsYouLinks,
+		projectAttentionTone,
+		projectLaterLinks,
+		projectRunningWorkers,
+		pullLaterLinks,
+		sidebarStatus,
+	} from '#lib/sidebar-attention.js';
 	import ProjectLaterMenu from './ProjectLaterMenu.svelte';
 	import NeedsYou from '#lib/components/NeedsYou.svelte';
 	import AlertInboxButton from '#lib/components/alerts/AlertInboxButton.svelte';
@@ -58,12 +69,14 @@
 	 * browser remembers which); narrow screens get the same content in a drawer opened
 	 * from a page header and closed on navigation.
 	 *
-	 * A row says what its project is doing — the coordinator working or failed, how many
-	 * workers run, when it last answered — and marks a reply this browser has not seen.
-	 * The footer opens Usage (subscription limits, a modal) and Settings (this project, this computer and this
-	 * device).
+	 * Each project and each coordinator is one row: picture, name, and on the right the
+	 * attention count (red for a failure, grey for review-only, amber otherwise), a
+	 * working spinner, unread dot, or a quiet project's age. The open project and its
+	 * coordinators share one soft card. Later lives on row hover or focus on desktop and
+	 * a long press on touch. The footer is one quiet toolbar.
 	 */
 	const wide = new MediaQuery(PROJECTS_NAV_WIDE_QUERY);
+	const motionDuration = $derived(prefersReducedMotion.current ? 0 : 160);
 	const coordinatorCreation = getCoordinatorCreation();
 	const current = $derived(currentProject(page.url.pathname));
 	let openJobThreads = $state<ProjectThreads | undefined>(undefined);
@@ -80,17 +93,86 @@
 	const identityBackend = $derived(versionBackend(harness.backends, current?.backendId));
 	const versionText = $derived(aikiVersionLabel(identityBackend?.connection.server?.version, identityBackend?.status, webVersion));
 	const updateAvailable = $derived(visibleReleaseUpdate(identityBackend?.status?.updates));
+	const displayVersion = $derived(updateAvailable ? versionText : shortVersionLabel(versionText));
 	const attentionLinks = $derived(needsYouLinks(harness.backends));
 	const settingsOpen = $derived(page.url.pathname === '/settings' || page.url.pathname.startsWith('/settings/'));
 
 	let pickerBackend = $state<BackendConnection | undefined>(undefined);
 	/** Relative times ("4m ago") age on their own; a new reply already redraws the rows. */
 	let now = $state(Date.now());
+	/** The row whose Later menu was requested by a touch long press. */
+	let laterRequest = $state<{ key: string; sequence: number }>({ key: '', sequence: 0 });
 
 	$effect(() => {
 		const timer = setInterval(() => (now = Date.now()), 30_000);
 		return () => clearInterval(timer);
 	});
+
+	function requestLater(key: string): void {
+		laterRequest = { key, sequence: laterRequest.sequence + 1 };
+	}
+
+	function laterRequestFor(key: string): number {
+		return laterRequest.key === key ? laterRequest.sequence : 0;
+	}
+
+	type LongPressOptions = { enabled: boolean; onpress: () => void };
+
+	/** A quiet touch gesture: hold a row for half a second to open its Later menu, not to navigate. */
+	function longPress(node: HTMLElement, initial: LongPressOptions) {
+		let options = initial;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let startX = 0;
+		let startY = 0;
+		let suppressUntil = 0;
+		const clear = () => {
+			if (timer !== undefined) {
+				clearTimeout(timer);
+				timer = undefined;
+			}
+		};
+		const down = (event: PointerEvent) => {
+			if (!options.enabled || event.pointerType === 'mouse' || event.button !== 0) return;
+			startX = event.clientX;
+			startY = event.clientY;
+			clear();
+			timer = setTimeout(() => {
+				timer = undefined;
+				suppressUntil = performance.now() + 800;
+				options.onpress();
+			}, 500);
+		};
+		const move = (event: PointerEvent) => {
+			if (timer !== undefined && Math.hypot(event.clientX - startX, event.clientY - startY) > 10) clear();
+		};
+		const click = (event: MouseEvent) => {
+			if (performance.now() <= suppressUntil) {
+				event.preventDefault();
+				event.stopPropagation();
+				suppressUntil = 0;
+			}
+		};
+		node.addEventListener('pointerdown', down);
+		node.addEventListener('pointermove', move);
+		node.addEventListener('pointerup', clear);
+		node.addEventListener('pointercancel', clear);
+		node.addEventListener('pointerleave', clear);
+		node.addEventListener('click', click, true);
+		return {
+			update(next: LongPressOptions) {
+				options = next;
+			},
+			destroy() {
+				clear();
+				node.removeEventListener('pointerdown', down);
+				node.removeEventListener('pointermove', move);
+				node.removeEventListener('pointerup', clear);
+				node.removeEventListener('pointercancel', clear);
+				node.removeEventListener('pointerleave', clear);
+				node.removeEventListener('click', click, true);
+			},
+		};
+	}
 
 	function isCurrent(backendId: string, projectId: string): boolean {
 		return current?.backendId === backendId && current.projectId === projectId;
@@ -125,10 +207,66 @@
 	const artifactCount = $derived(page.route.id === '/artifacts' && !artifactLibrary.loading ? artifactLibrary.entries.length : null);
 </script>
 
+{#snippet projectRowView(backend: BackendConnection, project: ProjectSummary, status: ProjectRow, count: number, summary: ReturnType<typeof sidebarStatus>)}
+	{@const currentRow = isCurrent(backend.id, project.id)}
+	{@const projectKey = `project:${backend.id}:${project.id}`}
+	{@const working = summary.working}
+	{@const running = projectRunningWorkers(project)}
+	{@const age = compactAgo(project.activity?.lastReplyAt, now)}
+	{@const jobsNote = backend.supports('coordinators') ? (count ? `${count} need attention` : '') : backgroundJobsText(project.activity?.backgroundJobs, project.activity?.backgroundThreads)}
+	{@const workersNote = running > 0 ? `${running} worker${running === 1 ? '' : 's'}` : undefined}
+	{@const special = status.tone === 'warn' || status.tone === 'error' ? summary.label : summary.label.startsWith('Returns') || /^\d+ waiting/.test(summary.label) ? summary.label : undefined}
+	{@const trailText = count ? undefined : working ? workersNote : age || special || (jobsNote || undefined)}
+	{@const rowTitle = `${status.title} · ${summary.label}${count ? ` · ${count} need attention` : ''}${currentRow && openJob ? ` · ${openJob}` : ''}`}
+	{@const rowLabel = `${project.name}, ${summary.label}${count ? `, ${count} need attention` : ''}${status.unread ? ', new reply' : ''}`}
+	<div
+		class="sidebar-row project-row"
+		class:current={currentRow}
+		use:longPress={{ enabled: backend.ready && backend.supports('attention-later') && count > 0, onpress: () => requestLater(projectKey) }}
+	>
+		<a
+			href={projectEntryHref(backend.id, project.id, backend.supports('coordinators'), projectsNav.lastCoordinator)}
+			onclick={() => projectsNav.closeDrawer()}
+			class="row-link"
+			aria-current={currentRow ? 'page' : undefined}
+			aria-label={rowLabel}
+			title={rowTitle}
+		>
+			<span class="row-slot">
+				<TaskStateMascot kind={backend.ready ? projectMascotKind(project) : undefined} identity={`project:${backend.id}:${project.id}`} size={20} reserveSpace decorative>
+					{#snippet fallback()}
+						{#if summary.glyph === '·'}
+							<span class="qdot" aria-hidden="true"></span>
+						{:else}
+							<span class="status-glyph" class:working aria-hidden="true">{summary.glyph}</span>
+						{/if}
+					{/snippet}
+				</TaskStateMascot>
+			</span>
+			<span class="row-name">{project.name}</span>
+			{#if isCurrent(backend.id, project.id) && openJob}
+				<span class="sr-only" data-open-background-job>{openJob}</span>
+			{/if}
+		</a>
+		<span class="row-trail" aria-hidden="true" data-background-jobs={!count && jobsNote ? jobsNote : undefined}>
+			{#if count && backend.ready && backend.supports('attention-later')}
+				<ProjectLaterMenu {backend} projectId={project.id} label={project.name} openRequest={laterRequestFor(projectKey)} />
+			{/if}
+			{#if status.unread}<span class="unread-dot" title="New reply since you last looked"></span>{/if}
+			{#if working}<span class="spin" title="Working"></span>{/if}
+			{#if count}
+				{#key count}<span class="n {projectAttentionTone(project)}" data-attention-count>{count > 99 ? '99+' : count}</span>{/key}
+			{:else if trailText}
+				<span class="trail-text">{trailText}</span>
+			{/if}
+		</span>
+	</div>
+{/snippet}
+
 {#snippet navBody(rail: boolean, drawer: boolean)}
-	<div class="flex h-full min-h-0 flex-col">
+	<div class="projects-pane flex h-full min-h-0 flex-col">
 		<div
-			class="flex shrink-0 items-center gap-1 px-1.5 pt-[max(0.5rem,env(safe-area-inset-top))] pb-1"
+			class="flex shrink-0 items-center gap-1 px-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] pb-0.5"
 			class:justify-center={rail}
 			class:flex-col={rail}
 		>
@@ -137,11 +275,12 @@
 					Projects
 				</h2>
 			{/if}
-			{#if !drawer}<AlertInboxButton />{/if}
+			{#if !drawer}<AlertInboxButton class={rail ? '' : 'size-7 max-sm:size-9'} />{/if}
 			{#if drawer}
 				<Button
 					variant="ghost"
 					size="icon-sm"
+					class="size-7 max-sm:size-9"
 					onclick={() => projectsNav.closeDrawer()}
 					aria-label="Close projects"
 					title="Close"
@@ -152,6 +291,7 @@
 				<Button
 					variant="ghost"
 					size="icon-sm"
+					class={rail ? '' : 'size-7 max-sm:size-9'}
 					onclick={() => projectsNav.toggleCollapsed()}
 					aria-label={rail ? 'Expand the projects sidebar' : 'Collapse the projects sidebar'}
 					title={rail ? 'Expand' : 'Collapse'}
@@ -175,7 +315,7 @@
 			<a href="/artifacts" aria-current={page.url.pathname === '/artifacts' ? 'page' : undefined}
 				aria-label={rail ? artifactCount === null ? 'Artifacts' : `Artifacts, ${artifactCount} kept` : undefined} title="Artifacts"
 				onclick={() => projectsNav.closeDrawer()}
-				class="my-1 flex items-center gap-2 rounded-lg px-2 py-2 text-sm text-(--chat-fg-muted) hover:bg-(--chat-surface-2) aria-[current=page]:bg-(--chat-surface-2) aria-[current=page]:text-(--accent-2)"
+				class="artifacts-link my-1 flex items-center gap-2 rounded-lg px-2 py-2 text-sm text-(--chat-fg-muted) hover:bg-(--chat-surface-2) aria-[current=page]:bg-(--chat-surface-2) aria-[current=page]:text-(--accent-2)"
 				class:justify-center={rail} class:size-9={rail}>
 				<BoxesIcon class="size-4 shrink-0" />
 				{#if !rail}<span class="flex-1 font-medium">Artifacts</span><span class="text-xs text-(--chat-fg-subtle)">{artifactCount}</span>{/if}
@@ -190,8 +330,9 @@
 
 			{#each harness.backends as backend (backend.id)}
 				{@const view = connectionView(backend.connection)}
+				{@const statusText = connectionStatusLabel(backend.connection)}
 				{@const projects = activeProjects(backend.projects)}
-				<div class="flex flex-col gap-0.5" class:items-center={rail} class:w-full={rail}>
+				<div class="backend-group flex flex-col" class:items-center={rail} class:w-full={rail}>
 					{#if rail}
 						<span class="sr-only">{backend.name}</span>
 						<span
@@ -205,15 +346,17 @@
 							></span>
 						</span>
 					{:else}
-						<div class="flex flex-wrap items-center gap-1 px-1.5 pt-1.5 pb-0.5">
-							<span
-								class="min-w-0 flex-1 truncate text-[0.6875rem] font-semibold tracking-wide uppercase text-(--chat-fg-subtle)"
-								title={backendTitle(backend)}
-							>
+						<div class="backend-heading">
+							<span class="backend-name" title={backendTitle(backend)}>
 								{backend.name}
 							</span>
-							{#if !backend.ready}<ConnectionBadge {backend} />{/if}
-							{#if backend.authNotice}<a class="max-w-52 truncate text-[0.65rem] text-muted-foreground" href={`/settings/backends/${backend.id}`} title={backend.authNotice}>{backend.authNotice}</a>{/if}
+							{#if !backend.ready}
+								<span class="backend-status" class:warn={view.tone === 'warn'} class:err={view.tone === 'err'} class:muted={view.tone === 'muted'} title={backendTitle(backend)}>
+									{#if view.tone === 'warn'}<span class="status-pulse" aria-hidden="true"></span>{:else if view.tone === 'err'}<span class="status-dot err" aria-hidden="true"></span>{:else}<span class="status-dot muted" aria-hidden="true"></span>{/if}
+									{statusText}
+								</span>
+							{/if}
+							{#if backend.authNotice}<a class="auth-notice" href={`/settings/backends/${backend.id}`} title={backend.authNotice}>{backend.authNotice}</a>{/if}
 							{#if backend.supports('filesystem') && backend.ready}
 								<Button
 									variant="ghost"
@@ -228,20 +371,16 @@
 						</div>
 					{/if}
 
-					{#if projects.length === 0}
-						{#if !rail}
-							<p class="px-1.5 py-1 text-[0.6875rem] leading-4 text-(--chat-fg-subtle)">
-								{#if !backend.ready}
-									Waiting for {backend.name}…
-								{:else if backend.supports('projects') && archivedProjects(backend.projects).length > 0}
-									No projects, only archived ones.
-								{:else if backend.supports('projects')}
-									No projects yet.
-								{:else}
-									This backend has no projects.
-								{/if}
-							</p>
-						{/if}
+					{#if projects.length === 0 && !rail && backend.ready}
+						<p class="empty-note">
+							{#if backend.supports('projects') && archivedProjects(backend.projects).length > 0}
+								No projects, only archived ones.
+							{:else if backend.supports('projects')}
+								No projects yet.
+							{:else}
+								This backend has no projects.
+							{/if}
+						</p>
 					{/if}
 
 					{#each projects as project (project.id)}
@@ -281,45 +420,60 @@
 									aria-hidden="true"
 								></span>
 							</a>
-						{:else}
-							<div class="flex min-w-0 items-center">
-								<a
-									href={projectEntryHref(backend.id, project.id, backend.supports('coordinators'), projectsNav.lastCoordinator)}
-									onclick={() => projectsNav.closeDrawer()}
-									class="project-link min-w-0 flex-1"
-									class:selected={isCurrent(backend.id, project.id)}
-									class:urgent={summary.urgent}
-									aria-current={isCurrent(backend.id, project.id) ? 'page' : undefined}
-									title={`${status.title} · ${summary.label}`}
-								>
-									<TaskStateMascot kind={backend.ready ? projectMascotKind(project) : undefined} identity={`project:${backend.id}:${project.id}`} size={20} decorative>
-          {#snippet fallback()}<span class="status-glyph" class:working={summary.working} aria-hidden="true">{summary.glyph}</span>{/snippet}
-         </TaskStateMascot>
-									<span class="project-label"><strong>{project.name}</strong><small>{summary.label}</small>{#if isCurrent(backend.id, project.id) && openJob}<small data-open-background-job>{openJob}</small>{/if}{#if jobsNote}<small data-background-jobs>{jobsNote}</small>{/if}</span>
-									{#if status.unread}<span class="unread-dot" aria-label="New reply since you last looked"></span>{/if}
-								</a>
-								{#if count}<ProjectLaterMenu {backend} projectId={project.id} label={project.name} />{/if}
-							</div>
-						{/if}
-						{#if !rail && backend.supports('coordinators') && isCurrent(backend.id, project.id) && currentRoster.length > 0}
-							<div class="ml-5 grid gap-0.5 border-l border-(--chat-border) pl-1.5" role="group" aria-label="Project coordinators">
-								{#each currentRoster as coordinator (coordinator.id)}
-									{@const here = coordinator.id === (page.params.threadId ?? 'main')}
-									<div class="flex min-w-0 items-center">
-										<a href={coordinatorHref(backend.id, project.id, coordinator.id)} aria-current={here ? 'page' : undefined} onclick={() => projectsNav.closeDrawer()}
-											class="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-xs hover:bg-(--chat-surface-2) aria-[current=page]:bg-(--chat-surface-2)">
-											<CoordinatorMark thread={coordinator} /><span class="min-w-0 flex-1 truncate">{coordinator.title}</span>
-											<CoordinatorBadges thread={coordinator} seen={projectsNav.coordinatorSeen(coordinatorStorageKey(backend.id, project.id, `seen:${coordinator.id}`))} />
-										</a>
-										{#if coordinatorBadges(coordinator).needsYou}<ProjectLaterMenu {backend} projectId={project.id} label={coordinator.title} coordinatorId={coordinator.id} threads={openJobThreads?.threads ?? currentRoster} />{/if}
+						{:else if isCurrent(backend.id, project.id)}
+							<div class="ocard">
+								{@render projectRowView(backend, project, status, count, summary)}
+								{#if backend.supports('coordinators') && currentRoster.length > 0}
+									<div class="roster-wrap" transition:slide={{ duration: motionDuration }}>
+										<div class="roster" role="group" aria-label="Project coordinators" transition:fade={{ duration: motionDuration }}>
+											{#each currentRoster as coordinator (coordinator.id)}
+												{@const here = coordinator.id === (page.params.threadId ?? 'main')}
+												{@const badges = coordinatorBadges(coordinator, projectsNav.coordinatorSeen(coordinatorStorageKey(backend.id, project.id, `seen:${coordinator.id}`)))}
+												{@const coordinatorKey = `coordinator:${backend.id}:${project.id}:${coordinator.id}`}
+												<div
+													class="sidebar-row coordinator-row"
+													class:here
+													use:longPress={{ enabled: backend.ready && backend.supports('attention-later') && badges.needsYou > 0, onpress: () => requestLater(coordinatorKey) }}
+												>
+													<a
+														href={coordinatorHref(backend.id, project.id, coordinator.id)}
+														aria-current={here ? 'page' : undefined}
+														aria-label={`${coordinator.title}${badges.needsYou ? `, ${badges.needsYou} need attention` : ''}${badges.working ? ', working' : ''}${badges.unread ? ', unread reply' : ''}${badges.paused ? ', paused' : ''}`}
+														title={`${coordinator.title} — ${badges.state}`}
+														onclick={() => projectsNav.closeDrawer()}
+														class="row-link"
+													>
+														<CoordinatorMark thread={coordinator} />
+														<span class="row-name">{coordinator.title}</span>
+													</a>
+													<span class="row-trail" aria-hidden="true">
+														{#if badges.needsYou && backend.ready && backend.supports('attention-later')}
+															<ProjectLaterMenu {backend} projectId={project.id} label={coordinator.title} coordinatorId={coordinator.id} threads={openJobThreads?.threads ?? currentRoster} openRequest={laterRequestFor(coordinatorKey)} />
+														{/if}
+														{#if badges.unread}<span class="unread-dot" title="Unread reply"></span>{/if}
+														{#if badges.paused}<span class="pause" title="Paused"><PauseIcon size={12} /></span>{/if}
+														{#if badges.working}<span class="spin" title="Working"></span>{/if}
+														{#if badges.needsYou}
+															{#key badges.needsYou}<span class="n {coordinatorAttentionTone(coordinator)}">{badges.needsYou > 99 ? '99+' : badges.needsYou}</span>{/key}
+														{/if}
+													</span>
+												</div>
+											{/each}
+											<button
+												type="button"
+												aria-haspopup="dialog"
+												onclick={() => coordinatorCreation.open(backend, project.id)}
+												class="coordinator-row new-coordinator"
+											>
+												<PlusIcon aria-hidden="true" />
+												<span class="row-name">New coordinator</span>
+											</button>
+										</div>
 									</div>
-								{/each}
-								<button type="button" aria-haspopup="dialog" onclick={() => coordinatorCreation.open(backend, project.id)}
-									class="flex min-h-8 items-center gap-1.5 rounded-md border border-dashed border-(--chat-border) px-1.5 text-left text-xs font-medium text-(--chat-fg-muted) hover:bg-(--chat-surface-2) focus-visible:outline-2 focus-visible:outline-(--accent-2)">
-									<PlusIcon class="size-3.5 shrink-0" aria-hidden="true" />
-									New coordinator
-								</button>
+								{/if}
 							</div>
+						{:else}
+							{@render projectRowView(backend, project, status, count, summary)}
 						{/if}
 					{/each}
 					{#if !rail}
@@ -335,76 +489,97 @@
 		</nav>
 		</div>
 
-		<div class="flex shrink-0 flex-col gap-1 border-t border-(--chat-border) p-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
-			<button
-				type="button"
-				onclick={() => {
-					projectsNav.closeDrawer();
-					usageModal.open = true;
-				}}
-				class="flex items-center gap-2 rounded-lg text-left transition-colors hover:bg-(--chat-surface-2)"
-				class:justify-center={rail}
-				class:size-9={rail}
-				class:px-1.5={!rail}
-				class:py-1.5={!rail}
-				class:text-(--chat-fg-muted)={!usageOpen}
-				class:text-(--chat-fg)={usageOpen}
-				class:bg-(--chat-surface-2)={usageOpen}
-				aria-haspopup="dialog"
-				aria-label="Usage: subscription limits and when they reset"
-				title="Usage: subscription limits and when they reset"
-			>
-				<GaugeIcon class="size-4 shrink-0" />
-				{#if !rail}
-					<span class="flex min-w-0 flex-col">
-						<span class="truncate text-[0.8125rem] font-medium">Usage</span>
-						<span class="truncate text-[0.6875rem] leading-4 text-(--chat-fg-subtle)">
-							Subscription limits
-						</span>
-					</span>
+		{#if rail}
+			<div class="flex shrink-0 flex-col gap-1 border-t border-(--chat-border) p-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
+				<button
+					type="button"
+					onclick={() => {
+						projectsNav.closeDrawer();
+						usageModal.open = true;
+					}}
+					class="flex size-9 items-center justify-center rounded-lg transition-colors hover:bg-(--chat-surface-2)"
+					class:text-(--chat-fg-muted)={!usageOpen}
+					class:text-(--chat-fg)={usageOpen}
+					class:bg-(--chat-surface-2)={usageOpen}
+					aria-haspopup="dialog"
+					aria-label="Usage: subscription limits and when they reset"
+					title="Usage: subscription limits and when they reset"
+				>
+					<GaugeIcon class="size-4 shrink-0" />
+				</button>
+				<a
+					href="/settings"
+					onclick={() => projectsNav.closeDrawer()}
+					class="flex size-9 items-center justify-center rounded-lg transition-colors hover:bg-(--chat-surface-2)"
+					class:text-(--chat-fg-muted)={!settingsOpen}
+					class:text-(--chat-fg)={settingsOpen}
+					class:bg-(--chat-surface-2)={settingsOpen}
+					aria-current={settingsOpen ? 'page' : undefined}
+					aria-label="Settings for this project, this computer and this device"
+					title="Settings for this project, this computer and this device"
+				>
+					<SettingsIcon class="size-4 shrink-0" />
+				</a>
+				<a
+					href="/settings/about"
+					onclick={() => projectsNav.closeDrawer()}
+					data-aiki-version
+					class="flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-1.5 py-1 text-[0.6875rem] leading-4 text-(--chat-fg-subtle) hover:bg-(--chat-surface-2) focus-visible:outline-2 focus-visible:outline-(--primary)"
+					title={`${identityBackend ? `${identityBackend.name}: ` : ''}${versionText} — About and updates`}
+					aria-label={`${versionText} — About and updates`}
+				>
+					{#if updateAvailable}<span class="size-1.5 shrink-0 rounded-full bg-(--primary)" aria-hidden="true"></span>{/if}
+					<span class="min-w-0 break-words">v</span>
+				</a>
+			</div>
+		{:else}
+			<div class="sidebar-footer">
+				{#if identityBackend && (updateAvailable || identityBackend.status?.selfUpdate?.phase !== 'idle')}
+					<SelfUpdate backend={identityBackend} compact />
 				{/if}
-			</button>
-			<a
-				href="/settings"
-				onclick={() => projectsNav.closeDrawer()}
-				class="flex items-center gap-2 rounded-lg transition-colors hover:bg-(--chat-surface-2)"
-				class:justify-center={rail}
-				class:size-9={rail}
-				class:px-1.5={!rail}
-				class:py-1.5={!rail}
-				class:text-(--chat-fg-muted)={!settingsOpen}
-				class:text-(--chat-fg)={settingsOpen}
-				class:bg-(--chat-surface-2)={settingsOpen}
-				aria-current={settingsOpen ? 'page' : undefined}
-				aria-label="Settings for this project, this computer and this device"
-				title="Settings for this project, this computer and this device"
-			>
-				<SettingsIcon class="size-4 shrink-0" />
-				{#if !rail}
-					<span class="flex min-w-0 flex-col">
-						<span class="truncate text-[0.8125rem] font-medium">Settings</span>
-						<span class="truncate text-[0.6875rem] leading-4 text-(--chat-fg-subtle)">
-							Project, computer, device
-						</span>
-					</span>
-				{/if}
-			</a>
-			<a
-				href="/settings/about"
-				onclick={() => projectsNav.closeDrawer()}
-				data-aiki-version
-				class="flex min-h-9 items-center gap-1.5 rounded-lg px-1.5 py-1 text-[0.6875rem] leading-4 text-(--chat-fg-subtle) hover:bg-(--chat-surface-2) focus-visible:outline-2 focus-visible:outline-(--primary)"
-				class:justify-center={rail}
-				title={`${identityBackend ? `${identityBackend.name}: ` : ''}${versionText} — About and updates`}
-				aria-label={`${versionText} — About and updates`}
-			>
-				{#if updateAvailable}<span class="size-1.5 shrink-0 rounded-full bg-(--primary)" aria-hidden="true"></span>{/if}
-				<span class="min-w-0 break-words">{rail ? 'v' : versionText}</span>
-			</a>
-			{#if identityBackend && !rail && (updateAvailable || identityBackend.status?.selfUpdate?.phase !== 'idle')}
-				<SelfUpdate backend={identityBackend} compact />
-			{/if}
-		</div>
+				<div class="sidebar-toolbar">
+					<button
+						type="button"
+						onclick={() => {
+							projectsNav.closeDrawer();
+							usageModal.open = true;
+						}}
+						class="tool-chip"
+						class:active={usageOpen}
+						aria-haspopup="dialog"
+						aria-label="Usage: subscription limits and when they reset"
+						title="Usage: subscription limits and when they reset"
+					>
+						<GaugeIcon aria-hidden="true" />
+						<span>Usage</span>
+					</button>
+					<a
+						href="/settings"
+						onclick={() => projectsNav.closeDrawer()}
+						class="tool-chip"
+						class:active={settingsOpen}
+						aria-current={settingsOpen ? 'page' : undefined}
+						aria-label="Settings for this project, this computer and this device"
+						title="Settings for this project, this computer and this device"
+					>
+						<SettingsIcon aria-hidden="true" />
+						<span>Settings</span>
+					</a>
+					<a
+						href="/settings/about"
+						onclick={() => projectsNav.closeDrawer()}
+						data-aiki-version
+						class="version-link"
+						class:updating={updateAvailable}
+						title={`${identityBackend ? `${identityBackend.name}: ` : ''}${versionText} — About and updates`}
+						aria-label={`${versionText} — About and updates`}
+					>
+						{#if updateAvailable}<span class="update-dot" aria-hidden="true"></span>{/if}
+						<span class="version-text">{displayVersion}</span>
+					</a>
+				</div>
+			</div>
+		{/if}
 	</div>
 {/snippet}
 
@@ -442,18 +617,153 @@
 {/if}
 
 <style>
-	.project-link { display: flex; align-items: center; gap: 9px; min-height: 50px; padding: 8px; margin: 2px 0; border: 1px solid transparent; border-radius: 10px; transition: background 150ms, border-color 150ms; }
-	.project-link:hover { background: var(--chat-surface-2); }
-	.project-link.selected { background: color-mix(in oklab, var(--accent-2) 7%, var(--chat-surface)); border-color: color-mix(in oklab, var(--accent-2) 25%, var(--chat-border)); }
-	.project-link:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
-	.status-glyph { display: grid; place-items: center; flex-shrink: 0; width: 20px; height: 24px; border-radius: 8px; font-size: 17px; color: var(--chat-fg-subtle); }
-	.urgent .status-glyph, .urgent small { color: var(--chat-warning); }
-	.working { color: var(--accent-2); animation: breathe 2.8s ease-in-out infinite; }
-	.project-label { min-width: 0; flex: 1; }
-	.project-label strong, .project-label small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.project-label strong { font-size: 12px; font-weight: 550; }
-	.project-label small { margin-top: 3px; color: var(--chat-fg-subtle); font-size: 10px; }
-	.unread-dot { width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: var(--accent-2); }
-	@keyframes breathe { 50% { box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent-2) 8%, transparent); } }
-	@media (prefers-reduced-motion: reduce) { .project-link { transition: none; } .working { animation: none; } }
+	.projects-pane { --sb-row: 32px; --sb-crow: 28px; --sb-needs: 30px; --sb-name: 13px; --sb-small: 11.5px; }
+	@media (max-width: 63.999rem) {
+		.projects-pane { --sb-row: 44px; --sb-crow: 38px; --sb-needs: 38px; --sb-name: 14px; --sb-small: 12.5px; }
+	}
+
+	.backend-group { min-width: 0; }
+	.backend-group + .backend-group,
+	.artifacts-link + .backend-group {
+		margin-top: 6px;
+		padding-top: 2px;
+		border-top: 1px solid var(--chat-border);
+	}
+	.backend-heading { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 2px 0 8px; }
+	.backend-name {
+		flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+		font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--chat-fg-subtle);
+	}
+	.backend-status { display: inline-flex; align-items: center; gap: 6px; flex: none; padding-right: 6px; font-size: var(--sb-small); font-weight: 500; white-space: nowrap; }
+	.backend-status.warn { color: color-mix(in oklab, var(--chat-warning) 62%, var(--chat-fg)); }
+	.backend-status.err { color: var(--chat-danger); }
+	.backend-status.muted { color: var(--chat-fg-subtle); }
+	.status-pulse { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--chat-warning); animation: pulse 1.8s ease-in-out infinite; }
+	.status-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--chat-fg-subtle); }
+	.status-dot.err { background: var(--chat-danger); }
+	.auth-notice { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--muted-foreground); }
+	.empty-note { padding: 2px 8px; font-size: 10.5px; line-height: 16px; color: var(--chat-fg-subtle); }
+	@media (max-width: 63.999rem) { .backend-heading { height: 32px; } }
+
+	.sidebar-row {
+		position: relative; display: flex; align-items: center; gap: 8px; min-width: 0;
+		min-height: var(--sb-row); padding: 0 8px; border-radius: 8px;
+		transition: background 120ms;
+	}
+	.sidebar-row:hover { background: var(--chat-surface-2); }
+	.sidebar-row:has(.row-link:focus-visible) { outline: 2px solid var(--accent-2); outline-offset: -2px; }
+	.row-link { position: static; display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; color: inherit; text-decoration: none; }
+	.row-link::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+	.row-slot { display: grid; place-items: center; width: 20px; height: 20px; flex: none; }
+	.row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--sb-name); font-weight: 500; color: var(--chat-fg); }
+	.qdot { width: 4px; height: 4px; border-radius: 50%; background: var(--chat-fg-subtle); opacity: .7; }
+	.status-glyph { display: grid; place-items: center; width: 20px; height: 20px; font-size: 14px; line-height: 1; color: var(--chat-fg-subtle); }
+	.status-glyph.working { color: var(--accent-2); }
+	.row-trail {
+		display: flex; align-items: center; gap: 6px; flex: none; pointer-events: none;
+		font-size: var(--sb-small); color: var(--chat-fg-subtle); font-variant-numeric: tabular-nums;
+	}
+	.trail-text { max-width: 8.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.n {
+		display: grid; place-items: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 9px;
+		font-size: 11px; line-height: 1; font-weight: 650; font-variant-numeric: tabular-nums;
+		background: color-mix(in oklab, var(--chat-warning) 13%, transparent);
+		color: color-mix(in oklab, var(--chat-warning) 62%, var(--chat-fg));
+		animation: num-in 160ms ease-out;
+	}
+	.n.calm { background: var(--chat-surface-2); color: var(--chat-fg-muted); }
+	.n.bad { background: color-mix(in oklab, var(--chat-danger) 13%, transparent); color: color-mix(in oklab, var(--chat-danger) 78%, var(--chat-fg)); }
+	.unread-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--accent-2); }
+	.spin {
+		width: 12px; height: 12px; flex: none; border-radius: 50%;
+		border: 1.6px solid color-mix(in oklab, var(--accent-2) 22%, transparent);
+		border-top-color: var(--accent-2);
+		animation: spin 1.2s linear infinite;
+	}
+	.pause { display: grid; place-items: center; color: var(--chat-fg-muted); }
+	.row-trail :global(.later-trigger) {
+		pointer-events: auto; position: relative; z-index: 1;
+		width: 22px; min-width: 22px; min-height: 22px; padding: 0; border-radius: 6px;
+		color: var(--chat-fg-subtle);
+	}
+	.row-trail :global(.later-trigger svg) { width: 14px; height: 14px; }
+	.sidebar-row .row-trail :global(.later-trigger) { display: none; }
+	.sidebar-row:hover .row-trail :global(.later-trigger),
+	.sidebar-row:focus-within .row-trail :global(.later-trigger),
+	.sidebar-row:has(:global(.later-trigger[data-state='open'])) .row-trail :global(.later-trigger) {
+		display: inline-flex;
+		animation: later-in 120ms ease-out;
+	}
+	@media (pointer: coarse) {
+		.sidebar-row:hover .row-trail :global(.later-trigger),
+		.sidebar-row:focus-within .row-trail :global(.later-trigger) { display: none; }
+		.sidebar-row:focus-within:has(:focus-visible) .row-trail :global(.later-trigger) { display: inline-flex; }
+		.sidebar-row:has(:global(.later-trigger[data-state='open'])) .row-trail :global(.later-trigger) { display: inline-flex; }
+	}
+
+	.ocard {
+		display: flex; flex-direction: column; margin: 1px 0 3px; padding: 2px;
+		border-radius: 10px; background: color-mix(in oklab, var(--chat-surface-2) 70%, transparent);
+	}
+	.ocard .project-row { min-height: calc(var(--sb-row) - 2px); background: transparent; }
+	.ocard .project-row:hover { background: var(--chat-surface-2); }
+	.project-row.current .row-name { font-weight: 650; }
+	.roster-wrap { min-width: 0; }
+	.roster { display: grid; gap: 1px; }
+	.coordinator-row {
+		position: relative; display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0;
+		min-height: var(--sb-crow); padding: 0 8px 0 9px; border-radius: 7px; text-align: left;
+		transition: background 120ms;
+	}
+	.coordinator-row .row-trail { color: var(--chat-fg-subtle); }
+	.coordinator-row .row-name { font-size: calc(var(--sb-name) - .5px); font-weight: 450; }
+	.coordinator-row.here { background: var(--chat-bg); box-shadow: 0 1px 2px rgb(20 16 60 / .10), 0 0 0 1px color-mix(in oklab, var(--chat-border) 70%, transparent); }
+	.coordinator-row.here .row-name { font-weight: 600; }
+	@media (hover: hover) and (pointer: fine) {
+		.coordinator-row:not(.here):hover { background: color-mix(in oklab, var(--chat-bg) 55%, transparent); }
+	}
+	.coordinator-row :global(.coordinator-mark) { width: 18px; height: 18px; border-radius: 5.5px; font-size: 10px; }
+	.new-coordinator {
+		border: 0; background: transparent; color: var(--chat-fg-muted); font: inherit; cursor: pointer;
+		justify-content: flex-start;
+	}
+	.new-coordinator:hover { background: color-mix(in oklab, var(--chat-bg) 55%, transparent); }
+	.new-coordinator:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
+	.new-coordinator :global(svg) { width: 18px; height: 18px; padding: 2px; flex: none; color: var(--chat-fg-subtle); }
+	.new-coordinator .row-name { flex: 0 0 auto; font-size: calc(var(--sb-name) - .5px); font-weight: 450; color: inherit; }
+
+	.sidebar-footer {
+		display: flex; flex: none; flex-direction: column; gap: 4px;
+		border-top: 1px solid var(--chat-border);
+		padding: 4px 6px max(6px, env(safe-area-inset-bottom));
+	}
+	.sidebar-toolbar { display: flex; align-items: center; gap: 2px; min-height: 40px; }
+	@media (max-width: 63.999rem) { .sidebar-toolbar { min-height: 48px; } }
+	.tool-chip {
+		display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 7px;
+		border-radius: 7px; font-size: 12.5px; font-weight: 500; color: var(--chat-fg-muted); white-space: nowrap;
+		transition: background 120ms, color 120ms;
+	}
+	.tool-chip:hover, .tool-chip.active { background: var(--chat-surface-2); color: var(--chat-fg); }
+	.tool-chip:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
+	.tool-chip :global(svg) { width: 15px; height: 15px; flex: none; }
+	@media (pointer: coarse) { .tool-chip { min-height: 40px; } }
+	.version-link {
+		display: inline-flex; align-items: center; gap: 5px; min-width: 0; margin-left: auto;
+		padding: 2px 6px; border-radius: 6px; font-size: 11px; line-height: 16px;
+		color: var(--chat-fg-subtle); white-space: nowrap;
+	}
+	.version-link:hover { color: var(--chat-fg-muted); }
+	.version-link:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
+	.version-text { overflow: hidden; text-overflow: ellipsis; }
+	.update-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--primary); }
+
+	@keyframes spin { to { transform: rotate(360deg); } }
+	@keyframes pulse { 50% { opacity: .35; } }
+	@keyframes num-in { from { opacity: .25; } to { opacity: 1; } }
+	@keyframes later-in { from { opacity: 0; } to { opacity: 1; } }
+	@media (prefers-reduced-motion: reduce) {
+		.sidebar-row, .coordinator-row, .tool-chip, .new-coordinator { transition: none; }
+		.n, .spin, .status-pulse, .sidebar-row .row-trail :global(.later-trigger) { animation: none; }
+	}
 </style>

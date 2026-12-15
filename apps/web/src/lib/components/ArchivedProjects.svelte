@@ -10,16 +10,14 @@
 	/**
 	 * One backend's archived projects: a collapsed "Archived (N)" toggle (nothing when there are none, or the backend
 	 * cannot archive), and under it each project as a link that still opens it, with an Unarchive button that puts it
-	 * back as it was. `nav` is the drawer and sidebar's compact look, `page` the backends page's.
+	 * back as it was.
 	 */
 	let {
 		backend,
-		variant = 'nav',
 		forceOpen = false,
 		onnavigate
 	}: {
 		backend: BackendConnection;
-		variant?: 'nav' | 'page';
 		/** Keep it open, e.g. because the page shows one of these projects. */
 		forceOpen?: boolean;
 		/** Called when a project is opened from here, so a drawer can close. */
@@ -46,38 +44,34 @@
 </script>
 
 {#if archived.length > 0}
-	<div class="flex flex-col" data-archived-projects>
+	<div class="archived" data-archived-projects>
 		<button
 			type="button"
-			class="flex items-center gap-1 rounded-lg text-left font-medium text-(--chat-fg-muted) transition-colors hover:bg-(--chat-surface-2) {variant ===
-			'nav'
-				? 'px-1.5 py-1 text-[0.75rem]'
-				: 'px-2 py-1.5 text-sm'}"
+			class="archive-toggle"
 			aria-expanded={open}
+			aria-label={archivedHeading(archived.length)}
 			onclick={() => (toggled = !toggled)}
 		>
-			<ChevronRightIcon class="size-3.5 shrink-0 transition-transform motion-reduce:transition-none {open ? 'rotate-90' : ''}" />
-			{archivedHeading(archived.length)}
+			<span class="chev{open ? ' open' : ''}" aria-hidden="true"><ChevronRightIcon size={14} /></span>
+			<span>Archived</span>
+			<span class="count">{archived.length}</span>
 		</button>
 		{#if open}
-			<ul class="flex flex-col gap-0.5 {variant === 'nav' ? 'pl-3' : 'pl-5'}">
+			<ul class="archived-list">
 				{#each archived as project (project.id)}
-					<li class="flex items-center gap-1">
+					<li class="archive-item">
 						<a
 							href={projectHref(backend.id, project.id)}
 							onclick={() => onnavigate?.()}
-							class="min-w-0 flex-1 truncate rounded-lg px-1.5 py-1.5 text-(--chat-fg-muted) transition-colors hover:bg-(--chat-surface-2) {variant ===
-							'nav'
-								? 'text-[0.8125rem]'
-								: 'text-sm'}"
+							class="archive-link"
 							title="{project.name} is archived. Open it."
 						>
 							{project.name}
 						</a>
 						<Button
 							variant="ghost"
-							size="icon-sm"
-							class="shrink-0"
+							size="icon-xs"
+							class="archive-restore"
 							disabled={busyId !== undefined}
 							onclick={() => void unarchive(project.id)}
 							aria-label="Unarchive {project.name}"
@@ -89,8 +83,34 @@
 				{/each}
 			</ul>
 			{#if error}
-				<p class="px-1.5 py-1 text-[0.6875rem] leading-4 break-words text-destructive" role="alert">{error}</p>
+				<p class="error" role="alert">{error}</p>
 			{/if}
 		{/if}
 	</div>
 {/if}
+
+<style>
+	.archived { display: flex; flex-direction: column; }
+	.archive-toggle {
+		display: flex; align-items: center; gap: 6px; min-height: calc(var(--sb-crow, 28px) - 2px);
+		padding: 0 8px; border-radius: 8px; text-align: left;
+		font-size: var(--sb-small, 11.5px); color: var(--chat-fg-muted); transition: background 120ms;
+	}
+	.archive-toggle:hover { background: var(--chat-surface-2); }
+	.archive-toggle:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
+	.chev { display: grid; place-items: center; width: 14px; height: 14px; flex: none; color: var(--chat-fg-subtle); transition: transform 150ms; }
+	.chev.open { transform: rotate(90deg); }
+	.count { color: var(--chat-fg-subtle); font-variant-numeric: tabular-nums; }
+	.archived-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+	.archive-item { display: flex; align-items: center; min-height: calc(var(--sb-crow, 28px) - 2px); padding: 0 2px 0 28px; }
+	.archive-link {
+		flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+		padding: 2px 0; border-radius: 6px;
+		font-size: calc(var(--sb-name, 13px) - .5px); font-weight: 400; color: var(--chat-fg-muted);
+	}
+	.archive-link:hover { color: var(--chat-fg); }
+	.archive-link:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 0; }
+	.archive-item :global(.archive-restore) { flex: none; width: 22px; height: 22px; color: var(--chat-fg-subtle); }
+	.error { padding: 2px 8px; font-size: 10.5px; line-height: 16px; color: var(--chat-danger); overflow-wrap: anywhere; }
+	@media (prefers-reduced-motion: reduce) { .chev, .archive-toggle { transition: none; } }
+</style>
