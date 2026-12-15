@@ -19,4 +19,10 @@ object StatusGlyphs {
     val Share = LucideIcon("share-2", "M15 5a3 3 0 1 0 6 0a3 3 0 1 0 -6 0", "M3 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0", "M15 19a3 3 0 1 0 6 0a3 3 0 1 0 -6 0", "M8.59 13.51 15.42 17.49", "M15.41 6.51 8.59 10.49")
     val TriangleAlert = LucideIcon("triangle-alert", "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3", "M12 9v4", "M12 17h.01")
     val FolderPlus = LucideIcon("folder-plus", "M12 10v6", "M9 13h6", "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z")
+    val CircleHelp = LucideIcon("circle-question-mark", "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0", "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3", "M12 17h.01")
+    val CircleX = LucideIcon("circle-x", "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0", "m15 9-6 6", "m9 9 6 6")
+    val ListChecks = LucideIcon("list-checks", "M13 5h8", "M13 12h8", "M13 19h8", "m3 17 2 2 4-4", "m3 7 2 2 4-4")
+    val CheckCheck = LucideIcon("check-check", "M18 6 7 17l-5-5", "m22 10-7.5 7.5L13 16")
+    val ArchiveRestore = LucideIcon("archive-restore", "M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-18a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1Z", "M4 8v11a2 2 0 0 0 2 2h2", "M20 8v11a2 2 0 0 1 -2 2h-2", "m9 15 3-3 3 3", "M12 12v9")
+    val Pause = LucideIcon("pause", "M14 4h4v16h-4Z", "M6 4h4v16H6Z")
 }

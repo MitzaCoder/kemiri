@@ -1,10 +1,16 @@
 package io.github.mitzacoder.kemiri.navigation
 
-import io.github.mitzacoder.kemiri.protocol.ProjectSummary
-import io.github.mitzacoder.kemiri.protocol.Board
+import io.github.mitzacoder.kemiri.data.BoardView
+import io.github.mitzacoder.kemiri.features.coordinators.coordinatorOfThread
+import io.github.mitzacoder.kemiri.features.tasks.LaterTarget
+import io.github.mitzacoder.kemiri.features.tasks.laterTarget
 import io.github.mitzacoder.kemiri.features.tasks.looseWaiting
 import io.github.mitzacoder.kemiri.features.tasks.taskMascotKind
+import io.github.mitzacoder.kemiri.protocol.Board
+import io.github.mitzacoder.kemiri.protocol.ProjectSummary
+import io.github.mitzacoder.kemiri.protocol.ThreadSummary
 import io.github.mitzacoder.kemiri.ui.components.TaskMascotKind
+import kotlin.math.roundToLong
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -129,4 +135,94 @@ internal fun projectMascotKind(project: ProjectSummary, board: Board?): TaskMasc
     return TaskMascotKind.Working.takeIf {
         project.activity?.coordinator == "working" || (project.attention?.runningWorkers ?: project.activity?.runningWorkers ?: 0) > 0
     }
+}
+
+
+/** Which tint a project or coordinator count pill takes: failure red, review-only grey, anything else amber. */
+enum class AttentionNumberTone { Warn, Calm, Bad }
+
+fun projectAttentionTone(project: ProjectSummary, board: Board? = null): AttentionNumberTone {
+    val actions = projectAttentionActions(project, board)
+    if (actions.any { it.kind == AttentionKind.Coordinator || it.kind == AttentionKind.Worker || it.kind == AttentionKind.Thread }) return AttentionNumberTone.Bad
+    val aggregate = if (actions.any { it.kind == AttentionKind.Task }) projectMascotKind(project, board) else null
+    if (aggregate == TaskMascotKind.Failed) return AttentionNumberTone.Bad
+    val reviewOnly = actions.isNotEmpty() && actions.all {
+        it.kind == AttentionKind.Review || (it.kind == AttentionKind.Task && aggregate == TaskMascotKind.Review)
+    }
+    return if (reviewOnly) AttentionNumberTone.Calm else AttentionNumberTone.Warn
+}
+
+fun coordinatorAttentionTone(thread: ThreadSummary): AttentionNumberTone {
+    val attention = thread.attention
+    if (thread.status == "failed" || (attention?.failed ?: 0) > 0) return AttentionNumberTone.Bad
+    val asks = (attention?.questions ?: 0) + (attention?.warnings ?: 0) + (attention?.steps ?: 0)
+    return if (asks == 0L && (attention?.review ?: 0) > 0) AttentionNumberTone.Calm else AttentionNumberTone.Warn
+}
+
+fun projectRunningWorkers(project: ProjectSummary): Long =
+    project.attention?.runningWorkers ?: project.activity?.runningWorkers ?: 0
+
+/** A quiet project's compact age where the count sits: now, 4m, 3h, 38d. */
+fun compactAgo(iso: String?, now: Long): String {
+    val at = iso?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: return ""
+    val seconds = ((now - at) / 1000.0).roundToLong().coerceAtLeast(0)
+    if (seconds < 45) return "now"
+    val minutes = (seconds / 60.0).roundToLong()
+    if (minutes < 60) return "${minutes}m"
+    val hours = (minutes / 60.0).roundToLong()
+    if (hours < 24) return "${hours}h"
+    return "${(hours / 24.0).roundToLong()}d"
+}
+
+/** Whether a Needs you summary row can offer Later (same rows as the web's summary control). */
+fun attentionCanLater(link: ProjectAttentionLink): Boolean {
+    if (link.pull != null) return true
+    return when (link.action.kind) {
+        AttentionKind.Question, AttentionKind.Warning, AttentionKind.Steps, AttentionKind.Review, AttentionKind.Task -> true
+        AttentionKind.Worker -> link.action.taskId != null
+        else -> false
+    }
+}
+
+/** Later choices for a project or coordinator row (web `attentionLaterTargets`). */
+internal fun drawerLaterTargets(
+    view: BoardView,
+    kind: AttentionKind? = null,
+    coordinatorId: String? = null,
+    threads: List<ThreadSummary> = emptyList(),
+): List<LaterTarget> {
+    val targets = LinkedHashMap<String, LaterTarget>()
+    fun add(target: LaterTarget?) {
+        if (target == null || target.record != null) return
+        targets.putIfAbsent((if (target.question) "q:" else "t:") + target.id, target)
+    }
+    if (kind == null || kind == AttentionKind.Question || kind == AttentionKind.Warning) {
+        for (question in view.questions) {
+            if (question.status != "open" || question.waitingOn == "agent" || question.postponed == true ||
+                question.mcpApproval == true || question.outsideModelApproval == true || question.usageDrainIncident != null) continue
+            val warning = question.kind == "warning"
+            if (kind == AttentionKind.Question && warning) continue
+            if (kind == AttentionKind.Warning && !warning) continue
+            if (coordinatorId != null && coordinatorOfThread(question.threadId, threads) != coordinatorId) continue
+            add(view.laterTarget(question))
+        }
+        if (kind == AttentionKind.Question || kind == AttentionKind.Warning) return targets.values.toList()
+    }
+    val need = when (kind) {
+        AttentionKind.Worker, AttentionKind.Coordinator, AttentionKind.Thread -> "failed"
+        AttentionKind.Steps -> "steps_needed"
+        AttentionKind.Review -> "review"
+        else -> null
+    }
+    for (task in view.tasks) {
+        val state = task.state ?: continue
+        if (task.archived || state.group != "needs_you") continue
+        // The loaded board groups tasks with questions under Task, but lists steps separately.
+        if (kind == AttentionKind.Task && state.kind == "steps_needed") continue
+        if (kind != AttentionKind.Task && state.kind == "answer_needed") continue
+        if (need != null && state.kind != need) continue
+        if (coordinatorId != null && (task.coordinatorId ?: "main") != coordinatorId) continue
+        add(view.laterTarget(task))
+    }
+    return targets.values.toList()
 }

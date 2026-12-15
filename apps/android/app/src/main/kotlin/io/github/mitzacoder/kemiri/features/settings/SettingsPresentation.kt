@@ -12,6 +12,15 @@ import io.github.mitzacoder.kemiri.data.ConnectionStatus
 import io.github.mitzacoder.kemiri.ui.components.*
 import io.github.mitzacoder.kemiri.ui.theme.LocalJarvisColors
 
+/** The projects sidebar's short status words, without the retry counter (the tooltip and Settings keep it). */
+fun connectionSidebarLabel(status: ConnectionStatus): String? = when (status) {
+    ConnectionStatus.Ready -> null
+    ConnectionStatus.Connecting -> "Connecting…"
+    ConnectionStatus.Reconnecting -> "Reconnecting…"
+    ConnectionStatus.Idle -> "Not connected"
+    ConnectionStatus.Closed -> "Disconnected"
+}
+
 /** [attempt] counts the reconnects: "Reconnecting (2)…", as on the web. */
 fun connectionLabel(status: ConnectionStatus, attempt: Int = 0) = when (status) {
     ConnectionStatus.Ready -> "Connected"

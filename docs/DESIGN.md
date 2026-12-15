@@ -1862,6 +1862,13 @@ former descriptions “Subscription limits”, “Project, computer, device” a
 accessible names, and an active self-update control still sits above the toolbar. The 56 px rail keeps its stacked
 footer buttons. Backend groups and Add remain; the Needs you count and rail counts use the same summary.
 
+**Android drawer and tablet sidebar (T656).** The 304 dp drawer and expanded 264 dp sidebar use the same one-line
+layout with 44–48 dp touch rows. The open project lists its coordinators and New coordinator. Full status and retry
+counts stay in accessibility descriptions. On supported backends, hold a project, coordinator or eligible Needs you
+row for Later, or tap the separate clock in Needs you. Board choices come from a fresh board, scoped to the row;
+multiple matches open a chooser first. Pull requests keep their own Later and Bring back actions. The collapsed
+56 dp tablet rail keeps the project tiles and stacked footer controls.
+
 **Actionable failures (T473).** The coordinator Tasks badge and project sidebar use the same server failure
 selection. Failed workers and jobs with a task count only while that task is open and unarchived. Taskless failed
 workers count until released or acknowledged; taskless failed jobs count until archived or acknowledged. Multiple
@@ -7054,8 +7061,8 @@ Nothing is deleted, and there is no delete feature.
   and the projects sidebar list only projects that are not archived, and end with a collapsed "Archived (N)" section
   (only when there are some) whose rows open the project and carry an Unarchive button. If the project the page shows
   gets archived, the page stays on it with the banner.
-- **Android** (out of scope): the field is regenerated into its models, the app ignores it, so its drawer still lists
-  archived projects until it learns the flag.
+- **Android** groups archived projects under Archived in the expanded drawer and sidebar. The name opens the project;
+  the adjacent Unarchive action restores it on backends with `project-archive`.
 
 ## Chat drafts
 

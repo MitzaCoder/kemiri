@@ -1,5 +1,7 @@
 package io.github.mitzacoder.kemiri
 
+import io.github.mitzacoder.kemiri.data.BoardView
+import io.github.mitzacoder.kemiri.features.coordinators.coordinatorBadges
 import io.github.mitzacoder.kemiri.navigation.*
 import io.github.mitzacoder.kemiri.protocol.*
 import org.junit.Assert.*
@@ -12,6 +14,72 @@ class SidebarAttentionTest {
         workerModels = emptyList(), checkIns = ProjectCheckIns(true, 10),
         state = "open", activity = ProjectActivity("idle", 0, null, null), attention = attention,
     )
+
+    private fun thread(id: String, kind: String = "coordinator", order: Long = 0) = ThreadSummary(
+        id = id, title = id, status = "idle", main = id == "main", kind = kind, order = order, startedBy = null,
+        scheduleId = null, conversationId = 1, model = null, thinkingLevel = null, onFinish = "record", runningWorkers = 0,
+        ownedTasks = emptyList(), openQuestions = 0, current = null, summary = null, failure = null, createdAt = "", updatedAt = "",
+        finishedAt = null, archived = false,
+    )
+
+    @Test fun projectCountsColourByFailureReviewOnlyAndOtherwiseAmber() {
+        assertEquals(AttentionNumberTone.Warn, projectAttentionTone(project("q", empty.copy(questions = 1))))
+        assertEquals(AttentionNumberTone.Warn, projectAttentionTone(project("steps", empty.copy(stepsTasks = 1))))
+        assertEquals(AttentionNumberTone.Calm, projectAttentionTone(project("review", empty.copy(reviewTasks = 2))))
+        assertEquals(AttentionNumberTone.Bad, projectAttentionTone(project("failed", empty.copy(failedWorkers = 1))))
+        assertEquals(AttentionNumberTone.Warn, projectAttentionTone(project("mix", empty.copy(questions = 1, reviewTasks = 1))))
+    }
+
+    @Test fun coordinatorCountsUseTheSameTones() {
+        assertEquals(AttentionNumberTone.Warn, coordinatorAttentionTone(thread("q").copy(attention = ThreadSummaryAttention(1, 0, 0, 0, 0))))
+        assertEquals(AttentionNumberTone.Calm, coordinatorAttentionTone(thread("r").copy(attention = ThreadSummaryAttention(0, 0, 0, 2, 0))))
+        assertEquals(AttentionNumberTone.Bad, coordinatorAttentionTone(thread("f").copy(attention = ThreadSummaryAttention(0, 0, 0, 1, 1))))
+        assertEquals(AttentionNumberTone.Bad, coordinatorAttentionTone(thread("failed").copy(status = "failed")))
+    }
+
+    @Test fun quietAgesAreCompactAndWorkersPreferTheSummary() {
+        val now = java.time.Instant.parse("2026-12-15T12:00:00Z").toEpochMilli()
+        assertEquals("now", compactAgo("2026-12-15T11:59:55Z", now))
+        assertEquals("1m", compactAgo("2026-12-15T11:59:10Z", now))
+        assertEquals("4m", compactAgo("2026-12-15T11:56:00Z", now))
+        assertEquals("3h", compactAgo("2026-12-15T09:00:00Z", now))
+        assertEquals("38d", compactAgo("2026-11-07T12:00:00Z", now))
+        assertEquals("now", compactAgo("2026-12-15T12:01:00Z", now))
+        assertEquals("", compactAgo(null, now))
+        val busy = project("busy", empty.copy(runningWorkers = 3)).copy(activity = ProjectActivity("idle", 0, null, null))
+        assertEquals(3L, projectRunningWorkers(busy))
+    }
+
+    @Test fun drawerLaterTargetsScopeQuestionsTasksAndCoordinators() {
+        val root = io.github.mitzacoder.kemiri.tasks.task("T1", "in_progress").copy(revision = 8,
+            state = BoardTaskState("needs_you", "answer_needed", "now", listOf("Q1")))
+        val part = io.github.mitzacoder.kemiri.tasks.task("T2", "in_progress").copy(parent = root.id, requestId = root.id)
+        val review = io.github.mitzacoder.kemiri.tasks.task("T3", "review").copy(coordinatorId = "shop",
+            state = BoardTaskState("needs_you", "review", "now", emptyList()))
+        val question = io.github.mitzacoder.kemiri.tasks.question("Q1", part.id).copy(threadId = "shop")
+        val view = BoardView(Board(tasks = listOf(root, part, review), questions = listOf(question), decisions = emptyList(), updatedAt = null))
+        val threads = listOf(thread("main"), thread("shop", order = 1))
+        assertEquals(listOf("T1"), drawerLaterTargets(view, AttentionKind.Question, "shop", threads).map { it.id })
+        assertEquals(listOf("T3"), drawerLaterTargets(view, AttentionKind.Review, "shop", threads).map { it.id })
+        assertTrue(drawerLaterTargets(view, AttentionKind.Question, "main", threads).isEmpty())
+        assertEquals(setOf("T1", "T3"), drawerLaterTargets(view, null, null, threads).map { it.id }.toSet())
+        assertEquals(setOf("T1", "T3"), drawerLaterTargets(view, AttentionKind.Task).map { it.id }.toSet())
+        assertTrue(drawerLaterTargets(view, AttentionKind.Steps, null, threads).isEmpty())
+    }
+
+    @Test fun onlyAttentionKindsWithBoardLaterRowsShowTheClock() {
+        fun link(kind: AttentionKind, taskId: String? = null, pull: PullRequestRow? = null) = ProjectAttentionLink("b", "Studio", "p", "Project",
+            AttentionAction(kind, 1, kind.name.lowercase(), taskId), pull)
+        assertTrue(attentionCanLater(link(AttentionKind.Question)))
+        assertTrue(attentionCanLater(link(AttentionKind.Warning)))
+        assertTrue(attentionCanLater(link(AttentionKind.Review)))
+        assertTrue(attentionCanLater(link(AttentionKind.Steps)))
+        assertTrue(attentionCanLater(link(AttentionKind.Task)))
+        assertTrue(attentionCanLater(link(AttentionKind.Worker, taskId = "T1")))
+        assertFalse(attentionCanLater(link(AttentionKind.Worker)))
+        assertFalse(attentionCanLater(link(AttentionKind.Thread)))
+        assertFalse(attentionCanLater(link(AttentionKind.Coordinator)))
+    }
 
     @Test fun pullRequestAndScheduleTaskAppearOnceAndLaterDoesNotCount() {
         val row = PullRequestRow(repo = "example-org/bakery", number = 42, url = "https://github.com/example-org/bakery/pull/42", title = "Menu change", author = "sample-reviewer", headBranch = "menu", baseBranch = "main", headSha = "sha", updatedAt = "2026-11-08T09:00:00Z", description = "", draft = false, checks = "SUCCESS", review = "REVIEW_REQUIRED", waiting = true, own = false, projectIds = listOf("bakery"), additions = 1, deletions = 0, changedFiles = 1, taskLinks = listOf(PullRequestRowTaskLinksItem("bakery", "T42", true)))
@@ -101,6 +169,8 @@ class SidebarAttentionTest {
         val board = Board(tasks = listOf(review, failed), questions = emptyList(), decisions = emptyList(), updatedAt = null)
         val project = project("bakery", empty)
         assertEquals(io.github.mitzacoder.kemiri.ui.components.TaskMascotKind.Failed, projectMascotKind(project, board))
+        assertEquals(AttentionNumberTone.Bad, projectAttentionTone(project, board))
+        assertEquals(AttentionNumberTone.Calm, projectAttentionTone(project, board.copy(tasks = listOf(review))))
         assertNull(projectMascotKind(project.copy(archived = true), board))
     }
 

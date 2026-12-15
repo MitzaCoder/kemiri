@@ -1,6 +1,7 @@
 package io.github.mitzacoder.kemiri.status
 
 import io.github.mitzacoder.kemiri.features.status.kemiriVersionLabel
+import io.github.mitzacoder.kemiri.features.status.shortKemiriVersionLabel
 import io.github.mitzacoder.kemiri.features.status.backendVersion
 import io.github.mitzacoder.kemiri.features.status.versionLabel
 import io.github.mitzacoder.kemiri.protocol.*
@@ -29,6 +30,12 @@ class KemiriVersionTest {
         assertNull(backendVersion(null, null))
         assertEquals("abcdef1", versionLabel("abcdef1"))
         assertEquals("dev", versionLabel("dev"))
+    }
+    @Test fun toolbarShowsTheShortVersionWhileTooltipKeepsTheFullIdentity() {
+        assertEquals("v0.1.0-pilot.2", shortKemiriVersionLabel("Kemiri v0.1.0-pilot.2"))
+        assertEquals("dev", shortKemiriVersionLabel("Kemiri dev"))
+        assertEquals("Kemiri v0.1.0-pilot.2 → v0.1.0-pilot.3 available",
+            shortKemiriVersionLabel("Kemiri v0.1.0-pilot.2 → v0.1.0-pilot.3 available"))
     }
     @Test fun updateAnnouncementRespectsDismissalChecksAndSchema() {
         val available = ReleaseUpdateStateAvailable("v0.1.0-pilot.3", "https://example.test/releases/v0.1.0-pilot.3")

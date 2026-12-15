@@ -20,3 +20,7 @@ fun kemiriVersionLabel(helloVersion: String?, status: ServerStatus?): String {
     val update = status?.updates?.takeIf(::visibleReleaseUpdate)?.available
     return if (update != null) "$identity → ${versionLabel(update.version)} available" else identity
 }
+
+/** The footer's compact version; an available update keeps its full announcement. */
+fun shortKemiriVersionLabel(label: String): String =
+    if (label.contains(" available")) label else label.removePrefix("Kemiri ").ifEmpty { label }

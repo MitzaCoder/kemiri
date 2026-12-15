@@ -12,6 +12,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import io.github.mitzacoder.kemiri.ui.theme.mix
 import io.github.mitzacoder.kemiri.navigation.*
 import io.github.mitzacoder.kemiri.protocol.*
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
@@ -20,11 +23,20 @@ import kotlinx.coroutines.launch
 internal val coordinatorColors = linkedMapOf("Slate" to "#7e8ca4", "Violet" to "#9873e1", "Blue" to "#5087dc", "Teal" to "#279c8e", "Amber" to "#ba8036", "Rose" to "#d2688c", "Green" to "#699747")
 internal fun coordinatorColor(thread: ThreadSummary?) = Color(0xff000000 or (thread?.color?.takeIf { it in coordinatorColors.values } ?: "#7e8ca4").drop(1).toLong(16))
 
-@Composable internal fun CoordinatorMark(thread: ThreadSummary?, title: String = thread?.title ?: "General") {
+@Composable internal fun CoordinatorMark(thread: ThreadSummary?, title: String = thread?.title ?: "General", compact: Boolean = false) {
     val tone = coordinatorColor(thread)
+    val label = title.trim().let { if (it.isEmpty()) "?" else String(Character.toChars(it.codePointAt(0))).uppercase() }
+    if (compact) {
+        Surface(shape = RoundedCornerShape(5.5.dp), color = tone.copy(alpha = .22f), contentColor = tone.mix(Jarvis.colors.fg, 62f)) {
+            Box(Modifier.size(18.dp).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+                Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.SemiBold))
+            }
+        }
+        return
+    }
     Surface(shape = CircleShape, color = tone.copy(alpha = .19f), contentColor = Jarvis.colors.fg, border = BorderStroke(1.dp, tone.copy(alpha = .65f))) {
         Box(Modifier.size(24.dp).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
-            Text(title.trim().let { if (it.isEmpty()) "?" else String(Character.toChars(it.codePointAt(0))).uppercase() }, style = MaterialTheme.typography.labelMedium)
+            Text(label, style = MaterialTheme.typography.labelMedium)
         }
     }
 }

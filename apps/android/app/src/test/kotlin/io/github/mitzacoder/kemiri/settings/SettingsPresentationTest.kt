@@ -2,6 +2,7 @@ package io.github.mitzacoder.kemiri.settings
 
 import io.github.mitzacoder.kemiri.data.ConnectionStatus
 import io.github.mitzacoder.kemiri.features.settings.connectionLabel
+import io.github.mitzacoder.kemiri.features.settings.connectionSidebarLabel
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -20,5 +21,13 @@ class SettingsPresentationTest {
         assertEquals("Not connected", connectionLabel(ConnectionStatus.Idle))
         assertEquals("Disconnected", connectionLabel(ConnectionStatus.Closed))
         assertEquals(5, ConnectionStatus.entries.map(::connectionLabel).distinct().size)
+    }
+    @Test fun sidebarStatusDropsTheRetryCounterWhileSettingsAndTooltipKeepIt() {
+        assertEquals(null, connectionSidebarLabel(ConnectionStatus.Ready))
+        assertEquals("Reconnecting…", connectionSidebarLabel(ConnectionStatus.Reconnecting))
+        assertEquals("Reconnecting (6)…", connectionLabel(ConnectionStatus.Reconnecting, 6))
+        assertEquals("Connecting…", connectionSidebarLabel(ConnectionStatus.Connecting))
+        assertEquals("Disconnected", connectionSidebarLabel(ConnectionStatus.Closed))
+        assertEquals("Not connected", connectionSidebarLabel(ConnectionStatus.Idle))
     }
 }

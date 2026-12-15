@@ -328,7 +328,7 @@ private fun HarnessNavigation(
                     drawer.currentValue != DrawerValue.Closed || drawer.targetValue != DrawerValue.Closed ||
                         drawerWidth > 0 && drawer.currentOffset > -drawerWidth + 1f
                 } }
-                ModalDrawerSheet(Modifier.width(DrawerDefaults.MaximumDrawerWidth).onSizeChanged { drawerWidth = it.width }) {
+                ModalDrawerSheet(Modifier.width(304.dp).onSizeChanged { drawerWidth = it.width }) {
                     if (revealed) {
                         drawerSaveableState.SaveableStateProvider("projects-drawer") {
                             ProjectsDrawer(repository, current, navigate, unknownBackend) { unknownBackend = null }
