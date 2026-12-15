@@ -82,6 +82,7 @@ function item(overrides: Partial<StorageItem> = {}): StorageItem {
 		path: "/data/workspaces/w1",
 		bytes: 4_000,
 		removable: true,
+		reason: null,
 		updatedAt: "2026-11-05T10:00:00.000Z",
 		...overrides,
 	};

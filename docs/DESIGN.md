@@ -2896,8 +2896,10 @@ Status: backend, protocol, client and web UI done (milestone 2).
   does not abandon its jj commits. Explicit `worker_forget` removal remains the coordinator's deliberate discard operation.
   With `removeWorkspace: false`, release retains the directory for the same conservative cleanup used by Settings → Storage.
   The server sweeps on task closure, worker completion/release, startup and hourly. It opens projects with worker workspace
-  directories on the startup/hourly pass. The automatic pass skips the size walk and has a 60-second deadline per project;
-  concurrent lifecycle notifications coalesce. Both the owner action and sweep require a released worker or an inactive
+  directories on the startup/hourly pass. The automatic pass skips the size walk. Each candidate gets a separate
+  60-second deadline for proof, provenance, recheck and removal; a timeout keeps that workspace and the next gets
+  its own budget. Shutdown still cancels the pass. Concurrent lifecycle notifications coalesce.
+  Both the owner action and sweep require a released taskless worker or an inactive
   worker of a done/dropped task. An idle taskless worker is still available, so release it first. A running/queued worker,
   an open or missing task, and unknown workspace history are kept. Thread and coordinator checkouts never participate
   in this sweep; explicit thread archive keeps its existing checkout-removal behavior. Worker creation reserves its path
@@ -2912,9 +2914,19 @@ Status: backend, protocol, client and web UI done (milestone 2).
   (possibly stale) working-copy revisions without snapshots, and refuses any nonempty working copy or tracked/unignored
   disk edits using a private scratch index. Ancestry, identical trees, exact final content at every workspace-touched
   path (including squashes with unrelated main changes), or verbatim Git patch equivalence establish landed work.
-  Empty commits do not count; ambiguous merges, history beyond the proof budget or failed reads are kept. Each automatic
-  removal repeats the content proof inside the repository mutation queue, records provenance, forgets the workspace and
-  removes its directory using the same jj removal code, then clears the worker's path and logs the reason.
+  Both commit patches and the aggregate squash diff stream from Git into `git patch-id --verbatim`, without buffering
+  a patch or accepting a prefix. Both processes and the full UTF-8 stream must succeed. The command deadline and
+  output limit on the small identities still apply. Empty commits do not count; ambiguous merges, history beyond
+  the proof budget or failed reads are kept. Before removal the server records task provenance. If a batch exceeds
+  the jj evolution read limit it splits the input commits, not their histories, preserving order and writing the ledger
+  only when all reads succeed. A single over-limit history still blocks removal. Cleanup repeats the content proof
+  inside the repository mutation queue, forgets the workspace and removes its directory using the same jj removal code,
+  then clears the worker's path and logs the reason.
+  Each completed automatic sweep atomically replaces `workspace-cleanup.json` in the project data directory with
+  its timestamp and kept IDs and reasons. Refusals are logged. This diagnostic is never read for removal decisions.
+  `projects.storage` returns `reason` (null when removable) for web and Android. Listing rechecks worker and task state
+  and can reuse a refusal for the same worker conversation during the three-minute size cache window. Manual cleanup
+  and thread archive never use cached refusals or a previous positive proof.
 - Model: the one named in `worker_spawn` or on the schedule, else the first available entry in the project's
   ordered `workerModels`. A composer pick changes the first entry, not a separate override. With no available
   model, the tool explains what to set. There are no built-in worker defaults.

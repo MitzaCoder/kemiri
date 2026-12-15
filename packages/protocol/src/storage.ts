@@ -2,9 +2,8 @@
  * Project storage: what a project's worker and thread workspaces take on disk, and cleaning up finished ones.
  *
  * Worker workspaces (jj workspaces or folders) and background-thread checkouts live in the data directory and can
- * grow large (dependencies, build caches, emulator images). A finished one is "removable": its worker was forgotten
- * or its thread is done, stopped or archived. Cleaning removes the folder (and forgets the jj workspace) and never
- * touches the project checkout itself.
+ * grow large (dependencies, build caches, emulator images). Cleanup requires an inactive worker on a closed task (or a released
+ * taskless worker), a clean checkout and proof of landing on main. Thread checkouts stay until archival.
  */
 import { type Static, Type } from "typebox";
 import { ProjectIdSchema, RequestIdSchema } from "./common.ts";
@@ -16,6 +15,7 @@ export const StorageItemSchema = Type.Object({
 	path: Type.String(),
 	bytes: Type.Integer({ minimum: 0 }),
 	removable: Type.Boolean({ description: "Finished: safe to remove." }),
+	reason: Type.Union([Type.String(), Type.Null()], { description: "Why cleanup keeps this workspace, or null when removable." }),
 	updatedAt: Type.String(),
 });
 export type StorageItem = Static<typeof StorageItemSchema>;

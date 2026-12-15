@@ -86,13 +86,14 @@ internal fun StorageGroups(backend: BackendSession, projectId: String) {
                                 Text(item.label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Text(item.path, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = Jarvis.colors.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (!item.removable) Text(storageStateLabel(item), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
                         }
                         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(storageSize(item.bytes), style = MaterialTheme.typography.bodySmall)
-                            StatusChip(storageStateLabel(item), if (item.removable) ChipTone.Muted else ChipTone.Info, dot = false)
+                            if (item.removable) StatusChip(storageStateLabel(item), ChipTone.Muted, dot = false)
                         }
                         IconButton(onClick = { cleanError = null; confirm = false to item }, enabled = ready && item.removable && !cleaning) {
-                            LucideGlyph(StatusGlyphs.Trash, size = 18.dp, contentDescription = if (item.removable) "Remove ${item.label}" else "${item.label} is still running; it cannot be removed")
+                            LucideGlyph(StatusGlyphs.Trash, size = 18.dp, contentDescription = if (item.removable) "Remove ${item.label}" else "${item.label}: ${storageStateLabel(item)}")
                         }
                     }
                 }

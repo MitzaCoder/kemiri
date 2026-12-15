@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
+import { InboxDoc, type ConversationId, type SubmissionId } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSetup } from "./support.ts";
-import { workerCleanupReason } from "../src/storage.ts";
+import { ProjectStorage, workerCleanupReason } from "../src/storage.ts";
 import { workspaceWorkReason } from "../src/workspace-cleanup.ts";
 import { WorkersDoc, type WorkerRecord } from "../src/workers.ts";
 
@@ -62,9 +63,15 @@ test("read-only workspace proof covers ancestry, duplicate, rebase, squash, dirt
   await writeFile(join(root, "squash-b.txt"), "squash-b.txt\n");
   await commit(root, "unrelated.txt"); jj(root, "bookmark", "set", "main", "-r", "@-");
   add("direct", "main");
+  const conflicting = await commit(add("conflict"), "base.txt", "worker version\n");
+  const other = await commit(root, "base.txt", "another version\n");
+  jj(root, "rebase", "-s", conflicting, "-d", other);
+  expect(await reason("conflict")).toBe("It has unresolved conflicts.");
   const opBefore = jj(root, "--ignore-working-copy", "op", "log", "--no-graph", "-n", "1", "-T", "id");
   for (const name of ["empty", "direct", "duplicate", "rebased", "squashed"]) expect({ name, reason: await reason(name) }).toEqual({ name, reason: null });
   expect(await reason("unlanded")).toContain("on main");
+  expect(await workspaceWorkReason(root, unlanded, managed, "harness-unlanded", AbortSignal.abort())).toContain("canceled");
+  expect(await workspaceWorkReason(root, unlanded, managed, "wrong-name", AbortSignal.timeout(5000))).toContain("could not be verified");
   expect(await reason("dirty")).toBe("It has uncommitted edits.");
   expect(await reason("snapped")).toBe("It has uncommitted edits.");
   expect(jj(root, "--ignore-working-copy", "op", "log", "--no-graph", "-n", "1", "-T", "id")).toBe(opBefore);
@@ -113,8 +120,19 @@ test("task closure and explicit cleanup keep live workers, open tasks, unlanded 
   expect(jj(root, "workspace", "list", "--ignore-working-copy")).not.toContain("harness-landed");
   const refused = await runtime.storage.clean(["worker:main/unlanded", "worker:main/dirty", "worker:main/live", "worker:main/open", "worker:main/unknown", "thread:synthetic"]);
   expect(refused.removed).toEqual([]);
+  await runtime.storage.sweep();
+  const listed = (await runtime.storage.list()).items;
+  const report = await Bun.file(join(setup.dataDir, "projects", project.id, "workspace-cleanup.json")).json();
+  for (const { id, reason } of refused.refused) {
+   expect(listed.find(item => item.id === id)).toMatchObject({ removable: false, reason });
+   expect(report.kept).toContainEqual({ id, reason });
+  }
   expect(refused.refused.map(row => row.reason)).toEqual([expect.stringContaining("main"), expect.stringContaining("uncommitted"), expect.stringContaining("running"), expect.stringContaining("not closed"), expect.stringContaining("history"), expect.stringContaining("Thread checkouts")]);
   for (const name of ["unlanded", "dirty", "live", "open"]) expect(await exists(paths.get(name)!)).toBe(true);
+  await runtime.workers.withWorkspaceOperation(unknown, async () => {
+   const busy = (await runtime.storage.list()).items.find(item => item.path === unknown);
+   expect(busy).toMatchObject({ removable: false, reason: "Its workspace is busy." });
+  });
   expect(await exists(threadCheckout)).toBe(true); expect(await exists(unknown)).toBe(true);
   expect((await readdir(root)).includes(".jj")).toBe(true);
   expect(workerCleanupReason(record("no-task", unknown, null, "done", 999), [])).toBeNull();
@@ -145,7 +163,99 @@ test("startup recovers a previously pruned release and sweeps it without opening
   while (await exists(path) && Date.now() < deadline) await Bun.sleep(50);
   expect(await exists(path)).toBe(false);
   const { runtime: next } = await restarted.manager.open(project.id);
+  await next.storage.sweep(); // Directory removal precedes the final transaction that clears the saved path.
   // The old record remains historical, with the path cleared by the same removal operation.
   expect((await next.workers.state()).workers.historical).toMatchObject({ status: "done", workspacePath: null });
  } finally { await setup.cleanup(); }
 }, 60_000);
+
+test("a verbatim patch over 8 MiB must match through its last line, including for a squash", async () => {
+ const dir = await mkdtemp(join(tmpdir(), "large-patch-"));
+ const root = join(dir, "repo"), managed = join(dir, "workers");
+ try {
+  await mkdir(root); await mkdir(managed); await init(root);
+  const prefix = `${"a".repeat(1023)}\n`.repeat(8300);
+  const large = async (path: string, suffix: string) => {
+   await writeFile(join(path, "large.txt"), `${prefix}${suffix}\n`);
+   jj(path, "--config", "snapshot.max-new-file-size=12000000", "commit", "-m", "large");
+  };
+  for (const name of ["exact", "different", "squash"]) {
+   const path = join(managed, name);
+   jj(root, "workspace", "add", path, "--name", name, "-r", "main");
+   if (name === "squash") await commit(path, "small.txt");
+   await large(path, name === "different" ? "unlanded" : "landed");
+  }
+  await large(root, "landed");
+  // Recreate the combined patch on main from a clean base, then edit it again so tree equality cannot prove it.
+  await rm(join(root, "large.txt"));
+  jj(root, "commit", "-m", "remove large file");
+  await writeFile(join(root, "small.txt"), "small.txt\n");
+  await large(root, "landed");
+  await commit(root, "large.txt", "final\n");
+  jj(root, "bookmark", "set", "main", "-r", "@-");
+  const reason = (name: string) => workspaceWorkReason(root, join(managed, name), managed, name, AbortSignal.timeout(20_000));
+  expect(await reason("exact")).toBeNull();
+  expect(await reason("different")).toContain("Not all");
+  expect(await reason("squash")).toBeNull();
+ } finally { await rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+test("a timeout and a provenance failure keep only those workspaces, not every later candidate", async () => {
+ const setup = await createSetup();
+ try {
+  await init(setup.projectDir);
+  const project = await setup.server.manager.store.add(setup.projectDir);
+  const { runtime } = await setup.server.manager.open(project.id);
+  await runtime.storage.stop(); // Drive the sweep once with a shorter deadline, not through the watcher.
+  const directory = join(setup.dataDir, "projects", project.id);
+  const messages: string[] = [];
+  const storage = new ProjectStorage({ projectPath: () => setup.projectDir, workspacesDir: join(directory, "workspaces"),
+   threadsDir: join(directory, "threads"), workers: runtime.workers, threads: runtime.threads, now: Date.now,
+   log: message => messages.push(message), workspaceTimeoutMs: 4000 });
+  const rows: WorkerRecord[] = [];
+  for (const name of ["a-timeout", "b-provenance", "c-finished", "d-finished", "e-finished", "f-unlanded", "g-queued"]) {
+   const path = await runtime.workers.createWorkspace(name);
+   if (name === "f-unlanded") await commit(path, "not-on-main.txt");
+   rows.push(record(name, path, null, "done", 0));
+  }
+  await runtime.harness.commit(async tx => {
+   const doc = await tx.doc(WorkersDoc, runtime.conversation.id);
+   for (const row of rows) {
+    row.conversationId = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    doc.workers[row.id] = row;
+    if (row.id === "g-queued") {
+     const inbox = await tx.doc(InboxDoc, row.conversationId as ConversationId);
+     inbox.items.push({ id: 1 as SubmissionId, mode: "followUp", content: "Still queued" });
+    }
+   }
+  }, BACKGROUND_CONTEXT);
+  const original = runtime.workers.recordWorkspaceChanges.bind(runtime.workers);
+  runtime.workers.recordWorkspaceChanges = async (path, worker, threadId, signal) => {
+   if (worker.id === "a-timeout") {
+    if (!signal!.aborted) await new Promise(resolve => signal!.addEventListener("abort", resolve, { once: true }));
+    signal!.throwIfAborted();
+   }
+   if (worker.id === "b-provenance") throw new Error("Synthetic ledger error");
+   return original(path, worker, threadId, signal);
+  };
+  await storage.sweep();
+  const listed = (await storage.list()).items;
+  expect(listed.map(item => item.label).sort()).toEqual(["a-timeout", "b-provenance", "f-unlanded", "g-queued"]);
+  for (const [label, expected] of [["a-timeout", "timed out"], ["b-provenance", "could not be recorded"], ["f-unlanded", "on main"], ["g-queued", "still active"]] as const) {
+   const item = listed.find(item => item.label === label)!;
+   expect(item.removable).toBe(false);
+   expect(item.reason).toContain(expected);
+   expect(messages).toContain(`storage: kept ${item.id}: ${item.reason}`);
+  }
+  expect(await Bun.file(join(directory, "workspaces/f-unlanded/not-on-main.txt")).text()).toBe("not-on-main.txt\n");
+  await storage.stop();
+ } finally { await setup.cleanup(); }
+}, 30_000);
+
+test("incomplete task history and an unreleased taskless worker are not cleanup candidates", () => {
+ const worker = record("worker", "/workspace", "T1", "idle", 1);
+ expect(workerCleanupReason(undefined, [])).toContain("history is missing");
+ expect(workerCleanupReason(worker, [])).toBe("Its task history is missing.");
+ expect(workerCleanupReason({ ...worker, taskId: null }, [])).toBe("Its worker has not been released.");
+ expect(workerCleanupReason(worker, [{ id: "T1", status: "dropped" }])).toBeNull();
+});

@@ -156,6 +156,19 @@ describe.skipIf(!hasJj)("colocated jj observation and workspace provenance", () 
 		expect(await git(f.root, "ls-tree", "-r", "HEAD", "--", "uncommitted.txt")).toBe("");
 		expect(f.facts).toHaveLength(1);
 	});
+	test("workspace provenance records every commit even when their combined rewrite history exceeds 512 rows", async () => {
+		const f = await fixture(true), workspace = `${f.root}-rewritten`;
+		roots.push(workspace);
+		await jj(f.root, "workspace", "add", workspace, "--name", "rewritten", "-r", "main");
+		await f.observer.rememberWorkspace(workspace);
+		for (let i = 0; i < 24; i++) await jj(workspace, "commit", "-m", `original ${i}`);
+		for (let i = 0; i < 22; i++) await jj(workspace, "describe", "-r", "main..@-", "-m", `rewrite ${i}`);
+		const history = await jj(workspace, "evolog", "-r", "main..@-", "--no-graph", "-T", 'commit.commit_id() ++ "\\n"');
+		expect(history.split("\n").length).toBeGreaterThan(512);
+		await f.observer.recordWorkspace(workspace, ["T2"]);
+		expect(repository(await f.ledger()).changes).toHaveLength(24);
+	}, 30_000);
+
 	test("single-task base→tip attribution is durable before actual workspace cleanup; unrelated commits excluded", async () => {
 		const f = await fixture(true); await f.observer.poll();
 		const workspace = await mkdtemp(join(tmpdir(), "task-workspace-")); await rm(workspace, { recursive: true }); roots.push(workspace);

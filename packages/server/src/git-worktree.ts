@@ -5,7 +5,7 @@ import { ServerError } from "./errors.ts";
 import { gitRepository, runVcsCommand } from "./task-changes.ts";
 
 export const gitHashPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
-export type WorktreeGit = (args: string[], options?: { stdin?: string; maxBytes?: number; keepPrefix?: boolean }) => ReturnType<typeof runVcsCommand>;
+export type WorktreeGit = (args: string[], options?: { stdin?: string; maxBytes?: number; keepPrefix?: boolean; verbatimPatchId?: boolean }) => ReturnType<typeof runVcsCommand>;
 
 export async function findGitWorktree(root: string, signal?: AbortSignal): Promise<{ gitDir: string; jj: boolean; colocated: boolean } | undefined> {
 	const marker = async (name: string) => lstat(join(root, name)).catch(error => {
@@ -22,7 +22,7 @@ export async function findGitWorktree(root: string, signal?: AbortSignal): Promi
 export function worktreeGit(root: string, gitDir: string, gitIndexFile?: string, signal?: AbortSignal): WorktreeGit {
 	// Do not honor core.worktree (may point elsewhere) or invoke a configured filesystem monitor.
 	return (args, options) => runVcsCommand("git", ["-c", "core.fsmonitor=false", `--git-dir=${gitDir}`, `--work-tree=${root}`, ...args],
-		root, options?.maxBytes, options?.keepPrefix, { stdin: options?.stdin, gitIndexFile, signal });
+		root, options?.maxBytes, options?.keepPrefix, { stdin: options?.stdin, verbatimPatchId: options?.verbatimPatchId, gitIndexFile, signal });
 }
 
 export async function jjCheckoutCommit(root: string, parent = false, signal?: AbortSignal): Promise<string> {

@@ -128,7 +128,13 @@
 						<p class="truncate font-mono text-[0.6875rem] text-muted-foreground" title={item.path}>{item.path}</p>
 					</div>
 					<span class="text-sm tabular-nums">{storageSize(item.bytes)}</span>
-					<StatusChip tone={item.removable ? 'muted' : 'info'} class="h-5 text-[0.6875rem]">{storageStateLabel(item)}</StatusChip>
+					<div class="max-w-full text-xs text-muted-foreground sm:w-56">
+						{#if item.removable}
+							<StatusChip tone="muted" class="h-5 text-[0.6875rem]">{storageStateLabel(item)}</StatusChip>
+						{:else}
+							{storageStateLabel(item)}
+						{/if}
+					</div>
 					<Button
 						variant="ghost"
 						size="icon"
@@ -136,7 +142,7 @@
 						disabled={!item.removable || cleaning}
 						onclick={() => ask({ all: false, item })}
 						aria-label="Remove {item.label}"
-						title={item.removable ? 'Remove this workspace' : 'Still running; it cannot be removed'}
+						title={item.removable ? 'Remove this workspace' : storageStateLabel(item)}
 					>
 						<TrashIcon />
 					</Button>

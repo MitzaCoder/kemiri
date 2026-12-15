@@ -81,13 +81,13 @@ class ChromePresentationTest {
     }
 
     private fun item(id: String = "worker:main/w1", kind: String = "worker", bytes: Long = 2_500_000_000, removable: Boolean = true) =
-        StorageItem(id = id, kind = kind, label = "Android build", path = "/data/w1", bytes = bytes, removable = removable, updatedAt = "2026-11-05T10:00:00.000Z")
+        StorageItem(id = id, kind = kind, label = "Android build", path = "/data/w1", bytes = bytes, removable = removable, reason = if (removable) null else "Its task is not closed.", updatedAt = "2026-11-05T10:00:00.000Z")
 
     @Test fun storageRowsAndCleanupsReadAsTheWebSays() {
         assertEquals("Worker", storageKindLabel("worker"))
         assertEquals("Background job", storageKindLabel("thread"))
         assertEquals("finished", storageStateLabel(item()))
-        assertEquals("running", storageStateLabel(item(removable = false)))
+        assertEquals("Its task is not closed.", storageStateLabel(item(removable = false)))
         assertEquals("empty", storageSize(0))
         assertEquals("2.5 GB", storageSize(2_500_000_000))
         assertEquals(CleanupSummary(2, 3_000_000_000, "2 finished workspaces, 3 GB"), cleanupSummary(listOf(item(), item("t", removable = false), item("w2", bytes = 500_000_000))))

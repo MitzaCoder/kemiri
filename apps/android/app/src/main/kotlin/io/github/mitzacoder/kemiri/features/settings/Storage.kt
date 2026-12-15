@@ -9,8 +9,8 @@ import io.github.mitzacoder.kemiri.protocol.StorageItem
 
 fun storageKindLabel(kind: String): String = if (kind == "worker") "Worker" else "Background job"
 
-/** "finished" for one a cleanup may remove, "running" for one still in use. */
-fun storageStateLabel(item: StorageItem): String = if (item.removable) "finished" else "running"
+/** "finished" for one a cleanup may remove, otherwise the server’s reason for keeping it. */
+fun storageStateLabel(item: StorageItem): String = if (item.removable) "finished" else item.reason ?: "Kept"
 
 /** Bytes as the card reads them; 0 is "empty", not a blank. */
 fun storageSize(bytes: Long): String = if (bytes == 0L) "empty" else formatBytes(bytes)

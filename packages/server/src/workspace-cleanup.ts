@@ -1,27 +1,27 @@
 import { lstat, realpath } from "node:fs/promises";
 import { join, relative, isAbsolute } from "node:path";
 import { gitHashPattern, withScratchIndex, worktreeGit, type WorktreeGit } from "./git-worktree.ts";
-import { gitRepository, runVcsCommand } from "./task-changes.ts";
+import { gitRepository, runVcsCommand, VcsCommandError } from "./task-changes.ts";
 
 export const CLEANUP_HISTORY_LIMIT = 512;
 export const CLEANUP_TIMEOUT_MS = 60_000;
 
 /** Unlike a change ID or evolution link, a patch identity must also preserve the content of the change. */
-async function patchIdentities(git: WorktreeGit, path: string, hashes: string[], signal: AbortSignal) {
+async function patchIdentities(git: WorktreeGit, hashes: string[]) {
  const patches = new Map<string, string>();
  for (let offset = 0; offset < hashes.length; offset += 32) {
-  const { stdout } = await git(["log", "--no-walk=unsorted", "--no-notes", "--no-show-signature", "--format=commit %H", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=none", "--binary", "--full-index", "-p", ...hashes.slice(offset, offset + 32), "--"]);
-  if (!Buffer.from(stdout.toString()).equals(stdout)) continue;
-  const identities = await runVcsCommand("git", ["patch-id", "--verbatim"], path, undefined, false, { stdin: stdout.toString(), signal });
+  const batch = hashes.slice(offset, offset + 32);
+  const identities = await git(["log", "--no-walk=unsorted", "--no-notes", "--no-show-signature", "--format=commit %H", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=none", "--binary", "--full-index", "-p", ...batch, "--"], { verbatimPatchId: true });
   for (const line of identities.stdout.toString().trim().split("\n").filter(Boolean)) {
    const [patch, hash] = line.split(" ");
-   if (patch && hash && gitHashPattern.test(hash)) patches.set(hash, patch);
+   if (!patch || !gitHashPattern.test(patch) || !hash || !batch.includes(hash) || patches.has(hash)) throw new Error("Invalid patch identity");
+   patches.set(hash, patch);
   }
  }
  return patches;
 }
 
-async function landed(git: WorktreeGit, path: string, main: string, parent: string, signal: AbortSignal) {
+async function landed(git: WorktreeGit, main: string, parent: string) {
  if (parent === main) return true;
  const text = async (args: string[]) => (await git(args)).stdout.toString().trim();
  const exclusive = (await text(["rev-list", `--max-count=${CLEANUP_HISTORY_LIMIT + 1}`, parent, `^${main}`])).split("\n").filter(Boolean);
@@ -48,16 +48,14 @@ async function landed(git: WorktreeGit, path: string, main: string, parent: stri
   }
  }
  const mainCommits = (await text(["rev-list", "--no-merges", `--max-count=${CLEANUP_HISTORY_LIMIT}`, main, `^${parent}`])).split("\n").filter(Boolean);
- const patches = await patchIdentities(git, path, [...work, ...mainCommits], signal);
+ const patches = await patchIdentities(git, [...work, ...mainCommits]);
  const mainPatches = new Set(mainCommits.map(hash => patches.get(hash)).filter(Boolean));
  if (work.every(hash => patches.has(hash) && mainPatches.has(patches.get(hash)))) return true;
  // A squash can combine several commits into one patch, even if unrelated work has since moved main ahead.
  if (!gitHashPattern.test(base)) return false;
- const { stdout } = await git(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=none", "--binary", "--full-index", base, parent, "--"]);
- if (!stdout.length || !Buffer.from(stdout.toString()).equals(stdout)) return false;
- const aggregate = await runVcsCommand("git", ["patch-id", "--verbatim"], path, undefined, false, { stdin: stdout.toString(), signal });
+ const aggregate = await git(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=none", "--binary", "--full-index", base, parent, "--"], { verbatimPatchId: true });
  const patch = aggregate.stdout.toString().trim().split(" ")[0];
- return !!patch && mainPatches.has(patch);
+ return !!patch && gitHashPattern.test(patch) && mainPatches.has(patch);
 }
 
 function within(path: string, directory: string) {
@@ -81,6 +79,7 @@ export async function workspaceWorkReason(projectPath: string, path: string, dir
   const checkout = async (operation: string) => {
    const output = await jj(path, ["log", "--no-graph", "-r", "@", "-T", 'working_copies.map(|w| w.name()).join(" ") ++ "\\t" ++ parents.map(|p| p.commit_id()).join(" ") ++ "\\t" ++ empty ++ "\\t" ++ conflict'], operation);
    const [names, parent, empty, conflict] = output.split("\t");
+   if (conflict === "true") return null;
    if (names !== name || !parent || !gitHashPattern.test(parent) || conflict !== "false") throw new Error("Unverified working copy");
    return { parent, empty: empty === "true" };
   };
@@ -90,6 +89,7 @@ export async function workspaceWorkReason(projectPath: string, path: string, dir
   const operation = /^Current operation: OperationId\("([a-f0-9]+)"\)/m.exec(debug.stdout.toString())?.[1];
   if (!operation) return "Its working copy could not be verified.";
   const onDisk = await checkout(operation);
+  if (!latest || !onDisk) return "It has unresolved conflicts.";
   if (!latest.empty || !onDisk.empty) return "It has uncommitted edits.";
   const dirty = await withScratchIndex(path, repo, onDisk.parent, async git => {
    const [tracked, untracked] = await Promise.all([
@@ -101,10 +101,13 @@ export async function workspaceWorkReason(projectPath: string, path: string, dir
   if (dirty) return "It has uncommitted edits.";
   const git = worktreeGit(path, repo, undefined, signal);
   for (const parent of new Set([latest.parent, onDisk.parent])) {
-   if (!await landed(git, path, main, parent, signal)) return "Not all its work is proven to be on main.";
+   if (!await landed(git, main, parent)) return "Not all its work is proven to be on main.";
   }
   return null;
- } catch {
+ } catch (error) {
+  if (signal.aborted) return signal.reason?.name === "TimeoutError" ? "Cleanup check timed out." : "Cleanup check was canceled.";
+  if (error instanceof VcsCommandError && error.reason === "timeout") return "Cleanup check timed out.";
+  if (error instanceof VcsCommandError && error.reason === "output_limit") return "Workspace history exceeded the check limit.";
   return "Its work on main could not be verified.";
  }
 }

@@ -1,6 +1,7 @@
 /** Task attribution and integration facts. All VCS reads are object/ref reads, never working-copy snapshots. */
 import type { ChangeVersion } from "@kemiri/protocol";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { pipeline } from "node:stream/promises";
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
@@ -61,9 +62,69 @@ export class VcsCommandError extends Error {
 	}
 }
 
+/** A patch can be larger than the command buffer even for one commit. Stream the original bytes with
+ * backpressure, keeping the old lossless UTF-8 requirement. Neither a prefix nor patch-id's exit alone
+ * is a proof: wait for both commands and the entire pipe, even on cancellation. */
+async function verbatimPatchIds(args: string[], cwd: string, env: Record<string, string>, signal: AbortSignal) {
+	signal.throwIfAborted();
+	const deadline = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+	const start = (argv: string[]) => {
+		const child = spawn("git", argv, { cwd, env, stdio: ["pipe", "pipe", "ignore"] });
+		const closed = new Promise<void>((resolve, reject) => {
+			child.on("error", () => reject(new VcsCommandError("failed")));
+			child.on("close", code => code === 0 ? resolve() : reject(new VcsCommandError("failed")));
+		});
+		return { child, closed };
+	};
+	const patches = start(args);
+	let ids;
+	try {
+		ids = start(["--no-optional-locks", "--no-replace-objects", "patch-id", "--verbatim"]);
+	} catch (error) {
+		patches.child.kill("SIGKILL");
+		await Promise.allSettled([patches.closed]);
+		throw error;
+	}
+	const stop = () => { patches.child.kill("SIGKILL"); ids.child.kill("SIGKILL"); };
+	deadline.addEventListener("abort", stop, { once: true });
+	const chunks: Buffer[] = [];
+	let bytes = 0;
+	try {
+		patches.child.stdin.end();
+		await Promise.all([
+			patches.closed, ids.closed,
+			pipeline(patches.child.stdout, async function* (source) {
+				const decoder = new TextDecoder("utf-8", { fatal: true });
+				for await (const chunk of source) {
+					decoder.decode(chunk, { stream: true });
+					yield chunk;
+				}
+				decoder.decode();
+			}, ids.child.stdin),
+			(async () => {
+				for await (const chunk of ids.child.stdout) {
+					bytes += chunk.length;
+					if (bytes > 8 * 1024 * 1024) throw new VcsCommandError("output_limit");
+					chunks.push(chunk);
+				}
+			})(),
+		]);
+		deadline.throwIfAborted();
+		return { stdout: Buffer.concat(chunks), truncated: false };
+	} catch (error) {
+		stop();
+		await Promise.allSettled([patches.closed, ids.closed]);
+		signal.throwIfAborted();
+		if (deadline.aborted) throw new VcsCommandError("timeout");
+		throw error;
+	} finally {
+		deadline.removeEventListener("abort", stop);
+	}
+}
+
 /** Keep byte limits, argument-only execution and timeout policy shared by observation and review. */
 export function runVcsCommand(binary: "git" | "jj", args: string[], cwd: string, maxBuffer = 8 * 1024 * 1024,
-	keepOutputPrefix = false, io?: { stdin?: string; gitIndexFile?: string; acceptExitCode?: number; signal?: AbortSignal; gitObjects?: string; gitAlternates?: string; isolatedGitConfig?: boolean; allowLazyFetch?: boolean; timeoutMs?: number }): Promise<{ stdout: Buffer; truncated: boolean }> {
+	keepOutputPrefix = false, io?: { stdin?: string; gitIndexFile?: string; acceptExitCode?: number; signal?: AbortSignal; gitObjects?: string; gitAlternates?: string; isolatedGitConfig?: boolean; allowLazyFetch?: boolean; timeoutMs?: number; verbatimPatchId?: boolean }): Promise<{ stdout: Buffer; truncated: boolean }> {
 	io?.signal?.throwIfAborted();
 	const env = childEnvironment();
 	if (binary === "git") {
@@ -75,6 +136,10 @@ export function runVcsCommand(binary: "git" | "jj", args: string[], cwd: string,
 		if (io?.isolatedGitConfig) Object.assign(env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" });
 		if (io?.gitIndexFile !== undefined) env.GIT_INDEX_FILE = io.gitIndexFile;
 		args = ["--no-optional-locks", "--no-replace-objects", ...args];
+		if (io?.verbatimPatchId) {
+			if (!io.signal) throw new Error("Workspace proof requires a deadline");
+			return verbatimPatchIds(args, cwd, env, io.signal);
+		}
 	}
 	return new Promise((accept, reject) => {
 		const child = execFile(binary, args, {
@@ -175,6 +240,22 @@ export type TaskChangeObserverOptions = {
 	log(message: string): void;
 	now?: () => number;
 };
+
+/** A rewritten workspace base can give many commits a combined predecessor history over the jj read
+ * limit. Split the seeds, never a seed's history. Attribute in order and persist only after every read. */
+async function* workspaceEvolution<T extends { hash: string }>(path: string, batch: T[], signal: AbortSignal): AsyncGenerator<{ batch: T[]; evolution: Awaited<ReturnType<typeof readEvolution>> }> {
+	let evolution;
+	try {
+		evolution = await readEvolution(path, batch.map(commit => commit.hash), signal);
+	} catch (error) {
+		if (!(error instanceof VcsCommandError && error.reason === "output_limit") || batch.length < 2) throw error;
+		const middle = Math.floor(batch.length / 2);
+		yield* workspaceEvolution(path, batch.slice(0, middle), signal);
+		yield* workspaceEvolution(path, batch.slice(middle), signal);
+		return;
+	}
+	yield { batch, evolution };
+}
 
 export class TaskChangeObserver {
 	readonly #options: TaskChangeObserverOptions;
@@ -528,8 +609,7 @@ export class TaskChangeObserver {
 		// Exclude @ itself: uncommitted/snapshotted edits are not completed worker commits.
 		const tip = await command("jj", ["--ignore-working-copy", "log", "--no-graph", "-r", "@-", "-T", "commit_id"], path, signal);
 		const commits = await this.#workspaceCommits(repo, workspace.base, tip, signal);
-		const evolution = await readEvolution(path, commits.map(commit => commit.hash), signal);
-		for (const commit of commits) {
+		for await (const { batch, evolution } of workspaceEvolution(path, commits, signal)) for (const commit of batch) {
 			const declared = taskTrailers(commit.message);
 			const explicit = this.#valid(declared, known);
 			// Invalid explicit declarations must not silently become fallback attribution.

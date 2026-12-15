@@ -2004,6 +2004,7 @@ data class StorageItem(
     val `path`: String,
     val `bytes`: Long,
     val `removable`: Boolean,
+    val `reason`: String?,
     val `updatedAt`: String
 )
 

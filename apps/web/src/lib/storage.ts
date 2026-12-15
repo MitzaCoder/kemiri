@@ -11,9 +11,9 @@ export function storageKindLabel(kind: StorageItem["kind"]): string {
 	return kind === "worker" ? "Worker" : "Background job";
 }
 
-/** "finished" for one a cleanup may remove, "running" for one still in use. */
-export function storageStateLabel(item: Pick<StorageItem, "removable">): string {
-	return item.removable ? "finished" : "running";
+/** "finished" for one a cleanup may remove, otherwise the server’s reason for keeping it. */
+export function storageStateLabel(item: Pick<StorageItem, "removable" | "reason">): string {
+	return item.removable ? "finished" : item.reason ?? "Kept";
 }
 
 /** Bytes as the section reads them; 0 is "empty", not a blank. */

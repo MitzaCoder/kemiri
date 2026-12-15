@@ -11,6 +11,7 @@ function item(overrides: Partial<StorageItem> = {}): StorageItem {
 		path: "/data/w1",
 		bytes: 2_500_000_000,
 		removable: true,
+		reason: null,
 		updatedAt: "2026-11-05T10:00:00.000Z",
 		...overrides,
 	};
@@ -20,8 +21,8 @@ describe("storage rows", () => {
 	test("say what a workspace is and whether it is finished", () => {
 		expect(storageKindLabel("worker")).toBe("Worker");
 		expect(storageKindLabel("thread")).toBe("Background job");
-		expect(storageStateLabel({ removable: true })).toBe("finished");
-		expect(storageStateLabel({ removable: false })).toBe("running");
+		expect(storageStateLabel(item())).toBe("finished");
+		expect(storageStateLabel(item({ removable: false, reason: "Its task is not closed." }))).toBe("Its task is not closed.");
 		expect(storageSize(0)).toBe("empty");
 		expect(storageSize(2_500_000_000)).toBe("2.5 GB");
 	});
