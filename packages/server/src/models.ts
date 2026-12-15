@@ -32,6 +32,16 @@ import {
  */
 export const HARNESS_PROVIDERS = ["opencode-go", "anthropic", "openai", "openai-codex"] as const;
 
+// Match the old bundled name too, so a newer pi-ai name wins without a Kemiri change.
+const MODEL_DISPLAY_NAME_OVERRIDES = [
+	{ provider: "opencode-go", id: "deepseek-v4.1-flash", bundledName: "DeepSeek V4.1 Flash 1017", displayName: "DeepSeek V4.1 Flash 1214" },
+];
+
+export function modelDisplayName(provider: string, model: Pick<Model<string>, "id" | "name">): string {
+	return MODEL_DISPLAY_NAME_OVERRIDES.find(override => override.provider === provider &&
+		override.id === model.id && override.bundledName === model.name)?.displayName ?? model.name;
+}
+
 /** Claude Code version sent with Anthropic requests; kept aligned with pi-ai's OAuth identity (1.6.0: 2.1.322). */
 export const CLAUDE_CODE_VERSION = "2.1.322";
 
@@ -134,7 +144,7 @@ export async function describeModels(models: Models): Promise<ModelCatalog> {
 				provider: provider.id,
 				modelId: model.id,
 				api: model.api,
-				name: model.name,
+				name: modelDisplayName(provider.id, model),
 				contextWindow: model.contextWindow,
 				maxTokens: model.maxTokens,
 				input: [...model.input],

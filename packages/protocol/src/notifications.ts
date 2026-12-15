@@ -44,6 +44,7 @@ export const NotificationKindSchema = Type.Union(
 		Type.Literal("task_steps"),
 		Type.Literal("pull_review_requested"),
 		Type.Literal("later_back"),
+		Type.Literal("model_catalog_drift"),
 	],
 	{
 		description:
@@ -51,8 +52,9 @@ export const NotificationKindSchema = Type.Union(
 	},
 );
 export type NotificationKind = Static<typeof NotificationKindSchema>;
-/** Kinds exposed by the shared device presets. Later is opt-in on the wire until its clients ship. */
-export const NOTIFICATION_KINDS: readonly NotificationKind[] = NotificationKindSchema.anyOf.map(kind => kind.const).filter(kind => kind !== "later_back");
+/** Kinds exposed by the shared push presets. Catalog drift is in-app only. Later is opt-in on the wire. */
+export const NOTIFICATION_KINDS: readonly NotificationKind[] = NotificationKindSchema.anyOf.map(kind => kind.const)
+	.filter(kind => kind !== "later_back" && kind !== "model_catalog_drift");
 
 /** The kinds that count as failures, which quiet hours may still let through. */
 export const NOTIFICATION_FAILURE_KINDS: readonly NotificationKind[] = [

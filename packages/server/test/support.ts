@@ -42,6 +42,8 @@ type TestSetupOptions = {
 	updates?: StartServerOptions["updates"];
 	/** Register extra providers, for example a fake OAuth provider, on the setup's models. */
 	configureModels?: (models: MutableModels) => void;
+	/** Disabled unless a test supplies a fake public model catalog. */
+	modelCatalogDrift?: StartServerOptions["modelCatalogDrift"];
 	logins?: StartServerOptions["logins"];
 	log?: StartServerOptions["log"];
 	allowedOrigins?: StartServerOptions["allowedOrigins"];
@@ -141,6 +143,7 @@ async function startTestSetup(root: string, options?: TestSetupOptions): Promise
 			auth: options?.auth ?? { mode: "off" },
 			port: selectedPort,
 			models,
+			modelCatalogDrift: options?.modelCatalogDrift ?? false,
 			credentials,
 			...(options?.antigravityCommand === undefined ? {} : { antigravityCommand: options.antigravityCommand }),
 			...(options?.antigravityInstaller === undefined ? {} : { antigravityInstaller: options.antigravityInstaller }),

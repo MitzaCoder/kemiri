@@ -57,6 +57,12 @@ test('headline and source metadata put the actual question first', () => {
 });
 
 
+test('the Inbox keeps the model mismatch visible after the pop-up goes away', () => {
+	const body = 'OpenCode Go lists DeepSeek V4.1 Flash 1215, but Kemiri shows DeepSeek V4.1 Flash 1214.';
+	const { alert } = row({ kind: 'model_catalog_drift', body });
+	expect(inboxHeadline(alert)).toBe(body);
+});
+
 test('worker reports fold by request within a day without mixing projects or backends', () => {
 	const request = { id: 'T1', title: 'Publish the menu' };
 	const byTask = inboxRequestsByTask([request, { id: 'T2', title: 'Edit the menu', requestId: 'T1', parent: 'T1' },

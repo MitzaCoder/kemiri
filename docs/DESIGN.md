@@ -8183,6 +8183,18 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   costs. See [release facts and compatibility](research/fable-5-2.md)
   for the prefix-binding migration, 30-day retention and subscription quota caveats.
 - Providers: opencode-go, anthropic, openai (all exist in pi-ai).
+- The client catalog applies display-name corrections keyed by provider, model ID and the exact bundled name.
+  OpenCode Go's `deepseek-v4.1-flash` displays **DeepSeek V4.1 Flash 1214** while pi-ai calls it 1017.
+  Once pi-ai changes that name, its new name wins. Pickers and cards use `models.list`; recorded usage and
+  cache breakdowns still report stable model IDs. The correction never touches the runtime model.
+- The backend compares its OpenCode Go chat IDs and display names (after corrections) with the
+  [public model list](https://opencode.ai/inference/go/v1/models) after a 15-second startup delay and daily
+  thereafter. The read has a 10-second timeout, uses no API key and works while OpenCode Go is not signed in,
+  so the owner can see catalog drift before choosing a model. Non-chat entries are ignored. Failed or invalid
+  reads only log a line. Set `KEMIRI_MODEL_CATALOG_CHECK=off` on the backend to disable the check.
+  Differences send one advisory through the existing notification Inbox and pop-ups on clients that accept
+  `model-catalog-drift`, without an OS push. The notifier deduplicates the same set of differences across restarts
+  within its retained keys. No read updates the catalog, request routing, limits or prices.
 - Also openai-codex (the Codex CLI's ChatGPT login, legacy in pi-ai): a
   ChatGPT workspace account is refused by Sign in with ChatGPT ("Your
   organization hasn't enabled access for this app"). Its device-code

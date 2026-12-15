@@ -1735,6 +1735,8 @@ export class Notifier {
 			await this.#publishAlertEvent(inApp, () => inApp.alert(alert, this.#now()));
 			if (inApp.store.wasHandled(alert.key)) return { skipped: "filtered", deliveries: [] };
 		}
+		// Catalog drift is advice in the app, not an outage or an OS push.
+		if (event.kind === "model_catalog_drift") return { skipped: "filtered", deliveries: [] };
 		if (event.kind !== "later_back" && this.presence.anyVisible() && this.#wanted(event, at)) {
 			this.#hold({ id: crypto.randomUUID(), ...(this.relay ? { eventId: newRelayId() } : {}),
 				event, at: at.toISOString(), dueAt: at.getTime() + this.#holdMs });

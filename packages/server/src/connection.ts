@@ -350,6 +350,7 @@ export class ClientConnection {
 
 	#clientSupportsApps = false;
 	#clientSupportsInAppAlerts = false;
+	#clientSupportsModelCatalogDrift = false;
 
 	get canReceiveNotificationAlerts(): boolean {
 		if (!this.#ready || this.#closed || !this.#clientSupportsInAppAlerts) return false;
@@ -359,7 +360,10 @@ export class ClientConnection {
 		try { auth.store.check(auth.identity); return true; } catch { return false; }
 	}
 
-	acceptsAlert(kind: import("@kemiri/protocol").NotificationKind): boolean { return this.canReceiveNotificationAlerts && (kind !== "pull_review_requested" || this.#clientSupportsPullRequests); }
+	acceptsAlert(kind: import("@kemiri/protocol").NotificationKind): boolean {
+		return this.canReceiveNotificationAlerts && (kind !== "pull_review_requested" || this.#clientSupportsPullRequests) &&
+			(kind !== "model_catalog_drift" || this.#clientSupportsModelCatalogDrift);
+	}
 
 	notifyAlert(event: NotificationsAlertEvent | NotificationsResolvedEvent): void {
 		if (this.canReceiveNotificationAlerts) this.#respond(event);
@@ -2206,6 +2210,7 @@ export class ClientConnection {
 		this.#clientSupportsTaskSteps = this.#features.includes("task-steps") && request.client?.features?.includes("task-steps") === true;
 		this.#clientSupportsApps = this.#features.includes("apps") && request.client?.features?.includes("apps") === true;
 		this.#clientSupportsInAppAlerts = this.#features.includes("in-app-alerts") && request.client?.features?.includes("in-app-alerts") === true;
+		this.#clientSupportsModelCatalogDrift = request.client?.features?.includes("model-catalog-drift") === true;
 		this.#clientSupportsPullSubmit = this.#features.includes("pull-review-submit") && request.client?.features?.includes("pull-review-submit") === true && request.client?.features?.includes("pull-diffs") === true;
 		this.#clientSupportsPullDiffs = this.#features.includes("pull-diffs") && request.client?.features?.includes("pull-diffs") === true;
 		this.#clientSupportsPullReviewNotes = this.#clientSupportsPullDiffs && this.#features.includes("pull-review-notes") && request.client?.features?.includes("pull-review-notes") === true;
@@ -2579,6 +2584,9 @@ export class ClientConnection {
    if (!this.#clientSupportsPullRequests) {
     if (message.type === "notifications.alert" && message.alert.kind === "pull_review_requested") return;
     if (message.type === "notifications.recent") message = { ...message, events: message.events.filter(entry => entry.type !== "alert" || entry.alert.kind !== "pull_review_requested") };
+   }
+   if (!this.#clientSupportsModelCatalogDrift && message.type === "notifications.recent") {
+    message = { ...message, events: message.events.filter(entry => entry.type !== "alert" || entry.alert.kind !== "model_catalog_drift") };
    }
    if (message.type === "notifications.alert" && message.alert.kind === "later_back") {
     if (!this.#clientSupportsAttentionLater) return;

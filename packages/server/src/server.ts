@@ -72,6 +72,7 @@ import { OfficialAgentSessions } from "./official-agents/provider.ts";
 import { officialAgentAccounts } from "./official-agents/auth.ts";
 import { readAntigravityQuota } from "./official-agents/antigravity-quota.ts";
 import { createHarnessModels } from "./models.ts";
+import { startModelCatalogDriftCheck, type ModelCatalogDriftOptions } from "./model-catalog-drift.ts";
 import {
 	type Notifier,
 	type PushTransport,
@@ -167,6 +168,8 @@ export type StartServerOptions = {
 	features?: readonly string[];
 	/** Replace model access, for example with pi-ai's faux provider in tests. */
 	models?: Models;
+	/** Public model-list check. Tests can turn it off or supply a fake fetch and timer. */
+	modelCatalogDrift?: ModelCatalogDriftOptions | false;
 	/** Where the request log lives (`request-log.sqlite` in the data directory by default); `false` keeps none. */
 	requestLog?: { file?: string } | false;
 	/**
@@ -1482,6 +1485,10 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	manager.pullRequests?.start();
 	// A scope that changed while the process was off is maintained on the way in; then the nightly timer is armed.
 	await maintenanceClock.start();
+	const goCatalog = unobservedModels.getProvider("opencode-go");
+	const stopModelCatalogDrift = goCatalog && recentAlerts && options.modelCatalogDrift !== false && serverSettings.KEMIRI_MODEL_CATALOG_CHECK !== "off"
+		? startModelCatalogDriftCheck({ ...options.modelCatalogDrift, provider: goCatalog, notify: event => notifications.notify(event), log })
+		: undefined;
 	// Requests made before the request log existed are read back from the transcripts, in the background: live rows of a
 	// project wait for its read-back. The log keeps its days by pruning now and once a day.
 	let requestLogBackfill: Promise<void> = Promise.resolve();
@@ -1617,6 +1624,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 						selfUpdate.stop();
 						manager.drain.stop();
 						diskMonitor?.stop();
+						stopModelCatalogDrift?.();
 						notifications.stop();
 						logins.cancelAll();
 

@@ -12,7 +12,8 @@ class NotificationPresetsTest {
         val kindNames = Regex("\"([a-z_]+)\"")
         fun names(text: String) = kindNames.findAll(text).map { it.groupValues[1] }.toSet()
         fun protocolList(name: String) = names(protocol.substringAfter("export const $name:").substringAfter("= [").substringBefore("];"))
-        val all = names(protocol.substringAfter("export const NotificationKindSchema = Type.Union(").substringBefore("],"))
+        // Catalog drift arrives in the app only and is not a push preference.
+        val all = names(protocol.substringAfter("export const NotificationKindSchema = Type.Union(").substringBefore("],")) - "model_catalog_drift"
         val failures = protocolList("NOTIFICATION_FAILURE_KINDS")
         assertEquals(protocolList("DEFAULT_NOTIFICATION_KINDS") + "later_back", NotificationPreset.Important.kinds?.toSet())
         assertEquals(failures + setOf("login_prompt", "board_question", "task_review", "task_steps", "pull_review_requested", "later_back"), NotificationPreset.Needed.kinds?.toSet())

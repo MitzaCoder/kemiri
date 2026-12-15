@@ -1,0 +1,144 @@
+import { afterEach, expect, test } from "bun:test";
+import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
+import { compareModelCatalogs, OPENCODE_GO_CATALOG_URL, type ModelCatalogDriftOptions } from "../src/model-catalog-drift.ts";
+import { modelDisplayName } from "../src/models.ts";
+import { createSetup, TestClient, type TestSetup } from "./support.ts";
+
+const DEEPSEEK_ID = "deepseek-v4.1-flash";
+const BUNDLED_NAME = "DeepSeek V4.1 Flash 1017";
+const DISPLAY_NAME = "DeepSeek V4.1 Flash 1214";
+const NEWER_NAME = "DeepSeek V4.1 Flash 1215";
+
+// Keep pi-ai's bundled models, but never discover a real API key from the test runner's environment.
+const unconfiguredGoProvider = () => ({ ...opencodeGoProvider(), auth: {} });
+
+async function catalogClient(setup: TestSetup, supportsDrift = true) {
+	const client = await TestClient.open(setup.server);
+	afterEach(() => client.close());
+	expect(await client.request({ type: "hello", protocolVersion: 1, client: { name: "fixture",
+		features: supportsDrift ? ["in-app-alerts", "model-catalog-drift"] : ["in-app-alerts"],
+	} })).toMatchObject({ type: "hello" });
+	return client;
+}
+
+async function recentAlerts(client: TestClient) {
+	const response = await client.request({ type: "notifications.recent", after: 0 });
+	if (response.type !== "notifications.recent") throw new Error(JSON.stringify(response));
+	return response.events.flatMap(event => event.type === "alert" && event.alert.kind === "model_catalog_drift" ? [event.alert] : []);
+}
+
+function manualCatalogTimer() {
+	let armed: { run: () => void; delay: number } | undefined;
+	let rescheduled: (() => void) | undefined;
+	const schedule: NonNullable<ModelCatalogDriftOptions["schedule"]> = (run, delay) => {
+		const timer = { run, delay };
+		armed = timer;
+		rescheduled?.();
+		return () => { if (armed === timer) armed = undefined; };
+	};
+	return {
+		schedule,
+		get delay() { return armed?.delay; },
+		async run() {
+			if (!armed) throw new Error("catalog timer isn't armed");
+			const { run } = armed;
+			armed = undefined;
+			await new Promise<void>(resolve => { rescheduled = resolve; run(); });
+			rescheduled = undefined;
+		},
+	};
+}
+
+const chatModel = (id: string, name: string) => ({ id, name, type: "chat" });
+
+test("models.list corrects only the bundled name and never masks a newer pi-ai name", async () => {
+	const provider = unconfiguredGoProvider();
+	const nativeModel = provider.getModels().find(model => model.id === DEEPSEEK_ID)!;
+	const setup = await createSetup({ configureModels: models => models.setProvider(provider) });
+	const client = await catalogClient(setup);
+	const catalog = await client.request({ type: "models.list" });
+	if (catalog.type !== "models.list") throw new Error(JSON.stringify(catalog));
+	expect(catalog.models.find(model => model.provider === provider.id && model.modelId === DEEPSEEK_ID)).toMatchObject({
+		name: DISPLAY_NAME, contextWindow: nativeModel.contextWindow, maxTokens: nativeModel.maxTokens, api: nativeModel.api,
+	});
+	expect(setup.server.manager.models.getModel(provider.id, DEEPSEEK_ID)).toEqual(nativeModel);
+	expect(modelDisplayName("other-provider", { id: DEEPSEEK_ID, name: BUNDLED_NAME })).toBe(BUNDLED_NAME);
+	expect(modelDisplayName(provider.id, { id: DEEPSEEK_ID, name: DISPLAY_NAME })).toBe(DISPLAY_NAME);
+	expect(modelDisplayName(provider.id, { id: DEEPSEEK_ID, name: NEWER_NAME })).toBe(NEWER_NAME);
+});
+
+test("catalog comparison reports renamed, added and dropped chat IDs in stable order", () => {
+	const publicNames = new Map([["same", "Same"], ["renamed", "New"], ["added", "Added"]]);
+	const kemiri = new Map([["renamed", "Old"], ["same", "Same"], ["dropped", "Dropped"]]);
+	expect(compareModelCatalogs(publicNames, kemiri)).toEqual([
+		{ id: "added", upstream: "Added", kemiri: null },
+		{ id: "dropped", upstream: null, kemiri: "Dropped" },
+		{ id: "renamed", upstream: "New", kemiri: "Old" },
+	]);
+	expect(compareModelCatalogs(publicNames, new Map([...publicNames].reverse()))).toEqual([]);
+});
+
+test("the delayed and daily check posts one alert per difference set, including across restart", async () => {
+	const provider = unconfiguredGoProvider();
+	const timer = manualCatalogTimer();
+	const log: string[] = [];
+	const requested: { url: string; options?: RequestInit }[] = [];
+	const aligned = provider.getModels().map(model => chatModel(model.id, modelDisplayName(provider.id, model)));
+	let fakeResponse = () => Response.json({ data: [...aligned, { id: "embedding", type: "embedding" }] });
+	const setup = await createSetup({
+		configureModels: models => models.setProvider(provider),
+		modelCatalogDrift: { schedule: timer.schedule, fetch: (async (url: string, options?: RequestInit) => {
+			requested.push({ url, ...(options ? { options } : {}) });
+			return fakeResponse();
+		}) as typeof fetch },
+		log: line => log.push(line),
+	});
+	let client = await catalogClient(setup);
+	const legacy = await catalogClient(setup, false);
+	const catalog = await client.request({ type: "models.list" });
+	expect(catalog).toMatchObject({ type: "models.list", providers: expect.arrayContaining([expect.objectContaining({ id: provider.id, configured: false })]) });
+	expect(timer.delay).toBe(15_000);
+	expect(requested).toHaveLength(0);
+	await timer.run();
+	expect(timer.delay).toBe(86_400_000);
+	expect(requested[0]).toMatchObject({ url: OPENCODE_GO_CATALOG_URL, options: { signal: expect.any(AbortSignal) } });
+	expect(requested[0]?.options?.headers).toBeUndefined();
+	expect(await recentAlerts(client)).toEqual([]);
+
+	const renamed = (name: string) => aligned.map(model => model.id === DEEPSEEK_ID ? chatModel(model.id, name) : model);
+	fakeResponse = () => Response.json({ data: renamed(NEWER_NAME) });
+	await timer.run();
+	const alert = await client.waitFor(message => message.type === "notifications.alert" && message.alert.kind === "model_catalog_drift");
+	expect(alert).toMatchObject({ alert: { level: "important", body: `OpenCode Go lists ${NEWER_NAME}, but Kemiri shows ${DISPLAY_NAME}.` } });
+
+	fakeResponse = () => Response.json({ data: renamed(NEWER_NAME).reverse() });
+	await timer.run();
+	expect(await recentAlerts(client)).toHaveLength(1);
+	expect(await recentAlerts(legacy)).toEqual([]);
+	expect(legacy.messages.some(message => message.type === "notifications.alert" && message.alert.kind === "model_catalog_drift")).toBe(false);
+	await setup.restart();
+	client = await catalogClient(setup);
+	expect(timer.delay).toBe(15_000);
+	await timer.run();
+	expect(await recentAlerts(client)).toHaveLength(1);
+
+	fakeResponse = () => { throw new Error("synthetic network failure"); };
+	await timer.run();
+	fakeResponse = () => new Response(null, { status: 503 });
+	await timer.run();
+	fakeResponse = () => Response.json({ data: [] });
+	await timer.run();
+	expect(log.filter(line => line.startsWith("OpenCode Go catalog check:"))).toEqual([
+		"OpenCode Go catalog check: synthetic network failure",
+		"OpenCode Go catalog check: HTTP 503",
+		"OpenCode Go catalog check: catalog has no chat models",
+	]);
+	expect(await recentAlerts(client)).toHaveLength(1);
+
+	fakeResponse = () => Response.json({ data: renamed("DeepSeek V4.1 Flash 1216") });
+	await timer.run();
+	await setup.server.notifications.flush();
+	expect(await recentAlerts(client)).toHaveLength(2);
+	await setup.server.stop();
+	expect(timer.delay).toBeUndefined();
+});

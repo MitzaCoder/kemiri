@@ -29,6 +29,7 @@ const LEVEL_BY_KIND = {
 	pull_review_requested: "important",
 	task_steps: "important",
 	later_back: "inbox",
+	model_catalog_drift: "important",
 } satisfies Record<NotificationKind, NotificationAlertLevel>;
 
 export function notificationAlertLevel(kind: NotificationKind, warning?: boolean): NotificationAlertLevel {
