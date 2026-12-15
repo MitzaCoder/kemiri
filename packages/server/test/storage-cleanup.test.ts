@@ -88,3 +88,36 @@ test("wire review never enables automatic cleanup or accepts unreviewed IDs", as
 		expect(await client.request({ type: "storage.cleanup.apply", reviewId: review.reviewId, itemIds: ["../../file"] })).toMatchObject({ type: "error" });
 	} finally { client.close(); await setup.cleanup(); }
 });
+
+test("temporary copy cleanup works under a symlinked temp root while still refusing symlinked copies", async () => {
+	const setup = await createSetup();
+	try {
+		const { manager } = setup.server;
+		const project = await manager.store.add(setup.projectDir);
+		const realTemp = join(setup.root, "private-temp");
+		const linkedTemp = join(setup.root, "var-temp");
+		await mkdir(realTemp, { mode: 0o700 });
+		await symlink(realTemp, linkedTemp);
+		const sourceA = join(setup.projectDir, "clean.txt");
+		const sourceB = join(setup.projectDir, "linked-dir.txt");
+		await writeFile(sourceA, "clean-body");
+		await writeFile(sourceB, "linked-body");
+		const artA = await manager.artifacts.save({ projectId: project.id, sourcePath: sourceA, threadId: "main", workerId: null, taskId: null });
+		const artB = await manager.artifacts.save({ projectId: project.id, sourcePath: sourceB, threadId: "main", workerId: null, taskId: null });
+		const dirA = join(realTemp, artifactCopyFolder(setup.dataDir, project.id, artA.id));
+		await mkdir(dirA, { mode: 0o700 });
+		const copyA = join(dirA, "clean.txt");
+		await copyFile(sourceA, copyA);
+		const outside = join(setup.root, "outside");
+		await mkdir(outside, { mode: 0o700 });
+		await copyFile(sourceB, join(outside, "linked-dir.txt"));
+		await symlink(outside, join(realTemp, artifactCopyFolder(setup.dataDir, project.id, artB.id)));
+		const cleanup = new StorageCleanup({ manager, tempDir: linkedTemp, signal: AbortSignal.timeout(10_000), now: () => Date.now() + 8 * DAY, log: () => {} });
+		const review = await cleanup.review(project.id);
+		expect(review.entries.map(entry => entry.path)).toEqual([copyA]);
+		const applied = await cleanup.apply({ reviewId: review.reviewId, itemIds: [review.entries[0]!.id] });
+		expect(applied.removed).toHaveLength(1);
+		expect(await Bun.file(copyA).exists()).toBe(false);
+		expect(await Bun.file(join(outside, "linked-dir.txt")).exists()).toBe(true);
+	} finally { await setup.cleanup(); }
+});

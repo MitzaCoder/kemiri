@@ -45,16 +45,22 @@ export async function buildRoots(root: string, project: string, signal: AbortSig
 		}
 		revisions.add(hash);
 	}
-	// Use the linked worktree's own index, not the common directory's default index.
-	const index = await runVcsCommand("git", ["-c", "core.fsmonitor=false", "ls-files", "--cached", "-z"], root, undefined, false, { signal });
-	for (const name of new TextDecoder("utf-8", { fatal: true }).decode(index.stdout).split("\0")) tracked.add(name);
+	// Use the linked worktree's own index when colocated; non-colocated jj workspaces have no local .git index.
+	const gitMarker = await lstat(join(root, ".git")).catch(error => error.code === "ENOENT" ? undefined : Promise.reject(error));
+	if (gitMarker) {
+		requireSafe(gitMarker.isFile() || gitMarker.isDirectory(), "Invalid workspace Git marker.");
+		const index = await runVcsCommand("git", ["-c", "core.fsmonitor=false", "ls-files", "--cached", "-z"], root, undefined, false, { signal });
+		for (const name of new TextDecoder("utf-8", { fatal: true }).decode(index.stdout).split("\0")) tracked.add(name);
+	}
+	const trackedFolded = [...tracked].map(item => item.toLowerCase());
 	const roots = new Set<string>();
 	for (const file of manifests) for (const { manifest, name, markers } of generated) {
 		if (!manifest.test(file)) continue;
 		const path = join(dirname(file), name);
 		const abs = join(root, path);
 		if (!(await lstat(abs).catch(() => undefined))?.isDirectory()) continue;
-		if ([...tracked].some(item => item === path || item.startsWith(path + "/"))) {
+		const folded = path.toLowerCase();
+		if (trackedFolded.some(item => item === folded || item.startsWith(folded + "/"))) {
 			kept?.(abs, "Folder includes tracked files.");
 			continue;
 		}

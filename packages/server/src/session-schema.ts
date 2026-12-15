@@ -153,15 +153,35 @@ export async function openSessionDatabase(path: string): Promise<SqliteDatabase>
 export async function openSessionStorage(path: string): Promise<SqliteStorage> {
 	const database = await openSessionDatabase(path);
 	try {
-		const storage = await SqliteStorage.open(database);
-		if (await database.get(FIND_TABLE, "kemiri_upgrade_copies") &&
-			await database.get("SELECT 1 FROM kemiri_upgrade_copies WHERE opened IS NULL")) {
-			await database.run("UPDATE kemiri_upgrade_copies SET opened = ? WHERE opened IS NULL", Date.now());
-		}
-		return storage;
+		return await SqliteStorage.open(database);
 	} catch (error) {
 		vetoUpgradeExpiry(path);
 		await database.close().catch(() => undefined);
+		throw error;
+	}
+}
+
+function needsHealthyStamp(path: string): boolean {
+	if (!existsSync(path) || failedOpens.has(path) || existsSync(`${path}.upgrade-error`)) return false;
+	const db = new DatabaseSync(path, { readOnly: true });
+	try {
+		return Boolean(db.prepare(FIND_TABLE).get("kemiri_upgrade_copies") &&
+			db.prepare("SELECT 1 FROM kemiri_upgrade_copies WHERE opened IS NULL").get());
+	} finally { db.close(); }
+}
+
+/** Record the first healthy Harness open after an upgrade. Closed-project maintenance never starts the clock. */
+export async function recordSessionUpgradeHealthy(path: string, now = Date.now()): Promise<void> {
+	try {
+		if (!needsHealthyStamp(path)) return;
+		const database = await openNodeSqliteDatabase(path);
+		try {
+			if (!failedOpens.has(path) && !existsSync(`${path}.upgrade-error`)) {
+				await database.run("UPDATE kemiri_upgrade_copies SET opened = ? WHERE opened IS NULL", now);
+			}
+		} finally { await database.close(); }
+	} catch (error) {
+		vetoUpgradeExpiry(path);
 		throw error;
 	}
 }

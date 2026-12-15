@@ -107,10 +107,16 @@ export class StorageMonitor {
 		const { summary, cache } = await (this.options.measure ?? measureAtIdle)(input, signal);
 		signal.throwIfAborted();
 		if (!Check(StorageSummarySchema, summary)) throw new Error("Invalid storage measurement");
-		if (cache) await writeFileAtomic(cacheFile, Buffer.from(cache, "base64"));
 		await writeJsonFile(this.#file, summary);
+		let cacheSaved = !cache;
+		if (cache) {
+			cacheSaved = await writeFileAtomic(cacheFile, Buffer.from(cache, "base64")).then(() => true, error => {
+				this.options.log(`storage: could not save tree cache: ${errorMessage(error)}`);
+				return false;
+			});
+		}
 		if (this.#shutdown.signal.aborted) return;
-		for (const path of input.changedWorkspaces) this.#changedWorkspaces.delete(path);
+		if (cacheSaved) for (const path of input.changedWorkspaces) this.#changedWorkspaces.delete(path);
 		this.#summary = summary;
 		this.options.onChange(summary);
 	}

@@ -43,7 +43,7 @@ import { resolveLowerCommandPriority, type CommandAgent, type CommandMeter } fro
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { packagedResources } from "./packaged-resources.ts";
 import { createPackagedPhotonImages } from "./binary-images.ts";
-import { SESSION_UPGRADE_SPACE_WARNING, openSessionStorage, vetoUpgradeExpiry } from "./session-schema.ts";
+import { SESSION_UPGRADE_SPACE_WARNING, openSessionStorage, recordSessionUpgradeHealthy, vetoUpgradeExpiry } from "./session-schema.ts";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import type { SetTimer } from "@earendil-works/pi-durable";
@@ -1637,6 +1637,7 @@ export class ProjectManager {
 						}),
 					}),
 					onReport: (report) => {
+						if (report.kind === "storage_failed") vetoUpgradeExpiry(this.store.sessionPath(project.id));
 						const detail = report.kind === "storage_failed" ? `: ${errorMessage(report.error)}` : "";
 						this.#log(`project ${project.id}: ${report.kind}${detail}`);
 					},
@@ -1649,6 +1650,7 @@ export class ProjectManager {
 		}
 
 		const conversation = await harness.root(BACKGROUND_CONTEXT);
+		await recordSessionUpgradeHealthy(this.store.sessionPath(project.id), this.#clock());
 		// Main and, once started, its background threads: every coordinator tool answers any of them.
 		const coordinators = new Coordinators({
 			harness,

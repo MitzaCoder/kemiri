@@ -159,3 +159,20 @@ test("storage.summary returns immediately, then receives the measured snapshot a
 		expect(await Bun.file(join(setup.server.dataDir, "storage-summary.json")).json()).toEqual(event.summary);
 	} finally { client.close(); await setup.cleanup(); }
 }, 15_000);
+
+test("a disposable tree-cache write failure does not prevent saving or publishing storage-summary.json", async () => {
+	const { input, dataDir } = await fixture();
+	await mkdir(join(dataDir, "storage-trees.zst"), { recursive: true });
+	const measured = await measureStorage(input);
+	const published: unknown[] = [];
+	const logs: string[] = [];
+	const monitor = new StorageMonitor({
+		dataDir, inputs: async () => input, log: msg => logs.push(msg), onChange: summary => published.push(summary),
+		measure: async () => ({ summary: measured.summary, cache: Buffer.from("cache-bytes").toString("base64") }),
+	});
+	await monitor.refresh();
+	expect(monitor.summary).toEqual(measured.summary);
+	expect(published).toEqual([measured.summary]);
+	expect(await Bun.file(join(dataDir, "storage-summary.json")).json()).toEqual(measured.summary);
+	expect(logs.some(msg => msg.includes("tree cache"))).toBe(true);
+});

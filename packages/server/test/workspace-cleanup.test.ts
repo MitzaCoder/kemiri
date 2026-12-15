@@ -338,3 +338,34 @@ test("review only removes a still-ignored generated folder, never unlanded work,
   for (const file of ["unlanded.txt", "local-data/app.db", ".env"]) expect(await exists(join(path, file))).toBe(true);
  } finally { await setup.cleanup(); }
 }, 60_000);
+
+test("buildRoots rejects case-folded tracked descendants and supports non-colocated jj workspaces", async () => {
+ const { buildRoots } = await import("../src/storage-build-cleanup.ts");
+ const dir = await mkdtemp(join(tmpdir(), "build-roots-safety-"));
+ try {
+  const repo = join(dir, "colocated");
+  const ws = join(dir, "colocated-ws");
+  await mkdir(join(repo, "Build/generated"), { recursive: true });
+  await init(repo);
+  await writeFile(join(repo, "build.gradle"), "");
+  await writeFile(join(repo, ".gitignore"), "build/\n");
+  await writeFile(join(repo, "Build/generated/kept.kt"), "val x = 1\n");
+  jj(repo, "commit", "-m", "track Build");
+  jj(repo, "bookmark", "set", "main", "-r", "@-");
+  jj(repo, "workspace", "add", ws, "--name", "harness-case", "-r", "main");
+  await mkdir(join(ws, "build/intermediates"), { recursive: true });
+  expect(await buildRoots(ws, repo, AbortSignal.timeout(10_000))).toBeEmpty();
+
+  const nonColoc = join(dir, "noncoloc");
+  const nonColocWs = join(dir, "noncoloc-ws");
+  await mkdir(nonColoc);
+  jj(nonColoc, "git", "init", "--no-colocate");
+  await writeFile(join(nonColoc, "package.json"), "{}");
+  await writeFile(join(nonColoc, ".gitignore"), "node_modules/\n");
+  jj(nonColoc, "commit", "-m", "init");
+  jj(nonColoc, "bookmark", "set", "main", "-r", "@-");
+  jj(nonColoc, "workspace", "add", nonColocWs, "--name", "harness-nc", "-r", "main");
+  await mkdir(join(nonColocWs, "node_modules/.bun"), { recursive: true });
+  expect(await buildRoots(nonColocWs, nonColoc, AbortSignal.timeout(10_000))).toEqual(["node_modules"]);
+ } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);

@@ -206,15 +206,18 @@ test("resume the active tool and both retry checkpoints from a copied pi 1.8 sto
 	expect(recordFormats(restored)).toEqual(oldFormats);
 }));
 
-test("only a committed copy with a successful open and fourteen healthy days can expire", () => fixture(async path => {
- const { verifyUpgradeCopy, vetoUpgradeExpiry } = await import("../src/session-schema.ts");
+test("only a committed copy with a successful Harness open and fourteen healthy days can expire", () => fixture(async path => {
+ const { recordSessionUpgradeHealthy, verifyUpgradeCopy, vetoUpgradeExpiry } = await import("../src/session-schema.ts");
  const day = 86_400_000;
  await legacy(path);
  await ensureSessionSchema(path);
  const [backup] = await copies(path);
  await expect(verifyUpgradeCopy(path, backup!, Date.now() + 20 * day)).rejects.toThrow();
+ // Opening raw storage (e.g. closed-project board maintenance or attention migration) must not start the clock.
  const storage = await openSessionStorage(path);
  await storage.close(BACKGROUND_CONTEXT);
+ await expect(verifyUpgradeCopy(path, backup!, Date.now() + 20 * day)).rejects.toThrow();
+ await recordSessionUpgradeHealthy(path);
  await expect(verifyUpgradeCopy(path, backup!, Date.now() + 13 * day)).rejects.toThrow();
  await verifyUpgradeCopy(path, backup!, Date.now() + 14 * day);
  const manual = `${path}.manual.backup`;
@@ -224,20 +227,29 @@ test("only a committed copy with a successful open and fourteen healthy days can
  await expect(verifyUpgradeCopy(path, backup!, Date.now() + 20 * day)).rejects.toThrow();
 }));
 
-test("confirmation can expire the recorded pi copy, not a second backup or the active store", async () => {
+test("closed-project maintenance never starts upgrade copy expiry; confirmation needs an actual project Harness open", async () => {
 	const { StorageCleanup } = await import("../src/storage-cleanup.ts");
-	const setup = await createSetup({ terminals: false });
+	const day = 86_400_000;
+	let now = Date.now();
+	const setup = await createSetup({ terminals: false, now: () => now });
 	try {
 		const { manager } = setup.server;
 		const project = await manager.store.add(setup.projectDir);
 		const path = manager.store.sessionPath(project.id);
 		await pi18Store(path);
-		const storage = await openSessionStorage(path);
-		await storage.close(BACKGROUND_CONTEXT);
+		// Startup maintenance backs up the closed store but never opens Harness, so the copy must stay.
+		await manager.maintainClosedBoards();
 		const backup = pi18Backup(path);
 		const manual = path + ".manual.backup";
 		await copyFile(backup, manual);
-		const cleanup = new StorageCleanup({ manager, log: () => {}, signal: AbortSignal.timeout(10_000), now: () => Date.now() + 15 * 86_400_000 });
+		now += 15 * day;
+		const cleanup = new StorageCleanup({ manager, log: () => {}, signal: AbortSignal.timeout(10_000), now: () => now });
+		expect((await cleanup.review(project.id)).entries).toBeEmpty();
+		// Opening the project runs Harness.open and starts the 14-day clock.
+		await manager.open(project.id);
+		now += 13 * day;
+		expect((await cleanup.review(project.id)).entries).toBeEmpty();
+		now += 2 * day;
 		const review = await cleanup.review(project.id);
 		expect(review.entries.map(entry => entry.path)).toEqual([backup]);
 		expect(await Bun.file(backup).exists()).toBe(true);

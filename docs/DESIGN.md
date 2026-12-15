@@ -7022,7 +7022,8 @@ for shared filesystem extents. A new measurement after removal invalidates the a
   before deletion attempts restoration without replacing new files. A partial failure keeps the remainder at the
   reported staging path. A cross-device move fails rather than falling back to a recursive copy or removal.
 - A successful upgrade transaction records the rollback filename, file identity and store identity in
-  `kemiri_upgrade_copies`. Fourteen days start at the first successful storage open. Failed opens veto expiry
+  `kemiri_upgrade_copies`. Fourteen days start at the first successful project Harness open (not closed-project
+  maintenance or attention reads). Failed opens and post-open storage errors veto expiry
   in memory and via a private `.upgrade-error` marker. Cleanup requires the matching receipt, current schema and
   release, unchanged old copy and no backup sidecars. It does not infer a healthy interval for older backups.
 - Temporary files are limited to seven-day-old editable `artifact_read` copies. The private directory must match

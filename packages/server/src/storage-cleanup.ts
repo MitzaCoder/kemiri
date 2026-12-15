@@ -2,8 +2,8 @@
  * supplied by a client (or the disk measurer) is ever used to remove anything. */
 import type { CleanupEntry, CleanupReviewResponse, CleanupApplyResponse, CleanupApplyRequest } from "@kemiri/protocol";
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { readdir, rmdir } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, readdir, realpath, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { artifactCopyFolder } from "./artifact-copy.ts";
@@ -32,9 +32,19 @@ type CleanupOptions = {
 };
 
 async function hashFile(path: string, signal: AbortSignal) {
-	const hash = createHash("sha256");
-	for await (const chunk of createReadStream(path, { signal })) hash.update(chunk);
-	return hash.digest("hex");
+	const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+	try {
+		requireSafe((await handle.stat()).isFile(), "Not a regular file.");
+		const hash = createHash("sha256");
+		const buffer = Buffer.allocUnsafe(64 * 1024);
+		while (true) {
+			signal.throwIfAborted();
+			const { bytesRead } = await handle.read(buffer, 0, buffer.length);
+			if (bytesRead === 0) break;
+			hash.update(buffer.subarray(0, bytesRead));
+		}
+		return hash.digest("hex");
+	} finally { await handle.close(); }
 }
 
 /** Retained version plus the same bytes, never just a matching prefix under /tmp. A modified
@@ -105,7 +115,8 @@ export class StorageCleanup {
 
 	async review(projectId?: string): Promise<Omit<CleanupReviewResponse, "id" | "type">> {
 		this.#review = undefined;
-		const { manager, signal, tempDir = tmpdir() } = this.options;
+		const { manager, signal } = this.options;
+		const tempDir = await realpath(this.options.tempDir ?? tmpdir());
 		const projects = projectId ? [await manager.store.require(projectId)] : await manager.store.list();
 		const actions: Action[] = [];
 		const temp = new Set((await readdir(tempDir)).filter(name => name.startsWith("kemiri-artifact-read-")));
