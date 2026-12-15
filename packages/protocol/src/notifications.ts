@@ -40,6 +40,7 @@ export const NotificationKindSchema = Type.Union(
 		Type.Literal("coordinator_failed"),
 		Type.Literal("work_finished"),
 		Type.Literal("disk_low"),
+		Type.Literal("memory_shortage"),
 		Type.Literal("task_review"),
 		Type.Literal("task_steps"),
 		Type.Literal("pull_review_requested"),
@@ -48,7 +49,7 @@ export const NotificationKindSchema = Type.Union(
 	],
 	{
 		description:
-			"reply: the coordinator finished an answer. worker_report / worker_failed: a worker reported or failed. schedule_done: a scheduled run finished; schedule_problem: one failed or was skipped. deploy_problem: a backend or project deploy failed or rolled back. login_prompt: a provider login waits for an answer. usage_limit_reached: a subscription reached its limit and work is waiting. compaction_failed, maintenance_failed: background work failed. board_question: a thread asked the user a question on the board. thread_finished / thread_failed: a background thread finished or failed. coordinator_failed: a coordinator turn failed. work_finished: a project went quiet (nothing running) after a stretch of work; replaces per-reply and per-report noise during long runs. disk_low: a backend\'s disk is running low. task_review: a task is ready for review. task_steps: a task has new manual steps for the owner. later_back: postponed attention returned, grouped by project.",
+			"reply: the coordinator finished an answer. worker_report / worker_failed: a worker reported or failed. schedule_done: a scheduled run finished; schedule_problem: one failed or was skipped. deploy_problem: a backend or project deploy failed or rolled back. login_prompt: a provider login waits for an answer. usage_limit_reached: a subscription reached its limit and work is waiting. compaction_failed, maintenance_failed: background work failed. board_question: a thread asked the user a question on the board. thread_finished / thread_failed: a background thread finished or failed. coordinator_failed: a coordinator turn failed. work_finished: a project went quiet (nothing running) after a stretch of work; replaces per-reply and per-report noise during long runs. disk_low: a backend\'s disk is running low. memory_shortage: the computer is short of memory while an agent command runs. task_review: a task is ready for review. task_steps: a task has new manual steps for the owner. later_back: postponed attention returned, grouped by project.",
 	},
 );
 export type NotificationKind = Static<typeof NotificationKindSchema>;
@@ -66,6 +67,7 @@ export const NOTIFICATION_FAILURE_KINDS: readonly NotificationKind[] = [
 	"thread_failed",
 	"coordinator_failed",
 	"disk_low",
+	"memory_shortage",
 ];
 
 /** What a new device starts with. */
@@ -84,6 +86,7 @@ export const DEFAULT_NOTIFICATION_KINDS: readonly NotificationKind[] = [
 	"coordinator_failed",
 	"work_finished",
 	"disk_low",
+	"memory_shortage",
 	"task_review",
 	"task_steps",
 	"pull_review_requested",

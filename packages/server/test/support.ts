@@ -75,6 +75,8 @@ type TestSetupOptions = {
 	disks?: StartServerOptions["disks"];
 	/** The command meter: tests may inject one with fake readings. */
 	commandMeter?: StartServerOptions["commandMeter"];
+	/** Command meter fake readings and timing for server tests. */
+	commands?: StartServerOptions["commands"];
 	/** When work_finished goes out: minimum work and how long the project must stay quiet. */
 	workFinished?: StartServerOptions["workFinished"];
 	/** Bounded startup recovery for replayed turns from a killed server. */
@@ -170,6 +172,7 @@ async function startTestSetup(root: string, options?: TestSetupOptions): Promise
 			...(options?.startupRecovery === undefined ? {} : { startupRecovery: options.startupRecovery }),
 			...(options?.disks === undefined ? {} : { disks: options.disks }),
 			...(options?.commandMeter === undefined ? {} : { commandMeter: options.commandMeter }),
+			...(options?.commands === undefined ? {} : { commands: options.commands }),
 			...(options?.subscriptionUsage === undefined ? {} : { subscriptionUsage: options.subscriptionUsage }),
 			...(options?.artifacts === undefined ? {} : { artifacts: options.artifacts }),
 			githubReviews: options?.githubReviews ?? { run: async () => ({ exitCode: 1, stdout: "", stderr: "No fake GitHub configured", missing: true }) },

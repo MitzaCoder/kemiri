@@ -56,12 +56,12 @@ class NotificationsTest {
     }
 
     @Test fun kindsIncludeTheQuietAndroidLaterReturn() {
-        assertEquals(22, NOTIFICATION_KINDS.size)
+        assertEquals(23, NOTIFICATION_KINDS.size)
         assertEquals("reply", NOTIFICATION_KINDS.first())
         assertEquals("later_back", NOTIFICATION_KINDS.last())
         assertEquals("Tasks ready for review", kindInfo("task_review")?.label)
         assertEquals("Background work finished", kindInfo("thread_finished")?.label)
-        assertEquals(setOf("worker_failed", "schedule_problem", "deploy_problem", "compaction_failed", "maintenance_failed", "thread_failed", "coordinator_failed", "disk_low"),
+        assertEquals(setOf("worker_failed", "schedule_problem", "deploy_problem", "compaction_failed", "maintenance_failed", "thread_failed", "coordinator_failed", "disk_low", "memory_shortage"),
             NOTIFICATION_KIND_INFO.filter { it.failure }.map { it.kind }.toSet())
         assertFalse("worker_report" in DEFAULT_NOTIFICATION_KINDS)
         assertTrue("task_review" in DEFAULT_NOTIFICATION_KINDS)
@@ -70,8 +70,9 @@ class NotificationsTest {
         assertTrue("usage_drain_warning" in DEFAULT_NOTIFICATION_KINDS)
         assertTrue("usage_drain_paused" in DEFAULT_NOTIFICATION_KINDS)
         assertTrue("later_back" in DEFAULT_NOTIFICATION_KINDS)
-        assertEquals(18, DEFAULT_NOTIFICATION_KINDS.size)
-        assertEquals("18 of 22 events", kindsSummary(DEFAULT_NOTIFICATION_KINDS))
+        assertTrue("memory_shortage" in DEFAULT_NOTIFICATION_KINDS)
+        assertEquals(19, DEFAULT_NOTIFICATION_KINDS.size)
+        assertEquals("19 of 23 events", kindsSummary(DEFAULT_NOTIFICATION_KINDS))
         assertEquals(listOf("reply", "worker_report"), withKind(listOf("worker_report"), "reply", true))
     }
 

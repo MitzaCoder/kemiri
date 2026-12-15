@@ -440,6 +440,12 @@ export class HarnessClient {
 	async setUsageDrainMode(usageDrainMode: UsageDrainMode): Promise<UserSettings> {
 		return (await this.#call<UserSettingsSetResponse>({ type: "user.settings.set", usageDrainMode })).settings;
 	}
+	async setLowerCommandPriority(lowerCommandPriority: boolean): Promise<UserSettings> {
+		return (await this.#call<UserSettingsSetResponse>({ type: "user.settings.set", lowerCommandPriority })).settings;
+	}
+	async setCommandMemoryAlerts(commandMemoryAlerts: boolean): Promise<UserSettings> {
+		return (await this.#call<UserSettingsSetResponse>({ type: "user.settings.set", commandMemoryAlerts })).settings;
+	}
 
 	async setCoordinatorCompaction(coordinatorCompaction: CoordinatorCompaction): Promise<UserSettings> {
 		return (await this.#call<UserSettingsSetResponse>({ type: "user.settings.set", coordinatorCompaction })).settings;
@@ -1064,6 +1070,7 @@ export class HarnessClient {
 					if (kind === "later_back") return this.#clientFeatures.includes("attention-later") && this.#state.features?.includes("attention-later");
 					if (kind === "usage_limit_reached") return this.#state.features?.includes("usage-pause");
 					if (kind === "usage_drain_warning" || kind === "usage_drain_paused") return this.#state.features?.includes("usage-drain");
+					if (kind === "memory_shortage") return this.#state.features?.includes("command-memory-alerts");
 					return true;
 				}),
 			},

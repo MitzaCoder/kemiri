@@ -100,10 +100,14 @@ export class BackendConnection {
 	userSettingsLoaded = $state(false);
 	coordinatorCompaction = $state<CoordinatorCompaction>();
 	usageDrainMode = $state<UsageDrainMode>();
+	lowerCommandPriority = $state<boolean>();
+	commandMemoryAlerts = $state<boolean>();
 	#applyUserSettings(settings: UserSettings): void {
 		this.userName = settings.userName;
 		this.coordinatorCompaction = settings.coordinatorCompaction;
 		this.usageDrainMode = settings.usageDrainMode;
+		this.lowerCommandPriority = settings.lowerCommandPriority;
+		this.commandMemoryAlerts = settings.commandMemoryAlerts;
 		this.userSettingsLoaded = true;
 	}
 	async refreshUserSettings(): Promise<void> {
@@ -114,6 +118,12 @@ export class BackendConnection {
 	}
 	async setUsageDrainMode(mode: UsageDrainMode): Promise<void> {
 		this.#applyUserSettings(await this.client.setUsageDrainMode(mode));
+	}
+	async setLowerCommandPriority(on: boolean): Promise<void> {
+		this.#applyUserSettings(await this.client.setLowerCommandPriority(on));
+	}
+	async setCommandMemoryAlerts(on: boolean): Promise<void> {
+		this.#applyUserSettings(await this.client.setCommandMemoryAlerts(on));
 	}
 
 	async setCoordinatorCompaction(thresholds: CoordinatorCompaction): Promise<void> {

@@ -23,11 +23,17 @@ export const DEFAULT_COORDINATOR_COMPACTION: Readonly<CoordinatorCompaction> = O
 export const UsageDrainModeSchema = Type.Union([Type.Literal("pause-and-tell"), Type.Literal("tell-only"), Type.Literal("off")]);
 export type UsageDrainMode = Static<typeof UsageDrainModeSchema>;
 export const DEFAULT_USAGE_DRAIN_MODE: UsageDrainMode = "pause-and-tell";
+export const DEFAULT_LOWER_COMMAND_PRIORITY = true;
+export const DEFAULT_COMMAND_MEMORY_ALERTS = true;
 
 export const UserSettingsSchema = Type.Object({
 	userName: Type.String({ maxLength: USER_NAME_MAX_LENGTH }),
 	coordinatorCompaction: Type.Optional(CoordinatorCompactionSchema),
 	usageDrainMode: Type.Optional(UsageDrainModeSchema),
+	/** Run agent commands at lower CPU priority unless the owner turns this off. */
+	lowerCommandPriority: Type.Optional(Type.Boolean()),
+	/** Send the owner one in-app alert when a command causes memory distress. */
+	commandMemoryAlerts: Type.Optional(Type.Boolean()),
 });
 export type UserSettings = Static<typeof UserSettingsSchema>;
 export const UserSettingsGetRequestSchema = Type.Object({ type: Type.Literal("user.settings.get"), id: RequestIdSchema });
@@ -37,6 +43,8 @@ export const UserSettingsSetRequestSchema = Type.Object({
 	userName: Type.Optional(Type.String()),
 	coordinatorCompaction: Type.Optional(CoordinatorCompactionSchema),
 	usageDrainMode: Type.Optional(UsageDrainModeSchema),
+	lowerCommandPriority: Type.Optional(Type.Boolean()),
+	commandMemoryAlerts: Type.Optional(Type.Boolean()),
 });
 export const UserSettingsGetResponseSchema = Type.Object({ type: Type.Literal("user.settings.get"), id: RequestIdSchema, settings: UserSettingsSchema });
 export const UserSettingsSetResponseSchema = Type.Object({ type: Type.Literal("user.settings.set"), id: RequestIdSchema, settings: UserSettingsSchema });

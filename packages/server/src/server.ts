@@ -116,7 +116,8 @@ import { resolvePushRelayEndpoint, validatePushRelayEndpoint } from "./push-rela
 import { PushRelayStore } from "./push-relay/store.ts";
 import { PushRelayTransport } from "./push-relay/transport.ts";
 import { DiskMonitor, type DiskReader, type DiskThreshold, diskLowNotification } from "./disks.ts";
-import { CommandMeter } from "./command-meter.ts";
+import { CommandMeter, type CommandMeterOptions } from "./command-meter.ts";
+import { CommandMemoryAlerts } from "./command-memory-alerts.ts";
 import { TerminalHost, type TerminalHostOptions, terminalsEnabled } from "./terminals.ts";
 import { resolveToolCallCapMs } from "./tool-caps.ts";
 
@@ -219,6 +220,8 @@ export type StartServerOptions = {
 	disks?: { read?: DiskReader; threshold?: DiskThreshold; intervalMs?: number };
 	/** The command meter. Tests may inject one with fake readings; otherwise one over the data directory is created. */
 	commandMeter?: CommandMeter;
+	/** Command meter readings and timing, for tests and disposable demo servers. */
+	commands?: Pick<CommandMeterOptions, "readProcesses" | "readSystemMemory" | "autoSample" | "now">;
 	/** When `work_finished` goes out; see `ProjectManagerOptions.workFinished`. */
 	workFinished?: { minWorkMs?: number; quietMs?: number };
 	/** Bounded startup recovery for replayed turns from a killed server. */
@@ -334,6 +337,8 @@ export type HarnessServer = {
 	readonly releaseUpdates: ReleaseUpdates;
 	/** The user's devices and the pushes to them. */
 	readonly notifications: Notifier;
+	/** The backend's command meter, shared by every project. */
+	readonly commandMeter: CommandMeter;
 	/** Every logged-in subscription's rate-limit windows. */
 	readonly subscriptionUsage: SubscriptionUsageService;
 	readonly usagePause: UsagePauseGate | undefined;
@@ -844,7 +849,12 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		changed: projectId => { for (const connection of connections) connection.notifyApps(projectId); },
 		...(options.now === undefined ? {} : { now: options.now }),
 	}) : undefined;
-	const commandMeter = options.commandMeter ?? new CommandMeter({ dataDir, log });
+	const commandMeter = options.commandMeter ?? new CommandMeter({
+		dataDir,
+		log,
+		...(options.now === undefined ? {} : { now: options.now }),
+		...options.commands,
+	});
 	await commandMeter.open();
 	const manager = new ProjectManager({
 		apps,
@@ -928,6 +938,23 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			for (const connection of connections) connection.notifyWorkers(projectId, workers, defaults);
 		},
 	});
+	const commandMemoryAlerts = new CommandMemoryAlerts({
+		notify: event => notifications.notify(event),
+		ownerAlertsEnabled: () => userSettings.commandMemoryAlerts,
+		wake: async (target) => {
+			try {
+				const { runtime } = await manager.open(target.projectId);
+				if (runtime.project.archived) return false;
+				if (target.threadId !== "main" && await runtime.threads.deliverAlertMessage(target.threadId, target.facts, target.requestId, "refuse")) return true;
+				return runtime.threads.deliverAlertMessage("main", target.facts, target.requestId, "queue");
+			} catch (error) {
+				log(`command memory alert: could not wake coordinator: ${errorMessage(error)}`);
+				return false;
+			}
+		},
+		log,
+	});
+	commandMeter.addEpisodeListener((episode, change, commands) => commandMemoryAlerts.onEpisode({ ...episode, commands }, change));
 
 	// The backend's clock. It reads the persisted next runs, arms one timer for the soonest, and opens a project only when
 	// one of its schedules comes due; `start()` also catches up once on whatever was missed while the process was off.
@@ -1539,6 +1566,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		serverStatus,
 		releaseUpdates,
 		notifications,
+		commandMeter,
 		subscriptionUsage,
 		usagePause,
 		usageDrain,

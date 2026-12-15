@@ -1602,6 +1602,15 @@ export class ThreadService {
 
 	/** A drain investigation wakes its chosen conversation without lifting an owner hold. */
 	async deliverUsageMessage(threadId: string, content: string, requestId: string, whileHeld: "queue" | "refuse"): Promise<boolean> {
+		return this.#deliverSystemMessage(threadId, content, requestId, whileHeld);
+	}
+
+	/** Wake a coordinator at once with a harness alert (command memory shortage), once per durable request ID. */
+	async deliverAlertMessage(threadId: string, content: string, requestId: string, whileHeld: "queue" | "refuse"): Promise<boolean> {
+		return this.#deliverSystemMessage(threadId, content, requestId, whileHeld);
+	}
+
+	async #deliverSystemMessage(threadId: string, content: string, requestId: string, whileHeld: "queue" | "refuse"): Promise<boolean> {
 		const record = threadId === MAIN_THREAD_ID ? undefined : await this.record(threadId);
 		if (threadId !== MAIN_THREAD_ID && (!record || record.archived || (record.held && whileHeld === "refuse"))) return false;
 		if (!record?.held) await this.revive(threadId);

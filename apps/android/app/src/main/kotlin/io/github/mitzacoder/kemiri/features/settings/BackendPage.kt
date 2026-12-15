@@ -71,6 +71,7 @@ internal fun ComputerAdvanced(repository: HarnessRepository, backend: BackendSes
         if (connection.supports("coordinator-compaction-settings")) key(backend.config.key) {
             CoordinatorCompactionGroup(backend, connection.status == ConnectionStatus.Ready)
         }
+        CommandSettingsGroup(backend, scope, connection.status == ConnectionStatus.Ready)
         SettingsGroup(title = "This computer") {
             if (connection.supports("usage-drain")) key(backend.config.key) {
                 UsageDrainRow(backend, connection.status == ConnectionStatus.Ready)
@@ -104,6 +105,45 @@ internal fun ComputerAdvanced(repository: HarnessRepository, backend: BackendSes
 
 @Composable
 internal fun GroupLessNote(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
+
+@Composable
+private fun CommandSettingsGroup(backend: BackendSession, scope: kotlinx.coroutines.CoroutineScope, ready: Boolean) {
+    val lowerState by backend.lowerCommandPriority.collectAsStateWithLifecycle()
+    val alertsState by backend.commandMemoryAlerts.collectAsStateWithLifecycle()
+    val lower = lowerState
+    val alerts = alertsState
+    if (lower == null && alerts == null) return
+    val lowerSave = rememberSaveState(backend.config.key, "lower-command-priority")
+    val alertsSave = rememberSaveState(backend.config.key, "command-memory-alerts")
+    SettingsGroup(title = "Commands") {
+        if (lower != null) SettingsRow(
+            "Lower priority for agent commands",
+            hint = "Give other apps more CPU time when busy. Turn off to run new commands at normal priority.",
+            status = lowerSave,
+            control = RowControl.Inline,
+        ) {
+            SettingsSwitch(
+                lower,
+                { on -> lowerSave.launch { backend.setLowerCommandPriority(on) } },
+                "Lower priority for agent commands",
+                enabled = ready && lowerSave.status != SaveStatus.Saving,
+            )
+        }
+        if (alerts != null) SettingsRow(
+            "Memory alerts from commands",
+            hint = "Notify once when memory is low and agent commands use a significant share.",
+            status = alertsSave,
+            control = RowControl.Inline,
+        ) {
+            SettingsSwitch(
+                alerts,
+                { on -> alertsSave.launch { backend.setCommandMemoryAlerts(on) } },
+                "Memory alerts from commands",
+                enabled = ready && alertsSave.status != SaveStatus.Saving,
+            )
+        }
+    }
+}
 
 private val usageDrainOptions = listOf(
     ComboOption("pause-and-tell", "Pause and tell me"),

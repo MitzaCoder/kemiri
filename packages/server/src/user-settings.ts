@@ -1,4 +1,4 @@
-import { DEFAULT_USAGE_DRAIN_MODE, type UsageDrainMode, DEFAULT_APP_SETTINGS, type AppSettings, DEFAULT_COORDINATOR_COMPACTION, normalizeUserName, type CoordinatorCompaction, type UserSettings } from "@kemiri/protocol";
+import { DEFAULT_USAGE_DRAIN_MODE, type UsageDrainMode, DEFAULT_APP_SETTINGS, type AppSettings, DEFAULT_COORDINATOR_COMPACTION, DEFAULT_LOWER_COMMAND_PRIORITY, DEFAULT_COMMAND_MEMORY_ALERTS, normalizeUserName, type CoordinatorCompaction, type UserSettings } from "@kemiri/protocol";
 import { join } from "node:path";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import { readUsageDrainMode } from "./server-settings.ts";
@@ -35,6 +35,8 @@ export class UserSettingsStore {
 			this.#settings = { userName: normalizeUserName(stored.userName) };
 			const usageDrainMode = readUsageDrainMode(stored.usageDrainMode);
 			if (usageDrainMode !== undefined && usageDrainMode !== DEFAULT_USAGE_DRAIN_MODE) this.#settings.usageDrainMode = usageDrainMode;
+			if (stored.lowerCommandPriority === false && DEFAULT_LOWER_COMMAND_PRIORITY) this.#settings.lowerCommandPriority = false;
+			if (stored.commandMemoryAlerts === false && DEFAULT_COMMAND_MEMORY_ALERTS) this.#settings.commandMemoryAlerts = false;
 			this.#apps = readAppSettings(stored.apps, stored.appAddressesVersion === 2);
 			if (stored.coordinatorCompaction !== undefined) {
 				this.#settings.coordinatorCompaction = validateCompaction(stored.coordinatorCompaction);
@@ -87,8 +89,16 @@ export class UserSettingsStore {
 		return this.#settings.coordinatorCompaction ?? DEFAULT_COORDINATOR_COMPACTION;
 	}
 	get usageDrainMode(): UsageDrainMode { return this.#settings.usageDrainMode ?? DEFAULT_USAGE_DRAIN_MODE; }
+	get lowerCommandPriority(): boolean { return this.#settings.lowerCommandPriority ?? DEFAULT_LOWER_COMMAND_PRIORITY; }
+	get commandMemoryAlerts(): boolean { return this.#settings.commandMemoryAlerts ?? DEFAULT_COMMAND_MEMORY_ALERTS; }
 	get(): UserSettings {
-		return { userName: this.#settings.userName, coordinatorCompaction: { ...this.coordinatorCompaction }, usageDrainMode: this.usageDrainMode };
+		return {
+			userName: this.#settings.userName,
+			coordinatorCompaction: { ...this.coordinatorCompaction },
+			usageDrainMode: this.usageDrainMode,
+			lowerCommandPriority: this.lowerCommandPriority,
+			commandMemoryAlerts: this.commandMemoryAlerts,
+		};
 	}
 	onCompactionChanged(listener: () => void): () => void {
 		this.#compactionListeners.add(listener);
@@ -102,9 +112,14 @@ export class UserSettingsStore {
 			const compactionChanged = backgroundPercent !== this.coordinatorCompaction.backgroundPercent ||
 				blockingPercent !== this.coordinatorCompaction.blockingPercent;
 			const usageDrainMode = patch.usageDrainMode ?? this.usageDrainMode;
-			if (userName === this.#settings.userName && !compactionChanged && usageDrainMode === this.usageDrainMode) return this.get();
+			const lowerCommandPriority = patch.lowerCommandPriority ?? this.lowerCommandPriority;
+			const commandMemoryAlerts = patch.commandMemoryAlerts ?? this.commandMemoryAlerts;
+			const commandChanged = lowerCommandPriority !== this.lowerCommandPriority || commandMemoryAlerts !== this.commandMemoryAlerts;
+			if (userName === this.#settings.userName && !compactionChanged && usageDrainMode === this.usageDrainMode && !commandChanged) return this.get();
 			const settings: UserSettings = { userName };
 			if (usageDrainMode !== DEFAULT_USAGE_DRAIN_MODE) settings.usageDrainMode = usageDrainMode;
+			if (lowerCommandPriority !== DEFAULT_LOWER_COMMAND_PRIORITY) settings.lowerCommandPriority = lowerCommandPriority;
+			if (commandMemoryAlerts !== DEFAULT_COMMAND_MEMORY_ALERTS) settings.commandMemoryAlerts = commandMemoryAlerts;
 			if (backgroundPercent !== DEFAULT_COORDINATOR_COMPACTION.backgroundPercent || blockingPercent !== DEFAULT_COORDINATOR_COMPACTION.blockingPercent) {
 				settings.coordinatorCompaction = { backgroundPercent, blockingPercent };
 			}

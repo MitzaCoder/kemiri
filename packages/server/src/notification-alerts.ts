@@ -25,6 +25,7 @@ const LEVEL_BY_KIND = {
 	coordinator_failed: "important",
 	work_finished: "info",
 	disk_low: "urgent",
+	memory_shortage: "urgent",
 	task_review: "important",
 	pull_review_requested: "important",
 	task_steps: "important",

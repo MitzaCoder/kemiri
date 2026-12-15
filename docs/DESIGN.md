@@ -2334,6 +2334,9 @@ control/format characters. Empty means unset. The backend stores it beside its o
 private, atomically written `user-settings.json`; writes are serialized and pushed after persistence.
 Clients reload on reconnect and listen for other devices' edits. Old backends hide the field.
 
+The same file holds `lowerCommandPriority` and `commandMemoryAlerts` for the Commands settings described under the
+command meter; older backends omit them and new clients hide those rows.
+
 A content-only `user_identity` system section follows the preamble for every coordinator,
 background thread and worker. The common context extension reads the setting at each prompt build,
 like instruction files: an edit applies on the next turn, not midway through a running request.
@@ -6847,10 +6850,10 @@ re-certifying screenshots, reused a worker under a stale name, wrote dense jargo
   once. `projects.storage` measures each project's worker and thread workspaces, and `projects.storage.clean`
   removes only proven-landed, inactive worker workspaces of closed tasks or released taskless workers, as described above. Explicit thread archive removes its checkout. The harness warns and never blocks.
 
-### Command meter and lower CPU priority
+### Command meter, lower CPU priority and memory alerts
 
-Status: backend done (T652 rule, T653 meter, 2026-12-15). No UI or protocol change. Nothing in the meter stops, refuses
-or caps a command; alerts wait for T654.
+Status: backend, web and Android done (T652 rule, T653 meter, T654 alerts and settings, 2026-12-15). Nothing here stops,
+refuses or caps a command.
 
 - **Sampling.** One server-wide `CommandMeter` (`packages/server/src/command-meter.ts`) samples every 5 s while at least
   one agent command runs and is idle otherwise: no timer and no reading when no command is active. One `ps` call per
@@ -6883,20 +6886,35 @@ or caps a command; alerts wait for T654.
 - **Check-in line.** While commands run, each check-in's closing lines carry one line: command count, latest total
   processes, memory and CPU cores, longest elapsed time, known worker/coordinator labels, and the machine's distress
   level when short. It is attached by `WorkerService.commandLoad` like the disk warning lines.
-- **Lower CPU priority.** Unless `KEMIRI_COMMAND_PRIORITY` is `off`, `normal`, `0` or `false`, the shell runs
-  `renice -n 10 -p $$` before the command. Children inherit the niceness, so the owner's apps and the Kemiri server win
-  contention while a free machine still runs commands at full speed. There is no CPU cap. String commands keep their
-  own shell and syntax; argv commands are wrapped through a POSIX shell that applies the preamble and `exec "$@"`, so
-  their arguments are unchanged. Failures of the preamble are ignored and never fail the command.
+- **Lower CPU priority.** Unless `KEMIRI_COMMAND_PRIORITY` is `off`, `normal`, `0` or `false` or the backend setting
+  `lowerCommandPriority` is off, the shell runs `renice -n 10 -p $$` before the command. Children inherit the niceness,
+  so the owner's apps and the Kemiri server win contention while a free machine still runs commands at full speed.
+  There is no CPU cap. String commands keep their own shell and syntax; argv commands are wrapped through a POSIX shell
+  that applies the preamble and `exec "$@"`, so their arguments are unchanged. Failures of the preamble are ignored and
+  never fail the command.
 - **Memory-distress episodes.** A contiguous span of samples where the system reports warning or critical while at
   least one command runs is one episode, closed when the system recovers or the last command ends. Each is appended to
   `<data>/command-episodes.json` (private atomic JSON, last 100 episodes, up to the 30 largest commands each) with
   start/end times, duration, peak level, distressed and critical milliseconds, minimum available memory, max swap
   used, peak PSI figures, and each command's agent (project ID/name, conversation, role, worker ID and title when
   known), duration, processes, memory and CPU. Commands are ordered largest memory first. `CommandMeter` also exposes
-  an `onEpisode(episode, change)` callback with `started`/`updated`/`ended`, shaped for T654's immediate coordinator
-  wake-up and one owner notification per episode. Episodes are triggered only by memory distress, never by CPU use,
-  job size or duration.
+  an `onEpisode(episode, change, liveCommands)` callback with `started`/`updated`/`ended`. Episodes are triggered only by memory
+  distress, never by CPU use, job size or duration.
+- **Memory alert to the coordinator and owner.** `CommandMemoryAlerts` (`command-memory-alerts.ts`) listens to those
+  episodes. It uses only commands measured in the same live sample, not the historical top 30 or the sum of peaks
+  observed at different times. An alert needs both the machine's own distress signal and a real Kemiri share: command memory is at least
+  10% of total memory (or at least 2 GiB when the total is unknown). It fires at most once per episode, including when
+  a warning episode grows to critical or passes the share threshold on a later sample; CPU use, job size and duration
+  never trigger it. The responsible coordinator (including named coordinators) is
+  woken at once through a durable `command-memory:<episode>` input starting `[check-in] The machine is short of memory`.
+  It carries the machine state (level and time, free memory, swap, PSI), the largest command's worker/title, command
+  kind, root PID, largest process name (no arguments or raw shell text), duration, processes, memory and cores,
+  Kemiri's total share, and tells the coordinator to decide whether the
+  size is intended (stopping the worker and briefing it again if not). A held background thread falls back to main.
+  Unless the owner turned `commandMemoryAlerts` off, one in-app `memory_shortage` alert goes to the owner per episode,
+  titled `Memory running short · <project>` and naming the worker, processes and memory. It reuses the in-app alert path, tags/keys `memory-shortage:<episode>`, the urgent level, push
+  kinds, mutes, quiet hours and the UI's in-app settings the way `disk_low` does. Clients only register the new
+  push kind with servers advertising `command-memory-alerts`.
 - **Rejected alternatives.** Hard per-command memory/CPU limits (`ulimit -v`, cgroups) were rejected because they
   block intended heavy jobs, `ulimit -v` breaks common runtimes as measured, and macOS has no equivalent; they remain
   a later opt-in stage. Pausing commands on distress (`SIGSTOP`) was rejected for this stage because it makes the
@@ -6908,7 +6926,17 @@ or caps a command; alerts wait for T654.
   assignments and `&&` chains; lowering priority on the already-spawned shell PID via `renice` keeps shell semantics.
   Extending the pi-durable patch to expose the child PID was rejected because every pi upgrade must carry the patch
   forward; the PID file is written by the shell Kemiri already controls. Tool-specific checks (counting test suites,
-  rewriting `| head`) were rejected because they are fragile and the agent owns its command.
+  rewriting `| head`) were rejected because they are fragile and the agent owns its command. Alerting on the first
+  memory sample without a Kemiri share was rejected because the owner's own apps can cause the shortage; alerting on
+  every sample was rejected because one episode is one decision. Adding a separate alert service or notification
+  provider was rejected because the existing in-app stream already carries levels, history, mutes and device routes.
+- **Command settings.** Backend-wide settings in `UserSettings` live with the existing user settings file:
+  `lowerCommandPriority` (default true) and `commandMemoryAlerts` (default true). `user.settings.set` takes optional
+  booleans and persists non-defaults; both are returned in every `user.settings.get`/`changed` payload so older clients
+  ignore them. Settings → This computer → Advanced → Commands on web and Android has one switch for each; both are
+  shown only when the backend answers with the fields, so an older backend hides the group. Changing lower priority
+  applies to the next command started; changing the alert setting applies to the next qualifying episode. The
+  `KEMIRI_COMMAND_PRIORITY` environment switch remains as a backend-wide off switch.
 
 ## Scheduled tasks
 
@@ -8953,7 +8981,7 @@ The shared section order and route names (a quiet technical term follows the pla
 | This computer | You and memory | `you` | Your name and automatic memory cleanup |
 | This computer | Connected apps (MCP servers) | `mcp` | Outside tools and their computer-wide policies |
 | This computer | Devices | `devices` | Signed-in devices, add a device and pending pairings |
-| This computer | Advanced | `advanced` | Conversation summaries (closed by default), name on this device, address and removal |
+| This computer | Advanced | `advanced` | Conversation summaries (closed by default), Commands (lower priority and memory alerts), usage drain, name on this device, address and removal |
 | This project | General | `general` | Name, folder, device-only mute and archive |
 | This project | Main chat (Coordinator) | `coordinator` | Model and thinking level, shared with the composer |
 | This project | Workers | `workers` | Ordered worker models and check-ins, including reset |
@@ -9639,7 +9667,7 @@ The `in-app-alerts` feature uses the same sources and dedupe keys as push. After
 projects, the notifier records and publishes the alert before it checks push devices, kinds, mutes or quiet hours.
 Test pushes do not enter the stream. Every kind has a server-assigned level: urgent, important, info or inbox.
 Board warnings, subscription limit alerts, and both fast usage drain alerts are important. Questions and tool
-approvals are urgent. The compaction and maintenance failure levels are info, but clients keep them in the inbox. Coordinator failures use the same transcript error that drives Needs you
+approvals are urgent; so are disk and memory shortage alerts. The compaction and maintenance failure levels are info, but clients keep them in the inbox. Coordinator failures use the same transcript error that drives Needs you
 and are enabled by default for push.
 
 The stream reaches all ready connections on the backend that advertise the feature. Like project state it is not
@@ -9845,7 +9873,7 @@ upgrade. Per-kind switches in the app are unchanged. The upgrade replaces these 
 | Android channel | Default attention | Legacy kinds |
 | --- | --- | --- |
 | Needs you | Heads-up and sound | `board_question`, `login_prompt`, `task_review`, `task_steps`, `test` |
-| Problems | Heads-up and sound | `worker_failed`, `schedule_problem`, `deploy_problem`, `compaction_failed`, `thread_failed`, `coordinator_failed`, `disk_low` |
+| Problems | Heads-up and sound | `worker_failed`, `schedule_problem`, `deploy_problem`, `compaction_failed`, `thread_failed`, `coordinator_failed`, `disk_low`, `memory_shortage` |
 | Replies | Sound | `reply` |
 | Finished work | Sound | `work_finished`, `thread_finished` |
 | Subscription limits | Sound | `usage_limit_reached`, `usage_drain_warning`, `usage_drain_paused` |

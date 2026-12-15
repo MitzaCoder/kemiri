@@ -76,6 +76,9 @@ export type CommandAgent = {
 export type CommandAgentSource = CommandAgent | (() => Promise<CommandAgent | undefined>);
 
 export type EpisodeCommand = {
+	/** Only on live samples, never stored. No command arguments or shell text. */
+	rootPid?: number;
+	largestProcess?: string;
 	id: string;
 	kind: "shell" | "argv";
 	agent?: CommandAgent;
@@ -186,6 +189,8 @@ type OpenEpisode = {
 	commands: Map<string, OpenEpisodeCommand>;
 };
 
+type EpisodeListener = (episode: MemoryDistressEpisode, change: EpisodeChange, liveCommands: EpisodeCommand[]) => void;
+
 export type CommandMeterOptions = {
 	dataDir: string;
 	sampleIntervalMs?: number;
@@ -196,7 +201,7 @@ export type CommandMeterOptions = {
 	/** For tests: sample only when `sample()` is called. */
 	autoSample?: boolean;
 	/** T654 attaches here for the immediate coordinator wake-up and owner notification. */
-	onEpisode?: (episode: MemoryDistressEpisode, change: EpisodeChange) => void;
+	onEpisode?: EpisodeListener;
 	log?: (message: string) => void;
 };
 
@@ -298,7 +303,7 @@ export function commandProcesses(rows: readonly ProcessRow[], rootPid: number): 
 	return rows.filter((row) => included.has(row.pid));
 }
 
-export type ParsedProcessSummary = { processes: number; memoryBytes: number; cpuSeconds: number };
+export type ParsedProcessSummary = { largestProcess: string; processes: number; memoryBytes: number; cpuSeconds: number };
 
 export function summarizeCommandProcesses(rows: readonly ProcessRow[], rootPid: number): ParsedProcessSummary | undefined {
 	const members = commandProcesses(rows, rootPid);
@@ -309,7 +314,8 @@ export function summarizeCommandProcesses(rows: readonly ProcessRow[], rootPid: 
 		memoryBytes += member.memoryBytes;
 		cpuSeconds += member.cpuSeconds;
 	}
-	return { processes: members.length, memoryBytes, cpuSeconds };
+	const largest = members.reduce((a, b) => a.memoryBytes >= b.memoryBytes ? a : b);
+	return { processes: members.length, memoryBytes, cpuSeconds, largestProcess: largest.name.split("/").at(-1) ?? "" };
 }
 
 export function parseMeminfo(text: string): { totalBytes?: number; availableBytes?: number; swapTotalBytes?: number; swapUsedBytes?: number } {
@@ -647,6 +653,7 @@ export class CommandMeter {
 	#queue: Promise<void> = Promise.resolve();
 	#opened = false;
 	#stopped = false;
+	readonly #episodeListeners: EpisodeListener[] = [];
 
 	constructor(options: CommandMeterOptions) {
 		this.#options = options;
@@ -659,6 +666,7 @@ export class CommandMeter {
 		this.#readProcesses = options.readProcesses ?? defaultProcessReader;
 		this.#readSystemMemory = options.readSystemMemory ?? defaultSystemMemoryReader;
 		this.#autoSample = options.autoSample ?? true;
+		if (options.onEpisode !== undefined) this.#episodeListeners.push(options.onEpisode);
 		try {
 			mkdirSync(this.#pidDir, { recursive: true, mode: 0o700 });
 		} catch {
@@ -676,6 +684,15 @@ export class CommandMeter {
 				.filter((item): item is MemoryDistressEpisode => typeof item === "object" && item !== null && typeof (item as MemoryDistressEpisode).id === "string")
 				.slice(-MAX_EPISODES);
 		}
+	}
+
+	/** Listen for started/updated/ended episodes; returns an unsubscribe function. */
+	addEpisodeListener(listener: EpisodeListener): () => void {
+		this.#episodeListeners.push(listener);
+		return () => {
+			const index = this.#episodeListeners.indexOf(listener);
+			if (index >= 0) this.#episodeListeners.splice(index, 1);
+		};
 	}
 
 	/** The episode log, newest last. */
@@ -822,6 +839,7 @@ export class CommandMeter {
 	async #sample(): Promise<void> {
 		if (this.#stopped || this.#active.size === 0) return;
 		const records = [...this.#active.values()];
+		const liveCommands: EpisodeCommand[] = [];
 		const [rows, memory] = await Promise.all([
 			this.#readProcesses().catch(() => undefined),
 			this.#readSystemMemory().catch(() => undefined),
@@ -850,6 +868,14 @@ export class CommandMeter {
 					record.lastCpuSeconds = summary.cpuSeconds;
 					record.lastSampleAt = now;
 					record.peakCpuCores = Math.max(record.peakCpuCores, cores);
+					if (memory && memory.level !== "normal") {
+						liveCommands.push({
+							id: record.id, kind: record.kind, agent: record.agent, rootPid: record.pid,
+							largestProcess: summary.largestProcess, startedAt: new Date(record.startedAt).toISOString(),
+							durationMs: Math.max(0, now - record.startedAt), completed: false,
+							processes: summary.processes, memoryBytes: summary.memoryBytes, cpuCores: cores,
+						});
+					}
 					record.latest = { processes: summary.processes, memoryBytes: summary.memoryBytes, cpuCores: cores, at: now };
 				}
 			}
@@ -863,7 +889,7 @@ export class CommandMeter {
 				this.#touchEpisodeCommand(created, records);
 				const snapshot = this.#replaceEpisode(this.#episodeSnapshot(created, now));
 				await this.#persist();
-				this.#notify(snapshot, "started");
+				this.#notify(snapshot, "started", liveCommands);
 			} else {
 				const elapsed = Math.max(0, now - open.lastSampleAt);
 				open.distressMs += elapsed;
@@ -876,7 +902,7 @@ export class CommandMeter {
 				this.#touchEpisodeCommand(open, records);
 				const snapshot = this.#replaceEpisode(this.#episodeSnapshot(open, now));
 				if (escalated) await this.#persist();
-				this.#notify(snapshot, "updated");
+				this.#notify(snapshot, "updated", liveCommands);
 			}
 		} else if (open !== undefined) {
 			const elapsed = Math.max(0, now - open.lastSampleAt);
@@ -1060,11 +1086,13 @@ export class CommandMeter {
 		}
 	}
 
-	#notify(episode: MemoryDistressEpisode, change: EpisodeChange): void {
-		try {
-			this.#options.onEpisode?.(structuredClone(episode), change);
-		} catch (error) {
-			this.#options.log?.(`command meter: episode listener failed: ${errorMessage(error)}`);
+	#notify(episode: MemoryDistressEpisode, change: EpisodeChange, liveCommands: EpisodeCommand[] = []): void {
+		for (const listener of this.#episodeListeners) {
+			try {
+				listener(structuredClone(episode), change, structuredClone(liveCommands));
+			} catch (error) {
+				this.#options.log?.(`command meter: episode listener failed: ${errorMessage(error)}`);
+			}
 		}
 	}
 }

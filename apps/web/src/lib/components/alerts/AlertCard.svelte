@@ -30,6 +30,7 @@
 		: popup.kind === 'burst' ? `${projectName}: ${popup.members.length} new things`
 		: alert.kind === 'board_question' ? alert.warning ? 'Warning' : 'Needs your answer'
 		: alert.kind === 'task_review' ? 'Ready for you to check'
+		: alert.kind === 'memory_shortage' ? alert.title
 		: isNotificationFailure(alert.kind) ? 'Something stopped working' : alert.title);
 	const body = $derived(alert.kind === 'worker_failed' && /^[a-z]+(?:_[a-z]+)+$/.test(alert.body)
 		? 'A worker stopped before it could report.' : alert.body);

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import UsageDrainRow from "./UsageDrainRow.svelte";
+	import CommandSettingsGroup from "./CommandSettingsGroup.svelte";
 	import AppSettingsGroup from './AppSettingsGroup.svelte';
 	import YourNameGroup from "./YourNameGroup.svelte";
 	import CoordinatorCompactionGroup from "./CoordinatorCompactionGroup.svelte";
@@ -72,6 +73,7 @@
 	{#if backend.features?.includes('coordinator-compaction-settings')}
 		{#key backend.id}<CoordinatorCompactionGroup {backend} />{/key}
 	{/if}
+	{#key backend.id}<CommandSettingsGroup {backend} />{/key}
 	<SettingsGroup title="This computer">
 		{#if backend.supports('usage-drain')}
 			{#key backend.id}<UsageDrainRow {backend} />{/key}

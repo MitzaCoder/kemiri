@@ -39,7 +39,7 @@ import type { Models } from "@earendil-works/pi-ai";
 import type { Conversation, ConversationView, Harness, Registry } from "@earendil-works/pi-durable";
 import { Harness as HarnessImpl, LiveDoc, createRegistry, defineExtension, section } from "@earendil-works/pi-durable";
 import { AgentExecutionEnv } from "./agent-execution-env.ts";
-import type { CommandAgent, CommandMeter } from "./command-meter.ts";
+import { resolveLowerCommandPriority, type CommandAgent, type CommandMeter } from "./command-meter.ts";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { packagedResources } from "./packaged-resources.ts";
 import { createPackagedPhotonImages } from "./binary-images.ts";
@@ -1599,6 +1599,7 @@ export class ProjectManager {
 					...(this.#setTimer === undefined ? {} : { setTimer: this.#setTimer }),
 					env: ({ cwd, conversationId }) => new AgentExecutionEnv({
 						cwd: cwd ?? project.path,
+						lowerPriority: resolveLowerCommandPriority() && (this.#userSettings?.lowerCommandPriority ?? true),
 						...(this.#commandMeter === undefined ? {} : {
 							meter: this.#commandMeter,
 							agent: () => commandAgentFor(conversationId),

@@ -21,14 +21,26 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
     val coordinatorCompaction = mutableCoordinatorCompaction.asStateFlow()
     private val mutableUsageDrainMode = MutableStateFlow<String?>(null)
     val usageDrainMode = mutableUsageDrainMode.asStateFlow()
+    private val mutableLowerCommandPriority = MutableStateFlow<Boolean?>(null)
+    val lowerCommandPriority = mutableLowerCommandPriority.asStateFlow()
+    private val mutableCommandMemoryAlerts = MutableStateFlow<Boolean?>(null)
+    val commandMemoryAlerts = mutableCommandMemoryAlerts.asStateFlow()
     private fun applyUserSettings(settings: UserSettings) {
         mutableUserName.value = settings.userName
         mutableCoordinatorCompaction.value = settings.coordinatorCompaction
         mutableUsageDrainMode.value = settings.usageDrainMode
+        mutableLowerCommandPriority.value = settings.lowerCommandPriority
+        mutableCommandMemoryAlerts.value = settings.commandMemoryAlerts
     }
     suspend fun setUserName(name: String) { applyUserSettings(client.request(UserSettingsSetRequest(userName = name)).settings) }
     suspend fun setUsageDrainMode(mode: String) {
         applyUserSettings(client.request(UserSettingsSetRequest(usageDrainMode = mode)).settings)
+    }
+    suspend fun setLowerCommandPriority(on: Boolean) {
+        applyUserSettings(client.request(UserSettingsSetRequest(lowerCommandPriority = on)).settings)
+    }
+    suspend fun setCommandMemoryAlerts(on: Boolean) {
+        applyUserSettings(client.request(UserSettingsSetRequest(commandMemoryAlerts = on)).settings)
     }
     suspend fun setCoordinatorCompaction(thresholds: CoordinatorCompaction) {
         applyUserSettings(client.request(UserSettingsSetRequest(coordinatorCompaction = thresholds)).settings)

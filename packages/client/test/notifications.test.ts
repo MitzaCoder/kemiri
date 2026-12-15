@@ -189,7 +189,7 @@ describe("notification requests", () => {
 		});
 	});
 
-	it.each([[], ["usage-pause"], ["usage-pause", "usage-drain"]])("registers preferences supported by the backend (%j)", async (...features) => {
+	it.each([[], ["usage-pause"], ["usage-pause", "usage-drain"], ["command-memory-alerts"]])("registers preferences supported by the backend (%j)", async (...features) => {
 		const { client, socket } = clientFor(message => message.type === "hello"
 			? { ...handshakeAnswer(message) as object, features: ["notifications", ...features] }
 			: notificationAnswer(message));
@@ -202,6 +202,7 @@ describe("notification requests", () => {
 			...REGISTRATION,
 			preferences: { ...REGISTRATION.preferences, kinds: REGISTRATION.preferences.kinds.filter(kind =>
 				kind !== "pull_review_requested" && (kind !== "usage_limit_reached" || features.includes("usage-pause")) &&
+				(kind !== "memory_shortage" || features.includes("command-memory-alerts")) &&
 				((kind !== "usage_drain_warning" && kind !== "usage_drain_paused") || features.includes("usage-drain"))) },
 		});
 	});
@@ -390,6 +391,7 @@ describe("notification payload to URL", () => {
 			"coordinator_failed",
 			"work_finished",
 			"disk_low",
+			"memory_shortage",
 			"task_review",
 			"pull_review_requested",
 			"task_steps",
@@ -677,7 +679,7 @@ describe("device settings", () => {
 			"disk_low",
 		] as const;
 		expect(migrateDefaultKinds(previous, 3)).toContain("task_review");
-		expect(NOTIFICATION_DEFAULTS_VERSION).toBe(9);
+		expect(NOTIFICATION_DEFAULTS_VERSION).toBe(10);
 		expect(migrateDefaultKinds([...previous, "task_review"], 4)).toContain("coordinator_failed");
 		const versionFive = [...previous, "task_review", "coordinator_failed"] as const;
 		expect(migrateDefaultKinds(versionFive, 5)).toContain("task_steps");

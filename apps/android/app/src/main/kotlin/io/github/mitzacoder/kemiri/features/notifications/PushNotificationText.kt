@@ -24,6 +24,7 @@ internal fun hiddenNotificationTitle(kind: String) = when (kind) {
     "usage_drain_warning" -> "A subscription is running low"
     "usage_drain_paused" -> "Work paused at a subscription limit"
     "disk_low" -> "A disk is running low"
+    "memory_shortage" -> "Memory is running short"
     "compaction_failed" -> "A chat summary failed"
     "maintenance_failed" -> "Nightly memory upkeep failed"
     "thread_failed" -> "A background job failed"
@@ -90,6 +91,7 @@ internal fun pushNotificationText(payload: NotificationPayload, projectName: Str
         "schedule_done", "schedule_problem" -> title.replaceFirst("Scheduled task", "Scheduled run").replaceFirst(" · ", ": ")
         "login_prompt" -> computerName?.let { "$it needs a sign-in" } ?: "Sign-in needs attention"
         "disk_low" -> computerName?.let { "$it: low disk space" } ?: "Low disk space"
+        "memory_shortage" -> title
         "deploy_problem" -> title.substringBefore(" · ")
         "reply" -> payload.coordinatorName ?: title.substringAfter(" · ", title).takeIf { payload.coordinatorId != null } ?: title
         else -> title

@@ -37,6 +37,7 @@ internal fun NotificationPreferences.forBackend(connection: ConnectionState): No
                 "later_back" -> connection.supports("attention-later")
                 "usage_limit_reached" -> connection.supports("usage-pause")
                 "usage_drain_warning", "usage_drain_paused" -> connection.supports("usage-drain")
+                "memory_shortage" -> connection.supports("command-memory-alerts")
                 else -> true
             }
         },

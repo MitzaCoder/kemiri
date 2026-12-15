@@ -39,7 +39,7 @@ export const NOTIFICATION_ALERT_GROUPS = [
  { label: 'Subscription', kinds: ['usage_limit_reached', 'usage_drain_warning', 'usage_drain_paused'] },
  { label: 'Needs you', kinds: ['login_prompt', 'board_question', 'task_review', 'task_steps', 'pull_review_requested'] },
  { label: 'Work finished', kinds: ['reply', 'worker_report', 'work_finished', 'thread_finished', 'schedule_done'] },
- { label: 'Problems', kinds: ['worker_failed', 'schedule_problem', 'deploy_problem', 'thread_failed', 'coordinator_failed', 'disk_low', 'compaction_failed', 'maintenance_failed'] },
+ { label: 'Problems', kinds: ['worker_failed', 'schedule_problem', 'deploy_problem', 'thread_failed', 'coordinator_failed', 'disk_low', 'memory_shortage', 'compaction_failed', 'maintenance_failed'] },
 ] as const satisfies readonly { label: string; kinds: readonly NotificationKind[] }[];
 
 export type NotificationKindInfo = {
@@ -158,6 +158,13 @@ export const NOTIFICATION_KIND_INFO: readonly NotificationKindInfo[] = NOTIFICAT
 				kind,
 				label: "Low disk space",
 				description: "A backend's disk is running low.",
+				failure: true,
+			};
+		case "memory_shortage":
+			return {
+				kind,
+				label: "Memory shortage",
+				description: "The computer is short of memory while an agent command runs.",
 				failure: true,
 			};
 		case "task_steps":

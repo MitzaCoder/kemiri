@@ -343,7 +343,9 @@ data class CoordinatorCompaction(
 data class UserSettings(
     val `userName`: String,
     val `coordinatorCompaction`: CoordinatorCompaction? = null,
-    val `usageDrainMode`: String? = null
+    val `usageDrainMode`: String? = null,
+    val `lowerCommandPriority`: Boolean? = null,
+    val `commandMemoryAlerts`: Boolean? = null
 )
 
 @Serializable
@@ -358,7 +360,9 @@ data class UserSettingsSetRequest(
     val `id`: String = java.util.UUID.randomUUID().toString(),
     val `userName`: String? = null,
     val `coordinatorCompaction`: CoordinatorCompaction? = null,
-    val `usageDrainMode`: String? = null
+    val `usageDrainMode`: String? = null,
+    val `lowerCommandPriority`: Boolean? = null,
+    val `commandMemoryAlerts`: Boolean? = null
 )
 
 @Serializable
