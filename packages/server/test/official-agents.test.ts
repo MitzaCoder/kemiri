@@ -29,7 +29,7 @@ const authEvents = async (dataDir: string) => (await readFile(join(agentDir(data
 const subscriptionProfiles = async (dataDir: string) => (await readdir(agentDir(dataDir))).filter(name => name.startsWith("subscription-"));
 const setCredential = (store: FileCredentialStore) => store.modify(AGY.provider, async () => ({ type: "api_key", key: "synthetic-fixture" }));
 
-async function workerSetup(brief: string, options: { isolated?: boolean; signedOut?: boolean; taskless?: boolean; model?: typeof AGY; thinkingLevel?: ThinkingLevel; includeImages?: boolean; log?: (message: string) => void } = {}) {
+async function workerSetup(brief: string, options: { isolated?: boolean; signedOut?: boolean; taskless?: boolean; model?: typeof AGY; thinkingLevel?: ThinkingLevel; namedModel?: string; includeImages?: boolean; log?: (message: string) => void } = {}) {
 	const setup = await createSetup({ antigravityCommand: fakeAgent, ...(options.log ? { log: options.log } : {}) });
 	try {
 		await setCredential(setup.credentials);
@@ -49,7 +49,7 @@ async function workerSetup(brief: string, options: { isolated?: boolean; signedO
 			}
 		}, BACKGROUND_CONTEXT);
 		setup.faux.setResponses([
-			fauxAssistantMessage([fauxToolCall("worker_spawn", { id: "official", task: brief, ...(options.includeImages ? { includeImages: true } : {}), ...(options.taskless ? {} : { taskId: "T1" }), isolation: options.isolated ? "workspace" : "shared" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("worker_spawn", { id: "official", task: brief, ...(options.namedModel ? { model: options.namedModel } : {}), ...(options.includeImages ? { includeImages: true } : {}), ...(options.taskless ? {} : { taskId: "T1" }), isolation: options.isolated ? "workspace" : "shared" })], { stopReason: "toolUse" }),
 			...Array.from({ length: 16 }, () => (request: TranscriptContext) => {
 				const last = request.messages.at(-1);
 				if (last?.role === "user" && typeof last.content === "string") {
@@ -655,6 +655,21 @@ test("a native question is withdrawn when its worker stops", async () => {
   while ((await runtime.board.state()).questions.find(row => row.id === question.id)?.status === "open" && Date.now() < deadline) await Bun.sleep(100);
   expect((await runtime.board.state()).questions.find(row => row.id === question.id)?.status).toBe("withdrawn");
  } finally { await s.cleanup(); }
+}, 30_000);
+
+test("a loose Antigravity name starts the canonical model with the requested High thinking", async () => {
+	const model = { provider: "antigravity", modelId: "gemini-4-neon" };
+	const s = await workerSetup("Read the fixture.", { model, namedModel: "google-antigravity/gemini-neon-4-high" });
+	try {
+		await s.submit();
+		const view = await s.view.waitForView(v => v.entries.some(entry => entryText(entry).includes("[worker official reported]")));
+		const result = view.entries.filter(entry => entry.kind === "pi.tool-result").map(entryText).join("\n");
+		expect(result).toContain('Started worker "official" on antigravity/gemini-4-neon');
+		expect(result).not.toContain("not one of the project's worker models");
+		const events = await fixtureEvents(s.setup.dataDir);
+		expect(events).toContainEqual({ event: "model", model: "gemini-4-neon" });
+		expect(events).toContainEqual({ event: "thinking", level: "high" });
+	} finally { await s.cleanup(); }
 }, 30_000);
 
 test("plain Neon uses the separate Extra thinking option and replaces the bootstrap catalog", async () => {

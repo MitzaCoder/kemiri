@@ -12,8 +12,8 @@
  * `schedule_delete`, `schedule_run`) keeps a script from starting or stopping work behind the model's back; the
  * reading tools (`worker_list`, `worker_peek`, `memory_*`, `history`, `schedule_list`) keep the default, so a script
  * may call them. The `codemode` tool itself is `callers: ["model"]` in pi-durable, so a script can never start
- * another script. `models: false` leaves the model catalog, `models.classify()` and `models.generateImages()` out:
- * they are not part of this harness's tool surface.
+ * another script. `models: false` keeps pi-durable's model catalog and model execution APIs out. Kemiri's read-only
+ * `model_list` looks up models ready on this backend without exposing credentials or model execution to scripts.
  */
 import { CodemodeSandbox, loadQuickJSWasm } from "@earendil-works/pi-codemode";
 import { packagedResources } from "./packaged-resources.ts";

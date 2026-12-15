@@ -33,12 +33,13 @@
  */
 import type { Extension, JsonObject, SetTimer, ToolRegistration } from "@earendil-works/pi-durable";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import type { Models } from "@earendil-works/pi-ai";
+import { agentModelNameSchema, resolveAgentModel } from "./model-selection.ts";
 import {
 	MAIN_THREAD_ID,
 	isEventSpec,
 	normalizeGithubRepo,
 	type ModelRef,
-	ModelRefSchema,
 	type Schedule,
 	type ScheduleInput,
 	type ScheduleOnReport,
@@ -866,6 +867,7 @@ export class ScheduleScheduler {
 // --- one project's schedules, as the coordinator sees them ------------------------------------------------------
 
 export type SchedulesServiceOptions = {
+	models: Models;
 	/** Read at each use, so a renamed project or a changed list applies at once. */
 	project(): { id: string; name?: string };
 	store: ScheduleStore;
@@ -913,7 +915,7 @@ export class SchedulesService {
 
 	/** The extension the coordinator selects and workers remove: the `schedule_*` tools. */
 	get extension(): Extension {
-		this.#extension ??= createScheduleExtension(this);
+		this.#extension ??= createScheduleExtension(this, this.#options.models);
 		return this.#extension;
 	}
 
@@ -1288,9 +1290,8 @@ const scheduleInputSchema = Type.Object({
 	// The protocol's own spec schema, so a tool argument is validated exactly like one the app sends.
 	spec: ScheduleSpecSchema,
 	model: Type.Optional(
-		Type.Union([ModelRefSchema, Type.Null()], {
-			description:
-				"Null (the default) resolves like any worker: the model the user picked, then the project's worker models.",
+		Type.Union([agentModelNameSchema, Type.Null()], {
+			description: "Omit or pass null to use the default model for this kind of schedule.",
 		}),
 	),
 	thinkingLevel: Type.Optional(Type.Union([ThinkingLevelSchema, Type.Null()])),
@@ -1377,7 +1378,7 @@ function describeRun(run: ScheduleRun, timezone: string): string {
 	}
 }
 
-function createScheduleExtension(service: SchedulesService): Extension {
+function createScheduleExtension(service: SchedulesService, models: Models): Extension {
 	const listTool = defineTool({
 		name: "schedule_list",
 		description:
@@ -1431,7 +1432,11 @@ function createScheduleExtension(service: SchedulesService): Extension {
 			const problem = validateSpec(args.spec, service.timezone);
 			if (problem !== undefined) return toolText(problem, { isError: true });
 			try {
-				const schedule = await service.save(scheduleInputOf(args), {
+				const selection = args.model == null ? undefined : await resolveAgentModel(models, args.model, args.kind ?? "worker");
+				if (selection?.ok === false) return toolText(selection.message, { isError: true });
+				const schedule = await service.save(scheduleInputOf({
+					...args, model: selection?.model ?? null, thinkingLevel: args.thinkingLevel ?? selection?.thinkingLevel ?? null,
+				}), {
 					createdBy: "coordinator",
 					actorThreadId,
 					...(args.id === undefined ? {} : { scheduleId: args.id }),

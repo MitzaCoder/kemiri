@@ -15,6 +15,7 @@ import { officialAgentWorkerTools } from "./official-agents/mcp-worker-tools.ts"
 import { isWorkerOnlyModel, type OfficialAgentSessions } from "./official-agents/provider.ts";
 import { type WorkerBrowserAvailability, type WorkerBrowserService, type UnsavedProof, workerBrowserInstructions, unsavedProofList } from "./worker-browser.ts";
 import { mcpRoleExtension } from "./mcp.ts";
+import { agentModelNameSchema, MODEL_NAME_DESCRIPTION, modelRefText, modelSignInProblem, resolveAgentModel, splitModelThinking } from "./model-selection.ts";
 import { recordTimelineRun } from "./task-timeline.ts";
 import { activityTracking, endActivitySource } from "./task-activity.ts";
 import { noteTaskFact } from "./task-freshness.ts";
@@ -673,18 +674,18 @@ export function resolveWorkerModel(options: {
 	projectModels: readonly WorkerModel[];
 	models: Models;
 }): ResolveWorkerModelResult {
-	const highAntigravity = (ref: ModelRef) => ref.provider === "antigravity" && ref.modelId.endsWith("-high");
-	const normalized = (ref: ModelRef): ModelRef => ({ provider: ref.provider, modelId: highAntigravity(ref) ? ref.modelId.slice(0, -5) : ref.modelId });
-	const available = (ref: ModelRef): boolean => { const model = normalized(ref); return options.models.getModel(model.provider, model.modelId) !== undefined; };
-	const resolve = (model: ModelRef): ResolvedWorkerModel => ({
-		model: normalized(model),
-		thinkingLevel:
-			options.explicitThinkingLevel ??
-			(highAntigravity(model) ? "high" : undefined) ??
-			options.legacyDefaults?.thinkingLevel ??
-			projectWorkerModel(options.projectModels, model)?.thinkingLevel ??
-			null,
-	});
+	const available = (ref: ModelRef): boolean => {
+		const { model } = splitModelThinking(ref);
+		return options.models.getModel(model.provider, model.modelId) !== undefined;
+	};
+	const resolve = (ref: ModelRef): ResolvedWorkerModel => {
+		const { model, thinkingLevel } = splitModelThinking(ref);
+		return {
+			model,
+			thinkingLevel: options.explicitThinkingLevel ?? thinkingLevel ?? options.legacyDefaults?.thinkingLevel ??
+				projectWorkerModel(options.projectModels, model)?.thinkingLevel ?? null,
+		};
+	};
 
 	if (options.explicit !== undefined) {
 		if (!available(options.explicit)) {
@@ -699,7 +700,8 @@ export function resolveWorkerModel(options: {
 	const fromThread = options.threadWorkerModel;
 	if (fromThread !== undefined) {
 		if (!available(fromThread)) return { ok: false, message: `Worker model no longer available: ${fromThread.provider}/${fromThread.modelId}. Choose another model.` };
-		return { ok: true, value: { model: normalized(fromThread), thinkingLevel: options.explicitThinkingLevel ?? (highAntigravity(fromThread) ? "high" : fromThread.thinkingLevel) ?? null } };
+		const { model, thinkingLevel } = splitModelThinking(fromThread);
+		return { ok: true, value: { model, thinkingLevel: options.explicitThinkingLevel ?? thinkingLevel ?? fromThread.thinkingLevel ?? null } };
 	}
 
 	const fromUser = options.legacyDefaults?.model;
@@ -1484,7 +1486,7 @@ export class WorkerService {
 		if (existing !== undefined && existing.status !== "done") {
 			if (existing.spawnedByCallId === callId) {
 				const modelNotice = args.model === undefined ? "" : await this.modelOverrideNotice(existing.model, context);
-				return toolText(`Worker "${args.id}" is already started (${describeStatus(existing)}).${modelNotice}`, {
+				return toolText(`Worker "${args.id}" is already started on ${modelRefText(existing.model)} (${describeStatus(existing)}).${modelNotice}`, {
 					details: { workerId: existing.id, conversationId: existing.conversationId },
 				});
 			}
@@ -1555,11 +1557,16 @@ export class WorkerService {
 		});
 		if (!resolved.ok) return toolText(resolved.message, { isError: true });
 		const { model, thinkingLevel } = resolved.value;
-		if (previousConversationId === undefined && args.model !== undefined) {
-			const question = await this.outsideModelApprovals?.requestIfAtLimit(model, callId, {
-				kind: "worker", args, conversationId, threadId: place.threadId, previousConversationId: existing?.conversationId ?? null,
-			}, commit, context);
-			if (question) return toolText(question.message, { details: { questionId: question.id } });
+		if (args.model !== undefined) {
+			if (previousConversationId !== undefined) {
+				const problem = await modelSignInProblem(this.#options.models, model);
+				if (problem) return toolText(problem, { isError: true });
+			} else {
+				const question = await this.outsideModelApprovals?.requestIfAtLimit(model, callId, {
+					kind: "worker", args: { ...args, model }, conversationId, threadId: place.threadId, previousConversationId: existing?.conversationId ?? null,
+				}, commit, context);
+				if (question) return toolText(`Model: ${modelRefText(model)}. ${question.message}`, { details: { questionId: question.id } });
+			}
 		}
 
 		const isolation: WorkerIsolation = args.isolation ?? "shared";
@@ -1673,7 +1680,7 @@ export class WorkerService {
 
 	/** The extension the coordinator selects and workers remove: the tools, their tasks and the coordinator prompt. */
 	get extension(): Extension {
-		this.#extension ??= createWorkerExtension(this);
+		this.#extension ??= createWorkerExtension(this, this.#options.models);
 		return this.#extension;
 	}
 
@@ -2362,6 +2369,10 @@ export class WorkerService {
 		});
 		if (!resolved.ok) return { ok: false, message: resolved.message };
 		const { model, thinkingLevel } = resolved.value;
+		if (run.model !== null) {
+			const problem = await modelSignInProblem(this.#options.models, model);
+			if (problem) return { ok: false, message: problem };
+		}
 
 		let workspace: string | null = null;
 		let workspaceRevision: string | null = null;
@@ -2616,10 +2627,7 @@ function scheduledWorkerId(scheduleId: string, at: number, timezone: string): st
 
 const WORKER_ID_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]*$";
 
-const modelRefSchema = Type.Object({
-	provider: Type.String({ minLength: 1, description: 'For example "anthropic".' }),
-	modelId: Type.String({ minLength: 1 }),
-}, { description: `Leave out to use the project's worker model (or a worker model the owner set for this thread). ${DELEGATED_MODEL_OVERRIDE_DESCRIPTION}` });
+const workerModelNameSchema = { ...agentModelNameSchema, description: `${MODEL_NAME_DESCRIPTION} Leave out to use the default worker model. ${DELEGATED_MODEL_OVERRIDE_DESCRIPTION}` };
 
 const thinkingLevelSchema = Type.Union(THINKING_LEVELS.map((level) => Type.Literal(level)), { description: DELEGATED_THINKING_DESCRIPTION });
 
@@ -2656,7 +2664,7 @@ const workerSpawnParameters = Type.Object({
 			description: 'Default "shared". "workspace" gives it its own jj workspace in the data directory.',
 		}),
 	),
-	model: Type.Optional(modelRefSchema),
+	model: Type.Optional(workerModelNameSchema),
 	thinkingLevel: Type.Optional(thinkingLevelSchema),
 	includeImages: Type.Optional(Type.Boolean({ description: "Forward pasted images from the latest owner message in this turn only when the owner wants them included in the worker brief." })),
 	taskId: Type.Optional(
@@ -2665,9 +2673,13 @@ const workerSpawnParameters = Type.Object({
 		}),
 	),
 });
-export type WorkerSpawnArgs = Omit<Static<typeof workerSpawnParameters>, "thinkingLevel"> & { thinkingLevel?: ThinkingLevel | undefined; imageEntryId?: number };
+export type WorkerSpawnArgs = Omit<Static<typeof workerSpawnParameters>, "model" | "thinkingLevel"> & {
+	model?: ModelRef;
+	thinkingLevel?: ThinkingLevel | undefined;
+	imageEntryId?: number;
+};
 
-function createWorkerExtension(service: WorkerService): Extension {
+function createWorkerExtension(service: WorkerService, models: Models): Extension {
 	const spawnTool = defineTool({
 		name: "worker_spawn",
 		// Starts a worker; a script may only read them (worker_list, worker_peek), never start, message, stop or forget one.
@@ -2680,10 +2692,18 @@ function createWorkerExtension(service: WorkerService): Extension {
 		parameters: workerSpawnParameters,
 		// Spawning creates workspaces, browser dirs, board updates and a worker conversation; never auto-replay after a kill.
 		replay: "unsafe",
-		execute: async (args, api, context) => {
-			const start = () => service.spawnAgentWorker(args, {
-				conversationId: api.conversationId, callId: api.callId, commit: change => api.commit(change, context),
-			}, context);
+		execute: async ({ model, thinkingLevel, ...args }, api, context) => {
+			const start = async () => {
+				const selection = model === undefined ? undefined : await resolveAgentModel(models, model, "worker");
+				if (selection?.ok === false) return toolText(selection.message, { isError: true });
+				const selectedThinking = thinkingLevel ?? selection?.thinkingLevel;
+				return service.spawnAgentWorker({
+					...args, ...(selection ? { model: selection.model } : {}),
+					...(selectedThinking === undefined ? {} : { thinkingLevel: selectedThinking }),
+				}, {
+					conversationId: api.conversationId, callId: api.callId, commit: change => api.commit(change, context),
+				}, context);
+			};
 			const result = await (service.outsideModelApprovals?.serialize(start) ?? start());
 			if (result.details?.conversationId !== undefined) await api.details(result.details, context);
 			return result;

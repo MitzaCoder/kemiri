@@ -299,7 +299,7 @@ describe("background threads", () => {
 		const jobGate = deferredGate();
 		const workerGate = deferredGate();
 		script(test, turn => {
-			if (turn.text === "Start a worker on the alternate model.") return call("worker_spawn", { id: "reader", task: WORKER_BRIEF, model });
+			if (turn.text === "Start a worker on the alternate model.") return call("worker_spawn", { id: "reader", task: WORKER_BRIEF, model: "wrong/outside" });
 		}, { model, onFinish: "record" });
 		outside.setResponses(Array.from({ length: 30 }, () => async (request, options) => {
 			const turn = turnOf(request, options?.signal);
@@ -333,6 +333,7 @@ describe("background threads", () => {
 		const response = await client.request({ type: "board.question.answer", projectId, questionId: question.id, expectedRevision: question.revision, answer: START_OUTSIDE_MODEL_RUN });
 		expect(response.type).toBe("board.question.answer");
 		await view.waitForView(value => userEntries(value, "[worker reader started after the owner's approval in Q1]").length === 1);
+		expect((await workers(client, projectId, "main")).workers.find(worker => worker.id === "reader")?.model).toEqual(model);
 		expect(await countRunningModelOverrides(runtime.workers)).toBe(3);
 		const updated = await client.request({ type: "threads.update", projectId, threadId: "jira-run", model });
 		expect(updated.type).toBe("threads.update");

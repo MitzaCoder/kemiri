@@ -2120,8 +2120,8 @@ These are heuristic context costs, not provider billing/tokenizer measurements.
   directly: starting, messaging, stopping or forgetting a worker, and saving, deleting or running a schedule, stay
   model-only; reading them (`worker_list`, `worker_peek`, `schedule_list`), and all of memory (`memory_*`), are open
   to scripts. A script can never start another script (pi-durable's own `codemode` tool is `callers: ["model"]`).
-  `models.*` (the model catalog, classifiers, image generation) is off, since it is not part of this harness's tool
-  surface.
+  Pi-durable's `models.*` APIs (catalog, classifiers, image generation) are off. Kemiri's read-only `model_list`
+  tool is callable from scripts and exposes ready model names and IDs, not model execution.
 - The coordinator's tool-call cap (`tool-caps.ts`) wraps `codemode` like `bash`/`powershell`, so a whole script is
   capped the same way a long `bash` call is; a nested `bash` call a script makes is capped too, for free, since the
   cap wraps the tool by name in the registry and a nested call resolves the same wrapped tool a model call would.
@@ -2855,6 +2855,22 @@ Status: backend, protocol, client and web UI done (milestone 2).
 - Model: the one named in `worker_spawn` or on the schedule, else the first available entry in the project's
   ordered `workerModels`. A composer pick changes the first entry, not a separate override. With no available
   model, the tool explains what to set. There are no built-in worker defaults.
+- **Agent-named models (T641).** `worker_spawn`, `thread_start`, `coordinator_start` and `schedule_save` take a
+  model name, a `provider/modelId` string, or the existing object with `modelId` and optional `provider`.
+  They share one resolver against the backend's chat catalog. An exact qualified ID wins. Otherwise it compares
+  the complete words of IDs and display names without regard to case, separators or word order. It uses a matching
+  provider ID or display label to disambiguate. A wrong provider can be corrected only if the name has a single
+  match. Dotted versions stay intact. Partial names and misspellings get suggestions rather than a guessed model.
+  Equally good matches return exact IDs and names, never a choice based on catalog order or which account is signed in.
+- `model_list` filters ready models by name, ID, provider and use, returning a page of exact IDs and display names.
+  It is an on-demand, read-only tool, not a catalog in every prompt. The resolver checks the credential separately
+  from the name match and blocks worker-only models for jobs, coordinators and thread schedules. Actual provider
+  requests still validate the credential. Antigravity's legacy `-high` alias still means high thinking on its base
+  model, unless the call names a thinking level separately.
+- Tool results show the chosen model ID. Schedules and outside-model approvals save the canonical ref and never
+  reinterpret a loose name later. They recheck the named model and provider credential when the run starts. App
+  settings, including memory jobs, and stored model refs still use exact IDs. Leaving the tool's model unset leaves
+  the existing project defaults and off-list rules in charge.
 - Thinking level: the named level wins, else the level stored for that model in `workerModels`; a null or absent
   level uses the model's default. The coordinator prompts say to plan with the model the owner named and build with
   the project's worker model. The `worker_spawn` and `thread_start` tool schemas say to leave model and thinking

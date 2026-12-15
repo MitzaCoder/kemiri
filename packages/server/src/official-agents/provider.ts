@@ -51,9 +51,10 @@ function acpUsage(usage: unknown, separateThoughtTokens = false): OfficialAgentU
 
 const providerMetadata = new WeakMap<Provider, () => Promise<NonNullable<ProviderInfo["officialAgent"]>>>();
 export function describeOfficialAgent(provider: Provider) { return providerMetadata.get(provider)?.(); }
+export function isOfficialAgentProvider(provider: Provider): boolean { return providerMetadata.has(provider); }
 export function isWorkerOnlyModel(models: Models, ref: { provider: string; modelId: string }): boolean {
 	const provider = models.getProvider(ref.provider);
-	return (provider !== undefined && providerMetadata.has(provider)) || models.getModel(ref.provider, ref.modelId)?.api === OFFICIAL_AGENT_API;
+	return (provider !== undefined && isOfficialAgentProvider(provider)) || models.getModel(ref.provider, ref.modelId)?.api === OFFICIAL_AGENT_API;
 }
 
 function failure(definition: OfficialAgentDefinition, error: unknown): string {

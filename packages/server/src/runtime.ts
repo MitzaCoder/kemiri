@@ -107,6 +107,7 @@ import { MemoryStore, type MemoryCommit } from "./memory.ts";
 import { MemoryService } from "./memory-tools.ts";
 import { isWorkerOnlyModel, type OfficialAgentSessions } from "./official-agents/provider.ts";
 import { describeModels, findModel, type ModelCatalog } from "./models.ts";
+import { createModelListExtension } from "./model-selection.ts";
 import {
 	coordinatorFailedNotification,
 	type Notifier,
@@ -1859,6 +1860,7 @@ export class ProjectManager {
   await projectStorage.restoreForgottenWorkers(this.store.sessionPath(project.id)).catch(error => this.#log(`project ${project.id}: workspace history recovery: ${errorMessage(error)}`));
   workers.onWorkspaceReleased = () => { void projectStorage.sweep(); };
 		const schedules = new SchedulesService({
+			models: this.models,
 			project: () => entry.project,
 			store: this.#schedules,
 			workers,
@@ -1878,6 +1880,7 @@ export class ProjectManager {
 		registry.install(board.extension);
   registry.install(defineExtension({ name: "attention-later-guidance", sections: [section("attention-later", () => LATER_INSTRUCTION)] }));
 		registry.install(workers.extension);
+		registry.install(createModelListExtension(this.models));
 		registry.install(schedules.extension);
 		registry.install(threads.startExtension);
 		registry.install(threads.extension);

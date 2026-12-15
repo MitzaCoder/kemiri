@@ -31,6 +31,7 @@ import { stateKind } from "./state-identity.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
+import { agentModelNameSchema, MODEL_NAME_DESCRIPTION, modelRefText, modelSignInProblem, resolveAgentModel } from "./model-selection.ts";
 import {
 	type Conversation,
 	type ConversationId,
@@ -590,7 +591,7 @@ export class ThreadService {
 
 	/** Coordinator job tools and their durable start tasks; jobs remove this extension. */
 	get startExtension(): Extension {
-		this.#startExtension ??= createThreadStartExtension(this);
+		this.#startExtension ??= createThreadStartExtension(this, this.#options.models);
 		return this.#startExtension;
 	}
 
@@ -1322,7 +1323,12 @@ export class ThreadService {
 		}
 		if (isWorkerOnlyModel(this.#options.models, model)) return { ok: false, message: "Official-agent models run only in worker conversations, not coordinator threads." };
 		if (this.#options.models.getModel(model.provider, model.modelId) === undefined) {
-			return { ok: false, message: `Unknown model ${model.provider}/${model.modelId}.` };
+			return { ok: false, message: `Model no longer available: ${modelRefText(model)}.` };
+		}
+		// An agent tool checked the credential on ingress. A scheduled or approved start may happen much later.
+		if (input.model !== null && !approvalContext && (input.scheduleId !== null || agentStartedJob)) {
+			const problem = await modelSignInProblem(this.#options.models, model);
+			if (problem) return { ok: false, message: problem };
 		}
 		const threadModel = model;
 		const id = input.id ?? this.#freeId(state, input.title);
@@ -1347,9 +1353,9 @@ export class ThreadService {
 
 		if (approvalContext && agentStartedJob && input.model !== null) {
 			const question = await this.#options.workers.outsideModelApprovals?.requestIfAtLimit(threadModel, input.key, {
-				kind: "job", args: { ...input, id }, threadId: parentThreadId, conversationId: parentId,
+				kind: "job", args: { ...input, id, model: threadModel }, threadId: parentThreadId, conversationId: parentId,
 			}, commit, approvalContext);
-			if (question) return { ok: false, message: question.message, approvalQuestionId: question.id };
+			if (question) return { ok: false, message: `Model: ${modelRefText(threadModel)}. ${question.message}`, approvalQuestionId: question.id };
 		}
 
 		let place: { checkout: string; kind: "jj" | "directory" };
@@ -2108,11 +2114,6 @@ export class ThreadService {
 
 // --- the tools ---------------------------------------------------------------------------------------------------
 
-const modelRefSchema = Type.Object({
-	provider: Type.String({ minLength: 1, description: 'For example "anthropic".' }),
-	modelId: Type.String({ minLength: 1 }),
-});
-
 const thinkingLevelSchema = Type.Union(THINKING_LEVELS.map((level) => Type.Literal(level)));
 
 function describeRecordLine(summary: ThreadSummary): string {
@@ -2132,7 +2133,7 @@ function describeRecordLine(summary: ThreadSummary): string {
 	return parts.join("\n");
 }
 
-function createThreadStartExtension(service: ThreadService): Extension {
+function createThreadStartExtension(service: ThreadService, models: Models): Extension {
 	const onlyMain = (tool: string): string =>
 		`${tool} is main's: only the thread the user talks to starts, stops and archives background threads. A background thread cannot start threads (one level only); use workers, or ask main with thread_send.`;
 
@@ -2140,12 +2141,15 @@ function createThreadStartExtension(service: ThreadService): Extension {
 		name: "coordinator_start", callers: ["model"], replay: "unsafe",
 		description: "Create an idle coordinator for a lasting area when the owner asks. Only General can do this.",
 		parameters: Type.Object({ title: Type.String({ minLength: 1, maxLength: 120 }), area: Type.String({ minLength: 1, maxLength: 2000 }),
-			paths: Type.Optional(Type.Array(Type.String())), model: Type.Optional(modelRefSchema), thinkingLevel: Type.Optional(thinkingLevelSchema) }),
-		execute: async (args, api, context) => {
+			paths: Type.Optional(Type.Array(Type.String())), model: Type.Optional(agentModelNameSchema), thinkingLevel: Type.Optional(thinkingLevelSchema) }),
+		execute: async ({ model, ...args }, api, context) => {
 			if (!service.coordinators.isMain(api.conversationId)) return toolText(onlyMain("coordinator_start"), { isError: true });
 			try {
-				const thread = await service.create(args, `tool:${api.callId}`, change => api.commit(change, context));
-				return toolText(`Coordinator ${thread.title} (${thread.id}) is ready. It waits for a message or a task.`, { details: { threadId: thread.id, conversationId: thread.conversationId } });
+				const selection = model === undefined ? undefined : await resolveAgentModel(models, model, "thread");
+				if (selection?.ok === false) return toolText(selection.message, { isError: true });
+				const thread = await service.create({ ...args, ...(selection ? { model: selection.model } : {}) }, `tool:${api.callId}`, change => api.commit(change, context));
+				const modelLabel = thread.model ? ` on ${modelRefText(thread.model)}` : "";
+				return toolText(`Coordinator ${thread.title} (${thread.id}) is ready${modelLabel}. It waits for a message or a task.`, { details: { threadId: thread.id, conversationId: thread.conversationId } });
 			} catch (error) { return toolText(errorMessage(error), { isError: true }); }
 		},
 	});
@@ -2163,8 +2167,8 @@ function createThreadStartExtension(service: ThreadService): Extension {
 				description: "The complete brief: goal, scope, constraints, how to verify, what the summary must say. The thread never sees this conversation.",
 			}),
 			model: Type.Optional({
-				...modelRefSchema,
-				description: `Leave out to use the project's first available worker model that can run background threads. ${DELEGATED_MODEL_OVERRIDE_DESCRIPTION}`,
+				...agentModelNameSchema,
+				description: `${MODEL_NAME_DESCRIPTION} Leave out to use the project's first available worker model for threads. ${DELEGATED_MODEL_OVERRIDE_DESCRIPTION}`,
 			}),
 			thinkingLevel: Type.Optional({ ...thinkingLevelSchema, description: DELEGATED_THINKING_DESCRIPTION }),
 			onFinish: Type.Optional(
@@ -2182,11 +2186,13 @@ function createThreadStartExtension(service: ThreadService): Extension {
 		execute: async (args, api, context) => {
 			const parent = service.coordinators.placeOf(api.conversationId);
 			if (parent?.kind !== "coordinator") return toolText("Only coordinators can start background jobs; jobs cannot start jobs.", { isError: true });
+			const selection = args.model === undefined ? undefined : await resolveAgentModel(models, args.model, "thread");
+			if (selection?.ok === false) return toolText(selection.message, { isError: true });
 			const started = await service.serializeAgentStart(() => service.start(
 				{
 					title: args.title,
 					brief: args.brief,
-					model: args.model ?? null,
+					model: selection?.model ?? null,
 					thinkingLevel: args.thinkingLevel ?? null,
 					onFinish: args.onFinish ?? "review",
 					startedBy: "main",
@@ -2204,7 +2210,7 @@ function createThreadStartExtension(service: ThreadService): Extension {
 			const details = { threadId: record.id, conversationId: record.conversationId };
 			await api.details(details, context);
 			const modelNotice = args.model === undefined ? "" : await service.modelOverrideNotice(record.model, context);
-			if (started.existed) return toolText(`Background thread "${record.id}" is already started (${record.status}).${modelNotice}`, { details });
+			if (started.existed) return toolText(`Background thread "${record.id}" is already started on ${modelRefText(record.model)} (${record.status}).${modelNotice}`, { details });
 			return toolText(
 				`Started background thread "${record.id}" on ${record.model.provider}/${record.model.modelId}, working in ${record.checkout}.${modelNotice} ` +
 					`It works on its own: its summary arrives as "[thread ${record.id} finished]" (or "[thread ${record.id} failed: ...]"). ` +
