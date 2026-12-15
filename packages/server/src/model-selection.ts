@@ -2,6 +2,7 @@ import type { Models } from "@earendil-works/pi-ai";
 import { defineExtension, defineTool, type Extension } from "@earendil-works/pi-durable";
 import type { ModelRef } from "@kemiri/protocol";
 import { Type, type Static } from "typebox";
+import { modelDisplayName } from "./models.ts";
 import { ANTIGRAVITY_PROVIDER } from "./official-agents/antigravity.ts";
 import { OFFICIAL_AGENT_API } from "./official-agents/definition.ts";
 import { isOfficialAgentProvider } from "./official-agents/provider.ts";
@@ -36,7 +37,8 @@ function catalogModels(models: Models): CatalogModel[] {
 		for (const model of provider.getModels()) {
 			const ref = { provider: provider.id, modelId: model.id };
 			catalog.set(modelRefText(ref), {
-				ref, name: model.name, providerName: provider.name, workerOnly: isOfficialAgentProvider(provider) || model.api === OFFICIAL_AGENT_API,
+				ref, name: modelDisplayName(provider.id, model), providerName: provider.name,
+				workerOnly: isOfficialAgentProvider(provider) || model.api === OFFICIAL_AGENT_API,
 			});
 		}
 	}

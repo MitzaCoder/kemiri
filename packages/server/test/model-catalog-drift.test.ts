@@ -1,7 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
+import { createModels } from "@earendil-works/pi-ai";
 import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
 import { compareModelCatalogs, OPENCODE_GO_CATALOG_URL, type ModelCatalogDriftOptions } from "../src/model-catalog-drift.ts";
 import { modelDisplayName } from "../src/models.ts";
+import { resolveAgentModel } from "../src/model-selection.ts";
 import { createSetup, TestClient, type TestSetup } from "./support.ts";
 
 const DEEPSEEK_ID = "deepseek-v4.1-flash";
@@ -65,6 +67,19 @@ test("models.list corrects only the bundled name and never masks a newer pi-ai n
 	expect(modelDisplayName("other-provider", { id: DEEPSEEK_ID, name: BUNDLED_NAME })).toBe(BUNDLED_NAME);
 	expect(modelDisplayName(provider.id, { id: DEEPSEEK_ID, name: DISPLAY_NAME })).toBe(DISPLAY_NAME);
 	expect(modelDisplayName(provider.id, { id: DEEPSEEK_ID, name: NEWER_NAME })).toBe(NEWER_NAME);
+});
+
+test("agents can select the same DeepSeek name shown in the picker", async () => {
+	const models = createModels();
+	const provider = { ...opencodeGoProvider(), auth: { apiKey: { name: "Fixture key", resolve: async () => ({ auth: {} }) } } };
+	const model = { provider: provider.id, modelId: DEEPSEEK_ID };
+	models.setProvider(provider);
+	expect(await resolveAgentModel(models, DISPLAY_NAME, "worker")).toEqual({ ok: true, model });
+	const oldName = await resolveAgentModel(models, BUNDLED_NAME, "worker");
+	if (oldName.ok) throw new Error("The replaced display name must not select a model");
+	expect(oldName.message).toContain(`${provider.id}/${DEEPSEEK_ID} — ${DISPLAY_NAME}`);
+	models.setProvider({ ...provider, getModels: () => provider.getModels().map(row => row.id === DEEPSEEK_ID ? { ...row, name: NEWER_NAME } : row) });
+	expect(await resolveAgentModel(models, NEWER_NAME, "worker")).toEqual({ ok: true, model });
 });
 
 test("catalog comparison reports renamed, added and dropped chat IDs in stable order", () => {
