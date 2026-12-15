@@ -174,7 +174,7 @@ fun transcript(entries: List<EntryRecord>, liveValue: JsonElement?, keepWarm: Li
                 "toolCall" -> tool(b,"$key-$index")
                 // Only the live message's last block is still being written; thinking before its text is done (web `buildTranscript`).
                 "thinking" -> if(b["redacted"] != JsonPrimitive(true)) parts += ChatPart("$key-$index","thinking",b.s("thinking"),status = if(active && index == blocks.lastIndex) "running" else "done")
-                "text" -> parts += ChatPart("$key-$index","text",b.s("text"),timestamp = (message["timestamp"] as? JsonPrimitive)?.longOrNull)
+                "text" -> parts += ChatPart("$key-$index","text",b.s("text"),status = if(active) "running" else "",timestamp = (message["timestamp"] as? JsonPrimitive)?.longOrNull)
             }
         }
         when(message.s("stopReason")) {

@@ -15,6 +15,22 @@ class CodeWrapTest {
         assertFalse(effectiveWrap("junk", false))
     }
 
+    @Test fun shortMarkdownBlocksWrapUntilTheReaderChoosesOtherwise() {
+        assertTrue(markdownCodeWrapDefault("one\n"))
+        assertTrue(markdownCodeWrapDefault("one\n\nthree\n"))
+        assertFalse(markdownCodeWrapDefault("one\ntwo\nthree\nfour\n"))
+        assertFalse(effectiveWrap(CODE_SCROLL, markdownCodeWrapDefault("short\n")))
+        assertTrue(effectiveWrap(CODE_WRAP, markdownCodeWrapDefault("one\ntwo\nthree\nfour\n")))
+    }
+
+    @Test fun foldOnlyAfterStreamingAndAboveSixWrappedRows() {
+        assertFalse(markdownCodeCanFold(wrapped = true, streaming = false, renderedRows = 6))
+        assertTrue(markdownCodeCanFold(wrapped = true, streaming = false, renderedRows = 7))
+        assertFalse(markdownCodeCanFold(wrapped = true, streaming = true, renderedRows = 7))
+        assertFalse(markdownCodeCanFold(wrapped = false, streaming = false, renderedRows = 7))
+        assertEquals(4, MARKDOWN_CODE_PREVIEW_ROWS)
+    }
+
     @Test fun toggleFlipsWhatTheBlockDoesNow() {
         var chosen: String? = null
         CodeWrapChoice(null) { chosen = it }.toggle(defaultWrap = true)

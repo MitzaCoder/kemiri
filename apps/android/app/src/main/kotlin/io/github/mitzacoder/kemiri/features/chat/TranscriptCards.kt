@@ -190,7 +190,7 @@ private const val ORB_MIN_WIDTH_DP = 640
                 alignment = Alignment.End,
             )
             first.kind == "user" -> UserMessage(first, scope.context, scope.artifacts)
-            else -> TaskMentions(streaming,source = first.text) { RichMarkdown(first.text,Modifier.fillMaxWidth()) }
+            else -> RichMarkdown(first.text, Modifier.fillMaxWidth(), streaming = streaming || first.status == "running")
         }
         if (first.kind == "text") first.sourceEntryId?.let { scope.savedReplies[it] }?.let { answerId ->
             scope.context?.let { context ->

@@ -5,7 +5,7 @@ import androidx.compose.runtime.compositionLocalOf
 /**
  * Whether code in the chat wraps or scrolls sideways, as on the web (`lib/code-wrap.ts`): one choice for every block on
  * this device, "wrap" or "scroll", null until the reader chose. Until then a block follows its own default (a bash
- * command wraps, other code scrolls).
+ * command or a short Markdown block wraps, other code scrolls).
  */
 internal const val CODE_WRAP = "wrap"
 internal const val CODE_SCROLL = "scroll"
@@ -23,6 +23,17 @@ class CodeWrapChoice(val stored: String?, val choose: (String) -> Unit) {
 }
 
 val LocalCodeWrap = compositionLocalOf { CodeWrapChoice(null) {} }
+
+/** CommonMark adds a terminal newline to a nonempty block; it does not count as another source line. */
+internal fun markdownCodeWrapDefault(code: String): Boolean = code.removeSuffix("\n").count { it == '\n' } < 3
+
+internal const val MARKDOWN_CODE_PREVIEW_ROWS = 4
+internal const val MARKDOWN_CODE_UNFOLDED_ROWS = 6
+internal fun markdownCodeCanFold(wrapped: Boolean, streaming: Boolean, renderedRows: Int): Boolean =
+    wrapped && !streaming && renderedRows > MARKDOWN_CODE_UNFOLDED_ROWS
+
+/** Let an in-place disclosure grow down without the transcript's automatic follow pulling it up. */
+internal val LocalKeepTranscriptPosition = compositionLocalOf<() -> Unit> { {} }
 
 /** The edges of a sideways scroller that have more behind them; `slack` forgives rounding. */
 internal data class ScrollFade(val start: Boolean, val end: Boolean)

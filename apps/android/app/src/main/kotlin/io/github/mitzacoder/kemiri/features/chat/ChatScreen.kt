@@ -286,6 +286,16 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val viewportAnchor = remember(list) { TranscriptViewportAnchor() }
     val scroll = chat.scroll
     var follow by scroll::following
+    var disclosureTopInset by remember(list) { mutableIntStateOf(0) }
+    LaunchedEffect(follow) { if (follow) disclosureTopInset = 0 }
+    val keepDisclosurePosition: () -> Unit = {
+        // If the whole transcript fitted, Bottom arrangement had blank space above it. Keep that space when a
+        // disclosure makes it scrollable, otherwise LazyColumn would move the first item up to fill the gap.
+        list.layoutInfo.visibleItemsInfo.firstOrNull()?.takeIf { it.index == 0 && it.offset > 0 }?.let {
+            disclosureTopInset += it.offset
+        }
+        follow = false
+    }
     // A link to a spot (`#entry-N`, a thread's newest card) scrolls there once and flashes the row.
     val transcriptHighlight = context.highlight.takeUnless { it is ChatHighlight.Question }
     var highlightDone by remember(watch, transcriptHighlight) { mutableStateOf(false) }
@@ -401,7 +411,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         val onQuote = receiveQuote.takeIf { context.route.workerId == null }
         // Only the transcript owns the overlay: banners, question pin and composer stay outside it.
         Box(Modifier.weight(1f).fillMaxWidth()) {
-        CompositionLocalProvider(LocalQuoteHandler provides onQuote) {
+        CompositionLocalProvider(LocalQuoteHandler provides onQuote, LocalKeepTranscriptPosition provides keepDisclosurePosition) {
         if(rows.isEmpty() && state.status == WatchStatus.Live && !state.canLoadEarlier && context.route.workerId == null) {
             if (code != null) Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                 Text("No messages yet", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodyMedium)
@@ -423,7 +433,8 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
             }.nestedScroll(transcriptScroll),
             state = list,
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp,
+                top = 16.dp + with(LocalDensity.current) { (if (follow) 0 else disclosureTopInset).toDp() }),
             verticalArrangement = if (rows.isEmpty()) Arrangement.Top else Arrangement.Bottom,
         ) {
             // Stable row keys retain the visible row and its offset when older history is prepended.
@@ -452,7 +463,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         }
         }
         androidx.compose.animation.AnimatedVisibility(
-            visible = !follow && rows.isNotEmpty(),
+            visible = !follow && rows.isNotEmpty() && list.canScrollForward,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
             enter = if(reducedMotion) EnterTransition.None else fadeIn(tween(140)) + scaleIn(tween(140),initialScale = .85f),
             exit = if(reducedMotion) ExitTransition.None else fadeOut(tween(120)) + scaleOut(tween(120),targetScale = .85f),

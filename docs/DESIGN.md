@@ -8518,6 +8518,14 @@ in that conversation. This is a display rule, not the outside-model approval cou
   entries together when they fit. Inline code of at least 40 characters has its own Copy button. Selections copied
   within code use the DOM range's source text if browser row serialization would change it.
   Markdown tables, tool output and write/read bodies keep their own behaviour.
+  On Android (T639), Markdown blocks of up to three source lines instead wrap by default, including fences in
+  lists and quotes. The saved Wrap choice still wins. A complete wrapped block over six display rows shows four
+  rows and a **Show all · N characters** control. Streaming replies do not fold, and opening a folded block
+  grows it in place without following the transcript tail. Tool literals keep their previous display.
+  Wrapped Markdown blocks, inline code and links prefer breaks after `, / ? & = : ; _` or before a dot. In a block,
+  separators take priority over dots so a comma-separated host can stay intact. Android measures with invisible
+  hints, then lays out the original text at the resulting offsets. Selection and clipboard text contain no added
+  characters. Inline code of 40 characters or more gets a Copy button, and long links keep their full labels.
 - Every backend shows its release where it is listed and in the chat's header
   line: the short commit, the commit's description and when it was deployed
   ("Checkout" when the server runs from a checkout). A deploy that failed,

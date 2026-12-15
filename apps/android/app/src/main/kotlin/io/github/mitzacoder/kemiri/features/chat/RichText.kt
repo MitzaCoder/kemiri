@@ -2,9 +2,11 @@ package io.github.mitzacoder.kemiri.features.chat
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -12,6 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import io.github.mitzacoder.kemiri.ui.components.JarvisIconButton
 import io.github.mitzacoder.kemiri.ui.components.Lucide
+import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
@@ -110,32 +113,32 @@ internal fun inline(node: Node, linkers: List<TextLinker> = emptyList(), userMes
 
 private val LocalCompactMarkdown = compositionLocalOf { false }
 
-@Composable fun RichMarkdown(source: String, modifier: Modifier = Modifier, userMessage: Boolean = false, compact: Boolean = false) {
-    QuotableSelection(modifier) { MarkdownContent(source, userMessage = userMessage, compact = compact) }
+@Composable fun RichMarkdown(source: String, modifier: Modifier = Modifier, userMessage: Boolean = false, compact: Boolean = false, streaming: Boolean = false) {
+    QuotableSelection(modifier) { MarkdownContent(source, userMessage = userMessage, compact = compact, streaming = streaming) }
 }
 
 /** Markdown inside a caller-owned selection region, so selection can span several pieces of a report. */
-@Composable internal fun MarkdownContent(source: String, inlineOnly: Boolean = false, userMessage: Boolean = false, compact: Boolean = false) {
+@Composable internal fun MarkdownContent(source: String, inlineOnly: Boolean = false, userMessage: Boolean = false, compact: Boolean = false, streaming: Boolean = false) {
     val document = remember(source, inlineOnly) { (if (inlineOnly) inlineParser else parser).parse(source) }
-    TaskMentions(source = source, userMessage = userMessage) {
+    TaskMentions(streaming = streaming, source = source, userMessage = userMessage) {
         CompositionLocalProvider(LocalCompactMarkdown provides compact) {
             ProvideTextStyle(if (compact) LocalTextStyle.current.copy(fontSize = 14.sp, lineHeight = 21.sp) else LocalTextStyle.current) {
                 Column(verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
-                    children(document).forEach { MarkdownNode(it, userMessage) }
+                    children(document).forEach { MarkdownNode(it, userMessage, streaming) }
                 }
             }
         }
     }
 }
-@Composable private fun MarkdownNode(node: Node, userMessage: Boolean = false) {
+@Composable private fun MarkdownNode(node: Node, userMessage: Boolean, streaming: Boolean) {
     val linkers = LocalTextLinkers.current
     val compact = LocalCompactMarkdown.current
     val lineHeight = if (compact) 21.sp else 25.sp
     val codeFamily = codeFontFamily
     @Composable fun renderedInline(node: Node) = remember(node, linkers, userMessage, codeFamily) { inline(node, linkers, userMessage, codeFamily) }
     when(node) {
-        is FencedCodeBlock -> CodeBlock(node.literal,node.info)
-        is IndentedCodeBlock -> CodeBlock(node.literal,"")
+        is FencedCodeBlock -> MarkdownCodeBlock(node.literal, node.info, streaming)
+        is IndentedCodeBlock -> MarkdownCodeBlock(node.literal, "", streaming)
         is Heading -> MarkdownText(renderedInline(node),fontSize = (if(compact) 15 else if(userMessage) maxOf(16, 19 - node.level) else 26 - node.level * 2).sp,fontWeight = FontWeight.SemiBold)
         is ThematicBreak -> HorizontalDivider()
         is TableBlock -> MarkdownTable(node) { renderedInline(it) }
@@ -149,14 +152,14 @@ private val LocalCompactMarkdown = compositionLocalOf { false }
         // Markers in the subtle colour, numbers in tabular figures (web `li::marker`).
         is BulletList, is OrderedList -> Column { children(node).forEachIndexed { i,item -> Row {
             androidx.compose.material3.Text(if(node is OrderedList) "${node.startNumber + i}. " else "• ",lineHeight = lineHeight,color = Jarvis.colors.fgSubtle,style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 0.dp)) { children(item).forEach { MarkdownNode(it, userMessage) } }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 0.dp)) { children(item).forEach { MarkdownNode(it, userMessage, streaming) } }
         } } }
         // A gradient bar at the left and muted text (web `.md blockquote`).
         is BlockQuote -> {
             val colors = Jarvis.colors
             CompositionLocalProvider(LocalContentColor provides colors.fgMuted) {
                 Column(Modifier.fillMaxWidth().drawBehind { drawRect(quoteBar(colors.gradStops, size), size = Size(3.dp.toPx(), size.height)) }.padding(start = 16.dp, top = 2.dp, bottom = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) { children(node).forEach { MarkdownNode(it, userMessage) } }
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) { children(node).forEach { MarkdownNode(it, userMessage, streaming) } }
             }
         }
         is HtmlBlock -> androidx.compose.material3.Text(node.literal) // Never execute model-supplied HTML. (Plain `Text` here would be commonmark's node.)
@@ -193,13 +196,20 @@ internal const val CODE_TAG = "md-code"
 ) {
     val (rendered, chips) = taskDetailReferences(text, if (fontSize == TextUnit.Unspecified) LocalTextStyle.current.fontSize else fontSize)
     val codes = remember(rendered) { rendered.getStringAnnotations(CODE_TAG, 0, rendered.length) }
-    if(codes.isEmpty()) {
-        Text(rendered, modifier, fontSize = fontSize, fontWeight = fontWeight, lineHeight = lineHeight, textAlign = textAlign, softWrap = softWrap, inlineContent = chips)
-        return
+    val copyableCodes = remember(rendered, codes) {
+        codes.map { rendered.text.substring(it.start, it.end) }.filter(::hasInlineCodeCopy)
     }
+    val probe = remember(rendered, softWrap) {
+        val ranges = codes.map { it.start until it.end } + rendered.getLinkAnnotations(0, rendered.length).map { it.start until it.end }
+        val hints = if (softWrap) markdownBreakHints(rendered.text, ranges) else emptyList()
+        if (hints.isEmpty()) null else MarkdownBreakProbe(rendered, hints)
+    }
+    val measurer = if (probe != null) rememberTextMeasurer() else null
+    var rowBreaks by remember(rendered, probe) { mutableStateOf(emptyList<Int>()) }
+    val displayed = remember(rendered, rowBreaks) { rendered.withMarkdownRowBreaks(rowBreaks) }
     val colors = Jarvis.colors
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    Text(rendered, modifier.drawBehind {
+    val codeBackgrounds = if (codes.isEmpty()) Modifier else Modifier.drawBehind {
         val result = layout ?: return@drawBehind
         val codeSize = result.layoutInput.style.fontSize.toPx() * 0.85f
         val radius = CornerRadius(codeSize * 0.4f)
@@ -208,7 +218,52 @@ internal const val CODE_TAG = "md-code"
             drawRoundRect(colors.surface, box.topLeft, box.size, radius)
             drawRoundRect(colors.border, box.topLeft, box.size, radius, style = stroke)
         } }
-    }, fontSize = fontSize, fontWeight = fontWeight, lineHeight = lineHeight, textAlign = textAlign, softWrap = softWrap, inlineContent = chips, onTextLayout = { layout = it })
+    }
+    @Composable fun Paragraph(modifier: Modifier) {
+        Text(displayed, modifier.then(codeBackgrounds), fontSize = fontSize, fontWeight = fontWeight, lineHeight = lineHeight,
+            textAlign = textAlign, softWrap = softWrap, inlineContent = chips, onTextLayout = { result ->
+                if (codes.isNotEmpty()) layout = result
+                if (probe != null && measurer != null) {
+                    val input = result.layoutInput
+                    val placeholders = input.placeholders.map {
+                        AnnotatedString.Range(it.item, probe.probeOffset(it.start), probe.probeOffset(it.end))
+                    }
+                    val measured = measurer.measure(probe.text, input.style, placeholders = placeholders,
+                        constraints = input.constraints, density = input.density, layoutDirection = input.layoutDirection,
+                        fontFamilyResolver = input.fontFamilyResolver)
+                    rowBreaks = (1 until measured.lineCount).map { probe.sourceOffset(measured.getLineStart(it)) }.distinct().filter {
+                        it in 1 until rendered.length && rendered[it - 1] != '\n' && input.placeholders.none { chip -> it > chip.start && it < chip.end }
+                    }
+                }
+            })
+    }
+    if (copyableCodes.isEmpty()) Paragraph(modifier)
+    else Column(modifier) {
+        Paragraph(Modifier)
+        DisableSelection {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                copyableCodes.forEachIndexed { index, code ->
+                    InlineCodeCopy(code, if (copyableCodes.size == 1) "Copy" else "Copy value ${index + 1}")
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun InlineCodeCopy(code: String, label: String) {
+    val clipboard = LocalContext.current.getSystemService(android.content.ClipboardManager::class.java)
+    var copied by remember(code) { mutableStateOf(false) }
+    var copyFailed by remember(code) { mutableStateOf(false) }
+    LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(1500); copied = false } }
+    TextButton(onClick = {
+        runCatching { clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Code value", code)) }
+            .onSuccess { copied = true; copyFailed = false }
+            .onFailure { copyFailed = true }
+    }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+        LucideGlyph(if (copied) Lucide.Check else Lucide.Copy, size = 14.dp)
+        Spacer(Modifier.width(6.dp))
+        Text(if (copyFailed) "Retry $label" else if (copied) "Copied" else label, style = MaterialTheme.typography.labelMedium)
+    }
 }
 
 /**
@@ -309,8 +364,9 @@ private fun codeBoxes(layout: TextLayoutResult, start: Int, end: Int, codeSize: 
         }
     }
 }
-@Composable private fun CodeBlock(code: String, language: String) =
-    LiteralCodeBlock(LiteralSection("Code",code,language))
+@Composable private fun MarkdownCodeBlock(code: String, language: String, streaming: Boolean) =
+    CodeBlock(LiteralSection("Code", code, language, wrapByDefault = markdownCodeWrapDefault(code)),
+        markdown = true, canFold = !streaming)
 
 /** The display and explicit copy action share exactly the same literal; never trim tool/file output. */
 internal data class LiteralSection(
@@ -319,13 +375,15 @@ internal data class LiteralSection(
     val language: String = "",
     /** Always wraps, with no toggle (tool output). */
     val wrap: Boolean = false,
-    /** Wraps until the reader chooses otherwise with the Wrap toggle (a bash command). */
+    /** Wraps until the reader chooses otherwise with the Wrap toggle. */
     val wrapByDefault: Boolean = false,
 )
 internal fun literalContentForCopy(content: String): String = content
 internal fun literalCopyLabel(section: LiteralSection): String = "Copy ${section.title.lowercase()}"
 
-@Composable internal fun LiteralCodeBlock(section: LiteralSection, modifier: Modifier = Modifier) {
+@Composable internal fun LiteralCodeBlock(section: LiteralSection, modifier: Modifier = Modifier) = CodeBlock(section, modifier)
+
+@Composable private fun CodeBlock(section: LiteralSection, modifier: Modifier = Modifier, markdown: Boolean = false, canFold: Boolean = false) {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val code = section.content
     val assets = LocalContext.current.applicationContext.assets
@@ -336,7 +394,7 @@ internal fun literalCopyLabel(section: LiteralSection): String = "Copy ${section
     }
     val isDiff = fenceLanguageLabel(section.language) == "diff"
     val choice = LocalCodeWrap.current
-    val togglable = !section.wrap && !isDiff
+    val togglable = !section.wrap && (markdown || !isDiff)
     val wrapped = section.wrap || (togglable && choice.wraps(section.wrapByDefault))
     val clipboard = LocalContext.current.getSystemService(android.content.ClipboardManager::class.java)
     var copied by remember(code) { mutableStateOf(false) }
@@ -354,9 +412,10 @@ internal fun literalCopyLabel(section: LiteralSection): String = "Copy ${section
                 })
             }
             if(copyFailed) Text("Could not copy. Select a smaller range or retry.",style = MaterialTheme.typography.bodySmall,color = MaterialTheme.colorScheme.error)
-            // A diff reads as coloured lines with their numbers; everything else as highlighted text.
-            if(isDiff) DiffLines(code)
-            else if(wrapped) WrappedCode(highlighted)
+            // A sideways diff keeps its dedicated numbered view. Wrapped Markdown reads as literal code.
+            if (wrapped && markdown) WrappedMarkdownCode(highlighted, foldingEnabled = canFold)
+            else if (wrapped) WrappedCode(highlighted)
+            else if (isDiff) DiffLines(code)
             else ScrollingCode(highlighted)
         }
     }
@@ -365,25 +424,79 @@ internal fun literalCopyLabel(section: LiteralSection): String = "Copy ${section
 private val codeStyle: TextStyle
     @Composable get() = TextStyle(fontFamily = codeFontFamily,fontSize = 13.sp,lineHeight = 19.sp).withCodeSize()
 
+private val codeContinuationIndent = 16.sp
+
+private val wrappedCodeStyle: TextStyle
+    @Composable get() = codeStyle.copy(textIndent = TextIndent(restLine = codeContinuationIndent))
+
+@Composable private fun WrappedMarkdownCode(highlighted: AnnotatedString, foldingEnabled: Boolean) {
+    val code = highlighted.text
+    val style = wrappedCodeStyle
+    val measurer = rememberTextMeasurer(cacheSize = 3)
+    val hints = remember(code) { markdownBreakHints(code, listOf(code.indices)) }
+    val primaryHints = remember(code, hints) { markdownCodeBreakHints(code, hints) }
+    val primaryProbe = remember(highlighted, primaryHints) { MarkdownBreakProbe(highlighted, primaryHints) }
+    var expanded by rememberSaveable(code) { mutableStateOf(false) }
+    val keepTranscriptPosition = LocalKeepTranscriptPosition.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val measureConstraints = Constraints(maxWidth = constraints.maxWidth)
+        fun rowStarts(probe: MarkdownBreakProbe): List<Int> {
+            val measured = measurer.measure(probe.text, style, constraints = measureConstraints)
+            return List(measured.lineCount) { probe.sourceOffset(measured.getLineStart(it)) }.distinct()
+        }
+        val text = if (hints.isEmpty()) highlighted else {
+            val primaryRows = rowStarts(primaryProbe)
+            val fallbackHints = remember(code, hints, primaryRows) { markdownCodeBreakHints(code, hints, primaryRows) }
+            val rows = if (fallbackHints == primaryHints) primaryRows else {
+                val fallbackProbe = remember(highlighted, fallbackHints) { MarkdownBreakProbe(highlighted, fallbackHints) }
+                rowStarts(fallbackProbe)
+            }
+            val softBreaks = rows.filter { it in 1 until code.length && code[it - 1] != '\n' }
+            remember(highlighted, softBreaks) {
+                highlighted.withMarkdownRowBreaks(softBreaks) { start ->
+                    ParagraphStyle(textIndent = TextIndent(firstLine = if (start == 0) 0.sp else codeContinuationIndent,
+                        restLine = codeContinuationIndent))
+                }
+            }
+        }
+        // A final newline adds an empty layout row, not another row of code.
+        val canFold = if (!foldingEnabled) false else {
+            val measured = measurer.measure(text, style, maxLines = MARKDOWN_CODE_UNFOLDED_ROWS + 2, constraints = measureConstraints)
+            val terminalRow = measured.getLineStart(measured.lineCount - 1) == code.length
+            markdownCodeCanFold(wrapped = true, streaming = false, renderedRows = measured.lineCount - if (terminalRow) 1 else 0)
+        }
+        Column {
+            WrappedCode(text, maxLines = if (canFold && !expanded) MARKDOWN_CODE_PREVIEW_ROWS else Int.MAX_VALUE)
+            if (canFold) DisableSelection {
+                TextButton(onClick = {
+                    if (!expanded) keepTranscriptPosition()
+                    expanded = !expanded
+                }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+                    Text(if (expanded) "Show less" else "Show all · ${markdownCharacterCount(code.removeSuffix("\n"))} characters",
+                        style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+
 /**
  * Wrapped code: a hanging indent, and a small muted arrow in the indent of every row that continues a line, so a soft
  * wrap reads differently from a real newline. The arrow is drawn, not text: selecting and copying give the original.
  */
-@Composable private fun WrappedCode(highlighted: AnnotatedString) {
-    val indent = 16.sp
-    val text = remember(highlighted) { buildAnnotatedString { withStyle(ParagraphStyle(textIndent = TextIndent(firstLine = 0.sp,restLine = indent))) { append(highlighted) } } }
+@Composable private fun WrappedCode(text: AnnotatedString, maxLines: Int = Int.MAX_VALUE) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val tint = Jarvis.colors.fgSubtle
     SelectionContainer {
-        Text(text,style = codeStyle,softWrap = true,onTextLayout = { layout = it },
+        Text(text,style = wrappedCodeStyle,softWrap = true,maxLines = maxLines,onTextLayout = { layout = it },
             modifier = Modifier.fillMaxWidth().drawBehind {
                 val result = layout ?: return@drawBehind
                 val starts = List(result.lineCount) { result.getLineStart(it) }
                 val stroke = Stroke(width = 1.5.dp.toPx(),cap = androidx.compose.ui.graphics.StrokeCap.Round,join = androidx.compose.ui.graphics.StrokeJoin.Round)
-                for(line in softWrappedLines(highlighted.text,starts)) {
+                for(line in softWrappedLines(text.text,starts)) {
                     // Corner-down-right: down from the end of the row above, then right with a head.
                     val top = result.getLineTop(line); val bottom = result.getLineBottom(line)
-                    val x = 2.dp.toPx(); val middle = (top + bottom) / 2; val head = 3.dp.toPx(); val reach = indent.toPx() - 4.dp.toPx()
+                    val x = 2.dp.toPx(); val middle = (top + bottom) / 2; val head = 3.dp.toPx(); val reach = codeContinuationIndent.toPx() - 4.dp.toPx()
                     val path = androidx.compose.ui.graphics.Path().apply {
                         moveTo(x,top); lineTo(x,middle); lineTo(x + reach,middle)
                         moveTo(x + reach - head,middle - head); lineTo(x + reach,middle); lineTo(x + reach - head,middle + head)
