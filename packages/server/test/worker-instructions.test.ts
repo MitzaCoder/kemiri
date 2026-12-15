@@ -1,7 +1,7 @@
 /** The worker prompt rule against chained `cat`/`grep` false failures (`workers.ts`'s `workerInstructions`). */
 import { describe, expect, it } from "bun:test";
 import type { Project } from "../src/projects.ts";
-import { coordinatorSection, threadCoordinatorSection, workerInstructions } from "../src/workers.ts";
+import { COMMAND_CARE_RULE, coordinatorSection, threadCoordinatorSection, workerInstructions } from "../src/workers.ts";
 
 function project(): Project {
 	return {
@@ -138,6 +138,21 @@ describe("workerInstructions", () => {
 			expect(text).toContain("Rewrite only stale sections; file missing detail using the routes above, not in another chat reply.");
 			expect(text).toContain("pass the eventSeq show_task gave you as coveredEventSeq, so anything that happened since stays marked");
 		}
+	});
+
+	it("gives every coordinator and worker the short command care rule", () => {
+		const worker = workerInstructions({ id: "a", title: "t", project: project(), cwd: "/repo", isolation: "shared", taskId: "T1", taskLive: true });
+		const official = workerInstructions({ id: "a", title: "t", project: project(), cwd: "/repo", isolation: "shared", taskId: "T1", taskLive: true, officialAgent: true });
+		const prompts = [coordinatorSection(project()), threadCoordinatorSection(project()), worker, official];
+		for (const text of prompts) {
+			expect(text).toContain(COMMAND_CARE_RULE);
+			expect(text).toContain("Do not cut command output with `head`, because Kemiri already keeps the end of the output and saves the full log.");
+			expect(text).toContain("When a command is meant to be narrow, confirm that it really is narrow if that is cheap.");
+			expect(text).toContain("If a command slowed the machine or left processes behind, say so in your report.");
+		}
+		// Keeping the prompt cost small: one compact paragraph, not repeated elsewhere.
+		expect(COMMAND_CARE_RULE.split(". ").length).toBe(3);
+		for (const text of prompts) expect(text.split(COMMAND_CARE_RULE)).toHaveLength(2);
 	});
 
 	it("tells a worker to use read instead of cat chains, and how grep/rg exit", () => {

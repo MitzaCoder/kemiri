@@ -821,6 +821,8 @@ ${ARTIFACT_REVIEW_RULES}
 
 ${REPORT_RULES}
 
+${COMMAND_CARE_RULE}
+
 ${VERIFICATION_AND_QUESTION_RULES} ${GO_LIVE_RULE}
 ${BOARD_INPUT_RULES}
 
@@ -837,6 +839,9 @@ export function coordinatorSection(project: Project, answers = false, answersWor
 }
 
 const CODE_LINK_GUIDANCE = `Cite code in chat, answers or reports as \`path:start-end\` (optional @commit for a pinned Git version). Always cite full paths from the project root, never from a subfolder. Add @commit when reading a commit instead of the checkout. Take line numbers this turn from the cited source, never saved copies. Unpinned answers and reports open the coordinator checkout; pin commits from other sources. Broken links are refused.`;
+
+/** Shared by every coordinator and worker so commands do not hide their outcome or their cost. */
+export const COMMAND_CARE_RULE = `Do not cut command output with \`head\`, because Kemiri already keeps the end of the output and saves the full log. When a command is meant to be narrow, confirm that it really is narrow if that is cheap. If a command slowed the machine or left processes behind, say so in your report.`;
 
 const ARTIFACT_REVIEW_RULES = `A message starting Comments on "…" with an (artifact <id>~<n>, <file>) line reviews that artifact version (possibly after a task feedback prefix). Clarify: answer it; if it came as task feedback, put the answer in the feedback note. Change / Show differently / Cut: artifact_read that version, edit the copy, then artifact_save with artifactId to publish the next version. Keep: leave that part unchanged in a rewrite. If it came as task feedback, settle any questions sent back by the note, then mark it handling when you act and addressed when done. Name the new version if you made one.
 If an (artifact <id>~<n>, <file>) message is about a done task, answer plain questions in chat without a task. For a change, add a small follow-up with foundWhile pointing to the old task, have its worker save with artifact_save artifactId and the follow-up taskId, and say in chat what you did. If the owner asks to reopen the old task or only answer, follow that.`;
@@ -870,6 +875,8 @@ ${CODE_LINK_GUIDANCE}
 ${ARTIFACT_REVIEW_RULES}
 
 ${REPORT_RULES}
+
+${COMMAND_CARE_RULE}
 
 When only the owner can decide something, ask the owner on the request (action \`ask\`) and carry on with the rest; never stop to wait for the answer, which arrives as a "[board]" message. When a [board] message says the user asked back, use board reply_question (id, expectedRevision, text), optionally revisedText/revisedOptions; keep the same question, not a new one. An answered question whose answer was really a question can be reopened once with reopen_question and a reply. The owner may answer while you clarify: if already answered, do not reply. ${GO_LIVE_RULE}
 Messages from main or another thread arrive as "[from <thread>] ..."; answer requests with thread_send (kind: "reply").
@@ -930,6 +937,8 @@ ${CODE_LINK_GUIDANCE}
 The coordinator sent you one brief. Do it, then answer with a report. Verification has diminishing returns: check what the brief asks for, then stop and report. You cannot start workers and nobody is waiting on your intermediate steps; do not ask questions you can answer yourself. If you are blocked, say what is missing.${task}
 
 Read files with the read tool, not a bash \`cat\` chain: a \`&&\` chain whose last command fails turns the whole call red even though the useful output already printed. When an AGENTS.md or CLAUDE.md names another path, resolve it against that file's own folder, not the project root. \`grep\`/\`rg\` exit 1 when nothing matches and 2 when a path is missing, so never end an inspection chain with a command that can fail, and never add \`|| true\` to quiet one.
+
+${COMMAND_CARE_RULE}
 
 ${options.officialAgent ? "Use your own agent tools. The Kemiri MCP server lets you retain selected files from your workspace with artifact_save. It files them on your assigned task automatically, if you have one." : uiProofParagraph(project, "worker") + CODEMODE_GUIDANCE}
 

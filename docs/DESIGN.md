@@ -6836,6 +6836,7 @@ re-certifying screenshots, reused a worker under a stale name, wrote dense jargo
   `<configDir>/models/`, named by a provider/model pattern (`openai-codex--gpt-*.md`, `claude-bridge--*.md`; `--`
   stands for `/`, `*` is a wildcard), appended to the prompt of every conversation on a matching model, shown in the
   Info panel as context files of kind `model`. The text changes only when the model or a file changes (cache rule).
+- **Command care.** Every worker and coordinator prompt carries one compact paragraph of three sentences: do not cut command output with `head` because Kemiri already keeps the tail and saves the full log; confirm a narrow command really is narrow when that is cheap; report any slowdown or leftover processes. The rule costs little prompt space and is shared verbatim by main, background threads and workers.
 - **Notifications that fit long runs.** `work_finished`: once, when a project goes quiet (main idle, no workers or
   threads running) after at least 10 minutes of work, with the last reply's first line. Per-worker reports are off by
   default; `reply` is not sent while the project still has workers or threads running.
