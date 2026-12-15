@@ -195,6 +195,10 @@ longer needed and remove only the dated `.backup` files, never the active stores
 
 ### Pi 1.10.0 session-store rollback
 
+In builds with **Review and free up**, keep **Upgrade backups** unticked while a rollback may still be needed.
+The review can offer a verified copy after 14 days without store open errors. Confirming its removal takes away
+that rollback option. Legacy copies without a matching upgrade record are not offered.
+
 Update at a quiet moment. Back up the whole backend's config and data while it
 is stopped. SQLite remains at schema 3, but pi 1.8.0 cannot read the newer
 `pi.live` and `pi.tool` records. The updater and deploy watcher roll back code,

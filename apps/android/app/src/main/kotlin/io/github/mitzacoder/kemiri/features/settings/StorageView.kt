@@ -63,15 +63,21 @@ internal fun StorageView(backend: BackendSession, projectId: String? = null, nav
             failed -> ToneBanner(BannerTone.Error) { Text("Could not read the latest storage summary.") }
             totals == null -> StorageHint(if (loading) "Loading storage…" else "No measurement yet. Storage will update automatically.")
         }
-        if (!supported || summary == null || totals == null) return@Column
-
+        if (!supported) return@Column
         val now = rememberNow()
-        val kinds = storageKinds(totals)
-        val status by backend.serverStatus.status.collectAsStateWithLifecycle()
-        StorageOverview(summary, project, totals, kinds, now, lowDisks(status).isNotEmpty())
-        if (project?.partial ?: summary.partial) ToneBanner(BannerTone.Warning) {
-            Text("Some folders could not be measured. Totals may be low.", style = MaterialTheme.typography.bodySmall)
+        val kinds = totals?.let(::storageKinds).orEmpty()
+        if (summary != null && totals != null) {
+            val status by backend.serverStatus.status.collectAsStateWithLifecycle()
+            StorageOverview(summary, project, totals, kinds, now, lowDisks(status).isNotEmpty())
+            if (project?.partial ?: summary.partial) ToneBanner(BannerTone.Warning) {
+                Text("Some folders could not be measured. Totals may be low.", style = MaterialTheme.typography.bodySmall)
+            }
         }
+        var review by remember(backend, projectId) { mutableStateOf(false) }
+        if (connection.supports(HarnessFeature.STORAGE_CLEANUP)) key(backend.client, projectId) {
+            StorageCleanup(backend.client, projectId, ready) { review = false }
+        }
+        if (summary == null || totals == null) return@Column
         var byProject by rememberSaveable { mutableStateOf(false) }
         if (project == null) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             listOf("By kind", "By project").forEachIndexed { index, label ->
@@ -95,7 +101,6 @@ internal fun StorageView(backend: BackendSession, projectId: String? = null, nav
         }
         // Never mount the live safety check as part of a summary read or restored navigation.
         if (projectId != null && connection.supports(HarnessFeature.STORAGE) && totals.workspaceBytes > 0) {
-            var review by remember { mutableStateOf(false) }
             if (review) StorageGroups(backend, projectId, review = true)
             else OutlinedButton(onClick = { review = true }) { Text("Check finished workspaces for cleanup") }
         }

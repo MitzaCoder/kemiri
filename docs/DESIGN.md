@@ -6993,7 +6993,44 @@ The background pass joins the sweep's optional `cleanupCheckedAt` and `keepReaso
 A running worker or an update after the sweep suppresses stale reasons. No missing reason, finish state or ignored
 size implies reclaimable space. Only **Check finished workspaces for cleanup** explicitly opens the existing
 live project check and confirmation controls. Older backends keep their original project group and no computer
-Storage entry. Neither view adds removal actions for conversations, artifacts, backups or ignored folders.
+Storage entry. The summary itself never authorizes removal.
+
+### Reviewing storage cleanup
+
+`storage-cleanup` is separate from the summary and the existing whole-workspace sweep. Web and Android offer **Review
+and free up** in both Storage views, scoped to this computer or the selected project. It needs neither a saved
+measurement nor a live whole-workspace check. The review sheet
+shows paths, reasons and allocated bytes, lets the owner untick individual items and recalculates the total.
+Nothing is removed by viewing or cancelling. The estimates exclude multiply linked build files and cannot account
+for shared filesystem extents. A new measurement after removal invalidates the affected finished-workspace sizes.
+
+- `storage.cleanup.review` takes an optional project ID. The server keeps actions under one connection-local,
+  single-use review ID for 15 minutes. `storage.cleanup.apply` accepts only reviewed item IDs. Unknown IDs, duplicates,
+  a new review, reconnection or expiry invalidate the selection. The server rechecks each selected item independently,
+  logs removals and refusals, and reports what it kept. Neither a client path nor a cached size authorizes deletion.
+- Build folders require an open runtime so the review can check worker state without opening a project. The worker
+  must be idle or done with a known done/dropped task. Both activity and closure must date back seven days. The
+  worker operation lock covers the live and pending input checks and the clean checkout proof. Only retained
+  workspaces where landing is unproven qualify, not dirty, conflicted, unknown or normally removable ones.
+  Only `node_modules`, Gradle `build` and `.svelte-kit` next to corresponding tracked manifests qualify. Require
+  generated markers, expected top-level contents and a tracked ignore rule unchanged across the on-disk and current
+  jj revisions and main. Reject tracked descendants (including Git index entries), recent changes, mounts on Linux,
+  special files, credential and database names and SQLite headers. These checks do **not** prove that every file
+  inside a generated folder is replaceable. Review remains important for local edits there.
+- Before deleting a build folder the backend moves it outside the checkout by atomic rename, verifies its inventory
+  against the review and rechecks worker state. It unlinks only inventoried leaves, not link targets. A mismatch
+  before deletion attempts restoration without replacing new files. A partial failure keeps the remainder at the
+  reported staging path. A cross-device move fails rather than falling back to a recursive copy or removal.
+- A successful upgrade transaction records the rollback filename, file identity and store identity in
+  `kemiri_upgrade_copies`. Fourteen days start at the first successful storage open. Failed opens veto expiry
+  in memory and via a private `.upgrade-error` marker. Cleanup requires the matching receipt, current schema and
+  release, unchanged old copy and no backup sidecars. It does not infer a healthy interval for older backups.
+- Temporary files are limited to seven-day-old editable `artifact_read` copies. The private directory must match
+  the data root, project, artifact and retained version and contain exactly one file. Its SHA-256 must match the
+  saved version. Edits, links, arbitrary temp names, interrupted writes and browser proof are not swept.
+- `REVIEW_ONLY_RELEASE` rejects automatic settings and prevents the periodic job from deleting these items, even
+  with a saved setting. A later release can enable the computer-wide opt-in on web. It defaults off, is stored in
+  `storage-cleanup-settings.json` and uses the same eligibility and recheck path after the regular workspace sweep.
 
 ## Scheduled tasks
 
@@ -8393,7 +8430,8 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   IDs until explicitly replaced. Chat disables sending and settings identify the missing model. The server refuses
   new owner messages to a missing model before admission and does not fall back from a saved explicit worker
   override. Only later entries in the project's ordered worker list are intentional fallbacks.
-  Copies stay until manually removed. Code rollback alone cannot read schema 3: drain work before upgrading and see
+  Copies stay until manually removed or confirmed in [storage cleanup](#reviewing-storage-cleanup).
+  Code rollback alone cannot read schema 3: drain work before upgrading and see
   [RELEASE.md](RELEASE.md) for the per-backend restore procedure.
   Pi-ai, pi-durable, pi-codemode, pi-mcp and chord now pin 1.10.0. SQLite remains at schema 3, but `pi.live` v4
   fills in missing generation and compaction retry start times with their due times. New and resumed `pi.tool`

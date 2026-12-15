@@ -17,7 +17,9 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { InboxDoc, LiveDoc, type ConversationId } from "@earendil-works/pi-durable";
 import { BoardDoc } from "./board.ts";
 import { readForgottenWorkspaceRecords } from "./worker-workspace-history.ts";
-import { CLEANUP_TIMEOUT_MS, workspaceWorkReason } from "./workspace-cleanup.ts";
+import { finishedForWeek } from "./storage-build-cleanup.ts";
+import { requireSafe } from "./storage-cleanup-files.ts";
+import { CLEANUP_TIMEOUT_MS, WORK_NOT_PROVEN_ON_MAIN, workspaceWorkReason } from "./workspace-cleanup.ts";
 import { writeJsonFile } from "./fs-json.ts";
 import { errorMessage } from "./errors.ts";
 import { jjRoot, removeJjWorkspace } from "./jj.ts";
@@ -187,6 +189,43 @@ export class ProjectStorage {
 			items,
 			measuredAt: new Date(measuredAt).toISOString(),
 		};
+	}
+
+	/** Review never opens a project or triggers the whole-workspace sweep. Only offer retained, known
+	 * workers; the deletion path below reads current facts again under the worker's operation lock. */
+	async buildWorkers(kept: (path: string, reason: string) => void) {
+		const candidates = await this.#candidates("clean");
+		return candidates.filter(candidate => {
+			if (candidate.kind !== "worker") return false;
+			if (candidate.removable && candidate.worker) return true;
+			kept(candidate.path, candidate.reason ?? "Missing workspace history.");
+			return false;
+		});
+	}
+
+	async withBuildWorker<T>(candidate: Candidate, use: (project: string, signal: AbortSignal, checkIdle: () => Promise<void>) => Promise<T>) {
+		const worker = candidate.worker!;
+		const { workers } = this.#options;
+		const signal = this.#workspaceSignal();
+		const project = this.#options.projectPath();
+		return workers.withWorkspaceOperation(candidate.path, async () => {
+			const checkIdle = async () => {
+				const record = (await workers.state(BACKGROUND_CONTEXT, worker.conversationId)).workers[worker.workerId];
+				const board = await workers.harness.snapshot(BoardDoc, workers.mainId as ConversationId, BACKGROUND_CONTEXT);
+				const task = board?.tasks.find(task => task.id === record?.taskId);
+				requireSafe(record && record.conversationId === worker.workerConversationId && record.isolation === "workspace" &&
+					record.workspacePath === candidate.path && record.updatedAt === candidate.updatedAt && this.#options.projectPath() === project,
+					"Worker changed after review.");
+				requireSafe(finishedForWeek(record, task, this.#options.now()) && !await this.#runningReason(record), "Worker and closed task must be inactive for seven days.");
+				signal.throwIfAborted();
+			};
+			await checkIdle();
+			const reason = await workspaceWorkReason(project, candidate.path, dirname(candidate.path), candidate.jjName!, signal);
+			requireSafe(reason === WORK_NOT_PROVEN_ON_MAIN, reason ?? "Workspace qualifies for normal cleanup.");
+			const result = await use(project, signal, checkIdle);
+			this.#sizes.delete(candidate.path);
+			return result;
+		});
 	}
 
 	/** Remove the named items, or every removable one; the state is read again first, so a running one is refused. */

@@ -115,6 +115,7 @@ import { FcmSender, loadFcmServiceAccount, resolveFcmKeyFile } from "./fcm.ts";
 import { resolvePushRelayEndpoint, validatePushRelayEndpoint } from "./push-relay/settings.ts";
 import { PushRelayStore } from "./push-relay/store.ts";
 import { PushRelayTransport } from "./push-relay/transport.ts";
+import { StorageCleanup } from "./storage-cleanup.ts";
 import { releaseDirectory, StorageMonitor } from "./storage-summary.ts";
 import { DiskMonitor, type DiskReader, type DiskThreshold, diskLowNotification } from "./disks.ts";
 import { CommandMeter, type CommandMeterOptions } from "./command-meter.ts";
@@ -1138,6 +1139,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		features,
 		serverStatus: () => serverStatus.status(),
 		storageSummary: () => storageMonitor.summary,
+		refreshStorage: workspaces => { void storageMonitor.refreshAfterCleanup(workspaces); },
 		releaseUpdates,
 		selfUpdate,
 		updateHolding: () => selfUpdate.holding,
@@ -1520,8 +1522,10 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	const boardMaintenance = manager.maintainClosedBoards().catch(error => log(`board maintenance: ${errorMessage(error)}`));
  const stopWorkspaceSweeps = new AbortController();
  let workspaceSweep: Promise<void> | undefined;
+ const cleanup = new StorageCleanup({ manager, log, signal: stopWorkspaceSweeps.signal, refresh: workspaces => { void storageMonitor.refreshAfterCleanup(workspaces); } });
  const sweepWorkspaces = () => {
   workspaceSweep ??= manager.sweepFinishedWorkspaces(stopWorkspaceSweeps.signal)
+   .then(() => features.includes("storage-cleanup") ? cleanup.runIfEnabled() : undefined)
    .catch(error => log(`workspace cleanup: ${errorMessage(error)}`)).finally(() => { workspaceSweep = undefined; });
  };
  sweepWorkspaces();

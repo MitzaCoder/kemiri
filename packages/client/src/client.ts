@@ -1502,6 +1502,15 @@ export class HarnessClient {
 		return response.context;
 	}
 
+	reviewStorageCleanup(projectId?: string) {
+		return this.#call<import("@kemiri/protocol").CleanupReviewResponse>({ type: "storage.cleanup.review", ...(projectId ? { projectId } : {}) }, 300_000);
+	}
+
+	applyStorageCleanup(reviewId: string, itemIds: string[], automatic?: boolean) {
+		return this.#call<import("@kemiri/protocol").CleanupApplyResponse>({ type: "storage.cleanup.apply", reviewId, itemIds,
+			...(automatic === undefined ? {} : { automatic }) }, 300_000);
+	}
+
 	/** Subscribe on this connection and return the cached summary, or null during the first pass. */
 	async readStorageSummary(): Promise<StorageSummary | null> {
 		return (await this.#call<StorageSummaryResponse>({ type: "storage.summary" })).summary;

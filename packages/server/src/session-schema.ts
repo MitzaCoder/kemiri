@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, openSync, renameSync, rmSync, statfsSync } from "node:fs";
-import { dirname } from "node:path";
+import { closeSync, existsSync, fsyncSync, openSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { applySqliteMigrations, SqliteStorage, type SqliteDatabase, type SqliteExecutor } from "@earendil-works/pi-durable/storage/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
+
+import { DAY, fileIdentity, owned, requireSafe } from "./storage-cleanup-files.ts";
+import { lstat } from "node:fs/promises";
 
 const VERSION_QUERY = "SELECT version FROM durable_schema WHERE singleton = 1";
 const PI_RECORD_UPGRADE = "1.10.0";
@@ -74,9 +77,11 @@ function availableBytes(path: string): number {
 
 /** A missing store on the read-back path must stay missing. Writable opens initialize it under the same lock. */
 export async function ensureSessionSchema(path: string, freeBytes = availableBytes): Promise<void> {
-	if (!existsSync(path) || hasCurrentRecordFormat(path)) return;
-	const database = await openNodeSqliteDatabase(path);
-	try { await prepareSession(database, path, freeBytes); } finally { await database.close(); }
+	try {
+		if (!existsSync(path) || hasCurrentRecordFormat(path)) return;
+		const database = await openNodeSqliteDatabase(path);
+		try { await prepareSession(database, path, freeBytes); } finally { await database.close(); }
+	} catch (error) { vetoUpgradeExpiry(path); throw error; }
 }
 
 /** The write lock covers both snapshot publication and the format marker. No other opener can write in between. */
@@ -84,16 +89,18 @@ async function prepareSession(database: SqliteDatabase, path: string, freeBytes:
 	await database.transaction(async tx => {
 		if (await tx.get(FIND_TABLE, UPGRADE_TABLE) && await tx.get(FIND_UPGRADE, PI_RECORD_UPGRADE)) return;
 		const version = await tx.get(FIND_TABLE, "durable_schema") ? (await tx.get<{ version: number }>(VERSION_QUERY))?.version : undefined;
+		let backup: string | undefined;
 		if (version !== undefined && version < 3) {
 			await checkCopySpace(tx, path, freeBytes);
-			const backup = `${path}.schema-${version}-${new Date().toISOString().replaceAll(":", "-")}-${randomUUID()}.backup`;
+			backup = `${path}.schema-${version}-${new Date().toISOString().replaceAll(":", "-")}-${randomUUID()}.backup`;
 			copySession(path, backup);
 			const invalid = await invalidIndexedStrings(tx);
 			if (invalid.length) throw new Error(`Session store upgrade paused: indexed strings contain a lone surrogate or NUL (${invalid.join("; ")}). No conversion made. Copy: ${backup}`);
 		} else if (version === 3) {
 			await checkCopySpace(tx, path, freeBytes);
 			// If publication survived an interrupted marker commit, refresh the snapshot in case old code wrote since then.
-			copySession(path, `${path}.pre-pi-${PI_RECORD_UPGRADE}.backup`);
+			backup = `${path}.pre-pi-${PI_RECORD_UPGRADE}.backup`;
+			copySession(path, backup);
 		}
 		if (version === undefined || version < 3) {
 			// Join the outer write transaction instead of taking a second lock during creation or SQL migration.
@@ -106,10 +113,18 @@ async function prepareSession(database: SqliteDatabase, path: string, freeBytes:
 		}
 		await tx.exec(`CREATE TABLE IF NOT EXISTS ${UPGRADE_TABLE} (pi_release TEXT PRIMARY KEY NOT NULL)`);
 		await tx.run(`INSERT INTO ${UPGRADE_TABLE} (pi_release) VALUES (?)`, PI_RECORD_UPGRADE);
+		// Only a committed migration can authorize expiry. Names and mtimes alone do not prove
+		// ownership, successful conversion or how long the converted store has been healthy.
+		if (backup) {
+			await tx.exec("CREATE TABLE IF NOT EXISTS kemiri_upgrade_copies (name TEXT PRIMARY KEY, identity TEXT NOT NULL, store TEXT NOT NULL, opened INTEGER)");
+			const store = statSync(path);
+			await tx.run("INSERT OR REPLACE INTO kemiri_upgrade_copies VALUES (?, ?, ?, NULL)",
+				basename(backup), fileIdentity(statSync(backup)), `${store.dev}:${store.ino}`);
+		}
 	});
 }
 
-export async function openSessionDatabase(path: string): Promise<SqliteDatabase> {
+async function preparedDatabase(path: string): Promise<SqliteDatabase> {
 	const prepared = hasCurrentRecordFormat(path);
 	const database = await openNodeSqliteDatabase(path);
 	try {
@@ -121,6 +136,54 @@ export async function openSessionDatabase(path: string): Promise<SqliteDatabase>
 	}
 }
 
+/** Failed opens may not have a writable database. A separate veto survives a later successful open. */
+const failedOpens = new Set<string>();
+export function vetoUpgradeExpiry(path: string) {
+	failedOpens.add(path);
+	try {
+		if (existsSync(path)) writeFileSync(`${path}.upgrade-error`, "Keep rollback copies.\n", { flag: "wx", mode: 0o600 });
+	} catch { /* Never replace an existing veto or mask the original open error. */ }
+}
+
+export async function openSessionDatabase(path: string): Promise<SqliteDatabase> {
+	try { return await preparedDatabase(path); }
+	catch (error) { vetoUpgradeExpiry(path); throw error; }
+}
+
 export async function openSessionStorage(path: string): Promise<SqliteStorage> {
-	return SqliteStorage.open(await openSessionDatabase(path));
+	const database = await openSessionDatabase(path);
+	try {
+		const storage = await SqliteStorage.open(database);
+		if (await database.get(FIND_TABLE, "kemiri_upgrade_copies") &&
+			await database.get("SELECT 1 FROM kemiri_upgrade_copies WHERE opened IS NULL")) {
+			await database.run("UPDATE kemiri_upgrade_copies SET opened = ? WHERE opened IS NULL", Date.now());
+		}
+		return storage;
+	} catch (error) {
+		vetoUpgradeExpiry(path);
+		await database.close().catch(() => undefined);
+		throw error;
+	}
+}
+
+/** Never run migrations or initialize missing stores while reviewing cleanup. */
+export async function verifyUpgradeCopy(path: string, backup: string, now: number) {
+	requireSafe(!failedOpens.has(path), "A store open failed.");
+	requireSafe(backup === `${path}.pre-pi-${PI_RECORD_UPGRADE}.backup` ||
+		/^\.schema-\d+-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-[a-f0-9-]{36}\.backup$/.test(backup.slice(path.length)), "Unrecognized upgrade copy.");
+	const store = await owned(path);
+	const copy = await owned(backup);
+	requireSafe(store.isFile() && copy.isFile() && dirname(path) === dirname(backup) && backup.startsWith(path + ".") && backup.endsWith(".backup"), "Unknown rollback copy.");
+	for (const file of [`${path}.upgrade-error`, `${backup}-wal`, `${backup}-shm`, `${backup}-journal`]) {
+		const absent = await lstat(file).then(() => false, error => error.code === "ENOENT");
+		requireSafe(absent, "Store open failed or rollback copy is in use.");
+	}
+	const db = await openNodeSqliteDatabase(path, { mode: "read-only" });
+	try {
+		requireSafe(await db.get(FIND_TABLE, "kemiri_upgrade_copies") && await db.get(FIND_UPGRADE, PI_RECORD_UPGRADE) &&
+			(await db.get<{ version: number }>(VERSION_QUERY))?.version === 3, "No verified upgrade receipt.");
+		const receipt = await db.get<{ identity: string; store: string; opened: number | null }>("SELECT * FROM kemiri_upgrade_copies WHERE name = ?", basename(backup));
+		requireSafe(receipt && receipt.identity === fileIdentity(copy) && receipt.store === `${store.dev}:${store.ino}` &&
+			receipt.opened && receipt.opened <= now - 14 * DAY, "No matching copy with fourteen healthy days.");
+	} finally { await db.close(); }
 }

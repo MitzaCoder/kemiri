@@ -87,6 +87,8 @@ test("finished sizes survive restarts, shared inodes transfer to a surviving wor
 	const saved = await measureStorage({ ...input, cacheFile });
 	expect(saved.summary.projects[0]!.workspaces).toHaveLength(1);
 	expect(saved.summary.totals.workspaceBytes).toBe(shared + await size(workspace));
+	const afterCleanup = await measureStorage({ ...input, cacheFile, changedWorkspaces: [workspace] });
+	expect(afterCleanup.summary.totals.workspaceBytes).toBe(saved.summary.totals.workspaceBytes + await size(join(workspace, "new")));
 	input.workspaces[workspace]!.state = "running";
 	const resumed = await measureStorage({ ...input, cacheFile });
 	expect(resumed.summary.totals.workspaceBytes).toBe(saved.summary.totals.workspaceBytes + await size(join(workspace, "new")));

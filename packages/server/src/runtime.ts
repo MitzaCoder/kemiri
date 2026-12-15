@@ -43,7 +43,7 @@ import { resolveLowerCommandPriority, type CommandAgent, type CommandMeter } fro
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { packagedResources } from "./packaged-resources.ts";
 import { createPackagedPhotonImages } from "./binary-images.ts";
-import { SESSION_UPGRADE_SPACE_WARNING, openSessionStorage } from "./session-schema.ts";
+import { SESSION_UPGRADE_SPACE_WARNING, openSessionStorage, vetoUpgradeExpiry } from "./session-schema.ts";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import type { SetTimer } from "@earendil-works/pi-durable";
@@ -756,6 +756,7 @@ export class ProjectManager {
 			await this.#notify(entry.project);
 			return { project: entry.project, runtime };
 		} catch (error) {
+			vetoUpgradeExpiry(this.store.sessionPath(projectId));
 			entry.state = "failed";
 			entry.opening = undefined;
 			entry.failure = errorMessage(error);
@@ -820,6 +821,12 @@ export class ProjectManager {
 	async stopThread(projectId: string, threadId: string): Promise<ThreadSummary> {
 		const { runtime } = await this.open(projectId);
 		return runtime.threads.stopThread(threadId);
+	}
+
+	/** A review must not open a project: opening can trigger independent cleanup and migration. */
+	openProjectStorage(projectId: string) {
+		const entry = this.#runtimes.get(projectId);
+		return !this.#closing && entry?.state === "open" ? entry.runtime?.storage : undefined;
 	}
 
 	/** Existing runtime snapshots only. No project opens or landing checks for disk measurement. */

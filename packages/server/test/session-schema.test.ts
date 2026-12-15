@@ -205,3 +205,46 @@ test("resume the active tool and both retry checkpoints from a copied pi 1.8 sto
 	await copyFile(backup, restored);
 	expect(recordFormats(restored)).toEqual(oldFormats);
 }));
+
+test("only a committed copy with a successful open and fourteen healthy days can expire", () => fixture(async path => {
+ const { verifyUpgradeCopy, vetoUpgradeExpiry } = await import("../src/session-schema.ts");
+ const day = 86_400_000;
+ await legacy(path);
+ await ensureSessionSchema(path);
+ const [backup] = await copies(path);
+ await expect(verifyUpgradeCopy(path, backup!, Date.now() + 20 * day)).rejects.toThrow();
+ const storage = await openSessionStorage(path);
+ await storage.close(BACKGROUND_CONTEXT);
+ await expect(verifyUpgradeCopy(path, backup!, Date.now() + 13 * day)).rejects.toThrow();
+ await verifyUpgradeCopy(path, backup!, Date.now() + 14 * day);
+ const manual = `${path}.manual.backup`;
+ await copyFile(backup!, manual);
+ await expect(verifyUpgradeCopy(path, manual, Date.now() + 20 * day)).rejects.toThrow();
+ vetoUpgradeExpiry(path);
+ await expect(verifyUpgradeCopy(path, backup!, Date.now() + 20 * day)).rejects.toThrow();
+}));
+
+test("confirmation can expire the recorded pi copy, not a second backup or the active store", async () => {
+	const { StorageCleanup } = await import("../src/storage-cleanup.ts");
+	const setup = await createSetup({ terminals: false });
+	try {
+		const { manager } = setup.server;
+		const project = await manager.store.add(setup.projectDir);
+		const path = manager.store.sessionPath(project.id);
+		await pi18Store(path);
+		const storage = await openSessionStorage(path);
+		await storage.close(BACKGROUND_CONTEXT);
+		const backup = pi18Backup(path);
+		const manual = path + ".manual.backup";
+		await copyFile(backup, manual);
+		const cleanup = new StorageCleanup({ manager, log: () => {}, signal: AbortSignal.timeout(10_000), now: () => Date.now() + 15 * 86_400_000 });
+		const review = await cleanup.review(project.id);
+		expect(review.entries.map(entry => entry.path)).toEqual([backup]);
+		expect(await Bun.file(backup).exists()).toBe(true);
+		const id = review.entries[0]!.id;
+		expect(await cleanup.apply({ reviewId: review.reviewId, itemIds: [id] })).toMatchObject({ removed: [id], refused: [] });
+		expect(await Bun.file(backup).exists()).toBe(false);
+		expect(await Bun.file(manual).exists()).toBe(true);
+		expect(recordFormats(path).schema).toBe(3);
+	} finally { await setup.cleanup(); }
+});

@@ -1,3 +1,4 @@
+import { StorageCleanup } from "./storage-cleanup.ts";
 import type { StorageSummary } from "@kemiri/protocol";
 import { findModel } from "./models.ts";
 import { reanchorTour } from "./tour-reanchor.ts";
@@ -139,6 +140,7 @@ export type ClientConnectionOptions = {
 	/** The server's release, deploy outcome and busy state, for `server.status`. */
 	serverStatus: () => Promise<ServerStatus>;
 	storageSummary?: () => StorageSummary | null;
+	refreshStorage?: (workspaces: string[]) => void;
 	releaseUpdates?: ReleaseUpdates;
 	selfUpdate?: import("./self-update.ts").SelfUpdate;
 	updateHolding?: () => boolean;
@@ -275,6 +277,7 @@ export class ClientConnection {
 	readonly #releaseUpdates: ReleaseUpdates | undefined;
 	readonly #selfUpdate: import("./self-update.ts").SelfUpdate | undefined;
 	readonly #updateHolding: (() => boolean) | undefined;
+	readonly #cleanup: StorageCleanup;
 	readonly #storageSummary?: () => StorageSummary | null;
 	#watchingStorage = false;
 	readonly #serverStatus: () => Promise<ServerStatus>;
@@ -348,6 +351,7 @@ export class ClientConnection {
 		this.#drafts = options.features.includes("chat-drafts") ? options.drafts : undefined;
 		this.#io = options.io;
 		this.#log = options.log ?? ((message) => console.log(message));
+		this.#cleanup = new StorageCleanup({ manager: options.manager, signal: this.#closeAbort.signal, log: this.#log, refresh: options.refreshStorage });
 	}
 
 	get ready(): boolean {
@@ -1402,6 +1406,16 @@ export class ClientConnection {
 				case "threads.stop": {
 					const thread = await this.#manager.stopThread(request.projectId, request.threadId);
 					this.#respond({ type: "threads.stop", id: request.id, thread: this.#threadForClient(request.projectId, thread) });
+					return;
+				}
+				case "storage.cleanup.review": {
+					if (!this.#features.includes("storage-cleanup")) return this.#unknownRequest(request);
+					this.#respond({ type: request.type, id: request.id, ...await this.#cleanup.review(request.projectId) });
+					return;
+				}
+				case "storage.cleanup.apply": {
+					if (!this.#features.includes("storage-cleanup")) return this.#unknownRequest(request);
+					this.#respond({ type: request.type, id: request.id, ...await this.#cleanup.apply(request) });
 					return;
 				}
 				case "storage.summary": {

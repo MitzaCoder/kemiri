@@ -252,6 +252,14 @@ suspend fun HarnessClient.request(value: WorkersDefaultsSetRequest, explicitNull
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(WorkersDefaultsSetRequest.serializer(), value).jsonObject, explicitNulls), WorkersDefaultsSetResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: CleanupReviewRequest, explicitNulls: Set<String> = emptySet()): CleanupReviewResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(CleanupReviewRequest.serializer(), value).jsonObject, explicitNulls), CleanupReviewResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: CleanupApplyRequest, explicitNulls: Set<String> = emptySet()): CleanupApplyResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(CleanupApplyRequest.serializer(), value).jsonObject, explicitNulls), CleanupApplyResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: StorageSummaryRequest, explicitNulls: Set<String> = emptySet()): StorageSummaryResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(StorageSummaryRequest.serializer(), value).jsonObject, explicitNulls), StorageSummaryResponse.serializer()
 )

@@ -15,6 +15,7 @@ export type StorageInputs = {
 	requestLog?: string;
 	tempDir?: string;
 	cacheFile?: string;
+	changedWorkspaces?: string[];
 	folderTimeoutMs?: number;
 };
 export type StorageSnapshot = { summary: StorageSummary; cache: string };
@@ -122,6 +123,7 @@ function readCache(file?: string): { previous: Cache; compressed?: Buffer } {
 export async function measureStorage(input: StorageInputs): Promise<StorageSnapshot> {
 	const { dataDir, tempDir = tmpdir(), folderTimeoutMs = FOLDER_TIMEOUT_MS } = input;
 	const { previous, compressed } = readCache(input.cacheFile);
+	for (const path of input.changedWorkspaces ?? []) delete previous[path];
 	const cache: Cache = {};
 	const now = new Date().toISOString();
 	const summary: StorageSummary = { measuredAt: now, partial: false, diskFreeBytes: input.disk?.freeBytes ?? null,

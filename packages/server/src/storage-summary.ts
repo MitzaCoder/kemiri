@@ -84,6 +84,14 @@ export class StorageMonitor {
 		this.#timer.unref();
 	}
 
+	readonly #changedWorkspaces = new Set<string>();
+	async refreshAfterCleanup(workspaces: string[]) {
+		// A finished worker's update time does not change just because its output was removed.
+		await this.#running;
+		for (const path of workspaces) this.#changedWorkspaces.add(path);
+		await this.refresh();
+	}
+
 	refresh(): Promise<void> {
 		if (this.#shutdown.signal.aborted) return Promise.resolve();
 		return this.#running ??= this.#refresh().catch(error => {
@@ -95,13 +103,14 @@ export class StorageMonitor {
 		const signal = AbortSignal.any([this.#shutdown.signal, AbortSignal.timeout(this.options.timeoutMs ?? PASS_TIMEOUT_MS)]);
 		const { dataDir } = this.options;
 		const cacheFile = join(dataDir, "storage-trees.zst");
-		const input = { ...await this.options.inputs(), dataDir, cacheFile };
+		const input = { ...await this.options.inputs(), dataDir, cacheFile, changedWorkspaces: [...this.#changedWorkspaces] };
 		const { summary, cache } = await (this.options.measure ?? measureAtIdle)(input, signal);
 		signal.throwIfAborted();
 		if (!Check(StorageSummarySchema, summary)) throw new Error("Invalid storage measurement");
 		if (cache) await writeFileAtomic(cacheFile, Buffer.from(cache, "base64"));
 		await writeJsonFile(this.#file, summary);
 		if (this.#shutdown.signal.aborted) return;
+		for (const path of input.changedWorkspaces) this.#changedWorkspaces.delete(path);
 		this.#summary = summary;
 		this.options.onChange(summary);
 	}

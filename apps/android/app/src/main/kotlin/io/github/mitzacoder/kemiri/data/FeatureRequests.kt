@@ -21,6 +21,7 @@ object HarnessFeature {
     const val OUTSIDE_MODEL_LIMIT = "outside-model-limit"
     const val WORKER_PICKER_PROJECT_DEFAULT = "worker-picker-project-default"
     const val STORAGE = "storage"
+    const val STORAGE_CLEANUP = "storage-cleanup"
     const val STORAGE_SUMMARY = "storage-summary"
     const val TASK_DELIVERY = "task-delivery"
     const val BOARD_DELTA = "board-delta"

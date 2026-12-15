@@ -2044,6 +2044,43 @@ data class ProjectStorageUsage(
 )
 
 @Serializable
+data class CleanupEntry(
+    val `id`: String,
+    val `project`: String,
+    val `kind`: String,
+    val `label`: String,
+    val `path`: String,
+    val `bytes`: Long,
+    val `reason`: String
+)
+
+@Serializable
+data class CleanupReviewRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "storage.cleanup.review",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String? = null
+)
+
+@Serializable
+data class CleanupReviewResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "storage.cleanup.review",
+    val `id`: String,
+    val `reviewId`: String,
+    val `entries`: List<CleanupEntry>,
+    val `automatic`: Boolean,
+    val `automaticAvailable`: Boolean
+)
+
+@Serializable
+data class CleanupApplyRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "storage.cleanup.apply",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `reviewId`: String,
+    val `itemIds`: List<String>,
+    val `automatic`: Boolean? = null
+)
+
+@Serializable
 data class StorageSummary(
     val `measuredAt`: String,
     val `partial`: Boolean,
@@ -2121,6 +2158,15 @@ data class ProjectsStorageCleanResponse(
 data class ProjectsStorageCleanResponseRefusedItem(
     val `id`: String,
     val `reason`: String
+)
+
+@Serializable
+data class CleanupApplyResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "storage.cleanup.apply",
+    val `id`: String,
+    val `removed`: List<String>,
+    val `freedBytes`: Long,
+    val `refused`: List<ProjectsStorageCleanResponseRefusedItem>
 )
 
 @Serializable

@@ -1,3 +1,10 @@
+import {
+	type CleanupEntry, CleanupEntrySchema,
+	type CleanupReviewRequest, CleanupReviewRequestSchema,
+	type CleanupReviewResponse, CleanupReviewResponseSchema,
+	type CleanupApplyRequest, CleanupApplyRequestSchema,
+	type CleanupApplyResponse, CleanupApplyResponseSchema,
+} from "./storage-cleanup.ts";
 import { TourReanchorRequestSchema, TourReanchorResponseSchema, TourStepMatchSchema, TourStepLocationSchema } from "./code-tours.ts";
 import { CodeContextAnchorSchema, CodeContextSourceSchema } from "./code-links.ts";
 import { ChangeVersionPairSchema } from "./project-changes.ts";
@@ -1126,6 +1133,7 @@ export const ClientMessageSchema = Type.Union([
 	PullRequestsLaterRequestSchema,
 	PullReviewNotesRequestSchema, PullReviewGetRequestSchema, PullReviewReadFileRequestSchema, PullReviewSetViewedRequestSchema, PullReviewRememberRequestSchema,
 	PullPostingRequestSchema, PullDraftGetRequestSchema, PullDraftSaveRequestSchema, PullPreviewRequestSchema, PullSubmitRequestSchema, PullCancelRequestSchema,
+	CleanupReviewRequestSchema, CleanupApplyRequestSchema,
 	StorageSummaryRequestSchema,
 	ProjectsStorageRequestSchema,
 	ProjectsStorageCleanRequestSchema,
@@ -1306,6 +1314,7 @@ export const ResponseSchema = Type.Union([
 	PullRequestsLaterResponseSchema,
 	PullReviewNotesResponseSchema, PullReviewGetResponseSchema, PullReviewReadFileResponseSchema, PullReviewSetViewedResponseSchema, PullReviewRememberResponseSchema,
 	PullPostingResponseSchema, PullDraftGetResponseSchema, PullDraftSaveResponseSchema, PullPreviewResponseSchema, PullSubmitResponseSchema, PullCancelResponseSchema,
+	CleanupReviewResponseSchema, CleanupApplyResponseSchema,
 	StorageSummaryResponseSchema,
 	ProjectsStorageResponseSchema,
 	ProjectsStorageCleanResponseSchema,
@@ -1613,6 +1622,10 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	WorkspaceUsage: WorkspaceUsageSchema,
 	StorageEntry: StorageEntrySchema,
 	ProjectStorageUsage: ProjectStorageUsageSchema,
+	CleanupEntry: CleanupEntrySchema,
+	CleanupReviewRequest: CleanupReviewRequestSchema,
+	CleanupReviewResponse: CleanupReviewResponseSchema,
+	CleanupApplyRequest: CleanupApplyRequestSchema,
 	StorageSummary: StorageSummarySchema,
 	StorageSummaryRequest: StorageSummaryRequestSchema,
 	StorageSummaryResponse: StorageSummaryResponseSchema,
@@ -1622,6 +1635,7 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	ProjectsStorageCleanRequest: ProjectsStorageCleanRequestSchema,
 	ProjectsStorageResponse: ProjectsStorageResponseSchema,
 	ProjectsStorageCleanResponse: ProjectsStorageCleanResponseSchema,
+	CleanupApplyResponse: CleanupApplyResponseSchema,
 	DiskStatus: DiskStatusSchema,
 	ArtifactKind: ArtifactKindSchema,
 	Artifact: ArtifactSchema,
@@ -2192,6 +2206,11 @@ export type {
 	WorkspaceUsage,
 	StorageEntry,
 	ProjectStorageUsage,
+	CleanupEntry,
+	CleanupReviewRequest,
+	CleanupReviewResponse,
+	CleanupApplyRequest,
+	CleanupApplyResponse,
 	StorageSummary,
 	StorageSummaryRequest,
 	StorageSummaryResponse,

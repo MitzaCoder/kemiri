@@ -3,6 +3,7 @@ import { join, relative, isAbsolute } from "node:path";
 import { gitHashPattern, withScratchIndex, worktreeGit, type WorktreeGit } from "./git-worktree.ts";
 import { gitRepository, runVcsCommand, VcsCommandError } from "./task-changes.ts";
 
+export const WORK_NOT_PROVEN_ON_MAIN = "Not all its work is proven to be on main.";
 export const CLEANUP_HISTORY_LIMIT = 512;
 export const CLEANUP_TIMEOUT_MS = 60_000;
 
@@ -101,7 +102,7 @@ export async function workspaceWorkReason(projectPath: string, path: string, dir
   if (dirty) return "It has uncommitted edits.";
   const git = worktreeGit(path, repo, undefined, signal);
   for (const parent of new Set([latest.parent, onDisk.parent])) {
-   if (!await landed(git, main, parent)) return "Not all its work is proven to be on main.";
+   if (!await landed(git, main, parent)) return WORK_NOT_PROVEN_ON_MAIN;
   }
   return null;
  } catch (error) {

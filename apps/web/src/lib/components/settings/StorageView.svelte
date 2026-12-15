@@ -8,6 +8,7 @@
 	import { diskGauge, diskSize, largestEntries, projectShares, storageKinds, type StorageKind } from '#lib/storage-summary.js';
 	import Banner from '../Banner.svelte';
 	import Segmented from './Segmented.svelte';
+	import StorageCleanup from './StorageCleanup.svelte';
 	import StorageGroup from './StorageGroup.svelte';
 	import WorkspaceBreakdown from './WorkspaceBreakdown.svelte';
 
@@ -99,6 +100,13 @@
 				{/if}
 			</section>
 			{#if project?.partial ?? summary.partial}<Banner tone="warning">Some folders could not be measured. Totals may be low.</Banner>{/if}
+		{/if}
+		{#if backend.supports('storage-cleanup')}
+			{#key backend.id}
+				<StorageCleanup {backend} {projectId} onRemoved={() => review = false} />
+			{/key}
+		{/if}
+		{#if summary && totals}
 			{#if !projectId}
 				<Segmented options={[{ value: 'kind', label: 'By kind' }, { value: 'project', label: 'By project' }]} value={split} onchange={value => split = value}
 					label="Group storage" compact class="w-fit max-sm:grid-cols-2" />
