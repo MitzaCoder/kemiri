@@ -340,6 +340,10 @@ fun RowScope.ProjectHeaderActions(context: ProjectScreenContext, panel: Destinat
             }
         }
         DropdownMenu(menu, { menu = false }) {
+            if (!worker) Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Text("Chat view", style = MaterialTheme.typography.labelMedium, color = Jarvis.colors.fgMuted)
+                io.github.mitzacoder.kemiri.features.chat.ChatViewSwitch(context.repository) { menu = false }
+            }
             val palette = headerPanelPalette(Jarvis.colors.dark, Jarvis.colors.neutral)
             actions.filter { if (inline) it.overflowOnly else !it.primary }.forEach { action ->
                 val panelSelected = action.pressed && action.id != "mute"

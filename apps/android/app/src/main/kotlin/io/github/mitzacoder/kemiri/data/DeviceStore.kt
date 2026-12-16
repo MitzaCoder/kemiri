@@ -28,6 +28,7 @@ data class DeviceSettings(
     val backends: List<BackendConfig> = emptyList(),
     val deviceId: String = UUID.randomUUID().toString(),
     val palette: ThemePalette = ThemePalette.Jarvis,
+    val cleanChat: Boolean = true,
     val mode: ThemeMode = ThemeMode.System,
     val timeFormat: TimeFormat = TimeFormat.Automatic,
     /** Backend URL -> project ID -> last viewed reply entry. */

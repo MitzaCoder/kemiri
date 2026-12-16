@@ -244,6 +244,7 @@ class HarnessRepository(private val store: DeviceStore, private val authStore: D
     suspend fun setTimeFormat(format: TimeFormat) = update { it.copy(timeFormat = format) }
     suspend fun setTaskMascots(on: Boolean) = update { it.copy(taskMascots = on) }
     internal suspend fun setTaskViewDesign(id: String) = update { it.copy(taskViewDesignId = id) }
+    suspend fun setCleanChat(clean: Boolean) = update { it.copy(cleanChat = clean) }
     suspend fun setTheme(palette: ThemePalette, mode: ThemeMode) = update { it.copy(palette = palette, mode = mode) }
     suspend fun resetReadingChoices() = update {
         it.copy(codeWrap = null, codeViewWrap = true, timelineNewestFirst = true, mediaSeparate = false, taskRecordFolds = emptyMap())

@@ -68,6 +68,9 @@ internal fun AppearanceSection(repository: HarnessRepository) {
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     SettingsSectionPage(GeneralSection.Appearance) {
+        SettingsGroup(title = "Chat view") {
+            GroupRow { io.github.mitzacoder.kemiri.features.chat.ChatViewSwitch(repository) }
+        }
         SettingsGroup(title = "Theme") {
             GroupRow {
                 Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -2282,7 +2282,7 @@ These are heuristic context costs, not provider billing/tokenizer measurements.
   jj workspace) or works in the shared checkout. Nothing is fixed in code.
 - Project storage lives in the data directory, not in the repo.
 
-### Web chat views
+### Web and Android chat views
 
 General, area coordinators and background jobs start in **Clean**. More actions → Chat view and
 Settings → Appearance → Chat view set the same browser preference (`kemiri.chat-view`). **Advanced** and worker
@@ -2307,7 +2307,13 @@ Shared web/Android vectors: `fixtures/clean-chat.json` is an array of synthetic 
 uses the headline input key, ordered arrays of original keys (one per event or merged check run, including quiet
 answers), count of other non-check events and optional epoch milliseconds. `{reply, before, steps}` gives a visible
 turn key, keys of earlier work under its disclosure and the total step count. `{work: [...]}` holds standalone work keys;
-`{working: n}` gives the live count. Web runs them in `apps/web/test/clean-transcript.test.ts`.
+`{working: n}` gives the live count. Web runs them in `apps/web/test/clean-transcript.test.ts`. Android runs the same vectors in `CleanTranscriptTest`.
+
+On Android, More actions → Chat view and Settings → Appearance → Chat view share `DeviceSettings.cleanChat`.
+`CleanTranscript.kt` reconstructs turns from the original lazy rows. `CleanTranscriptList` inserts disclosure headers
+and exposes the original children as keyed lazy items only when open. Entry and peer links expand the enclosing
+rows before scrolling. Opening a disclosure uses the transcript's position keeper, including the blank space above
+short conversations. Advanced and worker chats bypass the projection.
 
 ### Messages waiting in the queue
 

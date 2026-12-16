@@ -82,7 +82,7 @@ internal fun isTaskLineRow(row: ChatRow): Boolean {
 data class TurnOrb(val first: Boolean, val active: Boolean)
 
 /** Whether a row belongs to a reply (thinking, text, calls, how it ended) rather than standing between replies. */
-private fun isReplyRow(row: ChatRow): Boolean {
+internal fun isReplyRow(row: ChatRow): Boolean {
     val first = row.parts.first()
     return first.kind in setOf("text","thinking","tool") || (first.kind == "notice" && first.key.endsWith("-end"))
 }
@@ -135,12 +135,13 @@ private const val ORB_MIN_WIDTH_DP = 640
  * The coordinator is working but no reply streams yet (web `TranscriptColumn`'s working row): an active orb and a
  * shimmering "Working…", still with animations off.
  */
-@Composable fun WorkingRow(modifier: Modifier = Modifier, motion: io.github.mitzacoder.kemiri.ui.components.AgentMotion = io.github.mitzacoder.kemiri.ui.components.AgentMotion.Working) {
+@Composable fun WorkingRow(modifier: Modifier = Modifier, steps: Int? = null, motion: io.github.mitzacoder.kemiri.ui.components.AgentMotion = io.github.mitzacoder.kemiri.ui.components.AgentMotion.Working) {
     if(motion == AgentMotion.Waiting) return
     val still = io.github.mitzacoder.kemiri.ui.components.rememberAgentReducedMotion()
     Row(modifier.fillMaxWidth().semantics(mergeDescendants = true) {},verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         io.github.mitzacoder.kemiri.ui.components.AgentMascot(motion)
         ShimmerText(if(motion == AgentMotion.Done) "Done." else "Working…",animate = !still && motion == AgentMotion.Working)
+        steps?.let { Text("${stepsLabel(it)} so far", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted) }
     }
 }
 
@@ -164,12 +165,12 @@ private const val ORB_MIN_WIDTH_DP = 640
     }, style = style, color = androidx.compose.ui.graphics.Color.Transparent, onTextLayout = { layout = it })
 }
 
-@Composable fun TranscriptRow(row: ChatRow, scope: TranscriptScope, streaming: Boolean = false, orb: TurnOrb? = null, motion: io.github.mitzacoder.kemiri.ui.components.AgentMotion = if(orb?.active == true) io.github.mitzacoder.kemiri.ui.components.AgentMotion.Working else io.github.mitzacoder.kemiri.ui.components.AgentMotion.Idle) {
-    if(orb != null) TurnGutter(orb,motion) { TranscriptRowContent(row,scope,streaming) }
-    else TranscriptRowContent(row,scope,streaming)
+@Composable fun TranscriptRow(row: ChatRow, scope: TranscriptScope, streaming: Boolean = false, orb: TurnOrb? = null, motion: io.github.mitzacoder.kemiri.ui.components.AgentMotion = if(orb?.active == true) io.github.mitzacoder.kemiri.ui.components.AgentMotion.Working else io.github.mitzacoder.kemiri.ui.components.AgentMotion.Idle, detailsOpen: Boolean? = null, details: (@Composable () -> Unit)? = null) {
+    if(orb != null) TurnGutter(orb,motion) { TranscriptRowContent(row,scope,streaming,detailsOpen,details) }
+    else TranscriptRowContent(row,scope,streaming,detailsOpen,details)
 }
 
-@Composable private fun TranscriptRowContent(row: ChatRow, scope: TranscriptScope, streaming: Boolean) {
+@Composable private fun TranscriptRowContent(row: ChatRow, scope: TranscriptScope, streaming: Boolean, detailsOpen: Boolean?, details: (@Composable () -> Unit)?) {
     val first = row.parts.first()
     Column(Modifier.fillMaxWidth()) {
         when {
@@ -198,7 +199,7 @@ private const val ORB_MIN_WIDTH_DP = 640
                     label = { Text("Saved in Answers") }, leadingIcon = { LucideGlyph(Lucide.Check, size = 14.dp) })
             }
         }
-        row.turn?.let { TurnFooter(row.key,it) }
+        row.turn?.let { TurnFooter(row.key,it,detailsOpen,details) }
     }
 }
 
@@ -405,23 +406,28 @@ private fun stepIcon(part: ChatPart): LucideIcon = when {
  * Under a reply: a line for each request that re-billed much of the cached prompt, then copy and the time; a tap on the
  * time shows the rest (how long it took, the model, the tokens and the cost), a tap on the tokens every count in full.
  */
-@Composable private fun TurnFooter(key: String, turn: TurnMeta) {
-    var metaOpen by rememberSaveable(key) { mutableStateOf(false) }
+internal fun TurnMeta.hasDetails() = (timestamp != null && ended != null && ended - timestamp > 1000) ||
+    model != null || (usage != null && (usage.tokenCountsReported != null || usage.output > 0))
+
+@Composable private fun TurnFooter(key: String, turn: TurnMeta, detailsOpen: Boolean?, details: (@Composable () -> Unit)?) {
+    var timestampOpen by rememberSaveable(key) { mutableStateOf(false) }
+    val metaOpen = detailsOpen ?: timestampOpen
     var countsOpen by rememberSaveable(key) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(top = 2.dp),verticalArrangement = Arrangement.spacedBy(2.dp)) {
         turn.cacheMisses.forEachIndexed { index,miss -> key(index) { CacheMissLine(miss,"$key-miss-$index") } }
         if(turn.streaming) return@Column
         val elapsed = if(turn.timestamp != null && turn.ended != null) turn.ended - turn.timestamp else null
         val usage = turn.usage
-        val hasMeta = (elapsed != null && elapsed > 1000) || turn.model != null || (usage != null && (usage.tokenCountsReported != null || usage.output > 0))
+        val hasMeta = turn.hasDetails()
         // The copy button's icon lines up with the reply's text, its touch target reaching past the edge (web `-ml-1.5`).
         FlowRow(if(turn.text.isNotEmpty()) Modifier.offset(x = (-12).dp) else Modifier,verticalArrangement = Arrangement.Center,horizontalArrangement = Arrangement.spacedBy(10.dp),itemVerticalAlignment = Alignment.CenterVertically) {
             if(turn.text.isNotEmpty()) CopyTextButton(turn.text,"Copy reply")
             turn.ended?.let { ended ->
-                Text(clockTime(ended),Modifier.clip(RoundedCornerShape(6.dp)).then(if(hasMeta) Modifier.semantics { stateDescription = if(metaOpen) "Showing what this reply took" else "Tap for what this reply took" }
-                    .clickable(role = Role.Button,onClickLabel = if(metaOpen) "Hide what this reply took" else "Show what this reply took") { metaOpen = !metaOpen } else Modifier)
+                Text(clockTime(ended),Modifier.clip(RoundedCornerShape(6.dp)).then(if(hasMeta && details == null) Modifier.semantics { stateDescription = if(metaOpen) "Showing what this reply took" else "Tap for what this reply took" }
+                    .clickable(role = Role.Button,onClickLabel = if(metaOpen) "Hide what this reply took" else "Show what this reply took") { timestampOpen = !metaOpen } else Modifier)
                     .padding(horizontal = 4.dp,vertical = 8.dp),style = MaterialTheme.typography.labelSmall,color = Jarvis.colors.fgSubtle)
             }
+            details?.invoke()
             if(metaOpen) {
                 val meta = MaterialTheme.typography.labelSmall
                 if(elapsed != null && elapsed > 1000) Text(shortDuration(elapsed),style = meta,color = Jarvis.colors.fgSubtle)

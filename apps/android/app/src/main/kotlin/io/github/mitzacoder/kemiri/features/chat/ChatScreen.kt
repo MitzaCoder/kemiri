@@ -32,6 +32,7 @@ import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -86,7 +87,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val threads = rememberCoordinatorThreads(context, connection.supports("threads"))
     val coordinator = if (connection.supports("coordinators")) coordinatorForChat(context.route, threads) else null
     val messages = rememberCoordinatorMessages(context, connection.supports("coordinator-messages"), loadHistory = true).messages
-    val (chat, rows) = rememberCoordinatorChat(context, coordinator != null && !coordinator.archived, messages, connection.supports("memory-notes"))
+    val (chat, originalRows) = rememberCoordinatorChat(context, coordinator != null && !coordinator.archived, messages, connection.supports("memory-notes"))
     val watch = chat.watch
     val state by chat.watchState
     val scope = chat.scope
@@ -237,11 +238,6 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     }
     val roster = coordinatorRoster(threads.takeIf { connection.supports("coordinators") }.orEmpty())
     rememberCoordinatorVisit(context, coordinator, context.activePanel == null && chatVisible && (code == null || !imeTargetVisible))
-    val realRows = remember(rows) { rows.filter { it.parts.firstOrNull()?.kind != "cacheWarm" } }
-    val titlesBefore = remember(rows,workers) { workerTitlesBeforeSend(rows,workers) }
-    val lineRows = remember(rows) { rows.map(::isTaskLineRow) }
-    val rowAnchors = remember(rows) { replyCodeAnchors(rows) }
-    val rowKeys = remember(rows) { rows.map { it.key } }
     val taskLinks = LocalTaskLinks.current
     val board = context.board
     val initialQuestions = remember(board) { board.view.value.questions }
@@ -272,13 +268,37 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         ComposerQuotes.collect(context.route) { quote -> quotes = quotes + quote; openQuote = null }
     }
     val busy = state.view?.docs?.get("pi.live").obj()?.get("run") != null
+    val waitingForUser = agentWaitingForUser(questions,context.route.threadId,workers.find { it.id == context.route.workerId }?.taskId,context.route.workerId != null)
+    val transcriptHighlight = context.highlight.takeUnless { it is ChatHighlight.Question }
+    val savedAnswers = if (context.route.workerId == null && connection.supports(HarnessFeature.ANSWERS))
+        context.backend.answers(context.route.projectId).catalogue.collectAsStateWithLifecycle().value.answers.orEmpty()
+        else emptyList()
+    val savedReplies = remember(savedAnswers, coordinatorId) { answersByReply(savedAnswers, coordinatorId) }
+    val cleanPreference by context.repository.collectSettings { it.cleanChat }
+    val clean = cleanPreference && context.route.workerId == null
+    val expanded = remember(watch, transcriptHighlight) { mutableStateMapOf<String, Boolean>() }
+    val toggle: (Disclosure) -> Unit = { expanded[it.key] = !it.open }
+    val projection = if (clean) {
+        val target = remember(originalRows, transcriptHighlight) {
+            transcriptHighlight?.let { originalRows.getOrNull(highlightIndex(originalRows, it))?.key }
+        }
+        val items = remember(originalRows, messages, coordinatorId, busy, waitingForUser, savedReplies, target) {
+            cleanTranscript(originalRows, messages, coordinatorId, busy && !waitingForUser, savedReplies.keys, target)
+        }
+        remember(items, expanded.toMap(), target) { CleanTranscriptList(items, expanded, target) }
+    } else null
+    val rows = projection?.rows ?: originalRows
+    val realRows = remember(rows) { rows.filter { it.parts.firstOrNull()?.kind != "cacheWarm" } }
+    val titlesBefore = remember(originalRows,workers) { workerTitlesBeforeSend(originalRows,workers) }
+    val lineRows = remember(rows) { rows.map(::isTaskLineRow) }
+    val rowAnchors = remember(rows) { replyCodeAnchors(rows) }
+    val rowKeys = remember(rows) { rows.map { it.key } }
     // The run is on but no reply streams yet: the transcript ends in "Working…".
     val working = isWorking(state.view?.docs?.get("pi.live"),worker = context.route.workerId != null)
     val wideReplies = showsTurnOrbs()
     val orbs = if(wideReplies) remember(rows) { turnOrbs(rows) } else null
     val lastAvatar = remember(orbs) { orbs?.indexOfLast { it?.first == true } ?: -1 }
     val hasLiveAgentReply = remember(rows) { rows.any { it.turn?.streaming == true } } || state.view?.docs?.get("pi.live").obj()?.get("tools").objects().isNotEmpty()
-    val waitingForUser = agentWaitingForUser(questions,context.route.threadId,workers.find { it.id == context.route.workerId }?.taskId,context.route.workerId != null)
     val runFailed = rows.lastOrNull()?.parts?.any { it.kind == "error" || it.status == "error" || it.text == "Stopped." } == true || state.view?.docs?.get("pi.live").obj()?.get("runFailure") != null
     var previouslyRunning by remember(context.route) { mutableStateOf(busy) }
     var completed by remember(context.route) { mutableStateOf(false) }
@@ -310,7 +330,6 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         follow = false
     }
     // A link to a spot (`#entry-N`, a thread's newest card) scrolls there once and flashes the row.
-    val transcriptHighlight = context.highlight.takeUnless { it is ChatHighlight.Question }
     var highlightDone by remember(watch, transcriptHighlight) { mutableStateOf(false) }
     var flashKey by remember(watch) { mutableStateOf<String?>(null) }
     val earlierRow = state.canLoadEarlier || state.loadingEarlier || state.earlierError != null
@@ -333,7 +352,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         delay(1600)
         flashKey = null
     }
-    val showWorkingRow = showsAgentActivityRow(waitingForUser,working,completed) &&
+    val showWorkingRow = if (clean) projection?.working != null else showsAgentActivityRow(waitingForUser,working,completed) &&
         ((working && (!wideReplies || !hasLiveAgentReply)) || (completed && lastAvatar < 0))
     val firstPageLoaded = state.view != null
     val highlighting by rememberUpdatedState(transcriptHighlight != null && !highlightDone)
@@ -413,11 +432,6 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
             if (outsideWorkerCount > 0) Text("$outsideWorkerCount on other models", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        val savedAnswers = if (context.route.workerId == null && connection.supports(HarnessFeature.ANSWERS))
-            context.backend.answers(context.route.projectId).catalogue.collectAsStateWithLifecycle().value.answers.orEmpty()
-            else emptyList()
-        val coordinatorId = context.route.threadId ?: io.github.mitzacoder.kemiri.protocol.MAIN_THREAD_ID
-        val savedReplies = remember(savedAnswers, coordinatorId) { answersByReply(savedAnswers, coordinatorId) }
         val transcriptScope = TranscriptScope(context, workers, artifacts, threads, titlesBefore, scheduleTitles, messages, project?.workerModels, savedReplies)
         val latestQuote by rememberUpdatedState<(String) -> Unit>({ quote -> quotes = quotes + quote; openQuote = null })
         val receiveQuote: (String) -> Unit = remember { { quote -> latestQuote(quote) } }
@@ -425,7 +439,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         // Only the transcript owns the overlay: banners and composer stay outside it.
         Box(Modifier.weight(1f).fillMaxWidth()) {
         CompositionLocalProvider(LocalQuoteHandler provides onQuote, LocalKeepTranscriptPosition provides keepDisclosurePosition) {
-        if(rows.isEmpty() && state.status == WatchStatus.Live && !state.canLoadEarlier && context.route.workerId == null) {
+        if(!showWorkingRow && rows.isEmpty() && state.status == WatchStatus.Live && !state.canLoadEarlier && context.route.workerId == null) {
             if (code != null) Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                 Text("No messages yet", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodyMedium)
             } else if(sameThread(context.route.threadId,null)) ChatEmptyState(projects.firstOrNull { it.id == context.route.projectId }?.name ?: "Ready",
@@ -459,20 +473,42 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                     }
                 }
             }
-            if (rows.isEmpty()) item { Text(if (state.status == WatchStatus.Live) "Nothing here yet." else "Connecting…",color = Jarvis.colors.fgMuted) }
+            if (!showWorkingRow && rows.isEmpty()) item { Text(if (state.status == WatchStatus.Live) "Nothing here yet." else "Connecting…",color = Jarvis.colors.fgMuted) }
             itemsIndexed(rows, key = { _,row -> "${context.route.threadId}:${context.route.workerId}:${row.key}" }) { index,row ->
                 // Task lines that follow each other sit close together; everything else keeps the chat's rhythm.
-                val gap = when { index == 0 -> 0.dp; lineRows[index] && lineRows[index - 1] -> 6.dp; else -> 16.dp }
+                val header = projection?.headers?.get(row.key)
+                val footer = projection?.footers?.get(row.key)
+                val depth = projection?.depth?.get(row.key) ?: 0
+                val gap = when {
+                    index == 0 -> 0.dp
+                    lineRows[index] && lineRows[index - 1] -> 6.dp
+                    header != null || depth > 0 || projection?.headers?.containsKey(rows[index - 1].key) == true -> 8.dp
+                    else -> 16.dp
+                }
                 val flash by animateColorAsState(if(flashKey == row.key) Jarvis.colors.accent2.copy(alpha = .14f) else Color.Transparent,tween(400),label = "highlight")
                 // Decided when the row first shows, so it rises once and not again when scrolled back into view.
                 val rises = remember(row.key) { row.key in arrived }
-                Box(Modifier.riseIn(rises && !reducedMotion).padding(top = gap).clip(RoundedCornerShape(12.dp)).background(flash)) {
+                val border = Jarvis.colors.border
+                val indent = if (depth == 0) Modifier else Modifier.drawBehind {
+                    repeat(depth) {
+                        val x = (it * 12 + 1).dp.toPx()
+                        drawLine(border, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                    }
+                }.padding(start = (depth * 12).dp)
+                Box(Modifier.riseIn(rises && !reducedMotion).then(indent).padding(top = gap).clip(RoundedCornerShape(12.dp)).background(flash)) {
                     io.github.mitzacoder.kemiri.features.files.ProvideReplyCodeLinks(context, rowAnchors[index]) {
-                    TranscriptRow(row,transcriptScope,streaming = busy && index == rows.lastIndex,orb = orbs?.get(index),motion = when { index == lastAvatar && busy && hasLiveAgentReply -> if(waitingForUser) AgentMotion.Waiting else AgentMotion.Working; completed && index == lastAvatar -> AgentMotion.Done; else -> AgentMotion.Idle })
+                        if (header != null) ActivityDisclosure(header, transcriptScope, toggle)
+                        else TranscriptRow(row, transcriptScope, detailsOpen = footer?.open,
+                            details = if (footer == null) null else ({ ActivityDisclosure(footer, transcriptScope, toggle) }),
+                            streaming = busy && index == rows.lastIndex, orb = orbs?.get(index), motion = when {
+                                index == lastAvatar && busy && hasLiveAgentReply -> if(waitingForUser) AgentMotion.Waiting else AgentMotion.Working
+                                completed && index == lastAvatar -> AgentMotion.Done
+                                else -> AgentMotion.Idle
+                            })
                     }
                 }
             }
-            if(showWorkingRow) item(key = "working") { WorkingRow(Modifier.padding(top = if(rows.isEmpty()) 0.dp else 16.dp),motion = if(completed) AgentMotion.Done else AgentMotion.Working) }
+            if(showWorkingRow) item(key = "working") { WorkingRow(Modifier.padding(top = if(rows.isEmpty()) 0.dp else 16.dp),steps = projection?.working,motion = if(completed) AgentMotion.Done else AgentMotion.Working) }
         }
         }
         androidx.compose.animation.AnimatedVisibility(
@@ -685,8 +721,8 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         val seen = maxOf(readInSheet, threadSeen, if (coordinator == null && context.route.threadId == null) seenReplies[context.backend.config.key]?.get(projectId) ?: 0L else 0L)
         val question = questions.firstOrNull { q -> q.status == "open" && q.postponed != true && q.waitingOn != "agent" &&
             (if (coordinator != null) coordinatorOfThread(q.threadId, threads) == coordinator.id else sameThread(q.threadId, context.route.threadId)) }
-        val lastReply = rows.asReversed().firstNotNullOfOrNull { row -> row.parts.lastOrNull { it.kind == "text" && it.text.isNotBlank() }?.text }
-        val activity = rows.asReversed().firstNotNullOfOrNull { row -> row.parts.lastOrNull { it.kind == "tool" && it.status in setOf("running", "preparing", "pending") }?.name }
+        val lastReply = originalRows.asReversed().firstNotNullOfOrNull { row -> row.parts.lastOrNull { it.kind == "text" && it.text.isNotBlank() }?.text }
+        val activity = originalRows.asReversed().firstNotNullOfOrNull { row -> row.parts.lastOrNull { it.kind == "tool" && it.status in setOf("running", "preparing", "pending") }?.name }
             ?: activeThread?.current?.takeIf { it.isNotBlank() } ?: "Agent is working"
         val status = rememberCodeChatStatus(codeChatStatus(question?.text, error ?: state.error ?: activeThread?.failure ?: "Run failed".takeIf { runFailed || activeThread?.status == "failed" },
             activity.takeIf { busy || activeThread?.status == "running" },
