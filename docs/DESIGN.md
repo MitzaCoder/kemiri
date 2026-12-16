@@ -6830,8 +6830,19 @@ space is tight. The catalogue adds only author name and avatar URL, created time
 existing fields. The one-line preview uses `bodyText`; CI and review decisions use plain words without reviewer
 names. Devices load public GitHub avatars directly and show initials until a picture loads.
 
-A project row opens an overview (web dialog, Android panel screen) before any code fetch. Review changes opens
-the private code review, whose Details sheet embeds the same overview and keeps review-specific controls.
+A project row opens an overview before any code fetch on phone widths (web dialog, Android panel screen). Review
+changes opens the private code review, whose Details sheet embeds the same overview and keeps review-specific controls.
+On wide web layouts (640 px and up, with `pull-diffs`) a row goes straight to the code review and no dialog appears.
+There the overview is built into that view as a borderless band under the header (`PullOverviewInline.svelte`):
+author picture, who opened it and when, state, branches, review, checks, merge state and size, then the first
+paragraph of the description in two lines. Show details unfolds, inside a scroll area capped at about 46% of the
+window height, the full Markdown description, people with pictures and review state, failing checks, comments on
+the code, linked issues, labels, milestone, commits, folders and every review thread; Open on GitHub stays in the
+band. The band replaces the Details button and sheet, so nothing the dialog offered is lost, and Review changes is
+unnecessary because the code is already open. Backends without `pull-diffs` keep the dialog at every width. Android
+has no two-pane or wide code view for pulls (its wide mode covers only the sidebar and settings), so its pull panel and
+Details sheet are unchanged. `packages/server/scripts/pull-overview-demo.ts` serves synthetic bakery pulls through a
+fake `gh` and a local Git remote for proof.
 The overview uses the existing coalesced `refs.details` cache: one minute for open and draft pulls, ten for
 closed and merged. An unsuccessful refresh keeps the last successful pull with a stale marker. The GitHub item
 query adds a Markdown body, merge state, reviewer profiles, milestone, up to 30 labels, assignees and closing

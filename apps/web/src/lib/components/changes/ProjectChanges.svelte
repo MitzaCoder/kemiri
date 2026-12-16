@@ -24,6 +24,7 @@
  import PullReviewHelp from './PullReviewHelp.svelte';
 	import PullDraftPanel from './PullDraftPanel.svelte';
 	import PullReviewDetails from './PullReviewDetails.svelte';
+	import PullOverviewInline from './PullOverviewInline.svelte';
 	import PullReviewThreads from './PullReviewThreads.svelte';
 	import CodeReviewTray from '../review/CodeReviewTray.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -395,7 +396,6 @@
 				{/if}
 			</div>
 			<div class="changes-options">
-				{#if pull}<Button size="sm" variant="outline" onclick={()=>detailsOpen=true}>Details</Button>{/if}
 				{#if working}<Button size="sm" variant="outline" disabled={refreshing} onclick={refresh}>{refreshing ? 'Refreshing…' : 'Refresh'}</Button>{/if}
 				{#if source.kind === 'task' && taskList?.commits.length && picker}
 					<label class="min-w-0">
@@ -417,7 +417,7 @@
 			</div>
 		</header>{/if}
 		{#if pull}
-			{#if wide.current}<PhoneCodeSheet bind:open={detailsOpen} title="Pull request details">{#if pullReview}<PullReviewDetails {client} {projectId} review={pullReview}/>{/if}</PhoneCodeSheet>{/if}
+			{#if wide.current && pullReview}<PullOverviewInline {client} {projectId} review={pullReview}/>{/if}
 			<div class="flex flex-wrap items-center gap-1 border-b border-(--chat-border) px-2 py-1">
 				<Button size="sm" variant={pullMode==='all' ? "secondary" : "ghost"} aria-pressed={pullMode==='all'} onclick={()=>choosePullMode('all')}>All changes</Button>
 				<Button size="sm" variant={pullMode==='since' ? "secondary" : "ghost"} disabled={!pullReview?.reviewed} aria-pressed={pullMode==='since'} onclick={()=>choosePullMode('since')}>Since my review</Button>

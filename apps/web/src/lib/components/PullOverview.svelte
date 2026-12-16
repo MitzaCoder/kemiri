@@ -11,7 +11,7 @@
    default: return 'No review decision';
   }
  }
- function mergeWords(state: string | undefined, base: string) {
+ export function mergeWords(state: string | undefined, base: string) {
   switch(state) {
    case 'CLEAN': case 'HAS_HOOKS': return 'Ready to merge';
    case 'BEHIND': return `Out of date with ${base}`;

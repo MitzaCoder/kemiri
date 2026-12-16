@@ -4,6 +4,7 @@
  import { page } from '$app/state';
  import type { BackendConnection } from '#lib/harness.svelte.js';
  import type { PullRequestRow } from '@kemiri/protocol';
+ import { MediaQuery } from 'svelte/reactivity';
  import Refresh from '@lucide/svelte/icons/refresh-cw';
  import Search from '@lucide/svelte/icons/search';
  import * as Dialog from './ui/dialog/index.js';
@@ -25,15 +26,21 @@
   { name: 'Yours', rows: visible.filter(row => row.own && !row.waiting) },
   { name: 'Other open', rows: visible.filter(row => !row.own && !row.waiting) }
  ].filter(group => group.rows.length));
+ const wide = new MediaQuery('(min-width: 641px)');
+ /** Wide screens read the overview inside the code view, so a row opens that view and no dialog appears. */
+ const inline = $derived(wide.current && !!backend.features?.includes('pull-diffs'));
  let selected = $state('');
  let open = $state(false);
- function show(ref: string) { selected = ref; open = true; }
+ function show(ref: string) {
+  selected = ref;
+  if (inline) review(ref); else open = true;
+ }
  $effect(() => { if (selectedRef && !backend.features?.includes('pull-diffs')) show(selectedRef); });
  const candidates = $derived(rows.filter(row => [row.url,`#${row.number}`,`${row.repo.split('/')[1]}#${row.number}`].some(value => value.toLowerCase() === selected.toLowerCase())));
  const row = $derived(candidates.length === 1 ? candidates[0] : undefined);
- function review() {
+ function review(ref = row?.url ?? selected) {
   const url = withoutCodeRoute(new URL(page.url.href));
-  url.searchParams.set('pullReview', row?.url ?? selected);
+  url.searchParams.set('pullReview', ref);
   open = false;
   void goto(url.pathname + url.search + url.hash,{reset:false,persistState:true,state:page.state});
  }
@@ -83,7 +90,7 @@
  <Dialog.Content class="flex max-h-[92dvh] flex-col overflow-hidden p-0 gap-0 sm:max-w-2xl">
   <Dialog.Title class="px-5 py-4 text-sm">{row ? `#${row.number} · ${row.repo}` : 'Pull request'}</Dialog.Title>
   <Dialog.Description class="sr-only">Pull request overview</Dialog.Description>
-  {#if backend.features?.includes('pull-diffs')}<button class="order-last mx-5 my-3 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground sm:absolute sm:top-[-6px] sm:right-8" onclick={review}>Review changes</button>{/if}
+  {#if backend.features?.includes('pull-diffs')}<button class="order-last mx-5 my-3 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground sm:absolute sm:top-[-6px] sm:right-8" onclick={() => review()}>Review changes</button>{/if}
   <div class="min-h-0 overflow-y-auto px-5 pb-5">
    {#if open}<PullOverview client={backend.client} {projectId} ref={row?.url ?? selected} {row}/>{/if}
   </div>
