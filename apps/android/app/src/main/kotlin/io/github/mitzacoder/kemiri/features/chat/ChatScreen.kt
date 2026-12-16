@@ -15,11 +15,6 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
@@ -546,8 +541,6 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 else { if(value.text != chatDraft.textState.text.toString()) notificationCenter?.interacted(); syncTrigger(value) }
             }
             val userEdits = remember { InputTransformation { onUserEdit(this) } }
-            val density = LocalDensity.current
-            val showComposerControls = composerFocused || chatDraft.textState.text.isNotEmpty()
             val hasMessageContent = draft.isNotBlank() || images.isNotEmpty() || quotes.isNotEmpty() || files.isNotEmpty()
             val composerSettings = rememberComposerSettings(context, activeThread?.model?.let { "Runs on ${modelLabel(it, models)}" }) { workerDefaults = it }
             var workerPicker by rememberSaveable(context.target.toString()) { mutableStateOf<Boolean?>(null) }
@@ -622,20 +615,12 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 },
                 afterInput = {
                     chatDraft.origin?.let { DraftOriginHint(it) }
-                    AnimatedVisibility(
-                        visible = showComposerControls && !typing,
-                        enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(220, easing = CubicBezierEasing(.05f, .7f, .1f, 1f)), expandFrom = Alignment.Top) +
-                            fadeIn(tween(150, delayMillis = 70)) + slideInVertically(tween(150, delayMillis = 70)) { -with(density) { 6.dp.roundToPx() } },
-                        exit = if (reducedMotion) ExitTransition.None else shrinkVertically(tween(180, easing = CubicBezierEasing(.3f, 0f, .8f, .15f)), shrinkTowards = Alignment.Top) + fadeOut(tween(90)),
-                    ) {
-                        Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            ComposerSettingsRow(composerSettings, { workerPicker = it }, Modifier.weight(1f))
-                            if (taskChoicesSource != null && discussion == null) {
-                                TaskPickerButton(active = attached != null || pickerOpen) { if (pickerOpen) closePicker() else pickerListOpen = true }
-                            }
-                        }
-                    }
+                    ComposerSettingsProblems(composerSettings)
                 },
+                modelControls = { ComposerSettingsRow(composerSettings, { workerPicker = it }) },
+                taskButton = if (taskChoicesSource != null && discussion == null) ({
+                    TaskPickerButton(active = attached != null || pickerOpen) { if (pickerOpen) closePicker() else pickerListOpen = true }
+                }) else null,
                 onSend = send@{
                     if (submitting) return@send
                     val message = draft

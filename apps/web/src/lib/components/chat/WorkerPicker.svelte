@@ -180,7 +180,7 @@
 
 <style>
 	/* Preserve the main model and thinking word when only the worker glyph fits. */
-	@container composer-settings (width < 12rem) {
+	@container composer-settings (width < 16rem) {
 		.worker-model-name { display: none; }
 	}
 	.level {

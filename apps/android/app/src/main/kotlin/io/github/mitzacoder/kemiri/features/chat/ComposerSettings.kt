@@ -143,6 +143,11 @@ internal data class ComposerSettingsState(
         } else {
             ComposerModelControls(coordinator, settings.worker, settings.catalog, settings.projectWorkerDefault, onPicker)
         }
+    }
+}
+
+@Composable internal fun ComposerSettingsProblems(settings: ComposerSettingsState) {
+    Column {
         settings.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp)) }
         settings.retry?.let { TextButton(onClick = it) { Text("Retry worker defaults") } }
     }

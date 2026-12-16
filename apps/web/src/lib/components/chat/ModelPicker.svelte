@@ -73,8 +73,8 @@
 		aria-label={description}
 	>
 		<CpuIcon class="size-3.5 shrink-0 text-(--accent-2)" aria-hidden="true" />
-		<span class="min-w-0 truncate">{shortName}</span>
-		{#if value !== null}<span class="shrink-0 whitespace-nowrap text-(--chat-fg-subtle)">· {thinkingLevel === null ? 'Default' : thinkingLabel(thinkingLevel)}</span>{/if}
+		<span class="model-name min-w-0 truncate">{shortName}</span>
+		{#if value !== null}<span class="model-thinking shrink-0 whitespace-nowrap text-(--chat-fg-subtle)">· {thinkingLevel === null ? 'Default' : thinkingLabel(thinkingLevel)}</span>{/if}
 		<ChevronDownIcon class="size-3 shrink-0 opacity-60 max-sm:hidden" aria-hidden="true" />
 	</Popover.Trigger>
 	<Popover.Content side="top" align="start" class="w-[26rem] max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-1.5rem)] overflow-y-auto gap-0 p-0" aria-label="Main chat model and thinking level">
@@ -126,6 +126,12 @@
 </Popover.Root>
 
 <style>
+	@container composer-settings (width < 10.5rem) {
+		.model-thinking { display: none; }
+	}
+	@container composer-settings (width < 7rem) {
+		.model-name { display: none; }
+	}
 	.bar-on {
 		background: var(--chat-grad);
 		background-size: 400% 100%;

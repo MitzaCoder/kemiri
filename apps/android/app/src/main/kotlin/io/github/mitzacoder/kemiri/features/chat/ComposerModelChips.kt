@@ -110,7 +110,8 @@ private fun ComposerModelChoice.label(worker: Boolean, projectWorkerDefault: Boo
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val layout = composerControlLayout(maxWidth.value, coordinatorWidth, workerWidth)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            QuietModelChip(coordinator, coordinatorLabel, coordinatorName, effort, false, false, Modifier.width(layout.coordinator.dp)) { onPicker(false) }
+            val visibleEffort = effort.takeIf { layout.coordinator >= coordinatorWidth - 16f }
+            QuietModelChip(coordinator, coordinatorLabel, coordinatorName, visibleEffort, false, layout.coordinator < 72f, Modifier.width(layout.coordinator.dp)) { onPicker(false) }
             if (worker != null) QuietModelChip(worker, workerLabel.orEmpty(), workerName, null, true, !layout.workerShowsLabel, Modifier.width(layout.worker.dp)) { onPicker(true) }
         }
     }
@@ -131,7 +132,7 @@ private fun ComposerModelChoice.label(worker: Boolean, projectWorkerDefault: Boo
                     val effortColor = Jarvis.colors.fgSubtle
                     Text(buildAnnotatedString { append(shortName); effort?.let { withStyle(SpanStyle(color = effortColor)) { append(" · $it") } } },
                         Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = Jarvis.colors.fgMuted)
-                    LucideGlyph(Lucide.ChevronDown, size = 12.dp, tint = Jarvis.colors.fgSubtle)
+                    if (worker) LucideGlyph(Lucide.ChevronDown, size = 12.dp, tint = Jarvis.colors.fgSubtle)
                 }
             }
         }

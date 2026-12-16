@@ -44,8 +44,8 @@ internal fun MessageComposer(
     onStop: (() -> Unit)? = null,
     beforeInput: @Composable ColumnScope.() -> Unit = {},
     afterInput: @Composable ColumnScope.() -> Unit = {},
-    controlsModifier: Modifier = Modifier,
-    controls: @Composable RowScope.() -> Unit = {},
+    modelControls: (@Composable () -> Unit)? = null,
+    taskButton: (@Composable () -> Unit)? = null,
 ) {
     val dictation = rememberDictation(client, textState)
     val fieldStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp)
@@ -53,14 +53,23 @@ internal fun MessageComposer(
         beforeInput()
         DictationBar(dictation)
         if (images.isNotEmpty()) ImageThumbs(images, onRemove = onRemoveImage, modifier = Modifier.padding(horizontal = 8.dp))
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.Bottom) {
+        @Composable fun Attach() {
             JarvisIconButton(Lucide.Paperclip, if (attaching) "Reading attachments" else attachLabel, enabled = attachEnabled, onClick = onAttach)
+        }
+        @Composable fun SendActions() {
+            androidx.compose.runtime.key(dictation) { DictationButton(dictation) }
+            if (onStop != null) JarvisIconButton(Lucide.Square, "Stop coordinator", emphasized = !showSend, onClick = onStop)
+            if (showSend) JarvisIconButton(Lucide.ArrowUp, sendLabel, emphasized = true, enabled = sendEnabled, onClick = onSend)
+        }
+        val inline = modelControls == null
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.Bottom) {
+            if (inline) Attach()
             BasicTextField(
                 state = textState,
                 inputTransformation = inputTransformation,
                 lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
                 keyboardOptions = keyboardOptions,
-                modifier = Modifier.weight(1f).align(Alignment.CenterVertically).padding(horizontal = 4.dp).then(fieldModifier),
+                modifier = Modifier.weight(1f).align(Alignment.CenterVertically).padding(horizontal = if (inline) 4.dp else 14.dp).then(fieldModifier),
                 textStyle = fieldStyle.copy(color = Jarvis.colors.fg),
                 cursorBrush = SolidColor(Jarvis.colors.accent2),
                 decorator = TextFieldDecorator { field ->
@@ -71,11 +80,23 @@ internal fun MessageComposer(
                     }
                 },
             )
-            androidx.compose.runtime.key(dictation) { DictationButton(dictation) }
-            if (onStop != null) JarvisIconButton(Lucide.Square, "Stop coordinator", emphasized = !showSend, onClick = onStop)
-            if (showSend) JarvisIconButton(Lucide.ArrowUp, sendLabel, emphasized = true, enabled = sendEnabled, onClick = onSend)
+            if (inline) SendActions()
         }
         afterInput()
-        Row(controlsModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp), content = controls)
+        if (modelControls != null) BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+            // Reserve two model targets, attachment and Send or Stop. Never squeeze out a button.
+            val targets = 4 + listOf(taskButton != null, dictation.available, showSend && onStop != null).count { it }
+            val stacked = maxWidth < 48.dp * targets
+            Column {
+                if (stacked) modelControls()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (!stacked) Box(Modifier.weight(1f)) { modelControls() }
+                    Attach()
+                    taskButton?.invoke()
+                    if (stacked) Spacer(Modifier.weight(1f))
+                    SendActions()
+                }
+            }
+        }
     }
 }

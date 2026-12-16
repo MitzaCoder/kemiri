@@ -625,9 +625,9 @@
 	{/if}
 
 	{#if !compact}
-		<!-- One row on phones: names truncate as needed; thinking stays a word. -->
-		<div class="flex items-center gap-1 px-2 pb-2 sm:flex-wrap">
-			<div class="composer-settings flex min-w-0 flex-1 items-center gap-1 sm:flex-wrap">
+		<!-- Wrap only if even the two model icons would crowd the actions. -->
+		<div class="flex flex-wrap items-center gap-1 px-2 pb-2">
+			<div class="composer-settings flex min-w-0 flex-1 max-sm:min-w-21 items-center gap-1 sm:flex-wrap">
 				{#if showModelPicker}
 					<ModelPicker {models} {providers} value={model} {thinkingLevel} onchange={onModelSettingsChange} disabled={modelPickersDisabled} />
 				{:else if modelNote}
@@ -650,7 +650,7 @@
 				{/if}
 			</div>
 
-			<div class="ml-auto flex shrink-0 items-center gap-1.5">
+			<div class="ml-auto flex shrink-0 items-center gap-1.5 max-sm:gap-1">
 				{@render attachButton()}
 				{#if tasks !== undefined && !discussion}
 					<button
@@ -741,6 +741,9 @@
 
 <style>
 	.composer-settings { container: composer-settings / inline-size; }
+	@media (width < 40rem) {
+		.composer-settings :global(.chip) { min-width: 2.5rem; height: 2.5rem; justify-content: center; }
+	}
 	.composer-compact { border-radius: 1.5rem; box-shadow: none; }
 	.composer-compact-field { position: relative; min-width: 0; flex: 1; }
 	.composer-compact .composer-input-compact {

@@ -8795,10 +8795,14 @@ in that conversation. This is a display rule, not the outside-model approval cou
   a separate reference design): a header with the
   project's name, one orb per turn, thinking blocks, tool cards with diffs and
   highlighted code, a glass composer with one borderless main chat model and
-  thinking-level chip, and a scroll-to-bottom button. The web controls stay
-  visible in the same row on phones. The main chip shows the thinking word,
-  and the worker chip names the worker model with a robot glyph (glyph only
-  when the controls run out of space). Both shorten names with the shared
+  thinking-level chip, and a scroll-to-bottom button. Android and web chat give the draft
+  its own full-width row even when empty. Below it, the two model pickers,
+  attachment, task, dictation and send controls share one toolbar. When space
+  runs short, the worker name gives way to its robot glyph, then the main
+  chip drops the thinking word and finally its name. The toolbar can wrap
+  rather than lose tap targets when Stop and Send both appear. Dictation
+  status and retry stay above the field. Compact task replies remain inline.
+  Both model pickers shorten names with the shared
   provider-prefix rule, keeping full names in their tooltips and pickers.
   The main chip opens one searchable popover with the picked model's
   supported thinking levels; Apply saves both fields in one request, and
