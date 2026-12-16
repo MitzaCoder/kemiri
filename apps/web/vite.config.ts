@@ -12,6 +12,13 @@ import { legacyStoragePrefix } from './vite-legacy-storage.ts';
 // the browser opens each backend's socket directly.
 export default defineConfig(() => {
 	return {
+		// SSR tests load modules directly. Don't bind a shared HMR port or restart
+		// a module runner when another worker writes generated files.
+		server: process.env.NODE_ENV === 'test' ? { ws: false as const, watch: null } : undefined,
+		// Parallel Bun workers must not replace each other's optimized dependencies.
+		cacheDir: process.env.TEST_VITE_CACHE_ROOT
+			? `${process.env.TEST_VITE_CACHE_ROOT}/${process.pid}`
+			: undefined,
 		define: { __KEMIRI_LEGACY_STORAGE_PREFIX__: JSON.stringify(legacyStoragePrefix()) },
 		plugins: [
 			tailwindcss(),

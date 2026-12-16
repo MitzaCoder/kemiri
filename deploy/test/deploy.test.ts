@@ -753,7 +753,7 @@ describe("deploy.sh", () => {
 		mkdirSync(join(machine.dir, "host-root"), { recursive: true });
 		const sshLog = addSshStub(machine);
 		// Every check but the tests passes on the empty tree; the tests are the ones that fail.
-		writeScript(join(machine.bin, "bun"), `if [[ \${1:-} == test ]]; then echo "boom" >&2; exit 7; fi\nexec ${BUN} "$@"`);
+		writeScript(join(machine.bin, "bun"), `if [[ \${2:-} == test:release ]]; then echo "boom" >&2; exit 7; fi\nexec ${BUN} "$@"`);
 		const { dir, sha } = await makeRepository();
 
 		const result = await run(["bash", join(dir, "deploy", "deploy.sh"), sha], deployEnvironment(machine, sshLog));
@@ -803,12 +803,20 @@ describe("deploy.sh", () => {
 		expect(result.exitCode).toBe(0);
 	}
 
+	// The web check includes the build. A second build is a regression.
+	const passing = [
+		"case ${1:-} in",
+		"install) exit 0 ;;",
+		"run) case ${2:-} in test:release | typecheck | check) exit 0 ;; build) exit 9 ;; esac ;;",
+		"esac",
+		`exec ${BUN} "$@"`,
+	].join("\n");
+
 	/**
 	 * Everything for a deploy that gets past the checks: the checks stubbed to pass, a VM home with its own Bun, and both
 	 * backends answering on the stand-in's port.
 	 */
 	function fullDeployEnvironment(machine: Machine, sshLog: string, backend: FakeBackend): Record<string, string> {
-		const passing = ["case ${1:-} in", "install | test) exit 0 ;;", "run) case ${2:-} in typecheck | check | build) exit 0 ;; esac ;;", "esac", `exec ${BUN} "$@"`].join("\n");
 		writeScript(join(machine.bin, "bun"), passing);
 		const vmBin = join(machine.dir, "vm-home", ".local", "bin");
 		mkdirSync(vmBin, { recursive: true });
@@ -846,7 +854,7 @@ describe("deploy.sh", () => {
 		writeFileSync(join(dir, "deploy/deploy-journal.ts"), 'throw new Error("synthetic journal failure");');
 		const state = join(machine.dir, "state/aiki-deploy"); mkdirSync(state, { recursive: true });
 		mkdirSync(join(state, "deploy-journal.json"));
-		if (checksFail) writeScript(join(machine.bin, "bun"), `if [[ \${1:-} == test ]]; then exit 7; fi\nexec ${BUN} "$@"`);
+		if (checksFail) writeScript(join(machine.bin, "bun"), `if [[ \${2:-} == test:release ]]; then exit 7; fi\nexec ${BUN} "$@"`);
 		const checkTmpDir = join(machine.dir, "tmp");
 		mkdirSync(checkTmpDir);
 		const result = await run(["bash", join(dir, "deploy/deploy.sh"), sha], { ...environment, TMPDIR: checkTmpDir });
@@ -1041,6 +1049,11 @@ describe("deploy.sh", () => {
 					"done",
 					'target=$1; command=$2',
 					'printf "%s\\t%s\\t%s\\n" "$target" "$opts" "$command" >> "$STUB_SSH_LOG"',
+					// Neither target may complete its first SSH call before the other starts.
+					'if [[ -n ${STUB_REQUIRE_OVERLAP:-} ]]; then',
+					'  for i in {1..100}; do if [[ $(cut -f1 "$STUB_SSH_LOG" | sort -u | wc -l) -ge 2 ]]; then break; fi; sleep .05; done',
+					'  if [[ $i == 100 ]]; then echo "serial probes" >&2; exit 255; fi',
+					'fi',
 					'if grep -qx "$target" "$STUB_SSH_DOWN"; then exit 255; fi',
 					'home=$STUB_VM_HOME; if [[ $target == "user@laptop.example.test" ]]; then home=$STUB_Laptop_HOME; fi',
 					// The laptop's login shell is fish: its commands go through a stand-in that parses them as fish does.
@@ -1066,7 +1079,7 @@ describe("deploy.sh", () => {
 			const bin = join(laptopHome(machine), "bin");
 			mkdirSync(bin, { recursive: true });
 			const bun = join(bin, "bun");
-			writeScript(bun, ['case ${1:-} in', "install | test) exit 0 ;;", "run) case ${2:-} in typecheck | check | build) exit 0 ;; esac ;;", "esac", `exec ${BUN} "$@"`].join("\n"));
+			writeScript(bun, passing);
 			return bun;
 		}
 
@@ -1115,13 +1128,14 @@ describe("deploy.sh", () => {
 			// The host runs this very commit (hello only); the VM has none yet, so it deploys for real.
 			seedRunning(machine.root, sha);
 			const backend = startBackend({ deployRoot: vmRoot(machine) });
-			const environment = targetsEnvironment(machine, sshLog, backend, true);
+			const environment = { ...targetsEnvironment(machine, sshLog, backend, true), STUB_REQUIRE_OVERLAP: "1" };
 			setDown(machine, Laptop_SSH);
 
 			const result = await run(["bash", join(dir, "deploy", "deploy.sh"), sha], environment);
 
 			expect(result.stderr).not.toContain("ERROR");
 			expect(result.code).toBe(0);
+			expect(result.stderr).not.toContain("serial probes");
 			expect(result.stdout).toContain("VM backend: deployed");
 			expect(result.stdout).toContain("Laptop backend: SKIPPED, it did not answer ssh within 1s");
 			expect(result.stdout).toContain("skipped, pending catch-up: laptop");
@@ -1299,8 +1313,8 @@ describe("deploy.sh", () => {
 				const { dir, before, sha } = await twoCommits();
 				laptopBehind(machine, before);
 				const environment = targetsEnvironment(machine, sshLog, null, true);
-				// The last full deploy already ran the checks on this commit: a failing `bun test` proves they are not run again.
-				writeScript(join(machine.bin, "bun"), `if [[ \${1:-} == test ]]; then echo "re-ran the tests" >&2; exit 7; fi\nexec ${BUN} "$@"`);
+				// The last full deploy already ran the checks on this commit: a failing `bun run test:release` proves they are not run again.
+				writeScript(join(machine.bin, "bun"), `if [[ \${2:-} == test:release ]]; then echo "re-ran the tests" >&2; exit 7; fi\nexec ${BUN} "$@"`);
 				mkdirSync(join(machine.dir, "state", "aiki-deploy", "verified"), { recursive: true });
 				writeFileSync(join(machine.dir, "state", "aiki-deploy", "verified", sha), "");
 				// The laptop's own tooling is where it left it by an earlier deploy, so it can note the pending deploy.
@@ -1338,7 +1352,7 @@ describe("deploy.sh", () => {
 				const result = await run(["bash", join(dir, "deploy", "deploy.sh"), "--catch-up", sha], environment);
 
 				expect(result.code).toBe(0);
-				expect(result.stdout).toContain("checking: bun test");
+				expect(result.stdout).toContain("checking: bun run test:release");
 				expect(result.stdout).toContain("checks passed");
 				expect(result.stdout).not.toContain("app:");
 				expect(existsSync(join(machine.dir, "state", "aiki-deploy", "verified", sha))).toBe(true);
@@ -1533,10 +1547,10 @@ describe("watch.sh catch-up", () => {
 	}
 
 	/** Run the watcher for a few seconds with a short catch-up interval, then stop it. */
-	async function watchFor(dir: string, state: string, seconds: number): Promise<string> {
+	async function watchFor(dir: string, state: string, seconds: number, catchUpSeconds = "1"): Promise<string> {
 		const child = Bun.spawn({
 			cmd: ["bash", join(dir, "deploy", "watch.sh")],
-			env: { ...process.env, XDG_STATE_HOME: state, DEPLOY_REF: "HEAD", DEPLOY_POLL_SECONDS: "1", DEPLOY_CATCHUP_SECONDS: "1" },
+			env: { ...process.env, XDG_STATE_HOME: state, DEPLOY_REF: "HEAD", DEPLOY_POLL_SECONDS: "1", DEPLOY_CATCHUP_SECONDS: catchUpSeconds },
 			stdout: "pipe",
 			stderr: "pipe",
 		});
@@ -1554,6 +1568,15 @@ describe("watch.sh catch-up", () => {
 		mkdirSync(pending, { recursive: true });
 		writeFileSync(join(pending, "laptop.json"), "{}\n");
 	}
+
+	test("publishes a new commit before probing pending targets when catch-up is due", async () => {
+		const { dir, log, sha } = await watchedRepository(0);
+		const state = temporaryDirectory("demo-watch-state.");
+		pend(state);
+		writeFileSync(join(state, "aiki-deploy", "last-seen-main"), "previous\n");
+		await watchFor(dir, state, 2.5, "0");
+		expect(readFileSync(log, "utf8").trim().split("\n").slice(0, 2)).toEqual([sha, `--catch-up ${sha}`]);
+	}, 15_000);
 
 	test("does not run a catch-up while nothing is pending", async () => {
 		const { dir, log } = await watchedRepository(0);

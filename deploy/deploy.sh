@@ -12,7 +12,7 @@
 #
 # What it does, in order:
 #   1. materialises the commit with `git archive` (never the working copy),
-#   2. runs `bun test`, `bun run typecheck`, the web check and the web build on that tree once, and stops if any fails —
+#   2. runs `bun run test:release`, `bun run typecheck` and the web check (including its build) once, and stops if any fails —
 #      recording the failed attempt in each backend's deploy root first, so the app can show it,
 #   3. publishes the built app to the app root, unless only deploy tooling or documentation changed,
 #   4. ships the tree to this host's backend and the VM's, and lets deploy/backend.sh publish, drain the backend (new
@@ -179,7 +179,6 @@ function pending_clear() { rm -f "$PENDING_DIR/$T_NAME.json"; }
 TARGET_STATE=""
 function skip_target() { # <reason>
 	TARGET_STATE=skipped
-	SKIPPED+=("$T_NAME")
 	QUIET=0
 	log "$T_LABEL backend: SKIPPED, $1; pending: it catches up to ${SHA:0:12} when it answers again (the watcher checks every ${DEPLOY_CATCHUP_SECONDS:-120}s)"
 	pending_set "$1"
@@ -392,14 +391,12 @@ if ((PARTIAL)) && [[ -e $VERIFIED_DIR/$SHA ]]; then
 else
 	log "checking: bun install --frozen-lockfile"
 	(cd "$STAGE" && "$BUN" install --frozen-lockfile) || checks_failed "bun install failed on ${SHA:0:12}; not deploying"
-	log "checking: bun test"
-	(cd "$STAGE" && "$BUN" test) || checks_failed "tests failed on ${SHA:0:12}; not deploying"
+	log "checking: bun run test:release"
+	(cd "$STAGE" && "$BUN" run test:release) || checks_failed "tests failed on ${SHA:0:12}; not deploying"
 	log "checking: bun run typecheck"
 	(cd "$STAGE" && "$BUN" run typecheck) || checks_failed "typecheck failed on ${SHA:0:12}; not deploying"
 	log "checking: web check"
 	(cd "$STAGE/apps/web" && "$BUN" run check) || checks_failed "web check failed on ${SHA:0:12}; not deploying"
-	log "checking: web build"
-	(cd "$STAGE/apps/web" && "$BUN" run build) || checks_failed "web build failed on ${SHA:0:12}; not deploying"
 	log "checks passed"
 	mkdir -p "$VERIFIED_DIR" && : >"$VERIFIED_DIR/$SHA"
 	# Only the newest few markers are worth keeping.
@@ -557,13 +554,15 @@ function deploy_target() {
 	fi
 }
 
-for index in "${ACTIVE[@]}"; do
-	use_target "$index"
-	journal_event "$T_NAME" running
+# Only after the app and host are live: an optional target's SSH timeout must
+# not hold up another backend. Each subshell owns its SSH settings and rollback.
+function run_remote() {
 	deploy_target
-	if [[ $TARGET_STATE == skipped ]]; then journal_event "$T_NAME" pending;
-	else journal_event "$T_NAME" "${TARGET_STATE:-failed}" "" remote; fi
-	[[ $TARGET_STATE == ok ]] && pending_clear
+	case $TARGET_STATE in
+		skipped) return 75 ;;
+		ok) pending_clear ;;
+		*) return 1 ;;
+	esac
 
 	# 6. The tailnet is how devices reach the backend. This is a warning, not a rollback trigger: the release itself
 	#    answered the hello there.
@@ -573,6 +572,28 @@ for index in "${ACTIVE[@]}"; do
 		else
 			log "WARNING: ${SHA:0:12} is deployed but http://$T_TAILNET:$T_PORT did not pass the external check; check the bind address, routing and approved HTTP hosts"
 		fi
+	fi
+}
+
+# Keep the journal sequence and overall verdict in the parent. Wait for every
+# child, even if an earlier target failed or exited unexpectedly.
+REMOTE_PIDS=()
+for index in "${ACTIVE[@]}"; do
+	use_target "$index"
+	journal_event "$T_NAME" running
+	run_remote &
+	REMOTE_PIDS[index]=$!
+done
+for index in "${ACTIVE[@]}"; do
+	use_target "$index"
+	if wait "${REMOTE_PIDS[index]}"; then
+		journal_event "$T_NAME" ok "" remote
+	elif [[ $? == 75 ]]; then
+		SKIPPED+=("$T_NAME")
+		journal_event "$T_NAME" pending
+	else
+		FAILURES=$((FAILURES + 1))
+		journal_event "$T_NAME" failed "" remote
 	fi
 done
 

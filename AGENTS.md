@@ -20,8 +20,10 @@ A harness based on pi durable.
 - Link commits to tasks with a `Kemiri-Task: T…` trailer.
 - Moving the `main` bookmark deploys the app on this host and the backends
   here and on configured remote hosts (`deploy/`). Move it only to commits whose checks
-  pass: `bun test`, `bun run typecheck`, and `bun run check` plus
-  `bun run build` in `apps/web`.
+  pass: `bun run test:release`, `bun run typecheck`, and `bun run check`
+  in `apps/web` (includes the build). The release suite isolates HOME and XDG,
+  runs files in parallel and lists any files retried alone. Allow 1200 seconds.
+  Run one full suite at a time and keep standalone web checks separate.
 - Deploy only by moving `main`; the watcher does the rest. Never run
   `deploy/*.sh` or `systemctl` on a deploying backend from a tool: when the
   harness runs you, that restarts the server under the deploy and kills it

@@ -281,9 +281,16 @@ push service cannot read them. `packages/server/src/notifications.ts` is the onl
 ## Check
 
 ```sh
-bun test && bun run typecheck
-(cd apps/web && bun run check && bun run build)
+bun run test:release && bun run typecheck
+(cd apps/web && bun run check)
 ```
+
+Run one full suite at a time. `test:release` runs the root Bun suite with up to 12 workers,
+a 15-second default per test and separate Vite caches. It uses a fresh HOME and XDG directories,
+umask 022 and `/tmp`, without inheriting service settings. It retries each failed file once,
+one file at a time in a fresh environment. The unstable list names every retry. A failure alone
+or an incomplete failure report blocks release. Use `bun test ./path/to/file.test.ts` for focused
+work. Run standalone web checks separately from the root suite. The web check includes the build.
 
 ## Deploy
 
@@ -296,9 +303,9 @@ On each move:
 
 1. `deploy/watch.sh` (the `aiki-deploy-watch` user service on this host) polls `refs/heads/main` with git only —
    running jj here would snapshot the working copy. A move starts a deploy; a failed deploy is logged and waits for
-   the next move instead of retrying.
+   the next move instead of retrying. A new commit takes priority over a due catch-up round.
 2. `deploy/deploy.sh <sha>` materialises that commit with `git archive` — never the working copy — and runs
-   `bun install --frozen-lockfile`, `bun test`, `bun run typecheck`, the web check and the web build once on that tree.
+   `bun install --frozen-lockfile`, `bun run test:release`, `bun run typecheck` and the web check once on that tree.
    A failure stops the deploy before anything is published and records the failed attempt on every backend that
    answers (`deploy-status.json` below), so the app can say that the commit never started.
 3. If a new revision only changes deploy tooling or docs since the published release and the published backend list
@@ -316,7 +323,8 @@ On each move:
    then health-checked deeply on its configured bind address (loopback for a wildcard). The system unit belongs
    to nix-config; while it does not exist the step logs a clear skip line and
    the rest of the deploy continues.
-5. Then each remote target in turn (the VM, then the laptop), the same way: `deploy/vapid-key.sh` first shares this
+5. After the host step, all remote targets start in parallel. An optional target's SSH probe no longer
+   delays other targets. The deploy waits for every result under the same lock. `deploy/vapid-key.sh` shares this
    host's Web Push VAPID key pair with it when its copy is missing or different (one browser subscription has to verify
    against the key every backend signs with; it only warns when it cannot, and the target keeps whatever key it has;
    the destination is resolved per target as described above). Then the tree and the tooling go over ssh, and
@@ -403,7 +411,7 @@ The optional external tailnet check cannot query a raw IP that the backend does 
 
 The laptop is `optional`: it is often asleep or away.
 
-- **Skip, not fail.** Before shipping, `deploy.sh` probes it (`ssh -o BatchMode=yes -o ConnectTimeout=6 … true`,
+- **Skip, not fail.** During the remote step, `deploy.sh` probes it (`ssh -o BatchMode=yes -o ConnectTimeout=6 … true`,
   `DEPLOY_PROBE_TIMEOUT_SECONDS`). No answer: the log says `laptop backend: SKIPPED …`, `~/.local/state/aiki-deploy/pending/t14.json`
   records the commit, and the deploy exits 0 for it. A laptop that answers and then fails (a health check, a rollback, an
   unhealthy server) is a real failure as for the VM. A step that fails because the laptop stopped answering is taken for it

@@ -5192,6 +5192,15 @@ Clients own the local since time. Landing says “landed · not deployed yet” 
 configured. Delivery expires after 24 hours as before. Attempt outcomes call `noteTaskFact` with
 actor harness for Results/Next; starts/progress invalidate Next only. Closed tasks never nudge.
 
+**Release checks and publication.** The root `bun run test:release` gate uses Bun's parallel file
+runner (up to 12 processes, 15-second default timeout). Each run gets a clean environment and each
+worker gets a private Vite dependency cache. A failed batch must have a complete, attributable failure
+count before any retry can clear it. Each failed file gets one fresh serial run and appears in the
+unstable list. Deploy runs this gate on the archived commit, then typechecks and uses the web check's
+build directly. The watcher prioritizes a new commit over pending catch-up. After the web and host steps, remote jobs run concurrently, including optional SSH
+probes. Each job keeps its own target settings, pending file, health checks and rollback. The parent
+retains the lock, assigns journal sequence numbers and collects every exit status before reporting.
+
 **This repository's observer instance:** `deploy/deploy.sh` sources `deploy/journal.sh` after
 resolving the commit/holding the existing deploy lock. Disposable background observers close that
 lock descriptor immediately; they read local/remote status only, then use a **separate** journal

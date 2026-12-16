@@ -58,21 +58,8 @@ function something_pending() {
 }
 
 while true; do
-	if ((SECONDS >= next_catchup)); then
-		next_catchup=$((SECONDS + CATCHUP_INTERVAL))
-		current=$(git -C "$REPO_DIR" rev-parse --verify --quiet "$REF" 2>/dev/null || true)
-		if [[ -n $current && $current != "$catchup_failed" ]] && something_pending; then
-			bash "$REPO_DIR/deploy/deploy.sh" --catch-up "$current"
-			status=$?
-			case $status in
-			0 | 75) ;;
-			*)
-				catchup_failed=$current
-				log "catch-up of ${current:0:12} FAILED (exit $status); not retrying until $REF moves again"
-				;;
-			esac
-		fi
-	fi
+	# A new release takes priority over a due catch-up. Its own remote step
+	# probes optional targets after publishing the app and host.
 	sha=$(git -C "$REPO_DIR" rev-parse --verify --quiet "$REF" 2>/dev/null || true)
 	if [[ -n $sha && $sha != "$last" ]]; then
 		printf '%s\n' "$sha" >"$STATE"
@@ -88,6 +75,20 @@ while true; do
 			else
 				log "deploy of ${sha:0:12} FAILED in $(( $(date +%s) - started ))s; not retrying until $REF moves again"
 			fi
+		fi
+		next_catchup=$((SECONDS + CATCHUP_INTERVAL))
+	elif ((SECONDS >= next_catchup)); then
+		next_catchup=$((SECONDS + CATCHUP_INTERVAL))
+		if [[ -n $sha && $sha != "$catchup_failed" ]] && something_pending; then
+			bash "$REPO_DIR/deploy/deploy.sh" --catch-up "$sha"
+			status=$?
+			case $status in
+			0 | 75) ;;
+			*)
+				catchup_failed=$sha
+				log "catch-up of ${sha:0:12} FAILED (exit $status); not retrying until $REF moves again"
+				;;
+			esac
 		fi
 	fi
 	sleep "$INTERVAL"
