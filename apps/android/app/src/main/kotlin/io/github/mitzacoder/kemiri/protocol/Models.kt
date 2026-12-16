@@ -3884,6 +3884,10 @@ data class PullRequestRow(
     val `headBranch`: String,
     val `baseBranch`: String,
     val `headSha`: String,
+    val `authorName`: String? = null,
+    val `avatarUrl`: String? = null,
+    val `createdAt`: String? = null,
+    val `commentCount`: Long? = null,
     val `updatedAt`: String,
     val `description`: String,
     val `draft`: Boolean,
@@ -4477,10 +4481,51 @@ data class RefDetailsPull(
     val `conflicts`: Boolean?,
     val `checks`: PullRequestChecks?,
     val `reviews`: PullRequestReviews,
+    val `stale`: Boolean? = null,
+    val `overview`: RefDetailsPullOverview? = null,
     val `additions`: Long,
     val `deletions`: Long,
     val `changedFiles`: Long
 ) : RefDetails
+
+@Serializable
+data class RefDetailsPullOverview(
+    val `authorName`: String? = null,
+    val `avatarUrl`: String? = null,
+    val `createdAt`: String? = null,
+    val `commentCount`: Long? = null,
+    val `body`: String,
+    val `mergeState`: String,
+    val `commitCount`: Long,
+    val `labels`: List<String>,
+    val `assignees`: List<String>,
+    val `milestone`: String? = null,
+    val `issues`: List<RefDetailsPullOverviewIssuesItem>,
+    val `people`: List<RefDetailsPullOverviewPeopleItem>,
+    val `checkNames`: List<String>,
+    val `commits`: List<String>,
+    val `folders`: List<String>,
+    val `openThreads`: Long,
+    val `settledThreads`: Long,
+    val `moreThreads`: Boolean,
+    val `latestComment`: String? = null
+)
+
+@Serializable
+data class RefDetailsPullOverviewIssuesItem(
+    val `number`: Long,
+    val `title`: String,
+    val `url`: String,
+    val `state`: String
+)
+
+@Serializable
+data class RefDetailsPullOverviewPeopleItem(
+    val `login`: String,
+    val `name`: String? = null,
+    val `avatarUrl`: String? = null,
+    val `submittedAt`: String? = null
+)
 
 @Serializable
 data class RefDetailsIssue(

@@ -6758,11 +6758,23 @@ apps so phone alerts can arrive. Archive changes invalidate the cache; archived 
 project links, although an account-wide search may still find them. A poll in which the login changes between
 batches is rejected. The account is always named; credentials and cached PR contents remain private to the backend.
 
-Web and Android project panels divide rows into waiting for review, owned by the account, and remaining open
-requests, including CI rollup, review state, age and branches. The web panel treats Pull requests as a reference
-section: it unfolds with the wide tab row and lives in More when space is tight. Rows without a project open on GitHub. The selected
-row shows a plain-text description, branches, size and checks. The input accepts a link or number; an uncached
-reference falls back to `refs.details`. Both clients' reference cards include Review in Kemiri for known pulls.
+Web and Android group the list by Waiting for your review, Yours and Other open. The single-line toolbar shows
+account, backend and freshness. The input filters locally and opens a pasted GitHub pull link or number on submit.
+Rows without a project still open on GitHub. The web panel unfolds with the wide tab row and lives in More when
+space is tight. The catalogue adds only author name and avatar URL, created time and total comment count to the
+existing fields. The one-line preview uses `bodyText`; CI and review decisions use plain words without reviewer
+names. Devices load public GitHub avatars directly and show initials until a picture loads.
+
+A project row opens an overview (web dialog, Android panel screen) before any code fetch. Review changes opens
+the private code review, whose Details sheet embeds the same overview and keeps review-specific controls.
+The overview uses the existing coalesced `refs.details` cache: one minute for open and draft pulls, ten for
+closed and merged. An unsuccessful refresh keeps the last successful pull with a stale marker. The GitHub item
+query adds a Markdown body, merge state, reviewer profiles, milestone, up to 30 labels, assignees and closing
+issues each, folders for the first 100 files, the latest three commits and a commit count. It summarizes the
+first 50 review threads with the last reply per thread, omitting protected paths from the comment preview.
+Checks retain the existing follow-up pagination for missing failure names. The clients render descriptions with
+their usual Markdown components, replacing inline pictures with links to the GitHub pull. The overview does not
+fetch code, post to GitHub or change the two-minute poll. Both clients' reference cards include Review in Kemiri.
 
 Review requests and own pulls with requested changes enter the cross-project Needs you sidebar. Client projections
 deduplicate the same account/URL across backends. The backend identifies event-created review tasks by their

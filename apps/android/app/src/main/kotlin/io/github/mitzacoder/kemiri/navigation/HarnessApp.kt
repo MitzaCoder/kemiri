@@ -126,8 +126,7 @@ private fun HarnessNavigation(
         nestedBackTargets,
         if (readBackStack().canGoBack) ::pop else null,
     )
-    val navigate: (Destination) -> Unit = { requested ->
-        val next = if (requested is Destination.Panel && requested.pullRef != null && sessions.firstOrNull { it.config.key == requested.chat.backendKey }?.client?.state?.value?.supports("pull-diffs") == true) Destination.PullReview(requested.chat, requested.pullRef) else requested
+    val navigate: (Destination) -> Unit = { next ->
         updateBackStack { previous ->
             if (previous.current is Destination.Panel && next is Destination.Panel) previous.replaceSibling(next)
             else if (next != previous.current && previous.current.isCodeTab() && next.isCodeTab() &&

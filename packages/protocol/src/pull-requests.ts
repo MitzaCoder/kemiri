@@ -6,6 +6,8 @@ import { RequestIdSchema } from "./common.ts";
 export const PullRequestRowSchema = Type.Object({
 	repo: Type.String(), number: Type.Integer({ minimum: 1 }), url: Type.String(), title: Type.String(),
 	author: Type.Union([Type.String(), Type.Null()]), headBranch: Type.String(), baseBranch: Type.String(), headSha: Type.String(),
+	authorName: Type.Optional(Type.String()), avatarUrl: Type.Optional(Type.String()),
+	createdAt: Type.Optional(Type.String()), commentCount: Type.Optional(Type.Integer()),
 	updatedAt: Type.String(), description: Type.String(), draft: Type.Boolean(),
 	checks: Type.Union([Type.String(), Type.Null()]), review: Type.Union([Type.String(), Type.Null()]),
 	waiting: Type.Boolean(), own: Type.Boolean(), projectIds: Type.Array(Type.String()),

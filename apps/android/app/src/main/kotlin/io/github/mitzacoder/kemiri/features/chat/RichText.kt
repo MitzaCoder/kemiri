@@ -113,13 +113,27 @@ internal fun inline(node: Node, linkers: List<TextLinker> = emptyList(), userMes
 
 private val LocalCompactMarkdown = compositionLocalOf { false }
 
-@Composable fun RichMarkdown(source: String, modifier: Modifier = Modifier, userMessage: Boolean = false, compact: Boolean = false, streaming: Boolean = false) {
-    QuotableSelection(modifier) { MarkdownContent(source, userMessage = userMessage, compact = compact, streaming = streaming) }
+@Composable fun RichMarkdown(source: String, modifier: Modifier = Modifier, userMessage: Boolean = false, compact: Boolean = false, streaming: Boolean = false, imageLink: String? = null) {
+    QuotableSelection(modifier) { MarkdownContent(source, userMessage = userMessage, compact = compact, streaming = streaming, imageLink = imageLink) }
 }
 
 /** Markdown inside a caller-owned selection region, so selection can span several pieces of a report. */
-@Composable internal fun MarkdownContent(source: String, inlineOnly: Boolean = false, userMessage: Boolean = false, compact: Boolean = false, streaming: Boolean = false) {
-    val document = remember(source, inlineOnly) { (if (inlineOnly) inlineParser else parser).parse(source) }
+@Composable internal fun MarkdownContent(source: String, inlineOnly: Boolean = false, userMessage: Boolean = false, compact: Boolean = false, streaming: Boolean = false, imageLink: String? = null) {
+    val document = remember(source, inlineOnly, imageLink) {
+        val parsed = (if (inlineOnly) inlineParser else parser).parse(source)
+        // Rewrite parsed nodes, including reference-style images, without touching code examples.
+        if (imageLink != null) parsed.accept(object : AbstractVisitor() {
+            private fun replaceImage(node: Node) {
+                val link = Link(imageLink, null).apply { appendChild(Text("View picture on GitHub")) }
+                node.insertBefore(if (node is HtmlBlock) org.commonmark.node.Paragraph().apply { appendChild(link) } else link)
+                node.unlink()
+            }
+            override fun visit(image: Image) = replaceImage(image)
+            override fun visit(html: HtmlInline) { if (html.literal.startsWith("<img", true)) replaceImage(html) }
+            override fun visit(html: HtmlBlock) { if (html.literal.contains("<img", true)) replaceImage(html) }
+        })
+        parsed
+    }
     TaskMentions(streaming = streaming, source = source, userMessage = userMessage) {
         CompositionLocalProvider(LocalCompactMarkdown provides compact) {
             ProvideTextStyle(if (compact) LocalTextStyle.current.copy(fontSize = 14.sp, lineHeight = 21.sp) else LocalTextStyle.current) {

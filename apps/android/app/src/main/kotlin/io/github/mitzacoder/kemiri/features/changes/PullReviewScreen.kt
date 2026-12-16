@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.features.changes
 
+import io.github.mitzacoder.kemiri.data.readRefDetails
 import androidx.compose.foundation.layout.*
 import io.github.mitzacoder.kemiri.data.RememberedTabView
 import androidx.compose.foundation.rememberScrollState
@@ -191,21 +192,10 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
     if (filesOpen) ChangeFilesSheet(files.map { it.changedFile() },selected?.path,::viewed,::mark,::select, fileSheetState, canMark = !busy) { filesOpen = false }
     if (detailsOpen) ChangeDetailsSheet({ detailsOpen = false }) {
         current?.let { pr ->
-            Text("#${pr.number} ${pr.title}",style=MaterialTheme.typography.titleLarge)
-            Text("${pr.repo} · ${pr.author ?: "Unknown"} · ${pr.headBranch} → ${pr.baseBranch}")
-            Text("${pr.state} · ${pr.reviewDecision.orEmpty()} · ${pr.mergeable.orEmpty()}")
-            Text(pr.body.ifBlank { "No description" })
-            Text("Checks",style=MaterialTheme.typography.titleSmall)
-            pr.checks.forEach { Text("${it.name} · ${it.state}") }
-            Text("Commits",style=MaterialTheme.typography.titleSmall)
-            pr.commits.forEach { Text("${it.hash.take(8)} · ${it.subject}") }
-            Text("${pr.threads.count { !it.resolved }} unresolved threads · ${pr.threads.count { it.resolved }} resolved")
-            if (pr.threadsTruncated) Text("More threads on GitHub")
+            io.github.mitzacoder.kemiri.features.panels.PullOverview(pr.url, null, { client.readRefDetails(project, it) as? io.github.mitzacoder.kemiri.protocol.RefDetailsPull }, pr)
             pr.reviewed?.let { Text("Private review remembered ${it.at}") }
             Text("Nothing is posted to GitHub.")
             TextButton(onClick = ::rememberVersion, enabled = !busy && pr.error == null) { Text("Remember version privately") }
-            val activityContext = LocalContext.current
-            TextButton(onClick = { runCatching { activityContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(pr.url))) } }) { Text("Open on GitHub") }
         }
     }
     if (earlierOpen) ChangeDetailsSheet({ earlierOpen = false }) {

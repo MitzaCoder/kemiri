@@ -98,6 +98,32 @@ const NEXT_CHECKS = ok(
 );
 
 describe("ref details", () => {
+	it("reads the overview once and keeps a merged pull for ten minutes", async () => {
+		let now = Date.parse("2026-11-06T12:00:00Z");
+		const { run, calls } = fakeRun(() => item({ ...PULL, state: "MERGED", commits: { nodes: [] },
+			body: "## About\nSome **Markdown**", mergeStateStatus: "CLEAN", totalCommentsCount: 6,
+			labels: { nodes: [{ name: "docs" }] }, assignees: { nodes: [{ login: "dan" }] }, milestone: { title: "Spring" },
+			recent: { totalCount: 5, nodes: [{ commit: { messageHeadline: "Edit" } }] },
+			files: { nodes: [{ path: "guide/intro.md" }] }, reviewThreads: { nodes: [
+				{ isResolved: false, path: ".env", comments: { nodes: [{ bodyText: "Private" }] } },
+				{ isResolved: true, path: "guide/intro.md" },
+			] },
+		}));
+		const service = new RefDetailsService({ run, now: () => now, jiraSite: async () => undefined, log: () => {} });
+		const details = await service.details("#12", LINKS);
+		expect(details).toMatchObject({ overview: {
+			body: "## About\nSome **Markdown**", labels: ["docs"], assignees: ["dan"], milestone: "Spring", commentCount: 6,
+			commitCount: 5, commits: ["Edit"], folders: ["guide · 1 file"], openThreads: 1, settledThreads: 1,
+		} });
+		expect(JSON.stringify(details)).not.toContain("Private");
+		now += 599_000;
+		await service.details("#12", LINKS);
+		expect(calls).toHaveLength(1);
+		now += 2_000;
+		await service.details("#12", LINKS);
+		expect(calls).toHaveLength(2);
+	});
+
 	it("reads a pull request's branches, checks, reviews and size, naming failing checks from later pages", async () => {
 		const { run, calls } = fakeRun(({ args }) => (args.some((arg) => arg.startsWith("after=")) ? NEXT_CHECKS : item(PULL)));
 		const service = new RefDetailsService({ run, jiraSite: async () => undefined, log: () => {} });
@@ -157,6 +183,7 @@ describe("ref details", () => {
 		expect(await service.details("#12", LINKS)).toMatchObject({ title: "Fix the preview" });
 		now += 61_000;
 		answer = failed("error connecting to api.github.com");
+		expect(await service.details("#12", LINKS)).toMatchObject({ stale: true });
 		expect(await service.details("#12", LINKS)).toMatchObject({ title: "Fix the preview" });
 
 		const other = fakeRun(() => missing);

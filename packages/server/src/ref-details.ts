@@ -5,6 +5,7 @@
  * for a minute (finished things longer), and asks that arrive together share one read. Without a tool or its login the
  * source rests for ten minutes and the answer is null; a failed read answers what was known before.
  */
+import { isSensitiveCodePath } from "./project-files.ts";
 import type { PullRequestChecks, PullRequestReviews, ProjectLinks, RefDetails, ResolvedRef } from "@kemiri/protocol";
 import { refIdentity, resolveRef } from "@kemiri/protocol";
 import { type RunCommand, runHostCommand } from "./host-commands.ts";
@@ -30,10 +31,15 @@ const EXCERPT_CHARS = 320;
 
 const CONTEXT_NODES = "pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } }";
 
-const PULL_FIELDS = `title url number state isDraft updatedAt author { login } headRefName baseRefName mergeable
+const PULL_FIELDS = `title url number state isDraft updatedAt author { login avatarUrl(size: 64) ... on User { name } } createdAt totalCommentsCount body mergeStateStatus
+labels(first: 30) { nodes { name } } assignees(first: 30) { nodes { login } } milestone { title }
+closingIssuesReferences(first: 30) { nodes { number title url state } }
+files(first: 100) { nodes { path } }
+recent: commits(last: 3) { totalCount nodes { commit { messageHeadline } } }
+reviewThreads(first: 50) { pageInfo { hasNextPage } nodes { isResolved path comments(last: 1) { nodes { author { login } bodyText createdAt } } } } headRefName baseRefName mergeable
 additions deletions changedFiles reviewDecision
-reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { name } ... on Bot { login } ... on Mannequin { login } } } }
-latestOpinionatedReviews(first: 30) { nodes { author { login } state } }
+reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login name avatarUrl(size: 64) } ... on Team { name } ... on Bot { login } ... on Mannequin { login } } } }
+latestOpinionatedReviews(first: 30) { nodes { author { login avatarUrl(size: 64) ... on User { name } } state submittedAt } }
 commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { ${CONTEXT_NODES} checkRunCountsByState { state count } statusContextCountsByState { state count } } } } } }`;
 
 const ITEM_QUERY = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issueOrPullRequest(number: $number) { __typename
@@ -232,8 +238,9 @@ export class RefDetailsService {
 			// What was known stays, for one more short while.
 			const known = this.#cache.get(identity);
 			if (known === undefined) return null;
-			this.#cache.set(identity, { ...known, expiresAt: at + OPEN_TTL_MS });
-			return known.found;
+			const found = known.found?.kind === "pull" ? { ...known.found, stale: true } : known.found;
+			this.#cache.set(identity, { found, expiresAt: at + OPEN_TTL_MS });
+			return found;
 		}
 		const ttl = result === null ? NOT_FOUND_TTL_MS : settled(result) ? SETTLED_TTL_MS : OPEN_TTL_MS;
 		this.#cache.set(identity, { found: result, expiresAt: at + ttl });
@@ -329,6 +336,7 @@ export class RefDetailsService {
 			conflicts: node.mergeable === "CONFLICTING" ? true : node.mergeable === "MERGEABLE" ? false : null,
 			checks,
 			reviews: reviewsOf(node),
+			overview: typeof node.body === "string" ? pullOverview(node, contexts) : undefined,
 			additions: Number(node.additions) || 0,
 			deletions: Number(node.deletions) || 0,
 			changedFiles: Number(node.changedFiles) || 0,
@@ -403,4 +411,51 @@ export class RefDetailsService {
 			excerpt: description,
 		};
 	}
+}
+
+type GitHubPerson = { login?: string; name?: string | null; avatarUrl?: string };
+type Connection<T> = { nodes?: (T | null)[]; totalCount?: number; pageInfo?: { hasNextPage: boolean } };
+type PullOverviewFields = {
+	author?: GitHubPerson; createdAt?: string; totalCommentsCount?: number; body: string; mergeStateStatus?: string;
+	labels?: Connection<{ name: string }>; assignees?: Connection<{ login: string }>; milestone?: { title: string };
+	closingIssuesReferences?: Connection<{ number: number; title: string; url: string; state: string }>;
+	files?: Connection<{ path: string }>; recent?: Connection<{ commit: { messageHeadline: string } }>;
+	reviewThreads?: Connection<{ isResolved: boolean; path: string; comments: Connection<{ author?: GitHubPerson; bodyText: string; createdAt: string }> }>;
+	reviewRequests?: Connection<{ requestedReviewer?: GitHubPerson }>;
+	latestOpinionatedReviews?: Connection<{ author?: GitHubPerson; submittedAt?: string }>;
+};
+
+function pullOverview(record: Record<string, unknown>, contexts?: ContextPage): Extract<Found, { kind: "pull" }>["overview"] {
+	const node = record as PullOverviewFields;
+	const people = new Map<string, { login: string; name?: string; avatarUrl?: string; submittedAt?: string }>();
+	function person(actor?: GitHubPerson, submittedAt?: string) {
+		if (actor?.login) people.set(actor.login, { login: actor.login, name: actor.name || undefined, avatarUrl: actor.avatarUrl, submittedAt: submittedAt || undefined });
+	}
+	for (const request of node.reviewRequests?.nodes ?? []) person(request?.requestedReviewer);
+	for (const review of node.latestOpinionatedReviews?.nodes ?? []) person(review?.author, review?.submittedAt);
+	const folders = new Map<string, number>();
+	for (const file of node.files?.nodes ?? []) {
+		if (!file) continue;
+		const folder = file.path.split("/").slice(0, -1).join("/") || "Root";
+		folders.set(folder, (folders.get(folder) ?? 0) + 1);
+	}
+	const threads = node.reviewThreads?.nodes?.filter(thread => thread !== null) ?? [];
+	const open = threads.filter(thread => !thread.isResolved);
+	const latest = open.flatMap(thread => {
+		if (thread.path.split("/").some(isSensitiveCodePath)) return [];
+		const comment = thread.comments.nodes?.[0];
+		return comment ? [{ at: comment.createdAt, text: `${comment.author?.login ?? "Unknown"} on ${thread.path}: ${comment.bodyText}` }] : [];
+	}).sort((a,b) => b.at.localeCompare(a.at))[0];
+	return {
+		authorName: node.author?.name || undefined, avatarUrl: node.author?.avatarUrl, createdAt: node.createdAt, commentCount: node.totalCommentsCount,
+		body: node.body, mergeState: node.mergeStateStatus ?? "UNKNOWN", commitCount: node.recent?.totalCount ?? 0,
+		labels: node.labels?.nodes?.flatMap(item => item ? [item.name] : []) ?? [],
+		assignees: node.assignees?.nodes?.flatMap(item => item ? [item.login] : []) ?? [], milestone: node.milestone?.title,
+		issues: node.closingIssuesReferences?.nodes?.filter(issue => issue !== null) ?? [], people: [...people.values()],
+		checkNames: contexts?.nodes?.flatMap(check => check?.name ?? check?.context ?? []) ?? [],
+		commits: node.recent?.nodes?.flatMap(item => item ? [item.commit.messageHeadline] : []) ?? [],
+		folders: [...folders].map(([folder,count]) => `${folder} · ${count} ${count === 1 ? "file" : "files"}`),
+		openThreads: open.length, settledThreads: threads.length - open.length, moreThreads: node.reviewThreads?.pageInfo?.hasNextPage === true,
+		latestComment: latest?.text,
+	};
 }

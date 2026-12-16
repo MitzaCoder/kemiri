@@ -24,8 +24,8 @@
 		streaming = false,
 		userMessage = false,
 		inline = false,
-		class: className = '', codeAnchors = []
-	}: { source: string; streaming?: boolean; userMessage?: boolean; inline?: boolean; class?: string; codeAnchors?: readonly CodeContextAnchor[] } = $props();
+		imageLink, class: className = '', codeAnchors = []
+	}: { source: string; streaming?: boolean; userMessage?: boolean; inline?: boolean; imageLink?: string; class?: string; codeAnchors?: readonly CodeContextAnchor[] } = $props();
 
 	const refLinks = useRefLinks();
 	const taskLinks = useTaskLinks();
@@ -48,6 +48,19 @@
 	}
 
 	function fileLinks(html: string): string {
+		if (imageLink && /<img\b/i.test(html)) {
+			const template = document.createElement('template');
+			template.innerHTML = html;
+			for (const image of template.content.querySelectorAll('img')) {
+				const link = document.createElement('a');
+				link.href = imageLink;
+				link.textContent = 'View picture on GitHub';
+				link.target = '_blank';
+				link.rel = 'noreferrer';
+				image.replaceWith(link);
+			}
+			html = template.innerHTML;
+		}
 		return files?.available() ? renderCodeLinks(html, reference => files.referenceHref(reference, codeAnchors)) : html;
 	}
 	function openReference(event: MouseEvent) {

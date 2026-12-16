@@ -376,7 +376,7 @@
 			<h2 class="sr-only">{heading} · Changes</h2>
 			<PhoneCodeHeader title={selected?.path.split('/').at(-1) ?? 'Changes'} subtitle={`${selected?.status ?? 'Changes'} · ${working ? phoneRootName : source.kind === 'task' ? source.taskId : pull ? 'Pull request' : 'Commit'} · ${selected ? parentFolder(selected.path) || 'Root' : ''}`} checkoutState={working ? 'dirty' : 'neutral'} ondetails={() => detailsOpen = true} {detailsOpen} onsearch={() => { fileQuery = ''; searchOpen = true; }} {onclose} closeLabel="Close changes" actions={headerActions} bind:closeButton />
 			<PhoneCodeSheet bind:open={detailsOpen} title="Change details">
-				<p class="font-semibold">{phoneHeading}</p>{#if pullReview}<PullReviewDetails review={pullReview}/>{/if}{#if list}<p>{counts.files} files · {@render delta(counts.additions, counts.deletions)}</p>{/if}
+				<p class="font-semibold">{phoneHeading}</p>{#if pullReview}<PullReviewDetails {client} {projectId} review={pullReview}/>{/if}{#if list}<p>{counts.files} files · {@render delta(counts.additions, counts.deletions)}</p>{/if}
 				{#if selected}<p class="font-mono text-xs">{selected.previousPath ? `${selected.previousPath} → ` : ''}{selected.path}</p><p>{selected.status} · {@render delta(selected.additions,selected.deletions)}</p>{/if}
 				{#if source.kind === 'task' && taskList?.commits.length && picker}<label>Commit to review<select class="commit-picker w-full" value={picker.commit?.hash ?? ''} onchange={selectCommit}>{#if picker.allowAll}<option value="">All commits</option>{/if}{#each taskList.commits as commit (commit.hash)}<option value={commit.hash}>{commit.hash.slice(0,8)} · {commit.subject || 'Untitled commit'}</option>{/each}</select></label>{:else if source.kind === 'commit'}<code>{source.hash}</code>{/if}
 				{#if working}<Button variant="outline" disabled={refreshing} onclick={refresh}>Refresh</Button>{/if}
@@ -417,7 +417,7 @@
 			</div>
 		</header>{/if}
 		{#if pull}
-			{#if wide.current}<PhoneCodeSheet bind:open={detailsOpen} title="Pull request details">{#if pullReview}<PullReviewDetails review={pullReview}/>{/if}</PhoneCodeSheet>{/if}
+			{#if wide.current}<PhoneCodeSheet bind:open={detailsOpen} title="Pull request details">{#if pullReview}<PullReviewDetails {client} {projectId} review={pullReview}/>{/if}</PhoneCodeSheet>{/if}
 			<div class="flex flex-wrap items-center gap-1 border-b border-(--chat-border) px-2 py-1">
 				<Button size="sm" variant={pullMode==='all' ? "secondary" : "ghost"} aria-pressed={pullMode==='all'} onclick={()=>choosePullMode('all')}>All changes</Button>
 				<Button size="sm" variant={pullMode==='since' ? "secondary" : "ghost"} disabled={!pullReview?.reviewed} aria-pressed={pullMode==='since'} onclick={()=>choosePullMode('since')}>Since my review</Button>

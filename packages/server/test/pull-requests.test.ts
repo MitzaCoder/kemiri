@@ -14,13 +14,17 @@ const stub = (command: string, args: readonly string[], options: { timeoutMs: nu
 
 test("classifies open pulls once, retains the active account, and coalesces concurrent reads", async () => {
 	let reads = 0;
-	const service = new PullRequestReader(async () => new Map([["example-org/bakery", ["bakery"]]]), (...args) => { reads++; return stub(...args); });
+	const service = new PullRequestReader(async () => new Map([["example-org/bakery", ["bakery"]]]), (...args) => { reads++;
+		const query = args[1].join(" ");
+		expect(query).toContain("totalCommentsCount");
+		expect(query).not.toMatch(/latestOpinionatedReviews|mergeStateStatus|reviewThreads|closingIssuesReferences/);
+		return stub(...args); });
 	const [one, two] = await Promise.all([service.read(), service.read()]);
 	expect(one).toEqual(two);
 	expect(one.account).toBe("sample-account");
 	expect(one.error).toBeNull();
 	expect(one.rows).toHaveLength(4);
-	expect(one.rows.find(row => row.number === 42)).toMatchObject({ waiting: true, own: false, projectIds: ["bakery"], checks: "SUCCESS" });
+	expect(one.rows.find(row => row.number === 42)).toMatchObject({ waiting: true, own: false, projectIds: ["bakery"], checks: "SUCCESS", authorName: "Sam Example", commentCount: 4 });
 	expect(one.rows.find(row => row.number === 43)).toMatchObject({ waiting: false, own: true, review: "CHANGES_REQUESTED", checks: "FAILURE" });
 	expect(one.rows.find(row => row.number === 44)).toMatchObject({ waiting: false, own: false });
 	expect(one.rows.find(row => row.number === 45)?.projectIds).toEqual([]);

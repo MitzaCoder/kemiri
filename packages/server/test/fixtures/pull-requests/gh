@@ -50,7 +50,7 @@ if (query.startsWith('query=query($owner:') && process.argv[2] === 'api' && proc
 }
 if (process.argv[2] !== 'api' || process.argv[3] !== 'graphql' || !query.startsWith('query=query { viewer { login }') || query.includes('mutation')) process.exit(1);
 const row = (number, title, author, repo, state, reviewDecision = null) => ({
-    number, title, author: { login: author }, repository: { nameWithOwner: repo },
+    number, title, author: { login: author, name: "Sam Example", avatarUrl: "https://avatars.githubusercontent.com/u/42" }, createdAt: "2026-10-10T00:00:00Z", totalCommentsCount: 4, repository: { nameWithOwner: repo },
     url: `https://github.com/${repo}/pull/${number}`, headRefName: 'feature/menu', baseRefName: 'main', headRefOid: `synthetic-${number}`,
     updatedAt: new Date(Date.now() - number * 60000).toISOString(), bodyText: 'Adds a small feature to the menu.', isDraft: false,
     additions: 24, deletions: 3, changedFiles: 2, reviewDecision, commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] },

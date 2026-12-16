@@ -15,7 +15,7 @@ const REVIEW_PAGE_SIZE = 100;
 const REVIEWER = "__typename ... on User { login } ... on Team { slug organization { login } }";
 const REQUEST_FIELDS = `reviewRequests(first: 50) { nodes { requestedReviewer { ${REVIEWER} } } }
  timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 30) { nodes { ... on ReviewRequestedEvent { id createdAt requestedReviewer { ${REVIEWER} } } } }`;
-const FIELDS = `number url title author { login } repository { nameWithOwner } headRefName baseRefName headRefOid updatedAt bodyText isDraft additions deletions changedFiles reviewDecision
+const FIELDS = `number url title author { login avatarUrl(size: 64) ... on User { name } } createdAt totalCommentsCount repository { nameWithOwner } headRefName baseRefName headRefOid updatedAt bodyText isDraft additions deletions changedFiles reviewDecision
 commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`;
 
 function search(query: string, review = false): string {
@@ -23,7 +23,7 @@ function search(query: string, review = false): string {
 }
 
 type SearchNode = {
-	number: number; url: string; title: string; author?: { login: string } | null; repository: { nameWithOwner: string };
+	number: number; url: string; title: string; createdAt?: string; totalCommentsCount?: number; author?: { login: string; name?: string; avatarUrl?: string } | null; repository: { nameWithOwner: string };
 	headRefName: string; baseRefName: string; headRefOid: string; updatedAt: string; bodyText: string; isDraft: boolean;
 	additions: number; deletions: number; changedFiles: number; reviewDecision: string | null;
 	reviewRequests?: { nodes?: { requestedReviewer?: { __typename?: string } }[] };
@@ -241,6 +241,7 @@ export class PullRequestReader {
 					const url = `https://github.com/${repo}/pull/${node.number}`, key = url.toLowerCase();
 					const previous = rows.get(key);
 					rows.set(key, { repo, number: node.number, url, title: node.title, author: node.author?.login ?? null,
+						authorName: node.author?.name || undefined, avatarUrl: node.author?.avatarUrl, createdAt: node.createdAt, commentCount: node.totalCommentsCount,
 						headBranch: node.headRefName, baseBranch: node.baseRefName, headSha: node.headRefOid, updatedAt: node.updatedAt,
 						description: node.bodyText ?? "", draft: node.isDraft, checks: node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null,
 						review: node.reviewDecision ?? null, waiting: alias === "waiting" || previous?.waiting === true,

@@ -1,103 +1,104 @@
 package io.github.mitzacoder.kemiri.features.panels
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.readRefDetails
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
-import io.github.mitzacoder.kemiri.protocol.PullRequestRow
-import io.github.mitzacoder.kemiri.protocol.RefDetailsPull
-import io.github.mitzacoder.kemiri.ui.components.TaskMascot
-import io.github.mitzacoder.kemiri.ui.components.TaskMascotKind
+import io.github.mitzacoder.kemiri.protocol.*
 import kotlinx.coroutines.launch
-
-private fun checks(row: PullRequestRow) = when (row.checks) {
-    "SUCCESS" -> "Checks pass"
-    "FAILURE", "ERROR" -> "Checks failing"
-    null -> "No checks"
-    else -> "Checks pending"
-}
 
 @Composable
 internal fun PullRequestsPanel(context: ProjectScreenContext, pullRef: String?) {
     val backend = context.backend
     val catalogue by backend.pullRequests.collectAsStateWithLifecycle()
     val connection by backend.client.state.collectAsStateWithLifecycle()
-    val rows = catalogue?.rows.orEmpty().filter { context.route.projectId in it.projectIds }
-    val groups = listOf("Waiting for your review" to rows.filter { it.waiting }, "Yours" to rows.filter { it.own && !it.waiting }, "All open" to rows.filter { !it.own && !it.waiting })
-    val others = catalogue?.rows.orEmpty().filter { it.projectIds.isEmpty() }
+    val project = context.route.projectId
     val scope = rememberCoroutineScope()
-    val activityContext = LocalContext.current
-    fun openAddress(url: String) { runCatching { activityContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } }
-    var query by remember { mutableStateOf("") }
-    var selected by remember { mutableStateOf<PullRequestRow?>(null) }
-    var details by remember { mutableStateOf<RefDetailsPull?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    suspend fun open(ref: String) {
-        if (connection.supports("pull-diffs")) { context.navigate(Destination.PullReview(context.route, ref)); return }
-        error = null; selected = null; details = null
-        selected = rows.singleOrNull { it.url.equals(ref, true) || "#${it.number}" == ref || "${it.repo.substringAfter('/')}#${it.number}" == ref }
-        if (selected == null) {
-            details = runCatching { backend.client.readRefDetails(context.route.projectId, ref) as? RefDetailsPull }.getOrNull()
-            if (details == null) error = "No pull request found. Try its GitHub URL."
+    PullList(catalogue, project, backend.config.name, pullRef,
+        refresh = { scope.launch { runCatching { backend.refreshPullRequests() } } },
+        load = { backend.client.readRefDetails(project, it) as? RefDetailsPull },
+        review = if (connection.supports("pull-diffs")) ({ ref -> context.navigate(Destination.PullReview(context.route, ref)) }) else null)
+}
+
+@Composable
+internal fun PullList(catalogue: PullRequestCatalogue?, project: String, backendName: String, pullRef: String?,
+    refresh: () -> Unit, load: suspend (String) -> RefDetailsPull?, review: ((String) -> Unit)?) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var selected by rememberSaveable(pullRef) { mutableStateOf(pullRef) }
+    val rows = catalogue?.rows.orEmpty().filter { project in it.projectIds }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    selected?.let { ref ->
+        val row = rows.singleOrNull { it.url.equals(ref,true) || "#${it.number}" == ref || "${it.repo.substringAfter('/')}#${it.number}" == ref }
+        BackHandler { selected = null }
+        Column(Modifier.fillMaxSize()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton({ selected = null }) { Text("‹ Pull requests") }
+                row?.let { Text("#${it.number} · ${it.repo}", style = MaterialTheme.typography.labelSmall) }
+            }
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PullOverview(row?.url ?: ref, row, load)
+            }
+            if (review != null) Button({ review(row?.url ?: ref) }, Modifier.fillMaxWidth().padding(vertical = 6.dp)) { Text("Review changes") }
         }
+        return
     }
-    LaunchedEffect(pullRef, catalogue?.checkedAt) { if (pullRef != null && catalogue != null) { if (connection.supports("pull-diffs")) selected = rows.singleOrNull { it.url.equals(pullRef, true) } else open(pullRef) } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth()) {
-            Column(Modifier.weight(1f)) {
-                Text("GitHub · ${catalogue?.account ?: "Not connected"} · ${backend.config.name}", style = MaterialTheme.typography.labelMedium)
-                catalogue?.checkedAt?.let { Text("Checked ${panelRelativeTime(it)}", style = MaterialTheme.typography.labelSmall) }
+    val term = query.trim()
+    fun matches(row: PullRequestRow) = listOf(row.title,row.repo,row.url,"#${row.number}",row.authorName,row.author,row.headBranch,row.description).any { it?.contains(term,true) == true }
+    val visible = rows.filter(::matches)
+    val groups = listOf("Waiting for your review" to visible.filter { it.waiting }, "Yours" to visible.filter { it.own && !it.waiting }, "Other open" to visible.filter { !it.own && !it.waiting })
+    val others = catalogue?.rows.orEmpty().filter { it.projectIds.isEmpty() && matches(it) }
+    val address = term.matches(Regex("(?i)(https://github.com/[^/]+/[^/]+/pull/\\d+.*|[\\w.-]*#\\d+)"))
+    fun open() { if (address) selected = term else visible.singleOrNull()?.let { selected = it.url } }
+    LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${rows.size} open · ${catalogue?.account ?: "Not connected"} on $backendName", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                catalogue?.checkedAt?.let { Text(panelRelativeTime(it), style = MaterialTheme.typography.labelSmall) }
+                TextButton(refresh) { Text("Refresh") }
             }
-            TextButton(onClick = { scope.launch { runCatching { backend.refreshPullRequests() } } }) { Text("Refresh") }
+            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Find, or paste a link or #123", style = MaterialTheme.typography.bodySmall) },
+                trailingIcon = { if (address) TextButton(::open) { Text("Open") } else if (term.isNotBlank()) TextButton({ query = "" }) { Text("Clear") } },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { open() }))
+            catalogue?.error?.let { Text("$it Last results are shown.", color = MaterialTheme.colorScheme.error) }
+            if (catalogue?.truncated == true) Text("Showing the most recently updated requests. More are on GitHub.")
+            if (visible.isEmpty() && others.isEmpty()) Text(if (term.isEmpty()) "No open pull requests" else "No matches")
         }
-        Row(Modifier.fillMaxWidth()) {
-            OutlinedTextField(query, { query = it }, Modifier.weight(1f), singleLine = true, label = { Text("PR link or #123") })
-            TextButton(onClick = { scope.launch { open(query.trim()) } }) { Text("Open") }
-        }
-        catalogue?.error?.let { Text("$it Last results are shown.", color = MaterialTheme.colorScheme.error) }
-        if (catalogue?.truncated == true) Text("Showing the most recently updated requests. More are on GitHub.")
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        selected?.let { row ->
-            PanelCard("#${row.number} ${row.title}", "${row.repo} · ${row.author ?: "Unknown"}", header = { TextButton(onClick = { selected = null }) { Text("Close") } }) {
-                Text("${row.headBranch} → ${row.baseBranch}")
-                Text("${checks(row)} · +${row.additions} −${row.deletions} · ${row.changedFiles} files")
-                Text(row.description.ifBlank { "No description" })
-                if (connection.supports("pull-diffs")) TextButton(onClick = { context.navigate(Destination.PullReview(context.route,row.url)) }) { Text("Review changes") }
-                TextButton(onClick = { openAddress(row.url) }) { Text("Open on GitHub") }
-            }
-        }
-        details?.let { pr ->
-            PanelCard("#${pr.number} ${pr.title}", "${pr.repo} · ${pr.author ?: "Unknown"}", header = { TextButton(onClick = { details = null }) { Text("Close") } }) {
-                Text("${pr.headBranch} → ${pr.baseBranch}")
-                pr.checks?.let { Text("${it.passed} passed · ${it.failing} failing · ${it.running} running") }
-                TextButton(onClick = { openAddress(pr.url) }) { Text("Open on GitHub") }
-            }
-        }
-        for ((name, group) in groups) {
-            Text("$name · ${group.size}", style = MaterialTheme.typography.titleSmall)
-            if (group.isEmpty()) Text("None", style = MaterialTheme.typography.bodySmall)
-            for (row in group) OutlinedCard(onClick = { scope.launch { open(row.url) } }, modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (row.waiting || row.checks == "FAILURE") TaskMascot(if (row.waiting) TaskMascotKind.Review else TaskMascotKind.Failed, row.url, row.updatedAt, decorative = true)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("#${row.number} ${row.title}", style = MaterialTheme.typography.titleSmall)
-                        Text("${row.author ?: "Unknown"} · ${row.headBranch} · ${panelRelativeTime(row.updatedAt)}", style = MaterialTheme.typography.labelSmall)
-                        Text(checks(row) + (row.review?.let { " · ${it.lowercase().replace('_', ' ')}" } ?: "") + (if (row.later != null) " · Later" else "") + (row.taskLinks.orEmpty().firstOrNull { it.projectId == context.route.projectId }?.let { " · ${it.taskId}" } ?: ""), style = MaterialTheme.typography.bodySmall)
+        for ((name, group) in groups) if (group.isNotEmpty()) {
+            item { Text("$name · ${group.size}", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall) }
+            items(group, key = { it.url }) { row ->
+                OutlinedCard(onClick = { selected = row.url }, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val author = row.authorName ?: row.author ?: "Unknown"
+                        PullAvatar(author, row.avatarUrl)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(row.title, style = MaterialTheme.typography.titleSmall)
+                            Text("$author · ${panelRelativeTime(row.updatedAt)}", style = MaterialTheme.typography.labelMedium)
+                            Text(row.description.replace(Regex("\\s+"), " ").ifBlank { "No description" }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val checks = when (row.checks) { "SUCCESS" -> "Checks passed"; "FAILURE", "ERROR" -> "Checks failing"; null -> "No checks"; else -> "Checks pending" }
+                            Text(listOfNotNull(if(row.draft) "Draft" else null, if(row.waiting) "Waiting on you" else reviewWords(row.review), checks).joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = if(checks == "Checks failing") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                            Text(listOfNotNull("+${row.additions} −${row.deletions}", row.commentCount?.takeIf { it > 0 }?.let { "$it comments" }, if(row.later != null) "Later" else null, row.taskLinks?.find { it.projectId == project }?.taskId, "#${row.number}").joinToString(" · "), style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
         }
-        if (others.isNotEmpty()) {
-            Text("Other repositories · ${others.size}", style = MaterialTheme.typography.titleSmall)
-            for (row in others) OutlinedCard(onClick = { openAddress(row.url) }, modifier = Modifier.fillMaxWidth()) { Text("${row.repo} #${row.number} · ${row.title} ↗", Modifier.padding(12.dp)) }
-        }
+        if (others.isNotEmpty()) item { Text("Other repositories · ${others.size}", style = MaterialTheme.typography.titleSmall) }
+        items(others) { row -> GitHubLink("${row.repo} #${row.number} · ${row.title} ↗", row.url) }
     }
 }
