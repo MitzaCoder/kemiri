@@ -32,6 +32,7 @@ internal fun AboutSection(repository: HarnessRepository, navigator: SettingsNavi
             GroupNote("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
             GroupNote("A client for the computers where you run Kemiri.")
         }
+        io.github.mitzacoder.kemiri.update.AppUpdateSeam.SettingsGroup()
         if (sessions.isNotEmpty()) SettingsGroup(title = "Computer versions") {
             sessions.forEach { backend -> key(backend.config.key) {
                 val connection by backend.client.state.collectAsStateWithLifecycle()

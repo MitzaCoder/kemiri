@@ -74,6 +74,15 @@ fun androidReleaseVersion(tag: String): Pair<String, Int> {
         (match.groupValues[4].isEmpty() || pilot < 9999)) { "Android version slots exceeded" }
     return tag.removePrefix("v") to (major * 100_000_000 + minor * 1_000_000 + patch * 10_000 + pilot).toInt()
 }
+/**
+ * The commit and its commit time (epoch seconds) a private build was made from, passed in by the deploy's candidate check.
+ * Every private build shares one version code, so these order builds for self-update; unstamped means oldest.
+ */
+val buildCommit = privateBuildProperty("kemiri.buildCommit", "KEMIRI_BUILD_COMMIT").trim().also {
+    require(it.isEmpty() || Regex("[0-9a-f]{40,64}").matches(it)) { "kemiri.buildCommit must be a full commit ID" }
+}
+val buildTime = privateBuildProperty("kemiri.buildTime", "KEMIRI_BUILD_TIME", "0").trim().toLongOrNull()?.takeIf { it >= 0 }
+    ?: throw GradleException("kemiri.buildTime must be epoch seconds")
 val releaseTag = providers.gradleProperty("kemiri.version").orElse(providers.environmentVariable("KEMIRI_RELEASE_VERSION")).orNull
     ?: if (providers.environmentVariable("GITHUB_REF_TYPE").orNull == "tag") providers.environmentVariable("GITHUB_REF_NAME").orNull else null
 val releaseVersion = androidReleaseVersion(releaseTag ?: "v0.1.0-pilot.8")
@@ -130,6 +139,8 @@ android {
     sourceSets.getByName("test").resources.srcDir(rootProject.file("../web/test/fixtures"))
     buildTypes {
         getByName("debug") {
+            buildConfigField("String", "BUILD_COMMIT", buildString(buildCommit))
+            buildConfigField("long", "BUILD_TIME", "${buildTime}L")
             buildConfigField("String", "RELAY_AUTH_EMULATOR", buildString(privateBuildProperty(
                 "harness.relayAuthEmulator", "HARNESS_RELAY_AUTH_EMULATOR")))
             buildConfigField("boolean", "RELAY_FAKE_GOOGLE", privateBuildProperty(
@@ -139,6 +150,8 @@ android {
         }
         create("privateOptimized") {
             initWith(getByName("release"))
+            buildConfigField("String", "BUILD_COMMIT", buildString(buildCommit))
+            buildConfigField("long", "BUILD_TIME", "${buildTime}L")
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
@@ -149,6 +162,10 @@ android {
         }
     }
     sourceSets.getByName("privateOptimized").kotlin.srcDir("src/release/kotlin")
+    // Self-update exists only where the owner installs from their own computer; the public build gets an empty seam.
+    sourceSets.getByName("debug").kotlin.srcDir("src/selfUpdate/kotlin")
+    sourceSets.getByName("privateOptimized").kotlin.srcDir("src/selfUpdate/kotlin")
+    sourceSets.getByName("release").kotlin.srcDir("src/publicRelease/kotlin")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -199,9 +216,32 @@ tasks.register("checkReleaseRelayAuth") {
     }
 }
 
+/** The public APK has no way to install an app: no permission, no receiver, no update code. */
+tasks.register("checkReleaseNoSelfUpdate") {
+    dependsOn("assembleRelease", "processReleaseManifest")
+    val manifests = layout.buildDirectory.dir("intermediates/merged_manifests/release")
+    val apk = layout.buildDirectory.file("outputs/apk/release/app-release-unsigned.apk")
+    doLast {
+        val found = manifests.get().asFile.walkTopDown().filter { it.isFile && it.name == "AndroidManifest.xml" }.toList()
+        check(found.isNotEmpty()) { "Release manifest was not generated" }
+        for (manifest in found) {
+            val text = manifest.readText()
+            check(!text.contains("REQUEST_INSTALL_PACKAGES") && !text.contains("UpdateInstallReceiver")) { "Self-update leaked into the release manifest" }
+        }
+        ZipFile(apk.get().asFile).use { archive ->
+            archive.entries().asSequence().filter { it.name.endsWith(".dex") }.forEach { entry ->
+                val content = archive.getInputStream(entry).use { it.readBytes().toString(Charsets.ISO_8859_1) }
+                for (marker in listOf("UpdateInstallReceiver", "AppUpdater", "UpdateStore")) {
+                    check(!content.contains(marker)) { "Self-update code in release: $marker" }
+                }
+            }
+        }
+    }
+}
+
 /** Only the public signing script invokes this; private operator builds may intentionally differ. */
 tasks.register("checkNeutralRelease") {
-    dependsOn("generateReleaseBuildConfig", "assembleRelease")
+    dependsOn("generateReleaseBuildConfig", "assembleRelease", "checkReleaseNoSelfUpdate")
     val config = layout.buildDirectory.file("generated/source/buildConfig/release/io/github/mitzacoder/kemiri/BuildConfig.java")
     val apkFile = layout.buildDirectory.file("outputs/apk/release/app-release-unsigned.apk")
     doLast {

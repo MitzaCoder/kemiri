@@ -12,6 +12,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import io.github.mitzacoder.kemiri.features.changes.CodeViewWrapChoice
 import io.github.mitzacoder.kemiri.features.changes.LocalCodeViewWrap
@@ -100,6 +101,7 @@ class MainActivity : ComponentActivity() {
                     )
                     io.github.mitzacoder.kemiri.features.settings.DeviceApprovalDialogs(repository)
                     pairingLink?.let { link -> io.github.mitzacoder.kemiri.features.settings.PairDeviceDialog(repository, link) { pairingLink = null; intent?.data = null } }
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                     HarnessApp(repository, connectPayload, onConnectHandled = {
                         connectPayload = null
                         intent?.data = null // Rotation/process recreation must not reopen a consumed import.
@@ -108,6 +110,8 @@ class MainActivity : ComponentActivity() {
                         intent?.data = null
                         intent?.removeExtra(EXTRA_NOTIFICATION_PAYLOAD)
                     })
+                    io.github.mitzacoder.kemiri.update.AppUpdateSeam.Notice()
+                    }
                 }
             }
         }
@@ -127,9 +131,11 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         notifications.setVisible(true)
+        io.github.mitzacoder.kemiri.update.AppUpdateSeam.visible(true)
     }
     override fun onStop() {
         notifications.setVisible(false)
+        io.github.mitzacoder.kemiri.update.AppUpdateSeam.visible(false)
         super.onStop()
     }
     override fun onSaveInstanceState(outState: Bundle) {

@@ -8,6 +8,7 @@ import { BackendTailscale } from "./backend-tailscale.ts";
 import { AgentApps } from "./agent-apps.ts";
 import { ProjectFileWrites } from "./project-file-writes.ts";
 import { ProjectFiles, projectFilesEnabled } from "./project-files.ts";
+import { PhoneUpdates, phoneUpdateRoute, phoneUpdatesDirectory } from "./phone-updates.ts";
 import { WorkerBrowserService } from "./worker-browser.ts";
 import { UserSettingsStore } from "./user-settings.ts";
 import { ProjectSkillStore } from "./skills.ts";
@@ -256,6 +257,11 @@ export type StartServerOptions = {
 	terminals?: false | TerminalHostOptions;
 	/** Read-only code roots are advertised unless disabled here or with `KEMIRI_PROJECT_FILES=off`. */
 	projectFiles?: boolean;
+	/**
+	 * Serve the newest checked private phone APK the deploy kept. Default: the directory in `KEMIRI_PHONE_UPDATES_DIR`
+	 * (private server environment), with an optional `KEMIRI_PHONE_UPDATES_SIGNER_SHA256` pin; off when unset.
+	 */
+	phoneUpdates?: { dir: string; signerSha256?: string } | false;
 	log?: (message: string) => void;
 	/**
 	 * Where `server.status` reads the release and the deploy outcome. Default: discovered from where this code runs — the
@@ -545,8 +551,12 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		? resolvePushRelayEndpoint() : options.notifications.relayEndpoint;
 	const relayEndpoint = relaySetting ? validatePushRelayEndpoint(relaySetting) : undefined;
 	const projectFiles = (options.projectFiles ?? projectFilesEnabled()) ? new ProjectFiles() : undefined;
+	const phoneUpdatesDir = options.phoneUpdates === undefined ? phoneUpdatesDirectory(serverSettings) : options.phoneUpdates ? options.phoneUpdates.dir : undefined;
+	const phoneUpdateSigner = options.phoneUpdates === undefined ? serverSettings.KEMIRI_PHONE_UPDATES_SIGNER_SHA256 : options.phoneUpdates ? options.phoneUpdates.signerSha256 : undefined;
+	const phoneUpdates = phoneUpdatesDir === undefined ? undefined : new PhoneUpdates({ dir: phoneUpdatesDir, ...(phoneUpdateSigner ? { signerSha256: phoneUpdateSigner } : {}) });
 	const features = (options.features ?? HARNESS_FEATURES).filter(
 		(feature) =>
+			(feature !== "phone-updates" || phoneUpdates !== undefined) &&
 			((feature !== "cache-stats" && feature !== "cache-health" && feature !== "cache-keep-warm" && feature !== "usage-breakdown" && feature !== "recorded-usage" && feature !== "subscription-value" && feature !== "task-usage") ||
 				requestLog !== undefined) &&
 			((feature !== "answers-work-and-tasks" && feature !== "answers-bulk-read") || (options.features ?? HARNESS_FEATURES).includes("answers")) &&
@@ -1317,6 +1327,21 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 					status: 426,
 					headers: { upgrade: "websocket" },
 				});
+			}
+			const phoneRoute = phoneUpdateRoute(url.pathname);
+			if (phoneRoute) {
+				if (!originAllowed) return new Response("Forbidden origin", { status: 403 });
+				if (!phoneUpdates || !features.includes("phone-updates")) return new Response("Not found", { status: 404 });
+				if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
+				try {
+					// Same rule as attachments: every read checks the device's current access token; no signed or public links.
+					if (auth.mode !== "off") auth.authenticate(bearer(request));
+				} catch (error) {
+					return authFailure(error);
+				}
+				if (phoneRoute.kind === "apk") return phoneUpdates.serve(request, phoneRoute.commit);
+				const offer = await phoneUpdates.current();
+				return authJson({ offer }, 200, cors);
 			}
 			if (url.pathname.startsWith("/attachments/")) {
 				if (!originAllowed) return new Response("Forbidden origin", { status: 403 });

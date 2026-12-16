@@ -15,7 +15,7 @@ function check_public_archive() {
 function check_android_inputs() {
 	# Exclude only known unrelated paths. Android consumes protocol, root fixtures
 	# AND web test fixtures. A missing baseline or diff error requires a full build.
-	if [[ -n ${DEPLOY_ANDROID_CHECKED_SHA:-} && -f $PHONE_CACHE/$DEPLOY_ANDROID_CHECKED_SHA/app.apk ]] &&
+	if [[ -n ${DEPLOY_ANDROID_CHECKED_SHA:-} && -f $PHONE_CACHE/$DEPLOY_ANDROID_CHECKED_SHA/app.apk && -f $PHONE_CACHE/$DEPLOY_ANDROID_CHECKED_SHA/committed-at ]] &&
 		git diff --quiet --no-renames --no-ext-diff "$DEPLOY_ANDROID_CHECKED_SHA" "$SHA" -- \
 		':(exclude)docs/' ':(exclude)README.md' ':(exclude)apps/web/src/' ':(exclude)apps/web/static/' \
 		':(exclude)packages/server/src/' ':(exclude)deploy/test/'; then
@@ -24,8 +24,11 @@ function check_android_inputs() {
 		return
 	fi
 	log "checking: Android protocol, unit tests, debug build, lint and private optimized build"
+	# The app compares this stamp with an offer's, since every private build shares one version code.
+	local built_at
+	built_at=$(git -C "$REPO_DIR" show -s --format=%ct "$SHA") || checks_failed "cannot read commit time of $SHA"
 	(cd "$STAGE" && "$BUN" apps/android/scripts/generate-protocol.ts --check &&
-		timeout 1800 bash apps/android/scripts/build.sh :app:testDebugUnitTest :app:assembleDebug :app:lintDebug :app:assemblePrivateOptimized 9>&-) ||
+		KEMIRI_BUILD_COMMIT=$SHA KEMIRI_BUILD_TIME=$built_at timeout 1800 bash apps/android/scripts/build.sh :app:testDebugUnitTest :app:assembleDebug :app:lintDebug :app:assemblePrivateOptimized 9>&-) ||
 		checks_failed "Android checks failed on $SHA"
 	prepare_phone_apk built || checks_failed "cannot verify and retain signed phone APK"
 }
@@ -64,7 +67,7 @@ function prepare_phone_apk() {
 	PHONE_PENDING=$(mktemp -d "$PHONE_CACHE/.pending.XXXXXXXX") || return 1
 	apk=$PHONE_PENDING/app.apk
 	if [[ $1 == unchanged ]]; then
-		ln "$previous/app.apk" "$apk" && cp "$previous/build" "$previous/checksum" "$PHONE_PENDING/" &&
+		ln "$previous/app.apk" "$apk" && cp "$previous/build" "$previous/checksum" "$previous/committed-at" "$PHONE_PENDING/" &&
 			(cd "$PHONE_PENDING" && sha256sum -c checksum)
 		return
 	fi
@@ -80,6 +83,7 @@ function record_phone_build() (
 	package=$(phone_package "$apk") || return 1
 	(cd "$PHONE_PENDING" && sha256sum app.apk > checksum) || return 1
 	printf '%s %s %s\n' "$SHA" "$signer" "$package" > "$PHONE_PENDING/build"
+	git -C "$REPO_DIR" show -s --format=%ct "$SHA" > "$PHONE_PENDING/committed-at"
 )
 
 function publish_phone_apk() {
@@ -89,6 +93,8 @@ function publish_phone_apk() {
 	rm -rf -- "$PHONE_CACHE/$SHA" || return 1
 	mv -T "$PHONE_PENDING" "$PHONE_CACHE/$SHA" || return 1
 	PHONE_PENDING=''
+	# A backend configured to serve phone updates offers this commit; written whole so a reader never sees half of it.
+	printf '%s\n' "$SHA" >"$PHONE_CACHE/.latest.$$" && mv -f "$PHONE_CACHE/.latest.$$" "$PHONE_CACHE/latest" || return 1
 	# Only prune complete commit directories, never an in-progress check.
 	while read -r old; do
 		rm -rf -- "$PHONE_CACHE/$old" || return 1

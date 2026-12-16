@@ -51,6 +51,11 @@ const env = {
 	ANDROID_VERIFY_LONG_MODEL: process.env.ANDROID_VERIFY_LONG_MODEL ?? "",
 	ANDROID_VERIFY_RELAY_ENDPOINT: process.env.ANDROID_VERIFY_RELAY_ENDPOINT ?? "",
     ANDROID_VERIFY_AUTH_MODE: process.env.ANDROID_VERIFY_AUTH_MODE ?? "off",
+	// Optional: serve a directory of kept phone APKs, for the self-update proof.
+	...(process.env.ANDROID_VERIFY_PHONE_UPDATES_DIR ? {
+		KEMIRI_PHONE_UPDATES_DIR: process.env.ANDROID_VERIFY_PHONE_UPDATES_DIR,
+		KEMIRI_PHONE_UPDATES_SIGNER_SHA256: process.env.ANDROID_VERIFY_PHONE_UPDATES_SIGNER ?? "",
+	} : {}),
 };
 console.log(
 	`REAL CHECKOUT SERVER (${normal ? "normal main.ts, no injected model" : "injected faux model, no credentials"}); root ${root}; port ${env.KEMIRI_PORT}`,

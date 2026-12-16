@@ -44,6 +44,12 @@ required; see `licenses/RELINKING.md`, not a blanket compliance claim.
 
 ### Private phone updates
 
+Debug and `privateOptimized` builds can also update themselves over the air from a paired backend that serves kept
+APKs (Settings → This device → About and licences → App updates); see
+[the operations guide](../../docs/OPERATIONS.md#update-the-phone-over-the-air). The public release build has no updater.
+Stamp a build with `KEMIRI_BUILD_COMMIT` (full commit) and `KEMIRI_BUILD_TIME` (commit time, epoch seconds), as the
+deploy's candidate check does, so the app can tell which of two builds is newer. All private builds share one version code.
+
 For a promoted candidate, prefer [the checked APK installer](../../docs/OPERATIONS.md#update-a-phone-from-a-checked-candidate).
 If no retained APK matches main, use the manual steps below.
 

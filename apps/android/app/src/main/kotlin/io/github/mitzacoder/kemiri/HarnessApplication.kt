@@ -72,5 +72,7 @@ class HarnessApplication : Application() {
         ensureNotificationChannels(this)
         // Recover a waiting action after process death without opening a socket just for a push receipt.
         pendingPushActions.startRecovery()
+        // Developer and private builds look for a newer build of themselves; the public build's seam is empty.
+        io.github.mitzacoder.kemiri.update.AppUpdateSeam.start(this)
     }
 }

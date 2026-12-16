@@ -5288,7 +5288,64 @@ publish `phone/<promoted commit>`; five promotions are retained. The cache never
 on watcher startup. The explicit `deploy/phone-install.sh` snapshots only the current main entry,
 checks its integrity and the installed and retained signers against a private pin, and rechecks main
 before updating via adb. No device action runs in the watcher.
+Each entry also keeps `committed-at` (commit time of the build commit, epoch seconds), and promotion writes
+`phone/latest` (the newest promoted commit) by atomic rename. The watcher builds with `KEMIRI_BUILD_COMMIT` and
+`KEMIRI_BUILD_TIME` so the app knows which commit it is. `phone_signer` reads the certificate from the
+`V2 Signer:` lines that `apksigner` prints for an APK without a v1 signature, as well as `Signer #n`, and requires
+every scheme to name one certificate.
 See OPERATIONS for submission, cancellation, timing and phone installation.
+
+#### Phone self-update (T684)
+
+The private phone app updates itself from the backend it is paired with, with no cable. Nothing here runs in the
+public or Play build.
+
+**Backend.** `packages/server/src/phone-updates.ts`. A backend whose private server environment sets
+`KEMIRI_PHONE_UPDATES_DIR` (the deploy's `phone/` directory) advertises the `phone-updates` feature and serves two
+authenticated GET routes: `/phone-update` returns `{ offer: null | { schemaVersion: 1, commit, builtAt, packageName,
+versionCode, versionName, size, sha256, signerSha256, path } }` for the entry named by `latest`, and
+`/phone-update/<commit>/app.apk` returns that kept commit's APK with `Accept-Ranges` (one `Range`, `If-Range` on the
+checksum ETag, 206/416) so a download resumes. Authentication is the same rule as attachments: any mode except `off`
+requires a valid device access token, so an unpaired or signed-out device gets 401 and nothing is signed or public.
+Origin and Host checks run first, and a commit in the path must be 40 to 64 lowercase hex digits and name an existing
+directory. An entry is offered only if its `build`, `checksum` and `committed-at` files are complete and consistent,
+the APK's SHA-256 equals the recorded checksum (hashed once per file version), and, when
+`KEMIRI_PHONE_UPDATES_SIGNER_SHA256` is set, the recorded signer equals that pin. A damaged entry offers nothing.
+Old apps ignore the feature and old backends do not advertise it, so each side degrades to "no updates".
+Only the deploying host has the cache, so only its backend offers updates: copying the APK to every remote backend
+would need a second trust path and storage for little gain. A phone paired with several backends asks each one that
+advertises the feature and follows the newest offer.
+
+**App.** `apps/android/app/src/selfUpdate/` is compiled into the debug and `privateOptimized` builds only, with its
+`REQUEST_INSTALL_PACKAGES` permission and install receiver in those builds' manifests. The release build compiles
+`src/publicRelease/` (an empty `AppUpdateSeam`) instead, and `checkReleaseNoSelfUpdate` (part of
+`checkNeutralRelease`) fails if the release manifest or dex contains the permission, receiver or updater. Shared code
+calls only `AppUpdateSeam`: start, visible, a notice, and a Settings → About group.
+- *Order.* Every private build has one version code, so builds are ordered by `(versionCode, builtAt)`. `BuildConfig`
+  carries the build commit and its commit time (0 and empty for an unstamped manual build, which counts as oldest).
+- *Checks.* On start and resume, when a backend socket reconnects (a finished deploy restarts the backend, so this
+  is the deploy event), and every 30 minutes while the process lives. A running app also follows a manual **Check now**.
+- *Verification (`UpdateRules.kt`, JVM-tested).* The offer must be well formed and name only the backend's own APK path.
+  The package must equal the installed one, the offer's signer must equal the installed app's single signing
+  certificate, the version code may not go down, and an equal code needs a later `builtAt`. After download (resumed
+  from a `.part` file) the size and SHA-256 must match, and `getPackageArchiveInfo` must report the same package,
+  the offered version code and the installed signer set. The same check runs again on the stored file just before
+  installation. Any failure deletes the file and installs nothing. Android checks the signature a third time.
+- *Install.* A `PackageInstaller` full-install session with the app's package name, the exact size and
+  `USER_ACTION_NOT_REQUIRED`. The result arrives at a non-exported receiver. Android allows a silent update only when
+  this app is the installer of record and the app was not updated recently, so a first update, or one soon after a
+  cable install, returns `STATUS_PENDING_USER_ACTION`. The app then shows Android's own confirmation at once if the
+  person asked for it, or a quiet "Kemiri update ready" notification and a "Confirm" button in the banner and row.
+- *Not interrupting.* Automatic installs wait until the app has been out of sight for 20 seconds, because replacing
+  the package restarts it. Downloads may run while it is open. The in-app banner takes no focus.
+- *Permission.* Without "Install unknown apps" the update stops at "needs your permission" and a banner button opens a
+  plain explanation, then Android's page for this app. Returning resumes the update.
+- *Notices.* The build that was just installed shows "Updated to <version> · <commit>" once; the banner "Update
+  ready" says when it will install. Settings → About → App updates has the automatic switch (on for
+  `privateOptimized`, off for debug builds so a cable-installed developer build is not replaced), a status chip,
+  **Check now** and **Install now**.
+- *Recovery.* `deploy/phone-install.sh` and the manual build instructions are unchanged. To keep a cable-installed
+  build, turn automatic installs off, or stamp it with a later `KEMIRI_BUILD_TIME`.
 
 **This repository's observer instance:** `deploy/deploy.sh` sources `deploy/journal.sh` after
 resolving the commit/holding the existing deploy lock. Disposable background observers close that

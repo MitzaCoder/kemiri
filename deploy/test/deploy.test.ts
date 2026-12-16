@@ -863,7 +863,9 @@ describe("deploy.sh", () => {
 		const signer = "a".repeat(64);
 		writeScript(join(machine.bin, "apksigner"), `
 			echo "Verified using v2 scheme (APK Signature Scheme v2): \${V2:-true}"
+			echo "Number of signers: 1"
 			echo "V2 Signer: certificate SHA-256 digest: ${signer}"
+			echo "V2 Signer: certificate SHA-1 digest: ${"0".repeat(40)}"
 			echo "V2 Signer: public key SHA-256 digest: ${"b".repeat(64)}"`);
 		writeScript(join(machine.bin, "aapt"), `echo "package: name='test.app' versionCode='42' versionName='1.2'"`);
 		writeScript(join(machine.bin, "adb"), `
@@ -941,7 +943,8 @@ describe("deploy.sh", () => {
 			expect(existsSync(join(web, "current/200.html"))).toBe(true);
 			await wait(`candidate ${second} deployed`);
 			expect(git("rev-parse", live)).toBe(second);
-			expect(readdirSync(phone)).toHaveLength(5);
+			expect(readdirSync(phone).filter(name => name !== "latest")).toHaveLength(5);
+			expect(readFileSync(join(phone, "latest"), "utf8").trim()).toBe(second);
 			const docs = await commitChanges(dir, ["docs/change.md"]);
 			git("update-ref", candidate, third);
 			await wait(`READY ${third}`);
@@ -949,6 +952,8 @@ describe("deploy.sh", () => {
 			expect(git("rev-parse", live)).toBe(second);
 			submitApproved(fourth);
 			await wait(`candidate ${fourth} deployed`);
+			expect(readFileSync(join(phone, "latest"), "utf8").trim()).toBe(fourth);
+			expect(readFileSync(join(phone, fourth, "committed-at"), "utf8").trim()).toBe(git("show", "-s", "--format=%ct", fourth));
 			git("update-ref", candidate, docs);
 			await wait(`READY ${docs}`);
 			expect(log).toContain(`Android inputs unchanged since ${fourth}`);
@@ -960,6 +965,9 @@ describe("deploy.sh", () => {
 			await wait(`candidate ${docs} deployed`);
 			expect(readFileSync(join(phone, docs, "build"), "utf8").trim()).toBe(`${fourth} ${signer} test.app 42 1.2`);
 			expect(statSync(join(phone, docs, "app.apk")).ino).toBe(statSync(join(phone, fourth, "app.apk")).ino);
+			// An unchanged build keeps the time of the commit it was built from, and the newest promotion is what is offered.
+			expect(readFileSync(join(phone, docs, "committed-at"), "utf8").trim()).toBe(git("show", "-s", "--format=%ct", fourth));
+			expect(readFileSync(join(phone, "latest"), "utf8").trim()).toBe(docs);
 			expect((await install({ PHONE_SIGNER_SHA256: "b".repeat(64) })).code).not.toBe(0);
 			expect((await install({ V2: "false" })).code).not.toBe(0);
 			expect(existsSync(join(machine.home, "adb.log"))).toBe(false);

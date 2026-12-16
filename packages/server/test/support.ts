@@ -51,6 +51,7 @@ type TestSetupOptions = {
 	webDir?: StartServerOptions["webDir"];
 	features?: StartServerOptions["features"];
 	projectFiles?: StartServerOptions["projectFiles"];
+	phoneUpdates?: StartServerOptions["phoneUpdates"];
 	/** Where the server reads AGENTS.md and skills; defaults to a directory under the test's own root. */
 	agentDir?: string;
 	/** Where the server reads its own SYSTEM.md and APPEND_SYSTEM.md; defaults to a directory under the test's root. */
@@ -161,6 +162,7 @@ async function startTestSetup(root: string, options?: TestSetupOptions): Promise
 			...(options?.webDir === undefined ? {} : { webDir: options.webDir }),
 			...(options?.features === undefined ? {} : { features: options.features }),
 			...(options?.projectFiles === undefined ? {} : { projectFiles: options.projectFiles }),
+			...(options?.phoneUpdates === undefined ? {} : { phoneUpdates: options.phoneUpdates }),
 			...(options?.now === undefined ? {} : { now: options.now }),
 			...(options?.setTimer === undefined ? {} : { setTimer: options.setTimer }),
 			...(options?.boardEditDebounceMs === undefined ? {} : { boardEditDebounceMs: options.boardEditDebounceMs }),

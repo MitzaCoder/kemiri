@@ -12,7 +12,9 @@ function phone_signer() {
 	# Include API 24 so verification covers v2 even if newer schemes are also present.
 	report=$(apksigner verify --min-sdk-version 24 --verbose --print-certs "$1") || return 1
 	grep -Eq '^Verified using v2 scheme .*: true$' <<<"$report" || return 1
-	digest=$(sed -nE 's/^(V2 Signer: |Signer #1 )certificate SHA-256 digest: //p' <<<"$report")
+	# An APK signed for API 24+ has no v1 signature, so apksigner labels the certificate "V2 Signer:" (or V3) instead
+	# of "Signer #1". Every scheme must name the one same certificate.
+	digest=$(sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: //p' <<<"$report" | sort -u)
 	[[ $digest =~ ^[[:xdigit:]]{64}$ ]] || return 1
 	printf '%s\n' "${digest,,}"
 }

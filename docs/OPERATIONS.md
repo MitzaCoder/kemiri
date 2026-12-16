@@ -386,6 +386,45 @@ If no APK matches main, build that exact checkout with `apps/android/scripts/bui
 and follow the private update instructions in `apps/android/README.md`. Do not substitute an older entry.
 Automatic installation on connection is deferred; connecting a phone alone is not consent to update it.
 
+### Update the phone over the air
+
+The private phone app can fetch and install the newest kept APK from a backend it is paired with. No cable is needed.
+The deploying host's backend is the one that serves it, because the retained APKs live in that host's deploy state.
+
+On the deploying host, once:
+
+1. In ignored `deploy/local/server-host.env` set `KEMIRI_PHONE_UPDATES_DIR` to the `phone/` directory under the deploy
+   state (`$DEPLOY_STATE_DIR/phone`, by default `~/.local/state/aiki-deploy/phone`). Optionally set
+   `KEMIRI_PHONE_UPDATES_SIGNER_SHA256` to the same 64-digit pin as `PHONE_SIGNER_SHA256`, so the backend never offers
+   a build from another key. The next deploy restarts the backend and it advertises `phone-updates`.
+2. The backend runs as a user that can read that directory. The files are read-only to it.
+
+On the phone, once (private build only):
+
+1. Pair with that backend as usual. Open **Settings → This device → About and licences → App updates**.
+2. Leave **Install updates automatically** on (it is on by default in the private optimized build).
+3. When an update has downloaded, a banner says "Update ready. Allow installs to finish it." Tap **Allow**, read the
+   explanation, tap **Open Android settings** and switch on **Allow from this source** for Kemiri. Press Back.
+
+After that, each promoted commit that changes the app arrives by itself: the phone downloads it, checks the checksum
+and the signing key, and installs it after the app has been out of sight for 20 seconds. Android only skips its own
+confirmation when Kemiri is the installer of record and the app was not updated in the last days, so after a cable
+install or several updates in a day expect a quiet notification "Kemiri update ready, tap to finish installing" and
+one confirmation tap. The next launch shows "Updated to … · commit".
+
+Notes:
+
+- Only a newer build with the same package name and the same signing certificate as the installed app is installed.
+  A different key, package, older version code or older commit time is refused. A manual build made without
+  `KEMIRI_BUILD_TIME` counts as oldest, so with automatic installs on it is replaced by the kept APK. To keep a
+  cable-installed build, switch automatic installs off in the same settings group.
+- **Check now** looks again and downloads; **Install now** installs at once, and asks Android to confirm.
+- The cable install in "Update a phone from a checked candidate" still works as the recovery path.
+- Public and Play builds have no updater, no install permission and no receiver.
+- If a backend offers nothing, check that its `phone/latest` file names a directory holding `app.apk`, `build`,
+  `checksum` and `committed-at`. Entries made before this feature lack `committed-at`; the next promoted candidate
+  that rebuilds Android creates a complete one, and a candidate that reuses an older entry builds again.
+
 ### Direct main moves and publication
 
 On each direct move (a promoted candidate joins at step 3):
