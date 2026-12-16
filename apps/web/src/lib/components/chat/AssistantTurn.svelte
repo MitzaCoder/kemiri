@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isQuietReply } from '#lib/chat/clean-transcript.js';
 	import type { Snippet } from 'svelte';
 	import ActivityDisclosure from './ActivityDisclosure.svelte';
 	import BookmarkCheck from '@lucide/svelte/icons/bookmark-check';
@@ -75,6 +76,7 @@
 	} = $props();
 
 	const text = $derived(turnText(parts));
+	const quiet = $derived(isQuietReply(parts));
 	const lastKey = $derived(parts.at(-1)?.key);
 	const rows = $derived(groupTurnParts(parts));
 	const work = $derived(rows.filter(row => row.kind !== 'part' || row.part.type === 'tool'));
@@ -98,9 +100,11 @@
 
 {#if motion !== 'waiting' || parts.length > 0}
 <div class="flex gap-3 sm:gap-4">
+	{#if !quiet}
 	<div class="hidden pt-0.5 sm:block" role="img" aria-label={motion === 'waiting' ? 'Waiting for your answer…' : 'Assistant'}>
 		<AgentMascot state={motion ?? (streaming ? 'working' : 'idle')} />
 	</div>
+	{/if}
 	<div class="min-w-0 flex-1">
 		{@render renderRows(visible)}
 		{#snippet renderRows(entries: typeof rows)}
@@ -127,6 +131,8 @@
 						{onopenboard}
 						{threadCards}
 					/>
+				{:else if row.part.type === 'text' && quiet}
+					{#if row.part.text.trim()}<p class="px-1 text-xs leading-5 text-(--chat-fg-muted)">No reply needed</p>{/if}
 				{:else if row.part.type === 'text'}
 					<Markdown {codeAnchors} source={row.part.text} streaming={streaming && row.part.key === lastKey} class="my-2" />
 					{#if row.part.answerId && answerHref}
@@ -175,7 +181,7 @@
 			</p>
 		{/each}
 
-		{#if !streaming || (clean && target)}
+		{#if !quiet && (!streaming || (clean && target))}
 			<div
 				class="group/meta mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-(--chat-fg-subtle) opacity-80 transition-opacity hover:opacity-100"
 				data-meta

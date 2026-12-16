@@ -174,7 +174,7 @@ private const val ORB_MIN_WIDTH_DP = 640
     val first = row.parts.first()
     Column(Modifier.fillMaxWidth()) {
         when {
-            first.kind == "coordinatorNote" -> Text(first.text, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            first.kind == "quiet" || first.kind == "coordinatorNote" -> Text(first.text, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             first.kind == "peerMessage" -> scope.context?.let { context ->
                 scope.peerMessages[first.peerMessageId]?.let { io.github.mitzacoder.kemiri.features.coordinators.CoordinatorMessageCard(context, it, scope.threads, context.route.threadId ?: "main") }
             }

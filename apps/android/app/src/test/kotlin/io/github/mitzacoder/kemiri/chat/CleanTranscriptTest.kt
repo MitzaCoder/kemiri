@@ -14,7 +14,7 @@ class CleanTranscriptTest {
             val parts = item["parts"].objects().map { p ->
                 val type = p.s("type")
                 if (type in setOf("error", "stopped")) ChatPart("$key-end", "notice", status = type)
-                else ChatPart("$key:${p.s("key")}", type, p.s("text"), p.s("name"), if (p.s("isError") == "true") "error" else p.s("status"))
+                else ChatPart("$key:${p.s("key")}", type, p.s("text"), p.s("name"), if (p.s("isError") == "true") "error" else p.s("status"), arguments = p["arguments"], sourceEntryId = p["answerId"]?.let { 42L })
             }
             val rows = groupParts(parts)
             return rows.mapIndexed { index, row -> row.copy(key = "$key:$index", turn = if (index == rows.lastIndex) TurnMeta() else null) }
@@ -63,7 +63,7 @@ class CleanTranscriptTest {
             assertEquals(2, project(label, "Preview ready.").size)
             assertEquals(2, project(label, "[quiet] more").size)
         }
-        assertEquals(2, project("failure", "[quiet]").size)
+        assertEquals(1, project("failure", "[quiet]").size)
     }
 
     @Test fun sharedConversations() {
@@ -71,7 +71,7 @@ class CleanTranscriptTest {
         for (case in cases.map { it.jsonObject }) {
             val items = case["items"].objects()
             val peers = items.mapNotNull { it["message"] }.map { Json.decodeFromJsonElement<ThreadsMessagesResponseMessagesItem>(it) }.associateBy { it.id }
-            val output = cleanTranscript(items.flatMap(::rows), peers, case.s("viewing").ifEmpty { "main" }, case.s("running") == "true")
+            val output = cleanTranscript(items.flatMap(::rows), peers, case.s("viewing").ifEmpty { "main" }, case.s("running") == "true", saved = setOf(42L))
             assertEquals(case.s("name"), case["expected"], JsonArray(output.map(::describe)))
         }
     }

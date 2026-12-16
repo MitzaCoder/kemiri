@@ -120,7 +120,8 @@ describe("workerInstructions", () => {
 			expect(text).toContain("To add to a running worker's current task, use worker_send with interrupt: true so it lands in the same run and report.");
 			expect(text).toContain("Queue only a separate next task.");
 			expect(text).toContain("To link or move a running worker now, send id and taskId alone.");
-			expect(text).toContain("When a check-in or worker report needs no answer (including repeats), reply with exactly [quiet] and nothing else.");
+			expect(text).toContain("When any harness input (including board notes, approvals, check-ins and worker reports) needs no answer, reply with exactly [quiet] and nothing else.");
+			expect(text).toContain("Never use it for any message from the owner");
 		}
 		const text = workerInstructions({ id: "a", title: "t", project: project(), cwd: "/repo", isolation: "shared" });
 		expect(text).toContain("If a queued message asks for something you already did and have reported, and you have no new result, warning or question, answer with exactly one line: Nothing new.");

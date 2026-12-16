@@ -52,5 +52,31 @@
     "running":true,
     "items":[{"kind":"turn","key":"live","live":true,"parts":[{"type":"thinking","key":"p0","text":"Inspect"},{"type":"tool","name":"read","key":"p1","callId":"r","status":"running","diagnostics":[]}]}],
     "expected":[{"working":1}]
+  },
+  {
+    "name":"Board updates keep quiet reasoning and calls in the fold",
+    "items":[
+      {"kind":"board","key":"b","summary":"Task closed"},
+      {"kind":"turn","key":"q","parts":[{"type":"thinking","key":"p0","text":"Already done."},{"type":"tool","key":"p1","name":"read","callId":"r","status":"done","diagnostics":[]},{"type":"text","key":"p2","text":" [quiet] "}]}
+    ],
+    "expected":[{"fold":"b","groups":[["b","q"]],"more":0}]
+  },
+  {
+    "name":"Without a fold the marker disappears but work stays reachable",
+    "items":[
+      {"kind":"turn","key":"q","parts":[{"type":"text","key":"p0","text":"[quiet]"}]},
+      {"kind":"user","key":"u","text":"Review the update.","images":[]},
+      {"kind":"turn","key":"w","parts":[{"type":"thinking","key":"p0","text":"Already done."},{"type":"text","key":"p1","text":"[quiet]"}]}
+    ],
+    "expected":["u",{"work":["w"]}]
+  },
+  {
+    "name":"Questions, saved answers and failed calls stay visible even with the marker",
+    "items":[
+      {"kind":"turn","key":"ask","parts":[{"type":"tool","key":"p0","name":"board","arguments":{"action":"ask"},"callId":"a","status":"done","diagnostics":[]},{"type":"text","key":"p1","text":"[quiet]"}]},
+      {"kind":"turn","key":"saved","parts":[{"type":"text","key":"p0","text":"[quiet]","answerId":"A1"}]},
+      {"kind":"turn","key":"failed","parts":[{"type":"tool","key":"p0","name":"read","callId":"r","status":"done","isError":true,"diagnostics":[]},{"type":"text","key":"p1","text":"[quiet]"}]}
+    ],
+    "expected":[{"reply":"ask","before":[],"steps":1},{"reply":"saved","before":[],"steps":0},{"reply":"failed","before":[],"steps":1}]
   }
 ]

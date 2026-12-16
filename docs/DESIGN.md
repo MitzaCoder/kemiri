@@ -2331,10 +2331,12 @@ ordered `heldInputs` labels, not just its first prefix. Mixed batches stay visib
 Web and Android use the label to choose a parser, the old wrapper for display details and prefixes alone for
 unlabelled entries. Coordinator notes already have a distinct entry kind.
 
-When a check-in or worker report needs no answer, the coordinator instruction asks for exactly `[quiet]`.
+When any harness input (including board notes and approvals) needs no answer, the coordinator instruction asks
+for exactly `[quiet]`, never for owner messages, warnings or questions.
 A normal final text works across providers without a tool round trip or interpreting an empty response as success.
-Clean folds the trimmed marker only immediately after a check or successful report. Saved answers, error parts
-and failed calls stay visible. Advanced keeps the original marker. Only unlabelled check-ins use the old
+Clean folds the trimmed marker into adjacent activity regardless of the previous input. Without activity, it
+omits the marker but retains thinking and calls in work details. Saved answers, questions, error parts and failed
+calls stay visible. Advanced and expanded details show “No reply needed” instead of a reply with a mascot. Only unlabelled check-ins use the old
 single-line, 80-character heuristic with question, action, failure and tool guards. Failed workers, job outcomes, errors, stops and notices remain rows;
 blocking questions keep their own controls. While running, one Working line counts tools and outgoing messages.
 Tool-only turns and outgoing cards join the next reply's steps; without a reply, completed work gets a standalone

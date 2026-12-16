@@ -813,7 +813,7 @@ function checkInsParagraph(project: Project): string {
 				project.checkIns.intervalMinutes === 1 ? "" : "s"
 			} with a message starting with "${CHECK_IN_PREFIX}" that carries this digest for every running worker. Treat it as a prompt to judge: steer a worker that is stuck or on a wrong path with worker_send (interrupt: true), stop one that is wasting time with worker_stop.`
 		: "Periodic check-ins are turned off in this project's settings; use worker_peek yourself if you want to look in on a worker.";
-	return `${cadence} When a check-in or worker report needs no answer (including repeats), reply with exactly [quiet] and nothing else. Never use it for an owner request, warning or question.`;
+	return `${cadence} When any harness input (including board notes, approvals, check-ins and worker reports) needs no answer, reply with exactly [quiet] and nothing else. Never use it for any message from the owner, a warning or a question.`;
 }
 
 /** Shared by main and background coordinators. */

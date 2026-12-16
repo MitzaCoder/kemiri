@@ -89,9 +89,9 @@ test('labels override conflicting prefixes; only exact quiet replies fold on new
 		expect(rows(kind, 'Done.')).toEqual([kind, 'reply']);
 		expect(rows(kind, '[quiet] more')).toEqual([kind, 'reply']);
 	}
-	expect(rows('owner', '[quiet]')).toEqual(['user', 'reply']);
-	expect(rows('failure', '[quiet]')).toEqual(['report', 'reply']);
-	expect(rows('reports', '[quiet]')).toEqual(['reports', 'reply']);
-	expect(rows('message', '[quiet]')).toEqual(['thread', 'reply']);
+	expect(rows('owner', '[quiet]')).toEqual(['user']);
+	expect(rows('failure', '[quiet]')).toEqual(['report']);
+	expect(rows('reports', '[quiet]')).toEqual(['reports']);
+	expect(rows('message', '[quiet]')).toEqual(['thread']);
 	expect(rows(undefined, 'Progressing.', '[check-in]\nA')).toEqual(['checkin']);
 });

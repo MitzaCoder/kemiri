@@ -1,4 +1,5 @@
-import { turnText, type TranscriptItem } from '../transcript.ts';
+import { runApprovalQuestionId } from '../workers.ts';
+import { turnText, type TranscriptItem, type TurnPart } from '../transcript.ts';
 
 type Turn = Extract<TranscriptItem, { kind: 'turn' }>;
 export type ActivityGroup = { key: string; checks: number; items: TranscriptItem[] };
@@ -23,10 +24,18 @@ export function disclosureTarget(items: readonly TranscriptItem[], peer?: string
 	}
 }
 
-function quiet(turn: Turn, legacy: boolean): boolean {
+export function isQuietReply(parts: readonly TurnPart[]): boolean {
+	return turnText(parts).trim() === '[quiet]' && parts.every(p => {
+		if (p.type === 'tool') {
+			const action = (p.arguments as { action?: string } | undefined)?.action;
+			return !p.isError && !runApprovalQuestionId(p) && !(p.name === 'board' && (action === 'ask' || action === 'answer'));
+		}
+		return p.type === 'thinking' || (p.type === 'text' && !p.answerId);
+	});
+}
+
+function quietLegacyCheck(turn: Turn): boolean {
 	const text = turnText(turn.parts).trim();
-	if (text === '[quiet]') return turn.parts.every(p => p.type === 'thinking' || (p.type === 'text' && !p.answerId) || (p.type === 'tool' && !p.isError));
-	if (!legacy) return false;
 	// Err on the side of showing an answer. In particular a board call may have asked a question.
 	return text.length <= 80 && !/[?？\n]|[.!。！]\s*\S|\b(failed|failure|stopped|blocked|error|please|confirm|choose|approve|need(?:s)? (?:you|help))\b/i.test(text)
 		&& turn.parts.every(p => p.type === 'thinking' || (p.type === 'text' && !p.answerId) ||
@@ -45,7 +54,7 @@ export function cleanTranscript(items: readonly TranscriptItem[], viewing = 'mai
 	const rows: CleanRow[] = [];
 	let fold: ActivityFold | undefined;
 	let before: TranscriptItem[] = [];
-	let after: 'legacy' | 'labelled' | undefined;
+	let afterLegacyCheck = false;
 	let activeSteps = 0;
 	function activity(item: TranscriptItem) {
 		const time = item.kind === 'threadMessage' ? Date.parse(item.message.at) : 'timestamp' in item ? item.timestamp : undefined;
@@ -79,17 +88,21 @@ export function cleanTranscript(items: readonly TranscriptItem[], viewing = 'mai
 			else if (item.kind === 'threadMessage' && item.message.from === viewing) activeSteps++;
 			else activeSteps = 0;
 		}
-		const prompt = after;
-		after = item.kind === 'checkin' ? (item.labelled ? 'labelled' : 'legacy')
-			: item.kind === 'report' && item.ok ? 'labelled' : undefined;
+		const legacyCheck = afterLegacyCheck;
+		afterLegacyCheck = item.kind === 'checkin' && !item.labelled;
 		if (item.kind === 'threadMessage' && item.message.from === viewing) {
 			before.push(item);
 		} else if (item.kind === 'checkin' || item.kind === 'board' || item.kind === 'reports' || item.kind === 'threadMessage'
 			|| (item.kind === 'thread' && item.notice.kind === 'message') || (item.kind === 'report' && item.ok)) {
 			activity(item);
 		} else if (item.kind === 'turn') {
-			if (prompt && !before.length && fold && quiet(item, prompt === 'legacy')) {
-				fold.groups.at(-1)!.items.push(item);
+			if (isQuietReply(item.parts) || (legacyCheck && !before.length && quietLegacyCheck(item))) {
+				if (fold) {
+					fold.groups.at(-1)!.items.push(...before, item);
+					before = [];
+				} else if (item.parts.some(p => p.type === 'thinking' || p.type === 'tool')) {
+					before.push(item);
+				}
 			} else if (item.parts.every(p => p.type === 'thinking' || p.type === 'tool')) {
 				before.push(item);
 			} else {

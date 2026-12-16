@@ -295,7 +295,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         }
         remember(items, expanded.toMap(), target) { CleanTranscriptList(items, expanded, target) }
     } else null
-    val rows = projection?.rows ?: originalRows
+    val rows = projection?.rows ?: remember(originalRows, savedReplies) { advancedTranscript(originalRows, savedReplies.keys) }
     val realRows = remember(rows) { rows.filter { it.parts.firstOrNull()?.kind != "cacheWarm" } }
     val titlesBefore = remember(originalRows,workers) { workerTitlesBeforeSend(originalRows,workers) }
     val lineRows = remember(rows) { rows.map(::isTaskLineRow) }
