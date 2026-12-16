@@ -14,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
@@ -51,7 +52,8 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
 @Composable internal fun UnifiedChangeDiff(diff: ChangeDiff, path: String, previousPath: String?, comments: List<CodeComment>, source: CodeReviewSource,
                                           selection: CodeAnchor?, onComment: (ChangeLine, Boolean) -> Unit, onPin: () -> Unit,
                                           inlineAnchors: List<CodeAnchor> = emptyList(), inlineContent: @Composable (ChangeLine) -> Unit = {},
-                                          linked: DiffLocation? = null, wholeLineComment: Boolean = false, readOnly: Boolean = false, footer: @Composable () -> Unit = {}, header: @Composable () -> Unit = {}) {
+                                          linked: DiffLocation? = null, wholeLineComment: Boolean = false, readOnly: Boolean = false, footer: @Composable () -> Unit = {}, header: @Composable () -> Unit = {},
+                                          trailing: @Composable (ChangeLine) -> Unit = {}, tapSelects: Boolean = false) {
     // Queue the destination first: it supplies both context and added lines in the unified diff.
     val after = highlightedChangeLines(diff.after, path)
     val before = highlightedChangeLines(diff.before, previousPath ?: path)
@@ -110,14 +112,12 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
         if (diff.approximate) item { ChangesNotice("This diff was simplified because it has too many changes to align on this device.") }
         items(visibleBands, key = { it.start }) { band ->
             if (band.folded) {
-                TextButton(onClick = { expanded = expanded + band.start }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("${band.endExclusive - band.start} unchanged lines · Show")
-                }
+                ChangeFoldRow(band.endExclusive - band.start) { expanded = expanded + band.start }
             } else {
                 val line = diff.lines[band.start]
                 val highlighted = if (line.after != null) after.getOrNull(line.after - 1) else before.getOrNull(line.number - 1)
                 val selected = selection?.let { (if (it.side == "before") line.before else line.after) == it.startLine } == true || rememberedSelection?.let { range -> (if(range.side=="before") line.before else line.after)?.let { it in range.line..(range.endLine ?: range.line) } == true } == true || linked?.let { range -> (if(range.side == "before") line.before else line.after)?.let { it in range.line..(range.endLine ?: range.line) } == true } == true
-                ChangeDiffLine(line, highlighted, diff.wordMarks[band.start].orEmpty(), pins(line), selected, { chosen,range -> resume?.keep(); resume?.selectRange(path,chosen.number,chosen.number,chosen.side); onComment(chosen,range) }, onPin, wholeLineComment, codeScroll, readOnly)
+                ChangeDiffLine(line, highlighted, diff.wordMarks[band.start].orEmpty(), pins(line), selected, { chosen,range -> resume?.keep(); resume?.selectRange(path,chosen.number,chosen.number,chosen.side); onComment(chosen,range) }, onPin, wholeLineComment, codeScroll, readOnly, { trailing(line) }, tapSelects)
                 inlineContent(line)
             }
         }
@@ -126,7 +126,7 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
 }
 
 @Composable private fun ChangeDiffLine(line: ChangeLine, highlighted: AnnotatedString?, marks: List<IntRange>, pins: List<Int>,
-                                       selected: Boolean, onComment: (ChangeLine, Boolean) -> Unit, onPin: () -> Unit, wholeLineComment: Boolean, codeScroll: CodeLineScroll?, readOnly: Boolean) {
+                                       selected: Boolean, onComment: (ChangeLine, Boolean) -> Unit, onPin: () -> Unit, wholeLineComment: Boolean, codeScroll: CodeLineScroll?, readOnly: Boolean, trailing: @Composable () -> Unit, tapSelects: Boolean) {
     val colors = Jarvis.colors
     val accent = if (line.unchanged) Color.Transparent else if (line.after == null) colors.danger else colors.success
     val description = "${line.side.replaceFirstChar(Char::titlecase)} line ${line.number}" + when {
@@ -135,13 +135,13 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
         else -> ", added"
     }
     ReviewCodeLine(line.number, line.text, description, highlighted, marks, line.sign, accent, pins, selected,
-        onComment = { onComment(line, it) }, onPin = onPin, wholeLineComment = wholeLineComment, codeScroll = codeScroll, readOnly = readOnly)
+        onComment = { onComment(line, it) }, onPin = onPin, wholeLineComment = wholeLineComment, codeScroll = codeScroll, readOnly = readOnly, trailing = trailing, tapSelects = tapSelects)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable internal fun ReviewCodeLine(number: Int, text: String, description: String, highlighted: AnnotatedString?,
                                        marks: List<IntRange> = emptyList(), sign: String? = null, accent: Color = Color.Transparent,
-                                       pins: List<Int> = emptyList(), selected: Boolean = false, onComment: (Boolean) -> Unit, onPin: () -> Unit, wholeLineComment: Boolean = false, codeScroll: CodeLineScroll? = null, readOnly: Boolean = false) {
+                                       pins: List<Int> = emptyList(), selected: Boolean = false, onComment: (Boolean) -> Unit, onPin: () -> Unit, wholeLineComment: Boolean = false, codeScroll: CodeLineScroll? = null, readOnly: Boolean = false, trailing: @Composable () -> Unit = {}, tapSelects: Boolean = false) {
     val colors = Jarvis.colors
     val primary = MaterialTheme.colorScheme.primary
     val marked = remember(highlighted, text, marks, accent) {
@@ -149,7 +149,8 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
     }
     Row(Modifier.fillMaxWidth().heightIn(min = changeLineHeight)
         .background(if (selected) primary.copy(alpha = 0.15f) else accent.copy(alpha = if (accent == Color.Transparent) 0f else 0.10f))
-        .then(if (!readOnly && wholeLineComment) Modifier.combinedClickable(onClick = {}, onLongClick = { onComment(false) }) else Modifier)
+        .then(if (!readOnly && tapSelects) Modifier.clickable { onComment(false) }
+            else if (!readOnly && wholeLineComment) Modifier.combinedClickable(onClick = {}, onLongClick = { onComment(false) }) else Modifier)
         .semantics(mergeDescendants = true) {
             contentDescription = description
             if (selected) stateDescription = "Range start"
@@ -168,16 +169,29 @@ private val changeLineHeight: androidx.compose.ui.unit.Dp
         if (sign != null) Text(sign, Modifier.alignByBaseline().padding(end = 6.dp).clearAndSetSemantics {}, style = changeCodeStyle, color = accent)
         Text(marked, Modifier.alignByBaseline().weight(1f).codeViewport(codeScroll).padding(end = 10.dp),
             style = changeCodeStyle, color = colors.fg, softWrap = codeScroll == null)
+        trailing()
         if (pins.isNotEmpty()) Text(pins.take(2).joinToString(",") + if (pins.size > 2) "…" else "",
             Modifier.alignByBaseline().widthIn(min = 48.dp).clearAndSetSemantics {}.clickable(onClick = onPin),
             color = primary, style = changeCodeStyle, textAlign = TextAlign.Center)
     }
 }
 
-@Composable internal fun PlainChangePatch(patch: String?, truncated: Boolean) {
+/** An unchanged stretch as a 30 dp hairline row; its count sits between two fading rules. */
+@Composable internal fun ChangeFoldRow(count: Int, show: () -> Unit) {
+    val colors = Jarvis.colors
+    Row(Modifier.fillMaxWidth().height(30.dp).clickable(role = Role.Button, onClickLabel = "Show unchanged lines", onClick = show)
+        .semantics(mergeDescendants = true) { contentDescription = "$count unchanged lines" }.padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.weight(1f).height(1.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, colors.border))))
+        Text("$count unchanged lines", color = colors.fgSubtle, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Box(Modifier.weight(1f).height(1.dp).background(Brush.horizontalGradient(listOf(colors.border, Color.Transparent))))
+    }
+}
+
+@Composable internal fun PlainChangePatch(patch: String?, truncated: Boolean, bottomPadding: androidx.compose.ui.unit.Dp = 12.dp) {
     val lines = remember(patch) { patch?.let(::codeLines).orEmpty() }
     val codeScroll = rememberCodeLineScroll(lines)
-    LazyColumn(Modifier.fillMaxWidth().codeListScroll(codeScroll), contentPadding = PaddingValues(bottom = 12.dp)) {
+    LazyColumn(Modifier.fillMaxWidth().codeListScroll(codeScroll), contentPadding = PaddingValues(bottom = bottomPadding)) {
         item { ChangesNotice(if (patch == null) "This file is too large. No patch is available." else if (truncated) "This file is too large. Showing a partial plain patch." else "This file is too large. Showing the plain patch.") }
         itemsIndexed(lines) { _, line -> Text(line, Modifier.fillMaxWidth().codeViewport(codeScroll).padding(horizontal = 12.dp), style = changeCodeStyle, softWrap = codeScroll == null) }
     }

@@ -1,14 +1,31 @@
 package io.github.mitzacoder.kemiri.features.changes
 
 import io.github.mitzacoder.kemiri.data.readRefDetails
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.font.FontWeight
+import io.github.mitzacoder.kemiri.ui.components.Lucide
+import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
+import io.github.mitzacoder.kemiri.ui.theme.Jarvis
+import io.github.mitzacoder.kemiri.ui.theme.codeFontFamily
 import io.github.mitzacoder.kemiri.data.RememberedTabView
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.features.chat.*
@@ -28,11 +45,9 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
     val controls=LocalCodeChatControls.current
     val reader=LocalPullReaderChat.current
     val androidContext=LocalContext.current
-    var selectedCode by remember(ref) { mutableStateOf<CodeContextAnchor?>(null) }
     val chipSource=remember(ref){ CodeContextSourcePull(ref=ref) }
     val canDraft=connection.supports("pull-review-submit")
-    var draftAnchor by remember { mutableStateOf<PullDraftAnchor?>(null) }
-    var draftThread by remember { mutableStateOf<String?>(null) }
+    val draftHandle=remember(ref){ PullDraftHandle() }
     var draftItems by remember { mutableStateOf<List<PullDraftItem>>(emptyList()) }
     val project = context.route.projectId
     val source = remember(ref) { PullReviewSource(ref = ref) }
@@ -46,6 +61,9 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
     var chosen by remember { mutableStateOf(resume?.screenTab?.path) }
     var reveal by remember { mutableStateOf(false) }
     var filesOpen by remember { mutableStateOf(false) }
+    var searchFocus by remember { mutableStateOf(false) }
+    var tabsOpen by remember { mutableStateOf(false) }
+    var barHidden by remember { mutableStateOf(false) }
     val fileSheetState = rememberChangedFilesResumeState()
     var detailsOpen by remember { mutableStateOf(false) }
     var earlierOpen by remember { mutableStateOf(false) }
@@ -94,7 +112,7 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
         value = null
         if (response != null && response.binary != true && response.tooLarge != true && response.sensitive != true) value = withContext(Dispatchers.Default) { changeDiff(response.before?.text, response.after?.text) }
     }
-    fun select(path: String) { resume?.selectDiff(path,files.find { it.path == path }?.contentHash,mode,RememberedTabView(sinceReview = mode == "since")); chosen = path; reveal = false; filesOpen = false }
+    fun select(path: String) { resume?.selectDiff(path,files.find { it.path == path }?.contentHash,mode,RememberedTabView(sinceReview = mode == "since")); chosen = path; reveal = false; filesOpen = false; searchFocus = false; barHidden = false }
     val inlineNotes = if (agentRead?.stale == false) agentRead?.read?.notes.orEmpty().filter { it.status == "open" && it.path == selected?.path && (mode == "all" || it.side == "after") } else emptyList()
     fun viewed(path: String) = files.find { it.path == path }?.let { file -> current?.viewed?.any { it.path == path && it.contentHash == file.contentHash } } == true
     fun mark(path: String, check: Boolean) {
@@ -124,72 +142,126 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
     }
     val chipEnabled = reader!=null && controls?.chipsEnabled==true && agentRead?.helpSupported==true && mode=="all" && selected!=null && !reveal && response?.sensitive!=true && response?.binary!=true && !hiddenCodePath(selected.path)
     OpenCodeFileChip(if(chipEnabled && response!=null) CodeContextAnchor(path=selected!!.path,source=chipSource) else null)
-    Scaffold(modifier = modifier, topBar = {
-        CompactChangesHeader(selected?.path?.substringAfterLast('/') ?: "Pull request", current?.let { "#${it.number} · ${it.title}" } ?: ref, "Back", back, { detailsOpen = true }, { filesOpen = true }, files.isNotEmpty()) { close ->
-            ChangeWrapMenuItem(close)
-            DropdownMenuItem(text = { Text("Refresh") }, enabled = !busy, onClick = { close(); attempt++ })
-            DropdownMenuItem(text = { Text("Remember version privately") }, enabled = !busy && current != null && current.error == null, onClick = { close(); rememberVersion() })
-            DropdownMenuItem(text = { Text("Earlier threads") }, onClick = { close(); earlierOpen = true })
-        }
-    }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(mode == "all", { mode = "all"; chosen = null; reveal = false }, { Text("All changes") })
-                FilterChip(mode == "since", { mode = "since"; chosen = null; reveal = false }, { Text("Since my review") }, enabled = current?.reviewed != null)
-            }
-            if(agentRead?.helpSupported == true && current != null) TextButton(onClick={if(reader!=null)controls?.setHeight?.invoke(CodeChatHeight.Half) else helpOpen=true}) { Text("Ask about pull request") }
-            if(canDraft&&current!=null)PullDraftControls(context,source,current,selected?.path,response,mode,draftAnchor,draftThread,{draftItems=it}){attempt++}
-            (error ?: current?.error)?.let { Text(it, Modifier.padding(8.dp), color = MaterialTheme.colorScheme.error) }
-            if (agentRead != null && current != null && diff == null) PullAgentReadCard(agentRead!!, agentBusy, current.state in listOf("OPEN", "DRAFT") && current.error == null, { scope.launch { changeAgentNote("start") } }, { mode = "all"; select(it) })
-            if (current?.truncated == true) Text("Partial file list", Modifier.padding(8.dp))
-            when {
-                current == null && busy -> ChangesLoading()
-                current == null -> ChangesNotice("Could not open pull request") { attempt++ }
-                selected == null -> ChangesNotice("No file changes in this comparison.")
-                else -> {
-                    ChangeFileNavigation(selected.changedFile(), index, files.size, { select(files[index - 1].path) }, { select(files[index + 1].path) }, viewed(selected.path), { mark(selected.path,it) }, viewedEnabled = !busy)
-                    if (selected.replayConflict == true) Text("The earlier version conflicts with the new base. Showing old and new file.", Modifier.padding(8.dp))
-                    when {
-                        fileRead is ChangesRead.Failed -> ChangesNotice((fileRead as ChangesRead.Failed).message) { attempt++ }
-                        response == null -> ChangesLoading()
-                        response.sensitive == true -> { ChangesNotice("File hidden by default."); TextButton(onClick = { reveal = true }) { Text("Show") } }
-                        response.binary == true -> ChangesNotice("Binary file. No text diff is available.")
-                        response.tooLarge == true -> PlainChangePatch(response.patch, response.patchTruncated == true)
-                        diff != null -> {
-                            val rows = response.threads
-                            val placedDrafts=draftItems.filterIsInstance<PullDraftItemLine>().filter{mode=="all"&&it.anchor.path==selected.path}
-                            val anchors = rows.mapNotNull { row -> row.line?.toInt()?.let { CodeAnchor(selected.path,row.thread.side,it,it,row.thread.quote) } } + inlineNotes.map { CodeAnchor(selected.path,it.side,it.line.toInt(),it.line.toInt(),it.quote) } + placedDrafts.map{CodeAnchor(it.anchor.path,it.anchor.side,it.anchor.endLine.toInt(),it.anchor.endLine.toInt(),it.anchor.quote)}
-                            UnifiedChangeDiff(diff!!,selected.path,selected.previousPath,emptyList(),CodeReviewSource("pull"),null,onComment = { line,_ -> if(chipEnabled)selectedCode=codeRangeChip(selected.path,chipSource,line.side,if(line.side=="before")diff!!.before else diff!!.after,line.number,line.number,if(line.side=="before")response.before?.hash else response.after?.hash) else if(canDraft&&mode=="all")draftAnchor=PullDraftAnchor(selected.path,line.side,line.number.toLong(),line.number.toLong(),line.text) },onPin = {},inlineAnchors = anchors,readOnly = (!canDraft||mode!="all")&&!chipEnabled,wholeLineComment=chipEnabled,
-                                inlineContent = { line -> 
-                                    if(agentRead?.helpSupported == true && mode=="all" && !reveal && !hiddenCodePath(selected.path) && !line.unchanged) {
-                                        val position=diff!!.lines.indexOf(line)
-                                        if(position==0 || diff!!.lines[position-1].unchanged) {
-                                            TextButton(onClick={
-                                                val hunk=diff!!.lines.drop(position).takeWhile{!it.unchanged}
-                                                fun range(numbers:List<Int>)=if(numbers.isEmpty()) "none" else "${numbers.first()}–${numbers.last()}"
-                                                if(chipEnabled) {
-                                                    val first=codeRangeChip(selected.path,chipSource,line.side,if(line.side=="before")diff!!.before else diff!!.after,line.number,line.number)
-                                                    controls?.ask?.invoke(hunkCodeChips(diff!!,selected.path,chipSource,first,response.before?.hash,response.after?.hash),"Explain this change.")
-                                                } else {
-                                                explainHunk=java.util.UUID.randomUUID().toString() to "Explain the change in ${selected.path}, before lines ${range(hunk.mapNotNull{it.before})}, after lines ${range(hunk.mapNotNull{it.after})}."
-                                                if(reader!=null)controls?.setHeight?.invoke(CodeChatHeight.Half) else helpOpen=true
-                                                }
-                                            }){Text("Explain hunk")}
-                                        }
-                                    }
-                                    rows.filter { row -> row.line != null && row.line == (if (row.thread.side == "before") line.before else line.after)?.toLong() }.forEach { PullThread(it,if(canDraft){{draftThread=it.thread.id}} else null) }; inlineNotes.filter { note -> note.line == (if (note.side == "before") line.before else line.after)?.toLong() }.forEach { note -> PullAgentNoteCard(note, agentBusy) { action -> scope.launch { changeAgentNote(action,note.id) } } }; placedDrafts.filter{it.anchor.endLine==(if(it.anchor.side=="before")line.before else line.after)?.toLong()}.forEach{draft->OutlinedCard(Modifier.fillMaxWidth().padding(8.dp)){Column(Modifier.padding(8.dp)){Text("Private draft · not posted",color=MaterialTheme.colorScheme.primary);Text(draft.body);draft.suggestion?.let{Text(it)}}}} },
-                                header = { agentRead?.let { PullAgentReadCard(it, agentBusy, current.state in listOf("OPEN", "DRAFT") && current.error == null, { scope.launch { changeAgentNote("start") } }, { mode = "all"; select(it) }) } },
-                                footer = { val earlier = rows.filter { it.line == null }; if (earlier.isNotEmpty()) { Text("Earlier threads",Modifier.padding(8.dp),style=MaterialTheme.typography.titleSmall); earlier.forEach { PullThread(it) } } })
-                        }
-                        else -> ChangesLoading()
-                    }
-                }
+    val chatOpen = controls != null && controls.height != CodeChatHeight.Peek
+    var picked by remember(selected?.path, mode, current?.version) { mutableStateOf<ChangeLine?>(null) }
+    LaunchedEffect(picked, selected?.path) { if (picked == null) selected?.path?.let { resume?.clearRange(it) } }
+    val accessible = remember { androidContext.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isEnabled == true }
+    // Scrolling down in the code tucks the bar away and scrolling up brings it back; the dock never moves.
+    val scrollWatch = remember(accessible) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (!accessible && source == NestedScrollSource.UserInput && consumed.y != 0f) barHidden = consumed.y < 0f
+                return Offset.Zero
             }
         }
     }
-    selectedCode?.let { chip -> CodeSelectionMenu(chip,{selectedCode=null},ask={selectedCode=null;controls?.ask?.invoke(listOf(chip),null)},comment={selectedCode=null;if(canDraft)draftAnchor=PullDraftAnchor(chip.path,chip.side?:"after",chip.startLine!!,chip.endLine!!,chip.quotedText.orEmpty())},copy={selectedCode=null;copyCodeRange(androidContext,chip)}) }
-    if (current != null && agentRead?.helpSupported == true) PullReviewHelp(context,source,current,agentRead!!,canDraft,helpOpen,explainHunk,{helpOpen=false},{review=it})
-    if (filesOpen) ChangeFilesSheet(files.map { it.changedFile() },selected?.path,::viewed,::mark,::select, fileSheetState, canMark = !busy) { filesOpen = false }
+    // The bar reports its own height: the host screen has already consumed the status bar, so insets cannot be summed here.
+    var barPx by remember { mutableIntStateOf(0) }
+    val barHeight = if (barPx > 0) with(LocalDensity.current) { barPx.toDp() } else 48.dp
+    val dockSpace = 84.dp
+    val barSlide by animateFloatAsState(if (barHidden && !chatOpen) 1f else 0f, tween(340, easing = CubicBezierEasing(.2f, .8f, .2f, 1f)), label = "bar")
+    val position = current?.let { "#${it.number} · ${if (index >= 0) "${index + 1} of ${files.size}" else "${files.size} files"}" } ?: ref
+    val notices = buildList {
+        (error ?: current?.error)?.let { add(it to true) }
+        if (current?.truncated == true) add("Partial file list. Some changed files are not shown." to false)
+        if (selected?.replayConflict == true) add("The earlier version conflicts with the new base. Showing old and new file." to false)
+    }
+    val agentCanStart = current != null && current.state in listOf("OPEN", "DRAFT") && current.error == null
+    fun askChat() { if (reader == null && agentRead?.helpSupported == true) helpOpen = true else controls?.setHeight(CodeChatHeight.Half) }
+    fun openRead() { askChat() }
+    val top: @Composable () -> Unit = {
+        Column {
+            Spacer(Modifier.height(barHeight))
+            notices.forEach { PullNoticeLine(it.first, it.second) }
+            if (agentRead != null && current != null) PullAgentLine(agentRead!!, selected?.path, files.size, agentBusy, agentCanStart, { scope.launch { changeAgentNote("start") } }, ::openRead)
+        }
+    }
+    Box(modifier.fillMaxSize().nestedScroll(scrollWatch)) {
+        Column(Modifier.fillMaxSize()) {
+            when {
+                current == null && busy -> { Spacer(Modifier.height(barHeight)); ChangesLoading() }
+                current == null -> { Spacer(Modifier.height(barHeight)); ChangesNotice(error ?: "Could not open pull request") { attempt++ } }
+                selected == null -> { top(); ChangesNotice("No file changes in this comparison.") }
+                fileRead is ChangesRead.Failed -> { top(); ChangesNotice((fileRead as ChangesRead.Failed).message) { attempt++ } }
+                response == null -> { top(); ChangesLoading() }
+                response.sensitive == true -> { top(); ChangesNotice("File hidden by default."); PullLink("Show", { reveal = true }, Modifier.padding(start = 12.dp)) }
+                response.binary == true -> { top(); ChangesNotice("Binary file. No text diff is available.") }
+                response.tooLarge == true -> { top(); PlainChangePatch(response.patch, response.patchTruncated == true, dockSpace) }
+                diff != null -> {
+                    val rows = response.threads
+                    val placedDrafts=draftItems.filterIsInstance<PullDraftItemLine>().filter{mode=="all"&&it.anchor.path==selected.path}
+                    val anchors = rows.mapNotNull { row -> row.line?.toInt()?.let { CodeAnchor(selected.path,row.thread.side,it,it,row.thread.quote) } } + inlineNotes.map { CodeAnchor(selected.path,it.side,it.line.toInt(),it.line.toInt(),it.quote) } + placedDrafts.map{CodeAnchor(it.anchor.path,it.anchor.side,it.anchor.endLine.toInt(),it.anchor.endLine.toInt(),it.anchor.quote)}
+                    val pickedAnchor = picked?.let { line -> CodeAnchor(selected.path, line.side, line.number, line.number, line.text) }
+                    UnifiedChangeDiff(diff!!,selected.path,selected.previousPath,emptyList(),CodeReviewSource("pull"),pickedAnchor,
+                        onComment = { line,_ -> picked = if (picked?.let { it.side == line.side && it.number == line.number } == true) null else line },onPin = {},inlineAnchors = anchors,
+                        readOnly = false, tapSelects = true,
+                        trailing = { line ->
+                            if(agentRead?.helpSupported == true && mode=="all" && !reveal && !hiddenCodePath(selected.path) && !line.unchanged) {
+                                val position=diff!!.lines.indexOf(line)
+                                if(position==0 || diff!!.lines[position-1].unchanged) ExplainPill {
+                                    val hunk=diff!!.lines.drop(position).takeWhile{!it.unchanged}
+                                    fun range(numbers:List<Int>)=if(numbers.isEmpty()) "none" else "${numbers.first()}–${numbers.last()}"
+                                    if(chipEnabled) {
+                                        val first=codeRangeChip(selected.path,chipSource,line.side,if(line.side=="before")diff!!.before else diff!!.after,line.number,line.number)
+                                        controls?.ask?.invoke(hunkCodeChips(diff!!,selected.path,chipSource,first,response.before?.hash,response.after?.hash),"Explain this change.")
+                                    } else {
+                                        explainHunk=java.util.UUID.randomUUID().toString() to "Explain the change in ${selected.path}, before lines ${range(hunk.mapNotNull{it.before})}, after lines ${range(hunk.mapNotNull{it.after})}."
+                                        askChat()
+                                    }
+                                }
+                            }
+                        },
+                        inlineContent = { line ->
+                            rows.filter { row -> row.line != null && row.line == (if (row.thread.side == "before") line.before else line.after)?.toLong() }.forEach { PullThread(it,if(canDraft&&draftHandle.available){{draftHandle.openReply(it.thread.id)}} else null) }
+                            inlineNotes.filter { note -> note.line == (if (note.side == "before") line.before else line.after)?.toLong() }.forEach { note -> PullAgentNoteRail(note, agentBusy) { action -> scope.launch { changeAgentNote(action,note.id) } } }
+                            placedDrafts.filter{it.anchor.endLine==(if(it.anchor.side=="before")line.before else line.after)?.toLong()}.forEach{draft->PullRail(MaterialTheme.colorScheme.primary){
+                                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){LucideGlyph(Lucide.Lock,size=11.dp,tint=MaterialTheme.colorScheme.primary);Text("Private draft",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.SemiBold);Text("not posted",color=Jarvis.colors.fgMuted,style=MaterialTheme.typography.labelMedium)}
+                                Text(draft.body,Modifier.padding(top=3.dp),style=MaterialTheme.typography.bodySmall);draft.suggestion?.let{Text(it,Modifier.padding(top=3.dp),style=MaterialTheme.typography.bodySmall.copy(fontFamily=codeFontFamily))}
+                            }}
+                        },
+                        header = { top() },
+                        footer = {
+                            val earlier = rows.filter { it.line == null }
+                            if (earlier.isNotEmpty()) { Text("Earlier threads",Modifier.padding(start=14.dp,top=12.dp,bottom=4.dp),style=MaterialTheme.typography.labelLarge,color=Jarvis.colors.fgMuted); earlier.forEach { PullThread(it,inset=12.dp) } }
+                            Spacer(Modifier.height(dockSpace))
+                        })
+                }
+                else -> { top(); ChangesLoading() }
+            }
+        }
+        PullReviewBar(selected?.path?.substringAfterLast('/') ?: "Pull request", position, selected?.additions?.toInt(), selected?.deletions?.toInt(), mode == "since", back,
+            { filesOpen = true }, { searchFocus = true; filesOpen = true }, files.isNotEmpty(), openCodeTabCount(), { tabsOpen = true },
+            Modifier.align(Alignment.TopStart).onSizeChanged { barPx = it.height }.graphicsLayer { translationY = -size.height * barSlide }) { close ->
+            PullMenuItem("About this pull request", Lucide.Info, { close(); detailsOpen = true }, enabled = current != null)
+            PullMenuItem("Since my review", Lucide.History, { close(); mode = if (mode == "since") "all" else "since"; chosen = null; reveal = false }, enabled = mode == "since" || current?.reviewed != null, checked = mode == "since")
+            val wrap = LocalCodeViewWrap.current
+            PullMenuItem("Wrap lines", Lucide.WrapText, { close(); wrap.toggle() }, checked = wrap.wraps)
+            PullMenuItem("Refresh", Lucide.Refresh, { close(); attempt++ }, enabled = !busy)
+            PullMenuItem("Open files", Lucide.Tabs, { close(); tabsOpen = true }, enabled = openCodeTabCount() > 0, detail = openCodeTabCount().takeIf { it > 0 }?.toString())
+            PullMenuItem("Earlier threads", Lucide.History, { close(); earlierOpen = true }, enabled = current != null)
+            PullMenuItem("Remember this version", Lucide.Bookmark, { close(); rememberVersion() }, enabled = !busy && current != null && current.error == null)
+        }
+        if (!chatOpen && current != null && selected != null) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp).padding(bottom = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val line = picked
+            val lineChip = line?.let { codeRangeChip(selected.path, chipSource, line.side, if (line.side == "before") diff?.before.orEmpty() else diff?.after.orEmpty(), line.number, line.number, if (line.side == "before") response?.before?.hash else response?.after?.hash) }
+            PullLineBar(line != null, line?.number, canDraft && mode == "all" && draftHandle.canComment, chipEnabled,
+                { line?.let { draftHandle.openComment(PullDraftAnchor(selected.path, it.side, it.number.toLong(), it.number.toLong(), it.text)); picked = null } },
+                { lineChip?.let { controls?.ask?.invoke(listOf(it), null); picked = null } },
+                { lineChip?.let { copyCodeRange(androidContext, it); picked = null } }, { picked = null })
+            PullReviewDock(index, files.size, viewed(selected.path), !busy, { if (index > 0) select(files[index - 1].path) }, { if (index + 1 < files.size) select(files[index + 1].path) },
+                { mark(selected.path, it) }, ::askChat, controls?.status != null && !chatOpen, draftHandle)
+        }
+    }
+    if(canDraft&&current!=null)PullDraftControls(context,source,current,selected?.path,response,mode,draftHandle,{draftItems=it}){attempt++}
+    if (current != null && agentRead?.helpSupported == true) PullReviewHelp(context,source,current,agentRead!!,canDraft,helpOpen,explainHunk,{helpOpen=false},{review=it},agentBusy,{ scope.launch { changeAgentNote("start") } },{ mode = "all"; select(it) })
+    if (filesOpen) ChangeFilesSheet(files.map { it.changedFile() },selected?.path,::viewed,::mark,::select, fileSheetState, canMark = !busy, title = "Files", focusFilter = searchFocus,
+        header = {
+            PullSegmented(listOf("all" to "All changes", "since" to "Since my review"), mode, { choice -> mode = choice; chosen = null; reveal = false }, Modifier.fillMaxWidth(), fill = true,
+                enabled = { it == "all" || current?.reviewed != null })
+            Spacer(Modifier.height(8.dp))
+        }) { filesOpen = false; searchFocus = false }
+    if (tabsOpen) OpenCodeTabsSheet { tabsOpen = false }
     if (detailsOpen) ChangeDetailsSheet({ detailsOpen = false }) {
         current?.let { pr ->
             io.github.mitzacoder.kemiri.features.panels.PullOverview(pr.url, null, { client.readRefDetails(project, it) as? io.github.mitzacoder.kemiri.protocol.RefDetailsPull }, pr)
@@ -199,21 +271,33 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
         }
     }
     if (earlierOpen) ChangeDetailsSheet({ earlierOpen = false }) {
-        Text("Review threads", style = MaterialTheme.typography.titleLarge)
-        current?.threads.orEmpty().forEach { PullThread(PullReviewThreadPlacement(it,it.line)) }
+        Text("Earlier threads", style = MaterialTheme.typography.titleLarge)
+        current?.threads.orEmpty().forEach { PullThread(PullReviewThreadPlacement(it,it.line), inset = 0.dp) }
     }
 }
 
-@Composable private fun PullThread(row: PullReviewThreadPlacement, reply: (() -> Unit)? = null) {
+/** A GitHub thread as a slim amber rail: who, how many replies, and whether it is still open. */
+@Composable private fun PullThread(row: PullReviewThreadPlacement, reply: (() -> Unit)? = null, inset: androidx.compose.ui.unit.Dp = 40.dp) {
     val thread = row.thread
     var expanded by remember(thread.id) { mutableStateOf(!thread.resolved) }
-    OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 8.dp,vertical = 4.dp)) {
-        TextButton(onClick = { expanded = !expanded }) { Text("${if (thread.resolved) "Resolved" else "Unresolved"} · ${thread.side} ${row.line ?: thread.originalLine ?: "?"}${if (thread.outdated) " · Outdated" else ""}") }
-        if (expanded) Column(Modifier.padding(12.dp),verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (row.line == null) Text(thread.quote,style=MaterialTheme.typography.bodySmall)
-            thread.comments.forEach { comment -> Text("${comment.author ?: "Unknown"} · ${comment.at}",style=MaterialTheme.typography.labelSmall); Text(comment.body) }
-            if (thread.truncated) Text("More replies on GitHub")
-            if(reply!=null)TextButton(onClick=reply){Text("Draft reply")}
+    val tone = Jarvis.colors.warning
+    val first = thread.comments.firstOrNull()
+    PullRail(tone, inset = inset) {
+        Row(Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = if (expanded) "Collapse thread" else "Expand thread") { expanded = !expanded }.padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(first?.author ?: "Unknown", color = tone, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            val replies = (thread.comments.size - 1).coerceAtLeast(0)
+            Text(listOfNotNull(if (replies > 0) "$replies ${if (replies == 1) "reply" else "replies"}" else null, if (thread.resolved) "resolved" else "open", if (thread.outdated) "outdated" else null).joinToString(" · ").let { "· $it" },
+                color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        }
+        if (expanded) {
+            if (row.line == null) Text(thread.quote, Modifier.padding(top = 3.dp), style = MaterialTheme.typography.bodySmall.copy(fontFamily = codeFontFamily), color = Jarvis.colors.fgMuted)
+            thread.comments.forEachIndexed { at, comment ->
+                if (at > 0) Text("${comment.author ?: "Unknown"} · ${comment.at}", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgMuted)
+                Text(comment.body, Modifier.padding(top = 3.dp), style = MaterialTheme.typography.bodySmall)
+            }
+            if (thread.truncated) Text("More replies on GitHub", Modifier.padding(top = 3.dp), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
+            if (reply != null) Row(Modifier.offset(x = (-8).dp)) { PullLink("Draft reply", reply) }
         }
     }
 }

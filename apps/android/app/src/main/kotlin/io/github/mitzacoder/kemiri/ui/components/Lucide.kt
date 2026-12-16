@@ -2,6 +2,11 @@
 package io.github.mitzacoder.kemiri.ui.components
 
 object Lucide {
+    val Lock = LucideIcon("lock", "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z", "M7 11V7a5 5 0 0 1 10 0v4")
+    val ChevronLeft = LucideIcon("chevron-left", "m15 18-6-6 6-6")
+    val Sparkles = LucideIcon("sparkles", "M12 3l1.9 5.6a2 2 0 0 0 1.5 1.5L21 12l-5.6 1.9a2 2 0 0 0-1.5 1.5L12 21l-1.9-5.6a2 2 0 0 0-1.5-1.5L3 12l5.6-1.9a2 2 0 0 0 1.5-1.5Z")
+    val Bookmark = LucideIcon("bookmark", "m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z")
+    val Tabs = LucideIcon("copy-plus", "M3 9h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z", "M7 5h12a2 2 0 0 1 2 2v10")
     val WrapText = LucideIcon("wrap-text", "M3 6h18", "M3 12h15a3 3 0 1 1 0 6h-4", "m16 16-2 2 2 2", "M3 18h7")
     val Image = LucideIcon("image", "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z", "m21 15-5-5L5 21", "M8 7a1 1 0 1 0 0 2a1 1 0 1 0 0-2")
     val Film = LucideIcon("film", "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z", "M7 3v18M17 3v18M3 7h4M3 12h18M3 17h4M17 7h4M17 17h4")

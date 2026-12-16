@@ -1,6 +1,17 @@
 package io.github.mitzacoder.kemiri.features.changes
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import io.github.mitzacoder.kemiri.ui.components.Lucide
+import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
+import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import io.github.mitzacoder.kemiri.features.chat.*
@@ -15,7 +26,7 @@ import io.github.mitzacoder.kemiri.protocol.*
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.jsonObject
 
-@Composable internal fun PullReviewHelp(context:ProjectScreenContext, source:PullReviewSource, review:PullReviewSnapshot, notes:PullReviewNotesResponse, canDraft:Boolean, open:Boolean, explain:Pair<String,String>?, close:()->Unit, refreshed:(PullReviewSnapshot)->Unit) {
+@Composable internal fun PullReviewHelp(context:ProjectScreenContext, source:PullReviewSource, review:PullReviewSnapshot, notes:PullReviewNotesResponse, canDraft:Boolean, open:Boolean, explain:Pair<String,String>?, close:()->Unit, refreshed:(PullReviewSnapshot)->Unit, agentBusy:Boolean, startRead:()->Unit, openFile:(String)->Unit) {
     val client=context.backend.client
     val project=context.route.projectId
     val scope=rememberCoroutineScope()
@@ -47,14 +58,40 @@ import kotlinx.serialization.json.jsonObject
     }
     LaunchedEffect(explain){explain?.let{ask(it.second)}}
     val content: @Composable () -> Unit = {
-      Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
-        Text("Private · ${notes.model ?: "No worker model configured"} · Read-only. Never runs code or posts to GitHub.",style=MaterialTheme.typography.bodySmall)
-        TextButton(enabled=busy.isEmpty()&&notes.model!=null,onClick={scope.launch{run("Checking new code…"){
-            val fresh=client.request(PullReviewGetRequest(projectId=project,source=source)).review
-            check(fresh.account==review.account){"Account changed. Reopen the review."};refreshed(fresh)
-            followUps=requestHelp("follow-up",fresh).followUps;followVersion=fresh.version
-        }}}){Text("Check after pushes")}
-        TextButton(enabled=busy.isEmpty(),onClick={scope.launch{run("Checking isolation…"){testCheck=requestHelp("run-tests").testCheck}}}){Text("Run tests in isolation")}
+      Column(Modifier.fillMaxSize()) {
+      Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.padding(horizontal=4.dp),verticalAlignment=Alignment.Top,horizontalArrangement=Arrangement.spacedBy(9.dp)){
+            LucideGlyph(Lucide.Lock,Modifier.padding(top=2.dp),size=13.dp,tint=Jarvis.colors.fgMuted)
+            Text("${notes.model ?: "No worker model is configured. It"}${if(notes.model!=null)" reads" else " would read"} the changes only. It never runs code or posts.",style=MaterialTheme.typography.bodySmall,color=Jarvis.colors.fgMuted)
+        }
+        val readReport=notes.read?.takeIf{it.status=="ready"&&!notes.stale}
+        if(readReport!=null){
+            PullReaderLabel("Pre-read · ${readReport.model}")
+            Text(readReport.summary,style=MaterialTheme.typography.bodyMedium)
+            if(readReport.risks.isNotEmpty())PullReaderLabel("Read in this order")
+            readReport.risks.forEachIndexed{index,risk->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role=Role.Button,onClickLabel="Open ${risk.path.substringAfterLast('/')}"){openFile(risk.path)}.padding(vertical=7.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                    Box(Modifier.size(20.dp).clip(CircleShape).background(agentTone.copy(alpha=.16f)),contentAlignment=Alignment.Center){Text("${index+1}",color=agentTone,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)}
+                    Column(Modifier.weight(1f)){Text(risk.path.substringAfterLast('/'),style=MaterialTheme.typography.bodyMedium);Text(risk.reason,color=Jarvis.colors.fgMuted,style=MaterialTheme.typography.bodySmall)}
+                }
+            }
+        }else if(notes.read?.status=="running"){
+            PullReaderLabel("Pre-read");Text("The agent is reading the changed files…",style=MaterialTheme.typography.bodyMedium,color=Jarvis.colors.fgMuted)
+        }else{
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(agentTone.copy(alpha=.09f)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                Text("Pre-read this pull request",style=MaterialTheme.typography.titleSmall)
+                Text(notes.model?.let{"Changed code is sent to $it. Nothing runs and nothing is posted."}?:"Configure a worker model first.",style=MaterialTheme.typography.bodySmall,color=Jarvis.colors.fgMuted)
+                Row(Modifier.offset(x=(-8).dp)){PullLink("Start pre-read",startRead,enabled=!agentBusy&&notes.model!=null&&openReview,tint=agentTone)}
+            }
+        }
+        Row(Modifier.offset(x=(-8).dp)){
+            PullLink("Check after pushes",{scope.launch{run("Checking new code…"){
+                val fresh=client.request(PullReviewGetRequest(projectId=project,source=source)).review
+                check(fresh.account==review.account){"Account changed. Reopen the review."};refreshed(fresh)
+                followUps=requestHelp("follow-up",fresh).followUps;followVersion=fresh.version
+            }}},dim=true,enabled=busy.isEmpty()&&notes.model!=null)
+            PullLink("Run tests in isolation",{scope.launch{run("Checking isolation…"){testCheck=requestHelp("run-tests").testCheck}}},dim=true,enabled=busy.isEmpty())
+        }
         testCheck?.let{check->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text("${check.name} · ${check.state}",style=MaterialTheme.typography.titleSmall);Text(check.reason)}}}
         (if(matches(followVersion)) followUps else if(matches(notes.followUpVersion))notes.followUps else null)?.let{rows->
             Text("Follow-up on current head",style=MaterialTheme.typography.titleMedium)
@@ -81,14 +118,23 @@ import kotlinx.serialization.json.jsonObject
         error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         if(busy.isNotEmpty())Text(busy)
         draft.error?.let { Text(it, color=MaterialTheme.colorScheme.error) }
+      }
+      Column(Modifier.fillMaxWidth().padding(start=12.dp,end=12.dp,bottom=12.dp,top=4.dp)) {
         draft.anchors.ifEmpty { listOfNotNull(draft.automaticAnchor) }.forEach { anchor ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceBetween) {
                 Text(codeChipLabel(anchor), Modifier.weight(1f), style=MaterialTheme.typography.bodySmall)
                 TextButton(onClick={ if(anchor in draft.anchors)draft.anchors=draft.anchors-anchor else draft.automaticAnchor=null }) { Text("Remove") }
             }
         }
-        OutlinedTextField(question,{if(it.length<=4000)question=it},Modifier.fillMaxWidth(),label={Text("Ask about the diff")},minLines=2)
-        Button(enabled=busy.isEmpty()&&openReview&&question.isNotBlank()&&notes.model!=null,onClick={scope.launch{ask(question)}}){Text("Ask")}
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Jarvis.colors.surface2).padding(start=14.dp,end=5.dp),verticalAlignment=Alignment.CenterVertically){
+            androidx.compose.foundation.text.BasicTextField(question,{if(it.length<=4000)question=it},Modifier.weight(1f).padding(vertical=12.dp),textStyle=MaterialTheme.typography.bodyMedium.copy(color=Jarvis.colors.fg),cursorBrush=androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),maxLines=4,
+                decorationBox={inner->Box{if(question.isEmpty())Text("Ask about this pull request",color=Jarvis.colors.fgSubtle,style=MaterialTheme.typography.bodyMedium);inner()}})
+            val canSend=busy.isEmpty()&&openReview&&question.isNotBlank()&&notes.model!=null
+            Box(Modifier.size(40.dp).clip(CircleShape).background(if(canSend)MaterialTheme.colorScheme.primary else Jarvis.colors.surface).clickable(enabled=canSend,role=Role.Button,onClickLabel="Send"){scope.launch{ask(question)}},contentAlignment=Alignment.Center){
+                LucideGlyph(Lucide.ArrowUp,size=17.dp,tint=if(canSend)MaterialTheme.colorScheme.onPrimary else Jarvis.colors.fgSubtle,contentDescription="Send")
+            }
+        }
+      }
       }
     }
     val currentContent by rememberUpdatedState(content)
@@ -97,4 +143,8 @@ import kotlinx.serialization.json.jsonObject
         onDispose { if (reader != null) reader.body = null }
     }
     if(reader==null && open) ChangeDetailsSheet(close) { content() }
+}
+
+@Composable private fun PullReaderLabel(text: String) {
+    Text(text.uppercase(), Modifier.padding(top = 8.dp), color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
 }

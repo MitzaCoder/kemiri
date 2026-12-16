@@ -819,11 +819,9 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         BackHandler(enabled = sheetHeight != CodeChatHeight.Peek && !imeTargetVisible) { controls.setHeight(CodeChatHeight.Peek) }
         CodeChatLayout(modifier, code, controls, imeTargetVisible && (composerFocused || readerSelected), ::dismissKeyboard) { typing ->
             code.reader?.let { reader ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(!reader.coordinatorSelected, { dismissKeyboard(); reader.coordinatorSelected = false; openCodeAnchor = null }, { Text("Private reader") })
-                    FilterChip(reader.coordinatorSelected, { dismissKeyboard(); reader.coordinatorSelected = true; openCodeAnchor = reader.automaticAnchor }, { Text("Coordinator") })
-                }
-                if (reader.coordinatorSelected) Text("Sending to $recipient shares the pull request's quoted code with its model.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.warning)
+                io.github.mitzacoder.kemiri.features.changes.PullSegmented(listOf("reader" to "Private reader", "coordinator" to "Coordinator"), if (reader.coordinatorSelected) "coordinator" else "reader",
+                    { choice -> dismissKeyboard(); reader.coordinatorSelected = choice == "coordinator"; openCodeAnchor = if (reader.coordinatorSelected) reader.automaticAnchor else null }, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                if (reader.coordinatorSelected) Text("Sending to $recipient shares the pull request's quoted code with its model.", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.warning)
             }
             if (readerSelected) {
                 Box(Modifier.weight(1f).fillMaxWidth()) { code.reader?.body?.invoke() ?: Text("Reading pull request…", Modifier.padding(12.dp)) }

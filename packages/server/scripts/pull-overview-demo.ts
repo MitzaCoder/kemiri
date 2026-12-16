@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSetup, TestClient } from '../test/support.ts';
 import { runHostCommand } from '../src/host-commands.ts';
+import { fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai/providers/faux';
 
 const output = process.env.DEMO_OUTPUT ?? '/tmp/pull-overview-demo.json';
 // The server must start after PATH names the fake `gh`, so build everything first.
@@ -24,13 +25,41 @@ async function commit(files: Record<string, string>, message: string) {
  git('add', '.'); git('commit', '-m', message); return git('rev-parse', 'HEAD');
 }
 git('init', '-b', 'main');
+
+const helperLines = [
+ '',
+ 'export function formatPrice(price: number) {',
+ '  return `€${price.toFixed(2)}`;',
+ '}',
+ '',
+ 'export function sortByName<T extends { name: string }>(list: T[]) {',
+ '  return [...list].sort((a, b) => a.name.localeCompare(b.name));',
+ '}',
+ '',
+ 'export function cheapest<T extends { price: number }>(list: T[]) {',
+ '  return list.reduce((best, item) => (item.price < best.price ? item : best), list[0]);',
+ '}',
+ '',
+ 'export function totalPrice(list: { price: number }[]) {',
+ '  return list.reduce((sum, item) => sum + item.price, 0);',
+ '}',
+ '',
+ 'export function countByPrice(list: { price: number }[]) {',
+ '  const counts = new Map<number, number>();',
+ '  for (const item of list) counts.set(item.price, (counts.get(item.price) ?? 0) + 1);',
+ '  return counts;',
+ '}',
+ '',
+];
+const itemsBase = ["export const items = [", "  { name: 'Sourdough loaf', price: 6 },", "  { name: 'Almond croissant', price: 4 },", "  { name: 'Rye roll', price: 2 },", '];', ...helperLines, 'export function priceOf(name: string) {', '  return items.find(item => item.name === name)?.price ?? 0;', '}', ''].join('\n');
+const itemsHead = ["export type Allergen = 'gluten' | 'nuts' | 'dairy';", '', "export const items = [", "  { name: 'Sourdough loaf', price: 6, allergens: ['gluten'] as Allergen[] },", "  { name: 'Almond croissant', price: 4, allergens: ['gluten', 'nuts', 'dairy'] as Allergen[] },", "  { name: 'Rye roll', price: 2, allergens: ['gluten'] as Allergen[] },", "  { name: 'Fruit tart', price: 5, allergens: ['dairy'] as Allergen[] },", '];', ...helperLines, 'export function priceOf(name: string) {', '  return items.find(item => item.name === name)?.price ?? 0;', '}', '', 'export function allergensOf(name: string) {', '  return items.find(item => item.name === name)?.allergens ?? [];', '}', ''].join('\n');
 const base = await commit({
- 'src/menu/items.ts': "export const items = [\n  { name: 'Sourdough loaf', price: 6 },\n  { name: 'Almond croissant', price: 4 },\n  { name: 'Rye roll', price: 2 },\n];\n",
+ 'src/menu/items.ts': itemsBase,
  'src/menu/render.ts': "import { items } from './items';\n\nexport function renderMenu() {\n  return items.map(item => `${item.name} — ${item.price}`).join('\\n');\n}\n",
  'web/Menu.svelte': '<h2>Menu</h2>\n<p>Fresh every morning.</p>\n',
 }, 'Start the menu');
 git('checkout', '-b', 'feature/allergen-filter');
-await commit({ 'src/menu/items.ts': "export type Allergen = 'gluten' | 'nuts' | 'dairy';\n\nexport const items = [\n  { name: 'Sourdough loaf', price: 6, allergens: ['gluten'] as Allergen[] },\n  { name: 'Almond croissant', price: 4, allergens: ['gluten', 'nuts', 'dairy'] as Allergen[] },\n  { name: 'Rye roll', price: 2, allergens: ['gluten'] as Allergen[] },\n  { name: 'Fruit tart', price: 5, allergens: ['dairy'] as Allergen[] },\n];\n" }, 'Add allergens to the menu items');
+await commit({ 'src/menu/items.ts': itemsHead}, 'Add allergens to the menu items');
 await commit({
  'src/menu/filter.ts': "import { items, type Allergen } from './items';\n\nexport function withoutAllergens(avoid: Allergen[]) {\n  return items.filter(item => !item.allergens.some(allergen => avoid.includes(allergen)));\n}\n",
  'src/menu/render.ts': "import { withoutAllergens } from './filter';\nimport type { Allergen } from './items';\n\nexport function renderMenu(avoid: Allergen[] = []) {\n  return withoutAllergens(avoid).map(item => `${item.name} — ${item.price}`).join('\\n');\n}\n",
@@ -120,6 +149,25 @@ import { readFileSync } from 'node:fs';
 const data = JSON.parse(readFileSync(${JSON.stringify(join(fixtures, 'data.json'))}, 'utf8'));
 const args = process.argv.slice(2);
 if (args.includes('user/teams')) process.exit(0);
+if (args.includes('--slurp')) {
+  // The submit preview checks every draft line against GitHub's file patches.
+  const files = ['src/menu/items.ts', 'src/menu/filter.ts', 'src/menu/filter.test.ts', 'src/menu/render.ts', 'web/Menu.svelte'];
+  const rows = files.map(filename => {
+    const diff = Bun.spawnSync(['git', '--git-dir', ${JSON.stringify(remote)}, 'diff', '--no-color', '--unified=3', data.detail.baseRefOid, data.detail.headRefOid, '--', filename]).stdout.toString();
+    return { filename, status: 'modified', patch: diff.slice(diff.indexOf('@@')) };
+  });
+  console.log(JSON.stringify([rows]));
+  process.exit(0);
+}
+if (args.join(' ').includes('graphql --input -')) {
+  // The submit preview's preflight reads the pull request this way; answer it so the ten-second hold can be shown.
+  const request = JSON.parse(await Bun.stdin.text());
+  if (String(request.query).includes('states:[PENDING]')) {
+    console.log(JSON.stringify({ data: { viewer: { login: 'sample-account' }, repository: { nameWithOwner: 'example-org/bakery', pullRequest: { id: 'PR_demo', number: 42, headRefOid: data.detail.headRefOid, baseRefOid: data.detail.baseRefOid, state: 'OPEN', author: { login: 'sample-reviewer' }, reviews: { pageInfo: { hasNextPage: false }, nodes: [] }, reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] } } } } }));
+    process.exit(0);
+  }
+  process.exit(1);
+}
 const query = args.find(arg => arg.startsWith('query=')) ?? '';
 const out = value => { console.log(JSON.stringify(value)); process.exit(0); };
 if (query.includes('issueOrPullRequest')) out({ data: { repository: { issueOrPullRequest: data.item } } });
@@ -136,10 +184,42 @@ const final = await createSetup({ allowedOrigins: (process.env.DEMO_ORIGINS ?? '
  githubReviews: { run: (command, args, options) => runHostCommand(command, args, options), remote: () => remote } });
 const client = await TestClient.open(final.server);
 process.on('SIGTERM', async () => { client.close(); await final.cleanup(); await rm(root, { recursive: true, force: true }); process.exit(0); });
-await client.request({ type: 'hello', protocolVersion: 1, client: { name: 'demo', features: ['pull-requests', 'pull-diffs'] } });
+await client.request({ type: 'hello', protocolVersion: 1, client: { name: 'demo', features: ['pull-requests', 'pull-diffs', 'pull-review-notes', 'pull-review-submit'] } });
 const added = await client.request({ type: 'projects.add', path: final.projectDir });
 if (added.type !== 'projects.add') throw new Error(JSON.stringify(added));
-await client.request({ type: 'projects.configure', projectId: added.project.id, name: 'Little bakery', coordinatorModel: { provider: 'faux', modelId: 'faux-1' }, links: { jiraSite: null, jiraProjects: [], githubRepos: ['example-org/bakery'] } });
+await client.request({ type: 'projects.configure', projectId: added.project.id, name: 'Little bakery', coordinatorModel: { provider: 'faux', modelId: 'faux-1' }, workerModels: [{ provider: 'faux', modelId: 'faux-1' }], links: { jiraSite: null, jiraProjects: [], githubRepos: ['example-org/bakery'] } });
+
+// Review proof: a scripted pre-read and answers from the fake model, plus two private draft comments.
+const pullSource = { kind: 'pull' as const, ref: detail.url };
+const lineIn = (path: string, text: string) => {
+ const lines = git('show', `${head}:${path}`).split('\n');
+ const at = lines.findIndex(line => line.includes(text));
+ if (at < 0) throw new Error(`No line with ${text} in ${path}`);
+ return { path, side: 'after' as const, line: at + 1, quote: lines[at]! };
+};
+const filterNote = { ...lineIn('src/menu/filter.ts', 'return items.filter'), comment: 'An item with no allergen list would stop the page here. Can that happen?' };
+const pageNote = { ...lineIn('web/Menu.svelte', 'bind:group={avoid}'), comment: 'Guests tick boxes quickly. Does the menu redraw fast enough on a tablet?' };
+// The server only trusts lines the model read first, so every scripted turn reads the files it cites.
+const reading = (...paths: string[]) => fauxAssistantMessage(paths.map(path => fauxToolCall('read_changed_file', { path })), { stopReason: 'toolUse' });
+const answer = (text: string, note = filterNote) => [reading(note.path), fauxAssistantMessage(JSON.stringify({ answer: text, citations: [note] }))];
+final.faux.setResponses([
+ reading('src/menu/filter.ts', 'web/Menu.svelte'),
+ fauxAssistantMessage(JSON.stringify({ summary: 'Guests can hide menu items that contain an allergen. Most of the logic is in the new filter.', risks: [
+  { path: 'src/menu/filter.ts', reason: 'New filter. Check items without an allergen list.' },
+  { path: 'src/menu/items.ts', reason: 'Every item now needs an allergen list.' },
+  { path: 'web/Menu.svelte', reason: 'The page filters again on every tick.' },
+ ], notes: [filterNote, pageNote] })),
+ ...answer('The filter keeps an item only if none of its allergens is in the guest\'s list. An item with no list would stop it.'),
+ ...answer('This hunk adds the three allergens and gives every item a list. The filter reads them.'),
+ ...answer('The page passes the ticked boxes to the filter and shows what is left.'),
+]);
+const opened = await client.request({ type: 'pull-review.get', projectId: added.project.id, source: pullSource });
+if (opened.type !== 'pull-review.get') throw new Error(JSON.stringify(opened));
+const draftLine = (id: string, found: ReturnType<typeof lineIn>, body: string) => ({ kind: 'line' as const, id, anchor: { path: found.path, side: found.side, startLine: found.line, endLine: found.line, quote: found.quote }, body });
+await client.request({ type: 'pull-review.save-draft', projectId: added.project.id, source: pullSource, account: opened.review.account, version: opened.review.version, expectedRevision: 0, summary: '', verdict: 'COMMENT', items: [
+ draftLine('draft-1', lineIn('src/menu/items.ts', "'Fruit tart'"), 'Could the allergen list be a named constant?'),
+ draftLine('draft-2', lineIn('web/Menu.svelte', '<legend>'), 'Please label this group for screen readers.'),
+] });
 await Bun.write(output, JSON.stringify({ url: final.server.url, projectId: added.project.id, pid: process.pid, pull: 'https://github.com/example-org/bakery/pull/42' }));
 console.log('Pull overview demo ready');
 await new Promise(() => {});

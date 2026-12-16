@@ -7075,6 +7075,47 @@ No live GitHub writes are used in tests; the opt-in synthetic gh fixture records
 variable. Editing or deleting already-posted comments, offline device persistence, an existing pending review's
 import, and automatic draft relocation to a different head are not part of this submit path.
 
+### Quiet bar and dock pull request review (T697)
+
+The pull request review screen gives the code about four fifths of a phone. One 48 dp bar says where the reader is
+and one floating dock holds what the reader does. Nothing in the protocol changed.
+
+**Bar.** Back, the file name with a chevron, find a file, and More. The second line reads `#N · i of n · +a −d` and
+adds `since my review` in the accent colour when that mode is on. The name opens the Files sheet; Search opens the same
+sheet with its filter focused. The Files sheet starts with the All changes / Since my review switch, which More also
+offers as a tick item. More holds About this pull request (the overview, moved out of the bar), Since my review, Wrap
+lines, Refresh, Open files (with the tab count), Earlier threads and Remember this version. The open-files badge shows
+in the bar only from two open files. On Android the bar slides away while the code scrolls down and returns on the
+first scroll up (a `NestedScrollConnection` on user drags, never on flings; TalkBack keeps it); the dock stays.
+
+**Dock.** Previous, Viewed and Next on the left; Ask and Review on the right. Viewed only toggles and never moves to
+the next file. Ask opens the existing chat sheet, which hides the dock while it is raised; the sheet carries the
+Private reader / Coordinator switch and the privacy line, the pre-read summary and a "Read in this order" list, and
+Check after pushes and Run tests in isolation as quiet links. Review shows the draft count (it bumps when one is
+added) and a lock while posting is off. It opens one sheet: comments, GitHub threads, summary, verdict and the footer.
+With posting off the footer says so in plain words, with Turn posting on (Project settings → Tickets and pull
+requests) above a disabled Submit. With posting on it reads "Posts as ACCOUNT from BACKEND" and Preview and submit.
+After Submit the dock becomes a ring that drains with "Posting in N s · Undo", then Review reads Posted.
+
+**One line above the code.** Notices (error, partial file list, replay conflict) and the agent pre-read share the
+slot above the code. The pre-read is one row: closed it says Pre-read with agent · private, opened it names where the
+code is sent and offers Start pre-read, while reading it pulses, and once read it says `Read this 2nd` with the reason
+(or Low risk) and opens the Ask sheet. The risk map and summary live in Ask. An agent note's Accept is now Add to
+draft. Explain is a small pill at the end of a hunk's first changed line. Folds are 30 dp hairline rows. Threads, agent
+notes and private drafts are slim rails (a coloured edge, a soft fill, no outline).
+
+**A tapped line** is picked and a small bar above the dock offers Comment, Ask and Copy (Comment only when drafting is
+possible, Ask only when chips are allowed). The old Comment button, Draft count button and Posting off label are gone.
+The comment editor is its own sheet (quote, text, Suggest an edit, and Change lines for the range).
+
+Android: `PullReviewScreen.kt` composes the screen; `PullReviewChrome.kt` has the bar, dock, line bar, rails and the
+agent line; `PullDraftControls.kt` owns the private draft state and the Review, comment and preview sheets and
+publishes what the dock needs through `PullDraftHandle`. `UnifiedChangeDiff` gained `trailing` (the Explain pill),
+`tapSelects` and the hairline `ChangeFoldRow` (used by every diff screen). The Files sheet takes a header slot, a title
+and `focusFilter`. The pull request route passes `reviewFooter = true` to `CodeChatScreen`, so the chat peek bar is not
+drawn: the dock's Ask replaces it. Proof recipe: `packages/server/scripts/pull-overview-demo.ts` now builds a longer
+synthetic diff, scripts the fake model's pre-read and answers and seeds two private drafts.
+
 ### Live task references in prose (T204)
 
 Web `Markdown` and Android `RichMarkdown` apply the chat's task-mention linker to all rendered

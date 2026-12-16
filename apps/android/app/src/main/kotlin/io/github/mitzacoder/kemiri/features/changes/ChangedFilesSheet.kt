@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -48,7 +49,8 @@ internal data class ChangedFilesGroup<T>(val id: String, val files: List<T>)
 @Composable internal fun <T> ChangedFilesTreeSheet(
     groups: List<ChangedFilesGroup<T>>, file: (T) -> ChangedFile, selected: T?, viewed: (T) -> Boolean,
     canMark: (T) -> Boolean, onViewed: (T, Boolean) -> Unit, open: (T) -> Unit,
-    state: ChangedFilesSheetState, close: () -> Unit, groupHeading: @Composable (String) -> Unit = {},
+    state: ChangedFilesSheetState, close: () -> Unit, title: String = "Changed files", focusFilter: Boolean = false,
+    header: @Composable ColumnScope.() -> Unit = {}, groupHeading: @Composable (String) -> Unit = {},
 ) {
     val trees = remember(groups) { groups.map { group -> group.id to changedFilesTree(group.files) { file(it).path } } }
     val ordered = remember(trees) { trees.flatMap { (_, nodes) -> nodes.flatMap { it.descendantFiles() } } }
@@ -63,11 +65,14 @@ internal data class ChangedFilesGroup<T>(val id: String, val files: List<T>)
     }.filter { it.second.isNotEmpty() }
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(.94f).imePadding().padding(horizontal = 16.dp)) {
-            Text("Changed files", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             Text("$viewedCount of ${ordered.size} viewed", color = colors.fgMuted, style = MaterialTheme.typography.bodyMedium)
             LinearProgressIndicator(progress = { if (ordered.isEmpty()) 0f else viewedCount.toFloat() / ordered.size },
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp))
-            OutlinedTextField(filter, { state.filter = it },  Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Filter files") },
+            header()
+            val filterFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+            LaunchedEffect(focusFilter) { if (focusFilter) runCatching { filterFocus.requestFocus() } }
+            OutlinedTextField(filter, { state.filter = it },  Modifier.fillMaxWidth().focusRequester(filterFocus), singleLine = true, placeholder = { Text("Filter files") },
                 trailingIcon = if (filter.isNotEmpty()) { { TextButton({ state.filter = "" }) { Text("Clear") } } } else null)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Row(Modifier.heightIn(min = 48.dp).toggleable(state.hideViewed, role = Role.Switch, onValueChange = { state.hideViewed = it }),
@@ -178,7 +183,8 @@ internal data class ChangedFilesGroup<T>(val id: String, val files: List<T>)
 
 @Composable internal fun ChangeFilesSheet(files: List<ChangedFile>, selectedPath: String?, viewed: (String) -> Boolean,
                                          onViewed: (String, Boolean) -> Unit, open: (String) -> Unit,
-                                         state: ChangedFilesSheetState, canMark: Boolean = true, close: () -> Unit) {
+                                         state: ChangedFilesSheetState, canMark: Boolean = true, title: String = "Changed files", focusFilter: Boolean = false,
+                                         header: @Composable ColumnScope.() -> Unit = {}, close: () -> Unit) {
     ChangedFilesTreeSheet(listOf(ChangedFilesGroup("", files)), { it }, files.find { it.path == selectedPath }, { viewed(it.path) }, { canMark },
-        { file, check -> onViewed(file.path, check) }, { open(it.path) }, state, close)
+        { file, check -> onViewed(file.path, check) }, { open(it.path) }, state, close, title = title, focusFilter = focusFilter, header = header)
 }

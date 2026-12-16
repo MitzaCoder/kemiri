@@ -463,7 +463,7 @@ private fun HarnessNavigation(
                             is Destination.TaskChangesIndex -> if (context != null) CodeChatScreen(context, current, modifier.consumeWindowInsets(padding)) { codeModifier ->
                                 io.github.mitzacoder.kemiri.features.changes.TaskChangesIndex(context, codeModifier, ::pop)
                             } else MissingBackend(modifier)
-                            is Destination.PullReview -> if (context != null) CodeChatScreen(context, current, modifier.consumeWindowInsets(padding)) { codeModifier ->
+                            is Destination.PullReview -> if (context != null) CodeChatScreen(context, current, modifier.consumeWindowInsets(padding), reviewFooter = true) { codeModifier ->
                                 io.github.mitzacoder.kemiri.features.changes.PullReviewScreen(context, current.ref, codeModifier, ::pop)
                             } else MissingBackend(modifier)
                             is Destination.Changes -> if (context != null) io.github.mitzacoder.kemiri.features.changes.ChangesScreen(context, current, modifier.consumeWindowInsets(padding), ::pop) else MissingBackend(modifier)

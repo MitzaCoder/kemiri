@@ -38,7 +38,9 @@ private fun RememberedCodeTab.badge(): String? = when (val route = destination) 
     else -> null
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** How many code tabs are open in this group; the pull request bar shows the badge only from two up. */
+@Composable internal fun openCodeTabCount(): Int = LocalCodeResume.current?.state?.tabs?.group?.tabs?.size ?: 0
+
 @Composable internal fun OpenCodeTabsButton(enabled: Boolean = true) {
     val resume = LocalCodeResume.current ?: return
     val group = resume.state.tabs.group
@@ -50,18 +52,24 @@ private fun RememberedCodeTab.badge(): String? = when (val route = destination) 
             Text(group.tabs.size.toString(), style = MaterialTheme.typography.labelMedium)
         }
     }
-    if (!open) return
-    ModalBottomSheet(onDismissRequest = { open = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    if (open) OpenCodeTabsSheet { open = false }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun OpenCodeTabsSheet(dismiss: () -> Unit) {
+    val resume = LocalCodeResume.current ?: return
+    val group = resume.state.tabs.group
+    ModalBottomSheet(onDismissRequest = { dismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Open files · ${group.tabs.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            TextButton(onClick = { open = false; resume.close(group.tabs.map { it.id }) }, enabled = group.tabs.isNotEmpty()) { Text("Close all") }
+            TextButton(onClick = { dismiss(); resume.close(group.tabs.map { it.id }) }, enabled = group.tabs.isNotEmpty()) { Text("Close all") }
         }
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
             items(group.recent().mapNotNull { id -> group.tabs.find { it.id == id } }, key = { it.id }) { tab ->
                 val active = tab.id == group.activeTab
                 Row(Modifier.fillMaxWidth().background(if (active) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
                     .heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).clickable(role = Role.Button) { open = false; resume.activate(tab.id) }.padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
+                    Row(Modifier.weight(1f).clickable(role = Role.Button) { dismiss(); resume.activate(tab.id) }.padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LucideGlyph(if (tab.destination is Destination.Files) Lucide.FileText else Lucide.Code, size = 18.dp, tint = MaterialTheme.colorScheme.primary)
                         Column(Modifier.weight(1f)) {
@@ -80,14 +88,14 @@ private fun RememberedCodeTab.badge(): String? = when (val route = destination) 
                         }
                     }
                     if (!tab.kept) TextButton(onClick = { resume.keep(tab.id) }) { Text("Keep") }
-                    JarvisIconButton(Lucide.X, "Close ${tab.path.substringAfterLast('/')}", { if (active) open = false; resume.close(listOf(tab.id)) })
+                    JarvisIconButton(Lucide.X, "Close ${tab.path.substringAfterLast('/')}", { if (active) dismiss(); resume.close(listOf(tab.id)) })
                 }
                 HorizontalDivider(color = Jarvis.colors.border)
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).navigationBarsPadding(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = { resume.close(group.tabs.filterNot { it.id == group.activeTab }.map { it.id }) }, enabled = group.tabs.size > 1) { Text("Close others") }
-            TextButton(onClick = { open = false; resume.reopen() }, enabled = group.closed.isNotEmpty()) { Text("Reopen closed") }
+            TextButton(onClick = { dismiss(); resume.reopen() }, enabled = group.closed.isNotEmpty()) { Text("Reopen closed") }
         }
     }
 }

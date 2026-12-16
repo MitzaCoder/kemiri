@@ -96,6 +96,10 @@ internal class CodeResumeSession(private val context: ProjectScreenContext, val 
         screenTabId = nextTab.id
         persist(state.withGroup(state.tabs.group.open(nextTab)))
     }
+    /** A tapped line is only picked while its action bar is open; closing the bar must not leave the highlight behind. */
+    fun clearRange(path: String) {
+        update { current -> val tab=screenTab; if(tab?.path==path&&tab.selection!=null) current.withTab(tab.copy(selection=null)) else current }
+    }
     fun selectRange(path: String, start: Int, end: Int, side: String) {
         update { current -> val tab=screenTab; if(tab?.path==path) current.withTab(tab.copy(selection=CodeResumeRange(start,end,side))) else current }
     }
