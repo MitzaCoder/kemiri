@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
+	import ActivityDisclosure from './ActivityDisclosure.svelte';
 	import BookmarkCheck from '@lucide/svelte/icons/bookmark-check';
 	import CircleStopIcon from '@lucide/svelte/icons/circle-stop';
 	import CoinsIcon from '@lucide/svelte/icons/coins';
@@ -22,6 +24,7 @@
 	 * thinking, its answer, tool calls, and how it ended.
 	 */
 	let {
+		clean = false, prior, priorTarget, priorSteps = 0,
 		parts, answerHref, codeAnchors = [],
 		streaming = false,
 		motion,
@@ -39,6 +42,10 @@
 		usage,
 		cacheMisses = []
 	}: {
+		clean?: boolean;
+		prior?: Snippet;
+		priorTarget?: string;
+		priorSteps?: number;
 		parts: readonly TurnPart[];
         codeAnchors?: readonly CodeContextAnchor[];
 		answerHref?: (id: string) => string;
@@ -70,6 +77,10 @@
 	const text = $derived(turnText(parts));
 	const lastKey = $derived(parts.at(-1)?.key);
 	const rows = $derived(groupTurnParts(parts));
+	const work = $derived(rows.filter(row => row.kind !== 'part' || row.part.type === 'tool'));
+	const visible = $derived(clean ? rows.filter(row => row.kind === 'part' && row.part.type !== 'tool') : rows);
+	const steps = $derived(priorSteps + parts.filter(part => part.type === 'tool').length);
+	const target = $derived(priorTarget ?? parts.find(p => p.type === 'tool' && p.entryAnchor !== undefined)?.key);
 	const elapsed = $derived(timestamp !== undefined && ended !== undefined ? ended - timestamp : undefined);
 	/** The reply's time always shows; its duration, model, tokens and cost wait for a hover, a focus or a tap on the time. */
 	let metaOpen = $state(false);
@@ -91,7 +102,9 @@
 		<AgentMascot state={motion ?? (streaming ? 'working' : 'idle')} />
 	</div>
 	<div class="min-w-0 flex-1">
-		{#each rows as row (row.key)}
+		{@render renderRows(visible)}
+		{#snippet renderRows(entries: typeof rows)}
+		{#each entries as row (row.key)}
 			<!-- Each row rises as it lands, so a turn that grows while the model works assembles itself instead of jumping. -->
 			<div id={row.kind === 'part' && (row.part.type === 'tool' || row.part.type === 'text') && row.part.entryAnchor !== undefined ? `entry-${row.part.entryAnchor}` : undefined} class="animate-rise motion-reduce:animate-none">
 				{#if row.kind === 'thinking'}
@@ -147,8 +160,9 @@
 				{/if}
 			</div>
 		{/each}
+		{/snippet}
 
-		{#if streaming && parts.length === 0}
+		{#if !clean && streaming && parts.length === 0}
 			{#if motion !== 'waiting'}
 				<p class="my-2 text-sm font-medium shimmer-text">Working…</p>
 			{/if}
@@ -161,7 +175,7 @@
 			</p>
 		{/each}
 
-		{#if !streaming}
+		{#if !streaming || (clean && target)}
 			<div
 				class="group/meta mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-(--chat-fg-subtle) opacity-80 transition-opacity hover:opacity-100"
 				data-meta
@@ -171,6 +185,17 @@
 						<CopyButton {text} label="Copy reply" />
 					</span>
 				{/if}
+				{#if clean}
+					{#if ended !== undefined}<time title={fullTime(ended)} datetime={new Date(ended).toISOString()}>{clockTime(ended)}</time>{/if}
+					{#if prior || work.length || hasMeta}
+						<ActivityDisclosure {target}>
+							{#snippet label()}{steps ? `${steps} ${steps === 1 ? 'step' : 'steps'}` : 'Details'}{/snippet}
+							{@render prior?.()}
+							{@render renderRows(work)}
+							{#if hasMeta}<div class="flex flex-wrap gap-3 text-xs text-(--chat-fg-muted)">{@render metadata()}</div>{/if}
+						</ActivityDisclosure>
+					{/if}
+				{:else}
 				{#if ended !== undefined}
 					<button
 						type="button"
@@ -188,6 +213,10 @@
 						? 'inline-flex'
 						: 'hidden'} group-hover/meta:inline-flex group-focus-within/meta:inline-flex"
 				>
+					{@render metadata()}
+				</span>
+				{/if}
+				{#snippet metadata()}
 					{#if elapsed !== undefined && elapsed > 1000}
 						<span title="Response time">{duration(elapsed)}</span>
 					{/if}
@@ -206,7 +235,7 @@
 					{#if usage !== undefined && usage.cost > 0}
 						<span>${usage.cost < 0.01 ? usage.cost.toFixed(4) : usage.cost.toFixed(2)}</span>
 					{/if}
-				</span>
+				{/snippet}
 			</div>
 		{/if}
 	</div>

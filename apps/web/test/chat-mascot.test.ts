@@ -22,11 +22,11 @@ test("rendered waiting has no standalone mascot, with or without an agent messag
 	try {
 		const { default: TranscriptColumn } = await vite.ssrLoadModule("/src/lib/components/chat/TranscriptColumn.svelte");
 		const { render } = await vite.ssrLoadModule("svelte/server");
-		for (const working of [false, true]) {
-			const empty = render(TranscriptColumn, { props: { items: [], waitingForUser: true, working, running: working } }).body;
+		for (const clean of [false, true]) for (const working of [false, true]) {
+			const empty = render(TranscriptColumn, { props: { clean, items: [], waitingForUser: true, working, running: working } }).body;
 			expect(empty).not.toContain("mascot-motion");
 			expect(empty).not.toContain("data-agent-activity");
-			const reply = render(TranscriptColumn, { props: { items: [{ kind: "turn", key: "reply", parts: [{ type: "error", key: "answer", message: "Synthetic reply failed." }] }], waitingForUser: true, working, running: working } }).body;
+			const reply = render(TranscriptColumn, { props: { clean, items: [{ kind: "turn", key: "reply", parts: [{ type: "error", key: "answer", message: "Synthetic reply failed." }] }], waitingForUser: true, working, running: working } }).body;
 			expect(reply).toContain("Synthetic reply failed.");
 			expect(reply.match(/class="mascot-motion/g)).toHaveLength(1);
 			expect(reply).not.toContain("data-agent-activity");
@@ -39,7 +39,7 @@ test("rendered waiting has no standalone mascot, with or without an agent messag
 
 test("waiting has no standalone row, while working and real replies retain their mascot", () => {
 	const column = source("chat/TranscriptColumn.svelte");
-	expect(column).toContain("{#if showsAgentActivityRow(waitingForUser, working, completed)}");
+	expect(column).toContain("{#if !clean && showsAgentActivityRow(waitingForUser, working, completed)}");
 	expect(column).not.toContain("data-agent-activity={waitingForUser");
 	expect(column).toContain("{completed ? 'Done.' : 'Working…'}");
 	const turn = source("chat/AssistantTurn.svelte");

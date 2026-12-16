@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ChatViewSwitch from "../chat/ChatViewSwitch.svelte";
  import TimeInput from "#lib/components/TimeInput.svelte";
  import { timeFormat, setTimeFormat, TIME_FORMAT_OPTIONS, type TimeFormat } from "#lib/time-format.ts";
 	import { workDay } from '#lib/work-day.svelte.js';
@@ -98,6 +99,11 @@
 		</div>
 		<SettingsRow label="Light or dark" hint="Device follows this device’s appearance.">
 			<Segmented label="Light or dark" options={schemeOptions} value={colorScheme.preference} onchange={(next) => colorScheme.set(parseColorScheme(next))} />
+		</SettingsRow>
+	</SettingsGroup>
+	<SettingsGroup title="Chat">
+		<SettingsRow label="Chat view" chip="This device only" hint="Clean folds activity between replies. Advanced shows every step.">
+			<ChatViewSwitch />
 		</SettingsRow>
 	</SettingsGroup>
 	<SettingsGroup title="Tasks">

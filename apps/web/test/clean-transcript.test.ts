@@ -1,0 +1,78 @@
+import { expect, test } from 'bun:test';
+import { cleanTranscript, disclosureTarget, stepCount } from '../src/lib/chat/clean-transcript.ts';
+import { buildTranscript, type TranscriptItem } from '../src/lib/transcript.ts';
+
+const cases = await Bun.file(new URL('../../../fixtures/clean-chat.json', import.meta.url)).json() as {
+	name: string; items: TranscriptItem[]; viewing?: string; running?: boolean; expected: unknown[];
+}[];
+const keys = (items: TranscriptItem[]) => items.map(item => item.key);
+for (const fixture of cases) test(fixture.name, () => {
+	const rows = cleanTranscript(fixture.items, fixture.viewing, fixture.running);
+	expect(rows.map(row => {
+		switch (row.kind) {
+			case 'fold': return { fold: row.headline.key, groups: row.groups.map(group => keys(group.items)), more: row.more, start: row.start, end: row.end };
+			case 'reply': return { reply: row.key, before: keys(row.before), steps: stepCount([...row.before, row.turn]) };
+			case 'working': return { working: row.count };
+			case 'work': return { work: keys(row.items) };
+			default: return row.key;
+		}
+	})).toEqual(fixture.expected);
+});
+
+test('prepending history preserves the gap and merged check keys', () => {
+	const all = cases[0]!.items;
+	const full = cleanTranscript(all)[1]!;
+	const tail = cleanTranscript(all.slice(4))[0]!;
+	if (full.kind !== 'fold' || tail.kind !== 'fold') throw Error('missing fold');
+	expect(full.key).toBe(tail.key);
+	expect(full.groups[0]!.key).toBe(tail.groups[0]!.key);
+});
+
+test('a linked answer opens both the fold and its merged checks', () => {
+	const rows = cleanTranscript(buildTranscript(['[check-in]\nA', 'On track.', '[check-in]\nB'].map((text, i) => {
+		const role = i === 1 ? 'assistant' : 'user';
+		return { conversationId: 1, id: i + 1, kind: `pi.${role}`, model: [{ role, content: [{ type: 'text', text }] }] };
+	}), undefined, { entryAnchor: 2 }));
+	const row = rows[0]!;
+	if (row.kind !== 'fold') throw Error('missing fold');
+	expect(disclosureTarget(row.groups.flatMap(group => group.items))).toBe('entry-2');
+	expect(disclosureTarget(row.groups[0]!.items)).toBe('entry-2');
+});
+
+test('incoming and outgoing links expand the correct disclosure', () => {
+	const fixture = cases[1]!;
+	const [reply, fold] = cleanTranscript(fixture.items, fixture.viewing);
+	if (reply?.kind !== 'reply' || fold?.kind !== 'fold') throw Error('missing reply or fold');
+	expect(disclosureTarget(reply.before, 'sent')).toBe('sent');
+	expect(disclosureTarget(fold.groups[0]!.items, 'in')).toBe('in');
+});
+
+test('a live check becomes a visible reply once it is substantive', () => {
+	for (const text of ['Testing. Found a problem.', 'x'.repeat(81), 'Worker failed.', 'Please choose a branch.']) {
+		const rows = cleanTranscript([{ kind: 'checkin', key: 'c', body: 'task T1' },
+			{ kind: 'turn', key: 'a', streaming: true, parts: [{ type: 'text', key: 'p0', text }] }], 'main', true);
+		expect(rows.map(r => r.kind)).toEqual(['fold', 'reply', 'working']);
+	}
+});
+
+test('a work-log link renders its tool through both the check-in and steps disclosures', async () => {
+	const { createServer } = await import('vite');
+	const { mkdtemp, rm } = await import('node:fs/promises');
+	const { tmpdir } = await import('node:os');
+	const directory = await mkdtemp(`${tmpdir()}/kemiri-chat-links-`);
+	const vite = await createServer({ root: import.meta.dir + '/..', cacheDir: directory, server: { middlewareMode: true, hmr: false }, logLevel: 'error' });
+	try {
+		const { default: TranscriptColumn } = await vite.ssrLoadModule('/src/lib/components/chat/TranscriptColumn.svelte');
+		const { render } = await vite.ssrLoadModule('svelte/server');
+		for (const checked of [false, true]) for (const linked of [false, true]) {
+			const items = buildTranscript([
+				{ id: 1, conversationId: 1, kind: 'pi.user', model: [{ role: 'user', content: checked ? '[check-in]\nA' : '' }] },
+				{ id: 2, conversationId: 1, kind: 'pi.assistant', model: [{ role: 'assistant', content: [{ type: 'toolCall', id: 'one', name: 'read', arguments: { path: 'example.ts' } }] }] },
+				{ id: 3, conversationId: 1, kind: 'pi.assistant', model: [{ role: 'assistant', content: [], stopReason: checked ? 'stop' : 'aborted' }] },
+			], undefined, linked ? { entryAnchor: 2 } : {});
+			const html = render(TranscriptColumn, { props: { clean: true, items } }).body;
+			expect(html.includes('id="entry-2"')).toBe(linked);
+			expect(html.includes('example.ts')).toBe(linked);
+		}
+	} finally { await vite.close(); await rm(directory, { recursive: true, force: true }); }
+}, 20_000);

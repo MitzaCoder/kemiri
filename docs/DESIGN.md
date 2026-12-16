@@ -2282,6 +2282,33 @@ These are heuristic context costs, not provider billing/tokenizer measurements.
   jj workspace) or works in the shared checkout. Nothing is fixed in code.
 - Project storage lives in the data directory, not in the repo.
 
+### Web chat views
+
+General, area coordinators and background jobs start in **Clean**. More actions → Chat view and
+Settings → Appearance → Chat view set the same browser preference (`kemiri.chat-view`). **Advanced** and worker
+transcripts render the full list from `buildTranscript`. This does not change model input, storage, Usage or the wire.
+
+`apps/web/src/lib/chat/clean-transcript.ts` projects those same rows without changing them. Between visible messages,
+one line names the highest-priority event (worker report, incoming coordinator message, board echo, check-in;
+newest breaks ties) and spans the inputs' times. The line and each merged run use the newest input's key so
+prepending history preserves the disclosure. Opening a disclosure suspends bottom-follow. Work-log and peer links
+open their enclosing disclosures before the normal anchor scroll. Browser find searches mounted content only.
+
+Only an immediate, single-line check-in answer up to 80 characters can fold with its prompt. The heuristic excludes
+questions, action or failure cues, saved answers, additional sentences and calls other than successful reads or worker
+inspections. Streaming answers use the same test. Failed workers, job outcomes, errors, stops and notices remain rows;
+blocking questions keep their own controls. While running, one Working line counts tools and outgoing messages.
+Tool-only turns and outgoing cards join the next reply's steps; without a reply, completed work gets a standalone
+disclosure. Thoughts and usage are details, not counted steps. Clean omits keep-warm, cache warnings and coordinator notes.
+
+Shared web/Android vectors: `fixtures/clean-chat.json` is an array of synthetic conversations. Each has a `name`,
+`items` (chronological transcript rows with only relevant fields), optional `viewing` (default `main`) and `running`
+(default false), and an ordered `expected` array. A string is a visible original row key. `{fold, groups, more, start?, end?}`
+uses the headline input key, ordered arrays of original keys (one per event or merged check run, including quiet
+answers), count of other non-check events and optional epoch milliseconds. `{reply, before, steps}` gives a visible
+turn key, keys of earlier work under its disclosure and the total step count. `{work: [...]}` holds standalone work keys;
+`{working: n}` gives the live count. Web runs them in `apps/web/test/clean-transcript.test.ts`.
+
 ### Messages waiting in the queue
 
 The web sends every message with `whenBusy: "steer"`. While a run is busy, pi-durable keeps the input in the

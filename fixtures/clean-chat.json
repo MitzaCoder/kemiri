@@ -1,0 +1,56 @@
+[
+  {
+    "name": "Three checks and one report occupy one gap",
+    "items": [
+      {"kind":"user","key":"u","text":"Test offline maps.","images":[]},
+      {"kind":"checkin","key":"c1","body":"task T2","timestamp":100},
+      {"kind":"turn","key":"a1","parts":[{"type":"text","key":"p0","text":"Progressing."}]},
+      {"kind":"cacheWarm","key":"cache"},
+      {"kind":"checkin","key":"c2","body":"task T2","timestamp":200},
+      {"kind":"turn","key":"a2","parts":[{"type":"thinking","key":"p0","text":"Still running."},{"type":"text","key":"p1","text":"On track."}]},
+      {"kind":"coordinatorNote","key":"note","label":"Memory","summary":"Updated"},
+      {"kind":"checkin","key":"c3","body":"task T2","timestamp":300},
+      {"kind":"report","key":"r","workerId":"downloads","ok":true,"body":"Done","timestamp":400},
+      {"kind":"board","key":"b","summary":"You answered Q1","body":"Continue","timestamp":500},
+      {"kind":"turn","key":"answer","parts":[{"type":"text","key":"p0","text":"Passed."}]}
+    ],
+    "expected":["u",{"fold":"r","groups":[["c1","a1","c2","a2","c3"],["r"],["b"]],"more":1,"start":100,"end":500},{"reply":"answer","before":[],"steps":0}]
+  },
+  {
+    "name":"Outgoing cards follow earlier work under the reply, incoming cards outrank checks",
+    "viewing":"maps",
+    "items":[
+      {"kind":"turn","key":"read","parts":[{"type":"tool","name":"read","key":"p0","callId":"read1","status":"done","diagnostics":[]}]},
+      {"kind":"threadMessage","key":"sent","message":{"id":"sent","kind":"request","from":"maps","to":"reviews","text":"Review?","firstLine":"Review?","at":"2026-01-01T10:00:00Z"}},
+      {"kind":"turn","key":"answer","parts":[{"type":"text","key":"p0","text":"Reviews will check."}]},
+      {"kind":"threadMessage","key":"in","message":{"id":"in","kind":"reply","from":"reviews","to":"maps","text":"OK","firstLine":"OK","at":"2026-01-01T10:10:00Z"}},
+      {"kind":"checkin","key":"c","body":"task T2","timestamp":1767262800000},
+      {"kind":"turn","key":"q","parts":[{"type":"text","key":"p0","text":"Merge?"}]}
+    ],
+    "expected":[{"reply":"answer","before":["read","sent"],"steps":2},{"fold":"in","groups":[["in"],["c"]],"more":0,"start":1767262200000,"end":1767262800000},{"reply":"q","before":[],"steps":0}]
+  },
+  {
+    "name":"Actions, failures and job completions stay visible",
+    "items":[
+      {"kind":"checkin","key":"c1","body":"task T1"},
+      {"kind":"turn","key":"steer","parts":[{"type":"tool","key":"p0","callId":"s","name":"worker_send","diagnostics":[],"status":"done"},{"type":"text","key":"p1","text":"Redirected."}]},
+      {"kind":"checkin","key":"c2","body":"task T1"},
+      {"kind":"turn","key":"stop","parts":[{"type":"tool","key":"p0","callId":"x","name":"worker_stop","diagnostics":[],"status":"done"},{"type":"text","key":"p1","text":"Done."}]},
+      {"kind":"checkin","key":"c3","body":"task T1"},
+      {"kind":"turn","key":"ask","parts":[{"type":"tool","key":"p0","callId":"b","name":"board","diagnostics":[],"status":"done"},{"type":"text","key":"p1","text":"Asked."}]},
+      {"kind":"checkin","key":"c4","body":"task T1"},
+      {"kind":"turn","key":"error","parts":[{"type":"error","key":"p0","message":"Quota exhausted"}]},
+      {"kind":"turn","key":"aborted","parts":[{"type":"stopped","key":"p0"}]},
+      {"kind":"report","key":"failed","workerId":"maps","ok":false,"body":"","failure":"Unavailable"},
+      {"kind":"notice","key":"offline","tone":"error","text":"No connection"},
+      {"kind":"thread","key":"job","notice":{"kind":"finished","threadId":"release","summary":"Notes ready"},"threadId":"release"}
+    ],
+    "expected":[{"fold":"c1","groups":[["c1"]],"more":0},{"reply":"steer","before":[],"steps":1},{"fold":"c2","groups":[["c2"]],"more":0},{"reply":"stop","before":[],"steps":1},{"fold":"c3","groups":[["c3"]],"more":0},{"reply":"ask","before":[],"steps":1},{"fold":"c4","groups":[["c4"]],"more":0},{"reply":"error","before":[],"steps":0},{"reply":"aborted","before":[],"steps":0},"failed","offline","job"]
+  },
+  {
+    "name":"Live work replaces unfinished tool rows",
+    "running":true,
+    "items":[{"kind":"turn","key":"live","live":true,"parts":[{"type":"thinking","key":"p0","text":"Inspect"},{"type":"tool","name":"read","key":"p1","callId":"r","status":"running","diagnostics":[]}]}],
+    "expected":[{"working":1}]
+  }
+]

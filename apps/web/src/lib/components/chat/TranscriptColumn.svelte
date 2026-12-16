@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { cleanTranscript, disclosureTarget, stepCount, type CleanRow } from '#lib/chat/clean-transcript.js';
+	import ActivityFold from './ActivityFold.svelte';
+	import ActivityDisclosure from './ActivityDisclosure.svelte';
 	import { cacheWarmLabel, cacheWarmDetail } from '#lib/chat/cache-warm.js';
 	import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -33,7 +36,7 @@
 	 * worker's read-only transcript use it, so the reading experience is the same.
 	 */
 	let {
-		items,
+		items, clean = false,
 		fadeTop = false,
 		cwd,
 		workers = [],
@@ -60,7 +63,7 @@
 		waitingTarget = 'coordinator',
 		answerHref, messageLinks, viewingThread = 'main', messageAnchor
 	}: {
-		items: readonly TranscriptItem[];
+		items: readonly TranscriptItem[]; clean?: boolean;
 		fadeTop?: boolean;
 		answerHref?: (id: string) => string;
 		/** The directory tool cards shorten paths against. */
@@ -105,6 +108,7 @@
 		messageAnchor?: string;
 	} = $props();
 
+	const rows: readonly CleanRow[] = $derived(clean ? cleanTranscript(items, viewingThread, running && !waitingForUser, messageAnchor) : items);
 	const lastTurn = $derived(items.filter(item => item.kind === 'turn').at(-1));
 	const liveTurn = $derived(items.some(item => item.kind === 'turn' && agentTurnWorking(item, running)));
 	const failed = $derived(runFailed || (lastTurn?.parts.some(part => part.type === 'error' || part.type === 'stopped') ?? false));
@@ -281,7 +285,7 @@
 	let firstKey: string | undefined;
 	let hadEarlierRow = false;
 	$effect.pre(() => {
-		const nextKey = items[0]?.key;
+		const nextKey = rows[0]?.key;
 		const hasEarlierRow = !!onLoadEarlier && (canLoadEarlier || loadingEarlier || earlierPage.loading);
 		const previousKey = firstKey;
 		const previousEarlierRow = hadEarlierRow;
@@ -329,12 +333,34 @@
 						</div>
 					{/if}
 
-					{#each items as item, index (item.key)}
-						<div data-transcript-key={item.key} class={LINE_KINDS.has(item.kind) && LINE_KINDS.has(items[index - 1]?.kind ?? '') ? '-mt-[1.1rem]' : undefined}>
-							{@render transcriptItem(item, index)}
+					{#each rows as item, index (item.key)}
+						<div data-transcript-key={item.key} class={LINE_KINDS.has(item.kind) && LINE_KINDS.has(rows[index - 1]?.kind ?? '') ? '-mt-[1.1rem]' : undefined}>
+							{#if item.kind === 'fold'}
+								<ActivityFold fold={item} {workers} {messageLinks} {messageAnchor} renderItems={originals} />
+							{:else if item.kind === 'reply'}
+								{@render transcriptItem(item.turn, item.before)}
+							{:else if item.kind === 'work'}
+								{@const count = stepCount(item.items)}
+									<ActivityDisclosure target={disclosureTarget(item.items, messageAnchor)}>
+										{#snippet label()}{count ? `${count} ${count === 1 ? 'step' : 'steps'}` : 'Details'}{/snippet}
+										{@render originals(item.items)}
+									</ActivityDisclosure>
+							{:else if item.kind === 'working'}
+								<div class="flex items-center gap-3 text-sm" data-agent-activity="working">
+									<AgentMascot state="working" /><span class="font-medium shimmer-text">Working…</span>
+									<span class="text-xs text-(--chat-fg-muted)">{item.count} {item.count === 1 ? 'step' : 'steps'} so far</span>
+								</div>
+							{:else}
+								{@render transcriptItem(item)}
+							{/if}
 						</div>
 					{/each}
-					{#snippet transcriptItem(item: (typeof items)[number], index: number)}
+					{#snippet originals(entries: TranscriptItem[])}
+						{#each entries as entry (entry.key)}
+							{@render transcriptItem(entry)}
+						{/each}
+					{/snippet}
+					{#snippet transcriptItem(item: TranscriptItem, before?: TranscriptItem[])}
 						{#if item.kind === 'user'}
 							<UserMessage
 								text={item.text}
@@ -350,13 +376,17 @@
 								onretry={onwaiting && (() => onwaiting(item.key, 'retry'))}
 							/>
 						{:else if item.kind === 'threadMessage'}
-							{#if messageLinks}<ThreadMessageCard message={item.message} viewing={viewingThread} links={messageLinks} highlighted={messageAnchor === item.message.id} />{/if}
+							{#if messageLinks}<div id={item.entryAnchor === undefined ? undefined : `entry-${item.entryAnchor}`}><ThreadMessageCard message={item.message} viewing={viewingThread} links={messageLinks} highlighted={messageAnchor === item.message.id} /></div>{/if}
 						{:else if item.kind === 'coordinatorNote'}
 							<p class="truncate px-1 py-1 text-xs leading-5 text-(--chat-fg-muted)" title={`${item.label} · ${item.summary}`}>
 								<span class="font-medium">{item.label}</span> · {item.summary}
 							</p>
 						{:else if item.kind === 'turn'}
 							<AssistantTurn
+								clean={before !== undefined}
+								priorSteps={before ? stepCount(before) : 0}
+								priorTarget={before && disclosureTarget(before, messageAnchor)}
+								prior={before?.length ? priorRows : undefined}
 								codeAnchors={codeAnchorsBefore.get(item.key) ?? EMPTY_CODE_ANCHORS}
 								parts={item.parts}
 							{answerHref}
@@ -374,8 +404,9 @@
 								ended={item.ended}
 								model={item.model}
 								usage={item.usage}
-								cacheMisses={item.cacheMisses}
+								cacheMisses={clean ? [] : item.cacheMisses}
 							/>
+							{#snippet priorRows()}{#if before}{@render originals(before)}{/if}{/snippet}
 						{:else if item.kind === 'report'}
 							{@const worker = workers.find((entry) => entry.id === item.workerId)}
 							<WorkerReport
@@ -411,7 +442,7 @@
 						{/if}
 					{/snippet}
 
-					{#if showsAgentActivityRow(waitingForUser, working, completed)}
+					{#if !clean && showsAgentActivityRow(waitingForUser, working, completed)}
 						<div class="flex items-center gap-3 text-sm sm:gap-4 {((liveTurn && working) || (completed && lastTurn !== undefined)) ? 'sm:hidden' : ''}" data-agent-activity={completed ? 'done' : 'working'}>
 							<AgentMascot state={completed ? 'done' : 'working'} />
 							<span class="font-medium" class:shimmer-text={!completed}>{completed ? 'Done.' : 'Working…'}</span>

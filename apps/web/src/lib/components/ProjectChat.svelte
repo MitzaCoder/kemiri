@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ChatViewSwitch from "./chat/ChatViewSwitch.svelte";
+	import { chatView } from "#lib/chat/view.svelte.js";
 	import { provideProjectApps, useProjectApps } from '#lib/agent-apps.svelte.js';
 	import { appCountLabel, appCounts } from '#lib/agent-apps.js';
 	import RunningApps from '#lib/components/apps/RunningApps.svelte';
@@ -1330,6 +1332,8 @@
 							<EllipsisIcon class="size-4" />
 						</Popover.Trigger>
 						<Popover.Content side="bottom" align="end" class="w-64 gap-1 p-1" onCloseAutoFocus={event => { if (appsDialogOpen) event.preventDefault(); }}>
+							<div class="flex items-center justify-between gap-1 px-2 py-1 text-xs text-(--chat-fg-muted)">Chat view <ChatViewSwitch onpick={() => headerMenuOpen = false} /></div>
+							<Separator class="my-1" />
 							{#each shownHeaderActions.menu.filter(action => action.placement !== 'more') as action (action.id)}
 								{@render headerMenuRow(action)}
 							{/each}
@@ -1397,6 +1401,7 @@
 		<div class="chat-transcript flex min-h-0 flex-1 flex-col overflow-hidden" class:hidden={inCode && (dockTab !== 'chat' || readerSelected)}>
 				{#key session}
 				<TranscriptColumn
+					clean={chatView.current === "clean"}
 					bind:this={transcript}
 					fadeTop
 					{items}

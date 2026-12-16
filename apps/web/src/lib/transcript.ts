@@ -420,7 +420,7 @@ export type WaitingInfo = {
 const coordinatorNoteLabels = { memory: "Memory changed elsewhere", coordinators: "Coordinator roster changed", repository: "Repository changed", turn: "Landing turn" } as const;
 
 export type TranscriptItem =
-	| { kind: "threadMessage"; key: string; message: ThreadMessage }
+	| { kind: "threadMessage"; key: string; message: ThreadMessage; entryAnchor?: number }
 	| { kind: "coordinatorNote"; key: string; label: string; summary: string }
 	| { kind: "cacheWarm"; key: string; stretch: CacheWarmStretch }
 	| {
@@ -725,7 +725,7 @@ export function buildTranscript(
 		const message = call.name === "thread_send" ? options.threadMessages?.get(threadMessageId(result?.details) ?? `thread-message:${call.id}`) : undefined;
 		if (message) {
 			flush();
-			items.push({ kind: "threadMessage", key: message.id, message });
+			items.push({ kind: "threadMessage", key: message.id, message, ...(targeted ? { entryAnchor: anchor } : {}) });
 			return;
 		}
 		const diagnostics: Diagnostic[] = [
