@@ -264,6 +264,7 @@ export type SubmitOptions = {
 	codeAnchors?: import("@kemiri/protocol").CodeContextAnchor[];
 	/** chat-files-v1: opaque IDs from HTTP uploads to this conversation. */
 	fileIds?: string[];
+	imageIds?: string[];
 	/** The background thread to send to; absent (or "main") for main. */
 	threadId?: string;
 	whenBusy?: WhenBusy;
@@ -930,6 +931,7 @@ export class HarnessClient {
 			...threadField(options.threadId),
 			requestId,
 			content,
+			...(options.imageIds === undefined ? {} : { imageIds: options.imageIds }),
 			...(options.fileIds === undefined ? {} : { fileIds: options.fileIds }),
 			...(options.codeAnchors?.length ? { codeAnchors: options.codeAnchors } : {}),
 			...(options.whenBusy === undefined ? {} : { whenBusy: options.whenBusy }),

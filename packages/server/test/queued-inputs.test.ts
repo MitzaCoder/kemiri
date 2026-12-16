@@ -109,6 +109,7 @@ describe("queued inputs", () => {
 			text: "also do this",
 			taskId,
 		});
+		expect(queued.queued?.[0]?.resend).toEqual({ text: "also do this", taskId });
 		expect(typeof queued.queued?.[0]?.at).toBe("number");
 		expect(userTexts(queued)).toEqual(["start"]);
 
@@ -122,6 +123,8 @@ describe("queued inputs", () => {
 		const placed = await view.waitForView((value) => value.queued === undefined && userTexts(value).length === 2);
 		const entry = placed.entries.filter((candidate) => candidate.kind === "pi.user")[1];
 		// The same update that emptied the queue says which entry the waiting message became.
+		expect(entry?.resend).toEqual(queued.queued?.[0]?.resend);
+		expect(entry?.requestId).toBe("second");
 		expect(entry?.submissionId).toBe(waiting.submissionId);
 		expect(entryText(entry!)).toBe(`[task ${taskId}, feedback F1] also do this`);
 		await view.waitForView((value) => value.entries.some((candidate) => entryText(candidate) === "Took the steer."));

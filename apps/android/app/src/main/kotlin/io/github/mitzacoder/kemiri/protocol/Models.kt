@@ -1014,7 +1014,9 @@ data class EntryRecord(
     val `head`: Long? = null,
     val `edits`: List<JsonElement>? = null,
     val `byTaskId`: Long? = null,
-    val `submissionId`: Long? = null
+    val `submissionId`: Long? = null,
+    val `resend`: ResendInput? = null,
+    val `requestId`: String? = null
 )
 
 @Serializable
@@ -1878,6 +1880,7 @@ data class ConversationSubmitRequest(
     val `content`: JsonElement,
     val `codeAnchors`: List<CodeContextAnchor>? = null,
     val `fileIds`: List<String>? = null,
+    val `imageIds`: List<String>? = null,
     val `whenBusy`: String? = null,
     val `workerModel`: ModelRef? = null,
     val `workerThinkingLevel`: String? = null,
@@ -6748,6 +6751,15 @@ data class ConversationWithdrawResponse(
 )
 
 @Serializable
+data class ResendInput(
+    val `text`: String,
+    val `taskId`: String? = null,
+    val `fileIds`: List<String>? = null,
+    val `imageIds`: List<String>? = null,
+    val `codeAnchors`: List<CodeContextAnchor>? = null
+)
+
+@Serializable
 data class QueuedInput(
     val `id`: Long,
     val `requestId`: String? = null,
@@ -6755,7 +6767,8 @@ data class QueuedInput(
     val `text`: String,
     val `taskId`: String? = null,
     val `images`: Long? = null,
-    val `at`: Double? = null
+    val `at`: Double? = null,
+    val `resend`: ResendInput? = null
 )
 
 @Serializable

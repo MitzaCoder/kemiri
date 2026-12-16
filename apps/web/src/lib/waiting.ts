@@ -40,6 +40,7 @@ export type LocalSend = {
 
 /** A message in the waiting state, with everything its bubble and its actions need. */
 export type WaitingMessage = {
+	resend?: QueuedInput["resend"];
 	/** The element key; the entry it becomes is built with the same one. */
 	key: string;
 	files?: ChatFile[];
@@ -170,7 +171,7 @@ export function withWaiting(
 			state: message.state,
 			...(message.mode === undefined ? {} : { mode: message.mode }),
 			...(message.error === undefined ? {} : { error: message.error }),
-			...(pending.has(message.key) ? { pending: true } : {}),
+			...(pending.has(message.key) ? { pending: true, ...(message.state === "withdrawn" ? { resending: true } : {}) } : {}),
 		};
 		extra.push({
 			kind: "user",
@@ -235,6 +236,7 @@ export function departures(args: {
 		}
 		const match = untagged.find((entry) => {
 			if (claimed.has(entry.id)) return false;
+			if (entry.requestId && item.requestId) return entry.requestId === item.requestId;
 			return parseTaskReference(entryTypedText(entry)).text === item.text;
 		});
 		if (match !== undefined) {

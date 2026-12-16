@@ -237,7 +237,7 @@ fun transcript(entries: List<EntryRecord>, liveValue: JsonElement?, keepWarm: Li
                 val source = e.data.obj()?.s("sourceId").orEmpty()
                 val injected = images.isEmpty() && injectedInput(text, label, source) != null
                 if(text.isNotEmpty()) parts += ChatPart("entry-${e.id}-$i",if(injected) "notice" else "user",text,harnessInput = label,harnessSource = source,sourceEntryId = e.id,codeAnchors = codeChipsFromEntry(e.data),timestamp = (m["timestamp"] as? JsonPrimitive)?.longOrNull)
-                images.forEachIndexed { n, img -> parts += ChatPart("entry-${e.id}-$i-image-$n","image",img.data.orEmpty(),img.mimeType,images = listOf(img)) }
+                images.forEachIndexed { n, img -> parts += ChatPart("entry-${e.id}-$i-image-$n","image",img.data.orEmpty(),img.mimeType,sourceEntryId = e.id.takeIf { text.isEmpty() && n == 0 },images = listOf(img)) }
             }
             "pi.compaction" -> parts += ChatPart("entry-${e.id}","compaction",messages.map { contentText(it["content"]) }.filter(String::isNotBlank).joinToString("\n"),sourceConversationId = e.conversationId,sourceEntryId = e.id,
                 timestamp = messages.firstNotNullOfOrNull { (it["timestamp"] as? JsonPrimitive)?.longOrNull })

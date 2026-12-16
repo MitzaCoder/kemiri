@@ -89,6 +89,8 @@ describe('inline files and PDF fallback', () => {
 		});
 		expect('data' in blocks[1]!).toBe(false);
 		expect(blocks[2]).toEqual(blocks[1]);
+		expect(await files.message('project', 1, 'Look', [], [saved.id, saved.id])).toEqual(content);
+		await expect(files.message('project', 2, 'Look', [], [saved.id])).rejects.toThrow('Attachment not found');
 	});
 	test('Anthropic, OpenAI and Codex never mistake image support for native PDF input', () => {
 		for (const provider of ['anthropic', 'openai', 'openai-codex', 'faux']) for (const input of [['text'], ['text', 'image'], ['text', 'document']]) expect(pdfInputMode({ provider, input })).toBe('text-fallback');

@@ -239,7 +239,9 @@ import {
 	type ConversationWithdrawRequest,
 	ConversationWithdrawResponseSchema,
 	type ConversationWithdrawResponse,
+	ResendInputSchema,
 	QueuedInputSchema,
+	type ResendInput,
 	type QueuedInput,
 } from "./conversation.ts";
 import {
@@ -2021,6 +2023,7 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	ConversationCompactResponse: ConversationCompactResponseSchema,
 	ConversationWithdrawRequest: ConversationWithdrawRequestSchema,
 	ConversationWithdrawResponse: ConversationWithdrawResponseSchema,
+	ResendInput: ResendInputSchema,
 	QueuedInput: QueuedInputSchema,
 	ContextFileKind: ContextFileKindSchema,
 	SkillInfo: SkillInfoSchema,
@@ -2390,6 +2393,7 @@ export type {
 	ConversationCompactResponse,
 	ConversationWithdrawRequest,
 	ConversationWithdrawResponse,
+	ResendInput,
 	QueuedInput,
 	ConversationContext,
 	ConversationContextEvent,

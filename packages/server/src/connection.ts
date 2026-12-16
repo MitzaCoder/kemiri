@@ -1872,11 +1872,12 @@ export class ClientConnection {
 						throw new ServerError("unknown_model", `Model no longer available: ${model.provider}/${model.modelId}. Choose another model before sending.`);
 					}
 					if (!this.#authorized(0, request.id)) return;
-					const content = await this.#manager.files.message(request.projectId, conversation.id, ownerContent, request.fileIds);
+					const content = await this.#manager.files.message(request.projectId, conversation.id, ownerContent, request.fileIds, request.imageIds);
 					if (!this.#authorized(0, request.id)) return;
 					// The message becomes a feedback entry on the task, and its ID goes into the reference the coordinator reads.
 					// A re-sent request ID finds its entry. Record user text/attachment names, never extracted contents or harness inputs.
 					const description = describeContent(ownerContent);
+					description.images += request.imageIds?.length ?? 0;
 					if (taskId !== undefined && request.fileIds?.length && !description.text.trim()) {
 						const names = splitFileMessage(describeContent(content).text).files.filter(file => request.fileIds!.includes(file.id)).map(file => file.name);
 						description.text = `Attached files: ${names.join(', ')}`;
@@ -1907,7 +1908,17 @@ export class ClientConnection {
 					const submission = await runtime.threads.submitOwner(conversation,
 						{
 							type: "input",
-							entry: { kind: OWNER_CHAT_ENTRY, ...(runtime.board.answers || codeAnchors.length ? { data: { ownerQuestion: describeContent(ownerContent).text, ...(taskId === undefined ? {} : { taskId }), ...(feedback ? { feedbackId: feedback.id } : {}), ...(codeAnchors.length ? { codeAnchors } : {}) } } : {}) },
+							entry: {
+								kind: OWNER_CHAT_ENTRY,
+								data: {
+									requestId: request.requestId,
+									ownerQuestion: describeContent(ownerContent).text,
+									...(request.fileIds?.length ? { fileIds: request.fileIds } : {}),
+									...(taskId === undefined ? {} : { taskId }),
+									...(feedback ? { feedbackId: feedback.id } : {}),
+									...(codeAnchors.length ? { codeAnchors } : {}),
+								},
+							},
 							// Pasted images are stored as TranscriptImageRef and hydrated back to inline base64 in beforeRequest.
 							content: coordinatorContent as unknown as Parameters<typeof runtime.threads.submitOwner>[1]["content"],
 							requestId: request.requestId,

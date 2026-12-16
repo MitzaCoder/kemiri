@@ -129,7 +129,7 @@
 	import { memoryExtractionFor, type MemoryExtraction } from '#lib/memory.js';
 	import { elapsedFor } from '#lib/relative-time.js';
 	import { CHAT_COLUMN_CLASS } from '#lib/chat/layout.js';
-	import { buildTranscript, liveState, turnText } from '#lib/transcript.js';
+	import { buildTranscript, failedReplies, liveState, turnText } from '#lib/transcript.js';
 	import { inputContent, type HeldImage } from '#lib/chat/images.js';
 	import { WaitingMessages } from '#lib/waiting.svelte.js';
 	import { withWaiting } from '#lib/waiting.js';
@@ -499,6 +499,9 @@
 	const busy = $derived(live?.run !== undefined);
 	/** Messages sent while a run was busy, drawn at the end of the transcript until the run places them. */
 	let waiting = $state<WaitingMessages | undefined>(undefined);
+	const failures = $derived(failedReplies(session?.entries ?? [], live, waiting?.inputKeys));
+	const resendLabels = $derived(new Map(Array.from(failures, ([key, retry]) => [key,
+		waiting?.accepted.has(retry.id) ? 'Resent' : waiting?.pending.has(key) ? 'Resending…' : 'Resend'])));
 	const waitingList = $derived(waiting?.supported === true ? waiting.messages(session?.view?.queued) : []);
 	const replyAnchor = $derived(shown ? /^#entry-(\d+)$/.exec(page.url.hash)?.[1] : undefined);
 	const items = $derived(
@@ -799,7 +802,7 @@
 	});
 
 	function onWaiting(key: string, action: 'edit' | 'cancel' | 'retry'): void {
-		if (action === 'retry') void waiting?.retry(key);
+		if (action === 'retry') void waiting?.resend(key, failures.get(key));
 		else void waiting?.withdraw(key, action === 'edit');
 	}
 
@@ -1429,6 +1432,7 @@
 					empty={empty ? emptyState : undefined}
 					onquote={backend.supports('conversation') ? quote : undefined}
 					onwaiting={onWaiting}
+					{resendLabels}
 					waitingTarget={isThread ? 'thread' : 'coordinator'}
 				/>
 				{/key}

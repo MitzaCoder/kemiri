@@ -2371,7 +2371,7 @@ nowhere until then. Feature `queued-inputs` shows it (design decisions in order)
   notes too (worker reports, check-ins, thread notes); the app tells them apart by text and draws only typed ones.
   Worker conversations (read-only) get no `queued`.
 - `conversation.submit` answers with `status: "queued" | "placed"`. A re-sent `requestId` finds the original admission, so
-  Retry cannot send twice.
+  Resend cannot admit it twice.
 - **Withdrawing one** (`conversation.withdraw { projectId, threadId?, submissionId }`, pi-durable's
   `abortSubmission`): `withdrawn`, `already_placed` (the run took it first) or `gone` (settled unanswered earlier, or not
   this conversation's). Abort still withdraws all of them; the app keeps the text of what Stop took (below).
@@ -2395,21 +2395,29 @@ the same code through `threadId`):
 - **Edit** withdraws it and puts its text (and task) back in the composer in front of what is being written
   (`Composer.restore`); **Cancel** withdraws it. If the run took it first, a note says so and nothing changes.
 - **Stop** withdraws every waiting message. A message that leaves the queue with no entry and not by this screen's own
-  Cancel/Edit stays as a "Not sent · taken out of the queue before it was read" bubble with Edit and Dismiss, so the
+  Cancel/Edit stays as a "Not sent · taken out of the queue before it was read" bubble with Resend, Edit and Dismiss, so the
   text is never lost (kept in memory; a reload forgets it).
-- **A send that fails** stays as a bubble with its text and the error, with **Retry** (same request ID), **Edit** and
+- **A send that fails** stays as a bubble with its text and the error, with **Resend** (same request ID), **Edit** and
   **Dismiss**; the composer clears either way. On a backend without `queued-inputs` the old behaviour stays: the text goes
   back in the composer and the error shows above it.
+- **Resend** on web and Android submits without touching the composer (`keepDraft`). An ambiguous admission keeps its
+  original request ID (Android keeps it with the draft). For a withdrawn input use `resend-queue-<submissionId>`; for
+  a terminal model error use `resend-entry-<entryId>`. Both clients derive the same conversation-scoped key and disable
+  the action in flight. The original failed question reads **Resent** when admitted; a withdrawn bubble disappears.
+  The replacement is an ordinary new message. A successful answer supersedes intermediate errors; automatic retries,
+  stopped runs and tool errors do not enable Resend. Android also tracks withdrawals between consecutive live views.
+- The backend projects `resend` on owner chat entries and queued inputs, not harness notes. It carries the original text,
+  task, code anchors, file IDs and ordered pasted image IDs, not generated prompts or extracted file text. Submit resolves
+  `imageIds` in the destination conversation with image type and size checks. The entry's `requestId` reconciles the
+  action across devices and reconnects even when a fresh watch has no queue placement tags.
 - A send while idle shows nothing extra (the entry arrives at once); only sends made while a run was busy, or that failed,
   get a bubble.
 - Reconnects: the comparison of two views restarts after the watch was away, so entries placed meanwhile are not taken
   for withdrawals. A queued answer the view never lists (the run took it first) is dropped after 4 s.
 
-**Android** (not built): decode `ConversationView.queued` and `EntryRecord.submissionId` (Models.kt is regenerated),
-add `conversation.withdraw` and the submit `status` to the data layer (generated `Requests.kt` has the overload), and port
-`waiting.ts` (waiting list, `departures`, status wording) with the same keying so a waiting bubble becomes the entry in
-place: a dimmed bubble with a status row and Edit/Cancel in the chat list, a Retry bubble for a failed send, the Stop
-leftover.
+**Android** (`features/chat/Resend.kt`, `CoordinatorChatState.kt`, `ChatScreen.kt`): each retained chat watches for
+withdrawals and reconciles resends by request ID. Not sent has **Resend** and **Dismiss**. A failed initial submit stays
+in the composer with **Resend** on its send button. Web's in-queue Edit and Cancel controls are not on Android.
 
 ## Adding a project: the folder picker
 
@@ -7492,7 +7500,7 @@ when the backend is reachable again. Feature `chat-drafts`; a backend without it
   from any device, clears that chat's draft (a tombstone with the next revision, pushed to every connection).
   Submissions the harness makes itself (schedules, board edits, check-ins) do not touch drafts. Two guards keep text
   typed after sending: the server skips a draft written at or after the moment the message arrived, and a submit with
-  `keepDraft: true` (the web's Retry of a failed send, which sends old text) clears nothing.
+  `keepDraft: true` (the web's Resend of a failed send, which sends old text) clears nothing.
 - Expiry: an entry (draft or tombstone) not changed for 30 days is dropped when the project's file is read or written.
 - Caps, checked on `drafts.set` (`bad_request` over them): `text` 100 000 characters, a quote 50 000, at most 20 quotes,
   text and quotes together 200 000 characters, at most 8 attachments, at most 100 entries per project (the least recently
@@ -7549,8 +7557,8 @@ the server, from its own accepted write, a push or a read) and a flag `dirty` = 
 4. **Sending** empties the fields (so `local` is empty and the clear is written at once). The server also clears, and its
    push (revision above the writer's) is *adopt*, as both are empty. A send the coordinator did not accept puts the content
    back into `local`, which is a change like any other. With waiting messages (`queued-inputs`) the web's send goes
-   through `WaitingMessages`: a failure stays on the message's own bubble (text + Retry) and does *not* come back into
-   the composer or the draft, so the text is never in both; Retry sends with `keepDraft`. "Edit" on a waiting bubble
+   through `WaitingMessages`: a failure stays on the message's own bubble (text + Resend) and does *not* come back into
+   the composer or the draft, so the text is never in both; Resend sends with `keepDraft`. "Edit" on a waiting bubble
    calls the composer's `restore`, which is a change like any other: it becomes the draft and syncs.
 5. **Local cache** (`localStorage["aiki.drafts.v1"]`, the format of the first web-only version plus `rev` and
    `base`): every change to `local` is saved there at once, with the `synced` it knows. It is the draft when the backend
@@ -7700,8 +7708,8 @@ message to the coordinator itself) and the form fields (task and schedule editor
 - **A sent message** shows its images above the bubble, small, and a click opens the same lightbox as artifacts. A sent
   message with no text is only images.
 - **Waiting messages** keep their images: the screen's own send holds the bytes, so the waiting bubble shows the thumbnails,
-  Retry sends the same content and Edit puts text and images back in the composer. An input from another device (or
-  after a reload) is only known by `queued[].images`, the count: the bubble says "2 images", and Edit gives the text
+  Resend sends the same content and Edit puts text and images back in the composer. An input from another device (or
+  after a reload) has image IDs for Resend but no thumbnail bytes: the bubble says "2 images", and Edit gives the text
   back and says the images cannot be taken back (the server lists no bytes for queued inputs).
 - The web task sheet's reply box reuses the main `Composer` (D27). Text and image references have a separate per-task
   draft under `task-reply:<taskId>`, with the same cache, backend sync, attachment upload and failed-send retention as

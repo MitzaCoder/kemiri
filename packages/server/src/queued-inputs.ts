@@ -10,7 +10,7 @@
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationView as DurableView, Harness } from "@earendil-works/pi-durable";
-import { type QueuedInput, TASK_REFERENCE_PREFIX } from "@kemiri/protocol";
+import { type QueuedInput, type ResendInput, splitFileMessage, TASK_REFERENCE_PREFIX } from "@kemiri/protocol";
 
 /** Entries remembered as placed from a submission; far more than a window holds. */
 const KEPT_PLACEMENTS = 500;
@@ -55,7 +55,10 @@ export function queueClock(harness: Harness): QueueClock {
 	return clock;
 }
 
-type InboxItemLike = { id: number; mode: string; content?: unknown };
+/** Durable provenance for client submissions, projected as pi.user on the wire. */
+export const OWNER_CHAT_ENTRY = "kemiri.owner-chat";
+
+type InboxItemLike = { id: number; mode: string; content?: unknown; entry?: { kind?: string; data?: unknown } };
 
 function inboxItems(raw: DurableView): InboxItemLike[] {
 	const inbox = raw.docs["pi.inbox"] as { items?: InboxItemLike[] } | undefined;
@@ -86,6 +89,24 @@ export function splitTaskReference(text: string): { taskId?: string; feedbackId?
 	if (taskId === "" || /\s/.test(taskId)) return { text };
 	const feedbackId = rest?.match(/^feedback (\S+)$/)?.[1];
 	return { taskId, ...(feedbackId === undefined ? {} : { feedbackId }), text: text.slice(end + 1).replace(/^ /, "") };
+}
+
+/** Never replay held peer messages or board instructions appended to the model input. */
+export function resendInput(content: unknown, data: unknown): ResendInput {
+	const owner = data as { requestId?: string; fileIds?: string[]; ownerQuestion?: string; taskId?: string; codeAnchors?: ResendInput["codeAnchors"]; peerDisplayContent?: unknown } | undefined;
+	content = owner?.peerDisplayContent ?? content;
+	const reference = splitTaskReference(describeContent(content).text);
+	const { text, files } = owner?.requestId ? { text: owner.ownerQuestion ?? "", files: [] } : splitFileMessage(reference.text);
+	const imageIds: string[] = Array.isArray(content) ? content.flatMap(block => block?.type === "image" && block.attachmentId ? [block.attachmentId] : []) : [];
+	const fileIds = owner?.requestId ? owner.fileIds ?? [] : files.map(file => file.id).filter(id => !imageIds.includes(id));
+	const taskId = owner?.ownerQuestion === undefined ? reference.taskId : owner.taskId;
+	return {
+		text: owner?.ownerQuestion ?? text,
+		...(taskId ? { taskId } : {}),
+		...(owner?.codeAnchors ? { codeAnchors: owner.codeAnchors } : {}),
+		...(fileIds.length ? { fileIds } : {}),
+		...(imageIds.length ? { imageIds } : {}),
+	};
 }
 
 export type QueueDecoration = {
@@ -150,6 +171,7 @@ export class QueuedInputs {
 			const reference = splitTaskReference(text);
 			const requestId = this.#requestIds.get(item.id);
 			queued.push({
+				...(item.entry?.kind === OWNER_CHAT_ENTRY ? { resend: resendInput(item.content, item.entry.data) } : {}),
 				id: item.id,
 				...(requestId === undefined ? {} : { requestId }),
 				mode: item.mode as QueuedInput["mode"],

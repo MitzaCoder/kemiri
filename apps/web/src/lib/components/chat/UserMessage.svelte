@@ -36,6 +36,7 @@
 		target = 'coordinator',
 		onedit,
 		oncancel,
+		resendLabel,
 		onretry
 	}: {
 		text: string;
@@ -57,6 +58,7 @@
 		/** Withdraw it for good, or drop a message that did not send. */
 		oncancel?: () => void;
 		/** Send a failed message again. */
+		resendLabel?: string;
 		onretry?: () => void;
 	} = $props();
 
@@ -129,6 +131,12 @@
 	{#if discussion && chat && waiting === undefined && messageKey && timestamp && homeTaskId}
 		{#key messageKey}<DiscussionOverrule {chat} {homeTaskId} artifactTitle={discussion.title} {messageKey} sentAt={timestamp} />{/key}
 	{/if}
+	{#if resendLabel && onretry}
+		<div class="text-xs text-(--chat-fg-subtle)" role="status">
+			{#if resendLabel === 'Resend'}<button type="button" class="act" onclick={onretry}>Resend</button>
+			{:else}{resendLabel}{/if}
+		</div>
+	{/if}
 	{#if status !== undefined && waiting !== undefined}
 		<div
 			class="flex max-w-[85%] flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 text-xs text-(--chat-fg-subtle) sm:max-w-[75%]"
@@ -143,8 +151,8 @@
 			{#if status.detail}<span class="text-right">· {status.detail}</span>{/if}
 			{#if !waiting.pending && waiting.state !== 'sending'}
 				<span class="flex items-center">
-					{#if waiting.state === 'failed' && onretry}
-						<button type="button" class="act" onclick={onretry}>Retry</button>
+					{#if (waiting.state === 'failed' || waiting.state === 'withdrawn') && onretry}
+						<button type="button" class="act" onclick={onretry}>Resend</button>
 					{/if}
 					{#if onedit}
 						<button type="button" class="act" onclick={onedit}>Edit</button>
@@ -156,7 +164,7 @@
 					{/if}
 				</span>
 			{:else if waiting.pending}
-				<span>· Taking it back…</span>
+				<span>· {waiting.resending ? 'Resending…' : 'Taking it back…'}</span>
 			{/if}
 		</div>
 	{/if}

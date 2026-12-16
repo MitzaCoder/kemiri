@@ -2,7 +2,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, open, readFile, readdir, rm, lstat } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
-import { INPUT_FILE_MAX_BYTES, INPUT_MAX_FILES, INPUT_TEXT_FILE_MAX_BYTES, fileMessageText, type ChatFile, type InputContent, type TextContent, type TranscriptImageRef } from '@kemiri/protocol';
+import { INPUT_IMAGE_MAX_BYTES, INPUT_IMAGES_MAX_BYTES, isInputImageMimeType, INPUT_FILE_MAX_BYTES, INPUT_MAX_FILES, INPUT_TEXT_FILE_MAX_BYTES, fileMessageText, type ChatFile, type InputContent, type TextContent, type TranscriptImageRef } from '@kemiri/protocol';
 import { ServerError } from './errors.ts';
 import { writeFileAtomic, writeJsonFile } from './fs-json.ts';
 import { extractPdfText } from './pdf-text.ts';
@@ -190,12 +190,25 @@ export class ChatFileStore {
 		for (const folder of folders) if (/^[1-9][0-9]*$/.test(folder) && !(await exists(Number(folder)))) await this.removeConversation(projectId, Number(folder));
 	}
 
-	async message(projectId: string, conversationId: number, content: InputContent, ids: readonly string[] = []): Promise<StoredInputContent> {
+	async message(projectId: string, conversationId: number, content: InputContent, ids: readonly string[] = [], imageIds: readonly string[] = []): Promise<StoredInputContent> {
 		const images = typeof content === 'string' ? [] : content.filter(block => block.type === 'image');
-		if (ids.length + images.length > INPUT_MAX_FILES) throw new ServerError('bad_request', `A message holds at most ${INPUT_MAX_FILES} attachments (including images and PDFs)`);
+		if (ids.length + images.length + imageIds.length > INPUT_MAX_FILES) throw new ServerError('bad_request', `A message holds at most ${INPUT_MAX_FILES} attachments (including images and PDFs)`);
 		const files = await Promise.all([...new Set(ids)].map(id => this.get(projectId, conversationId, id)));
 		const seenIds = new Set(files.map(file => file.id));
 		let nextContent: StoredInputContent = content as StoredInputContent;
+		if (imageIds.length) {
+			if (typeof content !== 'string') throw new ServerError('bad_request', 'Stored images require plain message text');
+			const stored = await Promise.all(imageIds.map(id => this.get(projectId, conversationId, id)));
+			if (stored.some(file => !isInputImageMimeType(file.mimeType) || file.size > INPUT_IMAGE_MAX_BYTES) ||
+				stored.reduce((sum, file) => sum + file.size, 0) > INPUT_IMAGES_MAX_BYTES) {
+				throw new ServerError('bad_request', 'Invalid stored image type or size');
+			}
+			nextContent = content ? [{ type: 'text', text: content }] : [];
+			for (const { id, mimeType, name, size, url } of stored) {
+				nextContent.push({ type: 'image', attachmentId: id, mimeType, name, size, url });
+			}
+			for (const file of stored) if (!seenIds.has(file.id)) { seenIds.add(file.id); files.push(file); }
+		}
 		if (typeof content !== 'string' && images.length > 0) {
 			const blocks: (TextContent | TranscriptImageRef)[] = [];
 			let imageIndex = 0;

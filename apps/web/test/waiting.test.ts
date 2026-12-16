@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { EntryRecord, QueuedInput } from "@kemiri/protocol";
-import { buildTranscript, isTypedInput, type TranscriptItem } from "../src/lib/transcript.ts";
+import { buildTranscript, failedReplies, isTypedInput, type TranscriptItem } from "../src/lib/transcript.ts";
 import {
 	departures,
 	inputKey,
@@ -33,6 +33,20 @@ function queued(id: number, text: string, extra: Partial<QueuedInput> = {}): Que
 function send(requestId: string, extra: Partial<LocalSend> = {}): LocalSend {
 	return { requestId, text: `text of ${requestId}`, state: "sending", at: 10, wasBusy: true, ...extra };
 }
+
+test("only terminal model failures offer the original input, with stable identity across placement and reload", () => {
+	const input = { text: "look", imageIds: ["a".repeat(32)], fileIds: ["b".repeat(32)], taskId: "T2" };
+	const question = { ...userEntry(4, "model context", 7), resend: input };
+	const assistant = (stopReason: string) => ({ id: 5, conversationId: 1, kind: "pi.assistant", model: [{ role: "assistant", stopReason }] });
+	const entries = [question, assistant("error")];
+	const expected = { id: "resend-entry-4", input };
+	expect(failedReplies(entries).get("input-7")).toEqual(expected);
+	expect(failedReplies([question], { runFailure: {reason: "network_error"} }, new Map([[7,"local"]])).get("local")).toEqual(expected);
+	expect(failedReplies(entries, { run: { taskId: 1, inputs: [7] } }).size).toBe(0);
+	expect(failedReplies([...entries, assistant("stop")]).size).toBe(0);
+	expect(failedReplies([question, assistant("aborted")]).size).toBe(0);
+	expect(failedReplies([userEntry(4, "[board]"), assistant("error")]).size).toBe(0);
+});
 
 describe("what counts as a waiting message", () => {
 	test("the user's typing does, the harness's own notes do not", () => {

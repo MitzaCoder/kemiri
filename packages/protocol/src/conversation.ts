@@ -16,6 +16,17 @@ import {
 	WhenBusySchema,
 } from "./common.ts";
 
+const AttachmentIds = Type.Array(Type.String({ pattern: "^[a-f0-9]{32}$" }), { maxItems: 8 });
+/** The original input before model-only instructions and extracted attachment text were added. */
+export const ResendInputSchema = Type.Object({
+	text: Type.String(),
+	taskId: Type.Optional(Type.String()),
+	fileIds: Type.Optional(AttachmentIds),
+	imageIds: Type.Optional(AttachmentIds),
+	codeAnchors: Type.Optional(CodeContextAnchorsSchema),
+});
+export type ResendInput = Static<typeof ResendInputSchema>;
+
 /**
  * One committed entry. `model` carries the pi-ai messages the model saw (user, assistant, tool result), `data` the
  * application payload of the entry kind. Entry kinds are pi-durable's built-ins: `pi.user`, `pi.assistant`,
@@ -46,6 +57,8 @@ export const EntryRecordSchema = Type.Object({
 				"Feature `queued-inputs`: on a `pi.user` entry a watch saw placed from the queue, the submission it came from (a `QueuedInput.id`), so a client turns its waiting message into this entry by ID. Set on views a watch pushes; entries paged in later or in a window that started after the placement have none.",
 		}),
 	),
+	resend: Type.Optional(ResendInputSchema),
+	requestId: Type.Optional(Type.String()),
 });
 export type EntryRecord = Static<typeof EntryRecordSchema>;
 
@@ -68,6 +81,7 @@ export const QueuedInputSchema = Type.Object({
 				"When the server first saw it, in milliseconds since the epoch. Kept in memory: absent after a server restart.",
 		}),
 	),
+	resend: Type.Optional(ResendInputSchema),
 });
 export type QueuedInput = Static<typeof QueuedInputSchema>;
 
@@ -208,7 +222,9 @@ export const ConversationSubmitRequestSchema = Type.Object({
 	content: InputContentSchema,
 	codeAnchors: Type.Optional(CodeContextAnchorsSchema),
 	/** Uploaded via POST /attachments/<projectId>?threadId=…&name=…; scoped to this conversation. */
-	fileIds: Type.Optional(Type.Array(Type.String({ pattern: "^[a-f0-9]{32}$" }), { maxItems: 8 })),
+	fileIds: Type.Optional(AttachmentIds),
+	/** Resend pasted images by conversation-scoped ID, without downloading them to the client. */
+	imageIds: Type.Optional(AttachmentIds),
 	whenBusy: Type.Optional(WhenBusySchema),
 	workerModel: Type.Optional(
 		Type.Union([ModelRefSchema, Type.Null()], {

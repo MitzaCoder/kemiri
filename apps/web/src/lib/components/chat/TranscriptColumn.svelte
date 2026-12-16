@@ -59,6 +59,7 @@
 		undoErrorFor,
 		empty,
 		onquote,
+		resendLabels,
 		onwaiting,
 		waitingTarget = 'coordinator',
 		answerHref, messageLinks, viewingThread = 'main', messageAnchor
@@ -99,7 +100,9 @@
 		empty?: Snippet;
 		/** Text selected in the transcript can be quoted into the message; undefined where there is nothing to write. */
 		onquote?: (quote: string) => void;
-		/** An action on a message that has not reached the conversation: take it back, drop it, or send it again. */
+		/** Status under a message whose reply failed. */
+		resendLabels?: ReadonlyMap<string, string>;
+		/** Take a message back, drop it, or send it again. */
 		onwaiting?: (key: string, action: 'edit' | 'cancel' | 'retry') => void;
 		/** Who a waiting message is for, in its status line. */
 		waitingTarget?: 'coordinator' | 'thread';
@@ -373,6 +376,7 @@
 								target={waitingTarget}
 								onedit={onwaiting && (() => onwaiting(item.key, 'edit'))}
 								oncancel={onwaiting && (() => onwaiting(item.key, 'cancel'))}
+								resendLabel={resendLabels?.get(item.key)}
 								onretry={onwaiting && (() => onwaiting(item.key, 'retry'))}
 							/>
 						{:else if item.kind === 'threadMessage'}

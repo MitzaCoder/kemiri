@@ -3,10 +3,11 @@
  * the run places it. The pure parts (what to draw, what left the queue) are in `waiting.ts`; this holds the state and
  * makes the requests, with runes so the transcript follows it.
  *
- * A send that fails stays as a bubble with the text and the same request ID, so Retry cannot admit it twice. Stop
+ * A send that fails stays as a bubble with the text and the same request ID, so Resend cannot admit it twice. Stop
  * withdraws everything waiting, so a message that left the queue without an entry becomes a bubble you can take back
  * into the composer. Cancel and Edit withdraw one message by its submission ID.
  */
+import type { Resend } from "./transcript.ts";
 import type { HarnessClient, SubmitOptions } from "@kemiri/client";
 import { imageCountLabel, inputContent, type HeldImage } from "./chat/images.ts";
 import { splitFileMessage, type CodeContextAnchor, type ChatFile, type ConversationView, type EntryRecord, type QueuedInput } from "@kemiri/protocol";
@@ -47,7 +48,7 @@ export class WaitingMessages {
 	sends = $state<LocalSend[]>([]);
 	/** Messages that left the queue unplaced, kept so their text is not lost. */
 	lost = $state<WaitingMessage[]>([]);
-	/** Keys with a cancel or edit in flight. */
+	/** Keys with a cancel, edit or resend in flight. */
 	pending = $state<ReadonlySet<string>>(new Set());
 	/** The element key of every message this screen sent, by submission, so a waiting bubble and its entry are one. */
 	inputKeys = $state.raw<ReadonlyMap<number, string>>(new Map());
@@ -129,6 +130,41 @@ export class WaitingMessages {
 		}
 	}
 
+	accepted = $state<ReadonlySet<string>>(new Set());
+
+	/** A withdrawn input or terminal model failure needs a new, but deterministic, admission ID. */
+	async resend(key: string, failure?: Resend): Promise<void> {
+		if (this.pending.has(key)) return;
+		const lost = this.lost.find(item => item.key === key);
+		if (!lost && !failure) return this.retry(key);
+		const id = failure?.id ?? `resend-queue-${lost!.inputId}`;
+		if (this.accepted.has(id)) return;
+		this.pending = new Set([...this.pending, key]);
+		try {
+			const original = failure?.input ?? lost?.resend;
+			const parsed = splitFileMessage(lost?.text ?? "");
+			if (!original && lost?.imageCount && lost.imageCount !== lost.images?.length) throw new Error("This backend did not provide the original images.");
+			const { text, ...options } = original ?? { text: parsed.text, ...(lost?.taskId ? {taskId: lost.taskId} : {}), fileIds: parsed.files.map(file => file.id) };
+			await this.#deps.client.submit(this.#deps.projectId, original ? text : inputContent(text, lost?.images ?? []), {
+				...options, requestId: id, keepDraft: true, whenBusy: "steer",
+				...(this.#deps.threadId === undefined ? {} : {threadId: this.#deps.threadId}),
+			});
+			this.#accepted(id);
+		} catch (error) {
+			this.#deps.notify(`Could not resend: ${messageOf(error)}`);
+		} finally {
+			const rest = new Set(this.pending);
+			rest.delete(key);
+			this.pending = rest;
+		}
+	}
+
+	#accepted(id: string): void {
+		if (this.accepted.has(id)) return;
+		this.accepted = new Set([...this.accepted, id]);
+		this.lost = this.lost.filter(item => `resend-queue-${item.inputId}` !== id);
+	}
+
 	/** Try a failed send again, with the same request ID. */
 	async retry(key: string): Promise<void> {
 		const send = this.sends.find((entry) => sendKey(entry.requestId) === key && entry.state === "failed");
@@ -195,6 +231,15 @@ export class WaitingMessages {
 			return;
 		}
 		const current = view.queued ?? [];
+		// A connection can drop after admission but before its acknowledgement. The entry itself
+		// is proof the send got through, even on a fresh watch without queue placement tags.
+		if (this.sends.length) {
+			const placed = new Set(entries.map(entry => entry.requestId));
+			for (const send of this.sends) if (placed.has(send.requestId)) this.#forget(send.requestId);
+		}
+		for (const { requestId } of [...current, ...entries]) {
+			if (requestId?.startsWith("resend-")) this.#accepted(requestId);
+		}
 		if (!this.#attached) {
 			this.#attached = true;
 			this.#previous = [...current];
@@ -217,10 +262,12 @@ export class WaitingMessages {
 			);
 			const own = this.#withdrawn.delete(item.id);
 			if (send !== undefined) this.#forget(send.requestId);
-			if (own) continue;
+			if (own || this.accepted.has(`resend-queue-${item.id}`)) continue;
 			lost.push({
 				key: send === undefined ? inputKey(item.id) : sendKey(send.requestId),
 				state: "withdrawn",
+				inputId: item.id,
+				resend: item.resend,
 				text: item.text,
 				...(item.taskId === undefined ? {} : { taskId: item.taskId }),
 				...(send?.images === undefined ? {} : { images: send.images }),

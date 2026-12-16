@@ -35,6 +35,7 @@ internal class CoordinatorChatState(
         get() = admission["files:$routeKey"] ?: "[]"
         set(value) { if (value == "[]") admission.remove("files:$routeKey") else admission["files:$routeKey"] = value }
 
+    val resends = ChatResends()
     val shownRows = ShownRows()
     val submitting = mutableStateOf(false)
     val attaching = mutableStateOf(false)
@@ -76,6 +77,7 @@ internal fun rememberCoordinatorChat(
         val scroll = remember(watch) { TranscriptScrollState() }
         val chat = remember(watch, draft) { CoordinatorChatState(watch, watchState, list, scroll, draft, scope, admission, route.screenStateKey()) }
         val state = watchState.value
+        LaunchedEffect(chat, state.status, state.view?.queued, state.entries) { chat.resends.observe(state) }
         val liveDoc = state.view?.docs?.get("pi.live")
         val keepWarm = state.view?.keepWarm
         val rows = remember(state.entries, liveDoc, keepWarm, messages, memoryNotes) {

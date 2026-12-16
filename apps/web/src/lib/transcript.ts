@@ -19,6 +19,7 @@ import {
 	type CacheMiss,
 	type ConversationView,
 	type EntryRecord,
+	type ResendInput,
 	type CodeContextAnchor,
 } from "@kemiri/protocol";
 import { parseBoardNotice } from "./board.ts";
@@ -407,6 +408,7 @@ export function thinkingHeaderText(stepCount: number, active: boolean): string {
 
 /** Where a message the user sent is in its way to the conversation, until the run places it as an entry. */
 export type WaitingInfo = {
+	resending?: boolean;
 	/** `sending`: the request is out. `waiting`: queued, the run has not taken it. `failed`: never admitted. `withdrawn`: taken out of the queue before the run read it. */
 	state: "sending" | "waiting" | "failed" | "withdrawn";
 	/** A steer reaches the run at its next tool boundary, a follow-up when its turn ends. */
@@ -568,6 +570,35 @@ function diagnosticsOf(value: unknown): Diagnostic[] {
 export function liveState(view: ConversationView | undefined): LiveState | undefined {
 	const value = view?.docs["pi.live"];
 	return typeof value === "object" && value !== null ? (value as LiveState) : undefined;
+}
+
+export type Resend = { id: string; input: ResendInput };
+
+/** A successful assistant reply supersedes intermediate errors, including automatic retries. */
+export function failedReplies(entries: readonly EntryRecord[], live?: LiveState, inputKeys?: ReadonlyMap<number, string>): Map<string, Resend> {
+	const failed = new Map<string, Resend>();
+	let question: EntryRecord | undefined;
+	let modelError = false;
+	function finish() {
+		if (!modelError || !question?.resend) return;
+		const key = question.submissionId === undefined || (question.data as {answerId?: string} | undefined)?.answerId
+			? `entry-${question.id}` : inputKeys?.get(question.submissionId) ?? `input-${question.submissionId}`;
+		failed.set(key, { id: `resend-entry-${question.id}`, input: question.resend });
+	}
+	for (const entry of entries) {
+		if (entry.kind === "pi.user" || entry.kind === "pi.reset") {
+			finish();
+			question = entry;
+			modelError = false;
+		} else if (entry.kind === "pi.assistant") {
+			const reply = messagesOf(entry).findLast(message => message.role === "assistant");
+			if (reply) modelError = reply.stopReason === "error";
+		}
+	}
+	const reason = live?.runFailure?.reason;
+	if (reason === "model_error" || reason === "network_error") modelError = true;
+	if (!live?.run && reason !== "aborted") finish();
+	return failed;
 }
 
 /** Messages of an entry, tolerant of the entry kind carrying none. */

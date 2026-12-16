@@ -87,9 +87,17 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val threads = rememberCoordinatorThreads(context, connection.supports("threads"))
     val coordinator = if (connection.supports("coordinators")) coordinatorForChat(context.route, threads) else null
     val messages = rememberCoordinatorMessages(context, connection.supports("coordinator-messages"), loadHistory = true).messages
-    val (chat, originalRows) = rememberCoordinatorChat(context, coordinator != null && !coordinator.archived, messages, connection.supports("memory-notes"))
+    val (chat, transcriptRows) = rememberCoordinatorChat(context, coordinator != null && !coordinator.archived, messages, connection.supports("memory-notes"))
     val watch = chat.watch
     val state by chat.watchState
+    val resends = chat.resends
+    val failedReplies = remember(state.entries, state.view?.docs?.get("pi.live")) {
+        failedReplies(state.entries, state.view?.docs?.get("pi.live").obj())
+    }
+    val originalRows = if (resends.withdrawn.isEmpty()) transcriptRows else transcriptRows + resends.withdrawn.map { (id, item) ->
+        val text = item.text.ifEmpty { "${item.images ?: 1} image(s)" }
+        ChatRow(id, listOf(ChatPart(id, "user", text, codeAnchors = item.resend?.codeAnchors.orEmpty())))
+    }
     val scope = chat.scope
     val android = LocalContext.current
     val chatDraft = chat.draft
@@ -495,7 +503,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                         drawLine(border, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
                     }
                 }.padding(start = (depth * 12).dp)
-                Box(Modifier.riseIn(rises && !reducedMotion).then(indent).padding(top = gap).clip(RoundedCornerShape(12.dp)).background(flash)) {
+                Column(Modifier.riseIn(rises && !reducedMotion).then(indent).padding(top = gap).clip(RoundedCornerShape(12.dp)).background(flash)) {
                     io.github.mitzacoder.kemiri.features.files.ProvideReplyCodeLinks(context, rowAnchors[index]) {
                         if (header != null) ActivityDisclosure(header, transcriptScope, toggle)
                         else TranscriptRow(row, transcriptScope, detailsOpen = footer?.open,
@@ -505,6 +513,33 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                                 completed && index == lastAvatar -> AgentMotion.Done
                                 else -> AgentMotion.Idle
                             })
+                    }
+                    val part = row.parts.firstOrNull()
+                    val lost = resends.withdrawn[row.key]
+                    val retry = lost?.resend?.let { Resend(row.key, it) }
+                        ?: part?.sourceEntryId?.takeIf { part.kind == "user" || part.kind == "image" }?.let(failedReplies::get)
+                    if (retry != null && context.route.workerId == null) {
+                        val sending = retry.id in resends.sending
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                            if (lost != null) Text("Not sent · removed from queue", Modifier.weight(1f, fill = false), color = Jarvis.colors.warning, style = MaterialTheme.typography.labelSmall)
+                            if (retry.id in resends.accepted) Text("Resent", color = Jarvis.colors.fgSubtle, style = MaterialTheme.typography.labelMedium)
+                            else TextButton(enabled = ready && chatAllowed && !sending, onClick = {
+                                if (retry.id !in resends.sending && retry.id !in resends.accepted) {
+                                    resends.sending[retry.id] = true
+                                    error = null
+                                    scope.launch {
+                                        try {
+                                            context.backend.client.request(retry.request(projectId, context.route.threadId))
+                                            resends.admit(retry.id)
+                                            follow = true
+                                        } catch (e: CancellationException) { throw e }
+                                        catch (e: Exception) { error = e.message ?: "Could not resend message" }
+                                        finally { resends.sending.remove(retry.id) }
+                                    }
+                                }
+                            }) { Text(if (sending) "Resending…" else "Resend") }
+                            if (lost != null) TextButton(enabled = !sending, onClick = { resends.withdrawn.remove(retry.id) }) { Text("Dismiss") }
+                        }
                     }
                 }
             }
@@ -592,7 +627,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 attachEnabled = !attaching && !submitting && images.size + files.size < INPUT_MAX_IMAGES,
                 attachLabel = if (connection.supports("chat-files-v1")) "Attach files" else "Attach images",
                 onAttach = if (connection.supports("chat-files-v1")) ({ filePicker.launch(arrayOf("*/*")) }) else intake.pick,
-                sendLabel = if(submitting) "Sending" else if(pending != null) "Retry" else if(busy) "Steer" else "Send",
+                sendLabel = if(submitting) "Sending" else if(pending != null) "Resend" else if(busy) "Steer" else "Send",
                 sendEnabled = (connection.supports("code-chips") || codeAnchors.isEmpty()) && (code?.taskId == null || attachedCodeTask || pendingSaved != null) && hasMessageContent && !submitting && !attaching && !chatDraft.imageLoading && retryMatches && ready && chatAllowed && unavailableModel == null,
                 showSend = showChatSend(busy, hasMessageContent, submitting || pending != null),
                 onStop = if (busy) ({ scope.launch {
@@ -620,7 +655,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                         TextButton(onClick = { discardPending = true }) { Text("Start a new admission…") }
                     }
                     if(pending != null && !submitting) {
-                        Text("Previous submission may already be accepted. Retry uses the same admission ID.",style = MaterialTheme.typography.bodySmall,modifier = Modifier.padding(horizontal = 16.dp))
+                        Text("Previous submission may already be accepted. Resend uses the same admission ID.",style = MaterialTheme.typography.bodySmall,modifier = Modifier.padding(horizontal = 16.dp))
                         if(!retryMatches) Text("Restore the previous text, quotes, task and original images before retrying.",style = MaterialTheme.typography.bodySmall,modifier = Modifier.padding(horizontal = 16.dp))
                         Row {
                             if(draft != pending.text || taskId != pending.taskId || quotes != pending.quotes || codeAnchors != pending.codeAnchors) TextButton(onClick = { setDraft(pending.text); taskId = pending.taskId; quotes = pending.quotes; codeAnchors = pending.codeAnchors }) { Text("Restore previous message") }

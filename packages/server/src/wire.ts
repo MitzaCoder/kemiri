@@ -6,6 +6,7 @@ import type {
 import type { ConversationRecord, EntryRecord } from "@kemiri/protocol";
 import { acpToolLabel, acpToolStep } from "./official-agents/acp-activity.ts";
 
+import { OWNER_CHAT_ENTRY, resendInput } from "./queued-inputs.ts";
 import { THREAD_MESSAGE_ENTRY } from "./thread-messages.ts";
 
 /** Presentation metadata only: pi-durable sends the model content, not entry.data. */
@@ -14,7 +15,7 @@ export function harnessEntry(harnessInput: "checkin" | "report" | "failure" | "b
 }
 
 /** Durable provenance for chat submitted by a client, projected as the existing user entry on the wire. */
-export const OWNER_CHAT_ENTRY = "kemiri.owner-chat";
+export { OWNER_CHAT_ENTRY };
 /** A separate model-facing block; not part of the owner's note in the transcript. */
 export const FEEDBACK_QUESTION_CHECK_PREFIX = "[board] Check open questions against this task note.\n";
 
@@ -33,10 +34,12 @@ export function wireEntry(entry: DurableEntryRecord): EntryRecord {
 	const userInput = entry.kind === OWNER_CHAT_ENTRY;
 	const model = userInput ? entry.model?.map(message => message.role === "user" ?
 		{ ...message, content: withoutFeedbackQuestionChecks(message.content) } : message) : entry.model;
-	const data = (userInput ? { ...(entry.data as object), harnessInput: "owner" } : entry.data) as { peerDisplayContent?: unknown } | undefined;
+	const data = (userInput ? { ...(entry.data as object), harnessInput: "owner" } : entry.data) as { peerDisplayContent?: unknown; requestId?: string } | undefined;
 	return {
 		id: entry.id,
 		conversationId: entry.conversationId,
+		...(userInput ? { resend: resendInput(model?.find(message => message.role === "user")?.content, data) } : {}),
+		...(userInput && data?.requestId ? { requestId: data.requestId } : {}),
 		kind: (entry.kind === OWNER_CHAT_ENTRY || entry.kind === THREAD_MESSAGE_ENTRY) ? "pi.user" : entry.kind,
 		...(model === undefined ? {} : { model: model as unknown[] }),
 		...(data === undefined ? {} : { data: userInput && data?.peerDisplayContent !== undefined ?
