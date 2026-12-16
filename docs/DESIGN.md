@@ -7116,6 +7116,21 @@ and `focusFilter`. The pull request route passes `reviewFooter = true` to `CodeC
 drawn: the dock's Ask replaces it. Proof recipe: `packages/server/scripts/pull-overview-demo.ts` now builds a longer
 synthetic diff, scripts the fake model's pre-read and answers and seeds two private drafts.
 
+**Web at phone width.** The same screen, below 641 px, for a pull request (task, commit and working changes keep their
+phone header). `PullPhoneBar.svelte` is the bar (More is a popover; the open-files badge is the existing compact
+`CodeTabs`, now bindable so More can open it) and `PullPhoneDock.svelte` is the dock with its line bar and the
+ring-and-Undo hold. `ProjectChanges.svelte` hides the old toolbar, file row and draft row when `phonePull` is true,
+slides the bar and the notices/agent line away on scroll (a capturing scroll listener on the section, reading the
+CodeMirror scroller) and keeps the dock. `PullDraftPanel.svelte` takes `phone` and `dockState`: on a phone it publishes
+count, posting, seconds, posted and the doors into the draft, and shows the Review, comment and preview sheets itself
+instead of registering a Review tab in the chat dock. `PullAgentReadCard.svelte` has a one-line `phone` form; the risk
+map and summary moved into `PullReviewHelp.svelte` (Read in this order), and `ProjectChat.svelte` replaces the
+recipient select with a switch and draws no peek button for a phone pull request. `CodeComparison.svelte` gained
+`explainPills`, `pickedLine` and `onPickLine` (tapping an after-side line picks it); `pull-thread-editor.ts` draws the
+rails, the Explain pill widgets and the picked line, and the phone hairline fold style. Wide screens keep the overview
+band, toolbar and cards, apart from the shared rail look and Add to draft. The viewer still leaves unchanged stretches
+open while threads or drafts exist, so hairline folds show only without them.
+
 ### Live task references in prose (T204)
 
 Web `Markdown` and Android `RichMarkdown` apply the chat's task-mention linker to all rendered

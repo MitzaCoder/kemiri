@@ -12,16 +12,17 @@
  import { codeRootKey, fileFromUrl } from '#lib/code/file-location.js';
  import { codeTabShortcut, emptyCodeTabGroup, neighborCodeTab } from '#lib/code/code-tabs.js';
  import type { RememberedCodeTab } from '#lib/code/code-resume.js';
- let { changedPaths=new Set<string>(), root, unsaved=false, blocked=false, compact=false }: {changedPaths?:ReadonlySet<string>;root?:CodeRoot;unsaved?:boolean;blocked?:boolean;compact?:boolean}=$props();
+ let { changedPaths=new Set<string>(), root, unsaved=false, blocked=false, compact=false, listOpen=$bindable(false), count=$bindable(0), hideButton=false }: {changedPaths?:ReadonlySet<string>;root?:CodeRoot;unsaved?:boolean;blocked?:boolean;compact?:boolean;listOpen?:boolean;count?:number;hideButton?:boolean}=$props();
  const navigation=useCodeTabNavigation();
  const group=$derived(navigation?.group ?? emptyCodeTabGroup<RememberedCodeTab>());
+ $effect(()=>{count=group.tabs.length;});
  const onActivateTab=(id:string)=>navigation?.activate(id),onKeepTab=(id:string)=>navigation?.keep(id),onCloseTabs=(ids:string[])=>navigation?.close(ids),onMoveTab=(id:string,index:number)=>navigation?.move(id,index),onReopenTab=()=>navigation?.reopen();
  let bar=$state<HTMLElement>();
  let scroller=$state<HTMLDivElement>();
  let filterInput=$state<HTMLInputElement>();
  let listButton=$state<HTMLButtonElement>();
  let listRows=$state<HTMLDivElement>();
- let listOpen=$state(false), filter=$state(''), listSelection=$state(0);
+ let filter=$state(''), listSelection=$state(0);
  let menuTab=$state<string>();
  let draggedTab=$state<string>(), dropTab=$state<string>();
  const tabNames=$derived(group.tabs.map(tab=>{
@@ -87,7 +88,7 @@
 </script>
 <svelte:window onkeydowncapture={keys} onpointerdown={dismiss} />
 {#if compact}
- {#if navigation && (group.tabs.length>1 || group.closed?.length)}<button class="phone-count" aria-label={`Open files (${group.tabs.length})`} aria-haspopup="dialog" onclick={()=>listOpen=true}><span>{group.tabs.length}</span></button>{/if}
+ {#if navigation && (group.tabs.length>1 || group.closed?.length) && !hideButton}<button class="phone-count" aria-label={`Open files (${group.tabs.length})`} aria-haspopup="dialog" onclick={()=>listOpen=true}><span>{group.tabs.length}</span></button>{/if}
  <PhoneCodeSheet bind:open={listOpen} title="Open files">
   <div class="phone-list-actions"><span>{group.tabs.length} open</span><button onclick={()=>{listOpen=false;onCloseTabs(group.tabs.map(tab=>tab.id));}}>Close all</button></div>
   {#each recentRows as row (row.tab.id)}<div class="phone-tab" class:active={row.tab.id===group.activeTab}>

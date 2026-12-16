@@ -1309,7 +1309,7 @@
  </div>
  {#if alternateRail&&phoneDock.current&&codeTabs}<PhoneCodeSheet bind:open={codeTabs.railSheet} title={codeTabs.rail==='files'?'Browse files':'Browse changes'}>{@render otherRail()}</PhoneCodeSheet>{/if}
 		</div>
-		{#if !dockOpen && !reviewFooter}{@render dockButton()}{/if}
+		{#if !dockOpen && !reviewFooter && !(phoneDock.current && pullReviewOpen)}{@render dockButton()}{/if}
 		{#if dockOpen && !phoneDock.current}
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 			<div class="code-chat-resizer" role="separator" aria-label="Resize chat" aria-orientation="vertical" aria-valuemin={dockWidth(0, availableDockWidth)} aria-valuemax={dockWidth(Infinity, availableDockWidth)} aria-valuenow={chatDockWidth} tabindex="0"
@@ -1330,7 +1330,7 @@
     {/each}
    </nav>
    {#if privatePull && dockTab === 'chat'}
-    <div class="recipient-picker"><label>Recipient <select value={coordinatorSelected ? 'coordinator' : 'reader'} onchange={event => {coordinatorSelected = event.currentTarget.value === 'coordinator';}}><option value="reader">Private reader</option><option value="coordinator">{recipient} · Coordinator</option></select></label>
+    <div class="recipient-picker" role="group" aria-label="Who answers"><div class="reader-switch"><button aria-pressed={!coordinatorSelected} onclick={() => {coordinatorSelected = false;}}>Private reader</button><button aria-pressed={coordinatorSelected} onclick={() => {coordinatorSelected = true;}}>Coordinator · {recipient}</button></div>
      {#if coordinatorSelected}<p role="status">Sending to {recipient} shares the pull request's quoted code with {chatModel ? modelLabel(chatModel, backend.models) : 'its model'}.</p>{/if}
     </div>
    {/if}
@@ -1870,8 +1870,10 @@
  .dock-panel { min-height:0; flex:1; overflow:auto; display:flex; flex-direction:column; }
  .dock-panel.hidden { display:none; }
  .recipient-picker { flex:none; padding:8px 12px; border-bottom:1px solid var(--chat-border); font-size:12px; }
- .recipient-picker select { background:var(--chat-surface-2); border:1px solid var(--chat-border); padding:5px; border-radius:6px; max-width:100%; }
  .recipient-picker p { color:var(--chat-warning); margin-top:6px; }
+ .reader-switch { display:inline-flex; gap:2px; padding:3px; border-radius:999px; background:var(--chat-surface-2); max-width:100%; }
+ .reader-switch button { min-height:34px; padding:0 12px; border-radius:999px; font:600 12.5px var(--font-sans); color:var(--chat-fg-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; transition:background .2s,color .2s; }
+ .reader-switch button[aria-pressed=true] { background:var(--chat-bg); color:var(--chat-fg); }
  .code-chat-header { display: flex; align-items: center; gap: 4px; min-height: 44px; flex: none; border-bottom: 1px solid var(--chat-border); background: var(--chat-surface); }
 	.code-chat-handle { display: flex; flex: 1; align-items: center; gap: 8px; padding: 10px 12px; min-width: 0; font-size: 13px; font-weight: 600; touch-action: none; }
 	.code-chat-handle span { flex: 1; text-align: start; }

@@ -8,6 +8,7 @@
  import { useCodeChips,hiddenCodePath } from "#lib/code/code-chips.js";
  import type { CodeContextAnchor } from "@kemiri/protocol";
 	import { onMount, untrack } from 'svelte';
+	import { Text } from '@codemirror/state';
 	import { useCodeResume, initialResume, resumeScroll } from '#lib/code/code-resume-context.js';
 	import { goto } from '$app/navigation';
 	import { projectHref, threadHref } from '#lib/backends.js';
@@ -26,6 +27,12 @@
 	import PullReviewDetails from './PullReviewDetails.svelte';
 	import PullOverviewInline from './PullOverviewInline.svelte';
 	import PullReviewThreads from './PullReviewThreads.svelte';
+	import PullPhoneBar from './PullPhoneBar.svelte';
+	import PullPhoneDock from './PullPhoneDock.svelte';
+	import type { PullDockState } from './PullDraftPanel.svelte';
+	import { projectAdvancedHref } from '#lib/settings.js';
+	import { copyText } from '#lib/clipboard.js';
+	import { codeRangeChip } from '#lib/code/code-chips.js';
 	import CodeReviewTray from '../review/CodeReviewTray.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { HarnessClient } from '@kemiri/client';
@@ -93,6 +100,31 @@
 	const review = untrack(() => reviewSource ? new CodeReviewSession(reviewSource, backendId, projectId, client, source.kind === 'task' ? source.taskId : taskId, sourceThreadId) : undefined);
 	$effect(() => { if(!railOnly)review?.persist(); });
 	const wide = new MediaQuery('(min-width: 641px)');
+	/** The Quiet bar and dock design: a phone-width pull request review. Wide screens keep the overview band and toolbar. */
+	const phonePull = $derived(pull && !wide.current);
+	let dockState = $state.raw<PullDockState>();
+	let pickedLine = $state<number>();
+	let barHidden = $state(false);
+	let tabsOpen = $state(false);
+	let tabCount = $state(0);
+	let phoneSection = $state<HTMLElement>();
+	let focusFileFilter = $state(false);
+	// Scrolling down in the code tucks the bar and the notices away; scrolling up brings them back. The dock stays.
+	$effect(() => {
+		const section = phoneSection;
+		if (!section || !phonePull || matchMedia('(prefers-reduced-motion: reduce)').matches && false) return;
+		const last = new WeakMap<EventTarget, number>();
+		const onscroll = (event: Event) => {
+			const el = event.target;
+			if (!(el instanceof HTMLElement) || !el.matches('.cm-scroller, .plain-patch')) return;
+			const y = el.scrollTop, before = last.get(el) ?? y;
+			if (y > before + 4 && y > 44) barHidden = true; else if (y < before - 4 || y < 8) barHidden = false;
+			last.set(el, y);
+		};
+		section.addEventListener('scroll', onscroll, true);
+		return () => section.removeEventListener('scroll', onscroll, true);
+	});
+	$effect(() => { selected?.path; pullMode; untrack(() => { barHidden = false; pickedLine = undefined; }); });
 	let detailsOpen = $state(false);
 	let searchOpen = $state(false);
 	let fileQuery = $state(remembered?.query ?? '');
@@ -148,6 +180,14 @@
 	function rowViewed(row: ChangedFile): boolean { return pull ? !!pullReview?.viewed.some(mark => mark.path === row.path && mark.contentHash === row.contentHash) : viewed.has(prefix + row.path); }
 	const isViewed = $derived(selected ? rowViewed(selected) : false);
 	const display = $derived(file ? changeFileDisplay(file) : undefined);
+ const pullBarActions = $derived<CodeViewAction[]>([
+		{label:'About this pull request',disabled:!pullReview,run:()=>detailsOpen=true},
+		{label:'Since my review',pressed:pullMode==='since',disabled:pullMode!=='since'&&!pullReview?.reviewed,run:()=>choosePullMode(pullMode==='since'?'all':'since')},
+		...phoneActions.filter(action=>action.label==='Wrap lines'),
+		{label:'Refresh',disabled:pullBusy,run:refresh},
+		...(tabCount?[{label:`Open files · ${tabCount}`,run:()=>tabsOpen=true}]:[]),
+		{label:'Remember this version',disabled:pullBusy||!pullReview||!!pullReview.error||!!pullReadError,run:()=>void rememberPull()},
+	]);
  const headerActions = $derived<CodeViewAction[]>([
 		...(display?.kind === 'compare' ? phoneActions : []),
 		...(review ? [{label:'Review comments',run:()=>{review?.openTray();void recheckComments();}}] : []),
@@ -372,17 +412,23 @@
 
 {#if railOnly}<section class="rail-only-changes" aria-label="Browse changes"><header><strong>{heading}</strong><Button size="sm" variant="ghost" onclick={refresh}>Refresh</Button></header>{#if list}<ChangedFileTree groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={chooseFile} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)}/>{:else}<p class="empty-state">{workingError||taskError||commitError||pullReadError||'Reading changes…'}</p>{/if}</section>{:else}
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (keyboard shortcuts are scoped to code) -->
-<section aria-label="Changes" data-project-changes use:focusCodeView use:captureQuickOpen={quickOpen} onkeydown={event => { fileShortcut(event); if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); onclose(); } }} class="changes-dialog flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)">
+<section aria-label="Changes" data-project-changes bind:this={phoneSection} use:focusCodeView use:captureQuickOpen={quickOpen} onkeydown={event => { fileShortcut(event); if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); onclose(); } }} class="changes-dialog relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--chat-bg)" class:phone-pull={phonePull}>
 		{#if !wide.current}
 			<h2 class="sr-only">{heading} · Changes</h2>
+			{#if phonePull}
+				<PullPhoneBar title={selected?.path.split('/').at(-1) ?? 'Pull request'} position={pullReview ? `#${pullReview.number} · ${selected ? `${selectedIndex + 1} of ${files.length}` : `${files.length} files`}` : 'Pull request'} added={selected?.additions} removed={selected?.deletions} sinceReview={pullMode === 'since'}
+					hidden={barHidden && !chatDockOpen} filesEnabled={files.length > 0} onback={onclose} onfiles={() => { fileQuery = ''; searchOpen = true; }} onsearch={() => { fileQuery = ''; searchOpen = true; focusFileFilter = true; }}
+					actions={pullBarActions} bind:tabsOpen bind:tabCount bind:closeButton />
+			{:else}
 			<PhoneCodeHeader title={selected?.path.split('/').at(-1) ?? 'Changes'} subtitle={`${selected?.status ?? 'Changes'} · ${working ? phoneRootName : source.kind === 'task' ? source.taskId : pull ? 'Pull request' : 'Commit'} · ${selected ? parentFolder(selected.path) || 'Root' : ''}`} checkoutState={working ? 'dirty' : 'neutral'} ondetails={() => detailsOpen = true} {detailsOpen} onsearch={() => { fileQuery = ''; searchOpen = true; }} {onclose} closeLabel="Close changes" actions={headerActions} bind:closeButton />
-			<PhoneCodeSheet bind:open={detailsOpen} title="Change details">
+			{/if}
+			<PhoneCodeSheet bind:open={detailsOpen} title={phonePull ? 'About this pull request' : 'Change details'}>
 				<p class="font-semibold">{phoneHeading}</p>{#if pullReview}<PullReviewDetails {client} {projectId} review={pullReview}/>{/if}{#if list}<p>{counts.files} files · {@render delta(counts.additions, counts.deletions)}</p>{/if}
 				{#if selected}<p class="font-mono text-xs">{selected.previousPath ? `${selected.previousPath} → ` : ''}{selected.path}</p><p>{selected.status} · {@render delta(selected.additions,selected.deletions)}</p>{/if}
 				{#if source.kind === 'task' && taskList?.commits.length && picker}<label>Commit to review<select class="commit-picker w-full" value={picker.commit?.hash ?? ''} onchange={selectCommit}>{#if picker.allowAll}<option value="">All commits</option>{/if}{#each taskList.commits as commit (commit.hash)}<option value={commit.hash}>{commit.hash.slice(0,8)} · {commit.subject || 'Untitled commit'}</option>{/each}</select></label>{:else if source.kind === 'commit'}<code>{source.hash}</code>{/if}
 				{#if working}<Button variant="outline" disabled={refreshing} onclick={refresh}>Refresh</Button>{/if}
 			</PhoneCodeSheet>
-			<PhoneCodeSheet bind:open={searchOpen} title="Go to file"><ChangedFileTree restoreSelection={!!remembered} groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={path=>{chooseFile(path);searchOpen=false;}} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)}/></PhoneCodeSheet>
+			<PhoneCodeSheet bind:open={searchOpen} title={phonePull ? 'Files' : 'Go to file'} onfocus={phonePull && focusFileFilter ? () => { focusFileFilter = false; document.querySelector<HTMLInputElement>('[role="dialog"] input[aria-label="Filter changed files"]')?.focus(); } : undefined}>{#if phonePull}<div class="pull-mode" role="group" aria-label="Which changes" data-pull-files><button aria-pressed={pullMode === 'all'} onclick={() => choosePullMode('all')}>All changes</button><button aria-pressed={pullMode === 'since'} disabled={!pullReview?.reviewed} onclick={() => choosePullMode('since')}>Since my review</button></div>{/if}<ChangedFileTree restoreSelection={!!remembered} groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={path=>{chooseFile(path);searchOpen=false;}} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)}/></PhoneCodeSheet>
 		{:else}<header class="changes-header" class:working-header={working}>
 			<Button bind:ref={closeButton} size="icon" variant="ghost" aria-label="Close changes" title="Close changes (Escape)" onclick={onclose}><XIcon /></Button>
 			<div class="changes-title">
@@ -417,7 +463,9 @@
 			</div>
 		</header>{/if}
 		{#if pull}
+			<div class="pull-top" class:phone={phonePull} class:collapsed={barHidden && !chatDockOpen}><div class="pull-top-inner">{#if phonePull}<div class="bar-space"></div>{/if}
 			{#if wide.current && pullReview}<PullOverviewInline {client} {projectId} review={pullReview}/>{/if}
+			{#if !phonePull}
 			<div class="flex flex-wrap items-center gap-1 border-b border-(--chat-border) px-2 py-1">
 				<Button size="sm" variant={pullMode==='all' ? "secondary" : "ghost"} aria-pressed={pullMode==='all'} onclick={()=>choosePullMode('all')}>All changes</Button>
 				<Button size="sm" variant={pullMode==='since' ? "secondary" : "ghost"} disabled={!pullReview?.reviewed} aria-pressed={pullMode==='since'} onclick={()=>choosePullMode('since')}>Since my review</Button>
@@ -425,12 +473,14 @@
  {#if agentRead?.helpSupported}<Button size="sm" variant="outline" aria-pressed={helpOpen} onclick={()=>{helpOpen=true;dock?.open('chat');}}>Ask about pull request</Button>{/if}
 				<Button size="sm" variant="outline" disabled={pullBusy||!pullReview||!!pullReview.error||!!pullReadError} onclick={()=>void rememberPull()}>Remember version</Button>
 			</div>
-			{#if pullSubmit && pullReview && source.kind==='pull'}<PullDraftPanel {client} {projectId} {source} review={pullReview} {backendName} path={selected?.path} file={pullFile} mode={pullMode} {requestedAnchor} {requestedThread} bind:open={draftOpen} bind:draftItems={pullDraftItems} onposted={refresh}/>{/if}
-			{#if agentRead && pullReview}<PullAgentReadCard response={agentRead} busy={agentBusy} canStart={!pullReview.error && ['OPEN','DRAFT'].includes(pullReview.state)} onstart={()=>void changeAgentNote('start')} onfile={path=>{pullMode='all';chooseFile(path);}}/>{/if}
+			{/if}
+			{#if pullSubmit && pullReview && source.kind==='pull'}<PullDraftPanel {client} {projectId} {source} review={pullReview} {backendName} path={selected?.path} file={pullFile} mode={pullMode} {requestedAnchor} {requestedThread} bind:open={draftOpen} bind:draftItems={pullDraftItems} onposted={refresh} phone={phonePull} bind:dockState onsettings={()=>void goto(projectAdvancedHref(backendId,projectId,'tickets'))}/>{/if}
+			{#if agentRead && pullReview}<PullAgentReadCard response={agentRead} busy={agentBusy} canStart={!pullReview.error && ['OPEN','DRAFT'].includes(pullReview.state)} onstart={()=>void changeAgentNote('start')} onfile={path=>{pullMode='all';chooseFile(path);}} phone={phonePull} path={selected?.path} fileCount={files.length} onopen={()=>dock?.open('chat')}/>{/if}
 			{#if pullError}<p class="change-notice" role="alert">{pullError}</p>{/if}
 			{#if pullReview && (pullReadError || pullReview.error)}<div class="empty-state" role="alert"><p>{pullReadError ? `${pullReadError} Showing the last read version.` : pullReview.error}</p><Button size="sm" variant="outline" disabled={pullBusy} onclick={refresh}>Retry</Button></div>{/if}
 			{#if pullReview && pullReadSlow}<p class="change-notice" role="status">Still fetching pull request changes…</p>{/if}
 			{#if pullReview?.reviewed}<p class="change-notice">Private review remembered {exactTime(pullReview.reviewed.at)}. Nothing is posted to GitHub.</p>{/if}
+			</div></div>
 		{/if}
 		<p class="sr-only">Read-only changes in this project. Alt plus left or right bracket changes file. Alt plus Up or Down moves between changes in the diff.</p>
 		{#if picker?.reason}<p class="change-notice" role="status">{picker.reason}</p>{/if}
@@ -457,7 +507,7 @@
 				{/if}
 				<section class="file-review" aria-label="Selected file changes" bind:clientWidth={diffWidth}>
      {#if wide.current&&tabs}<CodeTabs blocked={detailsOpen||searchOpen||draftOpen||!!review?.editor}/>{/if}
-					{#if !wide.current}<div class="phone-file-row">
+					{#if phonePull}{:else if !wide.current}<div class="phone-file-row">
 						<Button size="icon" variant="ghost" disabled={selectedIndex <= 0} aria-label="Previous file" title="Previous file (Alt+[)" aria-keyshortcuts="Alt+[" onclick={() => moveFile(-1)}><ChevronLeftIcon /></Button>
 						<span>File {selectedIndex + 1} of {files.length} · {@render delta(selected.additions,selected.deletions)}</span><label class="viewed-option"><input type="checkbox" checked={isViewed} onchange={event => toggleViewed(selected!,event.currentTarget.checked)}/>Viewed</label>
 						<Button size="icon" variant="ghost" disabled={selectedIndex >= files.length - 1} aria-label="Next file" title="Next file (Alt+])" aria-keyshortcuts="Alt+]" onclick={() => moveFile(1)}><ChevronRightIcon /></Button>
@@ -499,7 +549,7 @@
 							{#await loadCodeComparison()}
 								<p class="empty-state" role="status">Opening diff…</p>
 							{:then { default: CodeComparison }}
-								<CodeComparison {chipSource} sensitive={revealedPath===selected.path} onExplain={agentRead?.helpSupported&&pullMode==='all'&&!pullFile?.sensitive&&revealedPath!==selected.path&&!hiddenCodePath(selected.path)?question=>{explain={question};helpOpen=true;}:undefined} pullAgentNotes={inlineAgentNotes} onAgentNote={(id,action)=>void changeAgentNote(action,id)} pullDrafts={pullSubmit&&pullMode==='all'?pullDraftItems.filter(item=>item.kind==='line'&&item.anchor.path===selected?.path):undefined} onPullAnchor={pullSubmit && pullMode==='all' ? anchor=>{requestedAnchor=anchor;draftOpen=true;} : undefined} onPullReply={pullSubmit ? thread=>{requestedThread={id:thread};draftOpen=true;} : undefined} pullThreads={pullFile?.threads} phoneHeader bind:phoneActions path={selected.path} {layout} {lineReview} beforeLabel="Before" afterLabel="After" before={{ content: display.before, truncated: false }} after={{ content: display.after, truncated: false }} />
+								<CodeComparison {chipSource} sensitive={revealedPath===selected.path} onExplain={agentRead?.helpSupported&&pullMode==='all'&&!pullFile?.sensitive&&revealedPath!==selected.path&&!hiddenCodePath(selected.path)?question=>{explain={question};helpOpen=true;}:undefined} pullAgentNotes={inlineAgentNotes} onAgentNote={(id,action)=>void changeAgentNote(action,id)} pullDrafts={pullSubmit&&pullMode==='all'?pullDraftItems.filter(item=>item.kind==='line'&&item.anchor.path===selected?.path):undefined} onPullAnchor={pullSubmit && pullMode==='all' && !phonePull ? anchor=>{requestedAnchor=anchor;draftOpen=true;} : undefined} explainPills={phonePull&&!!agentRead?.helpSupported&&pullMode==='all'} {pickedLine} onPickLine={phonePull?line=>pickedLine=pickedLine===line?undefined:line:undefined} onPullReply={pullSubmit ? thread=>{requestedThread={id:thread};draftOpen=true;} : undefined} pullThreads={pullFile?.threads} phoneHeader bind:phoneActions path={selected.path} {layout} {lineReview} beforeLabel="Before" afterLabel="After" before={{ content: display.before, truncated: false }} after={{ content: display.after, truncated: false }} />
 							{:catch}
 								<p class="empty-state" role="alert">Could not load the diff viewer. Reload the app to try again.</p>
 							{/await}
@@ -507,12 +557,20 @@
 					{/if}
 				{#if pullFile}<PullReviewThreads threads={pullFile.threads.filter(row=>row.line===null || display?.kind!=="compare")} title="Earlier threads"/>{/if}
 				</section>
-				{#if agentRead?.helpSupported&&pullReview&&source.kind==='pull'}<PullReviewHelp {client} {projectId} {source} review={pullReview} notes={agentRead} canDraft={pullSubmit} wide={wide.current} bind:open={helpOpen} {explain} onrefresh={next=>{pullReview=next;}}/>{/if}
+				{#if agentRead?.helpSupported&&pullReview&&source.kind==='pull'}<PullReviewHelp {client} {projectId} {source} review={pullReview} notes={agentRead} canDraft={pullSubmit} wide={wide.current} bind:open={helpOpen} {explain} onrefresh={next=>{pullReview=next;}} onfile={path=>{pullMode='all';chooseFile(path);}} onstart={()=>void changeAgentNote('start')} {agentBusy}/>{/if}
 				{#if review}<CodeReviewTray inCodeDock compactPhone session={review} onrecheck={recheckComments} ondraft={() => void draftInChat()} inlineEditor={!!lineReview && !!review.editor && sameReviewSource(lineReview.source, review.editor.source) && lineReview.path === review.editor.anchor.path} />{/if}
 			</div>
 		{/if}
-		{#if agentRead?.helpSupported&&pullReview&&source.kind==='pull'&&!files.length}<div class="review-body"><PullReviewHelp {client} {projectId} {source} review={pullReview} notes={agentRead} canDraft={pullSubmit} wide={wide.current} bind:open={helpOpen} {explain} onrefresh={next=>{pullReview=next;}}/></div>{/if}
+		{#if agentRead?.helpSupported&&pullReview&&source.kind==='pull'&&!files.length}<div class="review-body"><PullReviewHelp {client} {projectId} {source} review={pullReview} notes={agentRead} canDraft={pullSubmit} wide={wide.current} bind:open={helpOpen} {explain} onrefresh={next=>{pullReview=next;}} onfile={path=>{pullMode='all';chooseFile(path);}} onstart={()=>void changeAgentNote('start')} {agentBusy}/></div>{/if}
 		{#if review && (!files.length || !selected)}<CodeReviewTray inCodeDock compactPhone session={review} onrecheck={recheckComments} ondraft={() => void draftInChat()} />{/if}
+		{#if phonePull && pullReview && selected && !chatDockOpen}
+			<PullPhoneDock index={selectedIndex} total={files.length} viewed={isViewed} viewedDisabled={pullBusy} onprev={() => moveFile(-1)} onnext={() => moveFile(1)} onviewed={checked => toggleViewed(selected!, checked)}
+				onask={() => dock?.open('chat')} review={dockState} onreview={() => dockState?.openReview()} onundo={() => dockState?.undo()}
+				line={pickedLine && display?.kind === 'compare' ? { number: pickedLine, canComment: !!pullSubmit && pullMode === 'all' && !!dockState?.canComment, canAsk: !!chipSource && !!chips?.enabled() } : undefined}
+				oncomment={() => { const text = pullFile?.after?.text.split(/\r\n|\r|\n/)[(pickedLine ?? 1) - 1] ?? ''; if (pickedLine && selected) dockState?.openComment({ path: selected.path, side: 'after', startLine: pickedLine, endLine: pickedLine, quote: text }); pickedLine = undefined; }}
+				onaskline={() => { if (!pickedLine || !selected || !chipSource || !pullFile?.after) return; if (hiddenCodePath(selected.path) && !window.confirm('Attach selected lines from this hidden file to the chat?')) return; chips?.ask([codeRangeChip(Text.of(pullFile.after.text.split(/\r\n?|\n/)), selected.path, chipSource, 'after', pickedLine, pickedLine, pullFile.after.hash)]); pickedLine = undefined; }}
+				oncopy={() => { if (pickedLine && selected) void copyText(`${selected.path}:${pickedLine}-${pickedLine}`); pickedLine = undefined; }} onclearline={() => pickedLine = undefined} />
+		{/if}
 	</section>{/if}
 
 <style>
@@ -545,7 +603,19 @@
 	.change-notice { margin: 0; padding: 7px 12px; border-bottom: 1px solid var(--chat-border); background: var(--chat-surface-2); color: var(--chat-fg-muted); font-size: 12px; }
 	.plain-patch { overflow: auto; margin: 0; padding: 14px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 	.plain-sides { overflow: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.pull-top, .pull-top-inner { display: contents; }
+	.pull-top.phone { display: grid; grid-template-rows: 1fr; flex: none; transition: grid-template-rows .34s cubic-bezier(.2,.8,.2,1); }
+	.pull-top.phone.collapsed { grid-template-rows: 0fr; }
+	.pull-top.phone > .pull-top-inner { display: block; min-height: 0; overflow: hidden; }
+	.bar-space { height: calc(48px + env(safe-area-inset-top)); }
+	@media (prefers-reduced-motion: reduce) { .pull-top.phone { transition-duration: .01ms; } }
+	.pull-mode { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--chat-surface-2); }
+	.pull-mode button { flex: 1; min-height: 40px; border-radius: 999px; font: 600 12.5px var(--font-sans); color: var(--chat-fg-muted); transition: background .2s, color .2s; }
+	.pull-mode button[aria-pressed='true'] { background: var(--chat-bg); color: var(--chat-fg); }
+	.pull-mode button:disabled { opacity: .4; }
 	@media (max-width: 640px) {
+		.phone-pull .review-body { padding-bottom: 0; }
+		.phone-pull :global(.cm-scroller) { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
 		.working-header { display:grid; grid-template-columns:auto minmax(0,1fr) auto; column-gap:8px; }
 		.working-header > :global(button) { grid-area:1 / 1; }
 		.working-header .changes-title, .working-header .changes-title > div { display:contents; }
