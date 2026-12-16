@@ -1,6 +1,6 @@
 /**
  * Background threads in the app's words: which calls and inputs are about a thread, how a thread reads, the Background
- * tab's order, the pinned questions, the board's owner chip, and the transcript's thread items.
+ * tab's order, job questions, the board's owner chip, and the transcript's thread items.
  */
 import { describe, expect, test } from "bun:test";
 import { backgroundJobCounts, type BoardQuestion, type EntryRecord, type ThreadSummary } from "@kemiri/protocol";
@@ -11,7 +11,6 @@ import {
  partitionFinishedJobs,
 	isThreadTool,
 	ownedTasksText,
-	questionPin,
 	questionAskedBy,
 	runningWorkersText,
 	sortThreads,
@@ -153,17 +152,6 @@ describe("threads on the board", () => {
 		expect(questionAskedBy({ threadId: "jira-run" }, threads)).toBe("Jira run");
 		expect(questionAskedBy({ threadId: "main" }, threads)).toBe("Main chat");
 		expect(questionAskedBy({}, threads)).toBe("Main chat");
-	});
-
-	test("pins one question to answer and lists the others, every asker first", () => {
-		const q = (id: string, threadId?: string) => ({ id, ...(threadId === undefined ? {} : { threadId }) }) as BoardQuestion;
-		const open = [q("Q1", "main"), q("Q2", "main"), q("Q3", "jira-run"), q("Q4", "docs")];
-		expect(questionPin(open, undefined)).toEqual({ current: open[0], others: [open[2], open[3]], more: 1 });
-		expect(questionPin(open, "Q3")).toEqual({ current: open[2], others: [open[0], open[3]], more: 1 });
-		// A question answered elsewhere drops out; the pin falls back to the oldest.
-		expect(questionPin(open, "Q9").current?.id).toBe("Q1");
-		expect(questionPin([q("Q1"), q("Q2")], undefined)).toEqual({ current: q("Q1"), others: [q("Q2")], more: 0 });
-		expect(questionPin([], undefined)).toEqual({ current: undefined, others: [], more: 0 });
 	});
 
 	test("reads claim, release and hand-over calls", () => {

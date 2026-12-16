@@ -6,7 +6,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 /**
- * Mirrors the web's `test/board.test.ts` (the task editor, blockers), `test/threads.test.ts` (the question pin) and
+ * Mirrors the web's `test/board.test.ts` (the task editor, blockers), `test/threads.test.ts` (thread labels) and
  * `test/relative-time.test.ts` for the Kotlin ports in features/tasks (TaskEditorDraft, TaskFacts).
  */
 class TaskSheetRulesTest {
@@ -78,17 +78,6 @@ class TaskSheetRulesTest {
         val blockers = blockersOf(tasks[2], tasks)
         assertEquals(listOf("T1" to true, "T2" to false, "T9" to true), blockers.map { it.id to it.settled })
         assertEquals("unknown", blockers[2].status)
-    }
-
-    @Test fun pinsOneQuestionAndGivesEveryOtherAskerATurn() {
-        fun q(id: String, threadId: String? = null) = question(id, null).copy(threadId = threadId)
-        val open = listOf(q("Q1", "main"), q("Q2", "main"), q("Q3", "jira-run"), q("Q4", "docs"))
-        assertEquals(QuestionPin(open[0], listOf(open[2], open[3]), 1), questionPin(open, null))
-        assertEquals(QuestionPin(open[2], listOf(open[0], open[3]), 1), questionPin(open, "Q3"))
-        // A question answered elsewhere drops out; the pin falls back to the oldest.
-        assertEquals("Q1", questionPin(open, "Q9").current?.id)
-        assertEquals(QuestionPin(q("Q1"), listOf(q("Q2")), 0), questionPin(listOf(q("Q1"), q("Q2")), null))
-        assertEquals(QuestionPin(null, emptyList(), 0), questionPin(emptyList(), null))
     }
 
     @Test fun keepsMainsQuestionsApartFromABackgroundThreads() {

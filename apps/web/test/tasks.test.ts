@@ -10,7 +10,6 @@ import {
 	diffLines,
 	firstLine,
 	foldUnchanged,
-	itemsWaitingLabel,
 	looseWaiting,
 	refLabel,
 	refUrl,
@@ -113,14 +112,6 @@ describe("words", () => {
 	test("says a status plainly", () => {
 		expect(taskStatusWords("review")).toBe("Ready for review");
 		expect(taskStatusWords("in_progress")).toBe("Working");
-	});
-
-	test("counts what waits for the user", () => {
-		expect(itemsWaitingLabel([question("Q1", null)])).toBe("1 question waiting for you");
-		expect(itemsWaitingLabel([{ kind: "warning" }])).toBe("1 warning waiting for you");
-		expect(itemsWaitingLabel([question("Q1", null), { kind: "warning" }, { kind: "warning" }])).toBe(
-			"1 question and 2 warnings waiting for you",
-		);
 	});
 
 	test("names who wrote", () => {

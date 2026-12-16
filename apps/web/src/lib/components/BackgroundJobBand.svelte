@@ -3,7 +3,7 @@
 	import ThreadStopButton from './ThreadStopButton.svelte';
 	import BoardQuestionCard from './BoardQuestionCard.svelte';
 	import { backgroundJobBandText } from '#lib/background-job-page.js';
-	import { inThread, questionPin } from '#lib/threads.js';
+	import { inThread } from '#lib/threads.js';
 	import { openQuestions } from '#lib/board.js';
 	import type { ThreadSummary } from '@kemiri/protocol';
 	import type { ProjectThreads } from '#lib/threads.svelte.js';
@@ -15,9 +15,9 @@
 	const text = $derived(backgroundJobBandText(thread, now, scheduleName, parentTitle));
 	const waiting = $derived(board?.board ? openQuestions(board.board).filter(question => inThread(question, thread.id)) : []);
 	let chosen = $state<string | undefined>(undefined);
-	const pin = $derived(questionPin(waiting, chosen));
+	const current = $derived(waiting.find(question => question.id === chosen) ?? waiting[0]);
 	function nextQuestion() {
-		const index = waiting.findIndex(question => question.id === pin.current?.id);
+		const index = waiting.findIndex(question => question.id === current?.id);
 		chosen = waiting[(index + 1) % waiting.length]?.id;
 	}
 </script>
@@ -32,14 +32,14 @@
 			{#if text.canStop}<ThreadStopButton {thread} {threads} class="min-h-11 px-2 text-xs" />{/if}
 		</div>
 	</div>
-	{#if pin.current && board}
+	{#if current && board}
 		<div class="pb-2" data-job-question>
 			<div class="flex items-center gap-2 text-xs text-(--chat-fg-muted)">
-				<p class="py-1 font-medium text-(--chat-warning)">{pin.current.waitingOn === 'agent' ? 'Waiting for the agent' : 'It is waiting for your answer'}</p>
+				<p class="py-1 font-medium text-(--chat-warning)">{current.waitingOn === 'agent' ? 'Waiting for the agent' : 'It is waiting for your answer'}</p>
 				{#if waiting.length > 1}<button type="button" class="ml-auto min-h-11 px-2 text-(--accent-2)" onclick={nextQuestion} aria-label="Show another waiting question">+{waiting.length - 1} more</button>{/if}
 			</div>
-			{#key pin.current.id}
-				<BoardQuestionCard {board} question={pin.current} compact strip taskFieldsEnabled={board?.taskFieldsEnabled} onanswer={(question, answer) => board!.answer(question.id, question.revision, answer)}
+			{#key current.id}
+				<BoardQuestionCard {board} question={current} compact strip taskFieldsEnabled={board?.taskFieldsEnabled} onanswer={(question, answer) => board!.answer(question.id, question.revision, answer)}
 					onclarify={board.clarifyEnabled ? (entry, text) => board!.clarify(entry.id, entry.revision, text) : undefined} />
 			{/key}
 		</div>

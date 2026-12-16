@@ -26,7 +26,7 @@
 
 	/**
 	 * One question the coordinator asked: its text, suggested answers, and a free-text answer. Used in the
-	 * Tasks tab, the task sheet and pinned above the composer. An answer is sent on the revision the question was read
+	 * Tasks tab, the task sheet and the job band. An answer is sent on the revision the question was read
 	 * at; when the question moved on meanwhile the card says so and keeps what was typed. A warning looks different and
 	 * has no options: the user acknowledges it, with a note if they like.
 	 */

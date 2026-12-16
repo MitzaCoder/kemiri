@@ -8,14 +8,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatControlsTest {
-    private fun question(id: String, thread: String?, status: String = "open") = BoardQuestion(id = id, revision = 1, text = "Question", options = emptyList(), taskId = null, threadId = thread, status = status, answer = null, askedAt = "now", answeredAt = null)
-    @Test fun mainPinsEveryOpenThreadAndBackgroundOnlyItsOwn() {
-        val questions = listOf(question("legacy",null),question("main","main"),question("a","background-a"),question("b","background-b"),question("answered","background-a","answered"),question("withdrawn",null,"withdrawn"))
-        assertEquals(listOf("legacy","main","a","b"),pinnedQuestions(questions,null).map { it.id })
-        assertEquals(pinnedQuestions(questions,null),pinnedQuestions(questions,"main"))
-        assertEquals(listOf("a"),pinnedQuestions(questions,"background-a").map { it.id })
-        assertTrue(pinnedQuestions(questions,"missing").isEmpty())
-    }
     @Test fun workerDefaultsCannotBeEditedBeforeSnapshotOrWhileSaving() {
         assertFalse(workerDefaultsEditable(loaded = false,ready = true,saving = false))
         assertFalse(workerDefaultsEditable(loaded = true,ready = false,saving = false))

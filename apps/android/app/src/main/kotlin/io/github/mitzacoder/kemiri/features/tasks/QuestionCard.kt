@@ -35,7 +35,7 @@ import kotlinx.coroutines.launch
 
 /**
  * One question the coordinator asked (web `BoardQuestionCard.svelte`): its text, suggested answers that
- * send at once, and a free-text answer. Used in the Tasks list, the task sheet and pinned above the composer. An answer
+ * send at once, and a free-text answer. Used in the Tasks list, the task sheet and the job band. An answer
  * goes on the revision the board holds now; when the question moved on meanwhile the card says so and keeps what was
  * typed. A warning looks apart and has no options: the user acknowledges it, with a note if they like.
  *

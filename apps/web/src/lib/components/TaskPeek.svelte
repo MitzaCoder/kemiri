@@ -43,7 +43,7 @@
 		freshnessEnabled?: boolean;
 		layout?: 'card' | 'sheet';
 		taskHref?: (taskId: string) => string;
-		/** Same adapter as the question pin: (q, text) => board.answer(q.id, q.revision, text). */
+		/** Answer a question: (q, text) => board.answer(q.id, q.revision, text). */
 		onAnswer?: (question: BoardQuestion, answer: string) => Promise<AnswerOutcome>;
 		onWorker: (workerId: string) => void;
 		onOpenTask: (taskId: string) => void;

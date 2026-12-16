@@ -1,6 +1,6 @@
 /**
  * Background threads in the app's words: which tool calls and transcript inputs are about a thread, how a thread's
- * status and current work read, the Jobs tab's order, and the labels the board, the pinned questions and the
+ * status and current work read, the Jobs tab's order, and the labels the board, job questions and the
  * schedules put on a thread. Pure functions, so the components only draw them.
  *
  * The user talks to main and never has to know which thread they are in, so everything here names a thread by its
@@ -270,33 +270,6 @@ export type ThreadCards = {
 	/** A thread's artifacts under its finished card: those saved by the finish (epoch ms), when it is known. */
 	artifacts?: Snippet<[threadId: string, finishedAt: number | undefined]>;
 };
-
-/**
- * What the question pin above the composer shows: one question open to answer (the chosen one, else the oldest), and
- * the others waiting as one-line rows the user taps to switch to, so the pin stays small on a phone. The rows give
- * every other asker a turn before a second question from the same one; the rest is counted for the Board.
- */
-export function questionPin<T extends Pick<BoardQuestion, "id" | "threadId">>(
-	open: readonly T[],
-	chosenId: string | undefined,
-	rows = 2,
-): { current: T | undefined; others: T[]; more: number } {
-	const current = open.find((question) => question.id === chosenId) ?? open[0];
-	const rest = open.filter((question) => question !== current);
-	const asker = (question: T): string => (isMainThread(question.threadId) ? MAIN_THREAD_ID : (question.threadId as string));
-	const seen = new Set(current === undefined ? [] : [asker(current)]);
-	const first: T[] = [];
-	const later: T[] = [];
-	for (const question of rest) {
-		if (seen.has(asker(question))) later.push(question);
-		else {
-			seen.add(asker(question));
-			first.push(question);
-		}
-	}
-	const others = [...first, ...later].slice(0, rows);
-	return { current, others: rest.filter((question) => others.includes(question)), more: rest.length - others.length };
-}
 
 /** A task another thread handed to this one: the `[board]` note's body, `Thread "<from>" handed T1 "<title>" (rN) to you. …`. */
 export type Handoff = { from: string; taskId: string; title: string };

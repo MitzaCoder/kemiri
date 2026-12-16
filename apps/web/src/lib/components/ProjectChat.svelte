@@ -55,7 +55,6 @@
 	import ArtifactStrip from '#lib/components/artifacts/ArtifactStrip.svelte';
 	import ConversationSwitcher from './ConversationSwitcher.svelte';
 	import BackgroundJobBand from './BackgroundJobBand.svelte';
-	import BoardQuestionPin from '#lib/components/BoardQuestionPin.svelte';
 	import TaskCloseDialog from '#lib/components/TaskCloseDialog.svelte';
 	import TaskSheet from '#lib/components/TaskSheet.svelte';
 	import RefCardHost from '#lib/components/RefCardHost.svelte';
@@ -259,7 +258,6 @@
 	let sidebarToggle = $state<HTMLElement | null>(null);
 	let panelTabs = $state<ReturnType<typeof ProjectPanelTabs>>();
 	let sidebarExpanded = $state(false);
-	let questionPin: ReturnType<typeof BoardQuestionPin> | undefined = $state();
 	const supportsAnswers = $derived(answersSupported(backend.features));
 	const answerId = $derived(shown && supportsAnswers ? answerFromUrl(page.url) : undefined);
 	const answerReplies = $derived(answers && supportsAnswers ? answersByReply(answers.answers, threadId ?? 'main') : undefined);
@@ -270,8 +268,6 @@
 			sidebarOpen = true;
 		}
 	});
-	const linkedQuestion = $derived(shown ? page.url.searchParams.get('question') ?? undefined : undefined);
-	$effect(() => { if (linkedQuestion) sidebarOpen = false; });
 	rememberConversationView(() => ({ open: sidebarOpen, tab: sidebarTab, expanded: sidebarExpanded, tasksMode: tasksView.mode, taskFocus: taskFilter.focus }), saved => {
 		sidebarOpen = saved.open; sidebarTab = saved.tab; sidebarExpanded = saved.expanded;
 		if (saved.tasksMode) tasksView.set(saved.tasksMode);
@@ -292,7 +288,6 @@
 	/** Keys and PR numbers link through the project's settings; the board's refs show the state the backend reads. */
 	const refStatus = $derived(projectReads.refStatus);
 	provideRefLinks(() => ({ links: project?.links, status: (ref) => refStatus?.status(ref) }));
-	const hasOpenQuestions = $derived(board?.board?.questions.some(question => question.status === 'open' && !question.postponed) ?? false);
 	const showProjectMuteMenu = $derived(project !== undefined && (backend.supports('notifications') || backend.supports('in-app-alerts')));
 	/** A worker a schedule started says which schedule; the names come from the project's schedule list. */
 	/** Info needs the `context` feature, Workers the `workers` one, Memory the `memory` one. */
@@ -334,7 +329,6 @@
 	let hiddenCoordinators = $state<Set<string>>(new Set());
 	const scopeKey = $derived(coordinatorStorageKey(backend.id, projectId, `scope:${threadId ?? 'main'}`));
 	const otherAttention = $derived(roster.filter(row => row.id !== coordinatorId).reduce((sum, row) => sum + coordinatorBadges(row).needsYou, 0));
-	const questionCounts = $derived(roster.filter(row => row.id !== coordinatorId).map(row => ({ row, count: scopedQuestions((board?.board?.questions ?? []).filter(q => q.status === 'open' && !q.postponed), threadList, row.id).length })).filter(row => row.count));
 	const landingTurn = $derived(landingTurnPresentation(backend.supports('landing-turn') ? threads?.landingTurn : undefined, roster));
 	provideLandingTurn(() => ({ turn: landingTurn, threads: threadList }));
 	provideCoordinatorTaskView(() => supportsAssignment && roster.length ? { roster: [...roster, ...(threads?.archived ?? []).filter(row => row.kind === 'coordinator')], threads: threadList, coordinatorId: taskScope === 'coordinator' ? coordinatorId : undefined, hidden: hiddenCoordinators } : undefined);
@@ -385,13 +379,28 @@
 		query.set('question', id);
 		return `${page.url.pathname}?${query}`;
 	}
+	function openAllTaskItems() {
+		taskScope = 'all';
+		hiddenCoordinators = new Set();
+		peerPanel = false;
+		openBoard();
+	}
+	function openQuestion(id: string) {
+		const taskId = board?.board?.questions.find(question => question.id === id)?.taskId;
+		if (taskId && supportsTasks && board?.task(taskId)) {
+			void goto(`${answerTaskHref(taskId)}#task-question-${encodeURIComponent(id)}`, { reset: false, replace: true });
+		} else {
+			if (tasksView.mode !== 'list') tasksView.set('list');
+			openAllTaskItems();
+		}
+	}
 	$effect(() => {
-		if (shown && page.url.hash === '#later') untrack(() => {
+		if (!shown) return;
+		const id = page.url.searchParams.get('question');
+		if (id && board?.loaded) untrack(() => openQuestion(id));
+		else if (page.url.hash === '#later') untrack(() => {
 			if (tasksView.mode === 'overview') tasksView.set('list');
-			taskScope = 'all';
-			hiddenCoordinators = new Set();
-			peerPanel = false;
-			openBoard();
+			openAllTaskItems();
 		});
 	});
 	function seen(id: string): string | null {
@@ -1422,7 +1431,7 @@
 
 				<div class="{CHAT_COLUMN_CLASS} shrink-0 px-2 pb-[max(env(safe-area-inset-bottom),0.5rem)] sm:px-4 sm:pb-4" bind:clientHeight={composerHeight} class:hidden={inCode && (dockTab !== 'chat' || readerSelected)}>
 					<div class="chat-composer-banners mb-2 flex flex-col gap-2">
-						<UsagePauseBanner {backend} onreopenquestion={(id) => { sidebarOpen = false; questionPin?.openQuestion(id); }} />
+						<UsagePauseBanner {backend} onreopenquestion={openQuestion} />
 						{#if backend.supports('server-status')}
 							<DeployBanner
 								status={backend.status}
@@ -1485,24 +1494,6 @@
 						{/if}
 						{#if sendError}
 							<Banner tone="error">{sendError}</Banner>
-						{/if}
-						{#if (!isThread || coordinatorChat) && board !== undefined && hasOpenQuestions && !(sidebarOpen && sidebarTab === 'board')}
-							<BoardQuestionPin
-								bind:this={questionPin}
-								{board}
-								questionId={linkedQuestion}
-								threads={threadList}
-								{threadId}
-								coordinatorId={coordinatorChat ? coordinatorId : undefined}
-								tasksView={supportsTasks}
-								taskHref={supportsTasks ? taskLink : undefined}
-								onopenboard={openBoard}
-							/>
-						{/if}
-						{#if coordinatorChat && questionCounts.length}
-							<div class="flex flex-wrap gap-x-3 px-2 pt-1 text-xs text-(--chat-fg-muted)">
-								{#each questionCounts as { row, count } (row.id)}<a class="hover:underline" href={coordinatorHref(backend.id, projectId, row.id)}>{count} more {count === 1 ? 'question' : 'questions'} in {row.title} →</a>{/each}
-							</div>
 						{/if}
 					</div>
 

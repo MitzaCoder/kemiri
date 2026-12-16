@@ -141,18 +141,6 @@ export function shortWriterLabel(writer: BoardWriter | null, threads: readonly T
 	return writerLabel(writer, threads);
 }
 
-/** "2 questions waiting for you", "1 warning waiting for you", "1 question and 1 warning waiting for you". */
-export function itemsWaitingLabel(items: readonly Pick<BoardQuestion, "kind" | "waitingOn">[]): string {
-	const agentCount = items.filter(item => item.waitingOn === "agent").length;
-	if (agentCount > 0) return agentCount === items.length ? "Waiting for the agent" : `${items.length - agentCount} needing attention · ${agentCount} waiting for the agent`;
-	const warnings = items.filter((item) => item.kind === "warning").length;
-	const questions = items.length - warnings;
-	const part = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
-	if (warnings === 0) return `${part(questions, "question")} waiting for you`;
-	if (questions === 0) return `${part(warnings, "warning")} waiting for you`;
-	return `${part(questions, "question")} and ${part(warnings, "warning")} waiting for you`;
-}
-
 export function isWarning(item: Pick<BoardQuestion, "kind">): boolean {
 	return item.kind === "warning";
 }

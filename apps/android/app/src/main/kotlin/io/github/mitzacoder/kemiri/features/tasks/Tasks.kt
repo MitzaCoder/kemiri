@@ -65,18 +65,6 @@ fun shortWriterLabel(writer: BoardWriter?, threads: List<ThreadSummary> = emptyL
 
 fun isWarning(item: BoardQuestion): Boolean = item.kind == "warning"
 
-/** "2 questions waiting for you", "1 warning waiting for you", "1 question and 1 warning waiting for you". */
-fun itemsWaitingLabel(items: List<BoardQuestion>): String {
-    val warnings = items.count(::isWarning)
-    val questions = items.size - warnings
-    fun part(count: Int, noun: String) = "$count $noun${if (count == 1) "" else "s"}"
-    return when {
-        warnings == 0 -> "${part(questions, "question")} waiting for you"
-        questions == 0 -> "${part(warnings, "warning")} waiting for you"
-        else -> "${part(questions, "question")} and ${part(warnings, "warning")} waiting for you"
-    }
-}
-
 // --- refs: tickets, PRs and links ---------------------------------------------------------------------------------
 
 /** A ref that is a web address, as a URI; null for a ticket key, a PR number or anything else. */

@@ -3,7 +3,7 @@ import { createServer } from 'vite';
 import type { BoardQuestion, BoardTask } from '@kemiri/protocol';
 import { askAgainText, canClarifyQuestion, highlightAskBack, questionClarifySupported, questionNeedsAnswer } from '../src/lib/question-clarify.ts';
 import { agentWaitingForUser } from '../src/lib/agent-activity.ts';
-import { itemsWaitingLabel, taskSections, waitingOn } from '../src/lib/tasks.ts';
+import { taskSections, waitingOn } from '../src/lib/tasks.ts';
 import { needsYouCount, kanbanColumns } from '../src/lib/kanban.ts';
 import { graphLabel, buildTaskGraph } from '../src/lib/task-graph.ts';
 import { buildGraphModel } from '../src/lib/task-graph-model.ts';
@@ -40,7 +40,6 @@ test('agent-waiting cards remain answerable but leave attention counts, mascot a
 	expect(questionNeedsAnswer({ ...waiting, waitingOn: 'user', noReplyYet: true })).toBe(true);
 	expect(waitingOn([waiting], 'T1')).toEqual([waiting]);
 	expect(agentWaitingForUser([waiting])).toBe(false);
-	expect(itemsWaitingLabel([waiting])).toBe('Waiting for the agent');
 	const board = { tasks: [task], questions: [waiting, { ...waiting, id: 'Q2', taskId: null }] };
 	expect(needsYouCount(board)).toBe(0);
 	expect(taskSections(board)[0]?.id).toBe('in_progress');

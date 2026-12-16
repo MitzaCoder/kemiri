@@ -43,15 +43,6 @@ class TasksTest {
         assertEquals(TaskStatusTone.Dropped, taskStatusTone("dropped"))
     }
 
-    @Test fun countsWhatWaitsForTheUser() {
-        assertEquals("1 question waiting for you", itemsWaitingLabel(listOf(question("Q1", null))))
-        assertEquals("1 warning waiting for you", itemsWaitingLabel(listOf(question("Q1", null, kind = "warning"))))
-        assertEquals(
-            "1 question and 2 warnings waiting for you",
-            itemsWaitingLabel(listOf(question("Q1", null), question("Q2", null, kind = "warning"), question("Q3", null, kind = "warning"))),
-        )
-    }
-
     @Test fun namesWhoWrote() {
         assertEquals("nobody yet", writerLabel(null))
         assertEquals("you", writerLabel(BoardWriter("user", null, null)))

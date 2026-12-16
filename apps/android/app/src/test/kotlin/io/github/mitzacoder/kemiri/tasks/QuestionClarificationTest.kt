@@ -2,7 +2,6 @@ package io.github.mitzacoder.kemiri.tasks
 
 import io.github.mitzacoder.kemiri.data.BoardView
 import io.github.mitzacoder.kemiri.features.chat.agentWaitingForUser
-import io.github.mitzacoder.kemiri.features.chat.pinnedQuestions
 import io.github.mitzacoder.kemiri.features.tasks.*
 import io.github.mitzacoder.kemiri.features.tasks.board.needsYouCount
 import io.github.mitzacoder.kemiri.features.tasks.graph.graphTaskStatus
@@ -67,7 +66,6 @@ class QuestionClarificationTest {
         assertTrue(waitingOn(board.questions, "T1").isEmpty())
         assertTrue(looseWaiting(board).isEmpty())
         assertEquals(listOf(loose), looseQuestions(board))
-        assertEquals(board.questions, pinnedQuestions(board.questions, null))
         assertFalse(agentWaitingForUser(board.questions))
         assertTrue(questionCanAnswer(waiting))
         assertTrue(questionCanAnswerExpanded(waiting))

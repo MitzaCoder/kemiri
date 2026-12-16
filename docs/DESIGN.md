@@ -3328,10 +3328,9 @@ under the header names the project, starter (Main chat, named schedule or you),
 relative start time and report destination; terminal states instead explain the
 outcome. ← Main chat pushes normal history, preserving T219 restoration on Back.
 Stop is absent for Finished/Stopped and shares the panel's confirmation, guarded
-request, pending state and errors. Its open questions move out of the composer pin
-into the band: one-line Markdown preview, full reader, existing revision-aware
-answer form and +N more cycling. Main chat keeps its shared pin. The composer
-explains that Main chat sees only the report, not these messages; typing remains
+request, pending state and errors. Its open questions appear in the band: one-line
+Markdown preview, full reader, existing revision-aware answer form and +N more
+cycling. The composer explains that Main chat sees only the report, not these messages; typing remains
 available. The drawer adds Open: <job title> only for the selected job conversation
 (rail: accessible name). The band scrolls when tall; actions and suggested answers
 have 48 dp targets. Worker pages are unchanged.
@@ -3402,8 +3401,8 @@ editing existing rows. Transcripts, workspaces, board rows and memory stay in pl
   question it asked is open, since weaker models read "wait for the answer" as "finish".
 - **Schedules.** A schedule of kind `thread` starts a background thread with the user's own prompt (nothing
   prefabricated), with its model and thinking level per schedule.
-- **Legacy app presentation.** General’s own jobs show in its chat as compact cards. The legacy composer
-  still pins shared questions; an answer goes to the thread that asked. On web, the title is a menu button:
+- **Legacy app presentation.** General’s own jobs show in its chat as compact cards. An answer
+  goes to the thread that asked. On web, the title is a menu button:
   project name · Main chat, or the job title and state badge. Needs-you and working chips stay visible on phones
   (wrapping below the title when narrow). Alt+J opens it; arrows/Home/End move, Enter opens, Escape closes and
   returns focus. Desktop/tablet uses an anchored popover; below 640 px it is a bottom sheet. Both conversations
@@ -3418,7 +3417,7 @@ editing existing rows. Transcripts, workspaces, board rows and memory stay in pl
   reuses the panel's confirmation and stop action, disabling while pending. The duplicated job header context
   line is gone. A job's open question lives only in this band, not above its composer: one-line Markdown preview,
   full reader, existing answer options/free text and conflict handling. +N more cycles its other questions.
-  Main chat keeps the existing shared question pin. The job composer quietly explains that Main chat sees only
+  The job composer quietly explains that Main chat sees only
   the job's report, not these messages; typing remains available. The left sidebar keeps one project row with
   needs-you/working counts when available and adds Open: <job title> only inside a job (rail: in its tooltip).
   On Android the chat title opens the same list in a modal bottom sheet (system Back closes it first; a
@@ -3455,7 +3454,7 @@ isolated bakery fixture for before/after web proof.
 
 **Android coordinator roster and tasks (T398).** The chat title opens a native roster
 sheet with nested jobs. Projects with several coordinators have horizontally scrollable
-switch chips, and coordinator chats show their area and their own question pin. The
+switch chips, and coordinator chats show their area. The
 last chat and reply marks are device-local. Task scope is also keyed by coordinator.
 The scope filters list, board and graph with the server's derived `coordinatorId`;
 external parts and blockers are links in the list. The task sheet moves a task and
@@ -5066,7 +5065,7 @@ No local timer is involved.
 
 Clarifying has its own task label across list, board, sheet and graph, using in-progress
 colour. Agent-waiting questions do not count toward Needs you, graph attention or the
-mascot's waiting cue; question pins and sections retain them with neutral waiting labels.
+mascot's waiting cue; question sections retain them with neutral waiting labels.
 Light/dark tokens, wrapping controls, keyboard shortcuts, labelled actions, native history
 disclosures and a scrollable expanded reader also apply at phone width.
 
@@ -5094,7 +5093,7 @@ the existing light/dark theme tokens.
 
 Attention counts, legacy waiting adapters, mascot cues and graph question reasons exclude
 agent-waiting questions; loose cards remain in a separate quiet group. Task sheets and
-chat widgets retain all open questions. The shared task-state label/tone and graph mapping
+job bands retain all open questions. The shared task-state label/tone and graph mapping
 render `in_progress/clarifying` as Clarifying. Reply and fallback notifications already
 use the existing `board_question` route, replacement tag and destination; Android needs
 no new notification kind. The isolated synthetic walkthrough backend is
@@ -6269,7 +6268,7 @@ explicit worker assignment is sent. State/parts fields must already be capabilit
 Inputs are `task`, optional `tasks`, `questions`, `workers`, `archivedLinks`, `activityEnabled`,
 `freshnessEnabled`, `layout` and `taskHref`. Navigation callbacks are `onWorker(workerId)`,
 `onOpenTask(taskId)` and `onShowLinked(taskId)`. Optional `onAnswer(question, text)` takes the
-question pin's adapter to `ProjectBoard.answer(question.id, question.revision, text)` and returns
+adapter to `ProjectBoard.answer(question.id, question.revision, text)` and returns
 its conflict-aware outcome. `BoardQuestionCard`'s `optionsOnly` mode retains its option wording,
 send/error handling and revision checks but hides replies, clarification, acknowledgment and
 expansion controls. Suggested answers are the only mutation in this pop-up; all other task edits
@@ -6289,7 +6288,7 @@ it; answering an option keeps it open even when the focused option leaves the DO
 navigates via the existing task href; Show linked retains that task's neighbourhood selection.
 
 The host passes `ProjectBoard`'s capability-gated activity/freshness flags and already-gated state/
-parts fields, and answers through the same `ProjectBoard.answer` path as the question pin.
+parts fields, and answers through the same `ProjectBoard.answer` path as the task sheet.
 **Worker preview entry points (T258, part B).** The same host owns one preview at a time,
 replacing the old worker tooltip as well. Mascots are keyboard buttons: hover intent/focus opens
 a card, desktop click or Enter/Space opens it without navigating, and touch opens a sheet.
@@ -8301,8 +8300,10 @@ Decided with the user on 2026-11-04; contract in `packages/protocol/src/board.ts
   row has a compare-and-set `revision`, so a stale edit is refused instead of overwriting a newer one. The user's
   edits reach the coordinator as `[board]` inputs, with the user's reason for a move when they gave one (`note`); an
   answer reaches it like a message.
-- Questions waiting on the user show as a badge in the projects sidebar, a pinned card above the composer, and a
-  `board_question` notification.
+- Questions waiting on the user show as a badge in the projects sidebar and a `board_question` notification.
+  Web and Android keep both the waiting card and other coordinators’ question links out of the composer.
+  Needs you, task pages and the inbox still surface questions. Explicit question links without a task open
+  the web Tasks list or an Android answer dialog. Background jobs keep their own question band.
 - Scheduled runs stay off the board unless one fails or is skipped: that opens one `blocked` task for the schedule,
   updated (not duplicated) by later failures.
 - `done` and `dropped` tasks are archived 7 days after they settle: out of the coordinator's view, still in the app.

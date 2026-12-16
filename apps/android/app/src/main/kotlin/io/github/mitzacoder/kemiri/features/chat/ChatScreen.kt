@@ -8,6 +8,8 @@ import io.github.mitzacoder.kemiri.features.notifications.RESOLVED_PUSH_FEATURE
 import io.github.mitzacoder.kemiri.features.notifications.LocalNotificationCenter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.gestures.scrollBy
@@ -250,6 +252,22 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val initialQuestions = remember(board) { board.view.value.questions }
     val codeTaskTitle by remember(board, code?.taskId) { board.select { view -> code?.taskId?.let(view::task)?.title } }.collectAsStateWithLifecycle(null)
     val questions by remember(board) { board.select { it.questions } }.collectAsStateWithLifecycle(initialQuestions)
+    // Explicit links to questions without a task still need an answer surface. Jobs have their own band.
+    val linkedQuestion = context.highlight as? ChatHighlight.Question
+    if (linkedQuestion != null && (coordinator != null || !isBackgroundJobPage(context.route))) {
+        var dismissed by rememberSaveable(linkedQuestion.openedAt) { mutableStateOf(false) }
+        val question = questions.find { it.id == linkedQuestion.questionId && it.status == "open" && it.postponed != true }
+        if (!dismissed && question != null) {
+            LaunchedEffect(notificationCenter, linkedQuestion) {
+                notificationCenter?.questionOpened(context.route.backendKey, projectId, question.id)
+            }
+            AlertDialog(
+                onDismissRequest = { dismissed = true },
+                text = { QuestionCard(context, question, Modifier.verticalScroll(rememberScrollState()), plain = true) },
+                confirmButton = { TextButton(onClick = { dismissed = true }) { Text("Close") } },
+            )
+        }
+    }
     val onMain = context.route.workerId == null && sameThread(context.route.threadId,null)
     /** What the `#` picker offers; null hides it (a thread's chat, no board, a server without task reports). */
     val taskChoicesSource = if (onMain && taskLinks != null) {
@@ -409,7 +427,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         val latestQuote by rememberUpdatedState<(String) -> Unit>({ quote -> quotes = quotes + quote; openQuote = null })
         val receiveQuote: (String) -> Unit = remember { { quote -> latestQuote(quote) } }
         val onQuote = receiveQuote.takeIf { context.route.workerId == null }
-        // Only the transcript owns the overlay: banners, question pin and composer stay outside it.
+        // Only the transcript owns the overlay: banners and composer stay outside it.
         Box(Modifier.weight(1f).fillMaxWidth()) {
         CompositionLocalProvider(LocalQuoteHandler provides onQuote, LocalKeepTranscriptPosition provides keepDisclosurePosition) {
         if(rows.isEmpty() && state.status == WatchStatus.Live && !state.canLoadEarlier && context.route.workerId == null) {
@@ -499,13 +517,6 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
             } else error?.let { ToneBanner(BannerTone.Error) { Text(it, style = MaterialTheme.typography.bodySmall) } }
         }
         if (context.route.workerId == null) {
-            if (!typing && (coordinator != null || !isBackgroundJobPage(context.route))) {
-                if (code == null) BoardQuestionPin(context, coordinator?.let { threads })
-                else BoxWithConstraints {
-                    // A tall question card scrolls inside the sheet; it must not squeeze the field out.
-                    Box(Modifier.heightIn(max = maxHeight * .58f)) { BoardQuestionPin(context, coordinator?.let { threads }) }
-                }
-            }
             (if (coordinator == null) backgroundJobComposerNote(context.route) else null)?.let {
                 Text(it, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgSubtle)

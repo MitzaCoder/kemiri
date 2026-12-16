@@ -7,7 +7,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 /*
- * What the Tasks list, the task sheet and the question pin say about time, owners, blockers and waiting questions.
+ * What the Tasks list and task sheet say about time, owners, blockers and waiting questions.
  * Pure functions, ported from the web's `lib/relative-time.ts`, `lib/board.ts` and `lib/threads.ts` with their tests
  * (TaskFactsTest); change both together.
  */
@@ -111,23 +111,4 @@ fun questionAskedBy(question: BoardQuestion, threads: List<ThreadSummary>): Stri
 fun questionTaskLabel(question: BoardQuestion, task: (String) -> BoardTask?): String? {
     val id = question.taskId ?: return null
     return task(id)?.let { "${it.id} · ${it.title}" } ?: id
-}
-
-data class QuestionPin(val current: BoardQuestion?, val others: List<BoardQuestion>, val more: Int)
-
-/**
- * What the question pin shows: one question open to answer (the chosen one, else the oldest), and the others as one-line
- * rows that switch to them. The rows give every other asker a turn before a second question from the same one; the rest
- * is counted for the Tasks view.
- */
-fun questionPin(open: List<BoardQuestion>, chosenId: String?, rows: Int = 2): QuestionPin {
-    val current = open.firstOrNull { it.id == chosenId } ?: open.firstOrNull()
-    val rest = open.filter { it !== current }
-    fun asker(question: BoardQuestion) = if (isMainThread(question.threadId)) MAIN_THREAD_ID else question.threadId ?: MAIN_THREAD_ID
-    val seen = HashSet<String>().apply { current?.let { add(asker(it)) } }
-    val first = mutableListOf<BoardQuestion>()
-    val later = mutableListOf<BoardQuestion>()
-    for (question in rest) if (seen.add(asker(question))) first += question else later += question
-    val shown = (first + later).take(rows)
-    return QuestionPin(current, rest.filter { question -> shown.any { it === question } }, rest.size - shown.size)
 }

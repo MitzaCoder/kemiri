@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ThreadSummary, BoardQuestion } from '@kemiri/protocol';
 import { backgroundJobBandText, openBackgroundJobLabel } from '../src/lib/background-job-page.ts';
-import { questionPin, inThread } from '../src/lib/threads.ts';
+import { inThread } from '../src/lib/threads.ts';
 const now = Date.parse('2026-11-16T12:00:00Z');
 const thread = (changes: Partial<ThreadSummary> = {}): ThreadSummary => ({id:'photo',title:'Photo library audit',state:'working',status:'running',startedBy:'main',createdAt:new Date(now-7200000).toISOString(),updatedAt:new Date(now-3600000).toISOString(),finishedAt:null,runningWorkers:0,openQuestions:0,...changes} as ThreadSummary);
 const source = (name: string) => Bun.file(new URL(`../src/lib/components/${name}.svelte`,import.meta.url)).text();
@@ -29,21 +29,19 @@ test('every state has accurate outcome and Stop availability, including legacy s
  expect(backgroundJobBandText(thread({state:'finished',finishedAt:new Date(now-7200000).toISOString()}),now).outcome).toContain('Finished 2 h ago');
 });
 
-test('job questions exclude other askers and switch the chosen question', () => {
+test('job questions exclude other askers', () => {
  const questions = [{id:'Q1',threadId:'photo'},{id:'Q2',threadId:'photo'},{id:'Q3',threadId:'main'},{id:'Q4',threadId:'catalogue'}] as BoardQuestion[];
  const own=questions.filter(question=>inThread(question,'photo'));
- expect(questionPin(own,undefined).current?.id).toBe('Q1');
- expect(questionPin(own,'Q2').current?.id).toBe('Q2');
- expect(questionPin(own,'Q2').others.map(question=>question.id)).toEqual(['Q1']);
+ expect(own.map(question=>question.id)).toEqual(["Q1","Q2"]);
 });
 
-test('job band owns the question, main link and shared stop flow; composer pin stays outside jobs', async () => {
+test('job band owns the question, main link and shared stop flow; chat has no question strip', async () => {
  const chat=await source('ProjectChat'), band=await source('BackgroundJobBand'), panel=await source('BackgroundPanel'), stop=await source('ThreadStopButton');
  expect(chat).toContain('{#if isThread && thread && threads && !coordinatorChat}');
  expect(chat).toContain('<BackgroundJobBand');
  expect(chat).not.toContain('Background job of');
- expect(chat).toContain('{#if (!isThread || coordinatorChat) && board !== undefined && hasOpenQuestions');
- expect(chat).toContain("questions.some(question => question.status === 'open' && !question.postponed)");
+ expect(chat).not.toContain("BoardQuestionPin");
+ expect(chat).not.toContain("questionCounts");
  expect(chat).toContain('{#if isThread && !coordinatorChat}<p');
  expect(chat).toContain("The main chat does not see what you write here, only the job's report.");
  expect(band).toContain('It is waiting for your answer');
