@@ -87,6 +87,7 @@ import {
 	type BoardService,
 	foldTaskLiveIn,
 	type BoardState,
+	type TaskHistoryState,
 	HARNESS_WRITER,
 	addTimelineEvent,
 	inProgressMinutes,
@@ -130,6 +131,8 @@ export const NO_NEW_WORKER_REPORT = "Nothing new.";
 
 export type WorkerRecord = {
  activityRunId?: string;
+	/** Retire the prior official-agent grant when assigning a new job, not when correcting a live link. */
+	bridgeGeneration?: string;
 	id: string;
 	title: string;
 	conversationId: number;
@@ -154,6 +157,38 @@ export type WorkerRecord = {
 	/** The background task that owns the worker's conversation, so its work outlives the coordinator's turns. */
 	anchorTaskId: number;
 };
+
+async function startWorkerOnTask(tx: Tx, mainId: ConversationId, board: BoardState, taskId: string,
+	input: { id: string; title: string }, now: string, key: string, opened?: TaskHistoryState) {
+	const before = statusesOf(board);
+	const linksBefore = linksOfBoard(board);
+	const moved = moveTaskForWorker(board, {
+		key,
+		taskId,
+		move: { kind: "spawned", workerId: input.id },
+		now,
+	});
+	await logLinkChanges(tx, mainId, board, linksBefore, { by: HARNESS_WRITER, at: now });
+	// Only a fresh spawn needs the legacy start event. A move already records a run on the new task.
+	await snapshotStatusChanges(tx, mainId, board, before, {
+		by: HARNESS_WRITER,
+		at: now,
+		key,
+	});
+	const task = board.tasks.find((candidate) => candidate.id === taskId);
+	if (opened && moved !== undefined && task !== undefined) {
+		addTimelineEvent(opened, task, {
+			at: now,
+			kind: "worker",
+			label: `Worker ${input.id} started`,
+			detail: input.title,
+			ref: input.id,
+			by: HARNESS_WRITER,
+		});
+		if (!board.taskActivityEnabled) recordOverviewLegacyWorker(opened, task.id);
+	}
+	return moved?.notices ?? [];
+}
 
 /** Project-local actor identity survives name reuse and distinguishes resumed runs. */
 export async function syncWorkerActivity(tx: Tx, service: WorkerService, worker: WorkerRecord, coordinatorId: number): Promise<void> {
@@ -782,7 +817,7 @@ function checkInsParagraph(project: Project): string {
 /** Shared by main and background coordinators. */
 const DELEGATED_MODEL_RULE = "Plan with the model the owner named, and build with the project's worker model.";
 
-const WORKER_MESSAGE_RULES = "To add to a running worker's current task, use worker_send with interrupt: true so it lands in the same run and report. Queue only a separate next task. To move a task-linked worker to another board task, wait for it to finish and pass taskId with the new title. When a report repeats one already handled or adds nothing new, end the turn without a chat reply; do not acknowledge it, just as with uneventful check-ins.";
+const WORKER_MESSAGE_RULES = "To add to a running worker's current task, use worker_send with interrupt: true so it lands in the same run and report. Queue only a separate next task. To link or move a running worker now, send id and taskId alone. For a different job, wait for its report and send taskId, title and message. When a report repeats one already handled or adds nothing new, end the turn without a chat reply; do not acknowledge it, just as with uneventful check-ins.";
 
 const REQUEST_PARTS_RULE = `Work needed to finish the request gets a required part with \`parent\` only, even if unplanned. Separate work discovered along the way gets \`foundWhile\`; a see-also gets \`related\`. Move the request to review once, when every part is done, dropped or waiting and the whole outcome is ready. Write its summary for the whole request. If the owner sends a request back, fix it on that request, not as a new task.`;
 
@@ -1694,8 +1729,7 @@ export class WorkerService {
 	}
 
 	/**
-	 * The extension a worker spawned for a board task keeps: `task_progress`, to keep that task's report current. The
-	 * coordinators and the workers without a task remove it.
+	 * All workers keep task_progress so a running worker can acquire a task. Coordinators remove it.
 	 */
 	get taskExtension(): Extension {
 		this.#taskExtension ??= createWorkerTaskExtension(this, this.#options.taskLive === true);
@@ -1726,12 +1760,24 @@ export class WorkerService {
 					const coordinatorId = this.coordinators.placeOfThread(threadId)?.conversationId;
 					const artifacts = this.#options.artifacts;
 					const taskId = record.taskId ?? null;
+					const assignedWorker = async (tx?: Tx) => {
+						if (coordinatorId === undefined) return;
+						const state = tx ? await tx.doc(WorkersDoc, coordinatorId as ConversationId) : await this.state(BACKGROUND_CONTEXT, coordinatorId);
+						const current = state.workers[record.id];
+						if (current?.conversationId === conversationId && current.bridgeGeneration === record.bridgeGeneration &&
+							current.status !== "done" && current.status !== "stopped") return current;
+					};
+					const currentTaskId = async (tx?: Tx) => (await assignedWorker(tx))?.taskId ?? null;
 					const turnId = String(api.taskId);
 					sessions.tag(last, { cwd, turnId, projectId, conversationId, thinkingLevel: record.thinkingLevel,
-						...(this.#options.board ? { askOwner: (question, signal, preserveOnAbort) => this.#options.board!.requestAcpAnswer({ ...question, conversationId, turnId, taskId, threadId }, signal, preserveOnAbort), finishQuestions: () => this.#options.board!.finishAcpQuestions(conversationId, turnId) } : {}),
-						...(taskId && this.#options.taskLive ? { recordActivity: update => this.harness.commit(tx =>
-							recordAcpActivity(tx, { conversationId, mainId: this.mainId as ConversationId, taskId, turnId }, update), BACKGROUND_CONTEXT) } : {}),
-						...(artifacts && coordinatorId !== undefined ? { mcpScope: { taskId, create: async () => officialAgentWorkerTools({
+						...(this.#options.board ? { askOwner: async (question, signal, preserveOnAbort) => this.#options.board!.requestAcpAnswer({ ...question, conversationId, turnId, taskId: await currentTaskId(), threadId }, signal, preserveOnAbort), finishQuestions: () => this.#options.board!.finishAcpQuestions(conversationId, turnId) } : {}),
+						...(this.#options.taskLive ? { recordActivity: update => this.harness.commit(async tx => {
+							const assigned = await currentTaskId(tx);
+							if (!assigned) return false;
+							await recordAcpActivity(tx, { conversationId, mainId: this.mainId as ConversationId, taskId: assigned, turnId }, update);
+							return true;
+						}, BACKGROUND_CONTEXT) } : {}),
+						...(artifacts && coordinatorId !== undefined ? { mcpScope: { generation: record.bridgeGeneration, create: async () => officialAgentWorkerTools({
 							projectId, workerId: record.id, threadId, taskId, cwd, artifacts, harness: this.harness, mainId: this.mainId as ConversationId,
 							codeLinkSource: agentCodeLinkSource(this.project.path, threadId, checkout),
 							taskLive: this.#options.taskLive === true,
@@ -1739,12 +1785,8 @@ export class WorkerService {
 							managedWorkspace: record.workspacePath != null || (threadId !== "main" && checkout != null),
 							proofDirectory: await this.#options.browsers?.proofDirectory(projectId, conversationId).catch(() => undefined),
 							onSavedProof: async path => { await this.#options.browsers?.recordSavedProof(projectId, conversationId, path); },
-							isCurrent: async tx => {
-								const state = tx ? await tx.doc(WorkersDoc, coordinatorId as ConversationId) : await this.state(BACKGROUND_CONTEXT, coordinatorId);
-								const current = state.workers[record.id];
-								return current?.conversationId === conversationId && (current.taskId ?? null) === taskId &&
-									current.status !== "done" && current.status !== "stopped";
-							},
+							currentTaskId,
+							isCurrent: async tx => !!await assignedWorker(tx),
 						}) } } : {}),
 					});
 				},
@@ -2258,7 +2300,7 @@ export class WorkerService {
 			thinkingLevel: officialAgent ? "off" : input.thinkingLevel,
 			...(officialAgent ? { compaction: { enabled: false }, modelTools: [] } : {}),
 			cwd: input.workspace ?? checkout,
-			extensions: { add: [mcpRoleExtension(input.scheduleId ? "coordinator" : "workers"), ...(this.#options.taskLive ? [workerCommandIntent] : [])], remove: [mcpRoleExtension(input.scheduleId ? "workers" : "coordinator"), mcpRoleExtension("background"), this.extension, ...this.removedExtensions, ...(input.taskId === null ? [this.taskExtension] : [])] },
+			extensions: { add: [mcpRoleExtension(input.scheduleId ? "coordinator" : "workers"), ...(this.#options.taskLive ? [workerCommandIntent] : [])], remove: [mcpRoleExtension(input.scheduleId ? "workers" : "coordinator"), mcpRoleExtension("background"), this.extension, ...this.removedExtensions] },
 			// configure persists this complete text in pi.agent; restart/send never re-render it.
 			instructions: workerInstructions({
 				projectBrief,
@@ -2300,35 +2342,8 @@ export class WorkerService {
   if (input.taskId) await inferCoordinatorTaskFocusIn(tx, this.mainId as ConversationId, coordinatorId, place?.threadId ?? "main", input.taskId, now);
   pruneDone(doc);
 		if (board !== undefined && input.taskId !== null) {
-			const before = statusesOf(board);
-   const linksBefore = linksOfBoard(board);
-			const moved = moveTaskForWorker(board, {
-				key: `worker-spawn:${input.callId}`,
-				taskId: input.taskId,
-				move: { kind: "spawned", workerId: input.id },
-				now,
-			});
-   input.boardNotices?.push(...(moved?.notices ?? []));
-   await logLinkChanges(tx, this.mainId as ConversationId, board, linksBefore, { by: HARNESS_WRITER, at: now });
-			if (history !== undefined) {
-				await snapshotStatusChanges(tx, this.mainId as ConversationId, board, before, {
-					by: HARNESS_WRITER,
-					at: now,
-					key: `worker-spawn:${input.callId}`,
-				});
-				const task = board.tasks.find((candidate) => candidate.id === input.taskId);
-				if (moved !== undefined && task !== undefined) {
-					addTimelineEvent(history, task, {
-						at: now,
-						kind: "worker",
-						label: `Worker ${input.id} started`,
-						detail: input.title,
-						ref: input.id,
-						by: HARNESS_WRITER,
-					});
-					if (!board.taskActivityEnabled) recordOverviewLegacyWorker(history, task.id);
-				}
-			}
+			const notices = await startWorkerOnTask(tx, this.mainId as ConversationId, board, input.taskId, input, now, `worker-spawn:${input.callId}`, history);
+			input.boardNotices?.push(...notices);
 		}
 		await tx.createTask(
 			this.reporterTask,
@@ -2735,11 +2750,11 @@ function createWorkerExtension(service: WorkerService, models: Models): Extensio
 			"Queue only a separate next task. New reports arrive as messages; unchanged reports are only recorded.",
 		parameters: Type.Object({
 			id: Type.String({ minLength: 1, description: "The worker's ID." }),
-			message: Type.String({ minLength: 1 }),
+			message: Type.Optional(Type.String({ minLength: 1 })),
 			interrupt: Type.Optional(
 				Type.Boolean({ description: "Steer the running answer instead of queueing after it. Default false." }),
 			),
-   taskId: Type.Optional(Type.String({ minLength: 1, description: "Move this task-linked worker to a different board task after it finishes its current answer." })),
+   taskId: Type.Optional(Type.String({ minLength: 1, description: "Link or move a running worker immediately (omit message for link only), or reassign a finished worker with a message." })),
 			title: Type.Optional(
 				Type.String({ minLength: 1, description: "A new title for the worker list, when this message gives it a new task." }),
 			),
@@ -2768,34 +2783,44 @@ function createWorkerExtension(service: WorkerService, models: Models): Extensio
 				const worker = doc.workers[args.id];
     if (!worker || worker.conversationId !== record.conversationId || worker.status === "done") throw new ServerError("bad_request", "The worker is no longer available.");
     if (worker.workspacePath && service.workspaceOperationPending(worker.workspacePath)) throw new ServerError("bad_request", "The worker workspace is busy. Try again after cleanup finishes.");
-    const reassigned = args.taskId !== undefined && args.taskId !== worker.taskId;
-    if (reassigned) {
-     if (!worker.taskId || worker.scheduleId || worker.status === "running") throw new ServerError("bad_request", "Reassignment needs a task-linked, non-scheduled worker that has finished its current answer.");
-     const mainId = service.mainId as ConversationId;
-     const board = await openBoard(tx, mainId);
-     const task = board.tasks.find(task => task.id === args.taskId);
-     if (!task) throw new ServerError("unknown_task", `No task "${args.taskId}" on the board.`);
-     const threadId = service.coordinators.threadIdOf(api.conversationId) ?? "main";
-     if (task.ownerThreadId && task.ownerThreadId !== threadId) throw new ServerError("board_conflict", `Task ${task.id} belongs to another thread.`);
-     const now = new Date().toISOString();
-     const previousTaskId = worker.taskId;
-     const tracking = activityTracking(board, previousTaskId);
-     for (const source of Object.values(tracking.sources)) if (source.actor.kind === "worker" && source.actor.conversationId === worker.conversationId && source.actor.threadId === threadId) {
-      endActivitySource(tracking, source.actor.id, now);
-      await foldTaskLiveIn(tx, mainId, board, previousTaskId, source.actor.id, "reported", now, "", await service.taskArtifactSaves());
-     }
-     const statuses = statusesOf(board);
-     const links = linksOfBoard(board);
-     moveTaskForWorker(board, { key: `worker-send:${api.callId}`, taskId: task.id, move: { kind: "spawned", workerId: worker.id }, now });
-     await snapshotStatusChanges(tx, mainId, board, statuses, { by: HARNESS_WRITER, at: now, key: `worker-send:${api.callId}` });
-     await logLinkChanges(tx, mainId, board, links, { by: HARNESS_WRITER, at: now });
-     worker.taskId = task.id;
-     // Invalidate before the durable reporter can begin the next request.
-     service.invalidateRequestIdentity(worker.conversationId);
-     worker.title = (args.title ?? task.title).slice(0, 120);
-     worker.workspaceReused = true;
-    }
-    if (worker.status === "running" && worker.taskId) {
+				if (args.message === undefined && (args.taskId === undefined || worker.status !== "running")) {
+					throw new ServerError("bad_request", "Omit message only to link a running worker with taskId.");
+				}
+				if (args.taskId !== undefined && args.taskId !== worker.taskId) {
+					if (worker.scheduleId || (!worker.taskId && worker.status !== "running")) {
+						throw new ServerError("bad_request", "Only running or previously linked non-scheduled workers can change tasks.");
+					}
+					const mainId = service.mainId as ConversationId;
+					const board = await openBoard(tx, mainId);
+					const task = board.tasks.find(task => task.id === args.taskId);
+					if (!task) throw new ServerError("unknown_task", `No task "${args.taskId}" on the board.`);
+					const threadId = service.coordinators.threadIdOf(api.conversationId) ?? "main";
+					if (task.ownerThreadId && task.ownerThreadId !== threadId) throw new ServerError("board_conflict", `Task ${task.id} belongs to another thread.`);
+					const now = new Date().toISOString();
+					const previous = board.tasks.find(row => row.id === worker.taskId);
+					if (previous) {
+						const tracking = activityTracking(board, previous.id);
+						for (const source of runningLiveSources(tracking)) {
+							if (source.actor.kind !== "worker" || source.actor.conversationId !== worker.conversationId || source.actor.threadId !== threadId) continue;
+							endActivitySource(tracking, source.actor.id, now);
+							const detail = `Moved to ${task.id}`;
+							if (!await foldTaskLiveIn(tx, mainId, board, previous.id, source.actor.id, "moved", now, detail, await service.taskArtifactSaves())) {
+								recordTimelineRun(await openTaskHistory(tx, mainId, previous.id), previous, source.actor, "moved", now, detail);
+							}
+						}
+						if (worker.status === "running") previous.workerIds = previous.workerIds.filter(id => id !== worker.id);
+						worker.workspaceReused = true;
+					}
+					worker.taskId = task.id;
+					worker.title = (args.title ?? task.title).slice(0, 120);
+					if (worker.status === "running") {
+						const live = await tx.doc(LiveDoc, worker.conversationId as ConversationId);
+						if (live.run?.first) worker.activityRunId = String(live.run.first);
+					} else worker.bridgeGeneration = api.callId;
+					service.invalidateRequestIdentity(worker.conversationId);
+					await startWorkerOnTask(tx, mainId, board, task.id, worker, now, `worker-send:${api.callId}`);
+				}
+    if (args.message !== undefined && worker.status === "running" && worker.taskId) {
      const board = await openBoard(tx, service.mainId as ConversationId);
      const source = runningLiveSources(board.taskActivity?.[worker.taskId]).find(source => source.actor.conversationId === worker.conversationId);
      if (source) appendLiveFact(board, worker.taskId, source, new Date().toISOString(), `send:${api.callId}`, `Work sent back to ${worker.id}`, "send");
@@ -2815,6 +2840,7 @@ function createWorkerExtension(service: WorkerService, models: Models): Extensio
      await syncWorkerActivity(tx, service, worker, api.conversationId);
 				}
     if (worker?.taskId) await inferCoordinatorTaskFocusIn(tx, service.mainId as ConversationId, api.conversationId, service.coordinators.threadIdOf(api.conversationId) ?? "main", worker.taskId, new Date().toISOString());
+				if (args.message === undefined) return;
 				await tx.createTask(
 					service.reporterTask,
 					{
@@ -2835,7 +2861,7 @@ function createWorkerExtension(service: WorkerService, models: Models): Extensio
 				return toolText(errorMessage(error), { isError: true });
 			}
 			await api.details({ workerId: args.id, conversationId: record.conversationId }, context);
-			return toolText(`Sent to worker "${args.id}". Its report arrives as a message.`, {
+			return toolText(args.message === undefined ? `Linked worker "${args.id}" to ${args.taskId}.` : `Sent to worker "${args.id}". Its report arrives as a message.`, {
 				details: { workerId: args.id, conversationId: record.conversationId },
 			});
 		},
@@ -3106,7 +3132,7 @@ function createWorkerTaskExtension(service: WorkerService, taskLive: boolean): E
 			const place = await service.workerOf(api.conversationId, context);
 			const taskId = place?.record.taskId ?? null;
 			if (place === undefined || taskId === null) {
-				return toolText("You were not started for a board task, so there is no report to update. Say it in your final report.", { isError: true });
+				return toolText("No board task is assigned. Include progress in the final report.", { isError: true });
 			}
 			return workerTaskProgress(args, {
 				harness: service.harness, mainId: service.mainId as ConversationId, context, taskLive,
@@ -3114,7 +3140,12 @@ function createWorkerTaskExtension(service: WorkerService, taskLive: boolean): E
 				codeLinkSource: agentCodeLinkSource(service.project.path, place.threadId, service.coordinators.placeOfThread(place.threadId)?.checkout),
 				scope: { taskId, threadId: place.threadId, workerId: place.record.id },
 				key: `call:${api.conversationId}:${api.callId}`,
-				commit: change => api.commit(change, context),
+				commit: change => api.commit(async tx => {
+					const owner = service.coordinators.placeOfThread(place.threadId);
+					const current = owner && (await tx.doc(WorkersDoc, owner.conversationId as ConversationId)).workers[place.record.id];
+					if (current?.conversationId !== api.conversationId || current.taskId !== taskId) throw new Error("The task changed. Read task_progress and retry.");
+					return change(tx);
+				}, context),
 			});
 		},
 	});

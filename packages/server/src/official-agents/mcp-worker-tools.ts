@@ -42,9 +42,10 @@ export async function officialAgentWorkerTools(options: {
 	apps?: { registry: AgentApps; active: ActiveApps };
 	conversationId?: number;
 	isCurrent(tx?: Tx): Promise<boolean>;
+	currentTaskId?(tx?: Tx): Promise<string | null>;
 	onSavedProof?(path: string): Promise<void>;
 }): Promise<OfficialAgentMcpScope> {
-	const { cwd, proofDirectory, harness, mainId, taskId, taskLive, projectId, workerId, threadId, artifacts, isCurrent } = options;
+	const { cwd, proofDirectory, harness, mainId, taskLive, projectId, workerId, threadId, artifacts, isCurrent } = options;
 	const { name: progressName, description, parameters: progressParameters } = workerTaskProgressTool(taskLive);
 	const taskProgress: Tool = { name: progressName, description, inputSchema: { ...progressParameters } };
 	const workspace = await captureBridgeArtifactRoot(cwd);
@@ -64,14 +65,17 @@ export async function officialAgentWorkerTools(options: {
 	] : [];
 	return {
 		isCurrent,
-		tools: [...(taskId === null ? [] : [taskProgress]), artifactSave, ...appTools],
+		tools: [taskProgress, artifactSave, ...appTools],
 		async call(name, args, key, signal) {
-			if (name === taskProgress.name && taskId !== null) {
+			const taskId = options.currentTaskId ? await options.currentTaskId() : options.taskId;
+			if (name === taskProgress.name) {
+				if (!taskId) return bridgeToolError("No board task is assigned. Include progress in the final report.");
 				if (!Check(progressParameters, args) || Object.keys(args).some(key => !Object.hasOwn(progressParameters.properties, key))) return bridgeToolError("Invalid task_progress arguments.");
 				const result = await workerTaskProgress(args as Static<typeof progressParameters>, {
 					harness, mainId, context: BACKGROUND_CONTEXT, scope: { taskId, workerId, threadId }, taskLive, key, assignedTaskOnly: true, artifactScope: { store: artifacts, projectId }, codeLinkSource: options.codeLinkSource,
 					commit: change => harness.commit(async tx => {
 						if (!await isCurrent(tx) || signal.aborted) throw new Error("This worker's bridge is no longer active.");
+						if (options.currentTaskId && await options.currentTaskId(tx) !== taskId) throw new Error("The task changed. Read task_progress and retry.");
 						return change(tx);
 					}, BACKGROUND_CONTEXT),
 				});

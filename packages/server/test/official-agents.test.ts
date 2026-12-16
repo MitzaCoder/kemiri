@@ -56,6 +56,7 @@ async function workerSetup(brief: string, options: { isolated?: boolean; signedO
 					if (last.content === "Stop the worker.") return fauxAssistantMessage([fauxToolCall("worker_stop", { id: "official" })], { stopReason: "toolUse" });
 					if (last.content === "Forget the worker.") return fauxAssistantMessage([fauxToolCall("worker_forget", { id: "official" })], { stopReason: "toolUse" });
 					if (last.content.startsWith("Follow up: ")) return fauxAssistantMessage([fauxToolCall("worker_send", { id: "official", message: last.content.slice(11) })], { stopReason: "toolUse" });
+					if (last.content === "Link the worker.") return fauxAssistantMessage([fauxToolCall("worker_send", { id: "official", taskId: "T2" })], { stopReason: "toolUse" });
 					if (last.content === "Reassign the worker.") return fauxAssistantMessage([fauxToolCall("worker_send", { id: "official", taskId: "T2", message: "EXERCISE_MCP" })], { stopReason: "toolUse" });
 				}
 				return fauxAssistantMessage("Coordinator acknowledged.");
@@ -413,13 +414,32 @@ test("reassigning an official worker reloads its native session with a grant for
 	} finally { grants.mockRestore(); await s.cleanup(); }
 }, 30_000);
 
+test("a live official grant follows the assigned task without restarting the agent", async () => {
+	const s = await workerSetup("HOLD_TURN", { taskless: true });
+	const grants = observeBridgeGrant();
+	try {
+		await s.submit();
+		await watchHeld(s);
+		const scope = grants.mock.calls[0]![0];
+		const progress = () => scope.call("task_progress", { addResult: "Reading the fixture." }, crypto.randomUUID(), new AbortController().signal);
+		expect((await progress()).isError).toBe(true);
+		await s.submit("Link the worker.");
+		await s.view.waitForView(v => v.entries.some(entry => entry.kind === "pi.tool-result" && JSON.stringify(entry).includes("Linked worker")));
+		expect(await scope.isCurrent()).toBe(true);
+		expect((await progress()).isError).not.toBe(true);
+		const { runtime } = await s.setup.server.manager.open(s.projectId);
+		expect((await runtime.board.state()).tasks[1]!.report.results).toBe("- Reading the fixture.");
+		expect(grants).toHaveBeenCalledTimes(1);
+	} finally { grants.mockRestore(); await s.cleanup(); }
+}, 30_000);
+
 test("an unassigned official worker gets artifact and app tools but loses its grant when forgotten", async () => {
 	const s = await workerSetup("Read the fixture.", { taskless: true });
 	const grants = observeBridgeGrant();
 	try {
 		await s.submit();
 		await s.view.waitForView(v => v.entries.some(entry => entryText(entry).includes("[worker official reported]")));
-		expect(await fixtureEvents(s.setup.dataDir)).toContainEqual({ event: "mcp-tools", tools: ["app_list", "app_publish", "app_start", "app_stop", "app_unpublish", "artifact_save"] });
+		expect(await fixtureEvents(s.setup.dataDir)).toContainEqual({ event: "mcp-tools", tools: ["app_list", "app_publish", "app_start", "app_stop", "app_unpublish", "artifact_save", "task_progress"] });
 		const grant = grants.mock.results[0]?.value as OfficialAgentMcpGrant | undefined;
 		expect(await bridgeStatus(grant)).toBe(200);
 		await s.submit("Forget the worker.");

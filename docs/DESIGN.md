@@ -2912,7 +2912,7 @@ Status: backend, protocol, client and web UI done (milestone 2).
   lines (bearer tokens, common prefixed keys, password/API-key assignments, long hex/base64 blobs) and whole PEM private-key
   blocks before anything is queued. It is a heuristic, not a guarantee: maintenance also must never save secrets.
 - The coordinator keeps every tool and gains six: `worker_spawn` (`id`, `task`, `title`, `isolation`, `model`,
-  `thinkingLevel`, `taskId`), `worker_send` (`id`, `message`, `interrupt`), `worker_stop` (`id`), `worker_peek` (`id`,
+  `thinkingLevel`, `taskId`), `worker_send` (`id`, `message`, `interrupt`, `taskId`, `title`), `worker_stop` (`id`), `worker_peek` (`id`,
   `entries?`), `worker_list`, `worker_forget` (`id`, `removeWorkspace`). Workers get the coding tools and none of these,
   so they cannot start workers. A system prompt section tells the coordinator to plan, delegate, review reports and
   merge.
@@ -3166,11 +3166,13 @@ An empty plan clears it.
 The backend executable starts a bridge subcommand (under Bun in development) with a loopback URL and a random bearer
 in its MCP environment, not in arguments or on disk. The backend-owned listener is bound only to loopback, even
 when the public backend listens elsewhere. It admits only this bridge's capabilities, never a device or owner session.
-Each bearer is kept in memory and bound to one agent process, project, worker conversation and assigned task.
-Process exit, stop, forget, idle teardown and shutdown revoke it. Reassigning the worker closes the old process and
+Each bearer is kept in memory and bound to one agent process, project, worker conversation and job.
+A live link changes the job’s assigned task without interrupting the process. The bridge looks up the current
+assignment on each call and checks it again in the report transaction.
+Process exit, stop, forget, idle teardown and shutdown revoke it. Reassigning a finished worker closes the old process and
 reloads its native session with a fresh bearer for the new task.
 
-The scoped tools are `task_progress` for a task-bound worker, `artifact_save` for any worker and the app tools
+The scoped tools are `task_progress` (requires a current assignment), `artifact_save` and the app tools
 when enabled. Progress uses the native worker schema and report writer, including the same activity trail and,
 with `task-live`, `plan` and `tick`. Antigravity compiles advertised regex patterns with Go's RE2 at startup.
 The shared report block schema uses patterns that work in both RE2 and JavaScript, retaining nonblank,
@@ -4071,7 +4073,7 @@ is where they talk.
   same steps. An unchanged rewrite is silent. Clearing the steps or closing the task resolves the alert;
   Needs you already counts steps separately from reviews. The `task-step-alerts` capability keeps this push
   preference out of requests to servers that do not understand it.
-- **Who writes.** Workers use `task_progress` on the task they were spawned for. They can set a Now phase, add
+- **Who writes.** Workers use `task_progress` on their current task. They can set a Now phase, add
   Results and record checks. `task_progress.addResultBlocks` appends one to eight Results blocks instead of
   `addResult`; native, code-mode and the scoped official-agent MCP bridge share one schema and writer.
   The first typed append preserves existing Markdown as a server-owned segment. A legacy append to typed
@@ -5587,8 +5589,18 @@ model requests. Checks and explicit milestones keep their separate existing beha
 When a source ends, fails, stops or is forgotten, its retained lines leave the Live block
 and become optional `live` details on one existing or new Work timeline fact. Flat Activity
 projects that same run row in place of its legacy worker events; runs without lines are unchanged.
-`worker_send` can reassign a task-linked, non-scheduled worker with `taskId` after its current
-answer finishes. Its next report and Live trail go to the new task, not the original brief.
+`worker_send({id, taskId})` links or moves the caller’s running, non-scheduled worker immediately.
+No message, new answer or second reporter is needed. With a message the link still changes immediately;
+`interrupt` controls only message delivery. To give a linked worker a different job, wait for the answer
+and send `taskId`, `message` and a new title as before. Scheduled workers keep their schedule link.
+
+The same board write as a linked start checks blockers, lists the worker, moves the target to `in_progress`
+and records its start. Unknown tasks and other threads’ claims are refused. Ownership stays unchanged.
+A live move removes the worker from the old list and ends its activity there without closing or releasing
+that task. Its saved progress, artifacts and timeline stay put. Automatic tool facts cover the ongoing run,
+including work before the link. All workers have `task_progress`, but unassigned calls return an error;
+there are no earlier report writes to replay. New progress and the original reporter use the current link.
+A progress write racing a move fails rather than updating the wrong report.
 
 On web, a working task shows Live below Needs you and above What you get. Now appears only
 once, followed by So far in newest-first order, with all but three folded under Earlier.

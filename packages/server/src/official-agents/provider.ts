@@ -14,7 +14,7 @@ import type { OfficialAgentMcpBridge, OfficialAgentMcpGrant, OfficialAgentMcpSco
 import { OfficialAgentAuthError } from "./auth-error.ts";
 import { tokenCatalogCost } from "../request-pricing.ts";
 
-export type OfficialAgentRequest = { projectId: string; conversationId: number; cwd: string; turnId: string; thinkingLevel?: ThinkingLevel | null; askOwner?: (question: AcpOwnerQuestion, signal: AbortSignal, preserveOnAbort: () => boolean) => Promise<string | null>; finishQuestions?: () => Promise<void>; recordActivity?: (update: AcpActivityUpdate) => Promise<void>; mcpScope?: { taskId: string | null; create: () => Promise<OfficialAgentMcpScope> } };
+export type OfficialAgentRequest = { projectId: string; conversationId: number; cwd: string; turnId: string; thinkingLevel?: ThinkingLevel | null; askOwner?: (question: AcpOwnerQuestion, signal: AbortSignal, preserveOnAbort: () => boolean) => Promise<string | null>; finishQuestions?: () => Promise<void>; recordActivity?: (update: AcpActivityUpdate) => Promise<boolean>; mcpScope?: { generation: string | undefined; create: () => Promise<OfficialAgentMcpScope> } };
 type OfficialAgentUsage = Usage & { tokenCountsReported?: boolean };
 type Turn = { state: "sent" } | { state: "done"; text: string; usage: OfficialAgentUsage } | { state: "failed"; error: string };
 type SessionJournal = { sessionId: string; cwd: string; modelId: string; loginMode: OfficialAgentLogin["mode"]; loginIdentity?: string; turns: Record<string, Turn> };
@@ -237,8 +237,8 @@ export class OfficialAgentSessions {
 				let session = this.#sessions.get(key);
 				if (session?.busy) throw new AcpProtocolError("The worker already has an agent turn in progress.");
 				if (session && (request.cwd !== session.request.cwd || request.projectId !== session.request.projectId || request.conversationId !== session.request.conversationId)) throw new AcpProtocolError("The agent workspace changed.");
-				// A reassigned worker keeps its native history, but the old process holds a task-bound grant.
-				if (!session || session.closing || (session.client && !session.client.alive) || session.request.mcpScope?.taskId !== request.mcpScope?.taskId) {
+				// A reassigned worker keeps its native history, but a new job needs a fresh grant.
+				if (!session || session.closing || (session.client && !session.client.alive) || session.request.mcpScope?.generation !== request.mcpScope?.generation) {
 					if (session) await this.#close(key, session);
 					if (accounts.changing) throw signInChanging();
 					session = { providerId: definition.id, request, stop: new AbortController(), busy: false };
@@ -348,11 +348,14 @@ export class OfficialAgentSessions {
 					const result = await running.client.prompt(prompt, update => {
 						const activity = acpActivityUpdate(update, request.cwd);
 						const record = request.recordActivity;
-						if (record && activity) recorded = recorded.then(() => record(activity)).catch(() => {
-							this.log("Could not record official-agent activity.");
-						});
-						else if (activity && "callId" in activity && activity.status) delta("thinking", `${acpToolLabel(activity.kind ?? "other")} (${activity.status})\n`);
-						else streamUpdate(update, delta);
+						const showInTranscript = () => {
+							if (activity && "callId" in activity && activity.status) delta("thinking", `${acpToolLabel(activity.kind ?? "other")} (${activity.status})\n`);
+							else streamUpdate(update, delta);
+						};
+						if (record && activity) recorded = recorded.then(async () => {
+							if (!await record(activity)) showInTranscript();
+						}).catch(() => { this.log("Could not record official-agent activity."); });
+						else showInTranscript();
 						if (update.sessionUpdate === "usage_update" && ("usage" in update || "inputTokens" in update)) usage = update.usage ?? update;
 					}, kind => delta("thinking", `Permission: ${kind === "cancelled" ? "cancelled" : kind.startsWith("reject") ? "denied" : `approved (${kind})`}\n`), ask).finally(async () => {
 						interactionStop.abort();

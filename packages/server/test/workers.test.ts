@@ -1,3 +1,4 @@
+import { HARNESS_FEATURES } from "@kemiri/protocol";
 import { afterEach, describe, expect, it } from "bun:test";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai/providers/faux";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
@@ -1971,4 +1972,74 @@ describe("worker lesson harvest", () => {
 		await until(async () => logs.some(line => line.includes("worker lesson capture failed")));
 		expect((await listWorkers(client, projectId)).workers[0]!.lastReport).toContain("Use the portable shell.");
 	});
+});
+
+workerTest("link and move a running worker without a second answer or misdirected progress", async () => {
+	const test = await setup({ features: HARNESS_FEATURES });
+	const client = await connect(test.server);
+	await greet(client);
+	const projectId = await addProject(client, test.projectDir);
+	await configure(client, projectId);
+	const { runtime } = await test.server.manager.open(projectId);
+	const { conversation } = runtime;
+	await runtime.harness.commit(async tx => {
+		const board = await openBoard(tx, conversation.id);
+		for (const title of ["First", "Second", "Held"]) saveTask(board, {
+			task: { title, description: "", acceptance: null, status: "todo", blockedBy: [], blockedReason: null, writeScopes: [] },
+			author: "coordinator", now: new Date().toISOString(),
+		});
+		board.tasks[2]!.ownerThreadId = "other";
+	}, BACKGROUND_CONTEXT);
+	const link = deferredGate(), move = deferredGate();
+	let requests = 0;
+	let receipt = "";
+	const route = async (request: TranscriptContext, opts: RouteOptions) => {
+		const { role, text } = lastMessage(request);
+		const call = (name: string, args: JsonObject) => fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+		if (request.messages.some(m => m.role === "system" && systemText(m).includes('You are the worker "reader"'))) {
+			requests++;
+			if (requests === 1) return call("task_progress", { addResult: "Unassigned." });
+			if (requests === 2 || requests === 3) {
+				const first = requests === 2;
+				await holdUntil(first ? link.promise : move.promise, opts);
+				return call("task_progress", { now: "Reading", addResult: first ? "First result." : "Second result." });
+			}
+			return fauxAssistantMessage("Finished the reading.");
+		}
+		if (text === "Start") return call("worker_spawn", { id: "reader", task: BRIEF, taskId: null });
+		if (/^T\d+$/.test(text)) return call("worker_send", { id: "reader", taskId: text });
+		if (role === "toolResult") receipt = text;
+		return fauxAssistantMessage("Acknowledged.");
+	};
+	test.faux.setResponses(Array.from({ length: 40 }, () => route));
+	const send = async (content: string) => {
+		const sent = await conversation.submit({ type: "input", content, requestId: content }, BACKGROUND_CONTEXT);
+		await sent.wait(BACKGROUND_CONTEXT);
+		await conversation.waitForIdle(BACKGROUND_CONTEXT);
+		return receipt;
+	};
+	await send("Start");
+	await until(async () => requests === 2);
+	expect(await send("T9")).toContain('No task "T9"');
+	expect(await send("T1")).toContain("Linked worker");
+	link.release();
+	await until(async () => requests === 3);
+	expect(await send("T3")).toContain("belongs to another thread");
+	const task = (await runtime.board.get()).tasks[0]!;
+	expect(task).toMatchObject({ status: "in_progress", workerIds: ["reader"], activity: { actor: { name: "reader" } }, report: { results: "- First result." } });
+	expect(task.live).toBeTruthy();
+	expect(await send("T2")).toContain("Linked worker");
+	const tasks = (await runtime.board.get()).tasks;
+	expect(tasks[0]!.workerIds).toEqual([]);
+	expect(tasks[0]!.activity?.actor?.name).not.toBe("reader");
+	expect(tasks[1]).toMatchObject({ status: "in_progress", workerIds: ["reader"], activity: { actor: { name: "reader" } } });
+	expect(tasks[1]!.live).toBeTruthy();
+	move.release();
+	await until(async () => (await runtime.workers.state()).workers.reader?.status === "idle");
+	expect(requests).toBe(4);
+	expect((await runtime.board.get()).tasks.map(task => task.report.results)).toEqual(["- First result.", "- Second result.", ""]);
+	for (const id of ["T1", "T2"]) {
+		const { entries } = await runtime.board.timeline(id);
+		expect(entries.some(entry => entry.detail?.includes("Finished the reading."))).toBe(id === "T2");
+	}
 });

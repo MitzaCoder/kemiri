@@ -516,9 +516,9 @@ describe("reports through the tools", () => {
 		const missing = await client.request({ type: "board.task.history", projectId, taskId: "T9" });
 		expect(missing).toMatchObject({ type: "error", error: { code: "unknown_task" } });
 
-		// A worker without a task gets no task_progress.
+		// Even an unassigned worker can be linked mid-run.
 		await client.request({ type: "conversation.submit", projectId, requestId: "r3", content: "Taskless." });
 		await until(() => workerTurns >= 4);
-		expect(await toolsOf(client, projectId, "free")).not.toContain("task_progress");
+		expect(await toolsOf(client, projectId, "free")).toContain("task_progress");
 	}, 30_000);
 });
