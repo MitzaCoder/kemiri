@@ -9792,10 +9792,17 @@ the debug-only fake Google switch counts as configured. Missing Google configura
 The flow is consent → the available sign-in method → phone check → on. Cancelling any unfinished step keeps relay off.
 Only the explicit in-memory phone check accepts challenges before the persisted switch becomes on; closing or leaving
 settings stops that receive authority. During recovery, only the matching possession challenge may pass that gate.
-Both direct and encrypted notifications stay blocked until confirmation clears `relayRecoveryRequired`.
+Both direct and encrypted notifications stay blocked during recovery; neither path falls back to plaintext.
 A server-issued challenge deadline is compared to its stored receipt exactly,
 not rejected merely because the phone clock lags the relay by a fraction of a second. Foreground maintenance checks
-account status, handles terminal disable/deletion and sets `relayRecoveryRequired` without showing prompts elsewhere.
+account status and handles terminal disable/deletion. Firebase token transport failures are not sign-outs.
+A rejected account token gets one forced refresh and retry with the same operation ID, never a delete bearer.
+A restart or upgrade retains the installation and routes. On foreground, an enabled phone marked
+`relayRecoveryRequired` by an earlier release can resume after an authenticated active status with its retained
+installation and token. It then runs ordinary token replacement and per-session registration. Never open Auth
+for a default-off install, a deliberate opt-out, or to recreate missing keys. If recovery is still required,
+a Problems notification (when permitted) and a persistent in-app warning lead to the relay control at the top
+of This device → Notifications. A successful repair clears them. No backend credentials change.
 Quota labels are fixed local words. Today's use shows only Your account today: N left and a local reset time;
 network, whole-service and shorter-window budgets are behind More limits. Consent uses short everyday sentences;
 retention/cleanup caveats live behind the settings row's Learn more instead of the turn-on screen. The API does not return configured maxima, so the app does not invent a total.
@@ -9822,7 +9829,8 @@ except debug loopback/emulator-host HTTP. Messages and backends cannot choose a 
 
 Relay state uses its own backup/transfer-excluded Keystore AES-256-GCM DataStore. Enrollment operations, staged
 route secrets and ECDH keys, key confirmation, deletion retries, monotonic backend clock anchors, replay windows,
-event dedupe and diagnostic counters survive process death. Key loss discards relay authority and requires explicit
+event dedupe and diagnostic counters survive process death. An unreadable record blocks delivery without erasing
+ciphertext: the next read can recover after a transient Keystore error. Permanent key loss requires explicit
 opt-in again, never plaintext fallback. `relayRecoveryRequired` blocks reception and direct registration after key
 loss until a deliberate transport choice; ordinary off/default installs do not have that marker. Retiring keys and
 their replay windows expire together within thirteen hours, including monotonic retirement across wall-clock changes;
@@ -9854,6 +9862,12 @@ relay mutations and reception while retaining sign-in and a typed state for the 
 
 
 ### Backend encrypted relay transport (T95)
+
+Android includes optional `relayRouteIds` in `notifications.config` for an opted-in, authenticated relay session.
+Only this computer and session’s routes with local notification keys are reported; recovery reports an empty list.
+An absent list is not evidence of loss. A missing selected route raises one `relay_recovery` in-app alert for
+clients advertising `relay-recovery`. Matching keys, confirmation or session revocation resolve it. It is not a
+push preference or a delivery receipt. Without a phone connection the backend cannot infer loss from FCM acceptance.
 
 Exact RPC/storage shapes and Android ordering: [backend relay v1 contract](push-relay-backend-v1.md).
 

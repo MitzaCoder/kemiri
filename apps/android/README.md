@@ -203,6 +203,10 @@ sign-in. No account is requested during install, first run, backend pairing or n
 available to backends that do not support relay notifications. A build with no private values still builds and works;
 relay settings explain that sign-in is unavailable.
 
+An update keeps the existing relay registration. A temporary Firebase connection failure retries on foreground.
+If automatic recovery cannot restore delivery, tap **Phone notifications paused** in the app or notification shade.
+In **This device → Notifications**, turn on **Phone notifications through the relay** again. The backend sign-in stays intact.
+
 Alongside `harness.pushRelayUrl` / `HARNESS_PUSH_RELAY_URL` and the existing external Firebase client config:
 
 | Gradle property | Environment variable | Meaning |

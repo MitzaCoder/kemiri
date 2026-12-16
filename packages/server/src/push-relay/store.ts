@@ -198,6 +198,10 @@ export class PushRelayStore {
 	}
 
 	/** True even for a revoked relay selection; stale direct rows must never become an implicit fallback. */
+	selectedRoute(sessionId: string): string | null {
+		return this.#state.selected[sessionId] ?? null;
+	}
+
 	selected(sessionId: string): boolean {
 		return Object.hasOwn(this.#state.selected, sessionId);
 	}

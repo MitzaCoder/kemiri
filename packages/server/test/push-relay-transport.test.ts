@@ -374,3 +374,23 @@ test("stop() aborts an in-flight stalled relay send so flush() finishes quickly 
 	expect(Date.now() - stopStarted).toBeLessThan(2000);
 	expect(f.setup.server.notifications.relay!.store.snapshot().sends).toHaveLength(1);
 });
+
+test("a signed-in phone missing its relay route raises one computer alert until the keys match", async () => {
+	const f = await relaySetup();
+	const phone = await simulatedPhone();
+	await phone.activate(f.client);
+	const alerts = async () => (await f.setup.server.notifications.recent(0))?.events.filter(entry =>
+		entry.type === "alert" && entry.alert.kind === "relay_recovery");
+	const config = async (relayRouteIds?: string[]) => {
+		expect(await f.client.request({ type: "notifications.config", relayRouteIds })).toMatchObject({ type: "notifications.config" });
+	};
+	await config();
+	await config([phone.registration.routeId]);
+	expect(await alerts()).toEqual([]);
+	await config([]);
+	await config(["different-route"]);
+	expect(await alerts()).toMatchObject([{ resolved: false }]);
+	expect(f.relay.sends()).toHaveLength(0);
+	await config([phone.registration.routeId]);
+	expect(await alerts()).toMatchObject([{ resolved: true }]);
+});

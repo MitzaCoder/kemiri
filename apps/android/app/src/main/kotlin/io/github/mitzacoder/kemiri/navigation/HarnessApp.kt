@@ -425,6 +425,16 @@ private fun HarnessNavigation(
                                 AnswersProjectTabRow(projectTabs, selectedTab, unreadAnswers, taskAttention, selectProjectTab)
                             }
                         }
+                        val relayRecovery by repository.collectSettings {
+                            it.notifications.enabled && it.notifications.relayRecoveryRequired
+                        }
+                        if (relayRecovery && current != Destination.Settings(GeneralPage(GeneralSection.Notifications))) {
+                            Surface(onClick = { navigate(Destination.Settings(GeneralPage(GeneralSection.Notifications))) },
+                                color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+                                Text("Phone notifications paused. Tap to restore the relay.",
+                                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp))
+                            }
+                        }
                     } },
                 ) { padding ->
                     val modifier = if (current is Destination.ArtifactStudio) Modifier.fillMaxSize() else Modifier.fillMaxSize().padding(padding)

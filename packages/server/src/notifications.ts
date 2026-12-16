@@ -1624,11 +1624,27 @@ export class Notifier {
 		if (device && device.sessionId !== sessionId)
 			throw new ServerError("permission_denied", "Notification registration belongs to another session");
 	}
+	/** FCM acceptance cannot tell us whether this signed-in phone still holds the selected decryption key. */
+	async checkRelayRoutes(sessionId: string, routeIds: readonly string[]): Promise<void> {
+		if (!this.relay || !this.#inAppAlerts) return;
+		const selected = this.relay.store.selectedRoute(sessionId);
+		const tag = `relay-recovery:${Bun.hash(sessionId).toString(16)}`;
+		const warned = this.#inAppAlerts.store.hasOpenTag(tag);
+		if (!selected || routeIds.includes(selected)) {
+			if (warned) await this.resolveAlerts(alert => alert.tag === tag);
+		} else if (!warned) {
+			await this.queue({ kind: "relay_recovery", tag, title: "A phone stopped receiving notifications",
+				body: "The phone no longer reports this computer’s relay registration. Open Kemiri on the phone and check Notifications." });
+		}
+	}
+
 	/** Confirm and durably select a relay before removing stale direct rows; the selection suppresses crash leftovers. */
 	async confirmRelay(sessionId: string, request: NotificationsConfirmRelayRequest): Promise<NotificationDevice> {
 		if (!this.relay) throw new ServerError("bad_request", "Relay is unavailable");
 		return await this.#registration(async () => {
 			const device = await this.relay!.confirm(sessionId, request.operationId, request.confirmation);
+			const selected = this.relay!.store.selectedRoute(sessionId);
+			if (selected) await this.checkRelayRoutes(sessionId, [selected]);
 			for (const old of this.#store.list())
 				if (old.sessionId === sessionId) await this.#store.unregister(old.deviceId);
 			return device;
@@ -1638,6 +1654,7 @@ export class Notifier {
 	/** Local revoke never waits for remote cleanup, and removes every direct row after delete-only work is durable. */
 	async revokeSession(sessionId: string) {
 		await this.relay?.revoke(sessionId);
+		await this.checkRelayRoutes(sessionId, []);
 		for (const device of this.#store.list())
 			if (device.sessionId === sessionId) await this.#store.unregister(device.deviceId);
 		if (!this.#store.list().length && !this.relay?.devices().length) this.#dropHeld([...this.#state.held.keys()]);
@@ -1737,8 +1754,8 @@ export class Notifier {
 			await this.#publishAlertEvent(inApp, () => inApp.alert(alert, this.#now()));
 			if (inApp.store.wasHandled(alert.key)) return { skipped: "filtered", deliveries: [] };
 		}
-		// Catalog drift is advice in the app, not an outage or an OS push.
-		if (event.kind === "model_catalog_drift") return { skipped: "filtered", deliveries: [] };
+		// Keep diagnostic alerts in the app. Never send a delivery warning through the broken route.
+		if (event.kind === "model_catalog_drift" || event.kind === "relay_recovery") return { skipped: "filtered", deliveries: [] };
 		if (event.kind !== "later_back" && this.presence.anyVisible() && this.#wanted(event, at)) {
 			this.#hold({ id: crypto.randomUUID(), ...(this.relay ? { eventId: newRelayId() } : {}),
 				event, at: at.toISOString(), dueAt: at.getTime() + this.#holdMs });

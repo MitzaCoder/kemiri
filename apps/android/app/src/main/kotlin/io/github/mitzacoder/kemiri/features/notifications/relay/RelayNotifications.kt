@@ -17,9 +17,14 @@ class RelayNotifications(
     present: suspend (NotificationPayload) -> Unit,
     storageLost: suspend () -> Unit = {},
     private val accountStopped: suspend () -> Unit = {},
+    private val accountRestored: suspend () -> Unit = {},
 ) {
     private val store by lazy(storage)
-    private val client by lazy { RelayAccountAwareApi(api(), store) }
+    private val client by lazy {
+        RelayAccountAwareApi(api(), store) {
+            if (settings().relayEnabled) accountStopped()
+        }
+    }
     private val clock = time
     private val mutableRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val revision: kotlinx.coroutines.flow.StateFlow<Long> get() = mutableRevision
@@ -129,12 +134,25 @@ class RelayNotifications(
     /** Rechecks the token at launch and resumes interrupted maintenance without any background renewal promise. */
     suspend fun foreground() {
         val current = settings()
-        if (!current.relayEnabled) return
-        accounts.status()
+        if (!current.relayEnabled && !(current.enabled && current.relayRecoveryRequired)) return
+        if (checkingPhone) return
+        val prior = store.read()
+        if (prior.installationId == null) {
+            accountStopped()
+            return
+        }
+        // Older versions turned off the switch after even one failed Auth refresh. Verify the
+        // retained installation before re-enabling, without creating keys or opening sign-in UI.
+        if (current.relayRecoveryRequired && !prior.signedIn && !prior.interruptedSignIn()) return
+        val status = accounts.status()
         val account = store.read()
         if (!account.signedIn || account.accountDeleted || account.accountDisabled || account.accountDeletionPending) {
             accountStopped()
             return
+        }
+        if (current.relayRecoveryRequired) {
+            if (status !is RelayResult.Success || status.value.state != "active" || account.activeToken == null) return
+            accountRestored()
         }
         val token = current.fcmToken
         if (token != null) enrollment.tokenChanged(token) else enrollment.resume()

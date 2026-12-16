@@ -21,7 +21,7 @@ export function settingsAlertReason(section: string, kind: string | null): strin
 /** No link means the report itself opens in a dialog, not a detour through Home. */
 export function alertHref({ backendId, alert }: AlertRow): string | undefined {
 	const { kind, projectId, taskId, workerId, scheduleId, threadId } = alert;
-	if (kind === 'model_catalog_drift') return;
+	if (kind === 'model_catalog_drift' || kind === 'relay_recovery') return;
 	if (kind === 'deploy_problem' && projectId !== null) {
 		if (!taskId) return;
 	} else if (Object.hasOwn(settingsAlerts, kind)) {

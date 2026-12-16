@@ -106,6 +106,13 @@ class NotificationCenter(
         }
         scope.launch {
             repository.loaded.first { it }
+            repository.settings.map { it.notifications.enabled && it.notifications.relayRecoveryRequired }
+                .distinctUntilChanged().collect { required ->
+                    if (!required) context?.let { showRelayRecovery(it, false) }
+                }
+        }
+        scope.launch {
+            repository.loaded.first { it }
             repository.settings.map { it.inAppAlerts.showMessageText }.distinctUntilChanged().collect { showText ->
                 if (!showText) {
                     cancelPushCards(context) { _, hasDetails -> hasDetails }
@@ -185,7 +192,12 @@ class NotificationCenter(
             clearOpenedScreen(presence.value)
             scope.launch {
                 repository.loaded.first { it }
-                if (repository.settings.value.notifications.relayEnabled) runCatching { relay()?.foreground() }
+                val settings = repository.settings.value.notifications
+                if (settings.relayEnabled || settings.relayRecoveryRequired) {
+                    runCatching { relay()?.foreground() }
+                    val latest = repository.settings.value.notifications
+                    if (latest.enabled && latest.relayRecoveryRequired) context?.let { showRelayRecovery(it, true) }
+                }
             }
         }
     }
@@ -515,7 +527,19 @@ class NotificationCenter(
         val deviceId = repository.settings.value.deviceId
         val settings = repository.settings.value.notifications
         try {
-            val config = client.request(NotificationsConfigRequest())
+            val connection = client.state.value
+            val routeIds = when {
+                !io.github.mitzacoder.kemiri.features.notifications.relay.relayBackendEligible(connection) -> null
+                settings.relayRecoveryRequired -> emptyList()
+                settings.relayEnabled -> relay()?.snapshot()?.let { state ->
+                    if (!state.signedIn || state.accountDisabled) emptyList() else state.routes.values.filter {
+                        it.backendKey == key && it.sessionId == connection.hello?.auth?.sessionId &&
+                            it.backendId == connection.hello.backendId && it.notificationKey != null
+                    }.map { it.routeId }
+                }
+                else -> null
+            }
+            val config = client.request(NotificationsConfigRequest(relayRouteIds = routeIds))
             setState(key) { it.copy(configRead = true, fcmProjectId = config.fcm?.projectId) }
             val device = syncNotificationRegistration(settings, client.state.value, deviceId, key, label,
                 HarnessNotificationRegistrationRpc(client), relay)

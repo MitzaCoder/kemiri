@@ -80,19 +80,14 @@ class RelayStore internal constructor(
     private fun lost(): RelayState = RelayState(failure = RelayErrorCode.StorageUnavailable)
 
     override suspend fun read(): RelayState {
-        val saved = data.data.first()
+        val saved = try { data.data.first() }
+        catch (_: java.io.IOException) { return lost() }
         if (saved[LOST] != null) return lost()
         val encoded = saved[RECORD] ?: return RelayState()
         return try { decode(encoded) }
         catch (error: CancellationException) { throw error }
         catch (_: Exception) {
-            // Only discard the same unreadable record; a concurrent successful opt-in must survive.
-            data.edit {
-                if (it[RECORD] == encoded) {
-                    it.remove(RECORD)
-                    it[LOST] = "1"
-                }
-            }
+            // A locked or busy Keystore is not evidence of key loss. Keep ciphertext for a later retry.
             lost()
         }
     }
@@ -109,11 +104,16 @@ class RelayStore internal constructor(
     }
 
     override suspend fun enable(): RelayState {
-        read() // Mark unreadable ciphertext before any key replacement.
         var result = RelayState()
         data.edit { saved ->
-            if (saved[LOST] != null) resetKey()
-            val decoded = saved[RECORD]?.let(::decode) ?: RelayState()
+            val decoded = try {
+                if (saved[LOST] != null) null else saved[RECORD]?.let(::decode) ?: RelayState()
+            } catch (error: CancellationException) { throw error }
+            catch (_: Exception) { null } ?: run {
+                // Only explicit opt-in can replace a still unreadable key or the old loss marker.
+                resetKey()
+                RelayState()
+            }
             val prior = if (decoded.accountDeleted) RelayState(counters = decoded.counters,
                 selectedBackends = decoded.selectedBackends, backendDeletions = decoded.backendDeletions) else decoded
             result = prior.copy(installationId = prior.installationId ?: RelayCrypto.newId(), signedIn = true,

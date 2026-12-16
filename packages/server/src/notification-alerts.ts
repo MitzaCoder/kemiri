@@ -31,6 +31,7 @@ const LEVEL_BY_KIND = {
 	task_steps: "important",
 	later_back: "inbox",
 	model_catalog_drift: "important",
+	relay_recovery: "important",
 } satisfies Record<NotificationKind, NotificationAlertLevel>;
 
 export function notificationAlertLevel(kind: NotificationKind, warning?: boolean): NotificationAlertLevel {
@@ -118,6 +119,10 @@ export class NotificationRecentStore {
 
 	wasHandled(key: string): boolean {
 		return this.#events.some(entry => entry.type === "alert" && entry.resolved && entry.alert.key === key);
+	}
+
+	hasOpenTag(tag: string): boolean {
+		return this.#events.some(entry => entry.type === "alert" && !entry.resolved && entry.alert.tag === tag);
 	}
 
 	recent(after: number, now: number): RecentPage {

@@ -210,7 +210,7 @@ class RelayRoutes(
     /** Explicit push opt-out keeps the same enrolled installation so repeated toggles cannot consume phone slots. */
     suspend fun turnOff() {
         storage.update { state ->
-            removed(state, state.routes.values).copy(enrollment = null, signedIn = false)
+            removed(state, state.routes.values).copy(enrollment = null, signedIn = false, failure = null)
         }
     }
 

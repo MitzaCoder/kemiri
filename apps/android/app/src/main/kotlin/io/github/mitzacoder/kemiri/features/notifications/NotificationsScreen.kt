@@ -106,6 +106,9 @@ internal fun NotificationsSection(repository: HarnessRepository) {
     }
     val unavailable = center?.pushUnavailableReason
     SettingsSectionPage(GeneralSection.Notifications) {
+        if (settings.relayRecoveryRequired) {
+            io.github.mitzacoder.kemiri.features.notifications.relay.RelaySettingsSection(repository)
+        }
         InAppAlertSettingsGroup(inAppAlerts, { transform -> scope.launch { repository.setInAppAlerts(transform) } }) {
             val mutes = center?.activeMutes?.collectAsStateWithLifecycle()?.value ?: settings.activeMutes(System.currentTimeMillis())
             MutedNotificationsRow(sessions, mutes) { backendKey, projectId, mute ->
@@ -165,7 +168,9 @@ internal fun NotificationsSection(repository: HarnessRepository) {
         QuietHoursGroup(settings, ::update)
 
         SettingsFold("Delivery details") {
-            io.github.mitzacoder.kemiri.features.notifications.relay.RelaySettingsSection(repository)
+            if (!settings.relayRecoveryRequired) {
+                io.github.mitzacoder.kemiri.features.notifications.relay.RelaySettingsSection(repository)
+            }
 
             SettingsGroup(title = "Computers", description = "Whether each computer can reach this device, and what its last push did.") {
                 if (sessions.isEmpty()) GroupNote("No computers yet.")

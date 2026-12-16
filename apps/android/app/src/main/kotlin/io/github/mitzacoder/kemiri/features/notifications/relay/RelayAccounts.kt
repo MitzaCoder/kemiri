@@ -17,8 +17,15 @@ internal fun erasedRelayAccount(state: RelayState, deleted: Boolean): RelayState
     failure = if (deleted) RelayErrorCode.AccountDeleted else null,
 )
 
+internal fun RelayState.interruptedSignIn() = installationId != null && activeToken != null &&
+    (failure == RelayErrorCode.Unauthorized || failure == RelayErrorCode.NotSignedIn)
+
 /** Observes account revocation on every relay endpoint, not only explicit inventory or deletion requests. */
-class RelayAccountAwareApi(private val delegate: RelayApi, private val storage: RelayStorage) : RelayApi {
+class RelayAccountAwareApi(
+    private val delegate: RelayApi,
+    private val storage: RelayStorage,
+    private val stopped: suspend () -> Unit = {},
+) : RelayApi {
     private suspend fun <T> observed(management: Boolean = false, call: suspend () -> RelayResult<T>): RelayResult<T> {
         val state = storage.read()
         if (!management) {
@@ -34,8 +41,10 @@ class RelayAccountAwareApi(private val delegate: RelayApi, private val storage: 
                 }
                 RelayErrorCode.AccountDisabled -> storage.update { it.copy(accountDisabled = true,
                     failure = result.code, retryAfterSeconds = result.retryAfterSeconds) }
-                else -> Unit
+                else -> return result
             }
+            // Renewal and FCM token replacement can encounter revocation outside foreground checks.
+            stopped()
         }
         return result
     }
@@ -48,8 +57,15 @@ class RelayAccountAwareApi(private val delegate: RelayApi, private val storage: 
                 "deleting" -> erasedRelayAccount(state, false)
                 else -> state
             }
+            // A verified status can restore an interrupted session, never a deliberate sign-out.
+            val restored = result.value.state == "active" && next.interruptedSignIn()
             next.copy(accountStatus = result.value, accountDisabled = result.value.state == "disabled",
-                failure = if (result.value.state == "disabled") RelayErrorCode.AccountDisabled else next.failure)
+                signedIn = restored || next.signedIn,
+                failure = when {
+                    result.value.state == "disabled" -> RelayErrorCode.AccountDisabled
+                    restored -> null
+                    else -> next.failure
+                })
         }
         return result
     }

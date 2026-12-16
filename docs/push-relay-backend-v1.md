@@ -63,7 +63,12 @@ Safe relay status is exactly:
   cleanup: "pending" | "done", lastDelivery: string | null }
 ```
 
-`notifications.config` adds optional `relay`. `notifications.device` adds it both on a registered device and at
+A signed-in relay phone may include `relayRouteIds: string[]` in `notifications.config`: the route IDs for
+which that session still has notification keys, or `[]` if delivery is blocked. Omission makes no assertion.
+The server compares its selected route without returning IDs. A mismatch raises an in-app `relay_recovery`
+alert for clients advertising `relay-recovery`, never a push. A matching report or new confirmation clears it.
+
+`notifications.config` adds optional `relay` to the response. `notifications.device` adds it both on a registered device and at
 response top level, allowing a still-signed-in phone to poll cleanup after unregister returns `device: null`.
 `notifications.unregister` adds optional safe relay status for relay device IDs. No relay fields are added to legacy
 responses when off. These reads never contain route bearers, salt, public transcript material or derived keys.

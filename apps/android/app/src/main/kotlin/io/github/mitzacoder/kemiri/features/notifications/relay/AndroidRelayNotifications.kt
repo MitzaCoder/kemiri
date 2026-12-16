@@ -9,7 +9,7 @@ import io.github.mitzacoder.kemiri.features.notifications.showPushNotification
 
 /** Android-only composition; no Keystore, relay file, account or network is touched until explicit opt-in. */
 fun androidRelayNotifications(context: Context, account: () -> FirebaseRelayAccount, clients: (String) -> RelayBackendRpc?,
-    storageLost: suspend () -> Unit): RelayNotifications {
+    accountRestored: suspend () -> Unit, storageLost: suspend () -> Unit): RelayNotifications {
     val app = context.applicationContext
     val uncertainBoot = RelayCrypto.newId()
     val time = object : RelayTime {
@@ -23,6 +23,8 @@ fun androidRelayNotifications(context: Context, account: () -> FirebaseRelayAcco
         storage = { RelayStore(app) },
         api = { RelayClient(RelayEndpoint(BuildConfig.PUSH_RELAY_URL, BuildConfig.DEBUG), RelayAccount {
             account().apply { optIn() }.idToken()
+        }, refreshedAccount = RelayAccount {
+            account().apply { optIn() }.idToken(forceRefresh = true)
         }) },
         backend = { RelayBackendAdapter(
             enabled = { DeviceStore(app).load().notifications.relayEnabled },
@@ -34,5 +36,6 @@ fun androidRelayNotifications(context: Context, account: () -> FirebaseRelayAcco
         present = { showPushNotification(app, it) },
         storageLost = storageLost,
         accountStopped = storageLost,
+        accountRestored = accountRestored,
     )
 }

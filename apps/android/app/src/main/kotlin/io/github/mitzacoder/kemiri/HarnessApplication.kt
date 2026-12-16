@@ -48,8 +48,17 @@ class HarnessApplication : Application() {
         io.github.mitzacoder.kemiri.features.notifications.relay.androidRelayNotifications(this, { relayAccount },
             { key -> repository.session(key)?.client?.let {
                 io.github.mitzacoder.kemiri.features.notifications.relay.HarnessRelayBackendRpc(it)
-            } }) {
-            repository.setNotifications { it.copy(relayEnabled = false, relayRecoveryRequired = true) }
+            } }, accountRestored = {
+                repository.setNotifications {
+                    if (it.enabled && it.relayRecoveryRequired) it.copy(relayEnabled = true, relayRecoveryRequired = false) else it
+                }
+            }) {
+            repository.setNotifications {
+                if (it.relayEnabled) it.copy(relayEnabled = false, relayRecoveryRequired = true) else it
+            }
+            if (repository.settings.value.notifications.relayRecoveryRequired) {
+                io.github.mitzacoder.kemiri.features.notifications.showRelayRecovery(this, true)
+            }
         }
     }
     @Volatile private var started: NotificationCenter? = null

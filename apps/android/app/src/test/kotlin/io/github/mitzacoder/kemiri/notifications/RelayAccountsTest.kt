@@ -87,7 +87,10 @@ class RelayAccountsTest {
         val time = RelayFakeTime()
         val store = sensitive()
         val api = RelayFakeApi(time).apply { failure = RelayResult.Failure(RelayErrorCode.Unauthorized) }
-        RelayAccountAwareApi(api, store).begin(store.state.installationId!!, RelayCrypto.newId(), "synthetic-token")
+        var warned = false
+        RelayAccountAwareApi(api, store) { warned = true }
+            .begin(store.state.installationId!!, RelayCrypto.newId(), "synthetic-token")
+        assertTrue(warned)
         assertFalse(store.state.signedIn)
         assertFalse(store.state.accountDeleted)
         assertEquals(RelayErrorCode.Unauthorized, store.state.failure)
@@ -105,6 +108,27 @@ class RelayAccountsTest {
         assertEquals(RelayErrorCode.RecentLoginRequired, store.state.failure)
         accounts.delete()
         assertEquals(operation, store.state.accountDeletionOperationId)
+    }
+
+    @Test fun foregroundRestoresOldAuthFailureButNeverExplicitOptOut() = runTest {
+        val time = RelayFakeTime()
+        val store = sensitive()
+        val before = store.state.copy(routes = emptyMap(), admissions = emptyMap())
+        store.state = before.copy(signedIn = false, failure = RelayErrorCode.NotSignedIn)
+        var settings = io.github.mitzacoder.kemiri.features.notifications.NotificationSettings(
+            enabled = true, relayRecoveryRequired = true)
+        val relay = RelayNotifications({ settings }, { store }, { RelayFakeApi(time) },
+            { RelayBackendAdapter({ true }, { null }, { error("no backend") }, time) }, time, {},
+            accountRestored = { settings = settings.copy(relayEnabled = true, relayRecoveryRequired = false) })
+        relay.foreground()
+        assertTrue(settings.relayEnabled)
+        assertTrue(store.state.signedIn)
+        assertEquals(before.activeToken, store.state.activeToken)
+        assertEquals(before.installationId, store.state.installationId)
+        relay.routes.turnOff()
+        settings = settings.copy(relayEnabled = false)
+        relay.foreground()
+        assertFalse(store.state.signedIn)
     }
 
     private fun sensitive(): RelayMemoryStore {

@@ -89,6 +89,26 @@ class RelayClientTest {
         }
     }
 
+    @Test fun offlineTokenRefreshDoesNotClaimSignOut() = runTest {
+        val client = RelayClient(RelayEndpoint("http://127.0.0.1/", true), RelayAccount {
+            throw RelaySignInException(RelaySignInProblem.Network)
+        })
+        assertEquals(RelayResult.Failure(RelayErrorCode.Network), client.accountStatus())
+    }
+
+    @Test fun unauthorizedRetriesOnceWithAFreshCredential() = runTest {
+        MockWebServer().use { server ->
+            server.start()
+            val client = RelayClient(RelayEndpoint(server.url("/v1/").toString(), true), RelayAccount { "old" },
+                refreshedAccount = RelayAccount { "new" })
+            server.enqueue(MockResponse.Builder().code(401).body("""{"error":"unauthorized"}""").build())
+            server.enqueue(MockResponse.Builder().body("""{"state":"active","phones":1,"routes":0,"phoneLimit":3,"routeLimit":24}""").build())
+            assertTrue(client.accountStatus() is RelayResult.Success)
+            assertEquals("Bearer old", server.takeRequest(2, TimeUnit.SECONDS)!!.headers["Authorization"])
+            assertEquals("Bearer new", server.takeRequest(2, TimeUnit.SECONDS)!!.headers["Authorization"])
+        }
+    }
+
     @Test fun absentAccountOrEndpointNeverCallsHttp() = runTest {
         MockWebServer().use { server ->
             server.start()

@@ -160,6 +160,8 @@
 			<Dialog.Description>{source(row)}</Dialog.Description>
 			{#if alert.kind === 'model_catalog_drift'}
 				<ModelChanges {alert} />
+			{:else if alert.kind === 'relay_recovery'}
+				<p>{alert.body}</p>
 			{:else if alert.projectId}
 				<p>{alert.body}</p>
 				<a class="underline" href={projectHref(row.backendId, alert.projectId)} onclick={() => alerts.details = undefined}>Open project</a>

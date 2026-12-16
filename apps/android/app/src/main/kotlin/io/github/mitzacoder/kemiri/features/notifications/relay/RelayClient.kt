@@ -84,6 +84,7 @@ class RelayClient(
     private val endpoint: RelayEndpoint,
     private val account: RelayAccount,
     transport: OkHttpClient = OkHttpClient(),
+    private val refreshedAccount: RelayAccount? = null,
 ) : RelayApi {
     private val http = transport.newBuilder().followRedirects(false).followSslRedirects(false)
         .cookieJar(okhttp3.CookieJar.NO_COOKIES).callTimeout(20, TimeUnit.SECONDS)
@@ -93,6 +94,15 @@ class RelayClient(
     private val media = "application/octet-stream".toMediaType()
 
     private suspend fun <T> request(path: String, body: JsonObject, bearer: String? = null,
+        decode: (JsonElement) -> T): RelayResult<T> {
+        val first = attempt(path, body, bearer, account, decode)
+        // Retry the same operation once with a fresh ID token, never a delete-only capability.
+        if (first !is RelayResult.Failure || first.code != RelayErrorCode.Unauthorized ||
+            bearer != null || refreshedAccount == null) return first
+        return attempt(path, body, null, refreshedAccount, decode)
+    }
+
+    private suspend fun <T> attempt(path: String, body: JsonObject, bearer: String?, account: RelayAccount,
         decode: (JsonElement) -> T): RelayResult<T> = withContext(Dispatchers.IO) {
         val base = endpoint.url ?: return@withContext RelayResult.Failure(RelayErrorCode.Unavailable)
         try {
@@ -127,7 +137,8 @@ class RelayClient(
                 RelaySignInProblem.AccountDeleted -> RelayErrorCode.AccountDeleted
                 RelaySignInProblem.AccountDisabled -> RelayErrorCode.AccountDisabled
                 RelaySignInProblem.SignInRequired -> RelayErrorCode.Unauthorized
-                else -> RelayErrorCode.NotSignedIn
+                RelaySignInProblem.Network -> RelayErrorCode.Network
+                else -> RelayErrorCode.Unavailable
             })
         }
         catch (_: IOException) { RelayResult.Failure(RelayErrorCode.Network) }

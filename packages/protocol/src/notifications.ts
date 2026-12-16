@@ -46,6 +46,7 @@ export const NotificationKindSchema = Type.Union(
 		Type.Literal("pull_review_requested"),
 		Type.Literal("later_back"),
 		Type.Literal("model_catalog_drift"),
+		Type.Literal("relay_recovery"),
 	],
 	{
 		description:
@@ -55,7 +56,7 @@ export const NotificationKindSchema = Type.Union(
 export type NotificationKind = Static<typeof NotificationKindSchema>;
 /** Kinds exposed by the shared push presets. Catalog drift is in-app only. Later is opt-in on the wire. */
 export const NOTIFICATION_KINDS: readonly NotificationKind[] = NotificationKindSchema.anyOf.map(kind => kind.const)
-	.filter(kind => kind !== "later_back" && kind !== "model_catalog_drift");
+	.filter(kind => kind !== "later_back" && kind !== "model_catalog_drift" && kind !== "relay_recovery");
 
 /** The kinds that count as failures, which quiet hours may still let through. */
 export const NOTIFICATION_FAILURE_KINDS: readonly NotificationKind[] = [
@@ -308,6 +309,8 @@ export type NotificationPayload = Static<typeof NotificationPayloadSchema>;
 /** The VAPID public key (base64url) this backend signs with; every backend should answer the same key. */
 export const NotificationsConfigRequestSchema = Type.Object({
 	type: Type.Literal("notifications.config"),
+	/** Signed-in phone's usable routes for this session only. Empty during recovery. */
+	relayRouteIds: Type.Optional(Type.Array(Type.String({ maxLength: 128 }))),
 	id: RequestIdSchema,
 });
 export type NotificationsConfigRequest = Static<typeof NotificationsConfigRequestSchema>;

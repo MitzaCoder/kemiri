@@ -6331,6 +6331,7 @@ data class NotificationProjectMute(
 @Serializable
 data class NotificationsConfigRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "notifications.config",
+    val `relayRouteIds`: List<String>? = null,
     val `id`: String = java.util.UUID.randomUUID().toString()
 )
 

@@ -69,9 +69,11 @@ class FirebaseRelayAccount(
         return RelayIdentity(user.email.orEmpty(), if (user.providerData.any { it.providerId == "google.com" }) "Google" else "email link")
     }
 
-    override suspend fun idToken(): String? {
+    override suspend fun idToken(): String? = idToken(false)
+
+    internal suspend fun idToken(forceRefresh: Boolean): String? {
         if (!optedIn) return null
-        return safe { auth.currentUser?.getIdToken(false)?.relayAwait()?.token }
+        return safe { auth.currentUser?.getIdToken(forceRefresh)?.relayAwait()?.token }
     }
 
     /** Credential Manager uses the Web client ID, never an OAuth secret or an Android client ID. */

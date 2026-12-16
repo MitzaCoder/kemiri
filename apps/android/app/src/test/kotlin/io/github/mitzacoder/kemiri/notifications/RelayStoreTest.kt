@@ -36,7 +36,7 @@ class RelayStoreTest {
         } finally { scope.cancel(); file.parentFile.deleteRecursively() }
     }
 
-    @Test fun missingKeyDiscardsAuthorityAndRequiresExplicitEnable() = runTest {
+    @Test fun unreadableKeyBlocksDeliveryButTransientFailurePreservesAuthority() = runTest {
         val file = Files.createTempDirectory("relay-loss").resolve("relay.preferences_pb").toFile()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val data = PreferenceDataStoreFactory.create(scope = scope, produceFile = { file })
@@ -52,6 +52,9 @@ class RelayStoreTest {
             assertNull(store.read().installationId)
             assertEquals(0, resets)
             assertTrue(runCatching { store.update { it } }.isFailure)
+            available = true
+            assertEquals(old, RelayStore(data, cipher).read().installationId)
+            available = false
             assertNotEquals(old, store.enable().installationId)
             assertEquals(1, resets)
         } finally { scope.cancel(); file.parentFile.deleteRecursively() }

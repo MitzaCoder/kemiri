@@ -362,6 +362,7 @@ export class ClientConnection {
 	#clientSupportsApps = false;
 	#clientSupportsInAppAlerts = false;
 	#clientSupportsModelCatalogDrift = false;
+	#clientSupportsRelayRecovery = false;
 
 	get canReceiveNotificationAlerts(): boolean {
 		if (!this.#ready || this.#closed || !this.#clientSupportsInAppAlerts) return false;
@@ -373,6 +374,7 @@ export class ClientConnection {
 
 	acceptsAlert(kind: import("@kemiri/protocol").NotificationKind): boolean {
 		return this.canReceiveNotificationAlerts && (kind !== "pull_review_requested" || this.#clientSupportsPullRequests) &&
+			(kind !== "relay_recovery" || this.#clientSupportsRelayRecovery) &&
 			(kind !== "model_catalog_drift" || this.#clientSupportsModelCatalogDrift);
 	}
 
@@ -877,6 +879,10 @@ export class ClientConnection {
 					return;
 				}
 				case "notifications.config": {
+					const sessionId = this.#deviceAuth?.identity?.sessionId;
+					if (sessionId && request.relayRouteIds && this.#features.includes("fcm-relay-v1")) {
+						await this.#notifications.checkRelayRoutes(sessionId, request.relayRouteIds);
+					}
 					this.#respond({
 						type: "notifications.config",
 						id: request.id,
@@ -2266,6 +2272,7 @@ export class ClientConnection {
 		this.#clientSupportsApps = this.#features.includes("apps") && request.client?.features?.includes("apps") === true;
 		await this.#rememberClientTimezone(request);
 		this.#clientSupportsInAppAlerts = this.#features.includes("in-app-alerts") && request.client?.features?.includes("in-app-alerts") === true;
+		this.#clientSupportsRelayRecovery = request.client?.features?.includes("relay-recovery") === true;
 		this.#clientSupportsModelCatalogDrift = request.client?.features?.includes("model-catalog-drift") === true;
 		this.#clientSupportsPullSubmit = this.#features.includes("pull-review-submit") && request.client?.features?.includes("pull-review-submit") === true && request.client?.features?.includes("pull-diffs") === true;
 		this.#clientSupportsPullDiffs = this.#features.includes("pull-diffs") && request.client?.features?.includes("pull-diffs") === true;
@@ -2657,6 +2664,9 @@ export class ClientConnection {
    if (!this.#clientSupportsPullRequests) {
     if (message.type === "notifications.alert" && message.alert.kind === "pull_review_requested") return;
     if (message.type === "notifications.recent") message = { ...message, events: message.events.filter(entry => entry.type !== "alert" || entry.alert.kind !== "pull_review_requested") };
+   }
+   if (!this.#clientSupportsRelayRecovery && message.type === "notifications.recent") {
+    message = { ...message, events: message.events.filter(entry => entry.type !== "alert" || entry.alert.kind !== "relay_recovery") };
    }
    if (!this.#clientSupportsModelCatalogDrift && message.type === "notifications.recent") {
     message = { ...message, events: message.events.filter(entry => entry.type !== "alert" || entry.alert.kind !== "model_catalog_drift") };
