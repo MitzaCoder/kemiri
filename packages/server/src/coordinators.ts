@@ -9,7 +9,7 @@
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
-import type { Conversation, ConversationId, Harness, Tx, UserInput } from "@earendil-works/pi-durable";
+import type { Conversation, ConversationId, Harness, Tx, UserInput, InputSubmissionDraft } from "@earendil-works/pi-durable";
 import { MAIN_THREAD_ID, type ModelRef, type ThreadKind, type WorkerModel } from "@kemiri/protocol";
 
 /** Where one coordinator's workers run. */
@@ -53,7 +53,7 @@ export class Coordinators {
 	}
 
 	/** Stash an input instead of admitting it when the destination is held, inside the caller's commit. */
-	queueWhileHeld?: (tx: Tx, conversationId: number, content: UserInput, requestId: string) => Promise<boolean>;
+	queueWhileHeld?: (tx: Tx, conversationId: number, content: UserInput, requestId: string, entry?: InputSubmissionDraft["entry"]) => Promise<boolean>;
 
 	coordinatorId(threadId: string | null | undefined): string {
 		const place = threadId == null ? undefined : this.#byThread.get(threadId);

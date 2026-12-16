@@ -416,6 +416,7 @@ describe("the unblocked-task notice", () => {
 		const notices = (value: ConversationView | undefined) => userTexts(value).filter((text) => text.includes("blockers closed"));
 		await view.waitForView((value) => notices(value).length > 0);
 		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(view.view?.entries.find(entry => entryText(entry).startsWith("[board] T1"))?.data).toMatchObject({ harnessInput: "board" });
 		expect(notices(view.view)).toEqual(['[board] T1 "Base" is done, so T3 "After base" has all its blockers closed and can start.']);
 
 		await save(client, projectId, input("Other", { status: "done" }), { taskId: other.id, expectedRevision: other.revision });

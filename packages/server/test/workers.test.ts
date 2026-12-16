@@ -199,6 +199,7 @@ describe("workers", () => {
 
 		// Only the report reaches the coordinator, as a message; the brief never does.
 		const withReport = await view.waitForView((value) => sawReport(value));
+		expect(withReport.entries.find(entry => entryText(entry).startsWith("[worker reader reported]"))?.data).toMatchObject({ harnessInput: "report", sourceId: "reader" });
 		expect(entryText(withReport.entries.find((entry) => entryText(entry).startsWith("[worker reader reported]"))!)).toContain(
 			"Outcome: done",
 		);
@@ -1455,6 +1456,8 @@ describe("worker check-ins", () => {
 		await resume(test, projectId);
 		const first = await view.waitForView((value) => checkInEntries(value).length === 1);
 		const text = entryText(checkInEntries(first)[0]!);
+		expect(checkInEntries(first)[0]!.data).toMatchObject({ harnessInput: "checkin" });
+		expect(text).toContain("[quiet]");
 		expect(text).toContain("[check-in]");
 		expect(text).toContain("1 worker is still running");
 		expect(text).toContain("reader —");

@@ -784,7 +784,7 @@ internal fun highlightIndex(rows: List<ChatRow>, target: ChatHighlight): Int = w
     is ChatHighlight.PeerMessage -> rows.indexOfFirst { row -> row.parts.any { it.peerMessageId == target.messageId } }
     is ChatHighlight.Entry -> rows.indexOfFirst { row -> row.parts.any { it.key == "entry-${target.entryId}" || it.key.startsWith("entry-${target.entryId}-") || it.sourceEntryId == target.entryId } }
     is ChatHighlight.Thread -> rows.indexOfLast { row -> row.parts.any { part ->
-        (part.kind == "notice" && (injectedInput(part.text) as? InjectedInput.Thread)?.notice?.threadId == target.threadId) || (part.kind == "tool" && threadCallId(part) == target.threadId)
+        (part.kind == "notice" && (injectedInput(part) as? InjectedInput.Thread)?.notice?.threadId == target.threadId) || (part.kind == "tool" && threadCallId(part) == target.threadId)
     } }
 }
 

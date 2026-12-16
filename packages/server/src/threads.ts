@@ -36,7 +36,6 @@ import {
 	type Conversation,
 	type ConversationId,
 	type InputSubmissionDraft,
-	type SubmissionDraft,
 	type UserInput,
 	InboxDoc,
 	configure,
@@ -102,7 +101,7 @@ import { JjError, ensureJjWorkspace, jjRoot } from "./jj.ts";
 import { type Notifier, replyNotification, threadFailedNotification, threadFinishedNotification } from "./notifications.ts";
 import type { Project } from "./projects.ts";
 import { formatRunStamp } from "./schedules.ts";
-import { OWNER_CHAT_ENTRY } from "./wire.ts";
+import { harnessEntry, OWNER_CHAT_ENTRY } from "./wire.ts";
 import {
 	DELEGATED_MODEL_OVERRIDE_DESCRIPTION,
 	DELEGATED_THINKING_DESCRIPTION,
@@ -261,8 +260,9 @@ const ThreadKickoff = defineTask<KickoffInput, { phase: "deliver" }, null>({
 			await runtime.commit(async tx => {
 				const state = await tx.doc(ThreadsDoc, runtime.conversationId);
 				const record = Object.values(state.threads).find(record => record.conversationId === conversationId);
-				if (!record?.archived && !(record && queueHeldInput(record, content, requestId))) {
-					await conversation?.admit(tx, { type: "input", content, whenBusy: "followUp", requestId });
+				const entry = harnessEntry(record?.kind === "coordinator" ? "board" : "brief");
+				if (!record?.archived && !(record && queueHeldInput(record, content, requestId, entry))) {
+					await conversation?.admit(tx, { type: "input", entry, content, whenBusy: "followUp", requestId });
 				}
 				return { status: "terminal", outcome: { status: "completed", result: null } };
 			}, context);
@@ -510,6 +510,12 @@ function heldText(items: HeldInput[]): UserInput | undefined {
 	return items.flatMap(({ content }) => typeof content === "string" ? [{ type: "text" as const, text: content }] : content);
 }
 
+/** Never classify a mixed resume by its first line: it may also contain a failure or owner input. */
+function heldLabels(items: HeldInput[]) {
+	return items.map(item => item.entry?.kind === OWNER_CHAT_ENTRY ? "owner"
+		: (item.entry?.data as { harnessInput?: string } | undefined)?.harnessInput ?? "unknown");
+}
+
 /** Keep the paused inbox in one model input, with optional per-message presentation anchors. */
 function heldPeerData(items: HeldInput[], ownerContent?: UserInput) {
 	const ids = items.flatMap(item => {
@@ -569,11 +575,11 @@ export class ThreadService {
 
 	constructor(options: ThreadServiceOptions) {
 		this.#options = options;
-		options.coordinators.queueWhileHeld = async (tx, conversationId, content, requestId) => {
+		options.coordinators.queueWhileHeld = async (tx, conversationId, content, requestId, entry) => {
 			const place = options.coordinators.placeOf(conversationId);
 			if (place?.kind !== "coordinator" || place.threadId === MAIN_THREAD_ID) return false;
 			const record = (await tx.doc(ThreadsDoc, this.#mainId)).threads[place.threadId];
-			return record ? queueHeldInput(record, content, requestId) : false;
+			return record ? queueHeldInput(record, content, requestId, entry) : false;
 		};
 	}
 
@@ -1183,7 +1189,7 @@ export class ThreadService {
 		}, true);
 		if (record.kind === "job") await this.#options.board.noteThreadOutcome(record.id, `failed:${key}`, "thread failed", record.taskId);
 		if (record.kind === "job") {
-			await this.#post(record, `[thread ${record.id} failed: ${reason}]`, `thread-failed:${key}`);
+			await this.#post(record, `[thread ${record.id} failed: ${reason}]`, `thread-failed:${key}`, "failed");
 			await this.#options.board.releaseThread(record.id, `failed:${key}`, record.taskId);
 		}
 		const project = this.project;
@@ -1204,7 +1210,8 @@ export class ThreadService {
 	}
 
 	/** Post a job’s finish or failure to its parent: an input it reviews, or a write it reads at its next turn. */
-	async #post(record: ThreadRecord, content: string, requestId: string): Promise<void> {
+	async #post(record: ThreadRecord, content: string, requestId: string, outcome: "finished" | "failed"): Promise<void> {
+		const entry = harnessEntry(outcome, record.id);
 		try {
 			const parentRecord = record.parentThreadId && await this.record(record.parentThreadId);
 			const parent = await this.conversation(parentRecord && !parentRecord.archived ? parentRecord.id : MAIN_THREAD_ID);
@@ -1212,13 +1219,13 @@ export class ThreadService {
 				await parent.submit(
 					{
 						type: "write",
-						entry: { kind: "pi.user", model: [{ role: "user", content, timestamp: this.#options.now() }] },
+						entry: { ...entry, model: [{ role: "user", content, timestamp: this.#options.now() }] },
 						requestId,
 					},
 					BACKGROUND_CONTEXT,
 				);
 			} else {
-				await this.submitHarness(parent, { type: "input", content, whenBusy: "followUp", requestId }, content, requestId);
+				await this.submitHarness(parent, { type: "input", entry, content, whenBusy: "followUp", requestId }, content, requestId);
 			}
 		} catch (error) {
 			this.#options.log(`thread ${record.id}: could not post to its parent: ${errorMessage(error)}`);
@@ -1587,12 +1594,12 @@ export class ThreadService {
 		return threadId === MAIN_THREAD_ID ? this.#mainSummary(state, this.now()) : this.summaryOf(updated!);
 	}
 
-	async submitHarness(conversation: Conversation, draft: SubmissionDraft, content: UserInput, requestId: string, context = BACKGROUND_CONTEXT, admit?: (tx: Tx) => Promise<boolean>) {
+	async submitHarness(conversation: Conversation, draft: InputSubmissionDraft, content: UserInput, requestId: string, context = BACKGROUND_CONTEXT, admit?: (tx: Tx) => Promise<boolean>) {
 		const canBeHeld = this.coordinators.placeOf(conversation.id)?.kind === "coordinator" && !this.coordinators.isMain(conversation.id);
 		if (!canBeHeld && !admit) return conversation.submit(draft, context);
 		const id = await this.#options.harness.commit(async tx => {
 			if (admit && !await admit(tx)) return undefined;
-			if (canBeHeld && await this.coordinators.queueWhileHeld?.(tx, conversation.id, content, requestId)) return undefined;
+			if (canBeHeld && await this.coordinators.queueWhileHeld?.(tx, conversation.id, content, requestId, draft.entry)) return undefined;
 			return conversation.admit(tx, draft);
 		}, context);
 		if (id === undefined) return undefined;
@@ -1602,15 +1609,15 @@ export class ThreadService {
 
 	/** A drain investigation wakes its chosen conversation without lifting an owner hold. */
 	async deliverUsageMessage(threadId: string, content: string, requestId: string, whileHeld: "queue" | "refuse"): Promise<boolean> {
-		return this.#deliverSystemMessage(threadId, content, requestId, whileHeld);
+		return this.#deliverSystemMessage(threadId, content, requestId, whileHeld, "usage");
 	}
 
 	/** Wake a coordinator at once with a harness alert (command memory shortage), once per durable request ID. */
 	async deliverAlertMessage(threadId: string, content: string, requestId: string, whileHeld: "queue" | "refuse"): Promise<boolean> {
-		return this.#deliverSystemMessage(threadId, content, requestId, whileHeld);
+		return this.#deliverSystemMessage(threadId, content, requestId, whileHeld, "alert");
 	}
 
-	async #deliverSystemMessage(threadId: string, content: string, requestId: string, whileHeld: "queue" | "refuse"): Promise<boolean> {
+	async #deliverSystemMessage(threadId: string, content: string, requestId: string, whileHeld: "queue" | "refuse", kind: "usage" | "alert"): Promise<boolean> {
 		const record = threadId === MAIN_THREAD_ID ? undefined : await this.record(threadId);
 		if (threadId !== MAIN_THREAD_ID && (!record || record.archived || (record.held && whileHeld === "refuse"))) return false;
 		if (!record?.held) await this.revive(threadId);
@@ -1620,8 +1627,9 @@ export class ThreadService {
 			if (threadId !== MAIN_THREAD_ID && (!current || current.archived)) return false;
 			if (current?.held && whileHeld === "refuse") return false;
 			if (await tx.submissionByRequest(conversation.id, requestId)) return true;
-			if (current?.held) queueHeldInput(current, content, requestId);
-			else await conversation.admit(tx, { type: "input", content, whenBusy: "steer", requestId });
+			const entry = harnessEntry(kind);
+			if (current?.held) queueHeldInput(current, content, requestId, entry);
+			else await conversation.admit(tx, { type: "input", entry, content, whenBusy: "steer", requestId });
 			return true;
 		}, BACKGROUND_CONTEXT);
 		if (delivered) this.#options.harness.resume();
@@ -1665,9 +1673,13 @@ export class ThreadService {
 			const peerData = heldPeerData(items, draft.content);
 			this.#clearHold(record);
 			await this.#rosterNote(tx, threadId, conversation.id, record.title, "resumed");
-			if (queued) return conversation.admit(tx, { ...draft, ...(peerData && draft.entry ? { entry: { ...draft.entry, data: { ...(draft.entry.data as object | undefined), ...peerData } } } : {}), whenBusy: "followUp", content: typeof draft.content === "string"
-				? typeof queued === "string" ? `${draft.content}\n\n${queued}` : [{ type: "text", text: draft.content }, ...queued]
-				: [...draft.content, ...(typeof queued === "string" ? [{ type: "text" as const, text: queued }] : queued)] });
+			if (queued) {
+				const data = { ...(draft.entry?.data as object | undefined), ...peerData, heldInputs: heldLabels(items) };
+				const content: UserInput = typeof draft.content === "string"
+					? typeof queued === "string" ? `${draft.content}\n\n${queued}` : [{ type: "text", text: draft.content }, ...queued]
+					: [...draft.content, ...(typeof queued === "string" ? [{ type: "text" as const, text: queued }] : queued)];
+				return conversation.admit(tx, { ...draft, entry: { kind: OWNER_CHAT_ENTRY, data }, whenBusy: "followUp", content });
+			}
 		}
 		return conversation.admit(tx, draft);
 	}
@@ -1706,12 +1718,13 @@ export class ThreadService {
 				const content = heldText(items);
 				const peerData = heldPeerData(items);
 				const ownerChat = items.some(item => item.entry?.kind === OWNER_CHAT_ENTRY);
-				const entry = ownerChat || peerData ? {
-					kind: ownerChat ? OWNER_CHAT_ENTRY : THREAD_MESSAGE_ENTRY,
-					...(peerData ? { data: peerData } : {}),
-				} : undefined;
+				const labels = items.length === 1 ? items[0]!.entry?.data : { harnessInput: "batch", heldInputs: heldLabels(items) };
+				const entry = {
+					kind: ownerChat ? OWNER_CHAT_ENTRY : peerData ? THREAD_MESSAGE_ENTRY : "pi.user",
+					data: { ...(labels as object | undefined), ...peerData },
+				};
 				this.#clearHold(record);
-				if (content) await conversation.admit(tx, { type: "input", content, whenBusy: "followUp", requestId: `thread-resume:${requestId}`, ...(entry ? { entry } : {}) });
+				if (content) await conversation.admit(tx, { type: "input", content, whenBusy: "followUp", requestId: `thread-resume:${requestId}`, entry });
 			}
 		}, BACKGROUND_CONTEXT);
 		this.#landingTurnChanged();
@@ -1909,7 +1922,7 @@ export class ThreadService {
 			current.finishedAt = now;
 		});
 		this.#options.onFinished?.(record.conversationId);
-		await this.#post(record, `[thread ${record.id} finished]\n${summary}`, `thread-finished:${record.id}:${callId}`);
+		await this.#post(record, `[thread ${record.id} finished]\n${summary}`, `thread-finished:${record.id}:${callId}`, "finished");
 		await this.#options.board.releaseThread(record.id, `finished:${record.id}:${callId}`, record.taskId);
 		const project = this.project;
 		this.#options.notifications?.notify(
@@ -1966,7 +1979,7 @@ export class ThreadService {
 			const live = await tx.doc(LiveDoc, conversation.id);
 			const peerWake = wakes && live.run === undefined && (input.sender === MAIN_THREAD_ID || roster.threads[input.sender]?.kind === "coordinator")
 				&& (input.receiver === MAIN_THREAD_ID || receiver?.kind === "coordinator");
-			const entry = { kind: THREAD_MESSAGE_ENTRY, data: { threadMessageId: id, peerWake } };
+			const entry = { kind: THREAD_MESSAGE_ENTRY, data: { ...harnessEntry("message", input.sender).data, threadMessageId: id, peerWake } };
 			const written = kind === "note" || (!wakes && live.run === undefined);
 			const held = receiver?.held === true && !written;
 			if (held) queueHeldInput(receiver, content, id, entry);

@@ -23,8 +23,10 @@ export function disclosureTarget(items: readonly TranscriptItem[], peer?: string
 	}
 }
 
-function quiet(turn: Turn): boolean {
+function quiet(turn: Turn, legacy: boolean): boolean {
 	const text = turnText(turn.parts).trim();
+	if (text === '[quiet]') return turn.parts.every(p => p.type === 'thinking' || (p.type === 'text' && !p.answerId) || (p.type === 'tool' && !p.isError));
+	if (!legacy) return false;
 	// Err on the side of showing an answer. In particular a board call may have asked a question.
 	return text.length <= 80 && !/[?？\n]|[.!。！]\s*\S|\b(failed|failure|stopped|blocked|error|please|confirm|choose|approve|need(?:s)? (?:you|help))\b/i.test(text)
 		&& turn.parts.every(p => p.type === 'thinking' || (p.type === 'text' && !p.answerId) ||
@@ -43,7 +45,7 @@ export function cleanTranscript(items: readonly TranscriptItem[], viewing = 'mai
 	const rows: CleanRow[] = [];
 	let fold: ActivityFold | undefined;
 	let before: TranscriptItem[] = [];
-	let afterCheck = false;
+	let after: 'legacy' | 'labelled' | undefined;
 	let activeSteps = 0;
 	function activity(item: TranscriptItem) {
 		const time = item.kind === 'threadMessage' ? Date.parse(item.message.at) : 'timestamp' in item ? item.timestamp : undefined;
@@ -77,15 +79,16 @@ export function cleanTranscript(items: readonly TranscriptItem[], viewing = 'mai
 			else if (item.kind === 'threadMessage' && item.message.from === viewing) activeSteps++;
 			else activeSteps = 0;
 		}
-		const checkAnswer = afterCheck;
-		afterCheck = item.kind === 'checkin';
+		const prompt = after;
+		after = item.kind === 'checkin' ? (item.labelled ? 'labelled' : 'legacy')
+			: item.kind === 'report' && item.ok ? 'labelled' : undefined;
 		if (item.kind === 'threadMessage' && item.message.from === viewing) {
 			before.push(item);
 		} else if (item.kind === 'checkin' || item.kind === 'board' || item.kind === 'reports' || item.kind === 'threadMessage'
 			|| (item.kind === 'thread' && item.notice.kind === 'message') || (item.kind === 'report' && item.ok)) {
 			activity(item);
 		} else if (item.kind === 'turn') {
-			if (checkAnswer && !before.length && fold && quiet(item)) {
+			if (prompt && !before.length && fold && quiet(item, prompt === 'legacy')) {
 				fold.groups.at(-1)!.items.push(item);
 			} else if (item.parts.every(p => p.type === 'thinking' || p.type === 'tool')) {
 				before.push(item);

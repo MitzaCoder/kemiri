@@ -76,3 +76,22 @@ test('a work-log link renders its tool through both the check-in and steps discl
 		}
 	} finally { await vite.close(); await rm(directory, { recursive: true, force: true }); }
 }, 20_000);
+
+test('labels override conflicting prefixes; only exact quiet replies fold on new checks and reports', () => {
+	function rows(harnessInput: string | undefined, reply: string, text = '[board] moved') {
+		return cleanTranscript(buildTranscript([
+			{ conversationId: 1, id: 1, kind: 'pi.user', data: { harnessInput, sourceId: 'reader' }, model: [{ role: 'user', content: text }] },
+			{ conversationId: 1, id: 2, kind: 'pi.assistant', model: [{ role: 'assistant', content: [{ type: 'text', text: reply }] }] },
+		])).map(row => row.kind === 'fold' ? row.headline.kind : row.kind);
+	}
+	for (const kind of ['checkin', 'report']) {
+		expect(rows(kind, '[quiet]')).toEqual([kind]);
+		expect(rows(kind, 'Done.')).toEqual([kind, 'reply']);
+		expect(rows(kind, '[quiet] more')).toEqual([kind, 'reply']);
+	}
+	expect(rows('owner', '[quiet]')).toEqual(['user', 'reply']);
+	expect(rows('failure', '[quiet]')).toEqual(['report', 'reply']);
+	expect(rows('reports', '[quiet]')).toEqual(['reports', 'reply']);
+	expect(rows('message', '[quiet]')).toEqual(['thread', 'reply']);
+	expect(rows(undefined, 'Progressing.', '[check-in]\nA')).toEqual(['checkin']);
+});

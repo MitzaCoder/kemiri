@@ -41,7 +41,7 @@ internal fun contentImages(content: JsonElement?): List<TranscriptImage> =
         }
     }
 
-data class ChatPart(val key: String, val kind: String, val text: String = "", val name: String = "", val status: String = "", val arguments: JsonElement? = null, val details: JsonElement? = null, val nested: List<JsonObject> = emptyList(), val viaScript: String? = null, val sourceConversationId: Long? = null, val sourceEntryId: Long? = null, val diagnostics: List<JsonObject> = emptyList(), val timestamp: Long? = null, val durationMs: Long? = null, val detail: String? = null, val peerMessageId: String? = null, val errorCount: Int = 0, val retryAt: Long? = null, val tries: Int? = null, val codeAnchors: List<CodeContextAnchor> = emptyList(), val images: List<TranscriptImage> = emptyList())
+data class ChatPart(val key: String, val kind: String, val text: String = "", val name: String = "", val status: String = "", val arguments: JsonElement? = null, val details: JsonElement? = null, val nested: List<JsonObject> = emptyList(), val viaScript: String? = null, val sourceConversationId: Long? = null, val sourceEntryId: Long? = null, val diagnostics: List<JsonObject> = emptyList(), val timestamp: Long? = null, val durationMs: Long? = null, val detail: String? = null, val peerMessageId: String? = null, val errorCount: Int = 0, val retryAt: Long? = null, val tries: Int? = null, val codeAnchors: List<CodeContextAnchor> = emptyList(), val images: List<TranscriptImage> = emptyList(), val harnessInput: String? = null, val harnessSource: String = "")
 /**
  * What a turn (everything the coordinator did between two user messages) took, for the footer under its last row: its
  * start and end, the model, the tokens and cost summed over its requests, the requests that re-billed much of the
@@ -233,8 +233,10 @@ fun transcript(entries: List<EntryRecord>, liveValue: JsonElement?, keepWarm: Li
                 if (joined && i == 0) ids.forEach { parts += ChatPart("entry-${e.id}-peer-$it", "peerMessage", sourceEntryId = e.id, peerMessageId = it) }
                 val text = if (joined) contentText(e.data.obj()?.get("peerDisplayContent")) else contentText(m["content"])
                 val images = contentImages(m["content"])
-                val injected = images.isEmpty() && injectedInput(text) != null
-                if(text.isNotEmpty()) parts += ChatPart("entry-${e.id}-$i",if(injected) "notice" else "user",text,sourceEntryId = e.id,codeAnchors = codeChipsFromEntry(e.data),timestamp = (m["timestamp"] as? JsonPrimitive)?.longOrNull)
+                val label = e.data.obj()?.s("harnessInput")?.ifEmpty { null }
+                val source = e.data.obj()?.s("sourceId").orEmpty()
+                val injected = images.isEmpty() && injectedInput(text, label, source) != null
+                if(text.isNotEmpty()) parts += ChatPart("entry-${e.id}-$i",if(injected) "notice" else "user",text,harnessInput = label,harnessSource = source,sourceEntryId = e.id,codeAnchors = codeChipsFromEntry(e.data),timestamp = (m["timestamp"] as? JsonPrimitive)?.longOrNull)
                 images.forEachIndexed { n, img -> parts += ChatPart("entry-${e.id}-$i-image-$n","image",img.data.orEmpty(),img.mimeType,images = listOf(img)) }
             }
             "pi.compaction" -> parts += ChatPart("entry-${e.id}","compaction",messages.map { contentText(it["content"]) }.filter(String::isNotBlank).joinToString("\n"),sourceConversationId = e.conversationId,sourceEntryId = e.id,

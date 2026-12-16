@@ -465,6 +465,7 @@ export type TranscriptItem =
 	| {
 			/** The harness' periodic check-in on running workers, admitted as a user input like a report. */
 			kind: "checkin";
+			labelled?: boolean;
 			key: string;
 			body: string;
 			timestamp?: number;
@@ -773,7 +774,7 @@ export function buildTranscript(
 					items.push({ kind: "threadMessage", key: peer.id, message: peer });
 					break;
 				}
-				const held = entry.data as { threadMessageIds?: string[]; peerDisplayContent?: unknown; answerId?: string; ownerQuestion?: unknown } | undefined;
+				const held = entry.data as { harnessInput?: string; sourceId?: string; threadMessageIds?: string[]; peerDisplayContent?: unknown; answerId?: string; ownerQuestion?: unknown } | undefined;
 				const heldPeers = options.threadMessages && Array.isArray(held?.threadMessageIds)
 					? held.threadMessageIds.map(id => options.threadMessages?.get(id)) : undefined;
 				const hasHeldPeers = heldPeers?.length && heldPeers.every(message => message !== undefined);
@@ -791,16 +792,21 @@ export function buildTranscript(
 						...(timestamp === undefined ? {} : { timestamp }) });
 					break;
 				}
-				const notice = images.length === 0 ? parseWorkerNotice(text) : undefined;
-				const checkIn =
-					notice === undefined && images.length === 0 ? parseCheckIn(text) : undefined;
-				const boardNotice =
-					notice === undefined && checkIn === undefined && images.length === 0 ? parseBoardNotice(text) : undefined;
-				const threadNotice =
-					notice === undefined && checkIn === undefined && boardNotice === undefined && images.length === 0
-						? parseThreadNotice(text)
-						: undefined;
-				const reportsNotice = images.length === 0 ? parseReportNotice(text) : undefined;
+				// A label selects the kind. Parse only its wrapper for display; old entries have no label.
+				const label = held?.harnessInput;
+				const source = held?.sourceId ?? "";
+				const accepts = (...kinds: string[]) => !images.length && (!label || kinds.includes(label));
+				const worker = accepts("report", "failure") ? parseWorkerNotice(text) : undefined;
+				const notice = label === "report" && worker?.kind !== label ? { kind: "report" as const, workerId: source, body: text }
+					: label === "failure" && worker?.kind !== label ? { kind: "failure" as const, workerId: source, failure: text } : worker;
+				const checkIn = accepts("checkin") ? parseCheckIn(text) ?? (label ? text : undefined) : undefined;
+				const boardNotice = accepts("board") ? parseBoardNotice(text) ?? (label ? { summary: text.split("\n")[0], body: text } : undefined) : undefined;
+				const thread = accepts("finished", "failed", "message") ? parseThreadNotice(text) : undefined;
+				const threadNotice: ThreadNotice | undefined = thread?.kind === label || !label ? thread
+					: label === "finished" ? { kind: label, threadId: source, summary: text }
+					: label === "failed" ? { kind: label, threadId: source, reason: text }
+					: label === "message" ? { kind: label, from: source, message: text } : undefined;
+				const reportsNotice = accepts("reports") ? parseReportNotice(text) ?? (label ? { raw: text, sections: [] } : undefined) : undefined;
 				if (reportsNotice !== undefined) {
 					items.push({ kind: "reports", key: `entry-${entry.id}`, notice: reportsNotice, ...(timestamp === undefined ? {} : { timestamp }) });
 				} else if (notice !== undefined) {
@@ -829,6 +835,7 @@ export function buildTranscript(
 						kind: "checkin",
 						key: `entry-${entry.id}`,
 						body: checkIn,
+						...(label ? { labelled: true } : {}),
 						...(timestamp === undefined ? {} : { timestamp }),
 					});
 				} else if (threadNotice !== undefined) {

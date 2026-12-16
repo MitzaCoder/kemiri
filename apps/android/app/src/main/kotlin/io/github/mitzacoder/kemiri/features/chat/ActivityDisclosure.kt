@@ -106,16 +106,16 @@ internal class CleanTranscriptList(items: List<CleanRow>, expanded: Map<String, 
     val title = when (event?.kind) {
         ActivityKind.Check -> "Checked on the worker" + fold.groups.first().checks.let { if (it > 1) " · $it times" else "" }
         ActivityKind.Report -> {
-            val id = parseWorkerNotice(part!!.text)!!.workerId
+            val id = (injectedInput(part!!) as InjectedInput.Report).notice.workerId
             val worker = scope.workers.find { it.id == id }
             val links = LocalTaskLinks.current
             val name = listOfNotNull(worker?.taskId, worker?.taskId?.let { links?.title(it) } ?: worker?.title).joinToString(" ")
             "Worker finished · ${name.ifBlank { id }}"
         }
-        ActivityKind.Board -> if (parseBoardNotice(part!!.text)?.summary?.startsWith("You answered") == true) "You answered a question" else "Board updated"
+        ActivityKind.Board -> if ((injectedInput(part!!) as? InjectedInput.Board)?.notice?.summary?.startsWith("You answered") == true) "You answered a question" else "Board updated"
         ActivityKind.Incoming -> {
             val peer = scope.peerMessages[part!!.peerMessageId]
-            val from = peer?.from ?: parseThreadNotice(part.text)?.threadId
+            val from = peer?.from ?: (injectedInput(part) as? InjectedInput.Thread)?.notice?.threadId
             val name = scope.threads.find { it.id == from }?.title ?: from
             if (peer?.kind == "reply") "$name replied" else "From $name"
         }

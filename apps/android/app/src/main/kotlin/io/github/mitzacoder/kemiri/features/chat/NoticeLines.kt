@@ -41,13 +41,31 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
  * `[board]` note. The web's `WorkerReport`, `WorkerCheckIn`, `ThreadNotice` and `BoardNotice`.
  */
 
-/** What an injected input is, by its prefix; null for text the user typed. */
+/** A labelled or legacy injected input. */
 internal sealed interface InjectedInput {
     data class Report(val notice: WorkerNotice) : InjectedInput
     data class CheckIn(val body: String) : InjectedInput
     data class Reports(val notice: ReportsNotice) : InjectedInput
     data class Board(val notice: BoardNotice) : InjectedInput
     data class Thread(val notice: ThreadNotice) : InjectedInput
+}
+
+/** Only after a check or successful report. The clean view also guards errors and saved answers. */
+internal fun isQuietReply(text: String) = text.trim() == "[quiet]"
+
+internal fun injectedInput(part: ChatPart) = injectedInput(part.text, part.harnessInput, part.harnessSource)
+
+/** Labels select the type even without its old wrapper. Unknown labels never fall through to prefix matching. */
+internal fun injectedInput(text: String, label: String?, source: String): InjectedInput? = when (label) {
+    null -> injectedInput(text)
+    "report", "failure" -> InjectedInput.Report(parseWorkerNotice(text)?.takeIf { it.kind == label }
+        ?: WorkerNotice(label, source, text))
+    "checkin" -> InjectedInput.CheckIn(parseCheckIn(text) ?: text)
+    "board" -> InjectedInput.Board(parseBoardNotice(text) ?: BoardNotice(text.substringBefore('\n'), text))
+    "reports" -> InjectedInput.Reports(parseReportsNotice(text) ?: ReportsNotice(text, emptyList()))
+    "message", "finished", "failed" -> InjectedInput.Thread(parseThreadNotice(text)?.takeIf { it.kind == label }
+        ?: ThreadNotice(label, source, text))
+    else -> null
 }
 
 /** The same order the web's transcript tries: a worker's notice, a check-in, a board note, a thread's notice. */

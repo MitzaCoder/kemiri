@@ -8,6 +8,11 @@ import { acpToolLabel, acpToolStep } from "./official-agents/acp-activity.ts";
 
 import { THREAD_MESSAGE_ENTRY } from "./thread-messages.ts";
 
+/** Presentation metadata only: pi-durable sends the model content, not entry.data. */
+export function harnessEntry(harnessInput: "checkin" | "report" | "failure" | "board" | "reports" | "finished" | "failed" | "message" | "usage" | "brief" | "alert" | "approval", sourceId?: string) {
+	return { kind: "pi.user", data: { harnessInput, ...(sourceId === undefined ? {} : { sourceId }) } };
+}
+
 /** Durable provenance for chat submitted by a client, projected as the existing user entry on the wire. */
 export const OWNER_CHAT_ENTRY = "kemiri.owner-chat";
 /** A separate model-facing block; not part of the owner's note in the transcript. */
@@ -28,7 +33,7 @@ export function wireEntry(entry: DurableEntryRecord): EntryRecord {
 	const userInput = entry.kind === OWNER_CHAT_ENTRY;
 	const model = userInput ? entry.model?.map(message => message.role === "user" ?
 		{ ...message, content: withoutFeedbackQuestionChecks(message.content) } : message) : entry.model;
-	const data = entry.data as { peerDisplayContent?: unknown } | undefined;
+	const data = (userInput ? { ...(entry.data as object), harnessInput: "owner" } : entry.data) as { peerDisplayContent?: unknown } | undefined;
 	return {
 		id: entry.id,
 		conversationId: entry.conversationId,

@@ -27,7 +27,7 @@ import { CHAT_POINTER_WARNING, pointsAtChat } from "./task-chat-pointer.ts";
 import { reportTextWarnings, taskTextWarnings } from "./task-text-style.ts";
 import { countChatDetailTurn, detectMissingChatDetail, missingChatDetailLabel, type ChatDetailCounts } from "./task-chat-detail.ts";
 import { splitTaskReference } from "./queued-inputs.ts";
-import { OWNER_CHAT_ENTRY, FEEDBACK_QUESTION_CHECK_PREFIX } from "./wire.ts";
+import { harnessEntry, OWNER_CHAT_ENTRY, FEEDBACK_QUESTION_CHECK_PREFIX } from "./wire.ts";
 import { MAX_TASK_REVIEW_COMMENTS, TaskCodeReviewCommentReplySchema, formatTaskCodeReview, type TaskCodeReview, type TaskCodeReviewScope, type TaskCodeReviewDraft, type TaskCodeReviewCommentReply, type TaskCodeViewedMark } from "@kemiri/protocol";
 import { codeReviewTask, codeReviewDraftState, codeReviewFromDraft, saveCodeReviewDraft, setTaskCodeViewed, reviewWithReplies, sameReviewScope, type TaskCodeReviewStorage } from "./task-code-review.ts";
 /**
@@ -2952,7 +2952,9 @@ export class BoardService {
 		return owner;
 	}
 
-	#submitInput(conversation: Conversation, input: { type: "input"; content: string; requestId: string; whenBusy: "steer" | "followUp" }, admit?: (tx: Tx) => Promise<boolean>) {
+	#submitInput(conversation: Conversation, draft: { type: "input"; content: string; requestId: string; whenBusy: "steer" | "followUp"; label?: "reports" | "approval" }, admit?: (tx: Tx) => Promise<boolean>) {
+		const { label = "board", ...fields } = draft;
+		const input = { ...fields, entry: harnessEntry(label) };
 		if (this.#options.submitInput) return this.#options.submitInput(conversation, input, admit);
 		if (!admit) return conversation.submit(input, BACKGROUND_CONTEXT);
 		return this.#options.harness.commit(async tx => await admit(tx) ? conversation.admit(tx, input) : undefined, BACKGROUND_CONTEXT)
@@ -3966,7 +3968,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
 	async deliverOutsideModelOutcome(threadId: string, questionId: string, content: string): Promise<void> {
 		const target = await this.#deliveryThread(threadId);
 		await this.#submitInput(await this.#conversationOf(target), {
-			type: "input", content, whenBusy: "followUp", requestId: `outside-model-outcome:${questionId}`,
+			type: "input", label: "approval", content, whenBusy: "followUp", requestId: `outside-model-outcome:${questionId}`,
 		});
 		await this.#woke(target);
 	}
@@ -4805,7 +4807,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
    if (busyOwners.has(batch.owner)) continue;
    busyOwners.add(batch.owner);
    const conversation = await this.#conversationOf(batch.owner);
-   const submission = await this.#submitInput(conversation, { type: "input", content: batch.content, whenBusy: "followUp", requestId: batch.key }, async tx => {
+   const submission = await this.#submitInput(conversation, { type: "input", label: "reports", content: batch.content, whenBusy: "followUp", requestId: batch.key }, async tx => {
     const doc = await openBoard(tx, this.#mainId);
     return doc.reportOutbox?.some(entry => entry.key === batch.key) === true && !reportBatchTouchesLater(doc, batch);
    });

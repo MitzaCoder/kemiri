@@ -2286,7 +2286,7 @@ These are heuristic context costs, not provider billing/tokenizer measurements.
 
 General, area coordinators and background jobs start in **Clean**. More actions → Chat view and
 Settings → Appearance → Chat view set the same browser preference (`kemiri.chat-view`). **Advanced** and worker
-transcripts render the full list from `buildTranscript`. This does not change model input, storage, Usage or the wire.
+transcripts render the full list from `buildTranscript`. The view preference does not change model input, storage, Usage or the wire.
 
 `apps/web/src/lib/chat/clean-transcript.ts` projects those same rows without changing them. Between visible messages,
 one line names the highest-priority event (worker report, incoming coordinator message, board echo, check-in;
@@ -2294,9 +2294,19 @@ newest breaks ties) and spans the inputs' times. The line and each merged run us
 prepending history preserves the disclosure. Opening a disclosure suspends bottom-follow. Work-log and peer links
 open their enclosing disclosures before the normal anchor scroll. Browser find searches mounted content only.
 
-Only an immediate, single-line check-in answer up to 80 characters can fold with its prompt. The heuristic excludes
-questions, action or failure cues, saved answers, additional sentences and calls other than successful reads or worker
-inspections. Streaming answers use the same test. Failed workers, job outcomes, errors, stops and notices remain rows;
+At admission the server sets `entry.data.harnessInput` (`checkin`, worker `report` or `failure`, `board`,
+`reports`, thread `message`, `finished` or `failed`) and the worker or thread `sourceId` when applicable.
+The existing opaque entry data survives passive writes, history and live delivery without changing model content.
+Owner chat projects as `owner`; `brief`, `usage`, `alert` and `approval` also stay visible. A held batch keeps
+ordered `heldInputs` labels, not just its first prefix. Mixed batches stay visible; peer IDs still resolve cards.
+Web and Android use the label to choose a parser, the old wrapper for display details and prefixes alone for
+unlabelled entries. Coordinator notes already have a distinct entry kind.
+
+When a check-in or worker report needs no answer, the coordinator instruction asks for exactly `[quiet]`.
+A normal final text works across providers without a tool round trip or interpreting an empty response as success.
+Clean folds the trimmed marker only immediately after a check or successful report. Saved answers, error parts
+and failed calls stay visible. Advanced keeps the original marker. Only unlabelled check-ins use the old
+single-line, 80-character heuristic with question, action, failure and tool guards. Failed workers, job outcomes, errors, stops and notices remain rows;
 blocking questions keep their own controls. While running, one Working line counts tools and outgoing messages.
 Tool-only turns and outgoing cards join the next reply's steps; without a reply, completed work gets a standalone
 disclosure. Thoughts and usage are details, not counted steps. Clean omits keep-warm, cache warnings and coordinator notes.
@@ -2935,7 +2945,7 @@ Status: backend, protocol, client and web UI done (milestone 2).
   answer retain the sending-call key. Distinct answers equal to that worker's previous report, and the exact
   one-line worker answer `Nothing new.`, are passive writes: kept in the coordinator transcript without a turn or push.
   Workers use that line only for an already-covered queued request with no new result, warning or question. Coordinators
-  end without a chat reply for already-handled or unchanged reports, just as for uneventful check-ins.
+  reply with exactly `[quiet]` for already-handled or unchanged reports, just as for uneventful check-ins.
 - `worker_forget` aborts the worker's running answer and tools and withdraws its queued inputs before marking it done.
   Workspace attribution and removal run outside the coordinator turn, so that turn can finish and take waiting inputs.
   Conversation Stop can cancel the coordinator's pending workspace cleanups. Canceling kills the active cleanup command

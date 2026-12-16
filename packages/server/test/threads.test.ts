@@ -477,6 +477,7 @@ describe("background threads", () => {
 		await submit(client, projectId, "Start the thread.");
 
 		const finished = await view.waitForView((value) => answeredAfter(value, "[thread jira-run finished]"));
+		expect(userEntries(finished, "[thread jira-run finished]")[0]!.data).toMatchObject({ harnessInput: "finished", sourceId: "jira-run" });
 		expect(entryText(userEntries(finished, "[thread jira-run finished]")[0]!)).toBe(`[thread jira-run finished]\n${SUMMARY}`);
 
 		const list = await threads(client, projectId);
@@ -690,6 +691,7 @@ describe("background threads", () => {
 		const { client, projectId, view } = await openProject(test);
 		await submit(client, projectId, "Start the thread.");
 		const failed = await view.waitForView((value) => userEntries(value, "[thread jira-run failed:").length > 0);
+		expect(userEntries(failed, "[thread jira-run failed:")[0]!.data).toMatchObject({ harnessInput: "failed", sourceId: "jira-run" });
 		expect(entryText(userEntries(failed, "[thread jira-run failed:")[0]!)).toBe("[thread jira-run failed: provider is down]");
 		await until(async () => (await thread(client, projectId, "jira-run"))?.status === "failed");
 		expect((await thread(client, projectId, "jira-run"))?.failure).toBe("provider is down");

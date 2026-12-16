@@ -53,6 +53,19 @@ class CleanTranscriptTest {
         is CleanRow.Working -> buildJsonObject { put("working", row.steps) }
     }
 
+    @Test fun onlyExactQuietRepliesFoldAfterLabelledChecksAndReports() {
+        fun project(label: String, text: String) = cleanTranscript(listOf(
+            ChatRow("input", listOf(ChatPart("input", "notice", "[board] test", harnessInput = label, harnessSource = "reader"))),
+            ChatRow("reply", listOf(ChatPart("reply", "text", text))),
+        ))
+        for (label in listOf("checkin", "report")) {
+            assertEquals(1, project(label, "[quiet]").size)
+            assertEquals(2, project(label, "Preview ready.").size)
+            assertEquals(2, project(label, "[quiet] more").size)
+        }
+        assertEquals(2, project("failure", "[quiet]").size)
+    }
+
     @Test fun sharedConversations() {
         val cases = Json.parseToJsonElement(File("../../../fixtures/clean-chat.json").readText()).jsonArray
         for (case in cases.map { it.jsonObject }) {

@@ -71,7 +71,7 @@ data class TranscriptScope(
 internal fun isTaskLineRow(row: ChatRow): Boolean {
     val first = row.parts.first()
     if(first.kind != "notice") return false
-    return when(val input = injectedInput(first.text)) {
+    return when(val input = injectedInput(first)) {
         null -> false
         is InjectedInput.Thread -> false
         else -> true
@@ -179,7 +179,7 @@ private const val ORB_MIN_WIDTH_DP = 640
                 scope.peerMessages[first.peerMessageId]?.let { io.github.mitzacoder.kemiri.features.coordinators.CoordinatorMessageCard(context, it, scope.threads, context.route.threadId ?: "main") }
             }
             first.kind == "cacheWarm" -> CacheWarmLine(first)
-            first.kind == "notice" -> injectedInput(first.text)?.let { InjectedLine(first,it,scope.context,scope.workers,scope.threads,scope.artifacts) } ?: TurnNotice(first)
+            first.kind == "notice" -> injectedInput(first)?.let { InjectedLine(first,it,scope.context,scope.workers,scope.threads,scope.artifacts) } ?: TurnNotice(first)
             first.kind == "thinking" -> ThinkingCard(row)
             row.isSteps -> StepsRow(row,scope)
             first.kind == "tool" && first.name in codingTools -> CompactCodingCard(row, scope)

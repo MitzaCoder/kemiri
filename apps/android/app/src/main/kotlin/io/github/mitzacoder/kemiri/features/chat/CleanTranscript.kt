@@ -39,14 +39,17 @@ internal class ActivityFold(var headline: ActivityEvent) : CleanRow {
 internal fun stepCount(rows: List<ChatRow>) = rows.sumOf { row -> row.parts.count { it.kind == "tool" || it.kind == "peerMessage" } }
 private val needsAttention = Regex("""[?？\n]|[.!。！]\s*\S|\b(failed|failure|stopped|blocked|error|please|confirm|choose|approve|need(?:s)? (?:you|help))\b""", RegexOption.IGNORE_CASE)
 private val quietTools = setOf("worker_peek", "worker_list", "read")
-private fun quietAnswer(rows: List<ChatRow>, saved: Set<Long>): Boolean {
+private enum class QuietPrompt { LegacyCheck, Exact }
+private fun quietAnswer(rows: List<ChatRow>, saved: Set<Long>, prompt: QuietPrompt): Boolean {
     val parts = rows.flatMap { it.parts }
     val text = parts.filter { it.kind == "text" }.joinToString("\n\n") { it.text }.trim()
-    return text.length <= 80 && !needsAttention.containsMatchIn(text) && parts.all {
+    val exact = isQuietReply(text)
+    if (!exact && (prompt != QuietPrompt.LegacyCheck || text.length > 80 || needsAttention.containsMatchIn(text))) return false
+    return parts.all {
         when (it.kind) {
             "thinking" -> true
             "text" -> it.sourceEntryId !in saved
-            "tool" -> it.name in quietTools && it.status !in setOf("error", "exited")
+            "tool" -> (exact || it.name in quietTools) && it.status !in setOf("error", "exited")
             else -> false
         }
     }
@@ -55,7 +58,7 @@ private fun quietAnswer(rows: List<ChatRow>, saved: Set<Long>): Boolean {
 private fun activityKind(part: ChatPart): ActivityKind? {
     if (part.kind == "peerMessage") return ActivityKind.Incoming
     if (part.kind != "notice") return null
-    return when (val input = injectedInput(part.text)) {
+    return when (val input = injectedInput(part)) {
         is InjectedInput.CheckIn -> ActivityKind.Check
         is InjectedInput.Report -> ActivityKind.Report.takeIf { input.notice.kind == "report" }
         is InjectedInput.Thread -> ActivityKind.Incoming.takeIf { input.notice.kind == "message" }
@@ -71,7 +74,7 @@ internal fun cleanTranscript(
 ): List<CleanRow> = buildList {
     var fold: ActivityFold? = null
     val before = mutableListOf<ChatRow>()
-    var afterCheck = false
+    var after: QuietPrompt? = null
     var activeSteps = 0
     fun flushWork() {
         if (before.isNotEmpty()) add(CleanRow.Work(before.toList()))
@@ -82,9 +85,13 @@ internal fun cleanTranscript(
         val row = rows[index++]
         val part = row.parts.first()
         if (part.kind == "cacheWarm" || part.kind == "coordinatorNote") continue
-        val checkAnswer = afterCheck
+        val prompt = after
         val kind = activityKind(part)
-        afterCheck = kind == ActivityKind.Check
+        after = when (kind) {
+            ActivityKind.Check -> if (part.harnessInput == null) QuietPrompt.LegacyCheck else QuietPrompt.Exact
+            ActivityKind.Report -> QuietPrompt.Exact
+            else -> null
+        }
         val peer = messages[part.peerMessageId]
         if (peer?.from == viewing) {
             before += row
@@ -95,7 +102,7 @@ internal fun cleanTranscript(
             val turn = rows.subList(start, index)
             if (running) activeSteps = stepCount(before) + stepCount(turn)
             val checks = fold?.groups?.lastOrNull()
-            if (checkAnswer && before.isEmpty() && checks != null && quietAnswer(turn, saved)) {
+            if (prompt != null && before.isEmpty() && checks != null && quietAnswer(turn, saved, prompt)) {
                 checks.rows += turn
             } else if (turn.all { it.isWork() }) {
                 before += turn

@@ -3,7 +3,7 @@ import { recordOverviewLegacyWorker } from "./overview-records.ts";
 import { PROVIDER_UNREACHABLE } from "./provider-outage.ts";
 import type { AgentApps } from "./agent-apps.ts";
 import type { ActiveApps } from "./app-tools.ts";
-import { OWNER_CHAT_ENTRY } from "./wire.ts";
+import { harnessEntry, OWNER_CHAT_ENTRY } from "./wire.ts";
 import type { ChatFileStore } from "./chat-files.ts";
 import { isInlineImageBlock, isTranscriptImageRef } from "./transcript-images.ts";
 import { workerCommandIntent } from "./worker-command-intent.ts";
@@ -619,10 +619,11 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
      }
      // Admission, the timeline and task completion share one commit. A restart cannot replay one
 					// without the others, and a second reporter for this answer finds the existing submission.
-					if (report !== null && !await service.coordinators.queueWhileHeld?.(tx, owner.id, report, requestId)) {
+					const entry = harnessEntry(text === null ? "failure" : "report", workerId);
+					if (report !== null && !await service.coordinators.queueWhileHeld?.(tx, owner.id, report, requestId, entry)) {
 						await owner.admit(tx, recorded ? {
-							type: "write", entry: { kind: "pi.user", model: [{ role: "user", content: report, timestamp: runtime.now() }] }, requestId,
-						} : { type: "input", content: report, whenBusy: "followUp", requestId });
+							type: "write", entry: { ...entry, model: [{ role: "user", content: report, timestamp: runtime.now() }] }, requestId,
+						} : { type: "input", entry, content: report, whenBusy: "followUp", requestId });
 					}
 					return terminal;
 				}, context));
@@ -807,17 +808,18 @@ export function uiProofParagraph(project: Project, role: "coordinator" | "worker
 
 /** The prompt's paragraph on check-ins, shared by main and the background threads. */
 function checkInsParagraph(project: Project): string {
-	return project.checkIns.enabled
+	const cadence = project.checkIns.enabled
 		? `While at least one worker runs, the harness wakes you every ${project.checkIns.intervalMinutes} minute${
 				project.checkIns.intervalMinutes === 1 ? "" : "s"
-			} with a message starting with "${CHECK_IN_PREFIX}" that carries this digest for every running worker. Treat it as a prompt to judge: steer a worker that is stuck or on a wrong path with worker_send (interrupt: true), stop one that is wasting time with worker_stop, and say nothing when it is making progress.`
+			} with a message starting with "${CHECK_IN_PREFIX}" that carries this digest for every running worker. Treat it as a prompt to judge: steer a worker that is stuck or on a wrong path with worker_send (interrupt: true), stop one that is wasting time with worker_stop.`
 		: "Periodic check-ins are turned off in this project's settings; use worker_peek yourself if you want to look in on a worker.";
+	return `${cadence} When a check-in or worker report needs no answer (including repeats), reply with exactly [quiet] and nothing else. Never use it for an owner request, warning or question.`;
 }
 
 /** Shared by main and background coordinators. */
 const DELEGATED_MODEL_RULE = "Plan with the model the owner named, and build with the project's worker model.";
 
-const WORKER_MESSAGE_RULES = "To add to a running worker's current task, use worker_send with interrupt: true so it lands in the same run and report. Queue only a separate next task. To link or move a running worker now, send id and taskId alone. For a different job, wait for its report and send taskId, title and message. When a report repeats one already handled or adds nothing new, end the turn without a chat reply; do not acknowledge it, just as with uneventful check-ins.";
+const WORKER_MESSAGE_RULES = "To add to a running worker's current task, use worker_send with interrupt: true so it lands in the same run and report. Queue only a separate next task. To link or move a running worker now, send id and taskId alone. For a different job, wait for its report and send taskId, title and message.";
 
 const REQUEST_PARTS_RULE = `Work needed to finish the request gets a required part with \`parent\` only, even if unplanned. Separate work discovered along the way gets \`foundWhile\`; a see-also gets \`related\`. Move the request to review once, when every part is done, dropped or waiting and the whole outcome is ready. Write its summary for the whole request. If the owner sends a request back, fix it on that request, not as a new task.`;
 
@@ -1237,8 +1239,9 @@ function createCheckInTask(service: WorkerService): Task<null, CheckInState, nul
 					if (coordinator) {
 						const requestId = `worker-checkin:${task.id}:${task.state.checkpoint.due}`;
 						await service.harness.commit(async tx => {
-							if (!await service.coordinators.queueWhileHeld?.(tx, coordinator.id, text, requestId)) {
-								await coordinator.admit(tx, { type: "input", content: text, whenBusy: "followUp", requestId });
+							const entry = harnessEntry("checkin");
+							if (!await service.coordinators.queueWhileHeld?.(tx, coordinator.id, text, requestId, entry)) {
+								await coordinator.admit(tx, { type: "input", entry, content: text, whenBusy: "followUp", requestId });
 							}
 						}, context);
 					}
@@ -2178,7 +2181,7 @@ export class WorkerService {
 		const count = running.length === 1 ? "1 worker is" : `${running.length} workers are`;
 		const header = [
 			CHECK_IN_PREFIX,
-			`${count} still running. Decide whether any is stuck or on a wrong path: steer it with worker_send (interrupt: true), stop it with worker_stop, or say nothing when it is making progress. Do not answer just to acknowledge.`,
+			`${count} still running. Decide whether any is stuck or on a wrong path: steer it with worker_send (interrupt: true), stop it with worker_stop, or reply exactly [quiet] if no answer is needed.`,
 		];
 		return checkInText(header, this.#checkInBody(running, digests), [question, ...this.#commandLines(), ...this.#diskLines(conversationId)]);
 	}
@@ -2240,7 +2243,7 @@ export class WorkerService {
 		const verb = running.length + threadDigests.length === 1 ? "is" : "are";
 		const header = [
 			CHECK_IN_PREFIX,
-			`${workers}${threads} ${verb} still running. Decide whether any is stuck or on a wrong path: steer a worker with worker_send (interrupt: true) or stop it with worker_stop; steer a thread with thread_send or stop it with thread_stop; say nothing when it is making progress. Do not answer just to acknowledge.`,
+			`${workers}${threads} ${verb} still running. Decide whether any is stuck or on a wrong path: steer a worker with worker_send (interrupt: true) or stop it with worker_stop; steer a thread with thread_send or stop it with thread_stop; reply exactly [quiet] if no answer is needed.`,
 		];
 		const body = this.#checkInBody(running, [...digests, ...threadDigests.map((digest) => `thread ${digest}`)]);
 		return checkInText(header, body, [question, ...this.#commandLines(), ...this.#diskLines(conversationId)]);

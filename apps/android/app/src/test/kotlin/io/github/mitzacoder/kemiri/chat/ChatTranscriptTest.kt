@@ -53,6 +53,15 @@ class ChatTranscriptTest {
         val parts = listOf(ChatPart("a","tool",name="read"),ChatPart("b","thinking"),ChatPart("c","tool",name="edit"),ChatPart("d","thinking"),ChatPart("e","tool",name="board"))
         assertEquals(listOf(3,1,1),groupParts(parts).map { it.parts.size })
     }
+    @Test fun labelledInputsOverrideTheLegacyPrefix() {
+        val message = """{"role":"user","content":"[board] test"}"""
+        fun part(label: String) = transcript(listOf(entry(1,"pi.user",message,"""{"harnessInput":"$label","sourceId":"reader"}""")),null).single().parts.single()
+        assertEquals("user", part("owner").kind)
+        assertEquals(InjectedInput.CheckIn("[board] test"), injectedInput(part("checkin")))
+        assertEquals(InjectedInput.Report(WorkerNotice("failure", "reader", "[board] test")), injectedInput(part("failure")))
+        assertTrue(isQuietReply("[quiet]"))
+        assertFalse(isQuietReply("[quiet] more"))
+    }
     @Test fun injectedInputsAndImageOnlyInputsAreNotLost() {
         val rows = transcript(listOf(entry(1,"pi.user","""{"role":"user","content":"[worker abc reported]\nDone"}"""),entry(2,"pi.user","""{"role":"user","content":[{"type":"image","data":"abc","mimeType":"image/png"}]}""")),null)
         assertEquals("notice",rows[0].parts.single().kind)
