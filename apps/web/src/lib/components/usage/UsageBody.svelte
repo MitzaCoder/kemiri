@@ -115,7 +115,7 @@
 	let scroll: HTMLDivElement | null = $state(null);
 
 	onMount(() => {
-		try { backendId = localStorage.getItem(USAGE_BACKEND_KEY) ?? ''; } catch { /* Storage is optional. */ }
+		try { backendId = page.url.searchParams.get('computer') ?? localStorage.getItem(USAGE_BACKEND_KEY) ?? ''; } catch { /* Storage is optional. */ }
 		const timer = setInterval(() => now = Date.now(), 10_000);
 		return () => {
 			clearInterval(timer);

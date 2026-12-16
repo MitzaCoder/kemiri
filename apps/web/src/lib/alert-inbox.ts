@@ -74,7 +74,7 @@ export function inboxHeadline(alert: NotificationAlert): string {
 		case 'board_question': return alert.body || (alert.warning ? 'There is a warning to check' : 'A question needs an answer');
 		case 'task_review': return alert.body ? `“${alert.body.replace(/^T\d+ /, '')}” is ready to check` : 'A task is ready to check';
 		case 'reply': return alert.body || 'The coordinator replied';
-		case 'model_catalog_drift': return alert.body || alert.title;
+		case 'model_catalog_drift': return alert.modelChanges ? alert.title : alert.body || alert.title;
 		case 'worker_failed': return 'A worker stopped before it could report';
 		default: return alert.title;
 	}

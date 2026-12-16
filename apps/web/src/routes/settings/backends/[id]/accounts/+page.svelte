@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Banner from '#lib/components/Banner.svelte';
+	import { settingsAlertReason } from '#lib/alert-target.js';
 	import { page } from '$app/state';
 	import AccountsSection from '#lib/components/settings/AccountsSection.svelte';
 	import NotFoundNote from '#lib/components/settings/NotFoundNote.svelte';
@@ -9,6 +11,8 @@
 </script>
 
 {#if backend}
+	{@const reason = settingsAlertReason('accounts', page.url.searchParams.get('alert'))}
+	{#if reason}<Banner tone="warning">{reason}</Banner>{/if}
 	{#key backend.id}<AccountsSection {backend} />{/key}
 {:else}
 	<NotFoundNote title="Unknown computer">

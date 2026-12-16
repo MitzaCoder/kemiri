@@ -8578,7 +8578,11 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   reads only log a line. Set `KEMIRI_MODEL_CATALOG_CHECK=off` on the backend to disable the check.
   Differences send one advisory through the existing notification Inbox and pop-ups on clients that accept
   `model-catalog-drift`, without an OS push. The notifier deduplicates the same set of differences across restarts
-  within its retained keys. No read updates the catalog, request routing, limits or prices.
+  within its retained keys. The versioned key lets a full report replace an old preview once. The optional
+  in-app `modelChanges` snapshot groups all names and IDs by impact, outside the short push preview budget.
+  Open shows that report in a scrollable dialog on web and Android. A different ID is never inferred to be
+  a rename. Older alerts explain when only a preview was saved. No read updates the catalog, request routing,
+  limits or prices.
 - Also openai-codex (the Codex CLI's ChatGPT login, legacy in pi-ai): a
   ChatGPT workspace account is refused by Sign in with ChatGPT ("Your
   organization hasn't enabled access for this app"). Its device-code
@@ -9910,6 +9914,17 @@ connection that interacted within 30 minutes gets `sound: true`. This selects a 
   when history is lost; on epoch change, fetch again from zero. Older releases ignore this file.
 - **Shown:** `notifications.shown { keys }` acknowledges only pop-ups actually displayed. It marks matching held
   pushes in memory but does not release them by itself.
+
+### In-app alert destinations
+
+The web inbox and pop-ups share `alertHref`. Android banners intercept reports before converting to the
+smaller push payload. Untargeted project deployment failures show the report with a project link. Computer
+alerts open the receiving computer’s Storage (disk low), AI accounts (login), Overview (deployment), You and
+memory (maintenance), or Advanced (summary failure), with a reason derived from the kind, not private text
+in URLs. Scheduled tasks retain a highlighted schedule link when there’s no run transcript. Worker and
+schedule targets take priority over a generic coordinator link. Subscription alerts select that computer
+in Usage. On web, returned items open the board, question links use the board’s question resolver and manual
+steps link to their section in the task.
 
 ### Web pop-ups and the local alert list
 

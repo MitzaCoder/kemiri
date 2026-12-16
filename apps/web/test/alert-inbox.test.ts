@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { NotificationAlert } from '@kemiri/protocol';
+import { createServer } from 'vite';
+import { alertHref, settingsAlertReason } from '../src/lib/alert-target.js';
 import type { AlertRow } from '../src/lib/alerts.js';
 import { groupInboxWorkerReports, inboxRequestsByTask, inboxCoordinatorLabel, inboxDayGroups, inboxHeadline, inboxUnreadCount, latestInboxRows } from '../src/lib/alert-inbox.js';
 
@@ -79,3 +81,35 @@ test('worker reports fold by request within a day without mixing projects or bac
 	expect(grouped[0]).toMatchObject({ request });
 	expect(groupInboxWorkerReports(rows, () => undefined).map(entry => entry.kind)).toEqual(rows.map(() => 'alert'));
 });
+
+test('computer alerts open a named section on the receiving computer with an explanation', () => {
+	for (const [kind, section] of [['disk_low', 'storage'], ['deploy_problem', 'overview'], ['login_prompt', 'accounts'],
+		['maintenance_failed', 'you'], ['compaction_failed', 'advanced']] as const) {
+		expect(alertHref(row({ kind, projectId: null }))).toBe(`/settings/backends/lab/${section}?alert=${kind}`);
+		expect(settingsAlertReason(section, kind)).toBeTruthy();
+		expect(settingsAlertReason('devices', kind)).toBeUndefined();
+	}
+	for (const kind of ['usage_limit_reached', 'usage_drain_warning', 'usage_drain_paused'] as const) {
+		expect(alertHref(row({ kind }))).toBe('/usage?computer=lab');
+	}
+	expect(alertHref(row({ kind: 'deploy_problem' }))).toBeUndefined();
+	expect(alertHref(row({ kind: 'schedule_problem', scheduleId: 'clock' }))).toEndWith('/settings#schedule-clock');
+	expect(alertHref(row({ kind: 'worker_failed', workerId: 'baker' }))).toEndWith('/workers/baker');
+	expect(alertHref(row({ kind: 'task_steps', taskId: 'T3' }))).toEndWith('?task=T3#task-steps');
+	expect(alertHref(row({ kind: 'later_back' }))).toEndWith('/recipes#later');
+	expect(alertHref(row({ kind: 'board_question', questionId: 'Q3' }))).toEndWith('/recipes?question=Q3');
+});
+
+test('model changes open locally and render every model and impact, not just the preview', async () => {
+	const modelChanges = ['New', 'Removed', 'Renamed'].map(heading => ({ heading, models: [`${heading} A`, `${heading} B`], impact: `${heading} advice` }));
+	const item = row({ kind: 'model_catalog_drift', projectId: null, modelChanges });
+	expect(alertHref(item)).toBeUndefined();
+	const vite = await createServer({ root: import.meta.dir + '/..', server: { middlewareMode: true, ws: false }, logLevel: 'error' });
+	try {
+		const { default: ModelChanges } = await vite.ssrLoadModule('/src/lib/components/alerts/ModelChanges.svelte');
+		const { render } = await vite.ssrLoadModule('svelte/server');
+		const html = render(ModelChanges, { props: { alert: item.alert } }).body;
+		for (const group of modelChanges) for (const text of [group.heading, ...group.models, group.impact]) expect(html).toContain(text);
+		expect(render(ModelChanges, { props: { alert: row().alert } }).body).toContain('older alert');
+	} finally { await vite.close(); }
+}, 20000);

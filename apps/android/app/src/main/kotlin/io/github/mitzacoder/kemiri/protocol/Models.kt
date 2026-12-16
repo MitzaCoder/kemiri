@@ -6433,12 +6433,20 @@ data class NotificationAlert(
     val `needsYouTotal`: Long? = null,
     val `needsYouAt`: String? = null,
     val `seq`: Long,
+    val `modelChanges`: List<NotificationAlertModelChangesItem>? = null,
     val `backendEpoch`: String,
     val `questionId`: String? = null,
     val `questionRevision`: Long? = null,
     val `choices`: List<NotificationPayloadQuestionChoicesItem>? = null,
     val `warning`: Boolean? = null,
     val `approval`: Boolean? = null
+)
+
+@Serializable
+data class NotificationAlertModelChangesItem(
+    val `heading`: String,
+    val `models`: List<String>,
+    val `impact`: String
 )
 
 @Serializable

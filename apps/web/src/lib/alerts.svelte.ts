@@ -1,5 +1,6 @@
 import { boardConflict, type HarnessClient } from '@kemiri/client';
 import type { NotificationAlert, NotificationMute, NotificationRecentEntry } from '@kemiri/protocol';
+import { alertHref } from './alert-target.js';
 import { closeBrowserCardsFromPage } from "./close-browser-notifications.js";
 import { notifications } from './notifications.svelte.js';
 import { activeDoNotDisturb, alertOriginMuted, quietTimerDelay } from './alert-quiet.js';
@@ -104,6 +105,7 @@ class Alerts {
 	#soundHistory: AlertSoundHistory = { softAt: {} };
 	#disturbExpiry?: ReturnType<typeof setTimeout>;
 	inboxOpen = $state(false);
+	details = $state.raw<AlertRow>();
 	inboxTrigger?: HTMLElement;
 	#screen: () => AlertScreen | undefined = () => undefined;
 	#connections = new Map<string, AlertConnection>();
@@ -531,6 +533,8 @@ class Alerts {
 
 	dismiss(popup: AlertPopup): void { this.#markPopup(popup, 'dismissed'); }
 	open(popup: AlertPopup): void {
+		const row = popup.members[0]!.row;
+		if (!alertHref(row)) this.details = row;
 		this.#markPopup(popup, 'read');
 		this.hidePopup(popup);
 	}

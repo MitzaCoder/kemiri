@@ -4,7 +4,7 @@
 	import { codeViewOpen } from '#lib/code/code-chat.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { Portal } from 'bits-ui';
-	import { notificationUrl } from '@kemiri/client';
+	import { alertHref } from '#lib/alert-target.js';
 	import { alertRowId, alertSourceLabel } from '#lib/alerts.js';
 	import { alerts, type AlertPopup } from '#lib/alerts.svelte.js';
 	import { harness } from '#lib/harness.svelte.js';
@@ -53,7 +53,7 @@
 
 	function popupHref(popup: AlertPopup): string | undefined {
 		const { row } = popup.members[0]!;
-		return popup.kind !== 'alert' ? undefined : notificationUrl({ ...row.alert, backendKey: row.backendId });
+		return popup.kind !== 'alert' ? undefined : alertHref(row);
 	}
 
 	function openPopup(event: MouseEvent, popup: AlertPopup): void {
@@ -95,7 +95,7 @@
 
 <svelte:window onkeydowncapture={handleKeys} />
 
-{#if alerts.visible && !alerts.inboxOpen && sorted.length}
+{#if alerts.visible && !alerts.inboxOpen && !alerts.details && sorted.length}
 	<Portal to={popupHost} disabled={!popupHost}>
 		<section class="alert-stack" class:over-code={overCode} class:under-chat-app-bar={chatBannerHost !== undefined} aria-label="Notifications" bind:this={region}
 			style:--alert-composer-height="{alerts.taskSheet ? alerts.taskComposerHeight : alerts.composerHeight}px">

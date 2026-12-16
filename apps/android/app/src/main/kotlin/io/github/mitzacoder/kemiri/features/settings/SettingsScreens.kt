@@ -64,6 +64,7 @@ internal fun GeneralSettingsScreen(
         } else if (computer) {
             if (backend == null) NotFound("Unknown computer", "This device has no computer with that address. Add it under Computers.")
             else key(backend.config.key) {
+                page.alertReason?.let { reason -> ToneBanner(BannerTone.Warning) { Text(reason) } }
                 when (computerSectionFor(active)) {
                     ComputerSection.Accounts -> AccountsPage(backend)
                     ComputerSection.Storage -> SettingsSectionPage(ComputerSection.Storage) {

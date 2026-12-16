@@ -485,6 +485,9 @@ export const NotificationAlertSchema = Type.Object({
 	kind: NotificationKindSchema,
 	backendKey: Type.String({ description: "The server's backend identity. For app links use the receiving client's configured backend key." }),
 	seq: AlertSequence,
+	modelChanges: Type.Optional(Type.Array(Type.Object({
+		heading: Type.String(), models: Type.Array(Type.String()), impact: Type.String(),
+	}))),
 	key: Type.String({ minLength: 1 }),
 	level: NotificationAlertLevelSchema,
 	backendEpoch: AlertEpoch,

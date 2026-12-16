@@ -748,6 +748,7 @@ export type NotificationEvent = {
 	sharedLimitKey?: string;
 	/** Task attachments not used for tap routing in the legacy payload. */
 	alertTaskId?: string | null;
+	modelChanges?: NotificationAlert["modelChanges"];
 	taskRevision?: number;
 	question?: Pick<NotificationAlert, "questionId" | "questionRevision" | "choices" | "warning" | "approval">;
 	/** Notifications that share a tag replace each other on the device. Default: one per event kind and target. */
@@ -1728,6 +1729,7 @@ export class Notifier {
 			if (kind === "board_question" || kind === "task_review" || kind === "task_steps" || kind === "pull_review_requested") this.#resolveInApp(alert => alert.tag === payload.tag);
 			const alert = inApp.store.append({
 				...payload, ...event.question, kind, key,
+				...(event.modelChanges ? { modelChanges: event.modelChanges } : {}),
 				...(event.alertTaskId == null ? {} : { taskId: event.alertTaskId }),
 				...(event.taskRevision === undefined ? {} : { taskRevision: event.taskRevision }),
 				level: notificationAlertLevel(kind, event.question?.warning),

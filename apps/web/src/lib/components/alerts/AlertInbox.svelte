@@ -1,9 +1,11 @@
 <script lang="ts">
+	import { projectHref } from '#lib/backends.js';
+	import ModelChanges from './ModelChanges.svelte';
 	import XIcon from '@lucide/svelte/icons/x';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import InboxIcon from '@lucide/svelte/icons/inbox';
 	import DoNotDisturbMenu from './DoNotDisturbMenu.svelte';
-	import { notificationUrl } from '@kemiri/client';
+	import { alertHref } from '#lib/alert-target.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { alerts } from '#lib/alerts.svelte.js';
@@ -125,18 +127,46 @@
 </Dialog.Root>
 
 {#snippet alertRow(row: AlertRow, grouped = false)}
-	<a class="inbox-row" class:unread={!row.read && !row.done} href={notificationUrl({ ...row.alert, backendKey: row.backendId })}
-		onclick={(event) => openRow(event, row)}>
-		<span class="inbox-read-dot" aria-hidden="true"></span>
-		<span class="inbox-row-text">
-			{#if !row.read && !row.done}<span class="sr-only">Unread: </span>{/if}
-			<strong>{grouped && row.alert.body ? row.alert.body : inboxHeadline(row.alert)}</strong>
-			<small>{source(row)}</small>
-		</span>
-		{#if row.done}<span class="inbox-row-done">Done <CheckIcon size={13} aria-hidden="true" /></span>
-		{:else}<span class="inbox-row-open" aria-hidden="true">Open</span>{/if}
-	</a>
+	{@const href = alertHref(row)}
+	{#if href}
+		<a class="inbox-row" class:unread={!row.read && !row.done} {href} onclick={(event) => openRow(event, row)}>
+			{@render rowContent(row, grouped)}
+		</a>
+	{:else}
+		<button type="button" class="inbox-row w-full text-left" class:unread={!row.read && !row.done}
+			onclick={() => { alerts.markRead(row); alerts.inboxOpen = false; alerts.details = row; }}>
+			{@render rowContent(row, grouped)}
+		</button>
+	{/if}
 {/snippet}
+
+{#snippet rowContent(row: AlertRow, grouped: boolean)}
+	<span class="inbox-read-dot" aria-hidden="true"></span>
+	<span class="inbox-row-text">
+		{#if !row.read && !row.done}<span class="sr-only">Unread: </span>{/if}
+		<strong>{grouped && row.alert.body ? row.alert.body : inboxHeadline(row.alert)}</strong>
+		<small>{source(row)}</small>
+	</span>
+	{#if row.done}<span class="inbox-row-done">Done <CheckIcon size={13} aria-hidden="true" /></span>
+	{:else}<span class="inbox-row-open" aria-hidden="true">Open</span>{/if}
+{/snippet}
+
+<Dialog.Root open={!!alerts.details} onOpenChange={(open) => { if (!open) alerts.details = undefined; }}>
+	{#if alerts.details}
+		{@const row = alerts.details}
+		{@const alert = row.alert}
+		<Dialog.Content class="z-[70] max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]" overlayClass="z-[65]">
+			<Dialog.Title class="pr-6">{alert.title}</Dialog.Title>
+			<Dialog.Description>{source(row)}</Dialog.Description>
+			{#if alert.kind === 'model_catalog_drift'}
+				<ModelChanges {alert} />
+			{:else if alert.projectId}
+				<p>{alert.body}</p>
+				<a class="underline" href={projectHref(row.backendId, alert.projectId)} onclick={() => alerts.details = undefined}>Open project</a>
+			{/if}
+		</Dialog.Content>
+	{/if}
+</Dialog.Root>
 
 <style>
 	.worker-report-group { border: 1px solid var(--chat-border); border-radius: 0.65rem; }

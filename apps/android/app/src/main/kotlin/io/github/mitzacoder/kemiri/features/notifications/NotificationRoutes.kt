@@ -170,10 +170,11 @@ fun notificationLink(payload: NotificationPayload, backends: List<BackendConfig>
     when {
         payload.kind in NotificationAttention.SubscriptionLimits.legacyKinds ->
             return AppLink.Open(listOf(Destination.ComputerUsage(backend.key)))
-        payload.kind == "login_prompt" ->
-            return AppLink.Open(listOf(Destination.Settings(computerPage(backend.key, ComputerSection.Accounts))))
-        projectId == null && payload.kind in setOf("deploy_problem", "disk_low", "maintenance_failed") ->
-            return AppLink.Open(listOf(Destination.Settings(computerPage(backend.key, if (payload.kind == "maintenance_failed") ComputerSection.You else ComputerSection.Overview))))
+        payload.kind == "login_prompt" -> return settingsAlert(backend, ComputerSection.Accounts, "Sign-in needs an answer. Check the provider prompt.")
+        payload.kind == "disk_low" -> return settingsAlert(backend, ComputerSection.Storage, "Low disk space. Review what takes up space before freeing any.")
+        payload.kind == "maintenance_failed" -> return settingsAlert(backend, ComputerSection.You, "Memory cleanup failed. Check Automatic memory cleanup.")
+        payload.kind == "compaction_failed" -> return settingsAlert(backend, ComputerSection.Advanced, "Conversation summary failed. Check the summary settings.")
+        projectId == null && payload.kind == "deploy_problem" -> return settingsAlert(backend, ComputerSection.Overview, "Deployment problem. Check the latest release status.")
         projectId == null -> return AppLink.Open(listOf(Destination.Home))
     }
     val main = Destination.Chat(backend.key, projectId)
@@ -189,16 +190,20 @@ fun notificationLink(payload: NotificationPayload, backends: List<BackendConfig>
         questionId != null && payload.taskId != null -> listOf(questionChat, Destination.Task(questionChat, payload.taskId, attentionQuestionId = questionId))
         questionId != null -> listOf(questionChat.copy(highlight = ChatHighlight.Question(questionId, System.currentTimeMillis())))
         payload.kind == "reply" && !payload.answerId.isNullOrBlank() -> listOf(coordinator ?: main, Destination.Answers(coordinator ?: main, payload.answerId))
+        payload.scheduleId != null && payload.workerId == null && thread == null && payload.taskId == null ->
+            listOf(main, Destination.ProjectSettings(main, ProjectSection.Schedules, payload.scheduleId))
+        payload.workerId != null && payload.taskId == null -> listOf(main.copy(threadId = thread, workerId = payload.workerId))
         coordinator != null && payload.taskId != null && payload.entryId == null -> listOf(coordinator, Destination.Task(coordinator, payload.taskId))
         coordinator != null -> listOf(coordinator)
         payload.taskId != null -> listOf(main, Destination.Task(main, payload.taskId))
-        payload.workerId != null -> listOf(main.copy(threadId = thread, workerId = payload.workerId))
         // A thread's news opens main, where its card is: the user talks to Main chat, not to the thread.
         thread != null -> listOf(main.copy(highlight = ChatHighlight.Thread(thread)))
-        payload.scheduleId != null -> listOf(main, Destination.ProjectSettings(main, ProjectSection.Schedules, payload.scheduleId))
         else -> listOf(main)
     })
 }
+
+private fun settingsAlert(backend: BackendConfig, section: ComputerSection, reason: String) =
+    AppLink.Open(listOf(Destination.Settings(computerPage(backend.key, section).copy(alertReason = reason))))
 
 /** A push payload, or null when it is not one this app can draw (client `parseNotificationPayload`). */
 fun parseNotificationPayload(raw: String?): NotificationPayload? {

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Banner from '#lib/components/Banner.svelte';
+	import { settingsAlertReason } from '#lib/alert-target.js';
 	import { page } from '$app/state';
 	import ComputerSection from '#lib/components/settings/ComputerSection.svelte';
 	import NotFoundNote from '#lib/components/settings/NotFoundNote.svelte';
@@ -16,6 +18,8 @@
 		<a class="underline" href={generalSettingsHref('backends')}>Back to Computers</a>
 	</NotFoundNote>
 {:else if isComputerSection(section) && section !== 'accounts' && section !== 'mcp'}
+	{@const reason = settingsAlertReason(section, page.url.searchParams.get('alert'))}
+	{#if reason}<Banner tone="warning">{reason}</Banner>{/if}
 	{#key backend.id}<ComputerSection {backend} {section} />{/key}
 {:else}
 	<NotFoundNote title="Unknown computer settings section">

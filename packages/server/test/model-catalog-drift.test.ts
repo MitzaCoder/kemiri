@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { createModels } from "@earendil-works/pi-ai";
 import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
-import { compareModelCatalogs, OPENCODE_GO_CATALOG_URL, type ModelCatalogDriftOptions } from "../src/model-catalog-drift.ts";
+import { catalogDriftWarning, compareModelCatalogs, OPENCODE_GO_CATALOG_URL, type ModelCatalogDriftOptions } from "../src/model-catalog-drift.ts";
 import { modelDisplayName } from "../src/models.ts";
 import { resolveAgentModel } from "../src/model-selection.ts";
 import { createSetup, TestClient, type TestSetup } from "./support.ts";
@@ -124,7 +124,8 @@ test("the delayed and daily check posts one alert per difference set, including 
 	fakeResponse = () => Response.json({ data: renamed(NEWER_NAME) });
 	await timer.run();
 	const alert = await client.waitFor(message => message.type === "notifications.alert" && message.alert.kind === "model_catalog_drift");
-	expect(alert).toMatchObject({ alert: { level: "important", body: `OpenCode Go lists ${NEWER_NAME}, but Kemiri shows ${DISPLAY_NAME}.` } });
+	expect(alert).toMatchObject({ alert: { level: "important", body: expect.stringContaining("1 difference"),
+		modelChanges: [{ heading: "Renamed on Go", models: [`${DISPLAY_NAME} → ${NEWER_NAME} (${DEEPSEEK_ID})`] }] } });
 
 	fakeResponse = () => Response.json({ data: renamed(NEWER_NAME).reverse() });
 	await timer.run();
@@ -156,4 +157,17 @@ test("the delayed and daily check posts one alert per difference set, including 
 	expect(await recentAlerts(client)).toHaveLength(2);
 	await setup.server.stop();
 	expect(timer.delay).toBeUndefined();
+});
+
+test("the full report groups all differences by impact, outside the short alert preview", () => {
+	const report = catalogDriftWarning(compareModelCatalogs(
+		new Map([["a", "Atlas"], ["b", "Breeze"], ["c", "Cove"]]),
+		new Map([["c", "Cove Preview"], ["d", "Delta"]]),
+	));
+	expect(report?.body).toStartWith("4 differences");
+	expect(report?.modelChanges).toEqual([
+		{ heading: "No longer listed by Go", models: ["Delta (d)"], impact: expect.stringContaining("switch") },
+		{ heading: "New on Go", models: ["Atlas (a)", "Breeze (b)"], impact: expect.stringContaining("limits and prices") },
+		{ heading: "Renamed on Go", models: ["Cove Preview → Cove (c)"], impact: expect.stringContaining("ID is unchanged") },
+	]);
 });

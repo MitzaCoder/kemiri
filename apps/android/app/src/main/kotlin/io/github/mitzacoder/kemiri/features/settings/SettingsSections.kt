@@ -126,6 +126,7 @@ data class GeneralPage(
     val mcp: Boolean = false,
     val unavailableSection: String? = null,
     val computerSection: ComputerSection? = null,
+    val alertReason: String? = null,
 ) {
     val activeComputerSection: ComputerSection? get() = computerSection ?: when {
         accounts -> ComputerSection.Accounts

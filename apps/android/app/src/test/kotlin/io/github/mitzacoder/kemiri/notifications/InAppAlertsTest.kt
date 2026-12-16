@@ -25,6 +25,16 @@ class InAppAlertsTest {
         at = Instant.ofEpochMilli(now - age).toString(), seq = seq, key = "key-$seq", level = level, backendEpoch = "epoch",
         questionId = "Q1", questionRevision = 1, choices = questionChoices))
 
+    @Test fun modelReportsOpenDetailsWithEveryGroupInsteadOfNavigatingHome() {
+        val item = alert(kind = "model_catalog_drift")
+        val groups = listOf("Added", "Removed", "Renamed").map { NotificationAlertModelChangesItem(it, listOf("Atlas", "Nova"), "Impact") }
+        val report = item.copy(alert = item.alert.copy(modelChanges = groups))
+        assertTrue(report.opensDetails)
+        assertTrue(item.opensDetails)
+        assertFalse(alert(kind = "disk_low").opensDetails)
+        assertEquals(groups, Json.decodeFromString<NotificationAlert>(Json.encodeToString(NotificationAlert.serializer(), report.alert)).modelChanges)
+    }
+
     private fun InAppAlert.popUp(settings: InAppAlertSettings = defaults, screen: AppPresence = foreground, muted: Boolean = false) =
         canPopUp(screen, settings, muted, now)
 

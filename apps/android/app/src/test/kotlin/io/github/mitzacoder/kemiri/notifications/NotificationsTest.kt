@@ -202,9 +202,13 @@ class NotificationsTest {
         val question = payload(kind = "board_question").copy(tag = "board-question:p1:Q3")
         assertEquals("Q3", (open(question).single() as Destination.Chat).highlight.let { (it as ChatHighlight.Question).questionId })
         assertEquals(listOf(main, Destination.Task(main, "T4", attentionQuestionId = "Q3")), open(question.copy(taskId = "T4")))
-        assertEquals(listOf(Destination.Settings(computerPage(pc.key, ComputerSection.Overview))), open(payload(kind = "deploy_problem", projectId = null)))
-        assertEquals(listOf(Destination.Settings(computerPage(pc.key, ComputerSection.Overview))), open(payload(kind = "disk_low", projectId = null)))
-        assertEquals(listOf(Destination.Settings(computerPage(pc.key, ComputerSection.Accounts))), open(payload(kind = "login_prompt", projectId = null)))
+        for ((kind, section) in mapOf("deploy_problem" to ComputerSection.Overview, "disk_low" to ComputerSection.Storage,
+            "login_prompt" to ComputerSection.Accounts, "maintenance_failed" to ComputerSection.You, "compaction_failed" to ComputerSection.Advanced)) {
+            val page = (open(payload(kind = kind, projectId = null)).single() as Destination.Settings).page
+            assertEquals(pc.key, page.backendKey)
+            assertEquals(section, page.activeComputerSection)
+            assertFalse(page.alertReason.isNullOrBlank())
+        }
         assertEquals(listOf(Destination.ComputerUsage(pc.key)), open(payload(kind = "usage_limit_reached", projectId = null)))
         assertEquals(listOf(Destination.ComputerUsage(pc.key)), open(payload(kind = "usage_drain_paused")))
         assertEquals(AppLink.UnknownBackend("https://gone.example"), notificationLink(payload(backendKey = "https://gone.example"), backends))

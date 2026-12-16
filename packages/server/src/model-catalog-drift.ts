@@ -43,19 +43,29 @@ function readChatModelNames(payload: unknown): ModelNames {
 	return names;
 }
 
-function catalogDriftWarning(differences: ModelDifference[]): NotificationEvent | undefined {
-	const example = differences.find(diff => diff.upstream !== null && diff.kemiri !== null) ?? differences[0];
-	if (!example) return;
-	const detail = example.upstream === null ? `Kemiri shows ${example.kemiri}, but OpenCode Go no longer lists it`
-		: example.kemiri === null ? `OpenCode Go lists ${example.upstream}, but Kemiri does not`
-		: `OpenCode Go lists ${example.upstream}, but Kemiri shows ${example.kemiri}`;
-	const other = differences.length - 1;
+export function catalogDriftWarning(differences: ModelDifference[]): NotificationEvent | undefined {
+	const count = differences.length;
+	if (!count) return;
+	const added: string[] = [], removed: string[] = [], renamed: string[] = [];
+	for (const { id, upstream, kemiri } of differences) {
+		if (kemiri === null) added.push(`${upstream} (${id})`);
+		else if (upstream === null) removed.push(`${kemiri} (${id})`);
+		else renamed.push(`${kemiri} → ${upstream} (${id})`);
+	}
 	return {
 		kind: "model_catalog_drift",
-		title: "OpenCode Go model list differs",
-		body: `${detail}.${other ? ` ${other} other ${other === 1 ? "difference" : "differences"} in the model list.` : ""}`,
-		// The notifier durably claims this stable key; ordering or metadata changes upstream do not wake the owner again.
-		key: `model-catalog-drift:opencode-go:${createHash("sha256").update(JSON.stringify(differences)).digest("hex")}`,
+		title: "OpenCode Go model changes",
+		body: `${count} ${count === 1 ? "difference" : "differences"} from Kemiri. Open to see what this means for chats.`,
+		modelChanges: [
+			{ heading: "No longer listed by Go", models: removed,
+				impact: "Chats using these models may stop working. If that happens, switch to another model." },
+			{ heading: "New on Go", models: added,
+				impact: "Not selectable in Kemiri yet. A catalog update needs to confirm limits and prices first. No action needed." },
+			{ heading: "Renamed on Go", models: renamed,
+				impact: "Kemiri shows the name on the left. Go uses the name on the right. The model ID is unchanged. No action needed." },
+		].filter(group => group.models.length),
+		// Issue one complete report even if the old preview-only warning was already claimed.
+		key: `model-catalog-drift:opencode-go:v2:${createHash("sha256").update(JSON.stringify(differences)).digest("hex")}`,
 	};
 }
 

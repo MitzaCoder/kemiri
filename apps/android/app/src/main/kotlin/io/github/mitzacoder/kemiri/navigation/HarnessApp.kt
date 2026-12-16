@@ -39,6 +39,8 @@ import io.github.mitzacoder.kemiri.features.notifications.PendingAppLink
 import io.github.mitzacoder.kemiri.features.notifications.ReportScreenPresence
 import io.github.mitzacoder.kemiri.features.notifications.AppLink
 import io.github.mitzacoder.kemiri.features.notifications.InAppAlert
+import io.github.mitzacoder.kemiri.features.notifications.AlertDetailsDialog
+import io.github.mitzacoder.kemiri.features.notifications.opensDetails
 import io.github.mitzacoder.kemiri.features.notifications.InAppBannerHost
 import io.github.mitzacoder.kemiri.features.notifications.notificationLink
 import io.github.mitzacoder.kemiri.features.notifications.pushPayload
@@ -196,8 +198,16 @@ private fun HarnessNavigation(
     val coordinatorOnScreen = (current as? Destination.Chat)?.takeIf { it.workerId == null }
         ?.let { it.threadId ?: io.github.mitzacoder.kemiri.protocol.MAIN_THREAD_ID }
     ReportScreenPresence(chat?.backendKey, chat?.projectId, coordinatorOnScreen, (current as? Destination.Task)?.taskId)
+    var detailAlert by remember { mutableStateOf<InAppAlert?>(null) }
+    detailAlert?.let { item ->
+        AlertDetailsDialog(item.alert, sessions.firstOrNull { it.config.key == item.backendKey }?.config?.name, openProject = {
+            detailAlert = null
+            item.alert.projectId?.let { navigate(Destination.Chat(item.backendKey, it)) }
+        }) { detailAlert = null }
+    }
     val openAlert: (InAppAlert) -> Unit = { item ->
-        (notificationLink(item.pushPayload(), sessions.map { it.config }) as? AppLink.Open)?.destinations?.forEach(navigate)
+        if (item.opensDetails) detailAlert = item
+        else (notificationLink(item.pushPayload(), sessions.map { it.config }) as? AppLink.Open)?.destinations?.forEach(navigate)
     }
     val openAlertNeedsYou: () -> Unit = {
         updateBackStack { previous ->
