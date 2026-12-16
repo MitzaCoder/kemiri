@@ -41,7 +41,7 @@ test('Needs you counts the request once and links to the originating question or
 	expect(requestAttentionLink({ ...request, state: { ...request.state!, kind: 'failed', refs: [] } }, [], href)?.href).toBe('/project?task=T2#task-needs-you');
 });
 
-test('unfolding a request puts running and attention parts before quiet parts, and counts done together', () => {
+test('unfolding a request puts running and attention parts before quiet parts, and keeps finished titles last', () => {
 	const workingRequest = { ...request, state: state('working', 'in_progress') };
 	const tasks = [workingRequest, task('T4', { parent: 'T1', requestId: 'T1', state: state('todo', 'todo'), order: 0 }), askingPart, closedPart,
 		task('T5', { parent: 'T1', requestId: 'T1', state: state('working', 'in_progress') }), task('T6', { status: 'done', state: state('done', 'closed') })];
@@ -51,7 +51,7 @@ test('unfolding a request puts running and attention parts before quiet parts, a
 	expect(taskFamilies(active!, {}, parts)[0]).toMatchObject({ canToggle: true, expanded: false, children: [] });
 	const [expanded] = taskFamilies(active!, { T1: true }, parts);
 	expect(expanded?.children.map(child => child.row.task.id)).toEqual(['T2', 'T5', 'T4']);
-	expect(expanded?.doneParts).toBe(1);
+	expect(expanded?.doneParts).toMatchObject([{ id: closedPart.id, title: closedPart.title }]);
 	expect(closed?.rows.map(row => row.task.id)).toEqual(['T6']);
 	const cards = kanbanColumns({ tasks, questions: [] }, { requestAttention: true, stateEnabled: true }).flatMap(column => column.cards);
 	expect(cards.map(card => card.task.id).sort()).toEqual(['T1', 'T6']);
@@ -105,6 +105,14 @@ const digest: PartsDigest = {
 	parts: Array.from({ length: 7 }, (_, index) => ({ id: `T${index + 2}`, parentId: 'T1', title: `Part ${index + 1}`, state: index < 5 ? 'done' : 'working', summary: `**Result ${index + 1}**\nSecond line`, checks: { total: 2, passed: 2, failed: 0 }, notDoneCount: 0, closedAt: index < 5 ? at : undefined, closedBy: index < 5 ? index === 1 ? 'coordinator' : 'user' : undefined })),
 	done: 5, total: 7, working: 2, needsOwner: 0,
 };
+test('finished titles and links follow the digest even without archived task rows', () => {
+	const root = { ...request, state: state('working', 'in_progress'), partsDigest: digest };
+	const [section] = taskSections({ tasks: [root], questions: [] });
+	const [family] = taskFamilies(section!, { T1: true }, new Map());
+	expect(family?.doneParts?.map(({ id, title }) => [id, title])).toEqual(
+		digest.parts.slice(0, 5).map(({ id, title }) => [id, title]));
+});
+
 const partProof = [{ partId: 'T3', images: 2, videos: 1, html: 0, files: 0 }];
 
 test('the real checklist renders digest order, checks, proof counts and more parts', async () => {

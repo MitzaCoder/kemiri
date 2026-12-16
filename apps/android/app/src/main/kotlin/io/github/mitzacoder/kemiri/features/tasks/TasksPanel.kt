@@ -368,17 +368,16 @@ private fun TaskFamilyRows(
                     }
                     TaskCoordinatorMark(family.row.task)
                     if (requestQuestions == null) ExternalTaskFamily(family.row.task, shown, onOpen, showParts = family.role != TaskFamilyRole.Pointer)
-                    if (family.branches.isNotEmpty() || family.doneParts > 0) Box(
+                    if (family.branches.isNotEmpty() || family.doneParts.isNotEmpty()) Box(
                         Modifier.padding(start = if (depth < 3) 14.dp else 0.dp)
                             .drawBehind { drawLine(guide, Offset.Zero, Offset(0f, size.height), strokeWidth = 1.dp.toPx()) },
                     ) {
                         Column {
                             TaskFamilyRows(family.branches, now, reducedMotion, linksEnabled, archived, onToggle, onOpen, onJump,
                                 onRowLayout, depth + 1, shown, requestQuestions, onOpenAttention, onLater)
-                            if (family.doneParts > 0) {
+                            if (family.doneParts.isNotEmpty()) {
                                 if (family.branches.isNotEmpty()) GroupHairline()
-                                Text("✓ ${family.doneParts} done ${if (family.doneParts == 1) "part" else "parts"}",
-                                    Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp), style = TaskType.xs, color = Jarvis.colors.fgMuted)
+                                DonePartRows(id, family.doneParts, onOpen)
                             }
                         }
                     }
@@ -437,5 +436,31 @@ internal fun DecisionCard(decision: BoardDecision, now: Long, withTask: Boolean)
             listOfNotNull(decision.taskId?.takeIf { withTask }, relativeTime(decision.at, now)).joinToString(" · "),
             Modifier.padding(top = 2.dp), style = TaskType.meta, color = colors.fgSubtle,
         )
+    }
+}
+
+@Composable
+private fun DonePartRows(requestId: String, parts: List<DonePart>, onOpen: (String) -> Unit) {
+    val colors = Jarvis.colors
+    val previewCount = 3
+    var showAll by rememberSaveable(requestId) { mutableStateOf(false) }
+    val row = Modifier.fillMaxWidth().heightIn(min = 40.dp)
+    for (part in if (showAll) parts else parts.take(previewCount)) {
+        Row(
+            row.clickable(role = Role.Button, onClickLabel = "Open done part") { onOpen(part.id) }
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LucideGlyph(Lucide.Check, size = 14.dp, tint = colors.success)
+            Text(part.title, style = TaskType.xs, color = colors.fgMuted)
+        }
+    }
+    val remaining = parts.size - previewCount
+    if (remaining > 0) {
+        Box(row.clickable(role = Role.Button) { showAll = !showAll }.padding(horizontal = 12.dp),
+            contentAlignment = Alignment.CenterStart) {
+            Text(if (showAll) "Show fewer done parts" else "Show $remaining more done ${if (remaining == 1) "part" else "parts"}",
+                style = TaskType.xsMedium, color = colors.accent2)
+        }
     }
 }

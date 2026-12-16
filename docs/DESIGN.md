@@ -6326,7 +6326,9 @@ questions and warnings cannot fold away), including the old counts.
 server's highest-priority owner need, names the part that raised it and links to its question, steps or failure
 on that part. There are no extra part rows or pointers in Needs you. In progress, To do and Waiting show the
 existing parts bar. Unfolding a request lists running and attention parts first, then other unfinished or dropped
-parts, and combines done parts into one count. Done parts remain individually readable in the request's checklist.
+parts. Below them, up to three muted, checked titles open their own tasks. Show more reveals the remaining
+finished titles in place and Show fewer restores the preview. The list uses digest order (including archived
+and nested parts), falling back to board rows without a digest. The chip still counts direct parts only.
 List counts, Recently closed and Kanban cards count requests only. Kanban cards show the direct-parts bar; list
 search still finds parts individually and labels their parent. Follow-ups have no parent and remain requests.
 Android advertises `request-attention` in hello. Tapping the request's attention row opens the source

@@ -9,7 +9,7 @@ export type TaskFamily = {
 	canToggle: boolean;
 	expanded: boolean;
 	foldedCount: number;
-	doneParts?: number;
+	doneParts?: readonly { id: string; title: string }[];
 };
 
 /** List-only grouping: search and board keep the ordinary state sections. */
@@ -68,13 +68,14 @@ export function needsFamilyAttention(row: TaskRow): boolean {
  */
 export function taskFamilies(section: TaskSection, expansion: FamilyExpansion, partsByRequest?: ReadonlyMap<string, readonly TaskRow[]>): TaskFamily[] {
 	if (partsByRequest) return section.rows.map(row => {
-		const parts = section.id === 'needs_you' || section.id === 'closed' ? [] : partsByRequest.get(row.task.id) ?? [];
-		const doneParts = section.id === 'needs_you' || section.id === 'closed' ? 0 :
-			(row.task.partsDigest?.parts.filter(part => part.state === 'done').length ?? parts.filter(part => part.task.status === 'done').length);
-		const canToggle = parts.length > 0 || doneParts > 0;
+		const showParts = section.id !== 'needs_you' && section.id !== 'closed';
+		const parts = showParts ? partsByRequest.get(row.task.id) ?? [] : [];
+		const doneParts = !showParts ? [] : row.task.partsDigest?.parts.filter(part => part.state === 'done')
+			?? parts.filter(part => part.task.status === 'done').map(part => part.task);
+		const canToggle = parts.length > 0 || doneParts.length > 0;
 		const expanded = canToggle && expansion[row.task.id] === true;
 		const children = expanded ? requestPartRows(parts).map(part => ({ row: part, role: 'task' as const, children: [], canToggle: false, expanded: false, foldedCount: 0 })) : [];
-		return { row, role: 'task', children, canToggle, expanded, foldedCount: parts.length, doneParts: expanded ? doneParts : 0 };
+		return { row, role: 'task', children, canToggle, expanded, foldedCount: parts.length, doneParts: expanded ? doneParts : [] };
 	});
 	const inNeedsYou = section.id === 'needs_you';
 	const byId = new Map(section.rows.map((row) => [row.task.id, row]));

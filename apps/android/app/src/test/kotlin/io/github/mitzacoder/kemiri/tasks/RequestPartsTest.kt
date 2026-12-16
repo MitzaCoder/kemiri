@@ -35,7 +35,7 @@ class RequestPartsTest {
         assertEquals(listOf(request, followUp), requestRows(tasks, requestAttention = true))
     }
 
-    @Test fun unfoldingPrioritizesWorkingAndAttentionAndFoldsDonePartsIntoACount() {
+    @Test fun unfoldingPrioritizesWorkingAndAttentionAndKeepsDoneTitlesLast() {
         val request = task("T1", "in_progress").copy(state = state("working", "in_progress"))
         val parts = listOf(
             task("T2", order = 0.0),
@@ -50,11 +50,21 @@ class RequestPartsTest {
         val folded = taskFamilies(section, partsByRequest = byRequest).single()
         assertTrue(folded.canToggle)
         assertTrue(folded.children.isEmpty())
-        assertEquals(0, folded.doneParts)
+        assertTrue(folded.doneParts.isEmpty())
         val open = taskFamilies(section, mapOf("T1" to true), byRequest).single()
         assertEquals(listOf("T4", "T5", "T2", "T6"), open.children.map { it.row.task.id })
         assertTrue(open.children.all { it.role == TaskFamilyRole.Task })
-        assertEquals(1, open.doneParts)
+        assertEquals(listOf("T3"), open.doneParts.map { it.id })
+        assertEquals(parts[1].title, open.doneParts.single().title)
+    }
+
+    @Test fun archivedDonePartsCanOpenFromDigestAlone() {
+        val digest = PartsDigest(listOf(part("T3", "Lay out the menu", "done")), 1, 1, 0, 0)
+        val request = task("T1", "in_progress").copy(state = state("working", "in_progress"), partsDigest = digest)
+        val section = taskSections(listOf(request), emptyList()).single { it.rows.isNotEmpty() }
+        val family = taskFamilies(section, mapOf("T1" to true), emptyMap()).single()
+        assertEquals("T3", family.doneParts.single().id)
+        assertEquals("Lay out the menu", family.doneParts.single().title)
     }
 
     @Test fun checklistUsesDigestOrderAndJoinsChecksAndProofByPartId() {

@@ -5,6 +5,8 @@ enum class TaskFamilyRole { Task, ParentHeader, Pointer }
 /** Keep folded branches by ID so the list can animate them without moving pinned attention rows. */
 data class TaskFamilyBranch(val family: TaskFamily, val visible: Boolean)
 
+data class DonePart(val id: String, val title: String)
+
 data class TaskFamily(
     val row: TaskRow,
     val role: TaskFamilyRole,
@@ -12,7 +14,7 @@ data class TaskFamily(
     val canToggle: Boolean,
     val expanded: Boolean,
     val foldedCount: Int,
-    val doneParts: Int = 0,
+    val doneParts: List<DonePart> = emptyList(),
 ) {
     val children: List<TaskFamily> get() = branches.filter { it.visible }.map { it.family }
 }
@@ -73,14 +75,15 @@ fun taskFamilies(
         val task = row.task
         val showParts = section.id !in setOf(TaskSectionId.NeedsYou, TaskSectionId.Closed)
         val parts = if (showParts) partsByRequest[task.id].orEmpty() else emptyList()
-        val done = if (!showParts) 0 else task.partsDigest?.parts?.count { it.state == "done" }
-            ?: parts.count { it.task.status == "done" }
-        val canToggle = parts.isNotEmpty() || done > 0
+        val done = if (!showParts) emptyList() else task.partsDigest?.parts
+            ?.filter { it.state == "done" }?.map { DonePart(it.id, it.title) }
+            ?: parts.filter { it.task.status == "done" }.map { DonePart(it.task.id, it.task.title) }
+        val canToggle = parts.isNotEmpty() || done.isNotEmpty()
         val expanded = canToggle && expansion[task.id] == true
         val branches = if (expanded) requestPartRows(parts).map {
             TaskFamilyBranch(TaskFamily(it, TaskFamilyRole.Task, emptyList(), false, false, 0), visible = true)
         } else emptyList()
-        TaskFamily(row, TaskFamilyRole.Task, branches, canToggle, expanded, parts.size, doneParts = if (expanded) done else 0)
+        TaskFamily(row, TaskFamilyRole.Task, branches, canToggle, expanded, parts.size, doneParts = if (expanded) done else emptyList())
     }
     val needsYou = section.id == TaskSectionId.NeedsYou
     val byId = section.rows.associateBy { it.task.id }

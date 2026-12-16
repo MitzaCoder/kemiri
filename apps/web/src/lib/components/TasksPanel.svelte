@@ -38,6 +38,7 @@
 	import LockIcon from '@lucide/svelte/icons/lock';
 	import ClockIcon from '@lucide/svelte/icons/clock';
 	import CircleIcon from '@lucide/svelte/icons/circle';
+	import DonePartRows from './DonePartRows.svelte';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import BanIcon from '@lucide/svelte/icons/ban';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -304,11 +305,13 @@
 					</a>
 				{/each}
 			{/if}
-			{#if family.children.length > 0 || family.doneParts}
+			{#if family.children.length > 0 || family.doneParts?.length}
 				<ul class="family-children" class:family-depth-limit={depth >= 3} aria-label="Parts of {family.row.task.id}"
 					transition:slide={{ duration: reducedMotion.current ? 0 : 160 }}>
 					{@render taskRows(family.children, depth + 1)}
-					{#if family.doneParts}<li class="flex items-center gap-2 px-3 py-2 text-xs text-(--chat-fg-muted)"><CheckIcon class="size-3.5 text-(--chat-success)" aria-hidden="true" />{family.doneParts} done {family.doneParts === 1 ? 'part' : 'parts'}</li>{/if}
+					{#if family.doneParts?.length}
+						<DonePartRows parts={family.doneParts} {taskHref} {onopentask} />
+					{/if}
 				</ul>
 			{/if}
 		</li>
