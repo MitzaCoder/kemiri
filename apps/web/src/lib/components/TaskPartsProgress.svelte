@@ -1,10 +1,10 @@
 <script lang="ts">
 	import type { BoardTask } from '@kemiri/protocol';
-	import { taskPartProgress } from '#lib/task-parts.js';
+	import { taskRowProgress } from '#lib/task-parts.js';
 
 	/** Inline contents only: the list keeps its disclosure button and spacing. */
-	let { task }: { task: Pick<BoardTask, 'id' | 'subtaskStates' | 'subtaskCount' | 'partsDigest'> } = $props();
-	const parts = $derived(taskPartProgress(task));
+	let { task }: { task: Pick<BoardTask, 'id' | 'subtaskStates' | 'subtaskCount' | 'partsDigest' | 'subtasks' | 'live'> } = $props();
+	const parts = $derived(taskRowProgress(task));
 	const progress = $derived(task.subtaskCount);
 </script>
 

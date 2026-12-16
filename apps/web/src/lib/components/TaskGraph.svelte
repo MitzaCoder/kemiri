@@ -12,7 +12,7 @@
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import BanIcon from '@lucide/svelte/icons/ban';
 	import { taskRowActivity } from '#lib/task-activity.js';
-	import { taskPartProgress } from '#lib/task-parts.js';
+	import { taskRowProgress } from '#lib/task-parts.js';
 	import { activityMinute } from '#lib/activity-minute.js';
 	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import { fade } from 'svelte/transition';
@@ -298,7 +298,7 @@
 								{#if node.kind==='task'&&node.attention}<circle class="attention-halo" r={node.radius+12}/>{/if}
 								{#if node.kind==='task'}
 									<circle class="task-body" r={node.radius}/><circle r={node.radius-2} fill="url(#task-graph-shine)"/>
-									{@const parts=taskPartProgress(node.task!)}
+									{@const parts=taskRowProgress(node.task!)}
 									{#if parts}
 										{@const total=parts.segments.reduce((sum,segment)=>sum+segment.count,0)}
 										<circle class="progress-track" r={node.radius+5}/>

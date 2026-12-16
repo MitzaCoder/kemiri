@@ -100,7 +100,13 @@ export function taskLive(tracking: TaskActivityTracking | undefined, actor?: Boa
  const primary = sources.find(source => source.actor.id === actor?.id) ?? sources[0];
  if (!primary) return undefined;
  const lines = tracking?.liveLines?.filter(line => tracking.sources[line.actor.id]?.state === "running");
- return { lines: lines ?? [], ...(primary.livePlan ? { plan: primary.livePlan } : {}) };
+ const steps = sources.flatMap(source => source.livePlan ?? []);
+ const planProgress = steps.length ? {
+  done: steps.filter(step => step.status === "done").length,
+  doing: steps.filter(step => step.status === "doing").length,
+  total: steps.length,
+ } : undefined;
+ return { lines: lines ?? [], ...(primary.livePlan ? { plan: primary.livePlan } : {}), ...(planProgress ? { planProgress } : {}) };
 }
 
 /** Take just the ending source's lines and plan; other sources on the task keep working. */

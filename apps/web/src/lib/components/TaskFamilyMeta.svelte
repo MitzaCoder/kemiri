@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { taskPartProgress, taskUsesPartsSentence } from '#lib/task-parts.js';
+	import { taskPartProgress, taskRowProgress, taskUsesPartsSentence } from '#lib/task-parts.js';
 	import { hasMultipleTaskCoordinators, useCoordinatorTaskView } from '#lib/coordinator-task-view.js';
 	import { taskCoordinator } from '#lib/coordinators.js';
 	import CoordinatorMark from './CoordinatorMark.svelte';
@@ -40,8 +40,8 @@
 	}
 	const parent = $derived(task.parent == null ? undefined : linkTarget(task.parent, tasks, archivedLinks));
 	const progress = $derived(task.subtaskCount);
-	const parts = $derived(taskPartProgress(task));
-	const partsSentence = $derived(taskUsesPartsSentence(task) || (requestView && parts !== undefined && task.state?.group === 'waiting'));
+	const parts = $derived(taskRowProgress(task));
+	const partsSentence = $derived(taskUsesPartsSentence(task) || (requestView && taskPartProgress(task) !== undefined && task.state?.group === 'waiting'));
 	const feedback = $derived(openFeedbackCount(task));
 	const hints = $derived(linkGroups(task, tasks, archivedLinks).filter(group => ['foundWhile', 'blockedBy', 'related'].includes(group.kind)));
 	let openGroup = $state<string | null>(null);
@@ -56,7 +56,7 @@
 	{:else}<LinkIcon class="size-3" aria-hidden="true" />{/if}
 {/snippet}
 
-{#if activity || summary || (parent && !nested) || (progress && progress.total > 0) || canToggle || hints.length > 0 || feedback > 0}
+{#if activity || summary || (parent && !nested) || parts || (progress && progress.total > 0) || canToggle || hints.length > 0 || feedback > 0}
 	<span class="family-meta flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[0.6875rem] leading-4 text-(--chat-fg-subtle)">
 		{#if activity && !partsSentence}<TaskActivityLine {activity} compact stateTone={task.state ? taskDisplayToneClass(task) : undefined} />{:else if summary && !partsSentence}<span class="max-w-full text-(--chat-fg-muted)" class:truncate={task.status !== 'waiting'} class:text-task-sm={task.status !== 'waiting'} class:text-xs={task.status === 'waiting'}>{summary}</span>{/if}
 		{#if parent && !nested}
@@ -91,7 +91,7 @@
 				</Popover.Root>
 			{/if}
 		{/each}
-		{#if (progress && progress.total > 0) || canToggle}
+		{#if parts || (progress && progress.total > 0) || canToggle}
 			{@const label = parts?.text ?? (progress && progress.total > 0 ? `${progress.done} of ${progress.total} subtasks done` : `Subtasks of ${task.id}`)}
 			{#if canToggle}
 				<button type="button" class="family-link family-progress" class:request-progress={requestView} aria-label="{expanded ? 'Collapse' : 'Expand'} {requestView ? 'parts' : 'subtasks'} of {task.id}, {label}" aria-expanded={expanded} title="{label} · {requestView ? (expanded ? 'Collapse parts' : 'Expand parts') : expanded ? 'Collapse subtasks' : `Expand subtasks (${foldedCount} folded)`}" onclick={ontoggle} data-subtask-chip>

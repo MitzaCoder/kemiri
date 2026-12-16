@@ -3,6 +3,7 @@ import type { BoardActivityActor, BoardTask } from "@kemiri/protocol";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { HARNESS_FEATURES, LEGACY_HARNESS_FEATURES } from "../../protocol/src/projects.ts";
+import { taskLive } from "../src/task-live.ts";
 import { activityTracking, endActivitySource, setActivityPhase, taskActivity, type TaskActivitySource } from "../src/task-activity.ts";
 import { BoardDoc, addSnapshot, askQuestion, boardView, changeOwner, coordinatorWriter, emptyBoardState, foldTaskLiveIn, normalizeBoard, recordFeedback, saveTask, setFeedbackState, settleQuestion, workerWriter, writeReport, writeReportIn, type BoardState } from "../src/board.ts";
 import { syncWorkerActivity, syncWorkerActivityRun, WorkersDoc, workerInstructions, coordinatorSection, threadCoordinatorSection, type WorkerRecord } from "../src/workers.ts";
@@ -399,6 +400,23 @@ it("keeps five report lines in order and folds only the ending source into one w
  expect((await runtime.board.get()).tasks[0]!.live).toBeUndefined();
 }, 15_000);
 
+it("counts running plans even when Now has no checklist and forgets replaced or ended steps", () => {
+ const state = fixture();
+ const fern = add(state, source());
+ const moss = add(state, source("moss", at(2), "other", 3));
+ const progress = () => taskLive(state.taskActivity?.T1, moss.actor)?.planProgress;
+ fern.livePlan = [{ text: "Read", status: "done" }, { text: "Test", status: "doing" }];
+ expect(progress()).toEqual({ done: 1, doing: 1, total: 2 });
+ moss.livePlan = [{ text: "Check", status: "doing" }, { text: "Report", status: "todo" }];
+ expect(progress()).toEqual({ done: 1, doing: 2, total: 4 });
+ fern.livePlan = [{ text: "Restart", status: "doing" }];
+ expect(progress()).toEqual({ done: 0, doing: 2, total: 3 });
+ fern.state = "ended";
+ expect(progress()).toEqual({ done: 0, doing: 1, total: 2 });
+ moss.state = "failed";
+ expect(progress()).toBeUndefined();
+});
+
 it("folds a plan without trail lines and leaves report freshness alone", async () => {
  const { runtime } = await integration();
  const main = runtime.conversation.id;
@@ -411,6 +429,7 @@ it("folds a plan without trail lines and leaves report freshness alone", async (
  }, "demo-plan", at(2)), BACKGROUND_CONTEXT);
  const during = (await runtime.board.get()).tasks[0]!;
  expect(during.live?.lines).toEqual([]);
+ expect(during.live?.planProgress).toEqual({ done: 1, doing: 1, total: 3 });
  expect(during.eventSeq).toBe(before.eventSeq);
  expect(during.report).toEqual(before.report);
  await runtime.harness.commit(async tx => {

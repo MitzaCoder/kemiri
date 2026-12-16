@@ -139,7 +139,7 @@ internal fun BubbleCanvas(state: BubbleCanvasState, graph: BubbleGraph, shown: B
             }
         }) {
             val tones = graph.nodes.filter { it.task != null }.associate { it.id to colors.taskStatus(taskStateTone(it.task!!)) }
-            val progress = remember(graph) { graph.nodes.mapNotNull { node -> node.task?.let { node.id to taskPartProgress(it) } }.toMap() }
+            val progress = remember(graph) { graph.nodes.mapNotNull { node -> node.task?.let { node.id to taskRowProgress(it) } }.toMap() }
             // Retain the world's draw commands. Camera gestures update its render layer, not 80 circles.
             Canvas(Modifier.fillMaxSize().graphicsLayer {
                 val camera = state.camera ?: fittedCamera

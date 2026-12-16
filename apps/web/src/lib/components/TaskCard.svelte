@@ -6,6 +6,7 @@
 	import TaskStateMascot from './TaskStateMascot.svelte';
 	import { taskMascotKind } from '#lib/task-mascot.js';
 	import { taskMascotsPreference } from '#lib/task-mascots-preference.svelte.js';
+	import { taskPlanProgress } from '#lib/task-parts.js';
 	import TaskPartsProgress from './TaskPartsProgress.svelte';
 	import TaskIdChip from './TaskIdChip.svelte';
 	import TaskActivityLine from './TaskActivityLine.svelte';
@@ -156,7 +157,7 @@
 		{#if needsYou && card.waiting.length > 1}
 			<p class="text-[0.6875rem] leading-4 text-(--chat-fg-subtle)">+{card.waiting.length - 1} more waiting</p>
 		{/if}
-		{#if requestView && (task.partsDigest?.total || task.subtaskStates?.length)}
+		{#if (requestView && (task.partsDigest?.total || task.subtaskStates?.length)) || taskPlanProgress(task)}
 			<p class="flex items-center gap-2 text-xs text-(--chat-fg-muted)"><TaskPartsProgress {task} /></p>
 		{/if}
 		{#if !ghost}

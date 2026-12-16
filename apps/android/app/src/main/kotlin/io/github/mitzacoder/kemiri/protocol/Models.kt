@@ -5129,6 +5129,7 @@ data class BoardTaskLive(
     val `lines`: List<BoardLiveLine>,
     val `pulse`: BoardTaskLivePulse? = null,
     val `counters`: BoardTaskLiveCounters? = null,
+    val `planProgress`: BoardTaskLivePlanProgress? = null,
     val `plan`: List<BoardLivePlanStep>? = null
 )
 
@@ -5146,6 +5147,13 @@ data class BoardTaskLiveCounters(
     val `filesSaved`: Long,
     val `commits`: Long,
     val `checks`: Long
+)
+
+@Serializable
+data class BoardTaskLivePlanProgress(
+    val `done`: Long,
+    val `doing`: Long,
+    val `total`: Long
 )
 
 @Serializable
@@ -5203,6 +5211,7 @@ data class BoardTaskLiveDelta(
     val `pulse`: BoardTaskLivePulse? = null,
     val `counters`: BoardTaskLiveCounters? = null,
     val `plan`: List<BoardLivePlanStep>? = null,
+    val `planProgress`: BoardTaskLivePlanProgress? = null,
     val `lines`: BoardLiveLinesDelta? = null
 )
 

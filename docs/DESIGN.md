@@ -5823,6 +5823,15 @@ step is `doing`: an explicit choice takes precedence, then plan order breaks tie
 `tick` marks distinct 1-based step numbers done (in the replacement plan if supplied).
 If no step is then `doing`, the first remaining `todo` becomes `doing`.
 
+Web and Android use the parts bar for a task without parts when it has a live plan.
+`task.live.planProgress` counts done, doing and total steps across all running sources,
+including workers other than the one behind Now. Only done steps count as finished.
+The server derives counts anew for snapshots and Live deltas, so replacing a plan
+replaces its contribution and stopping a run removes it. No running plan means no bar.
+The list keeps the worker sentence and labels the bar “2 of 4 plan steps done”.
+Request checklists look up the live task by part ID rather than copying these counts
+into the digest. Tasks with parts keep their existing parts progress and disclosure.
+
 The plan belongs to the worker's running activity source and changes in the existing
 report transaction. Plan-only calls do not change the report revision or freshness, or
 add trail lines. A changed `now` still records a phase. `show_task` and a read-only

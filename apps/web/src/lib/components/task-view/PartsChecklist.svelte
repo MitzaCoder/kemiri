@@ -9,11 +9,12 @@
 	import LockIcon from '@lucide/svelte/icons/lock';
 	import PauseIcon from '@lucide/svelte/icons/pause';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
-	import type { PartProofCount, PartsDigest } from '@kemiri/protocol';
+	import type { BoardTask, PartProofCount, PartsDigest } from '@kemiri/protocol';
 	import { PARTS_CHECKLIST_PREVIEW, partsChecklist } from '#lib/request-parts.js';
-	import { partTone } from '#lib/task-parts.js';
+	import TaskPartsProgress from '../TaskPartsProgress.svelte';
+	import { partTone, taskPlanProgress } from '#lib/task-parts.js';
 
-	let { digest, partProof, taskHref }: { digest: PartsDigest; partProof: readonly PartProofCount[]; taskHref: (id: string) => string } = $props();
+	let { digest, partProof, taskHref, tasks }: { tasks: readonly BoardTask[]; digest: PartsDigest; partProof: readonly PartProofCount[]; taskHref: (id: string) => string } = $props();
 	const parts = $derived(partsChecklist(digest, partProof));
 	const icons = {
 		done: CheckIcon, dropped: BanIcon, working: CircleIcon, answer_needed: CircleHelpIcon, steps_needed: ListChecksIcon,
@@ -24,6 +25,7 @@
 {#snippet partRows(rows: typeof parts)}
 	<ul class="divide-y divide-(--chat-border)" role="list">
 		{#each rows as part (part.id)}
+			{@const task = tasks.find(candidate => candidate.id === part.id)}
 			{@const StateIcon = icons[part.state]}
 			{@const tone = partTone(part.state)}
 			<li>
@@ -31,6 +33,9 @@
 					<StateIcon class="size-4 mt-0.5 {tone === 'done' ? 'text-(--chat-success)' : tone === 'working' ? 'fill-current text-(--task-status-working)' : tone === 'needs-you' ? 'text-(--chat-warning)' : 'text-(--chat-fg-muted)'}" aria-label={part.label} role="img" />
 					<span class="min-w-0">
 						<span class="block font-semibold break-words">{part.title}</span>
+						{#if task && taskPlanProgress(task)}
+							<span class="flex items-center gap-2 text-xs text-(--chat-fg-muted)"><TaskPartsProgress {task} /></span>
+						{/if}
 						{#if part.summary}<span class="block truncate text-xs text-(--chat-fg-muted)" title={part.summary}>{part.summary}</span>{/if}
 						{#if part.codeReview}<span class="block text-xs {part.codeReview.verdict === 'approve' ? 'text-(--chat-success)' : 'text-(--chat-fg-muted)'}">{part.codeReview.verdict === 'approve' ? 'Code approved at reviewed versions' : 'Code changes requested'}</span>{/if}
 						{#if part.proofLabels.length}<span class="block text-xs text-(--chat-fg-muted)">{part.proofLabels.join(' · ')}</span>{/if}

@@ -16,6 +16,8 @@
 	import { useTaskSearch } from '#lib/task-search.svelte.js';
 	import { page } from '$app/state';
 	import { projectHref, threadHref, workerHref as workerTranscriptHref } from '#lib/backends.js';
+	import TaskPartsProgress from './TaskPartsProgress.svelte';
+	import { taskPlanProgress } from '#lib/task-parts.js';
 	import TaskFamilyMeta from './TaskFamilyMeta.svelte';
 	import { familyExpansionKey, loadFamilyExpansion, needsFamilyAttention, saveFamilyExpansion, taskFamilies, taskFamilySections, taskFamilyCount, type TaskFamily } from '#lib/task-families.js';
 	import { requestAttentionLink, requestRows } from '#lib/request-parts.js';
@@ -379,6 +381,9 @@
 					<p class="text-xs leading-4 text-(--chat-fg-muted)" data-request-attention>
 						{row.task.state?.kind === 'answer_needed' && attention.questionId ? `Answer needed: ${attention.text}` : attention.text}{#if attention.partTitle}{` · asked while building “${attention.partTitle}”`}{/if}
 					</p>
+					{#if taskPlanProgress(row.task)}
+						<span class="flex items-center gap-2 text-xs text-(--chat-fg-muted)"><TaskPartsProgress task={row.task} /></span>
+					{/if}
 				{:else}
 					<TaskFamilyMeta requestView={requestAttention} task={row.task} {tasks} archivedLinks={board?.archivedLinks} nested={depth > 0} {taskHref} onopen={onopentask}
 						activity={row.task.state || !searching || !searchHitById.get(row.task.id)?.snippet ? activity : undefined}

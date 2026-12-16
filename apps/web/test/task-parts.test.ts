@@ -1,10 +1,22 @@
 import { expect, test } from 'bun:test';
 import { createServer } from 'vite';
-import { taskPartProgress, taskUsesPartsSentence } from '../src/lib/task-parts.js';
+import { taskRowProgress, taskPartProgress, taskUsesPartsSentence } from '../src/lib/task-parts.js';
 import { taskWithStateSupport } from '../src/lib/task-state.js';
 import type { BoardTask } from '@kemiri/protocol';
 
 const parent = (states?: BoardTask['subtaskStates']) => ({ id: 'T1', status: 'in_progress', parent: null, foundWhile: null, related: [], blockedBy: [], refs: [], subtaskCount: { done: 1, total: 3 }, subtaskStates: states, state: { group: 'in_progress', kind: 'working', since: '2026-11-12T12:00:00Z', refs: ['T3'] } }) as BoardTask;
+
+test('live plans keep the activity sentence and never displace parts', () => {
+	const task = parent();
+	delete task.subtaskCount;
+	task.live = { lines: [], planProgress: { done: 2, doing: 1, total: 4 } };
+	expect(taskRowProgress(task)?.text).toBe('2 of 4 plan steps done');
+	expect(taskRowProgress(task)?.segments.map(segment => segment.tone)).toEqual(['done', 'done', 'working', 'other']);
+	expect(taskUsesPartsSentence(task)).toBe(false);
+	expect(taskRowProgress({ ...task, subtaskStates: ['done'] })?.text).toBe('1 of 1 parts done');
+	delete task.live;
+	expect(taskRowProgress(task)).toBeUndefined();
+});
 
 test('parts are ordered done, working, needs-you, rest; dropped and zero counts stay out', () => {
 	const progress = taskPartProgress(parent(['todo', 'review', 'working', 'done', 'failed', 'dropped', 'steps_needed']))!;

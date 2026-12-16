@@ -112,7 +112,9 @@ test('the real checklist renders digest order, checks, proof counts and more par
 	try {
 		const { default: PartsChecklist } = await vite.ssrLoadModule('/src/lib/components/task-view/PartsChecklist.svelte');
 		const { render } = await vite.ssrLoadModule('svelte/server');
-		const html: string = render(PartsChecklist, { props: { digest, partProof, taskHref: href } }).body;
+		const tasks = [task('T7', { live: { lines: [], planProgress: { done: 2, doing: 1, total: 4 } } })];
+		const html: string = render(PartsChecklist, { props: { tasks, digest, partProof, taskHref: href } }).body;
+		expect(html).toContain('2 of 4 plan steps done');
 		expect(html).toContain('5 of 7 done');
 		expect(html).toContain('2 images · 1 video');
 		expect(html).toContain('2 checks');

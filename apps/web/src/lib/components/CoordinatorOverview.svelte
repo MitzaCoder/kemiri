@@ -10,7 +10,7 @@
 	import { overviewAge, overviewFlightRows, overviewOpeningLine, overviewTime, overviewWaitHref, overviewWaitingRows, plural } from '#lib/coordinator-overview.js';
 	import { overviewEstimateText } from '#lib/overview-time-left.js';
 	import { readCoordinatorPreference, saveCoordinatorPreference } from '#lib/coordinators.js';
-	import { taskPartProgress } from '#lib/task-parts.js';
+	import { taskPartProgress, taskPlanProgress } from '#lib/task-parts.js';
 	import { taskDisplayWords } from '#lib/tasks.js';
 	import { usageMoney } from '#lib/usage-money.js';
 	import { usageModal } from '#lib/usage-modal.svelte.js';
@@ -119,7 +119,7 @@
 									<li class="flight-row" class:has-estimate={!!estimate}>
 										<div class="min-w-0">
 											<a class="row-link" href={taskHref(row.requestId)}>{task?.title ?? row.requestId}</a>
-											{#if task && row.parts?.total}<div class="line-meta flex flex-wrap items-center gap-x-2"><TaskPartsProgress {task} /></div>{/if}
+											{#if task && (row.parts?.total || taskPlanProgress(task))}<div class="line-meta flex flex-wrap items-center gap-x-2"><TaskPartsProgress {task} /></div>{/if}
 											{#if sentence && sentence.text !== (task && row.parts?.total ? taskPartProgress(task)?.text : undefined)}<p class="line-meta" class:failed={task?.state?.kind === 'failed'}><TaskActivityLine activity={sentence} compact /></p>
 											{:else if !sentence && task}<p class="line-meta">{taskDisplayWords(task)}</p>{/if}
 											{#if row.planStep}<p class="line-meta">Step {row.planStep.number} of {row.planStep.total}: {row.planStep.text}</p>{/if}

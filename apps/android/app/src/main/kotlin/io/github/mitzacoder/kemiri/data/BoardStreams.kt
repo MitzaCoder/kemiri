@@ -40,7 +40,7 @@ private fun applyBoardDelta(before: Board, delta: BoardDeltaEvent): Board? {
             val changes = liveByTask.remove(task.id) ?: return@map task
             task.copy(live = BoardTaskLive(
                 lines = changes.lines?.let { live.lines.applyRowsDelta(it.upsert, it.remove, it.order, BoardLiveLine::id) } ?: live.lines,
-                pulse = changes.pulse, counters = changes.counters, plan = changes.plan,
+                pulse = changes.pulse, counters = changes.counters, plan = changes.plan, planProgress = changes.planProgress,
             ))
         }
         if (liveByTask.isNotEmpty()) return null

@@ -5,7 +5,8 @@ import io.github.mitzacoder.kemiri.features.tasks.TaskActivityView
 import io.github.mitzacoder.kemiri.features.tasks.additionalRunningWork
 import io.github.mitzacoder.kemiri.features.tasks.TaskPartsBar
 import io.github.mitzacoder.kemiri.features.tasks.TaskType
-import io.github.mitzacoder.kemiri.features.tasks.taskPartProgress
+import io.github.mitzacoder.kemiri.features.tasks.taskPlanProgress
+import io.github.mitzacoder.kemiri.features.tasks.taskRowProgress
 import io.github.mitzacoder.kemiri.features.tasks.taskUsesPartsSentence
 import io.github.mitzacoder.kemiri.features.tasks.TaskRelationChips
 
@@ -165,7 +166,7 @@ internal fun TaskCard(
                     else if (gist.isNotEmpty()) Text(gist, style = TextStyles.taskSm, color = colors.fgMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 task.state.additionalRunningWork()?.let { TaskActivityView(it, maxLines = 2, inlineAge = true, stateTone = TaskStatusTone.Working) }
-                if (requestView) taskPartProgress(task)?.let { progress ->
+                if (requestView || taskPlanProgress(task) != null) taskRowProgress(task)?.let { progress ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         TaskPartsBar(progress)
                         Text(progress.text, style = TaskType.meta, color = colors.fgSubtle)

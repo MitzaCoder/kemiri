@@ -54,7 +54,7 @@ private fun GraphTaskPeek(id: String, tasks: List<BoardTask>, questions: List<Bo
         if (task == null) Text("This task is no longer on the board. The selection is kept until closed.", color = colors.fg)
         else {
             val parts = graphPeekParts(task, tasks, questions)
-            val progress = taskPartProgress(task)
+            val progress = taskRowProgress(task)
             val activity = taskRowActivity(task, activityEnabled) { target -> tasks.find { it.id == target }?.title }
             if (progress != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -1,11 +1,23 @@
 package io.github.mitzacoder.kemiri.tasks
 
 import io.github.mitzacoder.kemiri.features.tasks.*
+import io.github.mitzacoder.kemiri.protocol.BoardTaskLive
+import io.github.mitzacoder.kemiri.protocol.BoardTaskLivePlanProgress
 import io.github.mitzacoder.kemiri.protocol.BoardTaskState
 import org.junit.Assert.*
 import org.junit.Test
 
 class TaskPartProgressTest {
+    @Test fun livePlanDoesNotReplaceActivityOrParts() {
+        val row = task("T1").copy(live = BoardTaskLive(lines = emptyList(), planProgress = BoardTaskLivePlanProgress(2, 1, 4)))
+        val progress = taskRowProgress(row)!!
+        assertEquals("2 of 4 plan steps done", progress.text)
+        assertEquals(listOf(PartTone.Done, PartTone.Done, PartTone.Working, PartTone.Other), progress.segments.map { it.tone })
+        assertFalse(taskUsesPartsSentence(row))
+        assertEquals("1 of 1 parts done", taskRowProgress(row.copy(subtaskStates = listOf("done")))!!.text)
+        assertNull(taskRowProgress(row.copy(live = null)))
+    }
+
     @Test fun partsHaveStableToneOrderAndOmitDroppedAndZeroCounts() {
         val parent = task("T1").copy(subtaskStates = listOf("todo", "review", "working", "done", "failed", "steps_needed", "dropped"))
         val progress = taskPartProgress(parent)!!

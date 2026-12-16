@@ -36,7 +36,7 @@ internal fun TaskFamilyMeta(family: TaskFamily, nested: Boolean, archived: List<
     val parent = groups.firstOrNull { it.kind == "parent" }?.items?.firstOrNull()?.takeUnless { nested || requestView }
     val hints = groups.filter { it.kind in setOf("foundWhile", "blockedBy", "related") }
     val progress = task.subtaskCount?.takeIf { it.total > 0 }
-    val parts = taskPartProgress(task)
+    val parts = taskRowProgress(task)
     val feedback = openFeedbackCount(task)
     if (summary.isEmpty() && parent == null && hints.isEmpty() && progress == null && parts == null && !family.canToggle && feedback == 0L) return
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp), itemVerticalAlignment = Alignment.CenterVertically) {

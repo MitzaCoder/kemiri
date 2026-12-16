@@ -57,7 +57,7 @@ internal fun TaskListRow(
     val runningWork = task.state.additionalRunningWork()
     val activity = taskRowActivity(task, LocalTaskActivityEnabled.current) { taskLinks?.title(it) }
     val gist = rowGist(row, LocalTaskActivityEnabled.current)
-    val partsSummary = taskPartProgress(task)?.text
+    val partsSummary = taskRowProgress(task)?.text
     val showMascots = LocalTaskMascots.current
     val mascot = taskMascotKind(task).takeIf { showMascots }
     val wash = when {
@@ -114,8 +114,8 @@ internal fun TaskListRow(
                 attention = attention,
                 extraWaiting = (row.waiting.size - 1).coerceAtLeast(0),
             )
-            if (attention == null) {
-                if (linksEnabled || requestView) {
+            if (attention == null || taskPlanProgress(task) != null) {
+                if (linksEnabled || requestView || task.live?.planProgress != null) {
                     TaskFamilyMeta(family, nested, archived, if (showActivity) "" else summary, onToggle, requestView = requestView)
                 } else if (!showActivity && summary.isNotEmpty()) {
                     Text(summary, style = if (task.status == "waiting") TaskType.xs else TextStyles.taskSm, color = colors.fgMuted,

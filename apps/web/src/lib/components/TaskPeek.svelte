@@ -14,7 +14,7 @@
 	import { activityMinute } from '#lib/activity-minute.js';
 	import type { AnswerOutcome } from '#lib/board.svelte.js';
 	import { taskNowText, taskRowActivity } from '#lib/task-activity.js';
-	import { taskPartProgress } from '#lib/task-parts.js';
+	import { taskRowProgress } from '#lib/task-parts.js';
 	import { taskPeekParts, taskPeekResults, taskPeekWorkers } from '#lib/task-peek.js';
 	import { emptyFinishedResults } from '#lib/report-freshness.js';
 	import { exactTime, relativeTime } from '#lib/relative-time.js';
@@ -53,7 +53,7 @@
 	const waiting = $derived(questions.filter(question => question.taskId === task.id && question.status === 'open' && !question.postponed));
 	const activity = $derived(taskRowActivity(task, activityEnabled, tasks));
 	const parts = $derived(taskPeekParts(task, tasks, questions));
-	const hasParts = $derived(!!taskPartProgress(task) || (task.subtaskCount?.total ?? 0) > 0 || parts.listed.length > 0 || parts.done > 0);
+	const hasParts = $derived(!!taskRowProgress(task) || (task.subtaskCount?.total ?? 0) > 0 || parts.listed.length > 0 || parts.done > 0);
 	const gist = $derived(rowGist({ task, waiting, section: taskSectionOf(task, waiting.length) }, activityEnabled));
 	const nowText = $derived(markdownText(taskNowText(task, activityEnabled)));
 	const results = $derived(taskPeekResults(task.report.results));

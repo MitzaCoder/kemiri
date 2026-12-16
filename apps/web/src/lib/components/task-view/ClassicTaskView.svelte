@@ -272,7 +272,7 @@
 							</section>
 
 							{#if taskDigest?.parts.length}
-								<PartsChecklist digest={taskDigest} partProof={model.partProof} taskHref={model.taskHref} />
+								<PartsChecklist {tasks} digest={taskDigest} partProof={model.partProof} taskHref={model.taskHref} />
 							{/if}
 
 							<TaskApps {backend} {projectId} taskId={task.id} />

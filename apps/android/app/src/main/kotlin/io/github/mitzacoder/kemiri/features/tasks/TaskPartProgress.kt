@@ -19,7 +19,24 @@ internal fun taskPartProgress(task: BoardTask): TaskPartProgress? {
     val text = "${counts[0].count} of ${states.size} parts done" +
         (if (counts[1].count > 0) " · ${counts[1].count} working" else "") +
         (if (counts[2].count > 0) " · ${counts[2].count} needs you" else "")
-    val proportional = states.size > 12
+    return segmentedProgress(text, counts, states.size)
+}
+
+internal fun taskPlanProgress(task: BoardTask): TaskPartProgress? {
+    if (!task.partsDigest?.parts.isNullOrEmpty() || !task.subtasks.isNullOrEmpty() || task.subtaskCount != null || !task.subtaskStates.isNullOrEmpty()) return null
+    val plan = task.live?.planProgress ?: return null
+    val counts = listOf(
+        PartSegment(PartTone.Done, plan.done.toInt()),
+        PartSegment(PartTone.Working, plan.doing.toInt()),
+        PartSegment(PartTone.Other, (plan.total - plan.done - plan.doing).toInt()),
+    )
+    return segmentedProgress("${plan.done} of ${plan.total} plan steps done", counts, plan.total.toInt())
+}
+
+internal fun taskRowProgress(task: BoardTask) = taskPartProgress(task) ?: taskPlanProgress(task)
+
+private fun segmentedProgress(text: String, counts: List<PartSegment>, total: Int): TaskPartProgress {
+    val proportional = total > 12
     val segments = if (proportional) counts.filter { it.count > 0 } else counts.flatMap { group -> List(group.count) { PartSegment(group.tone, 1) } }
     return TaskPartProgress(text, segments, proportional)
 }

@@ -356,10 +356,17 @@ export function livePlanProgress(plan: readonly BoardLivePlanStep[]): string {
  return `${plan.filter(step => step.status === "done").length} of ${plan.length}`;
 }
 
+export const BoardPlanProgressSchema = Type.Object({
+ done: Type.Integer({ minimum: 0 }),
+ doing: Type.Integer({ minimum: 0 }),
+ total: Type.Integer({ minimum: 1 }),
+}, { description: "Step counts across all running plans on this task, independent of the primary checklist." });
+
 export const BoardTaskLiveSchema = Type.Object({
  lines: Type.Array(BoardLiveLineSchema, { maxItems: 30 }),
  pulse: Type.Optional(BoardLivePulseSchema),
  counters: Type.Optional(BoardLiveCountersSchema),
+ planProgress: Type.Optional(BoardPlanProgressSchema),
  plan: Type.Optional(Type.Array(BoardLivePlanStepSchema, { minItems: 1, maxItems: LIVE_PLAN_MAX_STEPS })),
 });
 
@@ -922,6 +929,7 @@ export const BoardTaskLiveDeltaSchema = Type.Object({
 	pulse: BoardTaskLiveSchema.properties.pulse,
 	counters: BoardTaskLiveSchema.properties.counters,
 	plan: BoardTaskLiveSchema.properties.plan,
+	planProgress: BoardTaskLiveSchema.properties.planProgress,
 	lines: Type.Optional(BoardLiveLinesDeltaSchema),
 });
 

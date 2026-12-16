@@ -199,6 +199,12 @@ internal fun CoordinatorOverview(context: ProjectScreenContext) {
                 (if (parts.needsOwner > 0) " · ${parts.needsOwner} need you" else ""))
         }
         val sentence = task?.state?.sentence
+        if (parts == null) task?.let(::taskPlanProgress)?.let { progress ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                TaskPartsBar(progress)
+                OverviewMeta(progress.text)
+            }
+        }
         if (sentence != null && (parts == null || !sentence.text.startsWith("${parts.done} of ${parts.total} parts done"))) TaskActivityView(sentence, inlineAge = true)
         else if (sentence == null && task != null) OverviewMeta(taskStateLabel(task))
         row.planStep?.let { OverviewMeta("Step ${it.number} of ${it.total}: ${it.text}") }
