@@ -2337,8 +2337,8 @@ These are heuristic context costs, not provider billing/tokenizer measurements.
 ### Web and Android chat views
 
 General, area coordinators and background jobs start in **Clean**. More actions → Chat view and
-Settings → Appearance → Chat view set the same browser preference (`kemiri.chat-view`). **Advanced** and worker
-transcripts render the full list from `buildTranscript`. The view preference does not change model input, storage, Usage or the wire.
+Settings → Appearance → Chat view set the same browser preference (`kemiri.chat-view`). Worker pages share it too
+(T694), so they start in Clean and offer the same Chat view switch. **Advanced** renders the full list from `buildTranscript`. The view preference does not change model input, storage, Usage or the wire.
 
 `apps/web/src/lib/chat/clean-transcript.ts` projects those same rows without changing them. Between visible messages,
 one line names the highest-priority event (worker report, incoming coordinator message, board echo, check-in;
@@ -3508,6 +3508,30 @@ add a sibling transport behind the same kind of definition: adapt its native ses
 progress, usage and cancellation, while keeping the same journal, worker gate and reporter. Neither transport is
 implemented here.
 
+## Job and worker chats: One bar (T694)
+
+A background job's chat uses the main chat's bar (48 dp on a phone), Clean view and message box. The back arrow goes
+to the parent coordinator. Under the title is one small state line: "Working · for General", "Needs you · for
+General" or "Finished · report is in General" (also Paused, Failed, Stopped). On a narrow title it drops the parent's name.
+The two project-wide job counts are not on the job's bar; the conversation list shows them. The line comes from
+`jobStateLine` (`apps/web/src/lib/background-job-page.ts`, `features/chat/JobBar.kt`). On web the switcher draws it under
+the title on a phone (`jobLine` prop) and ProjectChat draws it beside the title elsewhere. The bar keeps the model where
+the main chat has its model picker.
+
+There is no banner. More actions starts with a **This job · state** group: who started it and when, its model, the outcome
+line for Finished, Stopped and Failed, **Open <parent>**, **Keep as coordinator**, **Stop job** (red; hidden when
+finished or stopped; the existing confirmation) and the note "<parent> sees only this job's report, not what you write
+here." That note also appears above the message box, but only while the box has focus. A job's waiting question is one
+amber line above the message box ("Waiting for your answer · <question>", "+N more"); tapping it opens the existing
+answer card in place (`JobQuestionLine`).
+
+Worker pages (read-only) get the same bar with a "This worker" group in More actions (status, model, thinking,
+workspace, updated, Open <parent>, who steers it), the shared Clean view and Chat view switch, and a footer line
+"Read-only. Steer it from <parent>." beside the model. The facts row under the header is gone.
+
+`packages/server/scripts/job-chat-demo.ts` seeds a synthetic project for proof: a working job with a running worker, a job
+waiting for the owner, a finished job, a low data disk and replies that start with `[quiet]`.
+
 ## Threads
 
 D89 / T222 (legacy clients): user-facing names are **Main chat** and **background job**;
@@ -3563,17 +3587,8 @@ and backends without threads stay plain. No Background jobs header action remain
 Header height follows system font scaling; the open sheet and Finished fold survive
 theme recreation.
 
-**Android job pages (T224 / D89 phase 3).** A subtle accent-wash band directly
-under the header names the project, starter (Main chat, named schedule or you),
-relative start time and report destination; terminal states instead explain the
-outcome. ← Main chat pushes normal history, preserving T219 restoration on Back.
-Stop is absent for Finished/Stopped and shares the panel's confirmation, guarded
-request, pending state and errors. Its open questions appear in the band: one-line
-Markdown preview, full reader, existing revision-aware answer form and +N more
-cycling. The composer explains that Main chat sees only the report, not these messages; typing remains
-available. The drawer adds Open: <job title> only for the selected job conversation
-(rail: accessible name). The band scrolls when tall; actions and suggested answers
-have 48 dp targets. Worker pages are unchanged.
+**Android job pages (T224 / D89 phase 3, replaced by One bar in T694).** The accent-wash band is gone. See
+"Job and worker chats: One bar" for what a job page has now.
 
 Decided with the user on 2026-11-04; contracts in `packages/protocol/src/threads.ts` and `artifacts.ts`.
 
@@ -3651,14 +3666,7 @@ editing existing rows. Transcripts, workspaces, board rows and memory stay in pl
   existing right-sidebar panel; there is no separate Background jobs header action or overflow row. Choosing
   another conversation pushes normal history; choosing the current row only closes. T219 snapshots restore
   the Main chat's panels and sensible scroll on Back; cold links still work. Without the threads feature the
-  title stays plain. Web and Android job pages have a subtle accent-wash band directly below the header: project, starter
-  (Main chat, named schedule or user), relative start time and report destination. Finished, Stopped and Failed
-  instead describe their outcome. Its ← Main chat link pushes normal history; Stop (except Finished/Stopped)
-  reuses the panel's confirmation and stop action, disabling while pending. The duplicated job header context
-  line is gone. A job's open question lives only in this band, not above its composer: one-line Markdown preview,
-  full reader, existing answer options/free text and conflict handling. +N more cycles its other questions.
-  The job composer quietly explains that Main chat sees only
-  the job's report, not these messages; typing remains available. The left sidebar keeps one project row with
+  title stays plain. A job page has no band: see "Job and worker chats: One bar". The left sidebar keeps one project row with
   needs-you/working counts when available and adds Open: <job title> only inside a job (rail: in its tooltip).
   On Android the chat title opens the same list in a modal bottom sheet (system Back closes it first; a
   chosen row pushes onto the back stack) and its All background jobs row opens the panel.
@@ -3853,10 +3861,10 @@ attachments, quotes, voice input and paste keep their existing paths. While a
 turn runs, Stop replaces empty Send. A draft with sendable content shows Stop
 and Steer together, and retry stays reachable.
 
-The low-disk warning is a one-line strip above the composer. The whole strip
-opens the project's Storage cleanup when supported. It has no dismissal and
-clears only when the backend no longer reports a low disk. Settings and the
-strip's accessibility description retain the detailed warning.
+The low-disk warning no longer takes room in the chat (T694). More actions gets an amber dot, and a row inside
+("Data disk is low · 7.3 GB free") opens the project's Storage cleanup when supported. This holds in the main chat, job
+chats and worker pages, on web and Android. There is no dismissal and the dot clears only when the backend no longer
+reports a low disk. Settings and the row's accessibility description retain the detailed warning.
 
 **Android Tasks tab and toolbar (T502 / D145).** On phones, Tasks takes the place
 of the chat body under the same project bar and tabs. The title still opens the
@@ -5369,7 +5377,7 @@ overloads include the same fields and action, with no Android UI change in stage
 ### Clarifying board questions on web (T238 / D92, stage 2)
 
 Every web question surface uses `BoardQuestionCard`: task sheet, list/board question
-sections, main/background chat pins, job band and the expanded reader. After the explicit
+sections, main/background chat pins, the job's question line and the expanded reader. After the explicit
 `question-clarify` hello capability, `ProjectBoard.clarify` sends the revision-checked request
 through the client's public request API (stage 1 has no convenience method). Conflicts
 refresh the board; errors and drafts stay on the card. Late request responses cannot replace
@@ -5419,7 +5427,7 @@ the existing light/dark theme tokens.
 
 Attention counts, legacy waiting adapters, mascot cues and graph question reasons exclude
 agent-waiting questions; loose cards remain in a separate quiet group. Task sheets and
-job bands retain all open questions. The shared task-state label/tone and graph mapping
+job chats retain all open questions. The shared task-state label/tone and graph mapping
 render `in_progress/clarifying` as Clarifying. Reply and fallback notifications already
 use the existing `board_question` route, replacement tag and destination; Android needs
 no new notification kind. The isolated synthetic walkthrough backend is
@@ -9595,7 +9603,7 @@ Every section has a URL; the last segment is the section name, which Android reu
 - A schedule notification links to `.../settings#schedule-<id>` (Android's route parser knows only `.../settings`);
   the project settings index sends that address on to Scheduled tasks with the fragment, and the list scrolls to the
   schedule.
-- Links go to the section they mean: the low-disk banner on web and Android to computer Storage (project Advanced → Storage without `storage-summary`), the missing main chat model banner to
+- Links go to the section they mean: the low-disk row in More actions on web and Android to computer Storage (project Advanced → Storage without `storage-summary`), the missing main chat model banner to
   `.../settings/coordinator`, the Usage modal's sign-in link to `/settings/backends/<id>/accounts`.
 
 - The project's Connected apps link pushes the computer's Connected apps in the same visit, so Back returns.

@@ -182,6 +182,10 @@ internal fun diskStripLabel(status: ServerStatus?): String? {
     }
 }
 
+/** One row per low disk for More actions: its name and how much is free. */
+internal fun lowDiskRows(status: ServerStatus?): List<Pair<String, String>> =
+    lowDisks(status).map { "${it.label} disk is low" to "${formatBytes(it.freeBytes)} free" }
+
 /** The detailed warning: which filesystems are low and what can go wrong. The harness warns, never blocks. */
 fun diskWarning(status: ServerStatus?): String? {
     val low = lowDisks(status)

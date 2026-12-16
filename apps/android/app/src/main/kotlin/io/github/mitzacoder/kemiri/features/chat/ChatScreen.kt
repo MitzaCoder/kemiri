@@ -15,7 +15,13 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -284,7 +290,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         else emptyList()
     val savedReplies = remember(savedAnswers, coordinatorId) { answersByReply(savedAnswers, coordinatorId) }
     val cleanPreference by context.repository.collectSettings { it.cleanChat }
-    val clean = cleanPreference && context.route.workerId == null
+    val clean = cleanPreference
     val expanded = remember(watch, transcriptHighlight) { mutableStateMapOf<String, Boolean>() }
     val toggle: (Disclosure) -> Unit = { expanded[it.key] = !it.open }
     val projection = if (clean) {
@@ -438,14 +444,8 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
             error?.let { ToneBanner(BannerTone.Error) { Text(it,style = MaterialTheme.typography.bodySmall) } }
         }
         @Composable fun ColumnScope.ChatTranscript() {
-        // A worker's facts and banners under the header (web `WorkerTranscript`); its title and a way back are in the header.
-        if(context.route.workerId != null) {
-            activeWorker?.let { WorkerFacts(it,models,Modifier.padding(horizontal = 16.dp,vertical = 4.dp)) }
-            ChatBanners()
-        }
-        if (coordinator == null && isBackgroundJobPage(context.route)) activeThread?.let {
-            BackgroundJobBand(context, it, project?.name ?: "project", it.scheduleId?.let(scheduleTitles::get), roster.find { row -> row.id == (it.parentThreadId ?: "main") }?.title ?: "Main chat")
-        }
+        // A worker's banners under the header; its facts are in More actions (web `WorkerTranscript`).
+        if(context.route.workerId != null) ChatBanners()
         if (context.route.workerId == null && coordinator == null) {
             val outsideWorkerCount = countWorkersOutsideModels(workers.filter { sameThread(it.threadId, context.route.threadId) }, project?.workerModels)
             if (outsideWorkerCount > 0) Text("$outsideWorkerCount on other models", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -599,9 +599,13 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
             } else error?.let { ToneBanner(BannerTone.Error) { Text(it, style = MaterialTheme.typography.bodySmall) } }
         }
         if (context.route.workerId == null) {
-            (if (coordinator == null) backgroundJobComposerNote(context.route) else null)?.let {
-                Text(it, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgSubtle)
+            if (coordinator == null && isBackgroundJobPage(context.route)) activeThread?.let { job ->
+                JobQuestionLine(context, job)
+                // The report note shows only while the owner types, so the message box stays calm.
+                AnimatedVisibility(composerFocused, enter = expandVertically(tween(300)) + fadeIn(tween(240)), exit = shrinkVertically(tween(200)) + fadeOut(tween(150))) {
+                    Text(jobReportNote(chatParentTitle(context.route, threads), connection.supports("coordinators")), Modifier.fillMaxWidth().padding(start = 18.dp, end = 16.dp, top = 6.dp),
+                        style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
+                }
             }
             val pickerOpen = discussion == null && taskChoicesSource != null && (pickerListOpen || trigger != null)
             fun closePicker() { trigger?.let { dismissedAt = it.start }; trigger = null; pickerListOpen = false }
@@ -756,10 +760,16 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                     }
                 },
             )
-        } else Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp,vertical = 12.dp),verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Read-only. A worker reports to the coordinator, so send it more work by messaging the coordinator.",Modifier.weight(1f),style = MaterialTheme.typography.bodySmall,color = Jarvis.colors.fgSubtle)
-            OutlinedButton(onClick = { context.navigate(context.route.copy(workerId = null)) }) {
-                LucideGlyph(Lucide.ArrowLeft,size = 16.dp); Spacer(Modifier.width(6.dp)); Text(if(thread) "Background job" else "Main chat")
+        } else {
+            val parent = chatParentTitle(context.route, threads)
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp,vertical = 4.dp),verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(androidx.compose.ui.text.buildAnnotatedString {
+                    append("Read-only. Steer it from ")
+                    pushStyle(androidx.compose.ui.text.SpanStyle(color = Jarvis.colors.link)); append(parent); pop()
+                    append(".")
+                },Modifier.weight(1f).clickable(role = Role.Button,onClickLabel = "Open $parent") { context.navigate(chatParentRoute(context.route,threads)) },
+                    style = MaterialTheme.typography.bodySmall,color = Jarvis.colors.fgMuted)
+                activeWorker?.let { Text(modelLabel(it.model,models),style = MaterialTheme.typography.labelSmall,color = Jarvis.colors.fgMuted,maxLines = 1,overflow = TextOverflow.Ellipsis) }
             }
         }
         }
@@ -859,21 +869,6 @@ internal fun highlightIndex(rows: List<ChatRow>, target: ChatHighlight): Int = w
         }
     }
     ToneBanner(BannerTone.Warning) { Text(text,style = MaterialTheme.typography.bodySmall) }
-}
-
-/** A worker's status, model, thinking, where it works and when it last changed (web `WorkerTranscript`'s header line). */
-@Composable private fun WorkerFacts(worker: WorkerSummary, models: List<ModelInfo>, modifier: Modifier = Modifier) {
-    val updated = remember(worker.updatedAt, io.github.mitzacoder.kemiri.data.DeviceTimeFormat.current) { runCatching { fullTime(java.time.Instant.parse(worker.updatedAt).toEpochMilli()) }.getOrDefault(worker.updatedAt) }
-    FlowRow(modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(6.dp),verticalArrangement = Arrangement.spacedBy(2.dp),itemVerticalAlignment = Alignment.CenterVertically) {
-        val style = MaterialTheme.typography.bodySmall
-        val subtle = Jarvis.colors.fgSubtle
-        StatusBadge(worker.status,domain = "worker")
-        Text(modelLabel(worker.model,models),style = style,color = subtle)
-        worker.thinkingLevel?.let { Text("· thinking $it",style = style,color = subtle) }
-        Text("· ${if(worker.isolation == "workspace") "own workspace" else "shared checkout"}",style = style,color = subtle)
-        if(worker.isolation == "workspace") Text(worker.workspacePath ?: "workspace removed",style = style,color = subtle,fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
-        Text("· updated $updated",style = style,color = subtle)
-    }
 }
 
 /** Scrolls to the very end of item [last], its bottom too when it is taller than the screen (web: stick to the bottom). */

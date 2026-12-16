@@ -119,6 +119,8 @@ class ServerStatusTest {
         assertEquals("2 disks are low", diskStripLabel(status(disks = listOf(data, home.copy(low = true)))))
         assertNull(diskStripLabel(status(disks = listOf(data.copy(low = false), home))))
         assertNull(diskStripLabel(null))
+        assertEquals(listOf("Data disk is low" to "11 GB free"), lowDiskRows(status(disks = listOf(data, home))))
+        assertEquals(emptyList<Pair<String, String>>(), lowDiskRows(null))
     }
 
     @Test fun bytesReadInDecimalUnits() {

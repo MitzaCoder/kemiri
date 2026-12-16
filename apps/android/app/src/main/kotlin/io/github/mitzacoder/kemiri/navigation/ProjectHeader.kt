@@ -6,6 +6,7 @@ import io.github.mitzacoder.kemiri.features.apps.RunningAppsSheet
 import io.github.mitzacoder.kemiri.features.apps.activeAppCount
 import io.github.mitzacoder.kemiri.features.apps.appCountLabel
 import io.github.mitzacoder.kemiri.features.coordinators.*
+import io.github.mitzacoder.kemiri.features.chat.ThisChatMenuGroup
 
 import io.github.mitzacoder.kemiri.features.changes.supportsTaskReview
 import androidx.compose.animation.*
@@ -124,7 +125,7 @@ fun ProjectHeaderTitle(context: ProjectScreenContext, width: Dp, openProjects: (
     val now = rememberAppTime(15_000)
     val thread = threadOf(route.threadId) != MAIN_THREAD_ID
     val workers = projectWorkers(context, route.workerId != null && connection.supports("workers"))?.value?.workers.orEmpty()
-    val threads = projectThreads(context, route.workerId == null && connection.supports("threads"))?.value?.threads.orEmpty()
+    val threads = projectThreads(context, connection.supports("threads"))?.value?.threads.orEmpty()
     val worker = route.workerId?.let { id -> workers.firstOrNull { it.id == id && threadOf(it.threadId) == threadOf(route.threadId) } }
     val threadSummary = if (thread) threads.firstOrNull { it.id == route.threadId } else null
     val coordinator = if (connection.supports("coordinators")) coordinatorForChat(route, threads) else null
@@ -154,6 +155,12 @@ fun ProjectHeaderTitle(context: ProjectScreenContext, width: Dp, openProjects: (
         }
     }
     val away = connectionAwayWord(connection.status)
+    val parentTitle = io.github.mitzacoder.kemiri.features.chat.chatParentTitle(route, threads)
+    val jobState = when {
+        route.workerId != null -> worker?.let { io.github.mitzacoder.kemiri.features.chat.workerStateLine(it.status, parentTitle) }
+        thread && coordinator == null -> threadSummary?.let { io.github.mitzacoder.kemiri.features.chat.jobStateLine(io.github.mitzacoder.kemiri.features.chat.threadState(it), parentTitle) }
+        else -> null
+    }
     val canSwitch = route.workerId == null && connection.supports("threads")
     var switcher by rememberSaveable(route) { mutableStateOf(false) }
     var coordinatorPage by rememberSaveable(route) { mutableStateOf<String?>(null) }
@@ -201,7 +208,7 @@ fun ProjectHeaderTitle(context: ProjectScreenContext, width: Dp, openProjects: (
         } else Column(Modifier.weight(1f, fill = false).then(if (canSwitch) Modifier.heightIn(min = 48.dp)
             .clickable(role = Role.Button, onClickLabel = "Switch conversation") { switcher = true }
             .semantics(mergeDescendants = true) {
-                if (coordinator == null) stateDescription = "${background.needsYou} needs you, ${background.working} working"
+                if (coordinator == null && threadSummary == null) stateDescription = "${background.needsYou} needs you, ${background.working} working"
                 else if (otherAttention > 0) stateDescription = if (otherAttention == 1L) "1 other coordinator needs attention"
                     else "$otherAttention other coordinators need attention"
             } else Modifier)) {
@@ -212,15 +219,17 @@ fun ProjectHeaderTitle(context: ProjectScreenContext, width: Dp, openProjects: (
                 if (canSwitch) LucideGlyph(Lucide.ChevronDown, size = 16.dp)
                 questionBadgeText(otherAttention)?.let { HeaderBadge(it, attention = true) }
             }
-            if (canSwitch && coordinator == null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (threadSummary != null) StatusBadge(io.github.mitzacoder.kemiri.features.chat.threadState(threadSummary), domain = "thread")
-                else Text(if (thread) "Background job" else "Main chat", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgSubtle)
+            // A job's one state line replaces the project-wide counts, which the conversation list shows.
+            if (canSwitch && coordinator == null && jobState != null) io.github.mitzacoder.kemiri.features.chat.JobStateText(jobState)
+            else if (canSwitch && coordinator == null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(if (thread) "Background job" else "Main chat", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgSubtle)
                 HeaderBadge(background.needsYou.toString(), attention = true)
                 Surface(shape = CircleShape, color = Jarvis.colors.surface2, contentColor = Jarvis.colors.fgMuted) {
                     Text(background.working.toString(), Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
                 }
             }
-            if (!canSwitch) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!canSwitch && jobState != null) io.github.mitzacoder.kemiri.features.chat.JobStateText(jobState)
+            else if (!canSwitch) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(meta.joinToString(" · "), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgSubtle,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 // The release is in the menu on a phone, so the line stays one line; a tablet has room for it here.
@@ -372,11 +381,20 @@ fun RowScope.ProjectHeaderActions(context: ProjectScreenContext, panel: Destinat
         }
     }
     var menu by remember { mutableStateOf(false) }
+    val threads = projectThreads(context, connection.supports("threads"))?.value?.threads.orEmpty()
+    val models by backend.models.collectAsStateWithLifecycle()
+    val thisThread = if (route.workerId == null) threads.find { it.id == route.threadId && !it.main && it.kind != "coordinator" } else null
+    var promoting by rememberSaveable(route) { mutableStateOf(false) }
+    var stopping by rememberSaveable(route) { mutableStateOf(false) }
+    if (thisThread != null && promoting) CoordinatorEditor(context, thisThread, dismiss = { promoting = false }, promote = true)
+    if (thisThread != null && stopping) io.github.mitzacoder.kemiri.features.chat.ThreadStopConfirmation(context, thisThread, onDismiss = { stopping = false }, onStopped = { stopping = false })
+    val diskLow = connection.supports(SERVER_STATUS_FEATURE) && io.github.mitzacoder.kemiri.features.status.lowDiskRows(status).isNotEmpty()
     Box {
-        IconButton(onClick = { menu = true }, modifier = Modifier.semantics { contentDescription = "More actions" + if (tone != ConnectionTone.Ok) ", ${connection.status.name.lowercase()}" else if (foldedApps) ", $appsDetail" else "" }) {
+        IconButton(onClick = { menu = true }, modifier = Modifier.semantics { contentDescription = "More actions" + if (tone != ConnectionTone.Ok) ", ${connection.status.name.lowercase()}" else if (foldedApps) ", $appsDetail" else if (diskLow) ", a disk is low on space" else "" }) {
             Box {
                 LucideGlyph(Lucide.MoreHorizontal, size = 20.dp)
                 if (tone != ConnectionTone.Ok) Box(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp).size(7.dp).background(toneColor(tone), CircleShape))
+                else if (diskLow) Box(Modifier.align(Alignment.TopEnd).offset(x = 1.dp, y = 0.dp).size(7.dp).background(Jarvis.colors.warning, CircleShape))
             }
         }
         if (foldedApps) Badge(Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 3.dp),
@@ -385,13 +403,17 @@ fun RowScope.ProjectHeaderActions(context: ProjectScreenContext, panel: Destinat
                 lineHeight = with(LocalDensity.current) { 12.dp.toSp() })
         }
         DropdownMenu(menu, { menu = false }) {
-            if (!worker && connection.supports("chat-chapters") && context.chapterSheet != null) {
-                DropdownMenuItem(text = { Text("Your messages") }, onClick = { menu = false; context.chapterSheet.value = true })
-            }
-            if (!worker) Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            ThisChatMenuGroup(context, threads, workers.firstOrNull { it.id == route.workerId }, models,
+                close = { menu = false }, askPromote = { promoting = true }, askStop = { stopping = true })
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Text("Chat view", style = MaterialTheme.typography.labelMedium, color = Jarvis.colors.fgMuted)
                 io.github.mitzacoder.kemiri.features.chat.ChatViewSwitch(context.repository) { menu = false }
             }
+            if (!worker && connection.supports("chat-chapters") && context.chapterSheet != null) {
+                DropdownMenuItem(text = { Text("Your messages") }, onClick = { menu = false; context.chapterSheet.value = true })
+            }
+            if (diskLow) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            if (connection.supports(SERVER_STATUS_FEATURE)) io.github.mitzacoder.kemiri.features.status.DiskMenuRows(context, status, close = { menu = false })
             val palette = headerPanelPalette(Jarvis.colors.dark, Jarvis.colors.neutral)
             actions.filter { if (inline) it.overflowOnly else !it.primary }.forEach { action ->
                 val panelSelected = action.pressed && action.id != "mute"

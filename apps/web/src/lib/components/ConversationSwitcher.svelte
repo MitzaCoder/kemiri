@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { MediaQuery } from 'svelte/reactivity';
-	import { tick } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import CheckIcon from '@lucide/svelte/icons/check';
@@ -19,7 +19,9 @@
 	import CoordinatorMark from './CoordinatorMark.svelte';
 	import { coordinatorBadges, coordinatorColor, coordinatorHref, coordinatorMark } from '#lib/coordinators.js';
 	import type { BoardQuestion, Overview, ThreadSummary } from '@kemiri/protocol';
-	let { shown = true, projectName, backendId, projectId, threadId, threads, questions, now, counts, onshowall, roster, seen, onnew, onalltasks, onmanage, onsavearea, onprefetch, archivedCoordinator, overviewRows, onrosteropen }: {
+	let { shown = true, projectName, backendId, projectId, threadId, threads, questions, now, counts, onshowall, roster, seen, onnew, onalltasks, onmanage, onsavearea, onprefetch, archivedCoordinator, overviewRows, onrosteropen, jobLine }: {
+		/** A job's state, drawn under its title on a phone and beside it elsewhere. Replaces the project name and the job counts. */
+		jobLine?: Snippet<[placement: 'sub' | 'inline']>;
 		shown?: boolean; projectName: string; backendId: string; projectId: string; threadId?: string;
 		threads: readonly ThreadSummary[]; questions: readonly BoardQuestion[]; now: number;
 		counts: { needsYou: number; working: number }; onshowall: () => void;
@@ -106,7 +108,7 @@
 {#snippet title()}
 	{#if roster}
 		{#if coordinator}<span class="switcher-avatar flex shrink-0 items-center @max-[7rem]/switcher:hidden" class:working={coordinatorActivity?.working && !coordinatorActivity.paused && !coordinator.archived} style:--c={coordinatorColor(coordinator)}><CoordinatorMark thread={coordinator} /></span>{/if}
-		<span class="conversation-name min-w-0 leading-tight"><small class="block truncate text-[.65rem] text-(--chat-fg-muted)">{projectName}</small>{#key threadId}<strong class="block truncate">{thread?.title || threadId || 'General'}</strong>{/key}</span>
+		<span class="conversation-name min-w-0 leading-tight">{#if jobLine}{#if phone.current}{@render jobLine('sub')}{/if}{:else}<small class="block truncate text-[.65rem] text-(--chat-fg-muted)">{projectName}</small>{/if}{#key threadId}<strong class="block truncate">{thread?.title || threadId || 'General'}</strong>{/key}</span>
 		{#if coordinator}
 			{#if coordinator.archived}
 				<span class="shrink-0 text-xs text-(--chat-fg-subtle)">Archived</span>
@@ -115,7 +117,7 @@
 			{:else if coordinatorActivity?.working}
 				<span class="sr-only">Working</span>
 			{/if}
-		{:else if thread}<ThreadStatusBadge {thread} class="shrink-0 max-sm:sr-only" />{/if}
+		{:else if thread && !jobLine}<ThreadStatusBadge {thread} class="shrink-0 max-sm:sr-only" />{/if}
 	{:else}
 		<span class="min-w-0 truncate"><strong>{threadId ? thread?.title || threadId : projectName}</strong>{#if !threadId}<span class="font-normal text-(--chat-fg-subtle)"> · Main chat</span>{/if}</span>
 		{#if thread}<ThreadStatusBadge {thread} class="shrink-0 max-sm:sr-only" />{/if}
@@ -254,7 +256,8 @@
 			<Popover.Content align="start" class="sw-pop w-[24rem] max-w-[calc(100vw-2rem)] gap-0 overflow-hidden rounded-2xl p-0 shadow-(--tone-shadow)" onOpenAutoFocus={focusMenu} onCloseAutoFocus={event => { event.preventDefault(); trigger?.focus(); }}>{@render list()}</Popover.Content>
 		</Popover.Root>
 	{/if}
-	{#if !roster}<div class="max-sm:sr-only flex shrink-0 gap-1 pb-1 text-[0.625rem] sm:pb-0" aria-label="Background job counts">
+	{#if jobLine && !phone.current}{@render jobLine('inline')}{/if}
+	{#if !roster && !jobLine}<div class="max-sm:sr-only flex shrink-0 gap-1 pb-1 text-[0.625rem] sm:pb-0" aria-label="Background job counts">
 		<span class="rounded-full bg-(--chat-warning)/10 px-1.5 py-1 text-(--chat-warning)" title="Background jobs needing you">{counts.needsYou} needs you</span>
 		<span class="rounded-full bg-(--chat-surface-2) px-1.5 py-1 text-(--chat-fg-muted)" title="Background jobs working">{counts.working} working</span>
 	</div>{/if}

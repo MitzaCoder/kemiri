@@ -3,6 +3,7 @@
 	import { rememberConversationView, conversationBack } from "#lib/conversation-navigation.svelte.js";
 	import { agentWaitingForUser } from '#lib/agent-activity.js';
 	import type { ProjectBoard } from '#lib/board.svelte.js';
+	import type { ProjectThreads } from '#lib/threads.svelte.js';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import BookOpenIcon from '@lucide/svelte/icons/book-open';
 	import BotIcon from '@lucide/svelte/icons/bot';
@@ -34,7 +35,6 @@
 	import { provideAttachmentRead } from '#lib/chat/file-scope.js';
 	import { provideRefLinks } from '#lib/ref-links.svelte.js';
 	import RefCardHost from '#lib/components/RefCardHost.svelte';
-	import WorkerStatusBadge from '#lib/components/chat/WorkerStatusBadge.svelte';
 	import { fullTime } from '#lib/chat/time.js';
 	import { projectHref, threadHref, workerHref } from '#lib/backends.js';
 	import { terminalHref } from '#lib/terminal.js';
@@ -50,7 +50,15 @@
 	import type { MemoryScope } from '@kemiri/protocol';
 	import { CHAT_COLUMN_CLASS } from '#lib/chat/layout.js';
 	import { buildTranscript, liveState } from '#lib/transcript.js';
-	import { workerPlace } from '#lib/workers.js';
+	import { workerPlace, workerStatusLabel } from '#lib/workers.js';
+	import ChatViewSwitch from '#lib/components/chat/ChatViewSwitch.svelte';
+	import { chatView } from '#lib/chat/view.svelte.js';
+	import DiskMenuRows from '#lib/components/DiskMenuRows.svelte';
+	import { lowDisks } from '@kemiri/client';
+	import { backendSettingsHref, projectAdvancedHref } from '#lib/settings.js';
+	import { workerStateLine } from '#lib/background-job-page.js';
+	import ReplyIcon from '@lucide/svelte/icons/reply';
+	import { Separator } from '#lib/components/ui/separator/index.js';
 
 	/**
 	 * One worker's conversation, read-only: the same turns, tool cards and markdown
@@ -126,6 +134,18 @@
  });
 	const busy = $derived(live?.run !== undefined);
 	let board = $state<ProjectBoard | undefined>(undefined);
+	/** The job (or coordinator) this worker reports to, for its title and the way back. */
+	let parentThreads = $state<ProjectThreads | undefined>(undefined);
+	$effect(() => {
+		if (threadId === undefined || !backend.supports('threads')) return;
+		const watched = backend.watchThreads(projectId);
+		parentThreads = watched;
+		return () => { watched.stop(); if (parentThreads === watched) parentThreads = undefined; };
+	});
+	const parentTitle = $derived(threadId === undefined ? (backend.supports('coordinators') ? 'General' : 'Main chat') : parentThreads?.thread(threadId)?.title || 'its job');
+	const stateLine = $derived(worker ? workerStateLine(worker.status, parentTitle) : undefined);
+	const storageHref = $derived(backend.supports('storage-summary') ? backendSettingsHref(backend.id, 'storage') : backend.supports('storage') ? projectAdvancedHref(backend.id, projectId, 'storage') : undefined);
+	const diskLow = $derived(backend.supports('server-status') && lowDisks(backend.status).length > 0);
 	const waitingForUser = $derived(agentWaitingForUser(board?.board?.questions ?? [], threadId, worker?.taskId, true));
 	$effect(() => {
 		if (!backend.supports('board')) return;
@@ -298,54 +318,55 @@
 						onclick={(event) => conversationBack(event, coordinatorHref)}
 						variant="ghost"
 						size="icon-sm"
-						aria-label="Back to the coordinator"
-						title="Back to the coordinator"
+						aria-label={`Back to ${parentTitle}`}
+						title={`Back to ${parentTitle}`}
 					>
 						<ArrowLeftIcon />
 					</Button>
-					<span class="worker-icon grid size-7 shrink-0 place-items-center rounded-lg">
-						<BotIcon class="size-3.5" />
-					</span>
-					<div class="flex min-w-0 flex-1 flex-col">
-						<h1 class="min-w-0 truncate px-1.5 text-[0.9375rem] font-semibold">
-							{worker?.title || workerId}
-						</h1>
-						<p class="min-w-0 truncate px-1.5 text-xs text-(--chat-fg-subtle)">
-							<span class="font-mono">{workerId}</span>
-							{#if project}
-								· {project.name}
-							{/if}
-						</p>
+					<div class="worker-title flex min-w-0 flex-1 items-center gap-2 max-sm:flex-col max-sm:items-start max-sm:gap-0 max-sm:leading-tight">
+						<h1 class="min-w-0 max-w-full truncate px-1.5 text-[0.9375rem] font-semibold">{worker?.title || workerId}</h1>
+						{#if stateLine}
+							<span class="job-state {stateLine.tone} flex min-w-0 items-center gap-1.5 px-1.5 text-xs text-(--chat-fg-muted)" data-job-state aria-label={stateLine.line}>
+								<i class="job-dot" aria-hidden="true"></i>
+								<span class="min-w-0 truncate" aria-hidden="true">{stateLine.label}<span class="max-[22rem]:hidden">{stateLine.line.slice(stateLine.label.length)}</span></span>
+							</span>
+						{/if}
 					</div>
 					<span class="max-sm:hidden"><ConnectionBadge {backend} /></span>
-					{#if phone.current}
-						<Popover.Root bind:open={menuOpen}>
-							<Popover.Trigger aria-label="More actions" class="relative grid size-12 place-items-center">
-								<EllipsisIcon size={20} />
-								{#if !backend.ready}<span class="absolute top-2 right-2 size-2 rounded-full bg-(--chat-warning)"></span>{/if}
-							</Popover.Trigger>
-							<Popover.Content align="end" class="flex w-auto flex-wrap items-center gap-0 p-1 [&_button]:size-12 [&_a]:size-12">
-								{@render workerActions()}
-								<ConnectionBadge {backend} />
-							</Popover.Content>
-						</Popover.Root>
-					{:else}{@render workerActions()}{/if}
+					{#if !phone.current}{@render workerActions()}{/if}
+					<Popover.Root bind:open={menuOpen}>
+						<Popover.Trigger aria-label={diskLow ? 'More actions, a disk is low on space' : 'More actions'} title="More actions" class="relative grid size-8 shrink-0 place-items-center rounded-md text-(--chat-fg-muted) hover:bg-muted hover:text-foreground max-sm:size-12">
+							<EllipsisIcon size={20} />
+							{#if diskLow}<span class="absolute top-[5px] right-1 size-[7px] rounded-full bg-(--chat-warning) ring-2 ring-(--chat-bg) max-sm:top-[13px] max-sm:right-[11px]" data-disk-dot></span>
+							{:else if !backend.ready}<span class="absolute top-1 right-1 size-2 rounded-full bg-(--chat-warning) max-sm:top-2 max-sm:right-2"></span>{/if}
+						</Popover.Trigger>
+						<Popover.Content align="end" class="max-h-[80dvh] w-64 gap-1 overflow-y-auto p-1 max-sm:[&_button]:min-h-12 max-sm:[&_a]:min-h-12">
+							{#if worker && stateLine}
+								<div class="px-2 pt-1.5 text-[0.8125rem] font-semibold" data-this-worker>This worker <span class="font-normal text-(--chat-fg-muted)">· {stateLine.label}</span></div>
+								<p class="px-2 pb-1 text-xs text-(--chat-fg-muted)">
+									{workerStatusLabel(worker.status)} · {modelLabel(worker.model, backend.models)}{worker.thinkingLevel !== null ? ` · thinking ${worker.thinkingLevel}` : ''}
+									· {worker.isolation === 'workspace' ? 'own workspace' : 'shared checkout'}
+									{#if worker.isolation === 'workspace'}<span class="font-mono break-all" title={worker.workspacePath ?? ''}>{workerPlace(worker)}</span>{/if}
+									· updated <time datetime={worker.updatedAt}>{updatedTitle(worker)}</time>
+								</p>
+								<Button variant="ghost" size="sm" class="h-8 w-full justify-start gap-2 px-2 font-normal" href={coordinatorHref} onclick={event => { menuOpen = false; conversationBack(event, coordinatorHref); }}>
+									<ReplyIcon class="size-4 text-(--chat-fg-muted)" /> Open {parentTitle}
+								</Button>
+								<p class="px-2 py-1 text-xs text-(--chat-fg-muted)">It reports to {parentTitle}. You steer it from there.</p>
+								<Separator class="my-1" />
+							{/if}
+							<div class="flex items-center justify-between gap-1 px-2 py-1 text-xs text-(--chat-fg-muted)">Chat view <ChatViewSwitch onpick={() => menuOpen = false} /></div>
+							<Separator class="my-1" />
+							{#if backend.supports('server-status')}
+								<DiskMenuRows status={backend.status} settingsHref={storageHref} onpick={() => menuOpen = false} />
+							{/if}
+							{#if phone.current}
+								<div class="flex flex-wrap items-center gap-0 [&_a]:size-12 [&_button]:size-12">{@render workerActions()}</div>
+							{/if}
+							<div class="flex items-center gap-1 px-2 py-1 text-xs text-(--chat-fg-subtle) sm:hidden"><ConnectionBadge {backend} /></div>
+						</Popover.Content>
+					</Popover.Root>
 				</div>
-
-				{#if worker}
-					<div class="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 text-xs text-(--chat-fg-subtle)">
-						<WorkerStatusBadge status={worker.status} />
-						<span>{modelLabel(worker.model, backend.models)}</span>
-						{#if worker.thinkingLevel !== null}
-							<span>· thinking {worker.thinkingLevel}</span>
-						{/if}
-						<span>· {worker.isolation === 'workspace' ? 'own workspace' : 'shared checkout'}</span>
-						{#if worker.isolation === 'workspace'}
-							<span class="font-mono break-all" title={worker.workspacePath ?? ''}>{workerPlace(worker)}</span>
-						{/if}
-						<span>· updated <time datetime={worker.updatedAt}>{updatedTitle(worker)}</time></span>
-					</div>
-				{/if}
 			</header>
 
 		{#if !supportsWorkers}
@@ -395,6 +416,7 @@
 	
 			{#key session}
 			<TranscriptColumn
+				clean={chatView.current === 'clean'}
 				{items}
 				cwd={worker?.isolation === 'shared' ? project?.path : (worker?.workspacePath ?? project?.path)}
 				canLoadEarlier={session?.canLoadEarlier ?? false}
@@ -411,14 +433,12 @@
 			{/key}
 	
 			<div
-				class="flex {CHAT_COLUMN_CLASS} shrink-0 flex-wrap items-center gap-2 px-4 pb-[max(env(safe-area-inset-bottom),0.75rem)] text-xs text-(--chat-fg-subtle) sm:px-6"
+				class="flex {CHAT_COLUMN_CLASS} min-h-12 shrink-0 items-center gap-2 px-4 pb-[max(env(safe-area-inset-bottom),0.75rem)] text-[0.8125rem] text-(--chat-fg-muted) sm:px-6"
 			>
 				<p class="min-w-0 flex-1">
-					Read-only. Send more work through {threadId === undefined ? 'Main chat' : 'its background job'}.
+					Read-only. Steer it from <a href={coordinatorHref} class="text-(--accent-2) hover:underline" onclick={(event) => conversationBack(event, coordinatorHref)}>{parentTitle}</a>.
 				</p>
-				<Button href={coordinatorHref} variant="outline" size="sm">
-					<ArrowLeftIcon data-icon="inline-start" /> {threadId === undefined ? 'Main chat' : 'Background job'}
-				</Button>
+				{#if worker}<span class="shrink-0 rounded-full px-2 py-1 text-xs text-(--chat-fg-muted)">{modelLabel(worker.model, backend.models)}</span>{/if}
 			</div>
 		{/if}
 		</div>
@@ -463,6 +483,13 @@
 		.worker-page:global(.reading-older) .worker-row { margin-top:-48px; visibility:hidden; }
 		@media (prefers-reduced-motion:no-preference) { .worker-row { transition:margin-top .2s, visibility .2s; } }
 	}
+	.job-dot { flex:none; width:7px; height:7px; border-radius:50%; background:var(--accent-2); }
+	.job-state.working .job-dot { animation:job-breathe 2.6s ease-in-out infinite; }
+	.job-state.finished .job-dot { background:var(--chat-success); }
+	.job-state.failed .job-dot { background:var(--chat-danger); }
+	.job-state.idle .job-dot { background:var(--chat-fg-subtle); }
+	@keyframes job-breathe { 0%,100% { box-shadow:0 0 0 0 color-mix(in srgb,var(--accent-2) 50%,transparent); } 50% { box-shadow:0 0 0 5px transparent; } }
+	@media (prefers-reduced-motion: reduce) { .job-state.working .job-dot { animation:none; } }
 	.worker-icon {
 		color: var(--accent-2);
 		background: color-mix(in oklab, var(--accent-2) 12%, transparent);

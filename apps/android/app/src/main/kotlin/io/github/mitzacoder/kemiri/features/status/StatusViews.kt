@@ -20,6 +20,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.BackendSession
+import io.github.mitzacoder.kemiri.data.ConnectionState
+import androidx.compose.ui.platform.testTag
 import io.github.mitzacoder.kemiri.data.HarnessFeature
 import io.github.mitzacoder.kemiri.data.HarnessRepository
 import io.github.mitzacoder.kemiri.features.settings.*
@@ -138,29 +140,38 @@ fun DeployBanner(repository: HarnessRepository, backend: BackendSession, modifie
     }
 }
 
-/** The entire strip opens Storage when available. Only a healthy status can clear it. */
+/** Where "View storage" goes on this backend, or null when it has no storage screen. */
+internal fun storageDestination(context: ProjectScreenContext, connection: ConnectionState): Destination? = when {
+    connection.supports(HarnessFeature.STORAGE_SUMMARY) -> Destination.Settings(computerPage(context.backend.config.key, ComputerSection.Storage))
+    connection.supports(HarnessFeature.STORAGE) -> Destination.ProjectSettings(context.route, ProjectSection.Advanced, advancedGroup = AdvancedGroup.Storage)
+    else -> null
+}
+
+/**
+ * A low disk is one amber row inside More actions, with a dot on the button itself; it no longer takes room in the chat.
+ * The harness warns and never blocks. A row opens Storage when this backend has it.
+ */
 @Composable
-private fun DiskWarningStrip(backend: BackendSession, openStorage: (() -> Unit)?) {
-    val status by backend.serverStatus.status.collectAsStateWithLifecycle()
-    val label = diskStripLabel(status) ?: return
+fun DiskMenuRows(context: ProjectScreenContext, status: ServerStatus?, close: () -> Unit) {
+    val connection by context.backend.client.state.collectAsStateWithLifecycle()
+    val storage = storageDestination(context, connection)
     val colors = Jarvis.colors
-    val storageAction = if (openStorage != null) Modifier.clickable(role = Role.Button, onClickLabel = "Open storage", onClick = openStorage) else Modifier
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = colors.warning.copy(alpha = .10f),
-        border = BorderStroke(1.dp, colors.warning.copy(alpha = .35f))) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 38.dp).then(storageAction)
-            .semantics { diskWarning(status)?.let { contentDescription = it } }.padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            LucideGlyph(Lucide.CircleAlert, size = 16.dp, tint = colors.warning)
-            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.fg,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (openStorage != null) Text("View storage", style = MaterialTheme.typography.labelMedium, color = colors.link,
-                fontWeight = FontWeight.SemiBold, maxLines = 1)
-        }
+    lowDiskRows(status).forEach { (name, free) ->
+        DropdownMenuItem(
+            text = { Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(name, Modifier.weight(1f, fill = false))
+                Spacer(Modifier.width(8.dp))
+                Text(free, style = MaterialTheme.typography.labelSmall, color = colors.fgMuted)
+            } },
+            leadingIcon = { LucideGlyph(Lucide.CircleAlert, size = 18.dp, tint = colors.warning) },
+            onClick = { close(); storage?.let { context.navigate(it) } },
+            modifier = Modifier.padding(horizontal = 8.dp).testTag("disk-row").semantics { diskWarning(status)?.let { contentDescription = it } },
+        )
     }
 }
 
 /**
- * The chat's server banners above the composer: the deploy banner and the low-disk warning, and the five-minute re-read
+ * The chat's server banners above the composer: the deploy banner, and the five-minute re-read
  * of `server.status` while the chat is open (a disk fills without a push).
  */
 @Composable
@@ -169,16 +180,10 @@ fun ChatServerBanners(context: ProjectScreenContext, modifier: Modifier = Modifi
     val connection by backend.client.state.collectAsStateWithLifecycle()
     val hasStatus = connection.supports(SERVER_STATUS_FEATURE)
     if (hasStatus) LaunchedEffect(backend) { while (true) { delay(SERVER_STATUS_REFRESH_MS); backend.serverStatus.refresh() } }
-    val storage = when {
-        connection.supports(HarnessFeature.STORAGE_SUMMARY) -> Destination.Settings(computerPage(backend.config.key, ComputerSection.Storage))
-        connection.supports(HarnessFeature.STORAGE) -> Destination.ProjectSettings(context.route, ProjectSection.Advanced, advancedGroup = AdvancedGroup.Storage)
-        else -> null
-    }
     Column(modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         io.github.mitzacoder.kemiri.features.usage.UsagePauseBanners(context)
         if (hasStatus) {
             DeployBanner(context.repository, backend)
-            DiskWarningStrip(backend, storage?.let { { context.navigate(it) } })
         }
     }
 }

@@ -57,7 +57,12 @@
 	import BackgroundPanel from '#lib/components/BackgroundPanel.svelte';
 	import ArtifactStrip from '#lib/components/artifacts/ArtifactStrip.svelte';
 	import ConversationSwitcher from './ConversationSwitcher.svelte';
-	import BackgroundJobBand from './BackgroundJobBand.svelte';
+	import JobQuestionLine from './JobQuestionLine.svelte';
+	import ThreadStopDialog from './ThreadStopDialog.svelte';
+	import { backgroundJobFacts, jobReportNote, jobStateLine } from '#lib/background-job-page.js';
+	import PinIcon from '@lucide/svelte/icons/pin';
+	import CircleStopIcon from '@lucide/svelte/icons/circle-stop';
+	import ReplyIcon from '@lucide/svelte/icons/reply';
 	import TaskCloseDialog from '#lib/components/TaskCloseDialog.svelte';
 	import TaskSheet from '#lib/components/TaskSheet.svelte';
 	import RefCardHost from '#lib/components/RefCardHost.svelte';
@@ -68,7 +73,8 @@
 	import ConversationSidebar from '#lib/components/ConversationSidebar.svelte';
 	import DeployBanner from '#lib/components/DeployBanner.svelte';
 	import UsagePauseBanner from '#lib/components/usage/UsagePauseBanner.svelte';
-	import DiskBanner from '#lib/components/DiskBanner.svelte';
+	import DiskMenuRows from '#lib/components/DiskMenuRows.svelte';
+	import { lowDisks } from '@kemiri/client';
 	import MemoryPanel from '#lib/components/MemoryPanel.svelte';
 	import ProjectsMenuButton from '#lib/components/ProjectsMenuButton.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -140,7 +146,7 @@
 	import { withWaiting } from '#lib/waiting.js';
 	import { threadActivityLine, type ThreadCards } from '#lib/threads.js';
 	import type { ProjectThreads } from '#lib/threads.svelte.js';
-	import { backgroundJobCounts } from '@kemiri/protocol';
+	import { backgroundJobCounts, threadState } from '@kemiri/protocol';
 	import { isMainThread, shouldSendWorkerDefaults, threadFromAnchor } from '@kemiri/client';
 	import type { MemoryScope, ModelInfo, ModelRef, ThinkingLevel } from '@kemiri/protocol';
 
@@ -329,6 +335,14 @@
 	const archivedCoordinator = $derived(coordinatorChat && thread?.archived === true);
 	const chatCoordinator = $derived(coordinatorChat ? (archivedCoordinator ? thread : viewingCoordinator) : undefined);
 	const showBackToProject = $derived(isThread && !coordinatorChat);
+	/** A background job's chat: the main chat's bar, with its state under the title and its own actions in More. */
+	const jobChat = $derived(showBackToProject && thread !== undefined ? thread : undefined);
+	const parentTitle = $derived(supportsCoordinators ? viewingCoordinator?.title ?? 'General' : 'Main chat');
+	const parentHref = $derived(supportsCoordinators ? coordinatorHref(backend.id, projectId, coordinatorId) : projectHref(backend.id, projectId));
+	const jobState = $derived(jobChat ? jobStateLine(jobChat.state ?? threadState(jobChat), parentTitle) : undefined);
+	let stopOpen = $state(false);
+	const storageHref = $derived(backend.supports('storage-summary') ? backendSettingsHref(backend.id, 'storage') : backend.supports('storage') ? projectAdvancedHref(backend.id, projectId, 'storage') : undefined);
+	const diskLow = $derived(backend.supports('server-status') && lowDisks(backend.status).length > 0);
 	const jobs = $derived(supportsCoordinators ? threadList.filter(row => row.kind !== 'coordinator' && (row.parentThreadId ?? 'main') === coordinatorId) : threadList);
 	let manager = $state<'manage' | ThreadSummary>();
 	const coordinatorCreation = getCoordinatorCreation();
@@ -1201,6 +1215,23 @@
 	{/if}
 {/snippet}
 
+{#snippet jobLineSnippet(placement: 'sub' | 'inline')}
+	{#if jobState}
+		{@const tail = jobState.line.slice(jobState.label.length)}
+		{#if placement === 'inline'}
+			<span class="job-state job-state-inline {jobState.tone}" data-job-state aria-label={jobState.line}>
+				<i class="job-dot" aria-hidden="true"></i>
+				<span class="truncate">{jobState.label}{#if tail.endsWith(parentTitle)}{tail.slice(0, tail.length - parentTitle.length)}<a href={parentHref} class="text-(--chat-fg) hover:underline" onclick={event => conversationBack(event, parentHref)}>{parentTitle}</a>{:else}{tail}{/if}</span>
+			</span>
+		{:else}
+			<span class="job-state {jobState.tone} flex min-w-0 items-center gap-1.5 text-[.71875rem] text-(--chat-fg-muted)" data-job-state aria-label={jobState.line}>
+				<i class="job-dot" aria-hidden="true"></i>
+				<span class="min-w-0 truncate" aria-hidden="true">{jobState.label}<span class="@max-[10.5rem]/switcher:hidden">{tail}</span></span>
+			</span>
+		{/if}
+	{/if}
+{/snippet}
+
 {#snippet threadArtifacts(id: string, finishedAt: number | undefined)}
 	{#if backend.supports('artifacts')}
 		<ArtifactStrip {backend} {projectId} filters={{ threadId: id }} savedUntil={finishedAt} class="mt-2" />
@@ -1260,6 +1291,7 @@
 		<MessageSquareIcon size={16}/><span class="min-w-0 truncate font-semibold">{dockRecipient}</span><span class="min-w-0 flex-1 truncate">· {readerSelected ? 'Read-only' : dockStatus}</span><ChevronUpIcon size={16}/>
 	</button>
 {/snippet}
+{#if jobChat && threads}<ThreadStopDialog thread={jobChat} {threads} {parentTitle} bind:open={stopOpen} />{/if}
 <svelte:window bind:innerWidth={viewportWidth} onkeydowncapture={event => { if (chatShortcut(event)) dockKeys(event); }} onkeydown={event => { if (!chatShortcut(event)) dockKeys(event); coordinatorKeys(event); }}/>
 <div class="flex h-full w-full overflow-hidden" use:phoneNavigation={canHideBar} class:phone-chat={phoneHeader.current && !inCode} style:--phone-bar-height={`${phoneBarHeight}px`} class:code-chat-layout={inCode} class:phone-sheet-full={inCode && phoneDock.current && sheetHeight === 'full'} style:--code-chat-width={`${chatDockWidth}px`} bind:this={chatRoot} bind:clientWidth={codeLayoutWidth} use:codeViewport>
 	{#if inCode}
@@ -1324,7 +1356,7 @@
 					{/if}
 					{#if supportsThreads}
 						<ConversationSwitcher {shown} roster={supportsCoordinators ? roster : undefined} overviewRows={supportsOverview ? overview?.read(null)?.coordinators : undefined} onrosteropen={open => rosterOpen = open} {seen} archivedCoordinator={archivedCoordinator ? thread : undefined}
-							onprefetch={prefetchCoordinator} onsavearea={async (coordinator, area) => (await threads?.updateCoordinator(coordinator.id, { area })) === true} onnew={openCoordinatorCreation} onalltasks={showAllTasks} onmanage={() => manager = 'manage'} projectName={project?.name ?? 'Project'} backendId={backend.id} {projectId} {threadId} threads={threadList} questions={board?.board?.questions ?? []} {now} counts={jobCounts} onshowall={() => selectSidebar('background')} />
+							onprefetch={prefetchCoordinator} onsavearea={async (coordinator, area) => (await threads?.updateCoordinator(coordinator.id, { area })) === true} onnew={openCoordinatorCreation} onalltasks={showAllTasks} onmanage={() => manager = 'manage'} projectName={project?.name ?? 'Project'} backendId={backend.id} {projectId} {threadId} jobLine={jobState && supportsCoordinators ? jobLineSnippet : undefined} threads={threadList} questions={board?.board?.questions ?? []} {now} counts={jobCounts} onshowall={() => selectSidebar('background')} />
 					{:else}
 						<h1 class="min-w-0 flex-1 truncate px-1.5 text-[0.9375rem] font-semibold">{isThread ? thread?.title || threadId : project?.name ?? 'Project'}</h1>
 					{/if}
@@ -1349,18 +1381,43 @@
 					{/if}
 					<Popover.Root bind:open={headerMenuOpen}>
 						<Popover.Trigger bind:ref={moreTrigger}
-							class="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-(--chat-fg-muted) transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:bg-muted aria-expanded:text-foreground"
-							aria-label={phoneHeader.current && connectionProblem ? 'More actions, connection problem' : phoneHeader.current && headerWidth < 400 && runningAppCounts.active ? `More actions, ${appCountLabel(runningAppCounts)}` : 'More actions'} title="More actions">
+							class="relative inline-flex size-8 shrink-0 items-center justify-center rounded-md text-(--chat-fg-muted) transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:bg-muted aria-expanded:text-foreground"
+							aria-label={phoneHeader.current && connectionProblem ? 'More actions, connection problem' : phoneHeader.current && headerWidth < 400 && runningAppCounts.active ? `More actions, ${appCountLabel(runningAppCounts)}` : diskLow ? 'More actions, a disk is low on space' : 'More actions'} title="More actions">
+							{#if diskLow && !(phoneHeader.current && connectionProblem)}<span class="disk-dot" data-disk-dot></span>{/if}
 							{#if phoneHeader.current && connectionProblem}<span class="offline-dot"></span>
 							{:else if phoneHeader.current && headerWidth < 400 && runningAppCounts.active}<span class="apps-count">{questionBadgeText(runningAppCounts.active)}</span>{/if}
 							<EllipsisIcon class="size-4" />
 						</Popover.Trigger>
 						<Popover.Content side="bottom" align="end" class="max-h-[80dvh] max-sm:[&_button]:min-h-12 max-sm:[&_a]:min-h-12 w-64 gap-1 overflow-y-auto p-1" onCloseAutoFocus={event => { if (appsDialogOpen) event.preventDefault(); }}>
+							{#if jobChat && jobState}
+								{@const facts = backgroundJobFacts(jobChat, now, jobChat.scheduleId ? scheduleTitle(jobChat.scheduleId) : undefined, parentTitle)}
+								<div class="px-2 pt-1.5 text-[0.8125rem] font-semibold" data-this-job>This job <span class="font-normal text-(--chat-fg-muted)">· {jobState.label}</span></div>
+								<p class="px-2 pb-1 text-xs text-(--chat-fg-muted)">{facts.origin}{jobChat.model ? ` · ${modelLabel(jobChat.model, backend.models)}` : ''}</p>
+								{#if facts.outcome}<p class="px-2 pb-1 text-xs text-(--chat-fg-muted)">{facts.outcome}</p>{/if}
+								<Button variant="ghost" size="sm" class="h-8 w-full justify-start gap-2 px-2 font-normal" href={parentHref} onclick={event => { headerMenuOpen = false; conversationBack(event, parentHref); }}>
+									<ReplyIcon class="size-4 text-(--chat-fg-muted)" /> Open {parentTitle}
+								</Button>
+								{#if backend.supports('coordinator-schedules') && !jobChat.archived}
+									<Button variant="ghost" size="sm" class="h-8 w-full justify-start gap-2 px-2 font-normal" onclick={() => { headerMenuOpen = false; manager = jobChat; }}>
+										<PinIcon class="size-4 text-(--chat-fg-muted)" /> Keep as coordinator
+									</Button>
+								{/if}
+								{#if facts.canStop && threads}
+									<Button variant="ghost" size="sm" class="h-8 w-full justify-start gap-2 px-2 font-normal text-(--chat-danger) hover:text-(--chat-danger)" onclick={() => { headerMenuOpen = false; stopOpen = true; }}>
+										<CircleStopIcon class="size-4" /> Stop job
+									</Button>
+								{/if}
+								<p class="px-2 py-1 text-xs text-(--chat-fg-muted)" data-job-menu-note>{jobReportNote(parentTitle, supportsCoordinators)}</p>
+								<Separator class="my-1" />
+							{/if}
+							<div class="flex items-center justify-between gap-1 px-2 py-1 text-xs text-(--chat-fg-muted)">Chat view <ChatViewSwitch onpick={() => headerMenuOpen = false} /></div>
 							{#if backend.supports('chat-chapters')}
 								<Button variant="ghost" size="sm" class="h-8 w-full justify-start px-2 font-normal" onclick={() => { headerMenuOpen = false; transcript?.openChapters(); }}>Your messages</Button>
 							{/if}
-							<div class="flex items-center justify-between gap-1 px-2 py-1 text-xs text-(--chat-fg-muted)">Chat view <ChatViewSwitch onpick={() => headerMenuOpen = false} /></div>
 							<Separator class="my-1" />
+							{#if backend.supports('server-status')}
+								<DiskMenuRows status={backend.status} settingsHref={storageHref} onpick={() => headerMenuOpen = false} />
+							{/if}
 							{#if phoneHeader.current}
 								{#if headerWidth < 336}<AlertInboxButton class="size-12" />{/if}
 								{#each sidebarTabs.filter(tab => tab !== 'board' && tab !== 'answers') as tab}
@@ -1431,11 +1488,6 @@
 					<p class="py-1 text-xs text-muted-foreground">{outsideWorkerCount} on other models</p>
 				{/if}
 			</div>
-			{#if isThread && thread && threads && !coordinatorChat}
-				<BackgroundJobBand {thread} {threads} {board} {now} projectName={project?.name ?? 'Project'} mainHref={supportsCoordinators ? coordinatorHref(backend.id, projectId, coordinatorId) : projectHref(backend.id, projectId)}
-					onpromote={backend.supports('coordinator-schedules') ? () => manager = thread : undefined}
-					parentTitle={supportsCoordinators ? viewingCoordinator?.title ?? 'General' : undefined} scheduleName={thread.scheduleId ? scheduleTitle(thread.scheduleId) : undefined} />
-			{/if}
 
 			</div>
 		</div>
@@ -1487,10 +1539,6 @@
 								status={backend.status}
 								dismissed={harness.dismissedDeploys}
 								ondismiss={(deploy) => harness.dismissDeploy(deploy)}
-							/>
-							<DiskBanner
-								status={backend.status}
-								settingsHref={backend.supports('storage-summary') ? backendSettingsHref(backend.id, 'storage') : backend.supports('storage') ? projectAdvancedHref(backend.id, projectId, 'storage') : undefined}
 							/>
 						{/if}
 
@@ -1547,10 +1595,15 @@
 						{/if}
 					</div>
 
+					{#if jobChat && board}<JobQuestionLine {board} threadId={jobChat.id} />{/if}
 					{#if backend.supports('conversation')}
 						<!-- Keyed by chat: the page stays mounted when the route changes to another project or thread. -->
 						{#key draftKey(backend.id, projectId, threadId)}
 						{#if discussionNotice}<p role="status" class="px-3 pb-2 text-xs text-(--chat-fg-muted)">{discussionNotice}</p>{/if}
+						<div class="job-dock" class:job-note={jobChat !== undefined}>
+						{#if jobChat}
+							<div class="job-note-line grid"><div class="min-h-0 overflow-hidden"><p class="px-3.5 pb-1.5 text-xs text-(--chat-fg-muted)" data-job-steering-note>{jobReportNote(parentTitle, supportsCoordinators)}</p></div></div>
+						{/if}
 						<Composer
 							{backend}
 							bind:this={composer}
@@ -1594,8 +1647,8 @@
 							onsend={send}
 							onstop={stop}
 						/>
+						</div>
 						{/key}
-						{#if isThread && !coordinatorChat}<p class="px-3 pb-1 text-xs text-(--chat-fg-subtle)" data-job-steering-note>{supportsCoordinators ? `${viewingCoordinator?.title ?? 'General'} sees only the job’s report.` : "The main chat does not see what you write here, only the job's report."}</p>{/if}
 					{/if}
 				</div>
 			</div>
@@ -1742,6 +1795,20 @@
 {/if}
 
 <style>
+	/* The report note shows only while the owner types in the message box. */
+	.job-note-line { grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.3s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.24s ease; }
+	.job-dock:focus-within .job-note-line { grid-template-rows: 1fr; opacity: 1; }
+	@media (prefers-reduced-motion: reduce) { .job-note-line { transition: none; } }
+	.disk-dot { position:absolute; top:5px; right:4px; width:7px; height:7px; border-radius:50%; background:var(--chat-warning); box-shadow:0 0 0 2px var(--chat-bg); }
+	.job-state-inline { display:flex; align-items:center; gap:0.375rem; min-width:0; margin-left:0.25rem; font-size:0.78125rem; color:var(--chat-fg-muted); white-space:nowrap; }
+	.job-dot { flex:none; width:7px; height:7px; border-radius:50%; background:var(--accent-2); }
+	.job-state.working .job-dot { animation:job-breathe 2.6s ease-in-out infinite; }
+	.job-state.needs .job-dot { background:var(--chat-warning); }
+	.job-state.finished .job-dot { background:var(--chat-success); }
+	.job-state.failed .job-dot { background:var(--chat-danger); }
+	.job-state.idle .job-dot { background:var(--chat-fg-subtle); }
+	@keyframes job-breathe { 0%,100% { box-shadow:0 0 0 0 color-mix(in srgb,var(--accent-2) 50%,transparent); } 50% { box-shadow:0 0 0 5px transparent; } }
+	@media (prefers-reduced-motion: reduce) { .job-state.working .job-dot { animation:none; } }
 	/* Shared by the chat navigation and the docked or sheet panel navigation. */
 	:global(.project-topbar) {
 		display: flex;
@@ -1765,6 +1832,7 @@
 		.phone-chat .project-topbar :global(button:not(.switcher-trigger)), .phone-chat .project-topbar :global(a) { min-width:48px; min-height:48px; position:relative; }
 		.phone-chat .project-topbar .apps-count { color:var(--chat-bg); background:var(--chat-success); position:absolute; top:4px; right:3px; line-height:16px; }
 		.phone-chat .project-topbar :global([aria-label^="Running apps"]) { color:var(--chat-success); }
+		.phone-chat .project-topbar .disk-dot { top:13px; right:11px; }
 		.offline-dot { position:absolute; top:9px; right:8px; width:8px; height:8px; border-radius:50%; background:var(--chat-warning); }
 		.phone-chat:global(.has-history-above) .project-topbar { box-shadow:inset 0 -1px var(--chat-border); }
 		.phone-chat:global(.reading-older) .project-topbar { margin-top:calc(env(safe-area-inset-top) - var(--phone-bar-height)); visibility:hidden; }
