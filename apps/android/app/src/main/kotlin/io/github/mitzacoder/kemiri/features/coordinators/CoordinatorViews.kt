@@ -9,7 +9,23 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.unit.Dp
+import io.github.mitzacoder.kemiri.features.tasks.rememberReducedMotion
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -23,7 +39,30 @@ import kotlinx.coroutines.launch
 internal val coordinatorColors = linkedMapOf("Slate" to "#7e8ca4", "Violet" to "#9873e1", "Blue" to "#5087dc", "Teal" to "#279c8e", "Amber" to "#ba8036", "Rose" to "#d2688c", "Green" to "#699747")
 internal fun coordinatorColor(thread: ThreadSummary?) = Color(0xff000000 or (thread?.color?.takeIf { it in coordinatorColors.values } ?: "#7e8ca4").drop(1).toLong(16))
 
-@Composable internal fun CoordinatorMark(thread: ThreadSummary?, title: String = thread?.title ?: "General", compact: Boolean = false) {
+/**
+ * A slow ring that orbits the avatar while its coordinator works, the web switcher's `working` ring. With animations
+ * off it stays a still arc.
+ */
+@Composable internal fun Modifier.workingRing(color: Color, corner: Dp, inset: Dp = 3.dp): Modifier {
+    val reducedMotion = rememberReducedMotion()
+    val angle = if (reducedMotion) 0f else rememberInfiniteTransition(label = "Working ring").animateFloat(0f, 360f,
+        infiniteRepeatable(tween(2800, easing = LinearEasing), RepeatMode.Restart), label = "Working ring angle").value
+    return drawWithContent {
+        drawContent()
+        val edge = 1.5.dp.toPx()
+        val out = inset.toPx()
+        val radius = corner.toPx() + out
+        val ring = Path().apply {
+            fillType = PathFillType.EvenOdd
+            addRoundRect(RoundRect(-out, -out, size.width + out, size.height + out, CornerRadius(radius)))
+            addRoundRect(RoundRect(-out + edge, -out + edge, size.width + out - edge, size.height + out - edge, CornerRadius(radius - edge)))
+        }
+        val brush = Brush.sweepGradient(0f to Color.Transparent, .5f to Color.Transparent, 1f to color, center = center)
+        clipPath(ring) { rotate(angle) { drawCircle(brush, radius = size.maxDimension) } }
+    }
+}
+
+@Composable internal fun CoordinatorMark(thread: ThreadSummary?, title: String = thread?.title ?: "General", compact: Boolean = false, working: Boolean = false) {
     val tone = androidx.compose.animation.animateColorAsState(coordinatorColor(thread), androidx.compose.animation.core.tween(220)).value
     val label = title.trim().let { if (it.isEmpty()) "?" else String(Character.toChars(it.codePointAt(0))).uppercase() }
     if (compact) {
@@ -34,7 +73,7 @@ internal fun coordinatorColor(thread: ThreadSummary?) = Color(0xff000000 or (thr
         }
         return
     }
-    Surface(shape = CircleShape, color = tone.copy(alpha = .19f), contentColor = Jarvis.colors.fg, border = BorderStroke(1.dp, tone.copy(alpha = .65f))) {
+    Surface(Modifier.then(if (working) Modifier.workingRing(tone, 12.dp, 2.5.dp) else Modifier), shape = CircleShape, color = tone.copy(alpha = .19f), contentColor = Jarvis.colors.fg, border = BorderStroke(1.dp, tone.copy(alpha = .65f))) {
         Box(Modifier.size(24.dp).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
             val density = androidx.compose.ui.platform.LocalDensity.current
             Text(label, style = MaterialTheme.typography.labelMedium, fontSize = with(density) { 12.dp.toSp() },

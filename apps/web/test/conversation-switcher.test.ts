@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ThreadSummary } from '@kemiri/protocol';
-import { conversationChoices, conversationMenuIndex } from '../src/lib/conversation-switcher.ts';
+import { conversationChoices, conversationMenuIndex, coordinatorQuietLine, FAILURE_LINE_FALLBACK, switcherJob } from '../src/lib/conversation-switcher.ts';
 const now = Date.parse('2026-11-16T12:00:00Z');
 const job = (id: string, state: ThreadSummary['state'], age = 0): ThreadSummary => ({ id, title: id, state, archived: false, main: false, updatedAt: new Date(now - age).toISOString(), finishedAt: null } as ThreadSummary);
 
@@ -47,5 +47,28 @@ test('header removes Background action; title owns counts and menu semantics at 
  expect(switcher).toContain('aria-keyshortcuts="Alt+J"');
  expect(switcher).toContain('{counts.needsYou} needs you');
  expect(switcher).toContain('{counts.working} working');
- expect(switcher).toContain('All background jobs');
+ expect(switcher).toContain("label: 'All jobs'");
+});
+
+test('a coordinator\'s quiet line starts with open requests, else open tasks, and names activity only while it works', () => {
+ const base = { id: 'a', title: 'A', status: 'idle', runningWorkers: 0, openQuestions: 0, current: null, main: false, kind: 'coordinator' } as unknown as ThreadSummary;
+ expect(coordinatorQuietLine({ ...base, openTasks: 5 })).toBe('5 open');
+ expect(coordinatorQuietLine({ ...base, openTasks: 5 }, 2)).toBe('2 open');
+ expect(coordinatorQuietLine({ ...base, openTasks: 0 })).toBe('All clear');
+ expect(coordinatorQuietLine(base)).toBe('');
+ expect(coordinatorQuietLine({ ...base, openTasks: 3, status: 'running', current: 'Rebuilding checkout' })).toBe('3 open · Rebuilding checkout');
+ expect(coordinatorQuietLine({ ...base, openTasks: 0, status: 'running', current: null })).toBe('Working');
+ expect(coordinatorQuietLine({ ...base, openTasks: 1, held: true, current: 'Old line' })).toBe('1 open · Paused');
+ expect(coordinatorQuietLine({ ...base, openTasks: 2, archived: true })).toBe('2 open · Archived');
+});
+
+test('a job is one line; only Failed and Needs you add a word and a plain sentence, never the raw error', () => {
+ const failed = { ...job('f', 'failed', 3 * 3600000), failure: '429 {"error":"raw provider text"}', failureLine: 'The monthly spend limit was reached. Message it to try again.' } as ThreadSummary;
+ const view = switcherJob(failed, [], now);
+ expect(view).toMatchObject({ word: 'Failed', glyph: 'failed', age: '3h', line: 'The monthly spend limit was reached. Message it to try again.' });
+ expect(switcherJob({ ...failed, failureLine: undefined } as ThreadSummary, [], now).line).toBe(FAILURE_LINE_FALLBACK);
+ const asking = { ...job('q', 'needs_you'), openQuestions: 1 } as ThreadSummary;
+ expect(switcherJob(asking, [{ id: 'Q1', status: 'open', threadId: 'q', text: 'Which copies should I keep?' } as never], now)).toMatchObject({ word: 'Needs you', line: 'Which copies should I keep?' });
+ for (const state of ['working', 'paused', 'finished'] as const) expect(switcherJob(job('x', state), [], now)).toMatchObject({ word: undefined, line: undefined });
+ expect(switcherJob(job('x', 'finished'), [], now)).toMatchObject({ settled: true, glyph: 'finished' });
 });

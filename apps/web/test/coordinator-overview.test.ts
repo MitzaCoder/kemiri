@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { createServer } from 'vite';
 import type { ClientState } from '@kemiri/client';
 import type { Board, BoardTask, Overview, OverviewGetRequest, OverviewGetResponse } from '@kemiri/protocol';
-import { overviewAge, overviewFlightRows, overviewOpeningLine, overviewRosterLine, overviewWaitHref, overviewWaitingRows } from '../src/lib/coordinator-overview.js';
+import { overviewAge, overviewFlightRows, overviewOpeningLine, overviewWaitHref, overviewWaitingRows } from '../src/lib/coordinator-overview.js';
 import { loadTasksViewMode } from '../src/lib/kanban.js';
 
 const now = Date.parse('2026-05-14T12:00:00Z');
@@ -13,8 +13,6 @@ test('the overview age comes from the device clock and the opening sentence foll
 	expect(overviewAge(askedAt, now + 60_000)).toBe('1 h 49 min');
 	expect(overviewOpeningLine(counts, now, 2)).toBe('4 requests are open across 2 coordinators, and 1 thing waits on you for up to 1 h 48 min.');
 	expect(overviewOpeningLine({ open: 1, running: 0, waitingOnOwner: 0 }, now)).toBe('1 request is open, and nothing waits on you.');
-	expect(overviewRosterLine(counts)).toBe('4 requests open · 1 waits on you');
-	expect(overviewRosterLine(undefined)).toBeUndefined();
 });
 
 test('waits are oldest first and open the originating question or steps, not the entire request', () => {

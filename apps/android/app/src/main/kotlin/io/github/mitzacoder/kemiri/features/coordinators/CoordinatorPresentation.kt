@@ -57,6 +57,24 @@ internal fun coordinatorBadges(thread: ThreadSummary, seen: Long = 0): Coordinat
     return CoordinatorBadges(count, working, paused, (thread.lastReplyEntryId ?: 0) > seen, state)
 }
 
+/**
+ * A coordinator's one quiet line. It starts with "N open": open requests where the backend reports them, else open
+ * tasks. The activity follows only while the coordinator works, and a pause or a failure says so.
+ */
+internal fun coordinatorQuietLine(thread: ThreadSummary, openRequests: Long? = null): String {
+    val badges = coordinatorBadges(thread)
+    val open = openRequests ?: thread.openTasks
+    val doing = when {
+        thread.archived -> "Archived"
+        thread.status == "failed" -> "Failed"
+        badges.paused -> "Paused"
+        badges.working -> thread.current?.trim().orEmpty().ifEmpty { "Working" }
+        else -> ""
+    }
+    val count = when { open != null && open > 0 -> "$open open"; open == 0L && doing.isEmpty() -> "All clear"; else -> "" }
+    return listOf(count, doing).filter(String::isNotEmpty).joinToString(" · ")
+}
+
 internal fun coordinatorRoute(chat: Destination.Chat, id: String, highlight: ChatHighlight? = null) =
     chat.copy(threadId = id.takeUnless { it == MAIN_THREAD_ID }, workerId = null, highlight = highlight)
 

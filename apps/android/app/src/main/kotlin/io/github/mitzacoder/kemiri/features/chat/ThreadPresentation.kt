@@ -127,13 +127,39 @@ internal fun firstJobSummarySentence(summary: String?): String {
     return if (end == BreakIterator.DONE) "" else prose.substring(0, end).trimEnd()
 }
 
-internal fun coordinatorJobPreview(thread: ThreadSummary, questions: List<BoardQuestion>): String =
-    firstJobSummarySentence(thread.summary).ifEmpty {
-        if (isFinishedBackgroundJob(thread)) "" else threadStateLine(thread, questions)
-    }
+/** What a job's second line says when the backend predates `failureLine`. It never shows the raw error. */
+internal const val FAILURE_LINE_FALLBACK = "It stopped because of an error. Message it to try again."
 
-internal fun coordinatorJobAge(thread: ThreadSummary, now: Long): String =
-    panelRelativeTime(thread.finishedAt?.takeIf { isFinishedBackgroundJob(thread) } ?: thread.updatedAt, Instant.ofEpochMilli(now))
+internal enum class JobGlyph { Working, Failed, NeedsYou, Finished, Quiet }
+
+/** One job on one line (glyph, title, age). Only Failed and Needs you add a coloured word and a plain second line. */
+internal data class SwitcherJob(val thread: ThreadSummary, val state: String, val settled: Boolean, val age: String,
+    val word: String?, val line: String?, val glyph: JobGlyph)
+
+internal fun switcherJob(thread: ThreadSummary, questions: List<BoardQuestion>, now: Long): SwitcherJob {
+    val state = threadState(thread)
+    val settled = state == "finished" || state == "stopped"
+    return SwitcherJob(thread, state, settled, compactAge(thread.finishedAt?.takeIf { settled } ?: thread.updatedAt, now),
+        word = when (state) { "failed" -> "Failed"; "needs_you" -> "Needs you"; else -> null },
+        line = when (state) {
+            "failed" -> thread.failureLine?.trim()?.takeIf(String::isNotEmpty) ?: FAILURE_LINE_FALLBACK
+            "needs_you" -> threadStateLine(thread, questions, now)
+            else -> null
+        },
+        glyph = when (state) {
+            "working" -> JobGlyph.Working; "failed" -> JobGlyph.Failed; "needs_you" -> JobGlyph.NeedsYou
+            "finished", "stopped" -> JobGlyph.Finished; else -> JobGlyph.Quiet
+        })
+}
+
+/** "now", "5m", "3h", "2d": one unit, as the web's compact time. */
+internal fun compactAge(value: String, now: Long): String = try {
+    val seconds = (now - Instant.parse(value).toEpochMilli()) / 1000
+    val minutes = Math.round(seconds / 60.0)
+    val hours = Math.round(seconds / 3600.0)
+    when { seconds < 45 -> "now"; minutes < 60 -> "${maxOf(1, minutes)}m"; hours < 24 -> "${hours}h"; else -> "${Math.round(seconds / 86400.0)}d" }
+} catch (_: java.time.DateTimeException) { "" }
+
 fun backgroundJobCounts(threads: List<ThreadSummary>): ProjectActivityBackgroundJobs {
     val jobs = threads.filter { !it.main && it.id != "main" && !it.archived && it.kind != "coordinator" }
     return ProjectActivityBackgroundJobs(

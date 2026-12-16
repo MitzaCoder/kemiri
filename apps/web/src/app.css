@@ -17,3 +17,10 @@
 @import "./lib/themes/base.css";
 @import "./lib/styles/markdown.css";
 @import "./lib/styles/scrollbars.css";
+
+/* The coordinator switcher's orbiting ring turns this angle (registered so it can animate). */
+@property --sw-ang { syntax:'<angle>'; inherits:false; initial-value:0deg; }
+@keyframes sw-orbit { to { --sw-ang:360deg; } }
+@keyframes sw-spin { to { transform:rotate(360deg); } }
+@keyframes sw-rise { from { opacity:0; transform:translateY(6px); } }
+@keyframes sw-rename { from { opacity:0; transform:translateY(5px); } }

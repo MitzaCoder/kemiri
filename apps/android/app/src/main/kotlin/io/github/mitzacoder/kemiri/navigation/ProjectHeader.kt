@@ -9,7 +9,9 @@ import io.github.mitzacoder.kemiri.features.coordinators.*
 
 import io.github.mitzacoder.kemiri.features.changes.supportsTaskReview
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
@@ -177,7 +179,7 @@ fun ProjectHeaderTitle(context: ProjectScreenContext, width: Dp, openProjects: (
                     if (otherAttention > 0) stateDescription = "$otherAttention other coordinators need attention"
                 }.padding(vertical = 5.dp, horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                CoordinatorMark(coordinator)
+                CoordinatorMark(coordinator, working = coordinatorBadges(coordinator).let { it.working && !it.paused && !coordinator.archived })
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val rise = with(LocalDensity.current) { 5.dp.roundToPx() }
@@ -185,7 +187,8 @@ fun ProjectHeaderTitle(context: ProjectScreenContext, width: Dp, openProjects: (
                             (slideInVertically(tween(220)) { rise } + fadeIn(tween(220))) togetherWith fadeOut(tween(150))
                         }) { name -> Text(name, style = MaterialTheme.typography.titleMedium, fontSize = 15.sp,
                             lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        LucideGlyph(Lucide.ChevronDown, size = 14.dp)
+                        val turn by animateFloatAsState(if (switcher) 180f else 0f, tween(220), label = "Switcher chevron")
+                        LucideGlyph(Lucide.ChevronDown, Modifier.rotate(turn), size = 14.dp)
                         if (!showProject) questionBadgeText(otherAttention)?.let { HeaderBadge(it, attention = true) }
                     }
                     if (showProject) Row(verticalAlignment = Alignment.CenterVertically) {

@@ -102,6 +102,9 @@ export const ThreadSummarySchema = Type.Object({
 	}),
 	summary: Type.Union([Type.String(), Type.Null()], { description: "Its finish summary, when done." }),
 	failure: Type.Union([Type.String(), Type.Null()]),
+	failureLine: Type.Optional(Type.Union([Type.String(), Type.Null()], {
+		description: "One plain sentence for `failure`, without the provider's raw text, for lists. Absent from older servers.",
+	})),
 	createdAt: Type.String(),
 	updatedAt: Type.String(),
 	finishedAt: Type.Union([Type.String(), Type.Null()]),

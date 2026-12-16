@@ -3552,7 +3552,7 @@ Switch conversation opens the same live Material modal sheet from either chat:
 Main chat and its explanation first, then Background jobs in phase-1 order, with
 state chips, status lines and You are here on the current row. Old terminal jobs
 fold under Finished (N), expanding in place; All background jobs opens the existing
-panel. Choosing another conversation pushes real BackStack history; choosing the
+panel (T691 restyles this switcher as the Calm list below). Choosing another conversation pushes real BackStack history; choosing the
 current one only dismisses. Back dismisses the sheet before popping chat history.
 Returning preserves the originating chat's panels and scroll (T219). Worker titles
 and backends without threads stay plain. No Background jobs header action remains.
@@ -3671,6 +3671,28 @@ even when General is the only coordinator. The desktop sidebar, phone drawer and
 chat title menu share the same creation dialog. The phone drawer stays open behind
 the form, so cancel returns to the roster. New and Manage use `operationId` again for a
 retry of the same mutation; no keep-warm control is exposed here.
+
+**Calm list coordinator switcher (T691).** The web title menu and the Android sheet draw one quiet row per
+coordinator, from the chosen "Calm list" design. A row is a colour avatar, the name, one muted line and at most one
+amber count. The line starts with "N open": open requests where the backend reports them (the overview's `counts.open`),
+otherwise `ThreadSummary.openTasks`. The current activity follows only while the coordinator works, "Paused" while it
+is held, "Failed" after a failed turn and "Archived" for the archived open row. Idle shows nothing. State is drawn,
+not written: a slow orbiting ring on the avatar while it works, a pause icon while held, and one amber "waits on you"
+count that is the badge's own source (the `attention` sum, as the Tasks count). The overview's "N wait on you" line
+is gone from the row, as is Android's "N on other models". The state word stays for screen readers. Only the open
+coordinator shows its description, with a pencil that edits it in place with one tap (Enter or Done or leaving the
+field saves through `threads.update`; Escape drops it); the others keep theirs in Manage. Jobs are one line each: glyph,
+title and age. Only Failed and Needs you jobs add a coloured word and a second line, one plain sentence. A failed job's
+sentence is `ThreadSummary.failureLine`, which the server derives from the raw failure in `failure-line.ts`
+(spend limit, rate limit, auth, overloaded, network, otherwise a generic line); web and Android show that, and fall back
+to the generic sentence on older servers. The raw text stays on the job page. Finished and stopped jobs fold under
+"N finished" under each coordinator, opened by itself when the page you are on is inside it. The footer has four
+borderless icon-and-label actions on both platforms: New, All tasks, All jobs, Manage. Web gained All jobs, which opens
+the Background panel. Alt+J, Alt+1–9, arrows, Home, End, Escape, real links with hover prefetch, the archived open
+coordinator row and the older-backend "Main chat + Background jobs" branch (same styling, footer All jobs only) are
+kept. Rows rise in turn, the finished fold and chevron animate, and reduced motion (the `prefers-reduced-motion`
+media query on web, animations off on Android) removes all of it. `packages/server/scripts/switcher-demo.ts` seeds the
+coordinators demo plus a working coordinator, a failed job (a spend limit), a job needing the owner and finished jobs.
 
 **Web task scope.** On `task-coordinator` backends, the Tasks panel defaults to the
 open coordinator. Its per-coordinator device preference also supports All coordinators,

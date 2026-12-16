@@ -1323,7 +1323,7 @@
 					{/if}
 					{#if supportsThreads}
 						<ConversationSwitcher {shown} roster={supportsCoordinators ? roster : undefined} overviewRows={supportsOverview ? overview?.read(null)?.coordinators : undefined} onrosteropen={open => rosterOpen = open} {seen} archivedCoordinator={archivedCoordinator ? thread : undefined}
-							onprefetch={prefetchCoordinator} onedit={coordinator => manager = coordinator} onnew={openCoordinatorCreation} onalltasks={showAllTasks} onmanage={() => manager = 'manage'} projectName={project?.name ?? 'Project'} backendId={backend.id} {projectId} {threadId} threads={threadList} questions={board?.board?.questions ?? []} {now} counts={jobCounts} onshowall={() => selectSidebar('background')} />
+							onprefetch={prefetchCoordinator} onsavearea={async (coordinator, area) => (await threads?.updateCoordinator(coordinator.id, { area })) === true} onnew={openCoordinatorCreation} onalltasks={showAllTasks} onmanage={() => manager = 'manage'} projectName={project?.name ?? 'Project'} backendId={backend.id} {projectId} {threadId} threads={threadList} questions={board?.board?.questions ?? []} {now} counts={jobCounts} onshowall={() => selectSidebar('background')} />
 					{:else}
 						<h1 class="min-w-0 flex-1 truncate px-1.5 text-[0.9375rem] font-semibold">{isThread ? thread?.title || threadId : project?.name ?? 'Project'}</h1>
 					{/if}

@@ -2695,6 +2695,7 @@ data class ThreadSummary(
     val `current`: String?,
     val `summary`: String?,
     val `failure`: String?,
+    val `failureLine`: String? = null,
     val `createdAt`: String,
     val `updatedAt`: String,
     val `finishedAt`: String?,

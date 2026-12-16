@@ -97,6 +97,7 @@ import {
 } from "./board.ts";
 import type { CoordinatorPlace, Coordinators } from "./coordinators.ts";
 import { ServerError, errorMessage } from "./errors.ts";
+import { failureLine } from "./failure-line.ts";
 import { JjError, ensureJjWorkspace, jjRoot } from "./jj.ts";
 import { type Notifier, replyNotification, threadFailedNotification, threadFinishedNotification } from "./notifications.ts";
 import type { Project } from "./projects.ts";
@@ -823,6 +824,7 @@ export class ThreadService {
 			current: currentLine(record.status, this.#activities.get(record.id), running, now),
 			summary: record.summary,
 			failure: record.failure,
+			failureLine: failureLine(record.failure),
 			createdAt: record.createdAt,
 			updatedAt: record.updatedAt,
 			finishedAt: record.finishedAt,
@@ -858,6 +860,7 @@ export class ThreadService {
 			current: currentLine(status, activity, running, now),
 			summary: null,
 			failure: null,
+			failureLine: null,
 			createdAt,
 			updatedAt: activity.lastReplyAt ?? createdAt,
 			finishedAt: null,

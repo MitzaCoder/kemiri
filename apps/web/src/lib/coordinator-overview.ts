@@ -20,11 +20,6 @@ export function overviewOpeningLine(counts: Overview['counts'], now: number, coo
 	return `${open}, and ${plural(counts.waitingOnOwner, 'thing')} ${counts.waitingOnOwner === 1 ? 'waits' : 'wait'} on you${oldest}.`;
 }
 
-export function overviewRosterLine(counts: Overview['counts'] | undefined): string | undefined {
-	if (!counts) return undefined;
-	return `${plural(counts.open, 'request')} open · ${counts.waitingOnOwner} ${counts.waitingOnOwner === 1 ? 'waits' : 'wait'} on you`;
-}
-
 export function overviewFlightRows(rows: Overview['inFlight'], board: Board | undefined, elapsedMs = 0) {
 	const tasks = new Map(board?.tasks.map(task => [task.id, task]));
 	const rank = (row: Overview['inFlight'][number]) => {
