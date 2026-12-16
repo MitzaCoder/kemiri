@@ -1171,7 +1171,22 @@ travels in ordinary transcript updates.
 ### Private dictation HTTP contract
 
 This is a backend service, not a chat action or a WebSocket protocol extension.
-The backend operator sets `<configDir>/transcription.json` before startup, e.g.
+The browser and Android device each remember one optional speech computer by
+normalized backend URL (not display name, project ID or a URL supplied by a
+project). Settings → This device → Computers → Dictation selects it. Without
+a choice the existing per-project route remains. The choice resolves only to a
+configured client. Both capability and WAV use that client's own device sign-in,
+independently of the project connection. Removal or failure disables the mic,
+never fails over. Changing the client tears down the current recording. The
+editable text stays in the project composer and follows normal draft sync.
+Direct routing avoids audio on intermediate backends and peer credentials.
+
+The selected backend accepts authenticated `POST /transcription/settings` with
+the local engine JSON below, validates it with the startup parser, atomically
+writes `<configDir>/transcription.json` (0600, actual resolved config directory)
+and uses it immediately. Same bearer, origin checks and no-store as audio.
+The setting applies to all devices using this engine. Existing files still load
+at startup. See [local setup](OPERATIONS.md#private-dictation). Example:
 `{"url":"http://127.0.0.1:8080/v1/audio/transcriptions","model":"local-whisper"}`.
 Use one trusted local OpenAI-compatible engine (or a strictly local router),
 configured not to retain audio or forward it off-host. Only plain HTTP on
@@ -1200,13 +1215,16 @@ rejects overrides rather than silently ignoring them. For production, check
 that the adapter handles temporary multipart uploads privately (FastAPI can
 spool larger uploads to disk; use memory-backed temporary storage).
 
-Both routes use the selected backend's device access bearer even in optional/off
+All speech routes use the selected backend's device access bearer even in optional/off
 mode, exact browser origins and no-store responses. `GET /transcription` is the
 settings and capability read. Hide the microphone unless `available` is true.
 Disabled reasons: `not_configured`, `invalid_configuration`, `engine_offline`.
-Configured settings expose `engine: {url, model}`, `format`, `maxBytes` (4 MiB),
+Configured settings expose `engine: {url, model, responseFormat, autoOnly}`, `format`, `maxBytes` (4 MiB),
 `maxSeconds` (120), `languages` and `timeoutMs` (120000). A TCP listener check
-does not load or verify the model. Old servers may have no route.
+does not load or verify the model. After a failed upload the next discovery
+also reports `lastError` (not found, failed or timed out) until success,
+settings replacement or restart. This is a code, not engine output or audio.
+Old servers may have no route.
 
 `POST /transcription?requestId=<opaque-take-id>&language=auto` takes raw
 `audio/wav` (canonical RIFF, 44-byte header, PCM signed 16-bit little-endian,

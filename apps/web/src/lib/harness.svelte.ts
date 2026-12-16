@@ -177,6 +177,12 @@ export class BackendConnection {
 		return this.#deviceRequest(path, init, AbortSignal.timeout(120_000));
 	}
 
+	saveEngine(settings: object): Promise<Response> {
+		return this.#deviceRequest('/transcription/settings', {
+			method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(settings)
+		}, AbortSignal.timeout(5000));
+	}
+
 	async transcriptionRequest(signal: AbortSignal, take?: { requestId: string; language: string; wav: Blob }): Promise<Response> {
 		const timeout = AbortSignal.timeout(take ? 150_000 : 5000);
 		const query = take ? '?' + new URLSearchParams({ requestId: take.requestId, language: take.language }) : '';
@@ -192,7 +198,7 @@ export class BackendConnection {
 			headers: { ...init.headers, ...(token ? { authorization: `Bearer ${token}` } : {}) },
 			signal,
 		});
-		if (!response.ok) throw new Error(await response.text());
+		if (!response.ok) throw Object.assign(new Error(await response.text()), { status: response.status });
 		return response;
 	}
 
@@ -704,7 +710,14 @@ export class BackendConnection {
 }
 
 /** The configured backends and the operations that add, rename and remove them. */
+const speechKey = 'aiki.speech-computer.v1';
 export class HarnessApp {
+	speechUrl = $state('');
+	chooseSpeechComputer(url: string) {
+		localStorage.setItem(speechKey, url);
+		this.speechUrl = url;
+	}
+
 	backends = $state<BackendConnection[]>([]);
 	/** Set only by the installed server's loopback discovery endpoint; hosted UI never assumes a backend. */
 	localBackendId = $state<string | undefined>(undefined);
@@ -721,6 +734,14 @@ export class HarnessApp {
 	load(): void {
 		if (this.#loaded) return;
 		this.#loaded = true;
+		if (typeof window !== 'undefined') {
+			const readChoice = () => {
+				try { this.speechUrl = localStorage.getItem(speechKey) ?? ''; }
+				catch { this.speechUrl = 'unavailable'; }
+			};
+			readChoice();
+			window.addEventListener('storage', event => { if (event.key === speechKey) readChoice(); });
+		}
 		this.backends = loadBackends().map((config) => new BackendConnection(config));
 		this.dismissedDeploys = loadDismissedDeploys();
 	}

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { insertSpeech, pcmWav } from '../src/lib/chat/dictation.ts';
+import { speechComputer, insertSpeech, pcmWav } from '../src/lib/chat/dictation.ts';
 
 test('dictation writes a canonical 16 kHz mono WAV with signed, clipped samples', async () => {
 	const blob = pcmWav(new Float32Array([-2, -0.5, 0, 0.5, 2]), 120);
@@ -20,4 +20,14 @@ test('speech insertion keeps the draft around the cursor or selection', () => {
 	expect(insertSpeech('Salut X!', 6, 7, 'lume')).toEqual({ text: 'Salut lume!', caret: 10 });
 	expect(insertSpeech('Hello', 5, 5, 'again')).toEqual({ text: 'Hello again', caret: 11 });
 	expect(insertSpeech('Line\n', 5, 5, 'Încă o linie')).toEqual({ text: 'Line\nÎncă o linie', caret: 17 });
+});
+
+test('all projects probe and record through the selected connection, never a fallback', () => {
+	const computers = ['desk', 'vm', 'laptop'].map(name => ({ url: `https://${name}.example.org` }));
+	const desk = computers[0]!;
+	for (const project of computers) {
+		expect(speechComputer(project, computers, '')).toBe(project);
+		expect(speechComputer(project, computers, desk.url)).toBe(desk);
+		expect(speechComputer(project, computers.slice(1), desk.url)).toBeUndefined();
+	}
 });

@@ -1,14 +1,14 @@
 <script lang="ts">
 	import MicIcon from '@lucide/svelte/icons/mic';
 	import Dictation from './Dictation.svelte';
-	import { insertSpeech } from '#lib/chat/dictation.js';
+	import { speechComputer, insertSpeech } from '#lib/chat/dictation.js';
 	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
 	import ClipboardListIcon from '@lucide/svelte/icons/clipboard-list';
 	import SquareIcon from '@lucide/svelte/icons/square';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { discussionReference, discussionText } from '#lib/artifact-discuss.js';
 	import { discussArtifact, hasArtifactDrag, takeArtifactDrag } from '#lib/artifact-discuss.svelte.js';
-	import type { BackendConnection } from '#lib/harness.svelte.js';
+	import { harness, type BackendConnection } from '#lib/harness.svelte.js';
 	import DiscussionChip from '#lib/components/artifacts/DiscussionChip.svelte';
 	import DiscussionFolder from '#lib/components/artifacts/DiscussionFolder.svelte';
 	import { appendReviewDraft, REVIEW_DRAFT_EVENT, type ReviewDraftAppend } from '#lib/artifact-review-draft.js';
@@ -159,6 +159,7 @@
 		void discussArtifact(drag.client, drag.artifact).catch(error => { fileError = error instanceof Error ? error.message : String(error); });
 	}
 
+	const speech = $derived(speechComputer(backend, harness.backends, harness.speechUrl));
 	let dictation = $state<Dictation>();
 	let draftRevision = 0;
 	function snapshot() {
@@ -595,7 +596,9 @@
 		</div>
 	{/if}
 	{#key backend}
-		<Dictation bind:this={dictation} {backend} {snapshot} {insert} />
+		{#key speech}
+			{#if speech}<Dictation bind:this={dictation} backend={speech} {snapshot} {insert} />{/if}
+		{/key}
 	{/key}
 	{#if compact}
 		<div class="flex items-end">

@@ -92,14 +92,18 @@ class HarnessClient(
     }
 
     /** Raw speech never uses chat file storage. Do not retry, follow redirects or continue after cancellation. */
-    internal suspend fun transcription(wav: ByteArray? = null, language: String = "auto"): JsonObject {
+    internal suspend fun transcription(wav: ByteArray? = null, language: String = "auto", settings: JsonObject? = null): JsonObject {
         require(language in setOf("auto", "ro", "en"))
         val token = withContext(Dispatchers.IO) { deviceAuth?.prepare() } ?: throw ClientException("auth_required", "Pair this device")
         val id = UUID.randomUUID().toString()
-        val query = if (wav == null) "" else "?requestId=$id&language=$language"
+        require(wav == null || settings == null)
+        val query = if (settings != null) "/settings" else if (wav == null) "" else "?requestId=$id&language=$language"
         val request = Request.Builder().url(backend.url + "/transcription" + query)
             .header("Authorization", "Bearer $token").header("Cache-Control", "no-store")
-            .apply { if (wav != null) post(wav.toRequestBody("audio/wav".toMediaType())) }.build()
+            .apply {
+                if (wav != null) post(wav.toRequestBody("audio/wav".toMediaType()))
+                if (settings != null) post(settings.toString().toRequestBody("application/json".toMediaType()))
+            }.build()
         val call = http.newBuilder().retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false)
             .readTimeout(140, TimeUnit.SECONDS).callTimeout(if (wav == null) 5 else 150, TimeUnit.SECONDS)
             .build().newCall(request)
@@ -110,7 +114,7 @@ class HarnessClient(
                 override fun onResponse(call: Call, response: Response) {
                     continuation.resumeWith(runCatching {
                         response.use {
-                            check(it.isSuccessful)
+                            if (!it.isSuccessful) throw ClientException("http_${it.code}", "Speech request failed")
                             val result = wireJson.parseToJsonElement(it.body.string()).jsonObject
                             if (wav != null) check(result["requestId"] == JsonPrimitive(id))
                             result

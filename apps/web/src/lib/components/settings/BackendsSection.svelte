@@ -2,6 +2,7 @@
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import BackendForm from '#lib/components/BackendForm.svelte';
+	import DictationSettings from "./DictationSettings.svelte";
 	import ConnectComputerGroup from './ConnectComputerGroup.svelte';
 	import SettingsGroup from '#lib/components/settings/SettingsGroup.svelte';
 	import SettingsRow from '#lib/components/settings/SettingsRow.svelte';
@@ -50,6 +51,8 @@
 			<p class="px-5 py-6 text-center text-sm text-muted-foreground">No computers yet. Add one below.</p>
 		{/each}
 	</SettingsGroup>
+
+	<DictationSettings />
 
 	{#if suggested.length > 0}
 		<SettingsGroup title="Suggested computers" description="Published beside the app. One tap adds one and connects.">

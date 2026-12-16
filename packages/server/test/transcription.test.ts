@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { authSecret } from "../src/device-auth.ts";
-import { handleTranscription, transcriptionSettings } from "../src/transcription.ts";
+import { handleTranscription, speechService, transcriptionSettings } from "../src/transcription.ts";
 import { createSetup } from "./support.ts";
 
 const cleanups: (() => unknown)[] = [];
@@ -53,7 +53,7 @@ test("device-authenticated discovery and transcription leave no recording on dis
 		return Response.json({ text: "Bună", language: "ro", ignored: "private" });
 	});
 	const configDir = await directory();
-	await writeFile(join(configDir, "transcription.json"), JSON.stringify({ url: endpoint, model }));
+
 	const { server, dataDir, cleanup } = await createSetup({ auth: { mode: "required" }, configDir, terminals: false });
 	cleanups.push(cleanup);
 	const url = `${server.url}/transcription`;
@@ -65,6 +65,18 @@ test("device-authenticated discovery and transcription leave no recording on dis
 	expect((await fetch(url)).status).toBe(401);
 	expect((await fetch(url, { ...post, headers: {} })).status).toBe(401);
 	expect((await fetch(url, { headers: { ...headers, origin: "https://example.org" } })).status).toBe(403);
+	const settings = `${url}/settings`;
+	const save = { method: "POST", body: JSON.stringify({ url: endpoint, model }),
+		headers: { ...headers, "content-type": "application/json" } };
+	expect(await (await fetch(url, { headers })).json()).toMatchObject({ reason: "not_configured" });
+	expect((await fetch(settings, { ...save, headers: {} })).status).toBe(401);
+	expect((await fetch(settings, { ...save, headers: { ...headers, origin: "https://example.org" } })).status).toBe(403);
+	expect((await fetch(settings, save)).status).toBe(200);
+	expect((await fetch(settings, { ...save, body: JSON.stringify({ url: "https://example.org", model }) })).status).toBe(400);
+	expect(await transcriptionSettings(configDir)).toMatchObject({ model, endpoint });
+	const other = await createSetup({ terminals: false });
+	cleanups.push(other.cleanup);
+	expect((await fetch(`${other.server.url}/transcription/settings`, save)).ok).toBe(false);
 	const capability = await fetch(url, { headers });
 	expect(capability.headers.get("cache-control")).toBe("no-store");
 	expect(await capability.json()).toMatchObject({ available: true, engine: { url: endpoint.href, model }, maxSeconds: 120 });
@@ -83,9 +95,30 @@ test("device-authenticated discovery and transcription leave no recording on dis
 	expect(await files()).toEqual(before);
 	await server.auth.revoke(credentials!.sessionId);
 	expect((await fetch(url, post)).status).toBe(403);
+	expect((await fetch(settings, save)).status).toBe(403);
 	server.auth.setMode("off");
+	expect((await fetch(settings, { ...save, headers: {} })).status).toBe(401);
 	expect((await fetch(url)).status).toBe(401);
 	expect(received).toHaveLength(3);
+});
+
+test("settings report a missing endpoint without storing its response or blocking recovery", async () => {
+	const path = await directory();
+	let missing = true;
+	const { endpoint, model } = engine(() => missing
+		? new Response("private diagnostics", { status: 404 }) : Response.json({ text: "hello" }));
+	const handle = await speechService(path);
+	const url = "http://localhost/transcription";
+	const read = async () => (await handle(new Request(url))).json();
+	const settings = { url: endpoint, model, responseFormat: "json", autoOnly: true };
+	await handle(new Request(`${url}/settings`, { method: "POST", body: JSON.stringify(settings) }));
+	expect((await handle(take())).status).toBe(502);
+	const discovery = await read();
+	expect(discovery).toMatchObject({ lastError: "engine_not_found", languages: ["auto"], engine: { responseFormat: "json" } });
+	expect(JSON.stringify(discovery)).not.toContain("private diagnostics");
+	missing = false;
+	expect((await handle(take())).status).toBe(200);
+	expect(await read()).not.toHaveProperty("lastError");
 });
 
 test("JSON-only local adapters advertise automatic detection and receive the loaded model name", async () => {

@@ -1,12 +1,26 @@
 package io.github.mitzacoder.kemiri.chat
 
 import androidx.compose.ui.text.TextRange
+import io.github.mitzacoder.kemiri.features.chat.SpeechRoute
+import io.github.mitzacoder.kemiri.data.BackendConfig
+import io.github.mitzacoder.kemiri.data.HarnessClient
 import io.github.mitzacoder.kemiri.features.chat.speechInsertion
 import io.github.mitzacoder.kemiri.features.chat.speechWav
 import org.junit.Assert.*
 import org.junit.Test
 
 class DictationTest {
+    @Test fun allProjectsUseOnlyTheSelectedClient() {
+        val clients = listOf("desk", "vm", "laptop").map { HarnessClient(BackendConfig(it, "https://$it.example.org")) }
+        val selected = clients.first()
+        val route = SpeechRoute(selected.backend.url, clients)
+        for (project in clients) {
+            assertSame(project, SpeechRoute(null, clients).resolve(project))
+            assertSame(selected, route.resolve(project))
+            assertNull(route.copy(clients = clients.drop(1)).resolve(project))
+        }
+        clients.forEach { it.close() }
+    }
     @Test fun canonicalPcmIsLimitedToCapturedSamples() {
         val pcm = byteArrayOf(0, -128, -1, 127, 99, 99)
         val bytes = speechWav(pcm, 4)

@@ -46,3 +46,8 @@ export function insertSpeech(body: string, start: number, end: number, speech: s
 	const inserted = before + prefix + speech;
 	return { text: inserted + suffix + after, caret: inserted.length };
 }
+
+/** A removed choice must never silently send a take to the project computer. */
+export function speechComputer<T extends { url: string }>(project: T, computers: T[], selected: string): T | undefined {
+	return selected ? computers.find(computer => computer.url === selected) : project;
+}

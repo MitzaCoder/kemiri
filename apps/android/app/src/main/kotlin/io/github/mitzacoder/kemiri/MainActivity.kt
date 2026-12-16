@@ -17,6 +17,9 @@ import io.github.mitzacoder.kemiri.features.changes.CodeViewWrapChoice
 import io.github.mitzacoder.kemiri.features.changes.LocalCodeViewWrap
 import io.github.mitzacoder.kemiri.features.chat.CodeWrapChoice
 import io.github.mitzacoder.kemiri.features.chat.LocalCodeWrap
+import io.github.mitzacoder.kemiri.features.chat.LocalSpeechRoute
+import io.github.mitzacoder.kemiri.features.chat.SpeechRoute
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import io.github.mitzacoder.kemiri.data.ThemeMode
 import io.github.mitzacoder.kemiri.features.notifications.*
@@ -63,6 +66,8 @@ class MainActivity : ComponentActivity() {
         val notifications = notifications
         val projectMute = CenterProjectMute(notifications)
         setContent {
+            val speechComputer by repository.collectSettings { it.speechComputerUrl }
+            val sessions by repository.sessions.collectAsStateWithLifecycle()
             val theme by repository.collectSettings { it.palette to it.mode }
             val (palette, mode) = theme
             val wrapPreference by repository.collectSettings { it.codeWrap }
@@ -84,7 +89,8 @@ class MainActivity : ComponentActivity() {
                 val scope = rememberCoroutineScope()
                 val codeWrap = remember(wrapPreference) { CodeWrapChoice(wrapPreference) { stored -> scope.launch { repository.setCodeWrap(stored) } } }
                 val codeViewWrap = remember(codeViewWrapPreference) { CodeViewWrapChoice(codeViewWrapPreference) { wrap -> scope.launch { repository.setCodeViewWrap(wrap) } } }
-                CompositionLocalProvider(LocalCodeFont provides codeFont, LocalCodeSize provides codeSize, LocalTerminalSize provides terminalSize,
+                CompositionLocalProvider(LocalSpeechRoute provides SpeechRoute(speechComputer, sessions.map { it.client }),
+                    LocalCodeFont provides codeFont, LocalCodeSize provides codeSize, LocalTerminalSize provides terminalSize,
                     LocalSetTerminalSize provides { size -> scope.launch { repository.setFontSize(FontSizeKind.Terminal, size) }; Unit }, LocalCodeViewWrap provides codeViewWrap, io.github.mitzacoder.kemiri.features.chat.LocalSharedFiles provides sharedFiles, LocalNotificationCenter provides notifications, LocalProjectMute provides projectMute, LocalCodeWrap provides codeWrap) {
                     if (mcpCallbackError) androidx.compose.material3.AlertDialog(
                         onDismissRequest = { mcpCallbackError = false },

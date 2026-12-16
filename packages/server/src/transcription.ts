@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { connect } from "node:net";
+import { writeJsonFile } from "./fs-json.ts";
 import { join } from "node:path";
 
 const format = { contentType: "audio/wav", sampleRate: 16000, channels: 1, bitsPerSample: 16 };
@@ -11,19 +12,48 @@ const maxSeconds = 120;
 type Engine = { endpoint: URL; model: string; responseFormat?: "json" | "verbose_json"; autoOnly?: boolean };
 type Settings = Engine | "not_configured" | "invalid_configuration";
 
-export async function transcriptionSettings(configDir: string): Promise<Settings> {
+function parseEngine(raw: string): Engine | undefined {
 	try {
-		const { url, model, responseFormat = "verbose_json", autoOnly = false } = JSON.parse(await readFile(join(configDir, "transcription.json"), "utf8"));
+		const { url, model, responseFormat = "verbose_json", autoOnly = false } = JSON.parse(raw);
 		const endpoint = new URL(url);
-		// No DNS, credentials, query secrets, remote adapters or client-selected destinations.
+		// No DNS, credentials, query secrets or remote adapters.
 		if (endpoint.protocol !== "http:" || endpoint.hostname !== "127.0.0.1" || endpoint.username ||
 			endpoint.password || endpoint.search || endpoint.hash || typeof model !== "string" || !model.trim() ||
-			!["json", "verbose_json"].includes(responseFormat) || typeof autoOnly !== "boolean")
-			return "invalid_configuration";
+			!["json", "verbose_json"].includes(responseFormat) || typeof autoOnly !== "boolean") return;
 		return { endpoint, model: model.trim(), responseFormat, autoOnly };
+	} catch { return; }
+}
+
+export async function transcriptionSettings(configDir: string): Promise<Settings> {
+	try {
+		return parseEngine(await readFile(join(configDir, "transcription.json"), "utf8")) ?? "invalid_configuration";
 	} catch (error) {
 		return (error as NodeJS.ErrnoException).code === "ENOENT" ? "not_configured" : "invalid_configuration";
 	}
+}
+
+function engineConfig({ endpoint, model, responseFormat, autoOnly }: Engine) {
+	return { url: endpoint.href, model, responseFormat, autoOnly };
+}
+
+export async function speechService(configDir: string) {
+	let settings = await transcriptionSettings(configDir);
+	let lastError: string | undefined;
+	return async (request: Request) => {
+		if (new URL(request.url).pathname === "/transcription/settings") {
+			if (request.method !== "POST") return new Response(null, { status: 405 });
+			const engine = parseEngine(await request.text());
+			if (!engine) return Response.json({ error: { code: "invalid_configuration" } }, { status: 400 });
+			await writeJsonFile(join(configDir, "transcription.json"), engineConfig(engine));
+			settings = engine;
+			lastError = undefined;
+			return handleTranscription(new Request(request.url), engine);
+		}
+		const current = settings;
+		return handleTranscription(request, current, 120_000, lastError, error => {
+			if (settings === current) lastError = error;
+		});
+	};
 }
 
 // Probe the listener, not the model: opening settings must not load a model or submit audio.
@@ -87,6 +117,7 @@ async function transcribe(engine: Engine, wav: Buffer<ArrayBuffer>, language: st
 			headers: { "content-type": contentType, "content-length": body.length },
 		}, async response => {
 			try {
+				if (response.statusCode === 404) throw new RecordingError(502, "engine_not_found");
 				if (response.statusCode !== 200) throw new Error();
 				let size = 0;
 				const chunks: Buffer[] = [];
@@ -108,7 +139,7 @@ async function transcribe(engine: Engine, wav: Buffer<ArrayBuffer>, language: st
 	});
 }
 
-export async function handleTranscription(request: Request, settings: Settings, timeoutMs = 120_000): Promise<Response> {
+export async function handleTranscription(request: Request, settings: Settings, timeoutMs = 120_000, lastError?: string, report?: (error?: string) => void): Promise<Response> {
 	const started = performance.now();
 	const languages = typeof settings !== "string" && settings.autoOnly ? ["auto"] : ["auto", "ro", "en"];
 	const failure = (status: number, code: string) => Response.json({ error: { code } }, { status });
@@ -116,7 +147,7 @@ export async function handleTranscription(request: Request, settings: Settings, 
 		if (typeof settings === "string") return Response.json({ available: false, reason: settings });
 		const available = await listening(settings.endpoint);
 		return Response.json({ available, ...(!available && { reason: "engine_offline" }),
-			engine: { url: settings.endpoint.href, model: settings.model }, format, maxBytes, maxSeconds,
+			engine: engineConfig(settings), lastError, format, maxBytes, maxSeconds,
 			languages, timeoutMs });
 	}
 	if (request.method !== "POST") return failure(405, "method_not_allowed");
@@ -131,8 +162,10 @@ export async function handleTranscription(request: Request, settings: Settings, 
 		const timeout = AbortSignal.timeout(timeoutMs);
 		try {
 			const result = await transcribe(settings, wav, language, AbortSignal.any([request.signal, timeout]));
+			report?.();
 			return Response.json({ requestId, ...result, durationMs, elapsedMs: Math.round(performance.now() - started) });
-		} catch {
+		} catch (error) {
+			if (!request.signal.aborted) report?.(error instanceof RecordingError ? error.message : timeout.aborted ? "engine_timeout" : "engine_failed");
 			return timeout.aborted ? failure(504, "engine_timeout") : failure(502, "engine_failed");
 		}
 	} catch (error) {

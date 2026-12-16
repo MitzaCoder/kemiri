@@ -135,6 +135,67 @@ Environment for a backend:
 Hosted deployments build and serve the app separately. The backend serves the API, device-auth routes and artifacts;
 the local installer can also serve its bundled web app. See the install guide for first-run device sign-in.
 
+## Private dictation
+
+Pick **one** trusted computer running Kemiri. Only that computer needs an
+engine. Keep the engine on loopback; never expose its port on the LAN or
+through Tailscale. Phones and browsers connect to Kemiri, not to Whisper.
+
+### Run whisper.cpp
+
+Install Git, CMake and a C++ compiler (Linux: the distribution’s build tools;
+macOS: Xcode Command Line Tools and CMake). From a terminal:
+
+```sh
+git clone --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp.git
+cd whisper.cpp
+bash models/download-ggml-model.sh tiny
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGGML_METAL=OFF
+cmake --build build --config Release --target whisper-server -j 4
+./build/bin/whisper-server --host 127.0.0.1 --port 8080 -l auto -m models/ggml-tiny.bin
+```
+
+This is the CPU recipe. For faster inference replace `-DGGML_METAL=OFF`
+before building (use a fresh build directory when changing acceleration):
+
+- Linux GPU: `-DGGML_VULKAN=ON` with Vulkan drivers, development headers
+  and `glslc`, or `-DGGML_CUDA=ON` with the NVIDIA driver and CUDA toolkit.
+- Apple Silicon: `-DGGML_METAL=ON`. Use the CPU recipe on Intel or if Metal
+  fails. The macOS instructions have not been tested here.
+
+The download fetches model weights, not a hosted transcription service.
+Keep the process running. From a second terminal in the same folder, test
+with the bundled sample (expect JSON with English text):
+
+```sh
+curl -fsS http://127.0.0.1:8080/inference -F file=@samples/jfk.wav -F response_format=json
+```
+
+See the [build options](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6)
+and [HTTP server](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6/examples/server).
+
+### Connect Kemiri
+
+1. On each browser or Android device, open **Settings → This device → Computers**.
+   Add the speech computer and pair with it. For remote use, connect over
+   HTTPS (for example Tailscale Serve). Allow the exact web app origin on
+   that backend. Browser microphone access needs HTTPS or localhost.
+2. Under **Dictation → Speech server**, select that computer. This one
+   device preference covers every project. **Each project’s computer** restores
+   the original behavior. There is no automatic failover.
+3. Once on the chosen computer’s row, select **Configure engine**, enter
+   `http://127.0.0.1:8080/inference`, model `tiny`, JSON, and leave **Automatic
+   language only** off. Select **Save engine**. This changes the server for
+   all devices immediately. No need to locate an install directory or restart.
+   For a local OpenAI-compatible router use its loopback transcription URL,
+   exact model alias and supported response format instead. Only use an engine
+   trusted not to retain audio or send it elsewhere.
+4. **Check again** checks the listener, not model loading. If missing, pair or
+   update the selected Kemiri server. If unreachable, start the engine and
+   check the port. If a request fails, check the endpoint path and model in
+   **Configure engine**. Reopen the project and tap **Dictate message**.
+   The project backend receives the normal editable draft, not the recording.
+
 ## Agent app links
 
 **Running apps** shows listening apps and links, with logs for apps

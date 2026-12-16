@@ -41,7 +41,7 @@ internal fun speechInsertion(body: String, selection: TextRange, speech: String)
 }
 
 /** Owned by one field and backend. No audio or pending take is saveable. */
-internal class Dictation(private val client: HarnessClient, private val field: TextFieldState, private val scope: CoroutineScope) {
+internal class Dictation(private val client: HarnessClient?, private val field: TextFieldState, private val scope: CoroutineScope) {
     var phase by mutableStateOf(SpeechPhase.Idle)
     var languages by mutableStateOf(emptyList<String>())
     var language by mutableStateOf("auto")
@@ -105,7 +105,7 @@ internal class Dictation(private val client: HarnessClient, private val field: T
         phase = SpeechPhase.Transcribing
         job = scope.launch {
             try {
-                val result = client.transcription(recording, language)
+                val result = requireNotNull(client).transcription(recording, language)
                 ensureActive()
                 transcript = result.getValue("text").jsonPrimitive.let { check(it.isString); it.content.trim() }
                 check(transcript.isNotEmpty())
@@ -127,10 +127,23 @@ internal class Dictation(private val client: HarnessClient, private val field: T
     }
 }
 
+internal data class SpeechRoute(val url: String?, val clients: List<HarnessClient>) {
+    fun resolve(project: HarnessClient): HarnessClient? =
+        if (url == null) project else clients.singleOrNull { it.backend.url == url }
+}
+internal val LocalSpeechRoute = compositionLocalOf { SpeechRoute(null, emptyList()) }
+
 @Composable
-internal fun rememberDictation(client: HarnessClient, field: TextFieldState): Dictation = key(client, field) {
+internal fun rememberDictation(project: HarnessClient, field: TextFieldState): Dictation {
+    val selected = LocalSpeechRoute.current.resolve(project)
+    return key(project, selected, field) { rememberSpeechField(selected, field) }
+}
+
+@Composable
+private fun rememberSpeechField(client: HarnessClient?, field: TextFieldState): Dictation {
     val scope = rememberCoroutineScope()
     val state = remember { Dictation(client, field, scope) }
+    if (client == null) return state
     val connection by client.state.collectAsStateWithLifecycle()
     LaunchedEffect(connection.generation, connection.status) {
         state.languages = emptyList()
@@ -156,7 +169,7 @@ internal fun rememberDictation(client: HarnessClient, field: TextFieldState): Di
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); state.discard() }
     }
-    state
+    return state
 }
 
 @Composable

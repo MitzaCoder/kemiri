@@ -70,6 +70,7 @@ data class DeviceSettings(
     val lastOpenedProject: ProjectLocation? = null,
     val lastUsedComputerKey: String? = null,
     val usageComputerKey: String? = null,
+    val speechComputerUrl: String? = null,
 )
 private val Context.deviceData by preferencesDataStore(name = "harness-device")
 class DeviceStore(context: Context) {

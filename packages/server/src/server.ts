@@ -24,7 +24,7 @@ import type { ServerWebSocket } from "bun";
 import { DeviceAuth, DeviceAuthError, type AuthOptions, type Identity } from "./device-auth.ts";
 import { authFailure, authJson, handleAuthHttp, bearer } from "./device-auth-http.ts";
 import { startAuthControl } from "./device-auth-cli.ts";
-import { handleTranscription, transcriptionSettings } from "./transcription.ts";
+import { speechService } from "./transcription.ts";
 import { assertDataDirNotOwned } from "./data-dir-owner.ts";
 import type { CredentialStore, Models, Provider } from "@earendil-works/pi-ai";
 import type { SetTimer } from "@earendil-works/pi-durable";
@@ -667,7 +667,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	);
 	const agentDir = options.agentDir ?? resolveAgentDir();
 	const configDir = options.configDir ?? resolveConfigDir();
-	const transcription = await transcriptionSettings(configDir);
+	const transcription = await speechService(configDir);
 	const claudeDir = options.claudeDir ?? resolveClaudeDir();
 	// The server may run as a system service whose HOME is not the user's, so what its prompts read is worth saying at
 	// every start: the agent directory with its AGENTS.md and global skills, the harness's own config directory with the
@@ -1229,7 +1229,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 				...loopback.filter(origin => localWebOrigin(origin, bunServer.port ?? port)), ...(tailnetOrigin ? [tailnetOrigin] : []),
 			] : [];
 			const artifactOrigins = options.webDir ? [...allowedOrigins, ...webOrigins] : allowedOrigins;
-			const speech = url.pathname === "/transcription";
+			const speech = url.pathname === "/transcription" || url.pathname === "/transcription/settings";
 			const originAllowed = isOriginAllowed(origin, allowedOrigins, required || speech || url.pathname.startsWith("/auth/")) ||
 				(origin !== null && webOrigins.includes(origin));
 			if (!originAllowed && (required || speech || url.pathname.startsWith("/auth/")))
@@ -1262,7 +1262,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 				try {
 					auth.authenticate(bearer(request));
 					bunServer.timeout(request, 150);
-					response = await handleTranscription(request, transcription);
+					response = await transcription(request);
 				} catch (error) {
 					response = authFailure(error);
 				}

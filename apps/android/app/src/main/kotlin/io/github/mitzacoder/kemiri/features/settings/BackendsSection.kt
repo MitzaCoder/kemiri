@@ -71,6 +71,7 @@ internal fun BackendsSection(repository: HarnessRepository, navigator: SettingsN
                 }
             } }
         }
+        DictationSettings(repository, sessions)
         if (missing.isNotEmpty()) SettingsGroup(title = "Suggested computers", description = "Published beside the app. One tap adds one and connects.") {
             missing.forEach { row ->
                 GroupRow {
