@@ -24,6 +24,7 @@ import type { ServerWebSocket } from "bun";
 import { DeviceAuth, DeviceAuthError, type AuthOptions, type Identity } from "./device-auth.ts";
 import { authFailure, authJson, handleAuthHttp, bearer } from "./device-auth-http.ts";
 import { startAuthControl } from "./device-auth-cli.ts";
+import { handleTranscription, transcriptionSettings } from "./transcription.ts";
 import { assertDataDirNotOwned } from "./data-dir-owner.ts";
 import type { CredentialStore, Models, Provider } from "@earendil-works/pi-ai";
 import type { SetTimer } from "@earendil-works/pi-durable";
@@ -666,6 +667,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	);
 	const agentDir = options.agentDir ?? resolveAgentDir();
 	const configDir = options.configDir ?? resolveConfigDir();
+	const transcription = await transcriptionSettings(configDir);
 	const claudeDir = options.claudeDir ?? resolveClaudeDir();
 	// The server may run as a system service whose HOME is not the user's, so what its prompts read is worth saying at
 	// every start: the agent directory with its AGENTS.md and global skills, the harness's own config directory with the
@@ -1227,9 +1229,10 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 				...loopback.filter(origin => localWebOrigin(origin, bunServer.port ?? port)), ...(tailnetOrigin ? [tailnetOrigin] : []),
 			] : [];
 			const artifactOrigins = options.webDir ? [...allowedOrigins, ...webOrigins] : allowedOrigins;
-			const originAllowed = isOriginAllowed(origin, allowedOrigins, required || url.pathname.startsWith("/auth/")) ||
+			const speech = url.pathname === "/transcription";
+			const originAllowed = isOriginAllowed(origin, allowedOrigins, required || speech || url.pathname.startsWith("/auth/")) ||
 				(origin !== null && webOrigins.includes(origin));
-			if (!originAllowed && (required || url.pathname.startsWith("/auth/")))
+			if (!originAllowed && (required || speech || url.pathname.startsWith("/auth/")))
 				return authJson({ error: { code: "forbidden_origin" } }, 403);
 			// Optional/off signed artifacts retain the pre-auth HTTP/CORS behaviour, including disallowed Origins.
 			if (!required && url.pathname.startsWith("/artifacts/"))
@@ -1244,7 +1247,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 				);
 			const cors: Record<string, string> = { "cache-control": "no-store", vary: "Origin" };
 			if (origin !== null && originAllowed) cors["access-control-allow-origin"] = origin;
-			if (request.method === "OPTIONS" && (required || url.pathname.startsWith("/auth/") || url.pathname.startsWith("/attachments/")))
+			if (request.method === "OPTIONS" && (required || speech || url.pathname.startsWith("/auth/") || url.pathname.startsWith("/attachments/")))
 				return new Response(null, {
 					status: 204,
 					headers: {
@@ -1254,6 +1257,18 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 						"access-control-expose-headers": "Retry-After",
 					},
 				});
+			if (speech) {
+				let response: Response;
+				try {
+					auth.authenticate(bearer(request));
+					bunServer.timeout(request, 150);
+					response = await handleTranscription(request, transcription);
+				} catch (error) {
+					response = authFailure(error);
+				}
+				for (const [name, value] of Object.entries(cors)) response.headers.set(name, value);
+				return response;
+			}
 			if (url.pathname.startsWith("/auth/")) {
 				const local =
 					!trusted &&

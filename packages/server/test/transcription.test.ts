@@ -1,0 +1,130 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { authSecret } from "../src/device-auth.ts";
+import { handleTranscription, transcriptionSettings } from "../src/transcription.ts";
+import { createSetup } from "./support.ts";
+
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+function recording(seconds = 1) {
+	const wav = Buffer.alloc(44 + 32000 * seconds);
+	wav.write("RIFF");
+	wav.writeUInt32LE(wav.length - 8, 4);
+	wav.write("WAVEfmt ", 8);
+	wav.writeUInt32LE(16, 16);
+	wav.writeUInt16LE(1, 20);
+	wav.writeUInt16LE(1, 22);
+	wav.writeUInt32LE(16000, 24);
+	wav.writeUInt32LE(32000, 28);
+	wav.writeUInt16LE(2, 32);
+	wav.writeUInt16LE(16, 34);
+	wav.write("data", 36);
+	wav.writeUInt32LE(wav.length - 44, 40);
+	return wav;
+}
+
+function engine(fetch: (request: Request) => Response | Promise<Response>) {
+	const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch });
+	cleanups.push(() => server.stop(true));
+	return { endpoint: new URL("/v1/audio/transcriptions", server.url), model: "local-test" };
+}
+
+async function directory() {
+	const path = await mkdtemp(join(tmpdir(), "speech-"));
+	cleanups.push(() => rm(path, { recursive: true, force: true }));
+	return path;
+}
+
+function take(body: BodyInit = recording(), language = "auto", type = "audio/wav") {
+	return new Request(`http://localhost/transcription?requestId=take-1&language=${language}`, {
+		method: "POST", body, headers: { "content-type": type },
+	});
+}
+
+test("device-authenticated discovery and transcription leave no recording on disk", async () => {
+	const received: FormData[] = [];
+	const { endpoint, model } = engine(async request => {
+		received.push(await request.formData());
+		return Response.json({ text: "Bună", language: "ro", ignored: "private" });
+	});
+	const configDir = await directory();
+	await writeFile(join(configDir, "transcription.json"), JSON.stringify({ url: endpoint, model }));
+	const { server, dataDir, cleanup } = await createSetup({ auth: { mode: "required" }, configDir, terminals: false });
+	cleanups.push(cleanup);
+	const url = `${server.url}/transcription`;
+	const grant = server.auth.bootstrap();
+	const { credentials } = await server.auth.redeem({ grantId: grant.requestId, secret: grant.secret,
+		claimId: "a".repeat(32), claimSecret: authSecret("aiki_c1"), label: "Test device", platform: "android" }, "loopback", true);
+	const headers = { authorization: `Bearer ${credentials!.accessToken}`, "content-type": "audio/wav" };
+	const post = { method: "POST", body: recording(), headers };
+	expect((await fetch(url)).status).toBe(401);
+	expect((await fetch(url, { ...post, headers: {} })).status).toBe(401);
+	expect((await fetch(url, { headers: { ...headers, origin: "https://example.org" } })).status).toBe(403);
+	const capability = await fetch(url, { headers });
+	expect(capability.headers.get("cache-control")).toBe("no-store");
+	expect(await capability.json()).toMatchObject({ available: true, engine: { url: endpoint.href, model }, maxSeconds: 120 });
+	const files = async () => (await readdir(dataDir, { recursive: true })).sort();
+	const before = await files();
+	for (const language of ["auto", "ro", "en"]) {
+		const response = await fetch(`${url}?requestId=take-${language}&language=${language}`, post);
+		expect(await response.json()).toEqual({ requestId: `take-${language}`, durationMs: 1000, elapsedMs: expect.any(Number), text: "Bună", language: "ro" });
+		const form = received.at(-1)!;
+		expect(form.get("language")).toBe(language === "auto" ? null : language);
+		expect(form.get("model")).toBe(model);
+		expect(form.get("response_format")).toBe("verbose_json");
+		expect(Buffer.from(await (form.get("file") as File).arrayBuffer())).toEqual(post.body);
+	}
+	expect((await fetch(`${url}?requestId=large`, { ...post, body: recording(121) })).status).toBe(413);
+	expect(await files()).toEqual(before);
+	await server.auth.revoke(credentials!.sessionId);
+	expect((await fetch(url, post)).status).toBe(403);
+	server.auth.setMode("off");
+	expect((await fetch(url)).status).toBe(401);
+	expect(received).toHaveLength(3);
+});
+
+test("unconfigured, remote and offline destinations disable discovery", async () => {
+	const path = await directory();
+	const discover = async () => (await handleTranscription(new Request("http://localhost/transcription"), await transcriptionSettings(path))).json();
+	expect(await discover()).toEqual({ available: false, reason: "not_configured" });
+	for (const url of ["https://example.org/", "http://example.org/", "http://127.0.0.1:1/"]) {
+		await writeFile(join(path, "transcription.json"), JSON.stringify({ url, model: "test" }));
+		expect(await discover()).toMatchObject({ available: false });
+	}
+});
+
+test("check bytes and actual duration before contacting the engine", async () => {
+	let calls = 0;
+	const settings = engine(() => { calls++; return Response.json({ text: "ok" }); });
+	const oversized = recording(132);
+	const stream = new ReadableStream({ start(c) { c.enqueue(oversized); c.close(); } });
+	const forged = recording(121);
+	forged.writeUInt32LE(2, 40);
+	for (const request of [take(oversized), take(stream), take(recording(121))])
+		expect((await handleTranscription(request, settings)).status).toBe(413);
+	for (const request of [take(forged), take("bad"), take(recording(), "fr")])
+		expect((await handleTranscription(request, settings)).status).toBe(400);
+	expect((await handleTranscription(take(recording(), "auto", "audio/webm"), settings)).status).toBe(415);
+	expect(calls).toBe(0);
+	expect(await (await handleTranscription(take(recording(120)), settings)).json()).toMatchObject({ language: null, durationMs: 120000 });
+});
+
+test("engine timeout, redacted failure and no redirect or retry", async () => {
+	let calls = 0;
+	const settings = engine(async request => {
+		calls++;
+		await request.arrayBuffer();
+		if (calls === 1) await Bun.sleep(300);
+		if (calls === 2) return Response.redirect(request.url, 307);
+		return new Response("secret", { status: 500 });
+	});
+	expect((await handleTranscription(take(), settings, 80)).status).toBe(504);
+	for (let i = 0; i < 2; i++)
+		expect(await (await handleTranscription(take(), settings)).json()).toEqual({ error: { code: "engine_failed" } });
+	expect(calls).toBe(3);
+});

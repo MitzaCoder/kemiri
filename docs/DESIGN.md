@@ -1164,6 +1164,42 @@ both operations require device authentication except in explicitly off mode.
 Files omitted from a composer are retained until conversation cleanup, so another
 queued message or client can still reference them. Raw binary files use HTTP,
 not oversized WebSocket submissions. Only metadata enters Android saved state.
+
+### Private dictation HTTP contract
+
+This is a backend service, not a chat action or a WebSocket protocol extension.
+The backend operator sets `<configDir>/transcription.json` before startup, e.g.
+`{"url":"http://127.0.0.1:8080/v1/audio/transcriptions","model":"local-whisper"}`.
+Use one trusted local OpenAI-compatible engine (or a strictly local router),
+configured not to retain audio or forward it off-host. Only plain HTTP on
+127.0.0.1 is accepted. No cloud adapter, proxy, redirects, automatic downloads,
+retries or CPU fallback. A CPU server can use the same setting. Kemiri cannot
+verify the processing or retention policy inside an operator-provided engine.
+
+Both routes use the selected backend's device access bearer even in optional/off
+mode, exact browser origins and no-store responses. `GET /transcription` is the
+settings and capability read. Hide the microphone unless `available` is true.
+Disabled reasons: `not_configured`, `invalid_configuration`, `engine_offline`.
+Configured settings expose `engine: {url, model}`, `format`, `maxBytes` (4 MiB),
+`maxSeconds` (120), `languages` and `timeoutMs` (120000). A TCP listener check
+does not load or verify the model. Old servers may have no route.
+
+`POST /transcription?requestId=<opaque-take-id>&language=auto` takes raw
+`audio/wav` (canonical RIFF, 44-byte header, PCM signed 16-bit little-endian,
+mono 16 kHz, no extra chunks). Clients normalize once before upload. The server
+counts bytes and checks sample length rather than trusting a duration claim.
+`auto` (default) omits the upstream language field. `ro` and `en` override it.
+Only the WAV file, configured model, `response_format=verbose_json` and optional
+language go to the engine. A disconnect or timeout aborts the upstream request.
+Request-scoped memory only: no temp files, attachment records or transcript writes.
+
+Success returns `{requestId, text, language, durationMs, elapsedMs}`. Language is
+the engine's label or null if absent. Elapsed time includes upload handling.
+Clients map each fresh ID (1–128 ASCII letters, digits, `_` or `-`) to the
+original backend, draft, revision and selection. Offer text for editing, never
+send it automatically. Errors return `{error:{code}}` (including 413 for limits,
+502 for engine failure and 504 for timeout). Keep the failed take in client
+memory for explicit Retry or Discard.
 Legacy native images retain their existing transport; small inline file text also
 travels in ordinary transcript updates.
 
