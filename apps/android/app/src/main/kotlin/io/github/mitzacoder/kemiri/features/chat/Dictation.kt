@@ -1,0 +1,236 @@
+package io.github.mitzacoder.kemiri.features.chat
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.mitzacoder.kemiri.data.ConnectionStatus
+import io.github.mitzacoder.kemiri.data.HarnessClient
+import io.github.mitzacoder.kemiri.ui.components.JarvisIconButton
+import io.github.mitzacoder.kemiri.ui.components.Lucide
+import io.github.mitzacoder.kemiri.ui.theme.Jarvis
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+
+internal enum class SpeechPhase { Idle, Recording, Transcribing, Failed, Changed, Notice }
+
+internal fun speechInsertion(body: String, selection: TextRange, speech: String): String {
+    val before = body.getOrNull(selection.min - 1)
+    val after = body.getOrNull(selection.max)
+    val punctuation = ",.;:!?"
+    val prefix = if (before != null && !before.isWhitespace() && speech.first() !in punctuation) " " else ""
+    val suffix = if (after != null && !after.isWhitespace() && after !in punctuation) " " else ""
+    return prefix + speech + suffix
+}
+
+/** Owned by one field and backend. No audio or pending take is saveable. */
+internal class Dictation(private val client: HarnessClient, private val field: TextFieldState, private val scope: CoroutineScope) {
+    var phase by mutableStateOf(SpeechPhase.Idle)
+    var languages by mutableStateOf(emptyList<String>())
+    var language by mutableStateOf("auto")
+    var notice by mutableStateOf("")
+    var elapsed by mutableIntStateOf(0)
+    var limit = 0
+    var revision = 0
+    private var original = ""
+    private var selection = TextRange.Zero
+    private var originalRevision = 0
+    private var transcript = ""
+    private var wav: ByteArray? = null
+    private var job: Job? = null
+    private var stop = CompletableDeferred<Unit>()
+    val available get() = languages.isNotEmpty() && phase == SpeechPhase.Idle
+
+    fun discard() {
+        job?.cancel()
+        job = null
+        wav = null
+        transcript = ""
+        original = ""
+        phase = SpeechPhase.Idle
+    }
+
+    fun explain(message: String) {
+        discard()
+        notice = message
+        phase = SpeechPhase.Notice
+    }
+
+    fun begin(context: Context) {
+        if (!available) return
+        original = field.text.toString()
+        originalRevision = revision
+        selection = field.selection
+        stop = CompletableDeferred()
+        phase = SpeechPhase.Recording
+        elapsed = 0
+        job = scope.launch {
+            val started = SystemClock.elapsedRealtime()
+            val timer = launch {
+                while (isActive) {
+                    delay(200)
+                    elapsed = ((SystemClock.elapsedRealtime() - started) / 1000).toInt()
+                }
+            }
+            try {
+                wav = recordSpeech(context, limit, stop)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { explain("Recording interrupted. Check the microphone and try again."); return@launch }
+            finally { timer.cancel() }
+            upload()
+        }
+    }
+
+    fun finish() { stop.complete(Unit) }
+
+    fun upload() {
+        val recording = wav ?: return
+        phase = SpeechPhase.Transcribing
+        job = scope.launch {
+            try {
+                val result = client.transcription(recording, language)
+                ensureActive()
+                transcript = result.getValue("text").jsonPrimitive.let { check(it.isString); it.content.trim() }
+                check(transcript.isNotEmpty())
+                wav = null
+                if (field.text.toString() != original || revision != originalRevision) phase = SpeechPhase.Changed
+                else insert(selection)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { phase = SpeechPhase.Failed }
+        }
+    }
+
+    fun insert(range: TextRange = field.selection) {
+        val replacement = speechInsertion(field.text.toString(), range, transcript)
+        field.edit {
+            replace(range.min, range.max, replacement)
+            selection = TextRange(range.min + replacement.length)
+        }
+        discard()
+    }
+}
+
+@Composable
+internal fun rememberDictation(client: HarnessClient, field: TextFieldState): Dictation = key(client, field) {
+    val scope = rememberCoroutineScope()
+    val state = remember { Dictation(client, field, scope) }
+    val connection by client.state.collectAsStateWithLifecycle()
+    LaunchedEffect(connection.generation, connection.status) {
+        state.languages = emptyList()
+        if (connection.status == ConnectionStatus.Ready) try {
+            val capability = client.transcription()
+            if (capability["available"] == JsonPrimitive(true)) {
+                state.limit = capability.getValue("maxSeconds").jsonPrimitive.int.coerceIn(1, 120)
+                val languages = capability.getValue("languages").jsonArray.map { it.jsonPrimitive.content }
+                if ("auto" in languages) {
+                    if (state.language !in languages) state.language = "auto"
+                    state.languages = languages.filter { it in setOf("auto", "ro", "en") }
+                }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Unavailable or older backend. */ }
+    }
+    LaunchedEffect(field) { snapshotFlow { field.text.toString() }.collect { state.revision++ } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE && state.phase == SpeechPhase.Recording) state.discard()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); state.discard() }
+    }
+    state
+}
+
+@Composable
+internal fun DictationButton(state: Dictation) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var granted by remember(state) { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) granted = true
+        else state.explain("Microphone blocked. Allow microphone access in Android app settings.")
+    }
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+    LaunchedEffect(granted, lifecycleState) {
+        if (granted && lifecycleState == Lifecycle.State.RESUMED) {
+            granted = false
+            state.begin(context)
+        }
+    }
+    if (state.available) JarvisIconButton(
+        Lucide.Mic, "Dictate message", onClick = {
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) state.begin(context)
+            else permission.launch(Manifest.permission.RECORD_AUDIO)
+        })
+}
+
+@Composable
+internal fun DictationBar(state: Dictation) {
+    if (state.phase == SpeechPhase.Idle) return
+    val colors = Jarvis.colors
+    val style = MaterialTheme.typography.labelMedium
+    Row(Modifier.fillMaxWidth().padding(4.dp).background(colors.surface, RoundedCornerShape(18.dp)).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        val message = when (state.phase) {
+            SpeechPhase.Recording -> "Recording ${state.elapsed / 60}:${(state.elapsed % 60).toString().padStart(2, '0')}"
+            SpeechPhase.Transcribing -> "Transcribing…"
+            SpeechPhase.Failed -> "Could not transcribe."
+            SpeechPhase.Changed -> "Draft changed. Insert at cursor?"
+            SpeechPhase.Notice -> state.notice
+            else -> ""
+        }
+        if (state.phase == SpeechPhase.Recording) Text("●  ", color = colors.danger, style = style)
+        Text(message, Modifier.weight(1f), color = colors.fg, style = style)
+        if (state.phase == SpeechPhase.Recording && state.languages.size > 1) {
+            var open by remember { mutableStateOf(false) }
+            val labels = mapOf("auto" to "Auto", "ro" to "Romanian", "en" to "English")
+            Box {
+                TextButton(onClick = { open = true }, contentPadding = PaddingValues(4.dp)) {
+                    Text("${labels[state.language]} ▾", style = style, color = colors.fg)
+                }
+                DropdownMenu(open, onDismissRequest = { open = false }) {
+                    state.languages.forEach { code ->
+                        DropdownMenuItem(text = { Text(labels.getValue(code)) }, onClick = { state.language = code; open = false })
+                    }
+                }
+            }
+        }
+        TextButton(onClick = state::discard, contentPadding = PaddingValues(6.dp)) {
+            Text(if (state.phase == SpeechPhase.Notice) "Dismiss" else "Discard", color = colors.fgMuted, style = style)
+        }
+        val action = when (state.phase) {
+            SpeechPhase.Recording -> "Stop"
+            SpeechPhase.Changed -> "Insert"
+            SpeechPhase.Failed -> "Retry"
+            else -> null
+        }
+        if (action != null) Button(onClick = {
+            when (state.phase) {
+                SpeechPhase.Recording -> state.finish()
+                SpeechPhase.Changed -> state.insert()
+                SpeechPhase.Failed -> state.upload()
+                else -> Unit
+            }
+        }, colors = ButtonDefaults.buttonColors(containerColor = colors.fg, contentColor = colors.surface), contentPadding = PaddingValues(horizontal = 12.dp)) {
+            Text(action, style = style)
+        }
+    }
+}

@@ -12,6 +12,10 @@ import kotlinx.coroutines.flow.*
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.json.*
 import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
+import java.util.UUID
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
@@ -85,6 +89,36 @@ class HarnessClient(
         val response = http.newBuilder().followRedirects(false).followSslRedirects(false).callTimeout(120, java.util.concurrent.TimeUnit.SECONDS).build().newCall(request).execute()
         if (!response.isSuccessful) { val reason = response.body.string().take(300); response.close(); throw ClientException("attachment_failed", reason) }
         response
+    }
+
+    /** Raw speech never uses chat file storage. Do not retry, follow redirects or continue after cancellation. */
+    internal suspend fun transcription(wav: ByteArray? = null, language: String = "auto"): JsonObject {
+        require(language in setOf("auto", "ro", "en"))
+        val token = withContext(Dispatchers.IO) { deviceAuth?.prepare() } ?: throw ClientException("auth_required", "Pair this device")
+        val id = UUID.randomUUID().toString()
+        val query = if (wav == null) "" else "?requestId=$id&language=$language"
+        val request = Request.Builder().url(backend.url + "/transcription" + query)
+            .header("Authorization", "Bearer $token").header("Cache-Control", "no-store")
+            .apply { if (wav != null) post(wav.toRequestBody("audio/wav".toMediaType())) }.build()
+        val call = http.newBuilder().retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false)
+            .readTimeout(140, TimeUnit.SECONDS).callTimeout(if (wav == null) 5 else 150, TimeUnit.SECONDS)
+            .build().newCall(request)
+        return suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: java.io.IOException) = continuation.resumeWith(Result.failure(e))
+                override fun onResponse(call: Call, response: Response) {
+                    continuation.resumeWith(runCatching {
+                        response.use {
+                            check(it.isSuccessful)
+                            val result = wireJson.parseToJsonElement(it.body.string()).jsonObject
+                            if (wav != null) check(result["requestId"] == JsonPrimitive(id))
+                            result
+                        }
+                    })
+                }
+            })
+        }
     }
 
     private val socketHttp = if (deviceAuth != null) http.newBuilder().followRedirects(false).followSslRedirects(false).build() else http

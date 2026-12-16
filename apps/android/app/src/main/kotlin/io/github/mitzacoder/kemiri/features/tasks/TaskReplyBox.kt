@@ -35,6 +35,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 
 internal data class TaskReplyState(
+    val client: HarnessClient,
     val taskId: String,
     val text: TextFieldState,
     val hint: String,
@@ -137,6 +138,7 @@ internal fun rememberTaskReply(context: ProjectScreenContext, task: BoardTask, r
     }
     val chatFilesEnabled = connection.supports("chat-files-v1")
     return TaskReplyState(
+        client = context.backend.client,
         taskId = task.id, text = reply,
         hint = "Message $replyTitle…",
         images = images, attachments = attachments, attaching = attaching,
@@ -156,6 +158,7 @@ internal fun TaskReplyBox(reply: TaskReplyState, onDismiss: () -> Unit, inputMax
     val colors = Jarvis.colors
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         MessageComposer(
+            client = reply.client,
             textState = reply.text,
             hint = reply.hint,
             images = reply.images,

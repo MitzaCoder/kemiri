@@ -1242,6 +1242,22 @@ submits it. Retry reuses the recording in memory; leaving the chat loses it.
 
 Name: Kemiri (command and fresh data directory: `kemiri`; legacy aliases remain supported).
 
+**Android composer.** Chat and task replies share **Dictate message**, shown
+only after a successful authenticated capability probe. The microphone action
+requests `RECORD_AUDIO` at runtime. While the app is resumed, AudioRecord
+captures mono 16 kHz PCM16 on an IO coroutine. A recording row shows elapsed
+time, supported language choices, Discard and Stop. Pausing, a call, system
+silencing or screen-off interrupts capture without submitting a partial take.
+Stop or the duration limit releases the microphone and wraps only captured
+samples in WAV. An asynchronous device-authenticated HTTP call checks the
+returned take ID, with no redirects or automatic connection retries.
+
+The controller belongs to one backend and text field. Disposing it cancels
+work. No audio enters files, attachment storage, saved state or synced drafts.
+Retry reuses in-memory audio with a fresh ID. Success edits the original
+selection, or offers Insert at the current cursor if the draft changed.
+Only the regular Send action submits text.
+
 ## Pilot release identity and notices
 
 agent-browser 0.43.0 is Apache-2.0, downloaded at runtime from its pinned npm native packages, not redistributed

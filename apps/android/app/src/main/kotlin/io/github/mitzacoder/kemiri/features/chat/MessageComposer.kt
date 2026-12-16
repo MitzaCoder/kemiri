@@ -16,6 +16,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mitzacoder.kemiri.features.tasks.TaskDetailText
+import io.github.mitzacoder.kemiri.data.HarnessClient
 import io.github.mitzacoder.kemiri.ui.components.JarvisIconButton
 import io.github.mitzacoder.kemiri.ui.components.Lucide
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
@@ -23,6 +24,7 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 /** The same message input in chat and task replies; callers own intake, drafts and sending. */
 @Composable
 internal fun MessageComposer(
+    client: HarnessClient,
     textState: TextFieldState,
     hint: String,
     images: List<DraftImage>,
@@ -45,9 +47,11 @@ internal fun MessageComposer(
     controlsModifier: Modifier = Modifier,
     controls: @Composable RowScope.() -> Unit = {},
 ) {
+    val dictation = rememberDictation(client, textState)
     val fieldStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp)
     Column(modifier) {
         beforeInput()
+        DictationBar(dictation)
         if (images.isNotEmpty()) ImageThumbs(images, onRemove = onRemoveImage, modifier = Modifier.padding(horizontal = 8.dp))
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.Bottom) {
             JarvisIconButton(Lucide.Paperclip, if (attaching) "Reading attachments" else attachLabel, enabled = attachEnabled, onClick = onAttach)
@@ -67,6 +71,7 @@ internal fun MessageComposer(
                     }
                 },
             )
+            androidx.compose.runtime.key(dictation) { DictationButton(dictation) }
             if (onStop != null) JarvisIconButton(Lucide.Square, "Stop coordinator", emphasized = !showSend, onClick = onStop)
             if (showSend) JarvisIconButton(Lucide.ArrowUp, sendLabel, emphasized = true, enabled = sendEnabled, onClick = onSend)
         }

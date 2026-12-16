@@ -553,6 +553,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
             var workerPicker by rememberSaveable(context.target.toString()) { mutableStateOf<Boolean?>(null) }
             workerPicker?.let { ComposerModelPicker(composerSettings, it) { workerPicker = null } }
             MessageComposer(
+                client = context.backend.client,
                 textState = chatDraft.textState,
                 hint = if (coordinator != null && ready && chatAllowed) "${if (busy) "Steer" else "Message"} ${coordinator.title}…"
                     else composerHint(chatAllowed, ready, thread, busy),
