@@ -8,6 +8,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.*
@@ -52,6 +55,8 @@ internal class Dictation(private val client: HarnessClient?, private val field: 
     private var original = ""
     private var selection = TextRange.Zero
     private var originalRevision = 0
+    var rawSpeech by mutableStateOf("")
+    private var pendingRaw = ""
     private var transcript = ""
     private var wav: ByteArray? = null
     private var job: Job? = null
@@ -62,6 +67,7 @@ internal class Dictation(private val client: HarnessClient?, private val field: 
         job?.cancel()
         job = null
         wav = null
+        pendingRaw = ""
         transcript = ""
         original = ""
         phase = SpeechPhase.Idle
@@ -109,6 +115,7 @@ internal class Dictation(private val client: HarnessClient?, private val field: 
                 ensureActive()
                 transcript = result.getValue("text").jsonPrimitive.let { check(it.isString); it.content.trim() }
                 check(transcript.isNotEmpty())
+                pendingRaw = result["original"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                 wav = null
                 if (field.text.toString() != original || revision != originalRevision) phase = SpeechPhase.Changed
                 else insert(selection)
@@ -123,6 +130,7 @@ internal class Dictation(private val client: HarnessClient?, private val field: 
             replace(range.min, range.max, replacement)
             selection = TextRange(range.min + replacement.length)
         }
+        rawSpeech = pendingRaw
         discard()
     }
 }
@@ -160,7 +168,7 @@ private fun rememberSpeechField(client: HarnessClient?, field: TextFieldState): 
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* Unavailable or older backend. */ }
     }
-    LaunchedEffect(field) { snapshotFlow { field.text.toString() }.collect { state.revision++ } }
+    LaunchedEffect(field) { snapshotFlow { field.text.toString() }.collect { state.revision++; if (it.isEmpty()) state.rawSpeech = "" } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
@@ -197,7 +205,22 @@ internal fun DictationButton(state: Dictation) {
 
 @Composable
 internal fun DictationBar(state: Dictation) {
-    if (state.phase == SpeechPhase.Idle) return
+    if (state.phase == SpeechPhase.Idle) {
+        if (state.rawSpeech.isNotEmpty()) {
+            var expanded by remember(state) { mutableStateOf(false) }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Tidied", Modifier.weight(1f), color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.labelMedium)
+                    TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide original" else "Show original") }
+                }
+                if (expanded) SelectionContainer {
+                    Text(state.rawSpeech, Modifier.heightIn(max = 120.dp).verticalScroll(rememberScrollState()),
+                        color = Jarvis.colors.fg, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        return
+    }
     val colors = Jarvis.colors
     val style = MaterialTheme.typography.labelMedium
     Row(Modifier.fillMaxWidth().padding(4.dp).background(colors.surface, RoundedCornerShape(18.dp)).padding(horizontal = 8.dp),

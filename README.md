@@ -16,7 +16,7 @@ Kemiri is a personal AI workbench: coordinators delegate to background agents an
 ## Why Kemiri?
 
 - **Delegate work.** Keep separate coordinator chats on the same project board. On web, choose each coordinator’s model from your own providers.
-- **Dictate drafts.** [Set up local speech](docs/OPERATIONS.md#private-dictation) on one computer for all projects on web and Android.
+- **Dictate drafts.** [Set up local speech](docs/OPERATIONS.md#private-dictation) on one computer for all projects on web and Android. [Tidy dictation](docs/OPERATIONS.md#tidy-dictation) can clean up repetitions locally or with a chosen account model.
 - **See what needs you.** Follow tasks in a list, board, graph or Overview. Answers gathers replies and open questions in an inbox. Review requests, not every part.
 - **Come back later.** Put eligible requests aside without closing them. Durable runs resume after a normal backend restart, and reports and artifacts stay with their tasks.
 - **Review the code.** Browse workspaces, branches or revisions, compare task and part changes, mark files Viewed and send line feedback from web or Android. Find project folders and files with partial paths, and quick open a file at a line (for example, `web/card.ts:12:5` opens line 12).

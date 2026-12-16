@@ -1,12 +1,28 @@
 <script lang="ts">
 	import type { BackendConnection } from '#lib/harness.svelte.js';
+	import { modelKey, modelOptions, providerName } from '#lib/models.js';
+	import { withoutWorkerOnly } from '#lib/official-agents.js';
+	import Combobox from './Combobox.svelte';
 	import SettingsRow from './SettingsRow.svelte';
 
 	let { computer }: { computer: BackendConnection } = $props();
 	let editing = $state(false);
 	let status = $state('Checking…');
 	let busy = $state(false);
-	let engine = $state({ url: 'http://127.0.0.1:8080/inference', model: 'whisper', responseFormat: 'json', autoOnly: false });
+	let engine = $state({ url: 'http://127.0.0.1:8080/inference', model: 'whisper', responseFormat: 'json', autoOnly: false, tidy: true, tidyProvider: '', tidyModel: 'gemma4-e4b' });
+	const options = $derived([
+		{ value: '', label: 'Local model on speech server' },
+		...modelOptions(withoutWorkerOnly(computer.models), computer.providers)
+	]);
+	const destination = $derived(engine.tidyProvider
+		? `Text goes to ${providerName(computer.providers, engine.tidyProvider)} · ${engine.tidyModel}. Audio stays on ${computer.name}.`
+		: `Text and audio stay on ${computer.name}.`);
+	function chooseModel(key: string) {
+		const entry = computer.models.find(model => modelKey(model) === key);
+		if (key && !entry) return;
+		engine.tidyProvider = entry?.provider ?? '';
+		engine.tidyModel = entry?.modelId ?? 'gemma4-e4b';
+	}
 	const reasons: Record<string, string> = {
 		not_configured: 'No speech engine configured.',
 		invalid_configuration: 'Invalid engine configuration. Check URL and model.',
@@ -18,10 +34,10 @@
 	async function check(save = false, signal = new AbortController().signal) {
 		busy = true;
 		try {
-			const response = save ? await computer.saveEngine(engine) : await computer.transcriptionRequest(signal);
+			const response = save ? await computer.saveEngine({ ...engine, tidyModel: !engine.tidy && !engine.tidyModel.trim() ? 'gemma4-e4b' : engine.tidyModel }) : await computer.transcriptionRequest(signal);
 			const result = await response.json();
 			if (signal.aborted) return;
-			if (result.engine) engine = result.engine;
+			if (result.engine) engine = { tidy: true, tidyProvider: '', tidyModel: 'gemma4-e4b', ...result.engine };
 			editing = false;
 			status = (save ? 'Saved. ' : '') + (reasons[result.reason ?? result.lastError] ?? `Engine reachable · ${engine.model}`);
 		} catch (error) {
@@ -53,6 +69,17 @@
 				</select>
 			</label>
 			<label><input type="checkbox" bind:checked={engine.autoOnly} /> Automatic language only</label>
+			<label><input type="checkbox" bind:checked={engine.tidy} /> Tidy dictation</label>
+			{#if engine.tidy}
+				<Combobox id={`tidy-${computer.id}`} aria-label="Cleanup model" {options} value={engine.tidyProvider ? `${engine.tidyProvider}/${engine.tidyModel}` : ''}
+					onchange={chooseModel} placeholder="Choose a cleanup model…" searchPlaceholder="Search models or providers…" />
+				{#if !engine.tidyProvider}
+					<label>Local cleanup model<input class="mt-1 w-full rounded-lg border p-2" bind:value={engine.tidyModel} /></label>
+				{/if}
+			{/if}
+		{/if}
+		{#if editing || engine.tidyProvider}
+			<p class="text-muted-foreground">{engine.tidy ? destination : 'Dictation cleanup is off.'}</p>
 		{/if}
 		<div class="flex gap-4 font-medium">
 			<button class="text-primary disabled:opacity-50" disabled={busy || !computer.ready} onclick={() => editing ? check(true) : editing = true}>{editing ? 'Save engine' : 'Configure engine'}</button>

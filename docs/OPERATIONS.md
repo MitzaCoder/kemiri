@@ -196,6 +196,26 @@ and [HTTP server](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6/examples/s
    **Configure engine**. Reopen the project and tap **Dictate message**.
    The project backend receives the normal editable draft, not the recording.
 
+### Tidy dictation
+
+In **Settings → This device → Computers → Dictation → Configure engine**,
+**Tidy dictation** is on by default. Choose a cleanup model and select **Save
+engine**. The choice applies to every device using this speech computer.
+
+- **Local model on speech server** (default): enter the exact model alias
+  (initially `gemma4-e4b`). The local router must serve `/v1/chat/completions`
+  on the same host and port as transcription. Standalone whisper.cpp above
+  does not serve chat. For speech alone, uncheck **Tidy dictation**.
+- **Account model**: pick a model from the speech computer’s catalog. Sign in
+  there first. Claude Sonnet 5.5 is a good starting point for English and
+  Romanian. The named provider receives the transcript for each take, not
+  the audio. Its terms and usage charges apply. No provider is selected
+  automatically from saved accounts.
+
+If cleanup fails or takes over 2.5 seconds, the original text appears instead.
+When an edit is made, **Show original** above the draft reveals the last raw
+transcript without undoing later typing. Check names and numbers before sending.
+
 ## Agent app links
 
 **Running apps** shows listening apps and links, with logs for apps

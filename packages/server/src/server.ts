@@ -667,7 +667,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	);
 	const agentDir = options.agentDir ?? resolveAgentDir();
 	const configDir = options.configDir ?? resolveConfigDir();
-	const transcription = await speechService(configDir);
+	const transcription = await speechService(configDir, models);
 	const claudeDir = options.claudeDir ?? resolveClaudeDir();
 	// The server may run as a system service whose HOME is not the user's, so what its prompts read is worth saying at
 	// every start: the agent directory with its AGENTS.md and global skills, the harness's own config directory with the

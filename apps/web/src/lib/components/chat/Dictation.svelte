@@ -5,8 +5,9 @@
 	import type { BackendConnection } from '#lib/harness.svelte.js';
 	import { normalizeRecording } from '#lib/chat/dictation.js';
 
-	let { backend, snapshot, insert }: {
+	let { backend, empty, snapshot, insert }: {
 		backend: BackendConnection;
+		empty: boolean;
 		snapshot: () => { revision: number; start: number; end: number };
 		insert: (speech: string, selection: ReturnType<typeof snapshot>) => void;
 	} = $props();
@@ -18,6 +19,14 @@
 	let language = $state('auto');
 	let notice = $state('');
 	let transcript = '';
+	let pendingRaw = '';
+	let rawSpeech = $state('');
+	$effect(() => { if (empty) rawSpeech = ''; });
+	function insertTake(at: ReturnType<typeof snapshot>) {
+		insert(transcript, at);
+		rawSpeech = pendingRaw;
+		discard();
+	}
 	let selection: ReturnType<typeof snapshot>;
 	let controller: AbortController | undefined;
 	let recorder: MediaRecorder | undefined;
@@ -52,6 +61,7 @@
 		releaseMic();
 		recording = undefined;
 		transcript = '';
+		pendingRaw = '';
 		phase = 'idle';
 	}
 	onDestroy(discard);
@@ -121,9 +131,9 @@
 			if (result.requestId !== id || typeof result.text !== 'string' || !result.text.trim()) throw new Error();
 			recording = undefined;
 			transcript = result.text.trim();
+			pendingRaw = typeof result.original === 'string' ? result.original.trim() : '';
 			if (selection.revision !== snapshot().revision) { phase = 'changed'; return; }
-			insert(transcript, selection);
-			discard();
+			insertTake(selection);
 		} catch {
 			if (!signal.aborted && id === requestId) phase = 'failed';
 		}
@@ -131,7 +141,12 @@
 </script>
 
 <svelte:window onpagehide={discard} />
-{#if phase !== 'idle'}
+{#if phase === 'idle' && rawSpeech}
+	<details class="mx-3 mt-2 text-xs text-(--chat-fg-muted)">
+		<summary class="cursor-pointer py-2">Tidied · <span class="closed">Show original</span><span class="open">Hide original</span></summary>
+		<p class="max-h-28 overflow-auto whitespace-pre-wrap break-words text-(--chat-fg)">{rawSpeech}</p>
+	</details>
+{:else if phase !== 'idle'}
 	<div class="mx-2 mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl bg-(--chat-surface-2) px-3 py-1 text-xs text-(--chat-fg)" role="group" aria-label="Dictation">
 		{#if phase === 'recording'}
 			<span class="flex items-center gap-1.5 font-medium tabular-nums"><span class="size-2 rounded-full bg-(--chat-danger)"></span>Recording {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}</span>
@@ -154,12 +169,13 @@
 			{:else if phase === 'failed'}
 				<button type="button" class="action" onclick={upload}>Retry</button>
 			{:else if phase === 'changed'}
-				<button type="button" class="action" onclick={() => { insert(transcript, snapshot()); discard(); }}>Insert</button>
+				<button type="button" class="action" onclick={() => insertTake(snapshot())}>Insert</button>
 			{/if}
 		</div>
 	</div>
 {/if}
 
 <style>
+	details[open] .closed, details:not([open]) .open { display: none; }
 	.action { display: flex; align-items: center; gap: .375rem; min-height: 2rem; padding: 0 .75rem; border-radius: 2rem; background: var(--chat-fg); color: var(--chat-bg); font-weight: 600; }
 </style>

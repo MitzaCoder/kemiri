@@ -1219,7 +1219,7 @@ All speech routes use the selected backend's device access bearer even in option
 mode, exact browser origins and no-store responses. `GET /transcription` is the
 settings and capability read. Hide the microphone unless `available` is true.
 Disabled reasons: `not_configured`, `invalid_configuration`, `engine_offline`.
-Configured settings expose `engine: {url, model, responseFormat, autoOnly}`, `format`, `maxBytes` (4 MiB),
+Configured settings expose `engine: {url, model, responseFormat, autoOnly, tidy, tidyProvider, tidyModel}`, `format`, `maxBytes` (4 MiB),
 `maxSeconds` (120), `languages` and `timeoutMs` (120000). A TCP listener check
 does not load or verify the model. After a failed upload the next discovery
 also reports `lastError` (not found, failed or timed out) until success,
@@ -1236,7 +1236,28 @@ or `json` via `responseFormat`) and optional
 language go to the engine. A disconnect or timeout aborts the upstream request.
 Request-scoped memory only: no temp files, attachment records or transcript writes.
 
-Success returns `{requestId, text, language, durationMs, elapsedMs}`. Language is
+**Dictation cleanup.** `tidy` defaults to true, including for existing engines.
+The default empty `tidyProvider` means a local OpenAI-compatible chat call
+on the speech engine's exact loopback origin at `/v1/chat/completions`, with
+`tidyModel` defaulting to `gemma4-e4b`. This also supports local models that
+are not registered with Kemiri. A standalone speech engine can reject that
+route without disabling dictation. Never auto-select a cloud provider from
+available credentials. An explicit provider and model ID select that speech
+computer's ordinary non-worker-only model catalog and account. The edit prompt
+contains the quoted transcript, not the recording, draft, tools or project context.
+No cross-provider fallback. Local HTTP shares transcription's direct connection,
+response limit and redirect policy. The provider path uses a fresh model session.
+
+The optional pass gets at most 2.5 seconds within the upload deadline. Abort,
+error, incomplete output, changed digits or negations, and substantial rewrites
+keep the raw transcript. These checks are heuristics, not semantic verification.
+Never send automatically. On a changed edit both clients expose **Show original**
+for the latest insertion while the draft remains open. This read-only comparison
+avoids reverting subsequent typing. Clearing the draft, inserting another take or
+leaving the composer drops the comparison. Only draft text follows normal sync.
+
+Success returns `{requestId, text, original?, language, durationMs, elapsedMs}`.
+`original` is the unedited transcript, included only when cleanup changed `text`. Language is
 the engine's label or null if absent. Elapsed time includes upload handling.
 Clients map each fresh ID (1–128 ASCII letters, digits, `_` or `-`) to the
 original backend, draft, revision and selection. Offer text for editing, never

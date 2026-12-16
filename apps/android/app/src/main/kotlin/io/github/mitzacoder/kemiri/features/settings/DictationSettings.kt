@@ -22,13 +22,21 @@ internal fun DictationSettings(repository: HarnessRepository, sessions: List<Bac
                 "Speech server", placeholder = "Computer removed · choose another")
         }
         sessions.filter { selected == null || it.config.url == selected }.forEach { session ->
-            key(session.client) { EngineSettings(session.client, session.config.name) }
+            key(session.client) { EngineSettings(session) }
         }
     }
 }
 
 @Composable
-private fun EngineSettings(client: HarnessClient, name: String) {
+private fun EngineSettings(session: BackendSession) {
+    val client = session.client
+    val name = session.config.name
+    val models by session.models.collectAsStateWithLifecycle()
+    val catalog by session.modelCatalog.collectAsStateWithLifecycle()
+    val providers = catalog?.providers.orEmpty()
+    val options = remember(models, providers) {
+        listOf(ComboOption("", "Local model on speech server")) + modelOptions(nonWorkerModels(models), providers)
+    }
     val connection by client.state.collectAsStateWithLifecycle()
     var refresh by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf("Checking…") }
@@ -36,6 +44,9 @@ private fun EngineSettings(client: HarnessClient, name: String) {
     var model by remember { mutableStateOf("whisper") }
     var json by remember { mutableStateOf(true) }
     var auto by remember { mutableStateOf(false) }
+    var tidy by remember { mutableStateOf(true) }
+    var tidyProvider by remember { mutableStateOf("") }
+    var tidyModel by remember { mutableStateOf("gemma4-e4b") }
     var editing by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -44,11 +55,15 @@ private fun EngineSettings(client: HarnessClient, name: String) {
         try {
             val result = client.transcription(settings = if (!save) null else buildJsonObject {
                 put("url", url.trim()); put("model", model.trim())
+                put("tidy", tidy); put("tidyProvider", tidyProvider); put("tidyModel", if (!tidy && tidyModel.isBlank()) "gemma4-e4b" else tidyModel.trim())
                 put("responseFormat", if (json) "json" else "verbose_json"); put("autoOnly", auto)
             })
             result["engine"]?.jsonObject?.let {
                 url = it.getValue("url").jsonPrimitive.content
                 model = it.getValue("model").jsonPrimitive.content
+                tidy = it["tidy"] != JsonPrimitive(false)
+                tidyProvider = it["tidyProvider"]?.jsonPrimitive?.content.orEmpty()
+                tidyModel = it["tidyModel"]?.jsonPrimitive?.content ?: "gemma4-e4b"
                 json = it["responseFormat"] == JsonPrimitive("json")
                 auto = it["autoOnly"] == JsonPrimitive(true)
             }
@@ -87,7 +102,25 @@ private fun EngineSettings(client: HarnessClient, name: String) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Checkbox(auto, { auto = it }); Text("Automatic language only")
             }
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Checkbox(tidy, { tidy = it }); Text("Tidy dictation")
+            }
+            if (tidy) {
+                Combobox(options, if (tidyProvider.isEmpty()) "" else modelKey(tidyProvider, tidyModel), { key ->
+                    val entry = models.firstOrNull { modelKey(it) == key }
+                    if (key.isEmpty() || entry != null) {
+                        tidyProvider = entry?.provider.orEmpty()
+                        tidyModel = entry?.modelId ?: "gemma4-e4b"
+                    }
+                }, "Cleanup model", placeholder = "Choose a cleanup model…", searchPlaceholder = "Search models or providers…")
+                if (tidyProvider.isEmpty()) OutlinedTextField(tidyModel, { tidyModel = it }, label = { Text("Local cleanup model") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
         }
+        if (editing || tidyProvider.isNotEmpty()) Text(when {
+            !tidy -> "Dictation cleanup is off."
+            tidyProvider.isEmpty() -> "Text and audio stay on $name."
+            else -> "Text goes to ${providerName(providers, tidyProvider)} · $tidyModel. Audio stays on $name."
+        }, style = MaterialTheme.typography.bodySmall)
         Row {
             TextButton(onClick = { if (editing) scope.launch { checkEngine(true) } else editing = true }, enabled = !busy && connection.status == ConnectionStatus.Ready) {
                 Text(if (editing) "Save engine" else "Configure engine")

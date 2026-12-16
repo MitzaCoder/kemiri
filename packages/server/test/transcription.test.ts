@@ -1,3 +1,5 @@
+import { createModels } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -49,6 +51,7 @@ function take(body: BodyInit = recording(), language = "auto", type = "audio/wav
 test("device-authenticated discovery and transcription leave no recording on disk", async () => {
 	const received: FormData[] = [];
 	const { endpoint, model } = engine(async request => {
+		if (request.headers.get("content-type") === "application/json") return new Response(null, { status: 404 });
 		received.push(await request.formData());
 		return Response.json({ text: "Bună", language: "ro", ignored: "private" });
 	});
@@ -125,6 +128,7 @@ test("JSON-only local adapters advertise automatic detection and receive the loa
 	const path = await directory();
 	for (const model of ["turbo", "paraFloat"]) {
 		const { endpoint } = engine(async request => {
+			if (request.headers.get("content-type") === "application/json") return new Response(null, { status: 404 });
 			const form = await request.formData();
 			return form.get("model") === model && form.get("response_format") === "json" && !form.has("language")
 				? Response.json({ text: "test" }) : new Response(null, { status: 400 });
@@ -177,4 +181,71 @@ test("engine timeout, redacted failure and no redirect or retry", async () => {
 	for (let i = 0; i < 2; i++)
 		expect(await (await handleTranscription(take(), settings)).json()).toEqual({ error: { code: "engine_failed" } });
 	expect(calls).toBe(3);
+});
+
+test("speech settings default to same-origin local cleanup, preserve the original and allow opt-out", async () => {
+	const raw = " Trimite, trimite mesajul mâine.\n";
+	const edits: unknown[] = [];
+	const { endpoint, model } = engine(async req => {
+		if (new URL(req.url).pathname !== "/v1/chat/completions") return Response.json({ text: raw });
+		edits.push(await req.json());
+		return Response.json({ choices: [{ finish_reason: "stop", message: { content: "Trimite mesajul mâine." } }] });
+	});
+	const dir = await directory();
+	const service = await speechService(dir);
+	const save = (extra: object) => service(new Request("http://localhost/transcription/settings", {
+		method: "POST", body: JSON.stringify({ url: endpoint, model, ...extra }),
+	}));
+	expect((await save({ tidyModel: " " })).status).toBe(400);
+	expect(await (await save({})).json()).toMatchObject({ engine: { tidy: true, tidyModel: "gemma4-e4b" } });
+	expect(await (await service(take())).json()).toMatchObject({ text: "Trimite mesajul mâine.", original: raw });
+	await save({ tidyModel: "local" });
+	await service(take());
+	await save({ tidy: false });
+	const restarted = await speechService(dir);
+	expect(await (await restarted(take())).json()).toMatchObject({ text: raw });
+	expect(edits).toMatchObject([{ model: "gemma4-e4b" }, { model: "local" }]);
+	expect(edits).toHaveLength(2);
+});
+
+test("cleanup rejects answers, truncation, changed numbers or negatives, redirects and timeouts", async () => {
+	const text = "Please do not send 2 messages.";
+	let calls = 0;
+	const settings = { ...engine(async req => {
+		if (new URL(req.url).pathname !== "/v1/chat/completions") return Response.json({ text });
+		const content = ["OK!", "Please do send 2 messages.", text.replace("2", "4"), text + " Now."][calls++];
+		if (calls === 5) return Response.redirect(req.url);
+		if (calls === 6) await Bun.sleep(200);
+		return Response.json({ choices: [{ finish_reason: calls === 4 ? "length" : "stop", message: { content: content ?? text + "!" } }] });
+	}), tidy: true, tidyModel: "tiny" };
+	for (let i = 0; i < 6; i++) {
+		const result = await (await handleTranscription(take(), settings, i === 5 ? 100 : 1000)).json();
+		expect(result).toMatchObject({ text });
+		expect(result).not.toHaveProperty("original");
+	}
+	expect(calls).toBe(6);
+});
+
+test("only the selected account receives text, never audio or a fallback request", async () => {
+	const models = createModels();
+	const faux = fauxProvider();
+	models.setProvider(faux.provider);
+	const text = "Please, please check the forecast.";
+	const edit = "Please check the forecast.";
+	let prompt: unknown;
+	faux.setResponses([(context) => {
+		prompt = context.messages.filter(message => message.role !== "system");
+		return fauxAssistantMessage([fauxText(edit)]);
+	}]);
+	let calls = 0;
+	const { endpoint, model } = engine(() => { calls++; return Response.json({ text }); });
+	const service = await speechService(await directory(), models);
+	const save = (tidyModel: string) => service(new Request("http://localhost/transcription/settings", {
+		method: "POST", body: JSON.stringify({ url: endpoint, model, tidyProvider: faux.provider.id, tidyModel }),
+	}));
+	expect((await save("missing")).status).toBe(400);
+	expect((await save(faux.getModel().id)).status).toBe(200);
+	expect(await (await service(take())).json()).toMatchObject({ text: edit, original: text });
+	expect(prompt).toMatchObject([{ role: "user", content: JSON.stringify(text) }]);
+	expect(calls).toBe(1);
 });
