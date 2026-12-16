@@ -81,6 +81,7 @@ internal class Dictation(private val client: HarnessClient?, private val field: 
 
     fun begin(context: Context) {
         if (!available) return
+        language = "auto"
         original = field.text.toString()
         originalRevision = revision
         selection = field.selection
@@ -165,7 +166,7 @@ private fun rememberSpeechField(client: HarnessClient?, field: TextFieldState): 
                 val languages = capability.getValue("languages").jsonArray.map { it.jsonPrimitive.content }
                 if ("auto" in languages) {
                     if (state.language !in languages) state.language = "auto"
-                    state.languages = languages.filter { it in setOf("auto", "ro", "en") }
+                    state.languages = languages
                 }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -244,11 +245,11 @@ internal fun DictationBar(state: Dictation) {
             val labels = mapOf("auto" to "Auto", "ro" to "Romanian", "en" to "English")
             Box {
                 TextButton(onClick = { open = true }, contentPadding = PaddingValues(4.dp)) {
-                    Text("${labels[state.language]} ▾", style = style, color = colors.fg)
+                    Text("${labels[state.language] ?: state.language.uppercase()} ▾", style = style, color = colors.fg)
                 }
                 DropdownMenu(open, onDismissRequest = { open = false }) {
                     state.languages.forEach { code ->
-                        DropdownMenuItem(text = { Text(labels.getValue(code)) }, onClick = { state.language = code; open = false })
+                        DropdownMenuItem(text = { Text(labels[code] ?: code.uppercase()) }, onClick = { state.language = code; open = false })
                     }
                 }
             }

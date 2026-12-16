@@ -1219,7 +1219,7 @@ All speech routes use the selected backend's device access bearer even in option
 mode, exact browser origins and no-store responses. `GET /transcription` is the
 settings and capability read. Hide the microphone unless `available` is true.
 Disabled reasons: `not_configured`, `invalid_configuration`, `engine_offline`.
-Configured settings expose `engine: {url, model, responseFormat, autoOnly, tidy, tidyProvider, tidyModel, tidySecondsPer100Words}`, `format`, `maxBytes` (4 MiB),
+Configured settings expose `engine: {url, model, responseFormat, autoOnly, autoLanguages?, tidy, tidyProvider, tidyModel, tidySecondsPer100Words}`, `format`, `maxBytes` (4 MiB),
 `maxSeconds` (120), `languages` and `timeoutMs` (120000). A TCP listener check
 does not load or verify the model. After a failed upload the next discovery
 also reports `lastError` (not found, failed or timed out) until success,
@@ -1230,7 +1230,22 @@ Old servers may have no route.
 `audio/wav` (canonical RIFF, 44-byte header, PCM signed 16-bit little-endian,
 mono 16 kHz, no extra chunks). Clients normalize once before upload. The server
 counts bytes and checks sample length rather than trusting a duration claim.
-`auto` (default) omits the upstream language field. `ro` and `en` override it.
+Each new take starts on `auto`, which initially omits the upstream language
+field. Manual overrides (`ro` and `en` by default) apply through Retry for
+that take only. Optional `autoLanguages` sets two distinct lowercase engine
+language codes (two or three letters) for the picker and Auto comparison.
+Saving other settings preserves this pair.
+
+For verbose engines supporting overrides, compare a weak Auto transcript
+(token-weighted mean segment `avg_logprob` below −0.18) with one forced
+decode in the other language. Recognize codes and English language names.
+For a scored out-of-pair label, compare the first configured code (English
+by default). Keep the original unless the alternate has text and improves
+by more than 0.04. These are heuristic cutoffs, not language probabilities.
+Missing labels or scores, JSON and auto-only engines skip the comparison.
+Both decodes share the original cancellation and timeout. A failed comparison
+otherwise keeps the first result. Never retry a failed initial decode.
+
 Only the WAV file, configured model, `response_format` (`verbose_json` by default,
 or `json` via `responseFormat`) and optional
 language go to the engine. A disconnect or timeout aborts the upstream request.

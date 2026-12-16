@@ -184,7 +184,7 @@ and [HTTP server](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6/examples/s
    device preference covers every project. **Each project’s computer** restores
    the original behavior. There is no automatic failover.
 3. Once on the chosen computer’s row, select **Configure engine**, enter
-   `http://127.0.0.1:8080/inference`, model `tiny`, JSON, and leave **Automatic
+   `http://127.0.0.1:8080/inference`, model `tiny`, **Verbose JSON**, and leave **Automatic
    language only** off. Select **Save engine**. This changes the server for
    all devices immediately. No need to locate an install directory or restart.
    For a local OpenAI-compatible router use its loopback transcription URL,
@@ -195,6 +195,14 @@ and [HTTP server](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6/examples/s
    check the port. If a request fails, check the endpoint path and model in
    **Configure engine**. Reopen the project and tap **Dictate message**.
    The project backend receives the normal editable draft, not the recording.
+
+Each recording starts on **Auto**. During recording, select a language to
+force it for that take. With **Verbose JSON** and manual languages enabled,
+Kemiri can compare a weak result against the other language on the same
+computer. Plain JSON engines do not provide the scores needed for this.
+To replace English and Romanian, set e.g. `"autoLanguages":["de","fr"]`
+in the speech computer’s `transcription.json` and restart the backend.
+Use two distinct lowercase language codes supported by the engine.
 
 ### Tidy dictation
 

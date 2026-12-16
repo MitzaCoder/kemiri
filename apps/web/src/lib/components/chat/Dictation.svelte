@@ -77,6 +77,7 @@
 		if (!window.isSecureContext) return explain('Open Kemiri over HTTPS to use the microphone.');
 		if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder || !window.OfflineAudioContext)
 			return explain('This browser does not support voice recording.');
+		language = 'auto';
 		selection = snapshot();
 		limit = capability.maxSeconds;
 		const take = new AbortController();
@@ -154,7 +155,7 @@
 			{#if capability && capability.languages.length > 1}
 				<select aria-label="Spoken language" bind:value={language} class="max-w-24 bg-transparent py-2">
 					{#each capability.languages as code}
-						<option value={code}>{code === 'ro' ? 'Romanian' : code === 'en' ? 'English' : 'Auto'}</option>
+						<option value={code}>{code === 'ro' ? 'Romanian' : code === 'en' ? 'English' : code === 'auto' ? 'Auto' : code.toUpperCase()}</option>
 					{/each}
 				</select>
 			{/if}

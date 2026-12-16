@@ -263,3 +263,53 @@ test("only the selected account receives text, never audio or a fallback request
 	expect(prompt).toMatchObject([{ role: "user", content: JSON.stringify(text) }]);
 	expect(calls).toBe(1);
 });
+
+test("weak auto decodes compare the configured alternative and keep scores private", async () => {
+	const calls: (FormDataEntryValue | null)[] = [];
+	const { endpoint, model } = engine(async request => {
+		const code = (await request.formData()).get("language");
+		calls.push(code);
+		return Response.json(code === "fr"
+			? { text: "bonjour", language: "french", segments: [{ avg_logprob: -0.10 }] }
+			: { text: "wrong", language: "german", segments: [
+				{ avg_logprob: -0.01, tokens: [1] }, { avg_logprob: -0.25, tokens: [2, 3, 4, 5] },
+			] });
+	});
+	const path = await directory();
+	await writeFile(join(path, "transcription.json"), JSON.stringify({ url: endpoint, model, tidy: false, autoLanguages: ["de", "fr"] }));
+	const settings = await transcriptionSettings(path);
+	expect(await (await handleTranscription(take(), settings)).json()).toEqual({
+		requestId: "take-1", durationMs: 1000, elapsedMs: expect.any(Number), language: "french", text: "bonjour",
+	});
+	expect(calls).toEqual([null, "fr"]);
+	const discovery = await handleTranscription(new Request("http://localhost/transcription"), settings);
+	expect(await discovery.json()).toMatchObject({ languages: ["auto", "de", "fr"] });
+	expect((await handleTranscription(take(recording(), "ro"), settings)).status).toBe(400);
+});
+
+test("forced, confident, unscored and auto-only takes never trigger another decode", async () => {
+	let calls = 0;
+	let score: number | undefined = -0.1;
+	const settings = engine(() => {
+		calls++;
+		return Response.json({ text: "test", language: "ro", segments: [{ avg_logprob: score }] });
+	});
+	await handleTranscription(take(), settings);
+	score = undefined;
+	await handleTranscription(take(), settings);
+	score = -0.9;
+	await handleTranscription(take(recording(), "ro"), settings);
+	await handleTranscription(take(), { ...settings, autoOnly: true });
+	expect(calls).toBe(4);
+});
+
+test("a failed, empty or marginal alternative does not replace the first decode", async () => {
+	let alternative = new Response(null, { status: 500 });
+	const settings = engine(async request => (await request.formData()).has("language") ? alternative :
+		Response.json({ text: "original", language: "romanian", segments: [{ avg_logprob: -0.3 }] }));
+	for (const response of [alternative, Response.json({ text: "", segments: [{ avg_logprob: -0.1 }] }),
+		Response.json({ text: "tie", segments: [{ avg_logprob: -0.29 }] })]) {
+		alternative = response;
+		expect(await (await handleTranscription(take(), settings)).json()).toMatchObject({ text: "original" });
+	}
+});
