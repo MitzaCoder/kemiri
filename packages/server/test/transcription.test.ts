@@ -88,6 +88,23 @@ test("device-authenticated discovery and transcription leave no recording on dis
 	expect(received).toHaveLength(3);
 });
 
+test("JSON-only local adapters advertise automatic detection and receive the loaded model name", async () => {
+	const path = await directory();
+	for (const model of ["turbo", "paraFloat"]) {
+		const { endpoint } = engine(async request => {
+			const form = await request.formData();
+			return form.get("model") === model && form.get("response_format") === "json" && !form.has("language")
+				? Response.json({ text: "test" }) : new Response(null, { status: 400 });
+		});
+		await writeFile(join(path, "transcription.json"), JSON.stringify({ url: endpoint, model, responseFormat: "json", autoOnly: true }));
+		const settings = await transcriptionSettings(path);
+		const discovery = await handleTranscription(new Request("http://localhost/transcription"), settings);
+		expect(await discovery.json()).toMatchObject({ available: true, languages: ["auto"], engine: { model } });
+		expect((await handleTranscription(take(recording(), "ro"), settings)).status).toBe(400);
+		expect(await (await handleTranscription(take(), settings)).json()).toMatchObject({ text: "test", language: null });
+	}
+});
+
 test("unconfigured, remote and offline destinations disable discovery", async () => {
 	const path = await directory();
 	const discover = async () => (await handleTranscription(new Request("http://localhost/transcription"), await transcriptionSettings(path))).json();

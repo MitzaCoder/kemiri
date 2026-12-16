@@ -8,18 +8,19 @@ const bytesPerSecond = format.sampleRate * 2;
 const maxBytes = 4 * 1024 * 1024;
 const maxSeconds = 120;
 
-type Engine = { endpoint: URL; model: string };
+type Engine = { endpoint: URL; model: string; responseFormat?: "json" | "verbose_json"; autoOnly?: boolean };
 type Settings = Engine | "not_configured" | "invalid_configuration";
 
 export async function transcriptionSettings(configDir: string): Promise<Settings> {
 	try {
-		const { url, model } = JSON.parse(await readFile(join(configDir, "transcription.json"), "utf8"));
+		const { url, model, responseFormat = "verbose_json", autoOnly = false } = JSON.parse(await readFile(join(configDir, "transcription.json"), "utf8"));
 		const endpoint = new URL(url);
 		// No DNS, credentials, query secrets, remote adapters or client-selected destinations.
 		if (endpoint.protocol !== "http:" || endpoint.hostname !== "127.0.0.1" || endpoint.username ||
-			endpoint.password || endpoint.search || endpoint.hash || typeof model !== "string" || !model.trim())
+			endpoint.password || endpoint.search || endpoint.hash || typeof model !== "string" || !model.trim() ||
+			!["json", "verbose_json"].includes(responseFormat) || typeof autoOnly !== "boolean")
 			return "invalid_configuration";
-		return { endpoint, model: model.trim() };
+		return { endpoint, model: model.trim(), responseFormat, autoOnly };
 	} catch (error) {
 		return (error as NodeJS.ErrnoException).code === "ENOENT" ? "not_configured" : "invalid_configuration";
 	}
@@ -73,7 +74,7 @@ async function transcribe(engine: Engine, wav: Buffer<ArrayBuffer>, language: st
 	const form = new FormData();
 	form.set("file", new Blob([wav], { type: format.contentType }), "recording.wav");
 	form.set("model", engine.model);
-	form.set("response_format", "verbose_json");
+	form.set("response_format", engine.responseFormat ?? "verbose_json");
 	if (language !== "auto") form.set("language", language);
 	const multipart = new Response(form);
 	const contentType = multipart.headers.get("content-type")!;
@@ -109,20 +110,21 @@ async function transcribe(engine: Engine, wav: Buffer<ArrayBuffer>, language: st
 
 export async function handleTranscription(request: Request, settings: Settings, timeoutMs = 120_000): Promise<Response> {
 	const started = performance.now();
+	const languages = typeof settings !== "string" && settings.autoOnly ? ["auto"] : ["auto", "ro", "en"];
 	const failure = (status: number, code: string) => Response.json({ error: { code } }, { status });
 	if (request.method === "GET") {
 		if (typeof settings === "string") return Response.json({ available: false, reason: settings });
 		const available = await listening(settings.endpoint);
 		return Response.json({ available, ...(!available && { reason: "engine_offline" }),
 			engine: { url: settings.endpoint.href, model: settings.model }, format, maxBytes, maxSeconds,
-			languages: ["auto", "ro", "en"], timeoutMs });
+			languages, timeoutMs });
 	}
 	if (request.method !== "POST") return failure(405, "method_not_allowed");
 	if (typeof settings === "string") return failure(503, settings);
 	const params = new URL(request.url).searchParams;
 	const requestId = params.get("requestId");
 	const language = params.get("language") ?? "auto";
-	if (!requestId || !/^[a-zA-Z0-9_-]{1,128}$/.test(requestId) || !["auto", "ro", "en"].includes(language))
+	if (!requestId || !/^[a-zA-Z0-9_-]{1,128}$/.test(requestId) || !languages.includes(language))
 		return failure(400, "bad_request");
 	try {
 		const { wav, durationMs } = await readRecording(request);

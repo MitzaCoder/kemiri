@@ -1176,6 +1176,27 @@ configured not to retain audio or forward it off-host. Only plain HTTP on
 retries or CPU fallback. A CPU server can use the same setting. Kemiri cannot
 verify the processing or retention policy inside an operator-provided engine.
 
+**Starting a local engine.** The backend operator, not Kemiri, provisions the
+model and runtime on the same host and runs the speech server separately
+(in the foreground or under a service supervisor). For the reference FastAPI
+evaluation adapter, with its environment and weights already staged, run
+`bash start.sh turbo` for Whisper large-v3 turbo on GPU (preferred), or
+`bash start.sh paraFloat` for Parakeet TDT v3 on CPU (FP32, not INT8).
+These aliases and the launcher belong to the external adapter, not this repo.
+Run only one. Check `GET http://127.0.0.1:18736/health` reports the selected
+alias, then configure the backend as follows and restart it:
+
+```json
+{"url":"http://127.0.0.1:18736/v1/audio/transcriptions","model":"turbo","responseFormat":"json","autoOnly":true}
+```
+
+For CPU replace `turbo` with `paraFloat`. Switching is manual, never a retry.
+The evaluation adapter accepts only JSON output, returns text without a
+language label, and ignores overrides. `autoOnly` advertises only `auto` and
+rejects overrides rather than silently ignoring them. For production, check
+that the adapter handles temporary multipart uploads privately (FastAPI can
+spool larger uploads to disk; use memory-backed temporary storage).
+
 Both routes use the selected backend's device access bearer even in optional/off
 mode, exact browser origins and no-store responses. `GET /transcription` is the
 settings and capability read. Hide the microphone unless `available` is true.
@@ -1189,7 +1210,8 @@ does not load or verify the model. Old servers may have no route.
 mono 16 kHz, no extra chunks). Clients normalize once before upload. The server
 counts bytes and checks sample length rather than trusting a duration claim.
 `auto` (default) omits the upstream language field. `ro` and `en` override it.
-Only the WAV file, configured model, `response_format=verbose_json` and optional
+Only the WAV file, configured model, `response_format` (`verbose_json` by default,
+or `json` via `responseFormat`) and optional
 language go to the engine. A disconnect or timeout aborts the upstream request.
 Request-scoped memory only: no temp files, attachment records or transcript writes.
 
