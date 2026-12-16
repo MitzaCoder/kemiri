@@ -8,6 +8,10 @@ import io.github.mitzacoder.kemiri.features.apps.appCountLabel
 import io.github.mitzacoder.kemiri.features.coordinators.*
 
 import io.github.mitzacoder.kemiri.features.changes.supportsTaskReview
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -102,11 +106,11 @@ fun modelLabel(model: ModelRef?, models: List<ModelInfo>): String {
 }
 
 /**
- * Coordinator chats show the project over the name. The name opens the roster, and its amber count is for other
+ * Coordinator chats show the project under the name on phones. The name opens the roster, and its amber count is for other
  * coordinators only. Background jobs and worker transcripts still show their own title and have a Back button.
  */
 @Composable
-fun ProjectHeaderTitle(context: ProjectScreenContext, width: Dp) {
+fun ProjectHeaderTitle(context: ProjectScreenContext, width: Dp, openProjects: (() -> Unit)? = null) {
     val backend = context.backend
     val route = context.route
     val client = backend.client
@@ -163,7 +167,35 @@ fun ProjectHeaderTitle(context: ProjectScreenContext, width: Dp) {
             IconButton(onClick = { context.goBack?.invoke() ?: context.navigate(if (route.workerId != null) route.copy(workerId = null) else route.copy(threadId = null, workerId = null)) },
                 modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = back }) { LucideGlyph(Lucide.ArrowLeft, size = 18.dp) }
         }
-        Column(Modifier.weight(1f, fill = false).then(if (canSwitch) Modifier.heightIn(min = 48.dp)
+        else if (openProjects != null) IconButton(onClick = openProjects) {
+            LucideGlyph(Lucide.Menu, size = 20.dp, contentDescription = "Open projects")
+        }
+        if (openProjects != null && coordinator != null) {
+            val showProject = LocalDensity.current.fontScale <= 1.5f
+            Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Switch conversation") { switcher = true }
+                .semantics(mergeDescendants = true) {
+                    if (otherAttention > 0) stateDescription = "$otherAttention other coordinators need attention"
+                }.padding(vertical = 5.dp, horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                CoordinatorMark(coordinator)
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val rise = with(LocalDensity.current) { 5.dp.roundToPx() }
+                        AnimatedContent(title, Modifier.weight(1f, fill = false), transitionSpec = {
+                            (slideInVertically(tween(220)) { rise } + fadeIn(tween(220))) togetherWith fadeOut(tween(150))
+                        }) { name -> Text(name, style = MaterialTheme.typography.titleMedium, fontSize = 15.sp,
+                            lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        LucideGlyph(Lucide.ChevronDown, size = 14.dp)
+                        if (!showProject) questionBadgeText(otherAttention)?.let { HeaderBadge(it, attention = true) }
+                    }
+                    if (showProject) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(project?.name ?: "Project", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelSmall,
+                            lineHeight = 14.sp, color = Jarvis.colors.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        questionBadgeText(otherAttention)?.let { HeaderBadge(it, attention = true) }
+                    }
+                }
+            }
+        } else Column(Modifier.weight(1f, fill = false).then(if (canSwitch) Modifier.heightIn(min = 48.dp)
             .clickable(role = Role.Button, onClickLabel = "Switch conversation") { switcher = true }
             .semantics(mergeDescendants = true) {
                 if (coordinator == null) stateDescription = "${background.needsYou} needs you, ${background.working} working"
@@ -325,7 +357,8 @@ fun RowScope.ProjectHeaderActions(context: ProjectScreenContext, panel: Destinat
         }
         Box(Modifier.padding(horizontal = 4.dp)) { ConnectionBadge(connection.status, connection.attempt) }
     } else actions.filter { it.primary }.forEach { HeaderButton(it, showLabel = false) }
-    if (activeApps > 0) {
+    val foldedApps = activeApps > 0 && width < 400.dp && tone == ConnectionTone.Ok
+    if (activeApps > 0 && width >= 400.dp) {
         val colors = Jarvis.colors
         IconButton(onClick = { showApps = true }, modifier = Modifier.semantics { contentDescription = "Open running apps · $appsDetail" }) {
             BadgedBox(badge = {
@@ -337,11 +370,16 @@ fun RowScope.ProjectHeaderActions(context: ProjectScreenContext, panel: Destinat
     }
     var menu by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { menu = true }, modifier = Modifier.semantics { contentDescription = "More actions" + if (tone != ConnectionTone.Ok) ", ${connection.status.name.lowercase()}" else "" }) {
+        IconButton(onClick = { menu = true }, modifier = Modifier.semantics { contentDescription = "More actions" + if (tone != ConnectionTone.Ok) ", ${connection.status.name.lowercase()}" else if (foldedApps) ", $appsDetail" else "" }) {
             Box {
                 LucideGlyph(Lucide.MoreHorizontal, size = 20.dp)
                 if (tone != ConnectionTone.Ok) Box(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp).size(7.dp).background(toneColor(tone), CircleShape))
             }
+        }
+        if (foldedApps) Badge(Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 3.dp),
+            containerColor = Jarvis.colors.success, contentColor = Jarvis.colors.surface) {
+            Text(questionBadgeText(activeApps.toLong()).orEmpty(), fontSize = with(LocalDensity.current) { 10.dp.toSp() },
+                lineHeight = with(LocalDensity.current) { 12.dp.toSp() })
         }
         DropdownMenu(menu, { menu = false }) {
             if (!worker && connection.supports("chat-chapters") && context.chapterSheet != null) {

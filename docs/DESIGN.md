@@ -3760,20 +3760,28 @@ where full reports remain available. Other entries keep the panel scoped to the
 originating coordinator. The sheet keeps its existing maximum width on wider
 screens. Older backends still use the Main chat and background jobs switcher.
 
-**Android slim chat header (T500 / D145).** The project bar is 56 dp at the
-standard text size and grows with system text. On coordinator chats it shows
-the project above the avatar and name. The name opens Coordinators, the only
-switcher. Its amber badge counts other active coordinators with attention, not
-the number of items or the open coordinator. The Tasks tab keeps the open
-coordinator's attention count. Peer coordinator chats use system Back with no
-arrow in the bar. Background jobs and worker transcripts retain their arrow.
+**Android phone project bar (T687).** Below 600 dp, Chat, Tasks and Answers
+share the 48 dp title row. Each icon has a 48 dp target, a long-press name
+and selected tab semantics. Tasks counts the open coordinator's attention.
+The project line under the name carries other coordinators' attention and
+drops above 150% text size. The full project is in Coordinators. The row
+grows with the text. Under 400 dp the live app count moves to More, where
+a connection warning takes precedence. Jobs and worker transcripts replace
+Projects with Back, keeping the drawer gesture. Tablets retain the 56 dp
+header and separate labelled tabs.
 
-The tabs stay below the bar. There is no coordinator chip row or area row on
+Dragging toward older messages hides the phone bar. Reversing, reaching
+the latest reply or tapping the top 48 dp reveals it. The status inset stays
+in place and Your messages moves with the transcript. Accessibility services,
+pending attention and connection problems keep the bar visible. Compose
+animations follow the system animator scale.
+
+There is no coordinator chip row or area row on
 phones or tablets. New, Manage and Edit area live in the Coordinators sheet.
 The full area is also in conversation Info. The roster's facts line shows any
 workers on non-project models. More holds Changes for the current checkout and
 Running apps on an apps-capable backend, even when none run. A green shortcut
-shares that apps sheet only while an app is live or waiting for Allow. Wide
+shares that apps sheet from 400 dp while an app is live or waiting for Allow. Wide
 screens keep their labelled actions as space permits.
 
 **Android compact composer and disk strip (T501 / D145).** Chat uses the task

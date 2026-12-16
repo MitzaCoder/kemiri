@@ -72,6 +72,7 @@ val HarnessTypography = Typography(
     bodyMedium = Text.sm,
     bodySmall = Text.xs,
     labelLarge = Text.sm.copy(fontWeight = FontWeight(500)),
+    labelSmall = Text.xs.copy(fontSize = 11.sp, lineHeight = 16.sp),
     labelMedium = Text.xs.copy(fontWeight = FontWeight(500)),
     titleMedium = Text.base.copy(fontWeight = FontWeight(600)),
 )

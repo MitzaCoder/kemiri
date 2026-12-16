@@ -241,7 +241,7 @@ private fun HarnessNavigation(
         listOf(AnswersProjectTab.Chat, AnswersProjectTab.Tasks)
     } else answerTabs
     val phoneTasksTab = phoneWidth && current is Destination.Panel && current.tab == PanelTab.Board && AnswersProjectTab.Tasks in projectTabs
-    val coordinatorThreads = if (phoneTasksTab && context != null) projectThreads(context, connection?.supports("threads") == true)?.value?.threads.orEmpty() else emptyList()
+    val coordinatorThreads = if (phoneWidth && context != null && (phoneTasksTab || current is Destination.Chat)) projectThreads(context, connection?.supports("threads") == true)?.value?.threads.orEmpty() else emptyList()
     val headerContext = if (phoneTasksTab && context != null) context.copy(navigate = { next ->
         when {
             next is Destination.Chat && next.backendKey == context.route.backendKey && next.projectId == context.route.projectId &&
@@ -367,44 +367,63 @@ private fun HarnessNavigation(
             SideEffect { panelExpandable = sideBySide && !boardWide }
             // The header's row follows the chat column, which narrows while a panel sits beside it.
             val chatWidth = if (sideBySide && !panelWide) maxWidth - 401.dp else maxWidth
+            val phoneBar = phoneWidth && headerContext != null && (phoneTasksTab || current is Destination.Chat ||
+                (answersRoute != null && answerId == null))
+            val otherAttention = chat?.let { coordinatorForChat(it, coordinatorThreads) }?.let {
+                io.github.mitzacoder.kemiri.features.coordinators.otherCoordinatorsNeedingAttention(coordinatorThreads, it.id)
+            } ?: 0L
+            val readingBar = rememberReadingBar(current, phoneBar && current is Destination.Chat &&
+                connection?.status == ConnectionStatus.Ready && taskAttention == 0L && otherAttention == 0L)
             if (!phoneTask || context == null) Row(Modifier.fillMaxSize()) {
                 Scaffold(
                     modifier = Modifier.weight(1f),
                     topBar = { Column {
                         val projectHeader = current is Destination.Chat || current is Destination.Panel || current is Destination.Task ||
                             (answersRoute != null && answerId == null)
-                        // The terminal screen draws its own header: Sessions, the connection and the tabs belong to it.
-                        if (terminal == null && !htmlArtifactViewport && current !is Destination.ArtifactStudio && !codeView) TopAppBar(
-                            expandedHeight = (if (projectHeader && context != null) 56.dp else 64.dp) *
-                                (if (context != null) LocalDensity.current.fontScale.coerceAtLeast(1f) else 1f),
-                            title = {
-                                if (answerId != null) Text("Answers")
-                                else if (current.isSettings()) Text("Settings")
-                                else if (headerContext != null) ProjectHeaderTitle(headerContext, chatWidth)
-                                else Text(when (current) {
-                                    Destination.Usage, is Destination.ComputerUsage -> "Usage"
-                                    Destination.ArtifactLibrary -> "Artifacts"
-                                    else -> "Kemiri"
-                                })
-                            },
-                            navigationIcon = {
-                                if (answerId != null) JarvisIconButton(Lucide.ArrowLeft, "Back to Answers", onClick = openAnswerList)
-                                else if (!wide) JarvisIconButton(Lucide.Menu, "Open projects", onClick = { scope.launch { drawer.open() } })
-                            },
-                            actions = {
-                                if (resolvedBack() != null && !projectHeader && answerId == null) JarvisIconButton(Lucide.ArrowLeft, "Back", onClick = { resolvedBack()?.invoke() })
-                                if (current.isSettings()) JarvisIconButton(Lucide.X, "Close settings", onClick = settingsNavigator.close)
-                                if (headerContext != null && projectHeader) ProjectHeaderActions(headerContext, panel, chatWidth, ::pop,
-                                    tasksInTabs = AnswersProjectTab.Tasks in projectTabs && (current !is Destination.Panel || phoneTasksTab), questions = taskAttention)
-                            },
-                        )
-                        if (projectTabs.isNotEmpty() && (phoneTasksTab || current is Destination.Chat || (answersRoute != null && answerId == null))) {
-                            val selectedTab = when {
+                        if (phoneBar) PhoneProjectBar(readingBar) {
+                            Box(Modifier.weight(1f)) {
+                                ProjectHeaderTitle(headerContext, chatWidth, openProjects = { scope.launch { drawer.open() } })
+                            }
+                            if (projectTabs.isNotEmpty()) PhoneProjectTabs(projectTabs, when {
                                 phoneTasksTab -> AnswersProjectTab.Tasks
                                 answersRoute != null -> AnswersProjectTab.Answers
                                 else -> AnswersProjectTab.Chat
+                            }, unreadAnswers, taskAttention, selectProjectTab)
+                            ProjectHeaderActions(headerContext, panel, chatWidth, ::pop, AnswersProjectTab.Tasks in projectTabs, taskAttention)
+                        } else {
+                            // The terminal screen draws its own header: Sessions, the connection and the tabs belong to it.
+                            if (terminal == null && !htmlArtifactViewport && current !is Destination.ArtifactStudio && !codeView) TopAppBar(
+                                expandedHeight = (if (projectHeader && context != null) 56.dp else 64.dp) *
+                                    (if (context != null) LocalDensity.current.fontScale.coerceAtLeast(1f) else 1f),
+                                title = {
+                                    if (answerId != null) Text("Answers")
+                                    else if (current.isSettings()) Text("Settings")
+                                    else if (headerContext != null) ProjectHeaderTitle(headerContext, chatWidth)
+                                    else Text(when (current) {
+                                        Destination.Usage, is Destination.ComputerUsage -> "Usage"
+                                        Destination.ArtifactLibrary -> "Artifacts"
+                                        else -> "Kemiri"
+                                    })
+                                },
+                                navigationIcon = {
+                                    if (answerId != null) JarvisIconButton(Lucide.ArrowLeft, "Back to Answers", onClick = openAnswerList)
+                                    else if (!wide) JarvisIconButton(Lucide.Menu, "Open projects", onClick = { scope.launch { drawer.open() } })
+                                },
+                                actions = {
+                                    if (resolvedBack() != null && !projectHeader && answerId == null) JarvisIconButton(Lucide.ArrowLeft, "Back", onClick = { resolvedBack()?.invoke() })
+                                    if (current.isSettings()) JarvisIconButton(Lucide.X, "Close settings", onClick = settingsNavigator.close)
+                                    if (headerContext != null && projectHeader) ProjectHeaderActions(headerContext, panel, chatWidth, ::pop,
+                                        tasksInTabs = AnswersProjectTab.Tasks in projectTabs && (current !is Destination.Panel || phoneTasksTab), questions = taskAttention)
+                                },
+                            )
+                            if (projectTabs.isNotEmpty() && (phoneTasksTab || current is Destination.Chat || (answersRoute != null && answerId == null))) {
+                                val selectedTab = when {
+                                    phoneTasksTab -> AnswersProjectTab.Tasks
+                                    answersRoute != null -> AnswersProjectTab.Answers
+                                    else -> AnswersProjectTab.Chat
+                                }
+                                AnswersProjectTabRow(projectTabs, selectedTab, unreadAnswers, taskAttention, selectProjectTab)
                             }
-                            AnswersProjectTabRow(projectTabs, selectedTab, unreadAnswers, taskAttention, selectProjectTab)
                         }
                     } },
                 ) { padding ->
@@ -425,7 +444,7 @@ private fun HarnessNavigation(
                             is Destination.ArtifactStudio -> if (context != null) ArtifactStudioScreen(context, current.artifactId, ::pop, modifier, onDiscuss = { discuss(context.route, it) }) else MissingBackend(modifier)
                             is Destination.Settings -> GeneralSettingsScreen(repository, current.page, settingsNavigator, requireNotNull(settingsScopes), navigate, connectPayload, onConnectHandled, modifier)
                             is Destination.ProjectSettings -> if (context != null) ProjectSettingsScreen(context, current.section, current.scheduleId, settingsNavigator, requireNotNull(settingsScopes), modifier, current.unavailableSection, current.advancedGroup) else MissingProjectSettings(settingsNavigator, requireNotNull(settingsScopes), modifier)
-                            is Destination.Chat, is Destination.Panel, is Destination.Task -> if (context != null) ChatScreen(visibleContext!!, modifier) else MissingBackend(modifier)
+                            is Destination.Chat, is Destination.Panel, is Destination.Task -> if (context != null) ChatScreen(visibleContext!!, modifier.revealBarOnTap(readingBar), readingBar) else MissingBackend(modifier)
                             is Destination.Answers -> if (context == null) MissingBackend(modifier)
                                 else if (AnswersProjectTab.Answers !in projectTabs) Box(modifier) { CircularProgressIndicator() }
                                 else if (current.answerId == null) AnswersTab(context, { navigate(current.copy(answerId = it)) }, modifier)

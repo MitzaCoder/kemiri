@@ -134,7 +134,8 @@ private fun CoordinatorSwitcher(context: ProjectScreenContext, threads: List<Thr
     }
     ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Jarvis.colors.surface) {
         Column(Modifier.fillMaxWidth()) {
-            Text("Coordinators", Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            Text("Coordinators" + (projects.find { it.id == context.route.projectId }?.let { " · ${it.name}" } ?: ""),
+                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), state = listState,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 roster.forEach { coordinator ->

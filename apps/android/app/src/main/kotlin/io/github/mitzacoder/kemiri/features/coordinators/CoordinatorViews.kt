@@ -24,7 +24,7 @@ internal val coordinatorColors = linkedMapOf("Slate" to "#7e8ca4", "Violet" to "
 internal fun coordinatorColor(thread: ThreadSummary?) = Color(0xff000000 or (thread?.color?.takeIf { it in coordinatorColors.values } ?: "#7e8ca4").drop(1).toLong(16))
 
 @Composable internal fun CoordinatorMark(thread: ThreadSummary?, title: String = thread?.title ?: "General", compact: Boolean = false) {
-    val tone = coordinatorColor(thread)
+    val tone = androidx.compose.animation.animateColorAsState(coordinatorColor(thread), androidx.compose.animation.core.tween(220)).value
     val label = title.trim().let { if (it.isEmpty()) "?" else String(Character.toChars(it.codePointAt(0))).uppercase() }
     if (compact) {
         Surface(shape = RoundedCornerShape(5.5.dp), color = tone.copy(alpha = .22f), contentColor = tone.mix(Jarvis.colors.fg, 62f)) {
@@ -36,7 +36,9 @@ internal fun coordinatorColor(thread: ThreadSummary?) = Color(0xff000000 or (thr
     }
     Surface(shape = CircleShape, color = tone.copy(alpha = .19f), contentColor = Jarvis.colors.fg, border = BorderStroke(1.dp, tone.copy(alpha = .65f))) {
         Box(Modifier.size(24.dp).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
-            Text(label, style = MaterialTheme.typography.labelMedium)
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            Text(label, style = MaterialTheme.typography.labelMedium, fontSize = with(density) { 12.dp.toSp() },
+                lineHeight = with(density) { 14.dp.toSp() })
         }
     }
 }

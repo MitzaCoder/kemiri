@@ -48,6 +48,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.input.TextFieldValue
 import io.github.mitzacoder.kemiri.features.tasks.*
 import io.github.mitzacoder.kemiri.ui.components.AgentMotion
+import io.github.mitzacoder.kemiri.navigation.ReadingBar
 import io.github.mitzacoder.kemiri.navigation.ChatHighlight
 import io.github.mitzacoder.kemiri.features.answers.answersByReply
 import androidx.compose.ui.Modifier
@@ -72,11 +73,11 @@ import kotlinx.serialization.json.*
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier) = ChatConversation(context, modifier)
+internal fun ChatScreen(context: ProjectScreenContext, modifier: Modifier = Modifier, bar: ReadingBar? = null) = ChatConversation(context, modifier, bar = bar)
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier, code: CodeChatContent? = null) {
+internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier, code: CodeChatContent? = null, bar: ReadingBar? = null) {
     val codeResume = io.github.mitzacoder.kemiri.features.changes.LocalCodeResume.current
     var sheetHeight by remember(context.target,codeResume) { mutableStateOf(codeResume?.state?.dockHeight?.let { runCatching { CodeChatHeight.valueOf(it) }.getOrNull() } ?: CodeChatHeight.Peek) }
     LaunchedEffect(codeResume,sheetHeight) { if(code != null) codeResume?.update { it.copy(dockHeight=sheetHeight.name) } }
@@ -370,9 +371,19 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         val lastIndex = rows.lastIndex + (if (earlierRow) 1 else 0) + (if (showWorkingRow) 1 else 0)
         scroll.latestAnchorIndex(firstPageLoaded, lastIndex)?.let { list.scrollToEnd(it) }
     }
-    val transcriptScroll = remember(watch, list, scroll) {
+    LaunchedEffect(list, bar) {
+        if (bar == null) return@LaunchedEffect
+        snapshotFlow { list.canScrollBackward to list.canScrollForward }.collect { (above, below) ->
+            bar.scrolled = above
+            if (!below) bar.hidden = false
+        }
+    }
+    val transcriptScroll = remember(watch, list, scroll, bar) {
         object : NestedScrollConnection {
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (bar?.enabled == true && source == NestedScrollSource.UserInput && consumed.y != 0f) {
+                    bar.hidden = consumed.y > 0 && list.canScrollForward
+                }
                 if (list.layoutInfo.visibleItemsInfo.isNotEmpty() && scroll.onScroll(
                         source == NestedScrollSource.UserInput, consumed.y + available.y, consumed.y,
                         list.firstVisibleItemIndex, list.canScrollForward, watch.state.value, highlighting,
