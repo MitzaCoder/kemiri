@@ -4198,9 +4198,17 @@ is where they talk.
 - **Talking about a task.** A message can name a task (`submit.taskId`, shown as a chip; the input starts with
   `[task T12] `), from the chat's composer or from the reply box on the task page. Both go to main, which forwards to
   a background thread when that thread owns the task.
-- **Quoting.** Text selected in the chat or a task can be quoted into the next message: it goes in as Markdown
-  blockquotes before the typed text, so the coordinator reads exactly what was quoted, and the chat shows them as a
-  small quote at the top of the user's bubble.
+- **Quoting.** Selecting chat or task text on web offers a borderless Quote row outside the scroll area,
+  with a preview instead of a button over the selection. Android uses the native long-press menu's Quote action.
+  Each selection adds a scrollable composer row with an editable excerpt, optional comment and × to remove both.
+  The typed message stays separate. Backspace in an empty message never drops a commented quote.
+  A pair travels as one `DraftContent.quotes` string through sync, recovery and retry. A plain quote is unchanged.
+  For a comment (or a quote starting with U+001E), both clients store U+001E, the decimal UTF-16 length of the
+  excerpt, a colon, then the excerpt and comment. Both share the existing per-quote and total draft limits.
+  On send, plain quotes remain leading Markdown blockquotes. If any comment is present, each blockquote has a
+  `Quote N:` heading and any matching `Comment N:` follows, with every comment line prefixed `| ` so pasted
+  headers cannot start another pair. `Message:` introduces the optional typed body. Task and discussion headers
+  still wrap the whole message. Both clients render the pairs without labels above the message in the sent bubble.
 - **The chat stays short.** Worker reports, check-ins, thread results and board changes show as one line each with a
   link to their task. Main and background coordinators put anything the user will need again on the task first.
   Manual actions go in Your steps: one numbered, verb-led step per action, with exact values and commands in

@@ -54,38 +54,63 @@ function blockquote(quote: string): string {
 		.join("\n");
 }
 
-/** The text a message sends: each quote as its own blockquote, then what was typed, separated by blank lines. */
+// Keep each draft entry atomic across sync, recovery and retry. Both clients count UTF-16 units.
+const PREFIX = "\u001e";
+export function storeQuote(quote: string, comment: string): string {
+	return comment || quote.startsWith(PREFIX) ? `${PREFIX}${quote.length}:${quote}${comment}` : quote;
+}
+
+export function readQuote(value: string): { quote: string; comment: string } {
+	const prefix = /^\u001e(\d+):/.exec(value);
+	if (prefix) {
+		const end = prefix[0].length + Number(prefix[1]);
+		if (end <= value.length) return { quote: value.slice(prefix[0].length, end), comment: value.slice(end) };
+	}
+	return { quote: value, comment: "" };
+}
+
+/** Prefix every comment line so even pasted quotes or message headers stay inside their comment. */
 export function messageWithQuotes(quotes: readonly string[], text: string): string {
-	const blocks = quotes.filter((quote) => quote.trim().length > 0).map(blockquote);
-	const typed = text.trim();
-	if (typed.length > 0) blocks.push(typed);
+	const pairs = quotes.map(readQuote).filter(({ quote }) => quote.trim());
+	const annotated = pairs.some(({ comment }) => comment.trim());
+	const blocks = pairs.map(({ quote, comment }, index) => {
+		if (!annotated) return blockquote(quote);
+		const note = comment.trim().split("\n").map(line => `| ${line}`).join("\n");
+		return `Quote ${index + 1}:\n${blockquote(quote)}` + (comment.trim() ? `\nComment ${index + 1}:\n${note}` : "");
+	});
+	if (text.trim()) blocks.push((annotated ? "Message:\n" : "") + text.trim());
 	return blocks.join("\n\n");
 }
 
-/**
- * A message cut into the blockquotes it starts with and the text after them. Consecutive `>` lines are one quote and
- * a blank line starts the next; one level of `>` comes off, so a quoted quote keeps its own. A message that does not
- * start with `>` has no quotes.
- */
+/** Only consume a complete numbered envelope. Ordinary leading Markdown quotes still work. */
 export function splitQuotes(message: string): { quotes: string[]; text: string } {
 	const lines = message.split("\n");
+	const numbered = lines[0] === "Quote 1:";
+	const original = { quotes: [] as string[], text: message };
 	const quotes: string[] = [];
-	let current: string[] | undefined;
-	let index = 0;
-	for (; index < lines.length; index++) {
-		const line = lines[index] as string;
-		const quoted = /^ {0,3}>/.exec(line);
-		if (quoted !== null) {
-			current ??= [];
-			current.push(line.slice(quoted[0].length).replace(/^ /, ""));
-		} else if (line.trim().length === 0 && quotes.length + (current === undefined ? 0 : 1) > 0) {
-			if (current !== undefined) quotes.push(current.join("\n"));
-			current = undefined;
-		} else break;
+	let i = 0;
+	while (i < lines.length) {
+		const n = quotes.length + 1;
+		if (numbered && lines[i] !== `Quote ${n}:`) break;
+		if (numbered) i++;
+		const body: string[] = [];
+		while (/^ {0,3}>/.test(lines[i] ?? "")) body.push(lines[i++]!.replace(/^ {0,3}> ?/, ""));
+		if (!body.length) {
+			if (numbered) return original;
+			break;
+		}
+		const note: string[] = [];
+		if (numbered && lines[i] === `Comment ${n}:`) {
+			i++;
+			while (lines[i]?.startsWith("| ")) note.push(lines[i++]!.slice(2));
+			if (!note.length) return original;
+		}
+		quotes.push(storeQuote(body.join("\n"), note.join("\n")));
+		while (lines[i]?.trim() === "") i++;
 	}
-	if (current !== undefined) quotes.push(current.join("\n"));
-	if (quotes.length === 0) return { quotes: [], text: message };
-	return { quotes, text: lines.slice(index).join("\n").trim() };
+	if (!quotes.length) return original;
+	if (numbered && i < lines.length && lines[i++] !== "Message:") return original;
+	return { quotes, text: lines.slice(i).join("\n").trim() };
 }
 
 /** A quote's first line with text, its whitespace collapsed: what a chip shows of it. */

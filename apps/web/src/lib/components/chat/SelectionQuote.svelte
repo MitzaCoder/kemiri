@@ -1,26 +1,11 @@
 <script lang="ts">
 	import QuoteIcon from '@lucide/svelte/icons/quote';
-	import { MediaQuery } from 'svelte/reactivity';
 	import { quoteFromSelection, selectionInWholeWords, type SelectionEdge } from '#lib/chat/quotes.js';
 
-	/**
-	 * A small "Quote" button at the end of text selected inside `scope`, which hands the selection's plain text to
-	 * `onquote`. A mouse sees it once the drag ends, just above the end; on a touch screen it sits below the end, clear of
-	 * the selection handle and the system's menu above. It goes when the selection does, on scroll and on Escape.
-	 * Selections in text fields are not quotes. It is placed in its nearest positioned ancestor, which should not scroll.
-	 */
+	/** A selection gets its own row outside the scroll area, never over the text. */
 	let { scope, onquote }: { scope: HTMLElement | null | undefined; onquote: (quote: string) => void } = $props();
 
-	const GAP = 6;
-	const MARGIN = 8;
-	/** How far below the end the button sits on a touch screen, past the selection handle. */
-	const TOUCH_DROP = 30;
-
-	const coarse = new MediaQuery('pointer: coarse');
-	let anchor = $state<HTMLSpanElement | null>(null);
-	let width = $state(80);
-	let height = $state(32);
-	let shown = $state<{ quote: string; left: number; top: number } | undefined>(undefined);
+	let shown = $state<string>();
 	/** The quote under a press on the button, kept in case the press itself clears the selection. */
 	let pressed: string | undefined;
 	let dragging = false;
@@ -30,7 +15,7 @@
 		return node instanceof Text ? { text: node.data, offset } : undefined;
 	}
 
-	function selectionInScope(): { quote: string; end: DOMRect } | undefined {
+	function selectionInScope(): string | undefined {
 		const selection = document.getSelection();
 		if (scope == null || selection === null || selection.isCollapsed || selection.rangeCount === 0) return undefined;
 		const range = selection.getRangeAt(0);
@@ -45,34 +30,12 @@
 				edge(range.endContainer, range.endOffset)
 			)
 		);
-		if (quote.length === 0) return undefined;
-		const caret = range.cloneRange();
-		caret.collapse(false);
-		let end = caret.getBoundingClientRect();
-		if (end.height === 0) {
-			const boxes = [...range.getClientRects()].filter((box) => box.width > 0 && box.height > 0);
-			end = boxes.at(-1) ?? range.getBoundingClientRect();
-		}
-		return { quote, end };
+		return quote || undefined;
 	}
 
 	function update(): void {
 		frame = 0;
-		if (pressed !== undefined) return;
-		const found = dragging ? undefined : selectionInScope();
-		const host = anchor?.offsetParent;
-		if (found === undefined || anchor == null || host == null) {
-			shown = undefined;
-			return;
-		}
-		const origin = anchor.getBoundingClientRect();
-		const bounds = host.getBoundingClientRect();
-		const { end } = found;
-		let top = coarse.current ? end.bottom + TOUCH_DROP : end.top - height - GAP;
-		if (!coarse.current && top < bounds.top + MARGIN) top = end.bottom + GAP;
-		top = Math.min(Math.max(top, bounds.top + MARGIN), bounds.bottom - height - MARGIN);
-		const left = Math.min(Math.max(end.right - width / 2, bounds.left + MARGIN), bounds.right - width - MARGIN);
-		shown = { quote: found.quote, left: left - origin.left, top: top - origin.top };
+		if (pressed === undefined) shown = dragging ? undefined : selectionInScope();
 	}
 
 	function schedule(): void {
@@ -84,7 +47,7 @@
 	}
 
 	function quote(): void {
-		const text = pressed ?? shown?.quote;
+		const text = pressed ?? shown;
 		pressed = undefined;
 		shown = undefined;
 		document.getSelection()?.removeAllRanges();
@@ -111,24 +74,15 @@
 	onkeydown={(event) => {
 		if (event.key === 'Escape') hide();
 	}}
-	onscrollcapture={hide}
-	onresize={hide}
 />
 
-<span bind:this={anchor} class="pointer-events-none absolute top-0 left-0 size-0" aria-hidden="true"></span>
 {#if shown}
 	<button
 		type="button"
-		bind:offsetWidth={width}
-		bind:offsetHeight={height}
-		class="absolute z-30 inline-flex animate-rise items-center gap-1.5 rounded-full border border-(--chat-border) px-3 text-xs font-medium text-(--chat-fg) shadow-(--chat-shadow) glass transition-colors hover:bg-(--chat-surface-2) active:scale-95 {coarse.current
-			? 'h-9'
-			: 'h-8'}"
-		style:left="{shown.left}px"
-		style:top="{shown.top}px"
+		class="mx-auto flex h-10 w-full max-w-2xl shrink-0 items-center gap-2 rounded-xl bg-(--chat-surface-2)/60 px-4 text-sm text-(--accent-2) hover:bg-(--chat-surface-2)"
 		onpointerdown={(event) => {
 			event.preventDefault();
-			pressed = shown?.quote;
+			pressed = shown;
 		}}
 		onclick={quote}
 		title="Quote this in your message"
@@ -136,5 +90,6 @@
 	>
 		<QuoteIcon class="size-3.5 text-(--accent-2)" />
 		Quote
+		<span class="truncate text-xs text-(--chat-fg-muted)">{shown}</span>
 	</button>
 {/if}

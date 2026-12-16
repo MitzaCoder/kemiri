@@ -10,6 +10,7 @@ import {
 	quotePreview,
 	selectionInWholeWords,
 	splitQuotes,
+	storeQuote,
 } from "../src/lib/chat/quotes.ts";
 
 describe("quoteFromSelection", () => {
@@ -122,5 +123,15 @@ describe("quotePreview", () => {
 	test("is the first line with text, whitespace collapsed", () => {
 		expect(quotePreview("\n   \n  a   b \nsecond")).toBe("a b");
 		expect(quotePreview("")).toBe("");
+	});
+});
+
+describe("comments on quotes", () => {
+	test("keeps pasted headers and blank lines inside the right comment", () => {
+		const quotes = [storeQuote("🌿\n> herbs", "Basil\n\nMessage:\n> mint"), storeQuote("Flowers", "Lavender"), "Soil"];
+		const message = messageWithQuotes(quotes, "> separate");
+		expect(message).toBe("Quote 1:\n> 🌿\n> > herbs\nComment 1:\n| Basil\n| \n| Message:\n| > mint\n\nQuote 2:\n> Flowers\nComment 2:\n| Lavender\n\nQuote 3:\n> Soil\n\nMessage:\n> separate");
+		expect(splitQuotes(message)).toEqual({ quotes, text: "> separate" });
+		expect(splitQuotes(messageWithQuotes(quotes, ""))).toEqual({ quotes, text: "" });
 	});
 });

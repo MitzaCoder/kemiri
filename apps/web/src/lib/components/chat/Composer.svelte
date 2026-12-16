@@ -20,7 +20,7 @@
 	import { DraftSync, draftOrigin } from '#lib/drafts-sync.js';
 	import type { DraftChannel } from '#lib/draft-channel.js';
 	import { codeChipsForMessage, draftCodeAnchors, openFileChipKey, restoredMessageCodeAnchors } from '#lib/code/code-chips.js';
- import { messageWithQuotes } from '#lib/chat/quotes.js';
+ import { readQuote, storeQuote, messageWithQuotes } from '#lib/chat/quotes.js';
 	import { imageDrop } from '#lib/chat/image-drop.js';
 	import { MessageImages } from '#lib/chat/message-images.svelte.js';
 	import type { HeldImage } from '#lib/chat/images.js';
@@ -28,7 +28,7 @@
 	import FileChips from './FileChips.svelte';
 	import { INPUT_FILE_MAX_BYTES, INPUT_MAX_FILES, isInputImageMimeType, type ChatFile } from '@kemiri/protocol';
 	import ImageStrip from './ImageStrip.svelte';
-	import QuoteChip from './QuoteChip.svelte';
+	import QuoteEditor from './QuoteEditor.svelte';
 	import TaskChip from './TaskChip.svelte';
 	import TaskPicker from './TaskPicker.svelte';
 	import WorkerPicker from './WorkerPicker.svelte';
@@ -41,7 +41,7 @@
 	 * Enter sends, Shift+Enter starts a new line; on touch devices Enter starts a
 	 * new line and the button sends. With `tasks`, a message can be about one board task: `#` in the text or the task
 	 * button picks it, it shows as a chip that can be removed, and it goes with the message. Quotes taken from the
-	 * transcript (`addQuote`) wait as chips above the text and go in front of it as Markdown blockquotes. Images are
+	 * transcript (`addQuote`) have editable rows with their own comments above the text. Images are
 	 * pasted (an image on the clipboard), dropped on the box or picked with the attach button: they wait as removable
 	 * thumbnails above the text, belong to the draft (as references, so they follow it to another device) and go with
 	 * the message; a message of only images is fine.
@@ -311,8 +311,8 @@
 	$effect(() => {
 		if (textarea != null && untrack(() => text) !== '') autosize();
 	});
-	/** The quote whose chip was tapped, shown in full under the chips. */
-	let openQuote = $state<number | undefined>(undefined);
+	/** New selections focus their own comment, leaving the main message alone. */
+	let quoteList = $state<HTMLDivElement>();
 	let trigger = $state<{ start: number; query: string } | undefined>(undefined);
 	let dismissedAt = $state<number | undefined>(undefined);
 	let listOpen = $state(false);
@@ -322,7 +322,7 @@
 	const attached = $derived(taskId === undefined || tasks === undefined ? undefined : (tasks.find((task) => task.id === taskId) ?? { id: taskId, title: '', status: 'todo' as const }));
 	const pickerOpen = $derived(!discussion && tasks !== undefined && (listOpen || trigger !== undefined));
 	const choices = $derived(tasks === undefined ? [] : pickerChoices(tasks, trigger?.query ?? ''));
-	const canSend = $derived(!sending && !disabled && (codeChipsEnabled || codeAnchors.length === 0) && uploading === 0 && files.length + images.count <= INPUT_MAX_FILES && images.ready && (messageBody.trim().length > 0 || quotes.length > 0 || images.count > 0 || files.length > 0));
+	const canSend = $derived(quotes.every(q => readQuote(q).quote.trim()) && !sending && !disabled && (codeChipsEnabled || codeAnchors.length === 0) && uploading === 0 && files.length + images.count <= INPUT_MAX_FILES && images.ready && (messageBody.trim().length > 0 || quotes.length > 0 || images.count > 0 || files.length > 0));
 	/** The coordinator's model, when it is known not to read images: the pictures would reach it as a placeholder. */
 	const blindModel = $derived.by(() => {
 		if (!showModelPicker || model === null || images.count === 0) return false;
@@ -368,16 +368,14 @@
 		});
 	}
 
-	/** Quote text in the message being written, and go back to writing it. */
+	/** Quote text in the message being written. */
 	export function addQuote(quote: string): void {
-		quotes = [...quotes, quote];
-		openQuote = undefined;
-		requestAnimationFrame(() => textarea?.focus());
+		quotes = [...quotes, storeQuote(quote, '')];
+		requestAnimationFrame(() => quoteList?.querySelectorAll<HTMLTextAreaElement>('[data-quote-comment]')[quotes.length - 1]?.focus());
 	}
 
 	function removeQuote(index: number): void {
 		quotes = quotes.filter((_, at) => at !== index);
-		openQuote = undefined;
 		textarea?.focus();
 	}
 
@@ -448,7 +446,6 @@
 		quotes = [];
 		codeAnchors = [];
 		images.clear();
-		openQuote = undefined;
 		closePicker();
 		requestAnimationFrame(autosize);
 		// The cleared composer goes to the backend at once, not after the debounce.
@@ -506,7 +503,7 @@
 			taskId = undefined;
 			return;
 		}
-		if (event.key === 'Backspace' && text === '' && quotes.length > 0) {
+		if (event.key === 'Backspace' && text === '' && quotes.length > 0 && !readQuote(quotes[quotes.length - 1]!).comment) {
 			event.preventDefault();
 			removeQuote(quotes.length - 1);
 			return;
@@ -562,21 +559,17 @@
    <div class="mx-4 max-h-32 overflow-auto whitespace-pre-wrap break-all text-xs text-(--chat-fg-muted)">{JSON.stringify(chip.source)}{chip.quotedText !== undefined ? '\n'+chip.quotedText : '\nReference only — no text'}</div>
   {/if}
  {/if}
- {#if quotes.length > 0}
-		<div class="flex min-w-0 flex-col gap-1.5 px-4 {attached ? 'pt-1.5' : 'pt-3'}" data-quotes>
-			<div class="flex min-w-0 flex-wrap items-center gap-1.5">
-				{#each quotes as quote, index (index)}
-					<QuoteChip
-						{quote}
-						open={openQuote === index}
-						ontoggle={() => (openQuote = openQuote === index ? undefined : index)}
-						onremove={() => removeQuote(index)}
-					/>
-				{/each}
-			</div>
-			{#if openQuote !== undefined && quotes[openQuote] !== undefined}
-				<blockquote class="quote max-h-32 overflow-y-auto py-0.5 pl-3 text-xs leading-relaxed whitespace-pre-wrap text-(--chat-fg-muted)">{quotes[openQuote]}</blockquote>
-			{/if}
+	{#if quotes.length > 0}
+		<div bind:this={quoteList} class="flex max-h-[28dvh] min-w-0 flex-col gap-2 overflow-y-auto px-4 pt-3" data-quotes>
+			{#each quotes as quote, index (index)}
+				<QuoteEditor
+					{quote} {index}
+					onfocus={() => focused = true}
+					onblur={() => { focused = false; sync?.flush(); }}
+					onchange={value => quotes[index] = value}
+					onremove={() => removeQuote(index)}
+				/>
+			{/each}
 		</div>
 	{/if}
 	{#if files.length > 0}
@@ -772,11 +765,6 @@
 		background: var(--chat-grad);
 		background-size: 150% 150%;
 		box-shadow: 0 4px 14px -4px color-mix(in oklab, var(--accent-3) 60%, transparent);
-	}
-	.quote {
-		border-left: 2px solid transparent;
-		border-image: var(--chat-grad) 1;
-		overflow-wrap: anywhere;
 	}
 	.composer:focus-within {
 		border-color: color-mix(in oklab, var(--accent-2) 45%, var(--chat-border));

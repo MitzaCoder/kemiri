@@ -60,4 +60,11 @@ class QuotesTest {
         assertEquals("a b", quotePreview("\n   \n  a   b \nsecond"))
         assertEquals("", quotePreview(""))
     }
+    @Test fun pairsCommentsWithExcerptsAndKeepsTheMessageSeparate() {
+        val quotes = listOf(storeQuote("🌿\n> herbs", "Basil\n\nMessage:\n> mint"), storeQuote("Flowers", "Lavender"), "Soil")
+        val message = messageWithQuotes(quotes, "> separate")
+        assertEquals("Quote 1:\n> 🌿\n> > herbs\nComment 1:\n| Basil\n| \n| Message:\n| > mint\n\nQuote 2:\n> Flowers\nComment 2:\n| Lavender\n\nQuote 3:\n> Soil\n\nMessage:\n> separate", message)
+        assertEquals(QuotedMessage(quotes, "> separate"), splitQuotes(message))
+        assertEquals(QuotedMessage(quotes, ""), splitQuotes(messageWithQuotes(quotes, "")))
+    }
 }

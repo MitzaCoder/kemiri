@@ -459,10 +459,6 @@
 
 	<VerticalOverlayScrollbar {scroller} />
 
-	{#if onquote}
-		<SelectionQuote scope={scroller} {onquote} />
-	{/if}
-
 	{#if !stick && items.length > 0}
 		<button
 			type="button"
@@ -475,6 +471,10 @@
 		</button>
 	{/if}
 </div>
+
+{#if onquote}
+	<SelectionQuote scope={scroller} {onquote} />
+{/if}
 
 <style>
 	.fade-top::after {

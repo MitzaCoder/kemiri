@@ -142,7 +142,6 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     }
     var expandedCodeAnchor by remember { mutableStateOf<Int?>(null) }
 
-    var openQuote by remember(context.route) { mutableStateOf<Int?>(null) }
     var pickerListOpen by remember(context.route) { mutableStateOf(false) }
     var trigger by remember(context.route) { mutableStateOf<HashTrigger?>(null) }
     var dismissedAt by remember(context.route) { mutableStateOf<Int?>(null) }
@@ -273,7 +272,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         remember(board) { board.select { taskOptions(it.tasks) } }.collectAsStateWithLifecycle(emptyList()).value
     } else null
     LaunchedEffect(context.route) {
-        ComposerQuotes.collect(context.route) { quote -> quotes = quotes + quote; openQuote = null }
+        ComposerQuotes.collect(context.route) { quote -> quotes = quotes + storeQuote(quote, "") }
     }
     val busy = state.view?.docs?.get("pi.live").obj()?.get("run") != null
     val waitingForUser = agentWaitingForUser(questions,context.route.threadId,workers.find { it.id == context.route.workerId }?.taskId,context.route.workerId != null)
@@ -441,7 +440,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val transcriptScope = TranscriptScope(context, workers, artifacts, threads, titlesBefore, scheduleTitles, messages, project?.workerModels, savedReplies)
-        val latestQuote by rememberUpdatedState<(String) -> Unit>({ quote -> quotes = quotes + quote; openQuote = null })
+        val latestQuote by rememberUpdatedState<(String) -> Unit>({ quote -> quotes = quotes + storeQuote(quote, "") })
         val receiveQuote: (String) -> Unit = remember { { quote -> latestQuote(quote) } }
         val onQuote = receiveQuote.takeIf { context.route.workerId == null }
         // Only the transcript owns the overlay: banners and composer stay outside it.
@@ -628,7 +627,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 attachLabel = if (connection.supports("chat-files-v1")) "Attach files" else "Attach images",
                 onAttach = if (connection.supports("chat-files-v1")) ({ filePicker.launch(arrayOf("*/*")) }) else intake.pick,
                 sendLabel = if(submitting) "Sending" else if(pending != null) "Resend" else if(busy) "Steer" else "Send",
-                sendEnabled = (connection.supports("code-chips") || codeAnchors.isEmpty()) && (code?.taskId == null || attachedCodeTask || pendingSaved != null) && hasMessageContent && !submitting && !attaching && !chatDraft.imageLoading && retryMatches && ready && chatAllowed && unavailableModel == null,
+                sendEnabled = quotes.all { readQuote(it).quote.isNotBlank() } && (connection.supports("code-chips") || codeAnchors.isEmpty()) && (code?.taskId == null || attachedCodeTask || pendingSaved != null) && hasMessageContent && !submitting && !attaching && !chatDraft.imageLoading && retryMatches && ready && chatAllowed && unavailableModel == null,
                 showSend = showChatSend(busy, hasMessageContent, submitting || pending != null),
                 onStop = if (busy) ({ scope.launch {
                     try { context.backend.client.request(ConversationAbortRequest(projectId = context.route.projectId, threadId = context.route.threadId)) }
@@ -645,7 +644,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                     // Backspace on an empty message takes off the task, then the last quote.
                     if(event.type != KeyEventType.KeyDown || event.key != Key.Backspace || draft.isNotEmpty()) false
                     else if(taskId != null) { taskId = null; true }
-                    else if(quotes.isNotEmpty()) { quotes = quotes.dropLast(1); openQuote = null; true }
+                    else if(quotes.isNotEmpty() && readQuote(quotes.last()).comment.isEmpty()) { quotes = quotes.dropLast(1); true }
                     else false
                 },
                 beforeInput = {
@@ -677,11 +676,18 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                         }
                         expandedCodeAnchor?.let { codeAnchors.getOrNull(it) }?.let { OpenQuote(codeChipSourceLabel(it.source) + (it.quotedText?.let { quote -> "\n$quote" } ?: " · Reference only — no text")) }
                     }
-                    if(quotes.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            quotes.forEachIndexed { index,quote -> key(index,quote) { QuoteChip(quote,openQuote == index,onToggle = { openQuote = if(openQuote == index) null else index },onRemove = { quotes = quotes.filterIndexed { at,_ -> at != index }; openQuote = null }) } }
+                    if (quotes.isNotEmpty()) {
+                        val scroll = rememberScrollState()
+                        LaunchedEffect(quotes.size) { scroll.scrollTo(scroll.maxValue) }
+                        Column(Modifier.fillMaxWidth().heightIn(max = 160.dp).verticalScroll(scroll).padding(horizontal = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            quotes.forEachIndexed { index, value ->
+                                QuoteEditor(value, index,
+                                    onChange = { next -> quotes = quotes.toMutableList().apply { set(index, next) } },
+                                    onFocus = { focused -> chatDraft.focused = focused; if (!focused) chatDraft.sync?.flush() },
+                                    onRemove = { quotes = quotes.filterIndexed { at, _ -> at != index } })
+                            }
                         }
-                        openQuote?.let { quotes.getOrNull(it) }?.let { OpenQuote(it) }
                     }
                 },
                 afterInput = {
@@ -723,7 +729,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                             if(chatDraft.images === sentImages) chatDraft.clearImages()
                             if(taskId == sentTask) taskId = code?.taskId?.takeIf { it == sentTask }
                             if(codeAnchors == sentCodeAnchors) codeAnchors = emptyList()
-                            if(quotes == sentQuotes) { quotes = emptyList(); openQuote = null }
+                            if(quotes == sentQuotes) { quotes = emptyList() }
                             if(PendingAdmission.restore(pendingSaved)?.requestId == requestId) pendingSaved = null
                             chatDraft.sent()
                             follow = true

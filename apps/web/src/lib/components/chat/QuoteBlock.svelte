@@ -1,7 +1,9 @@
 <script lang="ts">
 	/** A quote at the top of a user message: a couple of lines behind the chat's gradient rule, with "Show more" when it is longer. */
+	import { readQuote } from '#lib/chat/quotes.js';
 	let { quote }: { quote: string } = $props();
 
+	const pair = $derived(readQuote(quote));
 	let element = $state<HTMLQuoteElement | undefined>(undefined);
 	let expanded = $state(false);
 	let clamped = $state(false);
@@ -21,7 +23,7 @@
 	<blockquote
 		bind:this={element}
 		class="quote min-w-0 pl-2.5 text-sm leading-relaxed whitespace-pre-wrap text-(--chat-fg-muted) {expanded ? '' : 'line-clamp-2'}"
-	>{quote}</blockquote>
+	>{pair.quote}</blockquote>
 	{#if clamped || expanded}
 		<button
 			type="button"
@@ -31,6 +33,9 @@
 		>
 			{expanded ? 'Show less' : 'Show more'}
 		</button>
+	{/if}
+	{#if pair.comment}
+		<p class="pl-2.5 text-sm whitespace-pre-wrap wrap-anywhere">{pair.comment}</p>
 	{/if}
 </div>
 
