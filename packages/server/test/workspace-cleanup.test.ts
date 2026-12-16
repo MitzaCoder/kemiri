@@ -329,6 +329,8 @@ test("review only removes a still-ignored generated folder, never unlanded work,
   expect((await cleanup.apply({ reviewId: beforeResume.reviewId, itemIds: [beforeResume.entries[0]!.id] })).refused).toHaveLength(1);
   expect(await exists(packages)).toBe(true);
   await setStatus("idle");
+  // Returning to idle triggers a sweep. Review skips the workspace while that sweep holds its lock.
+  await runtime.storage.sweep();
   const second = await review();
   expect(second.entries).toHaveLength(1);
   const applied = await cleanup.apply({ reviewId: second.reviewId, itemIds: [second.entries[0]!.id] });

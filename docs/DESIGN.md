@@ -7264,7 +7264,8 @@ for shared filesystem extents. A new measurement after removal invalidates the a
   logs removals and refusals, and reports what it kept. Neither a client path nor a cached size authorizes deletion.
 - Build folders require an open runtime so the review can check worker state without opening a project. The worker
   must be idle or done with a known done/dropped task. Both activity and closure must date back seven days. The
-  worker operation lock covers the live and pending input checks and the clean checkout proof. Only retained
+  worker operation lock covers the live and pending input checks and the clean checkout proof. Review skips busy
+  workspaces, including those still being checked by the automatic sweep when a worker returns to idle. Only retained
   workspaces where landing is unproven qualify, not dirty, conflicted, unknown or normally removable ones.
   Only `node_modules`, Gradle `build` and `.svelte-kit` next to corresponding tracked manifests qualify. Require
   generated markers, expected top-level contents and a tracked ignore rule unchanged across the on-disk and current
