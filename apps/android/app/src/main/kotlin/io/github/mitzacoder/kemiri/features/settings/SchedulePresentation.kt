@@ -86,6 +86,8 @@ fun untilPhrase(deltaMs: Long): String {
 }
 
 /** The note under the schedule list's title. */
+fun scheduleListTimezoneNote(timezone: String) = if (timezone.isEmpty()) "Rules follow the backend’s clock. Run times are local." else "Rules use $timezone. Run times are local."
+
 fun timezoneNote(timezone: String) = if (timezone.isEmpty()) "Times follow the backend's clock." else "Times are in the backend's timezone, $timezone."
 
 /** What a schedule says about when it runs (web `whenText`): the next run for a clock rule; for an event rule how GitHub is checked. */

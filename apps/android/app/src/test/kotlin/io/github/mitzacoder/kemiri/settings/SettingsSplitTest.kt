@@ -211,7 +211,10 @@ class SettingsSplitTest {
         assertEquals("Checks GitHub every 2 min · last checked 1 min ago", scheduleWhenText(schedule(rule, state = ScheduleEventState("2026-11-08T09:59:00Z", null)), "UTC", now))
         assertTrue(scheduleWhenText(schedule(rule, state = ScheduleEventState("2026-11-08T09:59:00Z", "gh failed")), "UTC", now).endsWith("last check failed 1 min ago: gh failed"))
         assertEquals("Paused", scheduleWhenText(schedule(ScheduleSpecDaily(time = "09:00")), "UTC", now))
-        assertTrue(scheduleWhenText(schedule(ScheduleSpecDaily(time = "09:00"), next = "2026-11-08T10:25:00Z"), "UTC", now).startsWith("Next in 25 min · "))
+        val next = "2026-11-08T10:25:00Z"
+        val daily = schedule(ScheduleSpecDaily(time = "05:25"), next = next)
+        assertEquals("Rules use America/New_York. Run times are local.", scheduleListTimezoneNote("America/New_York"))
+        assertEquals("Next in 25 min · ${backendTime(next, "Europe/Bucharest")}", scheduleWhenText(daily, "Europe/Bucharest", now))
     }
 
     @Test fun theLastRunIsOneLineAndASkipCarriesItsReason() {

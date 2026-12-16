@@ -68,6 +68,7 @@ private fun SchedulesContent(context: ProjectScreenContext, highlightId: String?
     var deleteError by remember { mutableStateOf<String?>(null) }
     var runningId by remember { mutableStateOf<String?>(null) }
     var revision by remember(client, projectId) { mutableIntStateOf(0) }
+    val localTimezone = java.time.ZoneId.systemDefault().id
     val now = rememberNow()
     suspend fun refresh() {
         val before = revision
@@ -101,10 +102,10 @@ private fun SchedulesContent(context: ProjectScreenContext, highlightId: String?
     val roster = rememberCoordinatorThreads(context, supportsOwners)
     var history by rememberSaveable { mutableStateOf(listOf<String>()) }
 
-    SettingsSectionPage("Scheduled tasks", "Work the harness starts on a clock${if (events) " or on an event" else ""}.", SettingsIcon.CalendarClock) {
+    SettingsSectionPage("Scheduled tasks", "Kemiri runs tasks automatically on a schedule${if (events) " or when an event occurs" else ""}.", SettingsIcon.CalendarClock) {
         error?.let { ToneBanner(BannerTone.Error) { Text(it, style = MaterialTheme.typography.bodySmall) } }
         SettingsGroup(
-            title = "Schedules", description = timezoneNote(timezone),
+            title = "Schedules", description = scheduleListTimezoneNote(timezone),
             actions = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SettingsAction("Refresh schedules", SettingsGlyphs.Refresh, enabled) { operation { } }
@@ -119,7 +120,7 @@ private fun SchedulesContent(context: ProjectScreenContext, highlightId: String?
                 !loaded -> GroupNote(if (connection.supports("schedules")) "Loading scheduled tasks…" else "This backend does not advertise schedules support.")
                 schedules.isEmpty() -> Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("No scheduled tasks yet", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    Text("A nightly test run, a weekly review of the open changes.", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
+                    Text("Choose New to schedule a task.", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
                 }
             }
             schedules.forEach { schedule -> key(schedule.id) {
@@ -145,8 +146,9 @@ private fun SchedulesContent(context: ProjectScreenContext, highlightId: String?
                                 if (schedule.createdBy == "coordinator") StatusChip("By the coordinator", ChipTone.Muted, dot = false)
                                 if (!schedule.enabled) StatusChip("Paused", ChipTone.Warn)
                             }
+                            Text(schedule.brief, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(describeSchedule(schedule.spec), style = MaterialTheme.typography.bodyMedium)
-                            Text(scheduleWhenText(schedule, timezone, now), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
+                            Text(scheduleWhenText(schedule, localTimezone, now), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
                             Text(scheduleLastRunText(schedule, now), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
                             schedule.taskId?.let { task -> TextButton(onClick = { context.openTask(task) }, contentPadding = PaddingValues(horizontal = 4.dp), modifier = Modifier.heightIn(min = 40.dp)) { Text("Board task $task", style = MaterialTheme.typography.labelMedium) } }
                         }
@@ -188,7 +190,7 @@ private fun SchedulesContent(context: ProjectScreenContext, highlightId: String?
                     }
                     if (open) Column(Modifier.fillMaxWidth().padding(top = 8.dp).background(Jarvis.colors.surface2.copy(alpha = .4f), androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (schedule.runs.isEmpty()) Text("No runs yet; the next one will appear here.", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
-                        schedule.runs.forEach { run -> RunLine(context, run, timezone, now) }
+                        schedule.runs.forEach { run -> RunLine(context, run, localTimezone, now) }
                     }
                 }
             } }

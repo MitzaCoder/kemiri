@@ -8,6 +8,7 @@
 	import { agentWaitingForUser } from '#lib/agent-activity.js';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import BellOffIcon from '@lucide/svelte/icons/bell-off';
+	import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
 	import PanelsTopLeftIcon from '@lucide/svelte/icons/panels-top-left';
 	import GitCompareArrowsIcon from '@lucide/svelte/icons/git-compare-arrows';
 	import ProjectMuteMenu from '#lib/components/alerts/ProjectMuteMenu.svelte';
@@ -1345,6 +1346,10 @@
 									<PanelsTopLeftIcon class="size-4" /> Running apps
 									{#if runningAppCounts.active}<span class="apps-count ml-auto" class:pending={runningAppCounts.pending > 0} title={appCountLabel(runningAppCounts)}>{questionBadgeText(runningAppCounts.active)}</span>{/if}
 								</Button>
+							{/if}
+							{#if project && backend.supports('schedules')}
+								{@render headerMenuRow({ id: 'schedules', kind: 'navigation', name: 'Scheduled tasks', icon: CalendarClockIcon,
+									href: projectSettingsHref(backend.id, project.id, 'schedules') })}
 							{/if}
 							{#if showProjectMuteMenu}
 								<ProjectMuteMenu backendId={backend.id} {projectId} mute={projectMute} onpick={() => headerMenuOpen = false} />

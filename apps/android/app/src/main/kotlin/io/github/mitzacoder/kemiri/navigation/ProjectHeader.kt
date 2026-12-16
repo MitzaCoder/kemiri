@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.*
 import io.github.mitzacoder.kemiri.features.settings.ConnectionBadge
+import io.github.mitzacoder.kemiri.features.settings.ProjectSection
 import io.github.mitzacoder.kemiri.features.status.ReleaseLine
 import io.github.mitzacoder.kemiri.features.status.SERVER_STATUS_FEATURE
 import io.github.mitzacoder.kemiri.features.status.StatusGlyphs
@@ -304,6 +305,9 @@ fun RowScope.ProjectHeaderActions(context: ProjectScreenContext, panel: Destinat
         }
         if (appsDetail != null) add(HeaderAction("apps", "Running apps · $appsDetail", "Running apps", Lucide.Layers,
             detail = appsDetail, overflowOnly = true) { showApps = true })
+        if (!worker && connection.supports("schedules")) add(HeaderAction(
+            "schedules", "Scheduled tasks", "Scheduled tasks", StatusGlyphs.CalendarClock, overflowOnly = true,
+        ) { context.navigate(Destination.ProjectSettings(route, ProjectSection.Schedules)) })
         if (mute != null && muted != null && !worker) add(HeaderAction("mute", if (muted) "Unmute notifications for this project" else "Mute notifications for this project",
             if (muted) "Unmute notifications" else "Mute notifications", if (muted) StatusGlyphs.BellOff else StatusGlyphs.Bell, pressed = muted) {
             scope.launch { mute.toggle(backend, route.projectId) }

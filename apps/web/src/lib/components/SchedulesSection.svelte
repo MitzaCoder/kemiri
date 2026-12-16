@@ -77,6 +77,7 @@
 		return () => { watching.stop(); threads = undefined; };
 	});
 	const list = $derived(schedules?.schedules ?? []);
+	const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 	const timezone = $derived(schedules?.timezone ?? '');
 	/**
 	 * The clock the relative times are read on. Redrawn when the list changes (a run lands, a save arrives), not on a
@@ -226,7 +227,7 @@
 
 <SettingsSection
 	title="Scheduled tasks"
-	description="Work the harness starts on a clock{backend.supports('schedule-events') ? ' or on an event' : ''}."
+	description="Kemiri runs tasks automatically on a schedule{backend.supports('schedule-events') ? ' or when an event occurs' : ''}."
 	icon="calendar-clock"
 >
 	{#if schedules?.error}<Banner tone="error">{schedules.error}</Banner>{/if}
@@ -246,7 +247,7 @@
 		{:else if list.length === 0}
 			<div class="flex flex-col gap-1 px-5 py-6 text-center">
 				<p class="text-sm font-medium">No scheduled tasks yet</p>
-				<p class="text-[0.8125rem] text-muted-foreground">A nightly test run, a weekly review of the open changes.</p>
+				<p class="text-[0.8125rem] text-muted-foreground">Choose New to schedule a task.</p>
 			</div>
 		{/if}
 		{#each list as schedule (schedule.id)}
@@ -277,8 +278,9 @@
 								<StatusChip tone="warn" class="h-5 text-[0.6875rem]">Paused</StatusChip>
 							{/if}
 						</span>
+						<span class="line-clamp-2 text-sm wrap-anywhere text-muted-foreground">{schedule.brief}</span>
 						<span class="text-sm">{describeSchedule(schedule.spec)}</span>
-						<span class="text-xs text-muted-foreground">{whenText(schedule, timezone, now)}</span>
+						<span class="text-xs text-muted-foreground">{whenText(schedule, localTimezone, now)}</span>
 						<span class="text-xs break-words text-muted-foreground" data-last-run>{lastRunText(schedule, now)}</span>
 						{#if schedule.taskId}
 							<a class="w-fit text-xs underline" href={taskLink(schedule.taskId)} data-schedule-task>Board task {schedule.taskId}</a>
@@ -337,7 +339,7 @@
 							<p class="text-xs text-muted-foreground">No runs yet; the next one will appear here.</p>
 						{/if}
 						{#each schedule.runs as run, index (`${run.at}-${index}`)}
-							<div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs" title={absoluteTime(run.at, timezone)}>
+							<div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs" title={absoluteTime(run.at, localTimezone)}>
 								<span class="tabular-nums text-muted-foreground">{relativeTime(run.at, now)}</span>
 								<span class="font-medium">{runTriggerLabel(run.trigger)}</span>
 								{#if runRefLabel(run)}

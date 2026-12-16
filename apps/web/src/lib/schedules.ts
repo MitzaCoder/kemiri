@@ -1,11 +1,10 @@
 import type { ThreadSummary } from "@kemiri/protocol";
 import { formatTime, formatDateTime, formatWallTime } from '#lib/time-format.ts';
 /**
- * How a scheduled task reads in the app: the schedule in plain words, when it next runs in the backend's timezone,
+ * How a scheduled task reads in the app: the schedule in plain words, when it next runs in the local timezone,
  * what its last run did, and what the editor accepts. Pure functions, so they are tested without a component.
  *
- * A schedule's times are in the backend's timezone, never the browser's: the harness fires them on the server, so the
- * app shows both a relative phrase and the absolute time with the timezone named.
+ * The rule stays on the backend clock. Next run and history show actual instants in the browser’s timezone.
  */
 import { latestScheduleRun } from "@kemiri/client";
 import { isEventSpec, normalizeGithubRepo } from "@kemiri/protocol";
@@ -112,7 +111,7 @@ export function untilPhrase(deltaMs: number): string {
 }
 
 /**
- * A time as the backend's clock reads it, with the timezone named: "Sat, 7 Nov 2026, 09:00 (Europe/Bucharest)". A
+ * A time in the requested zone, with the timezone named: "Sat, 7 Nov 2026, 09:00 (Europe/Bucharest)". A
  * timezone the browser does not know falls back to the browser's own time instead of throwing.
  */
 export function absoluteTime(at: string, timezone: string): string {
@@ -430,8 +429,8 @@ export function checkScheduleDraft(draft: ScheduleDraft): { input: ScheduleInput
 /** The line under the project settings card's title: which clock a schedule's times are read on. */
 export function timezoneNote(timezone: string): string {
 	return timezone.length === 0
-		? "Times follow the backend's clock."
-		: `Times are in the backend's timezone, ${timezone}.`;
+		? "Rules follow the backend’s clock. Run times are local."
+		: `Rules use ${timezone}. Run times are local.`;
 }
 
 /** A removed or archived coordinator keeps its ID on historical runs and disabled schedules. */

@@ -131,7 +131,7 @@ describe("untilPhrase", () => {
 });
 
 describe("nextRunText", () => {
-	test("gives the relative and the absolute time in the backend's timezone", () => {
+	test("gives the relative and the absolute time in the local timezone", () => {
 		expect(nextRunText("2026-11-06T10:00:00.000Z", TZ, NOW)).toBe(
 			"Next in 2 h · Fri, 6 Nov 2026, 12:00 (Europe/Bucharest)",
 		);
@@ -380,8 +380,8 @@ describe("small labels", () => {
 	});
 
 	test("the timezone note names the clock", () => {
-		expect(timezoneNote(TZ)).toBe("Times are in the backend's timezone, Europe/Bucharest.");
-		expect(timezoneNote("")).toBe("Times follow the backend's clock.");
+		expect(timezoneNote(TZ)).toBe("Rules use Europe/Bucharest. Run times are local.");
+		expect(timezoneNote("")).toBe("Rules follow the backend’s clock. Run times are local.");
 	});
 });
 

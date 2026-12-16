@@ -7241,7 +7241,7 @@ Status: protocol, app (`packages/client`, `apps/web`) and backend (`packages/ser
   project's worker models), its isolation (`shared` or its own jj workspace) and what the report does: `review` wakes
   the coordinator for a turn, `record` keeps it for the user's next message.
 - The rule is an interval (every N minutes, 5 to 10080), a daily time, chosen weekdays at a time, five-field cron, or
-  an event ("Event triggers", below). Every time is in the backend's timezone, never the browser's; the backend names
+  an event ("Event triggers", below). Rule times follow the backend's timezone; the backend names
   it in every list it sends.
 - Each schedule keeps its last 20 runs newest first: when, trigger (`schedule`, `catch-up`, `manual`), outcome
   (`started` with the worker, `skipped` or `failed` with the reason), and its `nextRunAt` (null while disabled).
@@ -7250,8 +7250,10 @@ Status: protocol, app (`packages/client`, `apps/web`) and backend (`packages/ser
   Protocol: the `schedules` feature, `schedules.list` (list + timezone), `schedules.save` (create without a
   `scheduleId`, replace with one), `schedules.delete`, `schedules.run`, and the `schedules.state` push carrying the
   project's whole list.
-- The app: Project settings has a "Scheduled tasks" card (hidden without the feature) listing each schedule's rule in
-  plain words, its next run relative and absolute in the backend's timezone, its last run's outcome, a pause switch,
+- Web and Android: **More → Scheduled tasks** below Running apps opens the same section as Project settings →
+  Scheduled tasks. Both entries require `schedules`. The list previews each brief or prompt and explains the rule
+  in the backend's timezone. Next run shows relative and local device time. History timestamps are local too.
+  Each row shows the last run's outcome, a pause switch,
   Run now, edit and delete behind a confirmation, and a collapsible run history linking each started run's worker.
   The editor is a dialog with the four repeat rules, model/thinking pickers, isolation, on-report choice and enabled.
   The task sheet's worker rows and the worker cards in the transcript badge a worker a schedule started with that schedule's title.
@@ -7406,8 +7408,7 @@ demo video". The mechanism does not review anything itself.
   has its own), and shows "Checks GitHub every 2 minutes" with the last check's time or error (`eventState`, new
   optional field of `Schedule`: `checkedAt`, `error`) instead of "next run". The editor's repeat choice gains the event
   rule and a repositories field.
-- **Not done.** Other events (CI failed, issue assigned); webhooks; Android (it ignores the new rule's fields and
-  lists an event schedule as a rule it does not know).
+- **Not done.** Other events (CI failed, issue assigned); webhooks.
 
 ## Archiving projects
 
@@ -9555,7 +9556,7 @@ Advanced, as do links to Conversation cache and Code delivery.
   (`SettingsSplitTest`, `NotificationsTest`).
 - Differences from the web: the sheet is a bottom sheet, not a popover, and there is no keyboard walk; Appearance has
   Device/Light/Dark as well, since Android lets the app override the device; the Schedules panel tab is gone (schedules
-  live only in project settings, as on the web) and a schedule tool card opens Scheduled tasks. AI accounts keeps
+  live in project settings with a direct shortcut from More, as on the web) and a schedule tool card opens Scheduled tasks. AI accounts keeps
   `FLAG_SECURE` in release builds and edits current subscription prices through the same requests as Usage → Value.
   Computers has one Scan or paste a link flow, with separate confirmation for address imports and device sign-in.
 
