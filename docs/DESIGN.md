@@ -259,7 +259,7 @@ are not rewritten.
 
 ## Conversation panel controls
 
-On web, the quiet Panel button carries the current scope's attention count.
+On web at 40 rem and above, the quiet Panel button carries the current scope's attention count.
 It leaves the chat bar while the panel is docked open. The panel's own 56 px
 bar holds its view tabs, their counts and its Close control; closing returns
 focus to Panel. Tasks, Answers and Jobs use muted text with a 2 px accent
@@ -273,7 +273,7 @@ measures its labels and badges: at expanded widths the reference tabs unfold
 after a divider; at smaller widths More becomes an icon, padding tightens, then
 Jobs and Answers fold in that order. More carries folded signals. ARIA tabs have
 roving focus with Left/Right/Home/End; the menu supports keyboard selection and
-Escape returns focus to More. The phone sheet uses the same row with 44 px targets.
+Escape returns focus to More. Secondary phone sheets use the same row with 44 px targets.
 Selecting Answers in the row preserves the docked width; direct answer links still expand.
 Worker transcripts retain their titled panel header.
 
@@ -3726,7 +3726,22 @@ updates rather than composition. Chat attachments decode Base64 off the UI threa
 Coil keeps image thumbnails in memory by backend, project and artifact version,
 never by expiring URL. Disk caching remains disabled for signed thumbnails.
 
-**One-bar web chat header (T478).** The 56 px bar is the only navigation row
+**Phone web chat header (T687).** Below 40 rem a single 48 px row (plus safe
+area) replaces Panel with Chat, Tasks and Answers. Icons have long-press
+labels and switch to words from 600 px. Tasks carries the attention count and
+Answers the unread dot. Both show the existing panel body below the row,
+keeping the transcript mounted but inert. More opens the remaining sections
+as sheets. The project sits under the coordinator name. Running apps folds
+into More below 400 px. Inbox stays by Projects unless below 336 px, when
+it moves into More to preserve 48 px targets. Job and worker pages put Back
+in place of Projects. Swiping from the left edge opens the drawer.
+
+Only wheel or touch scrolling toward older messages hides the bar. Scrolling
+back, reaching the end, tapping near the top or keyboard focus restores it.
+Pending attention and connection issues prevent hiding. The chapter controls
+stay in the transcript. Reduced motion skips the transition.
+
+**Wider web chat header (T478).** The 56 px bar is the only navigation row
 above a coordinator transcript. The title opens the roster (a bottom sheet
 on phones) with coordinator state, counts, area text, Edit on the open
 coordinator, and New. The same area appears in Info and as a title tooltip.

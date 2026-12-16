@@ -35,6 +35,7 @@
 	let {
 		open = $bindable(false),
 		shown = true,
+		inlinePhoneTab = false,
 		tab = $bindable<SidebarTab>('info'),
 		expanded = $bindable(false),
 		tabs,
@@ -54,6 +55,7 @@
 		open?: boolean;
 		/** A hidden warm conversation keeps its sidebar state but cannot show a portalled phone sheet. */
 		shown?: boolean;
+		inlinePhoneTab?: boolean;
 		tab?: SidebarTab;
 		expanded?: boolean;
 		/** The tabs this backend offers; the caller renders no sidebar when it is empty. */
@@ -279,6 +281,12 @@
 			{/if}
 			{@render panel(false)}
 		</aside>
+	{/if}
+{:else if inlinePhoneTab}
+	{#if shown && open}
+		<div role="tabpanel" aria-label={sidebarTabLabel(tab, labels)} class="absolute inset-x-0 bottom-0 z-10 flex min-h-0 flex-col overflow-hidden bg-(--chat-bg) pb-[env(safe-area-inset-bottom)]" style:top="var(--phone-bar-height)">
+			{#if tab === 'board'}{@render boardPanel?.(true)}{:else}{@render answersPanel?.()}{/if}
+		</div>
 	{/if}
 {:else if shown}
 	<Dialog.Root bind:open>

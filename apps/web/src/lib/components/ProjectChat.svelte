@@ -106,7 +106,10 @@
 		type ChatSession,
 		type ProjectContext
 	} from '#lib/harness.svelte.js';
-	import { DEFAULT_SIDEBAR_TAB, SIDEBAR_DOCKED_QUERY, visibleSidebarTabs, type SidebarTab } from '#lib/sidebar.js';
+	import AlertInboxButton from './alerts/AlertInboxButton.svelte';
+	import PhoneProjectTabs from './PhoneProjectTabs.svelte';
+	import { phoneNavigation } from '#lib/chat/phone-navigation.js';
+	import { sidebarTabLabel, DEFAULT_SIDEBAR_TAB, SIDEBAR_DOCKED_QUERY, visibleSidebarTabs, type SidebarTab } from '#lib/sidebar.js';
 	import { questionBadgeText, questionsWaitingLabel } from '#lib/board.js';
 	import type { ProjectBoard } from '#lib/board.svelte.js';
 	import { alerts } from '#lib/alerts.svelte.js';
@@ -712,6 +715,11 @@
 		return () => observer.disconnect();
 	});
 
+	const phoneHeader = new MediaQuery('(width < 40rem)');
+	let phoneBarHeight = $state(48);
+	const inlinePhoneTab = $derived(phoneHeader.current && !inCode && sidebarOpen && (sidebarTab === 'board' || sidebarTab === 'answers'));
+	const canHideBar = $derived(phoneHeader.current && shown && !inCode && !sidebarOpen && !connectionProblem &&
+		!waitingForUser && !questionsWaiting && !otherAttention && !headerMenuOpen && !rosterOpen);
 	const wideProjectsSidebar = new MediaQuery(PROJECTS_NAV_WIDE_QUERY);
 	// Projects and Inbox take 32px + 44px, with two gaps. The status chip reserves only what it uses.
 	const headerFixedWidth = $derived((wideProjectsSidebar.current ? 0 : 84) + (showBackToProject ? 36 : 0)
@@ -736,14 +744,14 @@
 			label: 'Terminal', icon: TerminalIcon, href: terminalHref(backend.id, { projectId: project.id })
 		});
 		// Keep the apps shortcut in More if drawer or connection chrome would squeeze out the title.
-		if (runningAppCounts.active && headerHasRoomForApps(headerWidth, headerFixedWidth)) actions.push({
+		if (runningAppCounts.active && (phoneHeader.current ? headerWidth >= 400 : headerHasRoomForApps(headerWidth, headerFixedWidth))) actions.push({
 			id: 'running-apps', kind: 'apps', name: `Running apps: ${appCountLabel(runningAppCounts)}`, icon: PanelsTopLeftIcon, placement: 'persistent'
 		});
 		if (project && (backend.supports('models') || backend.supports('credentials') || backend.supports('logins'))) actions.push({
 			id: 'settings', kind: 'navigation', name: 'Project settings', icon: SettingsIcon, placement: 'more',
 			href: projectSettingsHref(backend.id, project.id), onclick: () => (headerMenuOpen = false)
 		});
-		if (supportsSidebar && !(sidebarOpen && dockedSidebar.current)) actions.push({
+		if (!phoneHeader.current && supportsSidebar && !(sidebarOpen && dockedSidebar.current)) actions.push({
 			id: 'panel', kind: 'panel', name: sidebarToggleName, label: 'Panel', icon: PanelRightIcon,
 			badge: !sidebarOpen && taskAttentionBadge !== undefined, placement: 'persistent', onclick: toggleSidebar
 		});
@@ -751,7 +759,7 @@
 	});
 
 	/** Labels where they fit, icons where they do not, and More when even those are too wide. */
-	const headerRowLayout = $derived(headerLayout(headerWidth, headerActions, headerFixedWidth));
+	const headerRowLayout = $derived(phoneHeader.current ? 'menu' : headerLayout(headerWidth, headerActions, headerFixedWidth));
 	const shownHeaderActions = $derived(visibleHeaderActions(headerRowLayout, headerActions));
 	const chatToolActions = $derived(shownHeaderActions.inline.filter(action => action.kind !== 'panel'));
 	const panelAction = $derived(shownHeaderActions.inline.find(action => action.kind === 'panel'));
@@ -1252,7 +1260,7 @@
 	</button>
 {/snippet}
 <svelte:window bind:innerWidth={viewportWidth} onkeydowncapture={event => { if (chatShortcut(event)) dockKeys(event); }} onkeydown={event => { if (!chatShortcut(event)) dockKeys(event); coordinatorKeys(event); }}/>
-<div class="flex h-full w-full overflow-hidden" class:code-chat-layout={inCode} class:phone-sheet-full={inCode && phoneDock.current && sheetHeight === 'full'} style:--code-chat-width={`${chatDockWidth}px`} bind:this={chatRoot} bind:clientWidth={codeLayoutWidth} use:codeViewport>
+<div class="flex h-full w-full overflow-hidden" use:phoneNavigation={canHideBar} class:phone-chat={phoneHeader.current && !inCode} style:--phone-bar-height={`${phoneBarHeight}px`} class:code-chat-layout={inCode} class:phone-sheet-full={inCode && phoneDock.current && sheetHeight === 'full'} style:--code-chat-width={`${chatDockWidth}px`} bind:this={chatRoot} bind:clientWidth={codeLayoutWidth} use:codeViewport>
 	{#if inCode}
 		<div class="code-chat-code" bind:this={codeColumn} onfocusin={event => { if (event.target instanceof HTMLElement) codeFocus = event.target; }}>
 
@@ -1298,9 +1306,9 @@
    {#if readerPanel}<div class="dock-panel" class:hidden={dockTab !== 'chat' || !readerSelected}>{@render readerPanel.body()}</div>{:else if readerSelected && dockTab === 'chat'}<p class="p-3 text-sm">Reading pull request…</p>{/if}
 		{/if}
 		<div class={inCode ? "hidden" : "contents"}>
-			<header class="project-topbar relative z-10" aria-label="Project chat">
+			<header bind:clientHeight={phoneBarHeight} class="project-topbar relative z-10" aria-label="Project chat">
 				<div class="flex h-full min-w-0 flex-1 items-center gap-1" bind:this={headerRow}>
-					<ProjectsMenuButton />
+					<ProjectsMenuButton back={showBackToProject} />
 					{#if showBackToProject}
 						<Button
 							href={projectHref(backend.id, projectId)}
@@ -1319,13 +1327,21 @@
 					{:else}
 						<h1 class="min-w-0 flex-1 truncate px-1.5 text-[0.9375rem] font-semibold">{isThread ? thread?.title || threadId : project?.name ?? 'Project'}</h1>
 					{/if}
+					{#if phoneHeader.current && (sidebarTabs.includes('board') || sidebarTabs.includes('answers'))}
+						<PhoneProjectTabs tabs={sidebarTabs} selected={inlinePhoneTab ? sidebarTab : undefined}
+							count={taskAttentionBadge} attention={taskAttentionLabel} unread={answers?.unread}
+							pick={(tab, button) => {
+								sidebarToggle = button;
+								if (tab === 'chat') setSidebarOpen(false); else selectSidebar(tab);
+							}} />
+					{/if}
 					{#each chatToolActions as action (action.id)}
 						{@render headerButton(action)}
 					{/each}
-					{#if showProjectMuteMenu && projectMute.kind !== 'none'}
+					{#if !phoneHeader.current && showProjectMuteMenu && projectMute.kind !== 'none'}
 						<span class="shrink-0 text-(--chat-fg-muted)" role="img" aria-label={projectMute.status} title={projectMute.status}><BellOffIcon class="size-4" /></span>
 					{/if}
-					{#if connectionProblem}
+					{#if connectionProblem && !phoneHeader.current}
 						<div class="connection-problem flex shrink-0" role="status" bind:clientWidth={connectionBadgeWidth}>
 							<ConnectionBadge {backend} />
 						</div>
@@ -1333,15 +1349,25 @@
 					<Popover.Root bind:open={headerMenuOpen}>
 						<Popover.Trigger bind:ref={moreTrigger}
 							class="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-(--chat-fg-muted) transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:bg-muted aria-expanded:text-foreground"
-							aria-label="More actions" title="More actions">
+							aria-label={phoneHeader.current && connectionProblem ? 'More actions, connection problem' : phoneHeader.current && headerWidth < 400 && runningAppCounts.active ? `More actions, ${appCountLabel(runningAppCounts)}` : 'More actions'} title="More actions">
+							{#if phoneHeader.current && connectionProblem}<span class="offline-dot"></span>
+							{:else if phoneHeader.current && headerWidth < 400 && runningAppCounts.active}<span class="apps-count">{questionBadgeText(runningAppCounts.active)}</span>{/if}
 							<EllipsisIcon class="size-4" />
 						</Popover.Trigger>
-						<Popover.Content side="bottom" align="end" class="w-64 gap-1 p-1" onCloseAutoFocus={event => { if (appsDialogOpen) event.preventDefault(); }}>
+						<Popover.Content side="bottom" align="end" class="max-h-[80dvh] max-sm:[&_button]:min-h-12 max-sm:[&_a]:min-h-12 w-64 gap-1 overflow-y-auto p-1" onCloseAutoFocus={event => { if (appsDialogOpen) event.preventDefault(); }}>
 							{#if backend.supports('chat-chapters')}
 								<Button variant="ghost" size="sm" class="h-8 w-full justify-start px-2 font-normal" onclick={() => { headerMenuOpen = false; transcript?.openChapters(); }}>Your messages</Button>
 							{/if}
 							<div class="flex items-center justify-between gap-1 px-2 py-1 text-xs text-(--chat-fg-muted)">Chat view <ChatViewSwitch onpick={() => headerMenuOpen = false} /></div>
 							<Separator class="my-1" />
+							{#if phoneHeader.current}
+								{#if headerWidth < 336}<AlertInboxButton class="size-12" />{/if}
+								{#each sidebarTabs.filter(tab => tab !== 'board' && tab !== 'answers') as tab}
+									<Button variant="ghost" size="sm" class="h-8 w-full justify-start px-2 font-normal" onclick={() => { headerMenuOpen = false; sidebarToggle = moreTrigger; selectSidebar(tab); }}>
+										{tab === 'background' ? 'Background jobs' : sidebarTabLabel(tab)}
+									</Button>
+								{/each}
+							{/if}
 							{#each shownHeaderActions.menu.filter(action => action.placement !== 'more') as action (action.id)}
 								{@render headerMenuRow(action)}
 							{/each}
@@ -1373,6 +1399,7 @@
 					{#if panelAction}{@render headerButton(panelAction)}{/if}
 				</div>
 			</header>
+			<div class="contents" inert={inlinePhoneTab}>
 			<div class="relative z-10 flex shrink-0 flex-col gap-0.5 px-2 sm:px-3">
 				<div class="py-1 empty:hidden sm:hidden" bind:this={chatBannerHost}></div>
 				{#if !isThread && !supportsCoordinators}
@@ -1409,8 +1436,9 @@
 					parentTitle={supportsCoordinators ? viewingCoordinator?.title ?? 'General' : undefined} scheduleName={thread.scheduleId ? scheduleTitle(thread.scheduleId) : undefined} />
 			{/if}
 
+			</div>
 		</div>
-		<div class="chat-transcript flex min-h-0 flex-1 flex-col overflow-hidden" class:hidden={inCode && (dockTab !== 'chat' || readerSelected)}>
+		<div inert={inlinePhoneTab} class="chat-transcript flex min-h-0 flex-1 flex-col overflow-hidden" class:hidden={inCode && (dockTab !== 'chat' || readerSelected)}>
 				{#key session}
 				<TranscriptColumn
 					chapterSource={{ active: shown, first: session?.entries[0]?.id,
@@ -1450,7 +1478,7 @@
 				{/key}
 		</div>
 
-				<div class="{CHAT_COLUMN_CLASS} shrink-0 px-2 pb-[max(env(safe-area-inset-bottom),0.5rem)] sm:px-4 sm:pb-4" bind:clientHeight={composerHeight} class:hidden={inCode && (dockTab !== 'chat' || readerSelected)}>
+				<div inert={inlinePhoneTab} class="{CHAT_COLUMN_CLASS} shrink-0 px-2 pb-[max(env(safe-area-inset-bottom),0.5rem)] sm:px-4 sm:pb-4" bind:clientHeight={composerHeight} class:hidden={inCode && (dockTab !== 'chat' || readerSelected)}>
 					<div class="chat-composer-banners mb-2 flex flex-col gap-2">
 						<UsagePauseBanner {backend} onreopenquestion={openQuestion} />
 						{#if backend.supports('server-status')}
@@ -1572,7 +1600,7 @@
 			</div>
 
 			{#if supportsSidebar && !inCode}
-				<ConversationSidebar
+				<ConversationSidebar {inlinePhoneTab}
 					shown={shown && !pullReviewOpen}
 					bind:open={() => sidebarOpen, setSidebarOpen}
 					preferredTab={page.url.searchParams.has('pull') ? 'pull-requests' : answerId ? 'answers' : undefined}
@@ -1727,6 +1755,19 @@
 	}
 	@media (width < 40rem) {
 		:global(.project-topbar) { padding-inline: 0.5rem; }
+		.phone-chat { position:relative; }
+		.phone-chat .project-topbar { height:auto; min-height:calc(48px + env(safe-area-inset-top)); padding-inline:0; border:none; }
+		.phone-chat .project-topbar > div { height:auto; gap:0; }
+		.phone-chat .project-topbar :global(.project-launchers) { gap:0; }
+		.phone-chat .project-topbar :global(a) { order:-1; }
+		@media (width < 336px) { .phone-chat .project-topbar :global(.inbox-button) { display:none; } }
+		.phone-chat .project-topbar :global(button:not(.switcher-trigger)), .phone-chat .project-topbar :global(a) { min-width:48px; min-height:48px; position:relative; }
+		.phone-chat .project-topbar .apps-count { color:var(--chat-bg); background:var(--chat-success); position:absolute; top:4px; right:3px; line-height:16px; }
+		.phone-chat .project-topbar :global([aria-label^="Running apps"]) { color:var(--chat-success); }
+		.offline-dot { position:absolute; top:9px; right:8px; width:8px; height:8px; border-radius:50%; background:var(--chat-warning); }
+		.phone-chat:global(.has-history-above) .project-topbar { box-shadow:inset 0 -1px var(--chat-border); }
+		.phone-chat:global(.reading-older) .project-topbar { margin-top:calc(env(safe-area-inset-top) - var(--phone-bar-height)); visibility:hidden; }
+		@media (prefers-reduced-motion:no-preference) { .phone-chat .project-topbar { transition:margin-top .2s, visibility .2s, box-shadow .2s; } }
 	}
 	.connection-problem :global([data-slot='badge']) { display: block; max-width: 7rem; overflow: hidden; text-overflow: ellipsis; }
 	@media (width < 22.5rem) {

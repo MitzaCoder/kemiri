@@ -68,8 +68,8 @@
 
 {#snippet title()}
 	{#if roster}
-		{#if coordinator}<span class="flex shrink-0 items-center @max-[7rem]/switcher:hidden"><CoordinatorMark thread={coordinator} /></span>{/if}
-		<span class="min-w-0 leading-tight"><small class="block truncate text-[.65rem] text-(--chat-fg-muted)">{projectName}</small><strong class="block truncate">{thread?.title || threadId || 'General'}</strong></span>
+		{#if coordinator}<span class="switcher-avatar flex shrink-0 items-center @max-[7rem]/switcher:hidden"><CoordinatorMark thread={coordinator} /></span>{/if}
+		<span class="conversation-name min-w-0 leading-tight"><small class="block truncate text-[.65rem] text-(--chat-fg-muted)">{projectName}</small>{#key threadId}<strong class="block truncate">{thread?.title || threadId || 'General'}</strong>{/key}</span>
 		{#if coordinator}
 			{#if coordinator.archived}
 				<span class="shrink-0 text-xs text-(--chat-fg-subtle)">Archived</span>
@@ -78,12 +78,12 @@
 			{:else if coordinatorActivity?.working}
 				<span class="shrink-0 text-(--accent-2) @max-[7rem]/switcher:sr-only" role="img" aria-label="Working" title="Working"><LoaderCircleIcon class="size-3.5 motion-safe:animate-spin" /></span>
 			{/if}
-		{:else if thread}<ThreadStatusBadge {thread} class="shrink-0" />{/if}
+		{:else if thread}<ThreadStatusBadge {thread} class="shrink-0 max-sm:sr-only" />{/if}
 	{:else}
 		<span class="min-w-0 truncate"><strong>{threadId ? thread?.title || threadId : projectName}</strong>{#if !threadId}<span class="font-normal text-(--chat-fg-subtle)"> · Main chat</span>{/if}</span>
-		{#if thread}<ThreadStatusBadge {thread} class="shrink-0" />{/if}
+		{#if thread}<ThreadStatusBadge {thread} class="shrink-0 max-sm:sr-only" />{/if}
 	{/if}
-	<ChevronDownIcon class="size-3.5 shrink-0 text-(--chat-fg-muted)" />
+	<ChevronDownIcon class="@max-[6rem]/switcher:hidden size-3.5 shrink-0 text-(--chat-fg-muted)" />
 	{#if attentionBadge}
 		<span class="coordinator-attention shrink-0" title={`${otherCoordinatorsNeedingAttention} other coordinators need attention`}>
 			<span aria-hidden="true">{attentionBadge}</span><span class="sr-only">{otherCoordinatorsNeedingAttention} other {otherCoordinatorsNeedingAttention === 1 ? 'coordinator needs' : 'coordinators need'} attention</span>
@@ -151,7 +151,7 @@
 		<Dialog.Root bind:open>
 			<Dialog.Trigger bind:ref={trigger} class="switcher-trigger max-sm:w-full" aria-haspopup="menu" aria-keyshortcuts="Alt+J" title={titleTooltip}>{@render title()}</Dialog.Trigger>
 			<Dialog.Content class="top-auto bottom-0 left-0 w-full max-w-none translate-x-0 translate-y-0 gap-1 rounded-b-none p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]" onOpenAutoFocus={focusMenu} onCloseAutoFocus={event => { event.preventDefault(); trigger?.focus(); }}>
-				<Dialog.Title class="px-3 py-2 font-semibold">{roster ? 'Coordinators' : 'Conversations'}</Dialog.Title>
+				<Dialog.Title class="px-3 py-2 font-semibold">{roster ? 'Coordinators' : 'Conversations'} · {projectName}</Dialog.Title>
 				<Dialog.Description class="sr-only">{roster ? 'Switch between coordinators and their background jobs.' : 'Switch between Main chat and background jobs.'}</Dialog.Description>
 				{@render list()}
 			</Dialog.Content>
@@ -162,13 +162,26 @@
 			<Popover.Content align="start" class="w-[28rem] max-w-[calc(100vw-2rem)] gap-0 p-1" onOpenAutoFocus={focusMenu} onCloseAutoFocus={event => { event.preventDefault(); trigger?.focus(); }}>{@render list()}</Popover.Content>
 		</Popover.Root>
 	{/if}
-	{#if !roster}<div class="flex shrink-0 gap-1 pb-1 text-[0.625rem] sm:pb-0" aria-label="Background job counts">
+	{#if !roster}<div class="max-sm:sr-only flex shrink-0 gap-1 pb-1 text-[0.625rem] sm:pb-0" aria-label="Background job counts">
 		<span class="rounded-full bg-(--chat-warning)/10 px-1.5 py-1 text-(--chat-warning)" title="Background jobs needing you">{counts.needsYou} needs you</span>
 		<span class="rounded-full bg-(--chat-surface-2) px-1.5 py-1 text-(--chat-fg-muted)" title="Background jobs working">{counts.working} working</span>
 	</div>{/if}
 </div>
 <style>
 	:global(.switcher-trigger) { display:flex; align-items:center; gap:0.375rem; min-width:0; min-height:2.75rem; border-radius:0.375rem; padding:0.25rem 0.375rem; font-size:0.9375rem; text-align:left; }
+	@media (width < 40rem) {
+		:global(.switcher-trigger) { gap:3px; padding:4px 2px; min-height:48px; position:relative; }
+		.conversation-name { display:flex; flex-direction:column-reverse; }
+		.conversation-name small { font-size:.6875rem; }
+		@container switcher (width >= 64px) {
+			.switcher-avatar { display:flex; }
+			.switcher-avatar :global(.coordinator-mark) { width:20px; height:20px; border-radius:50%; font-size:12px; }
+		}
+		:global(.switcher-trigger):has(.coordinator-attention) small { padding-right:17px; }
+		:global(.switcher-trigger) .coordinator-attention { position:absolute; bottom:5px; right:1px; background:var(--chat-warning); color:var(--chat-bg); }
+		@media (prefers-reduced-motion:no-preference) { .conversation-name strong { animation:rename 220ms; } }
+	}
+	@keyframes rename { from { opacity:0; transform:translateY(5px); } }
 	:global(.switcher-trigger:hover) { background:var(--chat-surface-2); }
 	:global(.switcher-trigger:focus-visible) { outline:2px solid var(--accent-2); }
 	.conversation-choice { display:flex; flex-direction:column; gap:0.25rem; padding:0.625rem 0.75rem; border-radius:0.375rem; font-size:0.8125rem; }

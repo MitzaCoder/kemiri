@@ -21,6 +21,10 @@
 	import Banner from '#lib/components/Banner.svelte';
 	import ConnectionBadge from '#lib/components/ConnectionBadge.svelte';
 	import ContextPanel from '#lib/components/ContextPanel.svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import * as Popover from '#lib/components/ui/popover/index.js';
+	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
+	import { phoneNavigation } from '#lib/chat/phone-navigation.js';
 	import ProjectsMenuButton from '#lib/components/ProjectsMenuButton.svelte';
 	import ConversationSidebar from '#lib/components/ConversationSidebar.svelte';
 	import MemoryPanel from '#lib/components/MemoryPanel.svelte';
@@ -85,6 +89,8 @@
 	let projectContext = $state<ProjectContext | undefined>(undefined);
 	let memory = $state<ProjectMemory | undefined>(undefined);
 	/** The right sidebar: open, which tab, and whether it fills the page below the header. */
+	const phone = new MediaQuery('(width < 40rem)');
+	let menuOpen = $state(false);
 	let sidebarOpen = $state(false);
 	let sidebarTab = $state<SidebarTab>('info');
 	let sidebarExpanded = $state(false);
@@ -202,6 +208,7 @@
 	}
 
 	function toggleSidebar(target: SidebarTab): void {
+		menuOpen = false;
 		if (sidebarOpen && sidebarTab === target) {
 			sidebarOpen = false;
 			sidebarExpanded = false;
@@ -233,13 +240,59 @@
 	</div>
 {/snippet}
 
-<div class="flex h-full w-full overflow-hidden">
+{#snippet workerActions()}
+	{#if backend.features?.includes('project-changes-working') && worker?.workspacePath && worker.isolation === 'workspace' && (worker.status === 'running' || worker.status === 'idle')}
+		<Button variant="ghost" size="icon-sm" aria-label="Uncommitted changes" title="Uncommitted changes" onclick={() => void openWorkingChanges({ kind: 'worker', workerId })}><FileDiffIcon /></Button>
+	{/if}
+	{#if backend.supports('terminal') && project && worker}
+		<Button
+			href={terminalHref(backend.id, { projectId: project.id, workerId })}
+			variant="ghost"
+			size="icon-sm"
+			aria-label={worker.workspacePath ? "Open a terminal in this worker's workspace" : 'Open a terminal in the project folder'}
+			title={worker.workspacePath ? "Open a terminal in this worker's workspace" : 'Open a terminal in the project folder'}
+		>
+			<TerminalIcon />
+		</Button>
+	{/if}
+	{#if backend.supports('context')}
+		<Button
+			variant="ghost"
+			size="icon-sm"
+			onclick={() => toggleSidebar('info')}
+			class="aria-pressed:bg-muted aria-pressed:text-foreground"
+			aria-label="This worker's context"
+			title="Context"
+			aria-pressed={sidebarOpen && sidebarTab === 'info'}
+		>
+			<InfoIcon />
+		</Button>
+	{/if}
+	{#if sidebarTabs.includes('artifacts')}
+		<Button variant="ghost" size="icon-sm" onclick={() => toggleSidebar('artifacts')} aria-label="Artifacts" title="Artifacts" aria-pressed={sidebarOpen && sidebarTab === 'artifacts'}><PaperclipIcon /></Button>
+	{/if}
+	{#if supportsMemory}
+		<Button
+			variant="ghost"
+			size="icon-sm"
+			onclick={() => toggleSidebar('memory')}
+			class="aria-pressed:bg-muted aria-pressed:text-foreground"
+			aria-label="Memory"
+			title="Memory"
+			aria-pressed={sidebarOpen && sidebarTab === 'memory'}
+		>
+			<BookOpenIcon />
+		</Button>
+	{/if}
+{/snippet}
+
+<div class="worker-page flex h-full w-full overflow-hidden" use:phoneNavigation={phone.current && session?.status === 'live' && !waitingForUser && !sidebarOpen && !menuOpen}>
 	<div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
 			<header
-				class="flex {CHAT_COLUMN_CLASS} shrink-0 flex-col gap-1 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 sm:px-3"
+				class="worker-header flex {CHAT_COLUMN_CLASS} shrink-0 flex-col gap-1 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 sm:px-3"
 			>
-				<div class="flex h-12 items-center gap-1">
-					<ProjectsMenuButton />
+				<div class="worker-row flex h-12 items-center gap-1">
+					<ProjectsMenuButton back />
 					<Button
 						href={coordinatorHref}
 						onclick={(event) => conversationBack(event, coordinatorHref)}
@@ -265,49 +318,18 @@
 						</p>
 					</div>
 					<span class="max-sm:hidden"><ConnectionBadge {backend} /></span>
-					{#if backend.features?.includes('project-changes-working') && worker?.workspacePath && worker.isolation === 'workspace' && (worker.status === 'running' || worker.status === 'idle')}
-						<Button variant="ghost" size="icon-sm" aria-label="Uncommitted changes" title="Uncommitted changes" onclick={() => void openWorkingChanges({ kind: 'worker', workerId })}><FileDiffIcon /></Button>
-					{/if}
-					{#if backend.supports('terminal') && project && worker}
-						<Button
-							href={terminalHref(backend.id, { projectId: project.id, workerId })}
-							variant="ghost"
-							size="icon-sm"
-							aria-label={worker.workspacePath ? "Open a terminal in this worker's workspace" : 'Open a terminal in the project folder'}
-							title={worker.workspacePath ? "Open a terminal in this worker's workspace" : 'Open a terminal in the project folder'}
-						>
-							<TerminalIcon />
-						</Button>
-					{/if}
-					{#if backend.supports('context')}
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							onclick={() => toggleSidebar('info')}
-							class="aria-pressed:bg-muted aria-pressed:text-foreground"
-							aria-label="This worker's context"
-							title="Context"
-							aria-pressed={sidebarOpen && sidebarTab === 'info'}
-						>
-							<InfoIcon />
-						</Button>
-					{/if}
-					{#if sidebarTabs.includes('artifacts')}
-						<Button variant="ghost" size="icon-sm" onclick={() => toggleSidebar('artifacts')} aria-label="Artifacts" title="Artifacts" aria-pressed={sidebarOpen && sidebarTab === 'artifacts'}><PaperclipIcon /></Button>
-					{/if}
-					{#if supportsMemory}
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							onclick={() => toggleSidebar('memory')}
-							class="aria-pressed:bg-muted aria-pressed:text-foreground"
-							aria-label="Memory"
-							title="Memory"
-							aria-pressed={sidebarOpen && sidebarTab === 'memory'}
-						>
-							<BookOpenIcon />
-						</Button>
-					{/if}
+					{#if phone.current}
+						<Popover.Root bind:open={menuOpen}>
+							<Popover.Trigger aria-label="More actions" class="relative grid size-12 place-items-center">
+								<EllipsisIcon size={20} />
+								{#if !backend.ready}<span class="absolute top-2 right-2 size-2 rounded-full bg-(--chat-warning)"></span>{/if}
+							</Popover.Trigger>
+							<Popover.Content align="end" class="flex w-auto flex-wrap items-center gap-0 p-1 [&_button]:size-12 [&_a]:size-12">
+								{@render workerActions()}
+								<ConnectionBadge {backend} />
+							</Popover.Content>
+						</Popover.Root>
+					{:else}{@render workerActions()}{/if}
 				</div>
 
 				{#if worker}
@@ -432,6 +454,15 @@
 
 
 <style>
+	@media (width < 40rem) {
+		.worker-header { padding:env(safe-area-inset-top) 0 0; gap:0; }
+		.worker-row { height:auto; min-height:48px; gap:0; }
+		.worker-row :global(.project-launchers) { gap:0; }
+		.worker-row :global(a) { order:-1; }
+		.worker-row :global(button), .worker-row :global(a) { min-width:48px; min-height:48px; }
+		.worker-page:global(.reading-older) .worker-row { margin-top:-48px; visibility:hidden; }
+		@media (prefers-reduced-motion:no-preference) { .worker-row { transition:margin-top .2s, visibility .2s; } }
+	}
 	.worker-icon {
 		color: var(--accent-2);
 		background: color-mix(in oklab, var(--accent-2) 12%, transparent);
