@@ -36,6 +36,9 @@ function log() { printf '%s [watch] %s\n' "$(date -Is)" "$*"; }
 
 mkdir -p "$STATE_DIR"
 last=""
+# Only this loop remembers an Android-checked tree. No writable receipt is authoritative.
+android_checked=""
+export GIT_NO_REPLACE_OBJECTS=1
 if [[ -f $STATE ]]; then last=$(<"$STATE"); fi
 log "watching $REF in $REPO_DIR every ${INTERVAL}s"
 linger=$(loginctl show-user "$USER" --property=Linger --value 2>/dev/null || echo unknown)
@@ -77,6 +80,19 @@ while true; do
 			fi
 		fi
 		next_catchup=$((SECONDS + CATCHUP_INTERVAL))
+	elif [[ -n $sha ]] && candidate=$(git -C "$REPO_DIR" rev-parse --verify --quiet refs/kemiri/candidate); then
+		log "checking candidate $candidate on $sha"
+		if DEPLOY_ANDROID_CHECKED_SHA=$android_checked bash "$REPO_DIR/deploy/deploy.sh" --candidate-base="$sha" "$candidate"; then
+			android_checked=$candidate
+			log "candidate $candidate deployed"
+		else
+			log "candidate $candidate FAILED; see the preceding step"
+			# Leave a replacement alone. A failed request needs an explicit resubmission.
+			git -C "$REPO_DIR" update-ref --no-deref -d refs/kemiri/candidate "$candidate" 2>/dev/null
+		fi
+		# Promotion records the move before publishing, even if a backend later fails.
+		last=$(<"$STATE")
+		continue
 	elif ((SECONDS >= next_catchup)); then
 		next_catchup=$((SECONDS + CATCHUP_INTERVAL))
 		if [[ -n $sha && $sha != "$catchup_failed" ]] && something_pending; then

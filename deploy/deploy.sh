@@ -71,11 +71,13 @@ function die() { QUIET=0; log "ERROR: $*"; exit 1; }
 source "$REPO_DIR/deploy/targets.sh"
 source "$REPO_DIR/deploy/server-env.sh"
 
+CANDIDATE_BASE=""
 CATCH_UP=0
 ONLY=()
 REV=""
 while (($# > 0)); do
 	case $1 in
+	--candidate-base=*) CANDIDATE_BASE=${1#*=} ;;
 	--catch-up) CATCH_UP=1 ;;
 	--only=*) ONLY+=("${1#*=}") ;;
 	--only)
@@ -205,6 +207,7 @@ function failed_host() { # <message>
 # Checks or the build failed on the deploying host: nothing is published anywhere, and every backend target says so.
 function checks_failed() { # <message>
 	local index
+	if [[ -n $CANDIDATE_BASE ]]; then die "$1"; fi
 	QUIET=0
 	if ((!PARTIAL)); then journal_event web failed; journal_event host failed; record_host_status failed "$1"; fi
 	for index in "${ACTIVE[@]}"; do journal_event "${TARGET_NAMES[index]}" failed; done
@@ -301,6 +304,7 @@ else
 fi
 
 cd "$REPO_DIR"
+export GIT_NO_REPLACE_OBJECTS=1
 SHA=$(git rev-parse --verify --quiet "$REV^{commit}") || die "cannot resolve $REV to a commit"
 SUBJECT=$(git log -1 --format=%s "$SHA")
 NAME=$(date -u +%Y%m%dT%H%M%SZ)-${SHA:0:7}
@@ -308,7 +312,14 @@ NAME=$(date -u +%Y%m%dT%H%M%SZ)-${SHA:0:7}
 # Optional observation; never change deployment when the journal tooling is absent/broken.
 function journal_event() { return 0; }
 source "$REPO_DIR/deploy/journal.sh" 2>/dev/null || true
-journal_event
+if [[ -n $CANDIDATE_BASE ]]; then
+	(( !PARTIAL )) || die "a candidate requires a full deploy"
+	[[ $REV == "$SHA" && $SHA != "$CANDIDATE_BASE" ]] && git merge-base --is-ancestor "$CANDIDATE_BASE" "$SHA" || die "not a fast-forward candidate"
+	source "$REPO_DIR/deploy/candidate.sh"
+	candidate_current || die "candidate or main changed"
+else
+	journal_event
+fi
 
 # What a target has: the commit it runs and how the last attempt there went, from one ssh. Prints
 # "<running commit>|<last attempt's state>|<last attempt's commit>"; fails when the target does not answer.
@@ -367,7 +378,7 @@ if ((PARTIAL)); then
 	log "only:$only_names (no app, no host backend)"
 fi
 
-if ((!PARTIAL)); then journal_event web running; journal_event host running; fi
+if [[ -z $CANDIDATE_BASE ]] && ((!PARTIAL)); then journal_event web running; journal_event host running; fi
 
 STAGE=""
 function cleanup_stage() {
@@ -389,6 +400,7 @@ git archive --format=tar "$SHA" | tar -x -C "$STAGE" || checks_failed "could not
 if ((PARTIAL)) && [[ -e $VERIFIED_DIR/$SHA ]]; then
 	log "checks: already passed on this host for ${SHA:0:12}; not running them again"
 else
+	if [[ -n $CANDIDATE_BASE ]]; then check_public_archive; fi
 	log "checking: bun install --frozen-lockfile"
 	(cd "$STAGE" && "$BUN" install --frozen-lockfile) || checks_failed "bun install failed on ${SHA:0:12}; not deploying"
 	log "checking: bun run test:release"
@@ -397,6 +409,13 @@ else
 	(cd "$STAGE" && "$BUN" run typecheck) || checks_failed "typecheck failed on ${SHA:0:12}; not deploying"
 	log "checking: web check"
 	(cd "$STAGE/apps/web" && "$BUN" run check) || checks_failed "web check failed on ${SHA:0:12}; not deploying"
+	if [[ -n $CANDIDATE_BASE ]]; then
+		check_android_inputs
+		promote_candidate
+		journal_event
+		journal_event web running
+		journal_event host running
+	fi
 	log "checks passed"
 	mkdir -p "$VERIFIED_DIR" && : >"$VERIFIED_DIR/$SHA"
 	# Only the newest few markers are worth keeping.

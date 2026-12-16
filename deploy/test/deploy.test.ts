@@ -841,6 +841,95 @@ describe("deploy.sh", () => {
 		return readFileSync(machine.restartsFile, "utf8").trim().split("\n").filter((line) => line.length > 0);
 	}
 
+	test("watcher promotes only the checked candidate and serves its single web build", async () => {
+		const machine = makeMachine();
+		const { dir, sha: base } = await makeRepository();
+		const git = (...args: string[]) => {
+			const result = Bun.spawnSync(["git", "-C", dir, ...args]);
+			expect(result.exitCode).toBe(0);
+			return result.stdout.toString().trim();
+		};
+		const live = "refs/heads/live";
+		const candidate = "refs/kemiri/candidate";
+		const approve = "refs/kemiri/approve";
+		git("update-ref", live, base);
+		const build = "apps/android/scripts/build.sh";
+		mkdirSync(join(dir, "apps/android/scripts"), { recursive: true });
+		writeFileSync(join(dir, build), 'echo android >> "$HOME/checks"\n');
+		const first = await commitChanges(dir, ["apps/web/src/app.ts"]);
+		const second = await commitChanges(dir, ["apps/web/src/view.ts"]);
+		const third = await commitChanges(dir, ["apps/web/test/fixtures/artifact-review.json"]);
+		const fourth = await commitChanges(dir, ["apps/web/new-input"]);
+		const web = join(machine.dir, "web");
+		mkdirSync(web);
+		seedRunning(machine.root, base);
+		seedRunning(vmRoot(machine), base);
+		const env = fullDeployEnvironment(machine, addSshStub(machine), startBackend({ release: release(base) }));
+		writeScript(join(machine.bin, "loginctl"), "echo yes");
+		writeScript(join(machine.bin, "bun"), [
+			'case "$*" in',
+			'scripts/check-public.ts | apps/android/scripts/generate-protocol.ts*) exit 0 ;;',
+			'"run test:release") echo suite >> "$HOME/checks"; [[ ! -f $HOME/fail ]]; exit ;;',
+			'"run check") echo web >> "$HOME/checks"; mkdir -p build/_app; touch build/_app/app.js build/200.html; exit ;;',
+			'esac', passing,
+		].join("\n"));
+		const state = join(machine.dir, "state/aiki-deploy");
+		mkdirSync(join(state, "verified"), { recursive: true });
+		writeFileSync(join(state, "verified", first), "forged");
+		writeFileSync(join(machine.home, "fail"), "");
+		git("update-ref", candidate, first);
+		let log = "";
+		const child = Bun.spawn(["timeout", "40", "bash", join(dir, "deploy/watch.sh")], {
+			env: { ...process.env, ...env, USER: "test", DEPLOY_REF: live, DEPLOY_APP_ROOT: web, DEPLOY_POLL_SECONDS: "0.1" },
+			stdout: "pipe", stderr: "inherit",
+		});
+		const output = (async () => { for await (const chunk of child.stdout) log += Buffer.from(chunk).toString(); })();
+		const wait = async (text: string) => {
+			const until = Date.now() + 10000;
+			while (!log.includes(text)) {
+				if (Date.now() > until || child.exitCode !== null) throw new Error(`Missing ${text}: ${log}`);
+				await Bun.sleep(20);
+			}
+		};
+		try {
+			await wait(`candidate ${first} FAILED`);
+			expect(git("rev-parse", live)).toBe(base);
+			expect(existsSync(join(web, "current"))).toBe(false);
+			await rm(join(machine.home, "fail"));
+			git("update-ref", candidate, second);
+			await wait(`READY ${second}`);
+			expect(git("rev-parse", live)).toBe(base);
+			const started = performance.now();
+			git("update-ref", approve, second);
+			await wait("app: deployed");
+			console.log(`Simulated approval to verified web: ${Math.round(performance.now() - started)} ms`);
+			expect(existsSync(join(web, "current/200.html"))).toBe(true);
+			await wait(`candidate ${second} deployed`);
+			expect(git("rev-parse", live)).toBe(second);
+			const docs = await commitChanges(dir, ["docs/change.md"]);
+			git("update-ref", candidate, third);
+			await wait(`READY ${third}`);
+			git("update-ref", candidate, fourth);
+			await wait(`READY ${fourth}`);
+			expect(git("rev-parse", live)).toBe(second);
+			git("update-ref", approve, fourth);
+			await wait(`candidate ${fourth} deployed`);
+			git("update-ref", candidate, docs);
+			await wait(`READY ${docs}`);
+			expect(log).toContain(`Android inputs unchanged since ${fourth}`);
+			expect(readFileSync(join(machine.home, "checks"), "utf8").trim().split("\n")).toEqual([
+				"suite", "suite", "web", "android", "suite", "web", "android", "suite", "web", "android", "suite", "web",
+			]);
+			git("update-ref", live, third);
+			await wait(`candidate ${docs} FAILED`);
+			await wait(`deploy of ${third.slice(0, 12)} finished ok`);
+			expect(git("rev-parse", live)).toBe(third);
+		} finally {
+			child.kill();
+			await Promise.all([child.exited, output]);
+		}
+	}, 45_000);
+
 	type RecordedStatus = { state: string; commit: string; message: string | null; backendUnchanged?: boolean };
 
 	test.each([false, true])("journal writer failure preserves deployment exit code (checks fail: %s)", async (checksFail) => {

@@ -299,7 +299,51 @@ remote VM's and the intermittent laptop's. Everything is in `deploy/`. The remot
 (see "Remote targets" below); the laptop is intermittent, so a deploy that cannot reach it skips it and the watcher
 catches it up later.
 
-On each move:
+### Land a checked candidate
+
+Run Git commands in the **deploying colocated checkout**, not a worker workspace or a public remote.
+The watcher must already be running this version (operator restart once after upgrading the watcher).
+The watcher acts on **local** refs. Nothing in this recipe pushes to a remote. The normal public review,
+source scan and explicit push policy still apply after landing. Only submit reviewed code: as with direct
+main, the service executes it as the deploying account. Keep private config and the service checkout trusted.
+
+1. Finish the commit, including trailers, on top of current main. Get its full Git ID (not the jj change ID).
+   Submit it for checks **before** asking for go-live. Use a single candidate at a time:
+
+   ```sh
+   sha=$(jj log --no-graph -r '<finished revision>' -T commit_id)
+   printf 'verify refs/kemiri/approve\ncreate refs/kemiri/candidate %s\n' "$sha" | git update-ref --no-deref --stdin
+   ```
+
+2. Read `journalctl --user -u aiki-deploy-watch -n 100 --no-pager` for `checking candidate`,
+   `READY <full sha>` or `FAILED` and the preceding error. Only use fresh output for this submission.
+   Allow the poll (normally 10 seconds), a full release suite (budget 20 minutes), type and web checks,
+   plus up to 30 minutes for Android when needed. Do not start a parallel worker suite. Candidates also
+   require the private denylist. The first candidate after watcher startup runs Android protocol validation,
+   unit tests, debug assembly, lint and private optimized assembly. Subsequent candidates skip Android only
+   for known unrelated changes since a successful candidate. The APK is a check output, not installed or retained.
+3. Once ready **and** approved, use that same full SHA. Approval is the last action of the turn:
+
+   ```sh
+   printf 'verify refs/kemiri/candidate %s\ncreate refs/kemiri/approve %s\n' "$sha" "$sha" | git update-ref --no-deref --stdin
+   ```
+
+   The watcher checks approval every second for 15 minutes. It atomically consumes both refs and advances
+   main only if main still has the expected base. The checked web build publishes before backend drain.
+   A local simulation with tiny assets and stubbed checks took about one second from approval to verified
+   web publication, not a production guarantee. Check `git rev-parse refs/heads/main`, the deploy log and
+   the usual app deploy status afterwards. The next colocated jj operation imports the Git move.
+
+Before promotion, failures leave main and the app's deploy status alone. To cancel, delete the exact request
+with `git update-ref --no-deref -d refs/kemiri/candidate "$sha"`. If approval is left over after an interrupted
+request, clear it with `git update-ref --no-deref -d refs/kemiri/approve "$sha"` after confirming no active request.
+Fix failures, rebase if needed and submit again. Restarting loses readiness and runs checks again. The watcher
+holds the deploy lock through verification and approval, so catch-ups wait. A direct main move supersedes
+an unpromoted candidate and keeps its existing behavior: it does **not** prevent a bad main move.
+
+### Direct main moves and publication
+
+On each direct move (a promoted candidate joins at step 3):
 
 1. `deploy/watch.sh` (the `aiki-deploy-watch` user service on this host) polls `refs/heads/main` with git only —
    running jj here would snapshot the working copy. A move starts a deploy; a failed deploy is logged and waits for
