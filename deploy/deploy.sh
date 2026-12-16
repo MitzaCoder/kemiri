@@ -207,7 +207,12 @@ function failed_host() { # <message>
 # Checks or the build failed on the deploying host: nothing is published anywhere, and every backend target says so.
 function checks_failed() { # <message>
 	local index
-	if [[ -n $CANDIDATE_BASE ]]; then die "$1"; fi
+	if [[ -n $CANDIDATE_BASE ]]; then
+		# An approved release must surface a failed gate in the app even though
+		# main did not move. Unapproved or superseded checks stay log-only.
+		candidate_current && [[ $(git rev-parse --verify --quiet refs/kemiri/approve) == "$SHA" ]] || die "$1"
+		journal_event
+	fi
 	QUIET=0
 	if ((!PARTIAL)); then journal_event web failed; journal_event host failed; record_host_status failed "$1"; fi
 	for index in "${ACTIVE[@]}"; do journal_event "${TARGET_NAMES[index]}" failed; done

@@ -9,7 +9,7 @@ function check_public_archive() {
 	# The scanner enumerates indexed paths, including tracked files now ignored.
 	# Give it a disposable index before installing any dependencies.
 	(cd "$STAGE" && git init -q && git add -f -- . && "$BUN" scripts/check-public.ts && rm -rf .git) ||
-		die "public check failed on $SHA"
+		checks_failed "public check failed on $SHA"
 }
 
 function check_android_inputs() {
@@ -24,17 +24,19 @@ function check_android_inputs() {
 	log "checking: Android protocol, unit tests, debug build, lint and private optimized build"
 	(cd "$STAGE" && "$BUN" apps/android/scripts/generate-protocol.ts --check &&
 		timeout 1800 bash apps/android/scripts/build.sh :app:testDebugUnitTest :app:assembleDebug :app:lintDebug :app:assemblePrivateOptimized 9>&-) ||
-		die "Android checks failed on $SHA"
+		checks_failed "Android checks failed on $SHA"
 }
 
 function promote_candidate() {
 	# No marker or caller-supplied flag can resume here. Keep the checked tree and
 	# build alive only for this bounded approval window. A restart reruns checks.
 	local ref=${DEPLOY_REF:-refs/heads/main} deadline=$((SECONDS + 900))
-	if git rev-parse --verify --quiet refs/kemiri/approve >/dev/null; then die "clear stale approval and resubmit"; fi
-	log "READY $SHA; waiting up to 15 minutes for approval"
+	local approval
+	log "READY $SHA"
 	while candidate_current; do
-		if [[ $(git rev-parse --verify --quiet refs/kemiri/approve) == "$SHA" ]]; then
+		approval=$(git rev-parse --verify --quiet refs/kemiri/approve) || approval=""
+		if [[ -n $approval && $approval != "$SHA" ]]; then die "approval names another commit"; fi
+		if [[ $approval == "$SHA" ]]; then
 			git update-ref --no-deref --stdin <<EOF || die "promotion lost a ref race"
 update $ref $SHA $CANDIDATE_BASE
 delete refs/kemiri/candidate $SHA

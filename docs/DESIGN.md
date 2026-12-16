@@ -5206,9 +5206,11 @@ Under the same deploy lock, a fast-forward candidate goes through the full clean
 and Android gate. Android compares against the last successful candidate held in watcher memory, never a
 caller-supplied receipt. Only docs, the root README, web source/static, server source and deploy tests are
 excluded. Shared web test fixtures count as Android inputs. Unknown paths or missing evidence run everything.
-The same process keeps the checked build for up to 15 minutes. A Git ref transaction consumes the candidate
-and matching `refs/kemiri/approve` and advances main against its original value. Only then does deploy
-observation start. No on-disk success file authorizes promotion. The ordinary verified marker still only
+Submitting both refs atomically pre-approves the candidate: the same process promotes immediately after
+checks pass, or reports check failure through the normal deploy status and journal without moving main.
+Otherwise the process holds the build for up to 15 minutes for approval. A Git ref transaction consumes the candidate
+and matching `refs/kemiri/approve` and advances main against its original value. Successful candidates start deploy
+observation on promotion. No on-disk success file authorizes promotion. The ordinary verified marker still only
 accelerates partial deployments. Direct main moves still run their existing post-move checks. This protects
 against stale approvals and forged receipts, not arbitrary code running with the service account's privileges.
 See OPERATIONS for submission, cancellation and timing.

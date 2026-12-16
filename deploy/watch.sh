@@ -86,9 +86,14 @@ while true; do
 			android_checked=$candidate
 			log "candidate $candidate deployed"
 		else
-			log "candidate $candidate FAILED; see the preceding step"
 			# Leave a replacement alone. A failed request needs an explicit resubmission.
-			git -C "$REPO_DIR" update-ref --no-deref -d refs/kemiri/candidate "$candidate" 2>/dev/null
+			if [[ $(git -C "$REPO_DIR" rev-parse --verify --quiet refs/kemiri/approve) == "$candidate" ]]; then
+				printf 'delete refs/kemiri/candidate %s\ndelete refs/kemiri/approve %s\n' "$candidate" "$candidate" |
+					git -C "$REPO_DIR" update-ref --no-deref --stdin 2>/dev/null
+			else
+				git -C "$REPO_DIR" update-ref --no-deref -d refs/kemiri/candidate "$candidate" 2>/dev/null
+			fi
+			log "candidate $candidate FAILED; see the preceding step"
 		fi
 		# Promotion records the move before publishing, even if a backend later fails.
 		last=$(<"$STATE")

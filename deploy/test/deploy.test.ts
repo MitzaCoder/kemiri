@@ -877,7 +877,12 @@ describe("deploy.sh", () => {
 		mkdirSync(join(state, "verified"), { recursive: true });
 		writeFileSync(join(state, "verified", first), "forged");
 		writeFileSync(join(machine.home, "fail"), "");
-		git("update-ref", candidate, first);
+		const submitApproved = (sha: string) => {
+			const request = `create ${candidate} ${sha}\ncreate ${approve} ${sha}\n`;
+			const result = Bun.spawnSync(["git", "-C", dir, "update-ref", "--no-deref", "--stdin"], { stdin: Buffer.from(request) });
+			expect(result.exitCode).toBe(0);
+		};
+		submitApproved(first);
 		let log = "";
 		const child = Bun.spawn(["timeout", "40", "bash", join(dir, "deploy/watch.sh")], {
 			env: { ...process.env, ...env, USER: "test", DEPLOY_REF: live, DEPLOY_APP_ROOT: web, DEPLOY_POLL_SECONDS: "0.1" },
@@ -893,6 +898,8 @@ describe("deploy.sh", () => {
 		};
 		try {
 			await wait(`candidate ${first} FAILED`);
+			expect(readJson<RecordedStatus>(join(machine.root, "deploy-status.json"))).toMatchObject({ state: "failed", commit: first });
+			expect(git("for-each-ref", "refs/kemiri")).toBe("");
 			expect(git("rev-parse", live)).toBe(base);
 			expect(existsSync(join(web, "current"))).toBe(false);
 			await rm(join(machine.home, "fail"));
@@ -909,10 +916,9 @@ describe("deploy.sh", () => {
 			const docs = await commitChanges(dir, ["docs/change.md"]);
 			git("update-ref", candidate, third);
 			await wait(`READY ${third}`);
-			git("update-ref", candidate, fourth);
-			await wait(`READY ${fourth}`);
+			git("update-ref", "-d", candidate, third);
 			expect(git("rev-parse", live)).toBe(second);
-			git("update-ref", approve, fourth);
+			submitApproved(fourth);
 			await wait(`candidate ${fourth} deployed`);
 			git("update-ref", candidate, docs);
 			await wait(`READY ${docs}`);
