@@ -341,7 +341,9 @@ printf 'verify refs/kemiri/candidate %s\ncreate refs/kemiri/approve %s\n' "$sha"
 Allow the watcher poll (normally 10 seconds), a full release suite (budget 20 minutes), type and web checks,
 plus up to 30 minutes for Android when needed. Do not start a parallel worker suite. Candidates also
 require the private denylist. The first candidate after watcher startup runs Android protocol validation,
-unit tests, debug assembly, lint and private optimized assembly. Subsequent candidates skip Android only
+unit tests, debug assembly, lint and private optimized assembly. Each Android build uses its own Gradle JVM
+with a 10 GiB heap limit, plus native memory and worker processes. Budget for each concurrent checkout.
+Subsequent candidates skip Android only
 for known unrelated changes since a successful candidate. The APK is a check output, not installed or retained.
 
 The watcher atomically consumes both refs and advances main only if main still has the expected base.

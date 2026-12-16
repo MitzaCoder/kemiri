@@ -5234,7 +5234,9 @@ retains the lock, assigns journal sequence numbers and collects every exit statu
 
 **Candidate promotion:** The local watcher polls `refs/kemiri/candidate` after handling direct main moves.
 Under the same deploy lock, a fast-forward candidate goes through the full clean-archive checks, public scan
-and Android gate. Android compares against the last successful candidate held in watcher memory, never a
+and Android gate. Android builds compile Kotlin in a single-use Gradle JVM with a 10 GiB heap limit.
+Concurrent checkouts share Gradle's disk caches but not compiler daemons.
+Android compares against the last successful candidate held in watcher memory, never a
 caller-supplied receipt. Only docs, the root README, web source/static, server source and deploy tests are
 excluded. Shared web test fixtures count as Android inputs. Unknown paths or missing evidence run everything.
 Submitting both refs atomically pre-approves the candidate: the same process promotes immediately after

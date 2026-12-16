@@ -102,6 +102,7 @@ Compose BOM2026.09.00. `scripts/build.sh` reuses realized host tools (or
 `nix develop` elsewhere). Writable tools/caches/temp files stay in
 `~/scratch/android-cache`. `build.sh` locks its own checkout (`.gradle/build.lock`); separate checkouts build at
 once over the shared Gradle user home, which Gradle locks itself. No outer `flock` is needed.
+Kotlin runs inside a single-use Gradle JVM with a 10 GiB heap limit. Separate builds do not reuse compiler daemons.
 Reuse the existing emulator image; monitor scratch free space (~14GB at this
 checkpoint). Output: `app/build/outputs/apk/debug/app-debug.apk`.
 
