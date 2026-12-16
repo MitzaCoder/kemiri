@@ -66,6 +66,19 @@ class CleanTranscriptTest {
         assertEquals(1, project("failure", "[quiet]").size)
     }
 
+    @Test fun liveStepsOpenInPlaceUntilTheAnswer() {
+        val tool = ChatPart("read", "tool", name = "read", status = "running")
+        val row = ChatRow("read", listOf(tool))
+        val live = cleanTranscript(listOf(row), running = true)
+        assertEquals(CleanRow.Working(1, "Reading files…", listOf(row)), live.single())
+        val open = CleanTranscriptList(live, emptyMap(), "read")
+        assertEquals(row, open.rows.last())
+        val done = row.copy(parts = listOf(tool.copy(status = "done")))
+        assertEquals("Thinking…", (cleanTranscript(listOf(done), running = true).single() as CleanRow.Working).status)
+        val answer = ChatRow("reply", listOf(ChatPart("answer", "text", "Ready.")))
+        assertEquals(CleanRow.Reply(listOf(done, answer), emptyList()), cleanTranscript(listOf(done, answer), running = true).single())
+    }
+
     @Test fun sharedConversations() {
         val cases = Json.parseToJsonElement(File("../../../fixtures/clean-chat.json").readText()).jsonArray
         for (case in cases.map { it.jsonObject }) {

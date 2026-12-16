@@ -5,7 +5,7 @@ type Turn = Extract<TranscriptItem, { kind: 'turn' }>;
 export type ActivityGroup = { key: string; checks: number; items: TranscriptItem[] };
 export type ActivityFold = { kind: 'fold'; key: string; groups: ActivityGroup[]; headline: TranscriptItem; more: number; start?: number; end?: number };
 export type CleanRow = TranscriptItem | ActivityFold | { kind: 'reply'; key: string; turn: Turn; before: TranscriptItem[] } |
-	{ kind: 'work'; key: string; items: TranscriptItem[] } | { kind: 'working'; key: string; count: number };
+	{ kind: 'work'; key: string; items: TranscriptItem[] } | { kind: 'working'; key: string; count: number; status: string; items: TranscriptItem[] };
 
 export function stepCount(items: readonly TranscriptItem[]): number {
 	return items.reduce((n, item) => n + (item.kind === 'turn' ? item.parts.filter(p => p.type === 'tool').length : Number(item.kind === 'threadMessage')), 0);
@@ -49,13 +49,44 @@ function priority(item: TranscriptItem): number {
 	return 1;
 }
 
+function toolActivity(name: string): string {
+	switch (name) {
+		case 'read': return 'Reading files…';
+		case 'write': return 'Writing files…';
+		case 'edit': return 'Editing files…';
+		case 'bash': return 'Running a command…';
+		case 'worker_spawn': return 'Starting a worker…';
+		case 'worker_list': case 'worker_peek': return 'Checking on workers…';
+		case 'thread_start': return 'Starting a job…';
+		case 'thread_send': case 'worker_send': return 'Sending a message…';
+		case 'artifact_save': return 'Saving files…';
+		case 'codemode': return 'Running a script…';
+		case 'board': return 'Checking the board…';
+		default: return 'Working…';
+	}
+}
+
+/** A board question can stay open across later runs. Follow the run until its answer or terminal notice. */
+function liveActivity(item: TranscriptItem | undefined, waiting: boolean): string | undefined {
+	if (item?.kind === 'turn') {
+		const last = item.parts.at(-1);
+		if (last && last.type !== 'tool' && last.type !== 'thinking') return;
+		const call = item.parts.findLast(p => p.type === 'tool' && p.status !== 'done');
+		if (call?.type === 'tool') return toolActivity(call.nestedCalls?.findLast(c => c.status !== 'done')?.name ?? call.name);
+	}
+	if (item?.kind === 'notice') return;
+	if (waiting && !item) return;
+	return 'Thinking…';
+}
+
 /** Project existing rows only. Never change the transcript, its keys, or the parts used by Advanced. */
-export function cleanTranscript(items: readonly TranscriptItem[], viewing = 'main', running = false, peer?: string): CleanRow[] {
+export function cleanTranscript(items: readonly TranscriptItem[], viewing = 'main', running = false, waiting = false): CleanRow[] {
 	const rows: CleanRow[] = [];
 	let fold: ActivityFold | undefined;
 	let before: TranscriptItem[] = [];
 	let afterLegacyCheck = false;
 	let activeSteps = 0;
+	let current: TranscriptItem | undefined;
 	function activity(item: TranscriptItem) {
 		const time = item.kind === 'threadMessage' ? Date.parse(item.message.at) : 'timestamp' in item ? item.timestamp : undefined;
 		if (!fold) {
@@ -84,6 +115,7 @@ export function cleanTranscript(items: readonly TranscriptItem[], viewing = 'mai
 	for (const item of items) {
 		if (item.kind === 'cacheWarm' || item.kind === 'coordinatorNote') continue;
 		if (running && !(item.kind === 'user' && item.waiting)) {
+			current = item;
 			if (item.kind === 'turn') activeSteps = stepCount(before) + stepCount([item]);
 			else if (item.kind === 'threadMessage' && item.message.from === viewing) activeSteps++;
 			else activeSteps = 0;
@@ -116,7 +148,8 @@ export function cleanTranscript(items: readonly TranscriptItem[], viewing = 'mai
 			rows.push(item);
 		}
 	}
-	if (!running || disclosureTarget(before, peer)) flushWork();
-	if (running) rows.push({ kind: 'working', key: 'clean-working', count: activeSteps });
+	const status = running && liveActivity(current, waiting);
+	if (!status) flushWork();
+	else rows.push({ kind: 'working', key: 'clean-working', count: activeSteps, status, items: before });
 	return rows;
 }

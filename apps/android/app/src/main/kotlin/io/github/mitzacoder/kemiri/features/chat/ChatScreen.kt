@@ -289,8 +289,8 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         val target = remember(originalRows, transcriptHighlight) {
             transcriptHighlight?.let { originalRows.getOrNull(highlightIndex(originalRows, it))?.key }
         }
-        val items = remember(originalRows, messages, coordinatorId, busy, waitingForUser, savedReplies, target) {
-            cleanTranscript(originalRows, messages, coordinatorId, busy && !waitingForUser, savedReplies.keys, target)
+        val items = remember(originalRows, messages, coordinatorId, busy, savedReplies) {
+            cleanTranscript(originalRows, messages, coordinatorId, busy, savedReplies.keys)
         }
         remember(items, expanded.toMap(), target) { CleanTranscriptList(items, expanded, target) }
     } else null
@@ -542,7 +542,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                     }
                 }
             }
-            if(showWorkingRow) item(key = "working") { WorkingRow(Modifier.padding(top = if(rows.isEmpty()) 0.dp else 16.dp),steps = projection?.working,motion = if(completed) AgentMotion.Done else AgentMotion.Working) }
+            if(showWorkingRow) item(key = "working") { WorkingRow(Modifier.padding(top = if(rows.isEmpty()) 0.dp else 16.dp),progress = projection?.working,motion = if(completed) AgentMotion.Done else AgentMotion.Working) }
         }
         }
         androidx.compose.animation.AnimatedVisibility(

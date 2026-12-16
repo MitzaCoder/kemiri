@@ -135,13 +135,14 @@ private const val ORB_MIN_WIDTH_DP = 640
  * The coordinator is working but no reply streams yet (web `TranscriptColumn`'s working row): an active orb and a
  * shimmering "Working…", still with animations off.
  */
-@Composable fun WorkingRow(modifier: Modifier = Modifier, steps: Int? = null, motion: io.github.mitzacoder.kemiri.ui.components.AgentMotion = io.github.mitzacoder.kemiri.ui.components.AgentMotion.Working) {
+@Composable internal fun WorkingRow(modifier: Modifier = Modifier, progress: CleanRow.Working? = null, motion: io.github.mitzacoder.kemiri.ui.components.AgentMotion = io.github.mitzacoder.kemiri.ui.components.AgentMotion.Working) {
     if(motion == AgentMotion.Waiting) return
     val still = io.github.mitzacoder.kemiri.ui.components.rememberAgentReducedMotion()
-    Row(modifier.fillMaxWidth().semantics(mergeDescendants = true) {},verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    Row(modifier.semantics(mergeDescendants = true) {},verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         io.github.mitzacoder.kemiri.ui.components.AgentMascot(motion)
-        ShimmerText(if(motion == AgentMotion.Done) "Done." else "Working…",animate = !still && motion == AgentMotion.Working)
-        steps?.let { Text("${stepsLabel(it)} so far", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted) }
+        ShimmerText(progress?.status ?: if(motion == AgentMotion.Done) "Done." else "Working…",
+            animate = !still && motion == AgentMotion.Working, modifier = Modifier.weight(1f, fill = false))
+        progress?.steps?.takeIf { it > 0 }?.let { Text(stepsLabel(it), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted) }
     }
 }
 

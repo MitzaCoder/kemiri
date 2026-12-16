@@ -51,7 +51,7 @@ test('a live check becomes a visible reply once it is substantive', () => {
 	for (const text of ['Testing. Found a problem.', 'x'.repeat(81), 'Worker failed.', 'Please choose a branch.']) {
 		const rows = cleanTranscript([{ kind: 'checkin', key: 'c', body: 'task T1' },
 			{ kind: 'turn', key: 'a', streaming: true, parts: [{ type: 'text', key: 'p0', text }] }], 'main', true);
-		expect(rows.map(r => r.kind)).toEqual(['fold', 'reply', 'working']);
+		expect(rows.map(r => r.kind)).toEqual(['fold', 'reply']);
 	}
 });
 
@@ -94,4 +94,16 @@ test('labels override conflicting prefixes; only exact quiet replies fold on new
 	expect(rows('reports', '[quiet]')).toEqual(['reports']);
 	expect(rows('message', '[quiet]')).toEqual(['thread']);
 	expect(rows(undefined, 'Progressing.', '[check-in]\nA')).toEqual(['checkin']);
+});
+
+
+test('an open question cannot hide a new run or its live steps', () => {
+	const call = { type: 'tool', key: 'p', callId: '1', name: 'read', status: 'running', diagnostics: [] } as const;
+	const turn = { kind: 'turn' as const, key: 'live', parts: [{ ...call, diagnostics: [] }] };
+	expect(cleanTranscript([turn], 'main', true, true)).toMatchObject([
+		{ kind: 'working', count: 1, status: 'Reading files…', items: [turn] }
+	]);
+	const done = { ...turn, parts: [{ ...call, diagnostics: [], status: 'done' as const }] };
+	expect(cleanTranscript([done], 'main', true)[0]).toMatchObject({ status: 'Thinking…', count: 1 });
+	expect(cleanTranscript([done])[0]?.kind).toBe('work');
 });

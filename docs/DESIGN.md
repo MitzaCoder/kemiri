@@ -2320,7 +2320,7 @@ transcripts render the full list from `buildTranscript`. The view preference doe
 `apps/web/src/lib/chat/clean-transcript.ts` projects those same rows without changing them. Between visible messages,
 one line names the highest-priority event (worker report, incoming coordinator message, board echo, check-in;
 newest breaks ties) and spans the inputs' times. The line and each merged run use the newest input's key so
-prepending history preserves the disclosure. Opening a disclosure suspends bottom-follow. Work-log and peer links
+prepending history preserves the disclosure. Opening a disclosure suspends bottom-follow except for Android’s live steps at the bottom. Work-log and peer links
 open their enclosing disclosures before the normal anchor scroll. Browser find searches mounted content only.
 
 At admission the server sets `entry.data.harnessInput` (`checkin`, worker `report` or `failure`, `board`,
@@ -2338,7 +2338,10 @@ Clean folds the trimmed marker into adjacent activity regardless of the previous
 omits the marker but retains thinking and calls in work details. Saved answers, questions, error parts and failed
 calls stay visible. Advanced and expanded details show “No reply needed” instead of a reply with a mascot. Only unlabelled check-ins use the old
 single-line, 80-character heuristic with question, action, failure and tool guards. Failed workers, job outcomes, errors, stops and notices remain rows;
-blocking questions keep their own controls. While running, one Working line counts tools and outgoing messages.
+blocking questions keep their own controls. In Clean on web and Android a live run takes precedence over an outstanding board question.
+Until the reply or terminal notice appears, the working mascot and shimmering label describe the current tool
+(including nested calls), or say “Thinking…” between calls. Reduced motion keeps the label and mascot still.
+The row counts tools and outgoing messages and opens the pending steps in place.
 Tool-only turns and outgoing cards join the next reply's steps; without a reply, completed work gets a standalone
 disclosure. Thoughts and usage are details, not counted steps. Clean omits keep-warm, cache warnings and coordinator notes.
 

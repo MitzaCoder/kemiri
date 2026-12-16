@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
     }
 }
 
-internal data class Disclosure(val key: String, val open: Boolean, val label: String, val fold: ActivityFold? = null)
+internal data class Disclosure(val key: String, val open: Boolean, val label: String, val fold: ActivityFold? = null, val progress: CleanRow.Working? = null)
 internal fun stepsLabel(n: Int) = if (n == 1) "1 step" else "$n steps"
 
 /** Keep children as separate lazy items so links scroll to the precise card, even in long check runs. */
@@ -42,7 +42,7 @@ internal class CleanTranscriptList(items: List<CleanRow>, expanded: Map<String, 
     val headers = mutableMapOf<String, Disclosure>()
     val footers = mutableMapOf<String, Disclosure>()
     val depth = mutableMapOf<String, Int>()
-    var working: Int? = null
+    var working: CleanRow.Working? = null
 
     private fun append(row: ChatRow, level: Int) {
         rows += row
@@ -57,7 +57,11 @@ internal class CleanTranscriptList(items: List<CleanRow>, expanded: Map<String, 
             Disclosure(key, expanded[key] ?: (target != null && children.any { it.key == target }), label, fold)
         for (item in items) when (item) {
             is CleanRow.Original -> rows += item.row
-            is CleanRow.Working -> working = item.steps
+            is CleanRow.Working -> if (item.rows.isEmpty()) working = item else {
+                val details = disclosure("working:${item.rows.first().key}", item.rows, "").copy(progress = item)
+                header(details)
+                if (details.open) item.rows.forEach { append(it, 1) }
+            }
             is ActivityFold -> {
                 val fold = disclosure(item.key, item.groups.flatMap { it.rows }, "", item)
                 header(fold)
@@ -122,11 +126,16 @@ internal class CleanTranscriptList(items: List<CleanRow>, expanded: Map<String, 
         null -> disclosure.label
     }
     Row(Modifier.heightIn(min = 40.dp).semantics { stateDescription = if (disclosure.open) "Expanded" else "Collapsed" }
-        .clickable(role = Role.Button) { keep(); toggle(disclosure) }, verticalAlignment = Alignment.CenterVertically,
+        .clickable(role = Role.Button) {
+            // Live steps open below the last row. Pinning its position would hide them behind the composer.
+            if (disclosure.progress == null) keep()
+            toggle(disclosure)
+        }, verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         val style = MaterialTheme.typography.bodySmall
         if (fold != null) Box(Modifier.size(6.dp).background(dot, CircleShape))
-        Text(title, Modifier.weight(1f, fill = false), style = style, color = colors.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (disclosure.progress != null) WorkingRow(Modifier.weight(1f, fill = false), progress = disclosure.progress)
+        else Text(title, Modifier.weight(1f, fill = false), style = style, color = colors.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (fold != null) {
             if (fold.more > 0) Text("+${fold.more} more", style = style, color = colors.fgMuted)
             val times = listOfNotNull(fold.start, fold.end).map(::clockTime).distinct()

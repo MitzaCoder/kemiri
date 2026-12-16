@@ -111,7 +111,7 @@
 		messageAnchor?: string;
 	} = $props();
 
-	const rows: readonly CleanRow[] = $derived(clean ? cleanTranscript(items, viewingThread, running && !waitingForUser, messageAnchor) : items);
+	const rows: readonly CleanRow[] = $derived(clean ? cleanTranscript(items, viewingThread, running, waitingForUser) : items);
 	const lastTurn = $derived(items.filter(item => item.kind === 'turn').at(-1));
 	const liveTurn = $derived(items.some(item => item.kind === 'turn' && agentTurnWorking(item, running)));
 	const failed = $derived(runFailed || (lastTurn?.parts.some(part => part.type === 'error' || part.type === 'stopped') ?? false));
@@ -349,10 +349,20 @@
 										{@render originals(item.items)}
 									</ActivityDisclosure>
 							{:else if item.kind === 'working'}
-								<div class="flex items-center gap-3 text-sm" data-agent-activity="working">
-									<AgentMascot state="working" /><span class="font-medium shimmer-text">Working…</span>
-									<span class="text-xs text-(--chat-fg-muted)">{item.count} {item.count === 1 ? 'step' : 'steps'} so far</span>
-								</div>
+								{#snippet progress()}
+									<span class="flex items-center gap-3 text-sm" data-agent-activity="working">
+										<AgentMascot state="working" />
+										<span aria-live="polite" class="font-medium shimmer-text">{item.status}</span>
+										{#if item.count}<span class="text-xs whitespace-nowrap text-(--chat-fg-muted)">{item.count} {item.count === 1 ? 'step' : 'steps'}</span>{/if}
+									</span>
+								{/snippet}
+								{#if item.items.length}
+									<ActivityDisclosure label={progress} target={disclosureTarget(item.items, messageAnchor)}>
+										{@render originals(item.items)}
+									</ActivityDisclosure>
+								{:else}
+									{@render progress()}
+								{/if}
 							{:else}
 								{@render transcriptItem(item)}
 							{/if}

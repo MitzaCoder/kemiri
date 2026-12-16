@@ -7,7 +7,7 @@ internal sealed interface CleanRow {
     data class Original(val row: ChatRow) : CleanRow
     data class Reply(val rows: List<ChatRow>, val before: List<ChatRow>) : CleanRow
     data class Work(val rows: List<ChatRow>) : CleanRow
-    data class Working(val steps: Int) : CleanRow
+    data class Working(val steps: Int, val status: String, val rows: List<ChatRow>) : CleanRow
 }
 
 internal enum class ActivityKind { Check, Board, Incoming, Report }
@@ -69,6 +69,30 @@ private fun activityKind(part: ChatPart): ActivityKind? {
     }
 }
 
+private fun toolActivity(name: String) = when (name) {
+    "read" -> "Reading files…"
+    "write" -> "Writing files…"
+    "edit" -> "Editing files…"
+    "bash" -> "Running a command…"
+    "worker_spawn" -> "Starting a worker…"
+    "worker_list", "worker_peek" -> "Checking on workers…"
+    "thread_start" -> "Starting a job…"
+    "thread_send", "worker_send" -> "Sending a message…"
+    "artifact_save" -> "Saving files…"
+    "codemode" -> "Running a script…"
+    "board" -> "Checking the board…"
+    else -> "Working…"
+}
+
+private fun liveActivity(row: ChatRow?): String? {
+    val last = row?.parts?.lastOrNull()
+    if (last?.kind == "text" || (last?.kind == "notice" && activityKind(last) == null)) return null
+    val tool = row?.parts?.lastOrNull { it.kind == "tool" && (it.status == "running" || it.status == "preparing") }
+        ?: return "Thinking…"
+    val nested = tool.nested.lastOrNull { it.s("status") != "done" }
+    return toolActivity(nested?.s("name") ?: tool.name)
+}
+
 /** Android splits each turn across lazy rows. Reassemble up to its footer or the next peer card. */
 private fun replyEnd(rows: List<ChatRow>, start: Int): Int {
     var end = start + 1
@@ -99,12 +123,13 @@ internal fun advancedTranscript(rows: List<ChatRow>, saved: Set<Long>): List<Cha
 
 internal fun cleanTranscript(
     rows: List<ChatRow>, messages: Map<String, ThreadsMessagesResponseMessagesItem> = emptyMap(),
-    viewing: String = "main", running: Boolean = false, saved: Set<Long> = emptySet(), target: String? = null,
+    viewing: String = "main", running: Boolean = false, saved: Set<Long> = emptySet(),
 ): List<CleanRow> = buildList {
     var fold: ActivityFold? = null
     val before = mutableListOf<ChatRow>()
     var afterLegacyCheck = false
     var activeSteps = 0
+    var current: ChatRow? = null
     fun flushWork() {
         if (before.isNotEmpty()) add(CleanRow.Work(before.toList()))
         before.clear()
@@ -114,6 +139,7 @@ internal fun cleanTranscript(
         val row = rows[index++]
         val part = row.parts.first()
         if (part.kind == "cacheWarm" || part.kind == "coordinatorNote") continue
+        current = row
         val legacyCheck = afterLegacyCheck
         val kind = activityKind(part)
         afterLegacyCheck = kind == ActivityKind.Check && part.harnessInput == null
@@ -125,6 +151,7 @@ internal fun cleanTranscript(
             val start = index - 1
             index = replyEnd(rows, start)
             val turn = rows.subList(start, index)
+            current = turn.last()
             if (running) activeSteps = stepCount(before) + stepCount(turn)
             val group = fold?.groups?.lastOrNull()
             val details = quietAnswer(turn, saved, legacyCheck && before.isEmpty())
@@ -155,8 +182,8 @@ internal fun cleanTranscript(
             }
         }
     }
-    if (!running || before.any { it.key == target }) flushWork()
-    if (running) add(CleanRow.Working(activeSteps))
+    val status = if (running) liveActivity(current) else null
+    if (status == null) flushWork() else add(CleanRow.Working(activeSteps, status, before.toList()))
 }
 
 internal fun ChatRow.isWork() = parts.all { it.kind == "tool" || it.kind == "thinking" }
