@@ -1853,10 +1853,11 @@ export class HarnessClient {
 
 	async page(
 		projectId: string,
-		options: PageOptions & { workerId?: string; threadId?: string } = {},
+		options: PageOptions & { chaptersOnly?: boolean; workerId?: string; threadId?: string } = {},
 	): Promise<ConversationPageResponse> {
 		const message: ClientRequest = {
 			type: "conversation.page",
+			...(options.chaptersOnly ? { chaptersOnly: true } : {}),
 			projectId,
 			...threadField(options.threadId),
 			...(options.workerId === undefined ? {} : { workerId: options.workerId }),

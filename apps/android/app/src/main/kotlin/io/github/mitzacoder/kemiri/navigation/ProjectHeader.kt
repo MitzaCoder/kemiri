@@ -344,6 +344,9 @@ fun RowScope.ProjectHeaderActions(context: ProjectScreenContext, panel: Destinat
             }
         }
         DropdownMenu(menu, { menu = false }) {
+            if (!worker && connection.supports("chat-chapters") && context.chapterSheet != null) {
+                DropdownMenuItem(text = { Text("Your messages") }, onClick = { menu = false; context.chapterSheet.value = true })
+            }
             if (!worker) Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Text("Chat view", style = MaterialTheme.typography.labelMedium, color = Jarvis.colors.fgMuted)
                 io.github.mitzacoder.kemiri.features.chat.ChatViewSwitch(context.repository) { menu = false }

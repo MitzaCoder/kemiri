@@ -136,6 +136,7 @@ data class ProjectScreenContext(
     val attentionQuestionId: String? = null,
     val replaceFiles: ((Destination.Files, Destination.Files) -> Unit)? = null,
     val replaceCode: ((Destination) -> Unit)? = null,
+    val chapterSheet: androidx.compose.runtime.MutableState<Boolean>? = null,
 ) {
     /** The project's live board, shared by every screen of this backend. */
     val board: ProjectBoard get() = backend.board(route.projectId)

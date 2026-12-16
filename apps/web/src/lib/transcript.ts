@@ -427,6 +427,8 @@ export type TranscriptItem =
 	| { kind: "cacheWarm"; key: string; stretch: CacheWarmStretch }
 	| {
 			kind: "user";
+			entryId?: number;
+			nonOwner?: boolean;
             codeAnchors?: CodeContextAnchor[];
 			key: string;
 			text: string;
@@ -888,6 +890,8 @@ export function buildTranscript(
 				} else if (text.length > 0 || images.length > 0) {
 					items.push({
 						kind: "user",
+						...(entry.submissionId === undefined ? {} : { entryId: entry.id }),
+						...(label && label !== "owner" ? { nonOwner: true } : {}),
                         ...((entry.data as { codeAnchors?: CodeContextAnchor[] } | undefined)?.codeAnchors ? { codeAnchors: (entry.data as { codeAnchors: CodeContextAnchor[] }).codeAnchors } : {}),
 						key:
 							entry.submissionId === undefined

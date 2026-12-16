@@ -2374,6 +2374,25 @@ and exposes the original children as keyed lazy items only when open. Entry and 
 rows before scrolling. Opening a disclosure uses the transcript's position keeper, including the blank space above
 short conversations. Advanced and worker chats bypass the projection.
 
+### Your messages
+
+In a coordinator or job chat, leaving the latest reply shows a one-line chapter bar beside the existing
+return-to-latest control. The nearest delivered owner entry at or above the landing line under the bar
+is current (within two pixels). Up goes to the last stop strictly above it, Down to the first strictly below.
+Web also handles Alt+↑, Alt+↓ and Alt+Y. The bar text and More actions → Your messages open the same
+chronological day-grouped list at the current chapter, in a desktop panel or a phone sheet. Workers have no stops.
+
+With `chat-chapters`, `conversation.page` with `chaptersOnly: true` and optional exclusive `before` scans
+that coordinator's durable conversation newest first. It returns `entries: []`, up to 50 `chapters` oldest first
+and `hasEarlierChapters`. The first entry ID is the next boundary. Previews use owner provenance (including task
+feedback and saved-answer questions), with the compaction input exclusion for legacy `pi.user`. They omit
+leading quotes and image bytes. Without this feature only loaded stops are available and the list is hidden.
+
+Both clients resolve entry IDs to original user rows in Clean and Advanced, not to the activity around them.
+A jump pauses following and extends the existing contiguous history in pages of up to 500 before scrolling and
+outlining the row. Retry continues from the oldest successful page. Web suspends live-window trimming while
+reading history so new output cannot discard the anchor. List paging is independent of transcript paging.
+
 ### Messages waiting in the queue
 
 The web sends every message with `whenBusy: "steer"`. While a run is busy, pi-durable keeps the input in the

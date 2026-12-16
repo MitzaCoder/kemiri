@@ -183,6 +183,7 @@ export type ConversationUnwatchRequest = Static<typeof ConversationUnwatchReques
  */
 export const ConversationPageRequestSchema = Type.Object({
 	type: Type.Literal("conversation.page"),
+	chaptersOnly: Type.Optional(Type.Boolean({ description: "Return up to 50 owner message previews before the given entry instead of full history." })),
 	id: RequestIdSchema,
 	projectId: ProjectIdSchema,
 	threadId: Type.Optional(
@@ -308,6 +309,14 @@ export const ConversationUnwatchResponseSchema = Type.Object({
 export type ConversationUnwatchResponse = Static<typeof ConversationUnwatchResponseSchema>;
 
 export const ConversationPageResponseSchema = Type.Object({
+	chapters: Type.Optional(Type.Array(Type.Object({
+		entryId: EntryIdSchema,
+		timestamp: Type.Optional(Type.Number()),
+		preview: Type.String(),
+		pictures: Type.Integer(),
+		taskId: Type.Optional(Type.String()),
+	}))),
+	hasEarlierChapters: Type.Optional(Type.Boolean()),
 	type: Type.Literal("conversation.page"),
 	id: RequestIdSchema,
 	keepWarm: Type.Optional(Type.Array(CacheWarmStretchSchema)),

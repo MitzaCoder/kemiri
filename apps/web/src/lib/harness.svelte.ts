@@ -864,8 +864,8 @@ export class ChatSession {
 		this.#unsubscribe = this.watch.subscribe(() => this.#sync());
 	}
 
-	async loadEarlier(): Promise<void> {
-		await this.watch.loadEarlier();
+	async loadEarlier(limit?: number): Promise<void> {
+		await this.watch.loadEarlier(limit);
 		this.#sync();
 	}
 

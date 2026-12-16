@@ -164,6 +164,7 @@
 
 	/** The parts of the transcript column the chat drives: following new output. */
 	type TranscriptHandle = {
+		openChapters(): void;
 		scrollToBottom(behavior?: ScrollBehavior): void;
 		follow(): void;
 	};
@@ -1115,9 +1116,9 @@
 		}
 	}
 
-	async function loadEarlier(): Promise<void> {
+	async function loadEarlier(limit?: number): Promise<void> {
 		const current = session;
-		await current?.loadEarlier();
+		await current?.loadEarlier(limit);
 		if (current?.watch.earlierError) throw new Error(current.watch.earlierError);
 	}
 
@@ -1336,6 +1337,9 @@
 							<EllipsisIcon class="size-4" />
 						</Popover.Trigger>
 						<Popover.Content side="bottom" align="end" class="w-64 gap-1 p-1" onCloseAutoFocus={event => { if (appsDialogOpen) event.preventDefault(); }}>
+							{#if backend.supports('chat-chapters')}
+								<Button variant="ghost" size="sm" class="h-8 w-full justify-start px-2 font-normal" onclick={() => { headerMenuOpen = false; transcript?.openChapters(); }}>Your messages</Button>
+							{/if}
 							<div class="flex items-center justify-between gap-1 px-2 py-1 text-xs text-(--chat-fg-muted)">Chat view <ChatViewSwitch onpick={() => headerMenuOpen = false} /></div>
 							<Separator class="my-1" />
 							{#each shownHeaderActions.menu.filter(action => action.placement !== 'more') as action (action.id)}
@@ -1409,6 +1413,9 @@
 		<div class="chat-transcript flex min-h-0 flex-1 flex-col overflow-hidden" class:hidden={inCode && (dockTab !== 'chat' || readerSelected)}>
 				{#key session}
 				<TranscriptColumn
+					chapterSource={{ active: shown, first: session?.entries[0]?.id,
+						page: backend.supports('chat-chapters') ? (before) => backend.client.page(projectId, { chaptersOnly: true, ...(threadId ? {threadId} : {}), ...(before ? {before} : {}) }) : undefined }}
+					onReadingHistory={reading => { if (session) session.watch.retainHistory = reading; }}
 					clean={chatView.current === "clean"}
 					bind:this={transcript}
 					fadeTop

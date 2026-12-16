@@ -26,6 +26,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.content.contentReceiver
@@ -468,7 +469,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
             }.nestedScroll(transcriptScroll),
             state = list,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp,
-                top = 16.dp + with(LocalDensity.current) { (if (follow) 0 else disclosureTopInset).toDp() }),
+                top = (if (!earlierRow && context.route.workerId == null) 72.dp else 16.dp) + with(LocalDensity.current) { (if (follow) 0 else disclosureTopInset).toDp() }),
             verticalArrangement = if (rows.isEmpty()) Arrangement.Top else Arrangement.Bottom,
         ) {
             // Stable row keys retain the visible row and its offset when older history is prepended.
@@ -492,7 +493,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                     header != null || depth > 0 || projection?.headers?.containsKey(rows[index - 1].key) == true -> 8.dp
                     else -> 16.dp
                 }
-                val flash by animateColorAsState(if(flashKey == row.key) Jarvis.colors.accent2.copy(alpha = .14f) else Color.Transparent,tween(400),label = "highlight")
+                val flash by animateColorAsState(if(flashKey == row.key) Jarvis.colors.accent2.copy(alpha = .14f) else Color.Transparent,tween(if(reducedMotion) 0 else 400),label = "highlight")
                 // Decided when the row first shows, so it rises once and not again when scrolled back into view.
                 val rises = remember(row.key) { row.key in arrived }
                 val border = Jarvis.colors.border
@@ -502,7 +503,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                         drawLine(border, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
                     }
                 }.padding(start = (depth * 12).dp)
-                Column(Modifier.riseIn(rises && !reducedMotion).then(indent).padding(top = gap).clip(RoundedCornerShape(12.dp)).background(flash)) {
+                Column(Modifier.riseIn(rises && !reducedMotion).then(indent).padding(top = gap).then(if (row.key == flashKey) Modifier.border(2.dp, Jarvis.colors.accent2, RoundedCornerShape(12.dp)) else Modifier).clip(RoundedCornerShape(12.dp)).background(flash)) {
                     io.github.mitzacoder.kemiri.features.files.ProvideReplyCodeLinks(context, rowAnchors[index]) {
                         if (header != null) ActivityDisclosure(header, transcriptScope, toggle)
                         else TranscriptRow(row, transcriptScope, detailsOpen = footer?.open,
@@ -545,6 +546,11 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
             if(showWorkingRow) item(key = "working") { WorkingRow(Modifier.padding(top = if(rows.isEmpty()) 0.dp else 16.dp),progress = projection?.working,motion = if(completed) AgentMotion.Done else AgentMotion.Working) }
         }
         }
+        if (context.route.workerId == null) ChapterNavigation(
+            watch, state, list, rows, earlierRow, !follow && list.canScrollForward,
+            connection.supports("chat-chapters"), context.chapterSheet,
+            pause = { follow = false; disclosureTopInset = 0 }, flash = { flashKey = it },
+        )
         androidx.compose.animation.AnimatedVisibility(
             visible = !follow && rows.isNotEmpty() && list.canScrollForward,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),

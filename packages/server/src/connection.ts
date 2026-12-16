@@ -1,3 +1,4 @@
+import { messageChapter } from "./message-chapters.ts";
 import { StorageCleanup } from "./storage-cleanup.ts";
 import type { StorageSummary } from "@kemiri/protocol";
 import { findModel } from "./models.ts";
@@ -2542,6 +2543,23 @@ export class ClientConnection {
 		let maxEntryId = request.maxEntryId === undefined ? undefined : (request.maxEntryId as DurableEntryId);
 		if (request.before !== undefined && request.cursor === undefined) {
 			maxEntryId = Math.max(0, request.before - 1) as DurableEntryId;
+		}
+		if (request.chaptersOnly) {
+			if (request.workerId || !this.#features.includes("chat-chapters")) return this.#unknownRequest(request);
+			const chapters = [];
+			let cursor: DurableCursor | undefined;
+			do {
+				const page = await conversation.entries({ order: "descending", ...(maxEntryId === undefined ? {} : { maxEntryId }) }, 500, cursor, BACKGROUND_CONTEXT);
+				for (const entry of page.items) {
+					const chapter = messageChapter(entry);
+					if (chapter) chapters.push(chapter);
+					if (chapters.length > 50) break;
+				}
+				cursor = page.next;
+			} while (cursor && chapters.length <= 50);
+			this.#respond({ type: "conversation.page", id: request.id, entries: [],
+				chapters: chapters.slice(0, 50).reverse(), hasEarlierChapters: chapters.length > 50 });
+			return;
 		}
 		const page = await conversation.entries(
 			{

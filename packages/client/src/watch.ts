@@ -138,6 +138,9 @@ export class ConversationWatch {
 		return () => this.#listeners.delete(listener);
 	}
 
+	/** Keep the reading anchor when live updates arrive during history navigation. */
+	retainHistory = false;
+
 	/** Fetch one page older than the oldest entry known, and merge it in. */
 	async loadEarlier(limit = this.#options.earlierPageSize ?? 50): Promise<boolean> {
 		if (this.#stopped || this.#loadingEarlier || !this.#hasMore) return false;
@@ -193,7 +196,7 @@ export class ConversationWatch {
 			this.#view = applyImmutable(this.#view as never, ops as unknown as Op[]) as unknown as ConversationView;
 			// Streaming tokens only touch `docs`; skip merging when `applyImmutable` kept `entries` intact.
 			if (this.#view.entries !== previousEntries) {
-				this.#merge(this.#view.entries, true);
+				this.#merge(this.#view.entries, !this.retainHistory);
 			}
 			this.#error = undefined;
 			this.#emit();
@@ -256,7 +259,7 @@ export class ConversationWatch {
 				this.#initializedEarlier = true;
 				this.#hasMore = response.view.before !== undefined && response.view.before !== null;
 			}
-			this.#merge(response.view.entries, true);
+			this.#merge(response.view.entries, !this.retainHistory);
 			this.#status = "live";
 			this.#error = undefined;
 			this.#retryAttempt = 0;

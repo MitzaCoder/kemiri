@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ChapterNavigation from './ChapterNavigation.svelte';
+	import type { ChapterSource } from '#lib/chat/chapters.js';
 	import { cleanTranscript, disclosureTarget, stepCount, type CleanRow } from '#lib/chat/clean-transcript.js';
 	import ActivityFold from './ActivityFold.svelte';
 	import ActivityDisclosure from './ActivityDisclosure.svelte';
@@ -45,7 +47,7 @@
 		reportHref,
 		canLoadEarlier = false,
 		loadingEarlier = false,
-		onLoadEarlier,
+		chapterSource, onReadingHistory, onLoadEarlier,
 		working = false,
 		running = false,
 		waitingForUser = false,
@@ -78,7 +80,9 @@
 		reportHref?: (workerId: string) => string;
 		canLoadEarlier?: boolean;
 		loadingEarlier?: boolean;
-		onLoadEarlier?: () => void | Promise<void>;
+		chapterSource?: ChapterSource;
+		onReadingHistory?: (reading: boolean) => void;
+		onLoadEarlier?: (limit?: number) => void | Promise<void>;
 		/** The coordinator is working but no turn says so yet. */
 		working?: boolean;
 		running?: boolean;
@@ -132,6 +136,9 @@
 	let content = $state<HTMLDivElement | null>(null);
 	/** Follow new output while the reader is at the bottom; leave their position alone otherwise. */
 	let stick = $state(true);
+	let navigation = $state<ChapterNavigation>();
+	export function openChapters() { navigation?.open(); }
+	$effect(() => onReadingHistory?.(!stick));
 	const EMPTY_CODE_ANCHORS: readonly CodeContextAnchor[] = [];
 	const workerTitlesBefore = $derived(workerTitlesBeforeSend(items, workers));
 	const codeAnchorsBefore = $derived.by(() => {
@@ -256,6 +263,7 @@
 
 	const realItemCount = $derived(items.filter(item => item.kind !== 'cacheWarm').length);
 	const earlierPage = $state({ loading: false, failed: false });
+	const needsChapterInset = $derived(!!chapterSource && !(canLoadEarlier || loadingEarlier || earlierPage.loading));
 	function prefetchEarlier(): void {
 		const element = scroller;
 		if (!element || !canLoadEarlier || loadingEarlier || earlierPage.loading || earlierPage.failed) return;
@@ -287,20 +295,23 @@
 	// exhausted-history spinner row; tail growth alone isn't a prepend.
 	let firstKey: string | undefined;
 	let hadEarlierRow = false;
+	let previousClean = untrack(() => clean);
 	$effect.pre(() => {
 		const nextKey = rows[0]?.key;
+		const viewChanged = previousClean !== clean;
+		previousClean = clean;
 		const hasEarlierRow = !!onLoadEarlier && (canLoadEarlier || loadingEarlier || earlierPage.loading);
 		const previousKey = firstKey;
 		const previousEarlierRow = hadEarlierRow;
 		firstKey = nextKey;
 		hadEarlierRow = hasEarlierRow;
-		if (previousKey === undefined || (previousKey === nextKey && previousEarlierRow === hasEarlierRow)) return;
+		if (previousKey === undefined || (!viewChanged && previousKey === nextKey && previousEarlierRow === hasEarlierRow)) return;
 		untrack(() => {
 			const element = scroller;
 			if (!element || stick) return;
 			const edge = element.getBoundingClientRect().top;
 			const anchor = [...element.querySelectorAll<HTMLElement>('[data-transcript-key]')]
-				.find(row => row.getBoundingClientRect().bottom > edge);
+				.find(row => row.getBoundingClientRect().bottom > edge && (!viewChanged || rows.some(item => item.key === row.dataset.transcriptKey)));
 			if (!anchor) return;
 			const offset = anchor.getBoundingClientRect().top;
 			void tick().then(() => {
@@ -325,7 +336,7 @@
 			{#if items.length === 0 && empty}
 				{@render empty()}
 			{:else}
-				<div class="flex flex-col gap-6 pt-2 pb-8">
+				<div class="flex flex-col gap-6 pb-8" class:pt-2={!needsChapterInset} class:pt-16={needsChapterInset}>
 					{#if onLoadEarlier && (canLoadEarlier || loadingEarlier || earlierPage.loading)}
 						<div class="flex h-8 items-center justify-center text-xs text-(--chat-fg-muted)" aria-live="polite">
 							{#if loadingEarlier || earlierPage.loading}
@@ -337,7 +348,7 @@
 					{/if}
 
 					{#each rows as item, index (item.key)}
-						<div data-transcript-key={item.key} class={LINE_KINDS.has(item.kind) && LINE_KINDS.has(rows[index - 1]?.kind ?? '') ? '-mt-[1.1rem]' : undefined}>
+						<div data-transcript-key={item.key} data-chapter={item.kind === 'user' && !item.waiting ? item.entryId ?? item.key.slice(6) : undefined} class={LINE_KINDS.has(item.kind) && LINE_KINDS.has(rows[index - 1]?.kind ?? '') ? '-mt-[1.1rem]' : undefined}>
 							{#if item.kind === 'fold'}
 								<ActivityFold fold={item} {workers} {messageLinks} {messageAnchor} renderItems={originals} />
 							{:else if item.kind === 'reply'}
@@ -468,6 +479,9 @@
 	</div>
 
 	<VerticalOverlayScrollbar {scroller} />
+	{#if chapterSource && scroller}
+		<ChapterNavigation bind:this={navigation} source={chapterSource} {scroller} bind:stick {items} earlier={canLoadEarlier} paging={loadingEarlier} load={onLoadEarlier}/>
+	{/if}
 
 	{#if !stick && items.length > 0}
 		<button

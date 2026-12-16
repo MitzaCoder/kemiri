@@ -221,7 +221,8 @@ private fun HarnessNavigation(
     val terminal = current as? Destination.Terminal
     val codeView = current is Destination.PullReview || current is Destination.TaskChangesIndex || current is Destination.Changes || current is Destination.WorkingChanges || current is Destination.Files
     val highlight = (current as? Destination.Chat)?.highlight
-    val context = if (backend != null && chat != null) ProjectScreenContext(repository, backend, chat, navigate, highlight = highlight, goBack = if (backStack.canGoBack) ::pop else null, taskOrigin = (current as? Destination.Task)?.taskId, attentionQuestionId = (current as? Destination.Task)?.attentionQuestionId,
+    val chapterSheet = remember(chat) { mutableStateOf(false) }
+    val context = if (backend != null && chat != null) ProjectScreenContext(repository, backend, chat, navigate, chapterSheet = chapterSheet, highlight = highlight, goBack = if (backStack.canGoBack) ::pop else null, taskOrigin = (current as? Destination.Task)?.taskId, attentionQuestionId = (current as? Destination.Task)?.attentionQuestionId,
         replaceFiles = { original, pinned -> updateBackStack { if (it.current == original) it.replaceSibling(pinned) else it } }, replaceCode = if (codeView) ({ next ->
             screenState.removeState(current.screenStateKey())
             updateBackStack { it.replaceCodeTab(next) }

@@ -1849,6 +1849,7 @@ data class ConversationUnwatchResponse(
 @Serializable
 data class ConversationPageRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "conversation.page",
+    val `chaptersOnly`: Boolean? = null,
     val `id`: String = java.util.UUID.randomUUID().toString(),
     val `projectId`: String,
     val `threadId`: String? = null,
@@ -1863,11 +1864,22 @@ data class ConversationPageRequest(
 
 @Serializable
 data class ConversationPageResponse(
+    val `chapters`: List<ConversationPageResponseChaptersItem>? = null,
+    val `hasEarlierChapters`: Boolean? = null,
     @kotlinx.serialization.EncodeDefault val `type`: String = "conversation.page",
     val `id`: String,
     val `keepWarm`: List<CacheWarmStretch>? = null,
     val `entries`: List<EntryRecord>,
     val `next`: Map<String, JsonElement>? = null
+)
+
+@Serializable
+data class ConversationPageResponseChaptersItem(
+    val `entryId`: Long,
+    val `timestamp`: Double? = null,
+    val `preview`: String,
+    val `pictures`: Long,
+    val `taskId`: String? = null
 )
 
 @Serializable
