@@ -1,8 +1,11 @@
 <script lang="ts">
+	import MicIcon from '@lucide/svelte/icons/mic';
+	import Dictation from './Dictation.svelte';
+	import { insertSpeech } from '#lib/chat/dictation.js';
 	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
 	import ClipboardListIcon from '@lucide/svelte/icons/clipboard-list';
 	import SquareIcon from '@lucide/svelte/icons/square';
-	import { onDestroy, onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { discussionReference, discussionText } from '#lib/artifact-discuss.js';
 	import { discussArtifact, hasArtifactDrag, takeArtifactDrag } from '#lib/artifact-discuss.svelte.js';
 	import type { BackendConnection } from '#lib/harness.svelte.js';
@@ -62,6 +65,7 @@
 		modelNote,
 		workerPickerDisabled = false,
 		tasks,
+		backend,
 		draftKey,
 		draftChannel,
 		codeChipsEnabled = false,
@@ -107,6 +111,7 @@
 		 * Which chat this composer is for (see `draftKey`); its unsent text, task and quotes are kept under it. Fixed for the
 		 * life of the component: the parent remounts it (`{#key}`) when the chat changes, so one chat's draft never shows in another.
 		 */
+		backend: BackendConnection;
 		draftKey?: string;
 		/** The backend's draft store for this chat (see `draft-channel.ts`); without it the draft stays on this device. */
 		draftChannel?: DraftChannel;
@@ -152,6 +157,21 @@
 		if (!drag) return;
 		event.preventDefault();
 		void discussArtifact(drag.client, drag.artifact).catch(error => { fileError = error instanceof Error ? error.message : String(error); });
+	}
+
+	let dictation = $state<Dictation>();
+	let draftRevision = 0;
+	function snapshot() {
+		return { revision: draftRevision, start: textarea?.selectionStart ?? messageBody.length, end: textarea?.selectionEnd ?? messageBody.length };
+	}
+	function insert(speech: string, selection: ReturnType<typeof snapshot>) {
+		const result = insertSpeech(messageBody, selection.start, selection.end, speech);
+		setMessageBody(result.text);
+		void tick().then(() => {
+			autosize();
+			textarea?.focus();
+			textarea?.setSelectionRange(result.caret, result.caret);
+		});
 	}
 
 	let sending = $state(false);
@@ -260,8 +280,9 @@
 
 	// Keep the draft up to date as it changes (cleared on send, since the fields are emptied then).
 	$effect(() => {
-		if (sync === undefined) return;
 		const draft = currentDraft();
+		draftRevision++;
+		if (sync === undefined) return;
 		const json = JSON.stringify(draft);
 		if (json === savedJson) return;
 		savedJson = json;
@@ -573,6 +594,9 @@
 			/>
 		</div>
 	{/if}
+	{#key backend}
+		<Dictation bind:this={dictation} {backend} {snapshot} {insert} />
+	{/key}
 	{#if compact}
 		<div class="flex items-end">
 			{@render attachButton()}
@@ -580,6 +604,7 @@
 				{@render messageInput()}
 				<span class="composer-placeholder" aria-hidden="true">{hint}</span>
 			</div>
+			{@render microphone()}
 			{@render sendButton()}
 		</div>
 	{:else}
@@ -650,6 +675,7 @@
 						<SquareIcon class="size-3.5 fill-current" />
 					</button>
 				{/if}
+				{@render microphone()}
 				{@render sendButton()}
 			</div>
 		</div>
@@ -686,6 +712,15 @@
 
 {#snippet attachButton()}
 	<AttachButton {images} disabled={disabled || sending || uploading > 0} class={compact ? 'composer-attach-compact' : ''} onfiles={uploadFile ? addFiles : undefined} />
+{/snippet}
+
+{#snippet microphone()}
+	{#if dictation?.available()}
+		<button type="button" class="grid size-9 shrink-0 place-items-center rounded-full text-(--chat-fg-muted) hover:bg-(--chat-surface-2) hover:text-(--chat-fg) active:scale-95 disabled:opacity-40 {compact ? 'mb-1.5' : ''}"
+			disabled={sending} title="Dictate message" aria-label="Dictate message" onclick={() => dictation?.start()}>
+			<MicIcon class="size-4.5" />
+		</button>
+	{/if}
 {/snippet}
 
 {#snippet sendButton()}

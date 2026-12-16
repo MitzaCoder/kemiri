@@ -174,11 +174,23 @@ export class BackendConnection {
 	/** Attachment bytes always travel to this authenticated backend, never a URL supplied by a file. */
 	async attachmentRequest(path: string, init: RequestInit = {}): Promise<Response> {
 		if (!/^\/attachments\//.test(path) || path.startsWith('//')) throw new Error("Invalid attachment URL");
+		return this.#deviceRequest(path, init, AbortSignal.timeout(120_000));
+	}
+
+	async transcriptionRequest(signal: AbortSignal, take?: { requestId: string; language: string; wav: Blob }): Promise<Response> {
+		const timeout = AbortSignal.timeout(take ? 150_000 : 5000);
+		const query = take ? '?' + new URLSearchParams({ requestId: take.requestId, language: take.language }) : '';
+		return this.#deviceRequest('/transcription' + query, take ? {
+			method: 'POST', headers: { 'content-type': 'audio/wav' }, body: take.wav
+		} : {}, AbortSignal.any([signal, timeout]));
+	}
+
+	async #deviceRequest(path: string, init: RequestInit, signal: AbortSignal): Promise<Response> {
 		const token = await this.#deviceAuth.prepare();
 		const response = await fetch(new URL(path, this.url), {
 			...init, redirect: "error", cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer",
 			headers: { ...init.headers, ...(token ? { authorization: `Bearer ${token}` } : {}) },
-			signal: AbortSignal.timeout(120_000),
+			signal,
 		});
 		if (!response.ok) throw new Error(await response.text());
 		return response;

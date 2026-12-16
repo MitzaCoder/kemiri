@@ -1502,6 +1502,7 @@
 						{#key draftKey(backend.id, projectId, threadId)}
 						{#if discussionNotice}<p role="status" class="px-3 pb-2 text-xs text-(--chat-fg-muted)">{discussionNotice}</p>{/if}
 						<Composer
+							{backend}
 							bind:this={composer}
 							draftKey={draftKey(backend.id, projectId, threadId)}
 							draftChannel={draftChannel(backend, projectId, threadId)}

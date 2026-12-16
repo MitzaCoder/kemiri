@@ -41,6 +41,7 @@
 
 <div aria-label="Reply about {taskId}" data-task-composer>
 	<Composer
+		{backend}
 		bind:this={composer}
 		models={[]}
 		model={null}

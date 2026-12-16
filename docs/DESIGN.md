@@ -1165,6 +1165,9 @@ Files omitted from a composer are retained until conversation cleanup, so anothe
 queued message or client can still reference them. Raw binary files use HTTP,
 not oversized WebSocket submissions. Only metadata enters Android saved state.
 
+Legacy native images retain their existing transport; small inline file text also
+travels in ordinary transcript updates.
+
 ### Private dictation HTTP contract
 
 This is a backend service, not a chat action or a WebSocket protocol extension.
@@ -1222,8 +1225,20 @@ original backend, draft, revision and selection. Offer text for editing, never
 send it automatically. Errors return `{error:{code}}` (including 413 for limits,
 502 for engine failure and 504 for timeout). Keep the failed take in client
 memory for explicit Retry or Discard.
-Legacy native images retain their existing transport; small inline file text also
-travels in ordinary transcript updates.
+
+**Web composer.** Chat and task replies probe discovery on connection. When
+available, **Dictate message** requests microphone access in a secure context.
+MediaRecorder collects a take in memory. The recording row shows elapsed time,
+**Stop**, **Discard**, and a spoken language selector only for engines with
+overrides. Stop (also automatic just before the limit) releases the microphone.
+OfflineAudioContext decodes and resamples, then the client mixes down channels
+and writes PCM WAV. Only then does the authenticated upload begin.
+
+Each attempt gets a fresh ID. The keyed composer aborts and drops audio on
+teardown, page hide or Discard. If the draft changed during capture or upload,
+**Insert** requires confirmation at the current cursor. Otherwise the transcript
+replaces the original selection in the editable draft. Only ordinary Send
+submits it. Retry reuses the recording in memory; leaving the chat loses it.
 
 Name: Kemiri (command and fresh data directory: `kemiri`; legacy aliases remain supported).
 
