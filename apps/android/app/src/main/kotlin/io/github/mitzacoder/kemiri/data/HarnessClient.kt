@@ -92,7 +92,7 @@ class HarnessClient(
     }
 
     /** Raw speech never uses chat file storage. Do not retry, follow redirects or continue after cancellation. */
-    internal suspend fun transcription(wav: ByteArray? = null, language: String = "auto", settings: JsonObject? = null): JsonObject {
+    internal suspend fun transcription(wav: ByteArray? = null, language: String = "auto", settings: JsonObject? = null, onTidying: () -> Unit = {}): JsonObject {
         require(language in setOf("auto", "ro", "en"))
         val token = withContext(Dispatchers.IO) { deviceAuth?.prepare() } ?: throw ClientException("auth_required", "Pair this device")
         val id = UUID.randomUUID().toString()
@@ -115,6 +115,7 @@ class HarnessClient(
                     continuation.resumeWith(runCatching {
                         response.use {
                             if (!it.isSuccessful) throw ClientException("http_${it.code}", "Speech request failed")
+                            if (it.header("X-Kemiri-Tidying") == "1") onTidying()
                             val result = wireJson.parseToJsonElement(it.body.string()).jsonObject
                             if (wav != null) check(result["requestId"] == JsonPrimitive(id))
                             result

@@ -47,6 +47,8 @@ private fun EngineSettings(session: BackendSession) {
     var tidy by remember { mutableStateOf(true) }
     var tidyProvider by remember { mutableStateOf("") }
     var tidyModel by remember { mutableStateOf("gemma4-e4b") }
+    var tidySeconds by remember { mutableStateOf("4") }
+    val validSeconds = tidySeconds.toIntOrNull() in 1..10
     var editing by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -56,6 +58,7 @@ private fun EngineSettings(session: BackendSession) {
             val result = client.transcription(settings = if (!save) null else buildJsonObject {
                 put("url", url.trim()); put("model", model.trim())
                 put("tidy", tidy); put("tidyProvider", tidyProvider); put("tidyModel", if (!tidy && tidyModel.isBlank()) "gemma4-e4b" else tidyModel.trim())
+                put("tidySecondsPer100Words", tidySeconds.toIntOrNull()?.takeIf { validSeconds } ?: 4)
                 put("responseFormat", if (json) "json" else "verbose_json"); put("autoOnly", auto)
             })
             result["engine"]?.jsonObject?.let {
@@ -64,6 +67,7 @@ private fun EngineSettings(session: BackendSession) {
                 tidy = it["tidy"] != JsonPrimitive(false)
                 tidyProvider = it["tidyProvider"]?.jsonPrimitive?.content.orEmpty()
                 tidyModel = it["tidyModel"]?.jsonPrimitive?.content ?: "gemma4-e4b"
+                tidySeconds = it["tidySecondsPer100Words"]?.jsonPrimitive?.content ?: "4"
                 json = it["responseFormat"] == JsonPrimitive("json")
                 auto = it["autoOnly"] == JsonPrimitive(true)
             }
@@ -114,6 +118,11 @@ private fun EngineSettings(session: BackendSession) {
                     }
                 }, "Cleanup model", placeholder = "Choose a cleanup model…", searchPlaceholder = "Search models or providers…")
                 if (tidyProvider.isEmpty()) OutlinedTextField(tidyModel, { tidyModel = it }, label = { Text("Local cleanup model") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(tidySeconds, { tidySeconds = it },
+                    label = { Text("Cleanup seconds per 100 words") },
+                    supportingText = { Text("1–10 seconds, plus 2 seconds to start. Maximum 30 seconds total.") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    isError = !validSeconds, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
         }
         if (editing || tidyProvider.isNotEmpty()) Text(when {
@@ -122,7 +131,7 @@ private fun EngineSettings(session: BackendSession) {
             else -> "Text goes to ${providerName(providers, tidyProvider)} · $tidyModel. Audio stays on $name."
         }, style = MaterialTheme.typography.bodySmall)
         Row {
-            TextButton(onClick = { if (editing) scope.launch { checkEngine(true) } else editing = true }, enabled = !busy && connection.status == ConnectionStatus.Ready) {
+            TextButton(onClick = { if (editing) scope.launch { checkEngine(true) } else editing = true }, enabled = !busy && (!editing || !tidy || validSeconds) && connection.status == ConnectionStatus.Ready) {
                 Text(if (editing) "Save engine" else "Configure engine")
             }
             TextButton(onClick = { editing = false; refresh++ }, enabled = !busy) { Text(if (editing) "Cancel" else "Check again") }

@@ -5,7 +5,7 @@ import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { authSecret } from "../src/device-auth.ts";
-import { handleTranscription, speechService, transcriptionSettings } from "../src/transcription.ts";
+import { handleTranscription, speechService, tidyTimeoutMs, transcriptionSettings } from "../src/transcription.ts";
 import { createSetup } from "./support.ts";
 
 const cleanups: (() => unknown)[] = [];
@@ -183,6 +183,13 @@ test("engine timeout, redacted failure and no redirect or retry", async () => {
 	expect(calls).toBe(3);
 });
 
+test("cleanup reserves startup time and scales continuously up to 30 seconds", () => {
+	expect(tidyTimeoutMs(" Bună,  lume!\n")).toBe(2080);
+	expect(tidyTimeoutMs("word ".repeat(300))).toBe(14_000);
+	expect(tidyTimeoutMs("word ".repeat(300), 6)).toBe(20_000);
+	expect(tidyTimeoutMs("word ".repeat(300), 10)).toBe(30_000);
+});
+
 test("speech settings default to same-origin local cleanup, preserve the original and allow opt-out", async () => {
 	const raw = " Trimite, trimite mesajul mâine.\n";
 	const edits: unknown[] = [];
@@ -197,13 +204,20 @@ test("speech settings default to same-origin local cleanup, preserve the origina
 		method: "POST", body: JSON.stringify({ url: endpoint, model, ...extra }),
 	}));
 	expect((await save({ tidyModel: " " })).status).toBe(400);
-	expect(await (await save({})).json()).toMatchObject({ engine: { tidy: true, tidyModel: "gemma4-e4b" } });
+	for (const tidySecondsPer100Words of [0, 11, 1.5, "4", null])
+		expect((await save({ tidySecondsPer100Words })).status).toBe(400);
+	expect(await (await save({})).json()).toMatchObject({ engine: { tidy: true, tidyModel: "gemma4-e4b", tidySecondsPer100Words: 4 } });
 	expect(await (await service(take())).json()).toMatchObject({ text: "Trimite mesajul mâine.", original: raw });
-	await save({ tidyModel: "local" });
-	await service(take());
+	await save({ tidyModel: "local", tidySecondsPer100Words: 7 });
+	expect(await transcriptionSettings(dir)).toMatchObject({ tidySecondsPer100Words: 7 });
+	const response = await service(take());
+	expect(response.headers.get("X-Kemiri-Tidying")).toBe("1");
+	await response.json();
 	await save({ tidy: false });
 	const restarted = await speechService(dir);
-	expect(await (await restarted(take())).json()).toMatchObject({ text: raw });
+	const untidied = await restarted(take());
+	expect(untidied.headers.has("X-Kemiri-Tidying")).toBe(false);
+	expect(await untidied.json()).toMatchObject({ text: raw });
 	expect(edits).toMatchObject([{ model: "gemma4-e4b" }, { model: "local" }]);
 	expect(edits).toHaveLength(2);
 });

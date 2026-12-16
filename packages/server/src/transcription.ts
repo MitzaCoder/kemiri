@@ -12,19 +12,22 @@ const bytesPerSecond = format.sampleRate * 2;
 const maxBytes = 4 * 1024 * 1024;
 const maxSeconds = 120;
 
-type Engine = { tidy?: boolean; tidyProvider?: string; tidyModel?: string; endpoint: URL; model: string; responseFormat?: "json" | "verbose_json"; autoOnly?: boolean };
+const defaultSecondsPer100Words = 4;
+
+type Engine = { tidySecondsPer100Words?: number; tidy?: boolean; tidyProvider?: string; tidyModel?: string; endpoint: URL; model: string; responseFormat?: "json" | "verbose_json"; autoOnly?: boolean };
 type Settings = Engine | "not_configured" | "invalid_configuration";
 
 function parseEngine(raw: string): Engine | undefined {
 	try {
-		const { url, model, tidy = true, tidyProvider = "", tidyModel = "gemma4-e4b", responseFormat = "verbose_json", autoOnly = false } = JSON.parse(raw);
+		const { url, model, tidy = true, tidyProvider = "", tidyModel = "gemma4-e4b", tidySecondsPer100Words = defaultSecondsPer100Words, responseFormat = "verbose_json", autoOnly = false } = JSON.parse(raw);
 		const endpoint = new URL(url);
 		// No DNS, credentials, query secrets or remote adapters.
 		if (endpoint.protocol !== "http:" || endpoint.hostname !== "127.0.0.1" || endpoint.username ||
 			endpoint.password || endpoint.search || endpoint.hash || typeof model !== "string" || !model.trim() ||
+			!Number.isInteger(tidySecondsPer100Words) || tidySecondsPer100Words < 1 || tidySecondsPer100Words > 10 ||
 			typeof tidyProvider !== "string" || typeof tidy !== "boolean" || typeof tidyModel !== "string" || !tidyModel.trim() ||
 			!["json", "verbose_json"].includes(responseFormat) || typeof autoOnly !== "boolean") return;
-		return { endpoint, tidy, tidyProvider, tidyModel: tidyModel.trim(), model: model.trim(), responseFormat, autoOnly };
+		return { endpoint, tidySecondsPer100Words, tidy, tidyProvider, tidyModel: tidyModel.trim(), model: model.trim(), responseFormat, autoOnly };
 	} catch { return; }
 }
 
@@ -36,8 +39,8 @@ export async function transcriptionSettings(configDir: string): Promise<Settings
 	}
 }
 
-function engineConfig({ tidy, tidyProvider, tidyModel, endpoint, model, responseFormat, autoOnly }: Engine) {
-	return { url: endpoint.href, tidy, tidyProvider, tidyModel, model, responseFormat, autoOnly };
+function engineConfig({ tidy, tidyProvider, tidyModel, tidySecondsPer100Words, endpoint, model, responseFormat, autoOnly }: Engine) {
+	return { url: endpoint.href, tidy, tidyProvider, tidyModel, tidySecondsPer100Words, model, responseFormat, autoOnly };
 }
 
 export async function speechService(configDir: string, models?: Models) {
@@ -174,7 +177,7 @@ async function requestEdit(engine: Engine, text: string, signal: AbortSignal, mo
 		if (!models || !model) return;
 		const result = await models.completeSimple(model, {
 			systemPrompt: tidyPrompt, messages: [{ role: "user", content, timestamp: Date.now() }],
-		}, { signal, sessionId: newModelSessionId(), cacheRetention: "none", maxTokens: 512 });
+		}, { signal, sessionId: newModelSessionId(), cacheRetention: "none", maxTokens: Math.min(model.maxTokens, Math.max(512, text.length)) });
 		if (result.stopReason === "stop") return result.content.filter(c => c.type === "text").map(c => c.text).join("");
 		return;
 	}
@@ -188,9 +191,14 @@ async function requestEdit(engine: Engine, text: string, signal: AbortSignal, mo
 	if (choice?.finish_reason === "stop" && typeof choice.message?.content === "string") return choice.message.content as string;
 }
 
+export function tidyTimeoutMs(text: string, secondsPer100Words = defaultSecondsPer100Words) {
+	const words = text.match(/\S+/gu)?.length ?? 0;
+	return Math.min(30_000, 2_000 + words * secondsPer100Words * 10);
+}
+
 async function tidyTranscript(engine: Engine, text: string, parent: AbortSignal, models?: Models) {
 	if (!engine.tidy || !text.trim() || parent.aborted) return;
-	const signal = AbortSignal.any([parent, AbortSignal.timeout(2500)]);
+	const signal = AbortSignal.any([parent, AbortSignal.timeout(tidyTimeoutMs(text, engine.tidySecondsPer100Words))]);
 	// Some providers finish credential refresh or a retry even after cancellation.
 	const aborted = new Promise<undefined>(resolve => signal.addEventListener("abort", () => resolve(undefined), { once: true }));
 	const edit = (await Promise.race([requestEdit(engine, text, signal, models), aborted]))?.trim();
@@ -221,9 +229,19 @@ export async function handleTranscription(request: Request, settings: Settings, 
 		try {
 			const signal = AbortSignal.any([request.signal, timeout]);
 			const result = await transcribe(settings, wav, language, signal);
-			const edit = await tidyTranscript(settings, result.text, signal, models).catch(() => undefined);
 			report?.();
-			return Response.json({ requestId, ...result, ...edit, durationMs, elapsedMs: Math.round(performance.now() - started) });
+			const reply = (edit?: { text: string; original: string }) => ({ requestId, ...result, ...edit, durationMs, elapsedMs: Math.round(performance.now() - started) });
+			if (!settings.tidy || !result.text.trim() || signal.aborted) return Response.json(reply());
+			// Flush headers at the phase boundary. A leading space keeps the body a single JSON document.
+			const encoder = new TextEncoder();
+			return new Response(new ReadableStream({
+				start(controller) { controller.enqueue(encoder.encode(" ")); },
+				async pull(controller) {
+					const edit = await tidyTranscript(settings, result.text, signal, models).catch(() => undefined);
+					controller.enqueue(encoder.encode(JSON.stringify(reply(edit))));
+					controller.close();
+				},
+			}), { headers: { "content-type": "application/json", "X-Kemiri-Tidying": "1", "access-control-expose-headers": "X-Kemiri-Tidying" } });
 		} catch (error) {
 			if (!request.signal.aborted) report?.(error instanceof RecordingError ? error.message : timeout.aborted ? "engine_timeout" : "engine_failed");
 			return timeout.aborted ? failure(504, "engine_timeout") : failure(502, "engine_failed");

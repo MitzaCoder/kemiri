@@ -212,7 +212,10 @@ engine**. The choice applies to every device using this speech computer.
   the audio. Its terms and usage charges apply. No provider is selected
   automatically from saved accounts.
 
-If cleanup fails or takes over 2.5 seconds, the original text appears instead.
+**Cleanup seconds per 100 words** sets how long **Tidying…** can take.
+The default is 4 (adjustable from 1 to 10), plus 2 seconds to start. That
+allows 6 seconds for 100 words and 14 for 300, up to 30 seconds in total.
+If cleanup fails or times out, the original text appears instead.
 When an edit is made, **Show original** above the draft reveals the last raw
 transcript without undoing later typing. Check names and numbers before sending.
 

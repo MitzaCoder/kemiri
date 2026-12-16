@@ -9,7 +9,8 @@
 	let editing = $state(false);
 	let status = $state('Checking…');
 	let busy = $state(false);
-	let engine = $state({ url: 'http://127.0.0.1:8080/inference', model: 'whisper', responseFormat: 'json', autoOnly: false, tidy: true, tidyProvider: '', tidyModel: 'gemma4-e4b' });
+	let engine = $state({ url: 'http://127.0.0.1:8080/inference', model: 'whisper', responseFormat: 'json', autoOnly: false, tidy: true, tidySecondsPer100Words: 4, tidyProvider: '', tidyModel: 'gemma4-e4b' });
+	const validSeconds = $derived(Number.isInteger(engine.tidySecondsPer100Words) && engine.tidySecondsPer100Words >= 1 && engine.tidySecondsPer100Words <= 10);
 	const options = $derived([
 		{ value: '', label: 'Local model on speech server' },
 		...modelOptions(withoutWorkerOnly(computer.models), computer.providers)
@@ -34,10 +35,10 @@
 	async function check(save = false, signal = new AbortController().signal) {
 		busy = true;
 		try {
-			const response = save ? await computer.saveEngine({ ...engine, tidyModel: !engine.tidy && !engine.tidyModel.trim() ? 'gemma4-e4b' : engine.tidyModel }) : await computer.transcriptionRequest(signal);
+			const response = save ? await computer.saveEngine({ ...engine, tidySecondsPer100Words: validSeconds ? engine.tidySecondsPer100Words : 4, tidyModel: !engine.tidy && !engine.tidyModel.trim() ? 'gemma4-e4b' : engine.tidyModel }) : await computer.transcriptionRequest(signal);
 			const result = await response.json();
 			if (signal.aborted) return;
-			if (result.engine) engine = { tidy: true, tidyProvider: '', tidyModel: 'gemma4-e4b', ...result.engine };
+			if (result.engine) engine = { tidy: true, tidySecondsPer100Words: 4, tidyProvider: '', tidyModel: 'gemma4-e4b', ...result.engine };
 			editing = false;
 			status = (save ? 'Saved. ' : '') + (reasons[result.reason ?? result.lastError] ?? `Engine reachable · ${engine.model}`);
 		} catch (error) {
@@ -76,13 +77,17 @@
 				{#if !engine.tidyProvider}
 					<label>Local cleanup model<input class="mt-1 w-full rounded-lg border p-2" bind:value={engine.tidyModel} /></label>
 				{/if}
+				<label>Cleanup seconds per 100 words
+					<input type="number" min="1" max="10" required class="ml-2 w-20 rounded-lg border bg-background p-2" bind:value={engine.tidySecondsPer100Words} />
+					<span class="mt-1 block text-muted-foreground">1–10 seconds, plus 2 seconds to start. Maximum 30 seconds total.</span>
+				</label>
 			{/if}
 		{/if}
 		{#if editing || engine.tidyProvider}
 			<p class="text-muted-foreground">{engine.tidy ? destination : 'Dictation cleanup is off.'}</p>
 		{/if}
 		<div class="flex gap-4 font-medium">
-			<button class="text-primary disabled:opacity-50" disabled={busy || !computer.ready} onclick={() => editing ? check(true) : editing = true}>{editing ? 'Save engine' : 'Configure engine'}</button>
+			<button class="text-primary disabled:opacity-50" disabled={busy || !computer.ready || (editing && engine.tidy && !validSeconds)} onclick={() => editing ? check(true) : editing = true}>{editing ? 'Save engine' : 'Configure engine'}</button>
 			<button disabled={busy} onclick={() => { editing = false; void check(); }}>{editing ? 'Cancel' : 'Check again'}</button>
 		</div>
 	</div>

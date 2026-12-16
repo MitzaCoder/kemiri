@@ -1219,7 +1219,7 @@ All speech routes use the selected backend's device access bearer even in option
 mode, exact browser origins and no-store responses. `GET /transcription` is the
 settings and capability read. Hide the microphone unless `available` is true.
 Disabled reasons: `not_configured`, `invalid_configuration`, `engine_offline`.
-Configured settings expose `engine: {url, model, responseFormat, autoOnly, tidy, tidyProvider, tidyModel}`, `format`, `maxBytes` (4 MiB),
+Configured settings expose `engine: {url, model, responseFormat, autoOnly, tidy, tidyProvider, tidyModel, tidySecondsPer100Words}`, `format`, `maxBytes` (4 MiB),
 `maxSeconds` (120), `languages` and `timeoutMs` (120000). A TCP listener check
 does not load or verify the model. After a failed upload the next discovery
 also reports `lastError` (not found, failed or timed out) until success,
@@ -1248,7 +1248,15 @@ contains the quoted transcript, not the recording, draft, tools or project conte
 No cross-provider fallback. Local HTTP shares transcription's direct connection,
 response limit and redirect policy. The provider path uses a fresh model session.
 
-The optional pass gets at most 2.5 seconds within the upload deadline. Abort,
+On web and Android the speech computer's **Cleanup seconds per 100 words**
+sets `tidySecondsPer100Words` (integer 1–10, default 4). Allow 2 seconds for
+startup plus the proportional allowance per whitespace-delimited word, capped
+at 30 seconds and the remaining upload deadline (300 words get 14 seconds by
+default). Provider output budgets grow from 512 tokens with character count,
+up to the model's limit, so longer edits need not truncate at 512 tokens.
+When cleanup starts the server flushes `X-Kemiri-Tidying: 1` with leading JSON
+whitespace. Both clients show **Tidying…** while awaiting the same JSON body.
+Abort,
 error, incomplete output, changed digits or negations, and substantial rewrites
 keep the raw transcript. These checks are heuristics, not semantic verification.
 Never send automatically. On a changed edit both clients expose **Show original**

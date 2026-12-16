@@ -14,7 +14,7 @@
 
 	type Capability = { available: boolean; languages: string[]; maxSeconds: number };
 	let capability = $state<Capability>();
-	let phase = $state<'idle' | 'asking' | 'recording' | 'sending' | 'failed' | 'changed' | 'notice'>('idle');
+	let phase = $state<'idle' | 'asking' | 'recording' | 'sending' | 'tidying' | 'failed' | 'changed' | 'notice'>('idle');
 	let elapsed = $state(0);
 	let language = $state('auto');
 	let notice = $state('');
@@ -126,6 +126,7 @@
 			const wav = await normalizeRecording(recording, limit);
 			if (signal.aborted) return;
 			const response = await backend.transcriptionRequest(signal, { requestId: id, language, wav });
+			if (!signal.aborted && id === requestId && response.headers.get('X-Kemiri-Tidying') === '1') phase = 'tidying';
 			const result = await response.json();
 			if (signal.aborted || id !== requestId) return;
 			if (result.requestId !== id || typeof result.text !== 'string' || !result.text.trim()) throw new Error();
@@ -157,8 +158,8 @@
 					{/each}
 				</select>
 			{/if}
-		{:else if phase === 'asking' || phase === 'sending'}
-			<span role="status" class="flex items-center gap-2"><LoaderIcon class="size-4 motion-safe:animate-spin" />{phase === 'asking' ? 'Waiting for microphone…' : 'Transcribing…'}</span>
+		{:else if phase === 'asking' || phase === 'sending' || phase === 'tidying'}
+			<span role="status" class="flex items-center gap-2"><LoaderIcon class="size-4 motion-safe:animate-spin" />{phase === 'asking' ? 'Waiting for microphone…' : phase === 'tidying' ? 'Tidying…' : 'Transcribing…'}</span>
 		{:else}
 			<span role="status" class="min-w-24 flex-1">{phase === 'changed' ? 'Draft changed. Insert at cursor?' : phase === 'failed' ? 'Could not transcribe.' : notice}</span>
 		{/if}

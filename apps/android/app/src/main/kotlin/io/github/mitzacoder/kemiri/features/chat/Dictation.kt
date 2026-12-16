@@ -32,7 +32,7 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
-internal enum class SpeechPhase { Idle, Recording, Transcribing, Failed, Changed, Notice }
+internal enum class SpeechPhase { Idle, Recording, Transcribing, Tidying, Failed, Changed, Notice }
 
 internal fun speechInsertion(body: String, selection: TextRange, speech: String): String {
     val before = body.getOrNull(selection.min - 1)
@@ -111,7 +111,10 @@ internal class Dictation(private val client: HarnessClient?, private val field: 
         phase = SpeechPhase.Transcribing
         job = scope.launch {
             try {
-                val result = requireNotNull(client).transcription(recording, language)
+                val result = requireNotNull(client).transcription(recording, language) {
+                    // OkHttp delivers headers off the UI thread. Stay in this upload's scope.
+                    launch { if (phase == SpeechPhase.Transcribing) phase = SpeechPhase.Tidying }
+                }
                 ensureActive()
                 transcript = result.getValue("text").jsonPrimitive.let { check(it.isString); it.content.trim() }
                 check(transcript.isNotEmpty())
@@ -227,6 +230,7 @@ internal fun DictationBar(state: Dictation) {
         verticalAlignment = Alignment.CenterVertically) {
         val message = when (state.phase) {
             SpeechPhase.Recording -> "Recording ${state.elapsed / 60}:${(state.elapsed % 60).toString().padStart(2, '0')}"
+            SpeechPhase.Tidying -> "Tidying…"
             SpeechPhase.Transcribing -> "Transcribing…"
             SpeechPhase.Failed -> "Could not transcribe."
             SpeechPhase.Changed -> "Draft changed. Insert at cursor?"
