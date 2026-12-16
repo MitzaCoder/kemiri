@@ -24,8 +24,35 @@ export function disclosureTarget(items: readonly TranscriptItem[], peer?: string
 	}
 }
 
+export const QUIET_MARKER = '[quiet]';
+/** One short line with no question, action or warning in it. Shared by the quiet marker and the legacy check-in rule. */
+const needsAttention = /[?？\n]|[.!。！]\s*\S|\b(failed|failure|stopped|blocked|error|please|confirm|choose|approve|warn(?:ing|ed)?|need(?:s)? (?:you|help))\b/i;
+
+/** The marker, or the start of it while a reply streams ("[qui"), is never shown. */
+export function stripQuietMarker(text: string): string {
+	const start = text.trimStart();
+	if (start.startsWith(QUIET_MARKER)) return start.slice(QUIET_MARKER.length).trimStart();
+	const head = start.trimEnd();
+	return head && QUIET_MARKER.startsWith(head) ? '' : text;
+}
+
+/** A reply that is only the marker, a streaming piece of it, or the marker and one short line that needs nothing. */
+export function isQuietText(text: string): boolean {
+	const trimmed = text.trim();
+	if (!trimmed) return false;
+	if (QUIET_MARKER.startsWith(trimmed)) return true;
+	if (!trimmed.startsWith(QUIET_MARKER)) return false;
+	const rest = trimmed.slice(QUIET_MARKER.length).trim();
+	return rest.length <= 80 && !needsAttention.test(rest);
+}
+
+/** What a reply shows: its text without the marker. */
+export function visibleReplyText(parts: readonly TurnPart[]): string {
+	return stripQuietMarker(turnText(parts));
+}
+
 export function isQuietReply(parts: readonly TurnPart[]): boolean {
-	return turnText(parts).trim() === '[quiet]' && parts.every(p => {
+	return isQuietText(turnText(parts)) && parts.every(p => {
 		if (p.type === 'tool') {
 			const action = (p.arguments as { action?: string } | undefined)?.action;
 			return !p.isError && !runApprovalQuestionId(p) && !(p.name === 'board' && (action === 'ask' || action === 'answer'));
@@ -37,7 +64,7 @@ export function isQuietReply(parts: readonly TurnPart[]): boolean {
 function quietLegacyCheck(turn: Turn): boolean {
 	const text = turnText(turn.parts).trim();
 	// Err on the side of showing an answer. In particular a board call may have asked a question.
-	return text.length <= 80 && !/[?？\n]|[.!。！]\s*\S|\b(failed|failure|stopped|blocked|error|please|confirm|choose|approve|need(?:s)? (?:you|help))\b/i.test(text)
+	return text.length <= 80 && !needsAttention.test(text)
 		&& turn.parts.every(p => p.type === 'thinking' || (p.type === 'text' && !p.answerId) ||
 			(p.type === 'tool' && !p.isError && ['worker_peek', 'worker_list', 'read'].includes(p.name)));
 }

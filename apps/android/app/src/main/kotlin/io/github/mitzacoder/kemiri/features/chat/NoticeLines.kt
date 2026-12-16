@@ -50,8 +50,28 @@ internal sealed interface InjectedInput {
     data class Thread(val notice: ThreadNotice) : InjectedInput
 }
 
-/** Only after a check or successful report. The clean view also guards errors and saved answers. */
-internal fun isQuietReply(text: String) = text.trim() == "[quiet]"
+internal const val QUIET_MARKER = "[quiet]"
+
+/** The marker, or the start of it while a reply streams ("[qui"), is never shown. */
+internal fun stripQuietMarker(text: String): String {
+    val start = text.trimStart()
+    if (start.startsWith(QUIET_MARKER)) return start.removePrefix(QUIET_MARKER).trimStart()
+    val head = start.trimEnd()
+    return if (head.isNotEmpty() && QUIET_MARKER.startsWith(head)) "" else text
+}
+
+/**
+ * A reply that is only the marker, a streaming piece of it, or the marker and one short line with no question
+ * or warning. The clean view also guards errors and saved answers.
+ */
+internal fun isQuietReply(text: String): Boolean {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return false
+    if (QUIET_MARKER.startsWith(trimmed)) return true
+    if (!trimmed.startsWith(QUIET_MARKER)) return false
+    val rest = trimmed.removePrefix(QUIET_MARKER).trim()
+    return rest.length <= 80 && !needsAttention.containsMatchIn(rest)
+}
 
 internal fun injectedInput(part: ChatPart) = injectedInput(part.text, part.harnessInput, part.harnessSource)
 

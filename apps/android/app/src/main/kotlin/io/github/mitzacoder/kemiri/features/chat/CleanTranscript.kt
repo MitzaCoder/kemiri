@@ -37,7 +37,7 @@ internal class ActivityFold(var headline: ActivityEvent) : CleanRow {
 }
 
 internal fun stepCount(rows: List<ChatRow>) = rows.sumOf { row -> row.parts.count { it.kind == "tool" || it.kind == "peerMessage" } }
-private val needsAttention = Regex("""[?？\n]|[.!。！]\s*\S|\b(failed|failure|stopped|blocked|error|please|confirm|choose|approve|need(?:s)? (?:you|help))\b""", RegexOption.IGNORE_CASE)
+internal val needsAttention = Regex("""[?？\n]|[.!。！]\s*\S|\b(failed|failure|stopped|blocked|error|please|confirm|choose|approve|warn(?:ing|ed)?|need(?:s)? (?:you|help))\b""", RegexOption.IGNORE_CASE)
 private val quietTools = setOf("worker_peek", "worker_list", "read")
 private fun quietAnswer(rows: List<ChatRow>, saved: Set<Long>, legacyCheck: Boolean = false): List<ChatRow>? {
     val parts = rows.flatMap { it.parts }
@@ -100,6 +100,22 @@ private fun replyEnd(rows: List<ChatRow>, start: Int): Int {
     return end
 }
 
+/** A reply that is not quiet never shows the marker, not even its first letters while it streams. */
+internal fun unmarkedReply(turn: List<ChatRow>): List<ChatRow> {
+    val first = turn.indexOfFirst { row -> row.parts.any { it.kind == "text" } }
+    if (first < 0) return turn
+    return turn.mapIndexed { index, row ->
+        if (index != first) return@mapIndexed row
+        var done = false
+        row.copy(parts = row.parts.map {
+            if (done || it.kind != "text") it else { done = true; it.copy(text = stripQuietMarker(it.text)) }
+        })
+    }
+}
+
+internal fun visibleReplyText(turn: List<ChatRow>) =
+    unmarkedReply(turn).flatMap { it.parts }.filter { it.kind == "text" }.joinToString("\n\n") { it.text }
+
 /** Retain the steps and entry keys, but not the marker's reply footer or avatar. */
 private fun mutedReply(turn: List<ChatRow>) = turn.map { row ->
     row.copy(turn = null, parts = row.parts.map {
@@ -116,7 +132,7 @@ internal fun advancedTranscript(rows: List<ChatRow>, saved: Set<Long>): List<Cha
         }
         val end = replyEnd(rows, index)
         val turn = rows.subList(index, end)
-        addAll(quietAnswer(turn, saved) ?: turn)
+        addAll(quietAnswer(turn, saved) ?: unmarkedReply(turn))
         index = end
     }
 }
@@ -165,7 +181,7 @@ internal fun cleanTranscript(
                 before += turn
             } else {
                 fold = null
-                add(CleanRow.Reply(turn, before.toList()))
+                add(CleanRow.Reply(unmarkedReply(turn), before.toList()))
                 before.clear()
             }
         } else {

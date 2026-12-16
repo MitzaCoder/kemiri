@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
-import { cleanTranscript, disclosureTarget, stepCount } from '../src/lib/chat/clean-transcript.ts';
+import { cleanTranscript, disclosureTarget, isQuietText, stepCount, stripQuietMarker, visibleReplyText } from '../src/lib/chat/clean-transcript.ts';
 import { buildTranscript, type TranscriptItem } from '../src/lib/transcript.ts';
 
 const cases = await Bun.file(new URL('../../../fixtures/clean-chat.json', import.meta.url)).json() as {
-	name: string; items: TranscriptItem[]; viewing?: string; running?: boolean; expected: unknown[];
+	name: string; items: TranscriptItem[]; viewing?: string; running?: boolean; expected: unknown[]; shown?: string[];
 }[];
 const keys = (items: TranscriptItem[]) => items.map(item => item.key);
 for (const fixture of cases) test(fixture.name, () => {
@@ -17,6 +17,16 @@ for (const fixture of cases) test(fixture.name, () => {
 			default: return row.key;
 		}
 	})).toEqual(fixture.expected);
+	if (fixture.shown) expect(rows.flatMap(row => row.kind === 'reply' ? [visibleReplyText(row.turn.parts)] : [])).toEqual(fixture.shown);
+});
+
+test('the quiet marker needs one short line with no question or warning, and never shows', () => {
+	for (const text of ['[quiet]', ' [quiet] ', '[quiet] unison next.', '[qui', '[']) expect(isQuietText(text)).toBe(true);
+	for (const text of ['', 'Done. [quiet]', '[quiet] Should I merge?', '[quiet] Warning: low disk', '[quiet] a\nb', '[quiet] Done. Next']) expect(isQuietText(text)).toBe(false);
+	expect(stripQuietMarker('[quiet]  Should I merge?')).toBe('Should I merge?');
+	expect(stripQuietMarker('  [quie')).toBe('');
+	expect(stripQuietMarker('[1] item')).toBe('[1] item');
+	expect(stripQuietMarker('Done. [quiet]')).toBe('Done. [quiet]');
 });
 
 test('prepending history preserves the gap and merged check keys', () => {
@@ -87,7 +97,8 @@ test('labels override conflicting prefixes; only exact quiet replies fold on new
 	for (const kind of ['checkin', 'report']) {
 		expect(rows(kind, '[quiet]')).toEqual([kind]);
 		expect(rows(kind, 'Done.')).toEqual([kind, 'reply']);
-		expect(rows(kind, '[quiet] more')).toEqual([kind, 'reply']);
+		expect(rows(kind, '[quiet] Should I merge?')).toEqual([kind, 'reply']);
+		expect(rows(kind, '[quiet] unison next.')).toEqual([kind]);
 	}
 	expect(rows('owner', '[quiet]')).toEqual(['user']);
 	expect(rows('failure', '[quiet]')).toEqual(['report']);

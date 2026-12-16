@@ -61,7 +61,8 @@ class CleanTranscriptTest {
         for (label in listOf("checkin", "report")) {
             assertEquals(1, project(label, "[quiet]").size)
             assertEquals(2, project(label, "Preview ready.").size)
-            assertEquals(2, project(label, "[quiet] more").size)
+            assertEquals(2, project(label, "[quiet] Should I merge?").size)
+            assertEquals(1, project(label, "[quiet] unison next.").size)
         }
         assertEquals(1, project("failure", "[quiet]").size)
     }
@@ -86,6 +87,10 @@ class CleanTranscriptTest {
             val peers = items.mapNotNull { it["message"] }.map { Json.decodeFromJsonElement<ThreadsMessagesResponseMessagesItem>(it) }.associateBy { it.id }
             val output = cleanTranscript(items.flatMap(::rows), peers, case.s("viewing").ifEmpty { "main" }, case.s("running") == "true", saved = setOf(42L))
             assertEquals(case.s("name"), case["expected"], JsonArray(output.map(::describe)))
+            case["shown"]?.let { shown ->
+                val texts = output.filterIsInstance<CleanRow.Reply>().map { visibleReplyText(it.rows) }
+                assertEquals(case.s("name"), shown.jsonArray.map { it.jsonPrimitive.content }, texts)
+            }
         }
     }
 

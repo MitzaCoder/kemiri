@@ -60,7 +60,15 @@ class ChatTranscriptTest {
         assertEquals(InjectedInput.CheckIn("[board] test"), injectedInput(part("checkin")))
         assertEquals(InjectedInput.Report(WorkerNotice("failure", "reader", "[board] test")), injectedInput(part("failure")))
         assertTrue(isQuietReply("[quiet]"))
-        assertFalse(isQuietReply("[quiet] more"))
+        assertTrue(isQuietReply("[quiet] unison next."))
+        assertTrue(isQuietReply("[qui"))
+        assertFalse(isQuietReply("[quiet] Should I merge?"))
+        assertFalse(isQuietReply("[quiet] Warning: disk is full"))
+        assertFalse(isQuietReply("[quiet] one\ntwo"))
+        assertFalse(isQuietReply("Done. [quiet]"))
+        assertEquals("unison", stripQuietMarker("[quiet] unison"))
+        assertEquals("", stripQuietMarker(" [qui"))
+        assertEquals("[1] item", stripQuietMarker("[1] item"))
     }
     @Test fun injectedInputsAndImageOnlyInputsAreNotLost() {
         val rows = transcript(listOf(entry(1,"pi.user","""{"role":"user","content":"[worker abc reported]\nDone"}"""),entry(2,"pi.user","""{"role":"user","content":[{"type":"image","data":"abc","mimeType":"image/png"}]}""")),null)

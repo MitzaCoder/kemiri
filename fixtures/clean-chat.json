@@ -79,4 +79,35 @@
     ],
     "expected":[{"reply":"ask","before":[],"steps":1},{"reply":"saved","before":[],"steps":0},{"reply":"failed","before":[],"steps":1}]
   }
+  ,
+  {
+    "name":"A marker with one short line that needs nothing is quiet and never shows",
+    "items":[
+      {"kind":"board","key":"b","summary":"Task closed"},
+      {"kind":"turn","key":"q1","parts":[{"type":"text","key":"p0","text":"[quiet] unison next."}]},
+      {"kind":"turn","key":"q2","parts":[{"type":"text","key":"p0","text":"  [quiet]  Nothing changed "}]}
+    ],
+    "expected":[{"fold":"b","groups":[["b","q1","q2"]],"more":0}]
+  },
+  {
+    "name":"A streaming piece of the marker never shows",
+    "running":true,
+    "items":[
+      {"kind":"board","key":"b","summary":"Task closed"},
+      {"kind":"turn","key":"q","live":true,"parts":[{"type":"text","key":"p0","text":"[qui"}]}
+    ],
+    "expected":[{"fold":"b","groups":[["b","q"]],"more":0}]
+  },
+  {
+    "name":"A marker before a question, warning, long text or several lines drops the marker and shows the rest",
+    "items":[
+      {"kind":"turn","key":"ask","parts":[{"type":"text","key":"p0","text":"[quiet] Should I merge?"}]},
+      {"kind":"turn","key":"warn","parts":[{"type":"text","key":"p0","text":"[quiet] Warning: disk is nearly full"}]},
+      {"kind":"turn","key":"two","parts":[{"type":"text","key":"p0","text":"[quiet] Merged.\nThe release is ready."}]},
+      {"kind":"turn","key":"long","parts":[{"type":"text","key":"p0","text":"[quiet] This report repeats what we already know about the cache and the build, in full detail"}]},
+      {"kind":"turn","key":"sentences","parts":[{"type":"text","key":"p0","text":"[quiet] Merged. Release is next"}]}
+    ],
+    "expected":[{"reply":"ask","before":[],"steps":0},{"reply":"warn","before":[],"steps":0},{"reply":"two","before":[],"steps":0},{"reply":"long","before":[],"steps":0},{"reply":"sentences","before":[],"steps":0}],
+    "shown":["Should I merge?","Warning: disk is nearly full","Merged.\nThe release is ready.","This report repeats what we already know about the cache and the build, in full detail","Merged. Release is next"]
+  }
 ]

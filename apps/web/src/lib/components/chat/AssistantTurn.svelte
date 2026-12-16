@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { isQuietReply } from '#lib/chat/clean-transcript.js';
+	import { isQuietReply, stripQuietMarker, visibleReplyText } from '#lib/chat/clean-transcript.js';
 	import type { Snippet } from 'svelte';
 	import ActivityDisclosure from './ActivityDisclosure.svelte';
 	import BookmarkCheck from '@lucide/svelte/icons/bookmark-check';
@@ -11,7 +11,7 @@
 	import type { AgentMotion } from '#lib/agent-activity.js';
 	import { clockTime, compactNumber, duration, fullTime } from '#lib/chat/time.js';
 	import { cacheMissDetail, cacheMissLine, turnUsageTitle } from '#lib/chat/cache.js';
-	import { groupTurnParts, turnText, type TurnPart, type TurnUsage } from '#lib/transcript.js';
+	import { groupTurnParts, type TurnPart, type TurnUsage } from '#lib/transcript.js';
 	import type { CodeContextAnchor, CacheMiss, MemoryScope, WorkerSummary } from '@kemiri/protocol';
 	import type { ThreadCards } from '#lib/threads.js';
 	import CallCard from './CallCard.svelte';
@@ -75,7 +75,8 @@
 		cacheMisses?: readonly CacheMiss[];
 	} = $props();
 
-	const text = $derived(turnText(parts));
+	const text = $derived(visibleReplyText(parts));
+	const firstTextKey = $derived(parts.find(p => p.type === 'text')?.key);
 	const quiet = $derived(isQuietReply(parts));
 	const lastKey = $derived(parts.at(-1)?.key);
 	const rows = $derived(groupTurnParts(parts));
@@ -134,7 +135,8 @@
 				{:else if row.part.type === 'text' && quiet}
 					{#if row.part.text.trim()}<p class="px-1 text-xs leading-5 text-(--chat-fg-muted)">No reply needed</p>{/if}
 				{:else if row.part.type === 'text'}
-					<Markdown {codeAnchors} source={row.part.text} streaming={streaming && row.part.key === lastKey} class="my-2" />
+					{@const source = row.part.key === firstTextKey ? stripQuietMarker(row.part.text) : row.part.text}
+					{#if source.trim()}<Markdown {codeAnchors} {source} streaming={streaming && row.part.key === lastKey} class="my-2" />{/if}
 					{#if row.part.answerId && answerHref}
 						<a href={answerHref(row.part.answerId)} class="mb-2 inline-flex w-fit items-center gap-1.5 rounded-full border border-(--chat-border) bg-(--chat-surface-2)/50 px-2.5 py-1 text-xs font-medium text-(--chat-fg-muted) hover:border-(--accent-2) hover:text-(--chat-fg)">
 							<BookmarkCheck size={13} aria-hidden="true" /> Saved in Answers

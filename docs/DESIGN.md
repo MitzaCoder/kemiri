@@ -2357,7 +2357,11 @@ unlabelled entries. Coordinator notes already have a distinct entry kind.
 When any harness input (including board notes and approvals) needs no answer, the coordinator instruction asks
 for exactly `[quiet]`, never for owner messages, warnings or questions.
 A normal final text works across providers without a tool round trip or interpreting an empty response as success.
-Clean folds the trimmed marker into adjacent activity regardless of the previous input. Without activity, it
+Models still add words after it ("[quiet] unison next."). A reply that starts with the marker counts as quiet when the
+rest is one line of at most 80 characters with no question, warning or follow-up sentence; otherwise the marker is
+dropped and the rest shows as a normal reply. The marker is never rendered, not even a streaming start such as
+"[qui" (`fixtures/clean-chat.json` has the shared cases, including a `shown` list of the reply texts).
+Clean folds a quiet reply into adjacent activity regardless of the previous input. Without activity, it
 omits the marker but retains thinking and calls in work details. Saved answers, questions, error parts and failed
 calls stay visible. Advanced and expanded details show “No reply needed” instead of a reply with a mascot. Only unlabelled check-ins use the old
 single-line, 80-character heuristic with question, action, failure and tool guards. Failed workers, job outcomes, errors, stops and notices remain rows;

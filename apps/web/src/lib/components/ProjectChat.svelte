@@ -134,6 +134,7 @@
 	import { elapsedFor } from '#lib/relative-time.js';
 	import { CHAT_COLUMN_CLASS } from '#lib/chat/layout.js';
 	import { buildTranscript, failedReplies, liveState, turnText } from '#lib/transcript.js';
+	import { visibleReplyText } from '#lib/chat/clean-transcript.js';
 	import { inputContent, type HeldImage } from '#lib/chat/images.js';
 	import { WaitingMessages } from '#lib/waiting.svelte.js';
 	import { withWaiting } from '#lib/waiting.js';
@@ -575,7 +576,7 @@
 	let codeFocus: HTMLElement | undefined;
 	let latestSeenReply = $state('');
 	const latestReply = $derived(items.findLast(item => item.kind === 'turn' && turnText(item.parts).trim()));
-	const replyText = $derived(latestReply?.kind === 'turn' ? turnText(latestReply.parts) : undefined);
+	const replyText = $derived(latestReply?.kind === 'turn' ? visibleReplyText(latestReply.parts) : undefined);
 	const recipient = $derived(isThread ? thread?.title ?? threadId ?? 'Chat' : viewingCoordinator?.title ?? 'General');
 	const dockNeedsYou = $derived((coordinatorChat ? scopedQuestions(board?.board?.questions ?? [], threadList, coordinatorId) : (board?.board?.questions ?? []).filter(question => (question.threadId ?? 'main') === (threadId ?? 'main'))).some(questionNeedsAnswer));
 	const dockRecipient = $derived(readerSelected ? 'Private reader' : recipient);
