@@ -863,7 +863,8 @@ describe("deploy.sh", () => {
 		const signer = "a".repeat(64);
 		writeScript(join(machine.bin, "apksigner"), `
 			echo "Verified using v2 scheme (APK Signature Scheme v2): \${V2:-true}"
-			echo "Signer #1 certificate SHA-256 digest: ${signer}"`);
+			echo "V2 Signer: certificate SHA-256 digest: ${signer}"
+			echo "V2 Signer: public key SHA-256 digest: ${"b".repeat(64)}"`);
 		writeScript(join(machine.bin, "aapt"), `echo "package: name='test.app' versionCode='42' versionName='1.2'"`);
 		writeScript(join(machine.bin, "adb"), `
 			echo "$*" >> "$HOME/adb.log"
