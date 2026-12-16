@@ -344,7 +344,7 @@ require the private denylist. The first candidate after watcher startup runs And
 unit tests, debug assembly, lint and private optimized assembly. Each Android build uses its own Gradle JVM
 with a 10 GiB heap limit, plus native memory and worker processes. Budget for each concurrent checkout.
 Subsequent candidates skip Android only
-for known unrelated changes since a successful candidate. The APK is a check output, not installed or retained.
+for known unrelated changes since a successful candidate. Promotion keeps the signed APK locally. It never installs it.
 
 The watcher atomically consumes both refs and advances main only if main still has the expected base.
 The checked web build publishes before backend drain. A local simulation with tiny assets and stubbed
@@ -357,6 +357,34 @@ request, clear it with `git update-ref --no-deref -d refs/kemiri/approve "$sha"`
 Fix failures, rebase if needed and submit again. Restarting loses readiness and runs checks again. The watcher
 holds the deploy lock through verification and approval, so catch-ups wait. A direct main move supersedes
 an unpromoted candidate and keeps its existing behavior: it does **not** prevent a bad main move.
+
+### Update a phone from a checked candidate
+
+Run from the deploying Git checkout after promotion, only when an update is requested.
+The watcher and installer need Java, `apksigner` and `aapt` (SDK build-tools 37.0.0 via the
+build wrapper’s pinned SDK, `ANDROID_HOME` or PATH). The installer also needs adb.
+
+1. In ignored `deploy/local/config.env`, set `PHONE_SIGNER_SHA256` to the trusted **private installation**
+   certificate SHA-256 (64 hex digits, no separators). Verify it independently against the known installation
+   key, not the APK about to be installed. Do not use the public release key.
+2. Select the connected phone by serial, isolated adb server port, or both:
+
+   ```sh
+   deploy/phone-install.sh -s "$serial" -P "$port"
+   ```
+
+   `PHONE_SERIAL` and `PHONE_ADB_PORT` in the same private file make the corresponding arguments optional.
+   With a configured target, run `deploy/phone-install.sh`. A port alone requires one device.
+3. Check the printed main commit, build commit, package, version and final `lastUpdateTime`.
+   The command verifies the retained checksum and both the retained and installed v2 signers before
+   `adb install -r`, then requests `cmd package compile -m speed-profile -f`. It never clears data.
+   A failure after installation does not undo the update.
+
+The last five promoted commits live under `phone/` in deploy state. An unchanged candidate references
+its original build even after that build's own entry expires. Direct main moves do not create entries.
+If no APK matches main, build that exact checkout with `apps/android/scripts/build.sh :app:assemblePrivateOptimized`
+and follow the private update instructions in `apps/android/README.md`. Do not substitute an older entry.
+Automatic installation on connection is deferred; connecting a phone alone is not consent to update it.
 
 ### Direct main moves and publication
 

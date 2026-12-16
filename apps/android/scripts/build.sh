@@ -13,14 +13,7 @@ mkdir -p "$GRADLE_USER_HOME" "$XDG_CACHE_HOME" "$TMPDIR" "$ANDROID_USER_HOME" .g
 # shared Gradle user home is safe for that: Gradle locks its caches across processes.
 exec 9>.gradle/build.lock
 flock 9
-# Already-realized toolchain from the pinned flake on this host. No SDK downloads,
-# duplicate images, or writable SDK overlays. Else use nix develop.
-if [[ -z "${JAVA_HOME:-}" && -d /nix/store/1slz0vmmgsd7p6i4c0jaywkpw56wl2yg-openjdk-21.0.12+8 ]]; then
-  export JAVA_HOME=/nix/store/1slz0vmmgsd7p6i4c0jaywkpw56wl2yg-openjdk-21.0.12+8
-fi
-if [[ -z "${ANDROID_HOME:-}" && -d /nix/store/5ai22w9xb688944faml6jn1p38x1nira-androidsdk/libexec/android-sdk ]]; then
-  export ANDROID_HOME=/nix/store/5ai22w9xb688944faml6jn1p38x1nira-androidsdk/libexec/android-sdk
-fi
+source scripts/sdk-env.sh
 # This shell keeps the lock while Gradle runs; Gradle and its daemons never get the descriptor.
 if [[ -n "${JAVA_HOME:-}" && -n "${ANDROID_HOME:-}" ]]; then
   ./gradlew --console=plain "$@" 9>&-

@@ -44,6 +44,9 @@ required; see `licenses/RELINKING.md`, not a blanket compliance claim.
 
 ### Private phone updates
 
+For a promoted candidate, prefer [the checked APK installer](../../docs/OPERATIONS.md#update-a-phone-from-a-checked-candidate).
+If no retained APK matches main, use the manual steps below.
+
 Build the configured **privateOptimized** variant, not the public release or the
 emulator APK. It is non-debuggable, runs R8 and the resource shrinker, and bundles a
 Baseline Profile for launch, task details and chat. Keep the same ignored private

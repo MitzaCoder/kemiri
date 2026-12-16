@@ -386,7 +386,9 @@ fi
 if [[ -z $CANDIDATE_BASE ]] && ((!PARTIAL)); then journal_event web running; journal_event host running; fi
 
 STAGE=""
+PHONE_PENDING=""
 function cleanup_stage() {
+	if [[ -n $PHONE_PENDING ]]; then rm -rf -- "$PHONE_PENDING"; fi
 	if [[ -z $STAGE ]]; then return 0; fi
 	if rm -rf -- "$STAGE"; then
 		STAGE=""

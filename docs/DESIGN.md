@@ -5268,7 +5268,15 @@ and matching `refs/kemiri/approve` and advances main against its original value.
 observation on promotion. No on-disk success file authorizes promotion. The ordinary verified marker still only
 accelerates partial deployments. Direct main moves still run their existing post-move checks. This protects
 against stale approvals and forged receipts, not arbitrary code running with the service account's privileges.
-See OPERATIONS for submission, cancellation and timing.
+Before readiness the watcher stages the private optimized APK in a private deploy-state directory,
+records its SHA-256, build commit, package, version code/name and verified v2 certificate SHA-256.
+On an Android skip it hard-links the previous candidate's APK and preserves its build metadata after
+checking the checksum. A missing APK requires a build. Only after the ref transaction does a rename
+publish `phone/<promoted commit>`; five promotions are retained. The cache never authorizes a skip
+on watcher startup. The explicit `deploy/phone-install.sh` snapshots only the current main entry,
+checks its integrity and the installed and retained signers against a private pin, and rechecks main
+before updating via adb. No device action runs in the watcher.
+See OPERATIONS for submission, cancellation, timing and phone installation.
 
 **This repository's observer instance:** `deploy/deploy.sh` sources `deploy/journal.sh` after
 resolving the commit/holding the existing deploy lock. Disposable background observers close that

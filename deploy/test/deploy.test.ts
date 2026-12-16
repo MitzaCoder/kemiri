@@ -855,7 +855,27 @@ describe("deploy.sh", () => {
 		git("update-ref", live, base);
 		const build = "apps/android/scripts/build.sh";
 		mkdirSync(join(dir, "apps/android/scripts"), { recursive: true });
-		writeFileSync(join(dir, build), 'echo android >> "$HOME/checks"\n');
+		writeFileSync(join(dir, "apps/android/scripts/sdk-env.sh"), 'ANDROID_HOME="$HOME/sdk"');
+		writeFileSync(join(dir, build), `echo android >> "$HOME/checks"
+			out=apps/android/app/build/outputs/apk/privateOptimized
+			mkdir -p "$out"
+			echo signed > "$out/app-privateOptimized.apk"`);
+		const signer = "a".repeat(64);
+		writeScript(join(machine.bin, "apksigner"), `
+			echo "Verified using v2 scheme (APK Signature Scheme v2): \${V2:-true}"
+			echo "Signer #1 certificate SHA-256 digest: ${signer}"`);
+		writeScript(join(machine.bin, "aapt"), `echo "package: name='test.app' versionCode='42' versionName='1.2'"`);
+		writeScript(join(machine.bin, "adb"), `
+			echo "$*" >> "$HOME/adb.log"
+			shift 4
+			case "$*" in
+				"shell pm path test.app") echo package:/fake/base.apk ;;
+				pull*) touch "$3" ;;
+				"install -r "*) grep -q signed "$3" ;;
+				"shell cmd package compile -m speed-profile -f test.app") exit 0 ;;
+				"shell dumpsys package test.app") echo lastUpdateTime=now ;;
+				*) exit 1 ;;
+			esac`);
 		const first = await commitChanges(dir, ["apps/web/src/app.ts"]);
 		const second = await commitChanges(dir, ["apps/web/src/view.ts"]);
 		const third = await commitChanges(dir, ["apps/web/test/fixtures/artifact-review.json"]);
@@ -877,6 +897,10 @@ describe("deploy.sh", () => {
 		mkdirSync(join(state, "verified"), { recursive: true });
 		writeFileSync(join(state, "verified", first), "forged");
 		writeFileSync(join(machine.home, "fail"), "");
+		const phone = join(state, "phone");
+		const install = (extra = {}) => run(["bash", join(dir, "deploy/phone-install.sh"), "-P", "test-port", "-s", "fake"], {
+			...env, DEPLOY_REF: live, PHONE_SIGNER_SHA256: signer, ...extra,
+		});
 		const submitApproved = (sha: string) => {
 			const request = `create ${candidate} ${sha}\ncreate ${approve} ${sha}\n`;
 			const result = Bun.spawnSync(["git", "-C", dir, "update-ref", "--no-deref", "--stdin"], { stdin: Buffer.from(request) });
@@ -905,6 +929,9 @@ describe("deploy.sh", () => {
 			await rm(join(machine.home, "fail"));
 			git("update-ref", candidate, second);
 			await wait(`READY ${second}`);
+			expect(existsSync(join(phone, second))).toBe(false);
+			for (const digit of "12345") mkdirSync(join(phone, digit.repeat(40)));
+			expect((await install()).stderr).toContain("No retained phone APK matches main");
 			expect(git("rev-parse", live)).toBe(base);
 			const started = performance.now();
 			git("update-ref", approve, second);
@@ -913,6 +940,7 @@ describe("deploy.sh", () => {
 			expect(existsSync(join(web, "current/200.html"))).toBe(true);
 			await wait(`candidate ${second} deployed`);
 			expect(git("rev-parse", live)).toBe(second);
+			expect(readdirSync(phone)).toHaveLength(5);
 			const docs = await commitChanges(dir, ["docs/change.md"]);
 			git("update-ref", candidate, third);
 			await wait(`READY ${third}`);
@@ -926,8 +954,23 @@ describe("deploy.sh", () => {
 			expect(readFileSync(join(machine.home, "checks"), "utf8").trim().split("\n")).toEqual([
 				"suite", "suite", "web", "android", "suite", "web", "android", "suite", "web", "android", "suite", "web",
 			]);
+			expect(existsSync(join(phone, third))).toBe(false);
+			git("update-ref", approve, docs);
+			await wait(`candidate ${docs} deployed`);
+			expect(readFileSync(join(phone, docs, "build"), "utf8").trim()).toBe(`${fourth} ${signer} test.app 42 1.2`);
+			expect(statSync(join(phone, docs, "app.apk")).ino).toBe(statSync(join(phone, fourth, "app.apk")).ino);
+			expect((await install({ PHONE_SIGNER_SHA256: "b".repeat(64) })).code).not.toBe(0);
+			expect((await install({ V2: "false" })).code).not.toBe(0);
+			expect(existsSync(join(machine.home, "adb.log"))).toBe(false);
+			const installed = await install();
+			expect(installed.code, installed.stderr).toBe(0);
+			expect(installed.stdout).toContain("lastUpdateTime=now");
+			expect(readFileSync(join(machine.home, "adb.log"), "utf8")).toContain("-P test-port -s fake install -r");
+			const stale = await commitChanges(dir, ["docs/stale.md"]);
+			git("update-ref", candidate, stale);
+			await wait(`READY ${stale}`);
 			git("update-ref", live, third);
-			await wait(`candidate ${docs} FAILED`);
+			await wait(`candidate ${stale} FAILED`);
 			await wait(`deploy of ${third.slice(0, 12)} finished ok`);
 			expect(git("rev-parse", live)).toBe(third);
 		} finally {
