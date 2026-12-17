@@ -346,7 +346,7 @@ export class HarnessClient {
 	readonly url: string;
 
 	readonly #prepareHello: HarnessClientOptions["prepareHello"];
-	#preparing = false;
+	#pendingHello: symbol | undefined;
 	readonly #deviceAuthListeners = new Set<(event: DeviceAuthEvent) => void>();
 	readonly #webSocketFactory: WebSocketFactory;
 	readonly #clientName: string;
@@ -654,6 +654,8 @@ export class HarnessClient {
 	/** Stop reconnecting and close the socket. Watches keep their local state for a later `connect()`. */
 	close(): void {
 		this.#closedByUser = true;
+		// Pairing can explicitly reconnect before the old token lookup settles.
+		this.#pendingHello = undefined;
 		this.#readySince = undefined;
 		this.#clearReconnect();
 		this.#clearHeartbeat();
@@ -2022,7 +2024,7 @@ export class HarnessClient {
 	}
 
 	async #prepareSocket(): Promise<void> {
-		if (this.#socket !== undefined || this.#closedByUser || this.#fatal || this.#preparing) return;
+		if (this.#socket !== undefined || this.#closedByUser || this.#fatal || this.#pendingHello) return;
 		const attempt = this.#attempt;
 		this.#setState({
 			status: attempt === 0 ? "connecting" : "reconnecting",
@@ -2032,16 +2034,22 @@ export class HarnessClient {
 
 		let accessToken: string | undefined;
 		if (this.#prepareHello) {
-			this.#preparing = true;
-			try { accessToken = await this.#prepareHello(); }
-			catch (error) {
+			const attemptId = Symbol();
+			this.#pendingHello = attemptId;
+			try {
+				accessToken = await this.#prepareHello();
+				if (this.#pendingHello !== attemptId) return;
+			} catch (error) {
+				if (this.#pendingHello !== attemptId) return;
 				const status = (error as { status?: number } | null)?.status;
 				const transient = (error as { retryable?: boolean } | null)?.retryable ?? (error instanceof TypeError || (error instanceof DOMException && ["TimeoutError", "AbortError"].includes(error.name)) || status === 429 || (status !== undefined && status >= 500));
 				this.#fatal = !transient;
 				this.#setState({ status: transient ? "reconnecting" : "closed", attempt, error: errorMessage(error) });
 				if (transient) this.#scheduleReconnect(status === 429 ? ((error as { retryAfter?: number }).retryAfter ?? 1) * 1000 : 0);
 				return;
-			} finally { this.#preparing = false; }
+			} finally {
+				if (this.#pendingHello === attemptId) this.#pendingHello = undefined;
+			}
 			if (this.#closedByUser) return;
 		}
 		let socket: HarnessWebSocket;

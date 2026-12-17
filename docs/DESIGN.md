@@ -10917,7 +10917,9 @@ answer immediately with stored state and stream updates as recovery lands:
 In `packages/client`, closing a `HarnessClient` (via `close()`, a fatal handshake/auth rejection, or exhausted reconnect
 attempts) puts the client into `closed`, and `request()`, `whenReady()`, and `openTerminal()` never silently call
 `connect()` to reopen a closed client — they reject with `ClientError("closed")` (or stay idle) until the caller
-explicitly calls `connect()`. `ConversationWatch` cancels any pending retry timer and pauses without retrying when the
+explicitly calls `connect()`. Closing also invalidates a pending hello token lookup: pairing can immediately reconnect
+with the new credentials without a late result or rejection opening or closing another socket.
+`ConversationWatch` cancels any pending retry timer and pauses without retrying when the
 client enters `closed` (still reattaching if the caller later explicitly calls `connect()`), and treats `unknown_project`,
 `unknown_worker`, `unknown_thread`, `bad_request`, `unsupported_protocol`, `unknown_model`, `unknown_provider`,
 `auth_required`, `auth_invalid`, `auth_expired`, `auth_revoked`, and `permission_denied` as permanent errors that move

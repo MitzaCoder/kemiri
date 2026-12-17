@@ -36,6 +36,23 @@ function transport(prepareHello?: () => Promise<string | undefined>, rejectHello
 	clients.push(client);
 	return { client, sockets, tokens, opened };
 }
+for (const outcome of ['success', 'failure']) {
+	test(`pairing can reconnect while the previous token is pending (late ${outcome})`, async () => {
+		const previous = Promise.withResolvers<string>();
+		let attempts = 0;
+		const t = transport(() => ++attempts === 1 ? previous.promise : Promise.resolve('paired'));
+		t.client.connect();
+		t.client.close();
+		t.client.connect();
+		await t.client.whenReady();
+		if (outcome === 'success') previous.resolve('stale');
+		else previous.reject(new Error('Old credentials expired'));
+		await Bun.sleep(0);
+		expect(t.client.connected).toBe(true);
+		expect(t.tokens).toEqual(['paired']);
+	});
+}
+
 test('4401 prepares a fresh access token once before reconnecting', async () => {
 	let renewals = 0;
 	const t = transport(async () => `access-${++renewals}`);
