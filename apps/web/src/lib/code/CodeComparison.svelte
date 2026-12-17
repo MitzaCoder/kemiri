@@ -9,7 +9,7 @@
 	import { codeSelectionMenu } from './code-selection-menu.js';
 	import { commentOnCode, commentOnVisibleCode, drawLineReview, lineReviewExtensions, reviewLineNumbers, type LineReviewTarget } from './line-review-editor.js';
 	import type { CodeSide } from './code-review.js';
-	import { Decoration, EditorView, ViewPlugin, keymap } from '@codemirror/view';
+	import { BlockType, Decoration, EditorView, ViewPlugin, keymap } from '@codemirror/view';
 	import { getChunks, goToNextChunk, goToPreviousChunk, MergeView, unifiedMergeView } from '@codemirror/merge';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -24,9 +24,9 @@
  import { useCodeChips, codeRangeChip, hiddenCodePath } from './code-chips.js';
  import { comparisonState, type ComparisonText } from './artifact-comparison.js';
 
-	let { before, after, path, beforeLabel, afterLabel, layout, lineReview, pullThreads, pullDrafts, pullAgentNotes, onAgentNote, onPullAnchor, onPullReply, onExplain, explainPills = false, pickedLine, onPickLine, chipSource, sensitive = false, phoneHeader = false, phoneActions = $bindable([]) }: {
+	let { before, after, path, beforeLabel, afterLabel, layout, lineReview, pullThreads, pullDrafts, pullAgentNotes, onAgentNote, onPullAnchor, onPullReply, onPullComment, pullCommentDisabled = false, onExplain, explainPills = false, pickedLine, onPickLine, chipSource, sensitive = false, phoneHeader = false, phoneActions = $bindable([]) }: {
 		explainPills?: boolean; pickedLine?: number; onPickLine?: (line: number) => void;
-		chipSource?: CodeContextAnchor['source']; sensitive?: boolean; phoneHeader?: boolean; phoneActions?: CodeViewAction[]; before: ComparisonText; after: ComparisonText; path: string; beforeLabel: string; afterLabel: string; layout?: 'unified' | 'split'; lineReview?: LineReviewTarget; pullThreads?: PullReviewThreadPlacement[]; pullDrafts?:PullDraftItem[]; pullAgentNotes?:PullAgentNote[];onAgentNote?:(id:string,action:"accept"|"dismiss")=>void; onPullAnchor?:(anchor:PullDraftAnchor)=>void; onPullReply?:(threadId:string)=>void; onExplain?:(question:string)=>void;
+		chipSource?: CodeContextAnchor['source']; sensitive?: boolean; phoneHeader?: boolean; phoneActions?: CodeViewAction[]; before: ComparisonText; after: ComparisonText; path: string; beforeLabel: string; afterLabel: string; layout?: 'unified' | 'split'; lineReview?: LineReviewTarget; pullThreads?: PullReviewThreadPlacement[]; pullDrafts?:PullDraftItem[]; pullAgentNotes?:PullAgentNote[];onAgentNote?:(id:string,action:"accept"|"dismiss")=>void; onPullAnchor?:(anchor:PullDraftAnchor)=>void; onPullReply?:(threadId:string)=>void; onPullComment?:(anchor:PullDraftAnchor)=>void; pullCommentDisabled?:boolean; onExplain?:(question:string)=>void;
 	} = $props();
 	const wide = new MediaQuery('(min-width: 768px)');
 	let preferSplit = $state(false);
@@ -37,6 +37,22 @@
  const canAsk = $derived(!!chipSource && chips?.enabled());
  const linkedExtension = new Compartment();
 	const comparison = $derived(comparisonState(before, after));
+	/** A pull request draft comment on the selected lines, or on the first visible line when nothing is selected. */
+	function pullComment(): void {
+		const view = editor;
+		if (!view || !onPullComment) return;
+		const doc = view.state.doc, main = view.state.selection.main;
+		let from = main.from, to = main.to;
+		if (main.empty) {
+			const top = Math.max(0, view.scrollDOM.getBoundingClientRect().top, view.dom.closest('.comparison-content')?.getBoundingClientRect().top ?? 0);
+			const block = view.viewportLineBlocks.flatMap(line => Array.isArray(line.type) ? line.type : [line])
+				.find(line => line.type === BlockType.Text && line.bottom > top - view.documentTop && view.visibleRanges.some(range => line.from >= range.from && line.from <= range.to));
+			from = to = block?.from ?? view.visibleRanges[0]?.from ?? 0;
+		}
+		const first = doc.lineAt(from), last = doc.lineAt(to);
+		onPullComment({ path, side: after.content.length > 0 || !before.content ? 'after' : 'before', startLine: first.number, endLine: last.number, quote: doc.sliceString(first.from, last.to) });
+	}
+
 	let host = $state<HTMLDivElement>();
 	let editor = $state.raw<EditorView>();
 	let beforeEditor = $state.raw<EditorView>();
@@ -271,6 +287,7 @@
 			const view = old ? beforeEditor ?? editor : editor;
 			if (view && lineReview) commentOnVisibleCode(view, lineReview, old && beforeEditor ? 'before' : 'after');
 		}}>Comment</Button>{/if}
+		{#if onPullComment}<Button size="sm" variant="ghost" disabled={!ready || pullCommentDisabled} title="Comment on the selected or first visible lines as a private draft" onclick={pullComment}>Comment</Button>{/if}
 		{#if canAsk}<Button size="sm" variant="ghost" aria-keyshortcuts="Alt+A" onclick={ask}>Ask</Button><Button size="sm" variant="ghost" onclick={() => copyLink()}>Copy link</Button>{/if}
         {#if onExplain || canAsk}<Button size="sm" variant="outline" disabled={!ready||count===0} onclick={()=>explainHunk()}>Explain hunk</Button>{/if}
 		<Button size="sm" variant="ghost" disabled={!ready} onclick={() => goToChange('previous')} aria-label="Previous change" title="Previous change (Alt+↑)">↑ Previous</Button>

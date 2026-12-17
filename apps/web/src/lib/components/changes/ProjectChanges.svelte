@@ -25,7 +25,11 @@
  import PullReviewHelp from './PullReviewHelp.svelte';
 	import PullDraftPanel from './PullDraftPanel.svelte';
 	import PullReviewDetails from './PullReviewDetails.svelte';
-	import PullOverviewInline from './PullOverviewInline.svelte';
+	import PullOverviewPage from './PullOverviewPage.svelte';
+	import PullBarActions from './PullBarActions.svelte';
+	import PullMoreMenu from './PullMoreMenu.svelte';
+	import { createPullOverview } from './pull-overview.svelte.js';
+	import { glanceParts, ordinal, readingLabel, readingOrderRanks, readingStart } from '#lib/code/pull-reading.js';
 	import PullReviewThreads from './PullReviewThreads.svelte';
 	import PullPhoneBar from './PullPhoneBar.svelte';
 	import PullPhoneDock from './PullPhoneDock.svelte';
@@ -43,9 +47,12 @@
 	import { orderChangedFiles } from '#lib/code/changed-file-tree.js';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+	import SparklesIcon from '@lucide/svelte/icons/sparkles';
+	import CheckIcon from '@lucide/svelte/icons/check';
 	import { captureQuickOpen } from '#lib/code/quick-open.js';
 	import { focusCodeView } from '#lib/code/code-chat.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { slide } from 'svelte/transition';
 	import { loadCodeComparison } from '#lib/code/load-viewer.js';
 	import { changeCommitPicker, changeCounts, changeFileDisplay, changeReadProblem, pullReviewReadProblem,
 		readViewedChanges, setChangeViewed, viewedChangePrefix, refreshedWorkingSelection, workingChangeHeading, type ChangeFile, type ChangeList } from '#lib/code/project-changes.js';
@@ -70,6 +77,7 @@
 	let pullDraftItems=$state.raw<PullDraftItem[]>([]);
 	let draftOpen=$state(false);
 	let pullReview = $state.raw<PullReviewSnapshot>();
+	const overview = createPullOverview(() => client, () => projectId, () => pullReview);
 	let pullMode = $state<'all' | 'since'>(untrack(()=>linkedDiff?.mode==='since'||(!linkedDiff&&remembered?.mode==='since')?'since':'all'));
 	let pullError = $state('');
 	let pullReadError = $state('');
@@ -103,6 +111,15 @@
 	/** The Quiet bar and dock design: a phone-width pull request review. Wide screens keep the overview band and toolbar. */
 	const phonePull = $derived(pull && !wide.current);
 	let dockState = $state.raw<PullDockState>();
+	/** The wide pull request opens on a pinned Overview tab. The address decides: no diff in it means Overview. */
+	const pullStartedSlot = untrack(() => source.kind === 'pull' ? `pull-started:${source.ref}` : '');
+	let pullStarted = $state(untrack(() => !!pullStartedSlot && !!resume?.get<boolean>(pullStartedSlot)));
+	// A pull request already started reopens in the code, where the reader left off; the Overview is for the first visit.
+	let pendingResume = $state(untrack(() => source.kind === 'pull' && !linkedDiff && pullStarted));
+	const overviewMode = $derived(pull && wide.current && !!tabs);
+	const overviewShown = $derived(overviewMode && !linkedDiff && !pendingResume);
+	$effect(() => { if (linkedDiff) { pendingResume = false; if (pull && !railOnly) pullStarted = true; } });
+	$effect(() => { if (pullStartedSlot && pullStarted) resume?.set(pullStartedSlot, true); });
 	let pickedLine = $state<number>();
 	let barHidden = $state(false);
 	let tabsOpen = $state(false);
@@ -164,8 +181,11 @@
 	const list = $derived(pull ? pullReview ? { commits: pullReview.commits, files: pullMode === "since" ? pullReview.sinceFiles ?? [] : pullReview.files, truncated: pullReview.truncated } : undefined : working ? workingList : commitHash ? commitList : taskList);
 	const files = $derived(orderChangedFiles(list?.files ?? [], row => row.path));
 	const counts = $derived(changeCounts(files));
-	const treeGroups = $derived([{key: 'changes', entries: files.map(file => ({key:file.path,file,viewed:rowViewed(file)}))}]);
-	const selected = $derived(files.find(row => row.path === chosenPath) ?? (tabs && linkedDiff ? undefined : files.find(row => !row.binary) ?? files[0]));
+	/** The pre-read's order, once it is ready and not out of date. */
+	const readOrder = $derived(agentRead?.read?.status === 'ready' && !agentRead.stale ? agentRead.read.risks : []);
+	const ranks = $derived(readingOrderRanks(readOrder.map(risk => risk.path)));
+	const treeGroups = $derived([{key: 'changes', entries: files.map(file => ({key:file.path,file,viewed:rowViewed(file),rank:pull?ranks.get(file.path):undefined}))}]);
+	const selected = $derived(overviewShown ? undefined : files.find(row => row.path === chosenPath) ?? (tabs && linkedDiff ? undefined : files.find(row => !row.binary) ?? files[0]));
  const missingDiff=$derived(!!tabs&&!!linkedDiff&&!!list&&!selected);
  function rowHref(path:string){return diffTabHref(new URL(viewUrl.href),{path,...(source.kind==='task'&&commitHash?{commitHash}:{}),...(pull?{mode:pullMode}:{})});}
  $effect(()=>{const row=selected;if(tabs&&!railOnly&&row&&!linkedDiff){const href=rowHref(row.path);untrack(()=>void tabs.openDiff(href));}});
@@ -195,6 +215,38 @@
 		...(working ? [{label:'Refresh',disabled:refreshing,run:refresh}] : []),
 	]);
 	const chips = useCodeChips();
+	/** Wide pull request top bar: the glance line, Ask and Review, Layout and More. */
+	const pullHeader = $derived(pull && wide.current && !!pullReview);
+	const glance = $derived(pullReview ? glanceParts({ state: overview.state, checks: overview.checks, review: overview.reviewShort,
+		additions: overview.pr?.additions ?? counts.additions, deletions: overview.pr?.deletions ?? counts.deletions, files: overview.pr?.changedFiles ?? counts.files }) : undefined);
+	const dockNow = $derived(dock?.current?.());
+	function askAboutPull() { if (dockNow?.open && dockNow.tab === 'chat') { dock?.close(); helpOpen = false; } else { helpOpen = true; dock?.open('chat'); } }
+	function openReviewPanel() { if (dockNow?.open && dockNow.tab === 'review') dock?.close(); else dockState?.openReview(); }
+	const moreItems = $derived<{ label: string; hint?: string; disabled?: boolean; href?: string; run?: () => void }[]>([
+		{ label: 'Refresh', disabled: pullBusy, run: refresh },
+		{ label: 'Remember this version', hint: pullReview?.reviewed ? `Last remembered ${exactTime(pullReview.reviewed.at)}` : 'Not remembered yet', disabled: pullBusy || !pullReview || !!pullReview.error || !!pullReadError, run: () => void rememberPull() },
+		...(overviewMode ? [{ label: 'About this pull request', run: toggleOverview }] : []),
+		...(pullReview ? [{ label: 'Open on GitHub ↗', href: pullReview.url }] : []),
+	]);
+	/** What the pre-read says about the open file, for the file line: where it comes in the order and why. */
+	const fileRead = $derived.by(() => {
+		if (!pull || !selected || !agentRead?.helpSupported || agentRead.read?.status !== 'ready' || agentRead.stale) return undefined;
+		const index = readOrder.findIndex(risk => risk.path === selected.path);
+		return index >= 0 ? { label: `Read this ${ordinal(index + 1)}`, why: readOrder[index]!.reason } : { label: 'Low risk', why: 'The agent left no notes here.' };
+	});
+	/** Everything that needs saying about this pull request, shown as one line above the code and only while it applies. */
+	const wideNotices = $derived.by(() => {
+		const rows: { text: string; alert?: boolean; retry?: boolean }[] = [];
+		if (!pull || !wide.current) return rows;
+		if (pullError) rows.push({ text: pullError, alert: true });
+		if (dockState?.error) rows.push({ text: dockState.error, alert: true });
+		if (pullReview && (pullReadError || pullReview.error)) rows.push({ text: pullReadError ? `${pullReadError} Showing the last read version.` : pullReview.error!, alert: true, retry: true });
+		if (pullReview && pullReadSlow) rows.push({ text: 'Still fetching pull request changes…' });
+		if (list?.truncated) rows.push({ text: `Showing the first ${files.length} changed files. Totals are for these files only.` });
+		if (selected && pullMode === 'since' && pullReview?.sinceFiles?.find(row => row.path === selected.path)?.replayConflict) rows.push({ text: 'The earlier version conflicts with the new base. Showing the full old and new file.' });
+		return rows;
+	});
+	const reducedMotion = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
  const chipSource = $derived<CodeContextAnchor['source'] | undefined>(source.kind === 'pull' ? (pullMode === 'all' && agentRead?.helpSupported && !file?.sensitive && revealedPath !== selected?.path && selected && !hiddenCodePath(selected.path) ? source : undefined) : activeSource?.kind === 'commit' ? {kind:'commit',commit:activeSource.hash} : activeSource?.kind === 'working' ? activeSource : activeSource?.kind === 'task' ? {kind:'part',taskId:activeSource.taskId,partId:activeSource.taskId} : undefined);
  $effect(() => { const diff=linkedDiff; if(diff){chosenPath=diff.path;revealedPath=undefined;if(source.kind==='task')chosenCommit=diff.commitHash;if(pull)pullMode=diff.mode==='since'?'since':'all';} });
  $effect(() => {
@@ -278,10 +330,26 @@
 		attempt++;
 	}
 
-	function chooseFile(path: string): void {
+	function chooseFile(path: string, push = false): void {
 		revealedPath = undefined;
-		if(tabs){void tabs.openDiff(rowHref(path));return;}
+		if(tabs){void tabs.openDiff(rowHref(path), push);return;}
 		chosenPath = path;
+	}
+	/** Back to the Overview: the address loses its diff, so Back and Forward move between the Overview and the code. */
+	function showOverview(): void {
+		const url = new URL(viewUrl.href);
+		for (const key of ['diffPath','diffLine','diffSide','diffBefore','diffAfter','diffCommit']) url.searchParams.delete(key);
+		void goto(url.pathname + url.search + url.hash, { replace: false, reset: false, persistState: true, state: page.state });
+	}
+	const lastFile = $derived(files.find(row => row.path === chosenPath));
+	/** The Overview button and the line under the title do the same thing: show the Overview, or return to the code. */
+	function toggleOverview(): void {
+		if (overviewShown) { const target = lastFile ?? files.find(row => !row.binary) ?? files[0]; if (target) chooseFile(target.path, true); }
+		else showOverview();
+	}
+	function startReading(): void {
+		const path = lastFile && pullStarted ? lastFile.path : readingStart(readOrder.map(risk => risk.path), files);
+		if (path) chooseFile(path, true);
 	}
 
 	$effect(() => {
@@ -405,6 +473,13 @@
 	</span>
 {/snippet}
 
+{#snippet pullModeSwitch()}
+	<div class="mode-switch" role="group" aria-label="Which changes" data-pull-files>
+		<button aria-pressed={pullMode === 'all'} onclick={() => choosePullMode('all')}>All changes</button>
+		<button aria-pressed={pullMode === 'since'} disabled={!pullReview?.reviewed} onclick={() => choosePullMode('since')}>Since my review</button>
+	</div>
+{/snippet}
+
 {#snippet fileNavigation()}
 	<Button size="icon" variant="ghost" disabled={selectedIndex <= 0} aria-label="Previous file" title="Previous file (Alt+[)" aria-keyshortcuts="Alt+[" onclick={() => moveFile(-1)}><ChevronLeftIcon /></Button>
 	<Button size="icon" variant="ghost" disabled={selectedIndex < 0 || selectedIndex >= files.length - 1} aria-label="Next file" title="Next file (Alt+])" aria-keyshortcuts="Alt+]" onclick={() => moveFile(1)}><ChevronRightIcon /></Button>
@@ -429,8 +504,26 @@
 				{#if working}<Button variant="outline" disabled={refreshing} onclick={refresh}>Refresh</Button>{/if}
 			</PhoneCodeSheet>
 			<PhoneCodeSheet bind:open={searchOpen} title={phonePull ? 'Files' : 'Go to file'} onfocus={phonePull && focusFileFilter ? () => { focusFileFilter = false; document.querySelector<HTMLInputElement>('[role="dialog"] input[aria-label="Filter changed files"]')?.focus(); } : undefined}>{#if phonePull}<div class="pull-mode" role="group" aria-label="Which changes" data-pull-files><button aria-pressed={pullMode === 'all'} onclick={() => choosePullMode('all')}>All changes</button><button aria-pressed={pullMode === 'since'} disabled={!pullReview?.reviewed} onclick={() => choosePullMode('since')}>Since my review</button></div>{/if}<ChangedFileTree restoreSelection={!!remembered} groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={path=>{chooseFile(path);searchOpen=false;}} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)}/></PhoneCodeSheet>
-		{:else}<header class="changes-header" class:working-header={working}>
+		{:else}<header class="changes-header" class:working-header={working} class:pull-header={pullHeader}>
 			<Button bind:ref={closeButton} size="icon" variant="ghost" aria-label="Close changes" title="Close changes (Escape)" onclick={onclose}><XIcon /></Button>
+			{#if pullHeader && pullReview && glance}
+				<h2 class="sr-only">{heading} · Changes</h2>
+				<nav aria-label="Code view" class="view-label"><button aria-current={tabs?.rail!=='files'?'page':undefined} onclick={()=>tabs?.selectRail('changes')}>Pull request</button>{#if onfiles}<button aria-current={tabs?.rail==='files'?'page':undefined} onclick={onfiles}>Files</button>{/if}</nav>
+				<button class="glance" type="button" disabled={!overviewMode} aria-expanded={overviewShown} aria-label={`${heading}. ${glance.state}. Checks ${glance.checks}. ${glance.review}. ${glance.size}. ${overviewShown ? 'Back to the code' : 'Show the overview'}`} title="About this pull request" onclick={toggleOverview} data-pull-glance>
+					<span class="g1"><span class="muted">#{pullReview.number}</span> {pullReview.title}</span>
+					<span class="g2"><b>{glance.state}</b><i>·</i><span class:bad={overview.failing}>Checks {glance.checks}</span><i>·</i><span>{glance.review}</span>{#if glance.size}<i>·</i><span>{glance.size}</span>{/if}<ChevronRightIcon size={12} class={overviewShown ? 'chev up' : 'chev'}/></span>
+				</button>
+				<span class="grow"></span>
+				<PullBarActions showAsk={!!agentRead?.helpSupported} askPressed={!!dockNow?.open && dockNow.tab === 'chat'} askDot={!!dockNow?.attention && !dockNow.open} onask={askAboutPull}
+					review={dockState} reviewPressed={!!dockNow?.open && dockNow.tab === 'review'} onreview={openReviewPanel}/>
+				{#if files.length}
+					<div class="layout-picker" role="group" aria-label="Diff layout">
+						<Button size="sm" variant="ghost" aria-pressed={layout === 'unified'} onclick={() => preferSplit = false}>Unified</Button>
+						<Button size="sm" variant="ghost" aria-pressed={layout === 'split'} onclick={() => preferSplit = true}>Split</Button>
+					</div>
+				{/if}
+				<PullMoreMenu items={moreItems}/>
+			{:else}
 			<div class="changes-title">
 				<div class="flex min-w-0 items-center gap-2">
 					<nav aria-label="Code view" class="view-label"><button aria-current={tabs?.rail!=='files'?'page':undefined} onclick={()=>tabs?.selectRail('changes')}>{pull ? "Pull request" : "Changes"}</button>{#if onfiles}<button aria-current={tabs?.rail==='files'?'page':undefined} onclick={onfiles}>Files</button>{/if}</nav>
@@ -461,25 +554,18 @@
 					</div>
 				{/if}
 			</div>
+			{/if}
 		</header>{/if}
 		{#if pull}
 			<div class="pull-top" class:phone={phonePull} class:collapsed={barHidden && !chatDockOpen}><div class="pull-top-inner">{#if phonePull}<div class="bar-space"></div>{/if}
-			{#if wide.current && pullReview}<PullOverviewInline {client} {projectId} review={pullReview}/>{/if}
-			{#if !phonePull}
-			<div class="flex flex-wrap items-center gap-1 border-b border-(--chat-border) px-2 py-1">
-				<Button size="sm" variant={pullMode==='all' ? "secondary" : "ghost"} aria-pressed={pullMode==='all'} onclick={()=>choosePullMode('all')}>All changes</Button>
-				<Button size="sm" variant={pullMode==='since' ? "secondary" : "ghost"} disabled={!pullReview?.reviewed} aria-pressed={pullMode==='since'} onclick={()=>choosePullMode('since')}>Since my review</Button>
-				<Button size="sm" variant="outline" disabled={pullBusy} onclick={refresh}>Refresh</Button>
- {#if agentRead?.helpSupported}<Button size="sm" variant="outline" aria-pressed={helpOpen} onclick={()=>{helpOpen=true;dock?.open('chat');}}>Ask about pull request</Button>{/if}
-				<Button size="sm" variant="outline" disabled={pullBusy||!pullReview||!!pullReview.error||!!pullReadError} onclick={()=>void rememberPull()}>Remember version</Button>
-			</div>
-			{/if}
 			{#if pullSubmit && pullReview && source.kind==='pull'}<PullDraftPanel {client} {projectId} {source} review={pullReview} {backendName} path={selected?.path} file={pullFile} mode={pullMode} {requestedAnchor} {requestedThread} bind:open={draftOpen} bind:draftItems={pullDraftItems} onposted={refresh} phone={phonePull} bind:dockState onsettings={()=>void goto(projectAdvancedHref(backendId,projectId,'tickets'))}/>{/if}
-			{#if agentRead && pullReview}<PullAgentReadCard response={agentRead} busy={agentBusy} canStart={!pullReview.error && ['OPEN','DRAFT'].includes(pullReview.state)} onstart={()=>void changeAgentNote('start')} onfile={path=>{pullMode='all';chooseFile(path);}} phone={phonePull} path={selected?.path} fileCount={files.length} onopen={()=>dock?.open('chat')}/>{/if}
+			{#if phonePull}
+			{#if agentRead && pullReview}<PullAgentReadCard response={agentRead} busy={agentBusy} canStart={!pullReview.error && ['OPEN','DRAFT'].includes(pullReview.state)} onstart={()=>void changeAgentNote('start')} onfile={path=>{pullMode='all';chooseFile(path);}} phone path={selected?.path} fileCount={files.length} onopen={()=>dock?.open('chat')}/>{/if}
 			{#if pullError}<p class="change-notice" role="alert">{pullError}</p>{/if}
 			{#if pullReview && (pullReadError || pullReview.error)}<div class="empty-state" role="alert"><p>{pullReadError ? `${pullReadError} Showing the last read version.` : pullReview.error}</p><Button size="sm" variant="outline" disabled={pullBusy} onclick={refresh}>Retry</Button></div>{/if}
 			{#if pullReview && pullReadSlow}<p class="change-notice" role="status">Still fetching pull request changes…</p>{/if}
 			{#if pullReview?.reviewed}<p class="change-notice">Private review remembered {exactTime(pullReview.reviewed.at)}. Nothing is posted to GitHub.</p>{/if}
+			{/if}
 			</div></div>
 		{/if}
 		<p class="sr-only">Read-only changes in this project. Alt plus left or right bracket changes file. Alt plus Up or Down moves between changes in the diff.</p>
@@ -496,32 +582,40 @@
 		{:else if !list}
 			<p class="empty-state" role="status">{pull ? pullReadSlow ? 'Still fetching pull request changes… Large repositories can take a few minutes.' : 'Fetching pull request changes…' : 'Reading changes…'}</p>
 		{:else if missingDiff}<section class="file-review" aria-label="Selected file changes">{#if wide.current&&files.length}<CodeTabs blocked={detailsOpen||searchOpen}/>{/if}<p class="empty-state" role="status">This file is no longer part of this change. <Button variant="outline" size="sm" onclick={()=>tabs?.close([tabs.active?.id??''])}>Close tab</Button></p></section>
-		{:else if !files.length || !selected}
+		{:else if !files.length || !selected && !overviewShown}
 			<p class="empty-state" role="status">{working ? 'No uncommitted changes' : pull ? 'No file changes in this comparison.' : `No file changes in this ${commitHash ? 'commit' : 'task range'}.`}</p>
 		{:else}
-			{#if list.truncated}<p class="change-notice" role="status">Showing the first {files.length} changed files. Totals are for these files only.</p>{/if}
+			{#if list.truncated && !(pull && wide.current)}<p class="change-notice" role="status">Showing the first {files.length} changed files. Totals are for these files only.</p>{/if}
 			<div class="review-body">
 				{#if wide.current&&(!tabs||tabs.rail==='changes')}
-					<aside id="changed-files-list" class="file-rail" use:scrollRail style:--file-list-width={`${fileListWidth}px`}><ChangedFileTree restoreSelection={!!remembered} groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={chooseFile} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)}/></aside>
+					<aside id="changed-files-list" class="file-rail" use:scrollRail style:--file-list-width={`${fileListWidth}px`}><ChangedFileTree restoreSelection={!!remembered} groups={treeGroups} selectedKey={selected?.path} bind:query={fileQuery} bind:hideViewed bind:collapsed={collapsedFolders} onselect={path=>chooseFile(path,overviewShown)} onviewed={(entry,checked)=>toggleViewed(entry.file,checked)} header={pull?pullModeSwitch:undefined}/></aside>
 					<ChangedFileListResize bind:width={fileListWidth}/>
 				{/if}
 				<section class="file-review" aria-label="Selected file changes" bind:clientWidth={diffWidth}>
-     {#if wide.current&&tabs}<CodeTabs blocked={detailsOpen||searchOpen||draftOpen||!!review?.editor}/>{/if}
+     {#if wide.current&&tabs}<CodeTabs blocked={detailsOpen||searchOpen||draftOpen||!!review?.editor} overview={overviewMode?{selected:overviewShown,onselect:()=>{if(!overviewShown)showOverview();}}:undefined}/>{/if}
+					{#if wideNotices.length}<p class="change-notice notice-line" class:alert={wideNotices[0]?.alert} role={wideNotices[0]?.alert?'alert':'status'} title={wideNotices.map(row=>row.text).join('\n')} transition:slide={{duration:reducedMotion()?0:260}}><span class="notice-text">{wideNotices[0]!.text}{wideNotices.length>1?` · and ${wideNotices.length-1} more`:''}</span>{#if wideNotices[0]?.retry}<button class="notice-retry" disabled={pullBusy} onclick={refresh}>Retry</button>{/if}</p>{/if}
+					{#if overviewShown && pullReview}
+						{@const current = pullReview}
+						<PullOverviewPage review={current} {overview} started={pullStarted} fileName={lastFile?.path.split('/').at(-1)} onstart={startReading}>
+							{#snippet agent()}{#if agentRead}<PullAgentReadCard response={agentRead} busy={agentBusy} canStart={!current.error && ['OPEN','DRAFT'].includes(current.state)} onstart={()=>void changeAgentNote('start')} onfile={path=>{pullMode='all';chooseFile(path,true);}} fileCount={files.length}/>{/if}{/snippet}
+						</PullOverviewPage>
+					{:else if selected}
+					<div class="code-pane" class:pull-code={overviewMode}>
 					{#if phonePull}{:else if !wide.current}<div class="phone-file-row">
 						<Button size="icon" variant="ghost" disabled={selectedIndex <= 0} aria-label="Previous file" title="Previous file (Alt+[)" aria-keyshortcuts="Alt+[" onclick={() => moveFile(-1)}><ChevronLeftIcon /></Button>
 						<span>File {selectedIndex + 1} of {files.length} · {@render delta(selected.additions,selected.deletions)}</span><label class="viewed-option"><input type="checkbox" checked={isViewed} onchange={event => toggleViewed(selected!,event.currentTarget.checked)}/>Viewed</label>
 						<Button size="icon" variant="ghost" disabled={selectedIndex >= files.length - 1} aria-label="Next file" title="Next file (Alt+])" aria-keyshortcuts="Alt+]" onclick={() => moveFile(1)}><ChevronRightIcon /></Button>
-					</div>{:else}<div class="file-header">
+					</div>{:else}<div class="file-header" class:pull-file={pull}>
 						<div class="file-path" aria-live="polite" title={selected.path}>
-							{#if selected.previousPath}<span class="text-(--chat-fg-muted)">{selected.previousPath} → </span>{/if}{selected.path}
-							<span class="file-position">File {selectedIndex + 1} of {files.length} · {@render delta(selected.additions, selected.deletions)}</span>
+							<span class="path-line">{#if selected.previousPath}<span class="text-(--chat-fg-muted)">{selected.previousPath} → </span>{/if}{#if pull}<span class="path-dir">{selected.path.slice(0, selected.path.length - (selected.path.split('/').at(-1)?.length ?? 0))}</span><b>{selected.path.split('/').at(-1)}</b>{:else}{selected.path}{/if}</span>
+							<span class="file-position">File {selectedIndex + 1} of {files.length} · {@render delta(selected.additions, selected.deletions)}{#if fileRead}<span class="sep">·</span><button class="rank" type="button" data-file-rank title="Open the pre-read in the chat" onclick={()=>{helpOpen=true;dock?.open('chat');}}><SparklesIcon size={12}/>{fileRead.label}</button><span class="why" title={fileRead.why}>{fileRead.why}</span>{/if}</span>
 						</div>
 						<div class="file-actions">
-							<label class="viewed-option"><input type="checkbox" checked={isViewed} onchange={event => toggleViewed(selected!, event.currentTarget.checked)} />Viewed</label>
+							<label class="viewed-option" class:pull-viewed={pull}><input type="checkbox" checked={isViewed} onchange={event => toggleViewed(selected!, event.currentTarget.checked)} />{#if pull}<span class="tick" aria-hidden="true"><CheckIcon size={11} strokeWidth={3.4}/></span>{/if}Viewed</label>
 							<div class="file-navigation" role="group" aria-label="Navigate files">{@render fileNavigation()}</div>
 						</div>
 					</div>{/if}
-					{#if pullMode==='since' && pullReview?.sinceFiles?.find(row=>row.path===selected?.path)?.replayConflict}<p class="change-notice">The earlier version conflicts with the new base. Showing the full old and new file.</p>{/if}
+					{#if !(pull && wide.current) && pullMode==='since' && pullReview?.sinceFiles?.find(row=>row.path===selected?.path)?.replayConflict}<p class="change-notice">The earlier version conflicts with the new base. Showing the full old and new file.</p>{/if}
 					{#if fileError}
 						<div class="empty-state" role="alert"><p>{fileError}</p><Button size="sm" variant="outline" onclick={refresh}>Retry</Button></div>
 					{:else if !display}
@@ -549,13 +643,15 @@
 							{#await loadCodeComparison()}
 								<p class="empty-state" role="status">Opening diff…</p>
 							{:then { default: CodeComparison }}
-								<CodeComparison {chipSource} sensitive={revealedPath===selected.path} onExplain={agentRead?.helpSupported&&pullMode==='all'&&!pullFile?.sensitive&&revealedPath!==selected.path&&!hiddenCodePath(selected.path)?question=>{explain={question};helpOpen=true;}:undefined} pullAgentNotes={inlineAgentNotes} onAgentNote={(id,action)=>void changeAgentNote(action,id)} pullDrafts={pullSubmit&&pullMode==='all'?pullDraftItems.filter(item=>item.kind==='line'&&item.anchor.path===selected?.path):undefined} onPullAnchor={pullSubmit && pullMode==='all' && !phonePull ? anchor=>{requestedAnchor=anchor;draftOpen=true;} : undefined} explainPills={phonePull&&!!agentRead?.helpSupported&&pullMode==='all'} {pickedLine} onPickLine={phonePull?line=>pickedLine=pickedLine===line?undefined:line:undefined} onPullReply={pullSubmit ? thread=>{requestedThread={id:thread};draftOpen=true;} : undefined} pullThreads={pullFile?.threads} phoneHeader bind:phoneActions path={selected.path} {layout} {lineReview} beforeLabel="Before" afterLabel="After" before={{ content: display.before, truncated: false }} after={{ content: display.after, truncated: false }} />
+								<CodeComparison {chipSource} sensitive={revealedPath===selected.path} onExplain={agentRead?.helpSupported&&pullMode==='all'&&!pullFile?.sensitive&&revealedPath!==selected.path&&!hiddenCodePath(selected.path)?question=>{explain={question};helpOpen=true;}:undefined} pullAgentNotes={inlineAgentNotes} onAgentNote={(id,action)=>void changeAgentNote(action,id)} pullDrafts={pullSubmit&&pullMode==='all'?pullDraftItems.filter(item=>item.kind==='line'&&item.anchor.path===selected?.path):undefined} onPullAnchor={pullSubmit && pullMode==='all' && !phonePull ? anchor=>{requestedAnchor=anchor;draftOpen=true;} : undefined} explainPills={phonePull&&!!agentRead?.helpSupported&&pullMode==='all'} {pickedLine} onPickLine={phonePull?line=>pickedLine=pickedLine===line?undefined:line:undefined} onPullReply={pullSubmit ? thread=>{requestedThread={id:thread};draftOpen=true;} : undefined} onPullComment={pullSubmit && pullMode==='all' && !phonePull && wide.current ? anchor=>dockState?.openComment(anchor) : undefined} pullCommentDisabled={!dockState?.canComment} pullThreads={pullFile?.threads} phoneHeader bind:phoneActions path={selected.path} {layout} {lineReview} beforeLabel="Before" afterLabel="After" before={{ content: display.before, truncated: false }} after={{ content: display.after, truncated: false }} />
 							{:catch}
 								<p class="empty-state" role="alert">Could not load the diff viewer. Reload the app to try again.</p>
 							{/await}
 						{/key}
 					{/if}
 				{#if pullFile}<PullReviewThreads threads={pullFile.threads.filter(row=>row.line===null || display?.kind!=="compare")} title="Earlier threads"/>{/if}
+					</div>
+					{/if}
 				</section>
 				{#if agentRead?.helpSupported&&pullReview&&source.kind==='pull'}<PullReviewHelp {client} {projectId} {source} review={pullReview} notes={agentRead} canDraft={pullSubmit} wide={wide.current} bind:open={helpOpen} {explain} onrefresh={next=>{pullReview=next;}} onfile={path=>{pullMode='all';chooseFile(path);}} onstart={()=>void changeAgentNote('start')} {agentBusy}/>{/if}
 				{#if review}<CodeReviewTray inCodeDock compactPhone session={review} onrecheck={recheckComments} ondraft={() => void draftInChat()} inlineEditor={!!lineReview && !!review.editor && sameReviewSource(lineReview.source, review.editor.source) && lineReview.path === review.editor.anchor.path} />{/if}
@@ -579,7 +675,7 @@
 	.changes-title { min-width: 0; flex: 1; }
 	.view-label { border: 1px solid var(--chat-border); background: var(--chat-surface-2); border-radius: 7px; padding: 3px 7px; font-size: .75rem; font-weight: 600; }
 	.view-label { display:flex; gap:8px; align-items:center; }
-	.view-label button { color:var(--chat-fg-muted); border-radius:4px; padding:2px 4px; }.view-label button[aria-current]{color:var(--chat-fg);background:var(--chat-bg)}
+	.view-label button { color:var(--chat-fg-muted); border-radius:4px; padding:2px 4px; white-space:nowrap; }.view-label button[aria-current]{color:var(--chat-fg);background:var(--chat-bg)}
 	.view-label button:hover { text-decoration:underline; }
 	.summary, .file-position { margin-top: 1px; color: var(--chat-fg-muted); font-size: 12px; }
 	.changes-options { display: flex; gap: 8px; align-items: center; min-width: 0; }
@@ -587,6 +683,50 @@
 	.commit-picker { min-height: 34px; padding: 0 6px; }
 	.layout-picker { display: flex; padding: 2px; }
 	.layout-picker :global(button[aria-pressed='true']) { background: var(--chat-bg); box-shadow: inset 0 0 0 1px var(--chat-border); }
+	.pull-header { flex-wrap: nowrap; gap: 8px; min-height: 54px; padding-block: 0; }
+	.glance { flex: 0 1 auto; min-width: 0; display: grid; gap: 1px; padding: 4px 8px; border-radius: 10px; text-align: left; transition: background .18s; }
+	.glance:hover:not(:disabled) { background: var(--chat-surface-2); }
+	.glance:disabled { cursor: default; }
+	.glance .g1 { font-size: 13.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.glance .g1 .muted { color: var(--chat-fg-muted); font-weight: 600; }
+	.glance .g2 { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--chat-fg-muted); white-space: nowrap; overflow: hidden; }
+	.glance .g2 i { font-style: normal; opacity: .5; flex: none; }
+	.glance .g2 > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+	.glance .g2 > span:last-of-type { flex: none; }
+	.glance .g2 b { color: var(--accent-2); font-weight: 650; }
+	.glance .g2 .bad { color: var(--chat-danger); }
+	.glance .g2 :global(.chev) { flex: none; opacity: 0; transition: opacity .2s, transform .3s cubic-bezier(.2,.8,.2,1); }
+	.glance:hover:not(:disabled) .g2 :global(.chev) { opacity: 1; }
+	.glance .g2 :global(.chev.up) { opacity: 1; transform: rotate(180deg); }
+	.grow { flex: 1; min-width: 0; }
+	.mode-switch { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--chat-surface-2); }
+	.mode-switch button { flex: 1; min-height: 26px; padding: 0 6px; border-radius: 8px; font: 600 11.5px var(--font-sans); color: var(--chat-fg-muted); white-space: nowrap; transition: background .2s, color .2s; }
+	.mode-switch button[aria-pressed='true'] { background: var(--chat-bg); color: var(--chat-fg); box-shadow: 0 1px 2px rgb(0 0 0 / .1); }
+	.mode-switch button:disabled { opacity: .4; }
+	.notice-line { display: flex; align-items: center; gap: 8px; flex: none; overflow: hidden; }
+	.notice-line.alert { color: var(--chat-warning); }
+	.notice-text { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.notice-retry { flex: none; font-weight: 650; color: var(--accent-2); }
+	.code-pane { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+	.code-pane.pull-code { animation: code-in .36s cubic-bezier(.2,.8,.2,1) both; }
+	@keyframes code-in { from { opacity: 0; transform: translateY(10px); } }
+	@media (prefers-reduced-motion: reduce) { .code-pane.pull-code { animation-duration: .01ms; } }
+	.file-header.pull-file { padding: 4px 10px 2px 16px; border-bottom: 0; }
+	.pull-file .file-path { display: grid; gap: 1px; padding: 0; overflow-wrap: normal; }
+	.pull-file .path-line { color: var(--chat-fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.pull-file .path-line b { color: var(--chat-fg); font-weight: 650; }
+	.pull-file .file-position { display: flex; align-items: center; gap: 6px; margin: 0; overflow: hidden; white-space: nowrap; }
+	.file-position .sep { opacity: .6; }
+	.file-position .rank { display: inline-flex; align-items: center; gap: 4px; font-weight: 650; color: var(--agent-tone, #c026d3); font-size: 11.5px; }
+	.file-position .rank:hover { text-decoration: underline; }
+	.file-position .why { overflow: hidden; text-overflow: ellipsis; }
+	.pull-viewed { position: relative; gap: 6px; height: 30px; padding: 0 9px 0 7px; border-radius: 10px; font-weight: 600; color: var(--chat-fg-muted); transition: color .25s, background .18s; cursor: pointer; }
+	.pull-viewed:hover { background: var(--chat-surface-2); }
+	.pull-viewed input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+	.pull-viewed .tick { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--chat-fg-muted) 65%, transparent); color: transparent; transition: background .28s, box-shadow .28s, color .2s, transform .28s cubic-bezier(.3,1.6,.5,1); }
+	.pull-viewed:has(input:checked) { color: var(--chat-fg); }
+	.pull-viewed:has(input:checked) .tick { background: var(--chat-success); box-shadow: inset 0 0 0 1.5px var(--chat-success); color: var(--chat-bg); transform: scale(1.06); }
+	.pull-viewed:has(input:focus-visible) { outline: 2px solid var(--accent-2); outline-offset: 1px; }
 	.review-body { min-height: 0; flex: 1; display: flex; }
 	.file-rail { flex: 0 0 min(var(--file-list-width), 48vw); overflow: auto; background: var(--chat-surface); }
 	.delta { font-family: var(--font-mono); white-space: nowrap; font-size: 11px; }

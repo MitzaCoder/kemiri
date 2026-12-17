@@ -1,7 +1,8 @@
 import type { ChangedFile } from '@kemiri/protocol';
 import { fuzzyMatch } from '../search-fuzzy.js';
 
-export type ChangedFileEntry = { key: string; file: ChangedFile; label?: string; viewed: boolean; canMarkViewed?: boolean };
+/** `rank` is the place in a pre-read's reading order (1 is first), shown as a small number beside the name. */
+export type ChangedFileEntry = { key: string; file: ChangedFile; label?: string; viewed: boolean; canMarkViewed?: boolean; rank?: number };
 export type ChangedFileGroup = { key: string; entries: ChangedFileEntry[] };
 export type FileTreeNode<T> = { kind: 'file'; entry: T; name: string } | FolderTreeNode<T>;
 export type FolderTreeNode<T> = { kind: 'folder'; path: string; name: string; children: FileTreeNode<T>[]; files: T[] };

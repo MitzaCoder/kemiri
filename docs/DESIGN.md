@@ -6902,7 +6902,7 @@ names. Devices load public GitHub avatars directly and show initials until a pic
 A project row opens an overview before any code fetch on phone widths (web dialog, Android panel screen). Review
 changes opens the private code review, whose Details sheet embeds the same overview and keeps review-specific controls.
 On wide web layouts (640 px and up, with `pull-diffs`) a row goes straight to the code review and no dialog appears.
-There the overview is built into that view as a borderless band under the header (`PullOverviewInline.svelte`):
+There the overview was first built into that view as a borderless band under the header (T698 replaced the band with the pinned Overview tab, see "Overview first pull request review on wide screens"; the text below describes what it carried, all of which the Overview page keeps):
 author picture, who opened it and when, state, branches, review, checks, merge state and size, then the first
 paragraph of the description in two lines. Show details unfolds, inside a scroll area capped at about 46% of the
 window height, the full Markdown description, people with pictures and review state, failing checks, comments on
@@ -7130,6 +7130,60 @@ recipient select with a switch and draws no peek button for a phone pull request
 rails, the Explain pill widgets and the picked line, and the phone hairline fold style. Wide screens keep the overview
 band, toolbar and cards, apart from the shared rail look and Add to draft. The viewer still leaves unchanged stretches
 open while threads or drafts exist, so hairline folds show only without them.
+
+### Overview first pull request review on wide screens (T698)
+
+At 641 px and up, a pull request opens on a pinned **Overview** tab and the code takes the whole pane once the reader picks
+a file. The old stack above the code (overview band with its capped scroll box, toolbar, draft row, agent card, notices
+and the permanent "remembered" line) is gone. Phone widths keep the Quiet bar and dock. Nothing in the protocol changed.
+
+**Top bar** (`ProjectChanges.svelte`, `pullHeader`). Close, Pull request / Files, the title with the **glance line**
+(state, checks, a counted review such as "Approved by 2, waiting on 1", and size; `glanceParts` and `reviewGlance` in
+`code/pull-reading.ts`), then Ask, Review, Unified / Split and More. One click on the glance line, or on the Overview tab,
+toggles between the Overview and the code. `PullBarActions.svelte` draws Ask and Review. Ask opens the Chat tab of the
+side panel and shows a dot when the chat wants a look; both buttons close the panel again when pressed while it shows
+their tab. Review carries the draft count (it bumps when one is added) and a lock while posting is off, and opens the
+Review tab. While a review is held it is replaced by the ring "Posting in N s · Undo", then Review reads Posted.
+`PullDraftPanel` now publishes `dockState` at every width (it also carries `error`), its old wide row is gone, and the
+Review tab ends in a sticky foot with "Preview and submit" (or, with posting off, the lock line, Turn posting on and a
+disabled Submit, plus a Receipt link after a submission). More holds Refresh, Remember this version (with
+"Last remembered <time>" under it), About this pull request and Open on GitHub (`PullMoreMenu.svelte`).
+`CodeDock.current()` tells buttons whether the panel is open, which tab it shows and whether the chat has news; the
+floating chat pill is not drawn for a pull request at any width, and the panel starts closed for a pull request on a
+device that has never saved a panel state (Ask and Review bring it in).
+
+**Overview tab** (`PullOverviewPage.svelte`, fed by `createPullOverview` in `pull-overview.svelte.ts`, which loads
+`refs.details` once for both the glance line and the page). It is the first, pinned entry of the open-files row
+(`CodeTabs` takes an `overview` prop; it is not a tab record). The page fills the pane and scrolls: who opened it with
+Open on GitHub and the Start reading button, title, branches, tiles for Review, Checks (with a segmented bar), Merge
+and Size, then the pre-read card, the full description, all review threads, and people, checks, comments on the code,
+linked work and commits beside them. The changed files list stays on the left, and All changes / Since my review sit at
+the top of it (`ChangedFileTree` has a `header` snippet). `PullAgentReadCard` has three forms: the phone's one line and,
+for the Overview, a card that offers the pre-read, pulses while reading, then gives the summary and "Read in this order".
+
+**Address.** The URL decides the view: an address with no `diffPath` shows the Overview, so Back and Forward move
+between the Overview and the code. Moves out of the Overview (Start reading, Keep reading, a file in the list or the
+read order, a file tab) push a history entry (`openDiff(href, push)`, `navigateGroup(..., push)`, `activate(id, push)`);
+moves between files keep replacing the entry as before. Choosing the Overview pushes the same address without its diff keys.
+
+**First visit and returning.** Start reading goes to the first file of the pre-read's order, else the first text file.
+Once any diff has been open for a pull request, the device remembers it (`pull-started:<pull URL>` in the code resume
+store). A later visit whose address names no diff opens the code at the remembered file instead (`pendingResume`);
+the Overview is for the first visit and for the tab or glance line. After that the button reads "Keep reading · <file>".
+The wide layout needs the code tab store; with browser storage disabled the old behaviour (first file opens) remains.
+
+**Reviewing.** Only the tab row, the file line and the compare row sit above the code. The file line shows the path
+(folder muted), `File i of n · +a −d`, and after a pre-read "Read this 2nd" with the reason (or "Low risk"), which opens the
+Chat tab; Viewed is a tick toggle (still a checkbox). After a pre-read the file list also shows small reading-order
+numbers (`ChangedFileEntry.rank`). The compare row gained **Comment** (`CodeComparison` `onPullComment`: the selection, or the
+first visible line, opens the Review tab's draft editor); Wrap, Ask, Copy link, Explain hunk and Previous / Next are unchanged.
+Notices are one line under the tab row, only while they apply (an action error, the Retry notice for a failed or stale
+read, a slow fetch, a partial file list, a replay conflict); with several the first shows and "and N more" follows, all in
+the tooltip. The hidden, binary, too-large and conflict states, inline notes, threads and the side panel contents are unchanged.
+
+Proof recipe: run `packages/server/scripts/pull-overview-demo.ts` and the web dev server, store the backend under
+`aiki.backends.v1`, and open `/b/<id>/projects/<project>?pullReview=<pull URL>` at 1440 × 900. `DEMO_POSTING=1` turns posting on for the
+Undo ring (the fake `gh` cannot confirm a post, so the review ends as uncertain and never reads Posted).
 
 ### Live task references in prose (T204)
 

@@ -4,10 +4,11 @@
  import Folder from '@lucide/svelte/icons/folder';
  import ChevronRight from '@lucide/svelte/icons/chevron-right';
  import Check from '@lucide/svelte/icons/check';
+ import { ordinal } from '#lib/code/pull-reading.js';
  import { buildChangedFileTree, changedFileTotals, matchesChangedFile, middleTruncate, nextUnviewed, treeFileOrder, type ChangedFileEntry, type ChangedFileGroup, type FileTreeNode } from '#lib/code/changed-file-tree.js';
- let { groups, selectedKey, onselect, onviewed, disabled = false, query = $bindable(''), hideViewed = $bindable(false), collapsed = $bindable(new Set<string>()), groupHeading, restoreSelection = false }: {
+ let { groups, selectedKey, onselect, onviewed, disabled = false, query = $bindable(''), hideViewed = $bindable(false), collapsed = $bindable(new Set<string>()), groupHeading, restoreSelection = false, header }: {
   groups: ChangedFileGroup[]; selectedKey?: string; onselect: (key: string) => void; onviewed: (entry: ChangedFileEntry, checked: boolean) => void;
-  disabled?: boolean; query?: string; hideViewed?: boolean; collapsed?: Set<string>; groupHeading?: Snippet<[string]>; restoreSelection?: boolean;
+  disabled?: boolean; query?: string; hideViewed?: boolean; collapsed?: Set<string>; groupHeading?: Snippet<[string]>; restoreSelection?: boolean; header?: Snippet;
  } = $props();
  const trees = $derived(groups.map(group => ({ key: group.key, nodes: buildChangedFileTree(group.entries, entry => entry.file.path) })));
  const entries = $derived(trees.flatMap(tree => treeFileOrder(tree.nodes)));
@@ -114,6 +115,7 @@
 {#snippet delta(additions: number, deletions: number)}<span class="delta"><span class="text-(--chat-success)">+{additions}</span> <span class="text-(--chat-danger)">−{deletions}</span></span>{/snippet}
 <nav class="changed-file-tree" aria-label="Changed files" bind:this={treeElement}>
  <div class="tree-tools">
+  {#if header}{@render header()}{/if}
   <div class="tree-heading"><strong>Changed files</strong><span>{viewedCount} of {entries.length} viewed</span></div>
   <progress aria-label="Files viewed" value={viewedCount} max={entries.length || 1}></progress>
   <input bind:this={filterInput} aria-label="Filter changed files" placeholder="Filter changed files…" bind:value={query} oninput={event=>{if(event.currentTarget.value.trim())collapsed=new Set();}} />
@@ -131,8 +133,8 @@
      </button>
     {:else}
      {@const entry=node.entry}
-     <button data-tree-row={row.id} class="tree-select" aria-current={entry.key===selectedKey?'true':undefined} aria-label={`${entry.file.path}, ${entry.file.status}, ${entry.file.additions} added, ${entry.file.deletions} removed${entry.label?`, ${entry.label}`:''}`} title={`${entry.file.path}${entry.label?` · ${entry.label}`:''} · +${entry.file.additions} −${entry.file.deletions}`} disabled={disabled} onclick={()=>onselect(entry.key)} onkeydown={event=>keyboard(event,row)}>
-      <span class="status-tile" data-status={entry.file.status}>{statusLetter[entry.file.status]}</span><span class="file-label"><span class="tree-name" use:fitName={node.name}></span>{#if entry.label}<small title={entry.label}>{entry.label}</small>{/if}</span><span class="file-delta">{@render delta(entry.file.additions,entry.file.deletions)}</span>
+     <button data-tree-row={row.id} class="tree-select" aria-current={entry.key===selectedKey?'true':undefined} aria-label={`${entry.file.path}, ${entry.file.status}, ${entry.file.additions} added, ${entry.file.deletions} removed${entry.label?`, ${entry.label}`:''}${entry.rank?`, read this ${ordinal(entry.rank)}`:''}`} title={`${entry.file.path}${entry.label?` · ${entry.label}`:''} · +${entry.file.additions} −${entry.file.deletions}`} disabled={disabled} onclick={()=>onselect(entry.key)} onkeydown={event=>keyboard(event,row)}>
+      <span class="status-tile" data-status={entry.file.status}>{statusLetter[entry.file.status]}</span><span class="file-label"><span class="tree-name" use:fitName={node.name}></span>{#if entry.label}<small title={entry.label}>{entry.label}</small>{/if}</span>{#if entry.rank}<span class="read-rank" title={`Read this ${ordinal(entry.rank)}`} aria-label={`Read this ${ordinal(entry.rank)}`}>{entry.rank}</span>{/if}<span class="file-delta">{@render delta(entry.file.additions,entry.file.deletions)}</span>
      </button>
      <label class="viewed-check"><input type="checkbox" aria-label={`Viewed ${entry.file.path}${entry.label?` · ${entry.label}`:''}`} checked={entry.viewed} disabled={entry.canMarkViewed===false} onchange={event=>{const checked=event.currentTarget.checked;event.currentTarget.checked=entry.viewed;onviewed(entry,checked);}}/></label>
     {/if}
@@ -167,6 +169,9 @@
  .status-tile{color:var(--chat-warning);background:color-mix(in oklab,currentColor 15%,transparent);width:16px;line-height:16px;text-align:center;border-radius:4px;font-weight:700;font-size:10px;flex:none}
  .status-tile[data-status='added']{color:var(--chat-success)}.status-tile[data-status='deleted']{color:var(--chat-danger)}.status-tile[data-status='renamed']{color:var(--accent-2)}
  .delta{font:10px var(--font-mono);white-space:nowrap;flex:none}
+ .read-rank{flex:none;display:grid;place-items:center;width:16px;height:16px;border-radius:50%;font-size:9.5px;font-weight:700;color:var(--agent-tone,#c026d3);background:color-mix(in srgb,var(--agent-tone,#c026d3) 16%,transparent);animation:rank-in .4s cubic-bezier(.2,.8,.2,1) both}
+ @keyframes rank-in{from{opacity:0;transform:scale(.4)}}
+ @media (prefers-reduced-motion:reduce){.read-rank{animation-duration:.01ms}}
  .viewed-check{display:grid;place-items:center;flex:none;width:23px;min-height:30px}
  input[type=checkbox]{accent-color:var(--accent-2)}
  .empty-tree{padding:10px;color:var(--chat-fg-muted)}

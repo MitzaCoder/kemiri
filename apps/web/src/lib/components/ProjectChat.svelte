@@ -583,7 +583,7 @@
  provideCodeDock({register(tab, body) {
   if (tab === 'review') reviewPanel = body; else timelinePanel = body;
   return () => { if (tab === 'review' && reviewPanel === body) reviewPanel = undefined; if (tab === 'timeline' && timelinePanel === body) timelinePanel = undefined; };
- }, registerReader(reader) { readerPanel = reader; return () => { if (readerPanel === reader) readerPanel = undefined; }; }, open: selectDockTab, close: () => setDockOpen(false)});
+ }, registerReader(reader) { readerPanel = reader; return () => { if (readerPanel === reader) readerPanel = undefined; }; }, open: selectDockTab, close: () => setDockOpen(false), current: () => ({open: dockOpen, tab: dockTab, attention: !!(waitingForUser || sendError || live?.runFailure || (latestReply && latestSeenReply !== latestReply.key))})});
  const dockOpen = $derived(phoneDock.current ? sheetHeight !== 'peek' : desktopDockOpen);
 	let chatColumn = $state<HTMLElement>();
 	let codeColumn = $state<HTMLElement>();
@@ -600,7 +600,8 @@
 		untrack(() => {
 			const saved = codeResume?.get<{ open: boolean; width: number; tab: DockTab; height: typeof sheetHeight }>('dock');
 			sheetHeight = saved?.height ?? 'peek';
-			desktopDockOpen = saved?.open ?? window.innerWidth >= 1280;
+			// A pull request opens with the code or the Overview to itself; Ask and Review in the top bar bring the panel in.
+			desktopDockOpen = saved?.open ?? (window.innerWidth >= 1280 && !pullReviewOpen);
 			preferredDockWidth = saved && saved.width > 0 ? saved.width : 380;
 			dockTab = saved?.tab ?? 'chat';
 		});
@@ -1309,7 +1310,7 @@
  </div>
  {#if alternateRail&&phoneDock.current&&codeTabs}<PhoneCodeSheet bind:open={codeTabs.railSheet} title={codeTabs.rail==='files'?'Browse files':'Browse changes'}>{@render otherRail()}</PhoneCodeSheet>{/if}
 		</div>
-		{#if !dockOpen && !reviewFooter && !(phoneDock.current && pullReviewOpen)}{@render dockButton()}{/if}
+		{#if !dockOpen && !reviewFooter && !pullReviewOpen}{@render dockButton()}{/if}
 		{#if dockOpen && !phoneDock.current}
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 			<div class="code-chat-resizer" role="separator" aria-label="Resize chat" aria-orientation="vertical" aria-valuemin={dockWidth(0, availableDockWidth)} aria-valuemax={dockWidth(Infinity, availableDockWidth)} aria-valuenow={chatDockWidth} tabindex="0"

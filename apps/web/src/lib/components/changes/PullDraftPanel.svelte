@@ -1,7 +1,7 @@
 <script module lang="ts">
  import type { PullDraftAnchor } from '@kemiri/protocol';
- /** What the phone dock reads from the draft, and the doors it opens into it. */
- export type PullDockState = { count: number; posting?: boolean; seconds: number; publishing: boolean; posted: boolean; canComment: boolean; openReview: () => void; openComment: (anchor: PullDraftAnchor) => void; openReply: (threadId: string) => void; undo: () => void };
+ /** What the phone dock and the wide top bar read from the draft, and the doors they open into it. */
+ export type PullDockState = { count: number; posting?: boolean; seconds: number; publishing: boolean; posted: boolean; canComment: boolean; error: string; openReview: () => void; openComment: (anchor: PullDraftAnchor) => void; openReply: (threadId: string) => void; undo: () => void };
 </script>
 <script lang="ts">
  import { useCodeDock } from '#lib/code/code-dock.js';
@@ -25,13 +25,13 @@
  
  $effect(()=>{const items=stale?[]:draftState?.draft.items??[];if(JSON.stringify(items)!==JSON.stringify(draftItems))draftItems=items;});
  const itemCount=$derived(draftState?.draft.items.length??0);
- function apply(next:PullDraftState) {now=Date.now();const was=draftState?.submission?.state;const changed=next.draft.revision!==draftState?.draft.revision;draftState=next;if(changed){summary=next.draft.summary;verdict=next.draft.verdict;}if(was!=='posted'&&next.submission?.state==='posted')onposted?.();if(next.submission?.state==='holding'||next.submission?.state==='publishing'){open=false;previewOpen=!phone;reviewOpen=false;}}
+ function apply(next:PullDraftState) {now=Date.now();const was=draftState?.submission?.state;const changed=next.draft.revision!==draftState?.draft.revision;draftState=next;if(changed){summary=next.draft.summary;verdict=next.draft.verdict;}if(was!=='posted'&&next.submission?.state==='posted')onposted?.();if(next.submission?.state==='holding'||next.submission?.state==='publishing'){open=false;previewOpen=false;reviewOpen=false;}}
  async function reload(){if(busy||reading)return;reading=true;const generation=readGeneration;try{const fresh=await client.readPullDraft(target);if(!busy&&generation===readGeneration)apply(fresh);}catch(e){error=e instanceof Error?e.message:'Could not read the draft.';}finally{reading=false;}}
  onMount(()=>{void reload();const timer=setInterval(()=>{now=Date.now();if(!busy&&(holding||submission?.state==='publishing'||(!editorKind&&summary===draftState?.draft.summary&&verdict===draftState?.draft.verdict&&!previewOpen)))void reload();},700);return()=>clearInterval(timer);});
  $effect(()=>{review.version.head;review.version.base;void reload();});
  $effect(()=>{const anchor=requestedAnchor;if(anchor){untrack(()=>{if(!phone)dock?.open('review');});open=!phone;editorKind='line';changeLines=false;side=anchor.side;start=anchor.startLine;end=anchor.endLine;body='';suggest=false;replacement='';editing=undefined;}});
  $effect(()=>{const id=requestedThread?.id;if(id){untrack(()=>{if(!phone)dock?.open('review');});open=!phone;editorKind='reply';threadId=id;body='';suggest=false;editing=undefined;}});
- $effect(()=>{if(!phone){dockState=undefined;return;}dockState={count:itemCount,posting:draftState?.posting,seconds,publishing:submission?.state==='publishing',posted:submission?.state==='posted',canComment:!!draftState&&!locked&&!stale&&mode==='all'&&!!file&&(!!file.before||!!file.after),openReview:()=>{reviewOpen=true;void reload();},openComment:anchor=>{open=false;editorKind='line';changeLines=false;side=anchor.side;start=anchor.startLine;end=anchor.endLine;body='';suggest=false;replacement='';editing=undefined;},openReply:id=>addReply(id),undo};});
+ $effect(()=>{dockState={count:itemCount,posting:draftState?.posting,seconds,publishing:submission?.state==='publishing',posted:submission?.state==='posted',canComment:!!draftState&&!locked&&!stale&&mode==='all'&&!!file&&(!!file.before||!!file.after),error,openReview:()=>{if(phone)reviewOpen=true;else{open=true;dock?.open('review');}void reload();},openComment:anchor=>{if(!phone){dock?.open('review');open=true;}else open=false;editorKind='line';changeLines=false;side=anchor.side;start=anchor.startLine;end=anchor.endLine;body='';suggest=false;replacement='';editing=undefined;},openReply:id=>addReply(id),undo};});
  async function run(action:()=>Promise<void>){if(busy)return;readGeneration++;busy=true;error='';try{await action();}catch(e){error=e instanceof Error?e.message:'Could not save the review.';}finally{busy=false;}}
  async function save(items:PullDraftItem[],nextSummary=summary,nextVerdict=verdict){if(!draftState)return;apply(await client.savePullDraft({...target,expectedRevision:draftState.draft.revision,items,summary:nextSummary,verdict:nextVerdict}));}
  function addLine(){if(!file||!path||mode!=='all')return;dock?.open('review');open=true;editorKind='line';side=file.after?'after':'before';start=1;end=1;body='';suggest=false;replacement='';editing=undefined;}
@@ -43,23 +43,11 @@
  function submit(){if(!preview)return;void run(async()=>{apply(await client.submitPullReview({...target,previewId:preview!.id,submissionId:crypto.randomUUID()}));preview=undefined;});}
  function undo(){if(!submission)return;void run(async()=>{apply(await client.cancelPullReview({...target,submissionId:submission!.id}));preview=undefined;});}
 </script>
-{#if !phone}
-<div class="flex flex-wrap items-center gap-2 border-b border-(--chat-border) px-2 py-1 text-sm">
- <Button size="sm" variant="outline" onclick={()=>{open=true;dock?.open('review');void reload();}}>Private draft · {itemCount}</Button>
- <Button size="sm" variant="outline" disabled={!draftState||locked||stale||mode!=='all'||!file||(!file.before&&!file.after)} onclick={addLine}>Draft comment</Button>
- <Button size="sm" disabled={!draftState?.posting||locked||stale||busy} onclick={()=>{open=true;openPreview();}}>Submit review…</Button>
- {#if holding}<Button size="sm" variant="outline" onclick={undo} disabled={busy||seconds===0}>Undo ({seconds}s)</Button>{/if}
- {#if submission && !locked}<Button size="sm" variant="ghost" onclick={()=>{preview=undefined;previewOpen=true;}}>Receipt · {submission.state}</Button>{/if}
- {#if error&&!open&&!previewOpen}<p role="alert" class="text-xs text-(--chat-warning)">{error}</p>{/if}
- {#if !draftState?.posting}<span class="text-xs text-(--chat-fg-muted)">Posting off</span>{/if}
-</div>
-{/if}
 {#snippet draftContent()}
- <div class="space-y-3 p-3">
- <p class="text-xs text-(--chat-fg-muted)">Nothing is posted until Submit review. Drafts are saved on this backend.</p>
+ <div class="flex min-h-full flex-col gap-3 p-3">
+ <p class="text-xs text-(--chat-fg-muted)">Nothing is posted until you submit. Drafts are saved on this backend.</p>
  {#if error}<p role="alert" class="text-(--chat-warning)">{error}</p>{/if}
  {#if draftState}
-  {#if !draftState.posting}<p class="text-sm">Posting is off. Enable Allow posting reviews to GitHub in Project settings → Tickets and pull requests.</p>{/if}
   {#if stale}<p role="status">This draft belongs to an earlier head. It cannot be posted from this version.</p><Button variant="outline" disabled={busy||locked} onclick={()=>void run(()=>save([], '', 'COMMENT'))}>Discard earlier draft</Button>{/if}
   {#each draftState.draft.items as item (item.id)}<div class="rounded border border-(--chat-border) p-2 space-y-1" aria-label="Private draft item">
    <p class="font-medium text-sm">{item.kind==='line'?`${item.anchor.path} · ${item.anchor.side} ${item.anchor.startLine}–${item.anchor.endLine}`:item.kind==='reply'?'Reply to thread':item.resolved?'Resolve thread':'Unresolve thread'}</p>
@@ -71,7 +59,14 @@
   {#if review.threads.length}<h3 class="font-semibold">GitHub threads</h3>{#each review.threads as thread (thread.id)}<div class="rounded border border-(--chat-border) p-2"><p class="text-sm">{thread.path} · {thread.resolved?'Resolved':'Unresolved'}</p><p class="text-xs break-words">{thread.comments[0]?.body??''}</p><div class="flex flex-wrap gap-1"><Button size="sm" variant="ghost" disabled={locked||stale} onclick={()=>addReply(thread.id)}>Draft reply</Button><Button size="sm" variant="ghost" disabled={busy||locked||stale} onclick={()=>addResolution(thread.id,!thread.resolved)}>{thread.resolved?'Unresolve':'Resolve'} when I submit</Button></div></div>{/each}{/if}
   <label>Review summary<textarea class="draft-input" rows="3" bind:value={summary} disabled={locked||stale}></textarea></label>
   <label>Verdict<select class="draft-input" bind:value={verdict} disabled={locked||stale}><option value="COMMENT">Comment</option><option value="APPROVE" disabled={review.author===review.account||review.state!=="OPEN"}>Approve</option><option value="REQUEST_CHANGES" disabled={review.author===review.account||review.state!=="OPEN"}>Request changes</option></select></label>
-  <div class="flex gap-2"><Button variant="outline" disabled={locked||stale||busy} onclick={()=>void run(()=>save(draftState!.draft.items))}>Save summary</Button><Button disabled={!draftState.posting||locked||stale||busy} onclick={openPreview}>Preview submit</Button></div>
+  <div class="flex gap-2"><Button variant="outline" disabled={locked||stale||busy} onclick={()=>void run(()=>save(draftState!.draft.items))}>Save summary</Button></div>
+  <div class="review-foot">
+   {#if submission?.message && submission.state!=='posted' && !holding}<p role="status" class="text-xs text-(--chat-warning)">{submission.message}</p>{/if}
+   {#if submission?.state==='posted'&&!draftState.draft.items.length}<p class="text-sm text-(--chat-fg-muted)">Posted as {review.account}.</p>{#if submission.url}<a class="underline text-sm" href={submission.url} target="_blank" rel="noreferrer">View on GitHub ↗</a>{/if}
+   {:else if draftState.posting}<p class="text-xs text-(--chat-fg-muted)">{holding?'Posting shortly. Undo is in the top bar.':`Posts as ${review.account} from ${backendName}. You can undo for ten seconds.`}</p><Button disabled={locked||stale||busy} onclick={openPreview}>Preview and submit</Button>
+   {:else}<p class="text-xs text-(--chat-fg-muted)">🔒 Posting to GitHub is off for this project. Your drafts stay on this backend. Turn on Allow posting reviews to GitHub in Project settings → Tickets and pull requests.</p><div class="flex gap-2"><Button variant="outline" onclick={()=>onsettings?.()}>Turn posting on</Button><Button disabled>Submit…</Button></div>{/if}
+   {#if submission && submission.state!=='posted' && !holding}<button class="receipt" onclick={()=>{preview=undefined;previewOpen=true;}}>Receipt · {submission.state}</button>{/if}
+  </div>
  {/if}
 </div>
 {/snippet}
@@ -129,6 +124,8 @@
  <h3 class="font-semibold">Review summary</h3><p class="whitespace-pre-wrap break-words">{preview.summary||'No summary'}</p><p class="text-xs text-(--chat-fg-muted)">Nothing leaves the backend for ten seconds after Submit.</p><Button disabled={busy} onclick={submit}>Submit {preview.verdict==='APPROVE'?'approval':preview.verdict==='REQUEST_CHANGES'?'request changes':'comment'}</Button>{/if}
 </PhoneCodeSheet>
 <style>
+ .review-foot{position:sticky;bottom:0;display:grid;gap:8px;margin:auto -12px -12px;padding:10px 12px 12px;border-top:1px solid var(--chat-border);background:var(--chat-surface)}
+ .receipt{justify-self:start;font-size:12px;color:var(--chat-fg-muted);text-decoration:underline}
  .lab{margin:14px 0 4px;font-size:11.5px;font-weight:650;letter-spacing:.02em;text-transform:uppercase;color:var(--chat-fg-muted)}
  .item{padding:9px 12px 2px;border-radius:14px;background:var(--chat-surface-2);font-size:13px}.item .who{font-size:11.5px;color:var(--chat-fg-muted)}.item .body{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}.item pre{white-space:pre-wrap;margin:3px 0 0;font-size:12px}
  .acts{display:flex;gap:2px;margin:2px 0 0 -8px}

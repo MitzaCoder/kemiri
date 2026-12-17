@@ -47,18 +47,19 @@ export class CodeTabNavigation {
  setRailRoute(route:CodeResumeRoute){if(route.tab==='files')this.filesRailRoute=route;else this.changesRailRoute=route;this.resume.set(`last-${route.tab}-route`,route);}
  railUrl(tab:CodeResumeRoute['tab'],url:URL){const route=tab==='files'?this.filesRailRoute:this.changesRailRoute;const restored=restoreCodeRoute(url,route);return restored?new URL(restored,url):undefined;}
  lastRoute(tab:CodeResumeRoute['tab']){return this.resume.get<CodeResumeRoute>(`last-${tab}-route`);}
- async navigateGroup(group:CodeTabGroup<RememberedCodeTab>,href?:string){
+ /** Tab moves replace the history entry; `push` adds one, so Back returns to where the move started (the pull request Overview). */
+ async navigateGroup(group:CodeTabGroup<RememberedCodeTab>,href?:string,push=false){
   const active=group.tabs.find(tab=>tab.id===group.activeTab);
   const target=href??restoreCodeRoute(new URL(page.url.href),active?.route)??fileTabHref(new URL(page.url.href),{root:{kind:'project'},path:''});
   if(target===page.url.pathname+page.url.search+page.url.hash){this.resume.saveGroup(group);return;}
   if(this.leaveReview && !await this.leaveReview())return;
   const cancel=this.resume.prepareNavigation(target,group);
-  try{await goto(target,{replace:true,reset:false,persistState:true,state:{...page.state,resumeCode:false,searchFiles:false}});}
+  try{await goto(target,{replace:!push,reset:false,persistState:true,state:{...page.state,resumeCode:false,searchFiles:false}});}
   finally{cancel();}
  }
- openHref(href:string,kept=false,replace=false){
+ openHref(href:string,kept=false,replace=false,push=false){
   this.resume.flushPlace();const group=this.resume.group();
-  return this.navigateGroup(this.resume.groupForRoute(new URL(href,page.url.href),kept,group,replace?group.activeTab:undefined,this.limit),href);
+  return this.navigateGroup(this.resume.groupForRoute(new URL(href,page.url.href),kept,group,replace?group.activeTab:undefined,this.limit),href,push);
  }
  openFile(location:FileLocation,kept=false,replace=false){
   this.resume.flushPlace();const group=this.resume.group();
@@ -66,17 +67,17 @@ export class CodeTabNavigation {
   if(existing && !location.line && !replace)return this.navigateGroup(activateCodeTab(kept?keepCodeTab(group,existing.id):group,existing.id));
   return this.openHref(fileTabHref(new URL(page.url.href),location),kept,replace);
  }
- openDiff(href:string){
+ openDiff(href:string,push=false){
   this.resume.flushPlace();const group=this.resume.group(),url=new URL(href,page.url.href);
   const id=diffTabIdentity(url),existing=group.tabs.find(tab=>tab.id===id);
-  if(existing&&!url.searchParams.has('diffLine'))return this.navigateGroup(activateCodeTab(group,id));
-  return this.openHref(href);
+  if(existing&&!url.searchParams.has('diffLine'))return this.navigateGroup(activateCodeTab(group,id),undefined,push);
+  return this.openHref(href,false,false,push);
  }
- private change(change:(group:CodeTabGroup<RememberedCodeTab>)=>CodeTabGroup<RememberedCodeTab>){
+ private change(change:(group:CodeTabGroup<RememberedCodeTab>)=>CodeTabGroup<RememberedCodeTab>,push=false){
   this.resume.flushPlace();const previous=this.resume.group(),next=change(previous);
-  if(previous.activeTab===next.activeTab)this.resume.saveGroup(next);else void this.navigateGroup(next);
+  if(previous.activeTab===next.activeTab)this.resume.saveGroup(next);else void this.navigateGroup(next,undefined,push);
  }
- activate=(id:string)=>this.change(group=>activateCodeTab(group,id));
+ activate=(id:string,push=false)=>this.change(group=>activateCodeTab(group,id),push);
  keep=(id:string)=>this.change(group=>keepCodeTab(group,id));
  close=(ids:string[])=>this.change(group=>closeCodeTabs(group,ids));
  move=(id:string,index:number)=>this.change(group=>moveCodeTab(group,id,index));

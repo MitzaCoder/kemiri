@@ -1,6 +1,6 @@
 /**
  * Synthetic backend for pull request proof: one bakery project, a fake `gh` and a local bare Git remote.
- * Nothing leaves this computer. Set DEMO_ORIGINS to the web origin and DEMO_OUTPUT to a temporary file.
+ * Nothing leaves this computer. Set DEMO_ORIGINS to the web origin and DEMO_OUTPUT to a temporary file. DEMO_POSTING=1 allows posting reviews.
  */
 import { mkdir, mkdtemp, rm, writeFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -220,6 +220,8 @@ await client.request({ type: 'pull-review.save-draft', projectId: added.project.
  draftLine('draft-1', lineIn('src/menu/items.ts', "'Fruit tart'"), 'Could the allergen list be a named constant?'),
  draftLine('draft-2', lineIn('web/Menu.svelte', '<legend>'), 'Please label this group for screen readers.'),
 ] });
+// DEMO_POSTING=1 turns posting on so the ten-second hold and its Undo can be shown; the fake gh records the write.
+if (process.env.DEMO_POSTING === '1') await client.request({ type: 'pull-review.posting', projectId: added.project.id, enabled: true });
 await Bun.write(output, JSON.stringify({ url: final.server.url, projectId: added.project.id, pid: process.pid, pull: 'https://github.com/example-org/bakery/pull/42' }));
 console.log('Pull overview demo ready');
 await new Promise(() => {});

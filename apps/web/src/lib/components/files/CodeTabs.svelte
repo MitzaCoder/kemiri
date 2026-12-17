@@ -4,6 +4,7 @@
  import Check from '@lucide/svelte/icons/check';
  import GitCompare from '@lucide/svelte/icons/git-compare-arrows';
  import File from '@lucide/svelte/icons/file';
+ import Info from '@lucide/svelte/icons/info';
  import PhoneCodeSheet from './PhoneCodeSheet.svelte';
  import { useCodeTabNavigation } from '#lib/code/code-tab-navigation.svelte.js';
  import { tabReviewBadge } from '#lib/code/code-tab-route.js';
@@ -12,11 +13,11 @@
  import { codeRootKey, fileFromUrl } from '#lib/code/file-location.js';
  import { codeTabShortcut, emptyCodeTabGroup, neighborCodeTab } from '#lib/code/code-tabs.js';
  import type { RememberedCodeTab } from '#lib/code/code-resume.js';
- let { changedPaths=new Set<string>(), root, unsaved=false, blocked=false, compact=false, listOpen=$bindable(false), count=$bindable(0), hideButton=false }: {changedPaths?:ReadonlySet<string>;root?:CodeRoot;unsaved?:boolean;blocked?:boolean;compact?:boolean;listOpen?:boolean;count?:number;hideButton?:boolean}=$props();
+ let { changedPaths=new Set<string>(), root, unsaved=false, blocked=false, compact=false, listOpen=$bindable(false), count=$bindable(0), hideButton=false, overview }: {overview?:{selected:boolean;onselect:()=>void};changedPaths?:ReadonlySet<string>;root?:CodeRoot;unsaved?:boolean;blocked?:boolean;compact?:boolean;listOpen?:boolean;count?:number;hideButton?:boolean}=$props();
  const navigation=useCodeTabNavigation();
  const group=$derived(navigation?.group ?? emptyCodeTabGroup<RememberedCodeTab>());
  $effect(()=>{count=group.tabs.length;});
- const onActivateTab=(id:string)=>navigation?.activate(id),onKeepTab=(id:string)=>navigation?.keep(id),onCloseTabs=(ids:string[])=>navigation?.close(ids),onMoveTab=(id:string,index:number)=>navigation?.move(id,index),onReopenTab=()=>navigation?.reopen();
+ const onActivateTab=(id:string)=>navigation?.activate(id,!!overview && !group.activeTab),onKeepTab=(id:string)=>navigation?.keep(id),onCloseTabs=(ids:string[])=>navigation?.close(ids),onMoveTab=(id:string,index:number)=>navigation?.move(id,index),onReopenTab=()=>navigation?.reopen();
  let bar=$state<HTMLElement>();
  let scroller=$state<HTMLDivElement>();
  let filterInput=$state<HTMLInputElement>();
@@ -100,6 +101,7 @@
  </PhoneCodeSheet>
 {:else}<div class="code-tab-bar" bind:this={bar}>
  <div class="tab-scroll" role="tablist" aria-label="Open code tabs" bind:this={scroller} onwheel={event=>{if(scroller && scroller.scrollWidth>scroller.clientWidth && Math.abs(event.deltaY)>Math.abs(event.deltaX)){scroller.scrollLeft+=event.deltaY;}}}>
+  {#if overview}<button class="overview-tab" role="tab" data-overview-tab aria-selected={overview.selected} title="Overview of this pull request" onclick={overview.onselect}><Info size={13}/>Overview</button>{/if}
   {#each tabNames as row,index (row.tab.id)}
    {@const active=row.tab.id===group.activeTab}
    <!-- svelte-ignore a11y_no_static_element_interactions (the tab and close buttons provide keyboard alternatives) -->
@@ -149,6 +151,9 @@
  .tab-scroll{display:flex;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
  .tab-scroll::-webkit-scrollbar{display:none}
  .code-tab{display:flex;flex:none;max-width:190px;min-width:0;border-inline-end:1px solid var(--chat-border);color:var(--chat-fg-muted);border-top:2px solid transparent;align-items:center}
+ .overview-tab{position:sticky;left:0;z-index:1;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px 0 10px;background:var(--chat-surface);border-inline-end:1px solid var(--chat-border);border-top:2px solid transparent;color:var(--chat-fg-muted);font-weight:600;transition:background .18s,color .18s}
+ .overview-tab:hover{background:var(--chat-surface-2)}
+ .overview-tab[aria-selected=true]{background:var(--chat-bg);border-top-color:var(--accent-2);color:var(--chat-fg)}
  .code-tab.active{background:var(--chat-bg);border-top-color:var(--accent-2);color:var(--chat-fg)}
  .code-tab.drop-target{box-shadow:inset 2px 0 var(--accent-2)}
  .code-tab:hover,.list-button:hover{background:var(--chat-surface-2)}
