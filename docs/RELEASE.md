@@ -118,7 +118,7 @@ A code rollback never rolls back data. Rehearse updating a stopped, backed-up pi
 installation using a local `--release-base-url` with the candidate assets.
 Verify credentials, pairings, data and health after upgrading. Exercise both
 failed activation before conversion and a return to pilot.8 after conversion
-using the [restore procedure](#pi-180-session-store-rollback).
+using the [restore procedure](#restore-pilot8-session-stores).
 
 ## Release notes page on kemiri.dev
 
