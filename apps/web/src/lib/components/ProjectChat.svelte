@@ -30,7 +30,7 @@
 	import LandingTurn from './LandingTurn.svelte';
 	import { landingTurnPresentation, provideLandingTurn } from '#lib/landing-turn.js';
 	import CoordinatorManager from './CoordinatorManager.svelte';
-	import { coordinatorBadges, coordinatorHref, coordinatorOfThread, coordinatorRoster, coordinatorShortcut, coordinatorStorageKey, readCoordinatorPreference, saveCoordinatorPreference, scopedQuestions, scopedTasks, taskCoordinator } from '#lib/coordinators.js';
+	import { COORDINATOR_COLORS, coordinatorBadges, coordinatorColor, coordinatorHref, coordinatorOfThread, coordinatorRoster, coordinatorShortcut, coordinatorStorageKey, readCoordinatorPreference, saveCoordinatorPreference, scopedQuestions, scopedTasks, taskCoordinator } from '#lib/coordinators.js';
 	import { provideCoordinatorTaskView } from '#lib/coordinator-task-view.js';
 	import type { ThreadSummary, ThreadsUpdateRequest } from '@kemiri/protocol';
 	import FolderIcon from '@lucide/svelte/icons/folder';
@@ -102,6 +102,7 @@
 	import { boardTaskLinks, provideTaskLinks } from '#lib/task-links.svelte.js';
 	import { type ProjectRefStatus, provideRefLinks } from '#lib/ref-links.svelte.js';
 	import { projectHref, threadHref, workerHref } from '#lib/backends.js';
+	import type { GlanceIdentity } from '#lib/glance.js';
 	import { backendSettingsHref, projectAdvancedHref, projectSettingsHref } from '#lib/settings.js';
 	import { terminalHref } from '#lib/terminal.js';
 	import {
@@ -516,6 +517,15 @@
 		backend.supports('coordinators') && backend.supports('thread-model-settings'));
 	const chatModel = $derived((isThread ? thread?.model : project?.coordinator.model) ?? null);
 	const chatThinkingLevel = $derived((isThread ? thread?.thinkingLevel : project?.coordinator.thinkingLevel) ?? null);
+	/** Who the Info tab is about: the coordinator or job chat, its colour, area and model. */
+	const infoIdentity = $derived<GlanceIdentity>({
+		name: chatCoordinator?.title ?? (isThread ? thread?.title : undefined) ?? project?.name ?? 'Main chat',
+		color: chatCoordinator ? coordinatorColor(chatCoordinator) : COORDINATOR_COLORS.Slate,
+		kind: coordinatorChat || !isThread ? 'coordinator' : 'job',
+		...(chatCoordinator ? { area: chatCoordinator.area ?? '' } : {}),
+		...(chatModel ? { model: modelLabel(chatModel, backend.models) } : {}),
+		...(chatThinkingLevel ? { thinking: `${chatThinkingLevel} thinking` } : {})
+	});
 
 	const workerList = $derived(workers?.workers ?? []);
 	const outsideWorkerCount = $derived(countWorkersOutsideModels(workerList, project?.workerModels));
@@ -1796,7 +1806,9 @@
 					{/snippet}
 					{#snippet infoPanel()}
 						<ContextPanel
-							coordinatorArea={chatCoordinator ? chatCoordinator.area ?? '' : undefined}
+							identity={infoIdentity}
+							spendDoc={session?.view?.docs?.['pi.usage']}
+							usageHref={`/usage?computer=${encodeURIComponent(backend.id)}`}
 							context={projectContext?.context}
 							loaded={projectContext?.loaded ?? false}
 							error={projectContext?.error}

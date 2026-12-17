@@ -10,7 +10,8 @@ class ContextInfoTest {
     @Test fun infoShowsContextWithoutDuplicatingTheArtifactsPanel() {
         val root = java.io.File("src/main/kotlin/io/github/mitzacoder/kemiri/features/panels")
         val info = root.resolve("InfoPanel.kt").readText()
-        assertTrue(info.contains("ContextUsageMeter(view)"))
+        assertTrue(info.contains("GlanceContext("))
+        assertTrue(info.contains("GlanceGiven("))
         assertFalse(info.contains("ConversationArtifacts"))
         assertFalse(info.contains("ArtifactsListRequest"))
         assertTrue(root.resolve("PanelsScreen.kt").readText().contains("PanelTab.Artifacts -> ArtifactsPanel(context)"))

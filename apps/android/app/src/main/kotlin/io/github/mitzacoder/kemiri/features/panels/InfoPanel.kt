@@ -1,323 +1,332 @@
 package io.github.mitzacoder.kemiri.features.panels
 
-import io.github.mitzacoder.kemiri.ui.rememberAppTime
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import io.github.mitzacoder.kemiri.features.chat.HarnessMarkdown
-import io.github.mitzacoder.kemiri.features.coordinators.coordinatorForChat
-import io.github.mitzacoder.kemiri.features.coordinators.rememberCoordinatorThreads
-import io.github.mitzacoder.kemiri.features.status.StatusGlyphs
-import io.github.mitzacoder.kemiri.ui.theme.Jarvis
-import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
-import io.github.mitzacoder.kemiri.ui.components.*
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.*
+import io.github.mitzacoder.kemiri.features.chat.HarnessMarkdown
+import io.github.mitzacoder.kemiri.features.coordinators.coordinatorColor
+import io.github.mitzacoder.kemiri.features.coordinators.coordinatorForChat
+import io.github.mitzacoder.kemiri.features.coordinators.rememberCoordinatorThreads
+import io.github.mitzacoder.kemiri.features.status.StatusGlyphs
 import io.github.mitzacoder.kemiri.navigation.*
 import io.github.mitzacoder.kemiri.protocol.*
+import io.github.mitzacoder.kemiri.ui.components.*
+import io.github.mitzacoder.kemiri.ui.rememberAppTime
+import io.github.mitzacoder.kemiri.ui.theme.Jarvis
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
+/**
+ * The Info tab, "Glance" (web `ContextPanel.svelte`): who this conversation is, how full its context is and whether that is
+ * healthy, its story in a few numbers, and what the model is given besides the transcript. Rows open in place; the long
+ * lists are inside them. A worker's page has no area and no "Summarise now".
+ */
 @Composable internal fun InfoPanel(context: ProjectScreenContext) {
-    // Context pushes are sent only while a conversation watch exists.
+    // Context pushes are sent only while a conversation watch exists; the same watch carries the spend ledger (`pi.usage`).
     val watch = remember(context.backend.client, context.target) { ConversationWatch(context.backend.client, context.target) }
     DisposableEffect(watch) { onDispose { watch.close() } }
+    val watchState by watch.state.collectAsStateWithLifecycle()
     val route = context.route
     val data = panelData(context, Unit, { it is ConversationContextEvent && matchesContext(route, it.context) }) {
         context.backend.client.request(ConversationContextRequest(projectId = route.projectId, threadId = route.threadId, workerId = route.workerId)).context
     }
     val draftKey = boardDraftKey(context.backend.config.key, route.projectId, "info", "${route.threadId}/${route.workerId}")
     val connection by context.backend.client.state.collectAsStateWithLifecycle()
+    val projects by context.backend.projects.collectAsStateWithLifecycle()
+    val models by context.backend.models.collectAsStateWithLifecycle()
     val threads = rememberCoordinatorThreads(context, route.workerId == null && connection.supports("coordinators"))
     val coordinator = coordinatorForChat(route, threads)
-    var skillFilter by rememberSaveable(draftKey) { mutableStateOf("") }
-    var toolFilter by rememberSaveable(draftKey) { mutableStateOf("") }
-    var instructions by rememberSaveable(draftKey) { mutableStateOf("") }
-    var compactDialog by rememberSaveable(draftKey) { mutableStateOf(false) }
-    var requested by rememberSaveable(draftKey) { mutableStateOf(false) }
+    val workers = projectWorkers(context, route.workerId != null && connection.supports("workers"))?.value?.workers.orEmpty()
+    val worker = route.workerId?.let { id -> workers.firstOrNull { it.id == id && (it.threadId ?: MAIN_THREAD_ID) == (route.threadId ?: MAIN_THREAD_ID) } }
+    val project = projects.firstOrNull { it.id == route.projectId }
+    val job = if (route.workerId == null && coordinator == null && route.threadId != null) threads.firstOrNull { it.id == route.threadId } else null
+    val now = rememberAppTime(60_000)
+    val identity = glanceIdentity(route, coordinator, job, worker, project, models)
     val androidContext = LocalContext.current
     fun copy(label: String, text: String) {
         val clipboard = androidContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
     }
-    // The overview's counts jump to their sections, as on the web.
-    val agentsSection = remember { BringIntoViewRequester() }
-    val skillsSection = remember { BringIntoViewRequester() }
-    val toolsSection = remember { BringIntoViewRequester() }
-    val promptSection = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
-    var missDetail by rememberSaveable(draftKey) { mutableStateOf(false) }
-    // Relative times ("last 5 min ago") move on while the panel is open.
-    val now = rememberAppTime(60_000)
-    PanelBody(data) { info ->
-        coordinator?.let {
-            PanelCard("COORDINATOR AREA") {
-                Text(it.area?.takeIf(String::isNotBlank) ?: "No area set", color = Jarvis.colors.fgMuted)
-            }
-        }
-        info.usage?.let { usage ->
-            val view = contextUsageView(usage, now)
-            PanelCard("CONTEXT USAGE", header = {
-                // Only a coordinator's conversation can be compacted from the app.
-                if (route.workerId == null) OutlinedButton(
-                    onClick = { compactDialog = true },
-                    enabled = !usage.compacting && connection.status == ConnectionStatus.Ready,
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier.heightIn(min = 32.dp),
-                ) {
-                    LucideGlyph(Lucide.Archive, size = 14.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Compact now", style = MaterialTheme.typography.labelMedium)
-                }
-            }) {
-                if (view.measured) {
-                    ContextUsageMeter(view)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${view.tokensLabel} tokens", color = Jarvis.colors.fgMuted)
-                        Text(view.percentLabel, style = MaterialTheme.typography.labelMedium, color = Jarvis.colors.fgMuted)
-                    }
-                } else Text("No model is set, so there is no context window to measure.", color = Jarvis.colors.fgSubtle)
-                if (view.thresholdsLabel.isNotEmpty()) Text(view.thresholdsLabel, style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(view.compactionsLabel, style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle)
-                    if (usage.compacting) {
-                        CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
-                        Text("Compacting…", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgMuted)
-                    }
-                }
-                cacheMissTotalsView(usage.cacheMisses)?.let { misses ->
-                    // Amber when some misses had no cause: worth a look. A tap shows the whole story.
-                    Row(Modifier.fillMaxWidth().clickable { missDetail = !missDetail }.semantics(mergeDescendants = true) { contentDescription = misses.label + ". " + misses.title },
-                        verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LucideGlyph(StatusGlyphs.Coins, Modifier.padding(top = 2.dp), size = 12.dp, tint = if (misses.warning) Jarvis.colors.warning else Jarvis.colors.fgSubtle)
-                        Text(misses.label, color = if (misses.warning) Jarvis.colors.fgMuted else Jarvis.colors.fgSubtle, style = MaterialTheme.typography.labelSmall)
-                    }
-                    if (missDetail) Text(misses.title, style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle)
-                }
-            }
-        }
-        if (info.usage == null && route.workerId == null) TextButton(enabled = connection.status == ConnectionStatus.Ready, onClick = { compactDialog = true }) { Text("Compact context…") }
-        if (requested) Text("Compaction requested; waiting for the backend.", style = MaterialTheme.typography.bodySmall)
-        val agentsFiles = info.contextFiles.filter { contextFileKind(it) == "agents" }
-        val promptFiles = info.contextFiles.filter { contextFileKind(it) != "agents" }
-        fun jump(target: BringIntoViewRequester) = scope.launch { target.bringIntoView() }
-        val sections = mapOf(ContextSection.Agents to agentsSection, ContextSection.Skills to skillsSection, ContextSection.Tools to toolsSection, ContextSection.Prompt to promptSection)
-        // Two tiles a row, four once the panel is wide enough (web: 34rem).
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val perRow = if (maxWidth >= 544.dp) 4 else 2
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                contextOverview(info).chunked(perRow).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        row.forEach { item -> OverviewTile(item, Modifier.weight(1f)) { jump(sections.getValue(item.section)) } }
-                    }
-                }
-            }
-        }
-        listOf("PROJECT" to info.projectPath, "WORKING DIRECTORY" to info.cwd).distinctBy { it.second }.forEach { (label, path) ->
-            Column {
-                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(humanPath(path, info.homeDir), Modifier.weight(1f), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    IconAction("Copy ${label.lowercase()}", Lucide.Copy) { copy(label, path) }
-                }
-            }
-        }
-        // A system prompt file is labelled by what it is, an AGENTS.md by where it comes from; each opens to its Markdown.
-        @Composable fun FileRow(file: ContextFile) {
-            val kind = contextFileKind(file)
-            val shown = when (kind) { "agents" -> projectPath(file.path, info); "model" -> contextFileName(file); else -> contextFileOriginLabel(file, info.projectPath) }
-            PanelDisclosure("${contextFileBadge(file, info.projectPath)} · $shown", textSize(file.content)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(file.path, Modifier.weight(1f), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle)
-                    IconAction("Copy the file's path", Lucide.Copy) { copy("Path", file.path) }
-                }
-                HarnessMarkdown(file.content, Modifier.fillMaxWidth())
-            }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("SYSTEM PROMPT FILES (${promptFiles.size})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (promptFiles.isEmpty()) Text("No SYSTEM.md or APPEND_SYSTEM.md: the harness's own sections and the AGENTS.md files only.", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgSubtle)
-            promptFiles.forEach { FileRow(it) }
-        }
-        Column(Modifier.bringIntoViewRequester(agentsSection), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("AGENTS.MD (${agentsFiles.size})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (agentsFiles.isEmpty()) Text("No AGENTS.md files in the system prompt.", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgSubtle)
-            agentsFiles.forEach { FileRow(it) }
-        }
-        // Skills as on the web: the ones this conversation read first and in view, the rest folded under Available once
-        // there are more than six; each by source (Harness, pi, Claude), then scope. A filter shows the matches instead.
-        Box(Modifier.bringIntoViewRequester(skillsSection)) { PanelDisclosure("SKILLS", info.skills.size.toString(), initiallyExpanded = true) {
-            io.github.mitzacoder.kemiri.features.settings.skillsHeldBackLabel(info.skillsHeldBack)?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
-            }
-            if (info.skills.isEmpty()) Text("No skills are offered to this conversation.", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgSubtle)
-            else {
-                if (info.skills.size > 8) FilterField(skillFilter, "Filter skills") { skillFilter = it }
-                @Composable fun Sources(sources: List<SkillSourceGroup>, showRead: Boolean) = sources.forEach { group ->
-                    Column {
-                        GroupLabel(group.label, group.skills.size, muted = true)
-                        group.scopes.forEach { scope ->
-                            GroupLabel(scope.label.uppercase(), scope.skills.size, Modifier.padding(start = 12.dp))
-                            scope.skills.forEach { SkillRow(it, projectPath(it.path, info), showRead) { copy("Path", it.path) } }
-                        }
-                    }
-                }
-                if (skillFilter.isNotBlank()) {
-                    val matched = skillGroups(filterSkills(info.skills, skillFilter))
-                    val matches = matched.read + matched.available
-                    GroupLabel("MATCHES", matches.size)
-                    Sources(skillSourceGroups(matches), showRead = true)
-                    if (matches.isEmpty()) Text("No skills match \"${skillFilter.trim()}\".", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgSubtle)
-                } else {
-                    val groups = skillGroups(info.skills)
-                    if (groups.read.isNotEmpty()) {
-                        GroupLabel("READ IN THIS CONVERSATION", groups.read.size)
-                        Sources(skillSourceGroups(groups.read), showRead = false)
-                    }
-                    if (groups.available.isNotEmpty()) PanelDisclosure("AVAILABLE", groups.available.size.toString(), initiallyExpanded = groups.available.size <= 6) {
-                        Sources(skillSourceGroups(groups.available), showRead = true)
-                    }
-                }
-            }
-        } }
-        val toolGroups = groupTools(filterTools(info.tools, toolFilter))
-        Box(Modifier.bringIntoViewRequester(toolsSection)) { PanelDisclosure("TOOLS", info.tools.size.toString(), initiallyExpanded = true) {
-            if (info.tools.isEmpty()) Text("This conversation has no tools.", style = MaterialTheme.typography.bodySmall)
-            if (info.tools.size > 15) FilterField(toolFilter, "Filter tools") { toolFilter = it }
-            if (info.tools.isNotEmpty() && toolGroups.isEmpty()) Text("No tools match \"${toolFilter.trim()}\".", style = MaterialTheme.typography.bodySmall)
-            toolGroups.forEach { group ->
-                Column {
-                    Row(Modifier.padding(top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(group.label.uppercase(), style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle)
-                        Text(group.tools.size.toString(), style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle)
-                    }
-                    group.tools.forEach { ToolRow(it) }
-                }
-            }
-        } }
-        Column(Modifier.bringIntoViewRequester(promptSection)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("SYSTEM PROMPT", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("${textSize(info.systemPrompt)} · ${formatTokenEstimate(estimateTokens(info.systemPrompt))}", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle)
-                IconAction("Copy the system prompt", Lucide.Copy) { copy("System prompt", info.systemPrompt) }
-            }
-            Detail("Show the system prompt", info.systemPrompt, monospace = true)
+    var formOpen by rememberSaveable(draftKey) { mutableStateOf(false) }
+    var instructions by rememberSaveable(draftKey) { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var compactError by remember { mutableStateOf<String?>(null) }
+    val canSummarise = route.workerId == null && connection.status == ConnectionStatus.Ready
+    fun summarise() {
+        val text = instructions.trim()
+        formOpen = false
+        instructions = ""
+        sending = true
+        compactError = null
+        scope.launch {
+            try {
+                context.backend.client.request(ConversationCompactRequest(projectId = route.projectId, threadId = route.threadId, instructions = text.ifEmpty { null }))
+                data.refresh.trySend(Unit)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { compactError = panelError(e) }
+            finally { sending = false }
         }
     }
-    if (compactDialog && route.workerId == null) AlertDialog(
-        onDismissRequest = { compactDialog = false },
-        title = { Text("Compact context?") },
-        text = {
-            Column {
-                Text("Summarize older context. The transcript remains available; completion is reported by the backend.")
-                OutlinedTextField(instructions, { instructions = it }, label = { Text("Optional instructions") }, modifier = Modifier.fillMaxWidth(), maxLines = 6)
+    PanelBody(data) { info ->
+        val spend = spendTotals(watchState.view?.docs?.get("pi.usage"))
+        val usage = info.usage
+        val facts = funFacts(spend, usage)
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(26.dp)) {
+            GlanceHeader(
+                identity.name, identity.color, identity.kind, identity.area, identity.model, identity.thinking,
+                listOf("Project" to info.projectPath, "Working directory" to info.cwd).distinctBy { it.second }.map { (label, path) -> Triple(label, humanPath(path, info.homeDir), path) },
+            ) { label, path -> copy(label, path) }
+            if (usage != null) GlanceContext(
+                usage, now, canSummarise, formOpen, instructions, sending, compactError,
+                onOpenForm = { formOpen = true }, onCancel = { formOpen = false }, onInstructions = { instructions = it }, onSubmit = ::summarise,
+                onOpenUsage = { context.navigate(Destination.ComputerUsage(context.backend.config.key)) },
+                isCoordinator = route.workerId == null,
+            ) else if (route.workerId == null) Column {
+                GlanceHeading("Context") {
+                    Text("Summarise now", Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = canSummarise && !sending && !formOpen, onClickLabel = "Summarise now") { formOpen = true }.heightIn(min = 40.dp).padding(horizontal = 4.dp).wrapContentHeight(Alignment.CenterVertically),
+                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                }
+                GlanceSummariseForm(formOpen, instructions, { instructions = it }, sending, { formOpen = false }, ::summarise)
+                compactError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
-        },
-        confirmButton = {
-            Action("Compact", enabled = connection.status == ConnectionStatus.Ready && data.value?.usage?.compacting != true,
-                after = { compactDialog = false; requested = true; data.refresh.trySend(Unit) }) {
-                context.backend.client.request(ConversationCompactRequest(projectId = route.projectId, threadId = route.threadId, instructions = instructions.ifBlank { null }))
-            }
-        },
-        dismissButton = { TextButton(onClick = { compactDialog = false }) { Text("Cancel") } },
+            val numbers = spendNumbers(spend)
+            if (numbers.isNotEmpty() || facts.isNotEmpty()) GlanceNumbers(numbers, worker?.let { startedLabel(it.createdAt, now) }, facts)
+            GlanceGiven(info, usage?.contextWindow, ::copy)
+        }
+    }
+}
+
+private val workerColor = Color(0xFFA78BFA)
+
+private class GlanceIdentityView(val name: String, val color: Color, val kind: String, val area: String?, val model: String?, val thinking: String?)
+
+/** Who the page is about: the coordinator or job chat, its colour, area and model, or the worker and its task. */
+private fun glanceIdentity(
+    route: Destination.Chat, coordinator: ThreadSummary?, job: ThreadSummary?, worker: WorkerSummary?, project: ProjectSummary?, models: List<ModelInfo>,
+): GlanceIdentityView {
+    if (route.workerId != null) return GlanceIdentityView(
+        worker?.title?.ifBlank { null } ?: route.workerId, workerColor, worker?.taskId?.let { "worker · $it" } ?: "worker", null,
+        worker?.let { modelLabel(it.model, models) }, worker?.thinkingLevel?.let { "$it thinking" },
+    )
+    val model = when {
+        coordinator != null && !coordinator.main -> coordinator.model
+        job != null -> job.model
+        else -> project?.coordinator?.model
+    }
+    val level = when {
+        coordinator != null && !coordinator.main -> coordinator.thinkingLevel
+        job != null -> job.thinkingLevel
+        else -> project?.coordinator?.thinkingLevel
+    }
+    return GlanceIdentityView(
+        coordinator?.title ?: job?.title ?: project?.name ?: "Main chat", coordinatorColor(coordinator),
+        if (job != null) "job" else "coordinator", coordinator?.let { it.area ?: "" },
+        model?.let { modelLabel(it, models) }, level?.let { "$it thinking" },
     )
 }
 
-@Composable private fun ContextUsageMeter(view: ContextUsageView) {
+/** The Context block: a large percent, the bar with its marks named, what is left, "Summarise now", and the status rows. */
+@Composable private fun GlanceContext(
+    usage: ContextUsage, now: Long, canSummarise: Boolean, formOpen: Boolean, instructions: String, sending: Boolean, compactError: String?,
+    onOpenForm: () -> Unit, onCancel: () -> Unit, onInstructions: (String) -> Unit, onSubmit: () -> Unit, onOpenUsage: () -> Unit,
+    isCoordinator: Boolean = true,
+) {
+    val view = contextBlockView(usage)
+    val busy = usage.compacting || sending
     val colors = Jarvis.colors
-    Box(Modifier.fillMaxWidth().height(8.dp).semantics {
-        contentDescription = "Context used: ${view.tokensLabel} tokens (${view.percentLabel})"
-    }) {
-        Canvas(Modifier.fillMaxSize()) {
-            val radius = androidx.compose.ui.geometry.CornerRadius(size.height / 2)
-            drawRoundRect(colors.surface2, cornerRadius = radius)
-            drawRoundRect(colors.accent2, size = size.copy(width = size.width * (view.percent / 100).toFloat()), cornerRadius = radius)
-            listOf(view.backgroundPercent to colors.fgSubtle.copy(alpha = 0.6f), view.blockingPercent to colors.fg.copy(alpha = 0.5f)).forEach { (percent, color) ->
-                percent?.let {
-                    val x = (it / 100).toFloat() * size.width
-                    drawLine(color, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
+    Column {
+        GlanceHeading("Context") {
+            if (isCoordinator) Text(
+                "Summarise now",
+                Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = canSummarise && !busy && !formOpen, onClickLabel = "Summarise now") { onOpenForm() }
+                    .heightIn(min = 40.dp).padding(horizontal = 4.dp).wrapContentHeight(Alignment.CenterVertically),
+                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = if (canSummarise && !busy && !formOpen) 1f else .45f),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        if (view.measured) {
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(view.percentLabel, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                Text(buildAnnotatedString { withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colors.fg)) { append(view.tokens) }; append(" of ${view.window} tokens") },
+                    Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.bodyMedium, color = colors.fgMuted)
+            }
+            Spacer(Modifier.height(10.dp))
+            GlanceMeter(view)
+            GlanceMarkLabels(view.marks)
+        } else Text("No model is set, so there is no context window to measure.", style = MaterialTheme.typography.bodySmall, color = colors.fgSubtle)
+        Box(Modifier.padding(top = 8.dp).heightIn(min = 24.dp)) {
+            if (busy) GlanceBusyNote("Summarising earlier messages…")
+            else if (view.note.isNotEmpty()) Text(view.note, style = MaterialTheme.typography.bodyMedium, color = colors.fgMuted)
+        }
+        GlanceSummariseForm(formOpen, instructions, onInstructions, busy, onCancel, onSubmit)
+        compactError?.let { Text(it, Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        Column(Modifier.padding(top = 14.dp)) {
+            val summaries = summariesRow(usage, now)
+            GlanceRow(Lucide.Layers, summaries.label, summaries.value, "summaries", summaries.tone, labelWidth = 92.dp) {
+                Text(summaries.more, style = MaterialTheme.typography.bodySmall, color = colors.fgMuted)
+            }
+            worthALookRow(usage.cacheMisses)?.let { worth ->
+                GlanceRow(StatusGlyphs.Coins, worth.label, worth.value, "worth-a-look", worth.tone, labelWidth = 92.dp) {
+                    Text(worth.more, style = MaterialTheme.typography.bodySmall, color = colors.fgMuted)
+                    if (worth.usageLink) Row(Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClickLabel = "Open in Usage") { onOpenUsage() }.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("Open in Usage", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                        LucideGlyph(Lucide.ExternalLink, size = 14.dp, tint = MaterialTheme.colorScheme.primary)
+                    }
                 }
             }
         }
     }
 }
 
-/** One overview number: the value, its label, and a hint below it; a tap jumps to its section. */
-@Composable private fun OverviewTile(item: ContextOverviewItem, modifier: Modifier, onClick: () -> Unit) {
-    OutlinedCard(onClick = onClick, modifier = modifier.semantics(mergeDescendants = true) { contentDescription = "Jump to ${item.label}: ${item.value}${item.detail?.let { ", $it" } ?: ""}" }, shape = MaterialTheme.shapes.medium) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(item.value, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(item.label.uppercase(), style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            item.detail?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+/** "What the model is given": a thin bar of the prompt's make-up and four rows that open in place. */
+@Composable private fun GlanceGiven(info: ConversationContext, window: Long?, copy: (String, String) -> Unit) {
+    val colors = Jarvis.colors
+    val makeup = promptMakeup(info, window)
+    var skillFilter by rememberSaveable { mutableStateOf("") }
+    var toolFilter by rememberSaveable { mutableStateOf("") }
+    var toolGroup by rememberSaveable { mutableStateOf("") }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        GlanceHeading("What the model is given", makeup.tokensLabel)
+        GlancePromptBar(makeup)
+        val instructionBytes = info.contextFiles.sumOf { it.content.toByteArray(Charsets.UTF_8).size.toLong() }
+        Column {
+            GlanceRow(Lucide.FileText, "Instructions", instructionsMeta(info.contextFiles.size, contextBytes(instructionBytes)), "instructions", plain = true) {
+                if (info.contextFiles.isEmpty()) Text("No instruction files are in the system prompt.", style = MaterialTheme.typography.bodySmall, color = colors.fgMuted)
+                info.contextFiles.forEach { file ->
+                    val kind = contextFileKind(file)
+                    val shown = when (kind) { "agents" -> projectPath(file.path, info); "model" -> contextFileName(file); else -> "" }
+                    GlanceItem("file:${file.path}", head = {
+                        Surface(shape = CircleShape, color = colors.surface2) {
+                            Text(contextFileBadge(file, info.projectPath), Modifier.padding(horizontal = 8.dp, vertical = 1.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, color = colors.fgMuted)
+                        }
+                        Text(shown, Modifier.weight(1f), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = colors.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(textSize(file.content), style = MaterialTheme.typography.labelSmall, color = colors.fgMuted)
+                    }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(file.path, Modifier.weight(1f), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = colors.fgSubtle)
+                            GlanceCopy("Copy the file's path") { copy("Path", file.path) }
+                        }
+                        Surface(shape = RoundedCornerShape(12.dp), color = colors.surface) { Box(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) { HarnessMarkdown(file.content, Modifier.fillMaxWidth()) } }
+                    }
+                }
+            }
+            val groups = skillGroups(info.skills)
+            GlanceRow(StatusGlyphs.BookOpen, "Skills", skillsMeta(info.skills.size, groups.read.size, info.skillsHeldBack ?: 0), "skills", plain = true) {
+                io.github.mitzacoder.kemiri.features.settings.skillsHeldBackLabel(info.skillsHeldBack)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.fgMuted) }
+                if (info.skills.isEmpty()) Text("No skills are offered to this conversation.", style = MaterialTheme.typography.bodySmall, color = colors.fgMuted)
+                else {
+                    if (info.skills.size > 8) GlanceFilter(skillFilter, "Filter skills") { skillFilter = it }
+                    @Composable fun Sources(sources: List<SkillSourceGroup>, showRead: Boolean) = sources.forEach { group ->
+                        Text("${group.label} (${group.skills.size})", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = colors.fgMuted)
+                        group.scopes.forEach { scope ->
+                            scope.skills.forEach { skill ->
+                                GlanceItem("skill:${skill.path}", head = {
+                                    Text(skill.name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(scope.label.lowercase(), style = MaterialTheme.typography.labelSmall, color = colors.fgSubtle)
+                                    if (skill.read && showRead) Surface(shape = CircleShape, color = colors.success.copy(alpha = .15f), contentColor = colors.success,
+                                        modifier = Modifier.semantics { contentDescription = "This conversation read this SKILL.md" }) {
+                                        Text("read", Modifier.padding(horizontal = 6.dp, vertical = 1.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }) {
+                                    if (skill.description.isNotEmpty()) Text(skill.description, style = MaterialTheme.typography.bodySmall, color = colors.fgMuted)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(projectPath(skill.path, info), Modifier.weight(1f), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = colors.fgSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        GlanceCopy("Copy the skill's path") { copy("Path", skill.path) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (skillFilter.isNotBlank()) {
+                        val matched = skillGroups(filterSkills(info.skills, skillFilter))
+                        val matches = matched.read + matched.available
+                        Text("Matches (${matches.size})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = colors.fgMuted)
+                        Sources(skillSourceGroups(matches), showRead = true)
+                        if (matches.isEmpty()) Text("No skills match \"${skillFilter.trim()}\".", style = MaterialTheme.typography.bodySmall, color = colors.fgMuted)
+                    } else {
+                        if (groups.read.isNotEmpty()) {
+                            Text("Read in this conversation (${groups.read.size})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = colors.fgMuted)
+                            Sources(skillSourceGroups(groups.read), showRead = false)
+                        }
+                        if (groups.available.isNotEmpty()) GlanceItem("skills-available", head = {
+                            Text("Available (${groups.available.size})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = colors.fgMuted)
+                        }) { Sources(skillSourceGroups(groups.available), showRead = true) }
+                    }
+                }
+            }
+            val toolGroups = groupTools(info.tools)
+            GlanceRow(Lucide.Wrench, "Tools", toolsMeta(info.tools.size, toolGroups.size), "tools", plain = true) {
+                if (info.tools.isEmpty()) Text("This conversation has no tools.", style = MaterialTheme.typography.bodySmall, color = colors.fgMuted)
+                else {
+                    if (info.tools.size > 8) GlanceFilter(toolFilter, "Filter tools") { toolFilter = it }
+                    if (toolGroups.size > 1) GlanceChips(
+                        listOf("" to "All ${info.tools.size}") + toolGroups.map { (it.extension ?: BUILT_IN_TOOLS_LABEL) to "${it.label} ${it.tools.size}" },
+                        toolGroup,
+                    ) { toolGroup = it }
+                    val visible = groupTools(filterTools(info.tools, toolFilter)).filter { toolGroup.isEmpty() || (it.extension ?: BUILT_IN_TOOLS_LABEL) == toolGroup }
+                    visible.forEach { group ->
+                        group.tools.forEach { tool ->
+                            Column(Modifier.padding(vertical = 4.dp)) {
+                                Text(tool.name, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                                if (tool.description.isNotEmpty()) Text(tool.description, style = MaterialTheme.typography.bodySmall, color = colors.fgMuted)
+                            }
+                        }
+                    }
+                    if (visible.sumOf { it.tools.size } == 0) Text("No tools match \"${toolFilter.trim()}\".", style = MaterialTheme.typography.bodySmall, color = colors.fgMuted)
+                }
+            }
+            GlanceRow(Lucide.WrapText, "Full system prompt", textSize(info.systemPrompt), "prompt", plain = true) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { GlanceCopy("Copy the system prompt") { copy("System prompt", info.systemPrompt) } }
+                Surface(shape = RoundedCornerShape(12.dp), color = colors.surface) {
+                    SelectionContainer {
+                        Text(info.systemPrompt, Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp),
+                            fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = colors.fgMuted)
+                    }
+                }
+            }
         }
     }
 }
 
-/** A search box over one section's rows (web: "Filter skills", "Filter tools"). */
-@Composable private fun FilterField(value: String, placeholder: String, onChange: (String) -> Unit) {
+/** A search box over one row's list (web: "Filter skills", "Filter tools"). */
+@Composable private fun GlanceFilter(value: String, placeholder: String, onChange: (String) -> Unit) {
     OutlinedTextField(value, onChange, placeholder = { Text(placeholder) }, leadingIcon = { LucideGlyph(Lucide.Search, size = 16.dp) }, singleLine = true,
-        modifier = Modifier.fillMaxWidth().semantics { contentDescription = placeholder })
+        shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().semantics { contentDescription = placeholder })
 }
 
-/** A group's heading with its count: "READ IN THIS CONVERSATION (2)", a source ("pi (3)", [muted]) or a scope ("GLOBAL (2)"). */
-@Composable private fun GroupLabel(label: String, count: Int, modifier: Modifier = Modifier, muted: Boolean = false) {
-    Row(modifier.padding(top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = if (muted) Jarvis.colors.fgMuted else Jarvis.colors.fgSubtle)
-        Text("($count)", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle)
-    }
-}
-
-/** A skill as one line, its name and, where [showRead], a "read" mark; a tap shows its description and path (web `skillRow`). */
-@Composable private fun SkillRow(skill: SkillInfo, path: String, showRead: Boolean, copyPath: () -> Unit) {
-    var open by rememberSaveable(skill.path) { mutableStateOf(false) }
-    Column {
-        Row(
-            Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Hide the skill" else "Show the skill") { open = !open }.heightIn(min = 32.dp).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            LucideGlyph(if (open) Lucide.ChevronDown else Lucide.ChevronRight, size = 12.dp, tint = Jarvis.colors.fgSubtle)
-            Text(skill.name, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (skill.read && showRead) Surface(shape = MaterialTheme.shapes.extraLarge, color = Jarvis.colors.success.copy(alpha = .15f), contentColor = Jarvis.colors.success,
-                modifier = Modifier.semantics { contentDescription = "This conversation read this SKILL.md" }) {
-                Text("read", Modifier.padding(horizontal = 6.dp, vertical = 1.dp), style = MaterialTheme.typography.labelSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-            }
+/** The tool groups as chips; the pressed one filters the list. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun GlanceChips(chips: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        chips.forEach { (key, label) ->
+            FilterChip(key == selected, { onSelect(key) }, { Text(label, style = MaterialTheme.typography.labelMedium) }, shape = CircleShape)
         }
-        if (open) Column(Modifier.padding(start = 22.dp, end = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (skill.description.isNotEmpty()) Text(skill.description, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(path, Modifier.weight(1f), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                IconAction("Copy the skill's path", Lucide.Copy, onClick = copyPath)
-            }
-        }
-    }
-}
-
-/** A tool as one short line, its name; a tap shows its description (web: a collapsible row). */
-@Composable private fun ToolRow(tool: ToolInfo) {
-    var open by rememberSaveable(tool.name) { mutableStateOf(false) }
-    val described = tool.description.isNotEmpty()
-    Column {
-        Row(
-            Modifier.fillMaxWidth().then(if (described) Modifier.clickable(onClickLabel = if (open) "Hide the description" else "Show the description") { open = !open } else Modifier)
-                .heightIn(min = 32.dp).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (described) LucideGlyph(if (open) Lucide.ChevronDown else Lucide.ChevronRight, size = 12.dp, tint = Jarvis.colors.fgSubtle) else Spacer(Modifier.width(12.dp))
-            Text(tool.name, Modifier.weight(1f), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (open) Text(tool.description, Modifier.padding(start = 22.dp, end = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
     }
 }
 

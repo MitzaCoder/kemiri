@@ -2767,8 +2767,8 @@ feature) and get it pushed as `conversation.context.changed` while they watch th
   summaries and memory-agent rounds are not conversation transcript entries, so they never count there.
 - `usage.cacheMisses` (optional; a backend from before it omits it) totals them over every entry of the conversation,
   read incrementally with the compaction count, and counts the unexplained ones apart: those mean the start of the
-  prompt changed between two requests, which the stable sections above are meant to prevent. The Info tab's usage block
-  shows one line for them (a warning when some are unexplained). The transcript derives the per-request misses itself
+  prompt changed between two requests, which the stable sections above are meant to prevent. The Info tab's
+  "Worth a look" row shows them (amber when some are unexplained). The transcript derives the per-request misses itself
   from the entries it already has: a miss of at least 20k tokens or $0.10 gets a muted line under its reply ("Cache
   miss after 12m idle: 84k tokens re-billed (~$0.42)"), the same for main, threads and workers; the reply's footer
   shows the cached tokens next to ↑/↓. The first request of the loaded window has nothing to compare with until
@@ -3304,18 +3304,8 @@ Status: backend, protocol, client and web UI done (milestone 2).
   Below 72rem the sidebar is a full-screen sheet with focus containment and Escape dismissal. Main and thread chats
   share this shell; worker transcripts still offer Info, Artifacts and Memory from the worker header. Info shows the
   conversation's context (`conversation.context`, live from
-  `conversation.context.changed`) for scanning: a Context usage block above the overview (a bar of the tokens the next
-  request would send against the model's window with tick marks at the background and blocking thresholds, the numbers
-  in k tokens, the compaction count and when the last one was, "Compacting…" while one runs, and a "Compact now" action
-  for the coordinator only, whose small dialog takes optional instructions and sends `conversation.compact`), hidden
-  when the backend sends no `usage`; an overview of four counts (AGENTS.md files, skills read/offered, tools,
-  prompt size and token estimate) that jumps to its section; human paths (`~` for the server's home, project-relative
-  inside the project, absolute on hover/copy); the system prompt files (`SYSTEM.md` as "System prompt override",
-  `APPEND_SYSTEM.md` as "Appended instructions"); AGENTS.md files labelled global, project or parent folder, with size and
-  collapsed rendered markdown; the skills this conversation read in their own group and the rest folded, each
-  grouped by source (Harness, pi, Claude) and then by scope (global, project), with a filter;
-  tools grouped by extension, one line each and filtered; and the system prompt with its size, token estimate, a
-  monospace viewer and copy. On web and Android, Info contains no Artifacts section; artifacts remain in the dedicated
+  `conversation.context.changed`) as the "Glance" page, described under [The Info tab](#the-info-tab-glance) below.
+  On web and Android, Info contains no Artifacts section; artifacts remain in the dedicated
   Artifacts panel, task sheets and transcript previews. Workers
   is the panel per project (status, title, model, isolation/workspace, last report or failure) that used to have its own
   sidebar. Memory is the read-only browser for what the backend remembers (`memory.list`/`read`/`search`/`history`, live
@@ -9049,7 +9039,45 @@ reports the same effective thresholds and refreshes watched context when the bac
 the summary). It answers once the compaction is admitted; the summary lands as a `pi.compaction` entry through the
 watch, and `usage.compacting` stays true until it ends. The app draws each summary as a divider marker in the
 transcript — "Earlier messages summarized" with when, opening onto the rendered summary — and a running compaction as
-one quiet line; a failed one keeps the existing notice. The Info tab's usage block shows the numbers and the action.
+one quiet line; a failed one keeps the existing notice. The Info tab's Context block shows the numbers and the action ("Summarise now").
+
+### The Info tab (Glance)
+
+(T714.) The Info tab of the project sidebar (web `ContextPanel.svelte`) and of the Android Info panel (`InfoPanel.kt`) is
+one calm page, in this order. Pure wording lives in `apps/web/src/lib/glance.ts` and `GlancePresentation.kt`, with
+tests on both sides; the design study is the "Glance" page chosen over the X-ray and Dial variants.
+
+- **Header.** The coordinator's colour dot and name with a kind pill ("coordinator", "job", "worker · T42"), its area as
+  a sentence (coordinators only), the model and thinking level ("Sonnet 4.5 · high thinking"), and the project path with
+  a copy button; a worker adds "works in" with its workspace. A worker has no area and no summarise action.
+- **Context.** A large percent, "412k of 1M tokens", a bar that draws itself in, the soft limit and the firm limit as
+  named marks ("summary starts · 500k", "waits · 750k"; the later label drops to a second line when a narrow panel
+  would overlap them) and "88k to go before the next summary starts." (or "A summary is due…", "The next message waits
+  for a summary."). "Summarise now" (was "Compact now"; coordinator only) opens a question in place (what should the
+  summary keep, optional) with Cancel and Summarise, then sends `conversation.compact`; the note shows a spinner while
+  `usage.compacting` or the request runs. No model: "No model is set, so there is no context window to measure."
+- **Status rows** open in place. *Summaries*: "12 so far · last 3 h ago" and what a summary is. *Worth a look*: only
+  when `usage.cacheMisses` has misses; amber with a tap-to-open explanation and an "Open in Usage" link when some have
+  no clear cause, otherwise a calm "Cache misses" row. Money is at API prices, worded like the Usage page ("an
+  estimate and not a bill"). There is no prompt-cache row: the warm-until time is not in the context data.
+- **By the numbers.** From the conversation's own spend ledger, the `pi.usage` document that already arrives in
+  `ConversationView.docs` (pi-durable mounts it in every view with `pi.live`, `pi.agent`, `pi.inbox` and `pi.provider`):
+  tokens read (new input plus cache reads and writes), tokens written, the share read from the cache and the value at
+  API prices. A worker adds when it started ("Started today at 14:02"). One fun line follows, true by construction
+  (words written, cache share, the size of the context in novels, summaries); a tap shows another. With no ledger and
+  no facts the section is left out.
+- **What the model is given.** A thin bar of the system prompt's make-up (Kemiri's own sections, instruction files,
+  skills list, model notes, by the usual four characters a token; the skills block is measured from the prompt's
+  `<available_skills>` text) with "about 10.3k tokens · 1% of the window", then four rows that open in place:
+  *Instructions* (every file folded into the prompt, one line each, opening to its path and rendered Markdown),
+  *Skills* ("31 offered · 2 read · 4 held back", with today's full list, filter and source/scope groups inside until the
+  Skills tab of T713 exists), *Tools* (filter and group chips, a name and a description each) and *Full system prompt*
+  (size, copy, a monospace viewer).
+- Loading, error and not-available states are kept; an older backend without `usage` shows no Context block (Android keeps
+  a bare "Summarise now" for the coordinator) and without `cacheMisses` no worth-a-look row.
+- Motion (rows opening, the bar, the figures rising, the fact fading) is off under `prefers-reduced-motion` on web.
+- Proof fixture: `packages/server/scripts/info-glance-demo.ts` (a synthetic bakery project: a coordinator with summaries,
+  unexplained cache misses and a ledger, and a worker).
 
 ### Workers
 

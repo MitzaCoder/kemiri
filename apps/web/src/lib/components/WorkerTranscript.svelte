@@ -37,6 +37,7 @@
 	import RefCardHost from '#lib/components/RefCardHost.svelte';
 	import { fullTime } from '#lib/chat/time.js';
 	import { projectHref, threadHref, workerHref } from '#lib/backends.js';
+	import { startedLabel, type GlanceIdentity } from '#lib/glance.js';
 	import { terminalHref } from '#lib/terminal.js';
 	import {
 		modelLabel,
@@ -113,6 +114,14 @@
 	const supportsSidebar = $derived(sidebarTabs.length > 0);
 
 	const worker = $derived(workers?.worker(workerId));
+	/** Who the Info tab is about: this worker, its task and what it runs on. */
+	const infoIdentity = $derived<GlanceIdentity>({
+		name: worker?.title || workerId,
+		color: '#a78bfa',
+		kind: worker?.taskId ? `worker · ${worker.taskId}` : 'worker',
+		...(worker ? { model: modelLabel(worker.model, backend.models) } : {}),
+		...(worker?.thinkingLevel ? { thinking: `${worker.thinkingLevel} thinking` } : {})
+	});
 	const filesNavigation = provideFilesNavigation(() => backend.features?.includes('project-files') === true,
 		() => worker?.workspacePath ? { kind: 'worker', workerId } : threadId ? { kind: 'thread', threadId } : PROJECT_ROOT,
 		() => worker?.workspacePath ?? (threadId ? undefined : project?.path));
@@ -458,6 +467,10 @@
 				{/snippet}
 				{#snippet infoPanel()}
 					<ContextPanel
+						identity={infoIdentity}
+						spendDoc={session?.view?.docs?.['pi.usage']}
+						since={worker ? startedLabel(worker.createdAt, Date.now()) : undefined}
+						usageHref={`/usage?computer=${encodeURIComponent(backend.id)}`}
 						context={projectContext?.context}
 						loaded={projectContext?.loaded ?? false}
 						error={projectContext?.error}
