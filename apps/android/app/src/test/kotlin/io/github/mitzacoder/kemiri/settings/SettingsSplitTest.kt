@@ -13,7 +13,7 @@ class SettingsSplitTest {
 
     @Test fun sectionListsMatchTheWebUrlSegments() {
         assertEquals(listOf("appearance", "notifications", "backends", "archived", "about"), GeneralSection.entries.map { it.id })
-        assertEquals(listOf("general", "coordinator", "workers", "schedules", "mcp", "skills", "advanced"), ProjectSection.entries.filter { it.settingsSection == it }.map { it.id })
+        assertEquals(listOf("general", "coordinator", "workers", "schedules", "mcp", "advanced"), ProjectSection.entries.filter { it.settingsSection == it }.map { it.id })
         assertEquals(GeneralSection.Notifications, generalSectionFor("notifications"))
         assertNull(generalSectionFor("nope"))
         for (id in listOf("cache", "delivery", "tickets", "storage", "advanced")) {

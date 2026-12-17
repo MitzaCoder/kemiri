@@ -56,7 +56,8 @@ it("validates stored decisions, keeps unknown names, resets to default, and writ
 	for (const name of ["garbage", "invalid", "mixed"]) expect(store.roles("p", name)).toBeUndefined();
 	await store.set("p", [{ name: "valid", roles: null }, { name: "new", roles: [] }]);
 	expect(store.roles("p", "valid")).toBeUndefined();
-	expect(JSON.parse(await readFile(store.path, "utf8"))).toEqual({ p: { unknown: [], new: [] } });
+	// Choices written before modes were read as roles: none is never. Both are stored with their mode now.
+	expect(JSON.parse(await readFile(store.path, "utf8"))).toEqual({ p: { unknown: { mode: "never", roles: [] }, new: { mode: "never", roles: [] } } });
 	expect((await stat(store.path)).mode & 0o777).toBe(0o600);
 	const reopened = new ProjectSkillStore(dirs.root);
 	await reopened.open();
@@ -153,4 +154,114 @@ it("offers the coordinator a skill held back from a new worker and updates only 
 	const after = await render();
 	expect(after.filter((section, i) => JSON.stringify(section) !== JSON.stringify(sections[i])).map(s => s[0])).toEqual(["skills"]);
 	expect(await render()).toEqual(after);
+}, 25000);
+
+it("migrates stored role lists to modes at open and keeps them across a restart", async () => {
+	const dirs = await fixture();
+	const store = new ProjectSkillStore(dirs.root);
+	await mkdir(dirname(store.path), { recursive: true });
+	await writeFile(store.path, JSON.stringify({ p: { off: [], some: ["workers", "coordinator"], all: ["coordinator", "workers", "background"], "plugin@market:kept": null } }));
+	await store.open();
+	const stored = JSON.parse(await readFile(store.path, "utf8"));
+	expect(stored.p).toEqual({
+		off: { mode: "never", roles: [] },
+		some: { mode: "automatic", roles: ["coordinator", "workers"] },
+		all: { mode: "automatic", roles: ["coordinator", "workers", "background"] },
+		"plugin@market:kept": null,
+	});
+	const reopened = new ProjectSkillStore(dirs.root);
+	await reopened.open();
+	expect(reopened.roles("p", "some")).toEqual(["coordinator", "workers"]);
+	expect(reopened.roles("p", "off")).toEqual([]);
+});
+
+it("renders each mode: listed, full text, or absent, and restores the roles when a skill comes back", async () => {
+	const dirs = await fixture();
+	for (const name of ["listed", "commanded", "hidden", "whole"]) await skill(join(dirs.cwd, ".agents", "skills"), name, `About ${name}`);
+	await writeFile(join(dirs.cwd, ".agents", "skills", "whole", "SKILL.md"), "---\nname: whole\ndescription: About whole\n---\n\n# Whole text\nFollow this every time.\n");
+	const loaded = loadAgentContext({ ...dirs, claudeDir: join(dirs.root, "none"), homeDir: join(dirs.root, "none") }).skills;
+	const store = new ProjectSkillStore(dirs.root);
+	await store.open();
+	await store.set("p", [
+		{ name: "commanded", mode: "command" }, { name: "hidden", mode: "never" }, { name: "whole", mode: "always", roles: ["coordinator"] },
+	]);
+	const prompt = renderSkills(store.filter("p", "coordinator", loaded)) ?? "";
+	expect(prompt).toContain("<name>listed</name>");
+	expect(prompt).not.toContain("commanded");
+	expect(prompt).not.toContain("hidden");
+	expect(prompt).toContain("<always_skills>");
+	expect(prompt).toContain("Follow this every time.");
+	expect(prompt.match(/<name>whole<\/name>/g)).toHaveLength(1);
+	expect(prompt).not.toContain("description>About whole");
+	expect(renderSkills(store.filter("p", "workers", loaded))).not.toContain("Follow this every time.");
+	expect(store.pickable("p", loaded).map(s => s.name).filter(name => !["html-artifacts", "serve-apps"].includes(name)).sort()).toEqual(["commanded", "listed"]);
+	// An old client reads the same choices as roles; its write maps back to a mode.
+	const roles = Object.fromEntries(store.list("p", loaded).map(s => [s.name, s.roles]));
+	expect(roles).toMatchObject({ listed: ["coordinator", "workers", "background"], commanded: [], hidden: [], whole: ["coordinator"] });
+	await store.set("p", [{ name: "hidden", roles: ["workers"] }, { name: "listed", roles: [] }]);
+	expect(store.list("p", loaded).filter(s => ["hidden", "listed"].includes(s.name)).map(s => [s.name, s.mode])).toEqual([["hidden", "automatic"], ["listed", "never"]]);
+	await store.set("p", [{ name: "listed", mode: "automatic" }]);
+	expect(store.roles("p", "listed")).toEqual(["coordinator", "workers", "background"]);
+	const costs = Object.fromEntries(store.list("p", loaded).map(s => [s.name, s.tokens]));
+	expect(costs["commanded"]).toBe(0);
+	expect(costs["whole"]).toBeGreaterThan(costs["listed"]! - 1);
+});
+
+it("marks only skills that appear after the first listing as new until a choice is made", async () => {
+	const dirs = await fixture();
+	await skill(join(dirs.cwd, ".agents", "skills"), "first");
+	let now = 1000;
+	const store = new ProjectSkillStore(dirs.root, () => {}, () => now);
+	await store.open();
+	const load = () => loadAgentContext({ ...dirs, claudeDir: join(dirs.root, "none"), homeDir: join(dirs.root, "none") }).skills;
+	expect(store.list("p", load()).some(s => s.isNew)).toBe(false);
+	await skill(join(dirs.cwd, ".agents", "skills"), "second");
+	now = 2000;
+	expect(Object.fromEntries(store.list("p", load()).filter(s => ["first", "second"].includes(s.name)).map(s => [s.name, s.isNew]))).toEqual({ first: false, second: true });
+	await store.set("p", [{ name: "second", mode: "command" }]);
+	expect(store.list("p", load()).find(s => s.name === "second")?.isNew).toBe(false);
+	const reopened = new ProjectSkillStore(dirs.root, () => {}, () => 3000);
+	await reopened.open();
+	expect(reopened.list("p", load()).find(s => s.name === "second")?.isNew).toBe(false);
+	await reopened.set("p", [{ name: "second", roles: null }]);
+	expect(reopened.list("p", load()).find(s => s.name === "second")?.isNew).toBe(true);
+});
+
+it("returns a skill's text by name, checks picked skills and tells the agent where to read them", async () => {
+	const setup = await createSetup();
+	cleanups.push(setup.cleanup);
+	const client = await TestClient.open(setup.server);
+	cleanups.push(async () => client.close());
+	const hello = await client.hello();
+	if (hello.type !== "hello") throw new Error("hello failed");
+	expect(hello.features).toContain("skill-modes");
+	const folder = join(setup.projectDir, ".agents", "skills");
+	await skill(folder, "outline", "Outline a document");
+	await writeFile(join(folder, "outline", "template.md"), "x");
+	await skill(folder, "switched-off", "Switched off");
+	const prompts: string[] = [];
+	setup.faux.setResponses(Array.from({ length: 10 }, () => request => { prompts.push(JSON.stringify(request.messages)); return fauxAssistantMessage("Done."); }));
+	const add = await client.request({ type: "projects.add", path: setup.projectDir });
+	if (add.type !== "projects.add") throw new Error("add failed");
+	const projectId = add.project.id;
+	await client.request({ type: "projects.configure", projectId, coordinatorModel: { provider: "faux", modelId: "faux-1" } });
+	await client.request({ type: "skills.project.set", projectId, changes: [{ name: "outline", mode: "command" }, { name: "switched-off", mode: "never" }] });
+	const text = await client.request({ type: "skills.project.text", projectId, name: "outline" });
+	if (text.type !== "skills.project.text") throw new Error("text failed");
+	expect(text).toMatchObject({ name: "outline", path: join(folder, "outline", "SKILL.md"), truncated: false, files: ["template.md"] });
+	expect(text.text).toContain("description: Outline a document");
+	for (const name of ["../../etc/passwd", "missing", "/etc/passwd"]) expect((await client.request({ type: "skills.project.text", projectId, name })).type).toBe("error");
+	const refused = await client.request({ type: "conversation.submit", projectId, requestId: "never", content: "Hi", skills: ["switched-off"] });
+	expect(refused.type).toBe("error");
+	expect((await client.request({ type: "conversation.submit", projectId, requestId: "unknown", content: "Hi", skills: ["missing"] })).type).toBe("error");
+	const sent = await client.request({ type: "conversation.submit", projectId, requestId: "picked", content: "Please outline this.", skills: ["outline"] });
+	expect(sent.type).toBe("conversation.submit");
+	const deadline = Date.now() + 15000;
+	while (!prompts.length && Date.now() < deadline) await Bun.sleep(20);
+	const prompt = prompts.join("");
+	expect(prompt).toContain("Please outline this.");
+	expect(prompt).toContain(`outline: ${join(folder, "outline", "SKILL.md")}`);
+	expect(prompt).toContain("put the path in the worker's task");
+	// The on-command skill stays out of the system prompt.
+	expect(prompt).not.toContain("<name>outline</name>");
 }, 25000);

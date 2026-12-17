@@ -56,6 +56,10 @@ suspend fun HarnessClient.request(value: SkillsProjectSetRequest, explicitNulls:
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(SkillsProjectSetRequest.serializer(), value).jsonObject, explicitNulls), SkillsProjectSetResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: SkillsProjectTextRequest, explicitNulls: Set<String> = emptySet()): SkillsProjectTextResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(SkillsProjectTextRequest.serializer(), value).jsonObject, explicitNulls), SkillsProjectTextResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: McpOAuthStartRequest, explicitNulls: Set<String> = emptySet()): McpOAuthStartResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(McpOAuthStartRequest.serializer(), value).jsonObject, explicitNulls), McpOAuthStartResponse.serializer()
 )

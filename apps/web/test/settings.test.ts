@@ -37,7 +37,7 @@ describe("settings routes", () => {
 		]);
 		expect(PROJECT_SECTIONS.map(({ id, label }) => [id, label])).toEqual([
 			["general", "General"], ["coordinator", "Main chat"], ["workers", "Workers"], ["schedules", "Scheduled tasks"],
-			["mcp", "Connected apps"], ["skills", "Skills"], ["advanced", "Advanced"],
+			["mcp", "Connected apps"], ["advanced", "Advanced"],
 		]);
 		const advanced = projectSettingsHref("pc", "demo", "advanced");
 		expect(settingsLocation(advanced)?.section).toBe("advanced");

@@ -76,6 +76,8 @@
 	import DiskMenuRows from '#lib/components/DiskMenuRows.svelte';
 	import { lowDisks } from '@kemiri/client';
 	import MemoryPanel from '#lib/components/MemoryPanel.svelte';
+	import SkillsPanel from '#lib/components/skills/SkillsPanel.svelte';
+	import { ProjectSkills } from '#lib/project-skills.svelte.js';
 	import ProjectsMenuButton from '#lib/components/ProjectsMenuButton.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { PROJECTS_NAV_WIDE_QUERY } from '#lib/projects.js';
@@ -85,7 +87,7 @@
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import Composer from '#lib/components/chat/Composer.svelte';
 	import { provideAttachmentRead, provideFileDownload } from '#lib/chat/file-scope.js';
-	import type { ChatFile } from '@kemiri/protocol';
+	import type { ChatFile, ProjectSkill } from '@kemiri/protocol';
 	import { draftKey } from '#lib/drafts.js';
 	import { draftChannel } from '#lib/draft-channel.js';
 	import EmptyState from '#lib/components/chat/EmptyState.svelte';
@@ -237,7 +239,7 @@
 		return () => alerts.clearComposerHeight(composerOwner);
 	});
 
-	let composer = $state<{ attachTask(id: string): void; focus(): void; addQuote(quote: string): void; addCodeAnchors(anchors: CodeContextAnchor[], preset?: string): boolean; restore(text: string, taskId?: string, images?: HeldImage[], files?: ChatFile[], codeAnchors?: CodeContextAnchor[]): void } | undefined>(undefined);
+	let composer = $state<{ attachTask(id: string): void; focus(): void; addQuote(quote: string): void; addCodeAnchors(anchors: CodeContextAnchor[], preset?: string): boolean; addSkill(name: string): void; restore(text: string, taskId?: string, images?: HeldImage[], files?: ChatFile[], codeAnchors?: CodeContextAnchor[]): void } | undefined>(undefined);
 	let openFileAnchor = $state<CodeContextAnchor>();
  provideCodeChips({ enabled: () => backend.supports('code-chips'), openFile: anchor => { openFileAnchor = readerSelected ? undefined : anchor; readerPanel?.openFile(anchor); }, ask: (anchors, preset) => {
   selectDockTab('chat');
@@ -280,6 +282,16 @@
 			if (untrack(() => sidebarTab !== 'answers' || !sidebarOpen)) sidebarExpanded = true;
 			sidebarTab = 'answers';
 			sidebarOpen = true;
+		}
+	});
+	/** This project's skills, read when the Skills tab or the message box's skill picker first needs them. */
+	const projectSkills = $derived(backend.supports('project-skills') ? new ProjectSkills(backend, projectId) : undefined);
+	$effect(() => { const held = projectSkills; return () => held?.dispose(); });
+	// The old Project settings → Skills link lands here, on the tab.
+	$effect(() => {
+		if (shown && !isThread && page.url.searchParams.get('panel') === 'skills' && sidebarTabs.includes('skills')) {
+			sidebarTab = 'skills'; sidebarOpen = true;
+			void goto(page.url.pathname, { reset: false, replace: true });
 		}
 	});
 	rememberConversationView(() => ({ open: sidebarOpen, tab: sidebarTab, expanded: sidebarExpanded, tasksMode: tasksView.mode, taskFocus: taskFilter.focus }), saved => {
@@ -1084,7 +1096,14 @@
 		composer?.addQuote(text);
 	}
 
-	async function send(text: string, taskId?: string, images: HeldImage[] = [], files: ChatFile[] = [], codeAnchors: CodeContextAnchor[] = []): Promise<boolean> {
+	/** "Use in this chat" on a skill's page: it joins the next message, and the panel gets out of the way on a phone. */
+	function useSkill(skill: ProjectSkill): void {
+		composer?.addSkill(skill.name);
+		if (!dockedSidebar.current) setSidebarOpen(false);
+		void afterRender().then(() => composer?.focus());
+	}
+
+	async function send(text: string, taskId?: string, images: HeldImage[] = [], files: ChatFile[] = [], codeAnchors: CodeContextAnchor[] = [], skills: string[] = []): Promise<boolean> {
 		const body = text.trim();
 		if (body.length === 0 && images.length === 0 && files.length === 0) return true;
 		if (savingThreadModelSettings) return false;
@@ -1110,6 +1129,7 @@
 			const options = {
 				whenBusy: 'steer' as const,
                 ...(codeAnchors.length ? { codeAnchors } : {}),
+				...(skills.length ? { skills } : {}),
 				...(threadId === undefined ? {} : { threadId }),
 				...(defaults === undefined
 					? {}
@@ -1637,6 +1657,8 @@
 							modelNote={isThread && thread?.model ? `Runs on ${modelLabel(thread.model, backend.models)}` : undefined}
 							workerPickerDisabled={isThread ? !canPickModel || savingThreadModelSettings : workers?.loaded !== true}
 							tasks={taskChoices}
+							skills={backend.supports('skill-modes') && !isThread ? projectSkills?.skills : undefined}
+							onskillsneeded={() => projectSkills?.ensure()}
 							busy={busy || aborting}
 							disabled={!canSend || savingThreadModelSettings || (inCode && !!codeTask && !codeTaskOwnedHere)}
 							placeholder={!canChat
@@ -1761,6 +1783,11 @@
 							scheduleName={scheduleTitle}
 							{now}
 						/>
+					{/snippet}
+					{#snippet skillsPanel()}
+						{#if projectSkills}
+							{#key `${backend.id}:${projectId}`}<SkillsPanel {backend} {projectId} skills={projectSkills} onuse={useSkill} />{/key}
+						{/if}
 					{/snippet}
 					{#snippet artifactsPanel()}
 						{#key `${backend.id}:${projectId}`}

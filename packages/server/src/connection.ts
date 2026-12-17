@@ -80,6 +80,7 @@ import type { ArtifactsChangedEvent, DraftsChangedEvent } from "@kemiri/protocol
 import type { ArtifactUrlSigner } from "./artifacts.ts";
 import type { DraftStore } from "./drafts.ts";
 import { withTaskReference } from "./board.ts";
+import { withSkillUse } from "./context.ts";
 import { createDirectory, deleteDirectory, renameDirectory } from "./directory-edit.ts";
 import { FolderSearch } from "./folder-search.ts";
 import { completeDirectory, listDirectory } from "./directory-listing.ts";
@@ -790,10 +791,19 @@ export class ClientConnection {
      this.#respond({ type: request.type, id: request.id, marketplaces });
      return;
     }
+    case "skills.project.text": {
+     if (!this.#features.includes("skill-modes")) return this.#unknownRequest(request);
+     await this.#manager.store.require(request.projectId);
+     this.#respond({ type: request.type, id: request.id, ...(await this.#manager.projectSkillText(request.projectId, request.name)) });
+     return;
+    }
     case "skills.project.get": case "skills.project.set": {
      if (!this.#features.includes("project-skills")) return this.#unknownRequest(request);
      await this.#manager.store.require(request.projectId);
-     if (request.type === "skills.project.set") await this.#manager.skills.set(request.projectId, request.changes);
+     if (request.type === "skills.project.set") {
+      if (request.changes.some(change => change.mode !== undefined) && !this.#features.includes("skill-modes")) throw new ServerError("bad_request", "Skill modes are not enabled.");
+      await this.#manager.skills.set(request.projectId, request.changes);
+     }
      this.#respond({ type: request.type, id: request.id, projectId: request.projectId, skills: await this.#manager.projectSkills(request.projectId) });
      return;
     }
@@ -1840,8 +1850,11 @@ export class ClientConnection {
 					if (codeError) throw new ServerError("bad_request", codeError);
 					const imagesError = inputImagesError(request.content);
 					if (imagesError !== undefined) throw new ServerError("bad_request", imagesError);
+					if (request.skills?.length && !this.#features.includes("skill-modes")) throw new ServerError("bad_request", "Skill modes are not enabled.");
 					const project = await this.#manager.requireProject(request.projectId);
 					if (!this.#authorized()) return;
+					// Skills the owner named must be on command or automatic here; the agent is told where to read them.
+					const pickedSkills = request.skills?.length ? await this.#manager.skillsForMessage(request.projectId, request.skills) : [];
 					if (project.coordinator.model === null) {
 						throw new ServerError(
 							"no_coordinator_model",
@@ -1903,7 +1916,7 @@ export class ClientConnection {
 									requestId: request.requestId,
 								});
 					const feedback = recorded?.feedback;
-					const pinned = withCodeContext(content, codeAnchors);
+					const pinned = withSkillUse(withCodeContext(content, codeAnchors), pickedSkills);
 					const referenced = taskId === undefined ? pinned : withTaskReference(pinned, taskId, feedback?.id);
 					const questionChecks = recorded?.questionChecks ?? [];
 					const coordinatorContent = questionChecks.length ? [

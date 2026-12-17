@@ -2173,16 +2173,8 @@ scroll region, the form column and the inputs may shrink below their content (`m
 the dialog scrolls sideways. Only the shared primary submit keeps the primary emphasis; Cancel and Back are ghost
 buttons. The server details view keeps the ordinary page scroll for its tool list.
 
-Android Project settings → Skills sits beside MCP and requires `project-skills`. With `skills-marketplace`, it also exposes marketplace attach/detach, GitHub registration, sync and pinning, a daily-check switch, plugin source commits and unsupported-source reasons, and approved history with rollback confirmation. A scrollable review dialog shows the exact candidate, including each plugin's repository and commit. Synced skill labels identify their marketplace, plugin, version, removal and replaced local copy.
-It shows found/offered counts, All/Offered/Off/New filters, project/built-in/global
-source groups, New decisions and shadowed-folder notes. Read-only details show
-the winning SKILL.md path and hidden paths. A switch is on for any non-empty
-role list (subsets say “Some roles”); switching on writes all three roles and
-off writes none. Session-owned optimistic edits batch after one second of quiet,
-keep saving when the screen closes, and revert with a snackbar on failure.
-Project-scoped changed pushes refresh the catalogue without replacing pending
-edits. The footer explains backend/project scope, next-turn application and
-continued file readability. Conversation Info shows positive `skillsHeldBack`.
+Android's Skills tab (panel tab `Skills`, requires `project-skills`) is described under "Skills tab" with the web's; Project
+settings no longer has a Skills section. A saved Android back stack that still names the old `Skills` section opens General.
 
 Android exposes capability-gated Backend settings → MCP servers and Project
 settings → MCP. Backend screens list status/tool counts, presets or URL setup,
@@ -2716,18 +2708,36 @@ feature) and get it pushed as `conversation.context.changed` while they watch th
   old file paths in settings but are excluded from the offered catalogue. The same catalogue supplies every role.
   Approval does not grant tools or isolate agent file access; skill instructions and supporting files remain untrusted
   until reviewed, and even an approved skill is not a sandbox.
-- **Project skill choices (D82)**: `skills.project.get {projectId}` lists the winning skills with name, description,
+- **Project skill choices (D82, modes T713)**: `skills.project.get {projectId}` lists the winning skills with name, description,
   absolute path, origin (`project`, `global`, `builtin`), source (`harness`, `pi`, `claude`, `agents`), shadowed paths
-  in `hides`, effective `roles` and `decided`. `skills.project.set {projectId, changes: [{name, roles}]}` returns the
-  same catalogue; roles are `coordinator`, `workers`, `background`, `[]` is off, and `null` removes the decision.
-  Undecided skills stay offered to all roles, preserving upgrades. Atomic private `skills/projects.json` under the
-  backend data directory stores project ID → skill name → roles, never a repository file. Invalid entries are ignored;
-  unknown names remain harmless decisions for a future installed skill. `skills.project.changed {projectId}` broadcasts
-  after a save. Capability `project-skills` is not assumed for legacy hello.
+  in `hides`, effective `roles` and `decided`. `skills.project.set {projectId, changes: [{name, roles?, mode?}]}` returns the
+  same catalogue; roles are `coordinator`, `workers`, `background`, and `roles: null` removes the decision. Atomic private
+  `skills/projects.json` under the backend data directory stores project ID → skill name → `{mode, roles}`, never a repository
+  file. Invalid entries are ignored; unknown names remain harmless decisions for a future installed skill.
+  `skills.project.changed {projectId}` broadcasts after a save. Capability `project-skills` is not assumed for legacy hello.
   The skills prompt section applies saved choices after shadowing, so disabling the winner never reveals a loser.
   Each project extension captures project ID, even for workers in jj workspaces, and shares MCP's conversation-role
   lookup (scheduled workers use coordinator, background threads use background). `conversation.context.skillsHeldBack`
   optionally counts withheld winners; its skills list matches that conversation's offered catalogue.
+- **Skill modes (`skill-modes`, T713)**: every skill has one of four modes per project. `automatic` (the default, and what an
+  undecided skill is) lists name, description and path in `<available_skills>` for the roles it names; `command` keeps it out
+  of every prompt until the owner picks it or types `/name`; `never` keeps it out of every prompt and out of the picker;
+  `always` puts the whole text (frontmatter removed) into an `<always_skills>` block for the roles it names, and the skill is not
+  also listed. `roles` are kept while the mode is `never` or `command`, so switching back restores them; `get` reports them
+  empty for those modes, and a `set` with roles alone (an older client) maps none to `never` and any list to `automatic`.
+  `never` does not block file reads: the path is still a readable file. Choices stored before modes (a bare roles array) migrate
+  when the store opens: `[]` becomes `never`, any other list `automatic` with those roles. Each skill also carries `tokens`, the
+  coordinator's cost of it in its mode at about four characters a token, and `isNew`: a project's first listing records every
+  skill it finds (not new); skills that show up later are new until a mode is chosen (`skills/seen.json`). A GitHub marketplace's
+  skills appear only once its snapshot is approved, so they arrive as new and held until then.
+  `skills.project.text {projectId, name}` answers with the SKILL.md (256 KiB at most, `truncated` says when it was cut), its path
+  and the other entries of its folder, found by name in the project's catalogue; a name is never a path and the client never
+  sends one. `conversation.submit` takes `skills: [name]` (up to eight): the server checks that each is `command` or
+  `automatic` in this project (`bad_request` otherwise) and appends a block after the owner's words, "The owner picked these
+  skills for this message. Read each file before you start and follow it", with one `name: path` line each and the instruction
+  to put the path into a worker's task so the worker reads it too. The feedback entry and the stored owner question keep only
+  what the owner typed. A server without `skill-modes` rejects `mode`, `skills` and the text request, so a client falls back to
+  on and off.
 - Both are sections of one extension installed for the project, so the coordinator and every worker have them: a worker's
   cwd is its jj workspace when isolated, and it reads that checkout's files. Workers get no worker tools, and the worker
   tools themselves refuse to run outside the coordinator conversation.
@@ -9794,7 +9804,6 @@ The shared section order and route names (a quiet technical term follows the pla
 | This project | Workers | `workers` | Ordered worker models and check-ins, including reset |
 | This project | Scheduled tasks | `schedules` | Clocks and event triggers |
 | This project | Connected apps (MCP) | `mcp` | Outside tools and agent roles, with a link to the computer’s catalogue |
-| This project | Skills | `skills` | Skills offered to project agents |
 | This project | Advanced | `advanced` | Page privacy, conversation cache, proof of screen changes, report checks, live lines, code delivery, tickets and pull requests, and storage |
 
 With `memory-maintenance-enabled`, turning cleanup off keeps the model. Turning it on without a model opens
@@ -9887,21 +9896,48 @@ quiet hours save automatically, and per-computer push controls are behind Delive
 With `worker-picker-project-default` the composer's picker changes the first project worker model and its thinking
 level. The legacy composer override remains only for older computers.
 
-Skills choices belong to the backend project, not a repo. Web Project settings → Skills reuses SettingsSection,
-SettingsGroup, StatusChip and Switch, and is hidden (including its deep link) without `project-skills`. It shows
-found/offered counts, text search and All / Offered / Off / New chips. Winners group by This project, Built in,
-then On this backend, for every project; source labels distinguish Kemiri, pi, Claude Code and .agents. Read-only
-File details discloses SKILL.md and hidden duplicate paths. With the marketplace capability, the web Skills section adds a backend-wide registry, explicit attachment, ref/pin controls, sync, and a review of before/after file contents. Each registration has a daily-check switch (manual sync remains available), approved plugin repository and commit rows, candidate source provenance in review, unsupported-source notices, and a disclosure of approved history with explicit rollback confirmation. Synced rows show marketplace, plugin, version, replaced local copies and removed-upstream status. Undecided skills are offered and marked New. A switch
-is on for any nonempty role set; a subset says Some roles. Switching on selects coordinator, workers and background;
-off selects []. The protocol still allows role subsets and null reset; this UI does not edit those separately.
+### Skills tab
 
-`ProjectSkillChoices` batches edits after one quiet second, keeps the last edit per name, serializes writes, and
+Skills choices belong to the backend project, not a repo. The Skills tab (`skills` in `SIDEBAR_TABS`, Android's `PanelTab.Skills`)
+needs `project-skills`; it sits after Info and, on a phone, in the same overflow menu as Info and Memory. Project settings →
+Skills is gone: `/settings/skills` redirects to the project chat with `?panel=skills`, which opens the tab (the old Android
+section name decodes to General). The tab is Variant B of the T713 design study, a wide reading view grouped by source:
+
+- A bar with Skills and Sources views and a search field; mode chips (All, the four modes, New) show a count, the chosen
+  one shows its name; a source chip says "From <source>" when Sources sent the owner here.
+- The list groups by source in this order: each project folder (Kemiri `.aiki`, pi, Claude Code, .agents), Built in, each
+  folder shared by every project, then each GitHub marketplace. A row is a mode icon (a filled circle for Always, faded
+  for Never), the name, a New tag and a chevron. A line at the foot says the skills agents can see add about N tokens to
+  every request (the sum of the coordinator's `tokens`).
+- A skill opens its own page, beside the list when the panel is at least 620 px wide (a container query, so expanding the
+  sidebar widens it) and pushed in over the list on a narrower one (a 380 ms slide; Back returns). The page has the mode as
+  four labelled choices with a gliding thumb (arrow keys move), a sentence about the mode with its token cost, "Who uses it"
+  roles for Automatic and Always (the last role cannot be switched off; Never is the way), where it comes from (source, place,
+  marketplace plugin and version, the path with a copy button, and paths it hides), what it says (the SKILL.md as Markdown
+  through `skills.project.text`, plus the other files of its folder) and "Use in this chat" for On command and Automatic.
+  "Same for every project" from the design page is not built: modes stay per project.
+- Sources lists the folders the backend reads with their skill counts (each opens the list filtered to it) and the GitHub
+  marketplaces attached to this project, with every marketplace function that used to live in settings: add, attach and
+  detach, check now, change version or pin, the daily-check switch, plugins in use, history with rollback, unsupported-part
+  notices, and a review sheet with a line diff (`lineDiff`) of each changed file and Approve or Keep current.
+- A backend without `skill-modes` still gets the tab with two modes, Never and Automatic, written as roles; the page then
+  shows no text, no Who uses it and no picker.
+
+The message box shows a skill button (a rounded square with a slash) beside the task button, on main's chat only and with
+`skill-modes`. Typing `/` as the first character opens the same list, narrowing as the owner types; arrows and Enter or
+Tab pick, Escape closes. A pick becomes a chip above the text (Using /name) and the typed `/query` is removed; Backspace on
+an empty box takes the last chip off. The names go as `conversation.submit.skills`. On command skills come first in the list,
+then automatic ones. `ProjectSkills` reads the list the first time the tab or the picker needs it.
+
+`ProjectSkillChoices` batches edits after 300 ms of quiet, keeps the last change per name, serializes writes, and
 optimistically overlays unsaved choices over server catalogues. A failed batch reverts to the confirmed catalogue
 with an error, without dropping newer pending edits. Project-scoped pushes and reconnection refresh the catalogue;
-pushes during a save defer their refresh so they cannot undo optimistic switches. Leaving the section flushes edits.
-The phone keeps each switch on the right and wraps text. The footer explains backend/project scope, next-turn
-application and that Off hides a skill from the agents' list but leaves its file readable. Conversation Info also
-shows the optional skillsHeldBack count when positive.
+pushes during a save defer their refresh so they cannot undo optimistic changes. Leaving the tab flushes edits.
+Android's `SkillsPanel`, `ProjectSkillsChoices`, `SkillPicks` and the chat's `SkillPicker` follow the same rules; a pick made
+on a skill's page waits in `SkillPicks` (per backend, project and thread) and goes with that chat's next message. Conversation
+Info still shows the optional `skillsHeldBack` count when positive. Proof recipe: `bun packages/server/scripts/skills-tab-demo.ts`
+(synthetic skills in every source, a local marketplace, three on-command and never choices, two new skills; it prints the
+backend URL and project into `/tmp/skills-tab-demo.json`), then the web at the origin it allows.
 
 ### Routes and redirects
 
@@ -9914,11 +9950,12 @@ Every section has a URL; the last segment is the section name, which Android reu
 /settings/backends/<id>                     section index / wide entry to Overview
 /settings/backends/<id>/overview | accounts | you | mcp | devices | advanced
 /b/<backend>/projects/<id>/settings         section index / wide entry to General
-/b/<backend>/projects/<id>/settings/general | coordinator | workers | schedules | mcp | skills | advanced
+/b/<backend>/projects/<id>/settings/general | coordinator | workers | schedules | mcp | advanced
 ```
 
 - `/notifications` redirects to `/settings/notifications`. An explicit section URL opens that section at any width.
   Android’s old `cache` and `delivery` routes open Advanced.
+- The old project `skills` URL opens the project chat with the Skills tab (`?panel=skills`).
 - Old project `cache`, `delivery`, `tickets` and `storage` URLs open the matching Advanced group. A cold link
   replaces the URL, and an in-app link writes only the Advanced destination.
 - A schedule notification links to `.../settings#schedule-<id>` (Android's route parser knows only `.../settings`);

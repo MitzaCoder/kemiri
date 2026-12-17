@@ -104,7 +104,7 @@ fun panelBehindTask(previous: List<Destination>, task: Destination.Task): Destin
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
 enum class PanelTab(val feature: String, val label: String) {
-    @kotlinx.serialization.json.JsonNames("Workers") Info("context", "Info"), Memory("memory", "Memory"),
+    @kotlinx.serialization.json.JsonNames("Workers") Info("context", "Info"), Memory("memory", "Memory"), Skills("project-skills", "Skills"),
     Board("board", "Board"), Threads("threads", "Background jobs"), Artifacts("artifacts", "Artifacts"), PullRequests("pull-requests", "Pull requests"),
 }
 

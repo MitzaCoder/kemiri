@@ -47,6 +47,7 @@
 		answersPanel,
 		pullRequestsPanel,
 		infoPanel,
+		skillsPanel,
 		artifactsPanel,
 		boardPanel,
 		backgroundPanel,
@@ -74,6 +75,7 @@
 		boardPanel?: Snippet<[boolean]>;
 		backgroundPanel?: Snippet;
 		infoPanel?: Snippet;
+		skillsPanel?: Snippet;
 		artifactsPanel?: Snippet;
 		memoryPanel?: Snippet;
 	} = $props();
@@ -94,7 +96,7 @@
 	/** What is drawn: the chosen width, kept inside this window's bounds. */
 	const drawnWidth = $derived(clampSidebarWidth(width, viewportWidth > 0 ? viewportWidth : maxWidth));
 	const body = $derived(
-		tab === 'pull-requests' ? pullRequestsPanel : tab === 'answers' ? answersPanel : tab === 'background' ? backgroundPanel : tab === 'info' ? infoPanel : tab === 'artifacts' ? artifactsPanel : memoryPanel
+		tab === 'pull-requests' ? pullRequestsPanel : tab === 'answers' ? answersPanel : tab === 'background' ? backgroundPanel : tab === 'info' ? infoPanel : tab === 'skills' ? skillsPanel : tab === 'artifacts' ? artifactsPanel : memoryPanel
 	);
 
 	onMount(() => {

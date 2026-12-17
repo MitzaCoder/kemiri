@@ -330,7 +330,10 @@ data class ProjectSkill(
     val `hides`: List<String>,
     val `roles`: List<String>,
     val `decided`: Boolean,
-    val `marketplace`: MarketplaceSkill? = null
+    val `marketplace`: MarketplaceSkill? = null,
+    val `mode`: String? = null,
+    val `isNew`: Boolean? = null,
+    val `tokens`: Long? = null
 )
 
 @Serializable
@@ -403,7 +406,8 @@ data class SkillsProjectSetRequest(
 @Serializable
 data class SkillsProjectSetRequestChangesItem(
     val `name`: String,
-    val `roles`: List<String>?
+    val `roles`: List<String>? = null,
+    val `mode`: String? = null
 )
 
 @Serializable
@@ -420,6 +424,26 @@ data class SkillsProjectSetResponse(
     val `id`: String,
     val `projectId`: String,
     val `skills`: List<ProjectSkill>
+)
+
+@Serializable
+data class SkillsProjectTextRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "skills.project.text",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `name`: String
+)
+
+@Serializable
+data class SkillsProjectTextResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "skills.project.text",
+    val `id`: String,
+    val `projectId`: String,
+    val `name`: String,
+    val `path`: String,
+    val `text`: String,
+    val `truncated`: Boolean,
+    val `files`: List<String>
 )
 
 @Serializable
@@ -1897,6 +1921,7 @@ data class ConversationSubmitRequest(
     val `workerModel`: ModelRef? = null,
     val `workerThinkingLevel`: String? = null,
     val `taskId`: String? = null,
+    val `skills`: List<String>? = null,
     val `keepDraft`: Boolean? = null
 )
 

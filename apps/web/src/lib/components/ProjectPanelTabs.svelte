@@ -11,6 +11,7 @@
 	import InfoIcon from '@lucide/svelte/icons/info';
 	import LayersIcon from '@lucide/svelte/icons/layers';
 	import PaperclipIcon from '@lucide/svelte/icons/paperclip';
+	import SparklesIcon from '@lucide/svelte/icons/sparkles';
 	import { fittingPanelTabLayout, panelTabAfterKey, panelTabLayouts, type PanelTabLayout } from '#lib/panel-tabs.js';
 	import { sidebarTabLabel, type SidebarTab } from '#lib/sidebar.js';
 
@@ -29,7 +30,7 @@
 
 	const icons: Record<SidebarTab, Component> = {
 		board: ClipboardListIcon, answers: BookmarkIcon, background: LayersIcon, 'pull-requests': GitPullRequestIcon,
-		info: InfoIcon, artifacts: PaperclipIcon, memory: BookOpenIcon
+		info: InfoIcon, skills: SparklesIcon, artifacts: PaperclipIcon, memory: BookOpenIcon
 	};
 	let navigation: HTMLDivElement;
 	let available = $state(0);
@@ -46,7 +47,7 @@
 	const layout = $derived(fittingPanelTabLayout(layouts, widths, available));
 	const moreSelected = $derived(layout.folded.includes(selectedTab));
 	const selectedId = $derived(`${panelId}-${selectedTab}`);
-	const firstReference = $derived(tabs.find(tab => tab === 'pull-requests' || tab === 'info' || tab === 'artifacts' || tab === 'memory'));
+	const firstReference = $derived(tabs.find(tab => tab === 'pull-requests' || tab === 'info' || tab === 'skills' || tab === 'artifacts' || tab === 'memory'));
 	let trigger = $state<HTMLButtonElement | null>(null);
 
 	function label(tab: SidebarTab): string { return sidebarTabLabel(tab, labels); }

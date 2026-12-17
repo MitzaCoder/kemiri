@@ -48,6 +48,7 @@ fun PanelsScreen(context: ProjectScreenContext, initialTab: PanelTab = PanelTab.
                 PanelTab.Board -> if (tasksView) TasksTab(context, Modifier.weight(1f), projectTab) else BoardPanel(context)
                 PanelTab.Threads -> ThreadsPanel(context, allJobs)
                 PanelTab.Info -> InfoPanel(context)
+                PanelTab.Skills -> io.github.mitzacoder.kemiri.features.skills.SkillsPanel(context)
                 PanelTab.Memory -> MemoryPanel(context)
                 PanelTab.Artifacts -> ArtifactsPanel(context)
                 PanelTab.PullRequests -> PullRequestsPanel(context, pullRef)

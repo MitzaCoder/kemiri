@@ -133,6 +133,11 @@ export function projectHref(backendId: string, projectId: string): string {
 	return `/b/${encodeURIComponent(backendId)}/projects/${encodeURIComponent(projectId)}`;
 }
 
+/** The project's chat with its Skills tab open: where the old Project settings → Skills link now leads. */
+export function projectSkillsHref(backendId: string, projectId: string): string {
+	return `${projectHref(backendId, projectId)}?panel=skills`;
+}
+
 /** Path of a project's settings (the list of sections; `settings.ts` has the sections' own paths). */
 export function settingsHref(backendId: string, projectId: string): string {
 	return `${projectHref(backendId, projectId)}/settings`;

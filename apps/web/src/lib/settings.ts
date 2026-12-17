@@ -4,7 +4,7 @@
  * one and Android can map the same names one to one. Pure helpers, no runes: the routes, the sidebar and the tests
  * share them. docs/DESIGN.md "Settings" says what each section holds.
  */
-import { projectHref } from "./backends.ts";
+import { projectHref, projectSkillsHref } from "./backends.ts";
 
 /** The name of a lucide icon a section uses; the shell maps it to the component. */
 export type SettingsIconName =
@@ -75,7 +75,6 @@ export const PROJECT_SECTIONS = [
 	{ id: "workers", label: "Workers", hint: "Worker models and check-ins", icon: "users" },
 	{ id: "schedules", label: "Scheduled tasks", hint: "Clocks and event triggers", icon: "calendar-clock" },
 	{ id: "mcp", label: "Connected apps", term: "MCP", hint: "Which outside tools this project's agents may use", icon: "server" },
-	{ id: "skills", label: "Skills", hint: "What this project's agents know how to do", icon: "key-round" },
 	{ id: "advanced", label: "Advanced", hint: "Page privacy, conversation cache, proof of screen changes, report checks, live lines, code delivery, tickets and storage", icon: "settings" },
 ] as const satisfies readonly SettingsSectionInfo[];
 
@@ -130,6 +129,8 @@ export function settingsAliasRedirect(url: Pick<URL, 'pathname' | 'search'>): st
 	for (const group of Object.keys(ADVANCED_GROUPS) as (keyof typeof ADVANCED_GROUPS)[]) {
 		if (path === `${index}/${group}`) return projectAdvancedHref(location.backendId, location.projectId, group, url.search);
 	}
+	// Skills left Project settings for a tab of the project panel.
+	if (path === `${index}/skills`) return projectSkillsHref(location.backendId, location.projectId);
 }
 
 /** Resolve a fresh index entry only. Real sections and content-bearing drill-downs are not indexes. */
@@ -239,7 +240,5 @@ export function projectSectionAvailable(
 			return has.supports("schedules");
 		case "mcp":
 			return has.supports("mcp-servers");
-		case "skills":
-			return has.supports("project-skills");
 	}
 }

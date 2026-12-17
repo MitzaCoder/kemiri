@@ -239,6 +239,13 @@ export const ConversationSubmitRequestSchema = Type.Object({
 			description: "The board task this message is about. The input's text then starts with `[task <id>] ` (board.ts); an unknown task is refused with `unknown_task`.",
 		}),
 	),
+	skills: Type.Optional(
+		Type.Array(Type.String({ minLength: 1 }), {
+			maxItems: 8,
+			description:
+				"With `skill-modes`: skills the owner picked for this message, by name. The server checks that each is on command or automatic for the project, and adds a block telling the agent to read its file.",
+		}),
+	),
 	keepDraft: Type.Optional(
 		Type.Boolean({
 			description:

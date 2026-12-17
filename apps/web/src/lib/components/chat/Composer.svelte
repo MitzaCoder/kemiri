@@ -13,9 +13,12 @@
 	import DiscussionFolder from '#lib/components/artifacts/DiscussionFolder.svelte';
 	import { appendReviewDraft, REVIEW_DRAFT_EVENT, type ReviewDraftAppend } from '#lib/artifact-review-draft.js';
 	import { MediaQuery } from 'svelte/reactivity';
-	import type { CodeContextAnchor, ModelInfo, ModelRef, ProviderInfo, ThinkingLevel, WorkerModel } from '@kemiri/protocol';
+	import type { CodeContextAnchor, ModelInfo, ModelRef, ProjectSkill, ProviderInfo, ThinkingLevel, WorkerModel } from '@kemiri/protocol';
 	import ModelPicker from './ModelPicker.svelte';
 	import { hashTrigger, pickerChoices, withoutTrigger, type TaskOption } from '#lib/task-chat.js';
+	import { pickableSkills, skillMode, skillSlash, slashTrigger } from '#lib/project-skills.js';
+	import SkillIcon from '#lib/components/skills/SkillIcon.svelte';
+	import SkillPicker from './SkillPicker.svelte';
 	import { isEmptyDraft, loadDraft, loadDraftState, saveDraft, saveDraftState, type Draft } from '#lib/drafts.js';
 	import { DraftSync, draftOrigin } from '#lib/drafts-sync.js';
 	import type { DraftChannel } from '#lib/draft-channel.js';
@@ -65,6 +68,8 @@
 		modelNote,
 		workerPickerDisabled = false,
 		tasks,
+		skills,
+		onskillsneeded,
 		backend,
 		draftKey,
 		draftChannel,
@@ -107,6 +112,10 @@
 		workerPickerDisabled?: boolean;
 		/** The tasks a message can be about; undefined hides the task picker (no board, or a server without task reports). */
 		tasks?: readonly TaskOption[];
+		/** The project's skills a message can name (`/name` at the start, or the skill button); undefined hides the picker. */
+		skills?: readonly ProjectSkill[];
+		/** The skills are read the first time the owner reaches for them. */
+		onskillsneeded?: () => void;
 		/**
 		 * Which chat this composer is for (see `draftKey`); its unsent text, task and quotes are kept under it. Fixed for the
 		 * life of the component: the parent remounts it (`{#key}`) when the chat changes, so one chat's draft never shows in another.
@@ -129,7 +138,7 @@
 		onWorkerModelChange?: (model: ModelInfo | null) => void;
 		onWorkerThinkingChange?: (level: ThinkingLevel | null) => void;
 		/** Resolves false when the message was not accepted, so the text and images are kept. */
-		onsend: (text: string, taskId?: string, images?: HeldImage[], files?: ChatFile[], codeAnchors?: CodeContextAnchor[]) => Promise<boolean>;
+		onsend: (text: string, taskId?: string, images?: HeldImage[], files?: ChatFile[], codeAnchors?: CodeContextAnchor[], skills?: string[]) => Promise<boolean>;
 		uploadFile?: (file: File) => Promise<ChatFile>;
 		onstop: () => void;
 	} = $props();
@@ -179,6 +188,8 @@
 	let textarea = $state<HTMLTextAreaElement | null>(null);
 
 	let taskId = $state<string | undefined>(restored?.taskId);
+	/** Skills picked for the message being written, by name; they go with it and are not part of the draft. */
+	let pickedSkills = $state<string[]>([]);
 	let quotes = $state<string[]>(restored?.quotes ?? []);
  let codeAnchors = $state<CodeContextAnchor[]>(draftCodeAnchors(restored?.codeAnchors));
  let dismissedFileKey = $state<string>();
@@ -317,6 +328,13 @@
 	let dismissedAt = $state<number | undefined>(undefined);
 	let listOpen = $state(false);
 	let active = $state(0);
+	let slash = $state<{ start: number; query: string } | undefined>(undefined);
+	let slashDismissed = $state(false);
+	let skillListOpen = $state(false);
+	let skillActive = $state(0);
+	const skillPickerOpen = $derived(!discussion && skills !== undefined && (skillListOpen || slash !== undefined));
+	const skillChoices = $derived(skills === undefined ? [] : pickableSkills(skills, slash?.query ?? '').filter(skill => !pickedSkills.includes(skill.name)));
+	const pickedSkillRows = $derived(pickedSkills.map(name => ({ name, skill: skills?.find(skill => skill.name === name) })));
 
 	const coarse = new MediaQuery('pointer: coarse');
 	const attached = $derived(taskId === undefined || tasks === undefined ? undefined : (tasks.find((task) => task.id === taskId) ?? { id: taskId, title: '', status: 'todo' as const }));
@@ -337,6 +355,11 @@
 					? 'Send — the coordinator gets it at its next step…'
 					: 'Message Main chat…')
 	);
+
+	export function addSkill(name: string): void {
+		if (!pickedSkills.includes(name)) pickedSkills = [...pickedSkills, name];
+		closeSkillPicker();
+	}
 
 	export function attachTask(id: string): void {
 		taskId = id;
@@ -385,6 +408,38 @@
 		const next = found !== undefined && found.start !== dismissedAt ? found : undefined;
 		if (next?.query !== trigger?.query || next?.start !== trigger?.start) active = 0;
 		trigger = next;
+		const typed = discussion || skills === undefined || textarea == null ? undefined : slashTrigger(messageBody, textarea.selectionStart);
+		if (typed === undefined) slashDismissed = false;
+		const nextSlash = typed !== undefined && !slashDismissed ? typed : undefined;
+		if (nextSlash !== undefined && slash === undefined) onskillsneeded?.();
+		if (nextSlash?.query !== slash?.query) skillActive = 0;
+		slash = nextSlash;
+	}
+
+	function closeSkillPicker(): void {
+		if (slash !== undefined) slashDismissed = true;
+		slash = undefined;
+		skillListOpen = false;
+	}
+
+	function pickSkill(skill: ProjectSkill): void {
+		if (slash !== undefined) {
+			text = '';
+			requestAnimationFrame(autosize);
+		}
+		slash = undefined; slashDismissed = false; skillListOpen = false;
+		addSkill(skill.name);
+		textarea?.focus();
+	}
+
+	function toggleSkillList(): void {
+		if (skillPickerOpen) closeSkillPicker();
+		else {
+			closePicker();
+			skillActive = 0;
+			skillListOpen = true;
+			onskillsneeded?.();
+		}
 	}
 
 	function closePicker(): void {
@@ -418,8 +473,10 @@
 	}
 
 	function outside(event: PointerEvent): void {
-		if (!pickerOpen || (event.target as Element).closest('[data-task-picker],[data-task-picker-toggle]') !== null) return;
-		closePicker();
+		const inside = (event.target as Element).closest('[data-task-picker],[data-task-picker-toggle],[data-skill-picker],[data-skill-picker-toggle]') !== null;
+		if (inside) return;
+		if (pickerOpen) closePicker();
+		if (skillPickerOpen) closeSkillPicker();
 	}
 
 	function autosize(): void {
@@ -438,6 +495,7 @@
 		const sentQuotes = quotes;
 		const sentExplicitCodeAnchors = $state.snapshot(codeAnchors);
 		const sentCodeAnchors = $state.snapshot(messageCodeAnchors);
+		const sentSkills = [...pickedSkills];
 		const sentImages = images.held();
 		const sentFiles = files;
 		files = [];
@@ -445,8 +503,10 @@
 		taskId = undefined;
 		quotes = [];
 		codeAnchors = [];
+		pickedSkills = [];
 		images.clear();
 		closePicker();
+		closeSkillPicker();
 		requestAnimationFrame(autosize);
 		// The cleared composer goes to the backend at once, not after the debounce.
 		savedJson = JSON.stringify(currentDraft());
@@ -454,7 +514,7 @@
 		sync?.flush();
 		try {
 			// On success the draft is already gone: emptying the fields above saved an empty draft.
-			if (!(await onsend(sentDiscussion ? discussionText(sentDiscussion.header, messageWithQuotes(sentQuotes, sentDiscussion.body)) : messageWithQuotes(sentQuotes, sent), sentTask, sentImages, sentFiles, sentCodeAnchors))) {
+			if (!(await onsend(sentDiscussion ? discussionText(sentDiscussion.header, messageWithQuotes(sentQuotes, sentDiscussion.body)) : messageWithQuotes(sentQuotes, sent), sentTask, sentImages, sentFiles, sentCodeAnchors, sentSkills))) {
 				// This composer may be gone (the user went to another chat): put the message back in its chat's draft, unless
 				// something newer was typed there since.
 				if (chatKey !== undefined && isEmptyDraft(loadDraft(localStorage, chatKey))) {
@@ -469,6 +529,7 @@
 				text = sent;
 				taskId = sentTask;
 				quotes = sentQuotes;
+				pickedSkills = sentSkills;
 				codeAnchors = sentCodeAnchors.length > sentExplicitCodeAnchors.length && (currentFileKey !== openFileChipKey(sentCodeAnchors.at(-1)) || dismissedFileKey === currentFileKey)
 					? restoredMessageCodeAnchors(sentCodeAnchors) : sentExplicitCodeAnchors;
 				images.restore(sentImages);
@@ -481,6 +542,28 @@
 	}
 
 	function onkeydown(event: KeyboardEvent): void {
+		if (skillPickerOpen && !event.isComposing) {
+			if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+				event.preventDefault();
+				if (skillChoices.length > 0) skillActive = (skillActive + (event.key === 'ArrowDown' ? 1 : skillChoices.length - 1)) % skillChoices.length;
+				return;
+			}
+			if ((event.key === 'Enter' || event.key === 'Tab') && skillChoices[skillActive] !== undefined) {
+				event.preventDefault();
+				pickSkill(skillChoices[skillActive]!);
+				return;
+			}
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				closeSkillPicker();
+				return;
+			}
+		}
+		if (event.key === 'Backspace' && text === '' && taskId === undefined && quotes.length === 0 && pickedSkills.length > 0) {
+			event.preventDefault();
+			pickedSkills = pickedSkills.slice(0, -1);
+			return;
+		}
 		if (pickerOpen && !event.isComposing) {
 			if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
 				event.preventDefault();
@@ -531,6 +614,9 @@
 		void send();
 	}}
 >
+	{#if skillPickerOpen}
+		<SkillPicker choices={skillChoices} active={skillActive} searching={slash !== undefined && slash.query.length > 0} onpick={pickSkill} onhover={(index) => (skillActive = index)} />
+	{/if}
 	{#if pickerOpen}
 		<TaskPicker {choices} {active} searching={trigger !== undefined && trigger.query.length > 0} onpick={pick} onhover={(index) => (active = index)} />
 	{/if}
@@ -543,6 +629,17 @@
 		<div class="flex min-w-0 items-center gap-1.5 px-4 pt-3" data-task-attached={attached.id}>
 			<span class="shrink-0 text-xs text-(--chat-fg-subtle)">About</span>
 			<TaskChip taskId={attached.id} title={attached.title} onremove={() => { taskId = undefined; textarea?.focus(); }} />
+		</div>
+	{/if}
+	{#if pickedSkills.length > 0}
+		<div class="flex min-w-0 flex-wrap items-center gap-1.5 px-4 pt-3" data-skills-picked>
+			<span class="shrink-0 text-xs text-(--chat-fg-subtle)">Using</span>
+			{#each pickedSkillRows as row (row.name)}
+				<span class="skill-chip" data-skill-chip={row.name} title={row.skill?.description ?? row.name}>
+					<SkillIcon name={row.skill && skillMode(row.skill) === 'command' ? 'command' : 'automatic'} size={13} />{skillSlash(row.name)}
+					<button type="button" aria-label="Remove {skillSlash(row.name)}" title="Remove {skillSlash(row.name)}" onclick={() => { pickedSkills = pickedSkills.filter(name => name !== row.name); textarea?.focus(); }}><SkillIcon name="x" size={12} /></button>
+				</span>
+			{/each}
 		</div>
 	{/if}
 	{#if messageCodeAnchors.length > 0}
@@ -645,6 +742,21 @@
 
 			<div class="ml-auto flex shrink-0 items-center gap-1.5 max-sm:gap-1">
 				{@render attachButton()}
+				{#if skills !== undefined && !discussion}
+					<button
+						type="button"
+						class="grid size-9 place-items-center rounded-full transition-colors active:scale-95 {pickedSkills.length > 0 || skillPickerOpen
+							? 'bg-(--chat-surface-2) text-(--accent-2)'
+							: 'text-(--chat-fg-subtle) hover:bg-(--chat-surface-2) hover:text-(--chat-fg)'}"
+						onclick={toggleSkillList}
+						aria-label="Use a skill"
+						aria-expanded={skillPickerOpen}
+						title="Use a skill (type / to search)"
+						data-skill-picker-toggle
+					>
+						<SkillIcon name="command" size={17} />
+					</button>
+				{/if}
 				{#if tasks !== undefined && !discussion}
 					<button
 						type="button"
@@ -760,6 +872,16 @@
 	.composer-input-compact:placeholder-shown + .composer-placeholder { display: block; }
 	.composer-compact :global(.composer-attach-compact) { width: 2.75rem; height: 2.875rem; flex: none; }
 	.composer-compact .send-compact { flex: none; margin: 0 0.3125rem 0.3125rem; min-height: 2.25rem; }
+
+	.skill-chip {
+		display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 3px 0 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+		background: color-mix(in srgb, var(--accent-2) 18%, transparent); color: light-dark(#4f46e5, #a5b4fc);
+		animation: skill-pop 0.3s cubic-bezier(0.3, 0.75, 0.25, 1);
+	}
+	.skill-chip button { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; }
+	.skill-chip button:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
+	@keyframes skill-pop { from { transform: scale(0.85); opacity: 0; } }
+	@media (prefers-reduced-motion: reduce) { .skill-chip { animation: none; } }
 
 	.send {
 		background: var(--chat-grad);

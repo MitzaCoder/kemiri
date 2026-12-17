@@ -281,6 +281,8 @@ export type SubmitOptions = {
 	workerThinkingLevel?: ThinkingLevel | null;
 	/** The board task this message is about; the server prefixes the text with `[task <id>] `. */
 	taskId?: string;
+	/** skill-modes: skills picked for this message, by name; the agent is told to read each one's file. */
+	skills?: string[];
 	/** Do not let the backend clear the chat's draft for this message: it is not what the composer holds (a retry). */
 	keepDraft?: boolean;
 };
@@ -471,6 +473,11 @@ export class HarnessClient {
 
 	async setProjectSkills(projectId: string, changes: import('@kemiri/protocol').SkillsProjectSetRequest['changes']): Promise<import('@kemiri/protocol').SkillsProjectSetResponse> {
 		return this.#call<import('@kemiri/protocol').SkillsProjectSetResponse>({ type: 'skills.project.set', projectId, changes });
+	}
+
+	/** The text of one skill, found by its name. Needs `skill-modes`. */
+	async getProjectSkillText(projectId: string, name: string): Promise<import('@kemiri/protocol').SkillsProjectTextResponse> {
+		return this.#call<import('@kemiri/protocol').SkillsProjectTextResponse>({ type: 'skills.project.text', projectId, name });
 	}
 
 	/** MCP sign-in changes, including completion in another paired tab. Read mcp.list for server status. */
@@ -948,6 +955,7 @@ export class HarnessClient {
 				? {}
 				: { workerThinkingLevel: options.workerThinkingLevel }),
 			...(options.taskId === undefined ? {} : { taskId: options.taskId }),
+			...(options.skills?.length ? { skills: options.skills } : {}),
 			...(options.keepDraft === true ? { keepDraft: true } : {}),
 		});
 		return {

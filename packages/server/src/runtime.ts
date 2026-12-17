@@ -18,7 +18,7 @@ import { WorkerBrowserService } from "./worker-browser.ts";
 import { backgroundJobCounts } from "@kemiri/protocol";
 import type { UserSettingsStore } from "./user-settings.ts";
 import { ProjectSkillStore } from "./skills.ts";
-import type { SkillRole, ProjectSkill } from "@kemiri/protocol";
+import type { SkillRole, ProjectSkill, SkillsProjectTextResponse } from "@kemiri/protocol";
 import { configureMcpRole, mcpRoleExtension, type McpService } from "./mcp.ts";
 import { DEFAULT_REPORT_AUDIT } from "@kemiri/protocol";
 import { ChatFileStore } from "./chat-files.ts";
@@ -98,7 +98,7 @@ import { cacheRetentionFor, type PromptCacheRetention } from "./cache-retention.
 import { createCodemodeSandbox, createHarnessCodemodeExtension } from "./codemode.ts";
 import { coordinatorNotesExtension, noteField, type PendingCoordinatorNote } from "./coordinator-notes.ts";
 import { Coordinators } from "./coordinators.ts";
-import { createAgentContextExtension, readConversationContext, loadAgentContext } from "./context.ts";
+import { createAgentContextExtension, readConversationContext, loadAgentContext, type LoadedSkill } from "./context.ts";
 import { createFolderContextExtension } from "./folder-context.ts";
 import { resolveAgentDir, resolveClaudeDir, resolveConfigDir } from "./data-dir.ts";
 import { ServerError, errorMessage } from "./errors.ts";
@@ -139,8 +139,8 @@ import { TaskChangeObserver, TASK_CHANGES_FILE } from "./task-changes.ts";
 import { LATER_INSTRUCTION } from "./attention-later.ts";
 import { ProjectAttentionStore, boardAttention, EMPTY_ATTENTION, projectNeedsYouCount } from "./sidebar-attention.ts";
 import type { ConversationIdentity, RequestLog } from "./request-log.ts";
-import { join } from "node:path";
-import { readdir } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { open, readdir } from "node:fs/promises";
 
 export type ProjectRuntime = {
 	readonly activeApps: ActiveApps;
@@ -527,14 +527,50 @@ export class ProjectManager {
 	}
 
 	/** The project directory supplies the catalogue; choices always use the project ID. */
-	async projectSkills(projectId: string): Promise<ProjectSkill[]> {
+	async #skillCatalogue(projectId: string): Promise<LoadedSkill[]> {
 		const project = await this.store.require(projectId);
-		const catalogue = loadAgentContext({ agentDir: this.#agentDir, configDir: this.#configDir,
+		return loadAgentContext({ agentDir: this.#agentDir, configDir: this.#configDir,
 			claudeDir: this.#claudeDir, cwd: project.path, agentBrowserCommand: this.browsers.availableCommand,
 			marketplaceSkills: this.skills.marketplaces.skills(projectId, true),
-   ...(this.#homeDir === undefined ? {} : { homeDir: this.#homeDir }) }).skills;
-  await this.skills.migrate(projectId, catalogue);
-  return this.skills.list(projectId, catalogue);
+			...(this.#homeDir === undefined ? {} : { homeDir: this.#homeDir }) }).skills;
+	}
+
+	async projectSkills(projectId: string): Promise<ProjectSkill[]> {
+		const catalogue = await this.#skillCatalogue(projectId);
+		await this.skills.migrate(projectId, catalogue);
+		return this.skills.list(projectId, catalogue);
+	}
+
+	/** The SKILL.md of a skill the project knows, found by its name and never by a path the client names. */
+	async projectSkillText(projectId: string, name: string): Promise<Omit<SkillsProjectTextResponse, "type" | "id">> {
+		const skill = (await this.#skillCatalogue(projectId)).find(candidate => candidate.name === name);
+		if (skill === undefined) throw new ServerError("not_found", `No skill named ${name}.`);
+		const limit = 256 * 1024;
+		const handle = await open(skill.path, "r").catch(() => undefined);
+		if (handle === undefined) throw new ServerError("not_found", `The file of ${name} cannot be read.`);
+		let text: string;
+		let truncated: boolean;
+		try {
+			const buffer = Buffer.alloc(limit + 1);
+			const { bytesRead } = await handle.read(buffer, 0, limit + 1, 0);
+			truncated = bytesRead > limit;
+			text = buffer.subarray(0, Math.min(bytesRead, limit)).toString("utf8");
+		} finally { await handle.close(); }
+		const entries = await readdir(dirname(skill.path), { withFileTypes: true }).catch(() => []);
+		const files = entries.filter(entry => entry.name !== "SKILL.md" && !entry.name.startsWith(".")).slice(0, 60)
+			.map(entry => entry.isDirectory() ? `${entry.name}/` : entry.name).sort((left, right) => left.localeCompare(right));
+		return { projectId, name: skill.name, path: skill.path, text, truncated, files };
+	}
+
+	/** Skills the owner named in a message, each checked against the project's choices; returns what the agent is told. */
+	async skillsForMessage(projectId: string, names: readonly string[]): Promise<LoadedSkill[]> {
+		const catalogue = await this.#skillCatalogue(projectId);
+		const pickable = this.skills.pickable(projectId, catalogue);
+		return [...new Set(names)].map(name => {
+			const skill = pickable.find(candidate => candidate.name === name);
+			if (skill === undefined) throw new ServerError("bad_request", `The skill ${name} is not available to use in this project.`);
+			return skill;
+		});
 	}
 
 	/** Resolves a project ID to its stored record. */

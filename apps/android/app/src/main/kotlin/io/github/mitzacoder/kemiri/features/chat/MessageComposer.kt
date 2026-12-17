@@ -46,6 +46,7 @@ internal fun MessageComposer(
     afterInput: @Composable ColumnScope.() -> Unit = {},
     modelControls: (@Composable () -> Unit)? = null,
     taskButton: (@Composable () -> Unit)? = null,
+    skillButton: (@Composable () -> Unit)? = null,
 ) {
     val dictation = rememberDictation(client, textState)
     val fieldStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp)
@@ -85,13 +86,14 @@ internal fun MessageComposer(
         afterInput()
         if (modelControls != null) BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
             // Reserve two model targets, attachment and Send or Stop. Never squeeze out a button.
-            val targets = 4 + listOf(taskButton != null, dictation.available, showSend && onStop != null).count { it }
+            val targets = 4 + listOf(skillButton != null, taskButton != null, dictation.available, showSend && onStop != null).count { it }
             val stacked = maxWidth < 48.dp * targets
             Column {
                 if (stacked) modelControls()
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     if (!stacked) Box(Modifier.weight(1f)) { modelControls() }
                     Attach()
+                    skillButton?.invoke()
                     taskButton?.invoke()
                     if (stacked) Spacer(Modifier.weight(1f))
                     SendActions()

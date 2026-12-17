@@ -9,7 +9,7 @@ import { readerTimeInstructions } from "./local-time.ts";
  * `conversation.context` serves; see `readConversationContext`.
  */
 import type { ProjectSkillStore } from "./skills.ts";
-import type { SkillRole, ProjectSkill } from "@kemiri/protocol";
+import type { SkillMode, SkillRole, ProjectSkill } from "@kemiri/protocol";
 import { builtinSkillAvailable, builtinSkillsDirectory } from "./builtin-skills.ts";
 import { serverSettings } from "./server-settings.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -100,7 +100,7 @@ export const AGENT_CONTEXT_EXTENSION = serverSettings.KEMIRI_CONTEXT_EXTENSION |
  * A skill as the harness knows it: where it came from, and whether this conversation has read it — the latter is per
  * conversation, so `read` is added later.
  */
-export type LoadedSkill = Omit<SkillInfo, "read"> & { source: SkillSource; origin: ProjectSkill["origin"]; hides: string[]; pluginIdentity?: string; legacyName?: string; marketplace?: ProjectSkill["marketplace"] };
+export type LoadedSkill = Omit<SkillInfo, "read"> & { source: SkillSource; origin: ProjectSkill["origin"]; hides: string[]; pluginIdentity?: string; legacyName?: string; marketplace?: ProjectSkill["marketplace"]; /** Set by the project's choices: "always" puts the whole text into the prompt. */ mode?: SkillMode };
 
 export type LoadedAgentContext = {
 	/**
@@ -642,25 +642,89 @@ export function renderSystemPromptFile(file: ContextFile | undefined): string | 
 	return text.length === 0 ? undefined : text;
 }
 
-/** The skills as a prompt section: name, description and path; the model reads the file itself when a task matches. */
+/** One skill's entry in the list the model reads the file of when a task matches. */
+export function renderSkillEntry(skill: Pick<LoadedSkill, "name" | "description" | "path">): string {
+	return [
+		"  <skill>",
+		`    <name>${escapeXml(skill.name)}</name>`,
+		`    <description>${escapeXml(skill.description)}</description>`,
+		`    <location>${escapeXml(skill.path)}</location>`,
+		"  </skill>",
+	].join("\n");
+}
+
+/** The whole text of a skill without its frontmatter, as an "always" skill puts it into the prompt. */
+export function readSkillInstructions(path: string): string {
+	const text = readText(path);
+	return text === undefined ? "" : parseFrontmatter(text).body.trim();
+}
+
+/** One "always" skill: its name, where it lives, and its full text. */
+export function renderAlwaysSkill(skill: Pick<LoadedSkill, "name" | "path">): string {
+	const instructions = readSkillInstructions(skill.path).replace(/<\/instructions>/gi, "&lt;/instructions>");
+	return [
+		"  <skill>",
+		`    <name>${escapeXml(skill.name)}</name>`,
+		`    <location>${escapeXml(skill.path)}</location>`,
+		"    <instructions>",
+		instructions,
+		"    </instructions>",
+		"  </skill>",
+	].join("\n");
+}
+
+/**
+ * The skills as a prompt section: name, description and path for the ones the model reads when a task matches, and the
+ * full text of the ones set to "always". A skill without a mode is listed.
+ */
 export function renderSkills(skills: readonly LoadedSkill[]): string | undefined {
 	if (skills.length === 0) return undefined;
-	const lines = [
-		"The following skills provide specialized instructions for specific tasks.",
-		"Use the read tool to load a skill's file when the task matches its description.",
-		"When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.",
-		"",
-		"<available_skills>",
-	];
-	for (const skill of skills) {
-		lines.push("  <skill>");
-		lines.push(`    <name>${escapeXml(skill.name)}</name>`);
-		lines.push(`    <description>${escapeXml(skill.description)}</description>`);
-		lines.push(`    <location>${escapeXml(skill.path)}</location>`);
-		lines.push("  </skill>");
+	const always = skills.filter((skill) => skill.mode === "always");
+	const listed = skills.filter((skill) => skill.mode !== "always");
+	const sections: string[] = [];
+	if (listed.length > 0) {
+		sections.push(
+			[
+				"The following skills provide specialized instructions for specific tasks.",
+				"Use the read tool to load a skill's file when the task matches its description.",
+				"When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.",
+				"",
+				"<available_skills>",
+				...listed.map(renderSkillEntry),
+				"</available_skills>",
+			].join("\n"),
+		);
 	}
-	lines.push("</available_skills>");
-	return lines.join("\n");
+	if (always.length > 0) {
+		sections.push(
+			[
+				"The following skills apply to every task. Follow them without being asked; their full text is here.",
+				"When a skill text references a relative path, resolve it against the skill directory (parent of its location) and use that absolute path in tool commands.",
+				"",
+				"<always_skills>",
+				...always.map(renderAlwaysSkill),
+				"</always_skills>",
+			].join("\n"),
+		);
+	}
+	return sections.join("\n\n");
+}
+
+/** What an agent is told when the owner picks skills for one message: where each file is, and to hand the path on. */
+export function formatSkillUse(skills: readonly Pick<LoadedSkill, "name" | "path">[]): string {
+	return [
+		"[skills] The owner picked these skills for this message. Read each file before you start and follow it.",
+		"When you give part of the work to a worker, put the path in the worker's task so the worker reads the skill too.",
+		...skills.map((skill) => `- ${skill.name}: ${skill.path}`),
+	].join("\n");
+}
+
+/** The message with the skill block after the owner's own words; the words stay first and unchanged. */
+export function withSkillUse<B extends { type: string }>(content: string | readonly B[], skills: readonly Pick<LoadedSkill, "name" | "path">[]): string | (B | { type: "text"; text: string })[] {
+	if (skills.length === 0) return typeof content === "string" ? content : [...content];
+	const block = formatSkillUse(skills);
+	if (typeof content === "string") return content.trim().length === 0 ? block : `${content}\n\n${block}`;
+	return [...content, { type: "text" as const, text: `\n\n${block}` }];
 }
 
 /**

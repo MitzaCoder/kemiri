@@ -151,7 +151,19 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     var expandedCodeAnchor by remember { mutableStateOf<Int?>(null) }
 
     var pickerListOpen by remember(context.route) { mutableStateOf(false) }
+    // Skills the owner names for the next message: picked from the list, typed as /name, or sent over from a skill's page.
+    val skillConnection by context.backend.client.state.collectAsStateWithLifecycle()
+    val skillsOffered = skillConnection.supports(io.github.mitzacoder.kemiri.features.skills.SKILL_MODES_FEATURE) && context.route.threadId == null && context.route.workerId == null
+    val skillChoices = remember(context.backend, context.route.projectId) { context.backend.projectSkills(context.route.projectId) }
+    val skillCatalogue by skillChoices.state.collectAsStateWithLifecycle()
+    val skillPickKey = io.github.mitzacoder.kemiri.features.skills.skillPickKey(context.route.projectId, context.route.threadId)
+    val pickedSkills by context.backend.skillPicks.of(skillPickKey).collectAsStateWithLifecycle()
+    var skillListOpen by remember(context.route) { mutableStateOf(false) }
+    var slash by remember(context.route) { mutableStateOf<io.github.mitzacoder.kemiri.features.skills.SlashTrigger?>(null) }
+    var slashDismissed by remember(context.route) { mutableStateOf(false) }
     var trigger by remember(context.route) { mutableStateOf<HashTrigger?>(null) }
+    val skillsNeeded = skillListOpen || slash != null || pickedSkills.isNotEmpty()
+    LaunchedEffect(skillsOffered, skillConnection.status, skillsNeeded) { if (skillsOffered && skillConnection.status == ConnectionStatus.Ready && skillsNeeded && !skillCatalogue.loaded) skillChoices.refresh() }
     var dismissedAt by remember(context.route) { mutableStateOf<Int?>(null) }
     val admissionScope = "${context.backend.config.key}|${context.route.projectId}|${context.route.threadId ?: "main"}"
     val images = chatDraft.images
@@ -613,6 +625,9 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 val found = if(taskChoicesSource == null || discussion != null) null else hashTrigger(value.text,value.selection.start)
                 if(found == null) dismissedAt = null
                 trigger = found?.takeIf { it.start != dismissedAt }
+                val typed = if(!skillsOffered || discussion != null) null else io.github.mitzacoder.kemiri.features.skills.slashTrigger(value.text,value.selection.start)
+                if(typed == null) slashDismissed = false
+                slash = typed?.takeIf { !slashDismissed }
             }
             fun pick(option: TaskOption) {
                 taskId = option.id
@@ -623,6 +638,17 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 trigger = null; dismissedAt = null; pickerListOpen = false
             }
             BackHandler(enabled = pickerOpen) { closePicker() }
+            val skillPickerOpen = skillsOffered && discussion == null && (skillListOpen || slash != null)
+            fun closeSkillPicker() { if (slash != null) slashDismissed = true; slash = null; skillListOpen = false }
+            fun pickSkill(skill: ProjectSkill) {
+                // The `/query` that was typed gives way to the chip.
+                if (slash != null) setDraft("")
+                slash = null; slashDismissed = false; skillListOpen = false
+                context.backend.skillPicks.add(skillPickKey, skill.name)
+            }
+            BackHandler(enabled = skillPickerOpen) { closeSkillPicker() }
+            if (skillPickerOpen) SkillPicker(io.github.mitzacoder.kemiri.features.skills.pickableSkills(skillCatalogue.skills, slash?.query.orEmpty()).filter { it.name !in pickedSkills },
+                searching = !slash?.query.isNullOrEmpty(), onPick = ::pickSkill, modifier = Modifier.padding(horizontal = 12.dp).padding(top = 4.dp))
             if(pickerOpen) TaskPicker(pickerChoices(taskChoicesSource.orEmpty(),trigger?.query.orEmpty()),searching = !trigger?.query.isNullOrEmpty(),onPick = ::pick,modifier = Modifier.padding(horizontal = 12.dp).padding(top = 4.dp))
             val attached = taskId
             // What the user types, or moves the caret in: the message limit, "interacted", and the `#` task picker.
@@ -665,11 +691,21 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                     // Backspace on an empty message takes off the task, then the last quote.
                     if(event.type != KeyEventType.KeyDown || event.key != Key.Backspace || draft.isNotEmpty()) false
                     else if(taskId != null) { taskId = null; true }
+                    else if(pickedSkills.isNotEmpty() && quotes.isEmpty()) { context.backend.skillPicks.remove(skillPickKey, pickedSkills.last()); true }
                     else if(quotes.isNotEmpty() && readQuote(quotes.last()).comment.isEmpty()) { quotes = quotes.dropLast(1); true }
                     else false
                 },
                 beforeInput = {
                     if(files.isNotEmpty()) FileChips(files, onRemove = { id -> setFiles(files.filter { it.id != id }) })
+                    if(pickedSkills.isNotEmpty() && skillsOffered) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp),verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Using",style = MaterialTheme.typography.labelSmall,color = Jarvis.colors.fgSubtle)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            pickedSkills.forEach { name ->
+                                SkillPickChip(name, skillCatalogue.skills.firstOrNull { it.name == name }?.let { io.github.mitzacoder.kemiri.features.skills.skillMode(it) } ?: io.github.mitzacoder.kemiri.features.skills.SkillMode.Command,
+                                    onRemove = { context.backend.skillPicks.remove(skillPickKey, name) })
+                            }
+                        }
+                    }
                     if(pendingSaved != null && pending == null) {
                         Text("Previous admission could not be restored. Check the transcript before starting another.",modifier = Modifier.padding(horizontal = 16.dp))
                         TextButton(onClick = { discardPending = true }) { Text("Start a new admission…") }
@@ -719,6 +755,9 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 taskButton = if (taskChoicesSource != null && discussion == null) ({
                     TaskPickerButton(active = attached != null || pickerOpen) { if (pickerOpen) closePicker() else pickerListOpen = true }
                 }) else null,
+                skillButton = if (skillsOffered && discussion == null) ({
+                    SkillPickerButton(active = pickedSkills.isNotEmpty() || skillPickerOpen) { if (skillPickerOpen) closeSkillPicker() else { closePicker(); skillListOpen = true } }
+                }) else null,
                 onSend = send@{
                     if (submitting) return@send
                     val message = draft
@@ -729,8 +768,9 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                     val sentFileIds = fileIds
                     val sentPending = pending
                     val sentWorkerDefaults = workerDefaults
+                    val sentSkills = pickedSkills.takeIf { skillsOffered }.orEmpty()
                     submitting = true; error = null
-                    closePicker()
+                    closePicker(); closeSkillPicker()
                     scope.launch {
                         try {
                             val prepared = withContext(Dispatchers.Default) {
@@ -744,11 +784,12 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                             pendingSaved = admission.save()
                             val requestId = admission.requestId
                             context.backend.client.request(ConversationSubmitRequest(projectId = context.route.projectId, threadId = context.route.threadId,
-                                requestId = requestId, content = content, whenBusy = "steer",workerModel = admission.workerDefaults.model,workerThinkingLevel = admission.workerDefaults.thinkingLevel,taskId = admission.taskId,fileIds = admission.fileIds,codeAnchors = admission.codeAnchors.takeIf { it.isNotEmpty() }))
+                                requestId = requestId, content = content, whenBusy = "steer",workerModel = admission.workerDefaults.model,workerThinkingLevel = admission.workerDefaults.thinkingLevel,taskId = admission.taskId,fileIds = admission.fileIds,codeAnchors = admission.codeAnchors.takeIf { it.isNotEmpty() },skills = sentSkills.takeIf { it.isNotEmpty() }))
                             if (chatDraft.wireText == message) setDraft("")
                             setFiles(files.filter { it.id !in admission.fileIds })
                             if(chatDraft.images === sentImages) chatDraft.clearImages()
                             if(taskId == sentTask) taskId = code?.taskId?.takeIf { it == sentTask }
+                            if(sentSkills.isNotEmpty() && context.backend.skillPicks.of(skillPickKey).value == sentSkills) context.backend.skillPicks.set(skillPickKey, emptyList())
                             if(codeAnchors == sentCodeAnchors) codeAnchors = emptyList()
                             if(quotes == sentQuotes) { quotes = emptyList() }
                             if(PendingAdmission.restore(pendingSaved)?.requestId == requestId) pendingSaved = null

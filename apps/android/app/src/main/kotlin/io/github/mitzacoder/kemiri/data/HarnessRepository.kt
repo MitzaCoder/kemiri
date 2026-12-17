@@ -96,11 +96,14 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
     val serverStatus = ServerStatusStore(client, scope)
     val usagePause = io.github.mitzacoder.kemiri.features.usage.UsagePauseStore(client, scope)
     val mcp = io.github.mitzacoder.kemiri.features.settings.McpSession(client, scope)
-    private val skills = java.util.concurrent.ConcurrentHashMap<String, io.github.mitzacoder.kemiri.features.settings.ProjectSkillsChoices>()
+    /** Skills picked for the next message of each chat. */
+    val skillPicks = io.github.mitzacoder.kemiri.features.skills.SkillPicks()
+    private val skills = java.util.concurrent.ConcurrentHashMap<String, io.github.mitzacoder.kemiri.features.skills.ProjectSkillsChoices>()
     fun projectSkills(projectId: String) = skills.computeIfAbsent(projectId) {
-        io.github.mitzacoder.kemiri.features.settings.ProjectSkillsChoices(scope,
+        io.github.mitzacoder.kemiri.features.skills.ProjectSkillsChoices(scope,
             read = { client.request(SkillsProjectGetRequest(projectId = projectId)).skills },
-            save = { changes -> client.request(SkillsProjectSetRequest(projectId = projectId, changes = changes)).skills })
+            save = { changes -> client.request(SkillsProjectSetRequest(projectId = projectId, changes = changes)).skills },
+            modes = { client.state.value.supports("skill-modes") })
     }
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {

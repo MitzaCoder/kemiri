@@ -156,7 +156,6 @@ private fun ProjectSettingsContent(context: ProjectScreenContext, section: Proje
                     ProjectSection.Mcp -> McpProjectSection(context.backend, project.id) {
                         navigator.open(Destination.Settings(computerPage(context.backend.config.key, ComputerSection.Mcp)))
                     }
-                    ProjectSection.Skills -> ProjectSkillsSection(context.backend, project.id, snackbar)
                 }
             }
         }

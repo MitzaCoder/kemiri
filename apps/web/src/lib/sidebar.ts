@@ -12,7 +12,7 @@ import type { HarnessFeature } from "@kemiri/protocol";
 /**
  * The tabs with a body in the sidebar. Files and working changes use separate overlays.
  */
-export const SIDEBAR_TABS = ["board", "answers", "background", "pull-requests", "info", "artifacts", "memory"] as const;
+export const SIDEBAR_TABS = ["board", "answers", "background", "pull-requests", "info", "skills", "artifacts", "memory"] as const;
 export type SidebarTab = (typeof SIDEBAR_TABS)[number];
 
 export const DEFAULT_SIDEBAR_TAB: SidebarTab = "board";
@@ -58,6 +58,7 @@ export function visibleSidebarTabs(
 	if (options.background === true && supports("threads")) tabs.push("background");
 	if (options.pullRequests && supports("pull-requests")) tabs.push("pull-requests");
 	if (supports("context")) tabs.push("info");
+	if (supports("project-skills")) tabs.push("skills");
 	if (supports("project-artifacts")) tabs.push("artifacts");
 	if (supports("memory")) tabs.push("memory");
 	return tabs;
@@ -74,6 +75,7 @@ const SIDEBAR_TAB_LABELS: Record<SidebarTab, string> = {
 	background: "Jobs",
 	"pull-requests": "Pull requests",
 	info: "Info",
+	skills: "Skills",
 	artifacts: "Artifacts",
 	memory: "Memory",
 };

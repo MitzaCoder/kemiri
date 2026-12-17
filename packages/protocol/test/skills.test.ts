@@ -25,3 +25,20 @@ it("validates catalogues and the change event through the server message union",
 	}
 	expect(Value.Check(ServerMessageSchema, { type: "skills.project.changed", projectId: "p" })).toBe(true);
 });
+
+it("advertises skill-modes only to new backends and validates modes, text lookups and picked skills", () => {
+	expect(HARNESS_FEATURES).toContain("skill-modes");
+	expect(LEGACY_HARNESS_FEATURES).not.toContain("skill-modes");
+	for (const mode of ["never", "command", "automatic", "always"]) {
+		expect(Value.Check(ClientMessageSchema, { type: "skills.project.set", id: "r", projectId: "p", changes: [{ name: "testing", mode }] })).toBe(true);
+	}
+	expect(Value.Check(ClientMessageSchema, { type: "skills.project.set", id: "r", projectId: "p", changes: [{ name: "testing", mode: "sometimes" }] })).toBe(false);
+	expect(Value.Check(ClientMessageSchema, { type: "skills.project.text", id: "r", projectId: "p", name: "testing" })).toBe(true);
+	expect(Value.Check(ClientMessageSchema, { type: "skills.project.text", id: "r", projectId: "p", name: "" })).toBe(false);
+	expect(Value.Check(ClientMessageSchema, { type: "conversation.submit", id: "r", projectId: "p", requestId: "q", content: "Hi", skills: ["testing"] })).toBe(true);
+	expect(Value.Check(ClientMessageSchema, { type: "conversation.submit", id: "r", projectId: "p", requestId: "q", content: "Hi", skills: [""] })).toBe(false);
+	const response = { type: "skills.project.text", id: "r", projectId: "p", name: "testing", path: "/example/SKILL.md", text: "# Testing", truncated: false, files: ["notes.md"] };
+	expect(Value.Check(ServerMessageSchema, response)).toBe(true);
+	const skill = { name: "testing", description: "d", path: "/example/SKILL.md", origin: "global", source: "pi", hides: [], roles: [], decided: true, mode: "command", isNew: false, tokens: 0 };
+	expect(Value.Check(ServerMessageSchema, { type: "skills.project.get", id: "r", projectId: "p", skills: [skill] })).toBe(true);
+});

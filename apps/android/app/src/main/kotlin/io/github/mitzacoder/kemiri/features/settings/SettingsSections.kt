@@ -41,12 +41,13 @@ fun computerSectionFor(id: String?) = ComputerSection.entries.firstOrNull { it.i
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
 enum class ProjectSection(override val id: String, override val label: String, override val hint: String, override val icon: SettingsIcon, override val term: String? = null) : SettingsSectionInfo {
+    // Skills left Project settings for a panel tab; a saved back stack that still says "Skills" lands here.
+    @JsonNames("Skills")
     General("general", "General", "Name, folder, archive", SettingsIcon.Folder),
     Coordinator("coordinator", "Main chat", "The model the main chat runs on", SettingsIcon.Cpu, "Coordinator"),
     Workers("workers", "Workers", "Worker models and check-ins", SettingsIcon.Users),
     Schedules("schedules", "Scheduled tasks", "Clocks and event triggers", SettingsIcon.CalendarClock),
     Mcp("mcp", "Connected apps", "Which outside tools this project's agents may use", SettingsIcon.Server, "MCP"),
-    Skills("skills", "Skills", "What this project's agents know how to do", SettingsIcon.Folder),
     Tickets("tickets", "Tickets and pull requests", "Turn ticket keys and PR numbers into links", SettingsIcon.Ticket),
     Storage("storage", "Storage", "Finished workspaces and disk use", SettingsIcon.HardDrive),
     // Saved back stacks write "Delivery" and can still read the old standalone "Cache" section.
@@ -97,7 +98,6 @@ fun projectSectionAvailable(section: ProjectSection, has: ProjectSectionSupport)
     ProjectSection.Schedules -> has.supports("schedules")
     ProjectSection.Tickets, ProjectSection.Storage -> false
     ProjectSection.Mcp -> has.supports(MCP_FEATURE)
-    ProjectSection.Skills -> has.supports(PROJECT_SKILLS_FEATURE)
 }
 
 /** The tone of a status chip (web `StatusChip`). */

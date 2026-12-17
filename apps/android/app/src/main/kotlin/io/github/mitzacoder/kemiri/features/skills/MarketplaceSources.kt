@@ -1,4 +1,4 @@
-package io.github.mitzacoder.kemiri.features.settings
+package io.github.mitzacoder.kemiri.features.skills
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -10,6 +10,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.mitzacoder.kemiri.data.*
+import io.github.mitzacoder.kemiri.features.settings.ChipTone
+import io.github.mitzacoder.kemiri.features.settings.GroupRow
+import io.github.mitzacoder.kemiri.features.settings.SettingsGroup
+import io.github.mitzacoder.kemiri.features.settings.SettingsSwitch
+import io.github.mitzacoder.kemiri.features.settings.StatusChip
 import io.github.mitzacoder.kemiri.protocol.*
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import kotlinx.coroutines.launch
@@ -19,7 +24,7 @@ import kotlinx.serialization.json.jsonObject
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun MarketplaceSettings(backend: BackendSession, projectId: String, ready: Boolean) {
+internal fun MarketplaceSources(backend: BackendSession, projectId: String, ready: Boolean) {
     var marketplaces by remember { mutableStateOf(emptyList<MarketplaceRegistration>()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -58,10 +63,10 @@ internal fun MarketplaceSettings(backend: BackendSession, projectId: String, rea
         }
         backend.client.events.collect { event -> if (event is SkillsProjectChangedEvent && event.projectId == projectId) refreshes.trySend(Unit) }
     }
-    SettingsGroup(title = "Marketplaces", description = "Shared on this backend. Attach explicitly to this project.") {
+    SettingsGroup {
         GroupRow {
-            Text("Review before applying", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
-            TextButton(enabled = ready && !busy, onClick = { repository = ""; ref = ""; adding = true }) { Text("+ Add marketplace") }
+            Text("Shared on this backend. Attach to this project, review before anything is used.", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
+            TextButton(enabled = ready && !busy, onClick = { repository = ""; ref = ""; adding = true }) { Text("Add from GitHub") }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         }

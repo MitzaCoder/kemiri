@@ -6,7 +6,6 @@
 	import NotFoundNote from '#lib/components/settings/NotFoundNote.svelte';
 	import ProjectGeneralSection from '#lib/components/settings/ProjectGeneralSection.svelte';
 	import { settingsUp } from '#lib/settings-navigation.svelte.js';
-	import ProjectSkillsSection from '#lib/components/settings/ProjectSkillsSection.svelte';
 	import ProjectMcpSection from '#lib/components/settings/ProjectMcpSection.svelte';
 	import WorkersSection from '#lib/components/settings/WorkersSection.svelte';
 	import SchedulesSection from '#lib/components/SchedulesSection.svelte';
@@ -59,8 +58,6 @@
 		<SchedulesSection {backend} {projectId} />
 	{:else if section === 'mcp'}
 		{#key `${backend.id}:${projectId}`}<ProjectMcpSection {backend} {projectId} />{/key}
-	{:else if section === 'skills'}
-		{#key `${backend.id}:${projectId}`}<ProjectSkillsSection {backend} {projectId} />{/key}
 	{:else if section === 'advanced'}
 		{#key `${backend.id}:${projectId}`}<AdvancedSection {backend} {projectId} />{/key}
 	{/if}
