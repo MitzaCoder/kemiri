@@ -10,9 +10,10 @@ afterEach(async () => { for (const close of cleanup.splice(0)) await close(); })
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const digest = (bytes: Uint8Array | string) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 
-async function fixture() {
+async function fixture(symlinkParent = false) {
 	const home = await mkdtemp(join(tmpdir(), "aiki-binary-install-test-"));
-	const root = join(home, "install");
+	if (symlinkParent) await symlink(home, join(home, "alias"));
+	const root = join(home, symlinkParent ? "alias" : "", "install");
 	const bin = join(home, "path");
 	await mkdir(bin);
 	await mkdir(join(root, "tools/bin"), { recursive: true });
@@ -78,8 +79,56 @@ async function fixture() {
 		await mkdir(join(root, "runtime/bun-1.4.4/bin"), { recursive: true });
 		await symlink(process.execPath, join(root, "runtime/bun-1.4.4/bin/bun"));
 	}
-	return { root, install, cli, metadata, binary, bunRelease, requests, assets, base };
+	return { home, bin, root, install, cli, metadata, binary, bunRelease, requests, assets, base };
 }
+
+test("activation through a symlinked parent keeps both selected and rollback releases", async () => {
+	const setup = await fixture(true);
+	for (const version of ["v0.1.0", "v0.2.0"]) {
+		await setup.binary(version);
+		expect((await setup.install("--version", version)).code).toBe(0);
+		expect(existsSync(join(setup.root, "current/kemiri"))).toBe(true);
+	}
+	expect((await setup.cli("rollback")).code).toBe(0);
+	expect((await setup.cli("version")).message).toContain("v0.1.0");
+});
+
+test("trailing slashes survive installation, launcher use and a repeat install", async () => {
+	const setup = await fixture();
+	await setup.binary("v0.1.0");
+	for (const suffix of ["///", "/", ""]) {
+		expect((await setup.install("--version", "v0.1.0", "--dir", setup.root + suffix)).code).toBe(0);
+		expect((await setup.cli("version")).code).toBe(0);
+		expect(await setup.metadata()).toMatchObject({ root: setup.root, config: join(setup.root, "config") });
+	}
+});
+
+test("trailing XDG and home separators produce a usable default launcher", async () => {
+	const setup = await fixture();
+	await setup.binary("v0.1.0");
+	const xdg = join(setup.home, "data");
+	await mkdir(xdg);
+	const root = join(xdg, "kemiri");
+	await cp(setup.root, root, { recursive: true });
+	const env = { HOME: setup.home + "/", XDG_DATA_HOME: xdg + "/", PATH: `${setup.bin}:${process.env.PATH}` };
+	const install = Bun.spawn(["sh", join(repository, "install.sh"), "--version", "v0.1.0", "--no-service", "--release-base-url", setup.base], { env });
+	expect(await install.exited).toBe(0);
+	expect((await setup.cli("version")).code).toBe(0);
+});
+
+test("purge removes interrupted update state and allows a fresh install at the same path", async () => {
+	const setup = await fixture();
+	await setup.binary("v0.1.0");
+	expect((await setup.install("--version", "v0.1.0")).code).toBe(0);
+	await writeFile(join(setup.root, "self-update.json"), "{}");
+	await mkdir(join(setup.root, ".update-a1b2c3"));
+	await writeFile(join(setup.root, ".update-a1b2c3/install.sh"), "");
+	expect((await setup.install("--uninstall", "--purge")).code).toBe(0);
+	// No external tool download on a fresh install.
+	await writeFile(join(setup.bin, "curl"), `#!/bin/sh\ncase "$*" in *github.com*) exit 1 ;; esac\nexec ${quote(Bun.which("curl")!)} "$@"\n`, { mode: 0o755 });
+	expect((await setup.install("--version", "v0.1.0")).code).toBe(0);
+	expect((await setup.cli("version")).code).toBe(0);
+});
 
 test("stage-only verifies beside a running release without changing links or metadata", async () => {
 	const setup = await fixture();

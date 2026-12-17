@@ -14,15 +14,31 @@ export function atomicInstallation(installation: Installation): void {
 	const temporary = `${path}.incoming-${process.pid}`;
 	writeFileSync(temporary, JSON.stringify(installation, null, 2), { mode: 0o600 }); renameSync(temporary, path);
 }
-/** Shared by manual rollback and health-triggered recovery. Mutable data and channel stay untouched. */
-export function selectRetainedRelease(installation: Installation, selected: string, previous: string): void {
-	const root = installation.root;
+function selectCurrentRelease(installation: Installation, selected: string): void {
 	const version = readFileSync(join(selected, ".ready"), "utf8").trim();
-	atomicLink(root, "current", selected); atomicLink(root, "previous", previous);
+	atomicLink(installation.root, "current", selected);
 	installation.version = version;
 	if (basename(selected) === version) delete installation.release;
 	else installation.release = basename(selected);
 	atomicInstallation(installation);
+}
+
+/** Restore both links, including an installation which had no rollback target. */
+export function selectRetainedRelease(installation: Installation, selected: string, previous?: string): void {
+	selectCurrentRelease(installation, selected);
+	if (previous) atomicLink(installation.root, "previous", previous);
+	else rmSync(join(installation.root, "previous"), { force: true });
+}
+
+export function collectUnusedReleases(root: string): void {
+	// Compare physical paths on both sides, even if an ancestor of root is a symlink.
+	const releases = realpathSync(join(root, "releases"));
+	const keep = new Set([realpathSync(join(root, "current"))]);
+	if (existsSync(join(root, "previous"))) keep.add(realpathSync(join(root, "previous")));
+	for (const name of readdirSync(releases)) {
+		const release = join(releases, name);
+		if (!keep.has(release) && existsSync(join(release, ".ready"))) rmSync(release, { recursive: true, force: true });
+	}
 }
 
 export type SelfUpdateOutcome = "completed" | "interrupted";
@@ -87,6 +103,7 @@ export async function applySelfUpdate(transaction: Transaction): Promise<SelfUpd
 type RecoveryJournal = {
 	installation: Installation;
 	selected: string;
+	previous?: string;
 	candidate: string;
 	state: SelfUpdateState;
 	resume?: boolean;
@@ -174,20 +191,17 @@ function readProcessInfo(pid: number): ProcessInfo | undefined {
 	if (process.platform === "linux") {
 		try {
 			const raw = readFileSync(`/proc/${pid}/cmdline`, "utf8");
-			const argv = raw.split("\0").filter(part => part.length > 0);
+			const argv = raw.split("\0").slice(0, -1);
 			if (argv.length === 0) return undefined;
 			let env: Record<string, string> | undefined;
 			try {
 				const rawEnv = readFileSync(`/proc/${pid}/environ`, "utf8");
 				for (const entry of rawEnv.split("\0")) {
-					if (entry.startsWith("KEMIRI_INSTALL_DIR=")) {
-						(env ??= {}).KEMIRI_INSTALL_DIR = entry.slice("KEMIRI_INSTALL_DIR=".length);
-					} else if (entry.startsWith("AIKI_INSTALL_DIR=")) {
-						(env ??= {}).AIKI_INSTALL_DIR = entry.slice("AIKI_INSTALL_DIR=".length);
-					}
+					const setting = /^(KEMIRI_INSTALL_DIR|AIKI_INSTALL_DIR|KEMIRI_UPDATE_CHILD|AIKI_UPDATE_CHILD)=(.*)$/.exec(entry);
+					if (setting) (env ??= {})[setting[1]!] = setting[2]!;
 				}
 			} catch { /* Ignore unreadable environ (e.g. different user or permissions). */ }
-			return { argv, command: argv.join(" "), ...(env ? { env } : {}) };
+			return { argv, env };
 		} catch (error) {
 			const code = (error as NodeJS.ErrnoException).code;
 			if (code === "ENOENT" || code === "ESRCH") return undefined;
@@ -195,7 +209,7 @@ function readProcessInfo(pid: number): ProcessInfo | undefined {
 		}
 	}
 	try {
-		const result = Bun.spawnSync(["ps", "-p", String(pid), "-o", "command="], { env: childEnvironment(), stdout: "pipe", stderr: "ignore" });
+		const result = Bun.spawnSync(["ps", "-ww", "-p", String(pid), "-o", "command="], { env: childEnvironment(), stdout: "pipe", stderr: "ignore" });
 		if (result.exitCode !== 0) return undefined;
 		const text = new TextDecoder().decode(result.stdout).trim();
 		return text.length > 0 ? { command: text } : undefined;
@@ -213,72 +227,38 @@ function canonicalPaths(path: string): string[] {
 	return paths.filter(entry => entry.length > 0);
 }
 
-function pathInsideOrEqual(candidate: string, target: string): boolean {
-	return candidate === target || candidate.startsWith(`${target}/`);
-}
-
-function referencesPath(text: string, target: string): boolean {
-	if (!target) return false;
-	let start = 0;
-	while (start <= text.length - target.length) {
-		const index = text.indexOf(target, start);
-		if (index === -1) return false;
-		const before = index === 0 ? "" : text[index - 1]!;
-		const after = index + target.length >= text.length ? "" : text[index + target.length]!;
-		const beforeOk = before === "" || /[\s"'=:(\[,{]/.test(before);
-		const afterOk = after === "" || /[\s/"')\].,;:]/.test(after) || after === "}";
-		if (beforeOk && afterOk) return true;
-		start = index + 1;
-	}
-	return false;
-}
-
-const SHELL_EXECUTABLES = new Set(["sh", "bash", "dash", "zsh", "ash"]);
-
-export function looksLikeKemiriProcess(info: ProcessInfo | string | undefined, installation: Installation): boolean {
+/** Only exact installed start commands qualify. Linux additionally exposes the role in the launcher environment. */
+export function looksLikeKemiriProcess(
+	info: ProcessInfo | string | undefined,
+	installation: Installation,
+	role?: "supervisor" | "server",
+): boolean {
 	if (!info) return false;
-	const parsed: ProcessInfo = typeof info === "string" ? { command: info } : info;
-	const command = (parsed.command ?? parsed.argv?.join(" ") ?? "").trim();
-	if (!command) return false;
-
+	const { argv, command, env }: ProcessInfo = typeof info === "string" ? { command: info } : info;
 	const roots = canonicalPaths(installation.root);
-	const launchers = canonicalPaths(installation.launcher);
-	const argv0 = parsed.argv?.[0] ?? command.split(/\s+/, 1)[0] ?? "";
-	const restCommand = parsed.argv ? parsed.argv.slice(1).join(" ") : command.slice(argv0.length).trim();
-
-	// 1. Executable is a binary/runtime inside this installation root or this installation's launcher itself.
-	if (
-		roots.some(root => pathInsideOrEqual(argv0, root) || command.startsWith(`${root}/`)) ||
-		launchers.some(launcher => argv0 === launcher || command === launcher || command.startsWith(`${launcher} `))
-	) {
-		return true;
+	if (argv && role) {
+		const root = env?.KEMIRI_INSTALL_DIR || env?.AIKI_INSTALL_DIR;
+		if (!root || !canonicalPaths(root).some(path => roots.includes(path))) return false;
+		const isServer = (env?.KEMIRI_UPDATE_CHILD ?? env?.AIKI_UPDATE_CHILD) === "1";
+		if (isServer !== (role === "server")) return false;
 	}
 
-	const execBase = basename(argv0).toLowerCase();
-
-	// 2. Shell temporarily executing this installation's launcher before `exec`.
-	if (SHELL_EXECUTABLES.has(execBase) && launchers.some(launcher => referencesPath(restCommand, launcher))) {
-		return true;
+	// Keep /proc argument boundaries. ps only supplies a string, so match whole paths including spaces.
+	const separator = argv ? "\0" : " ";
+	const line = argv?.join(separator) ?? command;
+	const subcommand = separator + "start";
+	if (!line?.endsWith(subcommand)) return false;
+	const entry = line.slice(0, -subcommand.length);
+	for (const launcher of canonicalPaths(installation.launcher)) {
+		if (entry === launcher || entry === "/bin/sh" + separator + launcher) return true;
 	}
-
-	// 3. Bun runtime explicitly executing a script or entrypoint tied to this installation.
-	const isBun = execBase === "bun" || execBase === basename(process.execPath).toLowerCase();
-	if (!isBun) return false;
-
-	if (roots.some(root => referencesPath(restCommand, root)) || launchers.some(launcher => referencesPath(restCommand, launcher))) {
-		return true;
-	}
-
-	const envRoot = parsed.env?.KEMIRI_INSTALL_DIR || parsed.env?.AIKI_INSTALL_DIR;
-	if (envRoot) {
-		const envRoots = canonicalPaths(envRoot);
-		const matchesThisInstall = envRoots.some(candidate => roots.includes(candidate));
-		if (matchesThisInstall && /(?:aiki|kemiri)\.ts|installed-supervisor|packages\/server\/src\/main\.ts/i.test(restCommand)) {
-			return true;
-		}
-	}
-
-	return false;
+	return roots.some(path => {
+		const root = RegExp.escape(path);
+		const release = root + "/(?:current|releases/[a-zA-Z0-9._-]+)";
+		const bun = "(?:(?:/[^\\s\\0]+/)?bun|" + root + "/runtime/bun-[0-9.]+/bin/bun)";
+		return new RegExp("^" + release + "/(?:kemiri|aiki)$").test(entry) ||
+			new RegExp("^" + bun + separator + release + "/scripts/aiki\\.ts$").test(entry);
+	});
 }
 
 function removePidFileIfMatches(path: string, pid: number): void {
@@ -388,8 +368,8 @@ export async function superviseInstallation(
 	const stableRunMs = options.stableRunMs ?? 60_000;
 	const healthIntervalMs = options.healthIntervalMs ?? 10_000;
 	const healthGraceMs = options.healthGraceMs ?? 30_000;
-	const healthTimeoutMs = options.healthTimeoutMs ?? 2_000;
-	const unresponsiveFailures = options.unresponsiveFailures ?? 3;
+	const healthTimeoutMs = options.healthTimeoutMs ?? 5_000;
+	const unresponsiveFailures = options.unresponsiveFailures ?? 7;
 	const stopTimeoutMs = options.stopTimeoutMs ?? 20_000;
 	const healthCheckTimeoutMs = options.healthCheckTimeoutMs ?? 30_000;
 	const existingSupervisorGraceMs = options.existingSupervisorGraceMs ?? healthGraceMs;
@@ -398,7 +378,6 @@ export async function superviseInstallation(
 
 	const lock = join(root, "supervisor.pid");
 	const serverPidPath = join(root, "server.pid");
-	let replacedWedgedSupervisor = false;
 	const existing = inspectPidFile(lock);
 	if (existing.state === "invalid") {
 		throw new Error("Invalid supervisor.pid; inspect the installation before removing it");
@@ -414,9 +393,9 @@ export async function superviseInstallation(
 		const initialCheck = inspectPidFile(lock);
 		if (initialCheck.state === "alive" && initialCheck.pid !== process.pid) {
 			const info = readProcessInfo(initialCheck.pid);
-			if (!looksLikeKemiriProcess(info, installation)) {
+			if (!looksLikeKemiriProcess(info, installation, "supervisor")) {
 				throw new Error(
-					`supervisor.pid points to live PID ${initialCheck.pid}${info?.command ? ` (${info.command})` : ""}, which does not look like Kemiri; inspect before removing ${lock}`,
+					`supervisor.pid points to live PID ${initialCheck.pid}, which does not look like Kemiri; inspect before removing ${lock}`,
 				);
 			}
 			if (isSelfUpdateInProgress(root, updateActiveWindowMs)) {
@@ -449,16 +428,16 @@ export async function superviseInstallation(
 		} else {
 			// Existing supervisor is alive, but its server is dead or unresponsive after the full startup grace window.
 			const info = readProcessInfo(rechecked.pid);
-			if (!looksLikeKemiriProcess(info, installation)) {
+			if (!looksLikeKemiriProcess(info, installation, "supervisor")) {
 				throw new Error(
-					`supervisor.pid points to live PID ${rechecked.pid}${info?.command ? ` (${info.command})` : ""}, which does not look like Kemiri; inspect before removing ${lock}`,
+					`supervisor.pid points to live PID ${rechecked.pid}, which does not look like Kemiri; inspect before removing ${lock}`,
 				);
 			}
 			log(`Kemiri: supervisor (PID ${rechecked.pid}) is running but the server is not responding; replacing the wedged supervisor.`);
 			const terminated = await terminateProcess(
 				rechecked.pid,
 				Math.min(stopTimeoutMs, 5_000),
-				() => looksLikeKemiriProcess(readProcessInfo(rechecked.pid), installation),
+				() => looksLikeKemiriProcess(readProcessInfo(rechecked.pid), installation, "supervisor"),
 			);
 			if (!terminated) {
 				throw new Error(`Could not stop unresponsive supervisor (PID ${rechecked.pid}); inspect before restarting`);
@@ -475,7 +454,6 @@ export async function superviseInstallation(
 			if (lockNow.state === "dead" && lockNow.pid === rechecked.pid) {
 				removePidFileIfMatches(lock, rechecked.pid);
 			}
-			replacedWedgedSupervisor = true;
 		}
 	}
 
@@ -560,24 +538,20 @@ export async function superviseInstallation(
 		}
 		return false;
 	};
-	const gcReleases = () => {
-		const keep = new Set<string>([realpathSync(join(root, "current"))]);
-		if (existsSync(join(root, "previous"))) keep.add(realpathSync(join(root, "previous")));
-		for (const name of readdirSync(join(root, "releases"))) {
-			const release = join(root, "releases", name);
-			if (!keep.has(release) && existsSync(join(release, ".ready"))) rmSync(release, { recursive: true, force: true });
-		}
-	};
 	const runSelfUpdate = async (recovery: RecoveryJournal): Promise<SelfUpdateOutcome> => {
 		const { installation: old, selected, candidate, state } = recovery;
 		const outcome = await applySelfUpdate({
 			state,
-			publish: next => writeSelfUpdate(root, next),
+			publish: next => {
+				// Only a healthy switch advances the rollback target. The journal still covers a crash here.
+				if (next.phase === "succeeded") atomicLink(root, "previous", selected);
+				writeSelfUpdate(root, next);
+			},
 			stop,
-			activate: async () => { selectRetainedRelease({ ...old }, candidate, selected); },
+			activate: async () => { selectCurrentRelease({ ...old }, candidate); },
 			start,
 			health,
-			rollback: async () => { selectRetainedRelease({ ...old }, selected, candidate); },
+			rollback: async () => { selectRetainedRelease({ ...old }, selected, recovery.previous); },
 			isStopping: () => stopping,
 		});
 		if (outcome === "interrupted") {
@@ -585,33 +559,30 @@ export async function superviseInstallation(
 			return outcome;
 		}
 		rmSync(recoveryPath, { force: true });
-		gcReleases();
+		if (readSelfUpdate(root)?.phase === "succeeded") collectUnusedReleases(root);
 		backoffMs = initialBackoffMs;
 		return outcome;
 	};
 	const shutdown = () => { stopping = true; void stop(); };
 	process.on("SIGINT", shutdown); process.on("SIGTERM", shutdown);
 	try {
-		if (replacedWedgedSupervisor) {
-			// Now that we exclusively own supervisor.pid, stop any orphaned Kemiri server left by the wedged supervisor.
-			const staleServer = inspectPidFile(serverPidPath);
-			if (staleServer.state === "alive") {
-				const serverInfo = readProcessInfo(staleServer.pid);
-				if (!looksLikeKemiriProcess(serverInfo, installation)) {
-					throw new Error(
-						`server.pid points to live PID ${staleServer.pid}${serverInfo?.command ? ` (${serverInfo.command})` : ""}, which does not look like Kemiri; inspect before removing ${serverPidPath}`,
-					);
-				}
-				const stopped = await terminateProcess(
-					staleServer.pid,
-					Math.min(stopTimeoutMs, 5_000),
-					() => looksLikeKemiriProcess(readProcessInfo(staleServer.pid), installation),
+		// The previous supervisor may have died without stopping its child. Only the lock owner may recover it.
+		const staleServer = inspectPidFile(serverPidPath);
+		if (staleServer.state === "alive") {
+			const serverInfo = readProcessInfo(staleServer.pid);
+			if (!looksLikeKemiriProcess(serverInfo, installation, "server")) {
+				throw new Error(
+					`server.pid points to live PID ${staleServer.pid}, which does not look like Kemiri; inspect before removing ${serverPidPath}`,
 				);
-				if (!stopped) {
-					throw new Error(`Could not stop orphaned server (PID ${staleServer.pid}); inspect before restarting`);
-				}
 			}
-			if (inspectPidFile(serverPidPath).state === "dead") rmSync(serverPidPath, { force: true });
+			const stopped = await terminateProcess(
+				staleServer.pid,
+				stopTimeoutMs,
+				() => looksLikeKemiriProcess(readProcessInfo(staleServer.pid), installation, "server"),
+			);
+			if (!stopped) {
+				throw new Error(`Could not stop orphaned server (PID ${staleServer.pid}); inspect before restarting`);
+			}
 		}
 		let childStarted = false;
 		// Recovery journal predates activation. Clean shutdown during switch resumes once; abrupt kill rolls back.
@@ -623,7 +594,7 @@ export async function superviseInstallation(
 				const outcome = await runSelfUpdate(resumedRecovery);
 				childStarted = outcome === "completed";
 			} else {
-				selectRetainedRelease(recovery.installation, recovery.selected, existsSync(recovery.candidate) ? recovery.candidate : recovery.selected);
+				selectRetainedRelease(recovery.installation, recovery.selected, recovery.previous);
 				writeSelfUpdate(root, { ...recovery.state, phase: "rolled_back", message: "Update failed, rolled back: supervisor interrupted during restart" });
 				rmSync(recoveryPath, { force: true });
 			}
@@ -641,7 +612,10 @@ export async function superviseInstallation(
 					writeSelfUpdate(root, { ...state, phase: "failed", message: "Staged release is missing or invalid; running release unchanged." });
 					continue;
 				}
-				const recovery: RecoveryJournal = { installation: old, selected, candidate, state };
+				const previous = existsSync(join(root, "previous")) ? realpathSync(join(root, "previous")) : undefined;
+				const recovery: RecoveryJournal = { installation: old, selected, candidate, state,
+					...(previous && previous !== realpathSync(candidate) ? { previous } : {}),
+				};
 				writeRecovery(recoveryPath, recovery);
 				const outcome = await runSelfUpdate(recovery);
 				if (outcome === "interrupted") break;
@@ -674,6 +648,7 @@ export async function superviseInstallation(
 					if (Date.now() - childStartedAt >= stableRunMs) backoffMs = initialBackoffMs;
 				} else if (childEverHealthy || Date.now() - childStartedAt >= healthGraceMs) {
 					consecutiveHealthFailures += 1;
+					log(`Kemiri supervisor: server missed health check ${consecutiveHealthFailures}/${unresponsiveFailures}`);
 					if (consecutiveHealthFailures >= unresponsiveFailures) {
 						log(`Kemiri supervisor: server failed ${consecutiveHealthFailures} consecutive health checks; restarting`);
 						await stop();

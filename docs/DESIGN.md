@@ -1026,23 +1026,28 @@ No URL, shell argument or service name comes from a client.
 `kemiri start` is a persistent supervisor, both in a terminal and as the service's
 main process. It owns its child, stops it before activation, starts the selected
 release and probes the owner-only health socket for up to 30 seconds. Failed
-activation/startup/health restores the retained release using the same code swap
-as `kemiri rollback`, then starts it again. Outside a self-update switch, the
+activation/startup/health restores both the selected release and its original
+rollback target from the journal, then starts the selected release again. Only a
+healthy switch advances `previous` and collects older releases. A failed candidate
+is never the rollback target, even on an installation without a prior release.
+Outside a self-update switch, the
 supervisor detects both exited and signal-killed children (`signalCode` as well
-as `exitCode`) and periodically probes `auth.sock`, restarting a dead or
-unresponsive server with exponential backoff (1 s–30 s, resetting after a stable
-healthy run). If `kemiri start` finds a live `supervisor.pid` whose server is
-missing or unresponsive, it first checks that the recorded PID belongs to this
-installation's Kemiri runtime or launcher (never matching bare `bun` or another
-installation) and refuses immediately when a self-update is actively in
-progress; only after waiting the full startup grace window (`healthGraceMs`,
-default 30 s) does it replace a wedged supervisor. After stopping a wedged
-supervisor, it claims `supervisor.pid` atomically before touching any orphaned
-`server.pid`, and yields without touching `server.pid` if `launchd` or `systemd`
+as `exitCode`) and probes `auth.sock` every 10 s with a 5 s timeout. Seven
+consecutive missed probes trigger a restart, allowing at least a minute for a
+busy server to recover. Dead or unresponsive children restart with exponential
+backoff (1 s–30 s, resetting after a stable healthy run).
+
+Before takeover, `kemiri start` requires the exact installed launcher, binary or
+Bun lifecycle script with `start`. Linux checks the installation and child role
+from `/proc` when inspecting argv. The `ps -ww` fallback matches the whole command.
+Errors name the PID and lock without printing another process’s arguments.
+An active self-update blocks takeover. Only after the full startup grace window
+(`healthGraceMs`, default 30 s) does it replace a wedged supervisor. Even when the
+old supervisor died on its own, the replacement claims `supervisor.pid` atomically
+before stopping a verified orphan server. It yields without touching `server.pid` if `launchd` or `systemd`
 respawns a new supervisor (whether already healthy or still starting); when the
 existing server is healthy it still refuses as already running. `kemiri status`
-distinguishes a live supervisor whose server is gone or unresponsive from a
-stopped installation. systemd and launchd keep supervising the
+also reports a missing supervisor even when its server still responds. systemd and launchd keep supervising the
 same parent: no service-manager command or detached cgroup escape is needed.
 The small supervisor remains resident until a full stop/start; later releases must
 keep its transaction/health contract backward-compatible. `self-update-recovery.json`
@@ -1421,9 +1426,13 @@ that Bun path. macOS x64 and Linux musl use pinned Bun; Windows uses WSL. Releas
 manifest alongside the existing checksums and still creates drafts only. `~/.local/bin/kemiri` and its
 `aiki` alias select the same immutable release under `${XDG_DATA_HOME:-~/.local/share}/kemiri`
 for fresh installs, with separate `data/` and XDG config. Legacy recorded/default roots are retained. `--dir` puts configuration there too,
-for isolated installs. Updating prepares dependencies before switching `current`; `previous` retains one rollback
+for isolated installs. The installer normalizes repeated and trailing separators
+before checking the root and writing metadata. Both activation paths compare
+release paths under the physical `releases` directory so symlinked parents are safe.
+Updating prepares dependencies before switching `current`; `previous` retains one rollback
 candidate. Manual CLI updating/rollback never restarts a running process or reverses storage migrations: stop first and
-back up before upgrades. Uninstall preserves data/config unless explicitly purged. The owner's `deploy/` remains
+back up before upgrades. Uninstall removes update state and stale installer staging
+directories but preserves data/config unless explicitly purged. The owner's `deploy/` remains
 independent; no installer action uses its units, roots or watcher.
 
 Both runtime types use T137's `.aiki-install.json` version/channel, explicit data/config targeting and installed
@@ -1431,7 +1440,9 @@ private settings. When started directly without `KEMIRI_DATA_DIR`, the launcher 
 record (`.kemiri-install.json` or legacy `.aiki-install.json`, from `KEMIRI_INSTALL_DIR`, an enclosing install
 binary path, or `${XDG_DATA_HOME:-~/.local/share}/{kemiri,aiki}` under the same canonical/legacy compatibility
 and ambiguity rules; never auto-discovered under `KEMIRI_CHILD_PROCESS=1`) before falling back to bare default
-directories, and log the resolved data folder and its source at startup. Executable presence selects runtime, not identity. Explicit same-tag runtime changes use
+directories, and log the resolved data folder and its source at startup. Direct binary
+`auth`, `pair` and `tailscale` commands use the same recorded data/config paths.
+Executable presence selects runtime, not identity. Explicit same-tag runtime changes use
 `TAG-bun`/`TAG-binary` release directories, with an optional directory name in that same metadata; normal releases
 keep the legacy version-only layout. Each current/previous link, metadata file and launcher is replaced
 atomically; they are not one filesystem transaction.

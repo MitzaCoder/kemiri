@@ -32,6 +32,9 @@ test("missing option arguments and destructive path choices fail before writing"
  expect((await fixture.run(["--version"])).message).toContain("needs a value");
  expect((await fixture.run(["--dir", "/"])).message).toContain("unsafe install directory");
  expect((await fixture.run(["--purge"])).message).toContain("requires --uninstall");
+ expect((await fixture.run(["--dir", fixture.home + "///", "--uninstall"])).message).toContain("unsafe install directory");
+ await symlink(fixture.home, fixture.root);
+ expect((await fixture.run(["--dir", fixture.root + "/", "--uninstall"])).message).toContain("must not be a symlink");
 });
 test("an existing unmanaged data directory is never adopted", async () => {
  const fixture = await setup(); await mkdir(fixture.root); await writeFile(join(fixture.root, "keep"), "synthetic data");

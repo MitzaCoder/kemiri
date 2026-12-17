@@ -3,7 +3,7 @@ import { installedCliRequested, runInstalledCli } from "../../../scripts/aiki.ts
 import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
 import { registerLazyBedrockProvider } from "@earendil-works/pi-ai/lazy-bedrock-provider";
 import { packagedResources } from "./packaged-resources.ts";
-import { formatDataDirLog, resolveDataDirWithSource } from "./data-dir.ts";
+import { formatDataDirLog, resolveConfigDir, resolveDataDirWithSource } from "./data-dir.ts";
 import { loadServerEnv, resolvedServerConfig } from "./server-env.ts";
 import { OFFICIAL_AGENT_MCP_COMMAND } from "./official-agents/mcp-bridge-command.ts";
 import { runServerEntry } from "./main.ts";
@@ -27,10 +27,18 @@ export async function runBinaryEntry(
 	const [command = "start", ...rest] = args;
 	const tailnetPair = command === "pair" && rest.includes("--tailscale");
 	const loaded = loadServerEnv(undefined, { readOnly: command === "tailscale" || tailnetPair, execPath });
-	const settings = { ...loaded, KEMIRI_WEB_DIR: loaded.KEMIRI_WEB_DIR || "embedded" };
 	if (command === "version" || command === "--version") {
 		console.log(`Kemiri ${packagedResources.release?.name ?? "development"}\nBun ${Bun.version}`);
-	} else if (command === "status" || command === "health-check") {
+		return;
+	}
+	// Downstream owner commands do not have the executable path to rediscover a custom installation.
+	const dataDirInfo = resolveDataDirWithSource(loaded, { execPath });
+	const settings = {
+		...loaded, KEMIRI_WEB_DIR: loaded.KEMIRI_WEB_DIR || "embedded",
+		KEMIRI_CONFIG_DIR: resolveConfigDir(loaded, { execPath }),
+		...(dataDirInfo.source === "install-record" ? { KEMIRI_DATA_DIR: dataDirInfo.path } : {}),
+	};
+	if (command === "status" || command === "health-check") {
 		if (loaded.KEMIRI_CHILD_PROCESS === "1" && !loaded.KEMIRI_ENV_FILE?.trim() && !loaded.KEMIRI_DATA_DIR?.trim()) {
 			throw new Error("Owner CLI from an agent requires explicit KEMIRI_ENV_FILE or KEMIRI_DATA_DIR");
 		}
@@ -50,13 +58,8 @@ export async function runBinaryEntry(
 	else if (command === "tailscale" || tailnetPair) await runServerEntry(settings, [command, ...rest]);
 	else if (command === "pair") await runServerEntry(settings, ["auth", "pair", "--local", ...rest]);
 	else if (command === "start" || command === "--print-config") {
-		const dataDirInfo = resolveDataDirWithSource(settings, { execPath });
-		const config = resolvedServerConfig(settings, { execPath });
-		const effectiveSettings = dataDirInfo.source === "install-record"
-			? { ...settings, KEMIRI_DATA_DIR: dataDirInfo.path, KEMIRI_CONFIG_DIR: config.configDir }
-			: settings;
-		if (command === "start") console.log(`${formatDataDirLog(dataDirInfo)}\nKemiri config: ${config.configDir}`);
-		await runServerEntry(effectiveSettings, command === "start" ? rest : args);
+		if (command === "start") console.log(`${formatDataDirLog(dataDirInfo)}\nKemiri config: ${settings.KEMIRI_CONFIG_DIR}`);
+		await runServerEntry(settings, command === "start" ? rest : args);
 	} else throw new Error("Usage: kemiri start|status|health-check|version|pair|auth|tailscale [arguments]\nInstaller lifecycle commands are provided by the installed launcher.");
 }
 

@@ -1,14 +1,14 @@
 #!/usr/bin/env bun
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { defaultProductDirectory, discoverInstallRecord } from "../packages/server/src/data-dir.ts";
 import { normalizeEnvironment } from "../packages/server/src/environment-aliases.ts";
 import { childEnvironment } from "../packages/server/src/child-environment.ts";
 import { packagedResources } from "../packages/server/src/packaged-resources.ts";
-import { mkdtempSync, readdirSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { inspectInstallationStatus, inspectPidFile, superviseInstallation, selectRetainedRelease } from "./installed-supervisor.ts";
+import { collectUnusedReleases, inspectInstallationStatus, inspectPidFile, superviseInstallation, selectRetainedRelease } from "./installed-supervisor.ts";
 
 import { fetchChannelRelease, releaseChannel, type UpdateChannel } from "../packages/protocol/src/release-versions.ts";
 
@@ -220,12 +220,13 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 	const command = requested === "--version" || requested === "--kemiri-version" ? "version" : requested;
 	const tailnetPair = command === "pair" && rest.includes("--tailscale");
 	if (command === "activate") {
-		const [root, config, version, launcher, selectedChannel, releaseName = version] = rest;
-		if (!root || !config || !version || !launcher) throw new Error("Incomplete activation");
+		const [installDir, configDir, version, launcher, selectedChannel, releaseName = version] = rest;
+		if (!installDir || !configDir || !version || !launcher) throw new Error("Incomplete activation");
+		const root = resolve(installDir), config = resolve(configDir);
 		if (selectedChannel && selectedChannel !== "pilot" && selectedChannel !== "stable") throw new Error("Invalid update channel");
 		if (![version, `${version}-bun`, `${version}-binary`].includes(releaseName)) throw new Error("Invalid release directory");
 		const old = existsSync(join(root, ".aiki-install.json")) ? metadata(root) : undefined;
-		const launchers = installationLaunchers(root, old?.launcher ?? launcher);
+		const launchers = installationLaunchers(root, old?.launcher ?? resolve(launcher));
 		for (const path of launchers) requireOwnedLauncher(path, root);
 		const changed = old?.version !== version || (old.release ?? old.version) !== releaseName;
 		if (changed) requireStopped(root);
@@ -251,12 +252,7 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 			atomicText(path, definition.replaceAll(old.launcher, installation.launcher));
 		}
 		// Retain just current and previous; do not collect data/config or unknown top-level paths.
-		const { readdirSync } = await import("node:fs");
-		const keep = new Set([realpathSync(join(root, "current")), existsSync(join(root, "previous")) ? realpathSync(join(root, "previous")) : ""]);
-		for (const release of readdirSync(join(root, "releases"))) {
-			const path = join(root, "releases", release);
-			if (!keep.has(path)) rmSync(path, { recursive: true, force: true });
-		}
+		collectUnusedReleases(root);
 		console.log(`Kemiri ${version} activated.`); return;
 	}
 	const processEnv = normalizeEnvironment(process.env);
@@ -333,6 +329,13 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 			break;
 		}
 		case "status": {
+			const server = inspectPidFile(join(root, "server.pid"));
+			const supervisor = inspectPidFile(join(root, "supervisor.pid"));
+			if (server.state === "alive" && (supervisor.state === "dead" || supervisor.state === "missing")) {
+				console.log(`Server PID ${server.pid} is alive, but the supervisor is not running. Run kemiri start to recover.`);
+				process.exitCode = 1;
+				break;
+			}
 			try {
 				const response = await fetch(`${url}/aiki-local.json`, { signal: AbortSignal.timeout(2000) });
 				if (!response.ok || (await response.json() as { local?: boolean }).local !== true) throw new Error("Not a Kemiri local server");
@@ -401,7 +404,14 @@ If a copy is missing or uncertain, restore the full pre-upgrade snapshot or retu
 			for (const path of [...installationLaunchers(root, installation.launcher), join(homedir(), ".local/bin/aiki")]) {
 				if (existsSync(path) && ownsLauncher(path, root)) rmSync(path);
 			}
-			for (const path of ["current", "previous", "releases", "runtime", "tools", "server.pid", "supervisor.pid", "self-update-recovery.json", "service.log"]) rmSync(join(root, path), { recursive: true, force: true });
+			for (const path of ["current", "previous", "releases", "runtime", "tools", "server.pid", "supervisor.pid", "self-update.json", "self-update-recovery.json", "service.log"]) rmSync(join(root, path), { recursive: true, force: true });
+			// Only the installer’s mkdtemp directories and interrupted atomic state writes.
+			for (const entry of readdirSync(root, { withFileTypes: true })) {
+				const staging = entry.isDirectory() && entry.name.startsWith(".update-") &&
+					readdirSync(join(root, entry.name)).every(name => name === "install.sh");
+				const incoming = entry.isFile() && /^(?:self-update\.json\.\d+\.[0-9a-f]{12}\.incoming|self-update-recovery\.json\.incoming-\d+)$/.test(entry.name);
+				if (staging || incoming) rmSync(join(root, entry.name), { recursive: staging, force: true });
+			}
 			if (rest[1] === "1") {
 				rmSync(installation.data, { recursive: true, force: true });
 				rmSync(installation.config, { recursive: true, force: true });

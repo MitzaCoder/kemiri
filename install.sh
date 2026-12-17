@@ -46,16 +46,18 @@ while [ "$#" -gt 0 ]; do
  esac
 done
 if [ -z "$root" ]; then root=$(choose_default "${XDG_DATA_HOME:-$HOME/.local/share}"); fi
-if [ "$custom_dir" = 1 ]; then config=$root/config; fi
-if [ -z "$config" ]; then config=$(choose_default "${XDG_CONFIG_HOME:-$HOME/.config}"); fi
 case $root in /*) ;; *) die '--dir must be an absolute path' ;; esac
-case $root in /|"$HOME"|*/../*|*/..|*/./*|*/.) die 'Refusing an unsafe install directory' ;; esac
-# Service formats and launcher paths must never contain control characters.
+# Reject line breaks before command substitution can strip them.
 cr=$(printf '\r')
 case $root in *"
 "*|*"$cr"*) die 'Install paths must not contain line breaks' ;; esac
+# Match the CLI's path spelling, without following a symlink at the install directory itself.
+normalize_dir() { printf '%s\n' "$1" | sed 's|//*|/|g; s|\(.\)/$|\1|'; }
+root=$(normalize_dir "$root")
+case $root in /|"$(normalize_dir "$HOME")"|*/../*|*/..|*/./*|*/.) die 'Refusing an unsafe install directory' ;; esac
 [ ! -L "$root" ] || die 'Install directory must not be a symlink'
-if [ "$custom_dir" = 1 ]; then config=$root/config; fi
+if [ "$custom_dir" = 1 ]; then config=$root/config;
+elif [ -z "$config" ]; then config=$(choose_default "${XDG_CONFIG_HOME:-$HOME/.config}"); fi
 [ "$purge" = 0 ] || [ "$uninstall" = 1 ] || die '--purge requires --uninstall'
 launcher=$HOME/.local/bin/kemiri
 if [ "$uninstall" = 1 ]; then

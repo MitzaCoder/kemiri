@@ -158,7 +158,9 @@ before consent; no account is needed to start sign-in and open its authorize pag
 - `kemiri auth ...`: existing owner commands, explicitly targeting this installation: `status`, `devices list`,
   `devices revoke ID`, `mode required`, `migration list`, and the other source owner-CLI commands. These and `pair`
   work from a normal shell, SSH, or an agent child shell; they do not depend on an inherited backend or port setting.
-- `kemiri status`: check the selected port for Kemiri's local discovery endpoint; nonzero when unavailable.
+- `kemiri status`: check the selected port for Kemiri's local discovery endpoint. A missing supervisor also
+  gives a nonzero result, even if its server still responds. Run `kemiri start` to recover. It verifies the old
+  server belongs to this installation before stopping it and starting a supervised replacement.
 - `kemiri health-check`: owner-socket protocol/status health, including installed version/channel for update notices.
 - `kemiri version`: selected release and Bun engine version (embedded for binary installs).
 - `kemiri doctor`: tool availability/versions, local paths, platform and whether the configured port is free.
@@ -176,7 +178,10 @@ and `previous` symlinks. The launcher checks the selected release, so rollback w
 An explicit runtime change at the same tag prepares a separate immutable `TAG-bun` or `TAG-binary` directory;
 the recorded version/channel remain the release's original identity. Configuration defaults to
 `${XDG_CONFIG_HOME:-~/.config}/kemiri`. The canonical launcher is `~/.local/bin/kemiri`; an owned stale `~/.local/bin/aiki` launcher is removed. With `--dir /absolute/empty/path`, both
-state and config live there (`data/`, `config/`). Existing unmanaged directories or another launcher are refused.
+state and config live there (`data/`, `config/`). Trailing slashes and symlinked parent directories work.
+The installation directory itself cannot be a symlink. Existing unmanaged directories or another launcher are refused.
+From a normal shell, the standalone binary inside a custom install also uses its recorded directories for
+`auth`, `pair` and `tailscale` unless given explicit overrides.
 Re-running the same version reuses its ready release and does not reinstall dependencies. A normal uninstall
 retains the tiny ownership metadata so reinstalling into the same root reuses your data/config.
 
@@ -229,7 +234,11 @@ resume a turn saved in the newer format.
 `kemiri start` keeps a small supervisor alive, whether started in a terminal, systemd --user or launchd. It stops
 its child before switching code, restarts and checks the owner-only health socket for up to 30 seconds. Failure
 restores the retained code and restarts it automatically. Clients reconnect and show “Updated to v…” or
-“Update failed, rolled back: …”. A rollback whose old code is also unhealthy reports that separately.
+“Update failed, rolled back: …”. A failed update keeps the prior manual rollback target, if any, rather
+than offering the failed release. A rollback whose old code is also unhealthy reports that separately.
+Outside updates, the supervisor restarts a live server only after seven consecutive missed checks over at
+least a minute. A dead server restarts without waiting for those checks. Supervisor changes take effect after
+a full stop and start, not when an in-app update replaces only the server.
 No service-manager command is needed during an update. Keep the supervisor running until the outcome appears.
 An interrupted switch is restored on the next `kemiri start`. The supervisor and `server.pid` locks must not be
 removed while their processes are alive. Native macOS launchd acceptance remains a release gate; automated coverage does not establish hands-on operation.
@@ -289,7 +298,8 @@ sh install.sh --uninstall --purge       # also deletes state/config; never delet
 ```
 
 After an ordinary uninstall, re-run the installer to use the preserved state or to make the purge command available
-again. Purging is permanent. The owner's separate `deploy/` installation, watcher, units and data are never managed
+again. Purging is permanent. It clears update state and temporary update directories so a fresh install can
+reuse the same empty directory. The owner's separate `deploy/` installation, watcher, units and data are never managed
 by this CLI. The local service refuses to overwrite an unrelated unit/agent at its chosen path.
 
 ## Development and release testing

@@ -15,7 +15,8 @@ async function until(predicate: () => boolean | Promise<boolean>) {
 }
 async function fixture(broken: boolean) {
 	const home = await mkdtemp(join(tmpdir(), "aiki-supervisor-test-"));
-	const root = join(home, "install"); const data = join(root, "data");
+	if (!broken) await symlink(home, join(home, "alias"));
+	const root = join(home, broken ? "" : "alias", "install"); const data = join(root, "data");
 	await mkdir(data, { recursive: true });
 	const baseline = "v0.1.0-pilot.2", target = "v0.1.0-pilot.3";
 	for (const version of [baseline, target]) {
@@ -29,6 +30,10 @@ const server=Bun.serve({unix:root+'/data/auth.sock',fetch:()=>Response.json({ans
 process.on('SIGTERM',()=>{server.stop(true);rmSync(root+'/server.pid',{force:true});rmSync(root+'/data/auth.sock',{force:true});process.exit(0)});
 `);
 	}
+	const previous = "v0.1.0-pilot.1";
+	await mkdir(join(root, "releases", previous));
+	await writeFile(join(root, "releases", previous, ".ready"), previous);
+	await symlink(`releases/${previous}`, join(root, "previous"));
 	const launcher = join(home, "aiki");
 	await writeFile(launcher, `#!/bin/sh\nexec '${process.execPath}' "$KEMIRI_INSTALL_DIR/current/entry.ts"\n`, { mode: 0o755 });
 	await symlink(`releases/${baseline}`, join(root, "current"));
@@ -42,7 +47,7 @@ process.on('SIGTERM',()=>{server.stop(true);rmSync(root+'/server.pid',{force:tru
 	const originalPid = await readFile(join(root, "server.pid"), "utf8");
 	const state: SelfUpdateState = { schemaVersion: 1, enabled: true, disabledReason: null, phase: "restarting", attempt: "synthetic-attempt", fromVersion: baseline, toVersion: target, notesUrl: "https://example.test/notes", agents: 0, message: "Updating…" };
 	writeSelfUpdate(root, state);
-	return { root, child, originalPid, baseline, target };
+	return { root, child, originalPid, baseline, target, previous };
 }
 for (const broken of [false, true]) test(`foreground supervisor ${broken ? "rolls back a dead-on-start release" : "keeps its PID through a healthy switch"}`, async () => {
 	const setup = await fixture(broken);
@@ -54,6 +59,19 @@ for (const broken of [false, true]) test(`foreground supervisor ${broken ? "roll
 	const installed = JSON.parse(await readFile(join(setup.root, ".aiki-install.json"), "utf8"));
 	expect(installed.version).toBe(broken ? setup.baseline : setup.target);
 	expect(installed.channel).toBe("pilot");
+	expect(await readFile(join(setup.root, "current/.ready"), "utf8")).toBe(installed.version);
+	expect(await readFile(join(setup.root, "previous/.ready"), "utf8")).toBe(broken ? setup.previous : setup.baseline);
+	if (broken) {
+		setup.child.kill("SIGTERM"); await setup.child.exited;
+		await writeFile(join(setup.root, ".aiki-managed"), "aiki-installer-v1\n");
+		await mkdir(join(setup.root, "config"));
+		await writeFile(join(setup.root, "config/server.env"), "");
+		const rollback = Bun.spawnSync([process.execPath, join(import.meta.dir, "aiki.ts"), "rollback"], {
+			env: { HOME: setup.root, PATH: process.env.PATH, KEMIRI_INSTALL_DIR: setup.root },
+		});
+		expect(rollback.exitCode, rollback.stderr.toString()).toBe(0);
+		expect(await readFile(join(setup.root, "current/.ready"), "utf8")).toBe(setup.previous);
+	}
 }, 15_000);
 
 test("supervisor detects a SIGKILLed server and respawns it with backoff", async () => {
@@ -205,6 +223,17 @@ process.on("SIGTERM", () => {
 	expect(supervisor.exitCode).toBe(null);
 }, 15_000);
 
+// Use the same entrypoint and argv as the installed Bun launcher. Merely mentioning root in bun -e is not identity.
+async function spawnInstalledStart(home: string, root: string, source: string, server = false) {
+	await mkdir(join(root, "current/scripts"), { recursive: true });
+	const script = join(root, "current/scripts/aiki.ts");
+	await writeFile(script, source);
+	return Bun.spawn([process.execPath, script, "start"], {
+		env: { HOME: home, PATH: process.env.PATH, KEMIRI_INSTALL_DIR: root, ...(server ? { KEMIRI_UPDATE_CHILD: "1" } : {}) },
+		stdin: "ignore", stdout: "ignore", stderr: "pipe",
+	});
+}
+
 test("kemiri status explains and kemiri start recovers when a supervisor is alive but its server is gone", async () => {
 	const home = await mkdtemp(join(tmpdir(), "aiki-supervisor-wedged-"));
 	const root = join(home, "install");
@@ -240,12 +269,7 @@ process.on("SIGTERM", () => {
 	await writeFile(join(root, ".aiki-install.json"), JSON.stringify(installation));
 
 	// Start a fake wedged supervisor (simulating an old supervisor whose child died) with NO running server.
-	const wedged = Bun.spawn([process.execPath, "-e", `/* kemiri wedged supervisor ${root} */ await new Promise(() => {});`], {
-		env: { HOME: home, PATH: process.env.PATH },
-		stdin: "ignore",
-		stdout: "ignore",
-		stderr: "ignore",
-	});
+	const wedged = await spawnInstalledStart(home, root, "await new Promise(() => {});");
 	cleanups.push(async () => {
 		if (wedged.exitCode === null && wedged.signalCode === null) {
 			try { wedged.kill("SIGKILL"); } catch {}
@@ -516,6 +540,7 @@ process.on("SIGTERM", () => {
 	expect(await Bun.file(join(root, "self-update-recovery.json")).exists()).toBe(false);
 	const installed = JSON.parse(await readFile(join(root, ".aiki-install.json"), "utf8")) as typeof installation;
 	expect(installed.version).toBe(brokenCandidate ? baseline : target);
+	if (brokenCandidate) expect(existsSync(join(root, "previous"))).toBe(false);
 	expect(second.exitCode).toBe(null);
 }, 20_000);
 
@@ -556,9 +581,116 @@ server = Bun.serve({
 	return { home, root, data, config, launcher, version, installation };
 }
 
+test("an interrupted switch restores both release links from the journal", async () => {
+	const { home, root, installation, version } = await createMinimalInstall("kemiri-interrupted-");
+	const previous = join(root, "releases/v0.1.0-pilot.7");
+	const selected = join(root, "releases", version);
+	const candidate = join(root, "releases/v0.1.0-pilot.9");
+	await mkdir(previous);
+	await writeFile(join(previous, ".ready"), "v0.1.0-pilot.7");
+	await mkdir(candidate);
+	await writeFile(join(candidate, ".ready"), "v0.1.0-pilot.9");
+	await rm(join(root, "current"));
+	await symlink(candidate, join(root, "current"));
+	await symlink(selected, join(root, "previous"));
+	const state: SelfUpdateState = { schemaVersion: 1, enabled: true, disabledReason: null, phase: "checking",
+		attempt: "interrupted", fromVersion: version, toVersion: "v0.1.0-pilot.9", notesUrl: "", agents: 0, message: "" };
+	await writeFile(join(root, "self-update-recovery.json"), JSON.stringify({ installation, previous, selected, candidate, state }));
+	const supervisor = await spawnInstalledStart(home, root, `
+		import { superviseInstallation } from ${JSON.stringify(join(import.meta.dir, "installed-supervisor.ts"))};
+		await superviseInstallation(${JSON.stringify(installation)}, {});
+	`);
+	cleanups.push(async () => {
+		supervisor.kill("SIGTERM"); await supervisor.exited;
+		await rm(home, { recursive: true, force: true });
+	});
+	await until(() => readSelfUpdate(root)?.phase === "rolled_back");
+	expect(await readFile(join(root, "current/.ready"), "utf8")).toBe(version);
+	expect(await readFile(join(root, "previous/.ready"), "utf8")).toBe("v0.1.0-pilot.7");
+}, 15_000);
+
+test("macOS process inspection requests the full command without logging it", async () => {
+	const { home, root, installation } = await createMinimalInstall("kemiri-ps-");
+	cleanups.push(() => rm(home, { recursive: true, force: true }));
+	await writeFile(join(home, "ps"), `#!/bin/sh\necho "$*" > "$HOME/args"\necho 'other-command private-argument'\n`, { mode: 0o755 });
+	await writeFile(join(root, "supervisor.pid"), String(process.pid));
+	const attempt = Bun.spawnSync([process.execPath, "-e", `
+		import { superviseInstallation } from ${JSON.stringify(join(import.meta.dir, "installed-supervisor.ts"))};
+		Object.defineProperty(process, "platform", { value: "darwin" });
+		try { await superviseInstallation(${JSON.stringify(installation)}, {}, { existingSupervisorGraceMs: 0 }); }
+		catch (error) { console.error(error.message); }
+	`], { env: { HOME: home, PATH: `${home}:${process.env.PATH}` }, timeout: 5000 });
+	expect(await readFile(join(home, "args"), "utf8")).toContain("-ww");
+	expect(attempt.stderr.toString()).toContain("does not look like Kemiri");
+	expect(attempt.stderr.toString()).not.toContain("private-argument");
+});
+
+test("start replaces a verified orphan server after its supervisor dies", async () => {
+	const { home, root, config } = await createMinimalInstall("kemiri-orphan-");
+	await writeFile(join(root, ".aiki-managed"), "aiki-installer-v1\n");
+	await writeFile(join(config, "server.env"), "");
+	const dead = Bun.spawn([process.execPath, "-e", "process.exit(0)"]);
+	await dead.exited;
+	await writeFile(join(root, "supervisor.pid"), String(dead.pid));
+	const orphan = await spawnInstalledStart(home, root, await readFile(join(root, "current/entry.ts"), "utf8"), true);
+	const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ local: true }) });
+	const cli = (command: string) => Bun.spawn([process.execPath, join(import.meta.dir, "aiki.ts"), command], {
+		env: { HOME: home, PATH: process.env.PATH, KEMIRI_INSTALL_DIR: root, KEMIRI_PORT: String(http.port) },
+		stdout: "pipe", stderr: "pipe",
+	});
+	let recovered: ReturnType<typeof cli> | undefined;
+	cleanups.push(async () => {
+		await http.stop(true);
+		for (const proc of [orphan, recovered]) {
+			if (proc && proc.exitCode === null && proc.signalCode === null) { proc.kill("SIGTERM"); await proc.exited; }
+		}
+		await rm(home, { recursive: true, force: true });
+	});
+	await until(() => existsSync(join(root, "data/auth.sock")));
+	const status = cli("status");
+	const statusText = await new Response(status.stdout).text();
+	await status.exited;
+	recovered = cli("start");
+	await until(async () => {
+		if (recovered?.exitCode !== null) return true;
+		const serverPid = Number(await readFile(join(root, "server.pid"), "utf8").catch(() => ""));
+		return serverPid > 0 && serverPid !== orphan.pid;
+	});
+	expect(recovered.exitCode).toBe(null);
+	expect(await orphan.exited).toBe(0);
+	expect(statusText).toMatch(/supervisor.*not running/i);
+	expect(status.exitCode).toBe(1);
+}, 15_000);
+
+test("a server recovering after three missed probes is not restarted", async () => {
+	const { home, root, installation } = await createMinimalInstall("kemiri-swapping-");
+	await writeFile(join(root, "current/entry.ts"), `
+		import { appendFileSync, rmSync, writeFileSync } from "node:fs";
+		const root = process.env.KEMIRI_INSTALL_DIR!;
+		appendFileSync(root + "/starts", "x");
+		let probes = 0;
+		const server = Bun.serve({ unix: root + "/data/auth.sock", fetch() {
+			writeFileSync(root + "/probes", String(++probes));
+			return Response.json({ answer: { type: probes === 1 || probes > 4 ? "server.status" : "error" } });
+		} });
+		process.on("SIGTERM", () => { server.stop(true); rmSync(root + "/data/auth.sock", { force: true }); process.exit(0); });
+	`);
+	const supervisor = await spawnInstalledStart(home, root, `
+		import { superviseInstallation } from ${JSON.stringify(join(import.meta.dir, "installed-supervisor.ts"))};
+		await superviseInstallation(${JSON.stringify(installation)}, {}, { pollIntervalMs: 10, healthIntervalMs: 50, initialBackoffMs: 20 });
+	`);
+	cleanups.push(async () => {
+		supervisor.kill("SIGTERM"); await supervisor.exited;
+		await rm(home, { recursive: true, force: true });
+	});
+	await until(async () => existsSync(join(root, "probes")) &&
+		(Number(await readFile(join(root, "probes"), "utf8")) >= 5 || (await readFile(join(root, "starts"), "utf8")).length > 1));
+	expect(await readFile(join(root, "starts"), "utf8")).toBe("x");
+}, 15_000);
+
 test("supervisor takeover never kills an unrelated Bun process whose PID is in supervisor.pid", async () => {
 	const { home, root, installation } = await createMinimalInstall("aiki-supervisor-foreign-bun-");
-	const unrelated = Bun.spawn([process.execPath, "-e", "await new Promise(() => {});"], {
+	const unrelated = Bun.spawn([process.execPath, "-e", "/* synthetic-private-argument */ await new Promise(() => {});"], {
 		env: { HOME: home, PATH: process.env.PATH },
 		stdin: "ignore",
 		stdout: "ignore",
@@ -591,19 +723,15 @@ test("supervisor takeover never kills an unrelated Bun process whose PID is in s
 	const [code, stderr] = await Promise.all([attempt.exited, new Response(attempt.stderr).text()]);
 	expect(code).not.toBe(0);
 	expect(stderr).toContain("does not look like Kemiri");
+	expect(stderr).not.toContain("synthetic-private-argument");
 	expect(unrelated.exitCode).toBe(null);
 	expect(unrelated.signalCode).toBe(null);
 }, 15_000);
 
 test("supervisor takeover never kills an unrelated Bun process whose PID is in server.pid", async () => {
 	const { home, root, installation } = await createMinimalInstall("aiki-supervisor-foreign-server-");
-	const wedged = Bun.spawn([process.execPath, "-e", `/* kemiri wedged supervisor ${root} */ await new Promise(() => {});`], {
-		env: { HOME: home, PATH: process.env.PATH },
-		stdin: "ignore",
-		stdout: "ignore",
-		stderr: "ignore",
-	});
-	const unrelated = Bun.spawn([process.execPath, "-e", "await new Promise(() => {});"], {
+	const wedged = await spawnInstalledStart(home, root, "await new Promise(() => {});");
+	const unrelated = Bun.spawn([process.execPath, "-e", "/* synthetic-private-argument */ await new Promise(() => {});"], {
 		env: { HOME: home, PATH: process.env.PATH },
 		stdin: "ignore",
 		stdout: "ignore",
@@ -639,21 +767,14 @@ test("supervisor takeover never kills an unrelated Bun process whose PID is in s
 	const [code, stderr] = await Promise.all([attempt.exited, new Response(attempt.stderr).text()]);
 	expect(code).not.toBe(0);
 	expect(stderr).toMatch(/server\.pid|Another server is running/);
+	expect(stderr).not.toContain("synthetic-private-argument");
 	expect(unrelated.exitCode).toBe(null);
 	expect(unrelated.signalCode).toBe(null);
 }, 15_000);
 
 test("default supervisor grace window does not kill a healthy slow-starting supervisor", async () => {
 	const { home, root, data, installation } = await createMinimalInstall("aiki-supervisor-slow-start-", 3_600);
-	const first = Bun.spawn([
-		process.execPath, "-e",
-		`import { superviseInstallation } from ${JSON.stringify(join(import.meta.dir, "installed-supervisor.ts"))}; await superviseInstallation(${JSON.stringify(installation)}, {}, { pollIntervalMs: 50 });`,
-	], {
-		env: { HOME: home, PATH: process.env.PATH },
-		stdin: "ignore",
-		stdout: "pipe",
-		stderr: "pipe",
-	});
+	const first = await spawnInstalledStart(home, root, `import { superviseInstallation } from ${JSON.stringify(join(import.meta.dir, "installed-supervisor.ts"))}; await superviseInstallation(${JSON.stringify(installation)}, {}, { pollIntervalMs: 50 });`);
 	cleanups.push(async () => {
 		if (first.exitCode === null && first.signalCode === null) {
 			first.kill("SIGTERM");
@@ -727,15 +848,7 @@ server = Bun.serve({
 	await writeFile(join(root, ".aiki-install.json"), JSON.stringify(installation));
 	await writeFile(join(root, "hold-candidate"), "1");
 
-	const first = Bun.spawn([
-		process.execPath, "-e",
-		`import { superviseInstallation } from ${JSON.stringify(join(import.meta.dir, "installed-supervisor.ts"))}; await superviseInstallation(${JSON.stringify(installation)}, {}, { pollIntervalMs: 50, healthCheckTimeoutMs: 10_000 });`,
-	], {
-		env: { HOME: home, PATH: process.env.PATH },
-		stdin: "ignore",
-		stdout: "pipe",
-		stderr: "pipe",
-	});
+	const first = await spawnInstalledStart(home, root, `import { superviseInstallation } from ${JSON.stringify(join(import.meta.dir, "installed-supervisor.ts"))}; await superviseInstallation(${JSON.stringify(installation)}, {}, { pollIntervalMs: 50, healthCheckTimeoutMs: 10_000 });`);
 	cleanups.push(async () => {
 		if (first.exitCode === null && first.signalCode === null) {
 			first.kill("SIGTERM");
@@ -811,12 +924,7 @@ process.on("SIGTERM", () => {
 /* kemiri wedged supervisor ${root} */
 await new Promise(() => {});
 `;
-	const wedged = Bun.spawn([process.execPath, "-e", directRespawnScript], {
-		env: { HOME: home, PATH: process.env.PATH },
-		stdin: "ignore",
-		stdout: "ignore",
-		stderr: "ignore",
-	});
+	const wedged = await spawnInstalledStart(home, root, directRespawnScript);
 	cleanups.push(async () => {
 		if (wedged.exitCode === null && wedged.signalCode === null) {
 			try { wedged.kill("SIGKILL"); } catch {}
@@ -890,8 +998,26 @@ test("looksLikeKemiriProcess matches only this installation's Kemiri processes a
 	expect(looksLikeKemiriProcess({ argv: ["/tmp/synthetic-install/current/kemiri", "start"] }, installation)).toBe(true);
 	expect(looksLikeKemiriProcess({ argv: ["/tmp/synthetic-install/runtime/bun-1.4.4/bin/bun", "/tmp/synthetic-install/current/scripts/aiki.ts", "start"] }, installation)).toBe(true);
 	expect(looksLikeKemiriProcess({ argv: ["/bin/sh", "/tmp/synthetic-home/.local/bin/kemiri", "start"] }, installation)).toBe(true);
-	expect(looksLikeKemiriProcess({ argv: [process.execPath, "/tmp/synthetic-install/current/entry.ts"] }, installation)).toBe(true);
-	expect(looksLikeKemiriProcess({ argv: ["bun", "scripts/aiki.ts", "start"], env: { KEMIRI_INSTALL_DIR: "/tmp/synthetic-install" } }, installation)).toBe(true);
+	expect(looksLikeKemiriProcess({ argv: [process.execPath, "/tmp/synthetic-install/current/scripts/aiki.ts", "start"] }, installation)).toBe(true);
+	expect(looksLikeKemiriProcess("/tmp/synthetic-install/releases/v0.1.0/kemiri start", installation)).toBe(true);
+	expect(looksLikeKemiriProcess("/tmp/with spaces/current/kemiri start", { ...installation, root: "/tmp/with spaces" })).toBe(true);
+
+	for (const argv of [
+		[installation.root + "/tools/bin/zellij", "start"],
+		[installation.root + "/current/kemiri", "auth", "status"],
+		["bun", "-e", `/* ${installation.root} */ await Bun.sleep(200)`],
+		["bun", "other.ts", installation.root + "/current/scripts/aiki.ts", "start"],
+		["sh", "-c", `${installation.launcher} start`],
+		["bun", "scripts/aiki.ts", "start"],
+	]) {
+		expect(looksLikeKemiriProcess({ argv, env: { KEMIRI_INSTALL_DIR: installation.root } }, installation)).toBe(false);
+		expect(looksLikeKemiriProcess(argv.join(" "), installation)).toBe(false);
+	}
+
+	const server = { argv: [installation.root + "/current/kemiri", "start"], env: { KEMIRI_INSTALL_DIR: installation.root, KEMIRI_UPDATE_CHILD: "1" } };
+	expect(looksLikeKemiriProcess(server, installation, "server")).toBe(true);
+	expect(looksLikeKemiriProcess(server, installation, "supervisor")).toBe(false);
+	expect(looksLikeKemiriProcess({ ...server, env: { KEMIRI_INSTALL_DIR: installation.root } }, installation, "server")).toBe(false);
 
 	// Negative cases: unrelated Bun processes, sibling prefixes, other installations, or non-runtime tools.
 	expect(looksLikeKemiriProcess({ argv: ["bun", "run", "dev"] }, installation)).toBe(false);

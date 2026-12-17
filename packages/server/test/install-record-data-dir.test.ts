@@ -134,6 +134,33 @@ test("binary entry started by hand without KEMIRI_DATA_DIR uses the install reco
 	expect(existsSync(join(home, ".local", "share", "kemiri"))).toBe(false);
 });
 
+test("direct auth, pair and tailscale commands use the custom binary's owner socket", async () => {
+	const home = await makeHome();
+	const root = join(home, "custom");
+	const data = join(root, "state");
+	const config = join(root, "settings");
+	await mkdir(data, { recursive: true });
+	await writeFile(join(root, ".aiki-install.json"), JSON.stringify({ root, data, config }));
+	const received: string[][] = [];
+	const socket = Bun.serve({ unix: join(data, "auth.sock"), async fetch(request) {
+		received.push((await request.json() as { args: string[] }).args);
+		return Response.json({ url: "https://example.test/pair", code: "fixture", mapping: "absent" });
+	} });
+	try {
+		const entry = resolve(import.meta.dir, "../src/binary-main.ts");
+		const execPath = join(root, "releases/v0.1.0/kemiri");
+		for (const args of [["auth", "status"], ["pair"], ["tailscale", "disable"], ["pair", "--tailscale"]]) {
+			const child = Bun.spawn([process.execPath, "-e", `
+				import { runBinaryEntry } from ${JSON.stringify(entry)};
+				await runBinaryEntry(${JSON.stringify(args)}, { execPath: ${JSON.stringify(execPath)} });
+			`], { env: { HOME: home, PATH: process.env.PATH }, stdout: "ignore", stderr: "pipe" });
+			const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+			expect(code, stderr).toBe(0);
+		}
+		expect(received).toEqual([["status"], ["pair", "--local"], ["tailscale", "disable"], ["pair", "--tailscale"]]);
+	} finally { await socket.stop(true); }
+});
+
 test("child agent processes do not auto-discover the host install record", async () => {
 	const home = await makeHome();
 	const installRoot = join(home, ".local", "share", "aiki");
