@@ -9,7 +9,7 @@ import { readerTimeInstructions } from "./local-time.ts";
  * `conversation.context` serves; see `readConversationContext`.
  */
 import type { ProjectSkillStore } from "./skills.ts";
-import type { SkillMode, SkillRole, ProjectSkill } from "@kemiri/protocol";
+import type { ContextActivity, SkillMode, SkillRole, ProjectSkill } from "@kemiri/protocol";
 import { builtinSkillAvailable, builtinSkillsDirectory } from "./builtin-skills.ts";
 import { serverSettings } from "./server-settings.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -827,6 +827,8 @@ export type ConversationContextSources = {
 	/** Reads `usage`: how full the context is and where its model's compaction thresholds sit. Omit in tests that don't
 	 * care; the server always passes it, so a client always gets the field. */
 	usage?: ContextUsageReader;
+	/** Reads the request log's part of `stats`: requests a day and the context over time. Omit with no request log. */
+	activity?: (conversationId: number) => ContextActivity | undefined;
 };
 
 /** A path as a tool call means it, from a conversation's cwd (the read tool expands `~` the same way). */
@@ -982,6 +984,8 @@ export async function readConversationContext(sources: ConversationContextSource
 						| undefined,
 					newestEntryId: view.entries.at(-1)?.id,
 				});
+	const counted = sources.usage?.stats(Number(sources.conversation.id));
+	const activity = sources.activity?.(Number(sources.conversation.id));
 	return {
 		projectId: sources.project.id,
 		workerId: sources.workerId,
@@ -998,5 +1002,6 @@ export async function readConversationContext(sources: ConversationContextSource
 			read: read.has(skill.path) || readRealPaths.has(realPath(skill.path)),
 		})),
 		...(usage === undefined ? {} : { usage }),
+		...(counted === undefined ? {} : { stats: { ...counted, ...(activity === undefined ? {} : { activity }) } }),
 	};
 }

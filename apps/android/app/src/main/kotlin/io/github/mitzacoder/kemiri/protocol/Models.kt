@@ -6802,6 +6802,52 @@ data class ContextUsage(
 )
 
 @Serializable
+data class ContextStats(
+    val `startedAt`: String?,
+    val `requests`: Long,
+    val `toolCalls`: Long,
+    val `topTools`: List<ContextStatsTopToolsItem>,
+    val `workersStarted`: Long,
+    val `messagesSinceSummary`: Long,
+    val `toolCallsSinceSummary`: Long,
+    val `summaryTimes`: List<String>,
+    val `savedByCache`: Double?,
+    val `activity`: ContextActivity? = null
+)
+
+@Serializable
+data class ContextStatsTopToolsItem(
+    val `name`: String,
+    val `count`: Long
+)
+
+@Serializable
+data class ContextActivity(
+    val `days`: List<ContextActivityDaysItem>,
+    val `busiest`: ContextActivityBusiest?,
+    val `longestQuietMs`: Long?,
+    val `contextOverTime`: List<ContextActivityContextOverTimeItem>
+)
+
+@Serializable
+data class ContextActivityDaysItem(
+    val `day`: String,
+    val `requests`: Long
+)
+
+@Serializable
+data class ContextActivityBusiest(
+    val `day`: String,
+    val `requests`: Long
+)
+
+@Serializable
+data class ContextActivityContextOverTimeItem(
+    val `at`: Long,
+    val `tokens`: Long
+)
+
+@Serializable
 data class CacheMissTotals(
     val `misses`: Long,
     val `missedTokens`: Long,
@@ -6894,7 +6940,8 @@ data class ConversationContext(
     val `contextFiles`: List<ContextFile>,
     val `skills`: List<SkillInfo>,
     val `skillsHeldBack`: Long? = null,
-    val `usage`: ContextUsage? = null
+    val `usage`: ContextUsage? = null,
+    val `stats`: ContextStats? = null
 )
 
 @Serializable

@@ -17,7 +17,7 @@ import { requestBilling } from "../src/request-billing.ts";
 import { createHarnessModels } from "../src/models.ts";
 import { diffFingerprints, fingerprintRequest } from "../src/prompt-fingerprint.ts";
 import { RequestLog, requestTail, wakeOf } from "../src/request-log.ts";
-import { REQUEST_LOG_FILE, RequestLogStore, type RequestRow } from "../src/request-log-store.ts";
+import { REQUEST_LOG_FILE, RequestLogStore, thinPoints, type RequestRow } from "../src/request-log-store.ts";
 import { createSetup, errorOf, TestClient, type TestSetup } from "./support.ts";
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -493,6 +493,42 @@ describe("cache stats", () => {
 		} finally {
 			store.close();
 		}
+	});
+
+	it("reads a conversation's days, busiest day, longest quiet stretch and context over time in one pass", () => {
+		const store = RequestLogStore.open(":memory:");
+		try {
+			const day = 24 * 60 * 60 * 1000;
+			const now = new Date(2026, 11, 17, 12, 0, 0).getTime();
+			const mine = { conversationId: 1, projectId: "p" };
+			store.insert(row({ ...mine, at: now - 40 * day, promptTokens: 1 }));
+			store.insert(row({ ...mine, at: now - 3 * day, promptTokens: 100 }));
+			store.insert(row({ ...mine, at: now - 3 * day + 1000, promptTokens: 300 }));
+			store.insert(row({ ...mine, at: now - 3 * day + 2000, promptTokens: 50 }));
+			store.insert(row({ ...mine, at: now - 1000, promptTokens: 80 }));
+			store.insert(row({ ...mine, at: now - 500, source: "keepWarm", promptTokens: 999 }));
+			store.insert(row({ ...mine, at: now - 400, purpose: "report_audit", promptTokens: 999 }));
+			store.insert(row({ conversationId: 2, projectId: "p", at: now - 300, promptTokens: 999 }));
+			const activity = store.conversationActivity("p", 1, now);
+			expect(activity.days).toHaveLength(30);
+			expect(activity.days.at(-1)).toEqual({ day: "2026-12-17", requests: 1 });
+			expect(activity.days.find((entry) => entry.requests === 3)?.requests).toBe(3);
+			expect(activity.days.reduce((sum, entry) => sum + entry.requests, 0)).toBe(4);
+			expect(activity.busiest?.requests).toBe(3);
+			// The 40-day-old request to the one three days ago is the longest gap.
+			expect(activity.longestQuietMs).toBe(37 * day);
+			expect(activity.contextOverTime.map((point) => point.tokens)).toEqual([100, 300, 50, 80]);
+			expect(store.conversationActivity("p", 9, now)).toMatchObject({ busiest: null, longestQuietMs: null, contextOverTime: [] });
+		} finally { store.close(); }
+	});
+
+	it("thins a long climb to at most the limit, keeping each slice's peak so the drops still show", () => {
+		const points = Array.from({ length: 1000 }, (_, index) => ({ at: index, tokens: (index % 100) * 10 }));
+		const thinned = thinPoints(points, 0, 1000, 120);
+		expect(thinned.length).toBeLessThanOrEqual(120);
+		expect(Math.max(...thinned.map((point) => point.tokens))).toBe(990);
+		expect(Math.min(...thinned.map((point) => point.tokens))).toBeLessThan(500);
+		expect(thinPoints(points.slice(0, 5), 0, 1000, 120)).toHaveLength(5);
 	});
 
 	it("prices a one-hour cache with pi-ai's rates: idle misses within the hour saved, every write dearer", () => {

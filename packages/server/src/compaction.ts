@@ -47,6 +47,7 @@ import {
 	THREAD_MESSAGE_PREFIX,
 	WORKER_REPORT_PREFIX,
 	type CacheMissTotals,
+	type ContextStats,
 	type ContextUsage,
 	type CoordinatorCompaction,
 	type ModelRef,
@@ -483,7 +484,77 @@ type CompactionCount = {
 	cacheMisses: CacheMissTotals;
 	/** Where the cache miss count stands: the previous request, so the next page goes on from it. */
 	cacheTracker: CacheMissTracker;
+	stats: StatsCounters;
 };
+
+/** What the same scan of entries also counts for `ConversationContext.stats`. */
+type StatsCounters = {
+	startedAt: string | null;
+	requests: number;
+	toolCalls: number;
+	workersStarted: number;
+	tools: Map<string, number>;
+	messagesSinceSummary: number;
+	toolCallsSinceSummary: number;
+	summaryTimes: string[];
+	/** Dollars, or null while no request had a known price. */
+	savedByCache: number | null;
+};
+
+function emptyStats(): StatsCounters {
+	return {
+		startedAt: null,
+		requests: 0,
+		toolCalls: 0,
+		workersStarted: 0,
+		tools: new Map(),
+		messagesSinceSummary: 0,
+		toolCallsSinceSummary: 0,
+		summaryTimes: [],
+		savedByCache: null,
+	};
+}
+
+/** Count one entry: its messages, its tool calls, what the cache saved, and where a summary starts the count over. */
+function countEntry(
+	stats: StatsCounters,
+	entry: EntryRecord,
+	price: (provider: string, modelId: string) => { input: number; cacheRead: number } | undefined,
+): void {
+	stats.startedAt ??= entryTime(entry);
+	if (entry.kind === COMPACTION_ENTRY) {
+		stats.messagesSinceSummary = 0;
+		stats.toolCallsSinceSummary = 0;
+		const at = entryTime(entry);
+		if (at !== null) stats.summaryTimes.push(at);
+		return;
+	}
+	if (entry.kind === "pi.user") {
+		stats.messagesSinceSummary += 1;
+		return;
+	}
+	if (entry.kind !== "pi.assistant") return;
+	const message = entry.model?.[0] as
+		| { role?: unknown; provider?: unknown; model?: unknown; content?: unknown; usage?: { cacheRead?: unknown } }
+		| undefined;
+	if (message?.role !== "assistant") return;
+	stats.messagesSinceSummary += 1;
+	stats.requests += 1;
+	if (Array.isArray(message.content)) {
+		for (const block of message.content as { type?: unknown; name?: unknown }[]) {
+			if (block.type !== "toolCall" || typeof block.name !== "string") continue;
+			stats.toolCalls += 1;
+			stats.toolCallsSinceSummary += 1;
+			stats.tools.set(block.name, (stats.tools.get(block.name) ?? 0) + 1);
+			if (block.name === "worker_spawn") stats.workersStarted += 1;
+		}
+	}
+	const cacheRead = message.usage?.cacheRead;
+	const rates = typeof message.provider === "string" && typeof message.model === "string" ? price(message.provider, message.model) : undefined;
+	if (typeof cacheRead === "number" && cacheRead > 0 && rates !== undefined) {
+		stats.savedByCache = (stats.savedByCache ?? 0) + (cacheRead * Math.max(0, rates.input - rates.cacheRead)) / 1_000_000;
+	}
+}
 
 /** The timestamp an entry's first message carries; a `pi.compaction`'s summary was stamped with the Harness clock. */
 function entryTime(entry: EntryRecord): string | null {
@@ -537,6 +608,29 @@ export class ContextUsageReader {
 		};
 	}
 
+	/**
+	 * What the scan counted besides summaries and misses, for the context this reader just `read`; undefined before the
+	 * first read of the conversation.
+	 */
+	stats(conversationId: number): Omit<ContextStats, "activity"> | undefined {
+		const counters = this.#counts.get(conversationId)?.stats;
+		if (counters === undefined) return undefined;
+		return {
+			startedAt: counters.startedAt,
+			requests: counters.requests,
+			toolCalls: counters.toolCalls,
+			topTools: [...counters.tools]
+				.sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+				.slice(0, 5)
+				.map(([name, count]) => ({ name, count })),
+			workersStarted: counters.workersStarted,
+			messagesSinceSummary: counters.messagesSinceSummary,
+			toolCallsSinceSummary: counters.toolCallsSinceSummary,
+			summaryTimes: [...counters.summaryTimes],
+			savedByCache: counters.savedByCache,
+		};
+	}
+
 	/** The conversation's summary count, reading only entries appended since the last look. */
 	async #count(conversation: Conversation, newestEntryId: number | undefined, context: Context): Promise<CompactionCount> {
 		const cached = this.#counts.get(conversation.id);
@@ -554,6 +648,7 @@ export class ContextUsageReader {
 				unexplainedCost: 0,
 				lastUnexplainedAt: null,
 			},
+			stats: emptyStats(),
 			cacheTracker: new CacheMissTracker({
 				cacheReadPerToken: (provider, modelId) => {
 					const perMillion = this.#models.getModel(provider, modelId)?.cost.cacheRead;
@@ -574,6 +669,11 @@ export class ContextUsageReader {
 			for (const entry of page.items) {
 				scanned += 1;
 				if (entry.id > count.newestEntryId) count.newestEntryId = entry.id;
+				countEntry(count.stats, entry, (provider, modelId) => {
+					const cost = this.#models.getModel(provider, modelId)?.cost;
+					// A model with no input price (a free or unpriced one) has nothing to save against.
+					return cost === undefined || cost.input <= 0 ? undefined : { input: cost.input, cacheRead: cost.cacheRead };
+				});
 				for (const miss of count.cacheTracker.observeEntry(entry)) {
 					const totals = count.cacheMisses;
 					totals.misses += 1;

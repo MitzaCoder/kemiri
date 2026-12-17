@@ -1,5 +1,5 @@
 import type { OverviewUsage } from "./coordinator-overview.ts";
-import type { CacheWarmStretch } from "@kemiri/protocol";
+import type { CacheWarmStretch, ContextActivity } from "@kemiri/protocol";
 /**
  * The request log's database: one row per model request of every project on this backend, kept `REQUEST_LOG_KEEP_DAYS`
  * days, plus each conversation's last prompt fingerprint and which projects were read back from their transcripts.
@@ -733,6 +733,42 @@ export class RequestLogStore {
 		return { rows, approximate };
 	}
 
+	/**
+	 * One read of the log for a conversation's Info tab: requests a day over the last 30 days, the busiest day and the
+	 * longest quiet stretch of what is retained, and the prompt size of the last 7 days' requests as at most 120 points.
+	 * Only the conversation's own requests count: no keep-warm pings and no internal rounds.
+	 */
+	conversationActivity(projectId: string, conversationId: number, now: number): ContextActivity {
+		const own = "project_id = ? AND conversation_id = ? AND source != 'keepWarm' AND purpose IS NULL";
+		const days = this.#db.query<{ day: string; requests: number }, [string, number]>(`
+			SELECT date(at / 1000.0, 'unixepoch', 'localtime') AS day, count(*) AS requests FROM requests
+			WHERE ${own} GROUP BY day
+		`).all(projectId, conversationId);
+		const byDay = new Map(days.map(row => [row.day, row.requests]));
+		const recent: { day: string; requests: number }[] = [];
+		for (let back = 29; back >= 0; back -= 1) {
+			const date = new Date(now);
+			date.setDate(date.getDate() - back);
+			const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+			recent.push({ day: key, requests: byDay.get(key) ?? 0 });
+		}
+		let busiest: ContextActivity["busiest"] = null;
+		for (const row of days) if (busiest === null || row.requests > busiest.requests) busiest = { day: row.day, requests: row.requests };
+		const quiet = this.#db.query<{ gap: number | null }, [string, number]>(`
+			SELECT max(at - previous) AS gap FROM (SELECT at, lag(at) OVER (ORDER BY at) AS previous FROM requests WHERE ${own})
+		`).get(projectId, conversationId);
+		const from = now - 7 * 24 * 60 * 60 * 1000;
+		const points = this.#db.query<{ at: number; tokens: number }, [string, number, number]>(`
+			SELECT at, prompt_tokens AS tokens FROM requests WHERE ${own} AND at >= ? ORDER BY at
+		`).all(projectId, conversationId, from);
+		return {
+			days: recent,
+			busiest,
+			longestQuietMs: quiet?.gap === null || quiet?.gap === undefined ? null : Math.round(quiet.gap),
+			contextOverTime: thinPoints(points, from, now, 120),
+		};
+	}
+
 	/** Retained model requests for one worker conversation, even if its task changed or its name was reused. */
 	workerRequestTotals(projectId: string, conversationId: number): { requests: number; cost: number; unpriced: number } {
 		return this.#db.query<{ requests: number; cost: number; unpriced: number }, [string, number]>(`
@@ -958,4 +994,17 @@ export class RequestLogStore {
 		this.#closed = true;
 		this.#db.close();
 	}
+}
+
+/** At most `limit` points: the largest prompt of each equal slice of time, so a climb and the drop after it both show. */
+export function thinPoints(points: readonly { at: number; tokens: number }[], from: number, to: number, limit: number): { at: number; tokens: number }[] {
+	if (points.length <= limit) return points.map(point => ({ at: point.at, tokens: point.tokens }));
+	const width = (to - from) / limit;
+	const slices = new Map<number, { at: number; tokens: number }>();
+	for (const point of points) {
+		const slice = Math.min(limit - 1, Math.max(0, Math.floor((point.at - from) / width)));
+		const held = slices.get(slice);
+		if (held === undefined || point.tokens > held.tokens) slices.set(slice, { at: point.at, tokens: point.tokens });
+	}
+	return [...slices.entries()].sort((left, right) => left[0] - right[0]).map(([, point]) => point);
 }

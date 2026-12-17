@@ -65,6 +65,7 @@ import kotlinx.coroutines.launch
     val project = projects.firstOrNull { it.id == route.projectId }
     val job = if (route.workerId == null && coordinator == null && route.threadId != null) threads.firstOrNull { it.id == route.threadId } else null
     val now = rememberAppTime(60_000)
+    val panelTabs = io.github.mitzacoder.kemiri.navigation.rememberPanelTabs(context.backend.client)
     val identity = glanceIdentity(route, coordinator, job, worker, project, models)
     val androidContext = LocalContext.current
     fun copy(label: String, text: String) {
@@ -95,14 +96,15 @@ import kotlinx.coroutines.launch
     PanelBody(data) { info ->
         val spend = spendTotals(watchState.view?.docs?.get("pi.usage"))
         val usage = info.usage
-        val facts = funFacts(spend, usage)
+        val stats = info.stats
+        val facts = funFacts(spend, usage, activityFacts(stats?.activity))
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(26.dp)) {
             GlanceHeader(
                 identity.name, identity.color, identity.kind, identity.area, identity.model, identity.thinking,
                 listOf("Project" to info.projectPath, "Working directory" to info.cwd).distinctBy { it.second }.map { (label, path) -> Triple(label, humanPath(path, info.homeDir), path) },
             ) { label, path -> copy(label, path) }
             if (usage != null) GlanceContext(
-                usage, now, canSummarise, formOpen, instructions, sending, compactError,
+                usage, stats, now, canSummarise, formOpen, instructions, sending, compactError,
                 onOpenForm = { formOpen = true }, onCancel = { formOpen = false }, onInstructions = { instructions = it }, onSubmit = ::summarise,
                 onOpenUsage = { context.navigate(Destination.ComputerUsage(context.backend.config.key)) },
                 isCoordinator = route.workerId == null,
@@ -114,9 +116,16 @@ import kotlinx.coroutines.launch
                 GlanceSummariseForm(formOpen, instructions, { instructions = it }, sending, { formOpen = false }, ::summarise)
                 compactError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
-            val numbers = spendNumbers(spend)
-            if (numbers.isNotEmpty() || facts.isNotEmpty()) GlanceNumbers(numbers, worker?.let { startedLabel(it.createdAt, now) }, facts)
-            GlanceGiven(info, usage?.contextWindow, ::copy)
+            val numbers = glanceNumbers(spend, stats, now)
+            val activity = activityView(stats?.activity)
+            val toolList = toolBars(stats)
+            if (numbers.isNotEmpty() || facts.isNotEmpty() || activity != null || toolList.isNotEmpty()) {
+                GlanceNumbers(numbers, worker?.let { startedLabel(it.createdAt, now) } ?: sinceLabel(stats?.startedAt, now), facts, activity, toolList)
+            }
+            GlanceGiven(
+                info, usage?.contextWindow, ::copy,
+                openSkills = if (route.workerId == null && PanelTab.Skills in panelTabs) ({ context.navigate(Destination.Panel(route, PanelTab.Skills)) }) else null,
+            )
         }
     }
 }
@@ -152,7 +161,7 @@ private fun glanceIdentity(
 
 /** The Context block: a large percent, the bar with its marks named, what is left, "Summarise now", and the status rows. */
 @Composable private fun GlanceContext(
-    usage: ContextUsage, now: Long, canSummarise: Boolean, formOpen: Boolean, instructions: String, sending: Boolean, compactError: String?,
+    usage: ContextUsage, stats: ContextStats?, now: Long, canSummarise: Boolean, formOpen: Boolean, instructions: String, sending: Boolean, compactError: String?,
     onOpenForm: () -> Unit, onCancel: () -> Unit, onInstructions: (String) -> Unit, onSubmit: () -> Unit, onOpenUsage: () -> Unit,
     isCoordinator: Boolean = true,
 ) {
@@ -176,6 +185,7 @@ private fun glanceIdentity(
                 Text(buildAnnotatedString { withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colors.fg)) { append(view.tokens) }; append(" of ${view.window} tokens") },
                     Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.bodyMedium, color = colors.fgMuted)
             }
+            sawView(stats?.activity?.contextOverTime, usage)?.let { GlanceSaw(it) }
             Spacer(Modifier.height(10.dp))
             GlanceMeter(view)
             GlanceMarkLabels(view.marks)
@@ -187,7 +197,7 @@ private fun glanceIdentity(
         GlanceSummariseForm(formOpen, instructions, onInstructions, busy, onCancel, onSubmit)
         compactError?.let { Text(it, Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         Column(Modifier.padding(top = 14.dp)) {
-            val summaries = summariesRow(usage, now)
+            val summaries = summariesRow(usage, now, stats)
             GlanceRow(Lucide.Layers, summaries.label, summaries.value, "summaries", summaries.tone, labelWidth = 92.dp) {
                 Text(summaries.more, style = MaterialTheme.typography.bodySmall, color = colors.fgMuted)
             }
@@ -205,7 +215,7 @@ private fun glanceIdentity(
 }
 
 /** "What the model is given": a thin bar of the prompt's make-up and four rows that open in place. */
-@Composable private fun GlanceGiven(info: ConversationContext, window: Long?, copy: (String, String) -> Unit) {
+@Composable private fun GlanceGiven(info: ConversationContext, window: Long?, copy: (String, String) -> Unit, openSkills: (() -> Unit)? = null) {
     val colors = Jarvis.colors
     val makeup = promptMakeup(info, window)
     var skillFilter by rememberSaveable { mutableStateOf("") }
@@ -238,6 +248,12 @@ private fun glanceIdentity(
             }
             val groups = skillGroups(info.skills)
             GlanceRow(StatusGlyphs.BookOpen, "Skills", skillsMeta(info.skills.size, groups.read.size, info.skillsHeldBack ?: 0), "skills", plain = true) {
+                openSkills?.let { open ->
+                    Row(Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClickLabel = "Open Skills") { open() }.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("Open Skills", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                        LucideGlyph(Lucide.ExternalLink, size = 14.dp, tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
                 io.github.mitzacoder.kemiri.features.settings.skillsHeldBackLabel(info.skillsHeldBack)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.fgMuted) }
                 if (info.skills.isEmpty()) Text("No skills are offered to this conversation.", style = MaterialTheme.typography.bodySmall, color = colors.fgMuted)
                 else {

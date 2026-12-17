@@ -101,7 +101,7 @@
 	import { taskOptions } from '#lib/task-chat.js';
 	import { boardTaskLinks, provideTaskLinks } from '#lib/task-links.svelte.js';
 	import { type ProjectRefStatus, provideRefLinks } from '#lib/ref-links.svelte.js';
-	import { projectHref, threadHref, workerHref } from '#lib/backends.js';
+	import { projectHref, projectSkillsHref, threadHref, workerHref } from '#lib/backends.js';
 	import type { GlanceIdentity } from '#lib/glance.js';
 	import { backendSettingsHref, projectAdvancedHref, projectSettingsHref } from '#lib/settings.js';
 	import { terminalHref } from '#lib/terminal.js';
@@ -1807,6 +1807,7 @@
 					{#snippet infoPanel()}
 						<ContextPanel
 							identity={infoIdentity}
+							skillsHref={!isThread && sidebarTabs.includes('skills') ? projectSkillsHref(backend.id, projectId) : undefined}
 							spendDoc={session?.view?.docs?.['pi.usage']}
 							usageHref={`/usage?computer=${encodeURIComponent(backend.id)}`}
 							context={projectContext?.context}

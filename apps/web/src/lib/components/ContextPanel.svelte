@@ -5,7 +5,7 @@
 	import ContextUsage from '#lib/components/ContextUsage.svelte';
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import { contextPaths } from '#lib/context.js';
-	import { funFacts, spendNumbers, spendTotals, type GlanceIdentity } from '#lib/glance.js';
+	import { activityFacts, activityView, funFacts, glanceNumbers, sinceLabel, spendTotals, toolBars, type GlanceIdentity } from '#lib/glance.js';
 	import { overlayScroll } from '#lib/scrollbars.js';
 	import type { ConversationContext } from '@kemiri/protocol';
 
@@ -28,7 +28,8 @@
 		compacting = false,
 		compactError,
 		oncompact,
-		usageHref
+		usageHref,
+		skillsHref
 	}: {
 		/** Who this is: name, kind, model, and for a coordinator its area. */
 		identity: GlanceIdentity;
@@ -48,13 +49,22 @@
 		oncompact?: (instructions?: string) => void | Promise<void>;
 		/** Where "Open in Usage" goes. */
 		usageHref?: string;
+		/** Where "Open Skills" goes: the Skills tab, when this conversation has one. */
+		skillsHref?: string;
 	} = $props();
 
 	const paths = $derived(context === undefined ? [] : contextPaths(context));
 	const spend = $derived(spendTotals(spendDoc));
-	const numbers = $derived(spendNumbers(spend));
-	const facts = $derived(funFacts({ ...(spend === undefined ? {} : { spend }), ...(context?.usage === undefined ? {} : { usage: context.usage }) }));
 	const now = $derived(Date.now());
+	const stats = $derived(context?.stats);
+	const numbers = $derived(glanceNumbers(spend, stats, now));
+	const facts = $derived(
+		funFacts({
+			...(spend === undefined ? {} : { spend }),
+			...(context?.usage === undefined ? {} : { usage: context.usage }),
+			extra: activityFacts(stats?.activity)
+		})
+	);
 </script>
 
 <div class="relative flex min-h-0 flex-1 flex-col">
@@ -101,6 +111,7 @@
 				{#if context.usage}
 					<ContextUsage
 						usage={context.usage}
+						{stats}
 						{canCompact}
 						{compacting}
 						{compactError}
@@ -109,8 +120,14 @@
 						{usageHref}
 					/>
 				{/if}
-				<ContextNumbers {numbers} {since} {facts} />
-				<ContextGiven {context} window={context.usage?.contextWindow ?? null} />
+				<ContextNumbers
+					{numbers}
+					since={since ?? sinceLabel(stats?.startedAt ?? null, now)}
+					{facts}
+					activity={activityView(stats?.activity)}
+					tools={toolBars(stats)}
+				/>
+				<ContextGiven {context} window={context.usage?.contextWindow ?? null} {skillsHref} />
 			{/if}
 		</div>
 	</div>

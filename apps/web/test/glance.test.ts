@@ -1,10 +1,16 @@
 import { expect, test } from 'bun:test';
-import type { ConversationContext, ContextUsage } from '@kemiri/protocol';
+import type { ContextStats, ConversationContext, ContextUsage } from '@kemiri/protocol';
 import {
+	activityFacts,
+	activityView,
 	bigCount,
 	compactTokens,
 	contextBlockView,
 	funFacts,
+	glanceNumbers,
+	quietLabel,
+	sawView,
+	toolBars,
 	instructionsMeta,
 	promptMakeup,
 	skillsMeta,
@@ -167,4 +173,78 @@ test('a start reads as today at a time, yesterday or a date', () => {
 	expect(startedLabel(new Date(2026, 11, 16, 23, 0).toISOString(), now)).toBe('Started yesterday');
 	expect(startedLabel(new Date(2026, 8, 14, 12, 0).toISOString(), now)).toBe('Started 14 September');
 	expect(startedLabel('not a date', now)).toBeUndefined();
+});
+
+const stats = (overrides: Partial<ContextStats> = {}): ContextStats => ({
+	startedAt: '2026-09-10T10:00:00.000Z',
+	requests: 6240,
+	toolCalls: 9870,
+	topTools: [
+		{ name: 'board', count: 2410 },
+		{ name: 'read', count: 980 }
+	],
+	workersStarted: 318,
+	messagesSinceSummary: 118,
+	toolCallsSinceSummary: 2310,
+	summaryTimes: ['2026-12-01T01:00:00.000Z', '2026-12-01T06:00:00.000Z', '2026-12-01T09:00:00.000Z'],
+	savedByCache: 4860,
+	...overrides
+});
+
+test('the figures come in the design order from the ledger and the stats together', () => {
+	const now = Date.parse('2026-12-16T10:00:00.000Z');
+	const spend = { read: 1_900_000_000, written: 4_100_000, cacheRead: 1_824_000_000, cost: 812 };
+	expect(glanceNumbers(spend, stats(), now).map((number) => `${number.value} ${number.label}`)).toEqual([
+		'97 days old',
+		'6,240 requests',
+		'1.9B tokens read',
+		'4.1M tokens written',
+		'96% read from the cache',
+		'$812 of work at API prices',
+		'$4,860 saved by the cache',
+		'318 workers started',
+		'9,870 tool calls'
+	]);
+	expect(glanceNumbers(undefined, undefined, now)).toEqual([]);
+	expect(glanceNumbers(undefined, stats({ savedByCache: null, workersStarted: 0 }), now).map((n) => n.label)).toEqual([
+		'old',
+		'requests',
+		'tool calls'
+	]);
+});
+
+test('the summaries row tells what happened since and when the latest ones were', () => {
+	const now = Date.parse('2026-12-01T12:00:00.000Z');
+	const row = summariesRow(usage(), now, stats());
+	expect(row.more).toContain('Since the last one: 118 messages and 2,310 tool calls.');
+	expect(row.more).toContain('The latest were 3 h ago, 6 h ago, 11 h ago.');
+	expect(summariesRow(usage({ compactions: 0, lastCompactionAt: null }), now, stats({ summaryTimes: [] })).more).toContain('So far:');
+});
+
+test('requests a day become bars with the busiest marked, and quiet stretches read plainly', () => {
+	const days = Array.from({ length: 30 }, (_, index) => ({ day: `2026-11-${String(index + 1).padStart(2, '0')}`, requests: index === 12 ? 412 : 40 }));
+	const view = activityView({ days, busiest: { day: '2026-11-13', requests: 412 }, longestQuietMs: 19 * 3_600_000, contextOverTime: [] });
+	expect(view?.bars).toHaveLength(30);
+	expect(view?.bars.filter((bar) => bar.peak)).toHaveLength(1);
+	expect(view?.peak).toBe('Busiest: 13 Nov, 412 requests');
+	expect(activityView({ days: days.map((day) => ({ ...day, requests: 0 })), busiest: null, longestQuietMs: null, contextOverTime: [] })).toBeUndefined();
+	expect(activityFacts({ days, busiest: { day: '2026-11-13', requests: 412 }, longestQuietMs: 19 * 3_600_000, contextOverTime: [] })).toEqual([
+		'Its busiest day was 13 Nov, with 412 requests.',
+		'Its longest quiet stretch was 19 hours.'
+	]);
+	expect(quietLabel(3 * 86_400_000)).toBe('3 days');
+	expect(toolBars(stats())).toEqual([
+		{ name: 'board', count: '2,410', share: 100 },
+		{ name: 'read', count: '980', share: (980 / 2410) * 100 }
+	]);
+});
+
+test('the week sawtooth draws the line, its fill and the soft limit', () => {
+	const points = [0, 1, 2, 3, 4].map((index) => ({ at: index * 1000, tokens: [100_000, 400_000, 480_000, 90_000, 200_000][index]! }));
+	const view = sawView(points, usage());
+	expect(view?.line.startsWith('M0.0 ')).toBe(true);
+	expect(view?.area.endsWith('Z')).toBe(true);
+	expect(view?.guide).toBeGreaterThan(0);
+	expect(sawView(points.slice(0, 2), usage())).toBeUndefined();
+	expect(sawView(undefined, usage())).toBeUndefined();
 });

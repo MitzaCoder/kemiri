@@ -4,7 +4,7 @@
  * and the make-up of the system prompt. Pure functions, so the components only draw them. Money is at API prices, as on
  * the Usage page: a catalogue estimate, never a bill.
  */
-import type { CacheMissTotals, ConversationContext, ContextUsage } from "@kemiri/protocol";
+import type { CacheMissTotals, ContextActivity, ContextStats, ConversationContext, ContextUsage } from "@kemiri/protocol";
 import { formatTokenCount } from "./context-usage.ts";
 import { estimateTokens } from "./context.ts";
 import { exactTime, relativeTime } from "./relative-time.ts";
@@ -110,19 +110,29 @@ export type StatusRow = {
 	usageLink?: boolean;
 };
 
-/** "3 h ago" for the last summary, or "None yet". */
-export function summariesRow(usage: ContextUsage, now: number): StatusRow {
+/** "3 h ago" for the last summary, or "None yet"; with `stats`, what has happened since and when the latest ones were. */
+export function summariesRow(usage: ContextUsage, now: number, stats?: ContextStats): StatusRow {
 	const count = usage.compactions;
 	const last = count > 0 && usage.lastCompactionAt !== null ? ` · last ${relativeTime(usage.lastCompactionAt, now)}` : "";
 	const when =
 		usage.backgroundAt === null
 			? "When the context grows large"
 			: `When the context passes ${compactTokens(usage.backgroundAt)} tokens`;
+	const parts = [`${when}, earlier messages are replaced by a summary. The full transcript stays and can still be searched.`];
+	if (stats !== undefined) {
+		const messages = `${stats.messagesSinceSummary.toLocaleString("en-US")} message${stats.messagesSinceSummary === 1 ? "" : "s"}`;
+		const calls = `${stats.toolCallsSinceSummary.toLocaleString("en-US")} tool call${stats.toolCallsSinceSummary === 1 ? "" : "s"}`;
+		parts.push(`${count === 0 ? "So far" : "Since the last one"}: ${messages} and ${calls}.`);
+		if (stats.summaryTimes.length > 1) {
+			const latest = stats.summaryTimes.slice(-3).reverse().map((at) => relativeTime(at, now));
+			parts.push(`The latest were ${latest.join(", ")}.`);
+		}
+	}
 	return {
 		key: "summaries",
 		label: "Summaries",
 		value: count === 0 ? "None yet" : `${count} so far${last}`,
-		more: `${when}, earlier messages are replaced by a summary. The full transcript stays and can still be searched.`,
+		more: parts.join(" "),
 		tone: "neutral",
 	};
 }
@@ -354,4 +364,144 @@ export function startedLabel(at: string, now: number): string | undefined {
 	if (days === 1) return "Started yesterday";
 	const sameYear = started.getFullYear() === today.getFullYear();
 	return `Started ${started.toLocaleDateString("en-GB", sameYear ? { day: "numeric", month: "long" } : { day: "numeric", month: "long", year: "numeric" })}`;
+}
+
+const DAY_MS = 86_400_000;
+
+/** "97 days old", "3 hours old", "12 min old" for a conversation that began at `startedAt`. */
+export function ageNumber(startedAt: string | null, now: number): GlanceNumber | undefined {
+	const ms = startedAt === null ? Number.NaN : Date.parse(startedAt);
+	if (!Number.isFinite(ms)) return undefined;
+	const elapsed = Math.max(0, now - ms);
+	if (elapsed >= DAY_MS) {
+		const days = Math.floor(elapsed / DAY_MS);
+		return { value: `${days.toLocaleString("en-US")} day${days === 1 ? "" : "s"}`, label: "old" };
+	}
+	const hours = Math.floor(elapsed / 3_600_000);
+	if (hours >= 1) return { value: `${hours} hour${hours === 1 ? "" : "s"}`, label: "old" };
+	return { value: `${Math.max(1, Math.round(elapsed / 60_000))} min`, label: "old" };
+}
+
+/** "Since 14 September" for a start that is not today; empty when it is unknown. */
+export function sinceLabel(startedAt: string | null, now: number): string | undefined {
+	if (startedAt === null) return undefined;
+	const label = startedLabel(startedAt, now);
+	return label?.replace(/^Started today at .*/, "Since today").replace(/^Started/, "Since");
+}
+
+/**
+ * The page's figures in the order of the design: age, requests, tokens read and written, the share from the cache,
+ * the value at API prices, what the cache saved, workers started and tool calls. Each comes from whichever source has it.
+ */
+export function glanceNumbers(spend: SpendTotals | undefined, stats: ContextStats | undefined, now: number): GlanceNumber[] {
+	const ledger = new Map(spendNumbers(spend).map((number) => [number.label, number]));
+	const numbers: (GlanceNumber | undefined)[] = [
+		stats === undefined ? undefined : ageNumber(stats.startedAt, now),
+		stats === undefined || stats.requests === 0 ? undefined : { value: stats.requests.toLocaleString("en-US"), label: "requests" },
+		ledger.get("tokens read"),
+		ledger.get("tokens written"),
+		ledger.get("read from the cache"),
+		ledger.get("of work at API prices"),
+		stats?.savedByCache === null || stats?.savedByCache === undefined || stats.savedByCache < 0.01
+			? undefined
+			: { value: usageMoney(stats.savedByCache), label: "saved by the cache" },
+		stats === undefined || stats.workersStarted === 0 ? undefined : { value: stats.workersStarted.toLocaleString("en-US"), label: "workers started" },
+		stats === undefined || stats.toolCalls === 0 ? undefined : { value: stats.toolCalls.toLocaleString("en-US"), label: "tool calls" },
+	];
+	return numbers.filter((number): number is GlanceNumber => number !== undefined);
+}
+
+/** A day as "3 Dec". */
+export function dayLabel(day: string): string {
+	const [year, month, date] = day.split("-").map(Number);
+	if (!year || !month || !date) return day;
+	return new Date(year, month - 1, date).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
+export type ActivityView = {
+	/** Bar heights, 0–100 each; a quiet day is a short stub. */
+	bars: { height: number; title: string; peak: boolean }[];
+	from: string;
+	to: string;
+	/** "Busiest: 3 Dec, 412 requests". */
+	peak: string;
+};
+
+/** Requests a day as bars, with the span under them and the busiest day. Undefined when nothing was requested. */
+export function activityView(activity: ContextActivity | undefined): ActivityView | undefined {
+	if (activity === undefined || activity.days.length === 0) return undefined;
+	const peak = Math.max(...activity.days.map((day) => day.requests));
+	if (peak === 0) return undefined;
+	const peakIndex = activity.days.findIndex((day) => day.requests === peak);
+	const first = activity.days[0]!;
+	return {
+		bars: activity.days.map((day, index) => ({
+			height: Math.max(6, (day.requests / peak) * 100),
+			title: `${dayLabel(day.day)}: ${day.requests.toLocaleString("en-US")} request${day.requests === 1 ? "" : "s"}`,
+			peak: index === peakIndex,
+		})),
+		from: dayLabel(first.day),
+		to: "today",
+		peak: `Busiest: ${dayLabel(activity.days[peakIndex]!.day)}, ${peak.toLocaleString("en-US")} request${peak === 1 ? "" : "s"}`,
+	};
+}
+
+export type ToolBars = { name: string; count: string; share: number }[];
+
+/** The most used tools as bars against the most used one. */
+export function toolBars(stats: ContextStats | undefined): ToolBars {
+	if (stats === undefined || stats.topTools.length === 0) return [];
+	const top = stats.topTools[0]!.count;
+	return stats.topTools.map((tool) => ({ name: tool.name, count: tool.count.toLocaleString("en-US"), share: (tool.count / top) * 100 }));
+}
+
+/** "19 hours", "3 days": a quiet stretch as it reads. */
+export function quietLabel(ms: number): string {
+	const hours = ms / 3_600_000;
+	if (hours < 1) return `${Math.max(1, Math.round(ms / 60_000))} minutes`;
+	if (hours < 48) return `${Math.round(hours)} hours`;
+	return `${Math.round(hours / 24)} days`;
+}
+
+/** Facts only the log can tell: the busiest day and the longest quiet stretch. */
+export function activityFacts(activity: ContextActivity | undefined): string[] {
+	if (activity === undefined) return [];
+	const facts: string[] = [];
+	if (activity.busiest !== null && activity.busiest.requests >= 5) {
+		facts.push(`Its busiest day was ${dayLabel(activity.busiest.day)}, with ${activity.busiest.requests.toLocaleString("en-US")} requests.`);
+	}
+	if (activity.longestQuietMs !== null && activity.longestQuietMs >= 3_600_000) {
+		facts.push(`Its longest quiet stretch was ${quietLabel(activity.longestQuietMs)}.`);
+	}
+	return facts;
+}
+
+export type SawView = {
+	/** SVG path of the line, in a 300 by 52 box. */
+	line: string;
+	/** The same path closed along the bottom, for the soft fill. */
+	area: string;
+	/** Where the soft limit sits, as a y in the same box; absent when unknown. */
+	guide?: number;
+	label: string;
+};
+
+const SAW_WIDTH = 300;
+const SAW_HEIGHT = 52;
+
+/** The sawtooth: the context's size over the last week, climbing and dropping at each summary. */
+export function sawView(points: ContextActivity["contextOverTime"] | undefined, usage: ContextUsage): SawView | undefined {
+	if (points === undefined || points.length < 3 || usage.contextWindow === null) return undefined;
+	const top = Math.max(usage.backgroundAt ?? 0, ...points.map((point) => point.tokens)) * 1.22 || 1;
+	const first = points[0]!.at;
+	const span = Math.max(1, points[points.length - 1]!.at - first);
+	const x = (at: number) => ((at - first) / span) * SAW_WIDTH;
+	const y = (tokens: number) => SAW_HEIGHT - (tokens / top) * SAW_HEIGHT;
+	const line = points.map((point, index) => `${index === 0 ? "M" : "L"}${x(point.at).toFixed(1)} ${y(point.tokens).toFixed(1)}`).join("");
+	return {
+		line,
+		area: `${line}L${SAW_WIDTH} ${SAW_HEIGHT}L0 ${SAW_HEIGHT}Z`,
+		...(usage.backgroundAt === null ? {} : { guide: y(usage.backgroundAt) }),
+		label: span >= 6 * DAY_MS ? "Last 7 days" : "Since it started",
+	};
 }

@@ -112,7 +112,11 @@ await runtime.harness.commit(async tx => {
 	let at = now - minutes(60 * 24 * 6);
 	for (let n = 1; n <= 9; n++) {
 		await tx.appendEntry(id, { kind: 'pi.user', model: [user(at, `Step ${n}: keep going with the storefront.`)] });
-		await tx.appendEntry(id, { kind: 'pi.assistant', model: [reply(at + 1000, 'sonnet-demo', { input: 1200, output: 900, cacheRead: 60_000 * n, cacheWrite: 6000, }, text(`Done with step ${n}.`))] });
+		const calls = [...Array(4)].map((_, i) => ({ type: 'toolCall' as const, id: `call-${n}-${i}`, name: ['board', 'worker_send', 'read', 'bash'][i % (n % 3 === 0 ? 4 : 2)]!, arguments: {} }));
+		await tx.appendEntry(id, { kind: 'pi.assistant', model: [reply(at + 1000, 'sonnet-demo', { input: 1200, output: 900, cacheRead: 60_000 * n, cacheWrite: 6000, }, [...text(`Done with step ${n}.`), ...calls])] });
+		for (const call of calls) {
+			await tx.appendEntry(id, { kind: 'pi.tool-result', model: [{ role: 'toolResult', toolCallId: call.id, toolName: call.name, content: text('ok'), isError: false, timestamp: at + 1500 }] });
+		}
 		await summary(at + 2000, n);
 		at += minutes(60 * 16);
 	}
@@ -194,6 +198,31 @@ await runtime.harness.commit(async tx => {
 		cost: { input: 4.8, output: 3.2, cacheRead: 4.8, cacheWrite: 2.25, total: 9.4 },
 	};
 }, BACKGROUND_CONTEXT);
+
+// The request log: a month of requests a day with one very busy day and a quiet night, and a week of prompt sizes that
+// climb and drop at each summary.
+const log = setup.server.requestLog;
+if (log === undefined) throw new Error('No request log');
+let seed = 11;
+const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+function logRequest(conversationId: number, kind: 'main' | 'worker', at: number, promptTokens: number, model: string): void {
+	log!.store.insert({
+		at: Math.round(at), projectId, conversationId, kind, threadId: 'main', workerId: kind === 'worker' ? worker!.id : null, taskId: kind === 'worker' ? task.id : null, scheduleId: null,
+		provider: 'demo', model, stopReason: 'stop', input: 800, cacheRead: Math.max(0, promptTokens - 800), cacheWrite: 0, cacheWrite1h: 0, output: 600, cost: 0.04,
+		costInput: 0, costCacheRead: 0, costCacheWrite: 0, costOutput: 0, promptTokens, idleMs: null, missTokens: 0, missCost: 0, missReason: null, wake: 'user',
+		retention: 'long', changes: [], source: 'live', durationMs: null,
+	});
+}
+for (let back = 29; back >= 1; back--) {
+	const requests = back === 18 ? 412 : back % 7 === 0 || back % 7 === 6 ? 25 + Math.round(random() * 30) : 90 + Math.round(random() * 140);
+	for (let i = 0; i < requests; i++) logRequest(Number(runtime.conversation.id), 'main', now - back * 86_400_000 + (9 + (i / requests) * 9) * 3_600_000 - 12 * 3_600_000, 60_000, 'sonnet-demo');
+}
+const week = 7 * 86_400_000;
+for (let i = 0; i < 400; i++) {
+	const climb = (i % 80) / 80;
+	logRequest(Number(runtime.conversation.id), 'main', now - week + (i / 400) * week * 0.97, Math.round(50_000 + climb * 440_000 + random() * 8_000), 'sonnet-demo');
+}
+for (let i = 0; i < 40; i++) logRequest(Number(worker.conversationId), 'worker', now - 2 * 3_600_000 + i * 150_000, Math.round(20_000 + (i / 40) * 80_000), 'haiku-demo');
 
 await Bun.write(output, JSON.stringify({ url: setup.server.url, projectId, workerId: worker.id, taskId: task.id, pid: process.pid, root: setup.root }));
 console.log(`Synthetic Info tab fixture ready: ${output}`);

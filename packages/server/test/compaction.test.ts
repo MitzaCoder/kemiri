@@ -370,6 +370,43 @@ describe("context usage", () => {
 		expect(counted?.missedTokens).toBeGreaterThan(1_024);
 	}, 30_000);
 
+	it("counts messages, tool calls, workers, summaries and what the cache saved from the same scan", async () => {
+		const assistant = (at: number, content: unknown[], cacheRead = 0) => ({
+			role: "assistant", provider: "faux", model: "faux-1", timestamp: at, content,
+			usage: { input: 10, output: 5, cacheRead, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		});
+		const call = (name: string) => ({ type: "toolCall", id: name, name, arguments: {} });
+		const user = (at: number) => ({ role: "user", timestamp: at, content: [{ type: "text", text: "Go." }] });
+		const stored = [
+			{ id: 1, kind: "pi.user", model: [user(1_000)] },
+			{ id: 2, kind: "pi.assistant", model: [assistant(2_000, [call("board"), call("board"), call("worker_spawn")], 1_000_000)] },
+			{ id: 3, kind: "pi.compaction", model: [user(3_000)] },
+			{ id: 4, kind: "pi.user", model: [user(4_000)] },
+			{ id: 5, kind: "pi.assistant", model: [assistant(5_000, [call("read"), call("board")])] },
+		];
+		const conversation = {
+			id: 8,
+			entries: async (query: { minEntryId: number }) => ({ items: stored.filter((entry) => entry.id >= query.minEntryId), next: undefined }),
+		} as unknown as Parameters<ContextUsageReader["read"]>[0]["conversation"];
+		const models = (await setup()).models;
+		const reader = new ContextUsageReader({ models, settings: () => undefined });
+		expect(reader.stats(8)).toBeUndefined();
+		await reader.read({ conversation, model: undefined, messages: [], live: undefined, newestEntryId: 5 });
+		const stats = reader.stats(8)!;
+		expect(stats).toMatchObject({
+			startedAt: new Date(1_000).toISOString(),
+			requests: 2,
+			toolCalls: 5,
+			workersStarted: 1,
+			messagesSinceSummary: 2,
+			toolCallsSinceSummary: 2,
+			summaryTimes: [new Date(3_000).toISOString()],
+		});
+		expect(stats.topTools).toEqual([{ name: "board", count: 3 }, { name: "read", count: 1 }, { name: "worker_spawn", count: 1 }]);
+		// The faux model has no price, so the savings stay unknown instead of reading as zero.
+		expect(stats.savedByCache).toBeNull();
+	});
+
 	it("counts misses from the entries appended since the last read, and tells the unexplained ones apart", async () => {
 		const reply = (at: number, cacheRead: number, cacheWrite: number) => ({
 			role: "assistant",

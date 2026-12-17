@@ -139,4 +139,52 @@ class GlancePresentationTest {
         assertEquals("Started 14 September", startedLabel("2026-09-14T12:00:00Z", now, zone))
         assertNull(startedLabel("not a date", now, zone))
     }
+
+    private fun stats(savedByCache: Double? = 4860.0, workers: Long = 318, summaryTimes: List<String> = listOf("2026-12-01T01:00:00.000Z", "2026-12-01T06:00:00.000Z", "2026-12-01T09:00:00.000Z")) = ContextStats(
+        startedAt = "2026-09-10T10:00:00.000Z", requests = 6240, toolCalls = 9870,
+        topTools = listOf(ContextStatsTopToolsItem("board", 2410), ContextStatsTopToolsItem("read", 980)), workersStarted = workers,
+        messagesSinceSummary = 118, toolCallsSinceSummary = 2310, summaryTimes = summaryTimes, savedByCache = savedByCache,
+    )
+
+    @Test fun theFiguresComeInTheDesignOrderFromTheLedgerAndTheStatsTogether() {
+        val now = java.time.Instant.parse("2026-12-16T10:00:00.000Z").toEpochMilli()
+        val spend = SpendTotals(1_900_000_000.0, 4_100_000.0, 1_824_000_000.0, 812.0)
+        assertEquals(
+            listOf("97 days old", "6,240 requests", "1.9B tokens read", "4.1M tokens written", "96% read from the cache", "$812 of work at API prices", "$4,860 saved by the cache", "318 workers started", "9,870 tool calls"),
+            glanceNumbers(spend, stats(), now).map { "${it.value} ${it.label}" },
+        )
+        assertTrue(glanceNumbers(null, null, now).isEmpty())
+        assertEquals(listOf("old", "requests", "tool calls"), glanceNumbers(null, stats(savedByCache = null, workers = 0), now).map { it.label })
+    }
+
+    @Test fun theSummariesRowTellsWhatHappenedSinceAndWhenTheLatestOnesWere() {
+        val now = java.time.Instant.parse("2026-12-01T12:00:00.000Z").toEpochMilli()
+        val more = summariesRow(usage(), now, stats()).more
+        assertTrue(more.contains("Since the last one: 118 messages and 2,310 tool calls."))
+        assertTrue(more.contains("The latest were 3 h ago, 6 h ago, 11 h ago."))
+        assertTrue(summariesRow(usage(compactions = 0, lastCompactionAt = null), now, stats(summaryTimes = emptyList())).more.contains("So far:"))
+    }
+
+    @Test fun requestsADayBecomeBarsWithTheBusiestMarkedAndQuietStretchesReadPlainly() {
+        val days = (1..30).map { ContextActivityDaysItem("2026-11-%02d".format(it), if (it == 13) 412L else 40L) }
+        val activity = ContextActivity(days, ContextActivityBusiest("2026-11-13", 412), 19 * 3_600_000L, emptyList())
+        val view = activityView(activity)!!
+        assertEquals(30, view.bars.size)
+        assertEquals(1, view.bars.count { it.peak })
+        assertEquals("Busiest: 13 Nov, 412 requests", view.peak)
+        assertNull(activityView(activity.copy(days = days.map { it.copy(requests = 0) })))
+        assertEquals(listOf("Its busiest day was 13 Nov, with 412 requests.", "Its longest quiet stretch was 19 hours."), activityFacts(activity))
+        assertEquals("3 days", quietLabel(3 * 86_400_000L))
+        assertEquals(listOf("board" to 1f, "read" to 980f / 2410f), toolBars(stats()).map { it.name to it.share })
+    }
+
+    @Test fun theWeekSawtoothDrawsPointsAndTheSoftLimit() {
+        val points = listOf(100_000L, 400_000L, 480_000L, 90_000L, 200_000L).mapIndexed { i, t -> ContextActivityContextOverTimeItem(i * 1000L, t) }
+        val view = sawView(points, usage())!!
+        assertEquals(5, view.points.size)
+        assertEquals(0f, view.points.first().first, 0f)
+        assertTrue(view.guide!! > 0f)
+        assertNull(sawView(points.take(2), usage()))
+        assertNull(sawView(null, usage()))
+    }
 }

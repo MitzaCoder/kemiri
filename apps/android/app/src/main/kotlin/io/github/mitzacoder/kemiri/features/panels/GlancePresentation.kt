@@ -6,6 +6,8 @@ import io.github.mitzacoder.kemiri.features.status.toFixed
 import io.github.mitzacoder.kemiri.features.usage.formatTokenCount
 import io.github.mitzacoder.kemiri.features.usage.usageMoney
 import io.github.mitzacoder.kemiri.protocol.CacheMissTotals
+import io.github.mitzacoder.kemiri.protocol.ContextActivity
+import io.github.mitzacoder.kemiri.protocol.ContextStats
 import io.github.mitzacoder.kemiri.protocol.ContextUsage
 import io.github.mitzacoder.kemiri.protocol.ConversationContext
 import kotlinx.serialization.json.JsonElement
@@ -14,6 +16,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -83,15 +86,18 @@ enum class GlanceTone { Neutral, Good, Warn }
 /** One of the status rows under the context bar. [more] is what opens under it. */
 data class StatusRow(val key: String, val label: String, val value: String, val more: String, val tone: GlanceTone, val usageLink: Boolean = false)
 
-/** "12 so far · last 3 h ago", or "None yet". */
-fun summariesRow(usage: ContextUsage, now: Long): StatusRow {
+/** "12 so far · last 3 h ago", or "None yet"; with [stats], what has happened since and when the latest ones were. */
+fun summariesRow(usage: ContextUsage, now: Long, stats: ContextStats? = null): StatusRow {
     val count = usage.compactions
     val last = usage.lastCompactionAt?.takeIf { count > 0 }?.let { " · last ${relativeTime(it, now)}" } ?: ""
     val whenText = usage.backgroundAt?.let { "When the context passes ${compactTokens(it)} tokens" } ?: "When the context grows large"
-    return StatusRow(
-        "summaries", "Summaries", if (count == 0L) "None yet" else "$count so far$last",
-        "$whenText, earlier messages are replaced by a summary. The full transcript stays and can still be searched.", GlanceTone.Neutral,
-    )
+    val parts = mutableListOf("$whenText, earlier messages are replaced by a summary. The full transcript stays and can still be searched.")
+    if (stats != null) {
+        fun plural(n: Long, word: String) = "${java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(n)} $word${if (n == 1L) "" else "s"}"
+        parts += "${if (count == 0L) "So far" else "Since the last one"}: ${plural(stats.messagesSinceSummary, "message")} and ${plural(stats.toolCallsSinceSummary, "tool call")}."
+        if (stats.summaryTimes.size > 1) parts += "The latest were ${stats.summaryTimes.takeLast(3).reversed().joinToString(", ") { relativeTime(it, now) }}."
+    }
+    return StatusRow("summaries", "Summaries", if (count == 0L) "None yet" else "$count so far$last", parts.joinToString(" "), GlanceTone.Neutral)
 }
 
 private fun aboutMoney(cost: Double) = if (cost >= 0.01) " · about ${usageMoney(cost)}" else ""
@@ -178,7 +184,7 @@ private fun novelsLabel(words: Double): String? {
 private val tens = listOf("None", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten")
 
 /** Short, true lines about the conversation, for the fun line that changes on a tap; each needs its own data. */
-fun funFacts(spend: SpendTotals?, usage: ContextUsage?): List<String> = buildList {
+fun funFacts(spend: SpendTotals?, usage: ContextUsage?, extra: List<String> = emptyList()): List<String> = buildList {
     if (spend != null && spend.written >= 2000) {
         val words = spend.written * WORDS_PER_TOKEN
         add("It has written about ${wordsLabel(words)}${novelsLabel(words)?.let { ": $it" } ?: ""}.")
@@ -193,6 +199,7 @@ fun funFacts(spend: SpendTotals?, usage: ContextUsage?): List<String> = buildLis
         add("Right now it holds about ${wordsLabel(words)} in mind${novelsLabel(words)?.let { ": $it" } ?: ""}.")
     }
     if (usage != null && usage.compactions >= 2) add("It has summarised its own history ${usage.compactions} times.")
+    addAll(extra)
 }
 
 enum class PromptPartKey { Own, Instructions, Skills, Model }
@@ -257,4 +264,97 @@ fun startedLabel(at: String, now: Long, zone: ZoneId = ZoneId.systemDefault()): 
             "Started ${day.format(DateTimeFormatter.ofPattern(pattern, java.util.Locale.UK))}"
         }
     }
+}
+
+private const val DAY_MS = 86_400_000L
+
+private fun grouped(n: Long) = java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(n)
+
+/** "97 days old", "3 hours old", "12 min old" for a conversation that began at [startedAt]. */
+fun ageNumber(startedAt: String?, now: Long): GlanceNumber? {
+    val started = startedAt?.let { try { Instant.parse(it).toEpochMilli() } catch (_: java.time.DateTimeException) { null } } ?: return null
+    val elapsed = max(0L, now - started)
+    if (elapsed >= DAY_MS) { val days = elapsed / DAY_MS; return GlanceNumber("${grouped(days)} day${if (days == 1L) "" else "s"}", "old") }
+    val hours = elapsed / 3_600_000
+    if (hours >= 1) return GlanceNumber("$hours hour${if (hours == 1L) "" else "s"}", "old")
+    return GlanceNumber("${max(1L, Math.round(elapsed / 60_000.0))} min", "old")
+}
+
+/** "Since 14 September" for a start that is not today, "Since today" otherwise; null when unknown. */
+fun sinceLabel(startedAt: String?, now: Long, zone: ZoneId = ZoneId.systemDefault()): String? =
+    startedAt?.let { startedLabel(it, now, zone) }?.let { if (it.startsWith("Started today at ")) "Since today" else "Since" + it.removePrefix("Started") }
+
+/** The page's figures in the design's order: age, requests, tokens, cache share, value, savings, workers and tool calls. */
+fun glanceNumbers(spend: SpendTotals?, stats: ContextStats?, now: Long): List<GlanceNumber> {
+    val ledger = spendNumbers(spend).associateBy { it.label }
+    return listOfNotNull(
+        stats?.let { ageNumber(it.startedAt, now) },
+        stats?.takeIf { it.requests > 0 }?.let { GlanceNumber(grouped(it.requests), "requests") },
+        ledger["tokens read"], ledger["tokens written"], ledger["read from the cache"], ledger["of work at API prices"],
+        stats?.savedByCache?.takeIf { it >= 0.01 }?.let { GlanceNumber(usageMoney(it), "saved by the cache") },
+        stats?.takeIf { it.workersStarted > 0 }?.let { GlanceNumber(grouped(it.workersStarted), "workers started") },
+        stats?.takeIf { it.toolCalls > 0 }?.let { GlanceNumber(grouped(it.toolCalls), "tool calls") },
+    )
+}
+
+/** A day ("2026-12-03") as "3 Dec". */
+fun dayLabel(day: String): String = try {
+    LocalDate.parse(day).format(DateTimeFormatter.ofPattern("d MMM", java.util.Locale.UK))
+} catch (_: java.time.DateTimeException) { day }
+
+data class ActivityBar(val height: Float, val title: String, val peak: Boolean)
+
+/** Requests a day as bars with the span and the busiest day; [bars] heights are 0–1. */
+data class ActivityView(val bars: List<ActivityBar>, val from: String, val to: String, val peak: String)
+
+fun activityView(activity: ContextActivity?): ActivityView? {
+    if (activity == null || activity.days.isEmpty()) return null
+    val peak = activity.days.maxOf { it.requests }
+    if (peak == 0L) return null
+    val peakIndex = activity.days.indexOfFirst { it.requests == peak }
+    return ActivityView(
+        activity.days.mapIndexed { index, day ->
+            ActivityBar(max(0.06f, day.requests.toFloat() / peak), "${dayLabel(day.day)}: ${grouped(day.requests)} request${if (day.requests == 1L) "" else "s"}", index == peakIndex)
+        },
+        dayLabel(activity.days.first().day), "today",
+        "Busiest: ${dayLabel(activity.days[peakIndex].day)}, ${grouped(peak)} request${if (peak == 1L) "" else "s"}",
+    )
+}
+
+data class ToolBar(val name: String, val count: String, val share: Float)
+
+/** The most used tools as bars against the most used one. */
+fun toolBars(stats: ContextStats?): List<ToolBar> {
+    val top = stats?.topTools?.firstOrNull()?.count ?: return emptyList()
+    return stats.topTools.map { ToolBar(it.name, grouped(it.count), it.count.toFloat() / top) }
+}
+
+/** "19 hours", "3 days": a quiet stretch as it reads. */
+fun quietLabel(ms: Long): String {
+    val hours = ms / 3_600_000.0
+    return when {
+        hours < 1 -> "${max(1L, Math.round(ms / 60_000.0))} minutes"
+        hours < 48 -> "${Math.round(hours)} hours"
+        else -> "${Math.round(hours / 24)} days"
+    }
+}
+
+/** Facts only the log can tell: the busiest day and the longest quiet stretch. */
+fun activityFacts(activity: ContextActivity?): List<String> = buildList {
+    if (activity == null) return@buildList
+    activity.busiest?.takeIf { it.requests >= 5 }?.let { add("Its busiest day was ${dayLabel(it.day)}, with ${grouped(it.requests)} requests.") }
+    activity.longestQuietMs?.takeIf { it >= 3_600_000 }?.let { add("Its longest quiet stretch was ${quietLabel(it)}.") }
+}
+
+/** The sawtooth: the context's size over the last week as 0–1 points in a box, with where the soft limit sits (0–1 from the top). */
+data class SawView(val points: List<Pair<Float, Float>>, val guide: Float?, val label: String)
+
+fun sawView(points: List<io.github.mitzacoder.kemiri.protocol.ContextActivityContextOverTimeItem>?, usage: ContextUsage): SawView? {
+    if (points == null || points.size < 3 || usage.contextWindow == null) return null
+    val top = max(usage.backgroundAt ?: 0L, points.maxOf { it.tokens }) * 1.22
+    if (top <= 0) return null
+    val first = points.first().at
+    val span = max(1L, points.last().at - first)
+    fun y(tokens: Long) = (1.0 - tokens / top).toFloat()
+    return SawView(points.map { ((it.at - first).toFloat() / span) to y(it.tokens) }, usage.backgroundAt?.let(::y), if (span >= 6 * DAY_MS) "Last 7 days" else "Since it started")
 }

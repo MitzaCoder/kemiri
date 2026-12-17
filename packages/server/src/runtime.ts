@@ -1508,6 +1508,9 @@ export class ProjectManager {
 			configDir: this.#configDir,
 			claudeDir: this.#claudeDir,
 			usage: runtime.usage,
+			...(this.#requestLog === undefined
+				? {}
+				: { activity: (id: number) => this.#requestLog?.store.conversationActivity(project.id, id, Date.now()) }),
 			skills: this.skills,
 			agentBrowserCommand: this.browsers.availableCommand,
 			role: runtime.role,

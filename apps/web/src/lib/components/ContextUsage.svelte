@@ -5,8 +5,8 @@
 	import Banner from '#lib/components/Banner.svelte';
 	import Fold from '#lib/components/glance/Fold.svelte';
 	import Row from '#lib/components/glance/Row.svelte';
-	import { contextBlockView, summariesRow, worthALookRow } from '#lib/glance.js';
-	import type { ContextUsage } from '@kemiri/protocol';
+	import { contextBlockView, sawView, summariesRow, worthALookRow } from '#lib/glance.js';
+	import type { ContextStats, ContextUsage } from '@kemiri/protocol';
 
 	/**
 	 * The Info tab's Context block: how full the model's window is as a large percent and a bar, with the soft and the
@@ -17,6 +17,7 @@
 	 */
 	let {
 		usage,
+		stats,
 		canCompact = false,
 		compacting = false,
 		compactError,
@@ -25,6 +26,8 @@
 		usageHref
 	}: {
 		usage: ContextUsage;
+		/** What the conversation has done, when the backend counts it: the week's chart and the summaries' story. */
+		stats?: ContextStats;
 		/** Only the coordinator's conversation can be summarised from the app. */
 		canCompact?: boolean;
 		/** A summary is running, from this screen's request or the server's usage. */
@@ -37,7 +40,9 @@
 	} = $props();
 
 	const view = $derived(contextBlockView(usage));
-	const summaries = $derived(summariesRow(usage, now));
+	const summaries = $derived(summariesRow(usage, now, stats));
+	const saw = $derived(sawView(stats?.activity?.contextOverTime, usage));
+	const sawId = `glance-saw-${Math.random().toString(36).slice(2, 8)}`;
 	const worth = $derived(worthALookRow(usage.cacheMisses));
 
 	let formOpen = $state(false);
@@ -125,6 +130,24 @@
 			<b>{view.percentLabel}</b>
 			<span><strong>{view.tokens}</strong> of {view.window} tokens</span>
 		</div>
+		{#if saw}
+			<div class="glance-saw">
+				<svg viewBox="0 0 300 52" preserveAspectRatio="none" role="img" aria-label="How full the context was over the last week: it climbs, then drops at each summary.">
+					<defs>
+						<linearGradient id={sawId} x1="0" y1="0" x2="0" y2="1">
+							<stop offset="0" stop-color="var(--accent-2)" stop-opacity="0.32" />
+							<stop offset="1" stop-color="var(--accent-2)" stop-opacity="0" />
+						</linearGradient>
+					</defs>
+					{#if saw.guide !== undefined}
+						<line x1="0" x2="300" y1={saw.guide} y2={saw.guide} stroke="var(--chat-fg-subtle)" stroke-opacity="0.7" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
+					{/if}
+					<path d={saw.area} fill="url(#{sawId})" />
+					<path d={saw.line} fill="none" stroke="var(--accent-2)" stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
+				</svg>
+				<em>{saw.label}</em>
+			</div>
+		{/if}
 		<div
 			role="meter"
 			aria-label="Context used"
@@ -270,10 +293,29 @@
 		color: var(--chat-fg);
 		font-weight: 600;
 	}
+	.glance-saw {
+		position: relative;
+		height: 52px;
+		margin-top: 0.75rem;
+	}
+	.glance-saw svg {
+		display: block;
+		width: 100%;
+		height: 100%;
+		overflow: visible;
+	}
+	.glance-saw em {
+		position: absolute;
+		top: -6px;
+		right: 0;
+		color: var(--chat-fg-muted);
+		font-size: 0.75rem;
+		font-style: normal;
+	}
 	.glance-meter {
 		position: relative;
 		height: 0.625rem;
-		margin-top: 0.875rem;
+		margin-top: 0.125rem;
 		border-radius: 999px;
 		background: var(--chat-surface-2);
 	}

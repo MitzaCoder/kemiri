@@ -9065,14 +9065,28 @@ tests on both sides; the design study is the "Glance" page chosen over the X-ray
   tokens read (new input plus cache reads and writes), tokens written, the share read from the cache and the value at
   API prices. A worker adds when it started ("Started today at 14:02"). One fun line follows, true by construction
   (words written, cache share, the size of the context in novels, summaries); a tap shows another. With no ledger and
-  no facts the section is left out.
+  no facts the section is left out. A backend with the `context-stats` feature adds the rest of the story (see
+  "Context stats" below): age, requests, tool calls, workers started, what the cache saved, requests a day, the most
+  used tools, the week's sawtooth under the percent, what has happened since the last summary and when the latest
+  ones were, and two more facts (the busiest day, the longest quiet stretch).
 - **What the model is given.** A thin bar of the system prompt's make-up (Kemiri's own sections, instruction files,
   skills list, model notes, by the usual four characters a token; the skills block is measured from the prompt's
   `<available_skills>` text) with "about 10.3k tokens · 1% of the window", then four rows that open in place:
   *Instructions* (every file folded into the prompt, one line each, opening to its path and rendered Markdown),
-  *Skills* ("31 offered · 2 read · 4 held back", with today's full list, filter and source/scope groups inside until the
-  Skills tab of T713 exists), *Tools* (filter and group chips, a name and a description each) and *Full system prompt*
+  *Skills* ("31 offered · 2 read · 4 held back", with the full list, filter and source/scope groups inside, and an "Open
+  Skills" link to the Skills tab: web `?panel=skills`, Android `PanelTab.Skills`; none on a worker or a job), *Tools* (filter and group chips, a name and a description each) and *Full system prompt*
   (size, copy, a monospace viewer).
+- **Context stats (feature `context-stats`).** `ConversationContext.stats`, optional, is built beside `usage`.
+  The counters come from the scan that already counts summaries and cache misses (`ContextUsageReader`, read
+  incrementally and kept per conversation): the first entry's time, model answers, tool calls and the five most called
+  tools, `worker_spawn` calls as workers started, messages and tool calls since the last summary, every summary's
+  time, and what the cache saved (cache-read tokens times the model's input price minus its cache-read price, from
+  the catalogue; null while no priced model answered). `stats.activity` is one read of the request log
+  (`RequestLogStore.conversationActivity`): requests a day for 30 days, the busiest day and longest quiet stretch of
+  what is retained, and the last week's prompt sizes thinned to 120 points, the largest of each slice of time so the
+  drops at summaries still show. It leaves out keep-warm pings and internal rounds, and is absent without a request
+  log. A client uses whatever is present, so an older backend shows the page without these figures. Tests:
+  `compaction.test.ts`, `request-log.test.ts`, `glance.test.ts` and `GlancePresentationTest`.
 - Loading, error and not-available states are kept; an older backend without `usage` shows no Context block (Android keeps
   a bare "Summarise now" for the coordinator) and without `cacheMisses` no worth-a-look row.
 - Motion (rows opening, the bar, the figures rising, the fact fading) is off under `prefers-reduced-motion` on web.

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
-	import type { GlanceNumber } from '#lib/glance.js';
+	import type { ActivityView, GlanceNumber, ToolBars } from '#lib/glance.js';
 
 	/**
 	 * "By the numbers": the conversation's story in a few figures, then one line of fun that changes on a tap. Each
@@ -9,9 +9,15 @@
 	let {
 		numbers,
 		since,
-		facts
+		facts,
+		activity,
+		tools = []
 	}: {
 		numbers: GlanceNumber[];
+		/** Requests a day, when the backend's request log has them. */
+		activity?: ActivityView;
+		/** The most used tools. */
+		tools?: ToolBars;
 		/** "Since 14 September", "Started today at 14:02". */
 		since?: string;
 		facts: string[];
@@ -35,7 +41,7 @@
 	}
 </script>
 
-{#if numbers.length > 0 || fact !== undefined}
+{#if numbers.length > 0 || fact !== undefined || activity !== undefined || tools.length > 0}
 	<section aria-label="By the numbers" class="glance-numbers" data-glance-numbers>
 		<div class="glance-head">
 			<h3>By the numbers</h3>
@@ -49,6 +55,33 @@
 						<span>{number.label}</span>
 					</div>
 				{/each}
+			</div>
+		{/if}
+		{#if activity !== undefined || tools.length > 0}
+			<div class="glance-duo">
+				{#if activity}
+					<div>
+						<p class="glance-mini">Requests a day · last 30 days</p>
+						<div class="glance-act" role="img" aria-label={activity.peak}>
+							{#each activity.bars as bar, index (index)}
+								<i class:hi={bar.peak} style:height="{bar.height}%" style:animation-delay="{index * 14}ms" title={bar.title}></i>
+							{/each}
+						</div>
+						<div class="glance-act-x"><span>{activity.from}</span><span>{activity.peak}</span><span>{activity.to}</span></div>
+					</div>
+				{/if}
+				{#if tools.length > 0}
+					<div>
+						<p class="glance-mini">Most used tools</p>
+						<div class="glance-tt">
+							{#each tools as tool, index (tool.name)}
+								<code>{tool.name}</code>
+								<i style:width="{tool.share}%" style:animation-delay="{index * 60}ms"></i>
+								<span>{tool.count}</span>
+							{/each}
+						</div>
+					</div>
+				{/if}
 			</div>
 		{/if}
 		{#if fact !== undefined}
@@ -112,6 +145,84 @@
 			transform: translateY(6px);
 		}
 	}
+	.glance-duo {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1.25rem;
+		margin-top: 1.25rem;
+	}
+	@container (min-width: 28rem) {
+		.glance-duo {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+	.glance-mini {
+		margin-bottom: 0.5rem;
+		color: var(--chat-fg-muted);
+		font-size: 0.75rem;
+	}
+	.glance-act {
+		display: flex;
+		height: 38px;
+		align-items: flex-end;
+		gap: 2px;
+	}
+	.glance-act i {
+		min-height: 2px;
+		flex: 1;
+		border-radius: 2px;
+		background: var(--tone-primary);
+		opacity: 0.3;
+		transform-origin: bottom;
+		animation: glance-grow 0.7s both cubic-bezier(0.2, 0.7, 0.2, 1);
+		transition: opacity 0.2s;
+	}
+	.glance-act i:hover,
+	.glance-act i.hi {
+		opacity: 1;
+	}
+	.glance-act-x {
+		display: flex;
+		justify-content: space-between;
+		gap: 0.5rem;
+		margin-top: 0.25rem;
+		color: var(--chat-fg-muted);
+		font-size: 0.6875rem;
+	}
+	.glance-tt {
+		display: grid;
+		grid-template-columns: auto 1fr auto;
+		align-items: center;
+		gap: 0.3125rem 0.625rem;
+		font-size: 0.75rem;
+	}
+	.glance-tt code {
+		font-family: var(--font-mono, ui-monospace, monospace);
+		color: var(--chat-fg);
+	}
+	.glance-tt i {
+		height: 4px;
+		border-radius: 4px;
+		background: var(--tone-primary);
+		opacity: 0.55;
+		transform-origin: left;
+		animation: glance-growx 0.8s both cubic-bezier(0.2, 0.7, 0.2, 1);
+	}
+	.glance-tt span {
+		color: var(--chat-fg-muted);
+		font-variant-numeric: tabular-nums;
+		text-align: right;
+	}
+	@keyframes glance-grow {
+		from {
+			transform: scaleY(0);
+		}
+	}
+	@keyframes glance-growx {
+		from {
+			transform: scaleX(0);
+		}
+	}
 	.glance-fact {
 		display: flex;
 		width: 100%;
@@ -141,7 +252,9 @@
 		transition: opacity 0.25s;
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.glance-num {
+		.glance-num,
+		.glance-act i,
+		.glance-tt i {
 			animation: none;
 		}
 		.glance-fact span,

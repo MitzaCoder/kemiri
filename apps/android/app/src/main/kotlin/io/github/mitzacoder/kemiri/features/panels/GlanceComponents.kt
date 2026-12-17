@@ -265,7 +265,7 @@ private val glanceEase = CubicBezierEasing(0.2f, 0.7f, 0.2f, 1f)
 }
 
 /** The numbers, two to a row, each rising in a moment after the one before. */
-@Composable internal fun GlanceNumbers(numbers: List<GlanceNumber>, since: String?, facts: List<String>) {
+@Composable internal fun GlanceNumbers(numbers: List<GlanceNumber>, since: String?, facts: List<String>, activity: ActivityView? = null, tools: List<ToolBar> = emptyList()) {
     var fact by rememberSaveable(facts.size) { mutableStateOf(0) }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         GlanceHeading("By the numbers", since)
@@ -283,6 +283,7 @@ private val glanceEase = CubicBezierEasing(0.2f, 0.7f, 0.2f, 1f)
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
+        if (activity != null || tools.isNotEmpty()) GlanceDuo(activity, tools)
         if (facts.isNotEmpty()) {
             val current = facts[fact % facts.size]
             Surface(
@@ -330,5 +331,59 @@ private val glanceEase = CubicBezierEasing(0.2f, 0.7f, 0.2f, 1f)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
         Text(text, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
+    }
+}
+
+/** Requests a day as bars, and the most used tools as bars: each grows in from its base. */
+@Composable internal fun GlanceDuo(activity: ActivityView?, tools: List<ToolBar>) {
+    val colors = Jarvis.colors
+    val primary = MaterialTheme.colorScheme.primary
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        if (activity != null) Column(Modifier.semantics { contentDescription = activity.peak }) {
+            Text("Requests a day · last 30 days", style = MaterialTheme.typography.labelMedium, color = colors.fgMuted, modifier = Modifier.padding(bottom = 8.dp))
+            val grow by animateFloatAsState(1f, tween(700, easing = glanceEase), label = "activity")
+            Canvas(Modifier.fillMaxWidth().height(40.dp)) {
+                val gap = 2.dp.toPx()
+                val width = (size.width - gap * (activity.bars.size - 1)) / activity.bars.size
+                activity.bars.forEachIndexed { index, bar ->
+                    val height = size.height * bar.height * grow
+                    drawRoundRect(primary.copy(alpha = if (bar.peak) 1f else .3f), Offset(index * (width + gap), size.height - height), androidx.compose.ui.geometry.Size(width, height), CornerRadius(2.dp.toPx()))
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(activity.from, style = MaterialTheme.typography.labelSmall, color = colors.fgMuted)
+                Text(activity.peak, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = colors.fgMuted, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(activity.to, style = MaterialTheme.typography.labelSmall, color = colors.fgMuted)
+            }
+        }
+        if (tools.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Most used tools", style = MaterialTheme.typography.labelMedium, color = colors.fgMuted)
+            val grow by animateFloatAsState(1f, tween(800, easing = glanceEase), label = "tools")
+            tools.forEach { tool ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(tool.name, Modifier.width(112.dp), fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box(Modifier.weight(1f).height(4.dp)) { Box(Modifier.fillMaxWidth(tool.share * grow).fillMaxSize().clip(CircleShape).background(primary.copy(alpha = .55f))) }
+                    Text(tool.count, style = MaterialTheme.typography.labelMedium, color = colors.fgMuted)
+                }
+            }
+        }
+    }
+}
+
+/** The week's context size as a line that climbs and drops at each summary, with the soft limit dashed. */
+@Composable internal fun GlanceSaw(view: SawView) {
+    val colors = Jarvis.colors
+    Box(Modifier.fillMaxWidth().height(52.dp).padding(top = 6.dp).semantics { contentDescription = "How full the context was over the last week: it climbs, then drops at each summary." }) {
+        Canvas(Modifier.fillMaxSize()) {
+            val path = androidx.compose.ui.graphics.Path()
+            view.points.forEachIndexed { i, (x, y) -> if (i == 0) path.moveTo(x * size.width, y * size.height) else path.lineTo(x * size.width, y * size.height) }
+            val fill = androidx.compose.ui.graphics.Path().apply { addPath(path); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
+            drawPath(fill, Brush.verticalGradient(listOf(colors.accent2.copy(alpha = .32f), Color.Transparent)))
+            view.guide?.let { g ->
+                drawLine(colors.fgSubtle.copy(alpha = .7f), Offset(0f, g * size.height), Offset(size.width, g * size.height), 1.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 4.dp.toPx())))
+            }
+            drawPath(path, colors.accent2, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx(), join = androidx.compose.ui.graphics.StrokeJoin.Round))
+        }
+        Text(view.label, Modifier.align(Alignment.TopEnd), style = MaterialTheme.typography.labelSmall, color = colors.fgMuted)
     }
 }

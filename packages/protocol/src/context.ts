@@ -111,6 +111,41 @@ export const ContextUsageSchema = Type.Object({
 });
 export type ContextUsage = Static<typeof ContextUsageSchema>;
 
+/**
+ * What a conversation has done so far, for the Info tab's "By the numbers". The counters come from the same scan of the
+ * conversation's entries that counts summaries and cache misses; `activity` comes from one read of the request log.
+ * Feature `context-stats`; an older server sends none of it and the tab simply leaves those figures out.
+ */
+export const ContextActivitySchema = Type.Object({
+	days: Type.Array(Type.Object({ day: Type.String({ description: "YYYY-MM-DD, in the server's time zone." }), requests: Type.Integer({ minimum: 0 }) }), {
+		description: "Requests a day over the last 30 days, oldest first, with quiet days as zero.",
+	}),
+	busiest: Type.Union([Type.Object({ day: Type.String(), requests: Type.Integer({ minimum: 1 }) }), Type.Null()], {
+		description: "The day with most requests in the retained log.",
+	}),
+	longestQuietMs: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()], { description: "The longest gap between two requests in the retained log." }),
+	contextOverTime: Type.Array(Type.Object({ at: Type.Integer({ minimum: 0 }), tokens: Type.Integer({ minimum: 0 }) }), {
+		description: "The prompt size of the last 7 days' requests, at most 120 points, oldest first: it climbs, then drops at each summary.",
+	}),
+});
+export type ContextActivity = Static<typeof ContextActivitySchema>;
+
+export const ContextStatsSchema = Type.Object({
+	startedAt: Type.Union([Type.String(), Type.Null()], { description: "ISO 8601: its first entry." }),
+	requests: Type.Integer({ minimum: 0, description: "Model answers in its entries." }),
+	toolCalls: Type.Integer({ minimum: 0 }),
+	topTools: Type.Array(Type.Object({ name: Type.String(), count: Type.Integer({ minimum: 1 }) }), { description: "The five most called tools." }),
+	workersStarted: Type.Integer({ minimum: 0 }),
+	messagesSinceSummary: Type.Integer({ minimum: 0 }),
+	toolCallsSinceSummary: Type.Integer({ minimum: 0 }),
+	summaryTimes: Type.Array(Type.String(), { description: "ISO 8601 of every summary, oldest first." }),
+	savedByCache: Type.Union([Type.Number({ minimum: 0 }), Type.Null()], {
+		description: "Dollars at API prices the cache saved against sending the same tokens as new input; null when no price is known.",
+	}),
+	activity: Type.Optional(Type.Union([ContextActivitySchema], { description: "Absent without a request log." })),
+});
+export type ContextStats = Static<typeof ContextStatsSchema>;
+
 export const ConversationContextSchema = Type.Object({
 	projectId: ProjectIdSchema,
 	workerId: Type.Union([Type.String(), Type.Null()], { description: "Null for the coordinator." }),
@@ -127,6 +162,7 @@ export const ConversationContextSchema = Type.Object({
 	skills: Type.Array(SkillInfoSchema),
 	skillsHeldBack: Type.Optional(Type.Integer({ minimum: 0 })),
 	usage: Type.Optional(ContextUsageSchema),
+	stats: Type.Optional(Type.Union([ContextStatsSchema], { description: 'Feature `context-stats`; absent on older servers.' })),
 });
 export type ConversationContext = Static<typeof ConversationContextSchema>;
 

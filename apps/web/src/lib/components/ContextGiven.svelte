@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
 	import BookOpenIcon from '@lucide/svelte/icons/book-open';
 	import FileTextIcon from '@lucide/svelte/icons/file-text';
 	import SearchIcon from '@lucide/svelte/icons/search';
@@ -30,7 +31,11 @@
 	 * the instruction files, the skills (offered, read, held back, with today's full list inside until the Skills tab
 	 * exists), the tools and the full system prompt.
 	 */
-	let { context, window }: { context: ConversationContext; window: number | null } = $props();
+	let {
+		context,
+		window,
+		skillsHref
+	}: { context: ConversationContext; window: number | null; skillsHref?: string } = $props();
 
 	const makeup = $derived(promptMakeup(context, window));
 	const files = $derived(contextFileRows(context.contextFiles, context));
@@ -138,6 +143,9 @@
 
 	<Row icon={BookOpenIcon} label="Skills" value={skillsMeta(context.skills.length, skills.read.length, heldBack)} name="skills" plain bind:open={openRows.skills}>
 		<div class="glance-in" data-context-section="skills">
+			{#if skillsHref}
+				<a class="glance-open" href={skillsHref}>Open Skills <ArrowUpRightIcon class="size-3.5" /></a>
+			{/if}
 			{#if heldBack > 0}
 				<p class="glance-none">{heldBack} more {heldBack === 1 ? 'is' : 'are'} held back by this project's settings.</p>
 			{/if}
@@ -299,6 +307,18 @@
 	.glance-none {
 		color: var(--chat-fg-muted);
 		font-size: 0.8125rem;
+	}
+	.glance-open {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3125rem;
+		align-self: flex-start;
+		color: var(--tone-primary);
+		font-size: 0.8125rem;
+		font-weight: 550;
+	}
+	.glance-open:hover {
+		opacity: 0.75;
 	}
 	.glance-sub {
 		padding-top: 0.25rem;
