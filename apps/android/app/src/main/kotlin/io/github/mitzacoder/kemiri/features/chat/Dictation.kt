@@ -24,6 +24,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.mitzacoder.kemiri.data.ClientException
 import io.github.mitzacoder.kemiri.data.ConnectionStatus
 import io.github.mitzacoder.kemiri.data.HarnessClient
 import io.github.mitzacoder.kemiri.ui.components.JarvisIconButton
@@ -41,6 +42,33 @@ internal fun speechInsertion(body: String, selection: TextRange, speech: String)
     val prefix = if (before != null && !before.isWhitespace() && speech.first() !in punctuation) " " else ""
     val suffix = if (after != null && !after.isWhitespace() && after !in punctuation) " " else ""
     return prefix + speech + suffix
+}
+
+/** The name shown for a language code the backend reports. Unknown codes show as the capitalised code. */
+internal fun speechLanguageLabel(code: String, locale: java.util.Locale = java.util.Locale.getDefault()): String {
+    if (code == "auto") return "Auto"
+    val name = java.util.Locale.forLanguageTag(code).getDisplayLanguage(locale)
+    return if (name.isBlank() || name.equals(code, ignoreCase = true)) code.uppercase() else name.replaceFirstChar { it.titlecase(locale) }
+}
+
+/** Failures worth another try on a slow or briefly unreachable link. An answer from the server is final, except gateway timeouts. */
+private fun retryableSpeechFailure(failure: Exception) =
+    failure !is ClientException || failure.code in setOf("http_502", "http_503", "http_504")
+
+/**
+ * Runs a speech capability or settings request. A timeout or dropped connection is retried after each of
+ * [retryDelaysMs]; null means every attempt failed, so the caller may try again later (for example on resume).
+ */
+internal suspend fun <T : Any> probeSpeech(retryDelaysMs: List<Long>, wait: suspend (Long) -> Unit = { delay(it) }, probe: suspend () -> T): T? {
+    var attempt = 0
+    while (true) {
+        try { return probe() }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) {
+            if (!retryableSpeechFailure(failure) || attempt >= retryDelaysMs.size) return null
+            wait(retryDelaysMs[attempt++])
+        }
+    }
 }
 
 /** Owned by one field and backend. No audio or pending take is saveable. */
@@ -157,10 +185,13 @@ private fun rememberSpeechField(client: HarnessClient?, field: TextFieldState): 
     val state = remember { Dictation(client, field, scope) }
     if (client == null) return state
     val connection by client.state.collectAsStateWithLifecycle()
-    LaunchedEffect(connection.generation, connection.status) {
-        state.languages = emptyList()
-        if (connection.status == ConnectionStatus.Ready) try {
-            val capability = client.transcription()
+    val resumed = LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value == Lifecycle.State.RESUMED
+    LaunchedEffect(connection.generation, connection.status) { state.languages = emptyList() }
+    // A probe that timed out is retried, and tried again each time the screen comes back; the microphone returns once one succeeds.
+    LaunchedEffect(connection.generation, connection.status, resumed) {
+        if (connection.status != ConnectionStatus.Ready || !resumed || state.languages.isNotEmpty()) return@LaunchedEffect
+        val capability = probeSpeech(listOf(2_000L, 8_000L)) { client.transcription() } ?: return@LaunchedEffect
+        try {
             if (capability["available"] == JsonPrimitive(true)) {
                 state.limit = capability.getValue("maxSeconds").jsonPrimitive.int.coerceIn(1, 120)
                 val languages = capability.getValue("languages").jsonArray.map { it.jsonPrimitive.content }
@@ -169,8 +200,7 @@ private fun rememberSpeechField(client: HarnessClient?, field: TextFieldState): 
                     state.languages = languages
                 }
             }
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { /* Unavailable or older backend. */ }
+        } catch (_: Exception) { /* A reply this app cannot read: older backend. */ }
     }
     LaunchedEffect(field) { snapshotFlow { field.text.toString() }.collect { state.revision++; if (it.isEmpty()) state.rawSpeech = "" } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -242,14 +272,13 @@ internal fun DictationBar(state: Dictation) {
         Text(message, Modifier.weight(1f), color = colors.fg, style = style)
         if (state.phase == SpeechPhase.Recording && state.languages.size > 1) {
             var open by remember { mutableStateOf(false) }
-            val labels = mapOf("auto" to "Auto", "ro" to "Romanian", "en" to "English")
             Box {
                 TextButton(onClick = { open = true }, contentPadding = PaddingValues(4.dp)) {
-                    Text("${labels[state.language] ?: state.language.uppercase()} ▾", style = style, color = colors.fg)
+                    Text("${speechLanguageLabel(state.language)} ▾", style = style, color = colors.fg)
                 }
                 DropdownMenu(open, onDismissRequest = { open = false }) {
                     state.languages.forEach { code ->
-                        DropdownMenuItem(text = { Text(labels[code] ?: code.uppercase()) }, onClick = { state.language = code; open = false })
+                        DropdownMenuItem(text = { Text(speechLanguageLabel(code)) }, onClick = { state.language = code; open = false })
                     }
                 }
             }

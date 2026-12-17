@@ -56,7 +56,7 @@ If no retained APK matches main, use the manual steps below.
 Build the configured **privateOptimized** variant, not the public release or the
 emulator APK. It is non-debuggable, runs R8 and the resource shrinker, and bundles a
 Baseline Profile for launch, task details and chat. Keep the same ignored private
-Android properties and the build wrapper's default `ANDROID_USER_HOME` as the
+Android properties and the build wrapper's `ANDROID_USER_HOME` (it holds the debug signing key) as the
 existing private debug installation. The variant reuses the wrapper's local debug
 signing config; it never signs with the public key.
 
@@ -106,12 +106,28 @@ apps/android/scripts/build.sh :app:testDebugUnitTest :app:assembleDebug :app:lin
 # To include BOTH live transport and fixture opt-ins, see verification/README.md.
 ```
 
-Pinned: Nix/JDK21, SDK/build-tools37, AGP9.4.1 built-in Kotlin2.4.20,
-Compose BOM2026.09.00. `scripts/build.sh` reuses realized host tools (or
-`nix develop` elsewhere). Writable tools/caches/temp files stay in
-`~/scratch/android-cache`. `build.sh` locks its own checkout (`.gradle/build.lock`); separate checkouts build at
-once over the shared Gradle user home, which Gradle locks itself. No outer `flock` is needed.
-Kotlin runs inside a single-use Gradle JVM with a 10 GiB heap limit. Separate builds do not reuse compiler daemons.
+Pinned: JDK 21, Android SDK 37 with build-tools 37.0.0, AGP9.4.1 built-in Kotlin2.4.20,
+Compose BOM2026.09.00.
+
+### Building from source
+
+Install JDK 21 and the Android SDK (platform 37, build-tools 37.0.0), then export `JAVA_HOME` and `ANDROID_HOME`.
+Or install [Nix](https://nixos.org) with flakes: with neither variable set, `scripts/build.sh` runs
+`nix develop` from `flake.nix` in this folder, which provides both. Then run
+`apps/android/scripts/build.sh :app:assembleDebug`.
+
+- Caches: Gradle, Android (`ANDROID_USER_HOME`, which holds the debug signing key) and temp files go to
+  `${XDG_CACHE_HOME:-~/.cache}/kemiri-android`. Set `KEMIRI_ANDROID_CACHE` to use another folder.
+- Heap: the build JVM gets 4 GiB from `gradle.properties`. Set `KEMIRI_GRADLE_HEAP=10g` on a machine with plenty of memory.
+- Local settings: instead of exporting these each time, put them in an untracked file that `scripts/sdk-env.sh`
+  sources: `$KEMIRI_ANDROID_ENV`, else `$DEPLOY_CONFIG_DIR/android-build.env`, else
+  `~/.config/kemiri-android-build.env`. It can export `JAVA_HOME`, `ANDROID_HOME`, `KEMIRI_ANDROID_CACHE` and
+  `KEMIRI_GRADLE_HEAP`. A faster path to an already-installed toolchain belongs there, never in the tracked scripts.
+- Locking: `build.sh` locks its own checkout (`.gradle/build.lock`) so two builds do not collide there. It uses `flock`,
+  or `perl` where `flock` is missing (macOS), and warns if neither exists. Separate checkouts build at once over the
+  shared Gradle user home, which Gradle locks itself. No outer `flock` is needed.
+
+Kotlin runs inside a single-use Gradle JVM, so separate builds do not reuse compiler daemons.
 Reuse the existing emulator image; monitor scratch free space (~14GB at this
 checkpoint). Output: `app/build/outputs/apk/debug/app-debug.apk`.
 

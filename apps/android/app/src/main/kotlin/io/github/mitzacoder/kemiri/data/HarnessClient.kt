@@ -67,6 +67,14 @@ internal interface WatchSink {
     fun onConnectionLost()
 }
 
+private val speechLanguageCode = Regex("[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}")
+
+/** Any language the backend lists is accepted. The check only keeps the code safe to put in the request URL. */
+internal fun speechLanguageCodeValid(language: String) = language == "auto" || speechLanguageCode.matches(language)
+
+/** Settings and capability checks cross slow links; uploading and transcribing a recording takes longer still. */
+internal fun speechCallTimeoutSeconds(audio: Boolean) = if (audio) 150L else 30L
+
 /** One socket per backend, hello before any API request. Owns no Android/UI lifecycle. */
 class HarnessClient(
     val backend: BackendConfig,
@@ -93,7 +101,7 @@ class HarnessClient(
 
     /** Raw speech never uses chat file storage. Do not retry, follow redirects or continue after cancellation. */
     internal suspend fun transcription(wav: ByteArray? = null, language: String = "auto", settings: JsonObject? = null, onTidying: () -> Unit = {}): JsonObject {
-        require(language in setOf("auto", "ro", "en"))
+        require(speechLanguageCodeValid(language))
         val token = withContext(Dispatchers.IO) { deviceAuth?.prepare() } ?: throw ClientException("auth_required", "Pair this device")
         val id = UUID.randomUUID().toString()
         require(wav == null || settings == null)
@@ -105,7 +113,7 @@ class HarnessClient(
                 if (settings != null) post(settings.toString().toRequestBody("application/json".toMediaType()))
             }.build()
         val call = http.newBuilder().retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false)
-            .readTimeout(140, TimeUnit.SECONDS).callTimeout(if (wav == null) 5 else 150, TimeUnit.SECONDS)
+            .readTimeout(140, TimeUnit.SECONDS).callTimeout(speechCallTimeoutSeconds(audio = wav != null), TimeUnit.SECONDS)
             .build().newCall(request)
         return suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }

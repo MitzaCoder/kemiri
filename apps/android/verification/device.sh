@@ -32,8 +32,11 @@ DEFAULT_CAPTURES=$OWNER_HOME/scratch/android-screens/FINAL
 [[ -n "$TRACK" ]] && DEFAULT_CAPTURES=$OWNER_HOME/scratch/android-screens/track-$TRACK
 CAPTURES=$(realpath -m "${HARNESS_ANDROID_DEVICE_CAPTURES:-$DEFAULT_CAPTURES}")
 case "$CAPTURES/" in "$OWNER_HOME/scratch/android-screens/"*) ;; *) echo "Captures must stay under android-screens" >&2; exit 2 ;; esac
-SDK=${ANDROID_HOME:-/nix/store/5ai22w9xb688944faml6jn1p38x1nira-androidsdk/libexec/android-sdk}
-export JAVA_HOME=${JAVA_HOME:-/nix/store/1slz0vmmgsd7p6i4c0jaywkpw56wl2yg-openjdk-21.0.12+8}
+# JAVA_HOME and ANDROID_HOME come from the environment or the local build settings that sdk-env.sh reads.
+source "$REPO/apps/android/scripts/sdk-env.sh"
+SDK=${ANDROID_HOME:?Set ANDROID_HOME to an Android SDK with the emulator and the API 37 image (see apps/android/README.md)}
+: "${JAVA_HOME:?Set JAVA_HOME to JDK 21 (see apps/android/README.md)}"
+export JAVA_HOME
 export ANDROID_HOME=$SDK ANDROID_SDK_ROOT=$SDK
 export HOME=$ROOT/home ANDROID_USER_HOME=$ROOT/android ANDROID_AVD_HOME=$ROOT/avd ANDROID_EMULATOR_HOME=$ROOT/emulator
 export XDG_CACHE_HOME=$ROOT/cache XDG_DATA_HOME=$ROOT/data XDG_CONFIG_HOME=$ROOT/config TMPDIR=$ROOT/tmp

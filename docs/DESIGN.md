@@ -1224,6 +1224,15 @@ also reports `lastError` (not found, failed or timed out) until success,
 settings replacement or restart. This is a code, not engine output or audio.
 Old servers may have no route.
 
+**Android client.** The app offers every language code the backend lists in `languages` (named from the code with the
+device's own language names, so `de` shows as German) and only checks that a code is `auto` or a two or three letter
+language tag with optional subtags, so it is safe in the upload URL. The capability read and settings save have a 30 second
+call limit (the upload keeps 150 seconds). A capability read that times out or loses the connection is retried
+after 2 and 8 seconds, and again each time the screen resumes, so one slow moment does not hide the microphone for the
+rest of the connection. An answer from the server, such as 404 or 401, is not retried. The engine form starts with
+Tidy off, no cleanup model and the `verbose_json` format until the server's settings arrive, and leaves `tidyModel` out
+of a save when it is empty so the server's own default applies.
+
 `POST /transcription?requestId=<opaque-take-id>&language=auto` takes raw
 `audio/wav` (canonical RIFF, 44-byte header, PCM signed 16-bit little-endian,
 mono 16 kHz, no extra chunks). Clients normalize once before upload. The server
@@ -5322,8 +5331,20 @@ retains the lock, assigns journal sequence numbers and collects every exit statu
 
 **Candidate promotion:** The local watcher polls `refs/kemiri/candidate` after handling direct main moves.
 Under the same deploy lock, a fast-forward candidate goes through the full clean-archive checks, public scan
-and Android gate. Android builds compile Kotlin in a single-use Gradle JVM with a 10 GiB heap limit.
+and Android gate. Android builds compile Kotlin in a single-use Gradle JVM. `gradle.properties` caps its heap at 4 GiB
+for ordinary laptops, and a machine with more memory sets `KEMIRI_GRADLE_HEAP` (this host uses 10 GiB).
 Concurrent checkouts share Gradle's disk caches but not compiler daemons.
+
+**Android build portability.** `apps/android/scripts/build.sh` needs only JDK 21 and the Android SDK
+(`JAVA_HOME`, `ANDROID_HOME`), or Nix: with neither it runs `nix develop` from the app's flake. Nothing in the tracked
+scripts names a host path. `sdk-env.sh` also sources the first existing optional local file of `$KEMIRI_ANDROID_ENV`,
+`$DEPLOY_CONFIG_DIR/android-build.env` and `~/.config/kemiri-android-build.env`; it may export `JAVA_HOME`,
+`ANDROID_HOME`, `KEMIRI_ANDROID_CACHE` and `KEMIRI_GRADLE_HEAP`. This host keeps its already-realized Nix toolchain,
+its `~/scratch/android-cache` cache folder and the 10 GiB heap there, so its builds and the deploy watcher's candidate
+build are unchanged. The Gradle, Android and temp caches default to `${XDG_CACHE_HOME:-~/.cache}/kemiri-android`
+(`KEMIRI_ANDROID_CACHE` moves them). The one-build-per-checkout lock uses `flock`, falls back to a `perl` flock where
+the command is missing (macOS), and otherwise warns and builds without it. `verification/device.sh` reads the same
+settings through `sdk-env.sh`.
 Android compares against the last successful candidate held in watcher memory, never a
 caller-supplied receipt. Only docs, the root README, web source/static, server source and deploy tests are
 excluded. Shared web test fixtures count as Android inputs. Unknown paths or missing evidence run everything.
@@ -7177,7 +7198,12 @@ The comment editor is its own sheet (quote, text, Suggest an edit, and Change li
 
 Android: `PullReviewScreen.kt` composes the screen; `PullReviewChrome.kt` has the bar, dock, line bar, rails and the
 agent line; `PullDraftControls.kt` owns the private draft state and the Review, comment and preview sheets and
-publishes what the dock needs through `PullDraftHandle`. `UnifiedChangeDiff` gained `trailing` (the Explain pill),
+publishes what the dock needs through `PullDraftHandle`. Nothing polls while the screen is idle: the draft loads once on
+open and each time the screen resumes, and reloads every 700 ms only during the ten second hold and while publishing
+(and every 2 s while the first load has not arrived). The agent notes load the same way and repeat every 2 s only while a
+pre-read is running (`pullDraftPollDelayMs`, `pullNotesPollDelayMs`). The comment editor refuses empty, non-numeric,
+zero, out of order or past-the-end line numbers: Save stays off and the fields show a hint (`lineCommentTarget`).
+`UnifiedChangeDiff` gained `trailing` (the Explain pill),
 `tapSelects` and the hairline `ChangeFoldRow` (used by every diff screen). The Files sheet takes a header slot, a title
 and `focusFilter`. The pull request route passes `reviewFooter = true` to `CodeChatScreen`, so the chat peek bar is not
 drawn: the dock's Ask replaces it. Proof recipe: `packages/server/scripts/pull-overview-demo.ts` now builds a longer

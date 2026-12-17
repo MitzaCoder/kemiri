@@ -27,6 +27,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.features.chat.*
 import io.github.mitzacoder.kemiri.data.request
@@ -36,6 +38,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** How long to wait before asking for the agent's notes again, or null when no read is running. */
+internal fun pullNotesPollDelayMs(read: PullAgentRead?): Long? = if (read?.status == "running") 2_000 else null
 
 private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, status, additions, deletions, binary, contentHash = contentHash)
 
@@ -92,10 +97,17 @@ private fun PullReviewFile.changedFile() = ChangedFile(path, previousPath, statu
             }
         } finally { agentBusy = false }
     }
-    LaunchedEffect(current?.version, current?.account, connection.supports("pull-review-notes")) {
-        if (current != null && connection.supports("pull-review-notes")) while (true) {
+    // Read the notes once when the review opens and each time the screen comes back. Ask again only while a pre-read is running.
+    val notesSupported = connection.supports("pull-review-notes")
+    val resumed = LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value == Lifecycle.State.RESUMED
+    LaunchedEffect(current?.version, current?.account, notesSupported, resumed) {
+        if (current != null && notesSupported && resumed) changeAgentNote("get")
+    }
+    val notesPollDelay = pullNotesPollDelayMs(agentRead?.read)
+    LaunchedEffect(current?.version, current?.account, notesSupported, resumed, notesPollDelay) {
+        if (current != null && notesSupported && resumed && notesPollDelay != null) while (true) {
+            delay(notesPollDelay)
             changeAgentNote("get")
-            delay(2000)
         }
     }
     val listedFiles = if (mode == "since") current?.sinceFiles.orEmpty() else current?.files.orEmpty()

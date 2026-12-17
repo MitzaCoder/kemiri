@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -14,7 +15,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.mitzacoder.kemiri.data.request
 import io.github.mitzacoder.kemiri.features.settings.ProjectSection
 import io.github.mitzacoder.kemiri.navigation.Destination
@@ -28,6 +32,29 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.util.UUID
+
+/** The lines a line comment covers, and the code it quotes. */
+internal class LineCommentTarget(val start: Int, val end: Int, val quote: String)
+
+/**
+ * The comment target for the typed line numbers, or null when they cannot be a comment: empty, not a number,
+ * below 1, out of order, or past the end of the open file. [lines] is the open file side, or null when it has no text;
+ * then a comment on another file's lines keeps the quote it was saved with.
+ */
+internal fun lineCommentTarget(first: String, last: String, lines: List<String>?, onCurrentFile: Boolean, savedQuote: String): LineCommentTarget? {
+    val start = first.trim().toIntOrNull() ?: return null
+    val end = last.trim().toIntOrNull() ?: return null
+    if (start < 1 || end < start) return null
+    if (onCurrentFile && lines != null) return if (end <= lines.size) LineCommentTarget(start, end, lines.subList(start - 1, end).joinToString("\n")) else null
+    return savedQuote.ifEmpty { null }?.let { LineCommentTarget(start, end, it) }
+}
+
+/** How long to wait before the next draft reload, or null when nothing is pending and one load on open or resume is enough. */
+internal fun pullDraftPollDelayMs(loaded: Boolean, submissionState: String?): Long? = when {
+    !loaded -> 2_000
+    submissionState == "holding" || submissionState == "publishing" -> 700
+    else -> null
+}
 
 private fun PullDraftItem.identifier() = when(this) { is PullDraftItemLine -> id; is PullDraftItemReply -> id; is PullDraftItemResolve -> id; else -> "" }
 private fun draftLabel(item:PullDraftItem) = when(item) { is PullDraftItemLine -> "${item.anchor.path.substringAfterLast('/')} · line ${item.anchor.startLine}${if(item.anchor.endLine!=item.anchor.startLine)"–${item.anchor.endLine}" else ""}${if(item.anchor.side=="before")" · before" else ""}"; is PullDraftItemReply -> "Reply to a thread"; is PullDraftItemResolve -> if(item.resolved) "Resolve a thread when I submit" else "Unresolve a thread when I submit"; else -> "Unknown draft item" }
@@ -76,12 +103,18 @@ private fun draftLabel(item:PullDraftItem) = when(item) { is PullDraftItemLine -
     val submission=draftState?.submission;val holding=submission?.state=="holding";val publishing=submission?.state=="publishing";val locked=holding||publishing||submission?.state=="uncertain"
     val stale=draftState?.draft?.version?.let{it.head!=review.version.head||it.base!=review.version.base}==true
     val seconds=if(holding)runCatching{(((Instant.parse(submission!!.undoUntil).toEpochMilli()-now).coerceAtLeast(0)+999)/1000).coerceAtMost(10)}.getOrDefault(0) else 0
-    val lines=codeLines((if(side=="before")file?.before?.text else file?.after?.text).orEmpty())
-    val start=first.toIntOrNull();val end=last.toIntOrNull()
-    val quote=if(editorPath==path&&start!=null&&end!=null&&start>=1&&end>=start&&end<=lines.size)lines.subList(start-1,end).joinToString("\n") else editorQuote.ifEmpty{null}
+    val lines=(if(side=="before")file?.before?.text else file?.after?.text)?.let(::codeLines)
+    val target=lineCommentTarget(first,last,lines,editorPath==path,editorQuote)
+    val quote=target?.quote
+    val start=target?.start;val end=target?.end
     fun apply(next:PullDraftState){now=System.currentTimeMillis();val previous=draftState;draftState=next;onDraftItems(if(next.draft.version.head==review.version.head&&next.draft.version.base==review.version.base)next.draft.items else emptyList());if(previous?.draft?.revision!=next.draft.revision){summary=next.draft.summary;verdict=next.draft.verdict};if(previous?.submission?.state!="posted"&&next.submission?.state=="posted")onposted();if(next.submission?.state in listOf("holding","publishing")){draftOpen=false;previewOpen=false}}
     suspend fun reload(){when(val read=fetchChanges{client.request(PullDraftGetRequest(projectId=project,source=source,account=review.account,version=review.version)).state}){is ChangesRead.Ready->if(!busy)apply(read.document);is ChangesRead.Failed->error=read.message;else->Unit}}
-    LaunchedEffect(source,review.version){while(true){now=System.currentTimeMillis();if(!busy&&(draftState==null||draftState?.submission?.state in listOf("holding","publishing")||editorKind==null&&summary==draftState?.draft?.summary&&verdict==draftState?.draft?.verdict&&!previewOpen))reload();delay(700)}}
+    // One load when the review opens and each time the screen comes back; the hold countdown and a first load that has not arrived poll.
+    val resumed=LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value==Lifecycle.State.RESUMED
+    val pollDelay=pullDraftPollDelayMs(draftState!=null,submission?.state)
+    LaunchedEffect(source,review.version,resumed){if(resumed&&(draftState==null||editorKind==null&&summary==draftState?.draft?.summary&&verdict==draftState?.draft?.verdict&&!previewOpen))reload()}
+    LaunchedEffect(source,review.version,resumed,pollDelay){if(resumed&&pollDelay!=null)while(true){delay(pollDelay);reload()}}
+    LaunchedEffect(source,review.version,resumed,submission?.state=="holding"){if(resumed&&submission?.state=="holding")while(true){now=System.currentTimeMillis();delay(200)}}
     fun run(action:suspend ()->Unit){if(busy)return;busy=true;error=null;scope.launch{try{action()}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){error=e.message?:"Could not save draft."}finally{busy=false}}}
     suspend fun save(items:List<PullDraftItem>,nextSummary:String=summary,nextVerdict:String=verdict){val existing=draftState?:return;apply(client.request(PullDraftSaveRequest(projectId=project,source=source,account=review.account,version=review.version,expectedRevision=existing.draft.revision,items=items,summary=nextSummary,verdict=nextVerdict)).state)}
     fun line(anchor:PullDraftAnchor?=null){editorKind="line";editing=null;body="";suggestion=false;replacement="";changeLines=false;side=anchor?.side?:if(file?.after!=null)"after" else "before";first=anchor?.startLine?.toString()?:"1";last=anchor?.endLine?.toString()?:"1";editorPath=anchor?.path?:path;editorQuote=anchor?.quote.orEmpty()}
@@ -147,7 +180,7 @@ private fun draftLabel(item:PullDraftItem) = when(item) { is PullDraftItemLine -
         val reply=editorKind=="reply"
         PullSheet({editorKind=null},if(reply)"Draft a reply" else "Comment on ${if(start!=null&&end!=null&&start!=end)"lines $start–$end" else "line ${start?:"?"}"}","Saved as a private draft",tall=false,footer={
             error?.let{Text(it,Modifier.padding(bottom=6.dp),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
-            PullPill("Save to draft",{val id=editing?:UUID.randomUUID().toString();val current=draftState?:return@PullPill;val item=if(reply)PullDraftItemReply(id=id,threadId=threadId,body=body)else PullDraftItemLine(id=id,anchor=PullDraftAnchor(editorPath.orEmpty(),side,start!!.toLong(),end!!.toLong(),quote!!),body=body,suggestion=if(suggestion)replacement else null);run{save(current.draft.items.filter{it.identifier()!=id}+item);editorKind=null}},Modifier.fillMaxWidth(),solid=true,enabled=draftState!=null&&!busy&&!locked&&!stale&&(body.isNotBlank()||suggestion)&&(reply||quote!=null))
+            PullPill("Save to draft",{val id=editing?:UUID.randomUUID().toString();val current=draftState?:return@PullPill;val item=if(reply)PullDraftItemReply(id=id,threadId=threadId,body=body)else{val line=target?:return@PullPill;PullDraftItemLine(id=id,anchor=PullDraftAnchor(editorPath.orEmpty(),side,line.start.toLong(),line.end.toLong(),line.quote),body=body,suggestion=if(suggestion)replacement else null)};run{save(current.draft.items.filter{it.identifier()!=id}+item);editorKind=null}},Modifier.fillMaxWidth(),solid=true,enabled=draftState!=null&&!busy&&!locked&&!stale&&(body.isNotBlank()||suggestion)&&(reply||target!=null))
         }){
             val shownQuote=if(reply)review.threads.find{it.id==threadId}?.comments?.firstOrNull()?.body.orEmpty() else quote.orEmpty()
             if(shownQuote.isNotEmpty())Text(shownQuote,Modifier.fillMaxWidth().padding(bottom=10.dp).clip(RoundedCornerShape(14.dp)).background(Jarvis.colors.surface2).padding(horizontal=12.dp,vertical=8.dp),style=if(reply)MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodySmall.copy(fontFamily=codeFontFamily),maxLines=6)
@@ -158,7 +191,8 @@ private fun draftLabel(item:PullDraftItem) = when(item) { is PullDraftItemLine -
                 if(editorPath==path)PullLink(if(changeLines)"Keep these lines" else "Change lines",{changeLines=!changeLines},dim=true)
                 if(changeLines&&editorPath==path){
                     PullSegmented(listOf("before" to "Before","after" to "After"),side,{side=it},enabled={if(it=="before")file?.before!=null else file?.after!=null})
-                    Row(Modifier.padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(first,{first=it},Modifier.weight(1f),label={Text("First line")},singleLine=true);OutlinedTextField(last,{last=it},Modifier.weight(1f),label={Text("Last line")},singleLine=true)}
+                    Row(Modifier.padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(first,{first=it},Modifier.weight(1f),label={Text("First line")},singleLine=true,isError=target==null,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number));OutlinedTextField(last,{last=it},Modifier.weight(1f),label={Text("Last line")},singleLine=true,isError=target==null,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))}
+                    if(target==null)Text("Enter line numbers from 1 to ${lines?.size?:"the end of the file"}, with the last line not before the first.",Modifier.padding(top=4.dp),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                 }
             }
         }
