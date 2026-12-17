@@ -562,7 +562,7 @@ export class ProjectManager {
 		return this.#refDetails.details(ref, await this.links(projectId));
 	}
 
-	/** Upgrade old summaries before accepting connections; never starts a model or opens a Harness. */
+	/** After supervisor confirmation, upgrade old summaries before admitting clients. This can convert session stores. */
 	async prepareAttention(): Promise<void> {
 		for (const project of await this.store.list()) {
 			try {
@@ -1609,6 +1609,7 @@ export class ProjectManager {
 		let startupRestartLimit: number | undefined;
 		let commandAgentFor: (conversationId: number) => Promise<CommandAgent | undefined> = async () => undefined;
 		let harness: Harness;
+		let storageFailed = false;
 		try {
 			harness = await HarnessImpl.open(
 				storage,
@@ -1637,7 +1638,10 @@ export class ProjectManager {
 						}),
 					}),
 					onReport: (report) => {
-						if (report.kind === "storage_failed") vetoUpgradeExpiry(this.store.sessionPath(project.id));
+						if (report.kind === "storage_failed") {
+							storageFailed = true;
+							vetoUpgradeExpiry(this.store.sessionPath(project.id));
+						}
 						const detail = report.kind === "storage_failed" ? `: ${errorMessage(report.error)}` : "";
 						this.#log(`project ${project.id}: ${report.kind}${detail}`);
 					},
@@ -1650,7 +1654,11 @@ export class ProjectManager {
 		}
 
 		const conversation = await harness.root(BACKGROUND_CONTEXT);
-		await recordSessionUpgradeHealthy(this.store.sessionPath(project.id), this.#clock());
+		if (!storageFailed) {
+			await recordSessionUpgradeHealthy(this.store.sessionPath(project.id), this.#clock()).catch(error => {
+				this.#log(`project ${project.id}: keeping upgrade backups: ${errorMessage(error)}`);
+			});
+		}
 		// Main and, once started, its background threads: every coordinator tool answers any of them.
 		const coordinators = new Coordinators({
 			harness,

@@ -8,10 +8,30 @@ Past release notes under `releases/` remain historical records.
 ## Notes for the next release
 
 Read the [pilot.9 notes](releases/v0.1.0-pilot.9.md) before upgrading.
-From pilot.8, Pi 1.6.0 → 1.10.0 converts session databases from schema 2 to 3
-and changes in-progress tool and retry records. This is a one-way change.
-Back up every backend while stopped. Reverting code alone cannot restore the
-old data. See [session-store rollback](#pi-180-session-store-rollback).
+
+**Choose GPT-6.3 Astra.** Open the model picker in main chat, or choose it for
+workers, with OpenAI or OpenAI Codex. Its thinking choices are Low, Medium,
+High, Xhigh and Max. Existing model defaults stay as they are. OpenCode Go
+no longer offers `hy3` or `hy4-preview`. Saved choices are marked unavailable
+so they can be replaced deliberately.
+
+### Database conversion from pilot.8
+
+**Pilot.8 (Pi 1.6.0) → Pi 1.10.0 is a one-way SQLite schema 2 → 3 upgrade.**
+Drain work first. On each backend, stop Kemiri and back up the entire data and
+config directories before updating. Budget **2 × logical database size + 128 MiB**
+free per conversion, in addition to the copies already made for other projects.
+
+During an in-app update, pilot.8 can still roll back a failed health check:
+conversion waits until the supervisor confirms the release and clears its recovery
+journal. Then even closed and archived projects can convert during startup.
+Kemiri saves a private `session.sqlite.schema-2-*.backup` beside each old store
+before converting it. **Keep the copies.** `kemiri rollback` switches code only.
+See [Restore pilot.8 session stores](#restore-pilot8-session-stores) before restarting.
+
+For installations already on Pi 1.8.0, SQLite stays at schema 3 but Pi 1.10.0
+changes saved tools and retry waits. Those installations need the
+[Pi 1.10.0 session-store rollback](#pi-1100-session-store-rollback) procedure instead.
 
 ## Upgrade path
 
@@ -173,24 +193,35 @@ only SHA256SUMS. Download everything again and verify hashes, exact 20-file list
 installer bootstrap and native version probes before owner-approved publication.
 Do not replace workflow binaries with local builds. Do not publish partial runs.
 
-### Pi 1.8.0 session-store rollback
+### Restore pilot.8 session stores
 
-The SQLite migration from schema 2 to 3 is one-way. Before upgrading, let work drain on each backend.
-Kemiri automatically creates a durable, consistent `session.sqlite.schema-2-<UTC date>-<unique id>.backup`
-next to each legacy project store, including archived projects. It requires free space equal to twice the
-logical database size plus 128 MiB before starting each migration (copies from earlier projects also occupy disk).
-If space is insufficient or an indexed string contains a refused escape, the legacy store stays unconverted.
-The copies are retained indefinitely, until the owner removes them manually. A `.partial` file is not a backup.
+Prefer a forward fix. **Restoring a copy discards later work in that store.** Keep
+**Upgrade backups** unticked in **Review and free up** while rollback is possible.
+A healthy project open starts a 14-day wait before a copy can be offered for removal.
+Insufficient space or invalid indexed strings leave schema 2 unchanged, without a new copy.
 
-Prefer a forward fix. For rollback to a release with pi-durable 1.6.0, the watcher restores code only.
-On **each backend** stop the server before restoring any data, including a backend that upgraded later.
-For every `session.sqlite` converted to schema 3, retain the current database and its `-wal` and `-shm` sidecars
-(if present) together in a separate directory. Restore the corresponding complete schema-2 backup to
-`session.sqlite` with the original permissions; do not leave the schema-3 sidecars beside it. Check the
-restored schema with `SELECT version FROM durable_schema WHERE singleton = 1` and restart the rolled-back
-server only once all converted stores have been restored. Stores still at schema 2 need no restore.
-This loses work written to those stores after their backup was taken. Keep the backups until rollback is no
-longer needed and remove only the dated `.backup` files, never the active stores.
+On **every backend** that ran the new code:
+
+1. Stop Kemiri, including its supervisor or user service. Keep it stopped. To select
+   the retained pilot.8 release, run `kemiri rollback` once and check the version it
+   prints. Skip the switch if pilot.8 is already selected. This does not restore data.
+2. Check every `projects/<id>/session.sqlite` under the data directory, including
+   archived projects. Run `SELECT version FROM durable_schema WHERE singleton = 1;`
+   in SQLite. Leave schema 2 alone. For schema 3, identify the matching complete
+   `session.sqlite.schema-2-<UTC date>-<unique id>.backup` beside that store.
+   `SELECT name FROM kemiri_upgrade_copies;` on the converted store identifies
+   its backup. Never guess between copies or use a `.partial` file.
+3. For each converted store, move `session.sqlite` and any `session.sqlite-wal`,
+   `session.sqlite-shm` and `session.sqlite-journal` together to a separate safe
+   directory per project. Copy the matching backup to `session.sqlite` with its
+   original private permissions. Do **not** put newer sidecars beside it.
+4. Check that the version query returns `2` and `PRAGMA integrity_check;` returns
+   `ok` for every restored database. Only then restart pilot.8. Keep the saved files.
+
+A project created under the new version has no pilot.8 copy. If any store has no
+verified copy, or other changes outside the session stores must also be reversed,
+restore the complete pre-upgrade data and config snapshot instead. If that is not
+available, keep all current files and use the newer release rather than starting pilot.8.
 
 ### Pi 1.10.0 session-store rollback
 

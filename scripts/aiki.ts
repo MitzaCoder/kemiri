@@ -6,7 +6,8 @@ import { defaultProductDirectory, discoverInstallRecord } from "../packages/serv
 import { normalizeEnvironment } from "../packages/server/src/environment-aliases.ts";
 import { childEnvironment } from "../packages/server/src/child-environment.ts";
 import { packagedResources } from "../packages/server/src/packaged-resources.ts";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readdirSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { inspectInstallationStatus, inspectPidFile, superviseInstallation, selectRetainedRelease } from "./installed-supervisor.ts";
 
 import { fetchChannelRelease, releaseChannel, type UpdateChannel } from "../packages/protocol/src/release-versions.ts";
@@ -192,6 +193,28 @@ async function installedServerEntry(root: string, settings: Readonly<Record<stri
 	await runServerEntry(settings, args);
 }
 
+/** Inspect stores, not backup filenames: copies can expire and newly created stores have none. */
+function rollbackWarnings(data: string): string[] {
+	const projects = join(data, "projects");
+	const warnings: string[] = [];
+	if (!existsSync(projects)) return warnings;
+	for (const project of readdirSync(projects, { withFileTypes: true })) {
+		if (!project.isDirectory()) continue;
+		const path = join(projects, project.name, "session.sqlite");
+		try {
+			const file = lstatSync(path, { throwIfNoEntry: false });
+			if (!file) continue;
+			if (!file.isFile()) throw new Error("Not a session file");
+			const db = new DatabaseSync(path, { readOnly: true });
+			try {
+				const version = db.prepare("SELECT version FROM durable_schema WHERE singleton = 1").get()?.version;
+				if (version !== 2) warnings.push(`${JSON.stringify(path)} (schema ${version ?? "unknown"})`);
+			} finally { db.close(); }
+		} catch { warnings.push(`${JSON.stringify(path)} (could not verify)`); }
+	}
+	return warnings;
+}
+
 export async function runInstalledCli(args: string[]): Promise<void> {
 	const [requested = "help", ...rest] = args;
 	const command = requested === "--version" || requested === "--kemiri-version" ? "version" : requested;
@@ -359,8 +382,17 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 			if (!existsSync(join(root, "previous"))) throw new Error("No previous release retained");
 			const previous = realpathSync(join(root, "previous"));
 			const current = realpathSync(join(root, "current"));
+			const warnings = rollbackWarnings(installation.data);
 			selectRetainedRelease(installation, previous, current);
-			console.log(`Selected ${installation.version}. Data was not rolled back. Run kemiri start.`); break;
+			console.log(`Selected ${installation.version}. Data was not rolled back.${warnings.length ? "" : " Run kemiri start."}`);
+			if (warnings.length) console.warn(`Warning: keep Kemiri stopped until these stores are compatible with ${installation.version}:
+${warnings.join("\n")}
+Pilot.8 cannot read schema 3. Restoring a backup loses later work.
+1. Save each converted session.sqlite and its -wal, -shm and -journal files together outside the project. Move them, do not overwrite them.
+2. For pilot.8, copy the matching complete session.sqlite.schema-2-*.backup to session.sqlite with the original permissions. Never use a .partial file.
+3. Check SELECT version FROM durable_schema WHERE singleton = 1; it must return 2 for pilot.8.
+If a copy is missing or uncertain, restore the full pre-upgrade snapshot or return to the newer code. For Pi 1.8 use the pre-pi-1.10.0 backup instead. See docs/RELEASE.md.`);
+			break;
 		}
 		case "service": await service(installation, rest[0] || "", rest.includes("--print")); break;
 		case "uninstall": {

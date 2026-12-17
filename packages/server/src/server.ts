@@ -108,7 +108,7 @@ import { PullRequestReader } from "./pull-requests.ts";
 import { GithubReviewReader, ScheduleEventPoller, ScheduleEventStore } from "./schedule-events.ts";
 import { type RunCommand } from "./host-commands.ts";
 import { ScheduleScheduler, ScheduleStore } from "./schedules.ts";
-import { SelfUpdate, selfUpdateDisabledReason } from "./self-update.ts";
+import { readSelfUpdate, SelfUpdate, selfUpdateDisabledReason } from "./self-update.ts";
 import { childEnvironment as updateChildEnvironment } from "./child-environment.ts";
 import { resolveDeployStatusFile, resolveReleaseRoot } from "./server-status.ts";
 import { ReleaseUpdates, type ReleaseUpdateOptions } from "./release-updates.ts";
@@ -1135,9 +1135,9 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		}`,
 	);
 
-	// One-time compact summary upgrade before any socket can open the same project storage.
-	await manager.prepareAttention();
-	drainInvestigation?.start();
+	// Even read-only requests can upgrade a store. Admit clients only after the owner socket
+	// can answer pilot.8's health check and the supervisor has committed this release.
+	let sessionsReady = false;
 	const folderSearch = new FolderSearch(options.homeDir);
 	const connectionOptions = {
 		folderSearch,
@@ -1205,6 +1205,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		port,
 		maxRequestBodySize: 51 * 1024 * 1024,
 		async fetch(request, bunServer) {
+			if (!sessionsReady) return new Response("Kemiri is starting", { status: 503 });
 			const url = new URL(request.url);
 			const peer = bunServer.requestIP(request)?.address ?? "unknown";
 			const tailnetOrigin = backendTailscale.forwardedOrigin(peer, request.headers);
@@ -1540,6 +1541,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 					// No arbitrary RPC forwarding: these are exactly the deploy integrity/drain checks.
 					if (!request || !["hello", "server.status", "server.drain", "projects.list", "conversation.page"].includes(request.type))
 						throw new DeviceAuthError("invalid_command", 400);
+					if (!sessionsReady && request.type === "conversation.page") throw new DeviceAuthError("invalid_command", 400);
 					let answer: unknown;
 					const connection = new ClientConnection({
 						...connectionOptions,
@@ -1555,6 +1557,25 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 				},
 			});
 
+	const installRoot = serverSettings.KEMIRI_INSTALL_DIR;
+	if (installRoot) {
+		// No timer can prove success. Even after publishing success, pilot.8 will undo the
+		// switch on restart if interrupted before it removes the recovery journal.
+		const journal = join(installRoot, "self-update-recovery.json");
+		const initial = readSelfUpdate(installRoot);
+		if (initial?.phase === "checking" || initial?.phase === "restarting" || existsSync(journal)) {
+			log("kemiri: waiting for supervisor confirmation before opening session stores");
+			for (;;) {
+				const state = readSelfUpdate(installRoot);
+				const selected = state?.phase === "succeeded" ? state.toVersion : state?.phase === "rolled_back" ? state.fromVersion : null;
+				if (selected === serverSettings.KEMIRI_INSTALLED_VERSION && !existsSync(journal)) break;
+				await Bun.sleep(100);
+			}
+		}
+	}
+	await manager.prepareAttention();
+	sessionsReady = true;
+	drainInvestigation?.start();
 	log(`kemiri: schedules run in ${schedules.timezone}`);
 	log(`kemiri: memory maintenance settings ${maintenanceStore.file}`);
 	// Catch up on runs missed while the process was off, then arm the timer for the next one.

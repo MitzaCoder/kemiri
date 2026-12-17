@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, openSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, rmSync, statfsSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { applySqliteMigrations, SqliteStorage, type SqliteDatabase, type SqliteExecutor } from "@earendil-works/pi-durable/storage/sqlite";
@@ -92,10 +92,10 @@ async function prepareSession(database: SqliteDatabase, path: string, freeBytes:
 		let backup: string | undefined;
 		if (version !== undefined && version < 3) {
 			await checkCopySpace(tx, path, freeBytes);
+			const invalid = await invalidIndexedStrings(tx);
+			if (invalid.length) throw new Error(`Session store upgrade paused: indexed strings contain a lone surrogate or NUL (${invalid.join("; ")}). No conversion made.`);
 			backup = `${path}.schema-${version}-${new Date().toISOString().replaceAll(":", "-")}-${randomUUID()}.backup`;
 			copySession(path, backup);
-			const invalid = await invalidIndexedStrings(tx);
-			if (invalid.length) throw new Error(`Session store upgrade paused: indexed strings contain a lone surrogate or NUL (${invalid.join("; ")}). No conversion made. Copy: ${backup}`);
 		} else if (version === 3) {
 			await checkCopySpace(tx, path, freeBytes);
 			// If publication survived an interrupted marker commit, refresh the snapshot in case old code wrote since then.
@@ -136,12 +136,13 @@ async function preparedDatabase(path: string): Promise<SqliteDatabase> {
 	}
 }
 
-/** Failed opens may not have a writable database. A separate veto survives a later successful open. */
+/** Failed opens may not have a writable database. Only a healthy Harness open can lift the veto. */
+const VETO_MARKER = "Keep rollback copies.\n";
 const failedOpens = new Set<string>();
 export function vetoUpgradeExpiry(path: string) {
 	failedOpens.add(path);
 	try {
-		if (existsSync(path)) writeFileSync(`${path}.upgrade-error`, "Keep rollback copies.\n", { flag: "wx", mode: 0o600 });
+		if (existsSync(path)) writeFileSync(`${path}.upgrade-error`, VETO_MARKER, { flag: "wx", mode: 0o600 });
 	} catch { /* Never replace an existing veto or mask the original open error. */ }
 }
 
@@ -161,25 +162,24 @@ export async function openSessionStorage(path: string): Promise<SqliteStorage> {
 	}
 }
 
-function needsHealthyStamp(path: string): boolean {
-	if (!existsSync(path) || failedOpens.has(path) || existsSync(`${path}.upgrade-error`)) return false;
-	const db = new DatabaseSync(path, { readOnly: true });
-	try {
-		return Boolean(db.prepare(FIND_TABLE).get("kemiri_upgrade_copies") &&
-			db.prepare("SELECT 1 FROM kemiri_upgrade_copies WHERE opened IS NULL").get());
-	} finally { db.close(); }
-}
-
-/** Record the first healthy Harness open after an upgrade. Closed-project maintenance never starts the clock. */
+/** Only a healthy Harness open starts the clock. After a failure, commit a fresh fourteen-day
+ * interval before removing the veto so an interrupted retry can only keep a copy longer. */
 export async function recordSessionUpgradeHealthy(path: string, now = Date.now()): Promise<void> {
 	try {
-		if (!needsHealthyStamp(path)) return;
-		const database = await openNodeSqliteDatabase(path);
+		if (!existsSync(path)) return;
+		const marker = `${path}.upgrade-error`;
+		const veto = lstatSync(marker, { throwIfNoEntry: false });
+		if (veto && (!veto.isFile() || veto.size !== VETO_MARKER.length || readFileSync(marker, "utf8") !== VETO_MARKER)) return;
+		const restart = veto !== undefined || failedOpens.has(path);
+		const db = new DatabaseSync(path);
 		try {
-			if (!failedOpens.has(path) && !existsSync(`${path}.upgrade-error`)) {
-				await database.run("UPDATE kemiri_upgrade_copies SET opened = ? WHERE opened IS NULL", now);
+			if (db.prepare(FIND_TABLE).get("kemiri_upgrade_copies") &&
+				(restart || db.prepare("SELECT 1 FROM kemiri_upgrade_copies WHERE opened IS NULL").get())) {
+				db.prepare("UPDATE kemiri_upgrade_copies SET opened = ? WHERE opened IS NULL OR ?").run(now, Number(restart));
 			}
-		} finally { await database.close(); }
+		} finally { db.close(); }
+		if (veto) unlinkSync(marker);
+		failedOpens.delete(path);
 	} catch (error) {
 		vetoUpgradeExpiry(path);
 		throw error;

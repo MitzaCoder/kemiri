@@ -7592,8 +7592,9 @@ for shared filesystem extents. A new measurement after removal invalidates the a
   reported staging path. A cross-device move fails rather than falling back to a recursive copy or removal.
 - A successful upgrade transaction records the rollback filename, file identity and store identity in
   `kemiri_upgrade_copies`. Fourteen days start at the first successful project Harness open (not closed-project
-  maintenance or attention reads). Failed opens and post-open storage errors veto expiry
-  in memory and via a private `.upgrade-error` marker. Cleanup requires the matching receipt, current schema and
+  maintenance or attention reads). Failed opens and storage errors veto expiry in memory and via a private
+  `.upgrade-error` marker. The next healthy Harness open commits a fresh fourteen-day interval before clearing
+  that veto. A failed timestamp write keeps the copy without failing the project open. Cleanup requires the matching receipt, current schema and
   release, unchanged old copy and no backup sidecars. It does not infer a healthy interval for older backups.
 - Temporary files are limited to seven-day-old editable `artifact_read` copies. The private directory must match
   the data root, project, artifact and retained version and contain exactly one file. Its SHA-256 must match the
@@ -8996,11 +8997,16 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   The pi 1.8.0 update introduced SQLite schema 3. It stores
   indexed task kinds, submission request IDs and document kinds/keys as plain text rather than JSON strings.
   Before any legacy session store migrates, Kemiri holds SQLite's write lock, checks free disk space
-  (twice the logical database size plus 128 MiB), and takes a consistent `VACUUM INTO` copy including committed WAL data.
-  The dated schema-2 backup beside the store is synced and published before mutation. The migration checks indexed
-  strings for upstream's refused surrogate and NUL escapes, reports affected columns and row IDs, and refuses the store
-  without conversion if any exist. The legacy board maintenance worker visits all projects at startup, including closed
-  and archived ones; any runtime opening a project shares that job. A low-space refusal logs and sends a disk warning.
+  (twice the logical database size plus 128 MiB), and checks indexed strings for upstream's refused surrogate and
+  NUL escapes. A refusal reports the affected columns and row IDs without copying or converting the database.
+  Otherwise a consistent `VACUUM INTO` copy includes committed WAL data. The dated schema-2 backup beside the
+  store is synced and published before mutation. A low-space refusal logs and sends a disk warning.
+  The owner socket answers `server.status` before session access. During an installed switch the server waits for
+  `self-update.json` to confirm the selected release and for the supervisor to remove `self-update-recovery.json`.
+  In particular pilot.8 can still undo a switch while that journal exists. HTTP (including WebSocket upgrades) returns
+  503 and the owner socket rejects `conversation.page` until confirmation and the sidebar summary upgrade finish.
+  Only then do schedules, board maintenance, workspace sweeps and request-log read-back start. Maintenance visits
+  closed and archived projects too; any runtime opening a project shares that job.
   Read-only transcript and artifact readers also pass through the same guard if they reach a legacy store before
   maintenance; startup request-log read-back waits for maintenance. Raw worker-history lookups use plain text.
   Saved models missing from the catalogue, including OpenCode Go's retired `hy3` and `hy4-preview`, keep their
@@ -9008,8 +9014,9 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   new owner messages to a missing model before admission and does not fall back from a saved explicit worker
   override. Only later entries in the project's ordered worker list are intentional fallbacks.
   Copies stay until manually removed or confirmed in [storage cleanup](#reviewing-storage-cleanup).
-  Code rollback alone cannot read schema 3: drain work before upgrading and see
-  [RELEASE.md](RELEASE.md) for the per-backend restore procedure.
+  Code rollback alone cannot make schema 3 readable on pilot.8. `kemiri rollback` checks actual stores even if
+  backups are gone, warns about newer or unverifiable stores and prints restore steps instead of suggesting a restart.
+  Drain work before upgrading and see [RELEASE.md](RELEASE.md#restore-pilot8-session-stores) for the per-backend restore procedure.
   Pi-ai, pi-durable, pi-codemode, pi-mcp and chord now pin 1.10.0. SQLite remains at schema 3, but `pi.live` v4
   fills in missing generation and compaction retry start times with their due times. New and resumed `pi.tool`
   tasks use v5. Before any writes to a schema-3 project store, the same write-locked preflight saves a private

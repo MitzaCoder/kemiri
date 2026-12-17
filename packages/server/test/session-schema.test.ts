@@ -12,6 +12,10 @@ import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlit
 import { ensureSessionSchema, openSessionStorage } from "../src/session-schema.ts";
 import { openStorageReadOnly } from "../src/request-backfill.ts";
 import { createSetup } from "./support.ts";
+import { ownerControl } from "./device-auth-test-support.ts";
+import { writeSelfUpdate } from "../src/self-update.ts";
+import { EMPTY_ATTENTION } from "../src/sidebar-attention.ts";
+import { probeServerHealth } from "../../../scripts/installed-supervisor.ts";
 
 async function legacy(path: string, kind = "example"): Promise<void> {
 	const adapter = await openNodeSqliteDatabase(path);
@@ -66,8 +70,72 @@ for (const kind of ["bad\u0000kind", "bad\ud800kind"]) test(`invalid indexed str
 	await legacy(path, kind);
 	await expect(ensureSessionSchema(path)).rejects.toThrow("tasks.kind: 1 row(s), e.g. IDs 1");
 	expect(snapshot(path)).toEqual({ version: 2, kind: JSON.stringify(kind) });
-	expect(snapshot((await copies(path))[0]!)).toEqual(snapshot(path));
+	await expect(ensureSessionSchema(path)).rejects.toThrow("No conversion made");
+	expect(await copies(path)).toEqual([]);
 }));
+
+test("pilot.8 can stop a checking candidate without converting stores; only confirmed startup runs maintenance", async () => {
+	const setup = await createSetup({ terminals: false });
+	const { root, dataDir, server: { manager: { store } } } = setup;
+	await setup.server.stop();
+	const other = join(root, "other");
+	await mkdir(other);
+	const closed = await store.add(setup.projectDir);
+	const archived = await store.add(other);
+	await store.update(archived.id, { archived: true });
+	const paths = [store.sessionPath(closed.id), store.sessionPath(archived.id)];
+	for (const path of paths) await legacy(path);
+	// One missing summary triggers attention migration, the other only needs background maintenance.
+	await Bun.write(join(store.projectDir(archived.id), "attention.json"), JSON.stringify({ ...EMPTY_ATTENTION, requestAttentionCounts: true }));
+	const toVersion = "v0.1.0-pilot.9";
+	const state = { schemaVersion: 1, enabled: true, disabledReason: null, attempt: "test", phase: "checking",
+		fromVersion: "v0.1.0-pilot.8", toVersion, notesUrl: "", agents: 0, message: "" } as const;
+	const recovery = join(root, "self-update-recovery.json");
+	await Bun.write(recovery, JSON.stringify({ state }));
+	await Bun.write(join(root, ".aiki-install.json"), JSON.stringify({ root, data: dataDir, config: setup.configDir, version: toVersion }));
+	await Bun.write(join(root, ".aiki-managed"), "aiki-installer-v1");
+	await Bun.write(join(root, "supervisor.pid"), String(process.pid));
+	writeSelfUpdate(root, state);
+	for (const confirm of [false, true]) {
+		const child = Bun.spawn([process.execPath, "-e", `
+			import { startServer } from './server.ts';
+			const server = await startServer({ dataDir: process.env.KEMIRI_DATA_DIR, port: 0, terminals: false,
+				modelCatalogDrift: false, updates: { transport: async () => new Response(null, {status: 503}) } });
+			await server.requestLogBackfill;
+			await server.stop();
+		`], { cwd: join(import.meta.dir, "../src"), stdout: "ignore", stderr: "inherit", timeout: 12_000,
+			env: { HOME: root, PATH: process.env.PATH, KEMIRI_INSTALL_DIR: root, KEMIRI_INSTALLED_VERSION: toVersion,
+				KEMIRI_UPDATE_SUPERVISED: "1", KEMIRI_DATA_DIR: dataDir } });
+		try {
+			const deadline = Date.now() + 10_000;
+			while (!await probeServerHealth(dataDir, { expectedVersion: toVersion, timeoutMs: 500 })) {
+				if (child.exitCode !== null || Date.now() > deadline) throw new Error("No candidate health response");
+				await Bun.sleep(25);
+			}
+			expect(paths.map(path => snapshot(path).version)).toEqual([2, 2]);
+			const health = await ownerControl(setup, ["health-check", JSON.stringify({ type: "server.status", id: "probe" })]);
+			const { loopbackOrigin } = await health.json() as { loopbackOrigin: string };
+			expect((await fetch(`${loopbackOrigin}/ws`, { signal: AbortSignal.timeout(2000) })).status).toBe(503);
+			const page = await ownerControl(setup, ["health-check", JSON.stringify({ type: "conversation.page", id: "page", projectId: closed.id, limit: 1 })]);
+			expect(page.ok).toBe(false);
+			if (confirm) {
+				writeSelfUpdate(root, { ...state, phase: "succeeded" });
+				// An interrupted supervisor can still revert the selection while its journal exists.
+				await Bun.sleep(300);
+				expect(paths.map(path => snapshot(path).version)).toEqual([2, 2]);
+				await rm(recovery);
+				expect(await child.exited).toBe(0);
+			}
+		} finally {
+			if (child.exitCode === null) child.kill();
+			await child.exited;
+		}
+		for (const path of paths) {
+			expect(snapshot(path).version).toBe(confirm ? 3 : 2);
+			expect(await copies(path)).toHaveLength(confirm ? 1 : 0);
+		}
+	}
+}, 30_000);
 
 test("startup converts closed and archived project stores without opening their Harnesses", async () => {
 	const setup = await createSetup({ terminals: false });
@@ -226,6 +294,37 @@ test("only a committed copy with a successful Harness open and fourteen healthy 
  vetoUpgradeExpiry(path);
  await expect(verifyUpgradeCopy(path, backup!, Date.now() + 20 * day)).rejects.toThrow();
 }));
+
+test("a verified Harness reopen restarts fourteen healthy days after a transient failure", () => fixture(async path => {
+	const { recordSessionUpgradeHealthy, verifyUpgradeCopy, vetoUpgradeExpiry } = await import("../src/session-schema.ts");
+	const day = 86_400_000;
+	const start = Date.now();
+	await legacy(path);
+	await expect(ensureSessionSchema(path, () => 0)).rejects.toThrow("not enough free disk space");
+	await ensureSessionSchema(path);
+	const [backup] = await copies(path);
+	await recordSessionUpgradeHealthy(path, start);
+	await verifyUpgradeCopy(path, backup!, start + 14 * day);
+	vetoUpgradeExpiry(path);
+	await recordSessionUpgradeHealthy(path, start + 15 * day);
+	await expect(verifyUpgradeCopy(path, backup!, start + 28 * day)).rejects.toThrow();
+	await verifyUpgradeCopy(path, backup!, start + 29 * day);
+}));
+
+test("a failed backup timestamp keeps the copy but does not break Harness open", async () => {
+	const setup = await createSetup({ terminals: false });
+	const { manager } = setup.server;
+	const project = await manager.store.add(setup.projectDir);
+	const path = manager.store.sessionPath(project.id);
+	await pi18Store(path);
+	await ensureSessionSchema(path);
+	const db = new DatabaseSync(path);
+	try { db.exec("CREATE TRIGGER refuse_stamp BEFORE UPDATE ON kemiri_upgrade_copies BEGIN SELECT RAISE(FAIL, 'test stamp failure'); END"); }
+	finally { db.close(); }
+	await manager.open(project.id);
+	expect(await Bun.file(`${path}.upgrade-error`).exists()).toBe(true);
+	expect(await Bun.file(pi18Backup(path)).exists()).toBe(true);
+});
 
 test("closed-project maintenance never starts upgrade copy expiry; confirmation needs an actual project Harness open", async () => {
 	const { StorageCleanup } = await import("../src/storage-cleanup.ts");

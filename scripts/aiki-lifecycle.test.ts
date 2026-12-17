@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -44,6 +45,28 @@ test("activation is idempotent; update/rollback retain one previous code release
 	expect((await fixture.run("version")).out).toContain("v0.1.0");
 	expect((await fixture.release("v0.3.0")).code).toBe(0);
 	expect(existsSync(join(fixture.root, "releases/v0.2.0"))).toBe(false);
+});
+
+test("rollback warns about schema 3 even after backup cleanup and gives pilot.8 restore steps", async () => {
+	const fixture = await setup();
+	await fixture.release("v0.1.0-pilot.8");
+	await fixture.release("v0.1.0-pilot.9");
+	const project = join(fixture.root, "data/projects/archived");
+	await mkdir(project, { recursive: true });
+	const db = new DatabaseSync(join(project, "session.sqlite"));
+	try { db.exec(`CREATE TABLE durable_schema (singleton INTEGER, version INTEGER); INSERT INTO durable_schema VALUES (1, 3);
+		CREATE TABLE kemiri_session_upgrades (pi_release TEXT); INSERT INTO kemiri_session_upgrades VALUES ('1.10.0');`); }
+	finally { db.close(); }
+	const { code, out, err } = await fixture.run("rollback");
+	expect(code).toBe(0);
+	expect(out).not.toContain("Run kemiri start");
+	expect(err).toContain("schema 3");
+	expect(err).toContain(project);
+	expect(err).toContain("session.sqlite.schema-2-*.backup");
+	expect(err).toContain("-wal");
+	expect(err).toContain("-shm");
+	expect(err).toContain("SELECT version FROM durable_schema");
+	expect(err).toContain("pre-upgrade");
 });
 
 test("installed start ignores inherited backend data/config/env-file paths", async () => {
