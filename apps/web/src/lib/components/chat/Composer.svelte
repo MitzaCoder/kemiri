@@ -125,7 +125,7 @@
 		placeholder?: string;
 		/** Keep attach, input and send together for a narrow task reply. */
 		compact?: boolean;
-		onModelSettingsChange: (model: ModelRef, level: ThinkingLevel | null) => void;
+		onModelSettingsChange: (model: ModelRef, level: ThinkingLevel | null) => Promise<string | undefined> | void;
 		onWorkerModelChange?: (model: ModelInfo | null) => void;
 		onWorkerThinkingChange?: (level: ThinkingLevel | null) => void;
 		/** Resolves false when the message was not accepted, so the text and images are kept. */

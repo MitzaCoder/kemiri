@@ -8,11 +8,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatControlsTest {
-    @Test fun workerDefaultsCannotBeEditedBeforeSnapshotOrWhileSaving() {
-        assertFalse(workerDefaultsEditable(loaded = false,ready = true,saving = false))
-        assertFalse(workerDefaultsEditable(loaded = true,ready = false,saving = false))
-        assertFalse(workerDefaultsEditable(loaded = true,ready = true,saving = true))
-        assertTrue(workerDefaultsEditable(loaded = true,ready = true,saving = false))
+    @Test fun workerDefaultsCannotBeEditedBeforeSnapshotOrConnection() {
+        assertFalse(workerDefaultsEditable(loaded = false,ready = true))
+        assertFalse(workerDefaultsEditable(loaded = true,ready = false))
+        assertTrue(workerDefaultsEditable(loaded = true,ready = true))
     }
     @Test fun resettingWorkerOverrideEncodesBothRequiredNulls() {
         val request = WorkersDefaultsSetRequest(projectId = "project",defaults = WorkerDefaults(null,null))

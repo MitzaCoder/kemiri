@@ -139,13 +139,32 @@ private fun ComposerModelChoice.label(worker: Boolean, projectWorkerDefault: Boo
     }
 }
 
-/** One sheet edits the model and its supported thinking level, then saves them together. */
+/**
+ * One sheet picks the model and its supported thinking level. Every pick saves at once and shows at once; a failed save
+ * puts the stored choice back and says why. The sheet stays open after a model pick so the level can follow, and closes by
+ * swipe, a tap outside or Back. A pick equal to the current choice sends nothing.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun ComposerModelPicker(settings: ComposerSettingsState, worker: Boolean, onDismiss: () -> Unit) {
     val choice = (if (worker) settings.worker else settings.coordinator) ?: return
     var query by rememberSaveable { mutableStateOf("") }
     var model by remember { mutableStateOf(choice.model) }
     var thinking by remember { mutableStateOf(choice.thinking) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    var saves by remember { mutableIntStateOf(0) }
+    val stored by rememberUpdatedState(choice)
+    // The stored choice moved (our save arrived, or another device saved): show it unless a save of ours is in flight.
+    LaunchedEffect(choice.model, choice.thinking) { if (saves == 0) { model = choice.model; thinking = choice.thinking } }
+    val canPick = choice.enabled && (model != null || worker && !settings.projectWorkerDefault)
+    fun save(nextModel: ModelRef?, nextThinking: String?) {
+        if (!choice.enabled || nextModel == model && nextThinking == thinking) return
+        if (nextModel == null && !(worker && !settings.projectWorkerDefault)) return
+        model = nextModel; thinking = nextThinking; saveError = null; saves++
+        choice.onChange(nextModel, nextThinking) { failure ->
+            saves--
+            if (failure != null) { saveError = failure; model = stored.model; thinking = stored.thinking }
+        }
+    }
     val current = choice.models.find { it.provider == model?.provider && it.modelId == model?.modelId }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Jarvis.colors.bg) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
@@ -157,7 +176,7 @@ private fun ComposerModelChoice.label(worker: Boolean, projectWorkerDefault: Boo
                 if (worker) ProjectWorkerModels(settings.projectWorkerModels, choice.models,
                     legacyThinkingOverride = choice.thinking.takeUnless { settings.projectWorkerDefault },
                     legacyModelOverride = choice.model.takeUnless { settings.projectWorkerDefault }) { onDismiss(); settings.onWorkerSettings() }
-                if (worker && !settings.projectWorkerDefault) PickerRow(chosen = model == null, enabled = choice.enabled, onClick = { model = null; thinking = null }) {
+                if (worker && !settings.projectWorkerDefault) PickerRow(chosen = model == null, enabled = choice.enabled, onClick = { save(null, null) }) {
                     Column(Modifier.weight(1f)) {
                         Text("Worker default", style = MaterialTheme.typography.bodyMedium, color = Jarvis.colors.fg)
                         Text("Whatever the coordinator names, else the project's worker models", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle)
@@ -168,7 +187,7 @@ private fun ComposerModelChoice.label(worker: Boolean, projectWorkerDefault: Boo
                     Text(group.label.uppercase(),style = MaterialTheme.typography.labelSmall,fontWeight = FontWeight.SemiBold,color = Jarvis.colors.fgSubtle,modifier = Modifier.padding(start = 10.dp,top = 10.dp,bottom = 4.dp))
                     group.models.forEach { item ->
                         val chosen = item.provider == model?.provider && item.modelId == model?.modelId
-                        PickerRow(chosen = chosen, enabled = choice.enabled, onClick = { model = ModelRef(item.provider,item.modelId); thinking = validThinking(thinking,item) }) {
+                        PickerRow(chosen = chosen, enabled = choice.enabled, onClick = { save(ModelRef(item.provider,item.modelId), validThinking(thinking,item)) }) {
                             Column(Modifier.weight(1f)) {
                                 Text(item.name + if(item.configured) "" else " (no credential)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = Jarvis.colors.fg)
                                 Text(item.modelId, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = Jarvis.colors.fgSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -187,14 +206,11 @@ private fun ComposerModelChoice.label(worker: Boolean, projectWorkerDefault: Boo
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val levels = current?.thinkingLevels ?: if (worker && !settings.projectWorkerDefault) THINKING_LEVELS else emptyList()
                 (listOf<String?>(null) + levels.sortedBy { THINKING_LEVELS.indexOf(it) }).distinct().forEach { level ->
-                    FilterChip(selected = thinking == level, onClick = { thinking = level }, enabled = choice.enabled && (model != null || worker && !settings.projectWorkerDefault),
+                    FilterChip(selected = thinking == level, onClick = { save(model, level) }, enabled = canPick,
                         label = { Text(thinkingLabel(level).replaceFirstChar(Char::uppercase)) }, leadingIcon = { ThinkingBars(level) }, modifier = Modifier.heightIn(min = 48.dp))
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-                Button(onClick = { choice.onChange(model, thinking); onDismiss() }, enabled = choice.enabled && (model != null || worker && !settings.projectWorkerDefault)) { Text("Apply") }
-            }
+            saveError?.let { Text("Could not save: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
         }
     }
 }

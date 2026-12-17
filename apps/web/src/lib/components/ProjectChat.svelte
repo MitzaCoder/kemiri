@@ -1146,30 +1146,37 @@
 		if (current?.watch.earlierError) throw new Error(current.watch.earlierError);
 	}
 
-	async function saveThreadModelSettings(fields: Pick<ThreadsUpdateRequest, 'model' | 'thinkingLevel' | 'workerModel'>): Promise<void> {
+	/** Saves the thread's model settings. Resolves to an error message when the save failed, otherwise nothing. */
+	async function saveThreadModelSettings(fields: Pick<ThreadsUpdateRequest, 'model' | 'thinkingLevel' | 'workerModel'>): Promise<string | undefined> {
 		const id = threadId;
 		const roster = threads;
-		if (!id || !roster || !showsThreadModelSettings || !canPickModel || savingThreadModelSettings) return;
+		if (!id || !roster || !showsThreadModelSettings || !canPickModel) return undefined;
+		if (savingThreadModelSettings) return 'Another model change is still saving.';
 		modelError = undefined;
 		savingThreadModelSettings = true;
 		try {
 			if (!await roster.updateCoordinator(id, fields)) {
-				modelError = roster.actionError?.message ?? 'Could not save the model settings.';
+				return modelError = roster.actionError?.message ?? 'Could not save the model settings.';
 			}
+			return undefined;
 		} finally {
 			savingThreadModelSettings = false;
 		}
 	}
 
-	/** Save both settings in a single request; changing model and effort separately can race. */
-	async function changeModelSettings(model: ModelRef, level: ThinkingLevel | null): Promise<void> {
-		if (project === undefined) return;
+	/**
+	 * Save both settings in a single request; changing model and effort separately can race. The picker shows the
+	 * choice at once and puts the old one back when this resolves to an error message.
+	 */
+	async function changeModelSettings(model: ModelRef, level: ThinkingLevel | null): Promise<string | undefined> {
+		if (project === undefined) return undefined;
 		if (isThread) return saveThreadModelSettings({ model, thinkingLevel: level });
 		modelError = undefined;
 		try {
 			await backend.configureProject(projectId, { coordinatorModel: model, coordinatorThinkingLevel: level });
+			return undefined;
 		} catch (error) {
-			modelError = errorText(error);
+			return modelError = errorText(error);
 		}
 	}
 
@@ -1626,7 +1633,7 @@
 							workerThinkingLevel={workerDefaults.thinkingLevel}
 							showWorkerPicker={supportsWorkers && (isThread ? showsThreadModelSettings : canPickModel)}
 							showModelPicker={!isThread || showsThreadModelSettings}
-							modelPickersDisabled={isThread && (!canPickModel || savingThreadModelSettings)}
+							modelPickersDisabled={isThread && !canPickModel}
 							modelNote={isThread && thread?.model ? `Runs on ${modelLabel(thread.model, backend.models)}` : undefined}
 							workerPickerDisabled={isThread ? !canPickModel || savingThreadModelSettings : workers?.loaded !== true}
 							tasks={taskChoices}

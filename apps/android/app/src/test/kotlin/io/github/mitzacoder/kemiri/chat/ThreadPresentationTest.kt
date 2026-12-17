@@ -58,6 +58,6 @@ class ThreadPresentationTest {
         assertEquals("Fast",composerModelLabel(ModelRef("p","m"),"Fast","Worker default"))
         assertEquals("m",composerModelLabel(ModelRef("p","m"),null,"Choose a model"))
         assertEquals(setOf("coordinatorModel","coordinatorThinkingLevel"),coordinatorResetFields(null,null))
-        assertFalse(workerDefaultsEditable(false,true,false))
+        assertFalse(workerDefaultsEditable(false,true))
     }
 }

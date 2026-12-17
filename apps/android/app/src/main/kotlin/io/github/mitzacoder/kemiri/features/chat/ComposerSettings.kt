@@ -12,8 +12,11 @@ import io.github.mitzacoder.kemiri.features.settings.nonWorkerModels
 import io.github.mitzacoder.kemiri.protocol.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-internal fun workerDefaultsEditable(loaded: Boolean, ready: Boolean, saving: Boolean) = loaded && ready && !saving
+/** Worker defaults can be edited once their snapshot is loaded and the connection is ready; saves queue one behind another. */
+internal fun workerDefaultsEditable(loaded: Boolean, ready: Boolean) = loaded && ready
 internal fun coordinatorResetFields(model: ModelRef?, effort: String?) = buildSet {
     if(model == null) add("coordinatorModel")
     if(effort == null) add("coordinatorThinkingLevel")
@@ -24,7 +27,8 @@ internal data class ComposerModelChoice(
     val model: ModelRef?,
     val thinking: String?,
     val enabled: Boolean,
-    val onChange: (ModelRef?, String?) -> Unit,
+    /** Saves one choice and reports back with an error message, or null once it is saved. Saves run one at a time. */
+    val onChange: (ModelRef?, String?, (String?) -> Unit) -> Unit,
 )
 
 internal data class ComposerSettingsState(
@@ -47,8 +51,7 @@ internal data class ComposerSettingsState(
     val project = projects.find { it.id == context.route.projectId }
     var workers by remember(context.route) { mutableStateOf(WorkerDefaults(null,null)) }
     var workersLoaded by remember(context.route) { mutableStateOf(false) }
-    var savingWorker by remember(context.route) { mutableStateOf(false) }
-    var savingCoordinator by remember(context.route) { mutableStateOf(false) }
+    val saveQueue = remember(context.route) { Mutex() }
     var error by remember(context.route) { mutableStateOf<String?>(null) }
     var revision by remember(context.route) { mutableIntStateOf(0) }
     var refresh by remember(context.route) { mutableIntStateOf(0) }
@@ -57,7 +60,7 @@ internal data class ComposerSettingsState(
     val projectWorkerDefault = connection.supports(io.github.mitzacoder.kemiri.data.HarnessFeature.WORKER_PICKER_PROJECT_DEFAULT)
     val firstModel = project?.workerModels?.firstOrNull()
     val shownWorkers = if (projectWorkerDefault) WorkerDefaults(firstModel?.let { ModelRef(it.provider, it.modelId) }, firstModel?.thinkingLevel) else workers
-    val workerEnabled = workerDefaultsEditable(if (projectWorkerDefault) project != null else workersLoaded, ready, savingWorker)
+    val workerEnabled = workerDefaultsEditable(if (projectWorkerDefault) project != null else workersLoaded, ready)
     val onDefaults by rememberUpdatedState(onWorkerDefaults)
     // Project-wide settings must not silently change from a background job, and its messages carry no worker defaults.
     val onMain = context.route.threadId == null || context.route.threadId == "main"
@@ -86,46 +89,49 @@ internal data class ComposerSettingsState(
         if (onMain && projectWorkerDefault) onDefaults(WorkerDefaults(null, null))
         else if (onMain && workersLoaded) onDefaults(workers)
     }
-    fun saveWorker(value: WorkerDefaults) {
-        if(!workerEnabled) return
-        savingWorker = true
-        val before = revision
+    fun saveWorker(value: WorkerDefaults, onResult: (String?) -> Unit) {
+        if(!workerEnabled) { onResult(null); return }
         scope.launch {
-            try {
-                // WorkerDefaults fields are required nullable fields, encoded as explicit nulls.
-                val saved = context.backend.client.request(WorkersDefaultsSetRequest(projectId = context.route.projectId,defaults = value)).defaults
-                if (projectWorkerDefault) context.backend.refreshProjects()
-                else if(before == revision) { workers = saved; revision++ }
-                error = null
-            } catch(e: ClientException) {
-                if(!projectWorkerDefault && e.code == "unknown_request") {
-                    if(before == revision) { workers = value; revision++ }
-                    error = null // Legacy server: next submit carries this explicit override.
-                } else error = e.message
-            } catch(e: CancellationException) { throw e }
-            catch(e: Exception) { error = e.message }
-            finally { savingWorker = false }
+            saveQueue.withLock {
+                val before = revision
+                var failure: String? = null
+                try {
+                    // WorkerDefaults fields are required nullable fields, encoded as explicit nulls.
+                    val saved = context.backend.client.request(WorkersDefaultsSetRequest(projectId = context.route.projectId,defaults = value)).defaults
+                    if (projectWorkerDefault) context.backend.refreshProjects()
+                    else if(before == revision) { workers = saved; revision++ }
+                    error = null
+                } catch(e: ClientException) {
+                    if(!projectWorkerDefault && e.code == "unknown_request") {
+                        if(before == revision) { workers = value; revision++ }
+                        error = null // Legacy server: next submit carries this explicit override.
+                    } else { error = e.message; failure = e.message ?: "Could not save." }
+                } catch(e: CancellationException) { throw e }
+                catch(e: Exception) { error = e.message; failure = e.message ?: "Could not save." }
+                onResult(failure)
+            }
         }
     }
-    fun changeCoordinator(model: ModelRef?, effort: String?) {
-        if(ready && project != null && !savingCoordinator) {
-            savingCoordinator = true
-            scope.launch {
+    fun changeCoordinator(model: ModelRef?, effort: String?, onResult: (String?) -> Unit) {
+        if(!ready || project == null) { onResult(null); return }
+        scope.launch {
+            saveQueue.withLock {
+                var failure: String? = null
                 try {
                     context.backend.client.request(ProjectsConfigureRequest(projectId = context.route.projectId,coordinatorModel = model,coordinatorThinkingLevel = effort),explicitNulls = coordinatorResetFields(model,effort))
                     context.backend.refreshProjects(); error = null
                 } catch(e: CancellationException) { throw e }
-                catch(e: Exception) { error = e.message }
-                finally { savingCoordinator = false }
+                catch(e: Exception) { error = e.message; failure = e.message ?: "Could not save." }
+                onResult(failure)
             }
         }
     }
     val providers = context.backend.modelCatalog.collectAsStateWithLifecycle().value?.providers.orEmpty()
     return ComposerSettingsState(
         coordinator = if (onMain) ComposerModelChoice(nonWorkerModels(models), project?.coordinator?.model, project?.coordinator?.thinkingLevel,
-            ready && project != null && !savingCoordinator, ::changeCoordinator) else null,
+            ready && project != null, ::changeCoordinator) else null,
         worker = if (onMain && ready && connection.supports("workers")) ComposerModelChoice(models, shownWorkers.model, shownWorkers.thinkingLevel,
-            workerEnabled, { model, effort -> saveWorker(WorkerDefaults(model, effort)) }) else null,
+            workerEnabled, { model, effort, onResult -> saveWorker(WorkerDefaults(model, effort), onResult) }) else null,
         catalog = models, providers = providers, projectWorkerModels = project?.workerModels.orEmpty(), projectWorkerDefault = projectWorkerDefault,
         onWorkerSettings = { context.navigate(io.github.mitzacoder.kemiri.navigation.Destination.ProjectSettings(context.route,io.github.mitzacoder.kemiri.features.settings.ProjectSection.Workers)) },
         threadModelNote = threadModelNote, error = error,

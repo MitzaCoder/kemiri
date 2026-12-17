@@ -3,6 +3,7 @@
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import CpuIcon from '@lucide/svelte/icons/cpu';
 	import ImageIcon from '@lucide/svelte/icons/image';
+	import XIcon from '@lucide/svelte/icons/x';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import ModelSearchList from '#lib/components/ModelSearchList.svelte';
 	import { sameModel, shortModelLabel, thinkingForModel } from '#lib/models.js';
@@ -11,8 +12,11 @@
 	import type { ModelInfo, ModelRef, ProviderInfo, ThinkingLevel } from '@kemiri/protocol';
 
 	/**
-	 * The coordinator's model and thinking level share a chip and a searchable popover.
-	 * Changes are staged until Apply, so the model and effort are saved together. Worker-only models (official agents) are not offered.
+	 * The coordinator's model and thinking level share a chip and a searchable popover. Every pick saves at once and
+	 * shows at once; a failed save puts the previous choice back and says why inside the popover. The popover stays
+	 * open after a model pick so the thinking level can follow, and closes with Escape, a click outside or the close
+	 * button. `onchange` resolves to an error message when the save failed. Worker-only models (official agents)
+	 * are not offered.
 	 */
 	let {
 		models,
@@ -26,46 +30,71 @@
 		providers?: readonly ProviderInfo[];
 		value: ModelRef | null;
 		thinkingLevel: ThinkingLevel | null;
-		onchange: (model: ModelRef, level: ThinkingLevel | null) => void;
+		onchange: (model: ModelRef, level: ThinkingLevel | null) => Promise<string | undefined> | void;
 		disabled?: boolean;
 	} = $props();
 
+	type Choice = { model: ModelRef; level: ThinkingLevel | null };
+
 	let open = $state(false);
-	let pickedModel = $state<ModelRef | null>(null);
-	let pickedThinking = $state<ThinkingLevel | null>(null);
+	/** The choice shown while its save is in flight, and until the stored choice catches up. */
+	let pending = $state<Choice | null>(null);
+	let saveError = $state<string | undefined>(undefined);
+	let sent: Choice | null = null;
+	let saving = false;
 
-	const current = $derived(models.find((model) => value !== null && sameModel(model, value)));
-	const fullName = $derived(current?.name ?? value?.modelId ?? 'Choose a model');
-	const shortName = $derived(shortModelLabel(value, models, 'Choose a model'));
-	const description = $derived(`Coordinator model: ${fullName}; thinking: ${thinkingLabel(thinkingLevel)}`);
-	const pickedInfo = $derived(models.find((model) => pickedModel !== null && sameModel(model, pickedModel)));
-	const levels = $derived([null, ...THINKING_ORDER.filter((level) => pickedInfo?.thinkingLevels.includes(level))]);
+	const shownModel = $derived(pending?.model ?? value);
+	const shownLevel = $derived(pending === null ? thinkingLevel : pending.level);
+	const current = $derived(models.find((model) => shownModel !== null && sameModel(model, shownModel)));
+	const fullName = $derived(current?.name ?? shownModel?.modelId ?? 'Choose a model');
+	const shortName = $derived(shortModelLabel(shownModel, models, 'Choose a model'));
+	const description = $derived(`Coordinator model: ${fullName}; thinking: ${thinkingLabel(shownLevel)}`);
+	const levels = $derived([null, ...THINKING_ORDER.filter((level) => current?.thinkingLevels.includes(level))]);
+	const storedKey = $derived(`${value?.provider}/${value?.modelId}/${thinkingLevel}`);
 
-	function changeOpen(next: boolean): void {
-		open = next;
-		if (next) {
-			pickedModel = value === null ? null : { provider: value.provider, modelId: value.modelId };
-			pickedThinking = thinkingLevel;
-		}
-	}
+	// The stored choice changed (our save arrived, or another device saved): show it instead of the pending one.
+	$effect(() => {
+		void storedKey;
+		if (!saving) pending = null;
+	});
 
 	const compact = new Intl.NumberFormat(undefined, { notation: 'compact' });
 
-	function select(model: ModelInfo): void {
-		pickedModel = { provider: model.provider, modelId: model.modelId };
-		pickedThinking = thinkingForModel(model, pickedThinking);
+	function choose(model: ModelRef, level: ThinkingLevel | null): void {
+		if (disabled) return;
+		if (shownModel !== null && sameModel(model, shownModel) && level === shownLevel) return;
+		saveError = undefined;
+		pending = { model, level };
+		void flush();
 	}
 
-	function apply(): void {
-		if (pickedModel === null || !pickedInfo || disabled) return;
-		if (value === null || !sameModel(pickedModel, value) || pickedThinking !== thinkingLevel) {
-			onchange(pickedModel, pickedThinking);
+	/** Saves one choice at a time; a pick made meanwhile is saved after it. A failure restores the stored choice. */
+	async function flush(): Promise<void> {
+		if (saving) return;
+		saving = true;
+		try {
+			while (pending !== null && pending !== sent) {
+				const target = pending;
+				sent = target;
+				const error = await Promise.resolve(onchange(target.model, target.level)).catch((caught: unknown) => caught instanceof Error ? caught.message : String(caught));
+				if (error !== undefined) {
+					pending = null;
+					saveError = error;
+					return;
+				}
+			}
+		} finally {
+			saving = false;
+			sent = null;
 		}
-		open = false;
+	}
+
+	function select(model: ModelInfo): void {
+		choose({ provider: model.provider, modelId: model.modelId }, thinkingForModel(model, shownLevel));
 	}
 </script>
 
-<Popover.Root {open} onOpenChange={changeOpen}>
+<Popover.Root bind:open>
 	<Popover.Trigger
 		class="chip min-w-0 max-w-[min(18rem,100%)] max-sm:gap-1 max-sm:px-1.5"
 		{disabled}
@@ -74,15 +103,18 @@
 	>
 		<CpuIcon class="size-3.5 shrink-0 text-(--accent-2)" aria-hidden="true" />
 		<span class="model-name min-w-0 truncate">{shortName}</span>
-		{#if value !== null}<span class="model-thinking shrink-0 whitespace-nowrap text-(--chat-fg-subtle)">· {thinkingLevel === null ? 'Default' : thinkingLabel(thinkingLevel)}</span>{/if}
+		{#if shownModel !== null}<span class="model-thinking shrink-0 whitespace-nowrap text-(--chat-fg-subtle)">· {shownLevel === null ? 'Default' : thinkingLabel(shownLevel)}</span>{/if}
 		<ChevronDownIcon class="size-3 shrink-0 opacity-60 max-sm:hidden" aria-hidden="true" />
 	</Popover.Trigger>
 	<Popover.Content side="top" align="start" class="w-[26rem] max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-1.5rem)] overflow-y-auto gap-0 p-0" aria-label="Main chat model and thinking level">
-		<h2 class="px-3.5 pt-3 pb-1 text-sm font-semibold">Main chat model</h2>
+		<div class="flex items-center justify-between gap-2 pr-2 pl-3.5 pt-3 pb-1">
+			<h2 class="text-sm font-semibold">Main chat model</h2>
+			<Popover.Close class="flex size-8 items-center justify-center rounded-full text-(--chat-fg-muted) hover:bg-(--chat-surface-2)" aria-label="Close"><XIcon class="size-4" aria-hidden="true" /></Popover.Close>
+		</div>
 		<ModelSearchList
 			models={withoutWorkerOnly(models)}
 			{providers}
-			selected={(model) => pickedModel !== null && sameModel(model, pickedModel)}
+			selected={(model) => shownModel !== null && sameModel(model, shownModel)}
 			onpick={select}
 			clearOnPick={false}
 			listClass="max-h-[min(24rem,40dvh)]"
@@ -103,9 +135,9 @@
 						{#each levels as level (level)}
 							<button type="button"
 								class="flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-(--chat-fg-muted) hover:bg-(--chat-surface-2) aria-pressed:bg-(--chat-surface-2) aria-pressed:text-(--chat-fg) disabled:opacity-50"
-								aria-pressed={pickedThinking === level}
-								disabled={disabled || !pickedInfo}
-								onclick={() => pickedThinking = level}>
+								aria-pressed={shownLevel === level}
+								disabled={disabled || !current}
+								onclick={() => shownModel !== null && choose(shownModel, level)}>
 								<span class="flex h-3 shrink-0 items-end gap-[2px]" aria-hidden="true">
 									{#each [1, 2, 3, 4] as bar (bar)}
 										<span class="w-[3px] rounded-full {bar <= thinkingBars(level) ? 'bar-on' : 'bg-(--chat-border-strong)'}" style:height="{35 + bar * 16}%"></span>
@@ -115,10 +147,7 @@
 							</button>
 						{/each}
 					</div>
-					<div class="mt-2 flex justify-end gap-2">
-						<button type="button" class="rounded-full px-3 py-2 text-xs font-medium text-(--chat-fg-muted) hover:bg-(--chat-surface-2)" onclick={() => open = false}>Cancel</button>
-						<button type="button" class="rounded-full bg-(--accent-2) px-4 py-2 text-xs font-semibold text-white disabled:opacity-50" disabled={disabled || !pickedInfo} onclick={apply}>Apply</button>
-					</div>
+					{#if saveError}<p class="px-1.5 pt-2 text-xs break-words text-(--chat-danger)" role="status">Could not save: {saveError}</p>{/if}
 				</div>
 			{/snippet}
 		</ModelSearchList>

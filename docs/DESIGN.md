@@ -9381,8 +9381,14 @@ in that conversation. This is a display rule, not the outside-model approval cou
   Both model pickers shorten names with the shared
   provider-prefix rule, keeping full names in their tooltips and pickers.
   The main chip opens one searchable popover with the picked model's
-  supported thinking levels; Apply saves both fields in one request, and
-  Cancel or Escape discards the edits. A resizable right sidebar holds the
+  supported thinking levels. There is no Apply or Cancel: each pick saves at
+  once (one `projects.configure` or thread update carrying both fields) and
+  shows at once. The popover stays open after a model pick so the level can
+  follow, and closes with Escape, a tap outside or its close button. A
+  pick equal to the current choice sends nothing, a level the new model does
+  not offer falls back to the model default, and a failed save puts the
+  previous choice back and says why inside the popover. Android's bottom
+  sheet behaves the same, for the main chat and the worker picker. A resizable right sidebar holds the
   conversation's context (Info), the project's workers (Workers) and its
   read-only memory (Memory), is a full-screen sheet on a phone, and can
   expand over the chat area; worker
