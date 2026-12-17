@@ -1271,7 +1271,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			if (speech) {
 				let response: Response;
 				try {
-					auth.authenticate(bearer(request));
+					// Same rule as attachments: no device token is needed when authentication is off.
+					if (auth.mode !== "off") auth.authenticate(bearer(request));
 					bunServer.timeout(request, 150);
 					response = await transcription(request);
 				} catch (error) {

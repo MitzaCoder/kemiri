@@ -199,25 +199,30 @@ and [HTTP server](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6/examples/s
    **Configure engine**. Reopen the project and tap **Dictate message**.
    The project backend receives the normal editable draft, not the recording.
 
-Each recording starts on **Auto**. For a manual choice, set
-`"autoOnly":false` and, for example, `"autoLanguages":["de","fr"]` in the
-speech computer’s `transcription.json`, then restart the backend. Use two
+Each recording starts on **Auto**, and Auto is the only choice until you set a
+language pair. To offer two languages, set e.g. `"autoLanguages":["de","fr"]`
+in the speech computer’s `transcription.json` and restart the backend. Use two
 distinct lowercase language codes supported by the engine. Select a language
-during recording, not on **Retry**. With **Verbose JSON**, Kemiri can compare
-a weak automatic result in that pair against the other language on the same
-computer. Plain JSON engines do not provide the scores needed for this.
+during recording, not on **Retry**: the choice applies to the first upload and
+to any Retry of that recording. With **Verbose JSON**, Kemiri can then compare
+a weak automatic result against the other language of the pair. Speech in a
+third language is left as the engine heard it. Plain JSON engines do not
+provide the scores needed for this. A file you write by hand should also set
+`"autoOnly"` and `"tidy"`: a file with neither `autoOnly` nor `autoLanguages`
+is treated as written before these defaults and keeps cleanup on with
+`gemma4-e4b` and the pair `ro`, `en`.
 
 ### Tidy dictation
 
 In **Settings → This device → Computers → Dictation → Configure engine**,
-turn on **Tidy dictation**, choose a cleanup model and select **Save engine**.
-Cleanup is off for new setups. The choice applies to every device using this
+**Tidy dictation** is off by default. To use it, turn it on, choose a cleanup
+model and select **Save engine**. The choice applies to every device using this
 speech computer.
 
-- **Local model on speech server**: enter the exact model alias.
-  The local router must serve `/v1/chat/completions`
+- **Local model on speech server**: enter the exact model alias your router
+  serves. The local router must serve `/v1/chat/completions`
   on the same host and port as transcription. Standalone whisper.cpp above
-  does not serve chat. For speech alone, uncheck **Tidy dictation**.
+  does not serve chat. For speech alone, leave **Tidy dictation** off.
 - **Account model**: pick a model from the speech computer’s catalog. Sign in
   there first. The named provider receives the transcript for each take, not
   the audio. Its terms and usage charges apply. No provider is selected

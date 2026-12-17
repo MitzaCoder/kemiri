@@ -69,7 +69,7 @@ test("device-authenticated discovery and transcription leave no recording on dis
 	expect((await fetch(url, { ...post, headers: {} })).status).toBe(401);
 	expect((await fetch(url, { headers: { ...headers, origin: "https://example.org" } })).status).toBe(403);
 	const settings = `${url}/settings`;
-	const save = { method: "POST", body: JSON.stringify({ url: endpoint, model }),
+	const save = { method: "POST", body: JSON.stringify({ url: endpoint, model, autoLanguages: ["ro", "en"] }),
 		headers: { ...headers, "content-type": "application/json" } };
 	expect(await (await fetch(url, { headers })).json()).toMatchObject({ reason: "not_configured" });
 	expect((await fetch(settings, { ...save, headers: {} })).status).toBe(401);
@@ -77,7 +77,7 @@ test("device-authenticated discovery and transcription leave no recording on dis
 	expect((await fetch(settings, save)).status).toBe(200);
 	expect((await fetch(settings, { ...save, body: JSON.stringify({ url: "https://example.org", model }) })).status).toBe(400);
 	expect(await transcriptionSettings(configDir)).toMatchObject({ model, endpoint });
-	const other = await createSetup({ terminals: false });
+	const other = await createSetup({ auth: { mode: "required" }, terminals: false });
 	cleanups.push(other.cleanup);
 	expect((await fetch(`${other.server.url}/transcription/settings`, save)).ok).toBe(false);
 	const capability = await fetch(url, { headers });
@@ -99,10 +99,16 @@ test("device-authenticated discovery and transcription leave no recording on dis
 	await server.auth.revoke(credentials!.sessionId);
 	expect((await fetch(url, post)).status).toBe(403);
 	expect((await fetch(settings, save)).status).toBe(403);
-	server.auth.setMode("off");
+	server.auth.setMode("optional");
 	expect((await fetch(settings, { ...save, headers: {} })).status).toBe(401);
 	expect((await fetch(url)).status).toBe(401);
-	expect(received).toHaveLength(3);
+	// Like attachments, speech routes need no device token when authentication is off. Origin checks stay.
+	server.auth.setMode("off");
+	expect((await fetch(url)).status).toBe(200);
+	expect((await fetch(settings, { ...save, headers: {} })).status).toBe(200);
+	expect((await fetch(`${url}?requestId=take-off`, { ...post, headers: { "content-type": "audio/wav" } })).status).toBe(200);
+	expect((await fetch(url, { headers: { origin: "https://example.org" } })).status).toBe(403);
+	expect(received).toHaveLength(4);
 });
 
 test("settings report a missing endpoint without storing its response or blocking recovery", async () => {
@@ -190,7 +196,64 @@ test("cleanup reserves startup time and scales continuously up to 30 seconds", (
 	expect(tidyTimeoutMs("word ".repeat(300), 10)).toBe(30_000);
 });
 
-test("speech settings default to same-origin local cleanup, preserve the original and allow opt-out", async () => {
+test("speech settings default to neutral automatic language only with cleanup off", async () => {
+	const { endpoint, model } = engine(() => Response.json({ text: "hello" }));
+	const dir = await directory();
+	const service = await speechService(dir);
+	const saved = await (await service(new Request("http://localhost/transcription/settings", {
+		method: "POST", body: JSON.stringify({ url: endpoint, model }),
+	}))).json();
+	expect(saved).toMatchObject({ languages: ["auto"], engine: { tidy: false, tidyModel: "", autoOnly: true, responseFormat: "verbose_json" } });
+	expect(JSON.stringify(saved)).not.toMatch(/gemma|ro"|"en"/);
+	const response = await service(take());
+	expect(response.headers.has("X-Kemiri-Tidying")).toBe(false);
+	expect(await response.json()).toMatchObject({ text: "hello" });
+	// Cleanup needs a model, and a pair alone enables manual languages.
+	const save = (extra: object) => service(new Request("http://localhost/transcription/settings", {
+		method: "POST", body: JSON.stringify({ url: endpoint, model, ...extra }),
+	}));
+	expect((await save({ tidy: true })).status).toBe(400);
+	expect((await save({ tidy: true, tidyModel: "local" })).status).toBe(200);
+	expect(await (await save({ autoLanguages: ["de", "fr"] })).json()).toMatchObject({ languages: ["auto", "de", "fr"] });
+	expect(await (await save({})).json()).toMatchObject({ languages: ["auto", "de", "fr"], engine: { autoLanguages: ["de", "fr"] } });
+});
+
+test("existing files keep their saved settings and files from before the neutral defaults keep their old behaviour", async () => {
+	const { endpoint, model } = engine(() => Response.json({ text: "hello" }));
+	const dir = await directory();
+	const path = join(dir, "transcription.json");
+	const saved = { url: endpoint.href, model, tidy: true, tidyProvider: "", tidyModel: "my-local-model", tidySecondsPer100Words: 6, responseFormat: "json", autoOnly: false, autoLanguages: ["ro", "en"] };
+	await writeFile(path, JSON.stringify(saved));
+	await speechService(dir);
+	expect(JSON.parse(await Bun.file(path).text())).toEqual(saved);
+	expect(await transcriptionSettings(dir)).toMatchObject({ tidy: true, tidyModel: "my-local-model", autoLanguages: ["ro", "en"], autoOnly: false });
+
+	// A file that left tidy, the cleanup model and languages unset used the old defaults. Make them explicit once.
+	const minimal = { url: endpoint.href, model, tidyProvider: "anthropic", tidyModel: "claude-example", tidy: false };
+	await writeFile(path, JSON.stringify(minimal));
+	const service = await speechService(dir);
+	expect(JSON.parse(await Bun.file(path).text())).toEqual({ ...minimal, autoOnly: false, autoLanguages: ["ro", "en"] });
+	expect(await (await service(new Request("http://localhost/transcription"))).json()).toMatchObject({
+		languages: ["auto", "ro", "en"], engine: { tidy: false, tidyModel: "claude-example", tidyProvider: "anthropic" } });
+	await writeFile(path, JSON.stringify({ url: endpoint.href, model }));
+	await speechService(dir);
+	expect(JSON.parse(await Bun.file(path).text())).toEqual({ url: endpoint.href, model, tidy: true, tidyModel: "gemma4-e4b", autoOnly: false, autoLanguages: ["ro", "en"] });
+	expect(await transcriptionSettings(dir)).toMatchObject({ tidy: true, tidyModel: "gemma4-e4b", autoLanguages: ["ro", "en"] });
+});
+
+test("the cleanup prompt does not assume particular languages", async () => {
+	const prompts: string[] = [];
+	const { endpoint, model } = engine(async req => {
+		if (new URL(req.url).pathname !== "/v1/chat/completions") return Response.json({ text: "Hello there my friend." });
+		prompts.push((await req.json()).messages[0].content);
+		return Response.json({ choices: [{ finish_reason: "stop", message: { content: "Hello there my friend." } }] });
+	});
+	await (await handleTranscription(take(), { endpoint, model, tidy: true, tidyModel: "local" })).json();
+	expect(prompts).toHaveLength(1);
+	expect(prompts[0]).not.toMatch(/Romanian|Trimite/);
+});
+
+test("speech settings use same-origin local cleanup when enabled, preserve the original and allow opt-out", async () => {
 	const raw = " Trimite, trimite mesajul mâine.\n";
 	const edits: unknown[] = [];
 	const { endpoint, model } = engine(async req => {
@@ -203,12 +266,12 @@ test("speech settings default to same-origin local cleanup, preserve the origina
 	const save = (extra: object) => service(new Request("http://localhost/transcription/settings", {
 		method: "POST", body: JSON.stringify({ url: endpoint, model, ...extra }),
 	}));
-	expect((await save({ tidyModel: " " })).status).toBe(400);
+	expect((await save({ tidy: true, tidyModel: " " })).status).toBe(400);
 	for (const tidySecondsPer100Words of [0, 11, 1.5, "4", null])
 		expect((await save({ tidySecondsPer100Words })).status).toBe(400);
-	expect(await (await save({})).json()).toMatchObject({ engine: { tidy: true, tidyModel: "gemma4-e4b", tidySecondsPer100Words: 4 } });
+	expect(await (await save({ tidy: true, tidyModel: "gemma4-e4b" })).json()).toMatchObject({ engine: { tidy: true, tidyModel: "gemma4-e4b", tidySecondsPer100Words: 4 } });
 	expect(await (await service(take())).json()).toMatchObject({ text: "Trimite mesajul mâine.", original: raw });
-	await save({ tidyModel: "local", tidySecondsPer100Words: 7 });
+	await save({ tidy: true, tidyModel: "local", tidySecondsPer100Words: 7 });
 	expect(await transcriptionSettings(dir)).toMatchObject({ tidySecondsPer100Words: 7 });
 	const response = await service(take());
 	expect(response.headers.get("X-Kemiri-Tidying")).toBe("1");
@@ -255,7 +318,7 @@ test("only the selected account receives text, never audio or a fallback request
 	const { endpoint, model } = engine(() => { calls++; return Response.json({ text }); });
 	const service = await speechService(await directory(), models);
 	const save = (tidyModel: string) => service(new Request("http://localhost/transcription/settings", {
-		method: "POST", body: JSON.stringify({ url: endpoint, model, tidyProvider: faux.provider.id, tidyModel }),
+		method: "POST", body: JSON.stringify({ url: endpoint, model, tidy: true, tidyProvider: faux.provider.id, tidyModel }),
 	}));
 	expect((await save("missing")).status).toBe(400);
 	expect((await save(faux.getModel().id)).status).toBe(200);
@@ -287,13 +350,24 @@ test("weak auto decodes compare the configured alternative and keep scores priva
 	expect((await handleTranscription(take(recording(), "ro"), settings)).status).toBe(400);
 });
 
+test("speech outside the configured pair, or with no pair, is never replaced by a forced decode", async () => {
+	const calls: (FormDataEntryValue | null)[] = [];
+	const settings = engine(async request => {
+		calls.push((await request.formData()).get("language"));
+		return Response.json({ text: "hallo", language: "german", segments: [{ avg_logprob: -0.9 }] });
+	});
+	expect(await (await handleTranscription(take(), settings)).json()).toMatchObject({ text: "hallo" });
+	expect(await (await handleTranscription(take(), { ...settings, autoOnly: false, autoLanguages: ["fr", "es"] })).json()).toMatchObject({ text: "hallo", language: "german" });
+	expect(calls).toEqual([null, null]);
+});
+
 test("forced, confident, unscored and auto-only takes never trigger another decode", async () => {
 	let calls = 0;
 	let score: number | undefined = -0.1;
-	const settings = engine(() => {
+	const settings = { ...engine(() => {
 		calls++;
 		return Response.json({ text: "test", language: "ro", segments: [{ avg_logprob: score }] });
-	});
+	}), autoOnly: false, autoLanguages: ["ro", "en"] };
 	await handleTranscription(take(), settings);
 	score = undefined;
 	await handleTranscription(take(), settings);
@@ -305,8 +379,8 @@ test("forced, confident, unscored and auto-only takes never trigger another deco
 
 test("a failed, empty or marginal alternative does not replace the first decode", async () => {
 	let alternative = new Response(null, { status: 500 });
-	const settings = engine(async request => (await request.formData()).has("language") ? alternative :
-		Response.json({ text: "original", language: "romanian", segments: [{ avg_logprob: -0.3 }] }));
+	const settings = { ...engine(async request => (await request.formData()).has("language") ? alternative :
+		Response.json({ text: "original", language: "romanian", segments: [{ avg_logprob: -0.3 }] })), autoOnly: false, autoLanguages: ["ro", "en"] };
 	for (const response of [alternative, Response.json({ text: "", segments: [{ avg_logprob: -0.1 }] }),
 		Response.json({ text: "tie", segments: [{ avg_logprob: -0.29 }] })]) {
 		alternative = response;

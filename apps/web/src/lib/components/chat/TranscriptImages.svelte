@@ -1,52 +1,6 @@
-<script module lang="ts">
-	/** Bounded in-memory blob URL cache for authenticated attachment images so scrolling never re-fetches. */
-	const MAX_CACHED_IMAGES = 64;
-	const blobCache = new Map<string, string>();
-	const inFlight = new Map<string, Promise<string>>();
-
-	function rememberBlobUrl(key: string, url: string): void {
-		blobCache.delete(key);
-		blobCache.set(key, url);
-		while (blobCache.size > MAX_CACHED_IMAGES) {
-			const oldest = blobCache.keys().next().value;
-			if (oldest === undefined) break;
-			const oldUrl = blobCache.get(oldest);
-			blobCache.delete(oldest);
-			if (oldUrl !== undefined) URL.revokeObjectURL(oldUrl);
-		}
-	}
-
-	async function loadAttachmentUrl(
-		key: string,
-		url: string,
-		mimeType: string,
-		read: (path: string) => Promise<Response>,
-	): Promise<string> {
-		const cached = blobCache.get(key);
-		if (cached !== undefined) {
-			rememberBlobUrl(key, cached);
-			return cached;
-		}
-		const pending = inFlight.get(key);
-		if (pending !== undefined) return pending;
-		const promise = (async () => {
-			const response = await read(url);
-			const bytes = await response.arrayBuffer();
-			const objectUrl = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
-			rememberBlobUrl(key, objectUrl);
-			return objectUrl;
-		})();
-		inFlight.set(key, promise);
-		try {
-			return await promise;
-		} finally {
-			if (inFlight.get(key) === promise) inFlight.delete(key);
-		}
-	}
-</script>
-
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
+	import { blobCache, loadImageOnce, type ImageEntry } from '#lib/chat/attachment-images.js';
 	import { attachmentRead } from '#lib/chat/file-scope.js';
 	import { dataUrl } from '#lib/chat/images.js';
 	import type { TranscriptImage } from '#lib/transcript.js';
@@ -68,12 +22,13 @@
 	} = $props();
 
 	const getReader = attachmentRead();
-	let resolved = $state<Record<string, { src?: string; status: 'loading' | 'ready' | 'failed' }>>({});
+	let resolved = $state<Record<string, ImageEntry>>({});
+	let destroyed = false;
+	onDestroy(() => { destroyed = true; });
 
 	$effect(() => {
 		const reader = getReader?.();
 		const list = images;
-		let cancelled = false;
 		for (const image of list) {
 			if (!('url' in image)) continue;
 			const cacheKey = reader ? `${reader.backendId}:${image.url}` : image.url;
@@ -87,23 +42,20 @@
 				if (current?.status !== 'failed') resolved = { ...untrack(() => resolved), [cacheKey]: { status: 'failed' } };
 				continue;
 			}
-			if (current === undefined) {
-				resolved = { ...untrack(() => resolved), [cacheKey]: { status: 'loading' } };
-			}
-			void loadAttachmentUrl(cacheKey, image.url, image.mimeType, (path) => reader.read(path)).then(
+			const load = loadImageOnce(current, cacheKey, image.url, image.mimeType, (path) => reader.read(path));
+			if (!load) continue;
+			resolved = { ...untrack(() => resolved), [cacheKey]: { status: 'loading' } };
+			void load.then(
 				(src) => {
-					if (cancelled) return;
+					if (destroyed) return;
 					resolved = { ...untrack(() => resolved), [cacheKey]: { src, status: 'ready' } };
 				},
 				() => {
-					if (cancelled) return;
+					if (destroyed) return;
 					resolved = { ...untrack(() => resolved), [cacheKey]: { status: 'failed' } };
 				},
 			);
 		}
-		return () => {
-			cancelled = true;
-		};
 	});
 
 	const items = $derived.by(() => {

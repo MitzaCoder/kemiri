@@ -9,7 +9,7 @@ export function codeViewOpen(url: { searchParams: Pick<URLSearchParams, 'get' | 
 	const source = changesFromUrl(url);
 	return !!(features.includes('project-files') && fileFromUrl(url) ||
 		features.includes('pull-diffs') && (url.searchParams.has('pull') || url.searchParams.has('pullReview')) ||
-		(source?.kind === 'working' ? features.length > 0 : source && features.includes('project-changes')) ||
+		(source?.kind === 'working' ? features.includes('project-changes-working') : source && features.includes('project-changes')) ||
 		changesStartFromUrl(url) && taskReviewSupported(features));
 }
 

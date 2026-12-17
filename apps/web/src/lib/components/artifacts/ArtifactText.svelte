@@ -5,6 +5,7 @@
 
 <script lang="ts">
 	import { onMount, type Snippet } from 'svelte';
+	import { userActivationActive } from '#lib/browser-support.js';
 	import ArtifactReview from './ArtifactReview.svelte';
 	import { DropdownMenu } from 'bits-ui';
 	import EllipsisVerticalIcon from '@lucide/svelte/icons/ellipsis-vertical';
@@ -65,7 +66,7 @@
 		const closeFromFrame = (event: MessageEvent) => {
 			if (!frame || event.source !== frame.contentWindow || event.origin !== 'null') return;
 			if (fullSpace && event.data === 'kemiri:close-artifact' && !review?.cancelTransient()) onclose?.();
-			if (event.data?.kind !== 'kemiri:open-code' || !navigator.userActivation.isActive) return;
+			if (event.data?.kind !== 'kemiri:open-code' || !userActivationActive(navigator)) return;
 			const reference = typeof event.data.href === 'string' && event.data.href.length <= 15000 ? parseCodeHref(event.data.href) : undefined;
 			const backend = harness.backends.find(backend => backend.client === client);
 			if (!reference || !backend?.features?.includes('project-files') || !project) {

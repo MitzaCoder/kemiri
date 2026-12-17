@@ -54,3 +54,9 @@ test('dock width is bounded and Alt+M does not consume other Alt shortcuts', () 
   expect(pullChatCoordinator(undefined, [], 'unknown', threads)).toBe('main');
   expect(pullChatCoordinator('T1', [{id:'T1'}] as BoardTask[], 'job', threads)).toBe('main');
  });
+
+test('working changes need the working-changes capability, not just any capability', () => {
+	const link = url('changes=working&root=worker:writer');
+	expect(codeViewOpen(link, ['project-files', 'project-changes'])).toBe(false);
+	expect(codeViewOpen(link, ['project-changes-working'])).toBe(true);
+});

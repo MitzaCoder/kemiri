@@ -1212,8 +1212,9 @@ engine that only returns JSON and ignores language overrides, configure:
 ignoring them. Check how the engine handles temporary multipart uploads.
 Some servers spool larger uploads to disk; use memory-backed temporary storage.
 
-All speech routes use the selected backend's device access bearer even in optional/off
-mode, exact browser origins and no-store responses. `GET /transcription` is the
+All speech routes use the selected backend's device access bearer in required and optional
+mode, exact browser origins and no-store responses. With `auth.mode` off they need no token,
+like `/attachments/` (the origin check still applies). `GET /transcription` is the
 settings and capability read. Hide the microphone unless `available` is true.
 Disabled reasons: `not_configured`, `invalid_configuration`, `engine_offline`.
 Configured settings expose `engine: {url, model, responseFormat, autoOnly, autoLanguages?, tidy, tidyProvider, tidyModel, tidySecondsPer100Words}`, `format`, `maxBytes` (4 MiB),
@@ -1227,19 +1228,32 @@ Old servers may have no route.
 `audio/wav` (canonical RIFF, 44-byte header, PCM signed 16-bit little-endian,
 mono 16 kHz, no extra chunks). Clients normalize once before upload. The server
 counts bytes and checks sample length rather than trusting a duration claim.
-Each new take starts on `auto`, which initially omits the upstream language
-field. When the picker is available, choose a language while recording.
-The selection applies to the first upload and any explicit Retry of that
-recording. Retry does not open a language picker. Optional `autoLanguages` sets two distinct lowercase engine
-language codes (two or three letters) for the picker and Auto comparison.
+Each new take starts on `auto`, which omits the upstream language
+field. The shipped default offers `auto` only (`autoOnly` defaults to true
+unless `autoLanguages` is set). Optional `autoLanguages` sets two distinct
+lowercase engine language codes (two or three letters) for the picker and the
+Auto comparison. The picker is available only with such a pair. Choose a
+language while recording. The selection applies to the first upload and any
+explicit Retry of that recording. Retry does not open a language picker.
 Saving other settings preserves this pair.
+
+**Neutral defaults and older files.** A new engine has `tidy` off, an empty
+`tidyModel` (required only while `tidy` is on), `verbose_json` and no language pair.
+The web form starts blank with placeholders, so no URL or model is preset.
+The built-in cleanup prompt is language-neutral: it keeps the speaker's
+language, or a mix of languages, and never translates.
+A `transcription.json` with neither `autoOnly` nor `autoLanguages` was written
+before these defaults, when an unset value meant cleanup on, `gemma4-e4b` and a
+`ro`/`en` pair. At startup the server writes those old values into such a file
+once, leaving every value already in it unchanged, so an upgrade keeps behaviour.
+A new hand-written file should set `autoOnly` (or `autoLanguages`) and `tidy`.
 
 For verbose engines supporting overrides, compare a weak Auto transcript
 (token-weighted mean segment `avg_logprob` below −0.18) with one forced
 decode in the other language. Recognize codes and English language names.
-For a scored out-of-pair label, compare the first configured code (English
-by default). Keep the original unless the alternate has text and improves
-by more than 0.04. These are heuristic cutoffs, not language probabilities.
+Speech detected outside the configured pair, or with no pair, keeps the first
+decode: nothing is forced to the first configured language. Keep the original
+unless the alternate has text and improves by more than 0.04. These are heuristic cutoffs, not language probabilities.
 Missing labels or scores, JSON and auto-only engines skip the comparison.
 Both decodes share the original cancellation and timeout. A failed comparison
 otherwise keeps the first result. Never retry a failed initial decode.
@@ -1249,15 +1263,15 @@ or `json` via `responseFormat`) and optional
 language go to the engine. A disconnect or timeout aborts the upstream request.
 Request-scoped memory only: no temp files, attachment records or transcript writes.
 
-**Dictation cleanup.** `tidy` defaults to true, including for existing engines.
-The default empty `tidyProvider` means a local OpenAI-compatible chat call
+**Dictation cleanup.** `tidy` defaults to false (see neutral defaults above).
+When on, an empty `tidyProvider` means a local OpenAI-compatible chat call
 on the speech engine's exact loopback origin at `/v1/chat/completions`, with
-`tidyModel` defaulting to `gemma4-e4b`. This also supports local models that
+the `tidyModel` the operator names (no default). This also supports local models that
 are not registered with Kemiri. A standalone speech engine can reject that
 route without disabling dictation. Never auto-select a cloud provider from
 available credentials. An explicit provider and model ID select that speech
 computer's ordinary non-worker-only model catalog and account. The edit prompt
-contains the quoted transcript, not the recording, draft, tools or project context.
+is language-neutral (one language or mixed) and contains the quoted transcript, not the recording, draft, tools or project context.
 No cross-provider fallback. Local HTTP shares transcription's direct connection,
 response limit and redirect policy. The provider path uses a fresh model session.
 
@@ -8193,6 +8207,13 @@ inline screenshots and pasted images produced multi-megabyte WebSocket frames an
   images are fetched on demand over the existing authenticated `attachmentRequest` path only when expanded, cached in
   bounded memory caches, and open in the existing zoomable lightbox / `ImageViewer`. `TranscriptImages.svelte` keys
   items by index + URL so duplicate content-addressed images in the same message render cleanly.
+  The transcript is rebuilt on every streamed token and offers the same images again, so an image that is loading or
+  has failed (offline, 401) is not requested again until the component is created again (`attachment-images.ts`).
+- **Browser support (web).** Code links from an HTML artifact need a recent user gesture, checked with
+  `navigator.userActivation` where the browser has it and allowed otherwise (Safari has none). Dictation and engine
+  requests combine their abort signals with `anySignal` in `browser-support.ts`, which falls back to an
+  `AbortController` before Safari 17.4 and Firefox 124. `codeViewOpen` treats `?changes=working` as available only
+  when the backend advertises `project-changes-working`.
 
 ## Terminals
 

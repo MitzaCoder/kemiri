@@ -65,6 +65,7 @@ import {
 } from "./backends.ts";
 import { BackendDeviceAuth, authRequest, AuthHttpError, renewIn, browserDeviceLabel, type ClaimResult } from "./device-auth.ts";
 import { renewBackendAccess } from "./access-renewal.ts";
+import { anySignal } from "./browser-support.ts";
 import { STORAGE_WARNING } from "./device-credentials.ts";
 import type { AuthPairing } from "@kemiri/protocol";
 import { contextAnswerIsCurrent } from "./context.ts";
@@ -188,7 +189,7 @@ export class BackendConnection {
 		const query = take ? '?' + new URLSearchParams({ requestId: take.requestId, language: take.language }) : '';
 		return this.#deviceRequest('/transcription' + query, take ? {
 			method: 'POST', headers: { 'content-type': 'audio/wav' }, body: take.wav
-		} : {}, AbortSignal.any([signal, timeout]));
+		} : {}, anySignal([signal, timeout]));
 	}
 
 	async #deviceRequest(path: string, init: RequestInit, signal: AbortSignal): Promise<Response> {
