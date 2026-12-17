@@ -724,7 +724,7 @@ rather than opening historical tool output. The task view lists its apps beside 
 
 ### Managed worker browsers (T248)
 
-`agent-browser-pin.ts` carries native agent-browser **0.43.0**, upstream `vercel-labs/agent-browser`, with each npm
+`agent-browser-pin.ts` carries native agent-browser **0.45.1**, upstream `vercel-labs/agent-browser`, with each npm
 package name, tarball URL and sha512 SRI for Linux x64/arm64 glibc/musl and macOS x64/arm64. Refresh with
 `bun scripts/pin-agent-browser.ts <version>` and review the generated diff as part of a Kemiri release. Runtime does
 not resolve npm metadata or use Node/npm: it fetches the pinned native package directly, verifies the complete archive's
@@ -749,6 +749,8 @@ current pin through the same process-cached readiness result at its first reques
 rewriting its existing launcher without changing persisted instructions
 or restrictions. A failed resume disables that launcher with a plain stderr reason rather than running an obsolete pin;
 it does not retry on every model step. Linux libc detection uses the runtime report's glibc version.
+
+From 0.44 the CLI rejects unknown flags, fails refs from a replaced document, refuses `fill`/`type`/`check`/`select` with stable error codes, and treats an empty allowed-domains list as an error (the launcher never writes one: an empty setting falls back to the loopback default). 0.45.1 adds `--observe` delta snapshots; the bundled skill teaches these (T717).
 
 Browser discovery happens before any download: `KEMIRI_BROWSER_EXECUTABLE` first, otherwise the child PATH's
 `chromium`, `chromium-browser`, `google-chrome`, `google-chrome-stable`, `chrome`, then common macOS app bundles.
@@ -1350,7 +1352,7 @@ embedded by the builder. Both report `Kemiri v0.1.0-pilot.9` for this release.
 The website bootstrap, download links and installation guides pin the verified
 public pilot.9 release separately from the tagged source tree.
 
-agent-browser 0.43.0 is Apache-2.0, downloaded at runtime from its pinned npm native packages, not redistributed
+agent-browser 0.45.1 is Apache-2.0, downloaded at runtime from its pinned npm native packages, not redistributed
 inside Kemiri source/binary/Android release assets. The existing bundled third-party notices therefore need no new
 redistribution entry for it. The managed-browser design above records its upstream, licence, pin and fetch boundary;
 review notices again if a future release bundles the executable or archive instead.
