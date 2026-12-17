@@ -37,6 +37,7 @@ import {
 	type TaskRecord,
 } from "@earendil-works/pi-durable";
 import { errorMessage } from "./errors.ts";
+import { serverSettings } from "./server-settings.ts";
 
 /** Display-only transcript entry written when startup recovery aborts an interrupted turn. */
 export const RECOVERY_NOTE_ENTRY = "kemiri.recovery-note";
@@ -50,7 +51,7 @@ export const DEFAULT_STARTUP_REPLAY_RESTART_CAP = 3;
  */
 export const DEFAULT_STARTUP_REPLAY_TIMEOUT_MS = 300_000;
 /** The quiet limit, from `KEMIRI_STARTUP_REPLAY_TIMEOUT_MS` (a whole number of milliseconds above zero) or the default. */
-export function startupReplayTimeoutMs(env: Record<string, string | undefined> = process.env): number {
+export function startupReplayTimeoutMs(env: Record<string, string | undefined> = serverSettings): number {
 	const value = env.KEMIRI_STARTUP_REPLAY_TIMEOUT_MS;
 	return value !== undefined && /^[1-9]\d{0,9}$/.test(value) ? Number(value) : DEFAULT_STARTUP_REPLAY_TIMEOUT_MS;
 }
