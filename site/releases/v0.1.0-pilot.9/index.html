@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Review pull requests, ask about code and dictate drafts">
+  <meta name="color-scheme" content="light dark">
+  <title>Kemiri v0.1.0-pilot.9 — release notes</title>
+  <link rel="canonical" href="https://kemiri.dev/releases/v0.1.0-pilot.9/">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://kemiri.dev/releases/v0.1.0-pilot.9/">
+  <meta property="og:title" content="Kemiri v0.1.0-pilot.9 — release notes">
+  <meta property="og:description" content="Review pull requests, ask about code and dictate drafts">
+  <meta property="og:image" content="https://kemiri.dev/assets/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/assets/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="/assets/favicon-16.png" type="image/png" sizes="16x16">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" sizes="180x180">
+  <link rel="preload" href="/assets/fonts/atkinson-hyperlegible-next-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <script>
+    // Before first paint: the system decides light or dark; the header button switches by hand. Nothing is stored.
+    (function () {
+      var root = document.documentElement, dark = window.matchMedia("(prefers-color-scheme: dark)");
+      root.setAttribute("data-theme", dark.matches ? "dark" : "light");
+      dark.addEventListener("change", function (e) { if (!root.dataset.chosen) root.setAttribute("data-theme", e.matches ? "dark" : "light"); });
+      root.classList.add("js");
+    })();
+  </script>
+</head>
+<body id="top">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top wrap">
+  <a class="brand" href="/" aria-label="Kemiri home"><img src="/assets/logo.svg" width="32" height="40" alt="">Kemiri</a>
+  <nav aria-label="Main">
+    <a class="hide-s" href="/#start">Install</a>
+    <a href="/releases/">Releases</a>
+    <a class="hide-s" href="https://github.com/MitzaCoder/kemiri/blob/main/docs/INSTALL.md">Docs</a>
+    <a href="https://github.com/MitzaCoder/kemiri">GitHub <span aria-hidden="true">&nbsp;↗</span></a>
+    <button class="theme" type="button" aria-label="Switch between light and dark" title="Light / dark">
+      <svg class="only-dark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.5 1.5M17.2 17.2l1.5 1.5M5.3 18.7l1.5-1.5M17.2 6.8l1.5-1.5"/></svg>
+      <svg class="only-light" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
+    </button>
+  </nav>
+</header>
+<main id="main" class="rel wrap">
+  <nav class="crumbs" aria-label="Breadcrumb"><a href="/releases/">Release notes</a><span aria-hidden="true">/</span><span>v0.1.0-pilot.9</span></nav>
+  <div class="rel-head">
+    <p class="rel-meta"><span class="ver">v0.1.0-pilot.9</span><time datetime="2026-12-17">17 December 2026</time><span>Web, Android and backend</span></p>
+    <h1>Review pull requests, ask about code and dictate drafts</h1>
+    <p class="lead">Follow a GitHub change from the first read to the last comment, with chat beside the code. Before updating, check the wider Antigravity permissions and make a backup. Pilot.8 can’t read the new databases.</p>
+    <div class="actions"><a class="btn" href="#update">How to update</a><a class="btn ghost" href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.9">Downloads on GitHub <span aria-hidden="true">↗</span></a></div>
+  </div>
+
+  <ul class="glance" aria-label="Highlights">
+    <li><h2>Review in private</h2><p>Ask an agent for a first read. Decide which notes belong in the review before anything goes to GitHub.</p></li>
+    <li><h2>Point to a line</h2><p>Select code to ask about it. Follow the answer back to the lines it describes, without closing the diff.</p></li>
+    <li><h2>Speak a draft</h2><p>Dictate on web or Android using a trusted computer for speech recognition. Edit the text before sending.</p></li>
+  </ul>
+
+  <div class="rel-cols">
+    <nav class="toc" aria-label="On this page">
+      <p>On this page</p>
+      <a href="#review">GitHub reviews</a>
+      <a href="#code">Code and chat</a>
+      <a href="#dictation">Dictation</a>
+      <a href="#settings">Storage, skills and models</a>
+      <a href="#prepare">Before updating</a>
+      <a href="#update">How to update</a>
+      <a href="#limits">Limits and help</a>
+    </nav>
+    <div class="notes">
+      <section id="review" aria-labelledby="review-title">
+        <p class="kicker">GitHub reviews</p>
+        <h2 id="review-title">See what needs a second look</h2>
+        <p class="intro">Open a review request to see the description, checks and discussion. If the author pushes another commit, switch to <b>Since my review</b> to focus on what changed.</p>
+        <ul class="changes">
+          <li><h3>Ask before commenting</h3><p>Have an agent read the change or explain a single diff. Use <b>Add to draft</b> for useful notes, then edit them alongside comments of your own.</p></li>
+          <li><h3>Choose when to post</h3><p>Posting is off by default. If enabled for the project, check the account and comments in the preview and choose <b>Submit</b>. There are ten seconds to undo.</p></li>
+          <li><h3>Connect GitHub</h3><p>Sign in with <code>gh auth login</code> on the backend. Check <b>Settings → This project → Advanced → Tickets and pull requests → GitHub repositories</b>. Linked projects check GitHub for pull requests and account-wide review requests. See <a href="/privacy/">what Kemiri checks and how to stop it</a>.</p></li>
+        </ul>
+      </section>
+
+      <section id="code" aria-labelledby="code-title">
+        <p class="kicker">Code and chat</p>
+        <h2 id="code-title">Keep the question next to the code</h2>
+        <ul class="changes">
+          <li><h3>Compare files without losing a place</h3><p>Keep several files and diffs in tabs. Attach selected lines to a question, or ask for a guided tour through the code. Kemiri flags tour steps that have changed since the tour was written.</p></li>
+          <li><h3>Pick up a long conversation</h3><p>Fold routine updates, jump between earlier messages and quote a passage with a comment. A withdrawn message can be sent again without replacing a draft in progress.</p></li>
+          <li><h3>Check progress from the board</h3><p>See live plan progress in task rows and open an alert to go straight to the report or setting that needs attention.</p></li>
+        </ul>
+      </section>
+
+      <section id="dictation" aria-labelledby="dictation-title">
+        <p class="kicker">Dictation</p>
+        <h2 id="dictation-title">Talk through a reply</h2>
+        <p class="intro"><a href="https://github.com/MitzaCoder/kemiri/blob/v0.1.0-pilot.9/docs/OPERATIONS.md#private-dictation">Set up a local speech engine</a> on one computer and pair it in <b>Settings → This device → Computers</b>. In <b>Dictation → Speech server</b>, select that computer, choose <b>Configure engine</b>, then <b>Save engine</b>.</p>
+        <ul class="changes">
+          <li><h3>Review the words first</h3><p>Tap <b>Dictate message</b> to turn speech into an editable draft. The recording goes to the chosen computer. Recording a message doesn’t send it to the conversation.</p></li>
+          <li><h3>Optional cleanup</h3><p><b>Tidy dictation</b> is off by default. If an account model tidies the text, it receives the transcript even if the draft is never sent. Use <b>Show original</b> to compare. For standalone whisper.cpp, leave cleanup off.</p></li>
+        </ul>
+      </section>
+
+      <section id="settings" aria-labelledby="settings-title">
+        <p class="kicker">Storage, skills and models</p>
+        <h2 id="settings-title">Check what’s on the backend</h2>
+        <ul class="changes">
+          <li><h3>Find large projects</h3><p>Storage shows disk use by project and kind. Choose <b>Review and free up</b> to inspect generated folders before deleting anything. Leave <b>Upgrade backups</b> unchecked while a rollback is possible.</p></li>
+          <li><h3>Trace a skill to its source</h3><p>Add a GitHub marketplace and review its skills. Check the exact version approved or return to an earlier approved version.</p></li>
+          <li><h3>Choose a model</h3><p>GPT-6.3 Astra is available through OpenAI and Codex. Defaults haven’t changed. OpenCode Go no longer offers <code>hy3</code> or <code>hy4-preview</code>. Replace any unavailable selection before sending.</p></li>
+        </ul>
+      </section>
+
+      <section id="prepare" aria-labelledby="prepare-title">
+        <p class="kicker">Before updating</p>
+        <h2 id="prepare-title">Check permissions and back up each backend</h2>
+        <ul class="changes">
+          <li><h3>Antigravity no longer uses the terminal sandbox</h3><p>Like other workers, Antigravity can reach files outside its workspace and use the network. Kemiri automatically approves native tool requests from the active worker and its subagents. It can grant lasting permission if no one-time option exists. Don’t use Antigravity for work that needs the old sandbox.</p></li>
+          <li><h3>The database change is one-way</h3><p>Let work finish. Stop each backend and back up its configuration and data. Back up repositories separately. Pi 1.10.0 converts session databases from schema 2 to 3, even for archived projects. Each conversion needs twice that database’s size plus 128 MiB free, on top of earlier backup copies.</p></li>
+          <li><h3>Keep the copies</h3><p>A code rollback doesn’t restore data. Prefer a newer fix. Before restarting pilot.8 after conversion, follow the <a href="https://github.com/MitzaCoder/kemiri/blob/v0.1.0-pilot.9/docs/RELEASE.md#restore-pilot8-session-stores">database restore steps</a>. Restoring a copy loses later changes.</p></li>
+        </ul>
+      </section>
+
+      <section id="update" aria-labelledby="update-title">
+        <p class="kicker">How to update</p>
+        <h2 id="update-title">Update from pilot.8</h2>
+        <p class="intro">After <a href="#prepare">backing up</a>, choose one way to update each backend. Then bring all browsers and Android devices up to date together.</p>
+        <ol class="how">
+          <li>
+            <h3>Update from the app</h3>
+            <p>Restart the old backend. In <b>Settings → About → Update now</b>, check the target version, confirm and wait for the outcome. After success, restart the service or foreground backend once to load the new supervisor.</p>
+            <p><b>If the update rolls back automatically, check <code>kemiri version</code>.</b> If it shows pilot.8, don’t run <code>kemiri rollback</code>. That would select the failed update again.</p>
+          </li>
+          <li>
+            <h3>Or update from a terminal</h3>
+            <p>Keep the backend stopped. For a service, use <code>kemiri service remove</code> to stop it before taking the backup. Then run:</p>
+            <div class="code"><div class="code-bar">Terminal<button class="copy" type="button" data-copy="kemiri update --version v0.1.0-pilot.9&#10;kemiri start">Copy</button></div><pre><code>kemiri update --version v0.1.0-pilot.9
+kemiri start</code></pre></div>
+            <p style="margin-top:.8rem">With a user service, run <code>kemiri service install</code> instead of <code>kemiri start</code>.</p>
+          </li>
+          <li>
+            <h3>Reload every tab and update Android</h3>
+            <p>Download the signed APK from the <a href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.9">pilot.9 release</a>. Check its hash, certificate and code 1000009 against <code>RELEASE-MANIFEST.json</code>. Install over the existing app without uninstalling. Wait to edit shared drafts: an old client can drop attached code selections.</p>
+          </li>
+        </ol>
+        <p style="margin-top:1.2rem">Pilot.3 or earlier? Go through pilot.4 first. Pilot.4 Bun or source installs, Intel Macs and Linux musl need the new installer, not the old updater. See the <a href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.9">instructions for older pilots and fresh installs</a>.</p>
+      </section>
+
+      <section id="limits" aria-labelledby="limits-title">
+        <p class="kicker">Good to know</p>
+        <h2 id="limits-title">Limits and help</h2>
+        <aside class="bounds"><strong>Still an early pilot.</strong> Linux is the tested host; macOS and Windows through WSL are experimental. The Android app needs Android 12 or newer and your backend reachable over HTTPS. The public APK has in-app alerts but no phone push. macOS binaries are unsigned and not notarized. The macOS service and real-network Android pairing have automated coverage only. Keep the backend private: paired devices have full access, including spending on connected accounts.</aside>
+        <p style="margin-top:1.2rem">Something off? Write to <a href="mailto:support@kemiri.dev">support@kemiri.dev</a> with your version and what you saw. Never send credentials, pairing links or private conversations.</p>
+      </section>
+      <div class="rel-end"><a href="/releases/">←&nbsp;All releases</a><a href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.8">Previous: v0.1.0-pilot.8&nbsp;↗</a></div>
+    </div>
+  </div>
+</main>
+<footer class="foot-site wrap">
+  <p>Built on <a href="https://github.com/earendil-works/pi/tree/main/packages/durable">pi durable</a>. Open source, <a href="https://github.com/MitzaCoder/kemiri/blob/main/LICENSE">MIT licensed</a>.</p>
+  <nav aria-label="More"><a href="/releases/">Release notes</a><a href="/privacy/">Privacy</a><a href="mailto:support@kemiri.dev">Contact</a></nav>
+</footer>
+<script src="/home.js" defer></script>
+</body>
+</html>

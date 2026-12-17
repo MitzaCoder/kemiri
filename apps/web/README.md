@@ -10,7 +10,7 @@ task/part code reviews, source-aware file quick open (Ctrl-P in Files), backend 
 search and compact chat/code headers. Device appearance settings cover task mascots,
 code and terminal fonts and sizes; the browser tab icon reflects project state and news.
 The released backend must advertise the new features for the corresponding UI to appear.
-See the [pilot.8 release notes](../../docs/releases/v0.1.0-pilot.8.md); the verified public install pin is pilot.8.
+See the [pilot.9 release notes](../../docs/releases/v0.1.0-pilot.9.md); the verified public install pin is pilot.8.
 
 Generated with `sv create` (minimal template, TypeScript),
 `sv add sveltekit-adapter="adapter:static"` and `sv add tailwindcss`.
