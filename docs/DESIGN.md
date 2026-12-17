@@ -3201,7 +3201,8 @@ Status: backend, protocol, client and web UI done (milestone 2).
   that sends the ID.
   Whole-workspace sweeps skip archived projects, so a restart does not open them.
   Both commit patches and the aggregate squash diff stream from Git into `git patch-id --verbatim` (Git 2.38 or newer;
-  a one-time probe remembers a definite "unsupported" answer). Older Git, such as 2.34 on Ubuntu 22.04, skips that proof
+  a one-time probe remembers a definite "unsupported" answer). `kemiri doctor` runs the same probe and explains
+  the cleanup limit if it fails. Older Git, such as 2.34 on Ubuntu 22.04, skips that proof
   rather than falling back to whitespace-insensitive patch IDs, so only ancestry, tree and touched-path proofs apply
   and the reason says that comparing rewritten changes needs a newer Git. When used, the patches stream without buffering
   a patch or accepting a prefix. Both processes and the full UTF-8 stream must succeed. The command deadline and

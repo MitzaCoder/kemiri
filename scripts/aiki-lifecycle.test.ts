@@ -34,6 +34,23 @@ async function setup() {
 	return { root, home, config, launcher, run, release };
 }
 
+test("doctor explains the cleanup limit when Git lacks verbatim patch IDs", async () => {
+	const fixture = await setup();
+	await fixture.release("v0.1.0");
+	const git = join(fixture.home, "bin/git");
+	await writeFile(git, `#!/bin/sh
+case "$*" in
+	--version) echo 'git version 2.34.1' ;;
+	'patch-id --verbatim') exit 129 ;;
+	*) exit 1 ;;
+esac
+`, { mode: 0o755 });
+	const result = await fixture.run("doctor");
+	expect(result.code).toBe(0);
+	expect(result.out).toContain("git version 2.34.1");
+	expect(result.out).toContain("Comparing rewritten changes needs Git 2.38 or newer");
+});
+
 test("activation is idempotent; update/rollback retain one previous code release", async () => {
 	const fixture = await setup();
 	expect((await fixture.release("v0.1.0")).code).toBe(0);

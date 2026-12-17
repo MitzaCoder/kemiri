@@ -357,9 +357,18 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 		case "doctor": {
 			console.log(`Kemiri ${installation.version}; Bun ${Bun.version}; ${process.platform}/${process.arch}\nData: ${installation.data}\nConfig: ${installation.config}\nLocal URL: ${url} (loopback only; use kemiri pair for device sign-in)`);
 			for (const [tool, hint] of [["git", "repository operations"], ["gh", "optional GitHub pull requests"], ["jj", "isolated workers"], ["tailscale", "future phone access"], ["zellij", "persistent app terminals"], ["ffprobe", "optional video metadata"]]) {
-				console.log(`${tool}: ${Bun.which(tool!) || `missing — needed for ${hint}`}`);
-				if (Bun.which(tool!)) try { await run([tool!, tool === "tailscale" ? "version" : tool === "ffprobe" ? "-version" : "--version"]); }
-				catch { console.log(`${tool}: version check failed; setup can continue.`); }
+				const executable = Bun.which(tool!);
+				console.log(`${tool}: ${executable || `missing — needed for ${hint}`}`);
+				if (!executable) continue;
+				try {
+					await run([tool!, tool === "tailscale" ? "version" : tool === "ffprobe" ? "-version" : "--version"]);
+					if (tool === "git") {
+						const { verbatimPatchIdSupported } = await import("../packages/server/src/task-changes.ts");
+						if (!await verbatimPatchIdSupported()) {
+							console.log("Workspace cleanup: git patch-id --verbatim unavailable. Comparing rewritten changes needs Git 2.38 or newer.");
+						}
+					}
+				} catch { console.log(`${tool}: version check failed; setup can continue.`); }
 			}
 			try { const listener = Bun.listen({ hostname: "127.0.0.1", port: Number(port), socket: { data() {} } }); listener.stop(); console.log(`Port ${port}: free`); }
 			catch { console.log(`Port ${port}: in use; kemiri status checks whether it is Kemiri. Set KEMIRI_PORT for another port.`); }
