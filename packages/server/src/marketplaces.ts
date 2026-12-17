@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { childEnvironment } from './child-environment.ts';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import type { MarketplaceFileChange, MarketplacePluginSource, MarketplaceRegistration, SkillsMarketplaceRequest } from '@kemiri/protocol';
@@ -46,6 +46,25 @@ const paths = (value: unknown): unknown[] => value === undefined ? [] : Array.is
 export type MarketplaceTree = { commit: string; files: Map<string, Buffer> };
 export type MarketplaceFetch = (repository: string, ref: string, deadline?: number) => Promise<MarketplaceTree>;
 
+// A case-insensitive host can merge whole directories, not only identically named files.
+function rejectPathCollisions(paths: Iterable<string>) {
+ type Directory = Map<string, { spelling: string; children?: Directory }>;
+ const root: Directory = new Map();
+ for (const path of paths) {
+  const parts = path.split('/');
+  let directory = root;
+  for (const [index, part] of parts.entries()) {
+   const folded = part.normalize('NFC').toLowerCase();
+   const isDirectory = index < parts.length - 1;
+   const prior = directory.get(folded);
+   if (prior && (prior.spelling !== part || Boolean(prior.children) !== isDirectory)) throw new Error('Marketplace path collision');
+   const entry = prior ?? { spelling: part, children: isDirectory ? new Map() : undefined };
+   directory.set(folded, entry);
+   if (entry.children) directory = entry.children;
+  }
+ }
+}
+
 /** Fetch objects, not a checkout. No remote config, hooks, filters, submodules or plugin code runs. */
 export async function fetchMarketplace(repository: string, ref: string, source = `https://github.com/${repository}.git`, deadline = Date.now() + 120_000): Promise<MarketplaceTree> {
  const directory = await mkdtemp(join(tmpdir(), 'kemiri-marketplace-'));
@@ -84,7 +103,7 @@ export async function fetchMarketplace(repository: string, ref: string, source =
   await git('fetch', '--no-tags', '--no-recurse-submodules', '--depth=1', '--', source, ref || 'HEAD');
   if (await packSize() > maxPackBytes) throw new Error('Repository pack exceeds marketplace size limit');
   const commit = (await git('rev-parse', 'FETCH_HEAD^{commit}')).toString().trim();
-  const entries = (await git('ls-tree', '-rz', commit)).toString().split('\0').filter(Boolean);
+  const entries = new TextDecoder('utf-8', { fatal: true }).decode(await git('ls-tree', '-rz', commit)).split('\0').filter(Boolean);
   if (entries.length > maxTreeFiles) throw new Error("Repository has too many files");
   const files = new Map<string, Buffer>();
   let treeBytes = 0;
@@ -92,12 +111,14 @@ export async function fetchMarketplace(repository: string, ref: string, source =
    const match = /^(100644|100755) blob ([a-f0-9]+)\t([\s\S]+)$/.exec(entry);
    if (!match) throw new Error('Symlinks and submodules are not supported');
    const path = match[3]!;
+   if (files.has(path)) throw new Error('Marketplace path collision');
    if (containedPath('', path) !== path || path.split('/').some(part => part.toLowerCase() === '.git')) throw new Error('Invalid tree path');
    const size = Number((await git('cat-file', '-s', match[2]!)).toString());
    treeBytes += size;
    if (size > maxFileBytes || treeBytes > maxTreeBytes) throw new Error('Repository exceeds marketplace size limit');
    files.set(path, await git('cat-file', 'blob', match[2]!));
   }
+  rejectPathCollisions(files.keys());
   return { commit, files };
  } finally { await rm(directory, { recursive: true, force: true }); }
 }
@@ -162,7 +183,10 @@ async function resolveMarketplace(tree: MarketplaceTree, repository: string, fet
 
 export function parseMarketplace(marketplaceTree: MarketplaceTree, repository = '', remoteTrees = new Map<string, MarketplaceTree>()): { snapshot: Snapshot; files: Map<string, Buffer> } {
  const json = (tree: MarketplaceTree, path: string) => { try { return object(JSON.parse(tree.files.get(path)?.toString() ?? 'null')); } catch { throw new Error(`Invalid JSON manifest: ${path}`); } };
- const validateTree = (tree: MarketplaceTree) => { for (const path of tree.files.keys()) if (containedPath('', path) !== path || path.split('/').some(part => part.toLowerCase() === '.git') || inside(path, remoteRoot)) throw new Error('Invalid tree path'); };
+ const validateTree = (tree: MarketplaceTree) => {
+  rejectPathCollisions(tree.files.keys());
+  for (const path of tree.files.keys()) if (containedPath('', path) !== path || path.split('/').some(part => part.toLowerCase() === '.git') || inside(path.toLowerCase(), remoteRoot)) throw new Error('Invalid tree path');
+ };
  validateTree(marketplaceTree);
  const catalogue = json(marketplaceTree, cataloguePath);
  const owner = object(catalogue.owner).name;
@@ -237,6 +261,8 @@ export function parseMarketplace(marketplaceTree: MarketplaceTree, repository = 
  }
  const uniqueBytes = [...files.values()].reduce((sum, bytes) => sum + bytes.length, 0);
  if (uniqueBytes > maxTreeBytes || files.size > maxTreeFiles) throw new Error("Snapshot exceeds marketplace size limit");
+ // Remote plugin prefixes are generated after validating the individual Git trees.
+ rejectPathCollisions(files.keys());
  const digests = Object.fromEntries([...files].sort(([a], [b]) => a.localeCompare(b)).map(([path, bytes]) => [path, hash(bytes)]));
  return { snapshot: { commit: marketplaceTree.commit, digest: hash(JSON.stringify(digests)), name: marketplace, owner, skills, notices, plugins, files: digests }, files };
 }
@@ -272,6 +298,15 @@ export class MarketplaceRegistry {
   registration.projects.forEach(this.changed);
  }
  #directory(snapshot: Snapshot) { return join(this.#snapshots, snapshot.digest); }
+ async #verifySnapshot(snapshot: Snapshot) {
+  // Even a pre-existing directory with this digest may have been staged by an older backend.
+  if (hash(JSON.stringify(snapshot.files)) !== snapshot.digest) throw new Error('Marketplace manifest digest mismatch');
+  rejectPathCollisions(Object.keys(snapshot.files));
+  for (const [path, digest] of Object.entries(snapshot.files)) {
+   const file = join(this.#directory(snapshot), path);
+   if (!(await lstat(file)).isFile() || hash(await readFile(file)) !== digest) throw new Error('Marketplace snapshot digest mismatch');
+  }
+ }
  async #update(id: string, ref?: string, dueOnly = false) {
   const old = this.#find(id);
   if (dueOnly && !this.#due(old)) return;
@@ -284,9 +319,10 @@ export class MarketplaceRegistry {
    await mkdir(this.#snapshots, { recursive: true, mode: 0o700 });
    const staging = await mkdtemp(join(this.#snapshots, '.stage-'));
    try {
-    for (const [path, bytes] of files) { const file = join(staging, path); await mkdir(posix.dirname(file), { recursive: true, mode: 0o700 }); await writeFile(file, bytes, { mode: 0o600 }); }
+    for (const [path, bytes] of files) { const file = join(staging, path); await mkdir(posix.dirname(file), { recursive: true, mode: 0o700 }); await writeFile(file, bytes, { mode: 0o600, flag: 'wx' }); }
     try { await rename(staging, this.#directory(snapshot)); } catch (error) { if (!['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error; }
    } finally { await rm(staging, { recursive: true, force: true }); }
+   await this.#verifySnapshot(snapshot);
    delete registration.error;
    if (registration.approved?.digest === snapshot.digest && remoteProvenance(registration.approved) === remoteProvenance(snapshot)) { this.#activate(registration, snapshot); }
    else registration.candidate = snapshot;
@@ -328,11 +364,13 @@ export class MarketplaceRegistry {
      if (action === 'approve') {
       const candidate = old.candidate;
       if (!candidate || snapshotId(candidate) !== request.candidateId) throw new Error('Candidate changed. Review the latest snapshot.');
+      await this.#verifySnapshot(candidate);
       this.#activate(registration, candidate);
      }
      if (action === 'rollback') {
       const snapshot = old.history?.find(entry => snapshotId(entry) === request.snapshotId);
       if (!snapshot) throw new Error('Approved snapshot no longer in history');
+      await this.#verifySnapshot(snapshot);
       this.#activate(registration, snapshot);
       registration.checkedAt = Date.now();
       delete registration.error;

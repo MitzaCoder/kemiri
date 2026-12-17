@@ -7,11 +7,16 @@ import { syntheticRemote, links, source } from "./fixtures/pull-requests/remote.
 import type { PullDraftItem, PullDraftSaveRequest, PullPreviewRequest, PullSubmitRequest, PullCancelRequest } from "@kemiri/protocol";
 import { createSetup, TestClient } from "./support.ts";
 
-async function setup() {
+async function setup(afterRequest?: (query:string) => Promise<void>) {
  const fixture=await syntheticRemote();let now=Date.now();let callback:(()=>void)|undefined;
  const config=join(fixture.root,"pull-submit-fixture.json"),callsPath=join(fixture.root,"pull-submit-calls.jsonl");await writeFile(config,"{}");
  const reader=new PullReviewService({dataDir:fixture.data,links,run:fixture.run,remote:()=>fixture.remote,now:()=>now});
- const options={dataDir:fixture.data,reader,requireProject:async(id:string)=>{if(!["project","other"].includes(id))throw Error("Unknown project");},run:fixture.run,now:()=>now,schedule:(fn:()=>void,delay:number)=>{expect(delay).toBe(10_000);callback=fn;return ()=>{callback=undefined;};}};
+ const run:typeof fixture.run = async (command,args,options)=>{
+  const response=await fixture.run(command,args,options);
+  if(options.stdin)await afterRequest?.(JSON.parse(options.stdin).query);
+  return response;
+ };
+ const options={dataDir:fixture.data,reader,requireProject:async(id:string)=>{if(!["project","other"].includes(id))throw Error("Unknown project");},run,now:()=>now,schedule:(fn:()=>void,delay:number)=>{expect(delay).toBe(10_000);callback=fn;return ()=>{callback=undefined;};}};
  const service=new PullReviewSubmitService(options);const review=await reader.get("project",source.ref);const target={projectId:"project",source,account:review.account,version:review.version};
  const calls=async()=>{try{return (await readFile(callsPath,"utf8")).trim().split("\n").filter(Boolean).map(line=>JSON.parse(line));}catch{return [];}};
  const mutations=async()=>(await calls()).filter(c=>c.query?.startsWith("mutation"));
@@ -66,3 +71,51 @@ test("line ranges must be present in one GitHub hunk",()=>{const patch="@@ -1,2 
 test("legacy clients cannot change project posting setting",async()=>{const f=await syntheticRemote();try{const setup=await createSetup({githubReviews:{run:f.run,remote:()=>f.remote}});const old=await TestClient.open(setup.server);await old.hello();const modern=await TestClient.open(setup.server);await modern.request({type:"hello",protocolVersion:1,client:{name:"fixture",features:["pull-requests","pull-diffs","pull-review-submit"]}});const added=await modern.request({type:"projects.add",path:setup.projectDir});if(added.type!=="projects.add")throw Error("No project");const projectId=added.project.id;expect((await old.request({type:"pull-review.posting",projectId,enabled:true})).type).toBe("error");expect(await modern.request({type:"pull-review.posting",projectId})).toMatchObject({type:"pull-review.posting",enabled:false});expect(await modern.request({type:"pull-review.posting",projectId,enabled:true})).toMatchObject({type:"pull-review.posting",enabled:true});old.close();modern.close();}finally{await f.close();}});
 
 for(const verdict of ["COMMENT","APPROVE"] as const)test(`${verdict} uses one exact verdict publish and an unresolved thread choice`,async()=>{const f=await setup();try{await f.service.posting("project",true);await f.service.save({...f.save(0,[{kind:"resolve",id:"unresolve",threadId:"thread-old",resolved:false}]),verdict,summary:"Review summary"});const preview=await f.service.preview(f.previewReq(1));await f.service.submit(f.submitReq(preview.id),"fixture-device",()=>true);const posted=await f.advance();expect(posted.submission?.state).toBe("posted");const mutations=await f.mutations();expect(mutations.map(c=>c.variables)).toEqual([{input:{pullRequestId:"PR_sample",commitOID:f.review.version.head,threads:[]}},{input:{pullRequestReviewId:"review-sample",event:verdict,body:"Review summary"}},{input:{threadId:"thread-old"}}]);expect(mutations[2].query).toContain("unresolveReviewThread(input:");}finally{await f.close();}});
+
+for (const failAt of ["add", "add-response"]) test(`lost ${failAt} recovers an editable draft after restart without mutating GitHub`, async () => {
+ const f=await setup();
+ const restarted=new PullReviewSubmitService(f.options);
+ try {
+  await f.service.posting("project",true);
+  await f.service.save(f.save());
+  const preview=await f.service.preview(f.previewReq(1));
+  await f.settings({failAt});
+  await f.service.submit(f.submitReq(preview.id),"fixture-device",()=>true);
+  await f.advance();
+  await f.service.stop();
+  const recovered=await restarted.get(f.target);
+  expect(recovered.draft.items).toEqual(f.items);
+  if(failAt==="add-response") {
+   expect(recovered.submission?.state).toBe("uncertain");
+   expect(recovered.submission?.message).toContain("pending review");
+   // The reviewer discards the pending review on GitHub, not through an unconfirmed ID.
+   await f.settings({pending:false});
+  }
+  expect((await restarted.get(f.target)).submission?.state).toBe("not-posted");
+  await expect(restarted.submit(f.submitReq(preview.id,"retry"),"fixture-device",()=>true)).rejects.toThrow("preview is stale");
+  expect((await restarted.save(f.save(1))).draft.revision).toBe(2);
+  await restarted.preview(f.previewReq(2));
+  expect(await f.mutations()).toHaveLength(1);
+ } finally { await restarted.stop(); await f.close(); }
+});
+
+for(const change of ["device","posting","account"]) test(`thread mutations stop when ${change} changes between resolutions`, async () => {
+ let authorized=true;
+ const f=await setup(async query=>{
+  if(!query.includes(" resolveReviewThread(input:"))return;
+  if(change==="device")authorized=false;
+  if(change==="posting")await f.service.posting("project",false);
+  if(change==="account")await writeFile(join(f.fixture.root,"pull-fixture.json"),JSON.stringify({account:"other-account"}));
+ });
+ try {
+  const remaining={kind:"resolve",id:"unresolve",threadId:"thread-old",resolved:false} as const;
+  await f.service.posting("project",true);
+  await f.service.save(f.save(0,[f.items[2]!,remaining]));
+  const preview=await f.service.preview(f.previewReq(1));
+  await f.service.submit(f.submitReq(preview.id),"fixture-device",()=>authorized);
+  const final=await f.advance();
+  expect((await f.mutations()).map(c=>c.variables.input.threadId).filter(Boolean)).toEqual(["thread-open"]);
+  expect(final.submission).toMatchObject({state:"posted",failedResolves:[remaining.id]});
+  expect(final.draft.items).toEqual([remaining]);
+ } finally { await f.close(); }
+});

@@ -88,6 +88,13 @@ for the Bun fallback. No preinstalled Bun is needed, and a matching binary insta
 JavaScript dependencies. macOS supplies these utilities and uses `shasum`. No sudo or system-wide package changes are made. Repository toolchains remain your choice.
 `ffprobe` is optional for video metadata. A failed zellij download leaves chat usable; re-run to enable terminals.
 
+The GitHub CLI (`gh`) is optional. `kemiri doctor` checks for it. To use pull requests, install `gh` on the
+backend and sign in with `gh auth login`. When a non-archived project links a GitHub repository, the backend
+checks linked repositories, review requests and authored pulls through that account every two minutes, even
+with no app connected. Set `KEMIRI_PULL_REQUEST_POLLING=off` in that backend's `server.env` and restart
+Kemiri to stop the list and shared review-request schedules from polling. Opening a pull request directly
+still queries GitHub. Posting reviews requires separate permission.
+
 The default tries to install and start a **user** service. Without a user systemd session (Linux) or a logged-in
 launchd GUI session (macOS), continue in the foreground instead:
 

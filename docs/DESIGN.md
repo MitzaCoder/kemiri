@@ -2659,7 +2659,10 @@ feature) and get it pushed as `conversation.context.changed` while they watch th
   to the plugin directory; root explicit skill directories restrict discovery. Remote files occupy separate per-plugin
   directories inside the snapshot. Unsupported source kinds and non-GitHub URLs are listed with reasons. Commands,
   agents, hooks, MCP and other plugin components are not activated. A daily check (hourly retry after failure) stages
-  a content-addressed private snapshot; it defaults on per marketplace, and manual sync works when off. Review displays
+  a content-addressed private snapshot; it defaults on per marketplace, and manual sync works when off. Git trees
+  and assembled snapshots reject case or Unicode normalization collisions, including in directory names. Staging
+  creates files exclusively. Sync checks each file against the SHA-256 manifest even when reusing a snapshot
+  directory, and approval and rollback repeat this check before activation. Review displays
   the candidate plugin repositories and exact commits, old/new file contents and binary digests, including manifests.
   Until approval, the previous snapshot stays in use, including after a failed sync. Identical content advances local
   catalogue provenance without moving skill files, but remote commit changes require review even with identical files.
@@ -6874,8 +6877,12 @@ expected Later revision and deadline or when-last). These require the feature in
 the connection; disconnect unsubscribes it. The web backend store and Android backend session hold the current
 catalogue, not separate copies per screen. No request can post anything to GitHub.
 
-`PullRequestReader` searches through the active host `gh` login, with a 45-second command timeout. It combines the
-viewer login, account-wide `review-requested:@me` and `author:@me` searches and up to ten repository searches per
+`PullRequestReader` only searches when a non-archived project links a GitHub repository. Setting
+`KEMIRI_PULL_REQUEST_POLLING=off` in the backend's `server.env` disables these searches, including list reads
+and the shared review-request schedule. A skipped read does not advance schedule baselines. Opening a specific
+pull request remains independent. `kemiri doctor` lists `gh` as optional and a missing executable is reported
+separately from sign-in failures. Searches use the active host `gh` login and a 45-second command timeout.
+The initial search combines the viewer login, account-wide `review-requested:@me` and `author:@me` searches and up to ten repository searches per
 GraphQL call. Each search reads the 50 most recently updated open pulls (100 for review requests to preserve the
 schedule's limit); a truncation flag is displayed if GitHub reports more. Further repository batches use one call
 each. The waiting search includes pending reviewers and recent request events, read by the existing schedule
@@ -6961,7 +6968,9 @@ On the first open (including an upgrade of an older private copy), the private G
 the matching project clone's common Git object directory. Git worktrees, colocated jj and jj's internal Git store
 are supported. Git negotiates against the alternate refs and transfers only missing objects. No project refs,
 configuration or object files are written. If a read fails because borrowed objects may have disappeared, the
-backend detaches the alternate and refetches every private pin by exact hash before retrying the read. An interrupted
+backend detaches the alternate and refetches every private pin by exact hash before retrying the read. To support
+Git 2.34 without `--refetch`, repair fetches into an empty private bare store so incomplete local history cannot
+suppress the transfer. It installs the resulting packs in the original store, leaving pins unchanged. An interrupted
 repair remains marked for retry; if the remote can no longer provide a pinned object, the read fails rather than
 silently substituting another version. Without a matching clone, and after detaching one, the private fetch uses
 `--filter=blob:none` and Git fetches missing blobs on demand using the same restricted authenticated transport.
@@ -7062,8 +7071,13 @@ without any GitHub mutation. `pull-review.cancel` takes submission ID and cancel
 the backend rechecks the project switch, device authorization, the exact account/head and previewed thread state.
 It uses one pending review pinned to that head, adds replies in the pending review, rechecks identity and head, then
 publishes exactly once with the selected Comment, Approve or Request changes verdict. Resolutions follow that
-publish using the same explicit submission. Draft text is sent through gh JSON stdin, not command arguments.
-A preparation failure deletes only a confirmed private pending review, retaining drafts. A lost publish response
+publish using the same explicit submission. Before each resolution or reopening, the backend checks the active
+`gh` account, device authorization and project switch again. If a check fails it keeps the remaining choices
+in the draft without changing the posted receipt. Draft text is sent through gh JSON stdin, not command arguments.
+A preparation failure deletes only a confirmed private pending review, retaining drafts. When the initial add
+response is lost before any publish attempt, reopening checks for a pending review by account, pull and head.
+The backend never adopts or deletes an unconfirmed review. Once GitHub confirms none remains it unlocks the draft
+and requires a new preview and explicit submission. A lost publish response
 is uncertain until the recorded review ID is confirmed via a read; it cannot be blindly retried. A backend restart
 during the hold never resumes posting. Receipts and submission IDs survive restart, and failed resolutions remain
 private draft choices. The backend remembers the submitted head and refreshes the read snapshot on success.

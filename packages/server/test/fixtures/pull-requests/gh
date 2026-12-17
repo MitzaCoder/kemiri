@@ -21,14 +21,16 @@ if (existsSync('pull-submit-fixture.json') && process.argv[2] === 'api') {
         const {query,variables} = request;
         appendFileSync('pull-submit-calls.jsonl',JSON.stringify({kind:'graphql',query,variables})+'\n');
         const save = () => writeFileSync('pull-submit-fixture.json',JSON.stringify(submit));
-        if (query.startsWith('query($owner:')) {
+        if (query === 'query { viewer { login } }') {
+            result({viewer:{login:account}});
+        } else if (query.startsWith('query($owner:')) {
             if (variables.owner !== 'example-org' || variables.name !== 'bakery' || variables.number!==42) process.exit(1);
-            result({viewer:{login:account},repository:{nameWithOwner:'example-org/bakery',pullRequest:{id:'PR_sample',number:42,headRefOid:submit.headOverride??detail.headRefOid,baseRefOid:detail.baseRefOid,state:'OPEN',author:{login:'sample-author'},reviews:{pageInfo:{hasNextPage:false},nodes:submit.pending?[{id:'review-sample',author:{login:account}}]:[]},reviewThreads:{pageInfo:{hasNextPage:false},nodes:detail.reviewThreads.nodes.map(thread=>({id:thread.id,path:thread.path,isResolved:submit.resolved?.[thread.id]??thread.isResolved,viewerCanResolve:true,viewerCanUnresolve:true,comments:{pageInfo:{hasNextPage:false},nodes:thread.comments.nodes.map(c=>({id:c.id,bodyText:c.bodyText,author:c.author,updatedAt:c.createdAt}))}}))}}}});
+            result({viewer:{login:account},repository:{nameWithOwner:'example-org/bakery',pullRequest:{id:'PR_sample',number:42,headRefOid:submit.headOverride??detail.headRefOid,baseRefOid:detail.baseRefOid,state:'OPEN',author:{login:'sample-author'},reviews:{pageInfo:{hasNextPage:false},nodes:submit.pending?[{id:'review-sample',author:{login:account},commit:{oid:detail.headRefOid}}]:[]},reviewThreads:{pageInfo:{hasNextPage:false},nodes:detail.reviewThreads.nodes.map(thread=>({id:thread.id,path:thread.path,isResolved:submit.resolved?.[thread.id]??thread.isResolved,viewerCanResolve:true,viewerCanUnresolve:true,comments:{pageInfo:{hasNextPage:false},nodes:thread.comments.nodes.map(c=>({id:c.id,bodyText:c.bodyText,author:c.author,updatedAt:c.createdAt}))}}))}}}});
         } else if (query.startsWith('query($id:')) {
             result({viewer:{login:account},node:submit.posted?{id:'review-sample',state:submit.posted,url:'https://github.com/example-org/bakery/pull/42#pullrequestreview-sample',commit:{oid:detail.headRefOid},pullRequest:{id:'PR_sample'}}:submit.pending?{id:'review-sample',state:'PENDING',commit:{oid:detail.headRefOid},pullRequest:{id:'PR_sample'}}:null});
         } else if (query.includes('addPullRequestReview(input:')) {
             if(submit.pending||submit.failAt==='add') process.exit(1);
-            submit.pending=true;save();result({addPullRequestReview:{pullRequestReview:{id:'review-sample',state:'PENDING',url:'https://github.com/example-org/bakery/pull/42'}}});
+            submit.pending=true;save();if(submit.failAt==='add-response')process.exit(1);result({addPullRequestReview:{pullRequestReview:{id:'review-sample',state:'PENDING',url:'https://github.com/example-org/bakery/pull/42'}}});
         } else if (query.includes('addPullRequestReviewComment(input:')) {
             if(!submit.pending||submit.failAt==='reply')process.exit(1);result({addPullRequestReviewComment:{comment:{id:'reply-new',url:'https://github.com/example-org/bakery/pull/42'}}});
         } else if (query.includes('submitPullRequestReview(input:')) {

@@ -69,6 +69,30 @@ test("a failed private fetch returns a clear error and can be retried", async ()
 	} finally { await fixture.close(); }
 });
 
+test("private fetch and repair work without newer Git fetch flags", async () => {
+	const fixture = await syntheticRemote();
+	const path = process.env.PATH!;
+	try {
+		// Run real Git but reject newer flags, including --refetch (unavailable on Git 2.34).
+		const git = Bun.which("git")!;
+		await writeFile(join(fixture.root, "git"), `#!/bin/sh
+for arg do
+ case "$arg" in --refetch|--no-write-fetch-head) exit 129;; esac
+done
+exec "${git}" "$@"
+`, { mode: 0o700 });
+		process.env.PATH = `${fixture.root}:${path}`;
+		const clone = join(fixture.root, "clone");
+		fixture.git("clone", "--no-local", "--single-branch", "--branch", "main", fixture.remote, clone);
+		const review = new PullReviewService({dataDir:fixture.data,links,run:fixture.run,remote:()=>fixture.remote,projectPath:async()=>clone});
+		const first = await review.get("project", source.ref);
+		await rm(clone, { recursive: true });
+		const file = await review.file({ type:"pull-review.file", id:"file", projectId:"project", source, account:first.account, version:first.version, mode:"all", path:"menu.ts" });
+		expect(file.before?.text).toContain("const items = []");
+		expect(file.after?.text).toContain("cake");
+	} finally { process.env.PATH = path; await fixture.close(); }
+});
+
 function privateGitDir(data: string) {
 	return join(data, "pull-reviews", createHash("sha256").update("example-org/bakery").digest("hex"));
 }

@@ -4,8 +4,11 @@ import { runHostCommand, type RunCommand } from "./host-commands.ts";
 import { GithubReviewReader, reviewRequestsFrom, type ReviewRequestsRead } from "./schedule-events.ts";
 import { taskLater, validateLaterDeadline } from "./attention-later.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
+import { serverSettings } from "./server-settings.ts";
 import { ServerError } from "./errors.ts";
 import type { NotificationEvent } from "./notifications.ts";
+
+class MissingGithubCli extends Error {}
 
 const POLL_MS = 120_000;
 const REST_MS = 600_000;
@@ -95,7 +98,7 @@ export class PullRequestReader {
 	}
 	async #background(): Promise<void> {
 		try {
-			if (this.#listeners.size > 0 || (await this.repos()).size > 0) await this.read();
+			await this.read();
 		} catch { /* Next tick tries again. */ }
 	}
 	subscribe(listener: (catalogue: PullRequestCatalogue) => void): () => void {
@@ -184,14 +187,13 @@ export class PullRequestReader {
 		if (this.#reading) return this.#reading;
 		if (this.#now() < this.#nextAt) return this.#returnLater().then(() => this.#catalogue);
 		this.#reading = (async () => {
-			await this.#load();
 			const catalogue = await this.#refresh();
 			const previous = this.#catalogue;
 			this.#rawRows = catalogue.rows;
 			this.#publish({ ...catalogue, rows: this.#projectRows(catalogue.account, catalogue.rows) });
 			await this.#returnLater();
+			const current = this.#catalogue;
 			if (catalogue.account) {
-				const current = this.#catalogue;
 				for (const row of current.rows) {
 					if (!row.waiting || !row.attentionKey || row.later || !row.projectIds[0] || row.taskLinks?.some(link => link.later)) continue;
 					const projectId = row.projectIds[0], tag = tagFor(catalogue.account, row.url);
@@ -199,26 +201,38 @@ export class PullRequestReader {
 						projectName: await this.options.projectName?.(projectId), pullRef: row.url, tag,
 						key: `${tag}:${createHash("sha256").update(row.attentionKey).digest("hex").slice(0, 24)}` });
 				}
-				for (const row of previous.rows) if (row.waiting && previous.account && !current.rows.some(next => next.url === row.url && next.waiting && current.account === previous.account)) this.options.resolve?.(tagFor(previous.account, row.url));
 			}
+			for (const row of previous.rows) if (row.waiting && previous.account && !current.rows.some(next => next.url === row.url && next.waiting && current.account === previous.account)) this.options.resolve?.(tagFor(previous.account, row.url));
 			return this.#catalogue;
-		})().catch(() => {
-			this.#publish({ ...this.#catalogue, error: "GitHub could not be read. Check gh auth login on this backend." });
+		})().catch(error => {
+			this.#publish({ ...this.#catalogue, error: error instanceof MissingGithubCli ? "gh is not installed on this backend" : "GitHub could not be read. Check gh auth login on this backend." });
 			return this.#catalogue;
-		}).then(catalogue => { this.#nextAt = this.#now() + (catalogue.error ? REST_MS : this.#interval); return catalogue; }).finally(() => { this.#reading = undefined; });
+		}).then(catalogue => {
+			// No search ran with zero links. The first linked project should work immediately.
+			this.#nextAt = catalogue.error ? this.#now() + REST_MS : catalogue.checkedAt ? this.#now() + this.#interval : 0;
+			return catalogue;
+		}).finally(() => { this.#reading = undefined; });
 		return this.#reading;
 	}
 	async #refresh(): Promise<PullRequestCatalogue> {
-		const repos = await this.repos();
-		const names = [...repos.keys()].filter(name => /^[\w.-]+\/[\w.-]+$/.test(name));
+		const disabled = serverSettings.KEMIRI_PULL_REQUEST_POLLING === "off";
+		const repos = disabled ? new Map<string, string[]>() : await this.repos();
+		const names = [...repos.keys()].filter(name => repos.get(name)!.length && /^[\w.-]+\/[\w.-]+$/.test(name));
+		if (!names.length) {
+			// A skipped poll is not proof that all prior requests have closed. Preserve the schedule baseline.
+			this.#reviews = { ok: false, message: disabled ? "Pull request polling is off on this backend." : "Link a GitHub repository to a project to poll for reviews." };
+			return { account: null, checkedAt: null, error: disabled ? this.#reviews.message : null, truncated: false, rows: [] };
+		}
+		await this.#load();
 		const rows = new Map<string, PullRequestRow>();
 		let account: string | null = null;
 		let truncated = false;
 		let reviews: ReviewRequestsRead = { ok: true, requests: [] };
-		for (let offset = 0; offset < Math.max(1, names.length); offset += REPOS_PER_QUERY) {
+		for (let offset = 0; offset < names.length; offset += REPOS_PER_QUERY) {
 			const aliases = names.slice(offset, offset + REPOS_PER_QUERY).map((repo, index) => `repo${index}: ${search(`repo:${repo}`)}`);
 			if (offset === 0) aliases.push(`waiting: ${search("review-requested:@me", true)}`, `own: ${search("author:@me")}`);
 			const result = await this.run("gh", ["api", "graphql", "-f", `query=query { viewer { login } ${aliases.join("\n")} }`], { timeoutMs: 45_000 });
+			if (result.missing) throw new MissingGithubCli();
 			if (result.exitCode !== 0) throw new Error("GitHub read failed");
 			const json = JSON.parse(result.stdout) as { errors?: unknown[]; data?: { viewer: { login: string }; [alias: string]: SearchPage | { login: string } } };
 			if (json.errors?.length || !json.data?.viewer?.login) throw new Error("GitHub search unavailable");

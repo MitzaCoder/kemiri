@@ -149,3 +149,57 @@ test("postponing a PR through the wire clears its current review alert and publi
 	expect(returned).toMatchObject({ type: "pull-requests.later", later: null });
 	client.close();
 });
+
+test("no project links means no GitHub searches, even with a listener and a schedule", async () => {
+	let calls = 0;
+	const repos = new Map<string,string[]>();
+	const reader = new PullRequestReader(async () => repos, (...args) => { calls++; return stub(...args); });
+	reader.subscribe(() => {});
+	await reader.read();
+	await reader.readReviews();
+	expect(calls).toBe(0);
+	repos.set("example-org/bakery", ["project"]);
+	expect((await reader.read()).account).toBe("sample-account");
+	repos.clear();
+	reader.invalidate();
+	expect((await reader.read()).rows).toEqual([]);
+	expect(reader.needsYouCount()).toBe(0);
+	expect(calls).toBe(1);
+});
+
+test("the backend polling switch also stops the shared scheduled read", async () => {
+	const previous = process.env.KEMIRI_PULL_REQUEST_POLLING;
+	try {
+		process.env.KEMIRI_PULL_REQUEST_POLLING = "off";
+		let calls = 0;
+		const reader = new PullRequestReader(async () => new Map([["example-org/bakery", ["project"]]]), (...args) => { calls++; return stub(...args); });
+		await reader.read();
+		await reader.readReviews();
+		expect(calls).toBe(0);
+	} finally {
+		if (previous === undefined) delete process.env.KEMIRI_PULL_REQUEST_POLLING;
+		else process.env.KEMIRI_PULL_REQUEST_POLLING = previous;
+	}
+});
+
+test("a missing gh is not a GitHub login error", async () => {
+	const reader = new PullRequestReader(async () => new Map([["example-org/bakery", ["project"]]]), async () => ({ exitCode:null, missing:true, stdout:"", stderr:"" }));
+	expect((await reader.read()).error).toBe("gh is not installed on this backend");
+	expect(await reader.readReviews()).toEqual({ ok:false, message:"gh is not installed on this backend" });
+});
+
+test("doctor lists missing gh as optional without blocking setup", async () => {
+	const { writeFile, mkdtemp, rm } = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const root = await mkdtemp(join(tmpdir(), "doctor-gh-"));
+	try {
+		await writeFile(join(root, ".aiki-managed"), "aiki-installer-v1");
+		await writeFile(join(root, ".aiki-install.json"), JSON.stringify({ root, config:root, data:root, version:"ref-test" }));
+		await writeFile(join(root, "server.env"), "");
+		const doctor = Bun.spawnSync([process.execPath, join(import.meta.dir, "../../../scripts/aiki.ts"), "doctor"], {
+			env: { HOME: root, PATH: root, KEMIRI_INSTALL_DIR: root }, timeout: 10_000,
+		});
+		expect(doctor.exitCode).toBe(0);
+		expect(doctor.stdout.toString()).toMatch(/gh: missing .*optional GitHub/);
+	} finally { await rm(root, { recursive: true, force: true }); }
+});

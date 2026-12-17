@@ -234,3 +234,36 @@ printf used > '${join(setup.root, 'gh-used')}'
   expect(await getSkills(projectId)).toEqual([]); expect(await getSkills(other.project.id)).toHaveLength(1);
  } finally { process.env.PATH = originalPath; client?.close(); await setup.cleanup(); }
 });
+
+function skillTree() {
+ return {commit:'a'.repeat(40), files:new Map([
+  ['.claude-plugin/marketplace.json',Buffer.from(JSON.stringify({...catalogue,plugins:[catalogue.plugins[0]]}))],
+  ['writing/skills/style/SKILL.md',Buffer.from(skill('style','Approved text'))],
+ ])};
+}
+
+test('marketplace rejects aliases of skill files and directories before staging', () => {
+ for (const alias of ['writing/skills/style/skill.md', 'writing/skills/STYLE/notes', 'WRITING/skills/style/SKILL.md']) {
+  const tree=skillTree();
+  tree.files.set(alias,Buffer.from('Different bytes'));
+  expect(()=>parseMarketplace(tree)).toThrow('collision');
+ }
+});
+
+test('candidate approval and reused snapshots reject bytes that differ from the manifest', async () => {
+ const root=await mkdtemp(join(tmpdir(),'marketplace-approval-'));
+ const tree=skillTree();
+ const registry=new MarketplaceRegistry(root,()=>{},async()=>tree);
+ try {
+  await registry.open();
+  const request={type:'skills.marketplace',id:'req',projectId:'p'} as const;
+  const [candidate]=await registry.request({...request,action:'add',repository:'example/studio'});
+  const marketplaceId=candidate!.id;
+  const {snapshot}=parseMarketplace(tree);
+  await writeFile(join(root,'marketplaces','snapshots',snapshot.digest,snapshot.skills[0]!.relativePath),'Different bytes');
+  await expect(registry.request({...request,action:'approve',marketplaceId,candidateId:candidate!.candidateId})).rejects.toThrow('digest');
+  const [synced]=await registry.request({...request,action:'sync',marketplaceId});
+  expect(synced!.error).toContain('digest');
+  expect(registry.skills('p')).toEqual([]);
+ } finally { await registry.close(); await rm(root,{recursive:true,force:true}); }
+});

@@ -18,6 +18,8 @@ const PUBLISH = `mutation($input: SubmitPullRequestReviewInput!) { submitPullReq
 const DELETE = `mutation($input: DeletePullRequestReviewInput!) { deletePullRequestReview(input:$input) { pullRequestReview { id state } } }`;
 const RESOLVE = `mutation($input: ResolveReviewThreadInput!) { resolveReviewThread(input:$input) { thread { id isResolved } } }`;
 const UNRESOLVE = `mutation($input: UnresolveReviewThreadInput!) { unresolveReviewThread(input:$input) { thread { id isResolved } } }`;
+const VIEWER = `query { viewer { login } }`;
+const PENDING = `query($owner: String!, $name: String!, $number: Int!) { viewer { login } repository(owner:$owner,name:$name) { pullRequest(number:$number) { id reviews(first:100,states:[PENDING]) { pageInfo {hasNextPage} nodes {author {login} commit {oid}} } } } }`;
 const RECOVER = `query($id:ID!) {viewer {login} node(id:$id) { ... on PullRequestReview {id state url commit {oid} pullRequest {id} } } }`;
 
 type RemoteThread = { id: string; path: string; isResolved: boolean; viewerCanResolve: boolean; viewerCanUnresolve: boolean; comments: { pageInfo: { hasNextPage: boolean }; nodes: { id: string; bodyText: string; author?: {login: string}; updatedAt: string }[] } };
@@ -59,7 +61,7 @@ export class PullReviewSubmitService {
 	async #target(input:Target,fresh=false){const snapshot=await this.options.reader.get(input.projectId,input.source.ref,fresh ? "refresh" : "reuse");if(snapshot.account!==input.account)throw bad("The active GitHub account changed. Reopen the pull request.");if(fresh&&(snapshot.error||!sameVersion(snapshot.version,input.version)))throw bad("The pull request changed or GitHub is unavailable. Refresh and review the current head.");const key=digest([snapshot.account.toLowerCase(),snapshot.repo.toLowerCase(),snapshot.number]);return {snapshot,key,path:this.#path(key)};}
 	async #record(path:string,snapshot:PullReviewSnapshot):Promise<RecordFile>{const saved=await readJsonFile(path) as RecordFile|undefined;return saved??{draft:emptyDraft(snapshot.account,snapshot.version),plan:null,submission:null,receipts:[]};}
 	async #state(projectId:string,record:RecordFile):Promise<PullDraftState>{return {posting:await this.posting(projectId),draft:record.draft,submission:record.submission};}
-	async get(input:Target):Promise<PullDraftState>{const {snapshot,key,path}=await this.#target(input);return this.#serial(key,async()=>{const record=await this.#record(path,snapshot);if(record.submission?.state==="holding"&&!this.#holds.has(key)){record.submission={...record.submission,state:"not-posted",message:"The backend restarted before publishing. Draft kept; submit again explicitly."};record.plan=null;await this.#write(path,record);}if((record.submission?.state==="publishing"||record.submission?.state==="uncertain"&&record.pendingReviewId)&&!this.#holds.has(key))await this.#recover(path,record,snapshot);if(!locked(record)&&!nonempty(record.draft)&&!sameVersion(record.draft.version,snapshot.version)){record.draft=emptyDraft(snapshot.account,snapshot.version,record.draft.revision+1);record.plan=null;await this.#write(path,record);}return this.#state(input.projectId,record);});}
+	async get(input:Target):Promise<PullDraftState>{const {snapshot,key,path}=await this.#target(input);return this.#serial(key,async()=>{const record=await this.#record(path,snapshot);if(record.submission?.state==="holding"&&!this.#holds.has(key)){record.submission={...record.submission,state:"not-posted",message:"The backend restarted before publishing. Draft kept; submit again explicitly."};record.plan=null;await this.#write(path,record);}if((record.submission?.state==="publishing"||record.submission?.state==="uncertain")&&!this.#holds.has(key))await this.#recover(path,record,snapshot);if(!locked(record)&&!nonempty(record.draft)&&!sameVersion(record.draft.version,snapshot.version)){record.draft=emptyDraft(snapshot.account,snapshot.version,record.draft.revision+1);record.plan=null;await this.#write(path,record);}return this.#state(input.projectId,record);});}
 	async save(input:PullDraftSaveRequest):Promise<PullDraftState>{const {snapshot,key,path}=await this.#target(input);return this.#serial(key,async()=>{const record=await this.#record(path,snapshot);if(locked(record))throw bad("A submission is in progress or needs confirmation on GitHub.");if(record.draft.revision!==input.expectedRevision)throw bad("The draft changed on another device. Reload it before editing.");if(!sameVersion(input.version,snapshot.version))throw bad("Refresh the PR before saving a draft.");if(nonempty(record.draft)&&!sameVersion(record.draft.version,input.version)&&input.items.length)throw bad("The draft belongs to an earlier head. Keep it or explicitly discard it before drafting on this head.");
 		if(new Set(input.items.map(item=>item.id)).size!==input.items.length)throw bad("Duplicate draft item");if(JSON.stringify(input.items).length+input.summary.length>200_000)throw bad("The private draft is too large.");
 		for(const item of input.items)await this.#validateItem(input,snapshot,item);
@@ -98,10 +100,59 @@ export class PullReviewSubmitService {
 			// Recheck head, account and the project switch immediately before the one visible publish.
 			const [owner,name]=new URL(plan.preview.url).pathname.split("/").filter(Boolean);const data=await this.#graphql(PREFLIGHT,{owner,name,number:Number(new URL(plan.preview.url).pathname.split("/").at(-1))});if(!authorized()||!await this.posting(input.projectId)||data.viewer?.login!==plan.preview.account||data.repository?.pullRequest?.id!==plan.pullId||data.repository.pullRequest.headRefOid!==plan.preview.version.head||data.repository.pullRequest.baseRefOid!==plan.baseTip)throw new Error("The head, account or posting permission changed during preparation");
 			record.publishAttempted=true;await this.#write(path,record);const result=await this.#graphql(PUBLISH,{input:{pullRequestReviewId:pending.id,event:plan.preview.verdict,body:plan.preview.summary}});const posted=result.submitPullRequestReview?.pullRequestReview;if(posted?.id!==pending.id||!["APPROVED","CHANGES_REQUESTED","COMMENTED"].includes(posted.state))throw new Error("Publish was not confirmed");
-			const failedResolves:string[]=[];for(const resolve of plan.resolves)try{const response=await this.#graphql(resolve.resolved?RESOLVE:UNRESOLVE,{input:{threadId:resolve.threadId}});if((resolve.resolved?response.resolveReviewThread:response.unresolveReviewThread)?.thread?.isResolved!==resolve.resolved)throw new Error("Resolution not confirmed");}catch{failedResolves.push(resolve.id);}
+			const failedResolves:string[]=[];
+			for(const [index,resolve] of plan.resolves.entries()) {
+				// Publication succeeded. Never let a failed permission check turn the receipt
+				// into an uncertain publish or let another account finish the remaining work.
+				try {
+					const {viewer}=await this.#graphql(VIEWER,{});
+					if(viewer?.login!==plan.preview.account||!await this.posting(input.projectId)||!authorized()||this.#stopped)throw new Error("Posting permission changed");
+				} catch {
+					failedResolves.push(...plan.resolves.slice(index).map(row=>row.id));
+					break;
+				}
+				try {
+					const response=await this.#graphql(resolve.resolved?RESOLVE:UNRESOLVE,{input:{threadId:resolve.threadId}});
+					if((resolve.resolved?response.resolveReviewThread:response.unresolveReviewThread)?.thread?.isResolved!==resolve.resolved)throw new Error("Resolution not confirmed");
+				} catch { failedResolves.push(resolve.id); }
+			}
 			record.draft={...emptyDraft(record.draft.account,record.draft.version,record.draft.revision+1),items:record.draft.items.filter(item=>failedResolves.includes(item.id))};record.plan=null;await finish("posted",failedResolves.length?"Review posted. Some thread resolutions were not confirmed.":"Review posted to GitHub.",{url:posted.url,failedResolves});
 			try{await this.options.reader.remember({type:"pull-review.remember",id:"submitted-review",projectId:input.projectId,source:input.source,account:input.account,version:input.version});await this.options.reader.get(input.projectId,input.source.ref,"refresh");}catch{/* Receipt is authoritative; a failed refresh cannot repost. */}
 		}catch{if(record.pendingReviewId&&!record.publishAttempted){try{const deleted=await this.#graphql(DELETE,{input:{pullRequestReviewId:record.pendingReviewId}});if(!deleted.deletePullRequestReview)throw Error("Delete not confirmed");await finish("not-posted","Preparation failed. Pending review removed; draft kept.");return;}catch{/* Do not retry or delete a possibly submitted review. */}}await finish("uncertain","GitHub did not confirm the operation. Check the receipt on GitHub before retrying; the draft is kept.");}}
-	async #recover(path:string,record:RecordFile,snapshot:PullReviewSnapshot){if(!record.submission)return;let state:PullReviewSubmission["state"]="uncertain",message="The backend restarted during publishing. Check GitHub before retrying.",url:string|undefined;try{if(record.pendingReviewId){const data=await this.#graphql(RECOVER,{id:record.pendingReviewId});const node=data.node;if(data.viewer?.login===snapshot.account&&node?.id===record.pendingReviewId&&node.commit?.oid===record.submission.preview.version.head&&node.pullRequest?.id===record.plan?.pullId&&["APPROVED","CHANGES_REQUESTED","COMMENTED","DISMISSED"].includes(node.state)){state="posted";url=node.url;message="GitHub confirms the review was posted. Thread resolutions may need checking.";const resolutionIds=new Set(record.plan?.resolves.map(row=>row.id)??[]);record.draft={...emptyDraft(record.draft.account,record.draft.version,record.draft.revision+1),items:record.draft.items.filter(item=>resolutionIds.has(item.id))};record.plan=null;}}}catch{/* Preserve uncertainty. */}record.submission={...record.submission,state,message,...(url?{url}:{})};await this.#write(path,record);}
+	async #recover(path:string,record:RecordFile,snapshot:PullReviewSnapshot){
+		const {submission,plan}=record;
+		if(!submission||!plan)return;
+		let state:PullReviewSubmission["state"]="uncertain",message="Check GitHub before retrying. The draft is kept.",url:string|undefined;
+		try {
+			if(record.pendingReviewId){
+				const data=await this.#graphql(RECOVER,{id:record.pendingReviewId});
+				const node=data.node;
+				if(data.viewer?.login===snapshot.account&&node?.id===record.pendingReviewId&&node.commit?.oid===submission.preview.version.head&&node.pullRequest?.id===plan.pullId&&["APPROVED","CHANGES_REQUESTED","COMMENTED","DISMISSED"].includes(node.state)){
+					state="posted";url=node.url;message="GitHub confirms the review was posted. Thread resolutions may need checking.";
+					const resolutionIds=new Set(plan.resolves.map(row=>row.id));
+					record.draft={...emptyDraft(record.draft.account,record.draft.version,record.draft.revision+1),items:record.draft.items.filter(item=>resolutionIds.has(item.id))};
+					record.plan=null;
+				}
+			} else if(!record.publishAttempted) {
+				// ADD alone cannot publish. Do not adopt or delete a review by account/head:
+				// a different client could have started it after the preflight.
+				const [owner,name]=snapshot.repo.split("/");
+				const data=await this.#graphql(PENDING,{owner,name,number:snapshot.number});
+				const pull=data.repository?.pullRequest;
+				const reviews=pull?.reviews;
+				if(data.viewer?.login===submission.preview.account&&pull?.id===plan.pullId&&reviews?.pageInfo?.hasNextPage===false&&Array.isArray(reviews.nodes)){
+					const pending=reviews.nodes.some((review:{author?:{login:string};commit?:{oid:string}})=>
+						!review.author?.login||review.author.login===submission.preview.account&&(!review.commit?.oid||review.commit.oid===submission.preview.version.head));
+					if(pending)message="Check the pending review on GitHub. Finish or discard it there, then reopen this draft.";
+					else {
+						state="not-posted";message="Kemiri did not publish this review. Draft kept. Check GitHub before submitting again.";
+						record.plan=null;
+					}
+				}
+			}
+		} catch { /* A failed read is not evidence that the pending review disappeared. */ }
+		record.submission={...submission,state,message,...(url?{url}:{})};
+		await this.#write(path,record);
+	}
 	async stop(){this.#stopped=true;for(const cancel of this.#holds.values())cancel();this.#holds.clear();await Promise.allSettled(this.#jobs);}
 }

@@ -1,4 +1,4 @@
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import { writeFileAtomic } from "./fs-json.ts";
 import { join } from "node:path";
 import { normalizeGithubRepo } from "@kemiri/protocol";
@@ -44,8 +44,8 @@ export class PullReviewRepository {
 		return this.#usingAlternates ? this.#config : [...this.#config, "-c", `remote.${REMOTE}.promisor=true`, "-c", `remote.${REMOTE}.partialclonefilter=blob:none`];
 	}
 
-	async #git(args: string[], timeoutMs?: number) {
-		return (await runVcsCommand("git", [`--git-dir=${this.dir}`, ...this.#gitConfig(), ...args], this.dir, undefined, false, { isolatedGitConfig: true, timeoutMs })).stdout.toString("utf8").trimEnd();
+	async #git(args: string[], timeoutMs?: number, dir = this.dir) {
+		return (await runVcsCommand("git", [`--git-dir=${dir}`, ...this.#gitConfig(), ...args], dir, undefined, false, { isolatedGitConfig: true, timeoutMs })).stdout.toString("utf8").trimEnd();
 	}
 
 	async #hasFile(path: string) {
@@ -72,13 +72,13 @@ export class PullReviewRepository {
 		finally { await writeFileAtomic(this.#checkedAlternates, "", 0o600); }
 	}
 
-	async #fetch(refspecs: string[], refetch = false) {
+	async #fetch(refspecs: string[], dir = this.dir) {
 		if (!refspecs.length) return;
 		const remaining = this.#fetchDeadline - Date.now();
 		if (remaining <= 0) throw new PullReviewFetchError("timeout");
 		try {
-			await this.#git(["fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-gc", ...(!this.#usingAlternates ? ["--filter=blob:none"] : []),
-				...(refetch ? ["--refetch"] : []), "--", REMOTE, ...refspecs], remaining);
+			await this.#git([...(dir === this.dir ? [] : ["-c", "fetch.unpackLimit=1"]), "fetch", "--no-tags", "--no-recurse-submodules", "--no-auto-gc", ...(!this.#usingAlternates ? ["--filter=blob:none"] : []),
+				"--", REMOTE, ...refspecs], remaining, dir);
 		} catch (error) {
 			if (error instanceof VcsCommandError) throw new PullReviewFetchError(error.reason, error.exitCode);
 			throw error;
@@ -105,7 +105,22 @@ export class PullReviewRepository {
 			if (!HASH.test(hash!) || !ref?.startsWith("refs/kemiri/pulls/")) throw new Error("Invalid private review pin");
 			return `+${hash}:${ref}`;
 		});
-		await this.#fetch(refspecs, true);
+		if (refspecs.length) {
+			// Git 2.34 lacks --refetch. Negotiating from the damaged store can omit
+			// missing ancestors of locally present commits. Fetch into an empty bare
+			// store instead, then install its promisor packs without changing any pins.
+			const repair = await mkdtemp(join(this.dir, "repair-"));
+			try {
+				await runVcsCommand("git", ["init", "--bare", "--template=", repair], repair, undefined, false, { isolatedGitConfig: true });
+				await this.#fetch(refspecs, repair);
+				const packs = join(repair, "objects", "pack");
+				// Publish the index last so an interrupted copy never exposes half a pack.
+				const files = await readdir(packs);
+				for (const name of files.sort((a,b) => Number(a.endsWith(".idx")) - Number(b.endsWith(".idx")))) {
+					await rename(join(packs, name), join(this.dir, "objects", "pack", name));
+				}
+			} finally { await rm(repair, { recursive: true, force: true }); }
+		}
 		await rm(this.#disabledAlternates, { force: true });
 	}
 

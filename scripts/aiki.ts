@@ -330,7 +330,7 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 		case "version": console.log(`Kemiri ${installation.version}\nBun ${Bun.version} (pinned ${BUN_VERSION})`); break;
 		case "doctor": {
 			console.log(`Kemiri ${installation.version}; Bun ${Bun.version}; ${process.platform}/${process.arch}\nData: ${installation.data}\nConfig: ${installation.config}\nLocal URL: ${url} (loopback only; use kemiri pair for device sign-in)`);
-			for (const [tool, hint] of [["git", "repository operations"], ["jj", "isolated workers"], ["tailscale", "future phone access"], ["zellij", "persistent app terminals"], ["ffprobe", "optional video metadata"]]) {
+			for (const [tool, hint] of [["git", "repository operations"], ["gh", "optional GitHub pull requests"], ["jj", "isolated workers"], ["tailscale", "future phone access"], ["zellij", "persistent app terminals"], ["ffprobe", "optional video metadata"]]) {
 				console.log(`${tool}: ${Bun.which(tool!) || `missing — needed for ${hint}`}`);
 				if (Bun.which(tool!)) try { await run([tool!, tool === "tailscale" ? "version" : tool === "ffprobe" ? "-version" : "--version"]); }
 				catch { console.log(`${tool}: version check failed; setup can continue.`); }
