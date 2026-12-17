@@ -29,9 +29,12 @@ export function parseCodeLines(value: string): Pick<CodeReference, 'line' | 'end
 	if (endLine !== undefined && endLine < line) return;
 	return { line, ...(endLine === undefined ? {} : { endLine }) };
 }
-/** The last colon separates lines from the path, allowing colons inside relative filenames. */
+/**
+ * The last colon followed by digits separates lines from the path, allowing colons inside relative filenames. A
+ * trailing `:column` after the lines (`src/a.ts:10:5`, the compiler and stack trace form) is accepted and dropped.
+ */
 export function parseCodeReference(value: string): CodeReference | undefined {
-	const match = /^(.+):([\d-]+)(?:@([a-f\d]+))?$/iu.exec(value);
+	const match = /^(.+?):([\d-]+)(?::[1-9]\d{0,8})?(?:@([a-f\d]+))?$/iu.exec(value);
 	if (!match || !validFilePath(match[1]!) || /[\r\n]/.test(match[1]!)) return;
 	const lines = parseCodeLines(match[2]!);
 	const commit = match[3] === undefined ? undefined : codeCommit(match[3]);
@@ -41,12 +44,26 @@ export function parseCodeReference(value: string): CodeReference | undefined {
 export function formatCodeReference(reference: CodeReference): string {
 	return `${reference.path}:${reference.line}${reference.endLine === undefined ? '' : `-${reference.endLine}`}${reference.commit ? `@${reference.commit}` : ''}`;
 }
+const SOURCE_EXTENSIONS = new Set(`ts tsx mts cts js jsx mjs cjs svelte vue astro css scss sass less html htm xml svg json jsonc json5 yaml yml toml ini cfg conf env lock md mdx txt rst adoc tex csv tsv sql graphql gql proto
+	py pyi ipynb rb php pl pm lua r jl ex exs erl hs ml mli clj cljs scala sc java kt kts groovy gradle swift m mm c h cc cpp cxx hpp hh hxx cs fs vb go rs zig nim dart d
+	sh bash zsh fish ps1 bat cmd mk cmake nix tf hcl dockerfile gitignore gitattributes editorconfig diff patch log`.split(/\s+/));
+/** A path is a clear code reference when it names a directory entry (has a slash) or carries a known source or text extension. Hosts, IPv4 addresses and versions are not. */
+export function clearCodePath(path: string): boolean {
+	if (path.includes('/')) return true;
+	const dot = path.lastIndexOf('.');
+	return dot >= 0 && SOURCE_EXTENSIONS.has(path.slice(dot + 1).toLowerCase());
+}
+/** Inline code is a reference only when it is a clear one: `127.0.0.1:5173` and `example.com:443` are addresses. */
+export function parseInlineCodeReference(value: string): CodeReference | undefined {
+	const reference = parseCodeReference(value);
+	return reference && clearCodePath(reference.path) ? reference : undefined;
+}
 /** Prose recognition is deliberately narrower than explicit links (no spaces, ordinary filename characters, slash or dot). */
 export function fileReferences(text: string) {
-	const pattern = /(?:^|[\s(`\["'])((?:[\p{L}\p{N}._@:-]+\/)*[\p{L}\p{N}._@:-]+:[\d-]+(?:@[a-f\d]+)?)(?=$|[\s)`\]"',;.!?])/giu;
+	const pattern = /(?:^|[\s(`\["'])((?:[\p{L}\p{N}._@:-]+\/)*[\p{L}\p{N}._@:-]+:[\d-]+(?::\d+)?(?:@[a-f\d]+)?)(?=$|[\s)`\]"',;.!?])/giu;
 	return [...text.matchAll(pattern)].flatMap(match => {
 		const label = match[1]!, reference = parseCodeReference(label);
-		if (!reference || !/[/.]/.test(reference.path)) return [];
+		if (!reference || !clearCodePath(reference.path)) return [];
 		return [{ ...reference, label, offset: match.index + match[0].length - label.length }];
 	});
 }

@@ -269,6 +269,20 @@ export function emptyWorkersState(): WorkersState {
 	return WorkersDoc.definition.initial() as WorkersState;
 }
 
+/**
+ * A worker saved by an earlier release can name an Antigravity `-high` alias, which the catalog no longer offers: its next
+ * turn would fail. Move its record and its conversation to the base model with High thinking, keeping a level the worker
+ * already had. Returns whether anything changed.
+ */
+export async function migrateLegacyWorkerModel(tx: Tx, worker: WorkerRecord): Promise<boolean> {
+	const { model, thinkingLevel } = splitModelThinking(worker.model);
+	if (model.modelId === worker.model.modelId) return false;
+	worker.model = model;
+	worker.thinkingLevel = worker.thinkingLevel ?? thinkingLevel ?? null;
+	await configure(tx, worker.conversationId as ConversationId, { model });
+	return true;
+}
+
 /** Cap wire `WorkerSummary.lastReport` (clamped to 4 lines in web/Android previews); full reports stay in the transcript. */
 export const MAX_WORKER_SUMMARY_REPORT_CHARS = 1_000;
 
@@ -1852,6 +1866,17 @@ export class WorkerService {
 		for (const publish of this.#workerListListeners) publish();
 	}
 
+	/** Move every saved worker off a removed Antigravity `-high` alias before any queued work resumes. Call after the threads are registered. */
+	async migrateLegacyWorkerModels(): Promise<void> {
+		for (const place of this.#coordinators.places()) {
+			const stale = Object.values((await this.state(BACKGROUND_CONTEXT, place.conversationId)).workers).some(worker => splitModelThinking(worker.model).model.modelId !== worker.model.modelId);
+			if (!stale) continue;
+			await this.harness.commit(async (tx) => {
+				for (const worker of Object.values((await tx.doc(WorkersDoc, place.conversationId as ConversationId)).workers)) await migrateLegacyWorkerModel(tx, worker);
+			}, BACKGROUND_CONTEXT);
+		}
+	}
+
 	/** Fold a legacy pick into the list before the Harness resumes any queued work. */
 	async migrateDefaults(): Promise<void> {
 		const promote = this.#options.promoteWorkerModel;
@@ -2786,6 +2811,7 @@ function createWorkerExtension(service: WorkerService, models: Models): Extensio
 				const worker = doc.workers[args.id];
     if (!worker || worker.conversationId !== record.conversationId || worker.status === "done") throw new ServerError("bad_request", "The worker is no longer available.");
     if (worker.workspacePath && service.workspaceOperationPending(worker.workspacePath)) throw new ServerError("bad_request", "The worker workspace is busy. Try again after cleanup finishes.");
+				await migrateLegacyWorkerModel(tx, worker);
 				if (args.message === undefined && (args.taskId === undefined || worker.status !== "running")) {
 					throw new ServerError("bad_request", "Omit message only to link a running worker with taskId.");
 				}

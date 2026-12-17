@@ -3386,7 +3386,9 @@ agent at a prompt boundary, not mid-turn.
 **Models and accounting:** bootstrap model IDs have no effort suffix. A successfully opened signed-in ACP session
 replaces the bootstrap catalog with its offered models, rather than merging it. Cached account choices are discarded
 when sign-in changes. The signed-out fallback remains available before discovery. Old stored project worker defaults
-ending in `-high` are read as the plain model with High effort. Select the ACP model option (or the advertised older
+ending in `-high` are read as the plain model with High effort. Saved workers on a `-high` alias (their record and
+conversation model) are moved to the plain model with High effort when a project opens and again on `worker_send`.
+Select the ACP model option (or the advertised older
 model setter) first, then its separate `thought_level` config option. Kemiri Low, Medium, High, Extra high and Max map
 to Google's Low, Medium, High, Extra and Max; an absent level leaves the agent's default. The selected model's
 reported choices replace the provisional picker levels. An unoffered model or effort fails rather than silently
@@ -4758,7 +4760,10 @@ Code links use the shared `packages/protocol/src/code-links.ts` parser: `path:li
 999,999,999. A commit is a 4–64 character hexadecimal Git ID or unique prefix; the server resolves it in
 this project's repository and the app replaces it with the full pinned ID. The last colon separates lines
 from the filename. Windows paths, absolute paths, traversal, VCS metadata and backslashes are refused;
-ordinary prose recognition still requires a slash or dot and does not span whitespace. Explicit links can
+ordinary prose recognition does not span whitespace and requires a clear code path: a directory separator, or a
+known source or text extension (`ts`, `md`, `json`, `sh`, …). Hosts and ports (`127.0.0.1:5173`,
+`example.com:443`), versions (`v0.1.0-pilot.8:3`) and times are not references, in prose or inline code. A
+trailing `:column` after the lines (`src/a.ts:10:5`) is accepted and dropped. Explicit links can
 address filenames with spaces. The project file reader remains the authority on access and sensitive names.
 
 The project-relative URL contract is `?file=<path>&line=<start>[-<end>]&root=<root>` (optional `at=<commit>`
@@ -4797,8 +4802,10 @@ coordinator's checkout (General uses the project folder); pinned citations resol
 project repository. No suffix repair counts as a valid citation. The file must be readable text within the
 normal preview limit and the inclusive range must fit its actual line count. Duplicate reads are cached per
 filing, with at most 100 distinct links, 512 KiB of submitted text, four concurrent reads and a five-second
-validation budget. Refusals list all failed or unchecked links with the source and advice to re-read and pin the
-right source. Only newly submitted text is checked; historic reports remain readable. Chat is never refused;
+validation budget. Only firm citations can refuse a filing: explicit code hrefs, inline code and prose references
+whose path has a directory. A bare filename in prose (`index.ts:3`) may be a stack frame or a file elsewhere, so
+it is never refused. Links the five-second budget did not reach are unchecked, not wrong, and do not refuse the
+filing. Refusals list every failed link with the source and advice to re-read and pin the right source. Only newly submitted text is checked; historic reports remain readable. Chat is never refused;
 if automatic answer filing would include broken links, the reply stays in chat rather than becoming a saved
 answer. Both coordinator and worker prompts require project-root paths, commit pins for other sources, and
 line numbers read in the same turn rather than from saved copies.
@@ -5389,7 +5396,9 @@ Protocol on `BoardQuestion`:
   the user writer; replies identify the coordinator thread. A revision stores the earlier
   wording/options on its reply; reopening retains the original answer there too.
 - `noReplyYet?: boolean`: returned to the owner without a reply. `reopened?: boolean`:
-  the one permitted reopening has been used. `mcpApproval?: boolean`: no Ask back/reopen.
+  the one permitted reopening has been used. `mcpApproval?: boolean`: no Ask back/reopen, and only the owner
+  can answer it (one of its listed options, including “Always allow this tool”); an agent's `resolve_question`
+  can only withdraw it.
   Legacy MCP cards are recognized by their fixed approval envelope during normalization.
 
 `board.question.clarify { projectId, questionId, expectedRevision, text }` returns
@@ -10757,10 +10766,13 @@ answer immediately with stored state and stream updates as recovery lands:
 
 - **Restart cap and bounded replay timeout**: Replayed `pi.generation` and `pi.tool` task groups from a killed
   turn (excluding generations intentionally parked on the provider admission handshake) are capped at
-  `restartCap` restarts (default `3`) and bounded by `timeoutMs` (default `30_000` ms). Groups already at or
+  `restartCap` restarts (default `3`) and bounded by a quiet limit `timeoutMs` (default `300_000` ms, or
+  `KEMIRI_STARTUP_REPLAY_TIMEOUT_MS`). Groups already at or
   past the cap are marked `abortRequested` before `harness.resume()` (raising pi-durable's `restartLimit`
   above any pre-existing count so abort handlers run cleanly instead of faulting). Groups below the cap run
-  under the wall-clock limit and are aborted cleanly if they do not finish in time. Once an aborted turn
+  under the quiet limit: any stored progress by the group's tasks, or a new entry in its conversation, starts
+  the limit again, so a slow replayed answer is not cut off at a fixed wall-clock time. A group that stores
+  nothing for the whole limit is aborted cleanly. Once an aborted turn
   settles, recovery appends a display-only `kemiri.recovery-note` transcript entry (`"This step was
   interrupted by a restart and was stopped"`), sets `pi.live.runFailure.detail`, clears stale `work.json`
   state if idle, and kicks any queued `pi.inbox` inputs with a `continue` submission.

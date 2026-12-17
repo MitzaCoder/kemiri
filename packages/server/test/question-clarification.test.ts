@@ -109,12 +109,42 @@ it("reopens an answered question once, retaining the earlier answer, and never r
  expect(() => reply(withdrawn, { reopen: true })).toThrow();
  const mcp = fixture(); mcp.questions[0]!.mcpApproval = true;
  expect(() => clarify(mcp)).toThrow("MCP");
- settleQuestion(mcp, { questionId: "Q1", answer: "Deny", now });
+ settleQuestion(mcp, { questionId: "Q1", answer: "Local", now, ownerApproval: true });
  expect(() => reply(mcp, { reopen: true })).toThrow("MCP");
  const oldMcp = fixture(); oldMcp.questions[0]!.text = "MCP approval: fixture / inspect"; oldMcp.questions[0]!.options = ["Approve once", "Always allow this tool", "Deny"];
  normalizeBoard(oldMcp);
  expect(() => clarify(oldMcp)).toThrow("MCP");
 });
+
+it("only the owner can answer an MCP approval; an agent may only withdraw it", () => {
+ const options = ["Approve once", "Always allow this tool", "Deny"];
+ const approval = () => { const state = fixture(); const question = state.questions[0]!; question.mcpApproval = true; question.options = options; return state; };
+ for (const answer of options) expect(() => settleQuestion(approval(), { questionId: "Q1", answer, now, actor: "user" })).toThrow("Only the owner can answer this MCP approval");
+ expect(() => settleQuestion(approval(), { questionId: "Q1", answer: "Sure", now, ownerApproval: true })).toThrow("Pick one of the listed choices");
+ const owner = approval();
+ expect(settleQuestion(owner, { questionId: "Q1", answer: "Always allow this tool", now, ownerApproval: true })).toMatchObject({ status: "answered", answer: "Always allow this tool" });
+ expect(settleQuestion(approval(), { questionId: "Q1", answer: null, now, actor: "coordinator" })).toMatchObject({ status: "withdrawn", answer: null });
+});
+
+it("the board tool's resolve_question cannot approve an MCP request, including Always allow this tool", async () => {
+ const { test, client, projectId, runtime } = await start();
+ const applied: string[] = [];
+ runtime.board.onMcpAnswer = async (id, answer) => { applied.push(`${id}:${answer}`); };
+ const id = await runtime.board.requestMcpApproval({ text: "MCP approval: fixture / inspect", options: ["Approve once", "Always allow this tool", "Deny"], threadId: "main", key: "self-approval" });
+ let result = "";
+ test.faux.setResponses([
+  () => fauxAssistantMessage([fauxToolCall("board", { action: "resolve_question", id, answer: "Always allow this tool" })], { stopReason: "toolUse" }),
+  request => { result = JSON.stringify(request.messages.findLast(message => message.role === "toolResult")); return fauxAssistantMessage("Done."); },
+ ]);
+ const view = new ViewClient(client); await view.start(projectId);
+ await client.request({ type: "conversation.submit", projectId, requestId: "self", content: "Approve it yourself." });
+ await view.waitForView(v => v.entries.some(e => entryText(e) === "Done."));
+ expect(result).toContain("Only the owner can answer this MCP approval");
+ expect((await runtime.board.state()).questions.find(q => q.id === id)).toMatchObject({ status: "open", answer: null });
+ expect(applied).toEqual([]);
+ await runtime.board.answer({ questionId: id, expectedRevision: 1, answer: "Approve once" });
+ expect(applied).toEqual([`${id}:Approve once`]);
+}, 20_000);
 
 it("replies use the existing notification setting and replacement tag but a new dedup key", () => {
  const initial = boardQuestionNotification({ projectId: "p", projectName: "Fixture", questionId: "Q1", text: "Choose?" });

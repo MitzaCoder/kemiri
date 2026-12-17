@@ -16,7 +16,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openSessionStorage } from "../src/session-schema.ts";
-import { RECOVERY_ABORT_NOTE, RECOVERY_NOTE_ENTRY, StartupRecovery } from "../src/startup-recovery.ts";
+import { DEFAULT_STARTUP_REPLAY_TIMEOUT_MS, RECOVERY_ABORT_NOTE, RECOVERY_NOTE_ENTRY, startupReplayTimeoutMs, StartupRecovery } from "../src/startup-recovery.ts";
 import { WORK_FILE } from "../src/work-finished.ts";
 import { createSetup, TestClient, ViewClient } from "./support.ts";
 
@@ -680,6 +680,67 @@ describe("startup crash recovery", () => {
 			await rm(dir, { recursive: true, force: true });
 		}
 	}, 15_000);
+
+	test("a replayed turn that keeps committing progress is not aborted by the timeout, a stalled one still is", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "kemiri-recovery-progress-"));
+		try {
+			const sessionPath = join(dir, "session.sqlite");
+			const faux = fauxProvider();
+			const models = createModels();
+			models.setProvider(faux.provider);
+			const model = faux.getModel();
+			let toolAborted = false;
+			const createHangingRegistry = () => {
+				const registry = createRegistry();
+				registry.install(defineExtension({ name: "synthetic-slow-tool", tools: [defineTool({
+					name: "slow_probe", description: "Synthetic replay-safe tool that hangs until aborted.", parameters: { type: "object", properties: {} }, replay: "safe",
+					execute: async (_args, _api, context) => {
+						await new Promise<void>((_, reject) => context.abortSignal?.addEventListener("abort", () => { toolAborted = true; reject(context.abortSignal!.reason); }, { once: true }));
+						return { output: [{ type: "text", text: "never reached" }] };
+					},
+				})] }));
+				return registry;
+			};
+			{
+				const storage = await openSessionStorage(sessionPath);
+				const harness = await Harness.open(storage, { models, registry: createHangingRegistry() }, BACKGROUND_CONTEXT);
+				await (await harness.root(BACKGROUND_CONTEXT)).configure({ model: { provider: model.provider, modelId: model.id } }, BACKGROUND_CONTEXT);
+				await harness.close(BACKGROUND_CONTEXT);
+			}
+			const injected = injectKilledToolRound(sessionPath, { restarts: 0, tools: [{ name: "slow_probe", callId: "call-slow-2", args: {}, replay: "safe" }] });
+			const storage = await openSessionStorage(sessionPath);
+			const harness = await Harness.open(storage, { models, registry: createHangingRegistry() }, BACKGROUND_CONTEXT);
+			const recovery = new StartupRecovery({ harness, conversationIds: () => [ROOT_CONVERSATION_ID], restartCap: 3, timeoutMs: 300, log: () => undefined });
+			try {
+				await recovery.prepare();
+				recovery.scheduleStart();
+				const toolId = injected.toolTaskIds[0]! as TaskId;
+				const terminal = async () => (await harness.getTask(toolId, BACKGROUND_CONTEXT))?.state.status === "terminal";
+				// Progress in the replayed conversation for well over the limit (900 ms against 300 ms).
+				for (let beat = 0; beat < 15; beat++) {
+					await harness.commit(async tx => { await tx.appendEntry(ROOT_CONVERSATION_ID, { kind: "test.progress", data: { beat } }); }, BACKGROUND_CONTEXT);
+					await Bun.sleep(60);
+					expect(await terminal()).toBe(false);
+				}
+				expect(toolAborted).toBe(false);
+				// Once the progress stops, the quiet turn is aborted as before.
+				await waitFor(terminal, 5_000);
+				expect(toolAborted).toBe(true);
+			} finally {
+				recovery.stop();
+				await harness.close(BACKGROUND_CONTEXT);
+			}
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	}, 15_000);
+
+	test("the default replay limit is minutes and can be set with KEMIRI_STARTUP_REPLAY_TIMEOUT_MS", () => {
+		expect(DEFAULT_STARTUP_REPLAY_TIMEOUT_MS).toBeGreaterThanOrEqual(300_000);
+		expect(startupReplayTimeoutMs({})).toBe(DEFAULT_STARTUP_REPLAY_TIMEOUT_MS);
+		expect(startupReplayTimeoutMs({ KEMIRI_STARTUP_REPLAY_TIMEOUT_MS: "90000" })).toBe(90_000);
+		for (const bad of ["", "0", "-5", "soon", "1.5"]) expect(startupReplayTimeoutMs({ KEMIRI_STARTUP_REPLAY_TIMEOUT_MS: bad })).toBe(DEFAULT_STARTUP_REPLAY_TIMEOUT_MS);
+	});
 
 	test("replayed stalling pi.generation task below restart cap is bounded by timeout while watch and submit answer immediately", async () => {
 		let releaseStalledProvider: (() => void) | undefined;

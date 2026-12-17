@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { AgentDoc, configure } from "@earendil-works/pi-durable";
 import { openBoard, saveTask } from "../src/board.ts";
+import { WorkersDoc } from "../src/workers.ts";
 import { createModels, type Message, type TranscriptContext } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { AntigravityInstaller } from "../src/antigravity-install.ts";
@@ -689,6 +691,48 @@ test("a loose Antigravity name starts the canonical model with the requested Hig
 		const events = await fixtureEvents(s.setup.dataDir);
 		expect(events).toContainEqual({ event: "model", model: "gemini-4-neon" });
 		expect(events).toContainEqual({ event: "thinking", level: "high" });
+	} finally { await s.cleanup(); }
+}, 30_000);
+
+test("an idle worker saved on a removed -high model ID is moved to the base model with High thinking before its next turn", async () => {
+	const s = await workerSetup("Read the fixture.", { model: { provider: "antigravity", modelId: "gemini-4-neon" } });
+	try {
+		await s.submit();
+		await s.view.waitForView(v => v.entries.some(entry => entryText(entry).includes("[worker official reported]")));
+		const { runtime } = await s.setup.server.manager.open(s.projectId);
+		// What the previous release stored for this worker: the -high alias in both the worker list and its conversation.
+		await runtime.harness.commit(async tx => {
+			const doc = await tx.doc(WorkersDoc, runtime.conversation.id);
+			const worker = doc.workers.official!;
+			worker.model = { provider: "antigravity", modelId: "gemini-4-neon-high" };
+			worker.thinkingLevel = null;
+			await configure(tx, worker.conversationId as never, { model: worker.model });
+		}, BACKGROUND_CONTEXT);
+		await Bun.write(eventFile(s.setup.dataDir), "");
+		await s.submit("Follow up: Report again.");
+		await s.view.waitForView(v => v.entries.filter(entry => entryText(entry).includes("[worker official reported]")).length >= 2);
+		const workers = await s.client.request({ type: "workers.list", projectId: s.projectId });
+		if (workers.type !== "workers.list") throw new Error(JSON.stringify(workers));
+		expect(workers.workers[0]).toMatchObject({ model: { provider: "antigravity", modelId: "gemini-4-neon" }, thinkingLevel: "high" });
+		expect((await runtime.harness.snapshot(AgentDoc, workers.workers[0]!.conversationId as never, BACKGROUND_CONTEXT))?.model).toMatchObject({ provider: "antigravity", modelId: "gemini-4-neon" });
+	} finally { await s.cleanup(); }
+}, 30_000);
+
+test("startup moves idle workers on a removed -high model ID to the base model", async () => {
+	const s = await workerSetup("Read the fixture.", { model: { provider: "antigravity", modelId: "gemini-4-neon" } });
+	try {
+		await s.submit();
+		await s.view.waitForView(v => v.entries.some(entry => entryText(entry).includes("[worker official reported]")));
+		const { runtime } = await s.setup.server.manager.open(s.projectId);
+		await runtime.harness.commit(async tx => {
+			const worker = (await tx.doc(WorkersDoc, runtime.conversation.id)).workers.official!;
+			worker.model = { provider: "antigravity", modelId: "gemini-4-neon-high" };
+			await configure(tx, worker.conversationId as never, { model: worker.model });
+		}, BACKGROUND_CONTEXT);
+		await runtime.workers.migrateLegacyWorkerModels();
+		const worker = (await runtime.workers.state()).workers.official!;
+		expect(worker).toMatchObject({ model: { provider: "antigravity", modelId: "gemini-4-neon" }, thinkingLevel: "high" });
+		expect((await runtime.harness.snapshot(AgentDoc, worker.conversationId as never, BACKGROUND_CONTEXT))?.model).toMatchObject({ modelId: "gemini-4-neon" });
 	} finally { await s.cleanup(); }
 }, 30_000);
 

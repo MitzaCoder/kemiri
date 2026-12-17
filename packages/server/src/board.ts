@@ -2008,6 +2008,11 @@ export function settleQuestion(
 		if (!input.ownerApproval) throw new ServerError("bad_request", "Only the owner can answer this Antigravity request.");
 		if (acp.answersOnly && !question.options.includes(input.answer)) throw new ServerError("bad_request", "Pick one of the listed choices.");
 	}
+	// A tool grant is the owner's to give, including the permanent "Always allow this tool". An agent may only withdraw it.
+	if (question.mcpApproval && !acp && input.answer !== null) {
+		if (!input.ownerApproval) throw new ServerError("bad_request", "Only the owner can answer this MCP approval. Withdraw it instead.");
+		if (!question.options.includes(input.answer)) throw new ServerError("bad_request", "Pick one of the listed choices.");
+	}
 	if (question.usageDrainIncident) {
 		if (!input.ownerApproval) throw new ServerError("bad_request", "Only the owner can act on this drain question.");
 		if (input.answer !== null && !DRAIN_CHOICES.some(choice => choice.label === input.answer)) {

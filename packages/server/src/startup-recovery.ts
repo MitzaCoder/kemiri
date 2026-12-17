@@ -11,8 +11,10 @@
  * This module inspects live tasks once before `harness.resume()`:
  *   1. Tasks from a killed turn at or past `restartCap` are marked `abortRequested` immediately (fast SQLite commit,
  *      no tool execution) and aborted cleanly once resumed, leaving a plain transcript note.
- *   2. Tasks from a killed turn below `restartCap` run under a bounded `timeoutMs`; if they have not finished when the
- *      limit passes, they and their owning generation are aborted cleanly with the same plain note.
+ *   2. Tasks from a killed turn below `restartCap` run under a bounded `timeoutMs` of quiet: any stored progress by the
+ *      turn's tasks or in its conversation starts the limit again, so a slow replayed answer is left to finish. When
+ *      the turn has been quiet for the whole limit, it and its owning generation are aborted cleanly with the same
+ *      plain note.
  *   3. Any `placed` submission whose turn is already gone (and any stale `pi.live.run` pointing at a non-live task) is
  *      cleared before watches attach.
  *   4. Actual resumption (`harness.resume()`) is deferred to the next turn of the event loop so `conversation.watch`
@@ -24,6 +26,7 @@ import {
 	InboxDoc,
 	LiveDoc,
 	ROOT_CONVERSATION_ID,
+	type CommitChange,
 	type CommitObservation,
 	type ConversationId,
 	type Harness,
@@ -41,8 +44,16 @@ export const RECOVERY_NOTE_ENTRY = "kemiri.recovery-note";
 export const RECOVERY_ABORT_NOTE = "This step was interrupted by a restart and was stopped";
 /** Default restart count at which a killed turn is aborted cleanly instead of replayed again. */
 export const DEFAULT_STARTUP_REPLAY_RESTART_CAP = 3;
-/** Default wall-clock time limit for a replayed killed turn before startup recovery aborts it. */
-export const DEFAULT_STARTUP_REPLAY_TIMEOUT_MS = 30_000;
+/**
+ * Default time a replayed killed turn may stay quiet (no stored progress) before startup recovery aborts it. A model
+ * can think or write for minutes without committing anything, so this is minutes, not seconds.
+ */
+export const DEFAULT_STARTUP_REPLAY_TIMEOUT_MS = 300_000;
+/** The quiet limit, from `KEMIRI_STARTUP_REPLAY_TIMEOUT_MS` (a whole number of milliseconds above zero) or the default. */
+export function startupReplayTimeoutMs(env: Record<string, string | undefined> = process.env): number {
+	const value = env.KEMIRI_STARTUP_REPLAY_TIMEOUT_MS;
+	return value !== undefined && /^[1-9]\d{0,9}$/.test(value) ? Number(value) : DEFAULT_STARTUP_REPLAY_TIMEOUT_MS;
+}
 /** Grace period when waiting for a timed-out task's abort invocation to unwind. */
 const ABORT_JOIN_GRACE_MS = 5_000;
 
@@ -167,7 +178,7 @@ export class StartupRecovery {
 		this.#harness = options.harness;
 		this.#conversationIds = options.conversationIds;
 		this.#restartCap = Math.max(1, Math.floor(options.restartCap ?? DEFAULT_STARTUP_REPLAY_RESTART_CAP));
-		this.#timeoutMs = Math.max(1, Math.floor(options.timeoutMs ?? DEFAULT_STARTUP_REPLAY_TIMEOUT_MS));
+		this.#timeoutMs = Math.max(1, Math.floor(options.timeoutMs ?? startupReplayTimeoutMs()));
 		this.#onMainIdleAfterAbort = options.onMainIdleAfterAbort;
 		this.#log = options.log;
 	}
@@ -245,6 +256,7 @@ export class StartupRecovery {
 			advance: ({ changes }) => {
 				if (this.#stopped) return;
 				for (const change of changes) {
+					this.#noteProgress(change);
 					if (change.type !== "task") continue;
 					const record = change.value;
 					if (record.state.status === "terminal") {
@@ -320,6 +332,19 @@ export class StartupRecovery {
 			void this.#abortTimedOutGroup(group);
 		}, this.#timeoutMs);
 		group.timer.unref?.();
+	}
+
+	/** Stored work by a replayed turn's tasks, or a new entry in its conversation, restarts that turn's quiet limit. */
+	#noteProgress(change: CommitChange): void {
+		for (const group of this.#timedGroups) {
+			if (group.timer === undefined) continue;
+			const mine = change.type === "task" ? group.allTaskIds.includes(change.value.id) && change.value.state.status !== "terminal"
+				: change.type === "entry" && change.value.conversationId === group.conversationId;
+			if (!mine) continue;
+			clearTimeout(group.timer);
+			group.timer = undefined;
+			this.#armTimeout(group);
+		}
 	}
 
 	#onTaskRunning(taskId: TaskId): void {

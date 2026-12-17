@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { fileReferences, formatCodeReference, parseCodeHref, parseCodeReference } from './code-links.ts';
+import { fileReferences, formatCodeReference, parseCodeHref, parseCodeReference, parseInlineCodeReference } from './code-links.ts';
 
 test('code references use inclusive one-based lines and optional Git IDs', () => {
 	for (const text of ['src/oven.ts:8', 'src/oven.ts:8-12', 'src/oven.ts:8-12@deadbeef', 'src/oven:timer.ts:5-5', 'docs/recipe notes.md:2']) {
@@ -20,6 +20,20 @@ test('prose recognition preserves offsets, labels and punctuation', () => {
 	const references = fileReferences(text);
 	expect(references.map(ref => text.slice(ref.offset, ref.offset + ref.label.length))).toEqual(['src/oven:timer.ts:8-12@deadbeef', 'README.md:2']);
 	expect(references[0]).toMatchObject({ path: 'src/oven:timer.ts', line: 8, endLine: 12, commit: 'deadbeef' });
+});
+test('addresses, hosts and versions are not code references, and a trailing column is dropped', () => {
+	for (const text of ['127.0.0.1:5173', 'example.com:443', 'localhost:3000', 'v0.1.0-pilot.8:3', '1.4.4:2', '12:30', 'Tag v1.2.3:4 and host.test:8080.']) {
+		expect(fileReferences(text)).toEqual([]);
+		expect(parseInlineCodeReference(text)).toBeUndefined();
+	}
+	expect(parseCodeReference('src/foo.ts:10:5')).toEqual({ path: 'src/foo.ts', line: 10 });
+	expect(parseCodeReference('src/foo.ts:10-12:5@deadbeef')).toEqual({ path: 'src/foo.ts', line: 10, endLine: 12, commit: 'deadbeef' });
+	const text = 'at src/foo.ts:10:5, (README.md:2:1) and Makefile:3';
+	expect(fileReferences(text).map(ref => ({ label: ref.label, path: ref.path, line: ref.line }))).toEqual([
+		{ label: 'src/foo.ts:10:5', path: 'src/foo.ts', line: 10 }, { label: 'README.md:2:1', path: 'README.md', line: 2 },
+	]);
+	expect(parseInlineCodeReference('src/foo.ts:10:5')).toMatchObject({ path: 'src/foo.ts', line: 10 });
+	expect(parseInlineCodeReference('bin/kemiri:3')).toMatchObject({ path: 'bin/kemiri', line: 3 });
 });
 test('artifact links decode a relative path and never accept other schemes or project IDs', () => {
 	expect(parseCodeHref('kemiri:code/docs/recipe%20notes.md?at=deadbeef#L2-L5')).toEqual({ path: 'docs/recipe notes.md', line: 2, endLine: 5, commit: 'deadbeef' });

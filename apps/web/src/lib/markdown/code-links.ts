@@ -1,4 +1,4 @@
-import { fileReferences, parseCodeHref, parseCodeReference, formatCodeReference, type CodeReference } from '@kemiri/protocol';
+import { fileReferences, parseCodeHref, parseInlineCodeReference, formatCodeReference, type CodeReference } from '@kemiri/protocol';
 
 /** Adds project-local links to already-sanitized Markdown without touching existing anchors or code blocks. */
 export function renderCodeLinks(html: string, href: (reference: CodeReference) => string): string {
@@ -17,7 +17,7 @@ export function renderCodeLinks(html: string, href: (reference: CodeReference) =
 	for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node as Text);
 	for (const node of nodes) {
 		if (node.parentElement?.closest('a, button, pre, textarea, [role=img]')) continue;
-		const inlineCode = node.parentElement?.tagName === 'CODE' ? parseCodeReference(node.data) : undefined;
+		const inlineCode = node.parentElement?.tagName === 'CODE' ? parseInlineCodeReference(node.data) : undefined;
 		const references = inlineCode ? [{ ...inlineCode, label: node.data, offset: 0 }] : fileReferences(node.data);
 		if (!references.length) continue;
 		const replacement = document.createDocumentFragment();

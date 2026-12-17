@@ -25,6 +25,36 @@ test("agent filing finds rendered prose, inline code and explicit links, not fen
 	await expect(submittedCodeLinks([Array.from({ length: 101 }, (_, index) => `source-${index}.ts:1`).join(" ")])).rejects.toThrow("at most 100 distinct code links");
 });
 
+test("addresses, versions and stack positions in prose are not code links, and a column is not part of the line", async () => {
+	const text = "The dev server listens on 127.0.0.1:5173 and example.com:443, [::1]:8080 and localhost:3000. Tag v0.1.0-pilot.8:3 and `1.4.4:2` or `example.com:443` ran. Failed at src/foo.ts:10:5 and `src/bar.ts:7:3`, also tools/run.sh:4-6:2.";
+	expect(await submittedCodeLinks([text])).toEqual([
+		{ path: "src/foo.ts", line: 10 }, { path: "src/bar.ts", line: 7 }, { path: "tools/run.sh", line: 4, endLine: 6 },
+	]);
+});
+
+test("a bare filename in prose that points nowhere is not refused, but a path, inline code or explicit link still is", async () => {
+	const setup = await createSetup();
+	try {
+		await mkdir(join(setup.projectDir, "lib"), { recursive: true });
+		await writeFile(join(setup.projectDir, "lib/real.ts"), "one\ntwo");
+		const source = agentCodeLinkSource(setup.projectDir, "main");
+		await expect(validateAgentCodeLinks(source, ["Stack: index.ts:3:9 and other.js:12, plus lib/real.ts:2:1 and 127.0.0.1:5173."])).resolves.toBeUndefined();
+		await expect(validateAgentCodeLinks(source, ["See lib/gone.ts:2."])).rejects.toThrow("Code link lib/gone.ts:2 not found");
+		await expect(validateAgentCodeLinks(source, ["See `gone.ts:2`."])).rejects.toThrow("Code link gone.ts:2 not found");
+		await expect(validateAgentCodeLinks(source, ["See [it](kemiri:code/gone.ts#L2)."])).rejects.toThrow("Code link gone.ts:2 not found");
+	} finally { await setup.cleanup(); }
+});
+
+test("a validation that runs out of time lets the filing through instead of refusing it", async () => {
+	const setup = await createSetup();
+	try {
+		await mkdir(join(setup.projectDir, "lib"), { recursive: true });
+		await writeFile(join(setup.projectDir, "lib/real.ts"), "one\ntwo");
+		const source = agentCodeLinkSource(setup.projectDir, "main");
+		await expect(validateAgentCodeLinks(source, ["See lib/real.ts:2 and lib/gone.ts:9."], { timeoutMs: 0 })).resolves.toBeUndefined();
+	} finally { await setup.cleanup(); }
+});
+
 test("agent code links use exact source paths, line bounds and pinned commits, reporting every failure together", async () => {
 	const setup = await createSetup();
 	try {
@@ -39,7 +69,7 @@ test("agent code links use exact source paths, line bounds and pinned commits, r
 		const source = agentCodeLinkSource(root, "sample", checkout);
 		await expect(validateAgentCodeLinks(source, ["module/nested/sample.ts:1-2", `module/nested/sample.ts:4@${commit.slice(0, 12)}`])).resolves.toBeUndefined();
 		try {
-			await validateAgentCodeLinks(source, ["nested/sample.ts:1", "module/nested/sample.ts:3", "missing.ts:1"]);
+			await validateAgentCodeLinks(source, ["nested/sample.ts:1", "module/nested/sample.ts:3", "`missing.ts:1`"]);
 			throw new Error("Expected refusal");
 		} catch (error) {
 			const message = (error as Error).message;
@@ -92,22 +122,22 @@ test("board answer and report tools refuse invalid citations atomically in the a
 		const valid = `Read module/nested/sample.ts:2 and module/nested/sample.ts:3@${commit.slice(0, 12)}.`;
 		expect(await run({ action: "answer", title: "Valid example", answer: valid })).toContain("Filed A1");
 		expect(await client.request({ type: "answers.list", projectId })).toMatchObject({ answers: [{ id: "A1", answer: valid, coordinatorId: thread.id }] });
-		const report = await run({ action: "write_report", id: task.task.id, summary: "Read missing.ts:1.", blocks: {
+		const report = await run({ action: "write_report", id: task.task.id, summary: "Read module/missing.ts:1.", blocks: {
 			results: [{ kind: "outcome", text: "Read [source](kemiri:code/module/nested/sample.ts#L9)." }],
-			steps: [{ kind: "step", text: "Review report.ts:2", copyText: "ignored-command.ts:99" }],
-		}, checks: [{ name: "Review", result: "failed", note: "See check.ts:1." }] });
-		for (const label of ["missing.ts:1", "module/nested/sample.ts:9", "report.ts:2", "check.ts:1"]) expect(report).toContain(`Code link ${label}`);
+			steps: [{ kind: "step", text: "Review module/report.ts:2", copyText: "ignored-command.ts:99" }],
+		}, checks: [{ name: "Review", result: "failed", note: "See module/check.ts:1." }] });
+		for (const label of ["module/missing.ts:1", "module/nested/sample.ts:9", "module/report.ts:2", "module/check.ts:1"]) expect(report).toContain(`Code link ${label}`);
 		expect(report).not.toContain("ignored-command.ts:99");
 		const saved = (await runtime.board.get()).tasks.find(item => item.id === task.task.id)!;
 		expect(saved.report.summary).toBeUndefined();
 		expect(saved.report.blocks).toBeUndefined();
 		expect(await run({ action: "write_report", id: task.task.id, blocks: { results: [{ kind: "outcome", text: "Read [source](kemiri:code/module/nested/sample.ts#L2)." }] } })).toContain("Rewrote the report");
-		const worker = await workerTaskProgress({ addResult: "Read missing.ts:1." }, { harness: runtime.harness, mainId: runtime.conversation.id, context: BACKGROUND_CONTEXT,
+		const worker = await workerTaskProgress({ addResult: "Read module/missing.ts:1." }, { harness: runtime.harness, mainId: runtime.conversation.id, context: BACKGROUND_CONTEXT,
 			scope: { taskId: task.task.id, threadId: thread.id, workerId: "sample" }, taskLive: false, key: "worker-refusal",
 			codeLinkSource: agentCodeLinkSource(root, thread.id, record.checkout), commit: () => { throw new Error("Unexpected commit"); } });
-		expect(worker).toMatchObject({ isError: true, output: [{ text: expect.stringContaining("Code link missing.ts:1 not found") }] });
+		expect(worker).toMatchObject({ isError: true, output: [{ text: expect.stringContaining("Code link module/missing.ts:1 not found") }] });
 		// Plain chat still answers; the harness must not copy broken citations into saved Answers either.
-		setup.faux.setResponses([fauxAssistantMessage("Read missing.ts:1.")]);
+		setup.faux.setResponses([fauxAssistantMessage("Read module/missing.ts:1.")]);
 		await client.request({ type: "conversation.submit", projectId, threadId: thread.id, requestId: "chat-only", content: "Where are the notes?" });
 		await conversation.waitForIdle(BACKGROUND_CONTEXT);
 		expect(await client.request({ type: "answers.list", projectId })).toMatchObject({ answers: [{ id: "A1" }] });
