@@ -1,11 +1,11 @@
 # Release procedure
 
-The bridge is **v0.1.0-pilot.4**. This procedure prepares **v0.1.0-pilot.9**.
+The bridge is **v0.1.0-pilot.4**. The verified public prerelease is **v0.1.0-pilot.9**.
 Pilot.5 introduced canonical-only releases. Owner approval is required for publication.
 Never move main, retarget a published tag, or deploy as a release step.
 Past release notes under `releases/` remain historical records.
 
-## Notes for the next release
+## Notes for pilot.9
 
 Read the [pilot.9 notes](releases/v0.1.0-pilot.9.md) before upgrading.
 
@@ -70,8 +70,7 @@ packages/protocol/src/common.ts, the Android default release tag and its increas
 version-code regression, and scripts/release-workflow.test.ts. Pilot.9 is
 `0.1.0-pilot.9` / Android code `1000009`. The release builders embed the approved
 tag and commit; do not manufacture RELEASE.json or signed metadata in source.
-Pilot.8 is the verified public release. Prepare each future
-site-pin commit separately, using the checklist in [SITE.md](SITE.md).
+Prepare each future site-pin commit separately, using the checklist in [SITE.md](SITE.md).
 Keep that commit off main until the public assets verify.
 Tag the release-preparation commit, not the site-pin commit. Prepare source docs
 before tagging: GitHub’s source snapshot, the workflow’s source archive and the

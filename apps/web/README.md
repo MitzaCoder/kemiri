@@ -5,12 +5,13 @@ The app: a SvelteKit app built as a pure single-page app
 deployed separately from every backend and talks to them over WebSockets.
 Hosted deployments serve the web build separately. The local installer bundles and serves it on the backend.
 
-Pilot.8 adds Tasks Overview and Later, a scoped Answers inbox with bulk read and Undo,
+Pilot.9 adds GitHub pull request reviews, code tabs and tours, chat about selected lines and optional dictation.
+Pilot.8 introduced Tasks Overview and Later, a scoped Answers inbox with bulk read and Undo,
 task/part code reviews, source-aware file quick open (Ctrl-P in Files), backend folder
 search and compact chat/code headers. Device appearance settings cover task mascots,
 code and terminal fonts and sizes; the browser tab icon reflects project state and news.
 The released backend must advertise the new features for the corresponding UI to appear.
-See the [pilot.9 release notes](../../docs/releases/v0.1.0-pilot.9.md); the verified public install pin is pilot.8.
+See the [pilot.9 release notes](../../docs/releases/v0.1.0-pilot.9.md); the verified public install pin is pilot.9.
 
 Generated with `sv create` (minimal template, TypeScript),
 `sv add sveltekit-adapter="adapter:static"` and `sv add tailwindcss`.
