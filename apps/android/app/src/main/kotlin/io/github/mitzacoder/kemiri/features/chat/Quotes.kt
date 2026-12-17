@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
 import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
+import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.SelectionState
 import androidx.compose.foundation.verticalScroll
@@ -148,8 +150,19 @@ val LocalQuoteHandler = compositionLocalOf<((String) -> Unit)?> { null }
 private object QuoteMenuKey
 
 /**
+ * Whether a selection-toolbar component stays in chat text. The toolbar shows about three items and hides the rest behind
+ * its overflow button, and phones add apps' "Read aloud", translate and search items (Android text processors and
+ * text-classifier actions) ahead of Quote. Those pushed Quote into the overflow, where it went unseen (T711). Only the
+ * standard text actions and Quote stay, so Quote is always the third item.
+ */
+internal fun keepInQuoteToolbar(key: Any?): Boolean = key === QuoteMenuKey || key in setOf(
+    TextContextMenuKeys.CopyKey, TextContextMenuKeys.SelectAllKey, TextContextMenuKeys.CutKey,
+    TextContextMenuKeys.PasteKey, TextContextMenuKeys.AutofillKey)
+
+/**
  * Selectable text whose selection toolbar has a "Quote" item when the screen takes quotes ([LocalQuoteHandler]): the
  * selection's plain text goes to the composer as a quote. Android's own selection already snaps to whole words.
+ * Quote sits right after Copy and Select all, never behind the overflow button ([keepInQuoteToolbar]).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun QuotableSelection(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -157,7 +170,7 @@ private object QuoteMenuKey
     if(onQuote == null) { SelectionContainer(modifier, content = content); return }
     val latest by rememberUpdatedState(onQuote)
     val state = remember { SelectionState() }
-    SelectionContainer(state, modifier.appendTextContextMenuComponents {
+    SelectionContainer(state, modifier.filterTextContextMenuComponents { keepInQuoteToolbar(it.key) }.appendTextContextMenuComponents {
         item(QuoteMenuKey, "Quote") {
             val quote = quoteFromSelection(state.selectedTexts.joinToString("\n") { it.text })
             close()

@@ -4364,7 +4364,10 @@ is where they talk.
   `[task T12] `), from the chat's composer or from the reply box on the task page. Both go to main, which forwards to
   a background thread when that thread owns the task.
 - **Quoting.** Selecting chat or task text on web offers a borderless Quote row outside the scroll area,
-  with a preview instead of a button over the selection. Android uses the native long-press menu's Quote action.
+  with a preview instead of a button over the selection. Android uses the native long-press menu's Quote action. The toolbar shows about three items, and phones add
+  "Read aloud", translate and search items ahead of Quote, which hid it behind the overflow button (T711). So chat
+  text on Android keeps only Copy, Select all and Quote, in that order, and drops the added items (`keepInQuoteToolbar`).
+  A worker's transcript has no composer to quote into and keeps the system toolbar unchanged.
   Each selection adds a scrollable composer row with an editable excerpt, optional comment and × to remove both.
   The typed message stays separate. Backspace in an empty message never drops a commented quote.
   A pair travels as one `DraftContent.quotes` string through sync, recovery and retry. A plain quote is unchanged.

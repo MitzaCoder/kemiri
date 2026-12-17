@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.chat
 
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
 import io.github.mitzacoder.kemiri.features.chat.*
 import io.github.mitzacoder.kemiri.features.tasks.parseTaskReference
 import io.github.mitzacoder.kemiri.features.tasks.withTaskReference
@@ -14,6 +15,17 @@ class QuotesTest {
     }
 
     private val paragraph = "This paragraph is quoted."
+
+    // T711: phones add "Read aloud" (a text processor) and similar items ahead of Quote, which pushed Quote behind the
+    // toolbar's overflow button. Chat text keeps only the standard actions and Quote.
+    @Test fun theQuoteToolbarDropsTheItemsPhonesAddAheadOfQuote() {
+        assertFalse(keepInQuoteToolbar("process-text 0"))
+        assertFalse(keepInQuoteToolbar(7))
+        assertFalse(keepInQuoteToolbar(null))
+        assertTrue(keepInQuoteToolbar(TextContextMenuKeys.CopyKey))
+        assertTrue(keepInQuoteToolbar(TextContextMenuKeys.SelectAllKey))
+        assertFalse(keepInQuoteToolbar("translate"))
+    }
 
     @Test fun movesAnEdgeInsideAWordOutToTheWholeWord() {
         assertEquals("This paragraph", selectionInWholeWords("his par", SelectionEdge(paragraph, 1), SelectionEdge(paragraph, 8)))
