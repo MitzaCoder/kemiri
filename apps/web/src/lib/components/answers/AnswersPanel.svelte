@@ -256,8 +256,10 @@
 			{#if answerId && answer}
 				{#key answerId}<AnswerPage {answer} {catalogue} {now} {tasks} listHref={pathname} {taskHref} chatHref={chatHref(answer)} {onnavigate} {onleave} {onopenTask} ondelete={onlist} />{/key}
 			{:else if answerId}
-				<a href={pathname} onclick={onnavigate} class="mx-4 mt-3 inline-block text-sm text-(--accent-2) hover:underline">‹ Answers</a>
-				<p class="p-4 text-sm text-(--chat-fg-muted)">{catalogue.loaded ? 'This answer is no longer available.' : 'Loading answer…'}</p>
+				<div class="missing-bar mx-auto flex h-12 w-full max-w-[41.25rem] items-center px-2">
+					<a href={pathname} onclick={onnavigate} class="inline-flex h-9 items-center gap-1 rounded-xl px-2 text-sm font-medium text-(--chat-fg-muted) hover:bg-(--chat-surface) hover:text-(--chat-fg)"><ArrowLeft size={17} /> Answers</a>
+				</div>
+				<p class="px-4 pb-2 text-center text-xs text-(--chat-fg-muted)" role="status">{catalogue.loaded ? 'This answer is no longer available.' : 'Loading answer…'}</p>
 			{:else}
 				<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-(--chat-fg-muted)"><TaskStateMascot kind="done" identity="answers-detail-empty" size={56} decorative motionAllowed={false}>{#snippet fallback()}{/snippet}</TaskStateMascot><p class="text-sm">Choose an answer to read it.</p></div>
 			{/if}

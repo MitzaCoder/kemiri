@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { createServer } from 'vite';
 import { notificationUrl } from '@kemiri/client';
 import { LEGACY_HARNESS_FEATURES, type Answer, type BoardTask, type EntryRecord } from '@kemiri/protocol';
-import { answerFromUrl, answerPreview, answerRequests, answersByReply, answersSupported, answersBulkReadSupported, groupAnswers, hasUnreadAnswers, taskQuestionRow, scopedAnswerRows, visibleUnreadAnswerIds, markVisibleAnswersRead, undoMarkedAnswers, answerTaskPrefix } from '../src/lib/answers.ts';
+import { answerFromUrl, answerPreview, answerRequests, answersByReply, answersSupported, answersBulkReadSupported, groupAnswers, hasUnreadAnswers, taskQuestionRow, scopedAnswerRows, visibleUnreadAnswerIds, markVisibleAnswersRead, undoMarkedAnswers, answerTaskPrefix, answerAskedQuestion } from '../src/lib/answers.ts';
 import { visibleSidebarTabs } from '../src/lib/sidebar.ts';
 import { buildTranscript } from '../src/lib/transcript.ts';
 
@@ -205,4 +205,27 @@ test('task chips distinguish converted answers and copied reports', () => {
 	expect(answerTaskPrefix(answer('A1', { taskId: 'T2', questionEntryId: 11 }), 'T2')).toBe('Now');
 	expect(answerTaskPrefix(answer('A1', { taskId: 'T2' }), 'T2')).toBe('From');
 	expect(answerTaskPrefix(answer('A1', { related: ['T2'] }), 'T2')).toBeUndefined();
+});
+
+test('the asked question shows only when it says more than the title', () => {
+	expect(answerAskedQuestion(answer('A1', { title: 'How much room is left?', question: '  How much   room is left? ' }))).toBeUndefined();
+	expect(answerAskedQuestion(answer('A1', { title: 'Recipe archive', question: 'How much room is left?' }))).toBe('How much room is left?');
+	expect(answerAskedQuestion(answer('A1', { title: 'Recipe archive', question: '   ' }))).toBeUndefined();
+});
+
+test('a long task title shortens but the state stays whole, in the chip and in the page row', async () => {
+	const vite = await createServer({ root: import.meta.dir + '/..', server: { middlewareMode: true }, logLevel: 'error' });
+	try {
+		const { default: AnswerTaskChip } = await vite.ssrLoadModule('/src/lib/components/answers/AnswerTaskChip.svelte');
+		const { default: AnswerTaskRow } = await vite.ssrLoadModule('/src/lib/components/answers/AnswerTaskRow.svelte');
+		const { render } = await vite.ssrLoadModule('svelte/server');
+		const task = { id: 'T2', title: 'Move the print previews and the oldest recipe photos to the shared cold storage drive before the next release', status: 'in_progress' } as BoardTask;
+		const props = { id: 'T2', task, href: '/project?task=T2', prefix: 'Now', onclick() {} };
+		const chip = render(AnswerTaskChip, { props: { ...props, showTitle: true } }).body;
+		expect(chip).toContain('min-w-0 truncate');
+		expect(chip).toMatch(/<span class="shrink-0">[^<]*· [^<]+<\/span>/);
+		const row = render(AnswerTaskRow, { props }).body;
+		expect(row).toMatch(/class="truncate[^"]*">Move the print previews/);
+		expect(row).toMatch(/whitespace-nowrap[^>]*>Now <span class="font-mono[^"]*">T2<\/span> · Working/);
+	} finally { await vite.close(); }
 });

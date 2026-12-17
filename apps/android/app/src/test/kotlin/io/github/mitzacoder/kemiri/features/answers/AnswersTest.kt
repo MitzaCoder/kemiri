@@ -30,6 +30,20 @@ class AnswersTest {
         Answer("Was the menu updated?", "Yes.", at, coordinator, "General", "agent", entryId = entry,
             id = id, title = "Menu update", related = emptyList(), pinned = pinned, read = read, exchanges = earlier)
 
+    @Test fun `the asked question shows only when it says more than the title`() {
+        assertNull(answerAskedQuestion(answer().copy(question = "  Menu   update ", title = "Menu update")))
+        assertEquals("Was the menu updated?", answerAskedQuestion(answer()))
+        assertNull(answerAskedQuestion(answer().copy(question = "   ")))
+    }
+
+    @Test fun `only the converted task gets Now or From`() {
+        val converted = answer().copy(taskId = "T2", questionEntryId = 4)
+        assertEquals("Now ", answerTaskPrefix(converted, "T2"))
+        assertEquals("From ", answerTaskPrefix(converted.copy(filedBy = "harness", questionEntryId = null, question = converted.title), "T2"))
+        assertEquals("", answerTaskPrefix(converted, "T9"))
+        assertEquals("", answerTaskPrefix(answer().copy(related = listOf("T2")), "T2"))
+    }
+
     @Test fun `pinned first then newest first in local day groups`() {
         val groups = groupAnswers(listOf(answer("A1", "2026-01-01T13:00:00Z", pinned = true),
             answer("A2", "2026-01-08T03:00:00Z"), answer("A4"), answer("A8"), answer("A3", "2026-01-06T13:00:00Z"),

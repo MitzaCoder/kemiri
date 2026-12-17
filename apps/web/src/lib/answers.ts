@@ -113,6 +113,13 @@ export function answerTaskPrefix(answer: Answer, taskId: string): 'Now' | 'From'
 	return original.filedBy === 'harness' && original.questionEntryId === undefined && original.entryId === undefined ? 'From' : 'Now';
 }
 
+/** The asked question, when it says more than the title does. A title taken from the question hides it. */
+export function answerAskedQuestion(answer: Pick<Answer, 'title' | 'question'>): string | undefined {
+	const words = (text: string) => text.trim().replace(/\s+/g, ' ');
+	const question = answer.question?.trim();
+	return question && words(question) !== words(answer.title) ? question : undefined;
+}
+
 export function answerDay(at: string, now: number): string {
 	const date = new Date(at);
 	const today = new Date(now);

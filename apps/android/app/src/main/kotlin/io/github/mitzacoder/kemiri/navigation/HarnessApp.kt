@@ -286,6 +286,7 @@ private fun HarnessNavigation(
             else previous.replaceSibling(list)
         }
     }
+    val answerActions = if (answerId != null && context != null) rememberAnswerActions(context, answerId, openAnswerList) else null
     val latestPanelTabs by rememberUpdatedState(projectTabs)
     val latestUnreadAnswers by rememberUpdatedState(unreadAnswers)
     val latestTaskAttention by rememberUpdatedState(taskAttention)
@@ -410,6 +411,7 @@ private fun HarnessNavigation(
                                     else if (!wide) JarvisIconButton(Lucide.Menu, "Open projects", onClick = { scope.launch { drawer.open() } })
                                 },
                                 actions = {
+                                    answerActions?.let { AnswerBarActions(it) }
                                     if (resolvedBack() != null && !projectHeader && answerId == null) JarvisIconButton(Lucide.ArrowLeft, "Back", onClick = { resolvedBack()?.invoke() })
                                     if (current.isSettings()) JarvisIconButton(Lucide.X, "Close settings", onClick = settingsNavigator.close)
                                     if (headerContext != null && projectHeader) ProjectHeaderActions(headerContext, panel, chatWidth, ::pop,
@@ -458,7 +460,7 @@ private fun HarnessNavigation(
                             is Destination.Answers -> if (context == null) MissingBackend(modifier)
                                 else if (AnswersProjectTab.Answers !in projectTabs) Box(modifier) { CircularProgressIndicator() }
                                 else if (current.answerId == null) AnswersTab(context, { navigate(current.copy(answerId = it)) }, modifier)
-                                else AnswerPage(context, current.answerId, openAnswerList, modifier.consumeWindowInsets(padding))
+                                else AnswerPage(answerActions!!, modifier.consumeWindowInsets(padding))
                             is Destination.Artifact -> if (context != null) ArtifactScreen(context, current.artifactId, modifier, onBack = ::pop, onFullHeightChange = { htmlArtifactViewport = it }, onDiscuss = { discuss(context.route, it) }) else MissingBackend(modifier)
                             is Destination.TaskChangesIndex -> if (context != null) CodeChatScreen(context, current, modifier.consumeWindowInsets(padding)) { codeModifier ->
                                 io.github.mitzacoder.kemiri.features.changes.TaskChangesIndex(context, codeModifier, ::pop)

@@ -33,6 +33,8 @@ async function reply(question: string, answer: string, taskId?: string) {
 }
 
 const task = await runtime.board.saveTask({ task: { title: 'Keep the recipe archive below its storage limit', description: 'Review what uses space and keep enough room for the next release.', acceptance: null, status: 'done', blockedBy: [], blockedReason: null, writeScopes: [], parent: null } }, 'user');
+// A second, long-titled task shows how chips and rows keep their state when the title does not fit.
+const longTask = await runtime.board.saveTask({ task: { title: 'Move the print previews and the oldest recipe photos to the shared cold storage drive before the next release', description: 'Keep the archive under its limit.', acceptance: null, status: 'in_progress', blockedBy: [], blockedReason: null, writeScopes: [], parent: null } }, 'user');
 const commit = <R>(change: (tx: import('@earendil-works/pi-durable').Tx) => Promise<R>) => runtime.harness.commit(change, BACKGROUND_CONTEXT);
 const coordinator = { author: 'coordinator', threadId: 'main', workerId: null } as const;
 await runtime.board.writeReport(commit, { taskId: task.id, by: coordinator, sections: {
@@ -70,7 +72,7 @@ if (answers) {
 	await runtime.harness.commit(async tx => {
 		const doc = await tx.doc(AnswersDoc, runtime.conversation.id);
 		for (const [id, at] of dates) doc.answers![id]!.at = new Date(at).toISOString();
-		doc.answers!.A3!.related = [task.id];
+		doc.answers!.A3!.related = [task.id, longTask.id];
 		doc.answers!.A3!.exchanges![0]!.at = new Date(dateAt(0, 0, 31)).toISOString();
 	}, BACKGROUND_CONTEXT);
 }
@@ -108,6 +110,10 @@ if (answers && workAndTasks) {
 	});
 }
 clock = Date.now();
+// Proof clicks Ask again or sends follow-ups. Give the model enough slow replies that none ends in a failure banner
+// and the "Sent to…" state stays on screen long enough to capture.
+const replyDelayMs = Number(process.env.DEMO_REPLY_DELAY_MS ?? 5_000);
+setup.faux.setResponses(Array.from({ length: 24 }, () => async () => { await Bun.sleep(replyDelayMs); return fauxAssistantMessage('Noted. I will look into it and reply here.'); }));
 await Bun.write(output, JSON.stringify({ url: setup.server.url, projectId, pid: process.pid }));
 console.log('Synthetic Answers backend ready.');
 process.on('SIGTERM', async () => { client.close(); await setup.cleanup(); process.exit(0); });

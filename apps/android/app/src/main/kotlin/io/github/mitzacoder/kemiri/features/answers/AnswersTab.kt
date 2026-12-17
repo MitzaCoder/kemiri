@@ -321,7 +321,7 @@ private fun AnswerRow(entry: AnswerListEntry, today: LocalDate, zone: ZoneId, by
                 if (entry.taskId != null || followUps > 0 || coordinatorTitle != null) FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    entry.taskId?.let { AnswerTaskChip(it, false, prefix = answerTaskPrefix(answer)) { openTask(it) } }
+                    entry.taskId?.let { AnswerTaskChip(it, false, prefix = answerTaskPrefix(answer, it)) { openTask(it) } }
                     if (followUps > 0) Text("↪ $followUps ${if (followUps == 1) "follow-up" else "follow-ups"}", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgMuted)
                     coordinatorTitle?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgMuted) }
                 }
@@ -345,6 +345,7 @@ private fun AnswerRow(entry: AnswerListEntry, today: LocalDate, zone: ZoneId, by
     }
 }
 
+/** A long title shortens with an ellipsis. The state stays whole at the end, on one line. */
 @Composable
 internal fun AnswerTaskChip(taskId: String, withTitle: Boolean, prefix: String = "", open: () -> Unit) {
     val task = LocalTaskLinks.current?.task(taskId)
@@ -353,8 +354,8 @@ internal fun AnswerTaskChip(taskId: String, withTitle: Boolean, prefix: String =
         Row(Modifier.background(Jarvis.colors.surface2, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             if (task != null) TaskStatusDot(taskStateTone(task))
-            Text(prefix + title, style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMono, color = Jarvis.colors.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            task?.let { Text("· ${taskStateLabel(it)}", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgMuted) }
+            Text(prefix + title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMono, color = Jarvis.colors.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            task?.let { Text("· ${taskStateLabel(it)}", Modifier.widthIn(max = 120.dp), style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgMuted, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
         }
     }
 }

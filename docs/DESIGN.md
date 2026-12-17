@@ -8850,21 +8850,43 @@ copied to Answers.
 
 `?answer=A…` opens a dated Markdown snapshot and marks it read when shown. The expanded desktop sidebar keeps
 the list beside the selected answer at 860 pixels of panel width or more; narrower panels show one page at a time.
-Related task chips use the live board state, prefixed Now for a converted answer or From for a copied report.
-Earlier exchanges stay below the latest reply. Ask again and the inline follow-up send owner input to the
-answering coordinator; Turn into a task opens the resulting request. A row menu toggles read state, and Mark as
-unread on the answer page returns to the list without immediately marking it read again. Pin and Delete change
-the catalogue without editing the original chat. Filed reply entries (including older exchanges) link back via
-**Saved in Answers**, matched by coordinator and entry ID. **Show in chat** jumps back to the original reply,
+Related tasks use the live board state, prefixed Now for a converted answer or From for a copied report.
+Ask again and the follow-up send owner input to the answering coordinator; Turn into a task opens the resulting
+request. A row menu toggles read state, and Mark as unread on the answer page returns to the list without
+immediately marking it read again. Pin and Delete change the catalogue without editing the original chat. Filed
+reply entries (including older exchanges) link back via **Saved in Answers**, matched by coordinator and entry ID. **Show in chat** jumps back to the original reply,
 loading older pages if needed. The in-app pop-up and inbox open the answer for `reply` notices with `answerId`;
 other notices keep their existing destinations.
+
+**Quiet answer page (T712).** The page is one calm column, the same on both platforms, in this order. A pin at the top
+right (filled and tilted when pinned) and a three-dot menu with Mark as unread, Show in chat and Delete. The title, then
+one small line, `<answerer> · <time> · <ID>`, with the ID small and last; a working errand shows a pulsing dot with the
+worker and minutes instead. The asked question sits in a soft bubble above the newest reply, only when it says more
+than the title (`answerAskedQuestion`; a title taken from the question hides it). The reply follows directly. Related
+tasks are borderless one-line rows: a dot, the title in normal type, and `<Now/From> T41 · Done` at the end, where the
+title shortens and the state never wraps. **Turn into a task** is the last row until it is used, then the new task's
+row takes its place. A line reading "A snapshot. It does not update." carries a borderless **Ask again**. The
+follow-up is a soft pill field docked at the bottom, with no open button and no Cancel; Enter or the arrow sends. After
+a send, a pulsing "Sent to <coordinator>…" line stays until a newer reply arrives, which then fades in at the top
+(motion off with reduced motion). Errors sit under the reply. "N earlier replies" is closed by default and opens in
+place. Delete confirms inside the menu ("Delete this answer?" with Delete answer and Cancel), never in a dialog or a
+box below the page. Offline and missing states are one thin centred note under the top bar. On web the list's Answers
+link is shown only below the 860 px split, since the list stays beside the page above it. The task chip used by the
+list shortens its title and keeps the state whole on both platforms (Android: title `weight(1f, fill = false)`; state
+one line, no soft wrap, capped width).
+
+Proof recipe: `packages/server/scripts/answers-demo.ts` seeds a synthetic bakery with a pinned answer, a working errand, a
+converted answer and one answer linked to a long-titled task. Its model replies slowly (`DEMO_REPLY_DELAY_MS`, default
+5000), so "Sent to…" stays long enough to capture and no follow-up ends in a failure banner.
 
 Android advertises `answers` and `answers-bulk-read` in hello and shows Chat, Tasks and Answers as project tabs on supporting backends.
 One catalogue per visited project resubscribes after reconnect and refreshes on `answers.changed`. The full
 catalogue drives the unread dot and the **Saved in Answers** links in coordinator transcripts. Search issues
-separate, debounced server queries and does not replace the full catalogue. The answer page renders the Markdown
-snapshot, earlier replies, and task chips from the live board. Opening marks the answer read. Ask again, follow-up,
-Turn into a task, Pin, Mark as unread, and confirmed Delete use the existing Answers requests. Mark as unread returns to the list without auto-reading again. **Show in chat** opens the answering
+separate, debounced server queries and does not replace the full catalogue. The answer page (Quiet page, above)
+renders the Markdown snapshot, earlier replies, and task rows from the live board. Opening marks the answer read. Ask
+again, follow-up, Turn into a task, Pin, Mark as unread, and confirmed Delete use the existing Answers requests. Its
+pin and menu live in the app's top bar and share one `AnswerActions` with the page, so one action runs at a time and
+failures show under the reply. Mark as unread returns to the list without auto-reading again. **Show in chat** opens the answering
 coordinator at the reply entry. Push and in-app reply notices carrying `answerId` open the page with the chat behind
 it. Backends without `answers` keep the existing project controls and chat routing.
 

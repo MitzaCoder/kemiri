@@ -85,10 +85,18 @@ internal fun scopedAnswers(catalogue: AnswersCatalogue, scope: CoordinatorTaskSc
         !unreadOnly && (scope == null || taskCoordinators[it.taskId]?.let(scope::includes) == true || scope.coordinator == null && scope.hidden.isEmpty())
     })
 
-internal fun answerTaskPrefix(answer: Answer?): String = when {
-    answer?.taskId == null -> ""
+/** Now for a converted answer, From for a copied report. Only the task the answer was turned into gets one. */
+internal fun answerTaskPrefix(answer: Answer?, taskId: String): String = when {
+    answer?.taskId != taskId -> ""
     answer.filedBy == "harness" && answer.questionEntryId == null && answer.question == answer.title -> "From "
     else -> "Now "
+}
+
+/** The asked question, when it says more than the title does. A title taken from the question hides it. */
+internal fun answerAskedQuestion(answer: Answer): String? {
+    fun words(text: String) = text.trim().replace(Regex("\\s+"), " ")
+    val question = answer.question.trim()
+    return question.takeIf { it.isNotEmpty() && words(it) != words(answer.title) }
 }
 
 internal fun unreadAnswerIds(groups: List<AnswerGroup>): List<String> = groups.flatMap { it.entries }.filter { it.unread }.map { it.key }
