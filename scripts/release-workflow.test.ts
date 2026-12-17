@@ -13,8 +13,8 @@ test('branch and manual release checks share the real test job without release p
 	const checks = workflow.jobs.checks!;
 	expect(checks.permissions?.contents ?? workflow.permissions.contents).toBe('read');
 	expect(checks.steps.some(step => step.run === 'bun install --frozen-lockfile')).toBe(true);
-	expect(checks.steps.some(step => step.run === 'bun test && bun run typecheck')).toBe(true);
-	expect(checks.steps.some(step => step.run === 'bun run check && bun run build && bun test')).toBe(true);
+	expect(checks.steps.some(step => step.run === 'bun run test:release && bun run typecheck')).toBe(true);
+	expect(checks.steps.some(step => step.run === 'bun run check && bun test')).toBe(true);
 	expect(checks.steps.some(step => /gh release (create|upload|edit)/.test(step.run ?? ''))).toBe(false);
 	const release = workflow.jobs.release!;
 	expect(release.if).toBe("github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')");
@@ -66,7 +66,7 @@ test('all release actions are immutable and only the tag release job can write',
 test('the pinned dedicated browser is installed before root/browser tests and its archive is hash-checked', async () => {
 	const steps = workflow.jobs.checks!.steps;
 	const browser = steps.findIndex(step => step.name === 'Install pinned headless shell');
-	const tests = steps.findIndex(step => step.run === 'bun test && bun run typecheck');
+	const tests = steps.findIndex(step => step.run === 'bun run test:release && bun run typecheck');
 	expect(browser).toBeGreaterThanOrEqual(0);
 	expect(browser).toBeLessThan(tests);
 	const setup = await Bun.file(new URL('./setup-test-browser.sh', import.meta.url)).text();
@@ -98,6 +98,7 @@ test('current pilot identities and reviewed notes agree', async () => {
 	expect(notes.split('\n')[0]).toBe('# Kemiri v' + version);
 	expect(notes).toContain('kemiri update --version v' + version + '\nkemiri start');
 	expect(notes).toContain('1000008');
+	expect(notes).not.toContain('<!-- Draft release notes -->');
 	expect(notes).not.toMatch(/\]\((?!https:\/\/)/);
 	const commands = workflow.jobs.release!.steps.map(step => step.run ?? '').join('\n');
 	expect(commands).toContain('test "$(head -n 1 "$notes")" = "# Kemiri $GITHUB_REF_NAME"');

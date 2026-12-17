@@ -15,15 +15,25 @@ Kemiri is a personal AI workbench: coordinators delegate to background agents an
 
 ## Why Kemiri?
 
+These highlights describe the upcoming [pilot.9](docs/releases/v0.1.0-pilot.9.md).
+The [verified installer](#try-kemiri) still installs pilot.8.
+
 - **Delegate work.** Keep separate coordinator chats on the same project board. On web, choose each coordinator’s model from your own providers.
 - **Dictate drafts.** [Set up local speech](docs/OPERATIONS.md#private-dictation) on one computer for all projects on web and Android. [Tidy dictation](docs/OPERATIONS.md#tidy-dictation) can clean up repetitions locally or with a chosen account model.
 - **See what needs you.** Follow tasks in a list, board, graph or Overview. Answers gathers replies and open questions in an inbox. Review requests, not every part.
 - **Come back later.** Put eligible requests aside without closing them. Durable runs resume after a normal backend restart, and reports and artifacts stay with their tasks.
-- **Review the code.** Browse workspaces, branches or revisions, compare task and part changes, mark files Viewed and send line feedback from web or Android. Find project folders and files with partial paths, and quick open a file at a line (for example, `web/card.ts:12:5` opens line 12).
+- **Review the code.** Keep files and diffs open in tabs. Ask about selected lines in chat or follow a guided code tour on web and Android.
+- **Review GitHub pull requests.** With the optional GitHub CLI (`gh`), see requests for review, read changes and draft comments. Posting requires separate approval.
 
-Usage shows subscription limits, forecasts and prompt cache health. Kemiri can warn or pause new requests when a limit drains fast. [See what changed in pilot.8](docs/releases/v0.1.0-pilot.8.md).
+Usage shows subscription limits, forecasts and prompt cache health. Kemiri can warn or pause new requests when a limit drains fast.
 
 ## Upgrading existing installations
+
+**Before pilot.9:** stop and back up each backend. Its database conversion
+is one-way. Antigravity workers will run without a terminal sandbox and
+with automatic permission approvals, including for their subagents.
+Read the [update steps and permissions](docs/releases/v0.1.0-pilot.9.md)
+before upgrading the backend and Android app together.
 
 Use `kemiri` for commands and `KEMIRI_*` for settings. Pilot.5 and later remove
 the old command and process-setting aliases. Startup rewrites old keys in its own

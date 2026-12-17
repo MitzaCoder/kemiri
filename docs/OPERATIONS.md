@@ -1,9 +1,8 @@
 # Operator and development reference
 
-For first installation and pairing, use the [install guide](INSTALL.md). This source
-covers the verified public pilot.8 release.
-The [pilot.8 release notes](releases/v0.1.0-pilot.8.md) cover the supervised update,
-legacy bridge and source-fallback exception. Native macOS background-service and
+For first installation and pairing, use the [install guide](INSTALL.md). The verified
+downloads are for pilot.8. The [pilot.9 notes](releases/v0.1.0-pilot.9.md)
+cover the upcoming database conversion, permissions and update steps. Native macOS background-service and
 Android real-network pairing have automated coverage only.
 Commands and source paths below are relative to the repository root. For current
 authentication behavior, see [device sign-in](DESIGN.md#device-sign-in).
@@ -81,7 +80,7 @@ need review before distributing Android binaries.
 | `https://harness.example.test` | the app, a static SPA served by Caddy on this host |
 | `https://harness-pc.example.test` | backend on this host, listening on `127.0.0.1:7317` |
 | `https://harness-vm.example.test` | backend on the remote VM, listening on `0.0.0.0:7317` |
-| `https://harness-t14.example.test` | backend on the intermittent laptop, listening on `0.0.0.0:7317` (tailscale only); answers 502 while the laptop sleeps |
+| `https://harness-laptop.example.test` | backend on the intermittent laptop, listening on `0.0.0.0:7317` (tailscale only); answers 502 while the laptop sleeps |
 
 Backends are added, renamed and removed in the app itself (name + HTTPS origin, stored in that browser). The app keeps
 one WebSocket per backend, groups projects by backend, and routes as `/b/<backend>/projects/<project>`. A backend is
@@ -124,9 +123,9 @@ Environment for a backend:
 - `KEMIRI_HOST`: bind interface, default `127.0.0.1`; `0.0.0.0` for a machine reached over its network.
 - `KEMIRI_PORT`: default 7317.
 - `KEMIRI_DATA_DIR`: fresh-install default `${XDG_DATA_HOME:-~/.local/share}/kemiri`; existing installs reuse their recorded paths.
-- `KEMIRI_ALLOWED_ORIGINS`: comma-separated browser origins allowed to open `/ws`. Unset means no browser
-  origin is allowed; requests without an `Origin` header (native clients, tests, the health check) still work.
-  Production sets `https://harness.example.test`.
+- `KEMIRI_ALLOWED_ORIGINS`: comma-separated list of exact browser origins (scheme, host and any non-default port).
+  Applies to `/ws`, device sign-in, speech and artifact requests. Unset adds no origins. The bundled web app
+  also accepts its local loopback origins and configured tailnet origin. Native clients need no `Origin` header.
 - `KEMIRI_VAPID_KEY_FILE`: the Web Push VAPID key pair (see [Notifications](#notifications)). Default:
   `<data>/notifications/vapid.json`, generated on first start with mode 0600.
 - `KEMIRI_VAPID_SUBJECT`: the VAPID `sub`. Default: the app's URL, the first HTTPS origin in
@@ -178,15 +177,19 @@ and [HTTP server](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6/examples/s
 
 1. On each browser or Android device, open **Settings → This device → Computers**.
    Add the speech computer and pair with it. For remote use, connect over
-   HTTPS (for example Tailscale Serve). Allow the exact web app origin on
-   that backend. Browser microphone access needs HTTPS or localhost.
+   HTTPS (for example Tailscale Serve). Browser microphone access needs HTTPS
+   or localhost. If the browser app runs on a different origin, add its exact
+   origin to `KEMIRI_ALLOWED_ORIGINS` in the speech computer’s `server.env`
+   (for example `KEMIRI_ALLOWED_ORIGINS=https://app.example.test`). Keep any
+   existing entries, separated by commas. Restart that backend. Use the web
+   app’s origin, not the speech engine URL, a path or a wildcard.
 2. Under **Dictation → Speech server**, select that computer. This one
    device preference covers every project. **Each project’s computer** restores
    the original behavior. There is no automatic failover.
 3. Once on the chosen computer’s row, select **Configure engine**, enter
-   `http://127.0.0.1:8080/inference`, model `tiny`, **Verbose JSON**, and leave **Automatic
-   language only** off. Select **Save engine**. This changes the server for
-   all devices immediately. No need to locate an install directory or restart.
+   `http://127.0.0.1:8080/inference`, model `tiny` and **Verbose JSON**.
+   Keep **Automatic language only** on and **Tidy dictation** off. Select
+   **Save engine**. This changes the server for all devices immediately. No need to locate an install directory or restart.
    For a local OpenAI-compatible router use its loopback transcription URL,
    exact model alias and supported response format instead. Only use an engine
    trusted not to retain audio or send it elsewhere.
@@ -196,27 +199,27 @@ and [HTTP server](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6/examples/s
    **Configure engine**. Reopen the project and tap **Dictate message**.
    The project backend receives the normal editable draft, not the recording.
 
-Each recording starts on **Auto**. During recording, select a language to
-force it for that take. With **Verbose JSON** and manual languages enabled,
-Kemiri can compare a weak result against the other language on the same
+Each recording starts on **Auto**. For a manual choice, set
+`"autoOnly":false` and, for example, `"autoLanguages":["de","fr"]` in the
+speech computer’s `transcription.json`, then restart the backend. Use two
+distinct lowercase language codes supported by the engine. Select a language
+during recording, not on **Retry**. With **Verbose JSON**, Kemiri can compare
+a weak automatic result in that pair against the other language on the same
 computer. Plain JSON engines do not provide the scores needed for this.
-To replace English and Romanian, set e.g. `"autoLanguages":["de","fr"]`
-in the speech computer’s `transcription.json` and restart the backend.
-Use two distinct lowercase language codes supported by the engine.
 
 ### Tidy dictation
 
 In **Settings → This device → Computers → Dictation → Configure engine**,
-**Tidy dictation** is on by default. Choose a cleanup model and select **Save
-engine**. The choice applies to every device using this speech computer.
+turn on **Tidy dictation**, choose a cleanup model and select **Save engine**.
+Cleanup is off for new setups. The choice applies to every device using this
+speech computer.
 
-- **Local model on speech server** (default): enter the exact model alias
-  (initially `gemma4-e4b`). The local router must serve `/v1/chat/completions`
+- **Local model on speech server**: enter the exact model alias.
+  The local router must serve `/v1/chat/completions`
   on the same host and port as transcription. Standalone whisper.cpp above
   does not serve chat. For speech alone, uncheck **Tidy dictation**.
 - **Account model**: pick a model from the speech computer’s catalog. Sign in
-  there first. Claude Sonnet 5.5 is a good starting point for English and
-  Romanian. The named provider receives the transcript for each take, not
+  there first. The named provider receives the transcript for each take, not
   the audio. Its terms and usage charges apply. No provider is selected
   automatically from saved accounts.
 
@@ -561,7 +564,7 @@ For a macOS target use `"unit": "launchd"`, the actual login `shell` (including 
 The laptop is `optional`: it is often asleep or away.
 
 - **Skip, not fail.** During the remote step, `deploy.sh` probes it (`ssh -o BatchMode=yes -o ConnectTimeout=6 … true`,
-  `DEPLOY_PROBE_TIMEOUT_SECONDS`). No answer: the log says `laptop backend: SKIPPED …`, `~/.local/state/aiki-deploy/pending/t14.json`
+  `DEPLOY_PROBE_TIMEOUT_SECONDS`). No answer: the log says `laptop backend: SKIPPED …`, `~/.local/state/aiki-deploy/pending/laptop.json`
   records the commit, and the deploy exits 0 for it. A laptop that answers and then fails (a health check, a rollback, an
   unhealthy server) is a real failure as for the VM. A step that fails because the laptop stopped answering is taken for it
   going away: pending again, not a failure.
@@ -579,13 +582,13 @@ The laptop is `optional`: it is often asleep or away.
   back there: the pending file is cleared (the next move of `main` tries again). Behind: that target alone gets main, no
   app and no host backend. The checks are skipped when a full deploy on this host already ran them for that commit (a
   marker `~/.local/state/aiki-deploy/verified/<sha>`), else they run once and leave the marker. A catch-up that fails
-  is not repeated for that commit. A hand version: `deploy/deploy.sh --only=t14`.
+  is not repeated for that commit. A hand version: `deploy/deploy.sh --only=laptop`.
 - **What the app shows.** A backend that is away cannot say so itself: the app shows it disconnected, and the laptop's
   own `deploy-status.json` is stale until it is caught up. When it answers again and is behind, the catch-up writes a
   `pending` note into that file (`DeployStatus.pending`: `commit`, `description`, `message`, `since`; optional, no new
   feature flag) before it starts, and the release line reads "Catching up to a1b2c3d: back online, deploying …" until the
   real record replaces it. The Android app ignores the field. The skip itself is in the deploy log and the pending file.
-- Rollback: `deploy/rollback.sh --target t14 [release]`, and `--list` / `--status`.
+- Rollback: `deploy/rollback.sh --target laptop [release]`, and `--list` / `--status`.
 
 ### Adding a backend host
 
@@ -640,13 +643,13 @@ By hand:
 ```sh
 deploy/deploy.sh                       # deploy refs/heads/main now
 deploy/deploy.sh <git rev>             # deploy another commit
-deploy/deploy.sh --only=t14            # just the laptop (no app, no host backend)
+deploy/deploy.sh --only=laptop            # just the laptop (no app, no host backend)
 deploy/deploy.sh --catch-up            # what the watcher runs for pending targets
-deploy/rollback.sh --target t14 --list
+deploy/rollback.sh --target laptop --list
 deploy/rollback.sh --list              # VM backend releases
 deploy/rollback.sh --target host --list
 deploy/rollback.sh --target web --list
-deploy/rollback.sh [--target vm|t14|host|web] [release-name]
+deploy/rollback.sh [--target vm|laptop|host|web] [release-name]
 deploy/rollback.sh --target host --status
 
 journalctl --user -u aiki-deploy-watch -f              # deploy log (this host)

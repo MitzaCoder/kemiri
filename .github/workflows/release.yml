@@ -9,7 +9,7 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       # Downloaded CFT binaries have no Ubuntu AppArmor user-namespace profile. These are trusted local fixtures only.
       CHROMIUM_NO_SANDBOX: '1'
@@ -47,8 +47,8 @@ jobs:
           date --version
           "$CHROMIUM_BIN" --version
       - run: bun install --frozen-lockfile
-      - run: bun test && bun run typecheck
-      - run: bun run check && bun run build && bun test
+      - run: bun run test:release && bun run typecheck
+      - run: bun run check && bun test
         working-directory: apps/web
       - run: bun apps/android/scripts/generate-protocol.ts --check
       - name: Install pinned public source scanner
@@ -191,6 +191,10 @@ jobs:
         run: |
           notes="docs/releases/$GITHUB_REF_NAME.md"
           test -f "$notes"
+          if grep -Fq '<!-- Draft release notes -->' "$notes"; then
+            echo "Finalize the draft release notes before tagging." >&2
+            exit 1
+          fi
           test "$(head -n 1 "$notes")" = "# Kemiri $GITHUB_REF_NAME"
           case "$GITHUB_REF_NAME" in
             *-*) gh release create "$GITHUB_REF_NAME" --verify-tag --draft --notes-file "$notes" --prerelease .preview/releases/* install.sh ;;

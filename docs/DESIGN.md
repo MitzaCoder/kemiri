@@ -1194,26 +1194,18 @@ configured not to retain audio or forward it off-host. Only plain HTTP on
 retries or CPU fallback. A CPU server can use the same setting. Kemiri cannot
 verify the processing or retention policy inside an operator-provided engine.
 
-**Starting a local engine.** The backend operator, not Kemiri, provisions the
-model and runtime on the same host and runs the speech server separately
-(in the foreground or under a service supervisor). For the reference FastAPI
-evaluation adapter, with its environment and weights already staged, run
-`bash start.sh turbo` for Whisper large-v3 turbo on GPU (preferred), or
-`bash start.sh paraFloat` for Parakeet TDT v3 on CPU (FP32, not INT8).
-These aliases and the launcher belong to the external adapter, not this repo.
-Run only one. Check `GET http://127.0.0.1:18736/health` reports the selected
-alias, then configure the backend as follows and restart it:
+**Starting a local engine.** Run the model and speech server separately on
+the backend host, in the foreground or under a service supervisor. See the
+[whisper.cpp example](OPERATIONS.md#run-whispercpp) for a CPU setup. For an
+engine that only returns JSON and ignores language overrides, configure:
 
 ```json
-{"url":"http://127.0.0.1:18736/v1/audio/transcriptions","model":"turbo","responseFormat":"json","autoOnly":true}
+{"url":"http://127.0.0.1:8080/v1/audio/transcriptions","model":"local-whisper","responseFormat":"json","autoOnly":true}
 ```
 
-For CPU replace `turbo` with `paraFloat`. Switching is manual, never a retry.
-The evaluation adapter accepts only JSON output, returns text without a
-language label, and ignores overrides. `autoOnly` advertises only `auto` and
-rejects overrides rather than silently ignoring them. For production, check
-that the adapter handles temporary multipart uploads privately (FastAPI can
-spool larger uploads to disk; use memory-backed temporary storage).
+`autoOnly` advertises only `auto` and rejects overrides rather than silently
+ignoring them. Check how the engine handles temporary multipart uploads.
+Some servers spool larger uploads to disk; use memory-backed temporary storage.
 
 All speech routes use the selected backend's device access bearer even in optional/off
 mode, exact browser origins and no-store responses. `GET /transcription` is the
@@ -1231,8 +1223,9 @@ Old servers may have no route.
 mono 16 kHz, no extra chunks). Clients normalize once before upload. The server
 counts bytes and checks sample length rather than trusting a duration claim.
 Each new take starts on `auto`, which initially omits the upstream language
-field. Manual overrides (`ro` and `en` by default) apply through Retry for
-that take only. Optional `autoLanguages` sets two distinct lowercase engine
+field. When the picker is available, choose a language while recording.
+The selection applies to the first upload and any explicit Retry of that
+recording. Retry does not open a language picker. Optional `autoLanguages` sets two distinct lowercase engine
 language codes (two or three letters) for the picker and Auto comparison.
 Saving other settings preserves this pair.
 
@@ -2602,7 +2595,7 @@ the optional field and older clients leave the stored zone alone).
 
 The common context extension adds a content-only `local_time` system section after `user_identity` for every
 coordinator, background thread and worker (official-agent worker instructions include the same system prompt). It
-names the stored zone and its current UTC offset (for example "Europe/Bucharest (UTC+2 right now)") and instructs the
+names the stored zone and its current UTC offset (for example "America/New_York (UTC−5 right now)") and instructs the
 agent to convert UTC or ISO timestamps from logs, tools and the board before giving the owner a time in chat, task
 reports or answers, while keeping stored values and tool arguments in ISO 8601 with an explicit offset or Z, or the
 zone a tool names. The section depends only on the zone and the offset at the current instant: unchanged turns render
@@ -4621,7 +4614,10 @@ For missing code links, `files.find` accepts `suffixPath` (with an empty query) 
 with case-sensitive full trailing path segment matches within the selected source. This includes hidden names,
 not ignored untracked files or VCS metadata. The client only opens automatically if a single match is returned
 and the inventory is complete; multiple or incomplete matches require a choice. No matches keep the missing-file notice.
-Git inventory calls use argument arrays and bounded output (32 MiB) and time. Non-colocated Git-backed jj workspaces use a private
+Large repositories can use more backend memory than in pilot.8. The file and directory caps each rose from
+20,000 to 100,000, and a non-Git walk can examine 200,000 entries instead of 25,000. Git inventory output
+can now reach 32 MiB instead of 8 MiB per query. This caps command output, not the memory used to cache
+and rank the paths. Git inventory calls use argument arrays and bounded time. Non-colocated Git-backed jj workspaces use a private
 scratch index based on their last snapshot; commands do not snapshot the workspace or alter its shared index.
 
 Reads return size and modification time, plus exact UTF-8 text and its SHA-256 up to 1 MiB. A NUL in the first 8 KiB
@@ -8155,9 +8151,8 @@ here and nothing depends on xterm.js.
   tracks cgroups, not parents). Chosen: start the attach client with **`systemd-run --user --scope`**, which asks
   the *user's* systemd manager to move the process into a transient scope under `user@<uid>.service/app.slice`; the zellij server the
   client forks lives and dies there, outside the unit's cgroup. Why this and not the others, and the experiment, are
-  below. It needs the user manager running: the VM's backend already is a user service (linger on); the PC and the T14
-  run the backend as a *system* service and need **lingering** for the user (`users.users.aiki.linger = true`), and
-  the server needs `XDG_RUNTIME_DIR=/run/user/<uid>` (the server sets it for the child itself, a system unit has none).
+  below. It needs the user manager running. For a backend running as a *system* service, enable **lingering**
+  for its user and set `XDG_RUNTIME_DIR=/run/user/<uid>` (the server sets it for the child itself).
   When the user manager or `systemd-run` is not there, the PTY is started plainly, the session still works, and
   `terminal.list` says `survivesRestart: false` so the app can warn that a restart ends the terminals.
 - **Not chosen.** (b) zellij session resurrection re-creates the layout and re-runs commands but is not the same
@@ -8198,9 +8193,8 @@ here and nothing depends on xterm.js.
   bounces the PTY size by one column and back). The result is never an unbounded buffer and never a flooded socket; a
   plain shell loses what it dropped, a zellij session loses nothing but the scrolled-away lines. Input is not
   rate-limited beyond the frame cap; the PTY's own buffer paces it.
-- **Server** (`packages/server/src/terminals.ts`, `TerminalHost`). `Bun.spawn(..., { terminal })` of the bun already
-  installed (1.4.4 on the PC and T14, 1.4.2 pinned on the VM; `Bun.Terminal` is there since 1.3.5), so no native
-  dependency: no node-pty, nothing to build on NixOS or the VM. A Bun terminal has no pause, which is why flow control is
+- **Server** (`packages/server/src/terminals.ts`, `TerminalHost`). `Bun.spawn(..., { terminal })` uses the installed
+  Bun runtime (`Bun.Terminal` since 1.3.5), with no native node-pty dependency. A Bun terminal has no pause, which is why flow control is
   the ack window above and not a stopped read. One `TerminalHost` per server holds the attach clients; each connection
   owns the terminals it opened and **detaches them (kills only the attach client) when its socket closes**; the same on
   `stop()`. Limits: 8 terminals per connection, 16 per server (`terminal_limit`), cols 1–500, rows 1–200, input frames
@@ -8215,11 +8209,9 @@ here and nothing depends on xterm.js.
   The socket-close integration test captures its own real attachments and awaits their detach promises (which await
   process exit), not a host-wide process-name scan or a polling loop. Another connection's shell must remain alive.
 - **Availability and installation.** The server finds zellij through `AIKI_ZELLIJ`, then `PATH`, then
-  `~/.local/bin/zellij`. The PC and the T14 already have it on the service's PATH through
-  `/home/user/.local/bin` (home-manager's `programs.zellij`), but that is an accident of the PATH line:
-  nix-config's `aiki.nix` should list `zellij` in its `lib.makeBinPath` with the other tools, and the host
-  should declare `users.users.aiki.linger = true`. The VM has no zellij: `deploy/backend.sh` gains `ensure_zellij`
-  beside `ensure_bun`, which installs the pinned static (musl) release into `~/.local/bin` and checks its SHA-256.
+  `~/.local/bin/zellij`. Include zellij on the service's PATH rather than relying on an interactive shell profile.
+  For remote deployments, `ensure_zellij` in `deploy/backend.sh` installs the pinned static (musl) release
+  into `~/.local/bin` and checks its SHA-256.
   A backend without zellij answers `terminal.list` with `available: false` and the reason; `terminal.open` fails with
   `terminal_unavailable` and that sentence, and the app shows it where the terminal would be.
 - **The app** (web). A *Terminal* button in the project header (the ⋯ menu on a phone) and *Open terminal in this

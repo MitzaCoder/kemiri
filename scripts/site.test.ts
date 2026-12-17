@@ -86,10 +86,19 @@ test('release notes: every release is in the index, the newest has a finished pa
 	const listed = [...index.matchAll(/<li class="rel-item(?: latest)?" id="([^"]+)">/g)].map((match) => match[1]!);
 	expect(index.match(/class="rel-item latest"/g)).toHaveLength(1);
 	expect(index.match(/<span class="badge">Latest<\/span>/g)).toHaveLength(1);
-	// Every release with notes in the repository is listed, either with its own page or with its GitHub release.
+	// Only the next pilot can have an unlisted draft, until the version bump.
+	const { version } = await Bun.file(join(root, 'packages/protocol/package.json')).json();
+	const nextPilot = ('v' + version).replace(/-pilot\.(\d+)$/, (_, n) => '-pilot.' + (Number(n) + 1));
 	const tagged = [...new Bun.Glob('*.md').scanSync(join(root, 'docs/releases'))].map((name) => name.replace(/\.md$/, ''));
 	expect(tagged.length).toBeGreaterThan(4);
-	for (const tag of tagged) expect(listed).toContain(tag);
+	for (const tag of tagged) {
+		const notes = await Bun.file(join(root, 'docs/releases', tag + '.md')).text();
+		if (notes.includes('<!-- Draft release notes -->')) {
+			expect(tag).toBe(nextPilot);
+			expect(tag).not.toBe('v' + version);
+			expect(listed).not.toContain(tag);
+		} else expect(listed).toContain(tag);
+	}
 	const pinned = (await Bun.file(bootstrap).text()).match(/^version=(v[^\s]+)$/m)?.[1];
 	expect(listed).toContain(pinned!);
 	const pages = [...new Bun.Glob('*/index.html').scanSync(join(root, 'site/releases'))].map((path) => path.split('/')[0]!);

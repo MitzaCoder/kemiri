@@ -45,7 +45,7 @@ system | user | launchd) shift ;;
 *) echo "usage: backend.sh system|user|launchd release|unchanged|rollback|list|status|health ..." >&2; exit 2 ;;
 esac
 
-BUN_VERSION=${DEPLOY_BUN_VERSION:-1.4.2}
+BUN_VERSION=${DEPLOY_BUN_VERSION:-1.4.4}
 # zellij runs the app's terminals (docs/DESIGN.md "Terminals"). The VM has none, so a pinned static release goes into
 # ~/.local/bin like bun; the SHA-256 is that of the `zellij` binary inside the release archive (published beside it).
 ZELLIJ_VERSION=${DEPLOY_ZELLIJ_VERSION:-0.45.1}

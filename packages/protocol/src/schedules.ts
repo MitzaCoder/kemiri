@@ -180,7 +180,7 @@ export const SchedulesListResponseSchema = Type.Object({
 	type: Type.Literal("schedules.list"),
 	id: RequestIdSchema,
 	schedules: Type.Array(ScheduleSchema),
-	timezone: Type.String({ description: 'The backend\'s IANA timezone, e.g. "Europe/Bucharest".' }),
+	timezone: Type.String({ description: 'The backend\'s IANA timezone, e.g. "UTC".' }),
 });
 export type SchedulesListResponse = Static<typeof SchedulesListResponseSchema>;
 

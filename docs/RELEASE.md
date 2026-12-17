@@ -1,24 +1,17 @@
 # Release procedure
 
-The bridge is **v0.1.0-pilot.4**. This procedure describes **v0.1.0-pilot.8**
-(6 December 2026).
+The bridge is **v0.1.0-pilot.4**. This procedure prepares **v0.1.0-pilot.9**.
 Pilot.5 introduced canonical-only releases. Owner approval is required for publication.
 Never move main, retarget a published tag, or deploy as a release step.
 Past release notes under `releases/` remain historical records.
 
 ## Notes for the next release
 
-**Choose GPT-6.3 Astra.** Open the model picker in main chat, or choose it for
-workers, with OpenAI or OpenAI Codex. Its thinking choices are Low, Medium,
-High, Xhigh and Max. Existing model defaults stay as they are. OpenCode Go
-no longer offers `hy3` or `hy4-preview`. Saved choices are marked unavailable
-so they can be replaced deliberately.
-
-Pi 1.10.0 changes the saved format for active tools and retry waits without
-changing the SQLite schema number. Update when work is idle. Kemiri makes a
-rollback copy before first writing each existing project store, including
-closed and archived projects. A code-only rollback is not enough; see
-[Pi 1.10.0 session-store rollback](#pi-1100-session-store-rollback).
+Read the [pilot.9 notes](releases/v0.1.0-pilot.9.md) before upgrading.
+From pilot.8, Pi 1.6.0 → 1.10.0 converts session databases from schema 2 to 3
+and changes in-progress tool and retry records. This is a one-way change.
+Back up every backend while stopped. Reverting code alone cannot restore the
+old data. See [session-store rollback](#pi-180-session-store-rollback).
 
 ## Upgrade path
 
@@ -49,8 +42,8 @@ service/state names stay in place. Never rename them as part of this release.
 
 Bump the four workspace package versions and bun.lock, SERVER_VERSION in
 packages/protocol/src/common.ts, the Android default release tag and its increasing
-version-code regression, and scripts/release-workflow.test.ts. Pilot.8 is
-`0.1.0-pilot.8` / Android code `1000008`. The release builders embed the approved
+version-code regression, and scripts/release-workflow.test.ts. Pilot.9 is
+`0.1.0-pilot.9` / Android code `1000009`. The release builders embed the approved
 tag and commit; do not manufacture RELEASE.json or signed metadata in source.
 Pilot.8 is the verified public release. Prepare each future
 site-pin commit separately, using the checklist in [SITE.md](SITE.md).
@@ -79,9 +72,9 @@ Run each gate in order, with isolated HOME/XDG and both private prefixes unset:
 
 ```sh
 bun install --frozen-lockfile
-bun test
+bun run test:release
 bun run typecheck
-(cd apps/web && bun run check && bun test && bun run build)
+(cd apps/web && bun run check && bun test)
 bun apps/android/scripts/generate-protocol.ts --check
 apps/android/scripts/build.sh :app:checkReleaseVersion :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
 bun scripts/check-public.ts --denylist="$PRIVATE_DENYLIST" --require-scanner
@@ -90,18 +83,22 @@ bun scripts/check-site.ts
 bun test scripts/site.test.ts
 ```
 
+Allow 1,200 seconds for the root suite. Run just one suite at a time, separate
+from web and Android checks. Record any files retried alone. The web check
+already builds the app. Before tagging, run the Release workflow manually
+on the candidate to exercise the same checks without staging a release.
+
 Use an explicit empty external HARNESS_ANDROID_PROPERTIES, never operator config.
 Rehearse pilot.4's installed updater with only canonical binary assets, disposable
 HOME/XDG, USER set, loopback ports and no service operations. Verify retained
 config/data/pairings, restart and rollback. The source-fallback exception above
 must be in the next release notes. Self-update acceptance also covers held tools,
 Cancel, force confirmation, checksum refusal and broken-candidate rollback.
-A code rollback never rolls back data. For pilot.8, also rehearse updating from
-published pilot.7 using a local `--release-base-url` with the candidate assets.
-Verify retained data, credentials and pairings, health after updating and health
-and retained data after rollback to pilot.7. Update when idle and after a backup.
-The historical rollback to pilot.6 keeps tasks, chats and finished work but cannot
-resume a turn saved in pi 1.6.0's newer format, introduced in pilot.7.
+A code rollback never rolls back data. Rehearse updating a stopped, backed-up pilot.8
+installation using a local `--release-base-url` with the candidate assets.
+Verify credentials, pairings, data and health after upgrading. Exercise both
+failed activation before conversion and a return to pilot.8 after conversion
+using the [restore procedure](#pi-180-session-store-rollback).
 
 ## Release notes page on kemiri.dev
 
@@ -109,7 +106,9 @@ Every release gets a page at `https://kemiri.dev/releases/TAG/`, listed first in
 `site/releases/index.html`. It is written for people who use Kemiri: what is new and
 why it matters, what changed, how to update. It is not the commit log and not a copy
 of `docs/releases/TAG.md`, which stays the GitHub release text with the exact upgrade
-detail. Prepare the page in the release-preparation commit:
+detail. Only the next pilot may have notes marked `<!-- Draft release notes -->`
+without an index entry. Remove that marker and prepare the page in the same
+release-preparation commit as the version bump:
 
 ```sh
 bun scripts/new-release-page.ts "$TAG" YYYY-MM-DD "One line on what this release is about"
@@ -164,7 +163,7 @@ that both currently have automated coverage only.
 Only after approval, push the single reviewed annotated tag. The release workflow
 checks root/web, protocol generation and public hygiene, smoke-tests all three
 native executables and stages a draft using `docs/releases/TAG.md`. Missing notes
-or a non-Kemiri heading fail closed. It does not sign Android or publish the draft.
+or a non-Kemiri heading fail closed. Notes still marked as drafts also block staging. It does not sign Android or publish the draft.
 
 Download the draft into a fresh directory, add only the six reviewed manual files,
 verify `kemiri/RELEASE.json` inside the source archive, all sidecars and APK

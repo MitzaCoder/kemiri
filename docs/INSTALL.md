@@ -2,6 +2,8 @@
 
 The fresh-install commands below follow the verified public pilot.8 release.
 See the [pilot.8 release notes](releases/v0.1.0-pilot.8.md) for the exact downloads and upgrade steps.
+Preparing for pilot.9? Read [what changes before updating](releases/v0.1.0-pilot.9.md),
+including the one-way database conversion and wider Antigravity permissions.
 Linux is the tested host; the macOS background service and Android real-network pairing
 have automated coverage only, not hands-on acceptance.
 Pilot.4 remains the upgrade bridge. Pilot.3 itself uses `aiki`;
@@ -10,7 +12,8 @@ stop it and run `aiki update --version v0.1.0-pilot.4`, then use
 Pilot.5 and later read only KEMIRI_* process settings and migrate server.env.
 Process settings beat file settings. Fresh installs use Kemiri XDG
 roots. Existing legacy defaults are reused without copying; populated independent
-old/new defaults require an explicit path. Recorded installation paths always win.
+old/new defaults require an explicit path. The installed launcher keeps using
+the [recorded directories](#commands-and-paths).
 
 Kemiri runs your agents and tools as **your user**, with your filesystem access and provider spending authority.
 Each person installs their own backend. This experimental installer is for Linux and macOS, x64/arm64; Windows
@@ -105,6 +108,29 @@ choose a project folder, then choose its coordinator model. Providers still conn
 Claude Code and Codex CLIs are not required. Subscription access is subject to provider policy/account eligibility;
 paid API keys are the straightforward alternative. A saved credential is not proof of successful inference.
 
+### Optional features in pilot.9
+
+- **Antigravity workers have wider access than in pilot.8.** Like other workers,
+  they run commands with the backend account’s filesystem and network access.
+  There is no terminal sandbox. Kemiri automatically accepts native tool
+  permission requests from the active worker and its subagents. A separate
+  workspace does not confine them. Only enable this for trusted projects.
+- **GitHub pull requests:** install the [GitHub CLI](https://cli.github.com/) on
+  the backend and run `gh auth login` as the account running Kemiri. Check
+  `gh auth status` and make sure the service can find `gh` on its PATH.
+  Check **Settings → This project → Advanced → Tickets and pull requests →
+  GitHub repositories**. The backend polls GitHub for linked projects.
+  Set `KEMIRI_PULL_REQUEST_POLLING=off` in `server.env` and restart to stop polling.
+  **Allow posting reviews to GitHub** is separate and off by default.
+- **OpenCode Go:** with this account, the backend checks the public model list
+  after startup and daily. Set `KEMIRI_MODEL_CATALOG_CHECK=off` in `server.env`
+  and restart to turn off this check.
+- **Dictation:** [run a local speech engine](OPERATIONS.md#private-dictation)
+  on one trusted computer. Pair it in **Settings → This device → Computers**,
+  then choose it under **Dictation → Speech server**. Leave **Tidy dictation**
+  off for standalone whisper.cpp. Choosing an account model for cleanup sends
+  the transcript to that provider before the message is sent.
+
 ## Notion sign-in
 
 Pilot.3 fixes “Could not start MCP sign-in” on local installs opened through either
@@ -153,6 +179,14 @@ the installed CLI loads that explicit file, never a fallback HOME/XDG file. It l
 entry points then use the same startup/auth dispatcher and live-owner socket check. Startup prints effective data/config
 paths before importing the server. CLI-spawned helpers use the same shared child-environment scrubber. Keep
 persistent storage identity settings stable; never borrow another installation's environment or credential files.
+
+Changing `XDG_CONFIG_HOME` after installation does not move the launcher's
+config or data. For source runs, explicit `KEMIRI_CONFIG_DIR` and `KEMIRI_DATA_DIR`
+win for their respective paths. Otherwise a discovered install record takes
+precedence over XDG defaults for data. For config, an explicit `XDG_CONFIG_HOME`
+wins over an unscoped default installation, but not a record located with
+`KEMIRI_INSTALL_DIR`, `XDG_DATA_HOME` or the executable path. Check the paths
+printed at startup before changing anything.
 Source/deploy entry points use KEMIRI_* only; update unit/deploy inputs before deployment.
 
 Change port by putting `KEMIRI_PORT=17317` in this installation's `server.env`, or supplying `KEMIRI_PORT` to both
@@ -162,6 +196,14 @@ Reinstall the user service after changing tool paths. macOS logs are under the i
 Linux logs use the user journal.
 
 ## Updating, rollback, backup and removal
+
+**From pilot.8 to pilot.9, once published:** let work finish and back up each
+stopped backend before updating. Allow twice the size of each project database
+plus 128 MiB free before its conversion, after accounting for earlier copies.
+[Follow the pilot.9 update steps](releases/v0.1.0-pilot.9.md). Reverting code
+alone cannot undo this conversion. Keep the upgrade backups. After a one-click
+update, restart the service or foreground launcher once to get the new supervisor.
+Reload all browser tabs and install the matching signed APK before editing drafts.
 
 **One-click updates:** on a release with self-update support, use **Update now** beside the navigation version
 or in Settings → About. Review the exact from → to version and release notes, then confirm. Any paired owner
@@ -230,7 +272,7 @@ new release through Bun; subsequent updates use its binary-aware installer. Neve
 Back up `data/` and your config directory **while stopped**, plus repositories separately. These include provider
 credentials, conversations, artifacts and absolute repository paths: protect backups like secrets. A code rollback
 does **not** undo database migrations, so consult release notes before downgrading. Automatic health rollback
-has the same limitation: release storage changes must remain backward-compatible. No nightly channel or unattended
+has the same limitation. No nightly channel or unattended
 scheduled installation is enabled; each update requires an owner's confirmation.
 
 ```sh

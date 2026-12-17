@@ -35,6 +35,9 @@ async function runTests(...args: string[]) {
 			env: {
 				PATH: process.env.PATH,
 				USER: process.env.USER,
+				// Release CI installs a pinned headless shell outside PATH.
+				CHROMIUM_BIN: process.env.CHROMIUM_BIN,
+				CHROMIUM_NO_SANDBOX: process.env.CHROMIUM_NO_SANDBOX,
 				HOME: directory("home"),
 				TMPDIR: "/tmp",
 				XDG_CONFIG_HOME: directory("config"),
