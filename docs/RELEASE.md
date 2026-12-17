@@ -24,7 +24,12 @@ free per conversion, in addition to the copies already made for other projects.
 
 During an in-app update, pilot.8 can still roll back a failed health check:
 conversion waits until the supervisor confirms the release and clears its recovery
-journal. Then even closed and archived projects can convert during startup.
+journal. Pilot.8's supervisor replaces `previous` with the failed candidate
+on automatic rollback. Check `kemiri version` and do not roll back a second
+time if pilot.8 is already selected. The new supervisor preserves the earlier
+`previous` link on failure, but it does not run until the next full restart.
+
+After a successful switch, even closed and archived projects can convert during startup.
 Kemiri saves a private `session.sqlite.schema-2-*.backup` beside each old store
 before converting it. **Keep the copies.** `kemiri rollback` switches code only.
 See [Restore pilot.8 session stores](#restore-pilot8-session-stores) before restarting.
