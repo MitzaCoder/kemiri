@@ -184,9 +184,13 @@ describe("memory shortage alert in the server", () => {
 		const hello = await client.request({
 			type: "hello",
 			protocolVersion: 1,
-			client: { name: "fixture", features: ["in-app-alerts"] },
+			client: { name: "fixture", features: ["in-app-alerts", "command-memory-alerts"] },
 		});
-		expect(hello).toMatchObject({ type: "hello", features: expect.arrayContaining(["in-app-alerts"]) });
+		expect(hello).toMatchObject({ type: "hello", features: expect.arrayContaining(["in-app-alerts", "command-memory-alerts"]) });
+		// An older app does not know the kind: it gets no alert live, none in the recent list and no preference for it.
+		const older = await TestClient.open(setup.server);
+		cleanups.push(async () => older.close());
+		await older.request({ type: "hello", protocolVersion: 1, client: { name: "older", features: ["in-app-alerts"] } });
 		const project = await client.request({ type: "projects.add", path: setup.projectDir });
 		if (project.type !== "projects.add") throw new Error(JSON.stringify(project));
 		const projectId = project.project.id;
@@ -232,6 +236,13 @@ describe("memory shortage alert in the server", () => {
 			key: expect.stringContaining("memory-shortage:"),
 		});
 		expect(event.alert.body).toContain('Worker "fix-tests" is using 33.0 GiB in 2 processes.');
+		const recent = await older.request({ type: "notifications.recent", after: 0 });
+		if (recent.type !== "notifications.recent") throw new Error(JSON.stringify(recent));
+		expect(recent.events.some(entry => entry.type === "alert" && entry.alert.kind === "memory_shortage")).toBe(false);
+		expect(older.messages.some(message => message.type === "notifications.alert" && message.alert.kind === "memory_shortage")).toBe(false);
+		const current = await client.request({ type: "notifications.recent", after: 0 });
+		if (current.type !== "notifications.recent") throw new Error(JSON.stringify(current));
+		expect(current.events.some(entry => entry.type === "alert" && entry.alert.kind === "memory_shortage")).toBe(true);
 
 		const seen = await view.waitForView(value =>
 			value.entries.some(entry => entryText(entry).startsWith("[check-in] The machine is short of memory")), 4_000);

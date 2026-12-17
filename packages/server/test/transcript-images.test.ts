@@ -2,7 +2,7 @@
  * T621: tool-result images are stored by reference (capped in size) and hydrated back for the model,
  * while legacy inline tool-result images are lazily externalized on `conversation.watch` and `conversation.page`.
  */
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { writeFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
@@ -108,12 +108,13 @@ function deterministicPayload(byteLength: number, seed: number): string {
 	return buf.toString("base64");
 }
 
-async function openProject(): Promise<{ test: TestSetup; client: TestClient; projectId: string }> {
+/** The clients that read image references say so in `hello`; older ones keep getting inline images (T703). */
+async function openProject(clientFeatures: readonly string[] = ["transcript-image-refs"]): Promise<{ test: TestSetup; client: TestClient; projectId: string }> {
 	const test = await createSetup({ terminals: false });
 	cleanups.push(test.cleanup);
 	const client = await TestClient.open(test.server);
 	clients.push(client);
-	await client.hello();
+	await client.request({ type: "hello", protocolVersion: 1, client: { name: "test", version: "0", features: [...clientFeatures] } });
 	const added = await client.request({ type: "projects.add", path: test.projectDir });
 	if (added.type !== "projects.add") throw new Error(JSON.stringify(added));
 	await client.request({
@@ -321,7 +322,7 @@ describe("tool-result transcript images", () => {
 		const server2 = await test.restart();
 		const client2 = await TestClient.open(server2);
 		clients.push(client2);
-		await client2.hello();
+		await client2.request({ type: "hello", protocolVersion: 1, client: { name: "test", features: ["transcript-image-refs"] } });
 
 		const t0 = performance.now();
 		const watch = await client2.request({ type: "conversation.watch", projectId });
@@ -578,5 +579,83 @@ describe("pasted user transcript images (T625)", () => {
 
 		// 3. No attachment directory was created for the worker (no duplicate copy on disk).
 		await expect(stat(test.server.manager.files.directory(projectId, Number(workerConv.id)))).rejects.toThrow();
+	}, 20_000);
+});
+
+describe("transcript images across client versions (T703)", () => {
+	const pasted = Buffer.from(deterministicPayload(64 * 1024, 404), "base64");
+	const pastedB64 = pasted.toString("base64");
+
+	async function writeUserImage(test: TestSetup, projectId: string, block: Record<string, unknown>) {
+		const { conversation } = await test.server.manager.conversation(projectId);
+		const written = await conversation.submit({
+			type: "write",
+			entry: { kind: "kemiri.owner-chat", model: [{ role: "user", content: [{ type: "text", text: "Screenshot" }, block as never], timestamp: Date.now() }] },
+		}, BACKGROUND_CONTEXT);
+		await written.status(BACKGROUND_CONTEXT);
+	}
+
+	const imageBlocks = (entry: EntryRecord | undefined) =>
+		((entry?.model?.[0] as { content?: Array<Record<string, unknown>> } | undefined)?.content ?? []).filter(block => block.type === "image");
+
+	it("gives a client without transcript-image-refs the stored image inline, on watch and page", async () => {
+		const { test, client, projectId } = await openProject([]);
+		const stored = await test.server.manager.files.putBytes(projectId, 1, "pasted.png", "image/png", pasted);
+		await writeUserImage(test, projectId, { type: "image", mimeType: "image/png", url: stored.url, attachmentId: stored.id, size: stored.size, name: stored.name });
+
+		const watch = await client.request({ type: "conversation.watch", projectId });
+		if (watch.type !== "conversation.watch") throw new Error(JSON.stringify(watch));
+		expect(imageBlocks(watch.view.entries.find(entry => entry.kind === "pi.user"))).toEqual([{ type: "image", data: pastedB64, mimeType: "image/png" }]);
+
+		const page = await client.request({ type: "conversation.page", projectId, limit: 10, order: "descending" });
+		if (page.type !== "conversation.page") throw new Error(JSON.stringify(page));
+		expect(imageBlocks(page.entries.find(entry => entry.kind === "pi.user"))).toEqual([{ type: "image", data: pastedB64, mimeType: "image/png" }]);
+	}, 20_000);
+
+	it("leaves legacy inline images inline and writes no attachment for a client without transcript-image-refs", async () => {
+		const { test, client, projectId } = await openProject([]);
+		const put = spyOn(test.server.manager.files, "putBytes");
+		await writeUserImage(test, projectId, { type: "image", data: pastedB64, mimeType: "image/png" });
+		const watch = await client.request({ type: "conversation.watch", projectId });
+		if (watch.type !== "conversation.watch") throw new Error(JSON.stringify(watch));
+		expect(imageBlocks(watch.view.entries.find(entry => entry.kind === "pi.user"))).toEqual([{ type: "image", data: pastedB64, mimeType: "image/png" }]);
+		expect(put).not.toHaveBeenCalled();
+	}, 20_000);
+
+	it("says an image is gone, in text, when its file was removed", async () => {
+		const { test, client, projectId } = await openProject([]);
+		const stored = await test.server.manager.files.putBytes(projectId, 1, "gone.png", "image/png", pasted);
+		await writeUserImage(test, projectId, { type: "image", mimeType: "image/png", url: stored.url, attachmentId: stored.id, size: stored.size, name: stored.name });
+		await rm(stored.path);
+		const watch = await client.request({ type: "conversation.watch", projectId });
+		if (watch.type !== "conversation.watch") throw new Error(JSON.stringify(watch));
+		const content = (watch.view.entries.find(entry => entry.kind === "pi.user")?.model?.[0] as { content: Array<{ type: string; text?: string }> }).content;
+		expect(content.at(-1)).toEqual({ type: "text", text: "[Image attachment gone.png is no longer available.]" });
+	}, 20_000);
+
+	it("keeps the inline image and still answers when an attachment cannot be written", async () => {
+		const { test, client, projectId } = await openProject();
+		spyOn(test.server.manager.files, "putBytes").mockRejectedValue(Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }));
+		await writeUserImage(test, projectId, { type: "image", data: pastedB64, mimeType: "image/png" });
+
+		const watch = await client.request({ type: "conversation.watch", projectId });
+		if (watch.type !== "conversation.watch") throw new Error(JSON.stringify(watch));
+		expect(imageBlocks(watch.view.entries.find(entry => entry.kind === "pi.user"))).toEqual([{ type: "image", data: pastedB64, mimeType: "image/png" }]);
+		const page = await client.request({ type: "conversation.page", projectId, limit: 10, order: "descending" });
+		if (page.type !== "conversation.page") throw new Error(JSON.stringify(page));
+		expect(imageBlocks(page.entries.find(entry => entry.kind === "pi.user"))).toEqual([{ type: "image", data: pastedB64, mimeType: "image/png" }]);
+	}, 20_000);
+
+	it("externalizes the same legacy image once the disk accepts writes again", async () => {
+		const { test, client, projectId } = await openProject();
+		const put = spyOn(test.server.manager.files, "putBytes").mockRejectedValueOnce(new Error("EROFS"));
+		await writeUserImage(test, projectId, { type: "image", data: pastedB64, mimeType: "image/png" });
+		const first = await client.request({ type: "conversation.page", projectId, limit: 10, order: "descending" });
+		if (first.type !== "conversation.page") throw new Error(JSON.stringify(first));
+		expect(imageBlocks(first.entries.find(entry => entry.kind === "pi.user"))[0]).toHaveProperty("data");
+		const second = await client.request({ type: "conversation.page", projectId, limit: 10, order: "descending" });
+		if (second.type !== "conversation.page") throw new Error(JSON.stringify(second));
+		expect(imageBlocks(second.entries.find(entry => entry.kind === "pi.user"))[0]).toHaveProperty("url");
+		expect(put).toHaveBeenCalledTimes(2);
 	}, 20_000);
 });

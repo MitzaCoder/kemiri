@@ -1580,7 +1580,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	await maintenanceClock.start();
 	const goCatalog = unobservedModels.getProvider("opencode-go");
 	const stopModelCatalogDrift = goCatalog && recentAlerts && options.modelCatalogDrift !== false && serverSettings.KEMIRI_MODEL_CATALOG_CHECK !== "off"
-		? startModelCatalogDriftCheck({ ...options.modelCatalogDrift, provider: goCatalog, notify: event => notifications.notify(event), log })
+		? startModelCatalogDriftCheck({ ...options.modelCatalogDrift, provider: goCatalog, configured: async () => (await unobservedModels.checkAuth(goCatalog.id)) !== undefined, notify: event => notifications.notify(event), log })
 		: undefined;
 	// Requests made before the request log existed are read back from the transcripts, in the background: live rows of a
 	// project wait for its read-back. The log keeps its days by pruning now and once a day.

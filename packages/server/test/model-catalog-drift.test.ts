@@ -13,6 +13,8 @@ const NEWER_NAME = "DeepSeek V4.1 Flash 1215";
 
 // Keep pi-ai's bundled models, but never discover a real API key from the test runner's environment.
 const unconfiguredGoProvider = () => ({ ...opencodeGoProvider(), auth: {} });
+// The same provider with a key, as after signing in to OpenCode Go. Nothing is resolved or sent with it.
+const configuredGoProvider = () => ({ ...opencodeGoProvider(), auth: { apiKey: { name: "Fixture key", resolve: async () => ({ auth: {} }) } } });
 
 async function catalogClient(setup: TestSetup, supportsDrift = true) {
 	const client = await TestClient.open(setup.server);
@@ -93,8 +95,37 @@ test("catalog comparison reports renamed, added and dropped chat IDs in stable o
 	expect(compareModelCatalogs(publicNames, new Map([...publicNames].reverse()))).toEqual([]);
 });
 
+test("the check asks opencode.ai only while an OpenCode Go credential is configured", async () => {
+	const requested: string[] = [];
+	const answer = (async (url: string) => { requested.push(url); return Response.json({ data: [chatModel("x", "X")] }); }) as unknown as typeof fetch;
+	let signIn = () => {};
+	const timer = manualCatalogTimer();
+	const setup = await createSetup({ configureModels: models => { models.setProvider(unconfiguredGoProvider()); signIn = () => models.setProvider(configuredGoProvider()); }, modelCatalogDrift: { schedule: timer.schedule, fetch: answer } });
+	await timer.run();
+	expect(requested).toEqual([]);
+	// Signing in later is picked up by the next daily check, without a restart.
+	signIn();
+	await timer.run();
+	expect(requested).toEqual([OPENCODE_GO_CATALOG_URL]);
+	expect(timer.delay).toBe(86_400_000);
+	await setup.server.stop();
+});
+
+test("the check stays off with KEMIRI_MODEL_CATALOG_CHECK=off even with a credential", async () => {
+	const timer = manualCatalogTimer();
+	const previous = process.env.KEMIRI_MODEL_CATALOG_CHECK;
+	process.env.KEMIRI_MODEL_CATALOG_CHECK = "off";
+	try {
+		const setup = await createSetup({ configureModels: models => models.setProvider(configuredGoProvider()), modelCatalogDrift: { schedule: timer.schedule } });
+		expect(timer.delay).toBeUndefined();
+		await setup.server.stop();
+	} finally {
+		if (previous === undefined) delete process.env.KEMIRI_MODEL_CATALOG_CHECK; else process.env.KEMIRI_MODEL_CATALOG_CHECK = previous;
+	}
+});
+
 test("the delayed and daily check posts one alert per difference set, including across restart", async () => {
-	const provider = unconfiguredGoProvider();
+	const provider = configuredGoProvider();
 	const timer = manualCatalogTimer();
 	const log: string[] = [];
 	const requested: { url: string; options?: RequestInit }[] = [];
@@ -111,7 +142,7 @@ test("the delayed and daily check posts one alert per difference set, including 
 	let client = await catalogClient(setup);
 	const legacy = await catalogClient(setup, false);
 	const catalog = await client.request({ type: "models.list" });
-	expect(catalog).toMatchObject({ type: "models.list", providers: expect.arrayContaining([expect.objectContaining({ id: provider.id, configured: false })]) });
+	expect(catalog).toMatchObject({ type: "models.list", providers: expect.arrayContaining([expect.objectContaining({ id: provider.id, configured: true })]) });
 	expect(timer.delay).toBe(15_000);
 	expect(requested).toHaveLength(0);
 	await timer.run();

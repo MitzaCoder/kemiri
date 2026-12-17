@@ -22,7 +22,9 @@ import {
 } from "@earendil-works/pi-durable";
 import type { ImageLimits, ImageProcessor } from "@earendil-works/pi-durable/tools";
 import {
+	INPUT_IMAGE_MAX_BYTES,
 	INPUT_IMAGE_MIME_TYPES,
+	INPUT_IMAGES_MAX_BYTES,
 	TOOL_IMAGE_MAX_BASE64_BYTES,
 	TOOL_IMAGE_MAX_BYTES,
 	TOOL_IMAGE_MAX_EDGE,
@@ -346,6 +348,67 @@ export async function hydrateMessageImages(
 	return hydrated;
 }
 
+/** An image the wire hands back inline to a client that cannot read references: no more than a pasted image holds. */
+const WIRE_INLINE_IMAGE_MAX_BYTES = INPUT_IMAGE_MAX_BYTES;
+/** All images of one entry together. */
+const WIRE_INLINE_ENTRY_MAX_BYTES = INPUT_IMAGES_MAX_BYTES;
+
+/**
+ * For a client that did not say `transcript-image-refs` in `hello`: replaces the stored `TranscriptImageRef` blocks of an
+ * entry with inline base64 images, the shape older clients draw. A file that is gone becomes a short text; an image over
+ * the bounds stays a reference, which such a client skips. The entry is returned as is when it holds no reference.
+ */
+export async function inlineEntryImages(entry: EntryRecord, projectId: string, files: ChatFileStore): Promise<EntryRecord> {
+	if (entry.kind !== "pi.tool-result" && entry.kind !== "pi.user" && entry.kind !== "kemiri.owner-chat") return entry;
+	const model = Array.isArray(entry.model) ? entry.model : undefined;
+	const dataRecord = typeof entry.data === "object" && entry.data !== null ? (entry.data as Record<string, unknown>) : undefined;
+	const peerContent = Array.isArray(dataRecord?.peerDisplayContent) ? dataRecord.peerDisplayContent : undefined;
+	const holdsRef = (content: unknown) => Array.isArray(content) && content.some(isTranscriptImageRef);
+	const modelHasRef = model?.some(message => typeof message === "object" && message !== null && holdsRef((message as { content?: unknown }).content)) === true;
+	const peerHasRef = peerContent !== undefined && holdsRef(peerContent);
+	if (!modelHasRef && !peerHasRef) return entry;
+
+	let budget = WIRE_INLINE_ENTRY_MAX_BYTES;
+	const inlineBlocks = async (blocks: readonly unknown[]): Promise<unknown[]> => {
+		const next: unknown[] = [];
+		for (const block of blocks) {
+			const parsed = isTranscriptImageRef(block) ? parseAttachmentUrl(block.url) : undefined;
+			if (!isTranscriptImageRef(block) || parsed === undefined || parsed.projectId !== projectId) {
+				next.push(block);
+				continue;
+			}
+			if ((block.size ?? 0) > WIRE_INLINE_IMAGE_MAX_BYTES || (block.size ?? 0) > budget) {
+				next.push(block);
+				continue;
+			}
+			const loaded = await files.readBytes(projectId, parsed.conversationId, parsed.attachmentId).catch(() => undefined);
+			if (loaded === undefined) {
+				next.push({ type: "text", text: `[Image attachment ${block.name ?? block.attachmentId} is no longer available.]` });
+			} else if (loaded.bytes.byteLength > WIRE_INLINE_IMAGE_MAX_BYTES || loaded.bytes.byteLength > budget) {
+				next.push(block);
+			} else {
+				budget -= loaded.bytes.byteLength;
+				next.push({ type: "image", data: Buffer.from(loaded.bytes).toString("base64"), mimeType: block.mimeType });
+			}
+		}
+		return next;
+	};
+
+	let nextModel = entry.model;
+	if (modelHasRef && model !== undefined) {
+		const messages: unknown[] = [];
+		for (const message of model) {
+			const content = typeof message === "object" && message !== null ? (message as { content?: unknown }).content : undefined;
+			messages.push(holdsRef(content) ? { ...(message as object), content: await inlineBlocks(content as unknown[]) } : message);
+		}
+		nextModel = messages;
+	}
+	const nextData = peerHasRef && dataRecord !== undefined && peerContent !== undefined
+		? { ...dataRecord, peerDisplayContent: await inlineBlocks(peerContent) }
+		: entry.data;
+	return { ...entry, ...(nextModel === entry.model ? {} : { model: nextModel }), ...(nextData === entry.data ? {} : { data: nextData }) };
+}
+
 /**
  * Bounded per-entry cache for lazily externalized legacy wire entries.
  * Committed durable entries are immutable, so caching by `(projectId, conversationId, entryId)` keeps repeated
@@ -384,6 +447,7 @@ export class WireImageExternalizer {
 
 		const prefix = entry.kind === "pi.user" ? "image" : "tool-image";
 		let imageIndex = 0;
+		let complete = true;
 		const externalizeBlocks = async (blocks: readonly unknown[]): Promise<unknown[]> => {
 			const nextContent: unknown[] = [];
 			for (const block of blocks) {
@@ -393,7 +457,15 @@ export class WireImageExternalizer {
 				}
 				const bytes = Buffer.from(block.data, "base64");
 				const fileName = imageFileName(block.mimeType, imageIndex++, undefined, prefix);
-				const stored = await files.putBytes(projectId, entry.conversationId, fileName, block.mimeType, bytes);
+				let stored: Awaited<ReturnType<ChatFileStore["putBytes"]>>;
+				try {
+					stored = await files.putBytes(projectId, entry.conversationId, fileName, block.mimeType, bytes);
+				} catch {
+					// A full or read-only data directory must not break the view: this image stays inline, and a later read retries.
+					complete = false;
+					nextContent.push(block);
+					continue;
+				}
 				const ref: TranscriptImageRef = {
 					type: "image",
 					mimeType: stored.mimeType,
@@ -435,6 +507,7 @@ export class WireImageExternalizer {
 			...(nextModel === entry.model ? {} : { model: nextModel }),
 			...(nextData === entry.data ? {} : { data: nextData }),
 		};
+		if (!complete) return result;
 		this.#cache.set(key, result);
 		while (this.#cache.size > this.#maxEntries) {
 			const oldest = this.#cache.keys().next().value;

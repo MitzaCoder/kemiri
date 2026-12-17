@@ -15,7 +15,7 @@ export const StorageItemSchema = Type.Object({
 	path: Type.String(),
 	bytes: Type.Integer({ minimum: 0 }),
 	removable: Type.Boolean({ description: "Finished: safe to remove." }),
-	reason: Type.Union([Type.String(), Type.Null()], { description: "Why cleanup keeps this workspace, or null when removable." }),
+	reason: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: "Why cleanup keeps this workspace, or null or absent when removable. A backend from before the field leaves it out." })),
 	updatedAt: Type.String(),
 });
 export type StorageItem = Static<typeof StorageItemSchema>;

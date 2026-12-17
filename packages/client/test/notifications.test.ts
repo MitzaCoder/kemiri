@@ -243,7 +243,7 @@ describe("notification requests", () => {
 		const { client, socket } = clientFor(notificationAnswer);
 		client.connect();
 		await client.whenReady();
-		expect(socket.sent[0]).toMatchObject({ type: "hello", client: { features: ["in-app-alerts"] } });
+		expect(socket.sent[0]).toMatchObject({ type: "hello", client: { features: ["in-app-alerts", "transcript-image-refs", "command-memory-alerts"] } });
 		expect(await client.readRecentNotifications(8)).toEqual({ backendEpoch: "fixture-epoch", latestSeq: 8, events: [] });
 		await client.reportNotificationsShown(["fixture-key"]);
 		expect(socket.sent.slice(1)).toMatchObject([

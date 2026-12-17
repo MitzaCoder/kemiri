@@ -360,3 +360,13 @@ describe("inputImagesError", () => {
 		expect(base64ByteLength("QUJD")).toBe(3);
 	});
 });
+
+describe("older backends (T703)", () => {
+	const item = { id: "worker:main/w1", kind: "worker", label: "Fix", path: "/data/w1", bytes: 10, removable: true, updatedAt: "2026-01-01T00:00:00.000Z" };
+	it("accepts a storage item without a reason, as a backend from before the field sends it", () => {
+		expect(Value.Check(ServerMessageSchema, { type: "projects.storage", id: "1", totalBytes: 10, items: [item], measuredAt: "2026-01-01T00:00:00.000Z" })).toBe(true);
+		expect(Value.Check(ServerMessageSchema, { type: "projects.storage", id: "1", totalBytes: 10, items: [{ ...item, reason: null }], measuredAt: "2026-01-01T00:00:00.000Z" })).toBe(true);
+		expect(Value.Check(ServerMessageSchema, { type: "projects.storage", id: "1", totalBytes: 10, items: [{ ...item, reason: "Its task is not closed." }], measuredAt: "2026-01-01T00:00:00.000Z" })).toBe(true);
+	});
+
+});

@@ -208,6 +208,12 @@ export type ClientState = {
 	error?: string;
 };
 
+/**
+ * What every browser build of this client reads. A backend leaves out what a client does not name: stored images come
+ * inline, and a memory shortage raises no alert. Older clients name neither.
+ */
+const BUILT_IN_CLIENT_FEATURES = ["in-app-alerts", "transcript-image-refs", "command-memory-alerts"] as const;
+
 export type HarnessClientOptions = {
 	/** WebSocket URL, including the `/ws` path. */
 	url: string;
@@ -405,7 +411,7 @@ export class HarnessClient {
 		this.#webSocketFactory = options.webSocketFactory ?? defaultWebSocketFactory;
 		this.#clientName = options.clientName ?? "aiki-client";
 		this.#clientVersion = options.clientVersion;
-		this.#clientFeatures = [...new Set([...(options.clientFeatures ?? []), "in-app-alerts"])];
+		this.#clientFeatures = [...new Set([...(options.clientFeatures ?? []), ...BUILT_IN_CLIENT_FEATURES])];
 		this.#timezone = options.timezone;
 		this.#protocolVersion = options.protocolVersion ?? PROTOCOL_VERSION;
 		this.#requestTimeoutMs = options.requestTimeoutMs ?? 20_000;

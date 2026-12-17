@@ -3158,7 +3158,9 @@ Status: backend, protocol, client and web UI done (milestone 2).
   then clears the worker's path and logs the reason.
   Each completed automatic sweep atomically replaces `workspace-cleanup.json` in the project data directory with
   its timestamp and kept IDs and reasons. Refusals are logged. This diagnostic is never read for removal decisions.
-  `projects.storage` returns `reason` (null when removable) for web and Android. Listing rechecks worker and task state
+  `projects.storage` returns `reason` (null when removable) for web and Android. The field is optional on the wire:
+  a backend from before it leaves it out, and the clients read a missing reason as null (Android: `reason: String? = null`).
+  Listing rechecks worker and task state
   and can reuse a refusal for the same worker conversation during the three-minute size cache window. Manual cleanup
   and thread archive never use cached refusals or a previous positive proof.
 - Model: the one named in `worker_spawn` or on the schedule, else the first available entry in the project's
@@ -7489,7 +7491,10 @@ refuses or caps a command.
   Unless the owner turned `commandMemoryAlerts` off, one in-app `memory_shortage` alert goes to the owner per episode,
   titled `Memory running short · <project>` and naming the worker, processes and memory. It reuses the in-app alert path, tags/keys `memory-shortage:<episode>`, the urgent level, push
   kinds, mutes, quiet hours and the UI's in-app settings the way `disk_low` does. Clients only register the new
-  push kind with servers advertising `command-memory-alerts`.
+  push kind with servers advertising `command-memory-alerts`. Like `relay_recovery`, the kind is also gated by the
+  client: only a client that names `command-memory-alerts` in `hello.client.features` (the web client package and
+  Android do) gets the live alert, the entry in `notifications.recent` and the kind in its stored preferences
+  (`Connection.acceptsAlert`, `#notificationPreferences`, `#respond`). An older app never sees an unknown kind.
 - **Rejected alternatives.** Hard per-command memory/CPU limits (`ulimit -v`, cgroups) were rejected because they
   block intended heavy jobs, `ulimit -v` breaks common runtimes as measured, and macOS has no equivalent; they remain
   a later opt-in stage. Pausing commands on distress (`SIGSTOP`) was rejected for this stage because it makes the
@@ -8139,7 +8144,15 @@ inline screenshots and pasted images produced multi-megabyte WebSocket frames an
 - **Legacy inline images**: `WireImageExternalizer` lazily extracts inline images from pre-existing `pi.tool-result` and
   `pi.user` entries (including legacy `peerDisplayContent`) into `ChatFileStore` on `conversation.watch`,
   `conversation.view` and `conversation.page`, cached per immutable entry so repeat watch updates cost O(1) and carry no
-  base64 payloads.
+  base64 payloads. The externalizer is best-effort: if an attachment cannot be written (full or read-only data directory,
+  an oversized image), that image stays inline in the answer, the entry is not cached, and the next read tries again.
+- **Older clients get inline images (T703)**: references are sent only to a client that names `transcript-image-refs` in
+  `hello.client.features` (the web client package and the Android app do). For any other client,
+  `Connection.#entryForClient` skips externalization and `inlineEntryImages` (`transcript-images.ts`) turns stored
+  `TranscriptImageRef` blocks of `pi.user`, `pi.tool-result` and `kemiri.owner-chat` entries (and `peerDisplayContent`)
+  back into inline base64 on `conversation.watch` and `conversation.page`, as before references existed. It is bounded:
+  an image over the 5 MiB input-image cap, or past 20 MiB in one entry, stays a reference, which an old client skips. A file
+  that is gone becomes the same short text the model gets. Inlined entries are cached per connection like the others.
 - **On-demand rendering (Web & Android)**: both clients parse both inline base64 and validated
   `/attachments/<project>/<conversation>/<id>` image references in tool results (`ToolBody.svelte`,
   `CodemodeCallCard.svelte`, `CompactToolCards.kt`, `TranscriptCards.kt`) and user messages (`UserMessage.svelte`,
@@ -9016,9 +9029,10 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   Recorded usage and cache breakdowns still report stable model IDs. The correction never touches the runtime model.
 - The backend compares its OpenCode Go chat IDs and display names (after corrections) with the
   [public model list](https://opencode.ai/inference/go/v1/models) after a 15-second startup delay and daily
-  thereafter. The read has a 10-second timeout, uses no API key and works while OpenCode Go is not signed in,
-  so the owner can see catalog drift before choosing a model. Non-chat entries are ignored. Failed or invalid
-  reads only log a line. Set `KEMIRI_MODEL_CATALOG_CHECK=off` on the backend to disable the check.
+  thereafter. The read has a 10-second timeout and uses no API key. It runs only while an OpenCode Go credential is
+  configured (`checkAuth("opencode-go")`, asked before every check, so signing in starts it at the next check and signing
+  out stops it); a backend without one never contacts opencode.ai. Non-chat entries are ignored. Failed or invalid
+  reads only log a line. Set `KEMIRI_MODEL_CATALOG_CHECK=off` on the backend to disable the check even with a credential.
   Differences send one advisory through the existing notification Inbox and pop-ups on clients that accept
   `model-catalog-drift`, without an OS push. The notifier deduplicates the same set of differences across restarts
   within its retained keys. The versioned key lets a full report replace an old preview once. The optional

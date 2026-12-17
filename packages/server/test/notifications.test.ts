@@ -693,10 +693,21 @@ async function submit(client: TestClient, projectId: string, content: string, re
 }
 
 describe("the requests", () => {
-	it("answers the VAPID key, registers, tests, reports and forgets a device", async () => {
+	it("keeps memory shortage out of the stored kinds of a client that does not read it (T703)", async () => {
 		const { test, push } = await setupWithPush();
 		const client = await connect(test.server);
 		await client.hello();
+		const { deviceId } = await registerDevice(client, push);
+		const device = await client.request({ type: "notifications.device", deviceId });
+		if (device.type !== "notifications.device") throw errorOf(device);
+		expect(device.device?.preferences.kinds).not.toContain("memory_shortage");
+		expect(device.device?.preferences.kinds).toContain("disk_low");
+	});
+
+	it("answers the VAPID key, registers, tests, reports and forgets a device", async () => {
+		const { test, push } = await setupWithPush();
+		const client = await connect(test.server);
+		await client.request({ type: "hello", protocolVersion: 1, client: { name: "test", version: "0", features: ["command-memory-alerts"] } });
 
 		const config = await client.request({ type: "notifications.config" });
 		if (config.type !== "notifications.config") throw errorOf(config);

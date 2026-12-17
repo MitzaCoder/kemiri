@@ -2132,7 +2132,7 @@ data class StorageItem(
     val `path`: String,
     val `bytes`: Long,
     val `removable`: Boolean,
-    val `reason`: String?,
+    val `reason`: String? = null,
     val `updatedAt`: String
 )
 

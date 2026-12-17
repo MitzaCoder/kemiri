@@ -78,19 +78,25 @@ function scheduleCatalogCheck(callback: () => void, delayMs: number): () => void
 	return () => clearTimeout(timer);
 }
 
-/** Start a read-only check after startup and daily thereafter. Stop cancels the next timer and any in-flight fetch. */
+/**
+ * Start a read-only check after startup and daily thereafter. Stop cancels the next timer and any in-flight fetch.
+ * Nothing is sent to opencode.ai while no OpenCode Go credential is configured: `configured` is asked before each
+ * check, so signing in starts the checks at the next one and signing out stops them.
+ */
 export function startModelCatalogDriftCheck(options: ModelCatalogDriftOptions & {
 	provider: Provider;
+	configured: () => Promise<boolean>;
 	notify: (event: NotificationEvent) => void;
 	log: (line: string) => void;
 }): () => void {
-	const { provider, notify, log, fetch = globalThis.fetch, schedule = scheduleCatalogCheck } = options;
+	const { provider, configured, notify, log, fetch = globalThis.fetch, schedule = scheduleCatalogCheck } = options;
 	const shutdown = new AbortController();
 	let cancelTimer = schedule(() => void check(), STARTUP_DELAY_MS);
 
 	async function check(): Promise<void> {
 		if (shutdown.signal.aborted) return;
 		try {
+			if (!(await configured().catch(() => false))) return;
 			const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]);
 			const response = await fetch(OPENCODE_GO_CATALOG_URL, { signal });
 			if (!response.ok) throw new Error(`HTTP ${response.status}`);

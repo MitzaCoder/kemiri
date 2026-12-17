@@ -100,6 +100,7 @@ import type { Notifier } from "./notifications.ts";
 import { PushRelayError } from "@kemiri/protocol";
 import type { ProjectManager } from "./runtime.ts";
 import { QueuedInputs, describeContent, queueClock, splitTaskReference } from "./queued-inputs.ts";
+import { inlineEntryImages } from "./transcript-images.ts";
 import { ProviderOutageDoc, type ProviderOutage } from "./provider-outage.ts";
 import { WatchWindow, resolveWindowBounds } from "./window.ts";
 import { FEEDBACK_QUESTION_CHECK_PREFIX, OWNER_CHAT_ENTRY, wireEntry } from "./wire.ts";
@@ -363,6 +364,8 @@ export class ClientConnection {
 	#clientSupportsInAppAlerts = false;
 	#clientSupportsModelCatalogDrift = false;
 	#clientSupportsRelayRecovery = false;
+	#clientSupportsTranscriptImageRefs = false;
+	#clientSupportsCommandMemoryAlerts = false;
 
 	get canReceiveNotificationAlerts(): boolean {
 		if (!this.#ready || this.#closed || !this.#clientSupportsInAppAlerts) return false;
@@ -375,7 +378,8 @@ export class ClientConnection {
 	acceptsAlert(kind: import("@kemiri/protocol").NotificationKind): boolean {
 		return this.canReceiveNotificationAlerts && (kind !== "pull_review_requested" || this.#clientSupportsPullRequests) &&
 			(kind !== "relay_recovery" || this.#clientSupportsRelayRecovery) &&
-			(kind !== "model_catalog_drift" || this.#clientSupportsModelCatalogDrift);
+			(kind !== "model_catalog_drift" || this.#clientSupportsModelCatalogDrift) &&
+			(kind !== "memory_shortage" || this.#clientSupportsCommandMemoryAlerts);
 	}
 
 	notifyAlert(event: NotificationsAlertEvent | NotificationsResolvedEvent): void {
@@ -2274,6 +2278,8 @@ export class ClientConnection {
 		this.#clientSupportsInAppAlerts = this.#features.includes("in-app-alerts") && request.client?.features?.includes("in-app-alerts") === true;
 		this.#clientSupportsRelayRecovery = request.client?.features?.includes("relay-recovery") === true;
 		this.#clientSupportsModelCatalogDrift = request.client?.features?.includes("model-catalog-drift") === true;
+		this.#clientSupportsTranscriptImageRefs = request.client?.features?.includes("transcript-image-refs") === true;
+		this.#clientSupportsCommandMemoryAlerts = this.#features.includes("command-memory-alerts") && request.client?.features?.includes("command-memory-alerts") === true;
 		this.#clientSupportsPullSubmit = this.#features.includes("pull-review-submit") && request.client?.features?.includes("pull-review-submit") === true && request.client?.features?.includes("pull-diffs") === true;
 		this.#clientSupportsPullDiffs = this.#features.includes("pull-diffs") && request.client?.features?.includes("pull-diffs") === true;
 		this.#clientSupportsPullReviewNotes = this.#clientSupportsPullDiffs && this.#features.includes("pull-review-notes") && request.client?.features?.includes("pull-review-notes") === true;
@@ -2386,7 +2392,7 @@ export class ClientConnection {
 					entries.map(async (entry) => {
 						const cached = wiredEntryCache.get(entry);
 						if (cached !== undefined) return cached;
-						const wired = await this.#manager.wireImages.externalize(wireEntry(entry), request.projectId, this.#manager.files);
+						const wired = await this.#entryForClient(wireEntry(entry), request.projectId);
 						wiredEntryCache.set(entry, wired);
 						return wired;
 					}),
@@ -2579,7 +2585,7 @@ export class ClientConnection {
 			BACKGROUND_CONTEXT,
 		);
 		const entries = await Promise.all(
-			page.items.map((entry) => this.#manager.wireImages.externalize(wireEntry(entry), request.projectId, this.#manager.files)),
+			page.items.map((entry) => this.#entryForClient(wireEntry(entry), request.projectId)),
 		);
 		this.#respond({
 			type: "conversation.page",
@@ -2644,8 +2650,18 @@ export class ClientConnection {
 	}
 
  #notificationPreferences(preferences: NotificationPreferences): NotificationPreferences {
-  return { ...preferences, kinds: preferences.kinds.filter(kind => (kind !== "later_back" || this.#clientSupportsAttentionLater) && (kind !== "pull_review_requested" || this.#clientSupportsPullRequests)) };
+  return { ...preferences, kinds: preferences.kinds.filter(kind => (kind !== "later_back" || this.#clientSupportsAttentionLater) && (kind !== "pull_review_requested" || this.#clientSupportsPullRequests) && (kind !== "memory_shortage" || this.#clientSupportsCommandMemoryAlerts)) };
  }
+
+	/**
+	 * A client that says `transcript-image-refs` reads stored images by reference, and older inline ones are moved to
+	 * attachment storage as they are read. Any other client keeps getting inline images, as before references existed.
+	 */
+	#entryForClient(entry: EntryRecord, projectId: string): Promise<EntryRecord> {
+		return this.#clientSupportsTranscriptImageRefs
+			? this.#manager.wireImages.externalize(entry, projectId, this.#manager.files)
+			: inlineEntryImages(entry, projectId, this.#manager.files);
+	}
 
  #threadForClient(projectId: string, thread: ThreadSummary): ThreadSummary {
   return this.#clientSupportsAttentionLater ? thread : this.#manager.legacyLaterThread(projectId, thread);
@@ -2667,6 +2683,10 @@ export class ClientConnection {
    }
    if (!this.#clientSupportsRelayRecovery && message.type === "notifications.recent") {
     message = { ...message, events: message.events.filter(entry => entry.type !== "alert" || entry.alert.kind !== "relay_recovery") };
+   }
+   if (!this.#clientSupportsCommandMemoryAlerts) {
+    if (message.type === "notifications.alert" && message.alert.kind === "memory_shortage") return;
+    if (message.type === "notifications.recent") message = { ...message, events: message.events.filter(entry => entry.type !== "alert" || entry.alert.kind !== "memory_shortage") };
    }
    if (!this.#clientSupportsModelCatalogDrift && message.type === "notifications.recent") {
     message = { ...message, events: message.events.filter(entry => entry.type !== "alert" || entry.alert.kind !== "model_catalog_drift") };
