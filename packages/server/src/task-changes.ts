@@ -3,6 +3,7 @@ import type { ChangeVersion } from "@kemiri/protocol";
 import { execFile, spawn } from "node:child_process";
 import { pipeline } from "node:stream/promises";
 import { constants } from "node:fs";
+import { tmpdir } from "node:os";
 import { lstat, open, realpath } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { childEnvironment } from "./child-environment.ts";
@@ -179,6 +180,63 @@ export async function gitIntegrationTip(readGit: (args: string[]) => Promise<str
 	}
 	return undefined;
 }
+
+/** The integration tip of a jj project, from the ref its other code reads (`integrationRef`), never from a bookmark
+ * that merely happens to be called main. `auto` tries main and master, then jj's own `trunk()`. Bookmarks are
+ * read through jj: a non-colocated repository never exports them to Git refs. A conflicted or ambiguous
+ * name is no answer. */
+export async function integrationCommit(projectPath: string, configured: string | null | undefined, signal?: AbortSignal): Promise<string | undefined> {
+	if (configured === null) return undefined;
+	const hash = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+	const single = async (revset: string) => {
+		try {
+			const output = (await runVcsCommand("jj", ["--ignore-working-copy", "--at-op=@", "log", "--no-graph", "-r", revset, "-T", 'commit_id ++ "\\n"'], projectPath, 4096, false, { signal })).stdout.toString();
+			const tips = output.split("\n").filter(Boolean);
+			return tips.length === 1 && hash.test(tips[0]!) ? tips[0] : undefined;
+		} catch (error) {
+			signal?.throwIfAborted();
+			if (error instanceof VcsCommandError && error.reason === "failed") return undefined;
+			throw error;
+		}
+	};
+	const refs = configured && configured !== "auto" ? [configured] : ["refs/heads/main", "refs/heads/master"];
+	for (const ref of refs) {
+		if (!/^refs\/[A-Za-z0-9_./-]+$/.test(ref) || ref.includes("..")) throw new Error("Invalid integration ref");
+		const heads = /^refs\/heads\/(.+)$/.exec(ref)?.[1];
+		const remote = /^refs\/remotes\/([^/]+)\/(.+)$/.exec(ref);
+		const tag = /^refs\/tags\/(.+)$/.exec(ref)?.[1];
+		let tip: string | undefined;
+		if (heads) tip = await single(`bookmarks(exact:"${heads}")`);
+		else if (remote) tip = await single(`remote_bookmarks(exact:"${remote[2]}", exact:"${remote[1]}")`);
+		else if (tag) tip = await single(`tags(exact:"${tag}")`);
+		else {
+			const repo = await gitRepository(projectPath, true, signal);
+			if (!repo) return undefined;
+			const found = await gitIntegrationTip(async args => (await runVcsCommand("git", [`--git-dir=${repo}`, ...args], projectPath, undefined, false, { signal })).stdout.toString().trim(), ref);
+			tip = found && hash.test(found.tip) ? found.tip : undefined;
+		}
+		if (tip) return tip;
+	}
+	return configured && configured !== "auto" ? undefined : single("trunk() ~ root()");
+}
+
+let verbatimPatchIdProbe: Promise<boolean> | undefined;
+/** `git patch-id --verbatim` needs Git 2.38. Older Git (Ubuntu 22.04 ships 2.34) answers with usage and exit 129.
+ * Only a definite answer is remembered; a timeout is retried on the next check. */
+export function verbatimPatchIdSupported(): Promise<boolean> {
+	verbatimPatchIdProbe ??= (async () => {
+		try {
+			await runVcsCommand("git", ["patch-id", "--verbatim"], tmpdir(), 4096, false, { stdin: "" });
+			return true;
+		} catch (error) {
+			if (error instanceof VcsCommandError && error.reason === "failed" && error.exitCode === 129) return false;
+			verbatimPatchIdProbe = undefined;
+			return false;
+		}
+	})();
+	return verbatimPatchIdProbe;
+}
+export function resetGitCapabilityProbes() { verbatimPatchIdProbe = undefined; }
 
 /** Only the final trailer paragraph is interpreted; examples in the subject/body are not declarations. */
 export function taskTrailers(message: string): string[] {

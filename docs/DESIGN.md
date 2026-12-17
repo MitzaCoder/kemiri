@@ -3144,11 +3144,32 @@ Status: backend, protocol, client and web UI done (milestone 2).
   If history is missing, incomplete or a directory was replaced, keep it. New releases retain forgotten records while
   their workspace paths remain, and prune only the cleared ones.
   Landing proof for deletion is deliberately stricter than advisory source-picker facts. It verifies the canonical
-  managed path, repository and jj workspace name, reads the local main bookmark, compares both registered and on-disk
+  managed path, repository and jj workspace name, reads the project's integration tip, compares both registered and on-disk
   (possibly stale) working-copy revisions without snapshots, and refuses any nonempty working copy or tracked/unignored
   disk edits using a private scratch index. Ancestry, identical trees, exact final content at every workspace-touched
   path (including squashes with unrelated main changes), or verbatim Git patch equivalence establish landed work.
-  Both commit patches and the aggregate squash diff stream from Git into `git patch-id --verbatim`, without buffering
+  The integration tip is the project's `integrationRef` (`auto`: the `main` then `master` bookmark, then jj's `trunk()`;
+  a full ref names exactly that bookmark, remote bookmark or tag; `null` proves nothing). It is read through jj, never
+  as a Git ref, because a non-colocated repository does not export bookmarks. An unresolved, conflicted or missing tip
+  keeps the workspace. Build-folder review uses the same tip when it compares ignore rules.
+  Ignored files are local data until proven otherwise. After landing is proven, a second private-index pass lists
+  everything Git ignores in the checkout (collapsed to directories, empty ones skipped). Only a folder that
+  `buildRoots` proves regenerated (known dependency or build output beside a tracked manifest, matched by a tracked
+  `.gitignore` rule that is identical in both checkouts and the integration tip) may exist. Any other ignored entry
+  (an `.env`, a local database, notes, a nested repository, an unproven `node_modules`), an unreadable or over-large
+  listing, or a `.git` directory keeps the workspace with a controlled reason (`LOCAL_FILES_KEPT`). The sweep, bulk
+  cleanup and explicit single-item cleanup all refuse it. It remains in Settings → Storage with that reason and its path
+  for the owner to inspect and delete by hand; unlanded work is still reported first, so its proven build folders
+  stay reviewable. A directory no worker record claims (not mid-spawn: older than ten minutes, no pending
+  operation) is an orphan. No sweep or bulk request touches it. A `projects.storage.clean` that names exactly that item
+  is the owner's deliberate "remove anyway": it forgets the jj workspace and deletes the directory without proof.
+  Storage and web/Android still gate their Remove button on `removable`, so this path is reachable only by a client
+  that sends the ID.
+  Whole-workspace sweeps skip archived projects, so a restart does not open them.
+  Both commit patches and the aggregate squash diff stream from Git into `git patch-id --verbatim` (Git 2.38 or newer;
+  a one-time probe remembers a definite "unsupported" answer). Older Git, such as 2.34 on Ubuntu 22.04, skips that proof
+  rather than falling back to whitespace-insensitive patch IDs, so only ancestry, tree and touched-path proofs apply
+  and the reason says that comparing rewritten changes needs a newer Git. When used, the patches stream without buffering
   a patch or accepting a prefix. Both processes and the full UTF-8 stream must succeed. The command deadline and
   output limit on the small identities still apply. Empty commits do not count; ambiguous merges, history beyond
   the proof budget or failed reads are kept. Before removal the server records task provenance. If a batch exceeds

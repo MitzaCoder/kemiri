@@ -593,6 +593,7 @@ export class ProjectManager {
   const directories = async (path: string) => (await readdir(path, { withFileTypes: true }).catch(() => [])).filter(entry => entry.isDirectory());
   for (const project of await this.store.list()) {
    if (signal.aborted || this.#closing) break;
+   if (project.archived === true) continue; // Opening an archived project only to sweep it would start all its watchers.
    try {
     const threads = join(this.store.projectDir(project.id), "threads");
     let hasWorkers = (await directories(this.store.workspacesDir(project.id))).length > 0;
@@ -1927,6 +1928,7 @@ export class ProjectManager {
 		};
 		const projectStorage = new ProjectStorage({
 			projectPath: () => entry.project.path,
+			integrationRef: () => entry.project.integrationRef,
 			workspacesDir: this.store.workspacesDir(project.id),
 			threadsDir,
 			workers,

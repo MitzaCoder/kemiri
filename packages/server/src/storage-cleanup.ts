@@ -89,9 +89,9 @@ export class StorageCleanup {
 
 	async #reviewBuild(project: { id: string; name: string }, storage: ProjectStorage, worker: BuildWorker, actions: Action[]) {
 		const { signal, manager } = this.options;
-		await storage.withBuildWorker(worker, async (repo, deadline, checkIdle) => {
+		await storage.withBuildWorker(worker, async (repo, deadline, checkIdle, integrationRef) => {
 			const checking = AbortSignal.any([signal, deadline]);
-			for (const root of await buildRoots(worker.path, repo, checking, (path, reason) => this.#kept(path, reason))) {
+			for (const root of await buildRoots(worker.path, repo, checking, (path, reason) => this.#kept(path, reason), integrationRef)) {
 				const path = join(worker.path, root);
 				try {
 					const proof = await buildProof(path, this.#now() - 7 * DAY, checking);
@@ -100,9 +100,9 @@ export class StorageCleanup {
 						label: `${worker.label} · ${root}`, reason: "Ignored build output or dependencies. Worker and closed task inactive for at least 7 days." };
 					const remove = async () => {
 						requireSafe(manager.openProjectStorage(project.id) === storage, "Project reopened. Review again.");
-						await storage.withBuildWorker(worker, async (current, timeout, stillIdle) => {
+						await storage.withBuildWorker(worker, async (current, timeout, stillIdle, currentRef) => {
 							const removing = AbortSignal.any([signal, timeout]);
-							requireSafe(current === repo && (await buildRoots(worker.path, current, removing)).includes(root), "Folder no longer qualifies.");
+							requireSafe(current === repo && (await buildRoots(worker.path, current, removing, undefined, currentRef)).includes(root), "Folder no longer qualifies.");
 							await stillIdle();
 							await removeReviewed(path, proof, removing, { cutoff: this.#now() - 7 * DAY, stillIdle, projectDir: manager.store.projectDir(project.id) });
 						});

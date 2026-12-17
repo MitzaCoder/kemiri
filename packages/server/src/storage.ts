@@ -19,7 +19,7 @@ import { BoardDoc } from "./board.ts";
 import { readForgottenWorkspaceRecords } from "./worker-workspace-history.ts";
 import { finishedForWeek } from "./storage-build-cleanup.ts";
 import { requireSafe } from "./storage-cleanup-files.ts";
-import { CLEANUP_TIMEOUT_MS, WORK_NOT_PROVEN_ON_MAIN, workspaceWorkReason } from "./workspace-cleanup.ts";
+import { CLEANUP_TIMEOUT_MS, isUnlanded, workspaceWorkReason } from "./workspace-cleanup.ts";
 import { writeJsonFile } from "./fs-json.ts";
 import { errorMessage } from "./errors.ts";
 import { jjRoot, removeJjWorkspace } from "./jj.ts";
@@ -45,6 +45,8 @@ type Candidate = {
 	jjName: string | null;
 	threadId: string;
 	worker: { conversationId: number; workerId: string; workerConversationId: number } | null;
+	/** No worker record claims this folder and it is old enough not to be mid-spawn: only the owner can decide. */
+	orphan?: boolean;
 };
 
 async function directories(path: string): Promise<Dirent[]> {
@@ -112,6 +114,8 @@ export type ProjectStorageOptions = {
 	workspaceTimeoutMs?: number;
 	/** The project checkout, whose jj repository the workspaces belong to. */
 	projectPath: () => string;
+	/** The project's integration ref: where finished work must have landed. Unset means `auto`; null means none. */
+	integrationRef?: () => string | null | undefined;
 	/** Main's worker workspaces. */
 	workspacesDir: string;
 	/** Every background thread's directory: its checkout and its workers' workspaces. */
@@ -203,7 +207,7 @@ export class ProjectStorage {
 		});
 	}
 
-	async withBuildWorker<T>(candidate: Candidate, use: (project: string, signal: AbortSignal, checkIdle: () => Promise<void>) => Promise<T>) {
+	async withBuildWorker<T>(candidate: Candidate, use: (project: string, signal: AbortSignal, checkIdle: () => Promise<void>, integrationRef: string | null | undefined) => Promise<T>) {
 		const worker = candidate.worker!;
 		const { workers } = this.#options;
 		const signal = this.#workspaceSignal();
@@ -220,9 +224,10 @@ export class ProjectStorage {
 				signal.throwIfAborted();
 			};
 			await checkIdle();
-			const reason = await workspaceWorkReason(project, candidate.path, dirname(candidate.path), candidate.jjName!, signal);
-			requireSafe(reason === WORK_NOT_PROVEN_ON_MAIN, reason ?? "Workspace qualifies for normal cleanup.");
-			const result = await use(project, signal, checkIdle);
+			const integrationRef = this.#options.integrationRef?.();
+			const reason = await workspaceWorkReason(project, candidate.path, dirname(candidate.path), candidate.jjName!, signal, integrationRef);
+			requireSafe(isUnlanded(reason), reason ?? "Workspace qualifies for normal cleanup.");
+			const result = await use(project, signal, checkIdle, integrationRef);
 			this.#sizes.delete(candidate.path);
 			return result;
 		});
@@ -251,7 +256,9 @@ export class ProjectStorage {
 					refused.push({ id, reason: "No such workspace." });
 					continue;
 				}
-				if (!candidate.removable) {
+				// Naming exactly this unclaimed workspace is the owner's deliberate "remove anyway"; no sweep or bulk request is.
+				const confirmed = itemIds !== undefined && !automatic && candidate.orphan === true;
+				if (!candidate.removable && !confirmed) {
 					keep(id, candidate.reason ?? "It is still in use.");
 					continue;
 				}
@@ -260,7 +267,7 @@ export class ProjectStorage {
 				try {
 					signal.throwIfAborted();
 					const bytes = automatic ? this.#sizes.get(candidate.path)?.bytes ?? 0 : (await this.#size(candidate.path, this.#options.now(), signal)).bytes;
-					await this.#remove(candidate, signal);
+					await this.#remove(candidate, signal, false, confirmed);
 					freedBytes += bytes;
 				} catch (error) {
 					this.#shutdown.signal.throwIfAborted();
@@ -327,48 +334,51 @@ export class ProjectStorage {
 		return measured;
 	}
 
- async #remove(candidate: Candidate, signal: AbortSignal, archive = false): Promise<void> {
+ async #remove(candidate: Candidate, signal: AbortSignal, archive = false, confirmedOrphan = false): Promise<void> {
   return this.#options.workers.withWorkspaceOperation(candidate.path, async () => {
    const worker = candidate.worker;
    let retire: (() => Promise<void>) | undefined;
    if (candidate.kind === "worker") {
-    if (!worker) throw new WorkspaceKept("Its worker history is missing.");
-    const record = (await this.#options.workers.state(BACKGROUND_CONTEXT, worker.conversationId)).workers[worker.workerId];
-    const tasks = (await this.#options.workers.harness.snapshot(BoardDoc, this.#options.workers.mainId as ConversationId, BACKGROUND_CONTEXT))?.tasks ?? [];
-    if (record?.conversationId !== worker.workerConversationId || record.workspacePath !== candidate.path) throw new WorkspaceKept("Its worker changed.");
-    const reason = workerCleanupReason(record, tasks) ?? await this.#runningReason(record);
-    if (reason) throw new WorkspaceKept(reason);
-    const unlanded = await workspaceWorkReason(this.#options.projectPath(), candidate.path, dirname(candidate.path), candidate.jjName!, signal);
-    if (unlanded) throw new WorkspaceKept(unlanded);
-    try {
-     await this.#options.workers.recordWorkspaceChanges(candidate.path, record, candidate.threadId, signal);
-    } catch (error) {
-     this.#options.log(`storage: ${candidate.id}: ${errorMessage(error)}`);
-     throw new WorkspaceKept("Its task changes could not be recorded.");
+    if (!worker) {
+     if (!confirmedOrphan) throw new WorkspaceKept("Its worker history is missing.");
+    } else {
+      const record = (await this.#options.workers.state(BACKGROUND_CONTEXT, worker.conversationId)).workers[worker.workerId];
+      const tasks = (await this.#options.workers.harness.snapshot(BoardDoc, this.#options.workers.mainId as ConversationId, BACKGROUND_CONTEXT))?.tasks ?? [];
+      if (record?.conversationId !== worker.workerConversationId || record.workspacePath !== candidate.path) throw new WorkspaceKept("Its worker changed.");
+      const reason = workerCleanupReason(record, tasks) ?? await this.#runningReason(record);
+      if (reason) throw new WorkspaceKept(reason);
+      const unlanded = await this.#workReason(candidate, signal);
+      if (unlanded) throw new WorkspaceKept(unlanded);
+      try {
+       await this.#options.workers.recordWorkspaceChanges(candidate.path, record, candidate.threadId, signal);
+      } catch (error) {
+       this.#options.log(`storage: ${candidate.id}: ${errorMessage(error)}`);
+       throw new WorkspaceKept("Its task changes could not be recorded.");
+      }
+      // Retire atomically before deletion. The normal worker-send transaction can no longer admit another run.
+      retire = () => this.#options.workers.withReportAdmission(worker.workerConversationId, () => this.#options.workers.harness.commit(async tx => {
+       const current = (await tx.doc(WorkersDoc, worker.conversationId as ConversationId)).workers[worker.workerId];
+       const board = await tx.doc(BoardDoc, this.#options.workers.mainId as ConversationId);
+       if (current?.conversationId !== record.conversationId || current.workspacePath !== candidate.path || workerCleanupReason(current, board.tasks)) throw new WorkspaceKept("Its worker or task changed.");
+       const live = await tx.doc(LiveDoc, current.conversationId as ConversationId);
+       const inbox = await tx.doc(InboxDoc, current.conversationId as ConversationId);
+       if (live.run || inbox.items.some(item => item.mode !== "write")) throw new WorkspaceKept("Its worker is still active.");
+       signal.throwIfAborted();
+       current.status = "done";
+      }, BACKGROUND_CONTEXT));
     }
-    // Retire atomically before deletion. The normal worker-send transaction can no longer admit another run.
-    retire = () => this.#options.workers.withReportAdmission(worker.workerConversationId, () => this.#options.workers.harness.commit(async tx => {
-     const current = (await tx.doc(WorkersDoc, worker.conversationId as ConversationId)).workers[worker.workerId];
-     const board = await tx.doc(BoardDoc, this.#options.workers.mainId as ConversationId);
-     if (current?.conversationId !== record.conversationId || current.workspacePath !== candidate.path || workerCleanupReason(current, board.tasks)) throw new WorkspaceKept("Its worker or task changed.");
-     const live = await tx.doc(LiveDoc, current.conversationId as ConversationId);
-     const inbox = await tx.doc(InboxDoc, current.conversationId as ConversationId);
-     if (live.run || inbox.items.some(item => item.mode !== "write")) throw new WorkspaceKept("Its worker is still active.");
-     signal.throwIfAborted();
-     current.status = "done";
-    }, BACKGROUND_CONTEXT));
    } else if (!archive) throw new WorkspaceKept("Thread checkouts are kept.");
    const repo = candidate.jjName === null ? undefined : await jjRoot(this.#options.projectPath(), signal);
    if (repo !== undefined && candidate.jjName !== null) {
     await removeJjWorkspace({ repo, name: candidate.jjName, path: candidate.path, signal, beforeRemove: worker ? async () => {
-     const reason = await workspaceWorkReason(this.#options.projectPath(), candidate.path, dirname(candidate.path), candidate.jjName!, signal);
+     const reason = await this.#workReason(candidate, signal);
      if (reason) throw new WorkspaceKept(reason);
      await retire?.();
     } : undefined });
    } else if (archive) {
     await rm(candidate.path, { recursive: true, force: true });
    } else throw new WorkspaceKept("Its jj repository is unavailable.");
-   this.#options.log(`storage: removed ${candidate.path}: ${archive ? "thread archived" : "worker inactive, task closed or absent, work on main and no uncommitted edits"}`);
+   this.#options.log(`storage: removed ${candidate.path}: ${archive ? "thread archived" : !worker && candidate.kind === "worker" ? "owner removed an unclaimed workspace" : "worker inactive, task closed or absent, work on main and no uncommitted edits"}`);
    this.#sizes.delete(candidate.path);
    this.#lastRefusal.delete(candidate.path);
    await this.#options.workers.workspaceRemoved(candidate.path, signal).catch(error => this.#options.log(`storage: could not clear removed workspace provenance: ${errorMessage(error)}`));
@@ -380,6 +390,10 @@ export class ProjectStorage {
     current.updatedAt = new Date(this.#options.now()).toISOString();
    }, BACKGROUND_CONTEXT);
   });
+ }
+
+ #workReason(candidate: Candidate, signal: AbortSignal) {
+  return workspaceWorkReason(this.#options.projectPath(), candidate.path, dirname(candidate.path), candidate.jjName!, signal, this.#options.integrationRef?.());
  }
 
  async #runningReason(record: WorkerRecord): Promise<string | null> {
@@ -422,7 +436,7 @@ export class ProjectStorage {
       const last = action === "list" ? this.#lastRefusal.get(path) : undefined;
       reason = last && last.conversationId === record.conversationId && now - last.at < STORAGE_CACHE_MS
        ? last.reason
-       : await workspaceWorkReason(this.#options.projectPath(), path, input.dir, `${input.prefix}${entry.name}`, this.#workspaceSignal());
+       : await workspaceWorkReason(this.#options.projectPath(), path, input.dir, `${input.prefix}${entry.name}`, this.#workspaceSignal(), this.#options.integrationRef?.());
      }
     }
 				candidates.push({
@@ -436,6 +450,7 @@ export class ProjectStorage {
 					jjName: `${input.prefix}${entry.name}`,
 					threadId: input.threadId,
 					worker: record === undefined || input.conversationId === null ? null : { conversationId: input.conversationId, workerId: record.id, workerConversationId: record.conversationId },
+					orphan: record === undefined && !this.#options.workers.workspaceOperationPending(path) && now - modified >= ORPHAN_GRACE_MS,
 				});
 			}
 		};

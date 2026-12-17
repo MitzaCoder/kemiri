@@ -1,9 +1,17 @@
 import { lstat, realpath } from "node:fs/promises";
 import { join, relative, isAbsolute } from "node:path";
 import { gitHashPattern, withScratchIndex, worktreeGit, type WorktreeGit } from "./git-worktree.ts";
-import { gitRepository, runVcsCommand, VcsCommandError } from "./task-changes.ts";
+import { buildRoots } from "./storage-build-cleanup.ts";
+import { gitRepository, integrationCommit, runVcsCommand, VcsCommandError, verbatimPatchIdSupported } from "./task-changes.ts";
 
 export const WORK_NOT_PROVEN_ON_MAIN = "Not all its work is proven to be on main.";
+/** Landing could only have been shown by comparing patches, which this Git cannot do exactly. */
+export const WORK_NEEDS_NEWER_GIT = `${WORK_NOT_PROVEN_ON_MAIN} Comparing rewritten changes needs Git 2.38 or newer on this backend.`;
+export const NO_INTEGRATION_BRANCH = "No integration branch is configured, so landing cannot be proven.";
+/** Anything ignored by Git that is not a proven generated build folder may be the owner's only copy (.env, databases, notes). */
+export const LOCAL_FILES_KEPT = "It has ignored local files outside generated build folders.";
+/** True for a reason that means "not landed", whichever Git compared it. */
+export const isUnlanded = (reason: string | null) => reason === WORK_NOT_PROVEN_ON_MAIN || reason === WORK_NEEDS_NEWER_GIT;
 export const CLEANUP_HISTORY_LIMIT = 512;
 export const CLEANUP_TIMEOUT_MS = 60_000;
 
@@ -22,7 +30,7 @@ async function patchIdentities(git: WorktreeGit, hashes: string[]) {
  return patches;
 }
 
-async function landed(git: WorktreeGit, main: string, parent: string) {
+async function landed(git: WorktreeGit, main: string, parent: string): Promise<boolean | "needs-newer-git"> {
  if (parent === main) return true;
  const text = async (args: string[]) => (await git(args)).stdout.toString().trim();
  const exclusive = (await text(["rev-list", `--max-count=${CLEANUP_HISTORY_LIMIT + 1}`, parent, `^${main}`])).split("\n").filter(Boolean);
@@ -48,6 +56,8 @@ async function landed(git: WorktreeGit, main: string, parent: string) {
    if (!changes.stdout.length) return true;
   }
  }
+ // Whitespace-insensitive patch identities could call different content the same. Without an exact one, never guess.
+ if (!await verbatimPatchIdSupported()) return "needs-newer-git";
  const mainCommits = (await text(["rev-list", "--no-merges", `--max-count=${CLEANUP_HISTORY_LIMIT}`, main, `^${parent}`])).split("\n").filter(Boolean);
  const patches = await patchIdentities(git, [...work, ...mainCommits]);
  const mainPatches = new Set(mainCommits.map(hash => patches.get(hash)).filter(Boolean));
@@ -64,8 +74,28 @@ function within(path: string, directory: string) {
  return child !== "" && child !== ".." && !child.startsWith("../") && !isAbsolute(child);
 }
 
+/** Whether the checkout holds anything Git ignores other than a build folder that Kemiri can prove is regenerated.
+ * Never trust an ignore rule alone: ignored is where .env files, local databases and personal notes live. */
+async function hasLocalFiles(path: string, repo: string, parent: string, projectPath: string, integrationRef: string | null | undefined, signal: AbortSignal) {
+ const marker = await lstat(join(path, ".git")).catch(error => error.code === "ENOENT" ? undefined : Promise.reject(error));
+ if (marker && !marker.isFile()) return true; // A repository of its own is not ours to delete.
+ const listed = await withScratchIndex(path, repo, parent, async git => {
+  const ignored = await git(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory", "-z", "--", ".", ":(exclude).jj"]);
+  return ignored.truncated ? undefined : new TextDecoder("utf-8", { fatal: true }).decode(ignored.stdout).split("\0").filter(Boolean);
+ }, signal);
+ if (!listed) return true;
+ if (!listed.length) return false;
+ let roots: string[] = [];
+ try { roots = await buildRoots(path, projectPath, signal, undefined, integrationRef); }
+ catch { signal.throwIfAborted(); } // Anything unproven is local data.
+ const generated = new Set(roots.map(root => `${root}/`));
+ return listed.some(entry => !generated.has(entry));
+}
+
 /** Read-only proof for the actual workspace and its latest registered revision. Never snapshots or updates stale copies. */
-export async function workspaceWorkReason(projectPath: string, path: string, directory: string, name: string, signal: AbortSignal): Promise<string | null> {
+export async function workspaceWorkReason(projectPath: string, path: string, directory: string, name: string, signal: AbortSignal,
+ /** The project's `integrationRef`: `auto` (or unset), `null` for none, or a full ref. */
+ integrationRef?: string | null): Promise<string | null> {
  try {
   signal.throwIfAborted();
   if (!within(path, directory) || await realpath(path) !== path || await realpath(directory) !== directory ||
@@ -75,8 +105,9 @@ export async function workspaceWorkReason(projectPath: string, path: string, dir
   const repo = await gitRepository(projectPath, true, signal);
   if (!repo || await gitRepository(path, true, signal) !== repo) return "Its jj repository could not be verified.";
   const jj = async (cwd: string, args: string[], op = "@") => (await runVcsCommand("jj", ["--ignore-working-copy", `--at-op=${op}`, ...args], cwd, undefined, false, { signal })).stdout.toString().trim();
-  const main = await jj(projectPath, ["log", "--no-graph", "-r", "main", "-T", 'commit_id ++ "\\n"']);
-  if (!gitHashPattern.test(main)) return "Main could not be verified.";
+  if (integrationRef === null) return NO_INTEGRATION_BRANCH;
+  const main = await integrationCommit(projectPath, integrationRef, signal);
+  if (!main || !gitHashPattern.test(main)) return "The project's integration branch could not be verified.";
   const checkout = async (operation: string) => {
    const output = await jj(path, ["log", "--no-graph", "-r", "@", "-T", 'working_copies.map(|w| w.name()).join(" ") ++ "\\t" ++ parents.map(|p| p.commit_id()).join(" ") ++ "\\t" ++ empty ++ "\\t" ++ conflict'], operation);
    const [names, parent, empty, conflict] = output.split("\t");
@@ -101,9 +132,15 @@ export async function workspaceWorkReason(projectPath: string, path: string, dir
   }, signal);
   if (dirty) return "It has uncommitted edits.";
   const git = worktreeGit(path, repo, undefined, signal);
+  let needsNewerGit = false;
   for (const parent of new Set([latest.parent, onDisk.parent])) {
-   if (!await landed(git, main, parent)) return WORK_NOT_PROVEN_ON_MAIN;
+   const proof = await landed(git, main, parent);
+   if (proof === "needs-newer-git") needsNewerGit = true;
+   else if (!proof) return WORK_NOT_PROVEN_ON_MAIN;
   }
+  if (needsNewerGit) return WORK_NEEDS_NEWER_GIT;
+  // Only now: unlanded work is reported as such first, so its generated folders can still be reviewed.
+  if (await hasLocalFiles(path, repo, onDisk.parent, projectPath, integrationRef, signal)) return LOCAL_FILES_KEPT;
   return null;
  } catch (error) {
   if (signal.aborted) return signal.reason?.name === "TimeoutError" ? "Cleanup check timed out." : "Cleanup check was canceled.";

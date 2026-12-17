@@ -4,7 +4,7 @@ import type { BoardTask } from "@kemiri/protocol";
 import { lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { gitHashPattern, worktreeGit } from "./git-worktree.ts";
-import { gitRepository, runVcsCommand } from "./task-changes.ts";
+import { gitRepository, integrationCommit, runVcsCommand } from "./task-changes.ts";
 import { DAY, owned, requireSafe } from "./storage-cleanup-files.ts";
 import type { WorkerRecord } from "./workers.ts";
 
@@ -21,9 +21,11 @@ const generated = [
 	{ manifest: /(^|\/)svelte\.config\.[cm]?[jt]s$/, name: ".svelte-kit", markers: ["generated"] },
 ];
 
-/** Called only after the clean checkout and worker checks. Include both jj snapshots, local main and
- * the workspace Git index: check-ignore --no-index alone would happily discard tracked files. */
-export async function buildRoots(root: string, project: string, signal: AbortSignal, kept?: (path: string, reason: string) => void) {
+/** Called only after the clean checkout and worker checks. Include both jj snapshots, the project's integration
+ * tip (`integrationRef`, `auto` by default) and the workspace Git index: check-ignore --no-index alone would
+ * happily discard tracked files. */
+export async function buildRoots(root: string, project: string, signal: AbortSignal, kept?: (path: string, reason: string) => void,
+	integrationRef?: string | null) {
 	const repo = await gitRepository(root, true, signal);
 	requireSafe(repo && repo === await gitRepository(project, true, signal), "Workspace repository changed.");
 	const git = worktreeGit(root, repo, undefined, signal);
@@ -33,9 +35,10 @@ export async function buildRoots(root: string, project: string, signal: AbortSig
 	const tracked = new Set<string>();
 	const manifests = new Set<string>();
 	const revisions = new Set<string>();
-	for (const [op, rev] of [[operation, "@"], ["@", "@"], ["@", "main"]] as const) {
-		const jj = await runVcsCommand("jj", ["--ignore-working-copy", `--at-op=${op}`, "log", "--no-graph", "-r", rev, "-T", "commit_id"], root, undefined, false, { signal });
-		const hash = jj.stdout.toString().trim();
+	const integration = await integrationCommit(project, integrationRef, signal);
+	requireSafe(integration && gitHashPattern.test(integration), "Unknown integration revision.");
+	for (const [op, rev] of [[operation, "@"], ["@", "@"], ["@", "integration"]] as const) {
+		const hash = rev === "integration" ? integration : (await runVcsCommand("jj", ["--ignore-working-copy", `--at-op=${op}`, "log", "--no-graph", "-r", rev, "-T", "commit_id"], root, undefined, false, { signal })).stdout.toString().trim();
 		requireSafe(gitHashPattern.test(hash), "Unknown checkout revision.");
 		if (revisions.has(hash)) continue;
 		const paths = (await git(["ls-tree", "-rz", "--name-only", hash])).stdout;
