@@ -798,7 +798,7 @@ export class ProjectManager {
 			await this.#notify(entry.project);
 			return { project: entry.project, runtime };
 		} catch (error) {
-			vetoUpgradeExpiry(this.store.sessionPath(projectId));
+			vetoUpgradeExpiry(this.store.sessionPath(projectId), error);
 			entry.state = "failed";
 			entry.opening = undefined;
 			entry.failure = errorMessage(error);
@@ -1686,7 +1686,7 @@ export class ProjectManager {
 					onReport: (report) => {
 						if (report.kind === "storage_failed") {
 							storageFailed = true;
-							vetoUpgradeExpiry(this.store.sessionPath(project.id));
+							vetoUpgradeExpiry(this.store.sessionPath(project.id), report.error);
 						}
 						const detail = report.kind === "storage_failed" ? `: ${errorMessage(report.error)}` : "";
 						this.#log(`project ${project.id}: ${report.kind}${detail}`);

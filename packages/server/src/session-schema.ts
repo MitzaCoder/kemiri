@@ -8,6 +8,8 @@ import { NodeSqliteDatabase, openNodeSqliteDatabase } from "@earendil-works/pi-d
 import { DAY, fileIdentity, owned, requireSafe } from "./storage-cleanup-files.ts";
 import { lstat } from "node:fs/promises";
 import { openNodeSqliteReadOnly, vacuumCopySqlite } from "./sqlite-readonly.ts";
+import { VETO_MARKER } from "./session-markers.ts";
+import { fingerprintUpgrade, type StoreFingerprint } from "./store-fingerprint.ts";
 
 const VERSION_QUERY = "SELECT version FROM durable_schema WHERE singleton = 1";
 const PI_RECORD_UPGRADE = "1.10.0";
@@ -32,6 +34,48 @@ function hasCurrentRecordFormat(path: string): boolean {
 	try {
 		return Boolean(db.prepare(FIND_TABLE).get(UPGRADE_TABLE) && db.prepare(FIND_UPGRADE).get(PI_RECORD_UPGRADE));
 	} finally { db.close(); }
+}
+
+/** What an installed update's ledger needs to know about store changes made while a new release is being checked. */
+export type SessionUpgradeEvent =
+	| { kind: "migrated"; path: string; backup: string; fromSchema: number | null; baseline: StoreFingerprint | null }
+	| { kind: "open-failed"; path: string; marker: boolean; code: string; defect: boolean };
+let upgradeObserver: ((event: SessionUpgradeEvent) => void) | undefined;
+/** One observer at a time. The server installs it only while the installed supervisor is checking a new release. */
+export function setSessionUpgradeObserver(observer: ((event: SessionUpgradeEvent) => void) | undefined): void { upgradeObserver = observer; }
+export function observingSessionUpgrades(): boolean { return upgradeObserver !== undefined; }
+function notifyUpgrade(event: SessionUpgradeEvent): void {
+	try { upgradeObserver?.(event); } catch { /* Reporting an open failure must not mask its original error. */ }
+}
+export type StoreFailure = { path: string; code: string; /** True for a SQLite failure a release could cause, as opposed to damage, a full disk or a busy file. */ defect: boolean };
+/** SQLite results that say the file or disk is the problem, not the release: busy, locked, corrupt, full, not a database. */
+const ENVIRONMENTAL_SQLITE: Record<string, true> = { SQLITE_BUSY: true, SQLITE_LOCKED: true, SQLITE_CORRUPT: true, SQLITE_FULL: true, SQLITE_NOTADB: true };
+const ENVIRONMENTAL_CODES = new Set([5, 6, 11, 13, 26]);
+const SQLITE_NAMES: Record<number, string> = { 1: "SQLITE_ERROR", 5: "SQLITE_BUSY", 6: "SQLITE_LOCKED", 8: "SQLITE_READONLY", 10: "SQLITE_IOERR", 11: "SQLITE_CORRUPT", 13: "SQLITE_FULL", 14: "SQLITE_CANTOPEN", 26: "SQLITE_NOTADB" };
+/** Name a failed store open. Only SQLite failures of a kind a new release can cause may fail that release. */
+export function classifyStoreFailure(error: unknown): { code: string; defect: boolean } {
+	const value = (error && typeof error === "object" ? error : {}) as { code?: unknown; errcode?: unknown; message?: unknown };
+	const named = typeof value.code === "string" && value.code.startsWith("SQLITE_") ? value.code : undefined;
+	if (named !== undefined) return { code: named, defect: ENVIRONMENTAL_SQLITE[named.split("_").slice(0, 2).join("_")] !== true };
+	if (typeof value.errcode === "number") {
+		const primary = value.errcode & 0xff;
+		return { code: SQLITE_NAMES[primary] ?? `SQLITE_${primary}`, defect: !ENVIRONMENTAL_CODES.has(primary) };
+	}
+	if (typeof value.message === "string" && /unable to open database file/i.test(value.message)) return { code: "SQLITE_CANTOPEN", defect: true };
+	return { code: "other", defect: false };
+}
+/** A board storage worker thread upgraded or failed a store: it has its own copy of this module, so it reports the event here. */
+export function adoptWorkerUpgradeEvent(event: SessionUpgradeEvent): void {
+	if (event.kind === "open-failed" && event.defect) observedDefects.set(event.path, { code: event.code, defect: true });
+	if (event.kind === "open-failed") failedOpens.set(event.path, { code: event.code, defect: event.defect });
+	upgradeObserver?.(event);
+}
+/** Stores whose open failed in this process. A defect among them fails a release being checked. */
+export function failedSessionOpens(): StoreFailure[] { return [...new Map([...failedOpens, ...observedDefects])].map(([path, failure]) => ({ path, ...failure })); }
+/** Self-test opens scratch copies; their failures belong in its report, not in this process's health. */
+export function forgetSessionOpenFailures(directory: string): void {
+	for (const path of observedDefects.keys()) if (path.startsWith(directory + "/")) observedDefects.delete(path);
+	for (const path of [...failedOpens.keys()]) if (path.startsWith(directory + "/")) failedOpens.delete(path);
 }
 
 /** VACUUM reads the committed snapshot while the upgrade connection holds the write lock. Publish only a complete,
@@ -74,13 +118,13 @@ export async function ensureSessionSchema(path: string, freeBytes = availableByt
 		if (!existsSync(path) || hasCurrentRecordFormat(path)) return;
 		const database = await openNodeSqliteDatabase(path);
 		try { await prepareSession(database, path, freeBytes); } finally { await database.close(); }
-	} catch (error) { vetoUpgradeExpiry(path); throw error; }
+	} catch (error) { vetoUpgradeExpiry(path, error); throw error; }
 }
 
 /** The write lock covers both snapshot publication and the format marker. No other opener can write in between. */
 async function prepareSession(database: SqliteDatabase, path: string, freeBytes: (path: string) => number): Promise<void> {
 	await database.transaction(async tx => {
-		if (await tx.get(FIND_TABLE, UPGRADE_TABLE) && await tx.get(FIND_UPGRADE, PI_RECORD_UPGRADE)) return;
+		if (await tx.get(FIND_TABLE, UPGRADE_TABLE) && await tx.get(FIND_UPGRADE, PI_RECORD_UPGRADE)) return undefined;
 		const version = await tx.get(FIND_TABLE, "durable_schema") ? (await tx.get<{ version: number }>(VERSION_QUERY))?.version : undefined;
 		let backup: string | undefined;
 		if (version !== undefined && version < 3) {
@@ -113,6 +157,11 @@ async function prepareSession(database: SqliteDatabase, path: string, freeBytes:
 			const store = statSync(path);
 			await tx.run("INSERT OR REPLACE INTO kemiri_upgrade_copies VALUES (?, ?, ?, NULL)",
 				basename(backup), fileIdentity(statSync(backup)), `${store.dev}:${store.ino}`);
+			// Record before COMMIT while no other writer can race the baseline. Ledger failure aborts the transaction.
+			if (upgradeObserver) {
+				const baseline = await fingerprintUpgrade(tx);
+				upgradeObserver({ kind: "migrated", path, backup, fromSchema: version ?? null, baseline });
+			}
 		}
 	});
 }
@@ -130,18 +179,24 @@ async function preparedDatabase(path: string): Promise<SqliteDatabase> {
 }
 
 /** Failed opens may not have a writable database. Only a healthy Harness open can lift the veto. */
-const VETO_MARKER = "Keep rollback copies.\n";
-const failedOpens = new Set<string>();
-export function vetoUpgradeExpiry(path: string) {
-	failedOpens.add(path);
+export { VETO_MARKER };
+const observedDefects = new Map<string, { code: string; defect: boolean }>();
+const failedOpens = new Map<string, { code: string; defect: boolean }>();
+export function vetoUpgradeExpiry(path: string, error?: unknown) {
+	failedOpens.set(path, error === undefined ? { code: "unknown", defect: false } : classifyStoreFailure(error));
+	let marker = false;
 	try {
-		if (existsSync(path)) writeFileSync(`${path}.upgrade-error`, VETO_MARKER, { flag: "wx", mode: 0o600 });
+		if (existsSync(path)) { writeFileSync(`${path}.upgrade-error`, VETO_MARKER, { flag: "wx", mode: 0o600 }); marker = true; }
 	} catch { /* Never replace an existing veto or mask the original open error. */ }
+	const failure = failedOpens.get(path)!;
+	if (marker && failure.code === "other") failure.defect = true;
+	if (failure.defect) observedDefects.set(path, failure);
+	notifyUpgrade({ kind: "open-failed", path, marker, code: failure.code, defect: failure.defect });
 }
 
 export async function openSessionDatabase(path: string): Promise<SqliteDatabase> {
 	try { return await preparedDatabase(path); }
-	catch (error) { vetoUpgradeExpiry(path); throw error; }
+	catch (error) { vetoUpgradeExpiry(path, error); throw error; }
 }
 
 export async function openSessionStorage(path: string): Promise<SqliteStorage> {
@@ -149,7 +204,7 @@ export async function openSessionStorage(path: string): Promise<SqliteStorage> {
 	try {
 		return await SqliteStorage.open(database);
 	} catch (error) {
-		vetoUpgradeExpiry(path);
+		vetoUpgradeExpiry(path, error);
 		await database.close().catch(() => undefined);
 		throw error;
 	}
@@ -174,7 +229,7 @@ export async function recordSessionUpgradeHealthy(path: string, now = Date.now()
 		if (veto) unlinkSync(marker);
 		failedOpens.delete(path);
 	} catch (error) {
-		vetoUpgradeExpiry(path);
+		vetoUpgradeExpiry(path, error);
 		throw error;
 	}
 }

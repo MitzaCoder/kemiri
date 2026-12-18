@@ -1,6 +1,7 @@
-import type { ReleaseUpdateState, ReleaseUpdatesSetRequest } from "@kemiri/protocol";
+import type { FailedRelease, ReleaseUpdateState, ReleaseUpdatesSetRequest } from "@kemiri/protocol";
 import { compareReleaseVersions, releaseChannel, RELEASES_API, selectChannelRelease, type PublishedRelease, type UpdateChannel } from "../../protocol/src/release-versions.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
+import { validFailedVersions } from "./update-failures.ts";
 
 export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60_000;
 export const UPDATE_STARTUP_DELAY_MS = 60_000;
@@ -11,6 +12,8 @@ type SavedChecks = {
 	etag: string | null;
 	stable: PublishedRelease | null;
 	pilot: PublishedRelease | null;
+	/** Exact tags that failed on this computer. Written by this service, and by the supervisor while no server runs. */
+	failedVersions?: Record<string, FailedRelease>;
 };
 export type ReleaseUpdateOptions = {
 	file: string;
@@ -41,6 +44,9 @@ export class ReleaseUpdates {
 			if (raw !== undefined) {
 				if (!isSavedChecks(raw)) throw new Error("Invalid release update settings");
 				service.#saved = raw;
+				// A damaged quarantine entry must not disable notices or reset the request budget; drop only that entry.
+				const failed = validFailedVersions(raw.failedVersions);
+				if (Object.keys(failed).length > 0) service.#saved.failedVersions = failed; else delete service.#saved.failedVersions;
 			}
 		} catch {
 			// A broken optional notice must never prevent the backend starting, or reset its request budget.
@@ -54,11 +60,22 @@ export class ReleaseUpdates {
 		const enabled = this.#saved.enabled ?? installedVersion !== null;
 		const channel = this.#options.channel ?? releaseChannel(installedVersion ?? "v0.0.0-dev");
 		const candidate = this.#saved[channel];
+		const failedVersions = this.#saved.failedVersions;
+		// A failed tag is never offered again; the next newer tag still is.
+		const quarantined = candidate !== null && failedVersions !== undefined && Object.hasOwn(failedVersions, candidate.version);
 		return {
 			schemaVersion: 1, enabled, installedVersion, channel,
-			available: enabled && candidate && compareReleaseVersions(candidate.version, installedVersion ?? "v0.0.0-dev")! > 0 ? candidate : null,
+			available: enabled && candidate && !quarantined && compareReleaseVersions(candidate.version, installedVersion ?? "v0.0.0-dev")! > 0 ? candidate : null,
 			dismissedVersion: this.#saved.dismissedVersion,
+			...(failedVersions !== undefined && Object.keys(failedVersions).length > 0 ? { failedVersions: structuredClone(failedVersions) } : {}),
 		};
+	}
+	/** Set a release aside after it failed its self-test or startup checks. Keeps the first record for a tag. */
+	async recordFailure(version: string, failure: Omit<FailedRelease, "failedAt">): Promise<void> {
+		this.#saved.failedVersions ??= {};
+		this.#saved.failedVersions[version] ??= { failedAt: new Date(this.#now()).toISOString(), ...failure };
+		await this.#save();
+		this.#options.onChange?.();
 	}
 	async set(change: Pick<ReleaseUpdatesSetRequest, "enabled" | "dismissVersion">): Promise<ReleaseUpdateState> {
 		if (change.enabled !== undefined) this.#saved.enabled = change.enabled;

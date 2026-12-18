@@ -11,12 +11,14 @@ import { mkdtempSync } from "node:fs";
 import { collectUnusedReleases, inspectInstallationStatus, inspectPidFile, superviseInstallation, selectRetainedRelease } from "./installed-supervisor.ts";
 
 import { fetchChannelRelease, releaseChannel, type UpdateChannel } from "../packages/protocol/src/release-versions.ts";
+import type { FailedRelease } from "../packages/protocol/src/server-status.ts";
+import { readFailedVersions, recordFailedVersion } from "../packages/server/src/update-failures.ts";
 
 export const BUN_VERSION = "1.4.4";
 type Installation = { root: string; config: string; data: string; launcher: string; version: string; channel?: UpdateChannel; release?: string };
 
 /** Resolve before invoking the checksum-verifying installer. Explicit versions always win. */
-export async function updateSelection(args: string[], installation: Pick<Installation, "version" | "channel">, transport: typeof fetch = fetch): Promise<{ version: string; channel: UpdateChannel }> {
+export async function updateSelection(args: string[], installation: Pick<Installation, "version" | "channel">, transport: typeof fetch = fetch, failed: Readonly<Record<string, FailedRelease>> = {}): Promise<{ version: string; channel: UpdateChannel }> {
 	let version: string | undefined;
 	let channel = installation.channel || releaseChannel(installation.version);
 	for (let i = 0; i < args.length; i++) {
@@ -29,7 +31,13 @@ export async function updateSelection(args: string[], installation: Pick<Install
 			else throw new Error("--channel must be pilot or stable");
 		}
 	}
-	return { version: version ?? (args.includes("--ref") ? installation.version : (await fetchChannelRelease(channel, transport)).version), channel };
+	const selected = version ?? (args.includes("--ref") ? installation.version : (await fetchChannelRelease(channel, transport)).version);
+	// A release that failed here is set aside. Only naming it with --version and --force tries it again.
+	const failure = Object.hasOwn(failed, selected) ? failed[selected] : undefined;
+	if (failure && !(version !== undefined && args.includes("--force"))) {
+		throw new Error(`${selected} failed on this computer (${failure.code}: ${failure.summary}). A newer release will be offered normally. To try ${selected} anyway: kemiri update --version ${selected} --force`);
+	}
+	return { version: selected, channel };
 }
 const shellQuote = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
 const xml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -267,6 +275,8 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 		KEMIRI_DATA_DIR: installation.data,
 		KEMIRI_INSTALL_DIR: root,
 		KEMIRI_UPDATE_SUPERVISED: normalizeEnvironment(process.env).KEMIRI_UPDATE_CHILD === "1" ? "1" : undefined,
+		// Only a supervisor that checks and can return from an update sets this; older ones leave the server's old startup gate in place.
+		KEMIRI_SUPERVISOR_PROTOCOL: processEnv.KEMIRI_UPDATE_CHILD === "1" && processEnv.KEMIRI_SUPERVISOR_PROTOCOL === "2" ? "2" : undefined,
 		KEMIRI_CONFIG_DIR: installation.config,
 		KEMIRI_HOST: "127.0.0.1",
 		KEMIRI_WEB_DIR: packagedResources.web ? "embedded" : join(root, "current/apps/web/build"),
@@ -275,7 +285,7 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 			KEMIRI_UPDATE_CHANNEL: installation.channel || releaseChannel(installation.version),
 		} : {}),
 		...(normalizeEnvironment(process.env).KEMIRI_PORT ? { KEMIRI_PORT: normalizeEnvironment(process.env).KEMIRI_PORT } : {}),
-	}, { readOnly: command === "tailscale" || tailnetPair });
+	}, { readOnly: command === "self-test" || command === "tailscale" || tailnetPair });
 	const port = settings.KEMIRI_PORT || "7317";
 	if (command !== "auth" && command !== "pair" && (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535)) throw new Error("KEMIRI_PORT must be 1–65535");
 	const url = `http://127.0.0.1:${port}`;
@@ -378,15 +388,24 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 		case "update": {
 			if (command === "update") requireStopped(root);
 			console.log("Back up your data first: rollback changes code, not database migrations. Restart manually after update.");
-			const selection = await updateSelection(rest, installation);
+			const selection = await updateSelection(rest, installation, fetch, readFailedVersions(join(installation.data, "release-updates.json")));
 			// A host shell cannot read Bun\'s embedded filesystem. Unpack only this script into an owned 0700 directory.
 			const temporary = packagedResources.installer ? mkdtempSync(join(root, ".update-")) : undefined;
 			try {
 				const installer = temporary ? join(temporary, "install.sh") : join(root, "current/install.sh");
 				if (temporary) writeFileSync(installer, await Bun.file(packagedResources.installer!).arrayBuffer().then(bytes => new Uint8Array(bytes)), { mode: 0o600 });
-				await run(["sh", installer, "--dir", root, "--no-service", ...rest,
+				await run(["sh", installer, "--dir", root, "--no-service", ...rest.filter(argument => argument !== "--force"),
 					"--version", selection.version, "--channel", selection.channel, ...(command === "stage-update" ? ["--stage-only"] : [])]);
 			} finally { if (temporary) rmSync(temporary, { recursive: true, force: true }); }
+			break;
+		}
+		case "self-test": {
+			// Run by a running release against a staged candidate before it stops. Reads clones of real stores, writes only scratch files.
+			const { runSelfTest } = await import("../packages/server/src/self-test.ts");
+			const dataFlag = rest.indexOf("--data");
+			const report = await runSelfTest({ dataDir: dataFlag >= 0 ? resolve(rest[dataFlag + 1] ?? "") : installation.data, simulate: processEnv.KEMIRI_SELF_TEST_SIMULATE });
+			console.log(JSON.stringify(report));
+			if (!report.ok) process.exitCode = 1;
 			break;
 		}
 		case "rollback": {
@@ -395,7 +414,9 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 			const previous = realpathSync(join(root, "previous"));
 			const current = realpathSync(join(root, "current"));
 			const warnings = rollbackWarnings(installation.data);
+			const rejected = installation.version;
 			selectRetainedRelease(installation, previous, current);
+			if (rejected !== installation.version) recordFailedVersion(join(installation.data, "release-updates.json"), rejected, { phase: "rollback", code: "manual", summary: "Rolled back manually." });
 			console.log(`Selected ${installation.version}. Data was not rolled back.${warnings.length ? "" : " Run kemiri start."}`);
 			if (warnings.length) console.warn(`Warning: keep Kemiri stopped until these stores are compatible with ${installation.version}:
 ${warnings.join("\n")}
@@ -429,7 +450,7 @@ If a copy is missing or uncertain, restore the full pre-upgrade snapshot or retu
 			}
 			console.log(rest[1] === "1" ? "Uninstalled and purged Kemiri data/config. Repositories were not touched." : "Uninstalled. Data and config kept. Re-run the installer to reinstall."); break;
 		}
-		default: console.log("Usage: kemiri start|open|pair|auth|status|update|rollback|version|doctor|tailscale|service install|remove\nSee docs/INSTALL.md. Stop Kemiri before updating or rolling back.");
+		default: console.log("Usage: kemiri start|open|pair|auth|status|update|rollback|self-test|version|doctor|tailscale|service install|remove\nSee docs/INSTALL.md. Stop Kemiri before updating or rolling back.");
 	}
 }
 if (import.meta.main) {

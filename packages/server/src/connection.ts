@@ -132,6 +132,8 @@ export type ConnectionIO = {
 };
 
 export type ClientConnectionOptions = {
+	/** Counts requests and unexpected failures for the installed supervisor's probation watch. */
+	health?: { request(): void; internalError(): void };
 	userSettings?: UserSettingsStore;
 	deviceAuth?: { store: DeviceAuth; identity: Identity | undefined; localOwner?: boolean };
 	manager: ProjectManager;
@@ -310,6 +312,7 @@ export class ClientConnection {
 	readonly #drafts: DraftStore | undefined;
 	readonly #io: ConnectionIO;
 	readonly #log: (message: string) => void;
+	readonly #health: ClientConnectionOptions["health"];
 	readonly #answerSubscriptions = new Set<string>();
 	readonly #boardProjects = new Set<string>();
 	readonly #workerProjects = new Set<string>();
@@ -365,6 +368,7 @@ export class ClientConnection {
 		this.#drafts = options.features.includes("chat-drafts") ? options.drafts : undefined;
 		this.#io = options.io;
 		this.#log = options.log ?? ((message) => console.log(message));
+		this.#health = options.health;
 		this.#cleanup = new StorageCleanup({ manager: options.manager, signal: this.#closeAbort.signal, log: this.#log, refresh: options.refreshStorage });
 	}
 
@@ -544,6 +548,7 @@ export class ClientConnection {
 
 		const id = typeof (parsed as { id?: unknown }).id === "string" ? (parsed as { id: string }).id : undefined;
 		const type = (parsed as { type?: unknown }).type;
+		if (id !== undefined) this.#health?.request();
 		if (typeof type === "string" && !CLIENT_MESSAGE_TYPES.has(type)) {
 			// Usually a web app newer than this server: say so, rather than "Invalid message".
 			this.#error(
@@ -2756,6 +2761,7 @@ export class ClientConnection {
 			return;
 		}
 		this.#log(`request ${id} failed: ${errorMessage(error)}`);
+		this.#health?.internalError();
 		this.#error(id, "internal", "Internal server error");
 	}
 

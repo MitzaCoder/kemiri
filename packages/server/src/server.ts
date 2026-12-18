@@ -20,7 +20,7 @@ import { McpService } from "./mcp.ts";
 import { serverSettings } from "./server-settings.ts";
 import { isIP } from "node:net";
 import { hostname as computerHostname } from "node:os";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import type { ServerWebSocket } from "bun";
 import { DeviceAuth, DeviceAuthError, type AuthOptions, type Identity } from "./device-auth.ts";
 import { authFailure, authJson, handleAuthHttp, bearer } from "./device-auth-http.ts";
@@ -108,7 +108,11 @@ import { PullRequestReader } from "./pull-requests.ts";
 import { GithubReviewReader, ScheduleEventPoller, ScheduleEventStore } from "./schedule-events.ts";
 import { type RunCommand } from "./host-commands.ts";
 import { ScheduleScheduler, ScheduleStore } from "./schedules.ts";
-import { readSelfUpdate, SelfUpdate, selfUpdateDisabledReason } from "./self-update.ts";
+import { RECOVERY_JOURNAL_FILE, readSelfUpdate, SelfUpdate, selfUpdateDisabledReason } from "./self-update.ts";
+import { runCandidateSelfTest } from "./candidate-self-test.ts";
+import { failedSessionOpens, setSessionUpgradeObserver } from "./session-schema.ts";
+import { LedgerWriter } from "./update-ledger.ts";
+import { HealthCounters, type ServerHealth } from "./update-health.ts";
 import { childEnvironment as updateChildEnvironment } from "./child-environment.ts";
 import { resolveDeployStatusFile, resolveReleaseRoot } from "./server-status.ts";
 import { ReleaseUpdates, type ReleaseUpdateOptions } from "./release-updates.ts";
@@ -1101,6 +1105,13 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			const [code, , stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
 			if (code !== 0) throw new Error(stderr.trim().slice(-1000) || "Release verification/preparation failed");
 		},
+		// The candidate tests itself against clones of real stores before this release stops. KEMIRI_SELF_TEST=off skips it.
+		...(serverSettings.KEMIRI_SELF_TEST === "off" || !serverSettings.KEMIRI_INSTALL_DIR ? {} : {
+			selfTest: (version: string) => runCandidateSelfTest({
+				root: serverSettings.KEMIRI_INSTALL_DIR!, release: join(serverSettings.KEMIRI_INSTALL_DIR!, "releases", version), dataDir, env: { KEMIRI_SELF_TEST_SIMULATE: serverSettings.KEMIRI_SELF_TEST_SIMULATE },
+			}),
+		}),
+		recordFailure: (version, failure) => releaseUpdates.recordFailure(version, failure),
 		onChange: () => { manager.restartHolding = selfUpdate?.holding ?? false; void serverStatus?.changed(); }, log,
 	});
 	serverStatus = await ServerStatusService.create({
@@ -1156,8 +1167,14 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	// Even read-only requests can upgrade a store. Admit clients only after the owner socket
 	// can answer pilot.8's health check and the supervisor has committed this release.
 	let sessionsReady = false;
+	// Stores open and can be paged over the owner socket. With a supervisor that checks new releases this comes first, so a
+	// store that cannot be opened is found while the supervisor can still return; clients and background work wait for sessionsReady.
+	let storesReady = false;
+	const healthCounters = new HealthCounters();
+	const startedAt = new Date().toISOString();
 	const folderSearch = new FolderSearch(options.homeDir);
 	const connectionOptions = {
+		health: healthCounters,
 		folderSearch,
 		userSettings,
 		fileWrites: new ProjectFileWrites(),
@@ -1224,8 +1241,15 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		port,
 		maxRequestBodySize: 51 * 1024 * 1024,
 		async fetch(request, bunServer) {
-			if (!sessionsReady) return new Response("Kemiri is starting", { status: 503 });
 			const url = new URL(request.url);
+			if (!sessionsReady) {
+				// Only the two public static resources are available to a local readiness probe, never a session or WebSocket.
+				if (storesReady && options.webDir && request.method === "GET" && request.headers.get("x-kemiri-readiness") === "1" &&
+					bunServer.requestIP(request)?.address === "127.0.0.1" && localWebOrigin(url.origin, bunServer.port ?? port) &&
+					(url.pathname === "/" || url.pathname === "/aiki-local.json")) return serveWeb(request, options.webDir);
+				return new Response("Kemiri is starting", { status: 503 });
+			}
+			healthCounters.request();
 			const peer = bunServer.requestIP(request)?.address ?? "unknown";
 			const tailnetOrigin = backendTailscale.forwardedOrigin(peer, request.headers);
 			const trusted = trustedProxies.includes(peer) || Boolean(tailnetOrigin &&
@@ -1489,6 +1513,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		},
 		error(error) {
 			log("http error: request failed");
+			healthCounters.internalError();
 			return new Response("Internal server error", { status: 500 });
 		},
 	});
@@ -1549,6 +1574,49 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 				}
 	}, 1000);
 	authTimer.unref();
+	/** One request through the same dispatch a client uses, without a network transport, identity, watches or retained session. */
+	const askOwner = async (raw: string, type: string): Promise<unknown> => {
+		let answer: unknown;
+		const connection = new ClientConnection({
+			...connectionOptions,
+			io: { send: (message) => { answer = message; }, sendBinary: () => {}, close: () => {} },
+		});
+		try {
+			if (type !== "hello") await connection.handle(JSON.stringify({ type: "hello", id: "owner-check", protocolVersion: 1 }));
+			await connection.handle(raw);
+			return answer;
+		} finally { connection.close(); }
+	};
+	/** The supervisor's readiness and probation read. A deep read pages real projects, which opens (and so upgrades) their stores. */
+	const serverHealth = async (deep: boolean, id: string, openProjects: string[]): Promise<{ type: "server.health"; id: string; health: ServerHealth }> => {
+		const health: ServerHealth = {
+			protocol: 1, installedVersion: serverSettings.KEMIRI_INSTALLED_VERSION ?? null, startedAt,
+			stage: sessionsReady ? "open" : storesReady ? "ready" : "starting",
+			storeOpenFailures: failedSessionOpens(), requests: healthCounters.recent(),
+		};
+		if (deep) {
+			const listed = await askOwner(JSON.stringify({ type: "projects.list", id: "health-projects" }), "projects.list") as
+				{ type?: string; projects?: { id: string; path: string }[] } | undefined;
+			if (listed?.type !== "projects.list" || !Array.isArray(listed.projects)) throw new Error("Project list check failed");
+			const recent = listed.projects
+				.map(project => ({ project, at: statSync(store.sessionPath(project.id), { throwIfNoEntry: false })?.mtimeMs }))
+				.filter((entry): entry is { project: typeof entry.project; at: number } => entry.at !== undefined && existsSync(entry.project.path))
+				.sort((a, b) => b.at - a.at);
+			const projects = openProjects.length ? recent.filter(({ project }) => openProjects.includes(project.id)) : recent.slice(0, 1);
+			if (openProjects.length && projects.length !== openProjects.length) throw new Error("A previously open project is missing");
+			const failures: NonNullable<ServerHealth["deep"]>["failures"] = [];
+			for (const { project } of projects) {
+				try {
+					const answer = await askOwner(JSON.stringify({ type: "conversation.page", id: "health-page", projectId: project.id, limit: 1 }), "conversation.page") as { type?: string; error?: { code?: string; message?: string } } | undefined;
+					if (answer?.type === "error") failures.push({ projectId: project.id, code: answer.error?.code ?? "internal", message: answer.error?.message ?? "Internal server error", defect: true });
+					else if (answer?.type !== "conversation.page") failures.push({ projectId: project.id, code: "no_answer", message: "No answer", defect: true });
+				} catch (error) { failures.push({ projectId: project.id, code: "threw", message: errorMessage(error).slice(0, 300), defect: true }); }
+			}
+			health.deep = { projects: projects.length, paged: projects.length - failures.length, failures };
+			health.storeOpenFailures = failedSessionOpens();
+		}
+		return { type: "server.health", id, health };
+	};
 	const authControl =
 		options.auth?.controlSocket === false
 			? undefined
@@ -1558,42 +1626,49 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 				...(apps ? { serializeTailscale: apps.serializeServeChange.bind(apps) } : {}),
 				healthCheck: async (raw) => {
 					const request = JSON.parse(raw);
-					// No arbitrary RPC forwarding: these are exactly the deploy integrity/drain checks.
-					if (!request || !["hello", "server.status", "server.drain", "projects.list", "conversation.page"].includes(request.type))
+					// No arbitrary RPC forwarding: these are exactly the deploy integrity/drain checks and the supervisor's own.
+					if (!request || !["hello", "server.status", "server.drain", "server.health", "projects.list", "conversation.page"].includes(request.type))
 						throw new DeviceAuthError("invalid_command", 400);
-					if (!sessionsReady && request.type === "conversation.page") throw new DeviceAuthError("invalid_command", 400);
-					let answer: unknown;
-					const connection = new ClientConnection({
-						...connectionOptions,
-						io: { send: (message) => { answer = message; }, sendBinary: () => {}, close: () => {} },
-					});
-					try {
-						// This connection has no network transport, identity, watches or retained session.
-						if (request.type !== "hello")
-							await connection.handle(JSON.stringify({ type: "hello", id: "owner-check", protocolVersion: 1 }));
-						await connection.handle(raw);
-						return answer;
-					} finally { connection.close(); }
+					if (!storesReady && (request.type === "conversation.page" || (request.type === "server.health" && request.deep === true))) throw new DeviceAuthError("invalid_command", 400);
+					if (request.type === "server.health") return await serverHealth(request.deep === true, typeof request.id === "string" ? request.id : "health", Array.isArray(request.openProjects) ? request.openProjects : []);
+					return await askOwner(raw, request.type);
 				},
 			});
 
 	const installRoot = serverSettings.KEMIRI_INSTALL_DIR;
+	let attentionPrepared = false;
 	if (installRoot) {
 		// No timer can prove success. Even after publishing success, pilot.8 will undo the
 		// switch on restart if interrupted before it removes the recovery journal.
-		const journal = join(installRoot, "self-update-recovery.json");
+		const journal = join(installRoot, RECOVERY_JOURNAL_FILE);
 		const initial = readSelfUpdate(installRoot);
 		if (initial?.phase === "checking" || initial?.phase === "restarting" || existsSync(journal)) {
-			log("kemiri: waiting for supervisor confirmation before opening session stores");
-			for (;;) {
+			const confirmed = () => {
 				const state = readSelfUpdate(installRoot);
 				const selected = state?.phase === "succeeded" ? state.toVersion : state?.phase === "rolled_back" ? state.fromVersion : null;
-				if (selected === serverSettings.KEMIRI_INSTALLED_VERSION && !existsSync(journal)) break;
-				await Bun.sleep(100);
+				return selected === serverSettings.KEMIRI_INSTALLED_VERSION;
+			};
+			if (serverSettings.KEMIRI_SUPERVISOR_PROTOCOL === "2" && initial && initial.toVersion === serverSettings.KEMIRI_INSTALLED_VERSION && existsSync(journal)) {
+				// This supervisor checks the release before keeping it, and can put stores back if no work was written since.
+				// Open the stores now so a failure is found while it can still return; clients and background work still wait.
+				const ledger = new LedgerWriter(installRoot, initial.attempt, initial.toVersion);
+				setSessionUpgradeObserver(event => {
+					if (existsSync(journal) && readSelfUpdate(installRoot)?.attempt === initial.attempt) ledger.record(event);
+					else setSessionUpgradeObserver(undefined);
+				});
+				log("kemiri: opening session stores; waiting for supervisor confirmation before admitting clients");
+				await manager.prepareAttention();
+				attentionPrepared = true;
+				storesReady = true;
+				while (!confirmed()) await Bun.sleep(100);
+			} else {
+				log("kemiri: waiting for supervisor confirmation before opening session stores");
+				while (!(confirmed() && !existsSync(journal))) await Bun.sleep(100);
 			}
 		}
 	}
-	await manager.prepareAttention();
+	if (!attentionPrepared) await manager.prepareAttention();
+	storesReady = true;
 	sessionsReady = true;
 	drainInvestigation?.start();
 	log(`kemiri: schedules run in ${schedules.timezone}`);

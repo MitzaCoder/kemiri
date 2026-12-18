@@ -433,7 +433,7 @@ import {
 	ToolInfoSchema,
 } from "./context.ts";
 import {
-	type ReleaseUpdateState, ReleaseUpdateStateSchema,
+	type FailedRelease, type ReleaseUpdateState, ReleaseUpdateStateSchema,
 	type ReleaseUpdatesSetRequest, ReleaseUpdatesSetRequestSchema,
 	type SelfUpdateState, SelfUpdateStateSchema, type ServerUpdateRequest, ServerUpdateRequestSchema,
 	type ServerUpdateResponse, ServerUpdateResponseSchema,
@@ -2512,7 +2512,7 @@ export type {
 };
 
 export { HARNESS_FEATURES } from "./projects.ts";
-export type { ReleaseUpdateState, ReleaseUpdatesSetRequest, ReleaseUpdatesSetResponse, SelfUpdateState, ServerUpdateRequest, ServerUpdateResponse };
+export type { FailedRelease, ReleaseUpdateState, ReleaseUpdatesSetRequest, ReleaseUpdatesSetResponse, SelfUpdateState, ServerUpdateRequest, ServerUpdateResponse };
 export * from "./files.ts";
 export { DEFAULT_DRAIN_TIMEOUT_MS, MAX_DRAIN_TIMEOUT_MS } from "./server-status.ts";
 export { PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION, THINKING_LEVELS } from "./common.ts";

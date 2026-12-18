@@ -57,7 +57,10 @@ test("real installed update follows fake release server, persists switches, expl
 		await prepare("v0.0.9"); await run("update", "--channel", "stable");
 		expect((await metadata()).channel).toBe("stable"); expect((await metadata()).version).toBe("v0.0.9");
 		await run("rollback"); expect((await metadata()).version).toBe("v0.1.0-pilot.2"); expect((await metadata()).channel).toBe("stable");
-		await run("update"); expect((await metadata()).version).toBe("v0.0.9");
+		// A manual rollback quarantines the departed tag, even on a channel change.
+		const checks = JSON.parse(await readFile(join(root, "data/release-updates.json"), "utf8"));
+		expect(checks.failedVersions["v0.0.9"].phase).toBe("rollback");
+		await run("update", "--version", "v0.0.9", "--force"); expect((await metadata()).version).toBe("v0.0.9");
 		await run("update", "--channel", "pilot", "--version", "v0.1.0-pilot.2");
 		expect((await metadata()).version).toBe("v0.1.0-pilot.2"); expect((await metadata()).channel).toBe("pilot");
 	} finally { server.kill(); await server.exited; }

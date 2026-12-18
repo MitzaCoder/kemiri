@@ -9,9 +9,12 @@ const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
 
 let strictReadOnlyShmSimulation = false;
 let rejectExistingVacuumTargetSimulation = false;
+let disableCantOpenFallbackSimulation = false;
 
 /** Test hook to reproduce macOS 27's system SQLite 3.54 behaviours on any host. */
-export function setSqlite354SimulationForTests(options: { strictReadOnlyShm?: boolean; rejectExistingVacuumTarget?: boolean }): void {
+export function setSqlite354SimulationForTests(options: { strictReadOnlyShm?: boolean; rejectExistingVacuumTarget?: boolean; disableCantOpenFallback?: boolean }): void {
+	// `disableCantOpenFallback` reproduces pilot.9, which lacked the fallback below: its read-only opens failed outright.
+	if (options.disableCantOpenFallback !== undefined) disableCantOpenFallbackSimulation = options.disableCantOpenFallback;
 	if (options.strictReadOnlyShm !== undefined) strictReadOnlyShmSimulation = options.strictReadOnlyShm;
 	if (options.rejectExistingVacuumTarget !== undefined) rejectExistingVacuumTargetSimulation = options.rejectExistingVacuumTarget;
 }
@@ -75,7 +78,7 @@ export function openNodeSqliteReadOnly(
 		return attempt;
 	} catch (error) {
 		try { attempt?.close(); } catch { /* Preserve the original open error. */ }
-		if (!isSqliteCantOpen(error) || path === ":memory:" || !isExistingFile(path)) throw error;
+		if (disableCantOpenFallbackSimulation || !isSqliteCantOpen(error) || path === ":memory:" || !isExistingFile(path)) throw error;
 	}
 	const fallback = new DatabaseSync(sqliteFileUri(path, "mode=rw"), { timeout });
 	try {
@@ -110,7 +113,7 @@ export function openBunSqliteReadOnly(
 		return attempt;
 	} catch (error) {
 		try { attempt?.close(); } catch { /* Preserve the original open error. */ }
-		if (!isSqliteCantOpen(error) || path === ":memory:" || !isExistingFile(path)) throw error;
+		if (disableCantOpenFallbackSimulation || !isSqliteCantOpen(error) || path === ":memory:" || !isExistingFile(path)) throw error;
 	}
 	const fallback = new Database(path, { readwrite: true, create: false, strict });
 	try {

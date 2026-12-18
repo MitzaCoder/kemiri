@@ -5,7 +5,7 @@ import { maintainBoardStorage, type BoardMaintenance } from "./board-checkpoint.
 import { readArtifactBoardFacts, readArtifactTrail, readRequestPartIds } from "./artifact-board-facts.ts";
 import { readStoredAttention } from "./sidebar-attention-migration.ts";
 
-import { openSessionStorage } from "./session-schema.ts";
+import { openSessionStorage, setSessionUpgradeObserver } from "./session-schema.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 
 export type BoardStorageRequest = { path: string } & (
@@ -46,6 +46,14 @@ if (parentPort) {
 		const { request, stateNamespace, sqliteTmpDir } = workerData as { request: BoardStorageRequest; stateNamespace?: string; sqliteTmpDir?: string };
 		// Transfer only the on-disk namespace and the temporary volume to check before compaction.
 		configureServerSettings({ KEMIRI_STATE_NAMESPACE: stateNamespace, SQLITE_TMPDIR: sqliteTmpDir });
+		// The server's update ledger lives in the main thread; tell it what this thread upgraded or failed to open.
+		if (workerData.observe) setSessionUpgradeObserver(upgrade => {
+			// Do not commit the migration until its ledger entry is durable on the main thread.
+			const ack = new Int32Array(new SharedArrayBuffer(4));
+			parentPort!.postMessage({ upgrade, ack });
+			Atomics.wait(ack, 0, 0, 30_000);
+			if (Atomics.load(ack, 0) !== 1) throw new Error("Could not record the session upgrade");
+		});
 		parentPort.postMessage({ result: await dispatch(request) });
 	} catch (error) {
 		parentPort.postMessage({ error: error instanceof Error ? error.message : String(error) });

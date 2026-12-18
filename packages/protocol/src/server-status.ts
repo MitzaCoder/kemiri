@@ -62,6 +62,15 @@ export const DiskStatusSchema = Type.Object({
 });
 export type DiskStatus = Static<typeof DiskStatusSchema>;
 
+/** Why a release was set aside on this computer. Never offered again; a newer tag is offered normally. */
+export const FailedReleaseSchema = Type.Object({
+	failedAt: Type.String({ description: "ISO 8601." }),
+	phase: Type.Union([Type.Literal("self_test"), Type.Literal("checking"), Type.Literal("probation"), Type.Literal("rollback")]),
+	code: Type.String({ description: "Short machine word such as SQLITE_CANTOPEN, store_open_failed, crash_loop or timeout." }),
+	summary: Type.String(),
+});
+export type FailedRelease = Static<typeof FailedReleaseSchema>;
+
 export const ReleaseUpdateStateSchema = Type.Object({
 	schemaVersion: Type.Literal(1),
 	enabled: Type.Boolean(),
@@ -69,6 +78,8 @@ export const ReleaseUpdateStateSchema = Type.Object({
 	channel: Type.Union([Type.Literal("pilot"), Type.Literal("stable")]),
 	available: Type.Union([Type.Object({ version: Type.String(), notesUrl: Type.String() }), Type.Null()]),
 	dismissedVersion: Type.Union([Type.String(), Type.Null()]),
+	/** Releases that failed their self-test or startup checks here, keyed by exact tag. Absent when none failed. */
+	failedVersions: Type.Optional(Type.Record(Type.String(), FailedReleaseSchema)),
 });
 export type ReleaseUpdateState = Static<typeof ReleaseUpdateStateSchema>;
 
@@ -100,6 +111,8 @@ export const SelfUpdateStateSchema = Type.Object({
 	agents: Type.Integer({ minimum: 0 }),
 	toolCalls: Type.Optional(Type.Integer({ minimum: 0 })),
 	restartAllowed: Type.Optional(Type.Boolean()),
+	/** ISO 8601. Set while the supervisor watches a freshly started release before keeping it (`succeeded` phase). */
+	probationEndsAt: Type.Optional(Type.String()),
 	message: Type.String(),
 });
 export type SelfUpdateState = Static<typeof SelfUpdateStateSchema>;

@@ -1,6 +1,7 @@
 import { Worker } from "node:worker_threads";
 import { serverSettings } from "./server-settings.ts";
 import { packagedResources } from "./packaged-resources.ts";
+import { adoptWorkerUpgradeEvent, observingSessionUpgrades } from "./session-schema.ts";
 import type { BoardMaintenance } from "./board-checkpoint.ts";
 import type { BoardStorageRequest, BoardStorageResults } from "./board-storage-worker.ts";
 
@@ -48,12 +49,24 @@ export class BoardStorageJobs {
 
 	async #run<Request extends BoardStorageRequest>(request: Request): Promise<BoardStorageResults[Request["type"]]> {
 		const worker = new Worker(packagedResources.boardWorker ?? new URL("./board-storage-worker.ts", import.meta.url).pathname, {
-			workerData: { request, stateNamespace: serverSettings.KEMIRI_STATE_NAMESPACE, sqliteTmpDir: serverSettings.SQLITE_TMPDIR },
+			workerData: { request, observe: observingSessionUpgrades(), stateNamespace: serverSettings.KEMIRI_STATE_NAMESPACE, sqliteTmpDir: serverSettings.SQLITE_TMPDIR },
 		});
 		this.#workers.add(worker);
 		try {
 			return await new Promise((resolve, reject) => {
-				worker.once("message", reply => "error" in reply ? reject(new Error(reply.error)) : resolve(reply.result));
+				worker.on("message", reply => {
+					if ("upgrade" in reply) {
+						let recorded = false;
+						try { adoptWorkerUpgradeEvent(reply.upgrade); recorded = true; }
+						catch (error) { reject(error); }
+						finally {
+							Atomics.store(reply.ack, 0, recorded ? 1 : -1);
+							Atomics.notify(reply.ack, 0);
+						}
+					}
+					else if ("error" in reply) reject(new Error(reply.error));
+					else resolve(reply.result);
+				});
 				worker.once("error", reject);
 				worker.once("exit", code => reject(new Error(`Board storage worker exited before replying (${code})`)));
 			});

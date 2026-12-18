@@ -1258,8 +1258,9 @@ respawns a new supervisor (whether already healthy or still starting); when the
 existing server is healthy it still refuses as already running. `kemiri status`
 also reports a missing supervisor even when its server still responds. systemd and launchd keep supervising the
 same parent: no service-manager command or detached cgroup escape is needed.
-The small supervisor remains resident until a full stop/start; later releases must
-keep its transaction/health contract backward-compatible. `self-update-recovery.json`
+A supervisor from before T725 (including pilot.8 through pilot.10) stays resident until a full stop/start, so later releases must
+keep its transaction/health contract backward-compatible. From T725 on the supervisor reloads itself (see
+[update safety net](#update-safety-net-t725)). `self-update-recovery.json`
 is written atomically before activation. If `SIGINT` or `SIGTERM` arrives while an
 update is stopping or health-checking its candidate, the supervisor exits cleanly
 without rolling back, starting another server during shutdown, deleting the recovery
@@ -1285,6 +1286,102 @@ board-storage worker threads, closes app forwarders and SQLite handles
 (`memory`, `requestLog`, `auth`), releases `auth.sock`, and exits non-zero.
 Clients reconnect normally and read the persisted outcome. Code rollback cannot
 undo data migrations; release authors must retain backward-compatible storage.
+
+### Update safety net (T725)
+
+Stage 1 of T724. A bad release is caught before it replaces the running one, or undone within minutes, without
+the owner editing files. It protects an update that *starts* from a release that has it: the first jump from pilot.8,
+pilot.9 or pilot.10 is still run by their supervisor and server, which know none of this. The server tells the two apart. A new
+supervisor puts `KEMIRI_SUPERVISOR_PROTOCOL=2` in the server's environment (the CLI passes it on only for the supervised
+child). Without it the server keeps the T701 gate (see the owner-socket paragraph under the pi 1.10 session upgrade): no store opens until `succeeded` and the journal is gone.
+
+**Before the switch, `kemiri self-test` (zero downtime).** After `stage-update`, the running server starts the *staged*
+release's own CLI (`runCandidateSelfTest`: its standalone binary, or its scripts with the pinned Bun) as
+`self-test --data <data dir>` while the old release keeps serving and no tool call is held. `runSelfTest` creates
+a private `0700` `.self-test-*` directory inside the data directory, so copy-on-write clones work, and removes it at the
+end. It checks a pilot.8-style closed WAL store without sidecars (read-only open, `quick_check`), the production open
+migrating schema 2 to 3 with its `VACUUM INTO` rollback copy, `VACUUM INTO` with both engines, and `bun:sqlite`.
+The worker check runs a QuickJS script and resizes a two-pixel square PNG through Photon.
+Then it clones up to three of the newest real project stores (and `auth.sqlite`): copy-on-write (`clonefile`/reflink,
+up to 256 MiB) with a size-and-mtime fence around the clone, retried, then a consistent `VACUUM INTO` snapshot (up to
+64 MiB); anything larger is skipped, not failed. It opens each clone through `openSessionStorage` (so the real upgrade
+runs on a copy) and runs `quick_check`. A store that is already damaged, or too little free space, is skipped and
+never blames the release. The result is one JSON line (`kemiriSelfTest`, `checks`, `sqliteVersion`). Outcomes:
+`failed` (a check failed, or the candidate cannot run) ends the update as `failed` with "Kemiri stayed on X", releases
+no hold and sets the tag aside (`failedVersions`, phase `self_test`); `inconclusive` (timeout after 120 s) fails the
+update without setting anything aside; `skipped` (a release that predates self-test prints its usage) proceeds.
+`KEMIRI_SELF_TEST=off` on the backend skips the test. `KEMIRI_SELF_TEST_SIMULATE=pilot9` makes the candidate's test
+reproduce macOS 27's SQLite 3.54 *without* pilot.9's read-only fallback (`setSqlite354SimulationForTests`'
+`disableCantOpenFallback`), so a rehearsal can prove the gate trips.
+
+**After the switch, deep readiness.** The owner socket's `health-check` allow-list gains `server.health`
+(`update-health.ts`). A new server under a new supervisor opens its stores *before* clients are admitted: it sets
+`storesReady`, which allows `conversation.page` and deep health over the owner socket, while HTTP, WebSocket upgrades
+and background work still wait for `sessionsReady`, which needs the supervisor's `succeeded`. The recovery journal no
+longer holds the server back. `server.health` answers `{ stage: starting | ready | open, installedVersion,
+storeOpenFailures, requests }`; with `deep: true` it serves `projects.list` and `conversation.page` (limit 1)
+through a real `ClientConnection`. The supervisor records open projects before stopping the old process and asks
+for those same projects, or the newest existing project store when none were open. Readiness also requires a successful
+loopback GET of `/aiki-local.json` and the app shell `/`. Before admission only these two static GETs, from loopback
+with the readiness header, can bypass the HTTP 503 gate. Store failures keep their SQLite code;
+SQLite errors other than busy, locked, corrupt, full or not-a-database count as defects, as does a new
+upgrade-error marker for an otherwise unclassified open failure. `requests` counts requests and unexpected `internal` failures over the last minute (validation and provider
+errors never count). The supervisor judges `checking`: child exit, a defect in `storeOpenFailures`, a deep page failure
+or a timeout (30 s to the first `server.health` answer, then up to 2 minutes while stores open) returns to the previous
+release. A candidate without `server.health` is judged by `server.status` alone, promoted at once and not watched.
+
+**Probation.** A candidate that passes is published as `succeeded` with `probationEndsAt` (additive and optional in
+`SelfUpdateState`; no new phase, so older clients still parse it). The journal gets `probation.endsAt` first, so a
+supervisor restart resumes watching for at least a minute more. `previous` still names the release before the update.
+The server refuses a new update while the journal or the recovery-mode file exists. Every 10 s for 5 minutes
+the supervisor reads `server.health` and, once stage is `open`, loopback `GET /aiki-local.json` and `/`. It returns on: two
+server exits; three consecutive missed reads or loopback failures (30 s grace for the first HTTP success); any store-open
+defect; five internal failures in a minute, or more than half of at least five requests. When the window ends cleanly the
+supervisor advances `previous`, removes the journal and ledger, collects old releases, and publishes `succeeded`
+without `probationEndsAt`.
+
+**Return and the ledger.** While checking and watched, the server records each store it upgrades (`session-schema.ts`'
+`setSessionUpgradeObserver`; board worker threads forward theirs) in `self-update-ledger.json` next to the
+journal: store path, rollback copy, schema before, a *fingerprint* of the user's work right after the upgrade, and the
+`.upgrade-error` markers the attempt created. The fingerprint (`store-fingerprint.ts`) hashes complete entries, submissions,
+tasks, conversations, documents and document revisions in batches with SHA-256. A board-only edit or same-length change
+counts. Even creation of initial project documents counts conservatively; Kemiri's backup health bookkeeping does not.
+The migration transaction holds the write lock until the ledger and backup digest have been written. Worker threads wait
+for the main thread's acknowledgement before committing. A recording failure aborts migration, and a crash between
+recording and commit can leave an unverified store, never a silently unrecorded committed upgrade. On any return the supervisor stops the candidate, then:
+
+- No store was upgraded: remove the attempt's markers and select the retained release again. `current` and the original
+  `previous` are restored, so the failed release is never the rollback target.
+- Stores were upgraded and every fingerprint is unchanged (`writesSinceUpgrade === 0`): verify each rollback copy
+  (`quick_check`, schema, SHA-256), stage restored files, move the upgraded files with their `-wal`/`-shm`/`-journal` and markers to
+  `data/update-quarantine/<attempt>/`, put the copies in place and keep the copies. A bad copy changes nothing.
+- Work was written, a store cannot be read, a fingerprint is missing or the ledger is unreadable: **safe recovery mode**.
+  No server starts. The supervisor writes `self-update-recovery-mode.json` (`awaiting_decision`, attempt, versions,
+  failure, reason, per-store verdicts, options, quarantine path and the journal), removes the journal, publishes
+  `failed` ("Nothing was deleted…") and idles. A restarted supervisor, and a second `kemiri start`, stay out. The owner's choice
+  is a file `self-update-decision.json` `{ attempt, choice }`: `restore_backups` restores the copies as above (the later work
+  is kept in quarantine) and starts the old release; `continue_with_new` stays on the new release and promotes it. A
+  decision for another attempt is ignored. An unreadable or mismatched ledger or a failed restore requires inspection instead. The asking UI is stage 2; stage 1 only records the state.
+
+Every return writes `data/update-reports/<attempt>.json` (failure, ledger, verdicts, action). A supervisor interrupted during
+a switch uses the same return, not a bare link swap. The return starts the old release and publishes `rolled_back`.
+
+**`failedVersions`.** `release-updates.json` gains `failedVersions` keyed by exact tag: `failedAt`, `phase`
+(`self_test`, `checking`, `probation`, `rollback`), `code`, `summary`. Manual rollback between distinct tags records the departing tag. Self-test failures are recorded by the service; the
+supervisor edits the file between stopping one server and starting the next (`recordFailedVersion`, atomic, other keys
+kept, an unreadable file left alone), so the service's in-memory copy cannot overwrite it. `ReleaseUpdates.state` hides a
+failed candidate (`available` is null) and exposes `failedVersions` when non-empty; a newer tag is offered normally. A
+damaged entry is dropped without disabling notices. `kemiri update` refuses a failed tag unless `--version <tag> --force`.
+The first record for a tag is kept. Interrupted switches are not quarantined: the cause is unknown.
+
+**Supervisor reload.** After promotion, if the installed version differs from the version the supervisor started with,
+it waits until `server.status` reports no conversations, workers or tool calls, stops the server and `execve`s
+`<launcher> start` (same PID, so launchd/systemd keep supervising). The new supervisor reclaims `supervisor.pid` and starts the
+server, so one extra restart follows an update when idle. A reload error is logged and the old supervisor carries on.
+POSIX only; there is no Windows path.
+
+Not in stage 1: the asking UI and banner, a live-capable `kemiri rollback`, `kemiri doctor` and bug-report additions, the
+static rescue page, the CI upgrade fixture and `-rc` canaries.
 
 Pilot.3 and older releases lack this supervisor/API and require one manual `kemiri update` while
 stopped before one-click updates are available. Android updates the backend, not
@@ -9382,8 +9479,9 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   A low-space refusal logs and sends a disk warning.
   The owner socket answers `server.status` before session access. During an installed switch the server waits for
   `self-update.json` to confirm the selected release and for the supervisor to remove `self-update-recovery.json`.
-  In particular pilot.8 can still undo a switch while that journal exists. HTTP (including WebSocket upgrades) returns
-  503 and the owner socket rejects `conversation.page` until confirmation and the sidebar summary upgrade finish.
+  In particular pilot.8 can still undo a switch while that journal exists. Under a T725 supervisor the server instead opens stores for the
+  supervisor's deep checks first and can be returned losslessly (see [update safety net](#update-safety-net-t725)). HTTP (including WebSocket upgrades) returns
+  503 and the owner socket rejects `conversation.page` until the sidebar summary upgrade finishes. Older supervisors also require confirmation first.
   Only then do schedules, board maintenance, workspace sweeps and request-log read-back start. Maintenance visits
   closed and archived projects too; any runtime opening a project shares that job.
   Read-only transcript and artifact readers also pass through the same guard if they reach a legacy store before

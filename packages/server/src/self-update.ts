@@ -1,11 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ReleaseUpdateState, SelfUpdateState, ServerUpdateRequest } from "@kemiri/protocol";
+import type { FailedRelease, ReleaseUpdateState, SelfUpdateState, ServerUpdateRequest } from "@kemiri/protocol";
+import type { CandidateSelfTestResult } from "./candidate-self-test.ts";
 import type { ToolCallDrain } from "./drain.ts";
 import { ServerError } from "./errors.ts";
 
 export const SELF_UPDATE_FILE = "self-update.json";
+export const RECOVERY_JOURNAL_FILE = "self-update-recovery.json";
+/** Present while the supervisor waits for the owner to choose after an update it could not return from losslessly. */
+export const RECOVERY_MODE_FILE = "self-update-recovery-mode.json";
 export const updateInProgress = (phase: string): boolean => ["preparing", "waiting", "restarting", "checking"].includes(phase);
 export function readSelfUpdate(root: string): SelfUpdateState | undefined {
 	try {
@@ -60,6 +64,10 @@ type SelfUpdateOptions = {
 	waitTimeoutMs?: number;
 	now?: () => number;
 	stage: (version: string, channel: string) => Promise<void>;
+	/** Runs the staged candidate's own self-test while this release keeps serving. Absent: no pre-switch test. */
+	selfTest?: (version: string) => Promise<CandidateSelfTestResult>;
+	/** Sets a failed release aside so it is never offered again. */
+	recordFailure?: (version: string, failure: Omit<FailedRelease, "failedAt">) => Promise<void>;
 	onChange: () => void;
 	log: (message: string) => void;
 };
@@ -95,6 +103,10 @@ export class SelfUpdate {
 		if (this.#options.disabledReason) throw new ServerError("bad_request", this.#options.disabledReason);
 		if (request.action === "start") {
 			if (updateInProgress(this.state.phase)) throw new ServerError("bad_request", "An update is already in progress");
+			if (this.#options.root) {
+				if (existsSync(join(this.#options.root, RECOVERY_MODE_FILE))) throw new ServerError("bad_request", "Kemiri is waiting for a decision about the last update");
+				if (existsSync(join(this.#options.root, RECOVERY_JOURNAL_FILE))) throw new ServerError("bad_request", "The last update is still being watched. Try again in a few minutes");
+			}
 			const updates = this.#options.updates();
 			const target = updates.available;
 			if (!updates.enabled || !target || target.version !== request.version || !/^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(target.version)) throw new ServerError("bad_request", "The available release changed. Review it and confirm again.");
@@ -117,6 +129,20 @@ export class SelfUpdate {
 	async #prepare(version: string, channel: string): Promise<void> {
 		try {
 			await this.#options.stage(version, channel);
+			if (!this.#closed && this.#options.selfTest) {
+				this.#set({ message: "Testing the new release on this computer…" });
+				const result = await this.#options.selfTest(version);
+				if (this.#closed) return;
+				this.#options.log(`self-update: self-test ${version}: ${result.status} (${result.code}) ${result.summary}`);
+				if (result.status === "failed") {
+					// Zero downtime: the running release was never stopped. The tag is set aside and never offered again.
+					await this.#options.recordFailure?.(version, { phase: "self_test", code: result.code, summary: result.summary }).catch(error => this.#options.log(`self-update: could not record ${version}: ${error}`));
+					this.#release?.(); this.#release = undefined;
+					this.#set({ phase: "failed", message: `Kemiri stayed on ${this.#state.fromVersion}. ${version} failed its compatibility check on this computer (${result.code}). Your projects and chats are untouched, and Kemiri will not offer ${version} again.` });
+					return;
+				}
+				if (result.status === "inconclusive") throw new Error(result.summary);
+			}
 			if (!this.#closed) {
 				this.#release = this.#options.drain.acquire();
 				this.#waitingSince = (this.#options.now ?? Date.now)();
