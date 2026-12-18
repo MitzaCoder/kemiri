@@ -20,6 +20,8 @@ Kemiri is a personal AI workbench: coordinators delegate to background agents an
 - **See what needs you.** Follow tasks in a list, board, graph or Overview. Answers gathers replies and open questions in an inbox. Review requests, not every part.
 - **Come back later.** Put eligible requests aside without closing them. Durable runs resume after a normal backend restart, and reports and artifacts stay with their tasks.
 - **Review the code.** Keep files and diffs open in tabs. Ask about selected lines in chat or follow a guided code tour on web and Android.
+- **Choose how skills run.** Set each skill per project to Never, On command, Automatic or Always, and pick one in the message box or with `/name`.
+- **Watch agents browse.** An optional, off-by-default shared browser shows an agent's pages live on web. It is watch-only, and agents share the browser's computer user, so read the [limit](docs/OPERATIONS.md#shared-browser) first.
 - **Review GitHub pull requests.** With the optional GitHub CLI (`gh`), see requests for review, read changes and draft comments. Posting requires separate approval.
 
 Usage shows subscription limits, forecasts and prompt cache health. Kemiri can warn or pause new requests when a limit drains fast.

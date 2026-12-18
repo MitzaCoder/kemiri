@@ -1552,12 +1552,13 @@ Only the regular Send action submits text.
 
 ## Pilot release identity and notices
 
-Pilot.9 uses `0.1.0-pilot.9` for the four workspace packages, protocol greeting
-and default Android version name (code 1000009). The installed CLI reads the
+Pilot.10 uses `0.1.0-pilot.10` for the four workspace packages, protocol greeting
+and default Android version name (code 1000010). The installed CLI reads the
 selected installation version. The standalone probe reads the release tag
-embedded by the builder. Both report `Kemiri v0.1.0-pilot.9` for this release.
+embedded by the builder. Both report `Kemiri v0.1.0-pilot.10` for this release.
 The website bootstrap, download links and installation guides pin the verified
-public pilot.9 release separately from the tagged source tree.
+public pilot.9 release separately from the tagged source tree until pilot.10's
+public assets verify.
 
 agent-browser 0.45.1 is Apache-2.0, downloaded at runtime from its pinned npm native packages, not redistributed
 inside Kemiri source/binary/Android release assets. The existing bundled third-party notices therefore need no new

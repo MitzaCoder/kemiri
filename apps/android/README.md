@@ -23,13 +23,13 @@ See `docs/RELEASE.md` at the repository root for the owner-only release procedur
 and scrubbed environment; it never reads operator Android configuration. Signing is
 local, with an external owner-held keystore and password file, never GitHub secrets.
 
-Set `-Pkemiri.version=v0.1.0-pilot.9` (or `KEMIRI_RELEASE_VERSION`; tag workflows also
+Set `-Pkemiri.version=v0.1.0-pilot.10` (or `KEMIRI_RELEASE_VERSION`; tag workflows also
 read `GITHUB_REF_NAME` when `GITHUB_REF_TYPE=tag`). `versionName` drops `v`.
 `versionCode = major*100000000 + minor*1000000 + patch*10000 + stage`, where
 pilot N uses N (1–9998) and stable uses 9999. Major is 0–20, minor/patch 0–99.
 Thus pilot.1 is 1000001, pilot.2 is 1000002, pilot.3 is 1000003, pilot.4 is 1000004, stable 0.1.0 is 1009999;
 the next patch sorts after stable. Never reuse a distributed code or change schemes
-without preserving monotonicity. Without an explicit release input, pilot.9 builds use `0.1.0-pilot.9`, code 1000009.
+without preserving monotonicity. Without an explicit release input, pilot.10 builds use `0.1.0-pilot.10`, code 1000010.
 `:app:checkReleaseVersion` runs parser/order regressions; malformed release inputs fail.
 
 Settings → About and licences is available offline. Sora's LGPL notice/full text,
@@ -275,7 +275,7 @@ See [the verification guide](verification/README.md) for the emulator and test
 fixtures. The real-server fixture uses a deterministic faux model for transport,
 conversation and tool checks. The synthetic Usage fixture checks rendering, not
 provider sign-in, actual subscription usage or rate limits. Screenshots do not
-prove physical camera, real-network pairing or push delivery. For pilot.9, real-network pairing has automated
+prove physical camera, real-network pairing or push delivery. For pilot.10, real-network pairing has automated
 coverage only. The public APK has no Android push; richer system cards, quiet cross-device clears, optional review
 pictures and authenticated reply/question actions with Undo require operator push configuration.
 

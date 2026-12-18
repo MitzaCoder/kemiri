@@ -244,6 +244,23 @@ Settings → Advanced → Agent apps. See the [setup and limits](releases/v0.1.0
 Publishing approval covers future apps in the same project. The tailnet rules
 control access to those apps; Kemiri device sign-in does not protect their links.
 
+## Shared browser
+
+The shared browser lets you watch what an agent does on the web. Stage 1 is
+**watching only** and it is **off by default**. The backend needs Chromium: it uses
+`KEMIRI_BROWSER_EXECUTABLE` if set, otherwise the first Chromium on `PATH`.
+Turn it on in **Settings → Computer → Advanced → Shared browser**, then choose
+the projects and roles that get browser tools. `KEMIRI_SHARED_BROWSER=off` removes
+the capability altogether. Chromium keeps one lasting profile under
+`<data>/browser/` and keeps running through a backend restart. Turning the switch
+off closes it. Android has no browser view yet.
+
+**Limit.** By default the agent’s shell and Chromium run as the same operating-system
+user. Kemiri filters what the agent’s tools can see and enforces site rules, but it
+cannot stop an agent that deliberately reads that user’s files or the browser’s
+debugging port. See the [design](DESIGN.md#shared-browser-t716-stage-1-watch-t719).
+Set banks and similar sites to Never, prefer low-privilege accounts and watch the first runs.
+
 ## Notifications
 
 Kemiri streams in-app alerts to connected web and Android clients independently

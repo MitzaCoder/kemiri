@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Fixes sessions on macOS 27 and adds the Skills tab and a shared browser">
+  <meta name="color-scheme" content="light dark">
+  <title>Kemiri v0.1.0-pilot.10 — release notes</title>
+  <link rel="canonical" href="https://kemiri.dev/releases/v0.1.0-pilot.10/">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://kemiri.dev/releases/v0.1.0-pilot.10/">
+  <meta property="og:title" content="Kemiri v0.1.0-pilot.10 — release notes">
+  <meta property="og:description" content="Fixes sessions on macOS 27 and adds the Skills tab and a shared browser">
+  <meta property="og:image" content="https://kemiri.dev/assets/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/assets/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="/assets/favicon-16.png" type="image/png" sizes="16x16">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" sizes="180x180">
+  <link rel="preload" href="/assets/fonts/atkinson-hyperlegible-next-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <script>
+    // Before first paint: the system decides light or dark; the header button switches by hand. Nothing is stored.
+    (function () {
+      var root = document.documentElement, dark = window.matchMedia("(prefers-color-scheme: dark)");
+      root.setAttribute("data-theme", dark.matches ? "dark" : "light");
+      dark.addEventListener("change", function (e) { if (!root.dataset.chosen) root.setAttribute("data-theme", e.matches ? "dark" : "light"); });
+      root.classList.add("js");
+    })();
+  </script>
+</head>
+<body id="top">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top wrap">
+  <a class="brand" href="/" aria-label="Kemiri home"><img src="/assets/logo.svg" width="32" height="40" alt="">Kemiri</a>
+  <nav aria-label="Main">
+    <a class="hide-s" href="/#start">Install</a>
+    <a href="/releases/">Releases</a>
+    <a class="hide-s" href="https://github.com/MitzaCoder/kemiri/blob/main/docs/INSTALL.md">Docs</a>
+    <a href="https://github.com/MitzaCoder/kemiri">GitHub <span aria-hidden="true">&nbsp;↗</span></a>
+    <button class="theme" type="button" aria-label="Switch between light and dark" title="Light / dark">
+      <svg class="only-dark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.5 1.5M17.2 17.2l1.5 1.5M5.3 18.7l1.5-1.5M17.2 6.8l1.5-1.5"/></svg>
+      <svg class="only-light" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
+    </button>
+  </nav>
+</header>
+<main id="main" class="rel wrap">
+  <nav class="crumbs" aria-label="Breadcrumb"><a href="/releases/">Release notes</a><span aria-hidden="true">/</span><span>v0.1.0-pilot.10</span></nav>
+  <div class="rel-head">
+    <p class="rel-meta"><span class="ver">v0.1.0-pilot.10</span><time datetime="2026-12-18">18 December 2026</time><span>Web, Android and backend</span></p>
+    <h1>Fixes sessions on macOS 27 and adds the Skills tab and a shared browser</h1>
+    <p class="lead">Sessions work again on macOS 27, where pilot.9 broke them. Stores wrongly marked as failed recover by themselves. The release also adds a Skills tab, an Info tab, a calmer Answers page and an optional shared browser.</p>
+    <div class="actions"><a class="btn" href="#update">How to update</a><a class="btn ghost" href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.10">Downloads on GitHub <span aria-hidden="true">↗</span></a></div>
+  </div>
+
+  <ul class="glance" aria-label="Highlights">
+    <li><h2>macOS 27 works again</h2><p>Pilot.9 failed on macOS 27’s system SQLite. Pilot.10 fixes it and clears stores that were wrongly marked as failed.</p></li>
+    <li><h2>Choose how each skill runs</h2><p>A new Skills tab sets every skill to Never, On command, Automatic or Always. Type <code>/name</code> to use one.</p></li>
+    <li><h2>Watch an agent browse</h2><p>An optional shared browser shows what an agent does on the web. It is off until you turn it on, and you can only watch.</p></li>
+  </ul>
+
+  <div class="rel-cols">
+    <nav class="toc" aria-label="On this page">
+      <p>On this page</p>
+      <a href="#macos">macOS 27</a>
+      <a href="#screens">Answers, skills and Info</a>
+      <a href="#browser">Shared browser</a>
+      <a href="#prepare">Before updating</a>
+      <a href="#update">How to update</a>
+      <a href="#limits">Limits and help</a>
+    </nav>
+    <div class="notes">
+      <section id="macos" aria-labelledby="macos-title">
+        <p class="kicker">macOS</p>
+        <h2 id="macos-title">Sessions open again on macOS 27</h2>
+        <p class="intro">macOS 27 ships SQLite 3.54. Pilot.9 could not open cleanly closed session databases read-only there, and could not write its backup copy.</p>
+        <ul class="changes">
+          <li><h3>Failed stores recover by themselves <span class="where">Backend</span></h3><p>The next healthy open of a store that pilot.9 marked as failed converts it and clears the marker. The 14-day wait before its backup can be offered for removal starts again from that open.</p></li>
+          <li><h3>Offered again if you went back <span class="where">Backend</span></h3><p>If you rolled back to pilot.8 and dismissed pilot.9, pilot.10 is offered automatically in <b>Settings → About</b>.</p></li>
+          <li><h3>What was proven <span class="where">Backend</span></h3><p>The fix was tested against SQLite 3.54 built from source. It has <b>not</b> been tried on a real macOS 27 machine, so watch the first start and keep your backup.</p></li>
+        </ul>
+      </section>
+
+      <section id="screens" aria-labelledby="screens-title">
+        <p class="kicker">Answers, skills and Info</p>
+        <h2 id="screens-title">Calmer pages and a clearer way to pick skills</h2>
+        <ul class="changes">
+          <li><h3>Answers lead with the reply <span class="where">Web · Android</span></h3><p>Related tasks sit below as one-line rows, with <b>Turn into a task</b> last. Follow up from a pill at the bottom. Pin an answer or delete it from its menu. A snapshot says so and offers <b>Ask again</b>.</p></li>
+          <li><h3>A Skills tab <span class="where">Web · Android</span></h3><p>Set each skill per project to <b>Never</b>, <b>On command</b>, <b>Automatic</b> or <b>Always</b>. Pick an On command skill in the message box or type <code>/name</code>. Marketplace controls moved to the tab’s <b>Sources</b> view.</p></li>
+          <li><h3>An Info tab for a conversation <span class="where">Web · Android</span></h3><p>See the name, model and paths, a Context bar with <b>Summarise now</b> and the numbers behind the conversation. An updated backend adds request counts, savings and the most used tools. Older backends still work without them.</p></li>
+          <li><h3>Model choices save at once <span class="where">Web · Android</span></h3><p>Picking a model or a thinking level applies immediately. Apply and Cancel are gone. A failed save puts the previous choice back and says why.</p></li>
+          <li><h3>Quote stays visible <span class="where">Android</span></h3><p>On phones that add Read aloud to the text selection toolbar, <b>Quote</b> no longer hides behind the overflow button.</p></li>
+        </ul>
+      </section>
+
+      <section id="browser" aria-labelledby="browser-title">
+        <p class="kicker">Shared browser</p>
+        <h2 id="browser-title">Watch an agent use the web</h2>
+        <p class="intro">This is the first stage: you can <b>watch</b>, not take over. It is off by default. Turn it on in <b>Settings → Computer → Advanced → Shared browser</b>, then choose the projects and roles that get browser tools.</p>
+        <ul class="changes">
+          <li><h3>One browser, one tab per task <span class="where">Web</span></h3><p>The backend runs one Chromium with a lasting profile. Open the Browser tab to see each agent’s page live, with a <b>Stop</b> button. Android has no browser view yet.</p></li>
+          <li><h3>You decide which sites <span class="where">Web</span></h3><p>Before an agent opens a new site, Kemiri asks you to allow it this time, always or never. The <b>Sites</b> view lists every rule.</p></li>
+          <li><h3>An agent can still reach the browser <span class="where">Backend</span></h3><p>By default the agent’s shell and the browser run as the same computer user. Kemiri filters what the agent’s tools can see and enforces site rules, but cannot stop an agent that deliberately reads that user’s files or the browser’s debugging port. Set banks to Never, prefer low-privilege accounts and watch the first runs.</p></li>
+          <li><h3>agent-browser 0.45.1 <span class="where">Backend</span></h3><p>The browser tool agents already use is updated, and its bundled skill teaches taking a fresh snapshot after each navigation. It is downloaded when first needed and is not part of the release files.</p></li>
+        </ul>
+      </section>
+
+      <section id="prepare" aria-labelledby="prepare-title">
+        <p class="kicker">Before updating</p>
+        <h2 id="prepare-title">What still applies from pilot.9</h2>
+        <ul class="changes">
+          <li><h3>From pilot.9 there is no database conversion</h3><p>Back up anyway. Pilot.10 rewrites each project’s skill choices into the new four-mode format. Pilot.9 and older cannot read it and would list those skills as Automatic again, including any you set to Never.</p></li>
+          <li><h3>From pilot.8 the database change is one-way</h3><p>Let work finish. Stop each backend and back up its configuration and data. Back up repositories separately. Pi 1.10.0 converts session databases from schema 2 to 3, even for archived projects. Each conversion needs twice that database’s size plus 128 MiB free. A code rollback doesn’t restore data: follow the <a href="https://github.com/MitzaCoder/kemiri/blob/v0.1.0-pilot.10/docs/RELEASE.md#restore-pilot8-session-stores">database restore steps</a> first.</p></li>
+          <li><h3>Antigravity has no terminal sandbox</h3><p>Like other workers, Antigravity can reach files outside its workspace and use the network. Kemiri automatically approves native tool requests from the active worker and its subagents. Don’t use Antigravity for work that needs the old sandbox.</p></li>
+        </ul>
+      </section>
+
+      <section id="update" aria-labelledby="update-title">
+        <p class="kicker">How to update</p>
+        <h2 id="update-title">Update from pilot.9 or pilot.8</h2>
+        <p class="intro">Your projects, paired devices, credentials and settings stay where they are. Back up your Kemiri config and data folders first: an update can migrate data, and a rollback restores code, not data. Updating from pilot.8 also converts the session databases, so read <a href="#prepare">before updating</a> first.</p>
+        <ol class="how">
+          <li>
+            <h3>Update the backend from the app</h3>
+            <p>On an installed release, choose <b>Update now</b> beside the version in the navigation, or in Settings → About. Check the from → to versions and confirm. Kemiri waits for commands that are already running, restarts, and puts the previous version back by itself if the new one does not come up healthy.</p>
+          </li>
+          <li>
+            <h3>Or update from a terminal</h3>
+            <p>Stop Kemiri first: Ctrl-C in its terminal, or <code>kemiri service remove</code> if it runs as a user service. Then:</p>
+            <div class="code"><div class="code-bar">Terminal<button class="copy" type="button" data-copy="kemiri update --version v0.1.0-pilot.10&#10;kemiri start">Copy</button></div><pre><code>kemiri update --version v0.1.0-pilot.10
+kemiri start</code></pre></div>
+            <p style="margin-top:.8rem">With a user service, run <code>kemiri service install</code> instead of <code>kemiri start</code>.</p>
+          </li>
+          <li>
+            <h3>Update the Android app</h3>
+            <p>Updating the backend does not update your phone, and the public app does not update itself. Get the signed APK from the <a href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.10">v0.1.0-pilot.10 release page</a>. Check its hash, certificate and code 1000010 against <code>RELEASE-MANIFEST.json</code>. Install it over the app you have. Do not uninstall first. Reload every browser tab too.</p>
+          </li>
+        </ol>
+        <p style="margin-top:1.2rem">Still on pilot.3 or earlier? Go through pilot.4 first, as the <a href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.5">pilot.5 notes</a> describe. New here? <a href="/#start">Start with the install steps</a>.</p>
+      </section>
+
+      <section id="limits" aria-labelledby="limits-title">
+        <p class="kicker">Good to know</p>
+        <h2 id="limits-title">Limits and help</h2>
+        <aside class="bounds"><strong>Still an early pilot.</strong> Linux is the tested host; macOS and Windows through WSL are experimental. The Android app needs Android 12 or newer and your backend reachable over HTTPS. There are no phone push notifications yet. macOS binaries are unsigned and not notarized. The macOS background service and real-network Android pairing have automated coverage only: nobody has checked them by hand for this release. Every paired device has full owner access, so keep the backend private.</aside>
+        <p style="margin-top:1.2rem">Something off? Write to <a href="mailto:support@kemiri.dev">support@kemiri.dev</a> with your version and what you saw. Never send credentials, pairing links or private conversations.</p>
+      </section>
+      <div class="rel-end"><a href="/releases/">←&nbsp;All releases</a><a href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.9">Previous: v0.1.0-pilot.9&nbsp;↗</a></div>
+    </div>
+  </div>
+</main>
+<footer class="foot-site wrap">
+  <p>Built on <a href="https://github.com/earendil-works/pi/tree/main/packages/durable">pi durable</a>. Open source, <a href="https://github.com/MitzaCoder/kemiri/blob/main/LICENSE">MIT licensed</a>.</p>
+  <nav aria-label="More"><a href="/releases/">Release notes</a><a href="/privacy/">Privacy</a><a href="mailto:support@kemiri.dev">Contact</a></nav>
+</footer>
+<script src="/home.js" defer></script>
+</body>
+</html>
