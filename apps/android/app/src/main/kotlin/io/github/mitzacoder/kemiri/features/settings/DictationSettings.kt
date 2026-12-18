@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.mitzacoder.kemiri.features.chat.speechLanguageLabel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.*
 import kotlinx.coroutines.CancellationException
@@ -43,7 +45,9 @@ private fun EngineSettings(session: BackendSession) {
     var url by remember { mutableStateOf("http://127.0.0.1:8080/inference") }
     var model by remember { mutableStateOf("whisper") }
     var json by remember { mutableStateOf(false) }
-    var auto by remember { mutableStateOf(false) }
+    var auto by remember { mutableStateOf(true) }
+    var languages by remember { mutableStateOf(emptyList<String>()) }
+    var languageOptions by remember { mutableStateOf(emptyList<String>()) }
     var tidy by remember { mutableStateOf(false) }
     var tidyProvider by remember { mutableStateOf("") }
     var tidyModel by remember { mutableStateOf("") }
@@ -57,10 +61,13 @@ private fun EngineSettings(session: BackendSession) {
         try {
             val result = client.transcription(settings = if (!save) null else buildJsonObject {
                 put("url", url.trim()); put("model", model.trim())
+                if (languages.size >= 2) putJsonArray("autoLanguages") { languages.forEach { add(it) } }
                 put("tidy", tidy); put("tidyProvider", tidyProvider); if (tidyModel.isNotBlank()) put("tidyModel", tidyModel.trim())
                 put("tidySecondsPer100Words", tidySeconds.toIntOrNull()?.takeIf { validSeconds } ?: 4)
                 put("responseFormat", if (json) "json" else "verbose_json"); put("autoOnly", auto)
             })
+            languages = result["engine"]?.jsonObject?.get("autoLanguages")?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+            languageOptions = (result["languageOptions"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content } + languages).distinct()
             result["engine"]?.jsonObject?.let {
                 url = it.getValue("url").jsonPrimitive.content
                 model = it.getValue("model").jsonPrimitive.content
@@ -106,6 +113,25 @@ private fun EngineSettings(session: BackendSession) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Checkbox(auto, { auto = it }); Text("Automatic language only")
             }
+            if (auto) {
+                Text("Auto-only engines cannot limit detection to selected languages.", style = MaterialTheme.typography.bodySmall)
+            } else {
+                Text("Dictation languages", style = MaterialTheme.typography.titleSmall)
+                Text(if (json) "JSON cannot limit Auto. Choose at least two languages for the recording menu only."
+                    else "Choose at least two languages. Auto will use only these. More languages can slow down retries.",
+                    style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    languages.forEach { code ->
+                        InputChip(selected = true, onClick = { languages = languages - code },
+                            label = { Text("${speechLanguageLabel(code)} ×") })
+                    }
+                }
+                val available = remember(languageOptions, languages) {
+                    (languageOptions - languages.toSet()).map { ComboOption(it, speechLanguageLabel(it)) }.sortedBy { it.label }
+                }
+                Combobox(available, "", { languages = languages + it }, "Add language",
+                    placeholder = "Add language…", searchPlaceholder = "Search languages…")
+            }
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Checkbox(tidy, { tidy = it }); Text("Tidy dictation")
             }
@@ -131,7 +157,7 @@ private fun EngineSettings(session: BackendSession) {
             else -> "Text goes to ${providerName(providers, tidyProvider)} · $tidyModel. Audio stays on $name."
         }, style = MaterialTheme.typography.bodySmall)
         Row {
-            TextButton(onClick = { if (editing) scope.launch { checkEngine(true) } else editing = true }, enabled = !busy && (!editing || !tidy || validSeconds && (tidyProvider.isNotEmpty() || tidyModel.isNotBlank())) && connection.status == ConnectionStatus.Ready) {
+            TextButton(onClick = { if (editing) scope.launch { checkEngine(true) } else editing = true }, enabled = !busy && (!editing || auto || languages.size >= 2) && (!editing || !tidy || validSeconds && (tidyProvider.isNotEmpty() || tidyModel.isNotBlank())) && connection.status == ConnectionStatus.Ready) {
                 Text(if (editing) "Save engine" else "Configure engine")
             }
             TextButton(onClick = { editing = false; refresh++ }, enabled = !busy) { Text(if (editing) "Cancel" else "Check again") }

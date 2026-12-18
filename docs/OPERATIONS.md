@@ -199,15 +199,17 @@ and [HTTP server](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6/examples/s
    **Configure engine**. Reopen the project and tap **Dictate message**.
    The project backend receives the normal editable draft, not the recording.
 
-Each recording starts on **Auto**, and Auto is the only choice until you set a
-language pair. To offer two languages, set e.g. `"autoLanguages":["de","fr"]`
-in the speech computer’s `transcription.json` and restart the backend. Use two
-distinct lowercase language codes supported by the engine. Select a language
-during recording, not on **Retry**: the choice applies to the first upload and
-to any Retry of that recording. With **Verbose JSON**, Kemiri can then compare
-a weak automatic result against the other language of the pair. Speech in a
-third language is left as the engine heard it. Plain JSON engines do not
-provide the scores needed for this. A file you write by hand should also set
+Each recording starts on **Auto**. In **Settings → This device → Computers →
+Dictation → Configure engine**, turn off **Automatic language only** for an
+engine that supports forcing a language. Search **Add language** for two or
+more supported languages and choose **Save engine**. For example, Romanian
+and English correspond to `"autoLanguages":["ro","en"]`. Reopen the project
+to refresh the recording menu. A manual choice applies to that take and its
+**Retry**. With **Verbose JSON**, Auto tries all selected languages if the
+engine reports another language or none. It compares weak results with the
+other choices. Each extra decode takes time. Plain JSON does not restrict
+Auto. Leave **Automatic language only** on for engines without overrides.
+A file you write by hand should also set
 `"autoOnly"` and `"tidy"`: a file with neither `autoOnly` nor `autoLanguages`
 is treated as written before these defaults and keeps cleanup on with
 `gemma4-e4b` and the pair `ro`, `en`.

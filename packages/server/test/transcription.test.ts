@@ -53,7 +53,7 @@ test("device-authenticated discovery and transcription leave no recording on dis
 	const { endpoint, model } = engine(async request => {
 		if (request.headers.get("content-type") === "application/json") return new Response(null, { status: 404 });
 		received.push(await request.formData());
-		return Response.json({ text: "Bună", language: "ro", ignored: "private" });
+		return Response.json({ text: "Bună", language: received.at(-1)?.get("language") ?? "ro", ignored: "private" });
 	});
 	const configDir = await directory();
 
@@ -87,7 +87,7 @@ test("device-authenticated discovery and transcription leave no recording on dis
 	const before = await files();
 	for (const language of ["auto", "ro", "en"]) {
 		const response = await fetch(`${url}?requestId=take-${language}&language=${language}`, post);
-		expect(await response.json()).toEqual({ requestId: `take-${language}`, durationMs: 1000, elapsedMs: expect.any(Number), text: "Bună", language: "ro" });
+		expect(await response.json()).toEqual({ requestId: `take-${language}`, durationMs: 1000, elapsedMs: expect.any(Number), text: "Bună", language: language === "auto" ? "ro" : language });
 		const form = received.at(-1)!;
 		expect(form.get("language")).toBe(language === "auto" ? null : language);
 		expect(form.get("model")).toBe(model);
@@ -151,7 +151,7 @@ test("JSON-only local adapters advertise automatic detection and receive the loa
 test("unconfigured, remote and offline destinations disable discovery", async () => {
 	const path = await directory();
 	const discover = async () => (await handleTranscription(new Request("http://localhost/transcription"), await transcriptionSettings(path))).json();
-	expect(await discover()).toEqual({ available: false, reason: "not_configured" });
+	expect(await discover()).toMatchObject({ available: false, reason: "not_configured" });
 	for (const url of ["https://example.org/", "http://example.org/", "http://127.0.0.1:1/"]) {
 		await writeFile(join(path, "transcription.json"), JSON.stringify({ url, model: "test" }));
 		expect(await discover()).toMatchObject({ available: false });
@@ -204,7 +204,7 @@ test("speech settings default to neutral automatic language only with cleanup of
 		method: "POST", body: JSON.stringify({ url: endpoint, model }),
 	}))).json();
 	expect(saved).toMatchObject({ languages: ["auto"], engine: { tidy: false, tidyModel: "", autoOnly: true, responseFormat: "verbose_json" } });
-	expect(JSON.stringify(saved)).not.toMatch(/gemma|ro"|"en"/);
+	expect(JSON.stringify(saved.engine)).not.toMatch(/gemma|ro"|"en"/);
 	const response = await service(take());
 	expect(response.headers.has("X-Kemiri-Tidying")).toBe(false);
 	expect(await response.json()).toMatchObject({ text: "hello" });
@@ -216,6 +216,8 @@ test("speech settings default to neutral automatic language only with cleanup of
 	expect((await save({ tidy: true, tidyModel: "local" })).status).toBe(200);
 	expect(await (await save({ autoLanguages: ["de", "fr"] })).json()).toMatchObject({ languages: ["auto", "de", "fr"] });
 	expect(await (await save({})).json()).toMatchObject({ languages: ["auto", "de", "fr"], engine: { autoLanguages: ["de", "fr"] } });
+	for (const autoLanguages of [["ro"], ["en", "ro", "en"]]) expect((await save({ autoLanguages })).status).toBe(400);
+	expect(await (await save({ autoLanguages: ["ro", "en", "fr"] })).json()).toMatchObject({ languages: ["auto", "ro", "en", "fr"] });
 });
 
 test("existing files keep their saved settings and files from before the neutral defaults keep their old behaviour", async () => {
@@ -350,15 +352,38 @@ test("weak auto decodes compare the configured alternative and keep scores priva
 	expect((await handleTranscription(take(recording(), "ro"), settings)).status).toBe(400);
 });
 
-test("speech outside the configured pair, or with no pair, is never replaced by a forced decode", async () => {
+test("Romanian detected as Polish is recovered by comparing forced Romanian and English", async () => {
 	const calls: (FormDataEntryValue | null)[] = [];
 	const settings = engine(async request => {
-		calls.push((await request.formData()).get("language"));
-		return Response.json({ text: "hallo", language: "german", segments: [{ avg_logprob: -0.9 }] });
+		const code = (await request.formData()).get("language");
+		calls.push(code);
+		if (!code) return Response.json({ text: "Dzień dobry", language: "polish", segments: [{ avg_logprob: -0.01 }] });
+		return Response.json(code === "ro"
+			? { text: "Bună ziua", language: "romanian", segments: [{ avg_logprob: -0.2 }] }
+			: { text: "Banana", language: "en", segments: [{ avg_logprob: -0.21 }] });
 	});
-	expect(await (await handleTranscription(take(), settings)).json()).toMatchObject({ text: "hallo" });
-	expect(await (await handleTranscription(take(), { ...settings, autoOnly: false, autoLanguages: ["fr", "es"] })).json()).toMatchObject({ text: "hallo", language: "german" });
-	expect(calls).toEqual([null, null]);
+	const path = await directory();
+	await writeFile(join(path, "transcription.json"), JSON.stringify({ url: settings.endpoint, model: settings.model, autoLanguages: ["en", "ro"] }));
+	const configured = await transcriptionSettings(path);
+	expect(await (await handleTranscription(take(), configured)).json()).toMatchObject({ text: "Bună ziua", language: "romanian" });
+	expect(calls).toEqual([null, "en", "ro"]);
+	for (const config of [settings, { ...settings, responseFormat: "json" as const, autoLanguages: ["en", "ro"] }]) {
+		expect(await (await handleTranscription(take(), config)).json()).toMatchObject({ language: "polish" });
+	}
+	expect(calls.length).toBe(5);
+});
+
+test("missing labels force all choices and conflicting overrides cannot leak through", async () => {
+	const settings = engine(async request => {
+		const code = (await request.formData()).get("language");
+		if (code === "en") return new Response(null, { status: 500 });
+		if (code === "fr") return Response.json({ text: "bonjour" });
+		return Response.json({ text: "wrong", language: code ? "pl" : undefined });
+	});
+	const config = { ...settings, autoLanguages: ["ro", "en", "fr"] };
+	expect(await (await handleTranscription(take(), config)).json()).toMatchObject({ text: "bonjour", language: "fr" });
+	expect((await handleTranscription(take(), { ...settings, autoLanguages: ["ro", "en"] })).status).toBe(502);
+	expect((await handleTranscription(take(recording(), "ro"), config)).status).toBe(502);
 });
 
 test("forced, confident, unscored and auto-only takes never trigger another decode", async () => {

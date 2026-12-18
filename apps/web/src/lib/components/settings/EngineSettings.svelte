@@ -12,7 +12,13 @@
 	// Neutral defaults: nothing assumes a particular engine, language or cleanup model.
 	const blank = { url: '', model: '', responseFormat: 'verbose_json', autoOnly: true, autoLanguages: undefined as string[] | undefined, tidy: false, tidySecondsPer100Words: 4, tidyProvider: '', tidyModel: '' };
 	let engine = $state({ ...blank });
-	const complete = $derived(engine.url.trim() !== '' && engine.model.trim() !== '' && (!engine.tidy || engine.tidyModel.trim() !== ''));
+	const names = new Intl.DisplayNames('en', { type: 'language' });
+	let languageOptions = $state<string[]>([]);
+	const selected = $derived(engine.autoLanguages ?? []);
+	const available = $derived(languageOptions.filter(code => !selected.includes(code))
+		.map(code => ({ value: code, label: names.of(code) ?? code }))
+		.sort((a, b) => a.label.localeCompare(b.label)));
+	const complete = $derived((engine.autoOnly || selected.length >= 2) && engine.url.trim() !== '' && engine.model.trim() !== '' && (!engine.tidy || engine.tidyModel.trim() !== ''));
 	const validSeconds = $derived(Number.isInteger(engine.tidySecondsPer100Words) && engine.tidySecondsPer100Words >= 1 && engine.tidySecondsPer100Words <= 10);
 	const options = $derived([
 		{ value: '', label: 'Local model on speech server' },
@@ -38,9 +44,10 @@
 	async function check(save = false, signal = new AbortController().signal) {
 		busy = true;
 		try {
-			const response = save ? await computer.saveEngine({ ...engine, tidySecondsPer100Words: validSeconds ? engine.tidySecondsPer100Words : 4 }) : await computer.transcriptionRequest(signal);
+			const response = save ? await computer.saveEngine({ ...engine, autoLanguages: selected.length >= 2 ? selected : undefined, tidySecondsPer100Words: validSeconds ? engine.tidySecondsPer100Words : 4 }) : await computer.transcriptionRequest(signal);
 			const result = await response.json();
 			if (signal.aborted) return;
+			languageOptions = [...new Set<string>([...(result.languageOptions ?? []), ...(result.engine?.autoLanguages ?? [])])];
 			if (result.engine) engine = { ...blank, ...result.engine };
 			editing = false;
 			status = (save ? 'Saved. ' : '') + (reasons[result.reason ?? result.lastError] ?? `Engine reachable · ${engine.model}`);
@@ -73,8 +80,23 @@
 				</select>
 			</label>
 			<label><input type="checkbox" bind:checked={engine.autoOnly} /> Automatic language only</label>
-			{#if !engine.autoOnly && !engine.autoLanguages}
-				<p class="text-muted-foreground">Manual languages need two language codes in this computer’s speech settings file. See the dictation setup guide.</p>
+			{#if engine.autoOnly}
+				<p class="text-muted-foreground">Auto-only engines cannot limit detection to selected languages.</p>
+			{:else}
+				<div class="grid gap-2">
+					<p class="font-medium">Dictation languages</p>
+					<p class="text-muted-foreground">{engine.responseFormat === 'json'
+						? 'JSON cannot limit Auto. Choose at least two languages for the recording menu only.'
+						: 'Choose at least two languages. Auto will use only these. More languages can slow down retries.'}</p>
+					<div class="flex flex-wrap gap-2">
+						{#each selected as code (code)}
+							<button class="rounded-full border bg-background px-3 py-2" aria-label={`Remove ${names.of(code)}`}
+								onclick={() => engine.autoLanguages = selected.filter(item => item !== code)}>{names.of(code)} ×</button>
+						{/each}
+					</div>
+					<Combobox id={`language-${computer.id}`} aria-label="Add language" options={available} value=""
+						onchange={code => engine.autoLanguages = [...selected, code]} placeholder="Add language…" searchPlaceholder="Search languages…" />
+				</div>
 			{/if}
 			<label><input type="checkbox" bind:checked={engine.tidy} /> Tidy dictation</label>
 			{#if engine.tidy}

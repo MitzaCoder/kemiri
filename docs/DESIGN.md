@@ -1654,15 +1654,18 @@ mono 16 kHz, no extra chunks). Clients normalize once before upload. The server
 counts bytes and checks sample length rather than trusting a duration claim.
 Each new take starts on `auto`, which omits the upstream language
 field. The shipped default offers `auto` only (`autoOnly` defaults to true
-unless `autoLanguages` is set). Optional `autoLanguages` sets two distinct
+unless `autoLanguages` is set). Optional `autoLanguages` sets two or more distinct
 lowercase engine language codes (two or three letters) for the picker and the
-Auto comparison. The picker is available only with such a pair. Choose a
+Auto comparison. Discovery also returns `languageOptions`, the Whisper codes
+for the searchable web and Android **Configure engine** forms. They retain
+custom codes and require at least two selections when automatic-only mode
+is off. JSON keeps the manual menu but cannot restrict Auto. Choose a
 language while recording. The selection applies to the first upload and any
 explicit Retry of that recording. Retry does not open a language picker.
-Saving other settings preserves this pair.
+Saving other settings preserves this selection.
 
 **Neutral defaults and older files.** A new engine has `tidy` off, an empty
-`tidyModel` (required only while `tidy` is on), `verbose_json` and no language pair.
+`tidyModel` (required only while `tidy` is on), `verbose_json` and no selected languages.
 The web form starts blank with placeholders, so no URL or model is preset.
 The built-in cleanup prompt is language-neutral: it keeps the speaker's
 language, or a mix of languages, and never translates.
@@ -1672,15 +1675,18 @@ before these defaults, when an unset value meant cleanup on, `gemma4-e4b` and a
 once, leaving every value already in it unchanged, so an upgrade keeps behaviour.
 A new hand-written file should set `autoOnly` (or `autoLanguages`) and `tidy`.
 
-For verbose engines supporting overrides, compare a weak Auto transcript
-(token-weighted mean segment `avg_logprob` below −0.18) with one forced
-decode in the other language. Recognize codes and English language names.
-Speech detected outside the configured pair, or with no pair, keeps the first
-decode: nothing is forced to the first configured language. Keep the original
-unless the alternate has text and improves by more than 0.04. These are heuristic cutoffs, not language probabilities.
-Missing labels or scores, JSON and auto-only engines skip the comparison.
-Both decodes share the original cancellation and timeout. A failed comparison
-otherwise keeps the first result. Never retry a failed initial decode.
+For verbose engines supporting overrides, match Auto's label by code or
+English name. Keep a selected language unless the transcript has text and a
+weak token-weighted mean segment `avg_logprob` (below −0.18). Then try the
+other selected languages and switch only for a gain above 0.04. These are
+heuristics, not language probabilities. Without a label or with an unselected
+language, discard the guess and force every selected language. Prefer nonempty
+text with the highest score, breaking ties (including absent scores) by
+selection order. Use the requested code for an unlabeled forced response.
+Reject conflicting labels, including for manual requests. If no valid decode
+succeeds, fail rather than returning an unselected language. JSON, auto-only
+and unrestricted engines skip comparisons. Up to two forced decodes run at
+once under the original timeout and cancellation. Never retry a failed initial decode.
 
 Only the WAV file, configured model, `response_format` (`verbose_json` by default,
 or `json` via `responseFormat`) and optional
