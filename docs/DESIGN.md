@@ -10172,6 +10172,8 @@ section name decodes to General). The tab is Variant B of the T713 design study,
   roles for Automatic and Always (the last role cannot be switched off; Never is the way), where it comes from (source, place,
   marketplace plugin and version, the path with a copy button, and paths it hides), what it says (the SKILL.md as Markdown
   through `skills.project.text`, plus the other files of its folder) and "Use in this chat" for On command and Automatic.
+  At a panel width of 1270 px the settings and source sit beside the instructions. The Markdown surface and code
+  blocks fill their column at every width, while prose wraps at 84ch.
   "Same for every project" from the design page is not built: modes stay per project.
 - Sources lists the folders the backend reads with their skill counts (each opens the list filtered to it) and the GitHub
   marketplaces attached to this project, with every marketplace function that used to live in settings: add, attach and

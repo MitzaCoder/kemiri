@@ -47,12 +47,12 @@
 	async function copyPath() { notify((await copyText(skill.path)) ? 'Path copied' : 'Could not copy the path'); }
 </script>
 
-<div class="read" data-skill-reader={skill.name}>
+<div class="read" class:withText={!!loadText} data-skill-reader={skill.name}>
 	<button type="button" class="back" onclick={onback}><SkillIcon name="back" size={15} />Skills</button>
-	<h3>{skillTitle(skill.name)}{#if skill.isNew}<span class="tag">New</span>{/if}</h3>
-	<p class="when">{skill.description}</p>
-
 	<div class="detail">
+		<h3>{skillTitle(skill.name)}{#if skill.isNew}<span class="tag">New</span>{/if}</h3>
+		<p class="when">{skill.description}</p>
+
 		<SkillDial {modes} value={mode} label="When {skillTitle(skill.name)} is used" onchange={next => onchange({ mode: next })} />
 		<p class="modeline" aria-live="polite"><b>{modeSentence(skill, mode)}</b> {costSentence(skill)}</p>
 
@@ -82,30 +82,30 @@
 				</div>
 			</div>
 		</div>
-
-		{#if loadText}
-			<div class="sect">
-				<p class="lab"><span>What it says</span></p>
-				{#if text}
-					<div class="md"><Markdown source={skillBody(text.text)} />{#if text.truncated}<p class="sub">Shortened to the first 256 KiB.</p>{/if}</div>
-					{#if text.files.length > 0}<div class="files" aria-label="Other files in the skill">{#each text.files as file (file)}<span>{file}</span>{/each}</div>{/if}
-				{:else if failed}
-					<p class="sub">The file could not be read.</p>
-				{:else}
-					<p class="sub" role="status">Reading…</p>
-				{/if}
-			</div>
-		{/if}
-
-		{#if onuse && (mode === 'command' || mode === 'automatic')}
-			<div class="acts"><button type="button" class="pill quiet" onclick={() => onuse(skill)}>Use in this chat</button></div>
-		{/if}
 	</div>
+
+	{#if loadText}
+		<div class="sect instructions">
+			<p class="lab"><span>What it says</span></p>
+			{#if text}
+				<div class="md"><Markdown source={skillBody(text.text)} />{#if text.truncated}<p class="sub">Shortened to the first 256 KiB.</p>{/if}</div>
+				{#if text.files.length > 0}<div class="files" aria-label="Other files in the skill">{#each text.files as file (file)}<span>{file}</span>{/each}</div>{/if}
+			{:else if failed}
+				<p class="sub">The file could not be read.</p>
+			{:else}
+				<p class="sub" role="status">Reading…</p>
+			{/if}
+		</div>
+	{/if}
+
+	{#if onuse && (mode === 'command' || mode === 'automatic')}
+		<div class="acts"><button type="button" class="pill quiet" onclick={() => onuse(skill)}>Use in this chat</button></div>
+	{/if}
 </div>
 
 <style>
 	.read h3 { font-size: 19px; letter-spacing: -0.01em; margin: 6px 0 2px; overflow-wrap: anywhere; font-weight: 650; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-	.when { color: var(--muted); font-size: 13.5px; margin: 0 0 14px; max-width: 62ch; }
+	.when { color: var(--muted); font-size: 13.5px; margin: 0 0 14px; overflow-wrap: anywhere; }
 	.back { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-weight: 600; height: 32px; margin-left: -6px; padding: 0 8px 0 2px; border-radius: 999px; cursor: pointer; }
 	.back:hover { color: var(--fg); }
 	.tag { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--ptext); }
@@ -129,7 +129,7 @@
 	code.plain { font-size: 11.5px; }
 	.icon-btn { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 8px; color: var(--muted); flex: none; transition: background 0.2s, color 0.2s; cursor: pointer; }
 	.icon-btn:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); color: var(--fg); }
-	.md { font-size: 12.5px; color: var(--fg); padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--fg) 4%, transparent); overflow: hidden; max-width: 68ch; }
+	.md { font-size: 12.5px; color: var(--fg); padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--fg) 4%, transparent); overflow: hidden; }
 	.md :global(h1), .md :global(h2), .md :global(h3), .md :global(h4), .md :global(h5), .md :global(h6) { font-size: 12.5px; line-height: 1.45; font-weight: 650; margin: 0.9em 0 0.55em; color: var(--fg); background: none; -webkit-text-fill-color: currentColor; }
 	.md :global(> :first-child), .md :global(> div > :first-child) { margin-top: 0; }
 	.md :global(p), .md :global(li), .md :global(blockquote) { font-size: 12.5px; line-height: 1.45; }
@@ -142,5 +142,16 @@
 	.files span { font: 11.5px var(--font-mono, ui-monospace, monospace); color: var(--muted); padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 5%, transparent); }
 	.acts { display: flex; flex-wrap: wrap; gap: 2px; margin: 12px -6px 0; }
 	@container (min-width: 620px) { .back { display: none; } }
+	.md :global(p), .md :global(li), .when { max-width: 84ch; }
+	@container (min-width: 1270px) {
+		.withText {
+			display: grid;
+			grid-template-columns: clamp(340px, 33%, 440px) minmax(0, 1fr);
+			grid-template-rows: auto 1fr;
+			column-gap: 24px;
+			align-items: start;
+		}
+		.instructions { grid-column: 2; grid-row: 1 / 3; margin-top: 8px; }
+	}
 	@media (prefers-reduced-motion: reduce) { .pill, .icon-btn { transition: none; } }
 </style>
