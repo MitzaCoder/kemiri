@@ -7,7 +7,7 @@ import { afterEach, expect, test } from "bun:test";
 import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { inflateSync } from "node:zlib";
 import { join } from "node:path";
-import { BROWSER_MODIFIER, encodeBrowserInput, type BrowserInputEvent, type BrowserStatus, type BrowserTab } from "@kemiri/protocol";
+import { encodeBrowserAck, decodeBrowserPicture, BROWSER_MODIFIER, encodeBrowserInput, type BrowserInputEvent, type BrowserStatus, type BrowserTab } from "@kemiri/protocol";
 import { childEnvironment } from "../src/child-environment.ts";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { authenticatorCode } from "../src/shared-browser-vault.ts";
@@ -554,12 +554,14 @@ stack("saved sign-in holds calls through approval and the second factor and refu
 	await client.request({ type: "conversation.submit", projectId: f.projectId, requestId: "private-demo", content: "Sign in to this demo." });
 	const approval = await until(async () => (await me.tab()).signIn, "approval");
 	expect(approval.phase).toBe("approve");
+	await until(async () => (await runtime.board.state()).questions.some(q => q.status === "open" && q.text.includes("approve sign-in")), "approval alert");
 	let finished = false;
 	const capture = callTool(runtime, "browser_screenshot", {});
 	const reading = callTool(runtime, "browser_text", {}).finally(() => { finished = true; });
 	await until(async () => (await me.tab()).held, "agent held");
 	await client.request({ type: "browser.signedin", change: { action: "approve", origin, token: approval.token } });
 	const prompt = await until(async () => { const p = (await me.tab()).signIn; return p?.phase === "code" && p; }, "code prompt");
+	await until(async () => (await runtime.board.state()).questions.some(q => q.status === "open" && q.text.includes("enter the code")), "code alert");
 	expect(finished).toBe(false);
 	expect(await everyFile(join(browser.runner.directory, "shots"), () => false)).toEqual([]);
 	expect((await me.tab()).held).toBe(true);
@@ -602,3 +604,37 @@ stack("an automatic sign-in uses TOTP but never trusts the cached tab address in
 	expect((await callTool(f.runtime, "browser_sign_in", {})).isError).toBe(true);
 	expect(other.state.posts).toEqual([]);
 }, 120_000);
+
+stack("phone layout is controller-only, remembers Desktop and sends a separate sharp region", async () => {
+	const f = await fixture();
+	const site = demoSite();
+	const tabId = await openSite(f, "/", site.origin);
+	const me = owner(f, tabId);
+	const layout = { type: "browser.layout", host: "127.0.0.1", tabId, holder: me.holder, width: 390, height: 720 } as const;
+	expect((await status(f.client)).capabilities.phone).toBe(true);
+	expect((await f.client.request(layout)).type).toBe("error");
+	await me.takeOver();
+	expect(await f.client.request(layout)).toMatchObject({ layout: "phone", suggestDesktop: true });
+	expect(await me.page("innerWidth")).toBe(390);
+	await f.client.request({ ...layout, layout: "desktop" });
+	expect(await me.page("innerWidth")).toBe(1024);
+	f.client.onBinary(frame => {
+		const picture = decodeBrowserPicture(frame);
+		if (picture) f.client.sendBinary(encodeBrowserAck(tabId, picture.seq));
+	});
+	await f.client.request({ type: "browser.watch", tabId });
+	await until(() => f.client.binaryFrames.length >= 2, "first still and screencast");
+	const before = f.client.binaryFrames.length;
+	const sharp = { type: "browser.sharp", tabId, holder: me.holder, x: 200, y: 80, width: 300, height: 480, scale: 3, token: 42 } as const;
+	expect((await f.client.request(sharp)).type).toBe("browser.sharp");
+	const frame = f.client.binaryFrames.find(frame => frame[0] === 19)!;
+	expect(frame[8]).toBe(42);
+	expect(frame[21]).toBe(0xff);
+	await Bun.sleep(350);
+	expect(f.client.binaryFrames.length).toBe(before + 1); // No clip-sized screencast or refresh loop.
+	expect((await f.client.request({ ...sharp, x: 980 })).type).toBe("error");
+	await me.handBack();
+	expect(await me.page("innerHeight")).toBe(640);
+	await me.takeOver();
+	expect(await f.client.request(layout)).toMatchObject({ layout: "desktop", suggestDesktop: false });
+}, 60_000);

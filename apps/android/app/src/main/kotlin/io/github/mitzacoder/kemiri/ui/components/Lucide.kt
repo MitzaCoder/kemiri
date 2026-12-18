@@ -2,6 +2,7 @@
 package io.github.mitzacoder.kemiri.ui.components
 
 object Lucide {
+    val Globe = LucideIcon("globe", "M2 12h20", "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20", "M12 2a16 16 0 0 1 0 20a16 16 0 0 1 0-20")
     val Lock = LucideIcon("lock", "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z", "M7 11V7a5 5 0 0 1 10 0v4")
     val ChevronLeft = LucideIcon("chevron-left", "m15 18-6-6 6-6")
     val Sparkles = LucideIcon("sparkles", "M12 3l1.9 5.6a2 2 0 0 0 1.5 1.5L21 12l-5.6 1.9a2 2 0 0 0-1.5 1.5L12 21l-1.9-5.6a2 2 0 0 0-1.5-1.5L3 12l5.6-1.9a2 2 0 0 0 1.5-1.5Z")

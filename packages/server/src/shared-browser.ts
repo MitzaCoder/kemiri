@@ -3,7 +3,7 @@
  * rules, and the pieces underneath (Chromium, the host, the CLI runner). One per backend; see "Shared browser" in
  * docs/DESIGN.md.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
 	BROWSER_PICTURE_WINDOW, BROWSER_WINDOW_BYTES,
@@ -85,6 +85,22 @@ export class SharedBrowser {
 		this.host = new BrowserHost({
 			...(options.configDir ? { configDir: options.configDir } : {}), directory: this.directory, process: this.#process, sites: this.sites, log: options.log, ...(options.now ? { now: options.now } : {}),
 			disconnectAgent: tabId => { void this.runner.closeTab(tabId); },
+			notifySignIn: (tab, attempt, signal) => {
+				const binding = [...this.#bindings].find(candidate => candidate.projectId === tab.projectId);
+				if (!binding) return;
+				// Use the normal board notification path. Never accept credentials or codes as board answers.
+				const { phase, origin, token } = attempt.prompt;
+				const turnId = `browser-login:${tab.tabId}:${randomUUID()}`;
+				const action = phase === "code" ? "enter the code for" : phase === "approve" ? "approve sign-in to" : "sign in to";
+				const cancel = phase === "code" ? "Cancel and close tab" : "Cancel sign-in";
+				void binding.board.ask({
+					key: turnId, conversationId: tab.conversationId, turnId, taskId: tab.taskId ?? null, threadId: tab.threadId,
+					text: `Shared browser needs you. Open Browser → Live to ${action} ${origin}. Never send secrets in chat.`,
+					options: [cancel], onQuestion: () => {},
+				}, signal).then(answer => {
+					if (answer === cancel && !signal.aborted && attempt.prompt.token === token) attempt.cancel();
+				}).finally(() => binding.board.finish(tab.conversationId, turnId)).catch(() => undefined);
+			},
 			changed: () => this.#publish(), askSite: (tab, host, url) => this.#askSite(tab, host, url),
 			...(options.retryDelays ? { retryDelays: options.retryDelays } : {}),
 		});
@@ -223,7 +239,7 @@ export class SharedBrowser {
 			running: this.host.connected, ...(this.host.version ? { chromium: this.host.version } : {}),
 			projects: Object.entries(this.#stored.projects).map(([projectId, value]) => ({ projectId, enabled: value.enabled, roles: value.roles })),
 			tabs: enabled ? this.host.list() : [], sites: this.sites.list(),
-			capabilities: { input: true }, limits: { pictureWindow: BROWSER_PICTURE_WINDOW, windowBytes: BROWSER_WINDOW_BYTES },
+			capabilities: { input: true, phone: true }, limits: { pictureWindow: BROWSER_PICTURE_WINDOW, windowBytes: BROWSER_WINDOW_BYTES },
 		};
 	}
 

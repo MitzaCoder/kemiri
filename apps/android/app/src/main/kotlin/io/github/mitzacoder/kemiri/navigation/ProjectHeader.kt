@@ -313,7 +313,13 @@ fun RowScope.ProjectHeaderActions(context: ProjectScreenContext, panel: Destinat
     val tasksName = if (connection.supports(HarnessFeature.TASK_REPORTS)) "Tasks" else "Board"
     // A worker's page offers what reads its transcript: its context and memory (web `WorkerTranscript`).
     val worker = route.workerId != null
+    val browser = io.github.mitzacoder.kemiri.features.browser.rememberBrowser(context, connection.supports("shared-browser"), connection.generation)
+    var showBrowser by rememberSaveable(backend.config.key, route.projectId) { mutableStateOf(false) }
+    if (showBrowser) io.github.mitzacoder.kemiri.features.browser.BrowserSheet(context, browser) { showBrowser = false }
     val actions = buildList {
+        val live = browser?.tabs.orEmpty().filter { it.projectId == route.projectId }
+        if (browser?.enabled == true) add(HeaderAction("browser", "Browser", "Browser", Lucide.Globe,
+            live.size.takeIf { it > 0 }?.toString(), primary = live.isNotEmpty(), overflowOnly = live.isEmpty()) { showBrowser = true })
         if (PanelTab.Board in tabs && !worker && !tasksInTabs) add(HeaderAction("board", tasksName + if (questions > 0) " (${if (derivedCounts) "$questions need you" else questionsWaitingLabel(questions)})" else "", tasksName,
             StatusGlyphs.ClipboardList, questionBadgeText(questions), primary = true, pressed = panel?.tab == PanelTab.Board) { toggle(PanelTab.Board) })
         if (PanelTab.Info in tabs) add(HeaderAction("info", if (worker) "This worker's context" else "Conversation info", "Info", Lucide.Info, pressed = panel?.tab == PanelTab.Info) { toggle(PanelTab.Info) })

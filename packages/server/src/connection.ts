@@ -2177,6 +2177,8 @@ export class ClientConnection {
 				case "browser.stop":
 				case "browser.close":
 				case "browser.site.set":
+				case "browser.layout":
+				case "browser.sharp":
 				case "browser.takeover":
 				case "browser.handback":
 				case "browser.dialog":
@@ -2775,6 +2777,17 @@ export class ClientConnection {
 			}
 			case "browser.site.set": {
 				this.#respond({ type: "browser.site.set", id: request.id, sites: await browser.setSite(request.host, request.rule) });
+				return;
+			}
+			case "browser.layout": {
+				const result = await browser.host.layout(request);
+				this.#respond({ type: request.type, id: request.id, ...result });
+				return;
+			}
+			case "browser.sharp": {
+				const frame = await browser.host.sharp(request);
+				if (browser.host.tab(request.tabId)?.controlConnection === this) this.#io.sendBinary(frame);
+				this.#respond({ type: request.type, id: request.id });
 				return;
 			}
 			case "browser.takeover": {

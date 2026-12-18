@@ -12,6 +12,7 @@ type Waiting = { jpeg: Uint8Array; width: number; height: number; capturedAt: nu
 export class TabViewer {
 	readonly pacer: FramePacer;
 	#seq = 0;
+	#lastCast?: { hash: bigint; width: number; height: number };
 	#sessionId: string | undefined;
 	#waiting: Waiting | undefined;
 	#timer: ReturnType<typeof setTimeout> | undefined;
@@ -27,7 +28,7 @@ export class TabViewer {
 		targetId: string;
 		maxWidth: number;
 		/** The page's size in CSS pixels. Every picture carries it, whatever size the picture is, and input coordinates are in these units. */
-		pageSize: { width: number; height: number };
+		pageSize: () => { width: number; height: number };
 		/** Send one binary frame; false when the socket is gone. */
 		send: (frame: Uint8Array) => boolean;
 		pacer?: FramePacer;
@@ -75,9 +76,21 @@ export class TabViewer {
 	#event(event: CdpEvent): void {
 		if (this.#closed || event.sessionId !== this.#sessionId || event.method !== "Page.screencastFrame") return;
 		const { data, sessionId: ackId } = event.params as { data: string; sessionId: number };
+		// captureScreenshot temporarily changes the compositor to the clip size, then emits
+		// the original frame again. Neither is a page change. Relaying them would replace
+		// the sharp overlay and make the phone ask for another screenshot forever.
+		const { width, height } = this.options.pageSize();
+		const { deviceWidth, deviceHeight } = event.params.metadata;
+		const hash = Bun.hash(data);
+		if (deviceWidth !== width || deviceHeight !== height ||
+			(this.#lastCast?.hash === hash && this.#lastCast.width === width && this.#lastCast.height === height)) {
+			void this.options.cdp.send("Page.screencastFrameAck", { sessionId: ackId }, this.#sessionId).catch(() => undefined);
+			return;
+		}
+		this.#lastCast = { hash, width, height };
 		this.#offer({
 			jpeg: Uint8Array.from(Buffer.from(data, "base64")),
-			width: this.options.pageSize.width, height: this.options.pageSize.height,
+			width, height,
 			capturedAt: Date.now(), chromiumAck: ackId,
 		});
 	}

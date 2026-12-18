@@ -3211,6 +3211,7 @@ data class BrowserStatus(
 
 @Serializable
 data class BrowserStatusCapabilities(
+    val `phone`: Boolean? = null,
     val `input`: Boolean
 )
 
@@ -3278,6 +3279,32 @@ data class BrowserSiteSetRequest(
     val `id`: String = java.util.UUID.randomUUID().toString(),
     val `host`: String,
     val `rule`: String?
+)
+
+@Serializable
+data class BrowserLayoutRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.layout",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `tabId`: Long,
+    val `holder`: String,
+    val `host`: String,
+    val `width`: Long,
+    val `height`: Long,
+    val `layout`: String? = null
+)
+
+@Serializable
+data class BrowserSharpRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.sharp",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `tabId`: Long,
+    val `holder`: String,
+    val `token`: Long,
+    val `x`: Long,
+    val `y`: Long,
+    val `width`: Long,
+    val `height`: Long,
+    val `scale`: Double
 )
 
 @Serializable
@@ -3458,6 +3485,20 @@ data class BrowserSiteSetResponse(
     @kotlinx.serialization.EncodeDefault val `type`: String = "browser.site.set",
     val `id`: String,
     val `sites`: List<BrowserSite>
+)
+
+@Serializable
+data class BrowserLayoutResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.layout",
+    val `id`: String,
+    val `layout`: String,
+    val `suggestDesktop`: Boolean
+)
+
+@Serializable
+data class BrowserSharpResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.sharp",
+    val `id`: String
 )
 
 @Serializable

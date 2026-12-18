@@ -146,6 +146,9 @@ class HarnessClient(
     val events: SharedFlow<ProtocolEvent> = mutableEvents.asSharedFlow()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
     private val incoming = Channel<Incoming>(incomingCapacity)
+    /** Only the foreground Browser sheet watches a tab. */
+    @Volatile internal var browserPicture: ((ByteArray) -> Unit)? = null
+
     /** The terminals attached on the current socket, by the ID the server gave them; see [openTerminal]. */
     private val terminalsById = ConcurrentHashMap<Long, TerminalSink>()
     private val terminalOpens = ConcurrentHashMap<String, TerminalSink>()
@@ -171,6 +174,11 @@ class HarnessClient(
                 }
                 try {
                     if (message is Incoming.Binary) {
+                        val kind = message.bytes.firstOrNull()?.toInt()
+                        if (kind == 16 || kind == 19) {
+                            browserPicture?.invoke(message.bytes)
+                            continue
+                        }
                         // Terminal output. Frames of a terminal this socket does not have (any more) are dropped.
                         decodeTerminalFrame(message.bytes)?.takeIf { it.kind == TERMINAL_FRAME_OUTPUT }?.let { terminalsById[it.terminalId]?.onOutput(it.payload) }
                         continue

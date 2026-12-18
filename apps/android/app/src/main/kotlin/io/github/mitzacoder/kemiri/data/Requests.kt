@@ -412,6 +412,14 @@ suspend fun HarnessClient.request(value: BrowserSiteSetRequest, explicitNulls: S
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserSiteSetRequest.serializer(), value).jsonObject, explicitNulls), BrowserSiteSetResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: BrowserLayoutRequest, explicitNulls: Set<String> = emptySet()): BrowserLayoutResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserLayoutRequest.serializer(), value).jsonObject, explicitNulls), BrowserLayoutResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: BrowserSharpRequest, explicitNulls: Set<String> = emptySet()): BrowserSharpResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserSharpRequest.serializer(), value).jsonObject, explicitNulls), BrowserSharpResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: BrowserTakeoverRequest, explicitNulls: Set<String> = emptySet()): BrowserTakeoverResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserTakeoverRequest.serializer(), value).jsonObject, explicitNulls), BrowserTakeoverResponse.serializer()
 )

@@ -84,8 +84,11 @@ test("site rules: a rule covers its host and subdomains, the most specific wins,
 		expect(sites.ruleFor("login.bank.example").rule).toBe("never");
 		expect(sites.ruleFor("www.bank.example").rule).toBe("always");
 		expect(sites.ruleFor("docs.example").rule).toBe("always");
+		await sites.setLayout("login.bank.example", "desktop");
 		const reopened = new BrowserSites(dir);
 		await reopened.load();
+		expect(reopened.layouts.get("login.bank.example")).toBe("desktop");
+		expect(reopened.ruleFor("login.bank.example").rule).toBe("never");
 		expect(reopened.list().map(site => [site.host, site.rule])).toEqual([["bank.example", "never"], ["docs.example", "always"], ["www.bank.example", "always"]]);
 		await reopened.set("docs.example", null);
 		expect(reopened.ruleFor("docs.example").rule).toBe("ask");

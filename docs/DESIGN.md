@@ -813,11 +813,11 @@ external navigation can still send data. It is not a promise of an offline page.
 off; self-contained files need no network. A later page policy cannot loosen the injected policy. Opaque-origin
 isolation remains the primary boundary, whether CSP is on or off. The pinned library list lives with the skill.
 
-### Shared browser (T716, Watch T719, Take over T720 and saved sign-ins T722)
+### Shared browser (T716, Watch T719, Take over T720, Android T721 and saved sign-ins T722)
 
 One Chromium per backend with one lasting profile, started and owned by the backend. Each agent task gets a tab. The
-owner watches a tab live in the app, on the same WebSocket as everything else. On web the owner can also take over
-and sign in by hand or use an encrypted saved sign-in. Android control is stage 3. The
+owner watches a tab live in the app, on the same WebSocket as everything else. On web and Android the owner can also take over
+and sign in by hand or use an encrypted saved sign-in. The
 stage 0 trial is the T718 report; its throwaway code was not kept. Chosen with the owner: a backend-owned Chromium, one
 tab per agent task, streamed over the existing socket like terminals.
 
@@ -938,6 +938,7 @@ New binary frame kinds beside the terminal's 1 to 3, told apart by the first byt
 | 16 picture | server to client | `kind u8 · tabId u32 · seq u32 · capturedAt f64 (ms) · width u16 · height u16 · JPEG`; width and height are the page's size in CSS pixels |
 | 17 ack | client to server | `kind u8 · tabId u32 · seq u32`, sent after the picture is drawn |
 | 18 input | client to server | `kind u8 · tabId u32 · type u8 · body`; mouse, wheel, key, UTF-8 text or IME composition, only from the controlling connection |
+| 19 sharp | server to controller | picture header with request token instead of seq, CSS clip dimensions and a JPEG of the requested region |
 
 - **Each watcher has its own DevTools session** on the tab, with its own `Page.startScreencast` (width, quality, rate), so
   watchers do not affect each other or the agent. The first picture is a fresh capture (a still page produces no screencast
@@ -1021,6 +1022,35 @@ a one-line step. The **Sites** view lists each site's rule with the three choice
 Settings → Computer → Advanced → **Shared browser** has the switch, the reason when Chromium is not found, and per project
 the roles that get the tools. Everything reads the backend's pushed state, so a second device sees it change.
 
+#### Android Browser sheet (T721)
+
+While a project has tabs, the globe in its header opens **Browser → Live**. **Sites** shows the backend’s access rules.
+Live watches without resizing. **Take over** uses the web driver lock; **Hand back** and closing the sheet restore the
+agent’s viewport. Input uses kind 18 (tap as mouse down/up, drag as wheel). **Type** opens a masked native field:
+the IME composes locally, **Send** inserts finished text, and **Enter** and backspace send key events. Native prompts,
+file transfers and popups use the same holder-only requests as on web. Site asks are board questions, answered either
+there or on Live. When an agent needs a login it calls `browser_sign_in`: the same board path raises an in-app
+and push alert for manual sign-in, approval or code entry, withdrawn when the phase changes. Board answers can only
+cancel. Live shows the exact origin and sends approval, masked code, cancel and remember replies using the prompt token.
+Sites supports saving, managing and forgetting sign-ins, including the sign-out rule and optional authenticator.
+Secret drafts are composition-local, not saved across recreation. No credentials pass through the question.
+
+- `capabilities.phone` enables `browser.layout` and `browser.sharp`, both restricted to the controlling connection.
+  The phone supplies available dp dimensions and the current host. The server rejects stale hosts, applies **Fit to
+  phone** by default, and suggests **Desktop layout** if no viewport meta tag or explicit choice exists. A layout
+  choice is stored per exact host in `sites.json`, separate from security rules so a child layout cannot shadow Never.
+  Desktop keeps 1024 CSS pixels across and extends the height to match the phone (up to 2560). The live frame header
+  carries the actual CSS viewport even when the JPEG is smaller. Popups keep their own desktop size.
+- Desktop pinch scales the last picture about the fingers. Drags pan until the image edge, then scroll the page.
+  Taps invert the same translation and scale. After 160 ms at rest above native resolution the phone requests only
+  the visible CSS rectangle at the display scale. Chromium captures a JPEG using document coordinates including
+  scroll. The binary reply (kind 19, picture header with request token instead of sequence) is independent of the
+  live ack window. A new picture or transform invalidates the overlay and any outstanding request. Zoomed views
+  stream a 512px preview for faster tap feedback. The viewer drops temporary clip-sized screencasts and exact repeats
+  of the last live frame, or the capture itself would immediately invalidate the sharp overlay. Zoomed views
+  stream a 512px preview for faster tap feedback. The viewer drops temporary clip-sized screencasts and exact repeats
+  of the last live frame, or the capture itself would immediately invalidate the sharp overlay.
+
 #### Saved sign-ins on web
 
 - **Browser → Sites → Save a sign-in** takes a website, username, password and optional Base32 authenticator key.
@@ -1065,7 +1095,7 @@ passkeys and hardware keys cannot be used from afar.
 `shared-browser-stack.test.ts` (a real Chromium and the pinned CLI against a synthetic site: off until enabled, roles, the ask
 through the board, Never, page text, the watch stream and its window, Stop, backend restart and Chromium crash; skipped without
 `KEMIRI_TEST_AGENT_BROWSER`), and the web helpers in `apps/web/test/shared-browser.test.ts`. The Android models are generated
-from the protocol (`apps/android/scripts/generate-protocol.ts`); the Android app has no browser view yet (stage 3).
+from the protocol (`apps/android/scripts/generate-protocol.ts`); Android tests cover zoom coordinates and input framing.
 
 **Proof recipe.** `packages/server/scripts/shared-browser-demo.ts` starts a temporary backend (its own data directory), a made-up
 site (Tessera) on `tessera.localhost` and a scripted model, serves the built web app and prints the address; a scripted

@@ -30,12 +30,16 @@ export function siteCovers(ruleHost: string, host: string): boolean {
 export class BrowserSites {
 	readonly #path: string;
 	#sites: BrowserSite[] = [];
+	readonly layouts = new Map<string, "phone" | "desktop">();
 	#chain: Promise<unknown> = Promise.resolve();
 
 	constructor(directory: string, readonly now: () => string = () => new Date().toISOString()) { this.#path = join(directory, "sites.json"); }
 
 	async load(): Promise<void> {
-		const stored = await readJsonFile(this.#path).catch(() => undefined) as { sites?: unknown } | undefined;
+		const stored = await readJsonFile(this.#path).catch(() => undefined) as { sites?: unknown; layouts?: Record<string, unknown> } | undefined;
+		for (const [host, value] of Object.entries(stored?.layouts ?? {})) {
+			if (value === "phone" || value === "desktop") this.layouts.set(host, value);
+		}
 		const rows = Array.isArray(stored?.sites) ? stored.sites : [];
 		this.#sites = rows.filter((row): row is BrowserSite =>
 			typeof row?.host === "string" && (row.rule === "never" || row.rule === "ask" || row.rule === "always") && typeof row.updatedAt === "string");
@@ -57,10 +61,24 @@ export class BrowserSites {
 		const run = this.#chain.then(async () => {
 			this.#sites = this.#sites.filter(site => site.host !== host);
 			if (rule !== null) this.#sites.push({ host, rule, updatedAt: this.now() });
-			await writeJsonFile(this.#path, { version: 1, sites: this.#sites }, 0o600);
+			await this.#save();
 			return this.list();
 		});
 		this.#chain = run.catch(() => undefined);
 		return run;
+	}
+
+	// Never synthesize an access rule for a layout: that could shadow a parent domain's Never.
+	setLayout(host: string, layout: "phone" | "desktop"): Promise<void> {
+		const run = this.#chain.then(() => {
+			this.layouts.set(host, layout);
+			return this.#save();
+		});
+		this.#chain = run.catch(() => undefined);
+		return run;
+	}
+
+	#save() {
+		return writeJsonFile(this.#path, { version: 1, sites: this.#sites, layouts: Object.fromEntries(this.layouts) }, 0o600);
 	}
 }

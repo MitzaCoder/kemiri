@@ -24,6 +24,8 @@ export const BROWSER_FRAME = {
 	ack: 17,
 	/** Client to server: input for a tab the client holds. See `encodeBrowserInput`. A server that is not in control of the tab ignores it. */
 	input: 18,
+	/** Server to holder: same header as picture, with the requested token instead of seq. Not paced or acked. */
+	sharp: 19,
 } as const;
 export type BrowserFrameKind = (typeof BROWSER_FRAME)[keyof typeof BROWSER_FRAME];
 
@@ -83,7 +85,7 @@ export function decodeBrowserAck(data: Uint8Array): { tabId: number; seq: number
 
 /** Whether a binary frame belongs to the shared browser rather than to a terminal. */
 export function isBrowserFrame(data: Uint8Array): boolean {
-	return data.length > 0 && (data[0] === BROWSER_FRAME.picture || data[0] === BROWSER_FRAME.ack || data[0] === BROWSER_FRAME.input);
+	return data.length > 0 && (data[0] === BROWSER_FRAME.picture || data[0] === BROWSER_FRAME.ack || data[0] === BROWSER_FRAME.input || data[0] === BROWSER_FRAME.sharp);
 }
 
 // --- input frames --------------------------------------------------------------------------------------------------
@@ -321,6 +323,7 @@ export const BrowserStatusSchema = Type.Object({
 	tabs: Type.Array(BrowserTabSchema),
 	sites: Type.Array(BrowserSiteSchema),
 	capabilities: Type.Object({
+		phone: Type.Optional(Type.Boolean()),
 		input: Type.Boolean({ description: "A client may take a tab over and send it input." }),
 	}),
 	limits: Type.Object({
@@ -402,6 +405,27 @@ export type BrowserTakeoverRequest = Static<typeof BrowserTakeoverRequestSchema>
 /** Give the tab back to the agent. The agent's waiting call carries on with a note that the page changed. */
 export const BrowserHandbackRequestSchema = Type.Object({ type: Type.Literal("browser.handback"), id: RequestIdSchema, tabId: TabIdSchema, holder: HolderSchema });
 export type BrowserHandbackRequest = Static<typeof BrowserHandbackRequestSchema>;
+
+const LayoutSchema = Type.Union([Type.Literal("phone"), Type.Literal("desktop")]);
+const PhoneFields = { id: RequestIdSchema, tabId: TabIdSchema, holder: HolderSchema };
+/** With no layout, apply the saved choice (default phone). Dimensions are in device-independent pixels. */
+export const BrowserLayoutRequestSchema = Type.Object({
+	type: Type.Literal("browser.layout"), ...PhoneFields, host: Type.String({ maxLength: 253 }),
+	width: Type.Integer({ minimum: 160, maximum: 2048 }), height: Type.Integer({ minimum: 160, maximum: 2048 }),
+	layout: Type.Optional(LayoutSchema),
+});
+export type BrowserLayoutRequest = Static<typeof BrowserLayoutRequestSchema>;
+export const BrowserLayoutResponseSchema = Type.Object({
+	type: Type.Literal("browser.layout"), id: RequestIdSchema, layout: LayoutSchema, suggestDesktop: Type.Boolean(),
+});
+/** Region in CSS pixels relative to the visible viewport. */
+export const BrowserSharpRequestSchema = Type.Object({
+	type: Type.Literal("browser.sharp"), ...PhoneFields, token: Type.Integer({ minimum: 1, maximum: 0x7fff_ffff }),
+	x: Type.Integer({ minimum: 0 }), y: Type.Integer({ minimum: 0 }), width: Type.Integer({ minimum: 1 }), height: Type.Integer({ minimum: 1 }),
+	scale: Type.Number({ minimum: 1, maximum: 8 }),
+});
+export type BrowserSharpRequest = Static<typeof BrowserSharpRequestSchema>;
+export const BrowserSharpResponseSchema = Type.Object({ type: Type.Literal("browser.sharp"), id: RequestIdSchema });
 
 const StandInFieldsSchema = { tabId: TabIdSchema, holder: HolderSchema, standIn: Type.Integer({ description: "The `id` of the stand-in being answered." }) };
 
