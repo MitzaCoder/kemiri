@@ -3674,6 +3674,13 @@ Status: backend, protocol, client and web UI done (milestone 2).
   The resolver skips missing catalog entries and, for jobs, worker-only models. It consults live subscription limit
   pauses and provider transport or model availability failures until their next probe. Owner and drain-monitor
   pauses are not evidence of provider failure. Off-list requests keep the outside-model rules below.
+- **Owner-named start (T737).** For `worker_spawn` and `thread_start`, the coordinator can attest that the
+  owner requested this model for this task with `ownerModelQuote` alongside `model`. The quoted model name
+  must resolve to that model and appear verbatim in an owner message in this turn. Intent is the coordinator’s
+  judgment, not inferred from a mention. The run stores `ownerModelRequest` (quote, source entry ID and
+  canonical starting model) separately from the changing model and fallback note. A listed pick starts there
+  and keeps only eligible successors, without reordering settings. It is still on-list, so no outside-model
+  slot or approval is needed. A quote never exempts an off-list model from the usual approval check.
 - The worker or job record holds the unused tail of the order at launch, including each thinking level. No tail
   means pinned (including records created before this change). A thread with only one eligible model has no
   tail and reports failed turns to its parent. An empty tail after skips or moves means wait on exhaustion. For an

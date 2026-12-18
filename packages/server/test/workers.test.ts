@@ -851,15 +851,20 @@ describe("worker models", () => {
 		const order: WorkerModel[] = providers.map((handle, i) => ({
 			provider: handle.getModel().provider, modelId: handle.getModel().id, thinkingLevel: i === 3 ? "high" : "low",
 		}));
-		await configure(client, projectId, order);
-		test.faux.setResponses(Array.from({ length: 10 }, () => script()));
+		// An owner request starts at the second entry, never circling back to the coordinator model.
+		await configure(client, projectId, [{ provider: "faux", modelId: "faux-1" }, ...order]);
+		const quote = "opencode-go-1";
+		const delegate = { text: `Delegate the reading to ${quote}.`, call: {
+			id: "reader", task: BRIEF, model: quote, ownerModelQuote: quote,
+		} };
+		test.faux.setResponses(Array.from({ length: 10 }, () => script({ delegate })));
 		const failure = (errorMessage: string) => fauxAssistantMessage([], { stopReason: "error", errorMessage });
 		providers[0]!.setResponses([failure("GoUsageLimitError")]);
 		providers[1]!.setResponses(Array(4).fill(failure("getaddrinfo ENOTFOUND example.test")));
 		providers[2]!.setResponses(Array(4).fill(failure("503 overloaded")));
 		let brief = "";
 		providers[3]!.setResponses([request => { brief = lastMessage(request).text; return failure("getaddrinfo ENOTFOUND example.test"); }]);
-		await client.request({ type: "conversation.submit", projectId, requestId: "delegate", content: "Delegate the reading." });
+		await client.request({ type: "conversation.submit", projectId, requestId: "delegate", content: delegate.text });
 		const worker = async () => (await listWorkers(client, projectId)).workers[0];
 		await until(async () => !!await worker());
 		const id = (await worker())!.conversationId;
@@ -870,6 +875,10 @@ describe("worker models", () => {
 			return false;
 		});
 		expect(providers.map(p => p.state.callCount)).toEqual([1, 4, 4, 1]);
+		const { runtime } = await test.server.manager.open(projectId);
+		expect((await runtime.workers.state()).workers.reader?.ownerModelRequest).toMatchObject({
+			quote, entryId: expect.any(Number), model: { provider: "opencode-go", modelId: quote },
+		});
 		expect(brief).toContain(BRIEF);
 		const view = new ViewClient(client);
 		await view.start(projectId, { workerId: "reader" });

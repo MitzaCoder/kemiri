@@ -291,6 +291,31 @@ describe("background threads", () => {
 		expect(await thread(client, projectId, "jira-run")).toMatchObject({ model, thinkingLevel: "high" });
 	});
 
+	threadTest("only an owner quote from this turn can start a listed job out of order", async () => {
+		const delegated = fauxProvider({ provider: "fixture", models: [{ id: "delegate", name: "Sample Delegate" }, { id: "later" }] });
+		const model = { provider: "fixture", modelId: "delegate" };
+		const later = { provider: "fixture", modelId: "later" };
+		const test = await setup({ configureModels: models => models.setProvider(delegated.provider) });
+		const { client, projectId, view } = await openProject(test);
+		await client.request({ type: "projects.configure", projectId, workerModels: [FAUX, model, later], outsideModelRunLimit: 0 });
+		const quote = "Sample Delegate";
+		script(test, turn => {
+			if (turn.text === `Start with ${quote}.`) return call("board", { action: "add_task", title: "Sample job" });
+		}, { model, ownerModelQuote: quote });
+		delegated.setResponses([call("thread_finish", { summary: SUMMARY })]);
+		await submit(client, projectId, "Start the thread.");
+		await view.waitForView(value => toolResultTexts(value, "thread_start").length === 1);
+		expect(toolResultTexts(view.view, "thread_start")[0]?.text).toContain("ownerModelQuote must come from");
+		expect(delegated.state.callCount).toBe(0);
+		await submit(client, projectId, `Start with ${quote}.`);
+		await view.waitForView(value => toolResultTexts(value, "thread_start").length === 2);
+		expect(toolResultTexts(view.view, "thread_start")[1]?.text).toContain('Started background thread "jira-run" on fixture/delegate');
+		const { runtime } = await test.server.manager.open(projectId);
+		expect(await runtime.threads.record("jira-run")).toMatchObject({
+			model, ownerModelRequest: { quote, entryId: expect.any(Number), model }, fallbacks: [later],
+		});
+	});
+
 	threadTest("counts agent-named outside models across the parent, its record-only job, and the job's workers", async () => {
 		const outside = fauxProvider({ provider: "fixture", models: [{ id: "outside" }] });
 		const model = { provider: "fixture", modelId: "outside" };

@@ -2,7 +2,9 @@ import { configure, type ConversationId, type Tx } from "@earendil-works/pi-dura
 import type { ModelRef, ThinkingLevel, WorkerModel } from "@kemiri/protocol";
 
 export type ModelHealth = (model: ModelRef) => string | undefined;
+export type OwnerModelRequest = { quote: string; entryId: number; model: ModelRef };
 export type ModelRoute = {
+	ownerModelRequest?: OwnerModelRequest;
 	/** Absent for pinned models. An empty tail still gets exhaustion handling. */
 	fallbacks?: WorkerModel[];
 	modelNote?: string;
