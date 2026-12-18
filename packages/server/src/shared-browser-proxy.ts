@@ -20,6 +20,7 @@ const DENIED_DOMAINS = new Set([
 ]);
 const ALLOWED_BROWSER_METHODS = new Set(["Browser.getVersion"]);
 const DENIED_METHODS = new Set([
+	"Emulation.setAutomationOverride", "Network.setUserAgentOverride", "Network.setExtraHTTPHeaders",
 	"Network.getCookies", "Network.getAllCookies", "Network.setCookie", "Network.setCookies", "Network.deleteCookies", "Network.clearBrowserCookies",
 	"Network.getResponseBody", "Network.getResponseBodyForInterception", "Network.getRequestPostData", "Network.setRequestInterception",
 	"Network.takeResponseBodyForInterceptionAsStream", "Network.loadNetworkResource", "Network.replayXHR", "Network.searchInResponseBody",

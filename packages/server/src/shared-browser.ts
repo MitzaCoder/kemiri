@@ -15,7 +15,7 @@ import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import { AgentBrowserRunner } from "./shared-browser-agent.ts";
 import { BrowserHost, type AgentIdentity, type SiteDecision, type Tab } from "./shared-browser-host.ts";
 import { hiddenScreen } from "./shared-browser-display.ts";
-import { ChromiumProcess } from "./shared-browser-process.ts";
+import { ChromiumProcess, SCREEN_FAILURE } from "./shared-browser-process.ts";
 import { BrowserSites, siteHost } from "./shared-browser-sites.ts";
 import { createSharedBrowserExtension } from "./shared-browser-tools.ts";
 import type { TabViewer } from "./shared-browser-viewer.ts";
@@ -186,7 +186,8 @@ export class SharedBrowser {
 		const chromium = (this.options.findChromium ?? (() => findBrowserExecutable()))();
 		const value = !chromium
 			? { available: false, reason: "No Chromium or Chrome was found on this backend. Install one, or set KEMIRI_BROWSER_EXECUTABLE." }
-			: process.platform === "win32" ? { available: false, reason: "The shared browser needs Linux or macOS." } : { available: true };
+			: process.platform === "win32" ? { available: false, reason: "The shared browser needs Linux or macOS." }
+			: process.platform === "linux" && !hiddenScreen() ? { available: false, reason: SCREEN_FAILURE } : { available: true };
 		this.#availability = { at: Date.now(), value };
 		return value;
 	}
@@ -236,7 +237,7 @@ export class SharedBrowser {
 		const availability = await this.availability();
 		const enabled = this.#stored.enabled;
 		return {
-			enabled, available: availability.available, ...(availability.reason ? { reason: availability.reason } : {}),
+			enabled, ...(this.host.connected ? { available: true } : this.host.startError ? { available: false, reason: this.host.startError } : availability),
 			headed: this.host.connected ? this.host.headed : Boolean(hiddenScreen()),
 			running: this.host.connected, ...(this.host.version ? { chromium: this.host.version } : {}),
 			projects: Object.entries(this.#stored.projects).map(([projectId, value]) => ({ projectId, enabled: value.enabled, roles: value.roles })),

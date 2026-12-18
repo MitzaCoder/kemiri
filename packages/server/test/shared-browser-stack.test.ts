@@ -303,7 +303,28 @@ stack("a backend restart leaves Chromium running and the tab is picked up again;
 	const snapshot = await callTool(reopened, "browser_snapshot", {});
 	expect(snapshot).toMatchObject({ isError: false });
 	expect(snapshot.text).toContain("Reference");
+	expect(site.state.hits.filter(path => path === "/invoice")).toHaveLength(2);
 }, 120_000);
+
+stack("restarting Chromium does not fetch refused or stopped tabs", async () => {
+	const { client, projectId, runtime, browser } = await fixture();
+	const site = demoSite();
+	await client.request({ type: "browser.settings.set", enabled: true, project: { projectId, enabled: true, roles: ["coordinator"] } });
+	await client.request({ type: "browser.site.set", host: "127.0.0.1", rule: "always" });
+	await callTool(runtime, "browser_open", { url: `${site.origin}/denied` });
+	const refused = (await status(client)).tabs[0]!;
+	expect(browser.host.tab(refused.tabId)?.refused).toBe(true);
+	const stopped = await browser.host.tabFor({ key: "other", projectId, label: "Other", conversationId: 2, threadId: "main", kind: "worker" });
+	await browser.host.connection!.send("Page.navigate", { url: `${site.origin}/invoice` }, stopped.sessionId);
+	await until(() => stopped.url.endsWith("/invoice"), "the second page");
+	await client.request({ type: "browser.stop", tabId: stopped.tabId });
+	await browser.host.disconnect(true);
+	await browser.runner.stopAll();
+	site.state.hits.length = 0;
+	await browser.host.connect();
+	expect(browser.host.list().map(tab => tab.url)).toEqual(["about:blank", "about:blank"]);
+	expect(site.state.hits).toEqual([]);
+}, 60_000);
 
 stack("two calls at once from one agent share one tab", async () => {
 	const { client, projectId, runtime } = await fixture();

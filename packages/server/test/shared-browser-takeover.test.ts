@@ -59,6 +59,7 @@ function demoSite() {
 				<button id="ask" onclick="document.title = 'answer:' + prompt('Name your plan', 'Studio')">Ask</button>
 				<button id="confirm" onclick="document.title = 'confirmed:' + confirm('Delete everything?')">Confirm</button>
 				<button id="win" onclick="window.open('/popup', '_blank')">Open window</button>
+				<a target="_blank" href="/popup">Open link</a>
 				<a id="dl" href="/report.txt" download>Download</a>
 				<a id="secret" href="/secret">Members only</a>
 				<div id="out"></div>
@@ -188,11 +189,15 @@ async function everyFile(root: string, skip: (path: string) => boolean): Promise
 	return found;
 }
 
+const probe = `({ nativeOpen: Function.prototype.toString.call(window.open).includes("[native code]"),
+	marks: Reflect.ownKeys(globalThis).map(String).filter(key => /kemiri|^__kn|^__save/i.test(key)) })`;
+
 stack("device prompts cannot stall a hidden tab and taking over does not change webdriver", async () => {
 	const f = await fixture();
 	const site = demoSite();
 	const me = owner(f, await openSite(f, "/", site.origin));
 	expect(await me.page("navigator.webdriver")).toBe(false);
+	expect(await me.page(probe)).toEqual({ nativeOpen: true, marks: [] });
 	expect(await me.page("Notification.permission")).toBe("default");
 	expect(await me.page(`new Promise(resolve => {
 		navigator.geolocation.getCurrentPosition(() => resolve("allowed"), error => resolve(error.code));
@@ -200,6 +205,7 @@ stack("device prompts cannot stall a hidden tab and taking over does not change 
 	})`)).toBe(1); // PERMISSION_DENIED
 	expect(await me.takeOver()).toMatchObject({ granted: true });
 	expect(await me.page("navigator.webdriver")).toBe(false);
+	expect(await me.page(probe)).toEqual({ nativeOpen: true, marks: [] });
 	await me.handBack();
 }, 30_000);
 
@@ -263,7 +269,7 @@ stack("the owner signs in by hand: the agent's calls wait, nothing typed is kept
 	await me.click('input[aria-label="Password"]');
 	me.type("open-sesame");
 	me.press("Enter", 13, "\r");
-	await until(async () => (await me.page("document.body.innerText")).includes("Welcome back, Alex"), "the members page");
+	await until(async () => (await me.page("document.body?.innerText"))?.includes("Welcome back, Alex"), "the members page");
 	expect(site.state.posts.some(post => post.includes("intruder"))).toBe(false);
 
 	// While the owner drove, the held call never reached the page, and nothing about the owner's page was kept.
@@ -413,6 +419,7 @@ stack("native UI the picture does not show is answered by the owner: dialogs, dr
 	await me.click("#win");
 	await until(async () => (await me.tab()).popup?.host === "127.0.0.1", "the window to be adopted");
 	await until(async () => (await me.page("document.title")) === "Popup", "input to follow the window");
+	expect(await me.page(probe)).toEqual({ nativeOpen: true, marks: [] });
 	await me.click("#approve");
 	await until(async () => !(await me.tab()).popup, "the window to close itself");
 	expect(await me.page("document.title")).toBe("confirmed:false");
@@ -448,11 +455,24 @@ stack("stage 1 behaviour holds while no one drives: dialogs are answered for the
 	await callTool(runtime, "browser_click", { ref: win });
 	await until(async () => (await me.page("location.pathname")) === "/popup", "the window to open in the same tab");
 	expect(browser.host.tab(tabId)!.popup).toBeUndefined();
+	expect(site.state.hits.filter(hit => hit === "GET /popup")).toHaveLength(1);
 	// Input from a client that does not hold the tab does nothing.
 	fixtureValue.client.sendBinary(encodeBrowserInput(tabId, { type: "text", text: "nothing" }));
 	await Bun.sleep(200);
 	expect(await me.page("document.body.innerText")).not.toContain("nothing");
 }, 90_000);
+
+stack("a target=_blank link opens once in the agent tab", async () => {
+	const f = await fixture();
+	const site = demoSite();
+	const me = owner(f, await openSite(f, "/native", site.origin));
+	const snapshot = await callTool(f.runtime, "browser_snapshot", {});
+	const link = /link "Open link" \[ref=(e\d+)\]/.exec(snapshot.text)![1]!;
+	await callTool(f.runtime, "browser_click", { ref: link });
+	await until(async () => (await me.page("document.title")) === "Popup", "the link in the agent tab");
+	await Bun.sleep(300);
+	expect(site.state.hits.filter(hit => hit === "GET /popup")).toHaveLength(1);
+}, 30_000);
 
 stack("sign-ins last in the profile across a Chromium restart; Sign out and clear removes a site's cookies and storage", async () => {
 	const fixtureValue = await fixture();
@@ -466,7 +486,7 @@ stack("sign-ins last in the profile across a Chromium restart; Sign out and clea
 	await me.click('input[aria-label="Password"]');
 	me.type("open-sesame");
 	me.press("Enter", 13, "\r");
-	await until(async () => (await me.page("document.body.innerText")).includes("Welcome back"), "to sign in");
+	await until(async () => (await me.page("document.body?.innerText"))?.includes("Welcome back"), "to sign in");
 	await me.page("localStorage.setItem('draft', 'x'); 1");
 	await me.handBack();
 
@@ -474,10 +494,12 @@ stack("sign-ins last in the profile across a Chromium restart; Sign out and clea
 	await browser.host.disconnect(true);
 	await browser.runner.stopAll();
 	expect(browser.host.connected).toBe(false);
+	site.state.hits.length = 0;
 	await browser.host.connect();
 	await until(() => browser.host.tab(tabId)?.sessionId, "the tab to open again");
 	await until(async () => (await callTool(runtime, "browser_text", {})).text.includes("Welcome back, Alex"), "the tab to still be signed in", 30_000);
 
+	expect(site.state.hits.filter(hit => hit === "GET /")).toHaveLength(1);
 	// The sites that hold cookies are listed by name and count, never by value.
 	const listed = await client.request({ type: "browser.signedin" });
 	expect(listed).toMatchObject({ type: "browser.signedin", running: true, sites: [{ host: "127.0.0.1", cookies: 1 }] });

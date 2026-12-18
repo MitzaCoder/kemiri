@@ -261,8 +261,8 @@ For a normal browser on a hidden screen, install `Xvfb` on the Linux backend’s
 (on NixOS, add `pkgs.xvfb` to `environment.systemPackages`). Alternatively, set
 `KEMIRI_BROWSER_DISPLAY` to an existing private X display accessible to the backend.
 Do not point it at a personal desktop. Kemiri does not stop an externally supplied display.
-Without a usable display, and on macOS, the browser runs headless. Check the mode in
-Shared browser settings. After changing the setup, turn the shared browser off and
+Linux requires a working hidden screen. A launch failure appears in the Browser tab and
+Shared browser settings. On macOS, and for existing headless sessions, both show Headless. After changing the setup, turn the shared browser off and
 back on when no one is using it. Restarting the backend alone preserves the old browser.
 
 **Limit.** By default the agent’s shell and Chromium run as the same operating-system

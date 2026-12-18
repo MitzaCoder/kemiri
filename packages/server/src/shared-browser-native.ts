@@ -103,31 +103,13 @@ export type NativeReport =
 export const NATIVE_OWNER_FLAG = "kemiri.owner";
 export const NATIVE_APPLY = "kemiri.apply";
 
-/**
- * Injected into every page of every tab. While no one holds the tab it keeps a new window in the same tab, as in stage 1.
- * While the owner holds it, a window opens for real (the host adopts it), and native UI the screenshot cannot show is
- * reported to the host and answered through `apply`. The owner flag is a plain global the host sets; a page that
- * sets it itself only changes what its own tab does.
- */
+/** Owner controls run only in a named isolated world. Never alter page globals or link targets. */
 export function pageScript(binding: string): string {
 	return `(() => {
 	const INSTALLED = Symbol.for("kemiri.installed");
 	if (globalThis[INSTALLED]) return;
 	Object.defineProperty(globalThis, INSTALLED, { value: true });
 	const owner = () => globalThis[Symbol.for(${JSON.stringify(NATIVE_OWNER_FLAG)})] === true;
-	const realOpen = window.open;
-	try {
-		window.open = function (url, ...rest) {
-			if (owner()) return realOpen.call(this, url, ...rest);
-			if (url) location.href = String(url);
-			return null;
-		};
-	} catch {}
-	document.addEventListener("click", event => {
-		if (owner()) return;
-		const link = event.target && event.target.closest ? event.target.closest("a[target]") : null;
-		if (link && link.target && link.target !== "_self") link.target = "_self";
-	}, true);
 	const targets = new Map();
 	let next = 1;
 	const report = payload => { try { const send = globalThis[${JSON.stringify(binding)}]; if (typeof send === "function") send(JSON.stringify(payload)); } catch {} };

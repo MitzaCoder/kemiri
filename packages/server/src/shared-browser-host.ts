@@ -19,7 +19,7 @@ import { writeFileAtomicSync } from "./fs-json.ts";
 import { PrivateSignIn, rememberScript } from "./shared-browser-sign-in.ts";
 import { SignInVault, exactOrigin, type Credentials, type SignInChange } from "./shared-browser-vault.ts";
 import { CdpConnection, type CdpEvent } from "./shared-browser-cdp.ts";
-import { base64Bytes, cookieBelongsToSite, cookieHost, InputQueue, inputCalls, NATIVE_OWNER_FLAG, type NativeReport, pageScript, safeFileName } from "./shared-browser-native.ts";
+import { base64Bytes, cookieBelongsToSite, cookieHost, InputQueue, inputCalls, NATIVE_APPLY, NATIVE_OWNER_FLAG, type NativeReport, pageScript, safeFileName } from "./shared-browser-native.ts";
 import { ChromiumProcess, type ChromiumHandle } from "./shared-browser-process.ts";
 import { BrowserSites, siteHost } from "./shared-browser-sites.ts";
 import { TabViewer } from "./shared-browser-viewer.ts";
@@ -52,14 +52,14 @@ export type SiteDecision = "once" | "always" | "never" | "none";
 
 type StoredTab = {
 	tabId: number; key: string; projectId: string; taskId?: string; label: string; conversationId: number; threadId: string; kind: AgentIdentity["kind"];
-	url: string; title: string; createdAt: string; updatedAt: string; allowed: string[]; stopped: boolean; targetId?: string;
+	url: string; title: string; createdAt: string; updatedAt: string; allowed: string[]; stopped: boolean; refused?: boolean; targetId?: string;
 };
 
 export type Tab = {
 	tabId: number; key: string; projectId: string; taskId?: string; label: string; conversationId: number; threadId: string; kind: AgentIdentity["kind"];
 	url: string; title: string; createdAt: string; updatedAt: string;
 	viewport?: { width: number; height: number };
-	steps: BrowserStep[]; driver: BrowserDriver; stopped: boolean; ask?: BrowserAsk;
+	steps: BrowserStep[]; driver: BrowserDriver; stopped: boolean; refused?: boolean; ask?: BrowserAsk;
 	targetId?: string; sessionId?: string; mainFrameId?: string;
 	/** Sites the owner allowed this time for this tab. Kept with the tab so a reopened tab does not ask again. */
 	allowed: Set<string>;
@@ -123,6 +123,7 @@ export class BrowserHost {
 	#generation = 0;
 	#cdp: CdpConnection | undefined;
 	#handle: ChromiumHandle | undefined;
+	startError?: string;
 	#connecting: Promise<CdpConnection> | undefined;
 	#sessions = new Map<string, Tab>();
 	#changeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -131,9 +132,10 @@ export class BrowserHost {
 	#retry = 0;
 	#retryTimer: ReturnType<typeof setTimeout> | undefined;
 	#unsubscribe: (() => void)[] = [];
-	/** The page-side function the page script reports through. Its name is made up per host, so a page does not know it in advance. */
+	/** Page.windowOpen supplies the destination before Target.targetCreated supplies the opener. */
+	readonly #windowUrls = new WeakMap<Tab, string>();
 	readonly #binding = `__kn${randomBytes(6).toString("hex")}`;
-	readonly #script = pageScript(this.#binding);
+	readonly #ownerScript = `${pageScript(this.#binding)} globalThis[Symbol.for(${JSON.stringify(NATIVE_OWNER_FLAG)})] = true;`;
 	#standInSeq = 1;
 
 	readonly vault: SignInVault;
@@ -190,7 +192,7 @@ export class BrowserHost {
 			tabId: stored?.tabId ?? identity.tabId ?? this.#nextTabId++, key: identity.key, projectId: identity.projectId,
 			...(identity.taskId === undefined ? {} : { taskId: identity.taskId }), label: identity.label, conversationId: identity.conversationId, threadId: identity.threadId, kind: identity.kind,
 			url: stored?.url ?? "about:blank", title: stored?.title ?? "", createdAt: stored?.createdAt ?? now, updatedAt: stored?.updatedAt ?? now,
-			steps: [], driver: stored?.stopped ? "stopped" : "idle", stopped: stored?.stopped ?? false,
+			steps: [], driver: stored?.stopped ? "stopped" : "idle", stopped: stored?.stopped ?? false, refused: stored?.refused,
 			allowed: new Set(stored?.allowed ?? []), ...(stored?.targetId ? { targetId: stored.targetId } : {}),
 			viewers: new Set(), calls: 0, abort: new AbortController(), pendingAsks: new Map(), blockedNotes: new Set(),
 			held: new Set(), pending: {}, downloads: new Map(),
@@ -206,7 +208,7 @@ export class BrowserHost {
 		const tabs: StoredTab[] = [...this.tabs.values()].map(tab => ({
 			tabId: tab.tabId, key: tab.key, projectId: tab.projectId, ...(tab.taskId === undefined ? {} : { taskId: tab.taskId }), label: tab.label,
 			conversationId: tab.conversationId, threadId: tab.threadId, kind: tab.kind, url: tab.privateNavigation ? originOnly(tab.url) : tab.url, title: tab.privateNavigation ? "" : tab.title, createdAt: tab.createdAt, updatedAt: tab.updatedAt,
-			allowed: [...tab.allowed], stopped: tab.stopped, ...(tab.targetId ? { targetId: tab.targetId } : {}),
+			allowed: [...tab.allowed], stopped: tab.stopped, refused: tab.refused, ...(tab.targetId ? { targetId: tab.targetId } : {}),
 		}));
 		await writeJsonFile(this.#path, { version: 1, nextTabId: this.#nextTabId, tabs }, 0o600).catch(error => this.options.log(`shared browser: could not save tabs: ${error}`));
 	}
@@ -221,8 +223,9 @@ export class BrowserHost {
 	/** Start (or adopt) Chromium, connect, and attach every known tab. Concurrent callers share one attempt. */
 	connect(): Promise<CdpConnection> {
 		this.#wanted = true;
+		if (this.#connecting) return this.#connecting;
 		if (this.#cdp && !this.#cdp.closed) return Promise.resolve(this.#cdp);
-		this.#connecting ??= this.#connect().finally(() => { this.#connecting = undefined; });
+		this.#connecting = this.#connect().finally(() => { this.#connecting = undefined; });
 		return this.#connecting;
 	}
 
@@ -236,13 +239,21 @@ export class BrowserHost {
 	}
 
 	async #connect(): Promise<CdpConnection> {
-		const handle = await this.#process.ensure(true);
+		const handle = await this.#process.ensure().catch(error => {
+			this.startError = error instanceof Error ? error.message : "Chromium did not start.";
+			this.options.changed();
+			throw error;
+		});
+		this.startError = undefined;
 		this.#handle = handle;
 		const cdp = await CdpConnection.connect(handle.wsUrl);
 		this.#cdp = cdp;
 		this.#generation++;
 		this.#unsubscribe.push(cdp.on(event => this.#event(cdp, event)), cdp.onClose(() => this.#lost(cdp)));
 		await cdp.send("Target.setDiscoverTargets", { discover: true });
+		// Hold new pages before their first request. The opener's session tells us the intended URL.
+		await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true,
+			filter: [{ type: "page" }, { exclude: true }] });
 		await cdp.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => undefined);
 		if (handle.headed) {
 			// Each CDP version recognizes a different subset of the web permission names.
@@ -259,8 +270,8 @@ export class BrowserHost {
 
 	/**
 	 * Match the tabs we remember to the pages Chromium has now. A tab whose target is still there (the backend restarted,
-	 * Chromium did not) is attached as it is. Every other tab is opened again at its last address; Chromium's own
-	 * restored pages and blank tabs are closed, so each restart leaves exactly the tabs the host knows.
+	 * Chromium did not) is attached as it is. Only reopen previously authorized web addresses after interception is ready.
+	 * Never turn a restart into a retry of a stopped or refused page.
 	 */
 	async #reconcile(cdp: CdpConnection): Promise<void> {
 		const { targetInfos } = await cdp.send<{ targetInfos: { targetId: string; type: string; url: string; title: string }[] }>("Target.getTargets");
@@ -278,7 +289,12 @@ export class BrowserHost {
 				if (reopen) tab.targetId = (await cdp.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" })).targetId;
 				claimed.add(tab.targetId!);
 				await this.#attach(cdp, tab);
-				if (reopen && lastUrl !== "about:blank") await this.#reload(cdp, tab, lastUrl);
+				if (reopen && !tab.stopped && !tab.refused && /^https?:\/\//i.test(lastUrl)) {
+					const host = siteHost(lastUrl);
+					if (!host) continue;
+					const rule = this.options.sites.ruleFor(host).rule;
+					if (rule === "always" || (rule === "ask" && tab.allowed.has(host))) await this.#reload(cdp, tab, lastUrl);
+				}
 			} catch (error) { this.options.log(`shared browser: could not reopen tab ${tab.tabId}: ${error}`); }
 		}
 		// Chromium keeps one page alive in headless mode; leave a blank one when we have no tab of our own.
@@ -319,6 +335,7 @@ export class BrowserHost {
 	/** Planned stop: leave Chromium running when `closeBrowser` is false (a backend shutdown), close it cleanly when true. */
 	async disconnect(closeBrowser: boolean): Promise<void> {
 		this.#wanted = false;
+		this.startError = undefined;
 		clearTimeout(this.#retryTimer);
 		const cdp = this.#cdp;
 		for (const tab of this.tabs.values()) {
@@ -351,7 +368,7 @@ export class BrowserHost {
 		await send("Emulation.setFocusEmulationEnabled", { enabled: true });
 		await send("Emulation.setDeviceMetricsOverride", this.#metrics(tab.viewport));
 		await send("Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => undefined);
-		await send("Page.addScriptToEvaluateOnNewDocument", { source: this.#script, runImmediately: true });
+		await send("Network.enable");
 		// handleAuthRequests: a site's sign-in prompt comes to the host, which answers it (the owner) or cancels it (an agent).
 		await send("Fetch.enable", { patterns: [{ urlPattern: "*" }], handleAuthRequests: true });
 		const tree = await send("Page.getFrameTree").catch(() => undefined) as { frameTree?: { frame?: { id: string; url: string } } } | undefined;
@@ -595,6 +612,15 @@ export class BrowserHost {
 			if (!tab) return;
 			const page = this.#pageOf(tab, event.sessionId);
 			switch (event.method) {
+				case "Network.responseReceived":
+					if (!page.popup && event.params.type === "Document" && event.params.frameId === tab.mainFrameId) {
+						tab.refused = [401, 403, 429, 503].includes(event.params.response?.status);
+						this.#scheduleSave();
+					}
+					return;
+				case "Page.windowOpen":
+					if (!tab.control) this.#windowUrls.set(tab, String(event.params.url ?? ""));
+					return;
 				case "Fetch.requestPaused": void this.#paused(cdp, tab, page, event.params); return;
 				case "Fetch.authRequired": void this.#authRequired(cdp, tab, page, event.params); return;
 				case "Page.javascriptDialogOpening": void this.#dialog(cdp, tab, page, event.params); return;
@@ -634,9 +660,29 @@ export class BrowserHost {
 			const known = [...this.tabs.values()].some(tab => tab.targetId === info.targetId);
 			const opener = info.openerId ? [...this.tabs.values()].find(tab => tab.targetId === info.openerId || tab.popup?.targetId === info.openerId) : undefined;
 			if (info.type !== "page" || !opener || known) return;
-			// A window the page opened while the owner holds the tab is adopted (sign-in pop-ups need it). Any other is closed.
-			if (opener.control && !opener.popup) void this.#adoptPopup(cdp, opener, info.targetId);
-			else void cdp.send("Target.closeTarget", { targetId: info.targetId }).catch(() => undefined);
+			if (opener.control && !opener.popup) {
+				opener.popup = { targetId: info.targetId, sessionId: "", url: "", title: "" };
+			} else {
+				const url = this.#windowUrls.get(opener);
+				this.#windowUrls.delete(opener);
+				if (url && /^https?:\/\//i.test(url) && opener.sessionId && !opener.stopped && !opener.control && !opener.signIn) {
+					void cdp.send("Page.navigate", { url }, opener.sessionId).catch(() => undefined);
+				}
+			}
+		} else if (event.method === "Target.attachedToTarget") {
+			if (!event.params.waitingForDebugger) return;
+			const { targetInfo, sessionId } = event.params;
+			const owner = [...this.tabs.values()].find(tab => tab.popup?.targetId === targetInfo.targetId);
+			if (owner?.popup && owner.control) {
+				void this.#adoptPopup(cdp, owner, owner.popup, sessionId);
+				return;
+			}
+			if (targetInfo.openerId) {
+				void this.#closeAgentWindow(cdp, targetInfo.targetId, sessionId);
+				return;
+			}
+			void cdp.send("Runtime.runIfWaitingForDebugger", {}, sessionId)
+				.then(() => cdp.send("Target.detachFromTarget", { sessionId })).catch(() => undefined);
 		} else if (event.method === "Target.targetDestroyed" || event.method === "Target.targetCrashed") {
 			const targetId = event.params.targetId as string;
 			const popupOwner = [...this.tabs.values()].find(candidate => candidate.popup?.targetId === targetId);
@@ -829,17 +875,15 @@ export class BrowserHost {
 		const sessionId = tab.sessionId;
 		if (!sessionId) return;
 		const send = (method: string, params: object = {}) => cdp.send(method, params, sessionId);
-		const source = `globalThis[Symbol.for(${JSON.stringify(NATIVE_OWNER_FLAG)})] = true;`;
 		// The page's reporting function exists only for a session that has the Runtime domain on, so it is added after it.
 		await send("Runtime.enable");
-		await send("Runtime.addBinding", { name: this.#binding });
+		await send("Runtime.addBinding", { name: this.#binding, executionContextName: this.#binding });
 		const binding = tab.rememberBinding = `__save${randomBytes(12).toString("hex")}`;
 		await send("Runtime.addBinding", { name: binding, executionContextName: binding });
 		tab.rememberScriptId = (await send("Page.addScriptToEvaluateOnNewDocument", {
 			worldName: binding, source: rememberScript(binding), runImmediately: true,
 		}) as { identifier: string }).identifier;
-		tab.ownerScriptId = (await send("Page.addScriptToEvaluateOnNewDocument", { source }) as { identifier: string }).identifier;
-		await send("Runtime.evaluate", { expression: source }).catch(() => undefined);
+		tab.ownerScriptId = (await send("Page.addScriptToEvaluateOnNewDocument", { source: this.#ownerScript, worldName: this.#binding, runImmediately: true }) as { identifier: string }).identifier;
 		// Chromium's download policy is profile-wide. Use the DevTools GUID, never guess from a suggested filename.
 		await cdp.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: join(this.options.directory, "transfer"), eventsEnabled: true });
 	}
@@ -847,9 +891,12 @@ export class BrowserHost {
 	async #leaveOwnerMode(cdp: CdpConnection | undefined, sessionId: string | undefined, scriptId: string | undefined): Promise<void> {
 		if (cdp && !cdp.closed && sessionId) {
 			const send = (method: string, params: object = {}) => cdp.send(method, params, sessionId).catch(() => undefined);
-			await send("Runtime.evaluate", { expression: `globalThis[Symbol.for(${JSON.stringify(NATIVE_OWNER_FLAG)})] = false;
-				for (const field of document.querySelectorAll('input[type="password"],input[autocomplete="one-time-code"]')) field.value = "";` });
 			if (scriptId) await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: scriptId });
+			const reset = await send("Page.addScriptToEvaluateOnNewDocument", { worldName: this.#binding, runImmediately: true,
+				source: `globalThis[Symbol.for(${JSON.stringify(NATIVE_OWNER_FLAG)})] = false;
+				for (const field of document.querySelectorAll('input[type="password"],input[autocomplete="one-time-code"]')) field.value = "";` }) as { identifier: string } | undefined;
+			if (reset) await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: reset.identifier });
+			await send("Runtime.removeBinding", { name: this.#binding });
 			await send("Runtime.disable");
 		}
 	}
@@ -950,7 +997,7 @@ export class BrowserHost {
 		// The viewport can be smaller (or taller) than the window. Keep X11's real
 		// screen dimensions rather than reporting a screen narrower than the window.
 		return { ...size, deviceScaleFactor: 1, mobile: false,
-			...(this.headed ? {} : { screenWidth: size.width, screenHeight: size.height }) };
+			...(this.headed ? {} : { screenWidth: Math.max(1024, size.width), screenHeight: Math.max(728, size.height) }) };
 	}
 
 	async #resetViewport(tab: Tab) {
@@ -1030,9 +1077,9 @@ export class BrowserHost {
 		const { standInId, contextId, sessionId } = tab.pending;
 		tab.standIn = undefined; tab.pending.standInId = undefined;
 		this.#changed();
-		if (value === undefined || standInId === undefined || !sessionId) return;
-		const expression = `globalThis[Symbol.for(${JSON.stringify("kemiri.apply")})](${standInId}, ${JSON.stringify(value)})`;
-		await this.#cdp?.send("Runtime.evaluate", { expression, ...(contextId === undefined ? {} : { contextId }) }, sessionId).catch(() => undefined);
+		if (value === undefined || standInId === undefined || contextId === undefined || !sessionId) return;
+		const expression = `globalThis[Symbol.for(${JSON.stringify(NATIVE_APPLY)})](${standInId}, ${JSON.stringify(value)})`;
+		await this.#cdp?.send("Runtime.evaluate", { expression, contextId }, sessionId).catch(() => undefined);
 	}
 
 	/** The site's own sign-in prompt (HTTP authentication). The credentials go to that one request and are not kept. */
@@ -1122,31 +1169,41 @@ export class BrowserHost {
 
 	// --- windows the page opens while the owner holds the tab ----------------------------------------------------
 
-	async #adoptPopup(cdp: CdpConnection, tab: Tab, targetId: string): Promise<void> {
-		tab.popup = { targetId, sessionId: "", url: "", title: "" };
+	async #closeAgentWindow(cdp: CdpConnection, targetId: string, sessionId: string) {
+		// Closing a paused noopener target can resume its first navigation. Intercept it first.
 		try {
-			const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
-			tab.popup.sessionId = sessionId;
+			await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] }, sessionId);
+			await cdp.send("Page.stopLoading", {}, sessionId);
+			await cdp.send("Runtime.runIfWaitingForDebugger", {}, sessionId);
+		} catch { /* The opener may already have closed this window. */ }
+		await cdp.send("Target.closeTarget", { targetId }).catch(() => undefined);
+	}
+
+	async #adoptPopup(cdp: CdpConnection, tab: Tab, popup: NonNullable<Tab["popup"]>, sessionId: string): Promise<void> {
+		const { targetId } = popup;
+		try {
+			popup.sessionId = sessionId;
 			this.#sessions.set(sessionId, tab);
 			const send = (method: string, params: object = {}) => cdp.send(method, params, sessionId);
 			await send("Page.enable");
 			await send("Emulation.setFocusEmulationEnabled", { enabled: true });
 			await send("Emulation.setDeviceMetricsOverride", this.#metrics());
-			await send("Page.addScriptToEvaluateOnNewDocument", { source: this.#script, runImmediately: true });
-			await send("Page.addScriptToEvaluateOnNewDocument", { source: `globalThis[Symbol.for(${JSON.stringify(NATIVE_OWNER_FLAG)})] = true;`, runImmediately: true });
 			await send("Runtime.enable");
-			await send("Runtime.addBinding", { name: this.#binding });
+			await send("Runtime.addBinding", { name: this.#binding, executionContextName: this.#binding });
+			await send("Page.addScriptToEvaluateOnNewDocument", { worldName: this.#binding, runImmediately: true,
+				source: this.#ownerScript });
 			await send("Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => undefined);
 			await send("Fetch.enable", { patterns: [{ urlPattern: "*" }], handleAuthRequests: true });
 			const tree = await send("Page.getFrameTree").catch(() => undefined) as { frameTree?: { frame?: { id: string; url: string } } } | undefined;
-			if (tree?.frameTree?.frame) { tab.popup.mainFrameId = tree.frameTree.frame.id; tab.popup.url = tree.frameTree.frame.url; }
+			if (tree?.frameTree?.frame) { popup.mainFrameId = tree.frameTree.frame.id; popup.url = tree.frameTree.frame.url; }
+			await send("Runtime.runIfWaitingForDebugger");
 		} catch (error) {
 			this.options.log(`shared browser: could not adopt a window: ${error instanceof Error ? error.message : String(error)}`);
-			this.#dropPopup(tab);
+			if (tab.popup === popup) this.#dropPopup(tab);
 			await cdp.send("Target.closeTarget", { targetId }).catch(() => undefined);
 			return;
 		}
-		if (!tab.popup || !tab.control) { await cdp.send("Target.closeTarget", { targetId }).catch(() => undefined); return; }
+		if (tab.popup !== popup || !tab.control) { await cdp.send("Target.closeTarget", { targetId }).catch(() => undefined); return; }
 		this.step(tab, "A page opened a new window", "done");
 		this.#endViewers(tab, "restarted");
 		this.#changed();

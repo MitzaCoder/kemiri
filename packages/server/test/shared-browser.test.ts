@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdtemp, readFile, readlink, rm, symlink } from "node:fs/promises";
+import { rmSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	BROWSER_ACK_BYTES, BROWSER_FRAME, BROWSER_PICTURE_HEADER_BYTES, BROWSER_PICTURE_WINDOW, HARNESS_FEATURES, LEGACY_HARNESS_FEATURES, TERMINAL_FRAME,
 	type BrowserInputEvent, decodeBrowserInput, encodeBrowserInput, decodeBrowserAck, decodeBrowserPicture, decodeTerminalFrame, encodeBrowserAck, encodeBrowserPicture, isBrowserFrame,
 } from "@kemiri/protocol";
 import { inputCalls, InputQueue } from "../src/shared-browser-native.ts";
+import { SharedBrowser } from "../src/shared-browser.ts";
+import { checkProfile } from "../src/shared-browser-process.ts";
 import { deniedCall } from "../src/shared-browser-proxy.ts";
 import { FramePacer, STREAM_TIERS } from "../src/shared-browser-pacer.ts";
 import { BrowserSites, siteCovers, siteHost } from "../src/shared-browser-sites.ts";
@@ -164,6 +167,9 @@ test("the pacer steps quality and rate down when the link is the limit and back 
 
 test("the proxy refuses what an agent's CLI must not do and allows what the tools need", () => {
 	const own = "TARGET1";
+	for (const method of ["Network.setExtraHTTPHeaders", "Network.setUserAgentOverride", "Emulation.setAutomationOverride"]) {
+		expect(deniedCall(method, false, {}, own), method).toBeString();
+	}
 	for (const method of ["Browser.close", "Browser.setDownloadBehavior", "Storage.getCookies", "Network.getAllCookies", "Network.setCookie", "Fetch.enable", "Fetch.continueRequest",
 		"Target.createTarget", "Target.closeTarget", "Target.createBrowserContext", "Page.setDownloadBehavior", "Security.setIgnoreCertificateErrors", "Debugger.enable"]) {
 		expect(deniedCall(method, true, {}, own), method).toBeString();
@@ -198,4 +204,41 @@ test("snapshot lines give the owner readable step words", () => {
 	expect(labels.get("e2")).toBe("Download PDF");
 	expect(labels.get("e3")).toBe("Name");
 	expect(labels.get("e9")).toBe("link");
+});
+
+
+test.skipIf(process.platform !== "linux")("profile checks count bytes and never unlink another browser's lock", async () => {
+	const profile = await mkdtemp(join(tmpdir(), "profile-"));
+	const lock = join(profile, "SingletonLock");
+	try {
+		await expect(checkProfile(join(profile, "é".repeat(46)))).rejects.toThrow("108 bytes");
+		for (const name of [`${hostname()}-${process.pid}`, "different-host-123", "unknown"]) {
+			await symlink(name, lock);
+			await expect(checkProfile(profile)).rejects.toThrow("locked");
+			expect(await readlink(lock)).toBe(name);
+			await rm(lock);
+		}
+		await symlink(`${hostname()}-2147483647`, lock);
+		await checkProfile(profile); // Chromium may reclaim this stale local lock.
+	} finally { await rm(profile, { recursive: true, force: true }); }
+});
+
+test.skipIf(process.platform !== "linux" || !Bun.which("Xvfb"))("a failed hidden screen publishes an error instead of launching headless", async () => {
+	const dataDir = await mkdtemp(join(tmpdir(), "screen-"));
+	const starts: string[][] = [];
+	const browser = new SharedBrowser({ dataDir, log() {}, findChromium: () => "chromium", agentCommand: async () => null,
+		startChromium(command) {
+			starts.push(command);
+			// Simulate the launcher exiting and cleaning up before Chromium starts.
+			if (command[3] === "shared-browser") rmSync(command[4]!, { recursive: true });
+			return undefined;
+		},
+	});
+	try {
+		await browser.setEnabled(true);
+		await expect(browser.host.connect()).rejects.toThrow("hidden screen");
+		expect(starts).toHaveLength(1);
+		expect(starts[0]).not.toContain("--headless=new");
+		expect(await browser.status()).toMatchObject({ available: false, running: false, reason: expect.stringContaining("Xvfb") });
+	} finally { await browser.host.disconnect(true); await rm(dataDir, { recursive: true, force: true }); }
 });

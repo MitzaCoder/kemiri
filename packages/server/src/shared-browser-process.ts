@@ -8,7 +8,8 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readlink, rm } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { hasRenderNode, hiddenScreen, screenCommand } from "./shared-browser-display.ts";
 import { childEnvironment } from "./child-environment.ts";
@@ -49,6 +50,29 @@ function readEndpoint(profile: string): { port: number } | undefined {
 	} catch { return undefined; }
 }
 
+export const SCREEN_FAILURE = "The shared browser could not start on its hidden screen. Check that Xvfb is installed and can start, then try again.";
+
+/** Never remove a lock by age or by a failed DevTools probe. Chromium arbitrates
+ * stale local locks itself, without a check-then-unlink race with another launch. */
+export async function checkProfile(profile: string): Promise<void> {
+	if (process.platform !== "linux") return;
+	if (Buffer.byteLength(join(profile, "SingletonSocket")) >= 108) {
+		throw new Error("The shared browser profile path is too long. Use a shorter backend data directory (socket path must be under 108 bytes).");
+	}
+	const lock = await readlink(join(profile, "SingletonLock")).catch(error => {
+		if (error.code !== "ENOENT") throw new Error("Cannot verify the shared browser profile lock. Check the profile before restarting.");
+	});
+	if (!lock) return;
+	const match = /^(.+)-(\d+)$/.exec(lock);
+	const pid = Number(match?.[2]);
+	if (match?.[1] === hostname() && Number.isSafeInteger(pid) && pid > 1 && pid <= 0x7fffffff) {
+		try { process.kill(pid, 0); } catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ESRCH") return;
+		}
+	}
+	throw new Error("The shared browser profile is locked. Close the other browser using this profile before restarting.");
+}
+
 export class ChromiumProcess {
 	readonly profile: string;
 	readonly #recordPath: string;
@@ -81,17 +105,18 @@ export class ChromiumProcess {
 			pid: record?.port === endpoint.port ? record.pid : undefined, headed: record?.headed === true, adopted: true };
 	}
 
-	/** Adopt a running Chromium or start one. Concurrent callers share one start. `restore` reopens the last session's tabs. */
-	ensure(restore = true): Promise<ChromiumHandle> {
-		if (!this.#ensuring) this.#ensuring = this.#ensure(restore).finally(() => { this.#ensuring = undefined; });
+	/** Adopt a running Chromium or start one. Concurrent callers share one start. */
+	ensure(): Promise<ChromiumHandle> {
+		if (!this.#ensuring) this.#ensuring = this.#ensure().finally(() => { this.#ensuring = undefined; });
 		return this.#ensuring;
 	}
 
-	async #ensure(restore: boolean): Promise<ChromiumHandle> {
+	async #ensure(): Promise<ChromiumHandle> {
 		const existing = await this.adopt();
 		if (existing) return existing;
 		const executable = this.options.executable();
 		if (!executable) throw new Error("No Chromium or Chrome was found. Install one or set KEMIRI_BROWSER_EXECUTABLE.");
+		await checkProfile(this.profile);
 		await mkdir(this.profile, { recursive: true, mode: 0o700 });
 		await rm(join(this.profile, "DevToolsActivePort"), { force: true });
 		// Port zero itself switches on navigator.webdriver. Ask the OS for an ephemeral
@@ -100,7 +125,9 @@ export class ChromiumProcess {
 		const port = listener.port;
 		listener.stop(true);
 		const args = [`--user-data-dir=${this.profile}`, "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${port}`, ...CHROMIUM_FLAGS,
-			...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(restore ? ["--restore-last-session"] : []), "about:blank"];
+			...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
+			// Keep session cookies but never open the previous windows before Fetch is attached.
+			"--restore-last-session", "--no-startup-window"];
 		const screen = hiddenScreen();
 		if (screen) {
 			const launch = await screenCommand(this.options.directory, screen,
@@ -109,8 +136,9 @@ export class ChromiumProcess {
 			await this.#launch(launch.command);
 			const handle = await this.#waitForBrowser(port, { dir: launch.dir });
 			if (handle) return handle;
-			this.options.log("shared browser: hidden display failed, starting headless");
+			throw new Error(SCREEN_FAILURE);
 		}
+		if (process.platform === "linux") throw new Error(SCREEN_FAILURE);
 		const pid = await this.#launch([executable, "--headless=new", ...args]);
 		const handle = await this.#waitForBrowser(port, { pid });
 		if (handle) return handle;
@@ -136,7 +164,7 @@ export class ChromiumProcess {
 				await writeJsonFile(this.#recordPath, record, 0o600);
 				return this.#known = { ...record, version: version.browser, adopted: false };
 			}
-			throw new Error("Chromium did not start");
+			throw new Error(headed ? SCREEN_FAILURE : "Chromium did not start");
 		} catch (error) {
 			// A failed DevTools handshake must not leave a browser holding the profile.
 			try { this.#terminate(browserPid()); } catch { /* No child. */ }

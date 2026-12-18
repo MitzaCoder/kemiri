@@ -856,8 +856,11 @@ under the system temp directory in `ksb-<uid>-<hash of the data dir>/`, because 
   user-agent, navigator or automation override. The launcher verifies Chromium's PID via DevTools and records the
   browser WebSocket URL for adoption, rejecting a different browser on a reused port. An older running Chromium
   is still adopted via `DevToolsActivePort` until the shared browser is switched off and back on.
-  Without a usable screen the launcher falls back to `--headless=new`. This
-  includes macOS: moving a native window off-screen cannot guarantee it stays hidden or avoids taking desktop focus.
+  Linux requires the hidden display. A missing or failed display prevents launch instead of changing the lasting
+  profile to headless. Browser and Settings show the failure or label a headless session (including adoption).
+  On Linux the launcher checks the 108-byte Unix socket limit including the terminator. It refuses live, foreign
+  or unverifiable profile locks and leaves reclamation of a dead local PID's lock to Chromium itself.
+  macOS runs `--headless=new` with screen dimensions at least as large as the window: moving a native window off-screen cannot guarantee it stays hidden or avoids taking desktop focus.
   Settings shows the running mode (including an adopted session) or the detected mode before launch. Both modes use
   `--webrtc-ip-handling-policy=disable_non_proxied_udp`, a password store of `basic` and no background networking.
   Chromium inherits the backend’s system locale and time zone
@@ -875,8 +878,10 @@ under the system temp directory in `ksb-<uid>-<hash of the data dir>/`, because 
   thread (`thread:<id>`).
 - **Restarts.** If only the backend restarts, Chromium keeps running with its tabs and the host attaches to the targets it
   remembers. If Chromium restarts or crashes, the host reconnects with a delay (1, 2, 5, 15, 30 seconds), starts it again with
-  `--restore-last-session` (session cookies come back), opens each remembered tab again at its last address under the same number, waits for the page to load, and
-  closes Chromium's own restored pages and blank tabs. Watchers get `browser.watch.ended` with reason `restarted` and watch
+  `--restore-last-session` **and** `--no-startup-window` to preserve session cookies without Chromium fetching old pages.
+  The host recreates blank targets under the same numbers, enables Fetch, then navigates only to authorized web addresses.
+  Stopped tabs and tabs whose last main document returned 401, 403, 429 or 503 stay blank. The host tracks this from
+  `Network.responseReceived` and saves a refusal flag, not headers or bodies. Watchers get `browser.watch.ended` with reason `restarted` and watch
   again by themselves. The CLI's session for a tab is ended after a restart (`generation` counter) and started again with the
   next call.
 - **Keeping a tab live.** A tab that is not in front draws nothing. Every agent tab keeps its own DevTools session with
@@ -887,8 +892,10 @@ under the system temp directory in `ksb-<uid>-<hash of the data dir>/`, because 
   intercepted and refused; downloads are denied (`Browser.setDownloadBehavior`). A hidden window can show native
   permission bubbles outside the screencast. On connection, including adoption, `Browser.setPermission` denies
   prompting permissions such as location, camera and microphone across the headed browser, including during Take over.
-  Notifications retain Chromium's default. Headless keeps its built-in handling. A new window or `target=_blank` link opens in the same tab (an init script sets
-  `window.open` and rewrites the target) and any window that still opens is closed. HTTP basic auth is not answered.
+  Notifications retain Chromium's default. Headless keeps its built-in handling. New pages pause at creation via `Target.setAutoAttach`.
+  For an agent the host pairs `Page.windowOpen` with `Target.targetCreated`, closes the popup and opens the HTTP(S)
+  destination in the existing tab under Fetch. For Take over it attaches the controls and Fetch before resuming the popup.
+  Neither mode patches `window.open` or changes link targets. HTTP basic auth is not answered.
   The CLI selects options by ref.
 
 #### Site rules (`shared-browser-sites.ts`, enforced in the host)
@@ -934,7 +941,7 @@ mode has none either. A call's details carry `{ tabId, step, host }` so the chat
   token sent as a header (`--cdp-headers`); the DevTools address it learns carries the token in its path.
 - **The proxy refuses** `Browser.*` (except `getVersion`), `Storage.*`, `Fetch.*`, `Security.*`, `Debugger.*`, `IO`,
   tracing and profiling, cookie methods of `Network`, response and post bodies, request interception, downloads, init
-  scripts, device and focus emulation, and `Target.createTarget`, `closeTarget`, browser contexts and browser-level
+  scripts, device, focus, automation, extra header and user-agent overrides, and `Target.createTarget`, `closeTarget`, browser contexts and browser-level
   auto-attach. `Target.getTargets` and target events show only its tab; frames and workers of that tab attach through
   its own session. This is least privilege for the tools Kemiri offers. **It is not a wall against a program of the same
   computer user that talks to Chromium's own debugging port** (see the limit below).
@@ -1024,7 +1031,8 @@ the client installs the handler on that response. Otherwise a lost first ack mak
   textarea forwards keys, paste, committed text and IME updates. A per-tab queue merges adjacent moves and wheel turns.
   `browser.dialog` bypasses the queue: Chromium may block input until alert, prompt, confirm or beforeunload is answered.
   `browser.standin` answers page-script reports of select, date/time, colour and datalist controls. The host checks the
-  stand-in ID and applies the answer in its originating context. `browser.auth` answers Fetch authentication challenges.
+  stand-in ID and applies the answer in its originating isolated context. Listeners, binding and owner flag live only
+  in the named isolated world on the page and popup. `browser.auth` answers Fetch authentication challenges.
 - `browser.upload` gives a file chooser private temporary files. `browser.download` saves or drops a download. The limit
   is 16 MiB per transfer. Chromium's policy is profile-wide, so downloads use GUIDs and the host cancels downloads outside
   a controlled main frame or popup. Transfer files are removed on release and startup. One popup at a time follows

@@ -46,6 +46,11 @@
 				<button role="tab" aria-selected={view === 'sites'} onclick={() => (view = 'sites')}>Sites</button>
 			</div>
 		</div>
+		{#if !status.available && status.reason}
+			<p role="alert" class="warning">{status.reason}</p>
+		{:else if status.headed === false}
+			<p role="status" class="warning">Headless browser · No hidden screen. Some sites may refuse access.</p>
+		{/if}
 		{#if view === 'sites'}
 			<BrowserSites {feed} {status} />
 		{:else if tab}
@@ -103,6 +108,7 @@
 	.steps li::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--tone-success); flex: none; }
 	.steps li.now::before { background: #22d3ee; animation: breathe 1.4s infinite; }
 	.steps li.waiting::before { background: var(--tone-warning); }
+	.warning { margin: 4px 0 8px; padding: 8px 10px; border-left: 3px solid var(--tone-warning); background: var(--tone-surface); color: var(--tone-fg); font-size: 13px; }
 	.empty, .note { padding: 18px 8px; color: var(--tone-fg-muted); font-size: 12.5px; }
 	.empty p { margin: 0 0 8px; }
 	.empty b { color: var(--tone-fg); }
