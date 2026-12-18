@@ -188,6 +188,21 @@ async function everyFile(root: string, skip: (path: string) => boolean): Promise
 	return found;
 }
 
+stack("device prompts cannot stall a hidden tab and taking over does not change webdriver", async () => {
+	const f = await fixture();
+	const site = demoSite();
+	const me = owner(f, await openSite(f, "/", site.origin));
+	expect(await me.page("navigator.webdriver")).toBe(false);
+	expect(await me.page("Notification.permission")).toBe("default");
+	expect(await me.page(`new Promise(resolve => {
+		navigator.geolocation.getCurrentPosition(() => resolve("allowed"), error => resolve(error.code));
+		setTimeout(() => resolve("still waiting"), 3000);
+	})`)).toBe(1); // PERMISSION_DENIED
+	expect(await me.takeOver()).toMatchObject({ granted: true });
+	expect(await me.page("navigator.webdriver")).toBe(false);
+	await me.handBack();
+}, 30_000);
+
 stack("the owner signs in by hand: the agent's calls wait, nothing typed is kept, the agent carries on signed in", async () => {
 	const fixtureValue = await fixture();
 	const { client, runtime, browser, setup, logs } = fixtureValue;

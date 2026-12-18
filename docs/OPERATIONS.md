@@ -248,14 +248,22 @@ control access to those apps; Kemiri device sign-in does not protect their links
 
 ## Shared browser
 
-The shared browser lets you watch what an agent does on the web. Stage 1 is
-**watching only** and it is **off by default**. The backend needs Chromium: it uses
-`KEMIRI_BROWSER_EXECUTABLE` if set, otherwise the first Chromium on `PATH`.
+The shared browser lets you watch an agent browse and take over a tab on web or Android.
+It is **off by default**. The backend needs Chromium: it uses
+`KEMIRI_BROWSER_EXECUTABLE` if set, otherwise it prefers Google Chrome to Chromium on `PATH`.
 Turn it on in **Settings → Computer → Advanced → Shared browser**, then choose
 the projects and roles that get browser tools. `KEMIRI_SHARED_BROWSER=off` removes
 the capability altogether. Chromium keeps one lasting profile under
 `<data>/browser/` and keeps running through a backend restart. Turning the switch
-off closes it. Android has no browser view yet.
+off closes it.
+
+For a normal browser on a hidden screen, install `Xvfb` on the Linux backend’s `PATH`
+(on NixOS, add `pkgs.xvfb` to `environment.systemPackages`). Alternatively, set
+`KEMIRI_BROWSER_DISPLAY` to an existing private X display accessible to the backend.
+Do not point it at a personal desktop. Kemiri does not stop an externally supplied display.
+Without a usable display, and on macOS, the browser runs headless. Check the mode in
+Shared browser settings. After changing the setup, turn the shared browser off and
+back on when no one is using it. Restarting the backend alone preserves the old browser.
 
 **Limit.** By default the agent’s shell and Chromium run as the same operating-system
 user. Kemiri filters what the agent’s tools can see and enforces site rules, but it

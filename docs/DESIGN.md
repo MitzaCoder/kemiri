@@ -842,9 +842,25 @@ under the system temp directory in `ksb-<uid>-<hash of the data dir>/`, because 
 
 - **Starting and adopting.** Chromium starts detached, in a user systemd scope when one is available (the probe terminals and
   apps use), so a backend restart or deploy leaves it running; without a user scope it is detached only and the
-  plain-process fallback may not survive a service restart. It runs `--headless=new` with `--remote-debugging-port=0`,
-  `--webrtc-ip-handling-policy=disable_non_proxied_udp`, a password store of `basic` and no background networking. The
-  port is read from the profile's `DevToolsActivePort`. Chromium inherits the backend’s system locale and time zone
+  plain-process fallback may not survive a service restart. On Linux, use the existing private X display named by
+  `KEMIRI_BROWSER_DISPLAY` (never the desktop's `DISPLAY`), otherwise `Xvfb` on `PATH`. A shell in the same detached
+  scope starts Xvfb with `-displayfd` for atomic display selection, no TCP listener and a fresh private Xauthority cookie.
+  Its 1920 × 1080 screen uses 96 DPI. Headed tabs keep the real screen dimensions while DevTools sizes the page
+  independently, including tall phone and Desktop layouts. Where a GPU render node is accessible, Chromium uses
+  ANGLE with EGL for hardware WebGL. Otherwise it chooses its normal graphics backend. The shell waits for Chromium, then stops only the X server
+  it started and removes the private files. A backend adopting Chromium also inherits this display lifetime.
+  Headed Chromium uses X11 at unit scale, a 1024 × 728 window and a 1024 × 640 page. The host brings each
+  attached tab to the front once so Chromium initializes its window dimensions before it goes into the background.
+  By the owner's choice, `navigator.webdriver` stays false for agent work and Take over. In both modes Kemiri picks
+  a free loopback debugging port and passes the number explicitly: port zero alone turns the flag on. There is no
+  user-agent, navigator or automation override. The launcher verifies Chromium's PID via DevTools and records the
+  browser WebSocket URL for adoption, rejecting a different browser on a reused port. An older running Chromium
+  is still adopted via `DevToolsActivePort` until the shared browser is switched off and back on.
+  Without a usable screen the launcher falls back to `--headless=new`. This
+  includes macOS: moving a native window off-screen cannot guarantee it stays hidden or avoids taking desktop focus.
+  Settings shows the running mode (including an adopted session) or the detected mode before launch. Both modes use
+  `--webrtc-ip-handling-policy=disable_non_proxied_udp`, a password store of `basic` and no background networking.
+  Chromium inherits the backend’s system locale and time zone
   through `childEnvironment()`; it chooses `Accept-Language` and `navigator.language` without a per-tab override.
   At backend start, if the owner has the browser on and that
   Chromium still answers, the host **adopts** it; it never starts one until an agent needs it. Kemiri's launcher is its own:
@@ -868,8 +884,10 @@ under the system temp directory in `ksb-<uid>-<hash of the data dir>/`, because 
   never resized for a watcher). A watcher's session sets focus emulation as well.
 - **When an agent drives**: a page's `alert` and
   `beforeunload` are accepted, `confirm` and `prompt` are declined, and what the page said is a step; a file chooser is
-  intercepted and refused; downloads are denied (`Browser.setDownloadBehavior`); permission prompts do not exist and
-  their requests are denied by Chromium; a new window or `target=_blank` link opens in the same tab (an init script sets
+  intercepted and refused; downloads are denied (`Browser.setDownloadBehavior`). A hidden window can show native
+  permission bubbles outside the screencast. On connection, including adoption, `Browser.setPermission` denies
+  prompting permissions such as location, camera and microphone across the headed browser, including during Take over.
+  Notifications retain Chromium's default. Headless keeps its built-in handling. A new window or `target=_blank` link opens in the same tab (an init script sets
   `window.open` and rewrites the target) and any window that still opens is closed. HTTP basic auth is not answered.
   The CLI selects options by ref.
 

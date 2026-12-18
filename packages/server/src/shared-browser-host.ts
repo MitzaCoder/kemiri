@@ -24,13 +24,18 @@ import { ChromiumProcess, type ChromiumHandle } from "./shared-browser-process.t
 import { BrowserSites, siteHost } from "./shared-browser-sites.ts";
 import { TabViewer } from "./shared-browser-viewer.ts";
 
+// A native permission bubble is outside the screencast. Leave notifications at
+// Chromium's default; these permissions would otherwise wait on an invisible UI.
+const PROMPT_PERMISSIONS = [
+	"geolocation", "camera", "microphone", "midi", "clipboard-read", "local-fonts", "idle-detection", "window-management",
+	"display-capture", "speaker-selection", "storage-access", "top-level-storage-access", "local-network-access", "local-network",
+	"loopback-network", "keyboard-lock", "pointer-lock", "captured-surface-control", "automatic-fullscreen", "vr", "ar",
+];
+
 /** Desktop width, small enough that a page stays readable in the side panel; a watcher's picture is scaled, the page never resized for it. */
 export const VIEWPORT = { width: 1024, height: 640 } as const;
 const MAX_STEPS = 8;
 const IDLE_AFTER_MS = 3_000;
-
-/** Keep page, screen and pointer coordinates aligned across renderer changes. */
-const VIEWPORT_OVERRIDE = { width: VIEWPORT.width, height: VIEWPORT.height, deviceScaleFactor: 1, mobile: false, screenWidth: VIEWPORT.width, screenHeight: VIEWPORT.height } as const;
 
 export type AgentIdentity = {
 	/** One tab per key: the task id when the agent has a task, otherwise its conversation. */
@@ -155,6 +160,7 @@ export class BrowserHost {
 
 	#now(): string { return (this.options.now ?? (() => new Date().toISOString()))(); }
 	get connected(): boolean { return this.#cdp !== undefined && !this.#cdp.closed; }
+	get headed() { return this.#handle?.headed; }
 	get version(): string | undefined { return this.#handle?.version; }
 	get port(): number | undefined { return this.#handle?.port; }
 	get pid(): number | undefined { return this.#handle?.pid; }
@@ -238,6 +244,12 @@ export class BrowserHost {
 		this.#unsubscribe.push(cdp.on(event => this.#event(cdp, event)), cdp.onClose(() => this.#lost(cdp)));
 		await cdp.send("Target.setDiscoverTargets", { discover: true });
 		await cdp.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => undefined);
+		if (handle.headed) {
+			// Each CDP version recognizes a different subset of the web permission names.
+			await Promise.all(PROMPT_PERMISSIONS.map(name => cdp.send("Browser.setPermission", {
+				permission: { name }, setting: "denied",
+			}).catch(() => undefined)));
+		}
 		await this.#reconcile(cdp);
 		this.#retry = 0;
 		this.options.log(`shared browser: ${handle.adopted ? "adopted" : "started"} ${handle.version} on port ${handle.port}`);
@@ -335,6 +347,7 @@ export class BrowserHost {
 		this.#sessions.set(sessionId, tab);
 		const send = (method: string, params: object = {}) => cdp.send(method, params, sessionId);
 		await send("Page.enable");
+		if (this.headed) await send("Page.bringToFront");
 		await send("Emulation.setFocusEmulationEnabled", { enabled: true });
 		await send("Emulation.setDeviceMetricsOverride", this.#metrics(tab.viewport));
 		await send("Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => undefined);
@@ -933,14 +946,17 @@ export class BrowserHost {
 		return { held: true, ms: Date.now() - started, outcome };
 	}
 
-	#metrics(size: Tab["viewport"]) {
-		return size ? { ...VIEWPORT_OVERRIDE, ...size, screenWidth: size.width, screenHeight: size.height } : VIEWPORT_OVERRIDE;
+	#metrics(size: Tab["viewport"] = VIEWPORT) {
+		// The viewport can be smaller (or taller) than the window. Keep X11's real
+		// screen dimensions rather than reporting a screen narrower than the window.
+		return { ...size, deviceScaleFactor: 1, mobile: false,
+			...(this.headed ? {} : { screenWidth: size.width, screenHeight: size.height }) };
 	}
 
 	async #resetViewport(tab: Tab) {
 		if (!tab.viewport) return;
 		tab.viewport = undefined;
-		if (tab.sessionId) await this.#cdp?.send("Emulation.setDeviceMetricsOverride", VIEWPORT_OVERRIDE, tab.sessionId).catch(() => undefined);
+		if (tab.sessionId) await this.#cdp?.send("Emulation.setDeviceMetricsOverride", this.#metrics(), tab.sessionId).catch(() => undefined);
 	}
 
 	async layout(request: BrowserLayoutRequest) {
@@ -1115,7 +1131,7 @@ export class BrowserHost {
 			const send = (method: string, params: object = {}) => cdp.send(method, params, sessionId);
 			await send("Page.enable");
 			await send("Emulation.setFocusEmulationEnabled", { enabled: true });
-			await send("Emulation.setDeviceMetricsOverride", VIEWPORT_OVERRIDE);
+			await send("Emulation.setDeviceMetricsOverride", this.#metrics());
 			await send("Page.addScriptToEvaluateOnNewDocument", { source: this.#script, runImmediately: true });
 			await send("Page.addScriptToEvaluateOnNewDocument", { source: `globalThis[Symbol.for(${JSON.stringify(NATIVE_OWNER_FLAG)})] = true;`, runImmediately: true });
 			await send("Runtime.enable");

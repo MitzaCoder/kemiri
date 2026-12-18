@@ -1,26 +1,26 @@
 /**
  * The shared browser's Chromium: one process per backend with one lasting profile folder under the backend's data
  * directory. It is started detached, so a backend restart or deploy leaves it running, and found again through the
- * profile's `DevToolsActivePort` file. A planned stop uses `Browser.close`, which lets Chromium write its cookies.
+ * saved DevTools endpoint. A planned stop uses `Browser.close`, which lets Chromium write its cookies.
  *
  * Kemiri's own launcher: this module sets the flags itself and never inherits `AGENT_BROWSER_ALLOWED_DOMAINS` or any
  * other worker-browser setting. The pinned CLI refuses an allowed-domains list together with `--cdp`.
  */
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { hasRenderNode, hiddenScreen, screenCommand } from "./shared-browser-display.ts";
 import { childEnvironment } from "./child-environment.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import { CdpConnection } from "./shared-browser-cdp.ts";
 import { runUserScopeCommand } from "./managed-app-process.ts";
 import { scopeCommand, UserScopeProbe, userScopeEnvironment } from "./user-scopes.ts";
 
-export type ChromiumHandle = { port: number; wsUrl: string; version: string; pid: number | undefined; adopted: boolean };
-type ChromiumRecord = { pid: number | undefined; port: number; startedAt: string };
+export type ChromiumHandle = { port: number; wsUrl: string; version: string; pid: number | undefined; headed: boolean; adopted: boolean };
+type ChromiumRecord = { pid: number | undefined; port: number; startedAt: string; wsUrl?: string; headed?: boolean };
 
 export const CHROMIUM_FLAGS = [
-	"--headless=new",
 	"--no-first-run",
 	"--no-default-browser-check",
 	"--disable-background-networking",
@@ -28,15 +28,16 @@ export const CHROMIUM_FLAGS = [
 	"--password-store=basic",
 	// A page cannot find the machine's addresses through WebRTC.
 	"--webrtc-ip-handling-policy=disable_non_proxied_udp",
-	"--window-size=1280,800",
+	"--window-size=1024,728",
 ] as const;
 
 export async function chromiumVersionOf(port: number): Promise<{ webSocketDebuggerUrl: string; browser: string } | undefined> {
 	try {
-		const response = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2_000) });
+		const response = await fetch(`http://127.0.0.1:${port}/json/version`, { redirect: "error", signal: AbortSignal.timeout(2_000) });
 		if (!response.ok) return undefined;
 		const body = await response.json() as { webSocketDebuggerUrl?: string; Browser?: string };
-		return typeof body.webSocketDebuggerUrl === "string" ? { webSocketDebuggerUrl: body.webSocketDebuggerUrl, browser: String(body.Browser ?? "") } : undefined;
+		return typeof body.webSocketDebuggerUrl === "string" && body.webSocketDebuggerUrl.startsWith(`ws://127.0.0.1:${port}/devtools/browser/`)
+			? { webSocketDebuggerUrl: body.webSocketDebuggerUrl, browser: String(body.Browser ?? "") } : undefined;
 	} catch { return undefined; }
 }
 
@@ -62,7 +63,7 @@ export class ChromiumProcess {
 		log: (message: string) => void;
 		/** Test seam: how the process is started. */
 		start?: (command: string[], env: Record<string, string | undefined>) => number | undefined;
-		scopeName?: string;
+		scopePrefix?: string;
 	}) {
 		this.profile = join(options.directory, "profile");
 		this.#recordPath = join(options.directory, "chromium.json");
@@ -71,12 +72,13 @@ export class ChromiumProcess {
 
 	/** Chromium is running now with this profile; its handle, or undefined. Never starts anything. */
 	async adopt(): Promise<ChromiumHandle | undefined> {
-		const endpoint = readEndpoint(this.profile);
+		const record = await readJsonFile(this.#recordPath).catch(() => undefined) as ChromiumRecord | undefined;
+		const endpoint = record?.wsUrl ? record : readEndpoint(this.profile);
 		if (!endpoint) return undefined;
 		const version = await chromiumVersionOf(endpoint.port);
-		if (!version) return undefined;
-		const record = await readJsonFile(this.#recordPath).catch(() => undefined) as ChromiumRecord | undefined;
-		return this.#known = { port: endpoint.port, wsUrl: version.webSocketDebuggerUrl, version: version.browser, pid: record?.port === endpoint.port ? record.pid : undefined, adopted: true };
+		if (!version || (record?.wsUrl && record.wsUrl !== version.webSocketDebuggerUrl)) return undefined;
+		return this.#known = { port: endpoint.port, wsUrl: version.webSocketDebuggerUrl, version: version.browser,
+			pid: record?.port === endpoint.port ? record.pid : undefined, headed: record?.headed === true, adopted: true };
 	}
 
 	/** Adopt a running Chromium or start one. Concurrent callers share one start. `restore` reopens the last session's tabs. */
@@ -92,26 +94,63 @@ export class ChromiumProcess {
 		if (!executable) throw new Error("No Chromium or Chrome was found. Install one or set KEMIRI_BROWSER_EXECUTABLE.");
 		await mkdir(this.profile, { recursive: true, mode: 0o700 });
 		await rm(join(this.profile, "DevToolsActivePort"), { force: true });
-		const args = [`--user-data-dir=${this.profile}`, "--remote-debugging-port=0", ...CHROMIUM_FLAGS,
+		// Port zero itself switches on navigator.webdriver. Ask the OS for an ephemeral
+		// port, then pass the number explicitly and verify Chromium's pid before use.
+		const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+		const port = listener.port;
+		listener.stop(true);
+		const args = [`--user-data-dir=${this.profile}`, "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${port}`, ...CHROMIUM_FLAGS,
 			...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(restore ? ["--restore-last-session"] : []), "about:blank"];
-		const pid = await this.#launch([executable, ...args]);
-		for (let attempt = 0; attempt < 150; attempt++) {
-			const endpoint = readEndpoint(this.profile);
-			const version = endpoint ? await chromiumVersionOf(endpoint.port) : undefined;
-			if (endpoint && version) {
-				await writeJsonFile(this.#recordPath, { pid, port: endpoint.port, startedAt: new Date().toISOString() } satisfies ChromiumRecord, 0o600);
-				return this.#known = { port: endpoint.port, wsUrl: version.webSocketDebuggerUrl, version: version.browser, pid, adopted: false };
-			}
-			await Bun.sleep(100);
+		const screen = hiddenScreen();
+		if (screen) {
+			const launch = await screenCommand(this.options.directory, screen,
+				[executable, "--ozone-platform=x11", "--force-device-scale-factor=1",
+					...(hasRenderNode() ? ["--use-gl=angle", "--use-angle=gl-egl"] : []), ...args]);
+			await this.#launch(launch.command);
+			const handle = await this.#waitForBrowser(port, { dir: launch.dir });
+			if (handle) return handle;
+			this.options.log("shared browser: hidden display failed, starting headless");
 		}
+		const pid = await this.#launch([executable, "--headless=new", ...args]);
+		const handle = await this.#waitForBrowser(port, { pid });
+		if (handle) return handle;
 		throw new Error("Chromium did not start");
+	}
+
+	async #waitForBrowser(port: number, start: { dir: string } | { pid: number | undefined }) {
+		const headed = "dir" in start;
+		const browserPid = () => headed ? Number(readFileSync(join(start.dir, "pid"), "utf8")) : start.pid;
+		try {
+			for (let attempt = 0; attempt < 150; attempt++) {
+				if (headed && !existsSync(start.dir)) return undefined;
+				const version = await chromiumVersionOf(port);
+				if (!version) { await Bun.sleep(100); continue; }
+				const pid = browserPid();
+				const wsUrl = version.webSocketDebuggerUrl;
+				const cdp = await CdpConnection.connect(wsUrl, 3000);
+				try {
+					const { processInfo } = await cdp.send<{ processInfo: { type: string; id: number }[] }>("SystemInfo.getProcessInfo", {});
+					if (!processInfo.some(p => p.type === "browser" && p.id === pid)) throw new Error("Unexpected Chromium on the debugging port");
+				} finally { cdp.close(); }
+				const record = { pid, port, wsUrl, headed, startedAt: new Date().toISOString() } satisfies ChromiumRecord;
+				await writeJsonFile(this.#recordPath, record, 0o600);
+				return this.#known = { ...record, version: version.browser, adopted: false };
+			}
+			throw new Error("Chromium did not start");
+		} catch (error) {
+			// A failed DevTools handshake must not leave a browser holding the profile.
+			try { this.#terminate(browserPid()); } catch { /* No child. */ }
+			throw error;
+		}
 	}
 
 	async #launch(command: string[]): Promise<number | undefined> {
 		const env = userScopeEnvironment();
 		if (this.options.start) return this.options.start(command, env);
 		const scope = await this.#scope.binary();
-		const full = scope ? scopeCommand(scope, command, { unit: this.options.scopeName, description: "Kemiri shared browser" }) : command;
+		// A previous scope can still be reaping Xvfb during a quick restart.
+		const unit = this.options.scopePrefix ? `${this.options.scopePrefix}-${crypto.randomUUID()}.scope` : undefined;
+		const full = scope ? scopeCommand(scope, command, { unit, description: "Kemiri shared browser" }) : command;
 		const child = spawn(full[0]!, full.slice(1), { detached: true, stdio: "ignore", env: { ...childEnvironment(), ...(scope ? env : {}) } });
 		child.on("error", error => this.options.log(`shared browser: could not start Chromium: ${error.message}`));
 		child.unref();
@@ -129,16 +168,21 @@ export class ChromiumProcess {
 		} catch { /* Fall through to the signal below. */ }
 		if (!connection) own?.close();
 		for (let attempt = 0; attempt < 100; attempt++) {
-			if (!(await chromiumVersionOf(handle.port))) { this.#known = undefined; await rm(this.#recordPath, { force: true }); return; }
+			// DevTools can stop listening before Chromium releases the profile lock.
+			if (!(await chromiumVersionOf(handle.port)) && !(handle.pid && this.#ownsPid(handle.pid))) break;
 			await Bun.sleep(100);
 		}
-		if (handle.pid !== undefined && this.#ownsPid(handle.pid)) { try { process.kill(handle.pid, "SIGTERM"); } catch { /* Already gone. */ } }
+		this.#terminate(handle.pid);
 		this.#known = undefined;
 		await rm(this.#recordPath, { force: true });
 	}
 
+	#terminate(pid: number | undefined) {
+		if (pid && pid > 1 && this.#ownsPid(pid)) { try { process.kill(pid, "SIGTERM"); } catch { /* Already gone. */ } }
+	}
+
 	/** The pid is a Chromium started with this profile (so a recycled pid is never signalled). */
 	#ownsPid(pid: number): boolean {
-		try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(`--user-data-dir=${this.profile}`); } catch { return false; }
+		try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").includes(`--user-data-dir=${this.profile}`); } catch { return false; }
 	}
 }

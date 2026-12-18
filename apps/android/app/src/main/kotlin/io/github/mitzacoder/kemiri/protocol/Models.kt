@@ -3201,6 +3201,7 @@ data class BrowserStatus(
     val `available`: Boolean,
     val `reason`: String? = null,
     val `running`: Boolean,
+    val `headed`: Boolean? = null,
     val `chromium`: String? = null,
     val `projects`: List<BrowserProjectSetting>,
     val `tabs`: List<BrowserTab>,

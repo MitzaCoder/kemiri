@@ -158,7 +158,10 @@ test("browser discovery honors explicit executable and child PATH", async () => 
 		const binary = join(root, "chromium");
 		await writeFile(binary, "#!/bin/sh\n", { mode: 0o755 });
 		expect(findBrowserExecutable(undefined, root)).toBe(binary);
-		expect(findBrowserExecutable(binary, "")).toBe(binary);
+		const chrome = join(root, "google-chrome");
+		await writeFile(chrome, "#!/bin/sh\n", { mode: 0o755 });
+		expect(findBrowserExecutable(undefined, root)).toBe(chrome);
+		expect(findBrowserExecutable(binary, root)).toBe(binary);
 		expect(findBrowserExecutable("missing", root)).toBeNull();
 	} finally { await rm(root, { recursive: true, force: true }); }
 });

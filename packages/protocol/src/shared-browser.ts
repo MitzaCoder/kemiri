@@ -318,6 +318,7 @@ export const BrowserStatusSchema = Type.Object({
 	available: Type.Boolean({ description: "Chromium and the agent-browser tool can run here." }),
 	reason: Type.Optional(Type.String({ description: "Why not, in a sentence for the owner." })),
 	running: Type.Boolean({ description: "Chromium is running now." }),
+	headed: Type.Optional(Type.Boolean({ description: "Uses a hidden display, or will on next launch if not running." })),
 	chromium: Type.Optional(Type.String({ description: "Chromium's version." })),
 	projects: Type.Array(BrowserProjectSettingSchema),
 	tabs: Type.Array(BrowserTabSchema),

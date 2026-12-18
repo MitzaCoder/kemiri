@@ -22,13 +22,14 @@ afterEach(async () => { for (const close of cleanup.splice(0)) await close(); })
 
 /** A synthetic site: an invoice list, one invoice with a form, and a page that says it was filed. */
 function demoSite() {
-	const state = { language: "", filed: "" as string, hits: [] as string[] };
+	const state = { userAgent: "", language: "", filed: "" as string, hits: [] as string[] };
 	const page = (title: string, body: string) => new Response(`<!doctype html><title>${title}</title><body style="font:16px sans-serif;margin:24px">${body}</body>`, { headers: { "content-type": "text/html" } });
 	const server = Bun.serve({
 		hostname: "127.0.0.1", port: 0,
 		fetch(request) {
 			const url = new URL(request.url);
 			state.hits.push(url.pathname);
+			state.userAgent = request.headers.get("user-agent") ?? "";
 			if (url.pathname === "/locale") {
 				state.language = request.headers.get("accept-language") ?? "";
 				return page("Locale", `<script>document.title = "Language: " + navigator.language</script>`);
@@ -263,8 +264,23 @@ stack("a backend restart leaves Chromium running and the tab is picked up again;
 	await client.request({ type: "browser.settings.set", enabled: true, project: { projectId, enabled: true, roles: ["coordinator"] } });
 	await client.request({ type: "browser.site.set", host: "127.0.0.1", rule: "always" });
 	expect((await callTool(runtime, "browser_open", { url: `${site.origin}/invoice` })).isError).toBe(false);
-	const before = (await status(client)).tabs[0]!;
-	const pid = setup.server.sharedBrowser!.host.pid!;
+	const initial = await status(client);
+	const before = initial.tabs[0]!;
+	const headed = process.platform === "linux" && Boolean(process.env.KEMIRI_BROWSER_DISPLAY || Bun.which("Xvfb"));
+	expect(initial.headed).toBe(headed);
+	expect(site.state.userAgent.includes("HeadlessChrome")).toBe(!headed);
+	const host = setup.server.sharedBrowser!.host;
+	const tab = host.tab(before.tabId)!;
+	const identity = await host.connection!.send("Runtime.evaluate", {
+		expression: `({ ua: navigator.userAgent, webdriver: navigator.webdriver, focus: document.hasFocus(),
+			width: innerWidth, height: innerHeight, screenWidth: screen.width, screenHeight: screen.height, outerWidth, devicePixelRatio })`,
+		returnByValue: true,
+	}, tab.sessionId);
+	expect(identity).toMatchObject({ result: { value: {
+		ua: site.state.userAgent, webdriver: false, focus: true, width: 1024, height: 640,
+		...(headed && !process.env.KEMIRI_BROWSER_DISPLAY ? { screenWidth: 1920, screenHeight: 1080, outerWidth: 1024, devicePixelRatio: 1 } : {}),
+	} } });
+	const pid = host.pid!;
 	expect(pid).toBeGreaterThan(1);
 
 	// The backend stops (a deploy). Chromium is left running with its tab and profile.
@@ -276,6 +292,7 @@ stack("a backend restart leaves Chromium running and the tab is picked up again;
 	await again.hello();
 	const adopted = await until(async () => { const current = await status(again); return current.running && current.tabs[0]?.loaded ? current : undefined; }, "the restarted backend to adopt Chromium");
 	expect(setup.server.sharedBrowser!.host.pid).toBe(pid);
+	expect(adopted.headed).toBe(headed);
 	expect(adopted.tabs[0]).toMatchObject({ tabId: before.tabId, url: `${site.origin}/invoice`, loaded: true });
 
 	// Chromium itself dies. The host starts it again, reopens the tab at its address under the same number, and the CLI is re-bound.

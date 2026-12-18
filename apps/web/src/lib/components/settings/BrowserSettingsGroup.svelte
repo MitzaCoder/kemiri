@@ -41,6 +41,13 @@
 		</button>
 		{#snippet below()}
 			{#if status && !status.available && status.reason}<p class="note warn">{status.reason}</p>{/if}
+			{#if status?.available && status.headed !== undefined}
+				{#if status.headed}
+					<p class="note">Normal browser on a hidden screen</p>
+				{:else}
+					<p class="note">Headless (no display server found). On Linux, install Xvfb on this computer’s PATH, then turn the shared browser off and back on.</p>
+				{/if}
+			{/if}
 			{#if status?.enabled && status.running && status.chromium}<p class="note">Running: {status.chromium}</p>{/if}
 			<p class="note">{SAME_USER_LIMIT}</p>
 			{#if error}<p role="alert" class="note warn">{error}</p>{/if}

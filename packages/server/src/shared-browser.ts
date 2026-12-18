@@ -14,6 +14,7 @@ import { ServerError } from "./errors.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import { AgentBrowserRunner } from "./shared-browser-agent.ts";
 import { BrowserHost, type AgentIdentity, type SiteDecision, type Tab } from "./shared-browser-host.ts";
+import { hiddenScreen } from "./shared-browser-display.ts";
 import { ChromiumProcess } from "./shared-browser-process.ts";
 import { BrowserSites, siteHost } from "./shared-browser-sites.ts";
 import { createSharedBrowserExtension } from "./shared-browser-tools.ts";
@@ -80,7 +81,7 @@ export class SharedBrowser {
 		const hash = createHash("sha256").update(options.dataDir).digest("hex").slice(0, 8);
 		this.#process = new ChromiumProcess({
 			directory: this.directory, executable: options.findChromium ?? (() => findBrowserExecutable()), log: options.log,
-			scopeName: `kemiri-browser-${hash}.scope`, ...(options.startChromium ? { start: options.startChromium } : {}),
+			scopePrefix: `kemiri-browser-${hash}`, ...(options.startChromium ? { start: options.startChromium } : {}),
 		});
 		this.host = new BrowserHost({
 			...(options.configDir ? { configDir: options.configDir } : {}), directory: this.directory, process: this.#process, sites: this.sites, log: options.log, ...(options.now ? { now: options.now } : {}),
@@ -236,6 +237,7 @@ export class SharedBrowser {
 		const enabled = this.#stored.enabled;
 		return {
 			enabled, available: availability.available, ...(availability.reason ? { reason: availability.reason } : {}),
+			headed: this.host.connected ? this.host.headed : Boolean(hiddenScreen()),
 			running: this.host.connected, ...(this.host.version ? { chromium: this.host.version } : {}),
 			projects: Object.entries(this.#stored.projects).map(([projectId, value]) => ({ projectId, enabled: value.enabled, roles: value.roles })),
 			tabs: enabled ? this.host.list() : [], sites: this.sites.list(),
