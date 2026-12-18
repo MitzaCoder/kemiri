@@ -7,7 +7,7 @@ export type PanelTabLayout = {
 	compact: boolean;
 };
 
-const WORKING_TABS: SidebarTab[] = ['board', 'answers', 'background'];
+const WORKING_TABS: SidebarTab[] = ['board', 'answers', 'background', 'browser'];
 
 /** Candidates in preference order. The row measures them with its actual font and badges. */
 export function panelTabLayouts(tabs: readonly SidebarTab[]): PanelTabLayout[] {

@@ -173,13 +173,15 @@ import type {
 	WorkersListResponse,
 } from "@kemiri/protocol";
 import type { UsagePause } from "@kemiri/protocol";
-import { LEGACY_HARNESS_FEATURES, PROTOCOL_VERSION, TERMINAL_FRAME, decodeTerminalFrame, encodeTerminalAck, encodeTerminalFrame } from "@kemiri/protocol";
+import { LEGACY_HARNESS_FEATURES, PROTOCOL_VERSION, TERMINAL_FRAME, decodeTerminalFrame, encodeTerminalAck, encodeTerminalFrame, decodeBrowserPicture, encodeBrowserAck, isBrowserFrame } from "@kemiri/protocol";
+import type { BrowserProjectSetting, BrowserSite, BrowserSiteRule, BrowserStatus, BrowserTab } from "@kemiri/protocol";
 import { backoffDelay, canRetry, type BackoffOptions } from "./backoff.ts";
 import { ClientError, errorFromResponse, errorMessage } from "./errors.ts";
 import { memoryChangedIsFor, type MemoryTarget } from "./memory.ts";
 import type { ProjectStorage, StorageCleanResult } from "./storage.ts";
 import type { SchedulesSnapshot } from "./schedules.ts";
 import { TerminalSession, type TerminalHostApi, type TerminalOpenOptions } from "./terminal.ts";
+import { BrowserWatch, type BrowserWatchOptions } from "./browser.ts";
 import { threadField, type ThreadsSnapshot } from "./threads.ts";
 import {
 	ConversationWatch,
@@ -398,6 +400,9 @@ export class HarnessClient {
 	readonly #watches = new Set<ConversationWatch>();
 	/** The terminals attached on the current socket, by the ID the server gave them. */
 	readonly #terminalsById = new Map<number, TerminalSession>();
+	/** The shared-browser tabs this client watches, by tab number. */
+	readonly #browserWatches = new Map<number, BrowserWatch>();
+	readonly #browserListeners = new Set<(status: BrowserStatus) => void>();
 
 	#socket: HarnessWebSocket | undefined;
 	#reconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -2005,6 +2010,63 @@ export class HarnessClient {
 		await this.#call<TerminalKillResponse>({ type: "terminal.kill", session });
 	}
 
+	// --- the shared browser (feature `shared-browser`) -------------------------------------------------------------
+
+	/** The shared browser's state: whether it is on, its tabs and its site rules. Needs `shared-browser`. */
+	async getBrowserStatus(): Promise<BrowserStatus> {
+		return (await this.#call<Extract<Response, { type: "browser.status" }>>({ type: "browser.status", subscribe: true })).status;
+	}
+
+	/** Called with the new state whenever it changes. Asks the server to push; call `getBrowserStatus` after a reconnect. */
+	onBrowserChanged(listener: (status: BrowserStatus) => void): () => void {
+		this.#browserListeners.add(listener);
+		return () => this.#browserListeners.delete(listener);
+	}
+
+	async setBrowserEnabled(enabled: boolean): Promise<BrowserStatus> {
+		return (await this.#call<Extract<Response, { type: "browser.settings.set" }>>({ type: "browser.settings.set", enabled })).status;
+	}
+
+	async setBrowserProject(project: BrowserProjectSetting): Promise<BrowserStatus> {
+		return (await this.#call<Extract<Response, { type: "browser.settings.set" }>>({ type: "browser.settings.set", project })).status;
+	}
+
+	async setBrowserSite(host: string, rule: BrowserSiteRule | null): Promise<BrowserSite[]> {
+		return (await this.#call<Extract<Response, { type: "browser.site.set" }>>({ type: "browser.site.set", host, rule })).sites;
+	}
+
+	async stopBrowserTab(tabId: number, resume = false): Promise<BrowserTab> {
+		return (await this.#call<Extract<Response, { type: "browser.stop" }>>({ type: "browser.stop", tabId, ...(resume ? { resume } : {}) })).tab;
+	}
+
+	async closeBrowserTab(tabId: number): Promise<void> {
+		await this.#call<Extract<Response, { type: "browser.close" }>>({ type: "browser.close", tabId });
+	}
+
+	/** Watch one tab. Pictures go to `onPicture`; the handle watches again by itself after a reconnect. Needs `shared-browser`. */
+	watchBrowserTab(tabId: number, options: BrowserWatchOptions): BrowserWatch {
+		const host = {
+			isReady: () => this.#state.status === "ready",
+			subscribe: (listener: (ready: boolean) => void) => {
+				const unsubscribe = this.subscribe((state) => listener(state.status === "ready"));
+				if (this.#state.status === "ready") listener(true);
+				else if (this.#state.status === "idle") this.connect();
+				return unsubscribe;
+			},
+			watch: async (id: number, maxWidth: number | undefined) => {
+				const response = await this.#call<Extract<Response, { type: "browser.watch" }>>({ type: "browser.watch", tabId: id, ...(maxWidth === undefined ? {} : { maxWidth }) });
+				this.#browserWatches.set(id, watch);
+				return { width: response.width, height: response.height };
+			},
+			unwatch: async (id: number) => { await this.#call<Extract<Response, { type: "browser.unwatch" }>>({ type: "browser.unwatch", tabId: id }); },
+			sendAck: (id: number, seq: number) => this.#sendBinary(encodeBrowserAck(id, seq)),
+			release: (entry: BrowserWatch) => { if (this.#browserWatches.get(entry.tabId) === entry) this.#browserWatches.delete(entry.tabId); },
+		};
+		const watch = new BrowserWatch(host, tabId, options);
+		watch.start();
+		return watch;
+	}
+
 	#sendBinary(bytes: Uint8Array): boolean {
 		const socket = this.#socket;
 		if (socket === undefined || this.#state.status !== "ready") return false;
@@ -2415,6 +2477,14 @@ export class HarnessClient {
 				}
 				return;
 			}
+			case "browser.changed": {
+				for (const listener of this.#browserListeners) { try { listener(message.status); } catch { /* Isolate listeners. */ } }
+				return;
+			}
+			case "browser.watch.ended": {
+				this.#browserWatches.get(message.tabId)?.receiveEnded(message);
+				return;
+			}
 			case "terminal.closed": {
 				this.#terminalsById.get(message.terminalId)?.receiveClosed(message);
 				this.#terminalsById.delete(message.terminalId);
@@ -2476,8 +2546,13 @@ export class HarnessClient {
 		}
 	}
 
-	/** Terminal output: a binary frame for one of this socket's terminals. */
+	/** Terminal output or a shared-browser picture: a binary frame for one of this socket's streams. */
 	#receiveFrame(bytes: Uint8Array): void {
+		if (isBrowserFrame(bytes)) {
+			const picture = decodeBrowserPicture(bytes);
+			if (picture !== undefined) this.#browserWatches.get(picture.tabId)?.receive(picture);
+			return;
+		}
 		const frame = decodeTerminalFrame(bytes);
 		if (frame === undefined || frame.kind !== TERMINAL_FRAME.output) return;
 		this.#terminalsById.get(frame.terminalId)?.receiveOutput(frame.payload);

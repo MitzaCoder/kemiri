@@ -3054,6 +3054,194 @@ data class TerminalResyncEvent(
 ) : ProtocolEvent
 
 @Serializable
+data class BrowserSite(
+    val `host`: String,
+    val `rule`: String,
+    val `updatedAt`: String
+)
+
+@Serializable
+data class BrowserTab(
+    val `tabId`: Long,
+    val `projectId`: String,
+    val `taskId`: String? = null,
+    val `label`: String,
+    val `url`: String,
+    val `host`: String,
+    val `title`: String,
+    val `driver`: String,
+    val `steps`: List<BrowserTabStepsItem>,
+    val `ask`: BrowserTabAsk? = null,
+    val `loaded`: Boolean,
+    val `createdAt`: String,
+    val `updatedAt`: String
+)
+
+@Serializable
+data class BrowserTabStepsItem(
+    val `text`: String,
+    val `state`: String,
+    val `at`: String
+)
+
+@Serializable
+data class BrowserTabAsk(
+    val `questionId`: String,
+    val `host`: String,
+    val `options`: List<String>
+)
+
+@Serializable
+data class BrowserStatus(
+    val `enabled`: Boolean,
+    val `available`: Boolean,
+    val `reason`: String? = null,
+    val `running`: Boolean,
+    val `chromium`: String? = null,
+    val `projects`: List<BrowserProjectSetting>,
+    val `tabs`: List<BrowserTab>,
+    val `sites`: List<BrowserSite>,
+    val `capabilities`: BrowserStatusCapabilities,
+    val `limits`: BrowserStatusLimits
+)
+
+@Serializable
+data class BrowserStatusCapabilities(
+    val `input`: Boolean
+)
+
+@Serializable
+data class BrowserStatusLimits(
+    val `pictureWindow`: Long,
+    val `windowBytes`: Long
+)
+
+@Serializable
+data class BrowserProjectSetting(
+    val `projectId`: String,
+    val `enabled`: Boolean,
+    val `roles`: List<String>
+)
+
+@Serializable
+data class BrowserStatusRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.status",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `subscribe`: Boolean? = null
+)
+
+@Serializable
+data class BrowserSettingsSetRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.settings.set",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `enabled`: Boolean? = null,
+    val `project`: BrowserProjectSetting? = null
+)
+
+@Serializable
+data class BrowserWatchRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.watch",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `tabId`: Long,
+    val `mode`: String? = null,
+    val `maxWidth`: Long? = null
+)
+
+@Serializable
+data class BrowserUnwatchRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.unwatch",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `tabId`: Long
+)
+
+@Serializable
+data class BrowserStopRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.stop",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `tabId`: Long,
+    val `resume`: Boolean? = null
+)
+
+@Serializable
+data class BrowserCloseRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.close",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `tabId`: Long
+)
+
+@Serializable
+data class BrowserSiteSetRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.site.set",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `host`: String,
+    val `rule`: String?
+)
+
+@Serializable
+data class BrowserStatusResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.status",
+    val `id`: String,
+    val `status`: BrowserStatus
+)
+
+@Serializable
+data class BrowserSettingsSetResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.settings.set",
+    val `id`: String,
+    val `status`: BrowserStatus
+)
+
+@Serializable
+data class BrowserWatchResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.watch",
+    val `id`: String,
+    val `tabId`: Long,
+    val `width`: Long,
+    val `height`: Long
+)
+
+@Serializable
+data class BrowserUnwatchResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.unwatch",
+    val `id`: String,
+    val `tabId`: Long
+)
+
+@Serializable
+data class BrowserStopResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.stop",
+    val `id`: String,
+    val `tab`: BrowserTab
+)
+
+@Serializable
+data class BrowserCloseResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.close",
+    val `id`: String,
+    val `tabId`: Long
+)
+
+@Serializable
+data class BrowserSiteSetResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.site.set",
+    val `id`: String,
+    val `sites`: List<BrowserSite>
+)
+
+@Serializable
+data class BrowserChangedEvent(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.changed",
+    val `status`: BrowserStatus
+) : ProtocolEvent
+
+@Serializable
+data class BrowserWatchEndedEvent(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.watch.ended",
+    val `tabId`: Long,
+    val `reason`: String
+) : ProtocolEvent
+
+@Serializable
 data class DraftAttachment(
     val `id`: String,
     val `mimeType`: String,
@@ -7420,6 +7608,8 @@ fun decodeProtocolEvent(raw: JsonObject, json: Json): ProtocolEvent = when(raw["
     "artifacts.changed" -> json.decodeFromJsonElement(ArtifactsChangedEvent.serializer(), raw)
     "terminal.closed" -> json.decodeFromJsonElement(TerminalClosedEvent.serializer(), raw)
     "terminal.resync" -> json.decodeFromJsonElement(TerminalResyncEvent.serializer(), raw)
+    "browser.changed" -> json.decodeFromJsonElement(BrowserChangedEvent.serializer(), raw)
+    "browser.watch.ended" -> json.decodeFromJsonElement(BrowserWatchEndedEvent.serializer(), raw)
     "drafts.changed" -> json.decodeFromJsonElement(DraftsChangedEvent.serializer(), raw)
     "threads.state" -> json.decodeFromJsonElement(ThreadsStateEvent.serializer(), raw)
     "threads.message" -> json.decodeFromJsonElement(ThreadsMessageEvent.serializer(), raw)

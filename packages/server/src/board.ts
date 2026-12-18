@@ -3898,7 +3898,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
 	}
 
  /** Keep the native request on the existing question surface while ACP's original turn is waiting. */
- async requestAcpAnswer(input: { key: string; conversationId: number; turnId: string; taskId: string | null; threadId: string; text: string; options: string[]; answersOnly?: boolean }, signal: AbortSignal, preserveOnAbort: () => boolean): Promise<string | null> {
+ async requestAcpAnswer(input: { key: string; conversationId: number; turnId: string; taskId: string | null; threadId: string; text: string; options: string[]; answersOnly?: boolean; onQuestion?: (questionId: string) => void }, signal: AbortSignal, preserveOnAbort: () => boolean): Promise<string | null> {
   signal.throwIfAborted();
   const question = await this.#commit(HARNESS_WRITER, state => {
    state.acpInteractions ??= {};
@@ -3915,6 +3915,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
    return { ...created, mcpApproval: true };
   });
   if (question.status === "open") this.noticeQuestion(question);
+  input.onQuestion?.(question.id);
   try {
    while (!signal.aborted) {
     const row = (await this.state()).questions.find(row => row.id === question.id);

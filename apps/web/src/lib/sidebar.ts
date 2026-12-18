@@ -12,7 +12,7 @@ import type { HarnessFeature } from "@kemiri/protocol";
 /**
  * The tabs with a body in the sidebar. Files and working changes use separate overlays.
  */
-export const SIDEBAR_TABS = ["board", "answers", "background", "pull-requests", "info", "skills", "artifacts", "memory"] as const;
+export const SIDEBAR_TABS = ["board", "answers", "background", "browser", "pull-requests", "info", "skills", "artifacts", "memory"] as const;
 export type SidebarTab = (typeof SIDEBAR_TABS)[number];
 
 export const DEFAULT_SIDEBAR_TAB: SidebarTab = "board";
@@ -50,12 +50,13 @@ export function isSidebarTab(value: unknown): value is SidebarTab {
  */
 export function visibleSidebarTabs(
 	supports: (feature: HarnessFeature | string) => boolean,
-	options: { background?: boolean; answers?: boolean; pullRequests?: boolean } = {},
+	options: { background?: boolean; answers?: boolean; pullRequests?: boolean; browser?: boolean } = {},
 ): SidebarTab[] {
 	const tabs: SidebarTab[] = [];
 	if (supports("board")) tabs.push("board");
 	if (options.answers === true && supports("answers")) tabs.push("answers");
 	if (options.background === true && supports("threads")) tabs.push("background");
+	if (options.browser === true && supports("shared-browser")) tabs.push("browser");
 	if (options.pullRequests && supports("pull-requests")) tabs.push("pull-requests");
 	if (supports("context")) tabs.push("info");
 	if (supports("project-skills")) tabs.push("skills");
@@ -73,6 +74,7 @@ const SIDEBAR_TAB_LABELS: Record<SidebarTab, string> = {
 	board: "Board",
 	answers: "Answers",
 	background: "Jobs",
+	browser: "Browser",
 	"pull-requests": "Pull requests",
 	info: "Info",
 	skills: "Skills",

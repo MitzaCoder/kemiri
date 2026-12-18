@@ -8,6 +8,7 @@
 	import ClipboardListIcon from '@lucide/svelte/icons/clipboard-list';
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import GitPullRequestIcon from '@lucide/svelte/icons/git-pull-request';
+	import GlobeIcon from '@lucide/svelte/icons/globe';
 	import InfoIcon from '@lucide/svelte/icons/info';
 	import LayersIcon from '@lucide/svelte/icons/layers';
 	import PaperclipIcon from '@lucide/svelte/icons/paperclip';
@@ -29,7 +30,7 @@
 	} = $props();
 
 	const icons: Record<SidebarTab, Component> = {
-		board: ClipboardListIcon, answers: BookmarkIcon, background: LayersIcon, 'pull-requests': GitPullRequestIcon,
+		board: ClipboardListIcon, answers: BookmarkIcon, background: LayersIcon, browser: GlobeIcon, 'pull-requests': GitPullRequestIcon,
 		info: InfoIcon, skills: SparklesIcon, artifacts: PaperclipIcon, memory: BookOpenIcon
 	};
 	let navigation: HTMLDivElement;

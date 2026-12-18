@@ -1,0 +1,136 @@
+/**
+ * One client watching one tab. It owns its own DevTools session on the tab, so its picture size, quality and rate do not
+ * affect anyone else, and it paces itself with a `FramePacer`: a window of unacknowledged pictures, the newest picture
+ * replacing one that is waiting, quality and frame rate adapted to what the acks show.
+ */
+import { encodeBrowserPicture } from "@kemiri/protocol";
+import type { CdpConnection, CdpEvent } from "./shared-browser-cdp.ts";
+import { FramePacer, type PacerStats, type StreamTier } from "./shared-browser-pacer.ts";
+
+type Waiting = { jpeg: Uint8Array; width: number; height: number; capturedAt: number; chromiumAck?: number };
+
+export class TabViewer {
+	readonly pacer: FramePacer;
+	#seq = 0;
+	#sessionId: string | undefined;
+	#waiting: Waiting | undefined;
+	#timer: ReturnType<typeof setTimeout> | undefined;
+	#evaluate: ReturnType<typeof setInterval> | undefined;
+	#closed = false;
+	#off: (() => void) | undefined;
+	#maxWidth: number;
+	#size = { width: 0, height: 0 };
+
+	constructor(readonly options: {
+		tabId: number;
+		cdp: CdpConnection;
+		targetId: string;
+		maxWidth: number;
+		/** Send one binary frame; false when the socket is gone. */
+		send: (frame: Uint8Array) => boolean;
+		pacer?: FramePacer;
+		onEnded?: () => void;
+		/** Every picture the viewer is offered, newest last, for the host to keep as the tab's last picture. */
+		onPicture?: (picture: { jpeg: Uint8Array; width: number; height: number; capturedAt: number }) => void;
+	}) {
+		this.pacer = options.pacer ?? new FramePacer();
+		this.#maxWidth = options.maxWidth;
+	}
+
+	get size(): { width: number; height: number } { return this.#size; }
+
+	async start(initial?: Waiting): Promise<void> {
+		const { cdp, targetId } = this.options;
+		const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
+		this.#sessionId = sessionId;
+		this.#off = cdp.on(event => this.#event(event));
+		await cdp.send("Page.enable", {}, sessionId);
+		// A tab that is not in front draws nothing; the host already keeps agent tabs live, and this session joins that.
+		await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId).catch(() => undefined);
+		if (initial) this.#offer(initial);
+		await this.#startScreencast();
+		this.#evaluate = setInterval(() => this.#judge(), 500);
+	}
+
+	async #startScreencast(): Promise<void> {
+		if (this.#closed || !this.#sessionId) return;
+		const tier = this.pacer.tier;
+		const maxWidth = Math.min(this.#maxWidth, tier.maxWidth);
+		await this.options.cdp.send("Page.startScreencast", { format: "jpeg", quality: tier.quality, maxWidth, maxHeight: 4000, everyNthFrame: 1 }, this.#sessionId).catch(() => undefined);
+	}
+
+	async #retune(_tier: StreamTier): Promise<void> {
+		if (this.#closed || !this.#sessionId) return;
+		await this.options.cdp.send("Page.stopScreencast", {}, this.#sessionId).catch(() => undefined);
+		await this.#startScreencast();
+	}
+
+	#judge(): void {
+		const tier = this.pacer.evaluate();
+		if (tier) void this.#retune(tier);
+	}
+
+	#event(event: CdpEvent): void {
+		if (this.#closed || event.sessionId !== this.#sessionId || event.method !== "Page.screencastFrame") return;
+		const { data, metadata, sessionId: ackId } = event.params as { data: string; metadata: { deviceWidth?: number; deviceHeight?: number }; sessionId: number };
+		this.#offer({
+			jpeg: Uint8Array.from(Buffer.from(data, "base64")),
+			width: Math.round(metadata?.deviceWidth ?? 0), height: Math.round(metadata?.deviceHeight ?? 0),
+			capturedAt: Date.now(), chromiumAck: ackId,
+		});
+	}
+
+	/** A picture is ready. Send it now when the window and the rate cap allow, otherwise keep only the newest. */
+	#offer(picture: Waiting): void {
+		this.options.onPicture?.(picture);
+		// A picture arrives while the window is full: the viewer, not the page, is the limit.
+		if (!this.pacer.canSend()) this.pacer.held();
+		if (this.#waiting) this.#ackChromium(this.#waiting); // Replaced: Chromium is acknowledged so it keeps coalescing.
+		this.#waiting = picture;
+		this.#flush();
+	}
+
+	#ackChromium(picture: Waiting): void {
+		if (picture.chromiumAck === undefined || !this.#sessionId) return;
+		void this.options.cdp.send("Page.screencastFrameAck", { sessionId: picture.chromiumAck }, this.#sessionId).catch(() => undefined);
+		delete picture.chromiumAck;
+	}
+
+	#flush(): void {
+		const picture = this.#waiting;
+		if (!picture || this.#closed) return;
+		if (!this.pacer.canSend()) return; // an ack will call flush again
+		const wait = this.pacer.waitMs();
+		if (wait > 0) {
+			if (this.#timer === undefined) { this.#timer = setTimeout(() => { this.#timer = undefined; this.#flush(); }, wait); }
+			return;
+		}
+		this.#waiting = undefined;
+		const seq = ++this.#seq;
+		const frame = encodeBrowserPicture({ tabId: this.options.tabId, seq, capturedAt: picture.capturedAt, width: picture.width, height: picture.height, jpeg: picture.jpeg });
+		if (picture.width > 0) this.#size = { width: picture.width, height: picture.height };
+		if (!this.options.send(frame)) { this.close(); this.options.onEnded?.(); return; }
+		this.pacer.sent(seq, frame.length);
+		this.#ackChromium(picture);
+	}
+
+	/** The client drew picture `seq`. */
+	ack(seq: number): void {
+		if (this.pacer.acked(seq) !== undefined) this.#flush();
+	}
+
+	stats(): PacerStats { return this.pacer.stats(); }
+
+	close(): void {
+		if (this.#closed) return;
+		this.#closed = true;
+		clearTimeout(this.#timer);
+		clearInterval(this.#evaluate);
+		this.#off?.();
+		const sessionId = this.#sessionId;
+		if (sessionId && !this.options.cdp.closed) {
+			void this.options.cdp.send("Page.stopScreencast", {}, sessionId).catch(() => undefined);
+			void this.options.cdp.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
+		}
+	}
+}

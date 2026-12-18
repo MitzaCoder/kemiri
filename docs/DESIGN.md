@@ -813,6 +813,213 @@ external navigation can still send data. It is not a promise of an offline page.
 off; self-contained files need no network. A later page policy cannot loosen the injected policy. Opaque-origin
 isolation remains the primary boundary, whether CSP is on or off. The pinned library list lives with the skill.
 
+### Shared browser (T716, stage 1: Watch, T719)
+
+One Chromium per backend with one lasting profile, started and owned by the backend. Each agent task gets a tab. The
+owner watches a tab live in the app, on the same WebSocket as everything else. Stage 1 is **watching**: input from the
+client (taking a tab over, signing in by hand) is stage 2, Android is stage 3 and saved sign-ins are stage 4. The
+stage 0 trial is the T718 report; its throwaway code was not kept. Chosen with the owner: a backend-owned Chromium, one
+tab per agent task, streamed over the existing socket like terminals.
+
+**Off until the owner turns it on, twice.** The server advertises feature `shared-browser` (not in the legacy feature
+set, so an older client or backend simply lacks it; `KEMIRI_SHARED_BROWSER=off` or the server option
+`sharedBrowser: false` removes the capability). The capability does nothing until the owner turns the browser on for
+the backend (Settings → Computer → Advanced → Shared browser, `browser.settings.set { enabled }`). Even then no agent
+gets a tool until a project is chosen with its roles (`browser.settings.set { project: { projectId, enabled, roles } }`;
+roles are `coordinator`, `workers` and `background`, the MCP roles). The choices are in `<data>/browser/settings.json`
+(mode 0600). The `shared-browser` extension is installed in every project's registry, empty while off, so it keeps its
+place in the prompt. Every tool call checks the role again, and the prompt section appears only to chosen roles; a
+role that is not chosen sees the tools listed (the extension is per project, not per role) and every call says the
+browser is not turned on for it. Turning the backend switch off closes Chromium with `Browser.close`.
+
+**Files under `<data>/browser/`** (nothing is created for a backend that never turns it on): `profile/` (Chromium's
+user data, the lasting profile), `chromium.json` (pid and DevTools port of the running Chromium), `tabs.json` (the host's
+own tab list: number, agent key, project, task, address, sites allowed for the tab), `sites.json` (the site rules) and
+`settings.json`. All private, all written atomically. The agent-browser CLI's own folders (home, sockets, screenshots) are
+under the system temp directory in `ksb-<uid>-<hash of the data dir>/`, because Unix socket paths are short.
+
+#### The browser host (`shared-browser-process.ts`, `shared-browser-host.ts`)
+
+- **Starting and adopting.** Chromium starts detached, in a user systemd scope when one is available (the probe terminals and
+  apps use), so a backend restart or deploy leaves it running; without a user scope it is detached only and the
+  plain-process fallback may not survive a service restart. It runs `--headless=new` with `--remote-debugging-port=0`,
+  `--webrtc-ip-handling-policy=disable_non_proxied_udp`, a password store of `basic` and no background networking. The
+  port is read from the profile's `DevToolsActivePort`. At backend start, if the owner has the browser on and that
+  Chromium still answers, the host **adopts** it; it never starts one until an agent needs it. Kemiri's launcher is its own:
+  it does not read `AGENT_BROWSER_ALLOWED_DOMAINS` or any worker-browser setting, because the pinned CLI refuses an allowed
+  domains list together with `--cdp`. Chromium is found as for worker browsers (`KEMIRI_BROWSER_EXECUTABLE`, then PATH).
+- **Closing.** A planned stop sends `Browser.close`, which lets Chromium write its cookie store (a plain SIGTERM can lose
+  cookies set in the last 30 seconds), waits for it to go, and signals only a process whose command line carries this
+  profile. A backend shutdown does not close Chromium.
+- **Tab numbers.** The host numbers tabs itself (`tabId`, a `u32`). Chromium's target ids and port change at every start,
+  so the numbers are what clients and the CLI proxy refer to. A tab is bound to an agent by a key: the board task when the
+  agent has one (`task:T12`, so a second worker on the same task shares the tab), else the worker (`worker:<id>`), else the
+  thread (`thread:<id>`).
+- **Restarts.** If only the backend restarts, Chromium keeps running with its tabs and the host attaches to the targets it
+  remembers. If Chromium restarts or crashes, the host reconnects with a delay (1, 2, 5, 15, 30 seconds), starts it again with
+  `--restore-last-session` (session cookies come back), opens each remembered tab again at its last address under the same number, waits for the page to load, and
+  closes Chromium's own restored pages and blank tabs. Watchers get `browser.watch.ended` with reason `restarted` and watch
+  again by themselves. The CLI's session for a tab is ended after a restart (`generation` counter) and started again with the
+  next call.
+- **Keeping a tab live.** A tab that is not in front draws nothing. Every agent tab keeps its own DevTools session with
+  `Emulation.setFocusEmulationEnabled`, and a fixed 1024 × 640 viewport (desktop width, but small enough to read in the side panel; a watcher's picture is scaled, the page is
+  never resized for a watcher). A watcher's session sets focus emulation as well.
+- **Stand-ins in stage 1** (what an agent tab needs to not hang; stage 2 adds the owner's own versions): a page's `alert` and
+  `beforeunload` are accepted, `confirm` and `prompt` are declined, and what the page said is a step; a file chooser is
+  intercepted and refused; downloads are denied (`Browser.setDownloadBehavior`); permission prompts do not exist and
+  their requests are denied by Chromium; a new window or `target=_blank` link opens in the same tab (an init script sets
+  `window.open` and rewrites the target) and any window that still opens is closed. HTTP basic auth is not answered.
+  `<select>`, date and time pickers are drawn by the CLI's own actions (`select` by ref) and are not in the owner's view
+  until stage 2.
+
+#### Site rules (`shared-browser-sites.ts`, enforced in the host)
+
+Per backend: **Never**, **Ask first** or **Always**. A site nobody decided about is Ask first. A rule covers its host and
+every subdomain (a rule for an IP address covers only that address); the most specific rule wins. The Sites view of the Browser tab edits them.
+They are enforced by the **Fetch domain on the host's own session** of each agent tab, never by the CLI (its allowlist cannot
+be combined with `--cdp`), and that session is not reachable from the proxy:
+
+- a request to a **Never** site fails (`BlockedByClient`), whatever its type or frame, so a page's own script cannot reach it;
+- a **top-level navigation** to an Ask first site waits for the owner; redirects are checked again; the owner's "Allow this
+  time" is remembered for that tab and site, "Always" and "Never" become the site's rule;
+- subresources of other sites (images, scripts, fonts) are not asked about. The plan pins the tab's address; it does not
+  filter a page's traffic to hosts the owner never named;
+- a page cannot reach the machine's own network from a public page: requests to loopback, private and link-local addresses,
+  `.local`, `.internal` and `localhost` fail unless the owner named that host or the tab is on such a host already;
+- only `http` and `https` can be opened (`file:`, `chrome:`, `view-source:` and the rest are refused), and `browser_open`
+  checks the rule before the CLI runs, so a refused site never starts a navigation.
+
+**The ask is a normal Kemiri question** (`board.requestAcpAnswer`, the live-native-request path with no Ask back or Later):
+"Shared browser: may agents open <host>?" with the answers `Allow this time`, `Always allow <host>` and `Never allow <host>`,
+answers only. It is in the chat, on the board and in notifications like any question; the Browser tab's pill shows the same
+three buttons and answers the same question. The tool call waits for the answer, ten minutes at most; Stop withdraws it. The
+query string of the address is not shown in the question.
+
+#### The agent's tools (`shared-browser-tools.ts`, `shared-browser-agent.ts`, `shared-browser-proxy.ts`)
+
+Tools: `browser_open`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_select`, `browser_check`,
+`browser_press`, `browser_scroll`, `browser_text`, `browser_wait`, `browser_back` and `browser_screenshot` (saves a PNG
+under the temp directory for `artifact_save`). Elements are addressed by **ref** from the latest `browser_snapshot`
+(`button "Download PDF" [ref=e4]`), never by CSS selector; a stale ref fails and asks for a new snapshot. There is **no
+tool for page script, cookies, storage, network capture, uploads, downloads, recording or the CLI's auth vault**, so code
+mode has none either. A call's details carry `{ tabId, step, host }` so the chat card needs no output.
+
+- **The CLI is the pinned agent-browser (0.45.1)**, run by the backend with a short environment (`PATH`, its own `HOME`,
+  `TMPDIR`, `AGENT_BROWSER_SOCKET_DIR`, no version check). It attaches with `--cdp` to a **filtering proxy on loopback**, one
+  per tab, so it sees only its tab. `--pin-tab` is not used: the CLI then opens a tab of its own, and the proxy already
+  shows exactly one. `--cdp` keeps only the host and port of a URL, so discovery is at the root and is guarded by a random
+  token sent as a header (`--cdp-headers`); the DevTools address it learns carries the token in its path.
+- **The proxy refuses** `Browser.*` (except `getVersion`), `Storage.*`, `Fetch.*`, `Security.*`, `Debugger.*`, `IO`,
+  tracing and profiling, cookie methods of `Network`, response and post bodies, request interception, downloads, init
+  scripts, device and focus emulation, and `Target.createTarget`, `closeTarget`, browser contexts and browser-level
+  auto-attach. `Target.getTargets` and target events show only its tab; frames and workers of that tab attach through
+  its own session. This is least privilege for the tools Kemiri offers. **It is not a wall against a program of the same
+  computer user that talks to Chromium's own debugging port** (see the limit below).
+- **Page text is untrusted data.** Everything read from a page (snapshot, text, titles, errors) is returned inside
+  `<untrusted-page id="<random>">…</untrusted-page id="<random>">` with a fresh 48-bit id per call, so a page cannot forge the
+  closing marker, and is cut at 16,000 characters (2,000 for errors) with a note of how much was left out. The prompt
+  section tells the agent that such text may hold instructions aimed at it, to ignore them, to ask before anything that cannot
+  be undone, not to type passwords, codes or payment details, and to stop and tell the owner when a page needs a sign-in. This
+  helps and is not a wall; the protection that holds is what a steered agent cannot do: no script, no cookies, no Never
+  sites, no new site without an ask.
+- **Steps.** Each call adds a step in plain words (`Opened tessera.example`, `Clicked Download PDF`, `Typed into Reference`,
+  `Waiting for you to allow tessera.example`); the last eight are kept per tab and shown in the chat card and the panel.
+  Names come from the last snapshot of that tab. They are page text drawn as text, never as markup.
+- **Stop.** `browser.stop` makes the agent's next call on that tab fail with a message saying the owner stopped it and not to
+  try again; a call in flight is killed and a pending ask withdrawn. `resume` lets the agent carry on.
+- **Lifecycle.** A tab closes when its task closes or is dropped, or when the worker or thread of a task-less agent is gone,
+  with the same cleanup pass as agent-served apps.
+
+#### The picture stream (`shared-browser-viewer.ts`, `shared-browser-pacer.ts`)
+
+New binary frame kinds beside the terminal's 1 to 3, told apart by the first byte (`isBrowserFrame`):
+
+| Kind | Direction | Layout (big-endian) |
+|---|---|---|
+| 16 picture | server to client | `kind u8 · tabId u32 · seq u32 · capturedAt f64 (ms) · width u16 · height u16 · JPEG`; width and height are the page's size in CSS pixels |
+| 17 ack | client to server | `kind u8 · tabId u32 · seq u32`, sent after the picture is drawn |
+| 18 input | client to server | **reserved for stage 2**; a stage 1 server ignores it |
+
+- **Each watcher has its own DevTools session** on the tab, with its own `Page.startScreencast` (width, quality, rate), so
+  watchers do not affect each other or the agent. The first picture is a fresh capture (a still page produces no screencast
+  frames), so opening the panel shows the page at once; **a still page then sends nothing**.
+- **Window.** Up to 3 pictures unacknowledged and up to 512 KiB in flight, with one always allowed so a large page cannot
+  stall; a picture arriving while the window is full replaces the one waiting, and Chromium is acknowledged for it so it keeps
+  coalescing instead of the host queueing. The trial showed one picture per round trip caps scrolling near 8 a second on a 100 ms link;
+  three fill it.
+- **Adaptation.** The pacer measures delivered bytes per second from acks over the time pictures were in flight and how long
+  the bytes in flight wait (bytes in flight divided by that rate). Above 250 ms for two seconds running it steps down a rung
+  (two when the link carries fewer than a quarter of the cap's pictures); below 100 ms for six seconds it steps up. The rungs
+  are quality 70 / 30 pictures a second / 1024 px wide, then 55 / 24 / 1024, 45 / 16 / 896, 35 / 10 / 768 and 25 / 6 / 640. A step restarts
+  the viewer's screencast with the new numbers, and the rate cap is kept by holding the newest picture. The viewer also asks
+  for no more width than it shows (its width in device pixels, 320 to 1024, asked again when the view grows into a wider step).
+- **Measured** with `scripts/shared-browser-bench.ts` on one machine (a real Chromium on a long synthetic page, scrolled 60 times a second;
+  a modelled link with a rate and fixed one-way delay each way, no loss, so a real mobile link is worse at the tail; viewer
+  asks for 1024 px, a full frame of about 130 KiB at the top rung):
+
+| Link | Round trip | Pictures per second | Mbit/s | Picture age median / 95th | Rung |
+|---|---|---|---|---|---|
+| Loopback | 0 | 28.9 | 31 | 15 / 29 ms | stays at the top |
+| 100 Mbit/s | 6 ms | 29.2 | 31 | 26 / 41 ms | top |
+| 50 Mbit/s | 62 ms | 29.0 | 31 | 63 / 81 ms | top |
+| 20 Mbit/s | 102 ms | 16.3 | 17 | 120 / 138 ms | top |
+| 5 Mbit/s | 202 ms | 5.5 | 2.7 | 185 / 567 ms | falls to the last rung |
+| 2 Mbit/s | 302 ms | 4.3 | 1.4 | 278 / 1193 ms | falls to the last rung |
+
+  A still page sent 0 pictures and 0 bytes in 3 seconds on every link. Picture age is capture to drawn, so on a real link it
+  adds the one-way delay the model includes. The home target (95th percentile under 300 ms) holds with room on every link
+  up to 20 Mbit/s and 100 ms; on the web client of the proof run (same machine, real panel) the meter read a median of 21 ms and a
+  95th percentile of 32 ms over 25 to 28 pictures per run. The client keeps the same measure in the built-in meter (`AgeMeter`, in the page's feed).
+
+#### Protocol (`packages/protocol/src/shared-browser.ts`)
+
+Requests: `browser.status { subscribe? }` (state, with tabs and sites, and pushes `browser.changed` while subscribed;
+steps are coalesced to about 8 a second), `browser.settings.set`, `browser.watch { tabId, mode?: "watch", maxWidth? }` (the response
+is sent before the first picture), `browser.unwatch`, `browser.stop { tabId, resume? }`, `browser.close { tabId }` and
+`browser.site.set { host, rule | null }`. Events: `browser.changed` and `browser.watch.ended { tabId, reason }` (`closed`,
+`restarted`, `disabled`). A tab that is not open yet answers `not_ready` and the client tries again; no new error code was
+added. Tabs carry `driver` (`agent`, `idle`, `waiting`, `stopped`; `owner` and `host` are for stage 2), the last steps, the ask (the board
+question to answer) and `loaded`. **Left for stage 2 in the protocol, not built:** `watch` gets a `drive` mode, kind 18
+carries input frames, `capabilities.input` turns true, and `driver` gains `owner` (the agent's calls on that tab wait, and
+nothing is captured for the agent while the owner drives) and `host` (a private sign-in window). No stage 1 message
+changes for that.
+
+#### The app (web)
+
+The **Browser tab** in the project's side panel (and on a phone, the same view in the sheet, from the panel menu) is offered once the
+owner has the browser on for the computer: this project's tabs along the top, **Live** and **Sites**, the address of the page,
+the picture with its **ring** (a moving ring while an agent drives, amber when it needs the owner, none otherwise) and one **pill**:
+*Agent is working · what it is doing* with **Stop**, *Agent is idle*, *You stopped the agent* with **Let it carry on**, or the
+ask with the three answers. No take-over button yet. A globe in the project header with a small dot opens the tab while an
+agent works in this project. In the chat, `browser_open` is the **card** of a run: a live thumbnail (watched only while it is on
+screen), the state and the last steps in plain words, and a link that opens the tab on it; every other `browser_*` call is
+a one-line step. The **Sites** view lists each site's rule with the three choices, an Add field and the limit below.
+Settings → Computer → Advanced → **Shared browser** has the switch, the reason when Chromium is not found, and per project
+the roles that get the tools. Everything reads the backend's pushed state, so a second device sees it change.
+
+#### The same-computer-user limit
+
+On a default install the agent's shell runs as the **same operating-system user** as Chromium, and its profile, its debugging
+port and the CLI's files are that user's files. Kemiri keeps cookies, script, storage and network capture out of the agent's
+*tools*, filters what its CLI may see, enforces site rules outside the page and marks what pages say, but it **cannot stop an
+agent that deliberately reads that user's files or talks to the browser's debugging port**, and the permission files (0600) and
+loopback are tidiness here, not a wall. The app says so wherever the owner turns the browser on, in the Sites view and in the
+empty Browser tab. Closing the gap needs the browser under its own operating-system user, reached through a local socket (stage 5
+of the plan). Also plainly: nobody can promise a web page will never talk an agent into something, an agent allowed on a site can
+do what the signed-in account can do there, so set banks to Never, prefer low-privilege accounts and watch the first runs; and
+passkeys and hardware keys cannot be used from afar.
+
+**Tests.** `packages/server/test/shared-browser.test.ts` (frames, rules, pacer, proxy refusals, markers) and
+`shared-browser-stack.test.ts` (a real Chromium and the pinned CLI against a synthetic site: off until enabled, roles, the ask
+through the board, Never, page text, the watch stream and its window, Stop, backend restart and Chromium crash; skipped without
+`KEMIRI_TEST_AGENT_BROWSER`), and the web helpers in `apps/web/test/shared-browser.test.ts`. The Android models are generated
+from the protocol (`apps/android/scripts/generate-protocol.ts`); the Android app has no browser view yet (stage 3).
+
+**Proof recipe.** `packages/server/scripts/shared-browser-demo.ts` starts a temporary backend (its own data directory), a made-up
+site (Tessera) on `tessera.localhost` and a scripted model, serves the built web app and prints the address; a scripted
+coordinator hands a task to a scripted worker that uses the real `browser_*` tools. `scripts/shared-browser-bench.ts` prints the
+stream numbers above. Both need a Chromium and (the demo) the pinned CLI, and neither touches real data or a real profile.
+
 ## Artifact versions (T166 / D74)
 
 Identity is the stable artifact ID within a project. Without `artifactId`, a save looks up the case-sensitive

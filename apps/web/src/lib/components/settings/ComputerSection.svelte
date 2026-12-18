@@ -3,6 +3,7 @@
 	import UsageDrainRow from "./UsageDrainRow.svelte";
 	import CommandSettingsGroup from "./CommandSettingsGroup.svelte";
 	import AppSettingsGroup from './AppSettingsGroup.svelte';
+	import BrowserSettingsGroup from './BrowserSettingsGroup.svelte';
 	import YourNameGroup from "./YourNameGroup.svelte";
 	import CoordinatorCompactionGroup from "./CoordinatorCompactionGroup.svelte";
 	import DevicesSection from './DevicesSection.svelte';
@@ -73,6 +74,7 @@
 	<DevicesSection {backend} />
 {:else if section === 'advanced'}
 	{#if backend.features?.includes('apps')}<AppSettingsGroup {backend} />{/if}
+	{#if backend.features?.includes('shared-browser')}<BrowserSettingsGroup {backend} />{/if}
 	{#if backend.features?.includes('coordinator-compaction-settings')}
 		{#key backend.id}<CoordinatorCompactionGroup {backend} />{/key}
 	{/if}

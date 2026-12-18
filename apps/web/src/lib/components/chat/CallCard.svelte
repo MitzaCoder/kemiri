@@ -1,5 +1,7 @@
 <script lang="ts">
 	import AppCallCard from '#lib/components/apps/AppCallCard.svelte';
+	import BrowserCallCard from '#lib/components/browser/BrowserCallCard.svelte';
+	import { isBrowserTool } from '#lib/shared-browser.js';
 	import type { MemoryScope, WorkerSummary } from '@kemiri/protocol';
 	import { BOARD_TOOL_NAME, boardCallView } from '#lib/board.js';
 	import { hasThreadCard, threadIdOfCall, type ThreadCards } from '#lib/threads.js';
@@ -83,6 +85,8 @@
 	<MemoryCallCard {part} {onopentopic} />
 {:else if boardView !== undefined}
 	<BoardCallCard {part} view={boardView} {onopenboard} />
+{:else if isBrowserTool(part.name)}
+	<BrowserCallCard {part} {cwd} />
 {:else if (part.name === 'app_publish' || part.name === 'app_start')}
 	<AppCallCard {part} {cwd} />
 {:else if part.name === ARTIFACT_SAVE_TOOL}

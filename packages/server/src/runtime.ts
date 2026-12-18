@@ -20,6 +20,7 @@ import type { UserSettingsStore } from "./user-settings.ts";
 import { ProjectSkillStore } from "./skills.ts";
 import type { SkillRole, ProjectSkill, SkillsProjectTextResponse } from "@kemiri/protocol";
 import { configureMcpRole, mcpRoleExtension, type McpService } from "./mcp.ts";
+import type { SharedBrowser } from "./shared-browser.ts";
 import { DEFAULT_REPORT_AUDIT } from "@kemiri/protocol";
 import { ChatFileStore } from "./chat-files.ts";
 import { createTranscriptImagesExtension, WireImageExternalizer } from "./transcript-images.ts";
@@ -208,6 +209,7 @@ type RuntimeEntry = {
 	/** Stops the worker-list watch of an open runtime. */
 	stopWorkersWatch?: () => Promise<void>;
  stopMcp?: () => void;
+ stopSharedBrowser?: () => void;
 	stopBoardWatch?: () => Promise<void>;
 	stopTaskChanges?: () => Promise<void>;
 	/** Stops the background threads' watches of an open runtime. */
@@ -223,6 +225,7 @@ type RuntimeEntry = {
 export type ProjectManagerOptions = {
 	officialAgents?: OfficialAgentSessions;
 	browsers?: WorkerBrowserService;
+	sharedBrowser?: SharedBrowser;
 	userSettings?: UserSettingsStore;
 	apps?: AgentApps | undefined;
  mcp?: McpService;
@@ -371,6 +374,7 @@ export class ProjectManager {
 	readonly #userSettings: UserSettingsStore | undefined;
 	readonly store: ProjectStore;
  readonly mcp: McpService | undefined;
+	readonly sharedBrowser: SharedBrowser | undefined;
  readonly skills: ProjectSkillStore;
  readonly #homeDir: string | undefined;
 
@@ -459,6 +463,7 @@ export class ProjectManager {
 		this.store = options.store;
 		this.files = new ChatFileStore(options.store.dataDir);
  this.mcp = options.mcp;
+		this.sharedBrowser = options.sharedBrowser;
  this.skills = options.skills ?? new ProjectSkillStore(options.store.dataDir);
  this.#homeDir = options.homeDir;
 		this.models = options.models;
@@ -1533,6 +1538,7 @@ export class ProjectManager {
 			entry.stopStartupRecovery?.();
 			await entry.stopWorkFinished?.().catch(() => undefined);
 			entry.stopMcp?.();
+			entry.stopSharedBrowser?.();
 			await entry.stopWorkersWatch?.().catch(() => undefined);
 			await entry.stopBoardWatch?.().catch(() => undefined);
 			await entry.stopThreads?.().catch(() => undefined);
@@ -1947,7 +1953,17 @@ export class ProjectManager {
 				return taskId === undefined ? publisherActive : openTasks.has(taskId);
 			};
 		};
-		const reconcileApps = () => this.apps?.reconcile(project.id, activeApps).catch(error => this.#log(`project ${project.id}: app cleanup: ${errorMessage(error)}`));
+		// A browser tab belongs to a task or an agent; it closes with them, the way an app link does.
+		const reconcileBrowser = async () => {
+			const browser = this.sharedBrowser;
+			if (!browser?.hasTabs(project.id)) return;
+			const isActive = await activeApps(false);
+			await browser.reconcile(project.id, agent => isActive({ ...(agent.taskId === undefined ? {} : { taskId: agent.taskId }), publishedBy: { id: agent.threadId, kind: agent.kind, threadId: agent.threadId, conversationId: agent.conversationId } }));
+		};
+		const reconcileApps = () => {
+			void reconcileBrowser().catch(error => this.#log(`project ${project.id}: browser cleanup: ${errorMessage(error)}`));
+			return this.apps?.reconcile(project.id, activeApps).catch(error => this.#log(`project ${project.id}: app cleanup: ${errorMessage(error)}`));
+		};
 		if (this.apps && this.#userSettings) registry.install(createAppExtension({
 			projectId: project.id, apps: this.apps, active: activeApps,
 			isCoordinator: id => coordinators.placeOf(id)?.kind === "coordinator",
@@ -2053,6 +2069,25 @@ export class ProjectManager {
      const question = (await board.state()).questions.find(question => question.id === id);
      return question?.status === "open" ? undefined : question?.answer ?? "Deny";
     } },
+   });
+  }
+  if (this.sharedBrowser) {
+   const browser = this.sharedBrowser;
+   entry.stopSharedBrowser = browser.bind({ projectId: project.id, registry, role,
+    agent: async conversationId => {
+     const place = coordinators.placeOf(conversationId);
+     if (place) return { key: `thread:${place.threadId}`, projectId: project.id, label: place.kind === "coordinator" ? project.name : `Thread ${place.threadId}`, conversationId, threadId: place.threadId, kind: place.kind === "coordinator" ? "coordinator" as const : "thread" as const };
+     const worker = await workers.workerOf(conversationId).catch(() => undefined);
+     if (!worker || worker.record.status === "done") return undefined;
+     const taskId = worker.record.taskId ?? undefined;
+     const task = taskId === undefined ? undefined : (await board.state()).tasks.find(row => row.id === taskId);
+     return { key: taskId === undefined ? `worker:${worker.record.id}` : `task:${taskId}`, projectId: project.id, ...(taskId === undefined ? {} : { taskId }),
+      label: task?.title ?? worker.record.title ?? worker.record.id, conversationId, threadId: worker.threadId, kind: "worker" as const };
+    },
+    board: {
+     ask: (input, signal) => board.requestAcpAnswer({ ...input, answersOnly: true }, signal, () => false),
+     finish: (conversationId, turnId) => board.finishAcpQuestions(conversationId, turnId),
+    },
    });
   }
   registry.install(
@@ -2391,6 +2426,7 @@ export class ProjectManager {
 			const current = this.#runtimes.get(project.id);
 			if (current?.runtime !== runtime) return;
 			current.stopMcp?.();
+			current.stopSharedBrowser?.();
 			current.runtime = undefined;
 			current.state = end.kind === "failed" ? "failed" : "closed";
 			current.failure = end.kind === "failed" ? errorMessage(end.error) : undefined;

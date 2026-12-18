@@ -74,6 +74,9 @@ import {
 	decodeTerminalFrame,
 	encodeTerminalFrame,
 	terminalAckBytes,
+	decodeBrowserAck,
+	isBrowserFrame,
+	BROWSER_FRAME,
 } from "@kemiri/protocol";
 import { Value } from "typebox/value";
 import type { ArtifactsChangedEvent, DraftsChangedEvent } from "@kemiri/protocol";
@@ -106,6 +109,7 @@ import { ProviderOutageDoc, type ProviderOutage } from "./provider-outage.ts";
 import { WatchWindow, resolveWindowBounds } from "./window.ts";
 import { FEEDBACK_QUESTION_CHECK_PREFIX, OWNER_CHAT_ENTRY, wireEntry } from "./wire.ts";
 import type { TerminalAttachment, TerminalHost } from "./terminals.ts";
+import type { SharedBrowser } from "./shared-browser.ts";
 
 import type { ReleaseUpdates } from "./release-updates.ts";
 
@@ -162,6 +166,8 @@ export type ClientConnectionOptions = {
 	artifactUrls?: { signer: ArtifactUrlSigner; origin: string };
 	/** The backend's terminals; without it (turned off) every `terminal.*` request is unknown. */
 	terminals?: TerminalHost;
+	/** The shared browser; without it every `browser.*` request is unknown. */
+	sharedBrowser?: SharedBrowser;
 	/** Chat drafts; they need this and the `chat-drafts` feature, else every `drafts.*` request is unknown. */
 	drafts?: DraftStore;
 	io: ConnectionIO;
@@ -297,6 +303,10 @@ export class ClientConnection {
 	readonly #requestLog: RequestLog | undefined;
 	readonly #artifactUrls: { signer: ArtifactUrlSigner; origin: string } | undefined;
 	readonly #terminalHost: TerminalHost | undefined;
+	readonly #sharedBrowser: SharedBrowser | undefined;
+	/** The tabs this connection is watching, by the tab number its binary frames use. */
+	readonly #browserWatches = new Map<number, { stop: () => void; ack: (seq: number) => void }>();
+	#browserSubscription: (() => void) | undefined;
 	readonly #drafts: DraftStore | undefined;
 	readonly #io: ConnectionIO;
 	readonly #log: (message: string) => void;
@@ -351,6 +361,7 @@ export class ClientConnection {
 		this.#requestLog = options.requestLog;
 		this.#artifactUrls = options.artifactUrls;
 		this.#terminalHost = options.terminals;
+		this.#sharedBrowser = options.features.includes("shared-browser") ? options.sharedBrowser : undefined;
 		this.#drafts = options.features.includes("chat-drafts") ? options.drafts : undefined;
 		this.#io = options.io;
 		this.#log = options.log ?? ((message) => console.log(message));
@@ -514,9 +525,12 @@ export class ClientConnection {
 	async handle(raw: string | Uint8Array): Promise<void> {
 		if (this.#closed) return;
 		if (!this.#authorized(60_000)) return;
-		// A binary frame is terminal input or an ack (`{` is not a frame kind, so JSON sent as bytes still parses).
+		// A binary frame is terminal input or an ack, or a shared-browser ack (`{` is not a frame kind, so JSON sent as bytes still parses).
 		if (typeof raw !== "string" && raw.length > 0 && raw[0] !== 0x7b) {
-			if (this.#authorized()) this.#terminalFrame(raw);
+			if (this.#authorized()) {
+				if (isBrowserFrame(raw)) this.#browserFrame(raw);
+				else this.#terminalFrame(raw);
+			}
 			return;
 		}
 		let parsed: unknown;
@@ -582,6 +596,10 @@ export class ClientConnection {
 		const terminals = [...this.#terminals.values()];
 		this.#terminals.clear();
 		for (const terminal of terminals) void terminal.detach().catch(() => undefined);
+		for (const watch of this.#browserWatches.values()) watch.stop();
+		this.#browserWatches.clear();
+		this.#browserSubscription?.();
+		this.#browserSubscription = undefined;
 	}
 
 	#trackProjectInterest(request: ClientMessage): () => void {
@@ -2139,6 +2157,19 @@ export class ClientConnection {
 					this.#respond({ type: "terminal.kill", id: request.id, session: request.session });
 					return;
 				}
+				case "browser.status":
+				case "browser.settings.set":
+				case "browser.watch":
+				case "browser.unwatch":
+				case "browser.stop":
+				case "browser.close":
+				case "browser.site.set": {
+					const browser = this.#sharedBrowser;
+					if (browser === undefined) return this.#unknownRequest(request);
+					if (!this.#authorized(0, request.id)) return;
+					await this.#browserRequest(browser, request);
+					return;
+				}
 				case "drafts.get": {
 					const drafts = this.#drafts;
 					if (drafts === undefined) return this.#unknownRequest(request);
@@ -2643,6 +2674,72 @@ export class ClientConnection {
 			}
 			terminal.ack(bytes);
 		}
+	}
+
+	/** One `browser.*` request. Pictures go out as binary frames from the moment the watch response is sent. */
+	async #browserRequest(browser: SharedBrowser, request: Extract<ClientMessage, { type: `browser.${string}` }>): Promise<void> {
+		switch (request.type) {
+			case "browser.status": {
+				if (request.subscribe === true && this.#browserSubscription === undefined) {
+					this.#browserSubscription = browser.subscribe(status => this.#respond({ type: "browser.changed", status }));
+				} else if (request.subscribe === false) {
+					this.#browserSubscription?.();
+					this.#browserSubscription = undefined;
+				}
+				this.#respond({ type: "browser.status", id: request.id, status: await browser.status() });
+				return;
+			}
+			case "browser.settings.set": {
+				let status = await browser.status();
+				if (request.project !== undefined) status = await browser.setProject(request.project);
+				if (request.enabled !== undefined) status = await browser.setEnabled(request.enabled);
+				this.#respond({ type: "browser.settings.set", id: request.id, status });
+				return;
+			}
+			case "browser.watch": {
+				this.#browserWatches.get(request.tabId)?.stop();
+				this.#browserWatches.delete(request.tabId);
+				const handle = await browser.watch(request.tabId, {
+					maxWidth: request.maxWidth ?? 1280,
+					send: frame => { try { this.#io.sendBinary(frame); return !this.#closed; } catch { return false; } },
+					ended: reason => {
+						this.#browserWatches.delete(request.tabId);
+						this.#respond({ type: "browser.watch.ended", tabId: request.tabId, reason });
+					},
+				});
+				if (this.#closed) { handle.stop(); return; }
+				this.#browserWatches.set(request.tabId, { stop: handle.stop, ack: seq => handle.viewer.ack(seq) });
+				this.#respond({ type: "browser.watch", id: request.id, tabId: request.tabId, width: handle.width, height: handle.height });
+				return;
+			}
+			case "browser.unwatch": {
+				this.#browserWatches.get(request.tabId)?.stop();
+				this.#browserWatches.delete(request.tabId);
+				this.#respond({ type: "browser.unwatch", id: request.id, tabId: request.tabId });
+				return;
+			}
+			case "browser.stop": {
+				this.#respond({ type: "browser.stop", id: request.id, tab: browser.stopTab(request.tabId, request.resume === true) });
+				return;
+			}
+			case "browser.close": {
+				await browser.closeTab(request.tabId);
+				this.#respond({ type: "browser.close", id: request.id, tabId: request.tabId });
+				return;
+			}
+			case "browser.site.set": {
+				this.#respond({ type: "browser.site.set", id: request.id, sites: await browser.setSite(request.host, request.rule) });
+				return;
+			}
+		}
+	}
+
+	/** A binary frame from the client for the shared browser: an ack of a picture. Input (kind 18) is stage 2 and ignored. */
+	#browserFrame(raw: Uint8Array): void {
+		if (raw[0] !== BROWSER_FRAME.ack) return;
+		const ack = decodeBrowserAck(raw);
+		if (ack === undefined) { this.#error(undefined, "bad_request", "Not a browser ack"); return; }
+		this.#browserWatches.get(ack.tabId)?.ack(ack.seq);
 	}
 
 	#fail(id: string, error: unknown): void {

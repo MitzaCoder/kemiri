@@ -90,6 +90,8 @@ type TestSetupOptions = {
 	githubReviews?: StartServerOptions["githubReviews"];
 	/** Terminals: a plain-shell host, or zellij pointed at test-only sockets. */
 	terminals?: StartServerOptions["terminals"];
+	/** The shared browser: off, or seams (the agent-browser path, Chromium discovery). */
+	sharedBrowser?: StartServerOptions["sharedBrowser"];
 };
 
 export async function createSetup(options?: TestSetupOptions): Promise<TestSetup> {
@@ -179,6 +181,7 @@ async function startTestSetup(root: string, options?: TestSetupOptions): Promise
 			...(options?.artifacts === undefined ? {} : { artifacts: options.artifacts }),
 			githubReviews: options?.githubReviews ?? { run: async () => ({ exitCode: 1, stdout: "", stderr: "No fake GitHub configured", missing: true }) },
 			...(options?.terminals === undefined ? {} : { terminals: options.terminals }),
+			...(options?.sharedBrowser === undefined ? {} : { sharedBrowser: options.sharedBrowser }),
 			log: options?.log ?? (() => undefined),
 		});
 

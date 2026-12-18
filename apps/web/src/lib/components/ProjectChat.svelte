@@ -10,6 +10,10 @@
 	import BellOffIcon from '@lucide/svelte/icons/bell-off';
 	import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
 	import PanelsTopLeftIcon from '@lucide/svelte/icons/panels-top-left';
+	import GlobeIcon from '@lucide/svelte/icons/globe';
+	import BrowserPanel from '#lib/components/browser/BrowserPanel.svelte';
+	import { provideBrowserOpener, provideSharedBrowser, useSharedBrowser } from '#lib/shared-browser.svelte.js';
+	import { browserTabOffered, liveTabs, tabsOfProject } from '#lib/shared-browser.js';
 	import GitCompareArrowsIcon from '@lucide/svelte/icons/git-compare-arrows';
 	import ProjectMuteMenu from '#lib/components/alerts/ProjectMuteMenu.svelte';
 	import PanelRightIcon from '@lucide/svelte/icons/panel-right';
@@ -210,6 +214,14 @@
 	}
 	const apps = useProjectApps(() => backend.supports('apps') ? { client: backend.client, projectId } : undefined);
 	provideProjectApps(apps);
+	const sharedBrowser = useSharedBrowser(() => backend.supports('shared-browser') ? { client: backend.client } : undefined);
+	provideSharedBrowser(sharedBrowser);
+	/** The Browser tab is offered once the owner turned the shared browser on for this computer. */
+	const browserOffered = $derived(browserTabOffered(sharedBrowser.current?.status));
+	const browserLive = $derived(liveTabs(tabsOfProject(sharedBrowser.current?.status, projectId)));
+	let browserTabId = $state<number>();
+	let browserView = $state<'live' | 'sites'>('live');
+	provideBrowserOpener(tabId => { browserTabId = tabId; browserView = 'live'; sidebarTab = 'browser'; sidebarOpen = true; });
 	const runningAppCounts = $derived(appCounts(apps.current?.apps ?? []));
 	provideArtifactScope(() => ({ client: backend.client, projectId, available: backend.supports('artifacts') }));
 
@@ -320,7 +332,7 @@
 	/** Info needs the `context` feature, Workers the `workers` one, Memory the `memory` one. */
 	const projectMute = $derived(projectMuteMenuState(notifications.settings, backend.id, projectId, notifications.muteClock));
 	const supportsThreads = $derived(backend.supports('threads'));
-	const sidebarTabs = $derived(visibleSidebarTabs((feature) => backend.supports(feature), { background: true, answers: supportsAnswers, pullRequests: backend.features?.includes('pull-requests') === true }));
+	const sidebarTabs = $derived(visibleSidebarTabs((feature) => backend.supports(feature), { background: true, answers: supportsAnswers, pullRequests: backend.features?.includes('pull-requests') === true, browser: browserOffered }));
 	/** This thread as the list has it; undefined on main's chat and while the list loads. */
 	let archivedThread = $state<ThreadSummary>();
 	const thread = $derived(threadId === undefined ? undefined : threads?.thread(threadId) ?? (archivedThread?.id === threadId ? archivedThread : undefined));
@@ -708,7 +720,7 @@
 	/** The panel opener and the chat's routes and overlays, not tabs of the project panel. */
 	type HeaderAction = {
 		id: string;
-		kind: 'panel' | 'navigation' | 'apps';
+		kind: 'panel' | 'navigation' | 'apps' | 'browser';
 		name: string;
 		title?: string;
 		label?: string;
@@ -784,6 +796,11 @@
 		// Keep the apps shortcut in More if drawer or connection chrome would squeeze out the title.
 		if (runningAppCounts.active && (phoneHeader.current ? headerWidth >= 400 : headerHasRoomForApps(headerWidth, headerFixedWidth))) actions.push({
 			id: 'running-apps', kind: 'apps', name: `Running apps: ${appCountLabel(runningAppCounts)}`, icon: PanelsTopLeftIcon, placement: 'persistent'
+		});
+		// A globe with a dot while an agent works in a tab of this project; it opens the Browser tab.
+		if (browserLive > 0 && browserOffered && (phoneHeader.current ? headerWidth >= 400 : headerHasRoomForApps(headerWidth, headerFixedWidth + 36))) actions.push({
+			id: 'browser', kind: 'browser', name: `Browser: ${browserLive === 1 ? 'an agent is working in a tab' : `${browserLive} tabs are in use`}`, icon: GlobeIcon, placement: 'persistent',
+			onclick: () => { headerMenuOpen = false; selectSidebar('browser'); }
 		});
 		if (project && (backend.supports('models') || backend.supports('credentials') || backend.supports('logins'))) actions.push({
 			id: 'settings', kind: 'navigation', name: 'Project settings', icon: SettingsIcon, placement: 'more',
@@ -1288,6 +1305,12 @@
 				<span class="task-attention-count {labelled ? '' : 'absolute -top-0.5 -right-0.5'}" aria-hidden="true">{taskAttentionBadge}</span>
 			{/if}
 		</Button>
+	{:else if action.kind === 'browser'}
+		<Button variant="ghost" size="icon-sm" class="relative text-(--chat-fg-muted)" aria-label={action.name}
+			title={action.name} onclick={action.onclick}>
+			<action.icon class="size-4" />
+			<span class="browser-dot" aria-hidden="true"></span>
+		</Button>
 	{:else if action.kind === 'apps'}
 		<Button variant="ghost" size="icon-sm" class="relative text-(--chat-fg-muted)" aria-label={action.name}
 			title={action.name} aria-haspopup="dialog" onclick={event => openRunningApps(event.currentTarget as HTMLElement)}>
@@ -1771,6 +1794,13 @@
 						{/if}
 						</div>
 					{/snippet}
+					{#snippet browserPanel()}
+						{#if sharedBrowser.current}
+							{#key `${backend.id}:${projectId}`}
+								<BrowserPanel feed={sharedBrowser.current} {board} {projectId} backendId={backend.id} bind:selectedTabId={browserTabId} bind:view={browserView} />
+							{/key}
+						{/if}
+					{/snippet}
 					{#snippet pullRequestsPanel()}
 						<PullRequestsPanel {backend} {projectId} selectedRef={page.url.searchParams.get('pull')} />
 					{/snippet}
@@ -1902,6 +1932,9 @@
 		text-align: center;
 	}
 	.apps-count.pending { color: var(--chat-warning); }
+	.browser-dot { position: absolute; right: 5px; top: 5px; width: 7px; height: 7px; border-radius: 50%; background: #22d3ee; box-shadow: 0 0 0 2px var(--chat-bg); animation: browser-dot 2.4s ease-in-out infinite; }
+	@keyframes browser-dot { 50% { opacity: 0.45; transform: scale(0.82); } }
+	@media (prefers-reduced-motion: reduce) { .browser-dot { animation: none; } }
 	:global(.header-panel-action) {
 		color: var(--chat-fg-muted);
 		border-radius: 999px;

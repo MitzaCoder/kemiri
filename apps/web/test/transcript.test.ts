@@ -743,6 +743,15 @@ describe("a one-call code mode script", () => {
 	});
 });
 
+test("browser_open keeps its own card and the calls after it fold into steps", () => {
+	const tool = (name: string, key: string): ToolPart => ({ type: "tool", name, key, callId: key, arguments: {}, status: "done", output: "" });
+	const rows = groupTurnParts([tool("browser_open", "open"), tool("browser_snapshot", "look"), tool("browser_click", "click"), tool("browser_open", "again"), tool("browser_text", "read")]);
+	expect(rows.map(row => row.kind)).toEqual(["part", "steps", "part", "part"]);
+	expect(rows[0]).toMatchObject({ part: { name: "browser_open" } });
+	expect(rows[1]).toMatchObject({ calls: [{ name: "browser_snapshot" }, { name: "browser_click" }] });
+	expect(rows[3]).toMatchObject({ part: { name: "browser_text" } });
+});
+
 test("thread_start always stays outside folded steps, breaking a run on either side", () => {
  const tool=(name:string,key:string):ToolPart=>({type:"tool",name,key,callId:key,arguments:{},status:"done",output:""});
  const rows=groupTurnParts([tool("board","a"),tool("memory_read","b"),tool("thread_start","start"),tool("board","c"),tool("thread_peek","d")]);

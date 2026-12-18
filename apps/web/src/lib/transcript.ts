@@ -241,7 +241,9 @@ export function groupTurnParts(parts: readonly TurnPart[]): TurnRow[] {
 			rows.push({ kind: "coding", key: part.key, items });
 			continue;
 		}
-		if (part.type === "tool" && part.name === "thread_start") {
+		// `browser_open` is the card of a browsing run (a live picture and the steps), so it keeps its own row; the calls
+		// after it fold into steps like any other run.
+		if (part.type === "tool" && (part.name === "thread_start" || part.name === "browser_open")) {
 			rows.push({ kind: "part", key: part.key, part });
 			index += 1;
 			continue;
@@ -254,7 +256,7 @@ export function groupTurnParts(parts: readonly TurnPart[]): TurnRow[] {
 			index += 1;
 			while (index < parts.length) {
 				const next = parts[index];
-				if (next?.type !== "tool" || next.entryAnchor !== undefined || isCodingTool(next.name) || next.name === "thread_start") break;
+				if (next?.type !== "tool" || next.entryAnchor !== undefined || isCodingTool(next.name) || next.name === "thread_start" || next.name === "browser_open") break;
 				calls.push(next);
 				index += 1;
 			}

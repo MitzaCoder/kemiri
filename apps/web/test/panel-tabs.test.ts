@@ -5,13 +5,16 @@ import { SIDEBAR_TABS } from '../src/lib/sidebar.ts';
 describe('project panel layouts', () => {
 	test('measured fit unfolds every section or folds in the prescribed order', () => {
 		const layouts = panelTabLayouts(SIDEBAR_TABS);
-		const widths = [568, 295, 236, 212, 214, 177, 153, 155, 113, 97];
-		expect(fittingPanelTabLayout(layouts, widths, 600).visible).toEqual(SIDEBAR_TABS);
-		expect(fittingPanelTabLayout(layouts, widths, 320)).toEqual({ visible: ['board', 'answers', 'background'], folded: ['pull-requests', 'info', 'skills', 'artifacts', 'memory'], more: 'text', compact: false });
-		expect(fittingPanelTabLayout(layouts, widths, 240).more).toBe('icon');
-		expect(fittingPanelTabLayout(layouts, widths, 220).compact).toBe(true);
-		expect(fittingPanelTabLayout(layouts, widths, 180).folded).toEqual(['background', 'pull-requests', 'info', 'skills', 'artifacts', 'memory']);
-		expect(fittingPanelTabLayout(layouts, widths, 115).folded).toEqual(['answers', 'background', 'pull-requests', 'info', 'skills', 'artifacts', 'memory']);
+		// All sections, then Tasks, Answers, Jobs and Browser with the rest in More, then one working tab fewer each time.
+		const widths = [640, 330, 300, 265, 295, 236, 212, 214, 177, 153, 155, 113, 97];
+		const references = ['pull-requests', 'info', 'skills', 'artifacts', 'memory'];
+		expect(fittingPanelTabLayout(layouts, widths, 700).visible).toEqual(SIDEBAR_TABS);
+		expect(fittingPanelTabLayout(layouts, widths, 335)).toEqual({ visible: ['board', 'answers', 'background', 'browser'], folded: references, more: 'text', compact: false });
+		expect(fittingPanelTabLayout(layouts, widths, 320)).toEqual({ visible: ['board', 'answers', 'background', 'browser'], folded: references, more: 'icon', compact: false });
+		expect(fittingPanelTabLayout(layouts, widths, 280).compact).toBe(true);
+		expect(fittingPanelTabLayout(layouts, widths, 250)).toEqual({ visible: ['board', 'answers', 'background'], folded: ['browser', ...references], more: 'icon', compact: false });
+		expect(fittingPanelTabLayout(layouts, widths, 180).folded).toEqual(['background', 'browser', ...references]);
+		expect(fittingPanelTabLayout(layouts, widths, 115).folded).toEqual(['answers', 'background', 'browser', ...references]);
 		expect(fittingPanelTabLayout(layouts, widths, 1).visible).toEqual(['board']);
 	});
 

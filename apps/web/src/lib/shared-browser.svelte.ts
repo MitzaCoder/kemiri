@@ -1,0 +1,87 @@
+import type { HarnessClient } from '@kemiri/client';
+import type { BrowserStatus, BrowserSiteRule } from '@kemiri/protocol';
+import { getContext, setContext } from 'svelte';
+import { AgeMeter } from './shared-browser.js';
+
+/** One backend's shared browser as the app sees it: whether it is on, its tabs, its site rules. Pushed by the backend. */
+export class SharedBrowserFeed {
+	status = $state<BrowserStatus>();
+	loaded = $state(false);
+	error = $state<string>();
+	/** Picture age as the viewer drew it, for the built-in meter. */
+	readonly meter = new AgeMeter();
+	#sequence = 0;
+	#offChanges: () => void;
+	#offState: () => void;
+	readonly client: HarnessClient;
+
+	constructor(client: HarnessClient) {
+		this.client = client;
+		// The built-in meter, for anyone who wants the numbers: `__kemiriBrowserMeter()` in the page's console.
+		if (typeof window !== 'undefined') (window as unknown as { __kemiriBrowserMeter?: () => unknown }).__kemiriBrowserMeter = () => this.meter.summary();
+		this.#offChanges = client.onBrowserChanged(status => { this.status = status; this.loaded = true; this.error = undefined; });
+		this.#offState = client.subscribe(state => {
+			if (state.status === 'ready') void this.load();
+			else this.#sequence++;
+		});
+		if (client.connected) void this.load();
+	}
+
+	async load(): Promise<void> {
+		const sequence = ++this.#sequence;
+		try {
+			const status = await this.client.getBrowserStatus();
+			if (sequence !== this.#sequence) return;
+			this.status = status;
+			this.loaded = true;
+			this.error = undefined;
+		} catch (error) {
+			if (sequence !== this.#sequence) return;
+			this.error = error instanceof Error ? error.message : String(error);
+		}
+	}
+
+	setEnabled(enabled: boolean) { return this.client.setBrowserEnabled(enabled).then(status => { this.status = status; }); }
+	setProject(projectId: string, enabled: boolean, roles: Parameters<HarnessClient['setBrowserProject']>[0]['roles']) {
+		return this.client.setBrowserProject({ projectId, enabled, roles }).then(status => { this.status = status; });
+	}
+	async setSite(host: string, rule: BrowserSiteRule | null) {
+		const sites = await this.client.setBrowserSite(host, rule);
+		if (this.status) this.status = { ...this.status, sites };
+	}
+	stop(tabId: number, resume = false) { return this.client.stopBrowserTab(tabId, resume); }
+	close(tabId: number) { return this.client.closeBrowserTab(tabId); }
+
+	dispose(): void { this.#sequence++; this.#offState(); this.#offChanges(); }
+}
+
+const feeds = new WeakMap<HarnessClient, { feed: SharedBrowserFeed; users: number }>();
+
+/** The backend's feed while the component lives; shared by every component of that backend. Nothing is asked of a backend without the feature. */
+export function useSharedBrowser(scope: () => { client: HarnessClient } | undefined) {
+	let feed = $state<SharedBrowserFeed>();
+	$effect(() => {
+		const target = scope();
+		if (!target) { feed = undefined; return; }
+		let entry = feeds.get(target.client);
+		if (!entry) feeds.set(target.client, entry = { feed: new SharedBrowserFeed(target.client), users: 0 });
+		entry.users++;
+		const held = entry;
+		feed = held.feed;
+		return () => {
+			if (--held.users > 0) return;
+			held.feed.dispose();
+			feeds.delete(target.client);
+		};
+	});
+	return { get current() { return feed; } };
+}
+
+const SHARED_BROWSER = Symbol('shared-browser');
+export function provideSharedBrowser(browser: ReturnType<typeof useSharedBrowser>): void { setContext(SHARED_BROWSER, browser); }
+export function sharedBrowser(): ReturnType<typeof useSharedBrowser> | undefined { return getContext(SHARED_BROWSER); }
+
+const OPENER = Symbol('shared-browser-opener');
+/** The chat gives its cards a way to open the Browser tab on one tab. */
+export function provideBrowserOpener(open: (tabId: number) => void): void { setContext(OPENER, open); }
+export function browserOpener(): ((tabId: number) => void) | undefined { return getContext(OPENER); }

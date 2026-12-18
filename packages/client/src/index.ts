@@ -2,6 +2,8 @@
 export { HarnessClient } from "./client.ts";
 export { TerminalSession } from "./terminal.ts";
 export type { TerminalHostApi, TerminalOpenOptions, TerminalState, TerminalStatus } from "./terminal.ts";
+export { BrowserWatch } from "./browser.ts";
+export type { BrowserWatchOptions, BrowserWatchState, BrowserWatchStatus } from "./browser.ts";
 export type {
 	ClientRequest,
 	ClientState,

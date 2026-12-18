@@ -123,6 +123,7 @@ import { DiskMonitor, type DiskReader, type DiskThreshold, diskLowNotification }
 import { CommandMeter, type CommandMeterOptions } from "./command-meter.ts";
 import { CommandMemoryAlerts } from "./command-memory-alerts.ts";
 import { TerminalHost, type TerminalHostOptions, terminalsEnabled } from "./terminals.ts";
+import { SharedBrowser, type SharedBrowserOptions } from "./shared-browser.ts";
 import { resolveToolCallCapMs } from "./tool-caps.ts";
 
 export { DEFAULT_SHUTDOWN_TIMEOUT_MS };
@@ -255,6 +256,11 @@ export type StartServerOptions = {
 	 * Tests hand in a plain-shell host or their own zellij sockets.
 	 */
 	terminals?: false | TerminalHostOptions;
+	/**
+	 * The shared browser (feature `shared-browser`). Default: advertised, unless `KEMIRI_SHARED_BROWSER` is `off`; `false`
+	 * removes the capability. Even then it does nothing until the owner turns it on in the app. Tests hand in seams.
+	 */
+	sharedBrowser?: false | Partial<Pick<SharedBrowserOptions, "agentCommand" | "findChromium" | "retryDelays" | "onProxyCall" | "askTimeoutMs" | "startChromium">>;
 	/** Read-only code roots are advertised unless disabled here or with `KEMIRI_PROJECT_FILES=off`. */
 	projectFiles?: boolean;
 	/**
@@ -357,6 +363,8 @@ export type HarnessServer = {
 	readonly artifacts: ArtifactStore;
 	/** The attached terminals; undefined when terminals are off. */
 	readonly terminals: TerminalHost | undefined;
+	/** The shared browser; undefined when the capability is off. */
+	readonly sharedBrowser: SharedBrowser | undefined;
 	/** One row per model request, for `cache.stats`; undefined when it is off or could not be opened. */
 	readonly requestLog: RequestLog | undefined;
 	/** Resolves once every project's transcripts were read back into the request log. */
@@ -547,6 +555,14 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 					...(options.terminals ?? {}),
 					log,
 				});
+	const sharedBrowser = options.sharedBrowser === false || (options.sharedBrowser === undefined && serverSettings.KEMIRI_SHARED_BROWSER?.trim().toLowerCase() === "off")
+		? undefined
+		: new SharedBrowser({
+			dataDir, log, ...(options.now === undefined ? {} : { now: () => new Date(options.now!()).toISOString() }),
+			agentCommand: async () => { const ready = await browsers.ensureReady(); return typeof ready === "string" ? null : ready.binary; },
+			...(options.sharedBrowser ?? {}),
+		});
+	await sharedBrowser?.open();
 	const relaySetting = options.notifications?.relayEndpoint === undefined
 		? resolvePushRelayEndpoint() : options.notifications.relayEndpoint;
 	const relayEndpoint = relaySetting ? validatePushRelayEndpoint(relaySetting) : undefined;
@@ -562,6 +578,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			((feature !== "answers-work-and-tasks" && feature !== "answers-bulk-read") || (options.features ?? HARNESS_FEATURES).includes("answers")) &&
 			(feature !== "usage-drain" || usageDrain !== undefined) &&
 			(feature !== "terminal" || terminals !== undefined) &&
+			(feature !== "shared-browser" || sharedBrowser !== undefined) &&
 			(feature !== "project-files" || projectFiles !== undefined) &&
 			(feature !== "pull-review-notes" || ["pull-diffs", "pull-requests"].every(required => (options.features ?? HARNESS_FEATURES).includes(required as typeof HARNESS_FEATURES[number]))) &&
 			(feature !== "pull-review-submit" || (options.features ?? HARNESS_FEATURES).includes("pull-diffs")) &&
@@ -875,6 +892,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		apps,
 		officialAgents,
 		browsers,
+		...(sharedBrowser === undefined ? {} : { sharedBrowser }),
 		userSettings,
 		mcp,
 		skills,
@@ -1167,6 +1185,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		...(usagePause ? { usagePause, isSubscriptionLogin } : {}),
 		...(requestLog === undefined ? {} : { requestLog }),
 		...(terminals === undefined ? {} : { terminals }),
+		...(sharedBrowser === undefined ? {} : { sharedBrowser }),
 		drafts,
 		log,
 	} satisfies Omit<ClientConnectionOptions, "io">;
@@ -1655,6 +1674,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		usageDrain,
 		artifacts,
 		terminals,
+		sharedBrowser,
 		requestLog,
 		requestLogBackfill,
 		async stop(stopOptions?: StopServerOptions): Promise<void> {
@@ -1763,6 +1783,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 							runTracked("skills.marketplaces.close", () => skills.marketplaces.close()),
 							runTracked("folderSearch.close", () => folderSearch.close()),
 							runTracked("terminals.stop", () => terminals?.stop({ graceMs: terminalGraceMs })),
+							// Chromium is left running on purpose, so a restart or deploy keeps the owner's sign-ins and tabs.
+							runTracked("sharedBrowser.close", () => sharedBrowser?.close()),
 						];
 
 						// Bound predecessors to `predecessorDeadline` so dependent resource-release phases always get time to run.
