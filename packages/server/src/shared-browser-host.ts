@@ -8,11 +8,14 @@
  * - The CLI an agent's tools run never talks to Chromium directly: it talks to a filtering proxy (shared-browser-proxy.ts)
  *   that shows it only its own tab.
  */
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { BrowserAsk, BrowserDriver, BrowserStep, BrowserTab } from "@kemiri/protocol";
+import { BROWSER_FILE_BYTES, type BrowserAsk, type BrowserDownload, type BrowserDriver, type BrowserInputEvent, type BrowserStandIn, type BrowserStep, type BrowserTab } from "@kemiri/protocol";
 import { ServerError } from "./errors.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import { CdpConnection, type CdpEvent } from "./shared-browser-cdp.ts";
+import { base64Bytes, cookieBelongsToSite, cookieHost, InputQueue, inputCalls, NATIVE_OWNER_FLAG, type NativeReport, pageScript, safeFileName } from "./shared-browser-native.ts";
 import { ChromiumProcess, type ChromiumHandle } from "./shared-browser-process.ts";
 import { BrowserSites, siteHost } from "./shared-browser-sites.ts";
 import { TabViewer } from "./shared-browser-viewer.ts";
@@ -21,6 +24,9 @@ import { TabViewer } from "./shared-browser-viewer.ts";
 export const VIEWPORT = { width: 1024, height: 640 } as const;
 const MAX_STEPS = 8;
 const IDLE_AFTER_MS = 3_000;
+
+/** Keep page, screen and pointer coordinates aligned across renderer changes. */
+const VIEWPORT_OVERRIDE = { width: VIEWPORT.width, height: VIEWPORT.height, deviceScaleFactor: 1, mobile: false, screenWidth: VIEWPORT.width, screenHeight: VIEWPORT.height } as const;
 
 export type AgentIdentity = {
 	/** One tab per key: the task id when the agent has a task, otherwise its conversation. */
@@ -54,7 +60,36 @@ export type Tab = {
 	abort: AbortController;
 	pendingAsks: Map<string, Promise<boolean>>;
 	blockedNotes: Set<string>;
+	/** Who holds the tab, when a person does. While set, `driver` is `owner`. */
+	control?: { holder: string; label: string; since: string };
+	/** A held client that lost its socket keeps the tab this long (a reconnect takes it back), then it is handed back. */
+	controlLost?: ReturnType<typeof setTimeout>;
+	/** The connection that holds it now, so a socket that closes late does not release a tab its client already took back on a new one. */
+	controlConnection?: object;
+	changingControl?: boolean;
+	/** Agent calls waiting for the tab to be handed back, and who to wake. */
+	held: Set<() => void>;
+	/** When the last owner span began and ended, for the note a held call gets. */
+	lastSpan?: { from: string; to: string };
+	standIn?: BrowserStandIn;
+	/** What the host needs to answer the stand-in: the page's session and execution context, or the paused request. */
+	pending: { contextId?: number; standInId?: number; sessionId?: string; auth?: { requestId: string; sessionId: string }; file?: { backendNodeId: number; sessionId: string } };
+	downloads: Map<string, { download: BrowserDownload; path?: string }>;
+	/** A window the page opened while the owner holds the tab. The picture and the input follow it until it closes. */
+	popup?: { targetId: string; sessionId: string; mainFrameId?: string; url: string; title: string };
+	input?: InputQueue;
+	ownerScriptId?: string;
+	/** Files the owner handed to a file chooser; removed on hand back. */
+	uploadDir?: string;
+	privateNavigation?: boolean;
 };
+
+/** Never persist a path, query, fragment or title from a private navigation, even after hand-back. */
+const originOnly = (url: string): string => {
+	try { const origin = new URL(url).origin; if (origin !== "null") return origin + "/"; } catch { /* Not a web page. */ }
+	return "about:blank";
+};
+const popupHost = (url: string): string => { try { return new URL(url).hostname; } catch { return ""; } };
 
 /** Hosts a page must not reach from a public page: the machine itself and its networks. */
 export function isPrivateHost(host: string): boolean {
@@ -65,16 +100,6 @@ export function isPrivateHost(host: string): boolean {
 	const [a, b] = parts as [number, number, number, number];
 	return a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
 }
-
-/** Injected into every page of an agent tab: a new window or `target=_blank` opens in the same tab, so no page escapes the host's tab. */
-const SAME_TAB_SCRIPT = `(() => {
-	const open = url => { if (url) location.href = String(url); return null; };
-	try { window.open = open; } catch {}
-	document.addEventListener("click", event => {
-		const link = event.target && event.target.closest ? event.target.closest("a[target]") : null;
-		if (link && link.target && link.target !== "_self") link.target = "_self";
-	}, true);
-})();`;
 
 export class BrowserHost {
 	readonly tabs = new Map<number, Tab>();
@@ -92,6 +117,10 @@ export class BrowserHost {
 	#retry = 0;
 	#retryTimer: ReturnType<typeof setTimeout> | undefined;
 	#unsubscribe: (() => void)[] = [];
+	/** The page-side function the page script reports through. Its name is made up per host, so a page does not know it in advance. */
+	readonly #binding = `__kn${randomBytes(6).toString("hex")}`;
+	readonly #script = pageScript(this.#binding);
+	#standInSeq = 1;
 
 	constructor(readonly options: {
 		directory: string;
@@ -101,6 +130,7 @@ export class BrowserHost {
 		now?: () => string;
 		/** Something changed that a client should hear about; coalesced. */
 		changed: () => void;
+		disconnectAgent?: (tabId: number) => void;
 		/** Ask the owner whether agents may open `host`. Resolves when answered or given up. */
 		askSite: (tab: Tab, host: string, url: string) => Promise<SiteDecision>;
 		/** Reconnect delays in ms; tests shorten them. */
@@ -122,6 +152,8 @@ export class BrowserHost {
 	// --- persistence ---------------------------------------------------------------------------------------------
 
 	async load(): Promise<void> {
+		// Files an earlier run kept for an owner who is gone (uploads, downloads) are not kept across a restart.
+		await rm(join(this.options.directory, "transfer"), { recursive: true, force: true }).catch(() => undefined);
 		const stored = await readJsonFile(this.#path).catch(() => undefined) as { nextTabId?: number; tabs?: StoredTab[] } | undefined;
 		this.#nextTabId = Math.max(1, Number(stored?.nextTabId) || 1);
 		for (const row of Array.isArray(stored?.tabs) ? stored.tabs : []) {
@@ -140,6 +172,7 @@ export class BrowserHost {
 			steps: [], driver: stored?.stopped ? "stopped" : "idle", stopped: stored?.stopped ?? false,
 			allowed: new Set(stored?.allowed ?? []), ...(stored?.targetId ? { targetId: stored.targetId } : {}),
 			viewers: new Set(), calls: 0, abort: new AbortController(), pendingAsks: new Map(), blockedNotes: new Set(),
+			held: new Set(), pending: {}, downloads: new Map(),
 		};
 	}
 
@@ -151,7 +184,7 @@ export class BrowserHost {
 	async save(): Promise<void> {
 		const tabs: StoredTab[] = [...this.tabs.values()].map(tab => ({
 			tabId: tab.tabId, key: tab.key, projectId: tab.projectId, ...(tab.taskId === undefined ? {} : { taskId: tab.taskId }), label: tab.label,
-			conversationId: tab.conversationId, threadId: tab.threadId, kind: tab.kind, url: tab.url, title: tab.title, createdAt: tab.createdAt, updatedAt: tab.updatedAt,
+			conversationId: tab.conversationId, threadId: tab.threadId, kind: tab.kind, url: tab.privateNavigation ? originOnly(tab.url) : tab.url, title: tab.privateNavigation ? "" : tab.title, createdAt: tab.createdAt, updatedAt: tab.updatedAt,
 			allowed: [...tab.allowed], stopped: tab.stopped, ...(tab.targetId ? { targetId: tab.targetId } : {}),
 		}));
 		await writeJsonFile(this.#path, { version: 1, nextTabId: this.#nextTabId, tabs }, 0o600).catch(error => this.options.log(`shared browser: could not save tabs: ${error}`));
@@ -243,6 +276,8 @@ export class BrowserHost {
 		this.#sessions.clear();
 		for (const tab of this.tabs.values()) {
 			tab.sessionId = undefined;
+			// What the page was waiting on went with it; the owner keeps the tab and gets the page again once it is reopened.
+			tab.popup = undefined; tab.standIn = undefined; tab.pending = {}; tab.ownerScriptId = undefined;
 			for (const entry of [...tab.viewers]) { tab.viewers.delete(entry); entry.viewer.close(); entry.ended("restarted"); }
 		}
 		this.options.log("shared browser: Chromium connection closed");
@@ -259,7 +294,15 @@ export class BrowserHost {
 		this.#wanted = false;
 		clearTimeout(this.#retryTimer);
 		const cdp = this.#cdp;
-		for (const tab of this.tabs.values()) for (const entry of [...tab.viewers]) { tab.viewers.delete(entry); entry.viewer.close(); entry.ended(closeBrowser ? "disabled" : "restarted"); }
+		for (const tab of this.tabs.values()) {
+			clearTimeout(tab.controlLost); tab.input?.close(); tab.input = undefined;
+			tab.abort.abort(); tab.abort = new AbortController();
+			for (const wake of [...tab.held]) wake();
+			for (const entry of [...tab.viewers]) { tab.viewers.delete(entry); entry.viewer.close(); entry.ended(closeBrowser ? "disabled" : "restarted"); }
+			if (tab.control && !tab.changingControl) await this.handBack(tab.tabId, undefined, "closed");
+			else await this.#cleanTransfers(tab);
+			tab.control = undefined; tab.controlConnection = undefined; tab.driver = this.#restingDriver(tab);
+		}
 		if (closeBrowser) await this.#process.close(cdp);
 		cdp?.close();
 		this.#cdp = undefined;
@@ -277,12 +320,15 @@ export class BrowserHost {
 		const send = (method: string, params: object = {}) => cdp.send(method, params, sessionId);
 		await send("Page.enable");
 		await send("Emulation.setFocusEmulationEnabled", { enabled: true });
-		await send("Emulation.setDeviceMetricsOverride", { width: VIEWPORT.width, height: VIEWPORT.height, deviceScaleFactor: 1, mobile: false });
+		await send("Emulation.setDeviceMetricsOverride", VIEWPORT_OVERRIDE);
 		await send("Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => undefined);
-		await send("Page.addScriptToEvaluateOnNewDocument", { source: SAME_TAB_SCRIPT });
-		await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
+		await send("Page.addScriptToEvaluateOnNewDocument", { source: this.#script, runImmediately: true });
+		// handleAuthRequests: a site's sign-in prompt comes to the host, which answers it (the owner) or cancels it (an agent).
+		await send("Fetch.enable", { patterns: [{ urlPattern: "*" }], handleAuthRequests: true });
 		const tree = await send("Page.getFrameTree").catch(() => undefined) as { frameTree?: { frame?: { id: string; url: string } } } | undefined;
-		if (tree?.frameTree?.frame) { tab.mainFrameId = tree.frameTree.frame.id; if (tab.url === "about:blank" && tree.frameTree.frame.url) tab.url = tree.frameTree.frame.url; }
+		if (tree?.frameTree?.frame) { tab.mainFrameId = tree.frameTree.frame.id; if (tree.frameTree.frame.url) tab.url = tree.frameTree.frame.url; }
+		// A tab the owner holds when Chromium comes back is still the owner's.
+		if (tab.control) await this.#enterOwnerMode(cdp, tab).catch(() => undefined);
 	}
 
 	readonly #opening = new Map<string, Promise<Tab>>();
@@ -337,6 +383,9 @@ export class BrowserHost {
 			tabId: tab.tabId, projectId: tab.projectId, ...(tab.taskId === undefined ? {} : { taskId: tab.taskId }), label: tab.label,
 			url: tab.url, host, title: tab.title, driver: tab.driver, steps: tab.steps, ...(tab.ask ? { ask: tab.ask } : {}),
 			loaded: tab.sessionId !== undefined, createdAt: tab.createdAt, updatedAt: tab.updatedAt,
+			...(tab.control ? { control: { holder: tab.control.holder, label: tab.control.label, since: tab.control.since } } : {}), ...(tab.held.size > 0 ? { held: true } : {}), ...(tab.standIn ? { standIn: tab.standIn } : {}),
+			...(tab.downloads.size > 0 ? { downloads: [...tab.downloads.values()].map(entry => entry.download) } : {}),
+			...(tab.popup ? { popup: { host: popupHost(tab.popup.url), title: tab.popup.title } } : {}),
 		};
 	}
 
@@ -344,8 +393,15 @@ export class BrowserHost {
 		const tab = this.tabs.get(tabId);
 		if (!tab) return false;
 		tab.abort.abort();
-		clearTimeout(tab.idleTimer);
+		clearTimeout(tab.idleTimer); clearTimeout(tab.controlLost);
+		tab.input?.close(); tab.input = undefined;
+		for (const wake of [...tab.held]) wake();
 		for (const entry of [...tab.viewers]) { tab.viewers.delete(entry); entry.viewer.close(); entry.ended("closed"); }
+		await this.#cleanTransfers(tab);
+		if (tab.popup) {
+			this.#sessions.delete(tab.popup.sessionId);
+			await this.#cdp?.send("Target.closeTarget", { targetId: tab.popup.targetId }).catch(() => undefined);
+		}
 		this.tabs.delete(tabId);
 		if (tab.sessionId) this.#sessions.delete(tab.sessionId);
 		if (tab.targetId && this.#cdp && !this.#cdp.closed) await this.#cdp.send("Target.closeTarget", { targetId: tab.targetId }).catch(() => undefined);
@@ -372,10 +428,10 @@ export class BrowserHost {
 			tab.abort.abort();
 			tab.abort = new AbortController();
 			tab.ask = undefined;
-			tab.driver = "stopped";
+			tab.driver = tab.control ? "owner" : "stopped";
 			this.step(tab, "The owner stopped the agent", "done");
 		} else {
-			tab.driver = "idle";
+			tab.driver = this.#restingDriver(tab);
 			this.step(tab, "The owner let the agent carry on", "done");
 		}
 		this.#scheduleSave();
@@ -387,7 +443,12 @@ export class BrowserHost {
 	beginCall(tab: Tab): void {
 		tab.calls++;
 		clearTimeout(tab.idleTimer);
-		if (!tab.stopped && tab.driver !== "waiting") { tab.driver = "agent"; this.#changed(); }
+		if (!tab.stopped && !tab.control && tab.driver !== "waiting") { tab.driver = "agent"; this.#changed(); }
+	}
+
+	/** Who drives when nobody is asking and nobody waits: the owner if one holds the tab, else by what the agent is doing. */
+	#restingDriver(tab: Tab): BrowserDriver {
+		return tab.control ? "owner" : tab.stopped ? "stopped" : tab.calls > 0 ? "agent" : "idle";
 	}
 
 	endCall(tab: Tab): void {
@@ -395,7 +456,7 @@ export class BrowserHost {
 		if (tab.calls > 0) return;
 		clearTimeout(tab.idleTimer);
 		tab.idleTimer = setTimeout(() => {
-			if (tab.calls === 0 && !tab.stopped && tab.driver !== "waiting") { tab.driver = "idle"; this.#changed(); }
+			if (tab.calls === 0 && !tab.stopped && !tab.control && tab.driver !== "waiting") { tab.driver = "idle"; this.#changed(); }
 		}, IDLE_AFTER_MS);
 	}
 
@@ -436,7 +497,7 @@ export class BrowserHost {
 		let pending = tab.pendingAsks.get(host);
 		if (!pending) {
 			pending = (async () => {
-				tab.driver = "waiting";
+				if (!tab.control) tab.driver = "waiting";
 				this.step(tab, `Waiting for you to allow ${host}`, "waiting");
 				this.#changed();
 				try {
@@ -448,7 +509,7 @@ export class BrowserHost {
 					return answer === "once" || answer === "always";
 				} finally {
 					tab.ask = undefined;
-					tab.driver = tab.stopped ? "stopped" : tab.calls > 0 ? "agent" : "idle";
+					tab.driver = this.#restingDriver(tab);
 					tab.pendingAsks.delete(host);
 					this.#scheduleSave();
 					this.#changed();
@@ -464,16 +525,45 @@ export class BrowserHost {
 
 	// --- events from Chromium ------------------------------------------------------------------------------------
 
+	/** The page a session belongs to: the tab's own, or the window it opened while the owner holds it. */
+	#pageOf(tab: Tab, sessionId: string): { sessionId: string; mainFrameId: string | undefined; popup: boolean } {
+		if (tab.popup && tab.popup.sessionId === sessionId) return { sessionId, mainFrameId: tab.popup.mainFrameId, popup: true };
+		return { sessionId, mainFrameId: tab.mainFrameId, popup: false };
+	}
+
 	#event(cdp: CdpConnection, event: CdpEvent): void {
+		if (event.method === "Browser.downloadWillBegin") {
+			const tab = [...this.tabs.values()].find(candidate => event.params.frameId && (candidate.mainFrameId === event.params.frameId || candidate.popup?.mainFrameId === event.params.frameId));
+			if (tab?.control && tab.input) this.#downloadBegan(tab, event.params);
+			else void this.#cancelDownload(event.params.guid);
+			return;
+		}
+		if (event.method === "Browser.downloadProgress") {
+			for (const tab of this.tabs.values()) if (tab.downloads.has(event.params.guid)) this.#downloadProgress(tab, event.params);
+			return;
+		}
 		if (event.sessionId) {
 			const tab = this.#sessions.get(event.sessionId);
 			if (!tab) return;
-			if (event.method === "Fetch.requestPaused") void this.#paused(cdp, tab, event.params);
-			else if (event.method === "Page.javascriptDialogOpening") void this.#dialog(cdp, tab, event.params);
-			else if (event.method === "Page.fileChooserOpened") this.step(tab, "A file chooser was blocked", "done");
-			else if (event.method === "Page.frameNavigated" && !event.params.frame?.parentId) {
-				tab.url = String(event.params.frame.url ?? tab.url); tab.mainFrameId = event.params.frame.id; tab.updatedAt = this.#now();
-				this.#scheduleSave(); this.#changed();
+			const page = this.#pageOf(tab, event.sessionId);
+			switch (event.method) {
+				case "Fetch.requestPaused": void this.#paused(cdp, tab, page, event.params); return;
+				case "Fetch.authRequired": void this.#authRequired(cdp, tab, page, event.params); return;
+				case "Page.javascriptDialogOpening": void this.#dialog(cdp, tab, page, event.params); return;
+				case "Page.javascriptDialogClosed": if (tab.standIn?.kind === "dialog") { tab.standIn = undefined; this.#changed(); } return;
+				case "Page.fileChooserOpened": this.#fileChooser(tab, page, event.params); return;
+				case "Runtime.bindingCalled": if (event.params.name === this.#binding) this.#reported(tab, page, event.params); return;
+				case "Page.frameNavigated": {
+					if (event.params.frame?.parentId) return;
+					void cdp.send("Emulation.setDeviceMetricsOverride", VIEWPORT_OVERRIDE, event.sessionId).catch(() => undefined);
+					if (page.popup && tab.popup) { tab.popup.url = String(event.params.frame.url ?? tab.popup.url); tab.popup.mainFrameId = event.params.frame.id; this.#changed(); return; }
+					if (!tab.control) tab.privateNavigation = false;
+					tab.url = String(event.params.frame.url ?? tab.url); tab.mainFrameId = event.params.frame.id; tab.updatedAt = this.#now();
+					// A new page closes the stand-ins of the old one (a drop-down on a page that is gone).
+					if (tab.standIn && (tab.standIn.kind === "select" || tab.standIn.kind === "picker" || tab.standIn.kind === "datalist")) tab.standIn = undefined;
+					this.#scheduleSave(); this.#changed();
+					return;
+				}
 			}
 			return;
 		}
@@ -484,15 +574,22 @@ export class BrowserHost {
 				if (info.url && info.url !== tab.url) tab.url = info.url;
 				tab.title = info.title === tab.url ? "" : String(info.title ?? "").slice(0, 200);
 				tab.updatedAt = this.#now(); this.#scheduleSave(); this.#changed();
+				return;
 			}
+			const owner = [...this.tabs.values()].find(candidate => candidate.popup?.targetId === info.targetId);
+			if (owner?.popup) { owner.popup.title = info.title === info.url ? "" : String(info.title ?? "").slice(0, 200); this.#changed(); }
 		} else if (event.method === "Target.targetCreated") {
 			const info = event.params.targetInfo as { targetId: string; type: string; openerId?: string };
 			const known = [...this.tabs.values()].some(tab => tab.targetId === info.targetId);
-			const opener = info.openerId ? [...this.tabs.values()].find(tab => tab.targetId === info.openerId) : undefined;
-			// A window a page opened is not a tab of ours: close it.
-			if (info.type === "page" && opener && !known) void cdp.send("Target.closeTarget", { targetId: info.targetId }).catch(() => undefined);
+			const opener = info.openerId ? [...this.tabs.values()].find(tab => tab.targetId === info.openerId || tab.popup?.targetId === info.openerId) : undefined;
+			if (info.type !== "page" || !opener || known) return;
+			// A window the page opened while the owner holds the tab is adopted (sign-in pop-ups need it). Any other is closed.
+			if (opener.control && !opener.popup) void this.#adoptPopup(cdp, opener, info.targetId);
+			else void cdp.send("Target.closeTarget", { targetId: info.targetId }).catch(() => undefined);
 		} else if (event.method === "Target.targetDestroyed" || event.method === "Target.targetCrashed") {
 			const targetId = event.params.targetId as string;
+			const popupOwner = [...this.tabs.values()].find(candidate => candidate.popup?.targetId === targetId);
+			if (popupOwner) { this.#dropPopup(popupOwner); return; }
 			const tab = [...this.tabs.values()].find(candidate => candidate.targetId === targetId);
 			if (tab && event.method === "Target.targetDestroyed") {
 				if (tab.sessionId) this.#sessions.delete(tab.sessionId);
@@ -503,16 +600,80 @@ export class BrowserHost {
 		}
 	}
 
-	async #dialog(cdp: CdpConnection, tab: Tab, params: Record<string, any>): Promise<void> {
-		const type = String(params.type);
-		// A page dialog stops its script and blocks input until answered. Alerts and "leave this page" are accepted,
-		// questions are declined, and the agent can read what happened in the steps.
+	async #dialog(cdp: CdpConnection, tab: Tab, page: { sessionId: string }, params: Record<string, any>): Promise<void> {
+		const type = String(params.type) as "alert" | "confirm" | "prompt" | "beforeunload";
+		if (tab.control && tab.input) {
+			// The owner answers. The page is stuck until then and input would hang, so what is queued is dropped.
+			tab.input?.clear();
+			tab.pending.sessionId = page.sessionId;
+			tab.standIn = { kind: "dialog", id: this.#standInSeq++, dialogType: type, message: String(params.message ?? "").slice(0, 2_000), ...(type === "prompt" ? { defaultPrompt: String(params.defaultPrompt ?? "").slice(0, 1_000) } : {}) };
+			this.#changed();
+			return;
+		}
+		// An agent is driving: a page dialog stops its script and blocks input until answered. Alerts and "leave this page" are
+		// accepted, questions are declined, and what the page said is a step.
 		const accept = type === "alert" || type === "beforeunload";
 		this.step(tab, `A page ${type} said “${String(params.message ?? "").slice(0, 60)}”`, "done");
-		await cdp.send("Page.handleJavaScriptDialog", { accept }, tab.sessionId).catch(() => undefined);
+		await cdp.send("Page.handleJavaScriptDialog", { accept }, page.sessionId).catch(() => undefined);
 	}
 
-	async #paused(cdp: CdpConnection, tab: Tab, params: Record<string, any>): Promise<void> {
+	#fileChooser(tab: Tab, page: { sessionId: string }, params: Record<string, any>): void {
+		if (!tab.control || typeof params.backendNodeId !== "number") { this.step(tab, "A file chooser was blocked", "done"); return; }
+		tab.pending.file = { backendNodeId: params.backendNodeId, sessionId: page.sessionId };
+		tab.standIn = { kind: "file", id: this.#standInSeq++, multiple: params.mode === "selectMultiple" };
+		this.#changed();
+	}
+
+	async #authRequired(cdp: CdpConnection, tab: Tab, page: { sessionId: string }, params: Record<string, any>): Promise<void> {
+		const requestId = String(params.requestId);
+		const answer = (response: "CancelAuth" | "ProvideCredentials", credentials: { username?: string; password?: string } = {}) =>
+			cdp.send("Fetch.continueWithAuth", { requestId, authChallengeResponse: { response, ...credentials } }, page.sessionId).catch(() => undefined);
+		if (!tab.control || !tab.input || tab.standIn?.kind === "dialog") { await answer("CancelAuth"); return; }
+		const challenge = (params.authChallenge ?? {}) as { origin?: string; realm?: string; source?: string };
+		if (tab.pending.auth) { await answer("CancelAuth"); return; } // One prompt at a time.
+		tab.pending.auth = { requestId, sessionId: page.sessionId };
+		tab.standIn = { kind: "auth", id: this.#standInSeq++, origin: String(challenge.origin ?? "").slice(0, 200), ...(challenge.realm ? { realm: String(challenge.realm).slice(0, 200) } : {}), proxy: challenge.source === "Proxy" };
+		this.#changed();
+	}
+
+	/** The page script reported native UI the picture cannot show. Ignored unless the owner holds the tab. */
+	#reported(tab: Tab, page: { sessionId: string }, params: Record<string, any>): void {
+		if (!tab.control) return;
+		let report: NativeReport;
+		try { report = JSON.parse(String(params.payload)) as NativeReport; } catch { return; }
+		if (typeof report !== "object" || report === null) return;
+		// Page bindings are callable by untrusted scripts, not just by our injected listeners.
+		if (report.kind !== "datalist-close" && !Number.isSafeInteger(report.id)) return;
+		if ((report.kind === "select" || report.kind === "datalist") && (!Array.isArray(report.options) || report.options.some(option => !option || typeof option !== "object"))) return;
+		if (report.kind === "picker" && !["date", "time", "datetime-local", "month", "week", "color"].includes(report.input)) return;
+		// A dialog or a prompt of the site is in front; native UI behind it waits.
+		if (tab.standIn && (tab.standIn.kind === "dialog" || tab.standIn.kind === "auth" || tab.standIn.kind === "file")) return;
+		tab.pending.contextId = typeof params.executionContextId === "number" ? params.executionContextId : undefined;
+		tab.pending.sessionId = page.sessionId;
+		const text = (value: unknown, max: number) => typeof value === "string" ? value.slice(0, max) : "";
+		if (report.kind === "select" && Array.isArray(report.options)) {
+			tab.standIn = {
+				kind: "select", id: this.#standInSeq++, ...(report.label ? { label: text(report.label, 80) } : {}), selected: text(report.selected, 10),
+				options: report.options.slice(0, 500).map(option => ({ value: text(option.value, 10), label: text(option.label, 200), ...(option.disabled ? { disabled: true } : {}), ...(option.group ? { group: text(option.group, 100) } : {}) })),
+			};
+			tab.pending.standInId = report.id;
+		} else if (report.kind === "picker") {
+			tab.standIn = {
+				kind: "picker", id: this.#standInSeq++, input: report.input, value: text(report.value, 64), ...(report.label ? { label: text(report.label, 80) } : {}),
+				...(report.min ? { min: text(report.min, 40) } : {}), ...(report.max ? { max: text(report.max, 40) } : {}), ...(report.step ? { step: text(report.step, 20) } : {}),
+			};
+			tab.pending.standInId = report.id;
+		} else if (report.kind === "datalist" && Array.isArray(report.options)) {
+			tab.standIn = { kind: "datalist", id: this.#standInSeq++, options: report.options.slice(0, 50).map(option => ({ value: text(option.value, 200), ...(option.label ? { label: text(option.label, 120) } : {}) })) };
+			tab.pending.standInId = report.id;
+		} else if (report.kind === "datalist-close") {
+			if (tab.standIn?.kind !== "datalist") return;
+			tab.standIn = undefined;
+		} else return;
+		this.#changed();
+	}
+
+	async #paused(cdp: CdpConnection, tab: Tab, page: { sessionId: string; mainFrameId: string | undefined }, params: Record<string, any>): Promise<void> {
 		const requestId = String(params.requestId);
 		const decide = async (): Promise<boolean> => {
 			let url: URL;
@@ -525,19 +686,405 @@ export class BrowserHost {
 				if (!tab.blockedNotes.has(host)) { tab.blockedNotes.add(host); this.step(tab, `Blocked ${host}`, "done"); }
 				return false;
 			}
-			const isNavigation = params.resourceType === "Document" && params.frameId === tab.mainFrameId;
+			const isNavigation = params.resourceType === "Document" && params.frameId === page.mainFrameId;
 			// A page cannot reach the machine's own network unless the owner named that site.
 			if (!isNavigation && isPrivateHost(host) && !decided.site) {
 				let current = ""; try { current = new URL(tab.url).hostname; } catch { /* Blank. */ }
 				if (!isPrivateHost(current)) return false;
 			}
-			if (isNavigation && decided.rule === "ask") return (await this.authorize(tab, url.href)).ok;
+			// While the owner drives, a page the owner reaches by clicking is the owner's own choice; Never still holds.
+			if (isNavigation && decided.rule === "ask" && !tab.control) return (await this.authorize(tab, url.href)).ok;
 			return true;
 		};
 		let allowed = false;
 		try { allowed = await decide(); } catch (error) { this.options.log(`shared browser: request check failed: ${error}`); }
 		if (cdp.closed) return;
-		await cdp.send(allowed ? "Fetch.continueRequest" : "Fetch.failRequest", allowed ? { requestId } : { requestId, errorReason: "BlockedByClient" }, tab.sessionId).catch(() => undefined);
+		await cdp.send(allowed ? "Fetch.continueRequest" : "Fetch.failRequest", allowed ? { requestId } : { requestId, errorReason: "BlockedByClient" }, page.sessionId).catch(() => undefined);
+	}
+
+	// --- the owner takes a tab over ------------------------------------------------------------------------------
+
+	/** How long a client that lost its socket keeps the tab before it is handed back. A reconnect inside this takes it back. */
+	static readonly RELEASE_AFTER_MS = 30_000;
+	/** The longest an agent's call waits for the owner. After that it gets a plain message and the agent may try again. */
+	static readonly HOLD_AT_MOST_MS = 30 * 60_000;
+
+	/** The session of the page in front: a window the page opened while the owner holds the tab, else the tab's own. */
+	#front(tab: Tab): { targetId: string; sessionId: string } | undefined {
+		if (tab.popup?.sessionId) return { targetId: tab.popup.targetId, sessionId: tab.popup.sessionId };
+		return tab.targetId && tab.sessionId ? { targetId: tab.targetId, sessionId: tab.sessionId } : undefined;
+	}
+
+	#holding(tabId: number, holder: string): Tab {
+		const tab = this.tabs.get(tabId);
+		if (!tab) throw new ServerError("not_found", "There is no such browser tab");
+		if (!tab.control || tab.control.holder !== holder) throw new ServerError("permission_denied", "This device does not hold the tab");
+		return tab;
+	}
+
+	/**
+	 * Hold a tab. One client at a time: another's hold needs `steal`. The agent's calls in flight are cancelled (they could
+	 * read what the owner is about to type) and its next ones wait. Nothing the owner does is written down.
+	 */
+	async takeOver(tabId: number, request: { holder: string; label: string; steal: boolean; connection?: object }): Promise<{ granted: boolean; tab: Tab }> {
+		const tab = this.tabs.get(tabId);
+		if (!tab) throw new ServerError("not_found", "There is no such browser tab");
+		const cdp = this.#cdp;
+		if (!cdp || cdp.closed || !tab.sessionId) throw new ServerError("not_ready", "This tab is not open in the browser right now");
+		if (tab.changingControl) throw new ServerError("not_ready", "The driver is changing. Try again in a moment.");
+		if (tab.control && !request.steal && (tab.control.holder !== request.holder || (!tab.controlLost && tab.controlConnection !== request.connection))) return { granted: false, tab };
+		clearTimeout(tab.controlLost); tab.controlLost = undefined;
+		tab.controlConnection = request.connection;
+		if (tab.control) {
+			// The same client again (it reconnected) or another that took it: hold on, only the name may change.
+			tab.input?.clear();
+			tab.control = { holder: request.holder, label: request.label, since: tab.control.since };
+			this.#changed();
+			return { granted: true, tab };
+		}
+		tab.control = { holder: request.holder, label: request.label, since: this.#now() };
+		tab.driver = "owner";
+		tab.privateNavigation = true;
+		// Calls in flight end now, with a note that says why; the ones that follow wait for the hand back.
+		tab.changingControl = true;
+		tab.abort.abort("takeover");
+		// Detach the CLI daemon too: it subscribes to page events even between calls.
+		this.options.disconnectAgent?.(tabId);
+		tab.abort = new AbortController();
+		tab.input = new InputQueue(call => {
+			const front = this.#front(tab);
+			return front && this.#cdp && !this.#cdp.closed ? this.#cdp.send(call.method, call.params, front.sessionId, 5_000) : Promise.resolve();
+		}, () => this.options.log("shared browser: input failed"));
+		try { await this.#enterOwnerMode(cdp, tab); }
+		catch {
+			tab.control = undefined; tab.controlConnection = undefined; tab.input.close(); tab.input = undefined;
+			tab.driver = this.#restingDriver(tab);
+			for (const wake of [...tab.held]) wake();
+			this.#changed();
+			throw new ServerError("bad_request", "Could not take the tab over");
+		} finally { tab.changingControl = false; }
+		this.step(tab, "You took over", "done");
+		this.#changed();
+		return { granted: true, tab };
+	}
+
+	/** The page behaves for a person: windows open for real, native UI is reported, downloads are kept for the owner. */
+	async #enterOwnerMode(cdp: CdpConnection, tab: Tab): Promise<void> {
+		const sessionId = tab.sessionId;
+		if (!sessionId) return;
+		const send = (method: string, params: object = {}) => cdp.send(method, params, sessionId);
+		const source = `globalThis[Symbol.for(${JSON.stringify(NATIVE_OWNER_FLAG)})] = true;`;
+		// The page's reporting function exists only for a session that has the Runtime domain on, so it is added after it.
+		await send("Runtime.enable");
+		await send("Runtime.addBinding", { name: this.#binding });
+		tab.ownerScriptId = (await send("Page.addScriptToEvaluateOnNewDocument", { source }) as { identifier: string }).identifier;
+		await send("Runtime.evaluate", { expression: source }).catch(() => undefined);
+		// Chromium's download policy is profile-wide. Use the DevTools GUID, never guess from a suggested filename.
+		await cdp.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: join(this.options.directory, "transfer"), eventsEnabled: true });
+	}
+
+	async #leaveOwnerMode(cdp: CdpConnection | undefined, sessionId: string | undefined, scriptId: string | undefined): Promise<void> {
+		if (cdp && !cdp.closed && sessionId) {
+			const send = (method: string, params: object = {}) => cdp.send(method, params, sessionId).catch(() => undefined);
+			await send("Runtime.evaluate", { expression: `globalThis[Symbol.for(${JSON.stringify(NATIVE_OWNER_FLAG)})] = false;
+				for (const field of document.querySelectorAll('input[type="password"],input[autocomplete="one-time-code"]')) field.value = "";` });
+			if (scriptId) await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: scriptId });
+			await send("Runtime.disable");
+		}
+	}
+
+	/** Remove what the owner's session left on disk: files handed to a chooser and files the page downloaded. */
+	async #cleanTransfers(tab: Tab): Promise<void> {
+		const files = [...tab.downloads.values()];
+		tab.downloads.clear();
+		const upload = tab.uploadDir;
+		tab.uploadDir = undefined;
+		if (![...this.tabs.values()].some(other => other !== tab && other.control && other.input)) {
+			await this.#cdp?.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => undefined);
+		}
+		if (upload) await rm(upload, { recursive: true, force: true }).catch(() => undefined);
+		await Promise.all(files.map(async ({ download, path }) => {
+			if (download.state === "downloading") await this.#cancelDownload(download.id);
+			if (path) await rm(path, { force: true }).catch(() => undefined);
+		}));
+	}
+
+	/** Give the tab back. The agent's waiting calls carry on with a note that the page changed. */
+	async handBack(tabId: number, holder: string | undefined, reason: "owner" | "disconnected" | "closed" = "owner"): Promise<Tab> {
+		const tab = this.tabs.get(tabId);
+		if (!tab) throw new ServerError("not_found", "There is no such browser tab");
+		if (!tab.control) return tab;
+		if (tab.changingControl) throw new ServerError("not_ready", "The driver is changing");
+		if (holder !== undefined && tab.control.holder !== holder) throw new ServerError("permission_denied", "This device does not hold the tab");
+		clearTimeout(tab.controlLost); tab.controlLost = undefined;
+		const cdp = this.#cdp;
+		tab.changingControl = true;
+		const from = tab.control.since;
+		tab.input?.close(); tab.input = undefined;
+		// A question the page is still waiting on is answered the way an agent's would be, so the page is not left stuck.
+		const sessionId = tab.pending.sessionId ?? tab.sessionId;
+		if (tab.standIn?.kind === "dialog" && cdp && !cdp.closed) await cdp.send("Page.handleJavaScriptDialog", { accept: tab.standIn.dialogType === "alert" || tab.standIn.dialogType === "beforeunload" }, sessionId).catch(() => undefined);
+		if (tab.pending.auth && cdp && !cdp.closed) await cdp.send("Fetch.continueWithAuth", { requestId: tab.pending.auth.requestId, authChallengeResponse: { response: "CancelAuth" } }, tab.pending.auth.sessionId).catch(() => undefined);
+		tab.standIn = undefined; tab.pending = {};
+		const popup = tab.popup;
+		if (popup) { this.#dropPopup(tab); if (cdp && !cdp.closed) await cdp.send("Target.closeTarget", { targetId: popup.targetId }).catch(() => undefined); }
+		const scriptId = tab.ownerScriptId; tab.ownerScriptId = undefined;
+		await this.#leaveOwnerMode(cdp, tab.sessionId, scriptId);
+		await this.#cleanTransfers(tab);
+		tab.control = undefined;
+		tab.controlConnection = undefined; tab.changingControl = false;
+		tab.last = undefined;
+		tab.lastSpan = { from, to: this.#now() };
+		tab.driver = tab.pendingAsks.size > 0 ? "waiting" : this.#restingDriver(tab);
+		this.step(tab, reason === "disconnected" ? "The tab was handed back (that device went away)" : "You handed the tab back", "done");
+		for (const wake of [...tab.held]) wake();
+		this.#scheduleSave();
+		this.#changed();
+		return tab;
+	}
+
+	/** A client's socket closed. Its tabs stay held for a short while, so a dropped connection that returns carries on. */
+	connectionLost(holder: string, connection?: object): void {
+		for (const tab of this.tabs.values()) {
+			if (tab.control?.holder !== holder || tab.controlLost || (connection !== undefined && tab.controlConnection !== connection)) continue;
+			tab.controlLost = setTimeout(() => { tab.controlLost = undefined; void this.handBack(tab.tabId, holder, "disconnected").catch(() => undefined); }, BrowserHost.RELEASE_AFTER_MS);
+		}
+	}
+
+	/**
+	 * An agent's call arrives. While the owner holds the tab it waits here, so it neither reads the page nor types into it.
+	 * Returns what the call should be told when it carries on, or why it gave up.
+	 */
+	async waitForOwner(tab: Tab, signal: AbortSignal, maxMs = BrowserHost.HOLD_AT_MOST_MS): Promise<{ held: false } | { held: true; ms: number; outcome: "handed-back" | "stopped" | "too-long" }> {
+		if (!tab.control) return { held: false };
+		const started = Date.now();
+		while (tab.control) {
+			if (signal.aborted || tab.stopped) return this.#heldDone(started, "stopped");
+			const left = maxMs - (Date.now() - started);
+			if (left <= 0) return this.#heldDone(started, "too-long");
+			await new Promise<void>(resolve => {
+				const wake = (): void => { clearTimeout(timer); signal.removeEventListener("abort", wake); tab.held.delete(wake); resolve(); };
+				const timer = setTimeout(wake, Math.min(left, 60_000));
+				signal.addEventListener("abort", wake, { once: true });
+				tab.held.add(wake);
+				this.#changed();
+			});
+		}
+		return this.#heldDone(started, "handed-back");
+	}
+
+	#heldDone(started: number, outcome: "handed-back" | "stopped" | "too-long"): { held: true; ms: number; outcome: "handed-back" | "stopped" | "too-long" } {
+		this.#changed();
+		return { held: true, ms: Date.now() - started, outcome };
+	}
+
+	/** Input from the client that holds the tab. Dropped when it does not, or while a page dialog is open. */
+	input(tabId: number, holder: string, event: BrowserInputEvent): void {
+		const tab = this.tabs.get(tabId);
+		if (!tab?.control || tab.control.holder !== holder || !tab.input) return;
+		if (tab.standIn?.kind === "dialog") return;
+		tab.input.push(inputCalls(event));
+	}
+
+	// --- stand-ins: answering the native UI the picture does not show --------------------------------------------
+
+	/** A page dialog, answered outside the input queue: input hangs while a dialog is open. */
+	async answerDialog(tabId: number, holder: string, standIn: number, accept: boolean, text: string | undefined): Promise<void> {
+		const tab = this.#holding(tabId, holder);
+		if (tab.standIn?.kind !== "dialog" || tab.standIn.id !== standIn) return;
+		const sessionId = tab.pending.sessionId ?? tab.sessionId;
+		tab.standIn = undefined;
+		this.#changed();
+		await this.#cdp?.send("Page.handleJavaScriptDialog", { accept, ...(accept && text !== undefined ? { promptText: text } : {}) }, sessionId).catch(() => undefined);
+	}
+
+	/** A drop-down, a picker or a suggestion list. The page script applies the choice and fires the page's own events. */
+	async answerStandIn(tabId: number, holder: string, standIn: number, value: string | undefined): Promise<void> {
+		const tab = this.#holding(tabId, holder);
+		const current = tab.standIn;
+		if (!current || current.id !== standIn || (current.kind !== "select" && current.kind !== "picker" && current.kind !== "datalist")) return;
+		const { standInId, contextId, sessionId } = tab.pending;
+		tab.standIn = undefined; tab.pending.standInId = undefined;
+		this.#changed();
+		if (value === undefined || standInId === undefined || !sessionId) return;
+		const expression = `globalThis[Symbol.for(${JSON.stringify("kemiri.apply")})](${standInId}, ${JSON.stringify(value)})`;
+		await this.#cdp?.send("Runtime.evaluate", { expression, ...(contextId === undefined ? {} : { contextId }) }, sessionId).catch(() => undefined);
+	}
+
+	/** The site's own sign-in prompt (HTTP authentication). The credentials go to that one request and are not kept. */
+	async answerAuth(tabId: number, holder: string, standIn: number, credentials: { username: string; password: string } | undefined): Promise<void> {
+		const tab = this.#holding(tabId, holder);
+		const pending = tab.pending.auth;
+		if (tab.standIn?.kind !== "auth" || tab.standIn.id !== standIn || !pending) return;
+		tab.pending.auth = undefined; tab.standIn = undefined;
+		this.#changed();
+		await this.#cdp?.send("Fetch.continueWithAuth", {
+			requestId: pending.requestId,
+			authChallengeResponse: credentials ? { response: "ProvideCredentials", username: credentials.username, password: credentials.password } : { response: "CancelAuth" },
+		}, pending.sessionId).catch(() => undefined);
+	}
+
+	/** Files from the owner's device for the page's file chooser. They are written to a private folder, handed over, and removed on hand back. */
+	async answerUpload(tabId: number, holder: string, standIn: number, files: { name: string; data: string }[] | undefined): Promise<void> {
+		const tab = this.#holding(tabId, holder);
+		const pending = tab.pending.file;
+		if (tab.standIn?.kind !== "file" || tab.standIn.id !== standIn || !pending) return;
+		if (!files || files.length === 0) { tab.pending.file = undefined; tab.standIn = undefined; this.#changed(); return; }
+		const total = files.reduce((sum, file) => sum + base64Bytes(file.data), 0);
+		if (total > BROWSER_FILE_BYTES) throw new ServerError("bad_request", `Those files are ${(total / 1_048_576).toFixed(1)} MB. The most this browser takes from a device is ${BROWSER_FILE_BYTES / 1_048_576} MB at a time.`);
+		if (!tab.standIn.multiple && files.length > 1) throw new ServerError("bad_request", "This page takes one file");
+		const root = tab.uploadDir ??= join(this.options.directory, "transfer", `u${tab.tabId}-${randomBytes(4).toString("hex")}`);
+		const paths: string[] = [];
+		for (const [index, file] of files.entries()) {
+			const directory = join(root, `${standIn}-${index}`);
+			await mkdir(directory, { recursive: true, mode: 0o700 });
+			const path = join(directory, safeFileName(file.name));
+			await writeFile(path, Buffer.from(file.data, "base64"), { mode: 0o600 });
+			paths.push(path);
+		}
+		if (tab.uploadDir !== root || tab.control?.holder !== holder || tab.standIn?.id !== standIn) {
+			if (tab.uploadDir !== root) await rm(root, { recursive: true, force: true }).catch(() => undefined);
+			return;
+		}
+		tab.pending.file = undefined; tab.standIn = undefined;
+		this.#changed();
+		await this.#cdp?.send("DOM.setFileInputFiles", { files: paths, backendNodeId: pending.backendNodeId }, pending.sessionId);
+	}
+
+	async #cancelDownload(guid: string): Promise<void> {
+		await this.#cdp?.send("Browser.cancelDownload", { guid }).catch(() => undefined);
+		if (/^[a-f0-9-]+$/i.test(guid)) await rm(join(this.options.directory, "transfer", guid), { force: true }).catch(() => undefined);
+	}
+	#downloadBegan(tab: Tab, params: Record<string, any>): void {
+		if (!tab.control || typeof params.guid !== "string") return;
+		const id = params.guid.slice(0, 80);
+		if (!/^[a-f0-9-]+$/i.test(id)) return;
+		tab.downloads.set(id, { download: { id, name: safeFileName(String(params.suggestedFilename ?? ""), "download"), state: "downloading", received: 0 } });
+		this.#changed();
+	}
+
+	#downloadProgress(tab: Tab, params: Record<string, any>): void {
+		const entry = tab.downloads.get(String(params.guid));
+		if (!entry) return;
+		entry.download.received = Number(params.receivedBytes) || 0;
+		if (typeof params.totalBytes === "number" && params.totalBytes > 0) entry.download.total = params.totalBytes;
+		if (params.state === "canceled") entry.download.state = "failed";
+		else if (params.state === "completed") {
+			entry.path = join(this.options.directory, "transfer", entry.download.id);
+			entry.download.state = "ready";
+		}
+		this.#changed();
+	}
+
+	/** Bring a downloaded file to the client, or drop it. The file leaves the backend once it has been handed over. */
+	async takeDownload(tabId: number, holder: string, downloadId: string, discard: boolean): Promise<{ name: string; size: number; data?: string }> {
+		const tab = this.#holding(tabId, holder);
+		const entry = tab.downloads.get(downloadId);
+		if (!entry) throw new ServerError("not_found", "That download is gone");
+		if (discard) {
+			tab.downloads.delete(downloadId); this.#changed();
+			if (entry.download.state === "downloading") await this.#cancelDownload(downloadId);
+			if (entry.path) await rm(entry.path, { force: true }).catch(() => undefined);
+			return { name: entry.download.name, size: 0 };
+		}
+		if (entry.download.state !== "ready" || !entry.path) throw new ServerError("not_ready", "That download is not finished");
+		const size = (await stat(entry.path)).size;
+		if (size > BROWSER_FILE_BYTES) throw new ServerError("bad_request", `${entry.download.name} is ${(size / 1_048_576).toFixed(1)} MB. The most this browser brings to a device is ${BROWSER_FILE_BYTES / 1_048_576} MB.`);
+		const data = (await readFile(entry.path)).toString("base64");
+		tab.downloads.delete(downloadId); this.#changed();
+		await rm(entry.path, { force: true }).catch(() => undefined);
+		return { name: entry.download.name, size, data };
+	}
+
+	// --- windows the page opens while the owner holds the tab ----------------------------------------------------
+
+	async #adoptPopup(cdp: CdpConnection, tab: Tab, targetId: string): Promise<void> {
+		tab.popup = { targetId, sessionId: "", url: "", title: "" };
+		try {
+			const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
+			tab.popup.sessionId = sessionId;
+			this.#sessions.set(sessionId, tab);
+			const send = (method: string, params: object = {}) => cdp.send(method, params, sessionId);
+			await send("Page.enable");
+			await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+			await send("Emulation.setDeviceMetricsOverride", VIEWPORT_OVERRIDE);
+			await send("Page.addScriptToEvaluateOnNewDocument", { source: this.#script, runImmediately: true });
+			await send("Page.addScriptToEvaluateOnNewDocument", { source: `globalThis[Symbol.for(${JSON.stringify(NATIVE_OWNER_FLAG)})] = true;`, runImmediately: true });
+			await send("Runtime.enable");
+			await send("Runtime.addBinding", { name: this.#binding });
+			await send("Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => undefined);
+			await send("Fetch.enable", { patterns: [{ urlPattern: "*" }], handleAuthRequests: true });
+			const tree = await send("Page.getFrameTree").catch(() => undefined) as { frameTree?: { frame?: { id: string; url: string } } } | undefined;
+			if (tree?.frameTree?.frame) { tab.popup.mainFrameId = tree.frameTree.frame.id; tab.popup.url = tree.frameTree.frame.url; }
+		} catch (error) {
+			this.options.log(`shared browser: could not adopt a window: ${error instanceof Error ? error.message : String(error)}`);
+			this.#dropPopup(tab);
+			await cdp.send("Target.closeTarget", { targetId }).catch(() => undefined);
+			return;
+		}
+		if (!tab.popup || !tab.control) { await cdp.send("Target.closeTarget", { targetId }).catch(() => undefined); return; }
+		this.step(tab, "A page opened a new window", "done");
+		this.#endViewers(tab, "restarted");
+		this.#changed();
+	}
+
+	#dropPopup(tab: Tab, notify = true): void {
+		const popup = tab.popup;
+		if (!popup) return;
+		tab.popup = undefined;
+		if (popup.sessionId) this.#sessions.delete(popup.sessionId);
+		if (tab.pending.sessionId === popup.sessionId) { tab.standIn = undefined; tab.pending = {}; }
+		if (!notify) return;
+		this.#endViewers(tab, "restarted");
+		this.#changed();
+	}
+
+	#endViewers(tab: Tab, reason: "closed" | "restarted" | "disabled"): void {
+		for (const entry of [...tab.viewers]) { tab.viewers.delete(entry); entry.viewer.close(); entry.ended(reason); }
+	}
+
+	/** The owner closes the window the page opened; the tab's own page is in front again. */
+	async closePopup(tabId: number, holder: string): Promise<void> {
+		const tab = this.#holding(tabId, holder);
+		const popup = tab.popup;
+		if (!popup) return;
+		this.#dropPopup(tab);
+		await this.#cdp?.send("Target.closeTarget", { targetId: popup.targetId }).catch(() => undefined);
+	}
+
+	// --- sign-ins kept in the profile ----------------------------------------------------------------------------
+
+	/** The sites that hold cookies, with how many. Names and counts only; a value never leaves this method. */
+	async signedIn(): Promise<{ running: boolean; sites: { host: string; cookies: number }[] }> {
+		const cdp = this.#cdp;
+		if (!cdp || cdp.closed) return { running: false, sites: [] };
+		const { cookies } = await cdp.send<{ cookies: { domain: string }[] }>("Storage.getCookies", {});
+		const counts = new Map<string, number>();
+		for (const cookie of cookies) { const host = cookieHost(cookie.domain); if (host) counts.set(host, (counts.get(host) ?? 0) + 1); }
+		return { running: true, sites: [...counts].map(([host, count]) => ({ host, cookies: count })).sort((a, b) => a.host.localeCompare(b.host)) };
+	}
+
+	/** Sign out of a site: delete its cookies and clear the storage of its pages. Tabs showing it are reloaded, signed out. */
+	async clearSite(host: string): Promise<{ cookies: number; origins: number }> {
+		const cdp = await this.connect();
+		const { cookies } = await cdp.send<{ cookies: { name: string; domain: string; path: string }[] }>("Storage.getCookies", {});
+		const mine = cookies.filter(cookie => cookieBelongsToSite(cookie.domain, host));
+		const open = [...this.tabs.values()];
+		let sessionId = open.find(tab => tab.sessionId)?.sessionId;
+		let temporary: string | undefined;
+		if (!sessionId) {
+			temporary = (await cdp.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" })).targetId;
+			sessionId = (await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId: temporary, flatten: true })).sessionId;
+		}
+		try {
+			for (const cookie of mine) await cdp.send("Network.deleteCookies", { name: cookie.name, domain: cookie.domain, path: cookie.path }, sessionId);
+			const origins = new Set<string>([`https://${host}`, `http://${host}`]);
+			const onSite = (url: string) => { try { const parsed = new URL(url); return parsed.hostname === host || parsed.hostname.endsWith(`.${host}`) ? parsed : undefined; } catch { return undefined; } };
+			for (const tab of open) { const parsed = onSite(tab.url); if (parsed) origins.add(parsed.origin); }
+			for (const origin of origins) await cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" }, sessionId).catch(() => undefined);
+			for (const tab of open) if (tab.sessionId && onSite(tab.url)) await cdp.send("Page.reload", { ignoreCache: true }, tab.sessionId).catch(() => undefined);
+			return { cookies: mine.length, origins: origins.size };
+		} finally { if (temporary) await cdp.send("Target.closeTarget", { targetId: temporary }).catch(() => undefined); }
 	}
 
 	// --- watching ------------------------------------------------------------------------------------------------
@@ -549,28 +1096,30 @@ export class BrowserHost {
 		const tab = this.tabs.get(tabId);
 		if (!tab) throw new ServerError("not_found", "There is no such browser tab");
 		const cdp = this.#cdp;
-		if (!cdp || cdp.closed || !tab.targetId || !tab.sessionId) throw new ServerError("not_ready", "This tab is not open in the browser right now");
+		const front = this.#front(tab);
+		if (!cdp || cdp.closed || !front) throw new ServerError("not_ready", "This tab is not open in the browser right now");
 		const entry = { viewer: undefined as unknown as TabViewer, ended: options.ended };
 		const viewer = new TabViewer({
-			tabId, cdp, targetId: tab.targetId, maxWidth: options.maxWidth, send: options.send,
+			tabId, cdp, targetId: front.targetId, maxWidth: options.maxWidth, pageSize: VIEWPORT, send: options.send,
 			onEnded: () => { tab.viewers.delete(entry); },
-			onPicture: picture => { tab.last = picture; },
+			// While the owner holds the tab the last picture is not kept: it would show the owner's page to the next viewer.
+			onPicture: picture => { if (!tab.control) tab.last = picture; },
 		});
 		entry.viewer = viewer;
 		tab.viewers.add(entry);
-		const initial = await this.#firstPicture(cdp, tab, options.maxWidth);
+		const initial = await this.#firstPicture(cdp, tab, front.sessionId, options.maxWidth);
 		await viewer.start(initial);
 		return { viewer, width: VIEWPORT.width, height: VIEWPORT.height, stop: () => { tab.viewers.delete(entry); viewer.close(); } };
 	}
 
 	/** The picture a viewer sees first: a fresh capture, since a still page produces no screencast frames. */
-	async #firstPicture(cdp: CdpConnection, tab: Tab, maxWidth: number): Promise<{ jpeg: Uint8Array; width: number; height: number; capturedAt: number } | undefined> {
+	async #firstPicture(cdp: CdpConnection, tab: Tab, sessionId: string, maxWidth: number): Promise<{ jpeg: Uint8Array; width: number; height: number; capturedAt: number } | undefined> {
 		try {
 			const scale = Math.min(1, maxWidth / VIEWPORT.width);
 			const shot = await cdp.send<{ data: string }>("Page.captureScreenshot", {
 				format: "jpeg", quality: 70, clip: { x: 0, y: 0, width: VIEWPORT.width, height: VIEWPORT.height, scale },
-			}, tab.sessionId, 5_000);
+			}, sessionId, 5_000);
 			return { jpeg: Uint8Array.from(Buffer.from(shot.data, "base64")), width: VIEWPORT.width, height: VIEWPORT.height, capturedAt: Date.now() };
-		} catch { return tab.last; }
+		} catch { return tab.control ? undefined : tab.last; }
 	}
 }

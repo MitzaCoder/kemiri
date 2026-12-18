@@ -26,6 +26,8 @@ export class TabViewer {
 		cdp: CdpConnection;
 		targetId: string;
 		maxWidth: number;
+		/** The page's size in CSS pixels. Every picture carries it, whatever size the picture is, and input coordinates are in these units. */
+		pageSize: { width: number; height: number };
 		/** Send one binary frame; false when the socket is gone. */
 		send: (frame: Uint8Array) => boolean;
 		pacer?: FramePacer;
@@ -72,10 +74,10 @@ export class TabViewer {
 
 	#event(event: CdpEvent): void {
 		if (this.#closed || event.sessionId !== this.#sessionId || event.method !== "Page.screencastFrame") return;
-		const { data, metadata, sessionId: ackId } = event.params as { data: string; metadata: { deviceWidth?: number; deviceHeight?: number }; sessionId: number };
+		const { data, sessionId: ackId } = event.params as { data: string; sessionId: number };
 		this.#offer({
 			jpeg: Uint8Array.from(Buffer.from(data, "base64")),
-			width: Math.round(metadata?.deviceWidth ?? 0), height: Math.round(metadata?.deviceHeight ?? 0),
+			width: this.options.pageSize.width, height: this.options.pageSize.height,
 			capturedAt: Date.now(), chromiumAck: ackId,
 		});
 	}

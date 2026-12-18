@@ -1,0 +1,518 @@
+/**
+ * Taking over a tab, end to end: a real Chromium with a temporary profile, the pinned agent-browser CLI, a synthetic site
+ * with a sign-in form and every kind of native UI. Skipped when Chromium or the CLI is not available
+ * (`TEST_AGENT_BROWSER` names the CLI binary).
+ */
+import { afterEach, expect, test } from "bun:test";
+import { readdir, readFile, rm, stat } from "node:fs/promises";
+import { inflateSync } from "node:zlib";
+import { join } from "node:path";
+import { BROWSER_MODIFIER, encodeBrowserInput, type BrowserInputEvent, type BrowserStatus, type BrowserTab } from "@kemiri/protocol";
+import { childEnvironment } from "../src/child-environment.ts";
+import { createSetup, errorOf, TestClient } from "./support.ts";
+
+const chromium = Bun.which("chromium") ?? Bun.which("chromium-browser") ?? Bun.which("google-chrome");
+const cli = childEnvironment().TEST_AGENT_BROWSER;
+const available = Boolean(chromium && cli && (await Bun.file(cli).exists()));
+const stack = available ? test : test.skip;
+
+const faux = { provider: "faux", modelId: "faux-1" };
+const cleanup: (() => void | Promise<void>)[] = [];
+afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+
+const CANARY = "kemiri-canary-7f3a91c2";
+
+/** A synthetic site: a sign-in form, a members page, and one page with every kind of native UI. */
+function demoSite() {
+	const state = { posts: [] as string[], uploaded: "", auth: "", hits: [] as string[], chosen: "" };
+	const html = (title: string, body: string, headers: Record<string, string> = {}) =>
+		new Response(`<!doctype html><title>${title}</title><body style="font:16px sans-serif;margin:24px">${body}</body>`, { headers: { "content-type": "text/html", ...headers } });
+	const server = Bun.serve({
+		hostname: "127.0.0.1", port: 0,
+		async fetch(request) {
+			const url = new URL(request.url);
+			const signedIn = /(?:^|; )sid=member/.test(request.headers.get("cookie") ?? "");
+			state.hits.push(`${request.method} ${url.pathname}`);
+			if (url.pathname === "/") return signedIn
+				? html("Members", `<h1>Welcome back, Alex</h1><a href="/native">native</a>`)
+				: html("Sign in", `<h1>Sign in</h1><form method="post" action="/login"><label>Name <input name="user" aria-label="Name" autocomplete="off"></label><label>Password <input name="pass" type="password" aria-label="Password" autocomplete="off"></label><button id="go">Sign in</button></form>`);
+			if (url.pathname === "/login" && request.method === "POST") {
+				const form = new URLSearchParams(await request.text());
+				state.posts.push(`${form.get("user")}:${form.get("pass")}`);
+				if (form.get("pass") === "open-sesame") return new Response(null, { status: 303, headers: { location: "/", "set-cookie": "sid=member; Path=/; HttpOnly" } });
+				return html("Sign in", "<h1>Wrong password</h1>");
+			}
+			if (url.pathname === "/native") return html("Native", `
+				<select id="pick" aria-label="Plan"><option value="s">Starter<option value="p">Studio<option value="t">Team</select>
+				<input id="when" type="date" aria-label="Day"><input id="tone" type="color" value="#336699" aria-label="Tone">
+				<input id="fruit" list="fruits" aria-label="Fruit"><datalist id="fruits"><option value="apple"><option value="pear"><option value="peach"></datalist>
+				<input id="file" type="file" aria-label="Receipt">
+				<button id="ask" onclick="document.title = 'answer:' + prompt('Name your plan', 'Studio')">Ask</button>
+				<button id="confirm" onclick="document.title = 'confirmed:' + confirm('Delete everything?')">Confirm</button>
+				<button id="win" onclick="window.open('/popup', '_blank')">Open window</button>
+				<a id="dl" href="/report.txt" download>Download</a>
+				<a id="secret" href="/secret">Members only</a>
+				<div id="out"></div>
+				<script>for (const id of ['pick','when','tone','fruit','file']) document.getElementById(id).addEventListener('change', event => { document.getElementById('out').textContent += id + '=' + (event.target.files ? event.target.files[0].name : event.target.value) + ';'; });</script>`);
+			if (url.pathname === "/bar") return html("Bar", `<div style="position:fixed;left:0;top:0;width:1024px;height:12px;background:#cc3333"></div>`);
+			if (url.pathname === "/popup") return html("Popup", `<h1>Sign in with a provider</h1><button id="approve" onclick="window.opener.postMessage('approved', '*'); window.close()">Approve</button>`);
+			if (url.pathname === "/report.txt") return new Response("quarterly numbers", { headers: { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="report.txt"' } });
+			if (url.pathname === "/secret") {
+				const header = request.headers.get("authorization");
+				if (!header) return new Response("no", { status: 401, headers: { "www-authenticate": 'Basic realm="Members"' } });
+				state.auth = Buffer.from(header.replace(/^Basic /, ""), "base64").toString();
+				return html("Secret", `<h1>Secret page for ${state.auth.split(":")[0]}</h1>`);
+			}
+			return new Response("not found", { status: 404 });
+		},
+	});
+	cleanup.push(() => server.stop(true));
+	return { server, state, origin: `http://127.0.0.1:${server.port}` };
+}
+
+async function fixture(options: { log?: (message: string) => void } = {}) {
+	const logs: string[] = [];
+	const setup = await createSetup({
+		terminals: false, log: message => { logs.push(message); options.log?.(message); },
+		sharedBrowser: { agentCommand: async () => cli!, retryDelays: [100], askTimeoutMs: 30_000 },
+	});
+	const client = await TestClient.open(setup.server);
+	cleanup.push(() => client.close());
+	const hello = await client.request({ type: "hello", protocolVersion: 1, client: { name: "browser-test", features: [] } });
+	if (hello.type !== "hello") throw errorOf(hello);
+	const added = await client.request({ type: "projects.add", path: setup.projectDir });
+	if (added.type !== "projects.add") throw errorOf(added);
+	const projectId = added.project.id;
+	const configured = await client.request({ type: "projects.configure", projectId, coordinatorModel: faux, workerModels: [faux] });
+	if (configured.type !== "projects.configure") throw errorOf(configured);
+	const { runtime } = await setup.server.manager.open(projectId);
+	cleanup.push(async () => {
+		await setup.server.sharedBrowser?.runner.stopAll().catch(() => undefined);
+		await setup.server.sharedBrowser?.host.disconnect(true).catch(() => undefined);
+		await rm(setup.server.sharedBrowser!.runner.directory, { recursive: true, force: true });
+	});
+	await client.request({ type: "browser.settings.set", enabled: true, project: { projectId, enabled: true, roles: ["coordinator"] } });
+	await client.request({ type: "browser.site.set", host: "127.0.0.1", rule: "always" });
+	return { setup, client, projectId, runtime, browser: setup.server.sharedBrowser!, logs };
+}
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+async function status(client: TestClient): Promise<BrowserStatus> {
+	const response = await client.request({ type: "browser.status" });
+	if (response.type !== "browser.status") throw errorOf(response);
+	return response.status;
+}
+
+async function until<T>(check: () => Promise<T | undefined | false> | T | undefined | false, what: string, ms = 20_000): Promise<T> {
+	const end = Date.now() + ms;
+	while (Date.now() < end) { const value = await check(); if (value) return value; await Bun.sleep(30); }
+	throw new Error(`Timed out waiting for ${what}`);
+}
+
+const outputs: string[] = [];
+async function callTool(runtime: Fixture["runtime"], name: string, args: Record<string, unknown>) {
+	const tool = runtime.registry.snapshot().tools().find(entry => entry.tool.name === name)?.tool;
+	if (!tool) throw new Error(`No tool ${name}`);
+	const api = { conversationId: runtime.conversation.id, details: async () => undefined } as never;
+	const result = await tool.execute(args as never, api, { abortSignal: new AbortController().signal } as never) as { output: { text: string }[]; isError?: boolean };
+	const text = result.output.map(part => part.text).join("");
+	outputs.push(text);
+	return { text, isError: result.isError === true };
+}
+
+/** What a person does at the client: take the tab, then send input frames. */
+function owner(fixture: Fixture, tabId: number, holder = "web-test-holder") {
+	const connection = fixture.client;
+	const input = (event: BrowserInputEvent) => connection.sendBinary(encodeBrowserInput(tabId, event));
+	const page = (expression: string) => {
+		const tab = [...fixture.browser.host.tabs.values()].find(candidate => candidate.tabId === tabId)!;
+		const sessionId = tab.popup?.sessionId || tab.sessionId;
+		return fixture.browser.host.connection!.send<{ result: { value: any } }>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, sessionId).then(result => result.result.value);
+	};
+	const center = async (selector: string): Promise<{ x: number; y: number }> => {
+		const rect = await page(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+		return rect;
+	};
+	const api = {
+		holder, input, page, center,
+		takeOver: async (steal = false) => fixture.client.request({ type: "browser.takeover", tabId, holder, label: "this browser", ...(steal ? { steal } : {}) }),
+		handBack: async () => fixture.client.request({ type: "browser.handback", tabId, holder }),
+		click: async (selector: string) => {
+			const { x, y } = await center(selector);
+			input({ type: "mouse", action: "move", button: 0, buttons: 0, modifiers: 0, clickCount: 0, x, y });
+			input({ type: "mouse", action: "down", button: 1, buttons: 1, modifiers: 0, clickCount: 1, x, y });
+			input({ type: "mouse", action: "up", button: 1, buttons: 0, modifiers: 0, clickCount: 1, x, y });
+		},
+		type: (text: string) => {
+			for (const char of text) {
+				input({ type: "key", action: "down", modifiers: 0, keyCode: char.toUpperCase().charCodeAt(0), key: char, code: "", text: char });
+				input({ type: "key", action: "up", modifiers: 0, keyCode: char.toUpperCase().charCodeAt(0), key: char, code: "", text: "" });
+			}
+		},
+		press: (key: string, keyCode: number, text = "") => {
+			input({ type: "key", action: "down", modifiers: 0, keyCode, key, code: key, text });
+			input({ type: "key", action: "up", modifiers: 0, keyCode, key, code: key, text: "" });
+		},
+		tab: async (): Promise<BrowserTab> => (await status(fixture.client)).tabs.find(candidate => candidate.tabId === tabId)!,
+		standIn: async (kind: string) => until(async () => { const current = await api.tab(); return current.standIn?.kind === kind ? current.standIn : undefined; }, `a ${kind} stand-in`),
+	};
+	return api;
+}
+
+async function openSite(fixture: Fixture, path: string, origin: string): Promise<number> {
+	const opened = await callTool(fixture.runtime, "browser_open", { url: `${origin}${path}` });
+	expect(opened.isError).toBe(false);
+	return (await status(fixture.client)).tabs[0]!.tabId;
+}
+
+async function everyFile(root: string, skip: (path: string) => boolean): Promise<string[]> {
+	const found: string[] = [];
+	const walk = async (directory: string) => {
+		for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
+			const path = join(directory, entry.name);
+			if (skip(path)) continue;
+			if (entry.isDirectory()) await walk(path); else if (entry.isFile() && (await stat(path)).size < 50_000_000) found.push(path);
+		}
+	};
+	await walk(root);
+	return found;
+}
+
+stack("the owner signs in by hand: the agent's calls wait, nothing typed is kept, the agent carries on signed in", async () => {
+	const fixtureValue = await fixture();
+	const { client, runtime, browser, setup, logs } = fixtureValue;
+	const site = demoSite();
+	const tabId = await openSite(fixtureValue, "/", site.origin);
+	const snapshotBefore = await callTool(runtime, "browser_snapshot", {});
+	expect(snapshotBefore.text).toContain('textbox "Name"');
+	expect((await status(client)).capabilities.input).toBe(true);
+
+	const me = owner(fixtureValue, tabId);
+	const taken = await me.takeOver();
+	expect(taken).toMatchObject({ type: "browser.takeover", granted: true, tab: { driver: "owner", control: { holder: "web-test-holder", label: "this browser" } } });
+	expect(JSON.stringify(taken)).not.toContain("connection");
+	await me.handBack();
+
+	// A call that is running when the owner takes over is cancelled, and says why.
+	const running = callTool(runtime, "browser_wait", { ms: 3_000 });
+	await Bun.sleep(600);
+	const cut = await me.takeOver();
+	expect(cut).toMatchObject({ granted: true });
+	const ranResult = await running;
+	expect(ranResult).toMatchObject({ isError: true, text: expect.stringContaining("owner took over this tab while the call ran") });
+	await me.handBack();
+	expect(await me.takeOver()).toMatchObject({ granted: true });
+
+	// The agent's next call waits. It does not run: the proxy refuses the CLI while the owner drives.
+	const waiting = callTool(runtime, "browser_snapshot", {});
+	await until(async () => (await me.tab()).held === true, "the agent's call to be held");
+	expect((await me.tab()).driver).toBe("owner");
+	const hitsBefore = site.state.hits.length;
+
+	// Another client cannot take it without saying so, and its input is ignored.
+	const other = await TestClient.open(setup.server);
+	cleanup.push(() => other.close());
+	await other.hello();
+	const refused = await other.request({ type: "browser.takeover", tabId, holder: "someone-else", label: "the laptop" });
+	expect(refused).toMatchObject({ type: "browser.takeover", granted: false, tab: { control: { holder: "web-test-holder" } } });
+	expect((await other.request({ type: "browser.handback", tabId, holder: "web-test-holder" })).type).toBe("error");
+	expect(await other.request({ type: "browser.takeover", tabId, holder: "web-test-holder", label: "another browser" })).toMatchObject({ granted: false });
+
+	// The owner signs in by hand: click, type, Tab, type, Enter. Every keystroke is an input frame.
+	await me.click('input[aria-label="Name"]');
+	other.sendBinary(encodeBrowserInput(tabId, { type: "text", text: "intruder" }));
+	me.type("alex");
+	await me.click('input[aria-label="Password"]');
+	me.type(CANARY);
+	await until(async () => (await me.page(`document.querySelector('input[type=password]').value`)) === CANARY, "the password to be typed");
+	expect(await me.page(`document.querySelector('input[aria-label=Name]').value`)).toBe("alex");
+	me.press("Enter", 13, "\r");
+	await until(() => site.state.posts.length === 1, "the form to be sent");
+	expect(site.state.posts[0]).toBe(`alex:${CANARY}`);
+	// The password was wrong on purpose: the canary is not the password. Type the real one.
+	await until(async () => (await me.page("document.title")) === "Sign in", "the page to answer");
+	await me.page("location.href = '/'");
+	await until(async () => (await me.page("!!document.querySelector('input[type=password]')")) === true, "the form again");
+	await me.click('input[aria-label="Name"]');
+	me.type("alex");
+	await me.click('input[aria-label="Password"]');
+	me.type("open-sesame");
+	me.press("Enter", 13, "\r");
+	await until(async () => (await me.page("document.body.innerText")).includes("Welcome back, Alex"), "the members page");
+	expect(site.state.posts.some(post => post.includes("intruder"))).toBe(false);
+
+	// While the owner drove, the held call never reached the page, and nothing about the owner's page was kept.
+	expect(site.state.hits.slice(hitsBefore).every(hit => hit.startsWith("POST /login") || hit.startsWith("GET /"))).toBe(true);
+	expect((await me.tab()).held).toBe(true);
+	await browser.host.save();
+	const saved = JSON.parse(await readFile(join(browser.directory, "tabs.json"), "utf8"));
+	expect(JSON.stringify(saved)).not.toContain(CANARY);
+
+	// Hand back: the waiting call returns with a note, and the agent sees the signed-in page.
+	const back = await me.handBack();
+	expect(back).toMatchObject({ type: "browser.handback", tab: { driver: "idle" } });
+	const snapshot = await waiting;
+	expect(snapshot.isError).toBe(false);
+	expect(snapshot.text).toContain("The owner was in control of this tab");
+	expect(snapshot.text).toContain("link \"native\"");
+	expect((await callTool(runtime, "browser_text", {})).text).toContain("Welcome back, Alex");
+	// Nothing the owner typed, and no value of a password box, reaches the agent.
+	expect((await callTool(runtime, "browser_snapshot", { interactive: false })).text).not.toContain(CANARY);
+	expect((await callTool(runtime, "browser_text", {})).text).not.toContain(CANARY);
+
+	// Privacy: the canary is in no tool result, no log line, and no file the backend or the CLI wrote, except the browser's own profile.
+	const profile = join(browser.directory, "profile");
+	const files = [
+		...await everyFile(setup.dataDir, path => path.startsWith(profile)),
+		...await everyFile(browser.runner.directory, () => false),
+	];
+	const leaks: string[] = [];
+	for (const path of files) if ((await readFile(path)).includes(CANARY)) leaks.push(path);
+	expect(leaks).toEqual([]);
+	expect(outputs.some(text => text.includes(CANARY))).toBe(false);
+	expect(logs.some(line => line.includes(CANARY))).toBe(false);
+}, 120_000);
+
+stack("an owner who drops off keeps the tab for a short while, then it goes back to the agent", async () => {
+	const fixtureValue = await fixture();
+	const { runtime, browser, setup } = fixtureValue;
+	const site = demoSite();
+	const tabId = await openSite(fixtureValue, "/", site.origin);
+	const first = await TestClient.open(setup.server);
+	cleanup.push(() => first.close());
+	await first.hello();
+	const taken = await first.request({ type: "browser.takeover", tabId, holder: "h1", label: "the laptop" });
+	expect(taken).toMatchObject({ granted: true });
+	first.close();
+	// Within the grace the same holder takes it back from a new socket.
+	await Bun.sleep(200);
+	const second = await TestClient.open(setup.server);
+	cleanup.push(() => second.close());
+	await second.hello();
+	expect(await second.request({ type: "browser.takeover", tabId, holder: "h1", label: "the laptop" })).toMatchObject({ granted: true });
+	expect(browser.host.tab(tabId)!.control?.holder).toBe("h1");
+	// A second device may take it when it says so.
+	expect(await second.request({ type: "browser.takeover", tabId, holder: "h2", label: "the phone" })).toMatchObject({ granted: false });
+	expect(await second.request({ type: "browser.takeover", tabId, holder: "h2", label: "the phone", steal: true })).toMatchObject({ granted: true, tab: { control: { holder: "h2", label: "the phone" } } });
+	// A stale holder cannot hand it back.
+	expect((await second.request({ type: "browser.handback", tabId, holder: "h1" })).type).toBe("error");
+	// A closed connection keeps the tab for a grace; here the host hands it back by hand, as its timer would.
+	second.close();
+	const waiting = callTool(runtime, "browser_text", {});
+	await Bun.sleep(300);
+	expect(browser.host.tab(tabId)!.held.size).toBe(1);
+	await browser.host.handBack(tabId, undefined, "disconnected");
+	expect((await waiting).text).toContain("handed it back");
+}, 90_000);
+
+stack("native UI the picture does not show is answered by the owner: dialogs, drop-downs, pickers, suggestions, files, sign-in prompts, downloads, windows", async () => {
+	const fixtureValue = await fixture();
+	const { setup, browser } = fixtureValue;
+	const site = demoSite();
+	const tabId = await openSite(fixtureValue, "/native", site.origin);
+	const me = owner(fixtureValue, tabId);
+	expect(await me.takeOver()).toMatchObject({ granted: true });
+	const request = (message: Record<string, unknown>) => fixtureValue.client.request({ ...message, tabId, holder: me.holder } as never);
+
+	// A drop-down: the click is reported as a stand-in, the choice is applied by the host and fires the page's own events.
+	await me.click("#pick");
+	const select = await me.standIn("select") as Extract<BrowserTab["standIn"], { kind: "select" }>;
+	expect(select.options.map(option => option.label)).toEqual(["Starter", "Studio", "Team"]);
+	expect(select.label).toBe("Plan");
+	expect(await request({ type: "browser.standin", standIn: select.id, value: "2" })).toMatchObject({ type: "browser.standin" });
+	await until(async () => (await me.page("document.getElementById('pick').value")) === "t", "the drop-down to change");
+	expect(await me.page("document.getElementById('out').textContent")).toContain("pick=t;");
+	expect((await me.tab()).standIn).toBeUndefined();
+
+	// A date and a colour.
+	await me.click("#when");
+	const date = await me.standIn("picker") as Extract<BrowserTab["standIn"], { kind: "picker" }>;
+	expect(date.input).toBe("date");
+	await request({ type: "browser.standin", standIn: date.id, value: "2026-12-24" });
+	await until(async () => (await me.page("document.getElementById('when').value")) === "2026-12-24", "the date");
+	await me.click("#tone");
+	const colour = await me.standIn("picker") as Extract<BrowserTab["standIn"], { kind: "picker" }>;
+	expect(colour).toMatchObject({ input: "color", value: "#336699" });
+	await request({ type: "browser.standin", standIn: colour.id, value: "#ff8800" });
+	await until(async () => (await me.page("document.getElementById('tone').value")) === "#ff8800", "the colour");
+
+	// Suggestions for a datalist: typing narrows them; choosing one fills the field.
+	await me.click("#fruit");
+	me.type("pe");
+	const list = await me.standIn("datalist") as Extract<BrowserTab["standIn"], { kind: "datalist" }>;
+	expect(list.options.map(option => option.value)).toEqual(["pear", "peach"]);
+	await request({ type: "browser.standin", standIn: list.id, value: "peach" });
+	await until(async () => (await me.page("document.getElementById('fruit').value")) === "peach", "the suggestion");
+
+	// A file chooser: the owner's file comes from the client; the page sees its name and content.
+	await me.click("#file");
+	const chooser = await me.standIn("file");
+	expect(chooser).toMatchObject({ kind: "file", multiple: false });
+	await request({ type: "browser.upload", standIn: chooser.id, files: [{ name: "../receipt.txt", data: Buffer.from("lunch 12.50").toString("base64") }] });
+	await until(async () => (await me.page("document.getElementById('file').files.length")) === 1, "the file");
+	expect(await me.page("document.getElementById('file').files[0].name")).toBe("receipt.txt");
+	expect(await me.page("document.getElementById('file').files[0].text()")).toBe("lunch 12.50");
+	// Too much is refused, and nothing is written.
+	await me.click("#file");
+	const again = await me.standIn("file");
+	expect((await request({ type: "browser.upload", standIn: again.id, files: [{ name: "big.bin", data: "A".repeat(23 * 1024 * 1024) }] })).type).toBe("error");
+	await request({ type: "browser.upload", standIn: again.id, cancel: true });
+	expect((await me.tab()).standIn).toBeUndefined();
+
+	// Page dialogs. Answered outside the input queue: input does not wait on a dialog.
+	await me.click("#ask");
+	const prompt = await me.standIn("dialog") as Extract<BrowserTab["standIn"], { kind: "dialog" }>;
+	expect(prompt).toMatchObject({ dialogType: "prompt", message: "Name your plan", defaultPrompt: "Studio" });
+	me.press("a", 65, "a"); // ignored while the dialog is open
+	expect(await request({ type: "browser.dialog", standIn: prompt.id, accept: true, text: "Team plan" })).toMatchObject({ type: "browser.dialog" });
+	await until(async () => (await me.page("document.title")) === "answer:Team plan", "the prompt's answer");
+	await me.click("#confirm");
+	const confirm = await me.standIn("dialog");
+	expect(confirm).toMatchObject({ dialogType: "confirm" });
+	await request({ type: "browser.dialog", standIn: confirm.id, accept: false });
+	await until(async () => (await me.page("document.title")) === "confirmed:false", "the confirm's answer");
+
+	// A download is kept for the owner and brought to the client, then removed from the backend.
+	await me.click("#dl");
+	const ready = await until(async () => (await me.tab()).downloads?.find(entry => entry.state === "ready"), "the download");
+	expect(ready.name).toBe("report.txt");
+	const file = await request({ type: "browser.download", downloadId: ready.id });
+	expect(file).toMatchObject({ type: "browser.download", name: "report.txt", size: 17 });
+	expect(Buffer.from((file as { data: string }).data, "base64").toString()).toBe("quarterly numbers");
+	expect((await me.tab()).downloads ?? []).toEqual([]);
+
+	// A window the page opens is adopted: the picture and the input follow it. Closing it brings the page back.
+	await me.click("#win");
+	await until(async () => (await me.tab()).popup?.host === "127.0.0.1", "the window to be adopted");
+	await until(async () => (await me.page("document.title")) === "Popup", "input to follow the window");
+	await me.click("#approve");
+	await until(async () => !(await me.tab()).popup, "the window to close itself");
+	expect(await me.page("document.title")).toBe("confirmed:false");
+
+	// The site's own sign-in prompt: the credentials go to that request and nowhere else.
+	await me.click("#secret");
+	const auth = await me.standIn("auth") as Extract<BrowserTab["standIn"], { kind: "auth" }>;
+	expect(auth).toMatchObject({ origin: site.origin, realm: "Members", proxy: false });
+	await request({ type: "browser.auth", standIn: auth.id, username: "alex", password: CANARY });
+	await until(() => site.state.auth === `alex:${CANARY}`, "the credentials to reach the site");
+	await until(async () => (await me.page("document.title")) === "Secret", "the secret page");
+
+	// Handing back removes what the owner's session left on the backend.
+	const transfer = join(browser.directory, "transfer");
+	await me.handBack();
+	expect(await readdir(transfer).catch(() => [])).toEqual([]);
+	const files = await everyFile(setup.dataDir, path => path.startsWith(join(browser.directory, "profile")));
+	for (const path of files) expect((await readFile(path)).includes(CANARY)).toBe(false);
+}, 180_000);
+
+stack("stage 1 behaviour holds while no one drives: dialogs are answered for the agent and a new window stays in the tab", async () => {
+	const fixtureValue = await fixture();
+	const { runtime, browser } = fixtureValue;
+	const site = demoSite();
+	const tabId = await openSite(fixtureValue, "/native", site.origin);
+	const me = owner(fixtureValue, tabId);
+	// No one holds the tab: the agent's click opens a window, which stays in the tab; a confirm is declined.
+	const snapshot = await callTool(runtime, "browser_snapshot", {});
+	const confirm = /button "Confirm" \[ref=(e\d+)\]/.exec(snapshot.text)![1]!;
+	await callTool(runtime, "browser_click", { ref: confirm });
+	await until(async () => (await me.page("document.title")) === "confirmed:false", "the declined confirm");
+	const win = /button "Open window" \[ref=(e\d+)\]/.exec(snapshot.text)![1]!;
+	await callTool(runtime, "browser_click", { ref: win });
+	await until(async () => (await me.page("location.pathname")) === "/popup", "the window to open in the same tab");
+	expect(browser.host.tab(tabId)!.popup).toBeUndefined();
+	// Input from a client that does not hold the tab does nothing.
+	fixtureValue.client.sendBinary(encodeBrowserInput(tabId, { type: "text", text: "nothing" }));
+	await Bun.sleep(200);
+	expect(await me.page("document.body.innerText")).not.toContain("nothing");
+}, 90_000);
+
+stack("sign-ins last in the profile across a Chromium restart; Sign out and clear removes a site's cookies and storage", async () => {
+	const fixtureValue = await fixture();
+	const { client, runtime, browser } = fixtureValue;
+	const site = demoSite();
+	const tabId = await openSite(fixtureValue, "/", site.origin);
+	const me = owner(fixtureValue, tabId);
+	await me.takeOver();
+	await me.click('input[aria-label="Name"]');
+	me.type("alex");
+	await me.click('input[aria-label="Password"]');
+	me.type("open-sesame");
+	me.press("Enter", 13, "\r");
+	await until(async () => (await me.page("document.body.innerText")).includes("Welcome back"), "to sign in");
+	await me.page("localStorage.setItem('draft', 'x'); 1");
+	await me.handBack();
+
+	// Chromium is closed the planned way and started again: the session cookie is still there.
+	await browser.host.disconnect(true);
+	await browser.runner.stopAll();
+	expect(browser.host.connected).toBe(false);
+	await browser.host.connect();
+	await until(() => browser.host.tab(tabId)?.sessionId, "the tab to open again");
+	await until(async () => (await callTool(runtime, "browser_text", {})).text.includes("Welcome back, Alex"), "the tab to still be signed in", 30_000);
+
+	// The sites that hold cookies are listed by name and count, never by value.
+	const listed = await client.request({ type: "browser.signedin" });
+	expect(listed).toMatchObject({ type: "browser.signedin", running: true, sites: [{ host: "127.0.0.1", cookies: 1 }] });
+	expect(JSON.stringify(listed)).not.toContain("member");
+	const cleared = await client.request({ type: "browser.site.clear", host: "127.0.0.1" });
+	expect(cleared).toMatchObject({ type: "browser.site.clear", host: "127.0.0.1", cookies: 1 });
+	await until(async () => (await callTool(runtime, "browser_text", {})).text.includes("Sign in"), "the page to show signed out");
+	expect(await client.request({ type: "browser.signedin" })).toMatchObject({ sites: [] });
+	expect(await owner(fixtureValue, tabId).page("localStorage.getItem('draft')")).toBeNull();
+}, 150_000);
+
+
+/** The x of the last red pixel in row `y` of an 8-bit RGB or RGBA PNG. */
+function lastRedPixel(png: Uint8Array, y: number): { width: number; red: number } {
+	const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+	const width = view.getUint32(16), height = view.getUint32(20), colour = png[25]!;
+	const bytes = colour === 6 ? 4 : 3;
+	const chunks: Uint8Array[] = [];
+	for (let at = 8; at < png.length;) {
+		const length = view.getUint32(at), type = String.fromCharCode(...png.subarray(at + 4, at + 8));
+		if (type === "IDAT") chunks.push(png.subarray(at + 8, at + 8 + length));
+		at += 12 + length;
+	}
+	const raw = inflateSync(Buffer.concat(chunks));
+	const stride = width * bytes;
+	const rows: Uint8Array[] = [];
+	for (let row = 0; row <= y && row < height; row++) {
+		const filter = raw[row * (stride + 1)]!;
+		const line = Uint8Array.from(raw.subarray(row * (stride + 1) + 1, (row + 1) * (stride + 1)));
+		const up = rows[row - 1];
+		for (let index = 0; index < stride; index++) {
+			const left = index >= bytes ? line[index - bytes]! : 0, above = up?.[index] ?? 0, corner = index >= bytes ? up?.[index - bytes] ?? 0 : 0;
+			const predictor = filter === 1 ? left : filter === 2 ? above : filter === 3 ? (left + above) >> 1
+				: filter === 4 ? (() => { const p = left + above - corner, pa = Math.abs(p - left), pb = Math.abs(p - above), pc = Math.abs(p - corner); return pa <= pb && pa <= pc ? left : pb <= pc ? above : corner; })() : 0;
+			line[index] = (line[index]! + predictor) & 0xff;
+		}
+		rows.push(line);
+	}
+	const line = rows[y]!;
+	let red = -1;
+	for (let x = 0; x < width; x++) if (line[x * bytes]! > 150 && line[x * bytes + 1]! < 110) red = x;
+	return { width, red };
+}
+
+stack("a page the agent navigates is pictured whole, not small in the corner of its picture", async () => {
+	const fixtureValue = await fixture();
+	const site = demoSite();
+	const tabId = await openSite(fixtureValue, "/bar", site.origin);
+	const cdp = fixtureValue.browser.host.connection!;
+	const tab = fixtureValue.browser.host.tab(tabId)!;
+	for (const width of [1024, 640]) {
+		const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId: tab.targetId!, flatten: true });
+		await cdp.send("Page.enable", {}, sessionId);
+		let frame: string | undefined;
+		const off = cdp.on(event => { if (event.method === "Page.screencastFrame" && event.sessionId === sessionId) { frame = event.params.data; void cdp.send("Page.screencastFrameAck", { sessionId: event.params.sessionId }, sessionId); } });
+		await cdp.send("Page.startScreencast", { format: "png", maxWidth: width, maxHeight: 4000 }, sessionId);
+		await until(() => frame, `a ${width} px frame`);
+		await cdp.send("Page.stopScreencast", {}, sessionId);
+		off();
+		const { width: frameWidth, red } = lastRedPixel(Buffer.from(frame!, "base64"), 3);
+		expect(frameWidth).toBe(width);
+		// The bar is as wide as the page, so it reaches the right edge of the picture.
+		expect(red).toBeGreaterThanOrEqual(width - 2);
+	}
+}, 60_000);

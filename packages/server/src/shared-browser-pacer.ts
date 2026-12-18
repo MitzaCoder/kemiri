@@ -151,7 +151,7 @@ export class FramePacer {
 		if (now - this.#windowStart < EVALUATE_EVERY_MS) return undefined;
 		this.#account(now);
 		const sent = this.#windowSent;
-		const delivered = this.#windowBusyMs > 0 ? this.#windowAckedBytes / (this.#windowBusyMs / 1000) : 0;
+		const delivered = this.#windowAckedBytes * 1000 / Math.max(1, this.#windowBusyMs);
 		const averageBytes = sent > 0 ? this.#windowSentBytes / sent : this.#windowSentBytesAverage;
 		const inFlight = sent > 0 ? this.#windowInFlightSum / sent : 0;
 		this.#windowSentBytesAverage = averageBytes;

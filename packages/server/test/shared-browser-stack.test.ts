@@ -94,7 +94,7 @@ stack("off until enabled; enabling gives tools only to the roles and projects ch
 	const { client, hello, projectId, runtime, browser } = await fixture();
 	expect(hello.features).toContain("shared-browser");
 	const initial = await status(client);
-	expect(initial).toMatchObject({ enabled: false, available: true, running: false, tabs: [], capabilities: { input: false } });
+	expect(initial).toMatchObject({ enabled: false, available: true, running: false, tabs: [], capabilities: { input: true } });
 	expect(toolNames(runtime)).toEqual([]);
 	const on = await client.request({ type: "browser.settings.set", enabled: true });
 	expect(on).toMatchObject({ type: "browser.settings.set", status: { enabled: true } });

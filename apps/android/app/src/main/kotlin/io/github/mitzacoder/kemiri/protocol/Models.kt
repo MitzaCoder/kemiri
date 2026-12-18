@@ -3074,6 +3074,11 @@ data class BrowserTab(
     val `steps`: List<BrowserTabStepsItem>,
     val `ask`: BrowserTabAsk? = null,
     val `loaded`: Boolean,
+    val `control`: BrowserControl? = null,
+    val `held`: Boolean? = null,
+    val `standIn`: BrowserStandIn? = null,
+    val `downloads`: List<BrowserDownload>? = null,
+    val `popup`: BrowserTabPopup? = null,
     val `createdAt`: String,
     val `updatedAt`: String
 )
@@ -3090,6 +3095,96 @@ data class BrowserTabAsk(
     val `questionId`: String,
     val `host`: String,
     val `options`: List<String>
+)
+
+@Serializable(with = BrowserStandInSerializer::class)
+sealed interface BrowserStandIn { val `kind`: String }
+
+/** A BrowserStandIn variant this build does not know, kept as it came. */
+data class UnknownBrowserStandIn(override val raw: JsonObject) : BrowserStandIn, UnknownVariant {
+    override val `kind`: String get() = raw["kind"]?.jsonPrimitive?.contentOrNull.orEmpty()
+}
+
+object BrowserStandInSerializer : UnionSerializer<BrowserStandIn>("BrowserStandIn", "kind", mapOf(
+    "dialog" to BrowserStandInDialog.serializer(),
+    "file" to BrowserStandInFile.serializer(),
+    "select" to BrowserStandInSelect.serializer(),
+    "picker" to BrowserStandInPicker.serializer(),
+    "datalist" to BrowserStandInDatalist.serializer(),
+    "auth" to BrowserStandInAuth.serializer(),
+), { it.`kind` }, ::UnknownBrowserStandIn)
+
+@Serializable
+data class BrowserStandInDialog(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "dialog",
+    val `id`: Long,
+    val `dialogType`: String,
+    val `message`: String,
+    val `defaultPrompt`: String? = null
+) : BrowserStandIn
+
+@Serializable
+data class BrowserStandInFile(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "file",
+    val `id`: Long,
+    val `multiple`: Boolean
+) : BrowserStandIn
+
+@Serializable
+data class BrowserStandInSelect(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "select",
+    val `id`: Long,
+    val `label`: String? = null,
+    val `selected`: String,
+    val `options`: List<BrowserStandInSelectOptionsItem>
+) : BrowserStandIn
+
+@Serializable
+data class BrowserStandInSelectOptionsItem(
+    val `value`: String,
+    val `label`: String,
+    val `disabled`: Boolean? = null,
+    val `group`: String? = null
+)
+
+@Serializable
+data class BrowserStandInPicker(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "picker",
+    val `id`: Long,
+    val `input`: String,
+    val `value`: String,
+    val `label`: String? = null,
+    val `min`: String? = null,
+    val `max`: String? = null,
+    val `step`: String? = null
+) : BrowserStandIn
+
+@Serializable
+data class BrowserStandInDatalist(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "datalist",
+    val `id`: Long,
+    val `options`: List<BrowserStandInDatalistOptionsItem>
+) : BrowserStandIn
+
+@Serializable
+data class BrowserStandInDatalistOptionsItem(
+    val `value`: String,
+    val `label`: String? = null
+)
+
+@Serializable
+data class BrowserStandInAuth(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "auth",
+    val `id`: Long,
+    val `origin`: String,
+    val `realm`: String? = null,
+    val `proxy`: Boolean
+) : BrowserStandIn
+
+@Serializable
+data class BrowserTabPopup(
+    val `host`: String,
+    val `title`: String
 )
 
 @Serializable
@@ -3144,7 +3239,6 @@ data class BrowserWatchRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "browser.watch",
     val `id`: String = java.util.UUID.randomUUID().toString(),
     val `tabId`: Long,
-    val `mode`: String? = null,
     val `maxWidth`: Long? = null
 )
 
@@ -3176,6 +3270,122 @@ data class BrowserSiteSetRequest(
     val `id`: String = java.util.UUID.randomUUID().toString(),
     val `host`: String,
     val `rule`: String?
+)
+
+@Serializable
+data class BrowserTakeoverRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.takeover",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `tabId`: Long,
+    val `holder`: String,
+    val `label`: String,
+    val `steal`: Boolean? = null
+)
+
+@Serializable
+data class BrowserHandbackRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.handback",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `tabId`: Long,
+    val `holder`: String
+)
+
+@Serializable
+data class BrowserDialogAnswerRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.dialog",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `tabId`: Long,
+    val `holder`: String,
+    val `standIn`: Long,
+    val `accept`: Boolean,
+    val `text`: String? = null
+)
+
+@Serializable
+data class BrowserStandInAnswerRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.standin",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `tabId`: Long,
+    val `holder`: String,
+    val `standIn`: Long,
+    val `value`: String? = null,
+    val `cancel`: Boolean? = null
+)
+
+@Serializable
+data class BrowserAuthAnswerRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.auth",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `tabId`: Long,
+    val `holder`: String,
+    val `standIn`: Long,
+    val `username`: String? = null,
+    val `password`: String? = null,
+    val `cancel`: Boolean? = null
+)
+
+@Serializable
+data class BrowserUploadRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.upload",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `tabId`: Long,
+    val `holder`: String,
+    val `standIn`: Long,
+    val `files`: List<BrowserUploadRequestFilesItem>? = null,
+    val `cancel`: Boolean? = null
+)
+
+@Serializable
+data class BrowserUploadRequestFilesItem(
+    val `name`: String,
+    val `data`: String
+)
+
+@Serializable
+data class BrowserDownloadRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.download",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `tabId`: Long,
+    val `holder`: String,
+    val `downloadId`: String,
+    val `discard`: Boolean? = null
+)
+
+@Serializable
+data class BrowserSignedInRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.signedin",
+    val `id`: String = java.util.UUID.randomUUID().toString()
+)
+
+@Serializable
+data class BrowserSiteClearRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.site.clear",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `host`: String
+)
+
+@Serializable
+data class BrowserPopupCloseRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.popup.close",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `tabId`: Long,
+    val `holder`: String
+)
+
+@Serializable
+data class BrowserDownload(
+    val `id`: String,
+    val `name`: String,
+    val `state`: String,
+    val `received`: Long,
+    val `total`: Long? = null
+)
+
+@Serializable
+data class BrowserControl(
+    val `holder`: String,
+    val `label`: String,
+    val `since`: String
 )
 
 @Serializable
@@ -3227,6 +3437,83 @@ data class BrowserSiteSetResponse(
     @kotlinx.serialization.EncodeDefault val `type`: String = "browser.site.set",
     val `id`: String,
     val `sites`: List<BrowserSite>
+)
+
+@Serializable
+data class BrowserTakeoverResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.takeover",
+    val `id`: String,
+    val `granted`: Boolean,
+    val `tab`: BrowserTab
+)
+
+@Serializable
+data class BrowserHandbackResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.handback",
+    val `id`: String,
+    val `tab`: BrowserTab
+)
+
+@Serializable
+data class BrowserDialogAnswerResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.dialog",
+    val `id`: String
+)
+
+@Serializable
+data class BrowserStandInAnswerResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.standin",
+    val `id`: String
+)
+
+@Serializable
+data class BrowserAuthAnswerResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.auth",
+    val `id`: String
+)
+
+@Serializable
+data class BrowserUploadResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.upload",
+    val `id`: String
+)
+
+@Serializable
+data class BrowserDownloadResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.download",
+    val `id`: String,
+    val `name`: String,
+    val `size`: Long,
+    val `data`: String? = null
+)
+
+@Serializable
+data class BrowserSignedInResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.signedin",
+    val `id`: String,
+    val `running`: Boolean,
+    val `sites`: List<BrowserSignedInResponseSitesItem>
+)
+
+@Serializable
+data class BrowserSignedInResponseSitesItem(
+    val `host`: String,
+    val `cookies`: Long
+)
+
+@Serializable
+data class BrowserSiteClearResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.site.clear",
+    val `id`: String,
+    val `host`: String,
+    val `cookies`: Long,
+    val `origins`: Long
+)
+
+@Serializable
+data class BrowserPopupCloseResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.popup.close",
+    val `id`: String
 )
 
 @Serializable
@@ -7189,13 +7476,22 @@ data class ReleaseUpdateState(
     val `installedVersion`: String?,
     val `channel`: String,
     val `available`: ReleaseUpdateStateAvailable?,
-    val `dismissedVersion`: String?
+    val `dismissedVersion`: String?,
+    val `failedVersions`: Map<String, ReleaseUpdateStateFailedVersionsValue>? = null
 )
 
 @Serializable
 data class ReleaseUpdateStateAvailable(
     val `version`: String,
     val `notesUrl`: String
+)
+
+@Serializable
+data class ReleaseUpdateStateFailedVersionsValue(
+    val `failedAt`: String,
+    val `phase`: String,
+    val `code`: String,
+    val `summary`: String
 )
 
 @Serializable
@@ -7211,6 +7507,7 @@ data class SelfUpdateState(
     val `agents`: Long,
     val `toolCalls`: Long? = null,
     val `restartAllowed`: Boolean? = null,
+    val `probationEndsAt`: String? = null,
     val `message`: String
 )
 

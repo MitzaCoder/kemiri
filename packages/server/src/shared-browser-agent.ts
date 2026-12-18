@@ -18,7 +18,6 @@ const MAX_CAPTURE_BYTES = 512 * 1024;
 export class AgentBrowserRunner {
 	readonly directory: string;
 	readonly #proxies = new Map<number, { proxy: TabProxy; generation: number; session: string }>();
-	readonly #boot = randomBytes(3).toString("hex");
 
 	constructor(readonly options: {
 		dataDir: string;
@@ -48,9 +47,10 @@ export class AgentBrowserRunner {
 			const proxy = TabProxy.start({
 				upstreamPort: () => host.port, browserVersion: () => host.version ?? "",
 				tab: () => { const current = host.tab(tab.tabId); return { targetId: current ? host.targetOf(current) : undefined, url: current?.url ?? "", title: current?.title ?? "" }; },
+				locked: () => host.tab(tab.tabId)?.control !== undefined,
 				...(this.options.onCall ? { onCall: this.options.onCall } : {}), log: this.options.log,
 			});
-			entry = { proxy, generation: host.generation, session: `sb${tab.tabId}x${this.#boot}` };
+			entry = { proxy, generation: host.generation, session: `sb${tab.tabId}x${randomBytes(3).toString("hex")}` };
 			this.#proxies.set(tab.tabId, entry);
 		}
 		return entry;
@@ -66,7 +66,8 @@ export class AgentBrowserRunner {
 	}
 
 	/** A file path for a screenshot of this tab, in a folder `artifact_save` accepts (the temp directory). */
-	screenshotPath(tab: Tab): string { this.#prepare(); return join(this.directory, "shots", `tab${tab.tabId}-${Date.now()}.png`); }
+	screenshotPath(tab: Tab): string { const signal = tab.abort.signal;
+		this.#prepare(); return join(this.directory, "shots", `tab${tab.tabId}-${Date.now()}.png`); }
 
 	async #runCli(binary: string, args: string[], timeoutMs: number, signal: AbortSignal): Promise<CliResult> {
 		const child = Bun.spawn([binary, ...args], { env: this.#env(), stdout: "pipe", stderr: "pipe", stdin: "ignore" });
@@ -81,6 +82,7 @@ export class AgentBrowserRunner {
 		};
 		try {
 			const [stdout, stderr, code] = await Promise.all([read(child.stdout), read(child.stderr), child.exited]);
+			if (signal.reason === "takeover") return { ok: false, code, timedOut: false, text: "The owner took over this tab while the call ran, so it was cancelled. Look at the page again when it comes back." };
 			const aborted = signal.aborted;
 			const ok = code === 0 && !timedOut && !aborted;
 			return { ok, code, timedOut, text: ok ? stdout.trim() : (stderr.trim() || stdout.trim() || (timedOut ? "The browser command timed out." : aborted ? "Stopped by the owner." : `The browser command failed (${code}).`)) };
@@ -89,9 +91,11 @@ export class AgentBrowserRunner {
 
 	/** Run one CLI command on the agent's tab. `args` is the command and its operands, with options before `--`. */
 	async run(tab: Tab, args: string[], options: { timeoutMs?: number } = {}): Promise<CliResult> {
+		const signal = tab.abort.signal;
 		this.#prepare();
 		const binary = await this.options.command();
 		if (!binary) return { ok: false, text: "The agent-browser tool is not installed on this backend.", code: null, timedOut: false };
+		if (tab.control || signal.aborted) return { ok: false, code: null, timedOut: false, text: "The owner interrupted this browser call." };
 		const entry = this.#proxy(tab);
 		const state = this.#proxies.get(tab.tabId)!;
 		// After a Chromium restart the CLI's daemon holds a dead connection; end that session so this call starts a fresh one.
@@ -99,6 +103,7 @@ export class AgentBrowserRunner {
 			state.generation = this.options.host.generation;
 			await this.#runCli(binary, ["--session", entry.session, "close"], 10_000, new AbortController().signal).catch(() => undefined);
 		}
+		if (signal.aborted) return { ok: false, code: null, timedOut: false, text: "The owner interrupted this browser call." };
 		return this.#runCli(binary, [
 			"--session", entry.session, "--cdp", entry.proxy.url, "--cdp-headers", JSON.stringify(entry.proxy.headers),
 			"--max-output", "40000", "--idle-timeout", "30m", ...args,
@@ -110,9 +115,9 @@ export class AgentBrowserRunner {
 		const entry = this.#proxies.get(tabId);
 		if (!entry) return;
 		this.#proxies.delete(tabId);
+		entry.proxy.stop();
 		const binary = await this.options.command().catch(() => null);
 		if (binary) await this.#runCli(binary, ["--session", entry.session, "close"], 10_000, new AbortController().signal).catch(() => undefined);
-		entry.proxy.stop();
 	}
 
 	async stopAll(): Promise<void> {

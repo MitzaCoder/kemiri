@@ -412,6 +412,46 @@ suspend fun HarnessClient.request(value: BrowserSiteSetRequest, explicitNulls: S
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserSiteSetRequest.serializer(), value).jsonObject, explicitNulls), BrowserSiteSetResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: BrowserTakeoverRequest, explicitNulls: Set<String> = emptySet()): BrowserTakeoverResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserTakeoverRequest.serializer(), value).jsonObject, explicitNulls), BrowserTakeoverResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: BrowserHandbackRequest, explicitNulls: Set<String> = emptySet()): BrowserHandbackResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserHandbackRequest.serializer(), value).jsonObject, explicitNulls), BrowserHandbackResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: BrowserDialogAnswerRequest, explicitNulls: Set<String> = emptySet()): BrowserDialogAnswerResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserDialogAnswerRequest.serializer(), value).jsonObject, explicitNulls), BrowserDialogAnswerResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: BrowserStandInAnswerRequest, explicitNulls: Set<String> = emptySet()): BrowserStandInAnswerResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserStandInAnswerRequest.serializer(), value).jsonObject, explicitNulls), BrowserStandInAnswerResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: BrowserAuthAnswerRequest, explicitNulls: Set<String> = emptySet()): BrowserAuthAnswerResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserAuthAnswerRequest.serializer(), value).jsonObject, explicitNulls), BrowserAuthAnswerResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: BrowserUploadRequest, explicitNulls: Set<String> = emptySet()): BrowserUploadResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserUploadRequest.serializer(), value).jsonObject, explicitNulls), BrowserUploadResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: BrowserDownloadRequest, explicitNulls: Set<String> = emptySet()): BrowserDownloadResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserDownloadRequest.serializer(), value).jsonObject, explicitNulls), BrowserDownloadResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: BrowserSignedInRequest, explicitNulls: Set<String> = emptySet()): BrowserSignedInResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserSignedInRequest.serializer(), value).jsonObject, explicitNulls), BrowserSignedInResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: BrowserSiteClearRequest, explicitNulls: Set<String> = emptySet()): BrowserSiteClearResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserSiteClearRequest.serializer(), value).jsonObject, explicitNulls), BrowserSiteClearResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: BrowserPopupCloseRequest, explicitNulls: Set<String> = emptySet()): BrowserPopupCloseResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserPopupCloseRequest.serializer(), value).jsonObject, explicitNulls), BrowserPopupCloseResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: DraftsGetRequest, explicitNulls: Set<String> = emptySet()): DraftsGetResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(DraftsGetRequest.serializer(), value).jsonObject, explicitNulls), DraftsGetResponse.serializer()
 )

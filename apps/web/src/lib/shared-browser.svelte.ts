@@ -1,7 +1,7 @@
 import type { HarnessClient } from '@kemiri/client';
 import type { BrowserStatus, BrowserSiteRule } from '@kemiri/protocol';
 import { getContext, setContext } from 'svelte';
-import { AgeMeter } from './shared-browser.js';
+import { AgeMeter, TapTracker } from './shared-browser.js';
 
 /** One backend's shared browser as the app sees it: whether it is on, its tabs, its site rules. Pushed by the backend. */
 export class SharedBrowserFeed {
@@ -10,6 +10,8 @@ export class SharedBrowserFeed {
 	error = $state<string>();
 	/** Picture age as the viewer drew it, for the built-in meter. */
 	readonly meter = new AgeMeter();
+	/** Tap to picture, for the same meter's second half. */
+	readonly taps = new TapTracker();
 	#sequence = 0;
 	#offChanges: () => void;
 	#offState: () => void;
@@ -18,7 +20,7 @@ export class SharedBrowserFeed {
 	constructor(client: HarnessClient) {
 		this.client = client;
 		// The built-in meter, for anyone who wants the numbers: `__kemiriBrowserMeter()` in the page's console.
-		if (typeof window !== 'undefined') (window as unknown as { __kemiriBrowserMeter?: () => unknown }).__kemiriBrowserMeter = () => this.meter.summary();
+		if (typeof window !== 'undefined') (window as unknown as { __kemiriBrowserMeter?: () => unknown }).__kemiriBrowserMeter = () => ({ ...this.meter.summary(), taps: this.taps.meter.summary() });
 		this.#offChanges = client.onBrowserChanged(status => { this.status = status; this.loaded = true; this.error = undefined; });
 		this.#offState = client.subscribe(state => {
 			if (state.status === 'ready') void this.load();
@@ -49,6 +51,8 @@ export class SharedBrowserFeed {
 		const sites = await this.client.setBrowserSite(host, rule);
 		if (this.status) this.status = { ...this.status, sites };
 	}
+	signedIn() { return this.client.getBrowserSignedIn(); }
+	clearSite(host: string) { return this.client.clearBrowserSite(host); }
 	stop(tabId: number, resume = false) { return this.client.stopBrowserTab(tabId, resume); }
 	close(tabId: number) { return this.client.closeBrowserTab(tabId); }
 

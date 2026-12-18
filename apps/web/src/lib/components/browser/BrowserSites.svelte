@@ -3,6 +3,7 @@
 	import type { SharedBrowserFeed } from '#lib/shared-browser.svelte.js';
 	import { SAME_USER_LIMIT, SITE_RULES, SITE_RULE_HINTS, SITE_RULE_LABELS } from '#lib/shared-browser.js';
 	import ShieldIcon from '@lucide/svelte/icons/shield';
+	import { onMount } from 'svelte';
 
 	/** Each site's rule: Never, Ask first or Always. A site nobody decided about asks first. */
 	let { feed, status }: { feed: SharedBrowserFeed; status: BrowserStatus } = $props();
@@ -22,6 +23,20 @@
 		await set(host, 'ask');
 		if (!error) draft = '';
 	}
+	/** Sites that hold sign-ins in the browser's lasting profile, with how many cookies. Names and counts only. */
+	let signedIn = $state<{ running: boolean; sites: { host: string; cookies: number }[] }>();
+	let clearing = $state<string>();
+	let confirming = $state<string>();
+	async function loadSignedIn(): Promise<void> {
+		try { signedIn = await feed.signedIn(); } catch (cause) { error = cause instanceof Error ? cause.message : String(cause); }
+	}
+	async function signOut(host: string): Promise<void> {
+		clearing = host; error = undefined;
+		try { await feed.clearSite(host); confirming = undefined; await loadSignedIn(); } catch (cause) { error = cause instanceof Error ? cause.message : String(cause); } finally { clearing = undefined; }
+	}
+	onMount(() => { void loadSignedIn(); });
+	// The list follows the browser: it is read again when the browser starts or a tab changes site.
+	$effect(() => { status.running; status.tabs.map(tab => tab.host).join(); void loadSignedIn(); });
 	const colour = (host: string): string => `hsl(${[...host].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 360, 7)} 55% 38%)`;
 </script>
 
@@ -45,6 +60,28 @@
 	{:else}
 		<p class="empty">No site has a rule yet, so every site asks first.</p>
 	{/each}
+	<section class="signed" aria-label="Signed in" data-testid="browser-signed-in">
+		<h5>Signed in</h5>
+		<p class="hint">Sign-ins last in the browser's own profile on this backend, so the agent carries on signed in. Sign out and clear removes a site's cookies and saved page data.</p>
+		{#if signedIn && !signedIn.running}
+			<p class="empty">The browser is not running. Its sign-ins are kept and show here once it starts.</p>
+		{:else}
+			{#each signedIn?.sites ?? [] as site (site.host)}
+				<div class="sline">
+					<span class="fav" style:background={colour(site.host)}>{site.host[0]?.toUpperCase()}</span>
+					<span class="n"><b>{site.host}</b><small>{site.cookies} {site.cookies === 1 ? 'cookie' : 'cookies'}</small></span>
+					{#if confirming === site.host}
+						<button class="btn" disabled={clearing !== undefined} onclick={() => (confirming = undefined)}>Keep</button>
+						<button class="btn danger" disabled={clearing !== undefined} onclick={() => void signOut(site.host)}>{clearing === site.host ? 'Clearing…' : 'Sign out and clear'}</button>
+					{:else}
+						<button class="btn" onclick={() => (confirming = site.host)}>Sign out and clear</button>
+					{/if}
+				</div>
+			{:else}
+				<p class="empty">No site holds a sign-in yet.</p>
+			{/each}
+		{/if}
+	</section>
 	<form class="sadd" onsubmit={add}>
 		<label for="browser-site-add">Add a site</label>
 		<div class="line">
@@ -82,6 +119,12 @@
 	.sadd label { color: var(--tone-fg-muted); font-size: 11.5px; }
 	.sadd small { color: var(--tone-fg-muted); font-size: 11.5px; }
 	.sadd input { border: 0; border-radius: 10px; background: var(--tone-surface-2); color: var(--tone-fg); padding: 8px 10px; font: inherit; flex: 1; min-width: 0; }
+	.signed { display: grid; gap: 2px; padding: 8px 2px 4px; }
+	.signed h5 { margin: 0; padding: 0 10px; font-size: 12px; color: var(--tone-fg-muted); font-weight: 600; }
+	.hint { margin: 0; padding: 2px 10px 6px; color: var(--tone-fg-muted); font-size: 11.5px; }
+	.sline { display: flex; gap: 10px; align-items: center; padding: 6px 10px; border-radius: 14px; flex-wrap: wrap; }
+	.sline:hover { background: var(--tone-surface); }
+	.btn.danger { color: var(--tone-danger); }
 	.empty { color: var(--tone-fg-muted); padding: 10px; margin: 0; }
 	.error { color: var(--tone-danger); padding: 0 12px; margin: 0; }
 	.sfoot { margin: auto 0 0; padding: 10px; color: var(--tone-fg-muted); font-size: 11.5px; display: flex; gap: 6px; align-items: flex-start; }

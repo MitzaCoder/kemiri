@@ -33,6 +33,13 @@ const DENIED_METHODS = new Set([
 
 export type CdpFrame = { id?: number; method?: string; params?: Record<string, any>; result?: any; error?: any; sessionId?: string };
 
+/** What a page reports about itself and its traffic. While the owner holds the tab none of it reaches the agent's CLI. */
+export function isCaptureEvent(method: string): boolean {
+	return method.startsWith("Network.") || method.startsWith("Log.") || method.startsWith("Fetch.") || method.startsWith("Page.screencast") ||
+		method === "Runtime.consoleAPICalled" || method === "Runtime.exceptionThrown" || method === "Runtime.bindingCalled" ||
+		method === "Page.javascriptDialogOpening" || method === "Page.javascriptDialogClosed" || method === "Page.fileChooserOpened";
+}
+
 /** The reason a client call is refused, or undefined when it may pass. `browserLevel`: the call has no session. */
 export function deniedCall(method: string, browserLevel: boolean, params: Record<string, any> | undefined, ownTarget: string | undefined): string | undefined {
 	const domain = method.slice(0, method.indexOf("."));
@@ -54,6 +61,8 @@ export type TabProxyOptions = {
 		/** Chromium's DevTools port. */
 		upstreamPort: () => number | undefined;
 		browserVersion: () => string;
+		/** The owner holds the tab: every call is refused and nothing a page does is passed on. */
+		locked?: () => boolean;
 		/** The tab this proxy shows. */
 		tab: () => { targetId: string | undefined; url: string; title: string };
 		/** Called for every method a client sent (allowed or not), for diagnostics and tests. */
@@ -156,7 +165,7 @@ export class TabProxy {
 		if (typeof message.method !== "string" || typeof message.id !== "number") return;
 		const own = this.options.tab().targetId;
 		const browserLevel = !state.page && message.sessionId === undefined;
-		let refused = deniedCall(message.method, browserLevel, message.params, own);
+		let refused = this.options.locked?.() ? "The owner is driving this tab" : deniedCall(message.method, browserLevel, message.params, own);
 		if (!refused && message.sessionId !== undefined && !state.page && !state.sessions.has(message.sessionId)) refused = "Unknown session";
 		this.options.onCall?.(message.method, refused);
 		if (refused) { this.#reply(state, { id: message.id, ...(message.sessionId ? { sessionId: message.sessionId } : {}), error: { code: -32601, message: `Kemiri: ${refused}` } }); return; }
@@ -170,6 +179,7 @@ export class TabProxy {
 		let message: CdpFrame;
 		try { message = JSON.parse(text); } catch { return; }
 		const own = this.options.tab().targetId;
+		if (message.id === undefined && this.options.locked?.() && isCaptureEvent(message.method ?? "")) return;
 		if (message.id !== undefined) {
 			const kind = state.tracked.get(message.id);
 			state.tracked.delete(message.id);

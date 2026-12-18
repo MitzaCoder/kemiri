@@ -173,8 +173,8 @@ import type {
 	WorkersListResponse,
 } from "@kemiri/protocol";
 import type { UsagePause } from "@kemiri/protocol";
-import { LEGACY_HARNESS_FEATURES, PROTOCOL_VERSION, TERMINAL_FRAME, decodeTerminalFrame, encodeTerminalAck, encodeTerminalFrame, decodeBrowserPicture, encodeBrowserAck, isBrowserFrame } from "@kemiri/protocol";
-import type { BrowserProjectSetting, BrowserSite, BrowserSiteRule, BrowserStatus, BrowserTab } from "@kemiri/protocol";
+import { LEGACY_HARNESS_FEATURES, PROTOCOL_VERSION, TERMINAL_FRAME, decodeTerminalFrame, encodeTerminalAck, encodeTerminalFrame, decodeBrowserPicture, encodeBrowserAck, encodeBrowserInput, isBrowserFrame } from "@kemiri/protocol";
+import type { BrowserInputEvent, BrowserProjectSetting, BrowserSite, BrowserSiteRule, BrowserStatus, BrowserTab } from "@kemiri/protocol";
 import { backoffDelay, canRetry, type BackoffOptions } from "./backoff.ts";
 import { ClientError, errorFromResponse, errorMessage } from "./errors.ts";
 import { memoryChangedIsFor, type MemoryTarget } from "./memory.ts";
@@ -2041,6 +2041,69 @@ export class HarnessClient {
 
 	async closeBrowserTab(tabId: number): Promise<void> {
 		await this.#call<Extract<Response, { type: "browser.close" }>>({ type: "browser.close", tabId });
+	}
+
+	/**
+	 * Names this client when it holds a tab. It stays the same for the life of the client, across reconnects, so a dropped
+	 * connection takes its tab back with `takeOverBrowserTab` and nobody else's.
+	 */
+	readonly browserHolder: string = globalThis.crypto.randomUUID();
+
+	/** Take a tab over. `granted: false` means another client holds it (the tab says which); ask again with `steal` to take it. */
+	async takeOverBrowserTab(tabId: number, label: string, steal = false): Promise<{ granted: boolean; tab: BrowserTab }> {
+		const response = await this.#call<Extract<Response, { type: "browser.takeover" }>>({ type: "browser.takeover", tabId, holder: this.browserHolder, label, ...(steal ? { steal } : {}) });
+		return { granted: response.granted, tab: response.tab };
+	}
+
+	/** Give a tab back to the agent. */
+	async handBackBrowserTab(tabId: number): Promise<BrowserTab> {
+		return (await this.#call<Extract<Response, { type: "browser.handback" }>>({ type: "browser.handback", tabId, holder: this.browserHolder })).tab;
+	}
+
+	/** Send input to a tab this client holds. A binary frame, never logged; false when the socket is not ready. */
+	sendBrowserInput(tabId: number, event: BrowserInputEvent): boolean {
+		return this.#sendBinary(encodeBrowserInput(tabId, event));
+	}
+
+	async answerBrowserDialog(tabId: number, standIn: number, accept: boolean, text?: string): Promise<void> {
+		await this.#call<Extract<Response, { type: "browser.dialog" }>>({ type: "browser.dialog", tabId, holder: this.browserHolder, standIn, accept, ...(text === undefined ? {} : { text }) });
+	}
+
+	/** Answer a drop-down, a picker or a suggestion list. No value closes it without a choice. */
+	async answerBrowserStandIn(tabId: number, standIn: number, value?: string): Promise<void> {
+		await this.#call<Extract<Response, { type: "browser.standin" }>>({ type: "browser.standin", tabId, holder: this.browserHolder, standIn, ...(value === undefined ? { cancel: true } : { value }) });
+	}
+
+	/** Answer a site's own sign-in prompt. No credentials cancels it. */
+	async answerBrowserAuth(tabId: number, standIn: number, credentials?: { username: string; password: string }): Promise<void> {
+		await this.#call<Extract<Response, { type: "browser.auth" }>>({ type: "browser.auth", tabId, holder: this.browserHolder, standIn, ...(credentials ? credentials : { cancel: true }) });
+	}
+
+	/** Give the page's file chooser files from this device (base64). No files closes the chooser. */
+	async uploadBrowserFiles(tabId: number, standIn: number, files?: { name: string; data: string }[]): Promise<void> {
+		await this.#call<Extract<Response, { type: "browser.upload" }>>({ type: "browser.upload", tabId, holder: this.browserHolder, standIn, ...(files && files.length > 0 ? { files } : { cancel: true }) });
+	}
+
+	/** Bring a downloaded file to this device (base64), or drop it. */
+	async takeBrowserDownload(tabId: number, downloadId: string, discard = false): Promise<{ name: string; size: number; data?: string }> {
+		const response = await this.#call<Extract<Response, { type: "browser.download" }>>({ type: "browser.download", tabId, holder: this.browserHolder, downloadId, ...(discard ? { discard } : {}) });
+		return { name: response.name, size: response.size, ...(response.data === undefined ? {} : { data: response.data }) };
+	}
+
+	async closeBrowserPopup(tabId: number): Promise<void> {
+		await this.#call<Extract<Response, { type: "browser.popup.close" }>>({ type: "browser.popup.close", tabId, holder: this.browserHolder });
+	}
+
+	/** The sites that hold sign-ins in the browser's profile: names and counts. */
+	async getBrowserSignedIn(): Promise<{ running: boolean; sites: { host: string; cookies: number }[] }> {
+		const response = await this.#call<Extract<Response, { type: "browser.signedin" }>>({ type: "browser.signedin" });
+		return { running: response.running, sites: response.sites };
+	}
+
+	/** Sign out and clear a site: its cookies and the storage of its pages. */
+	async clearBrowserSite(host: string): Promise<{ host: string; cookies: number; origins: number }> {
+		const response = await this.#call<Extract<Response, { type: "browser.site.clear" }>>({ type: "browser.site.clear", host });
+		return { host: response.host, cookies: response.cookies, origins: response.origins };
 	}
 
 	/** Watch one tab. Pictures go to `onPicture`; the handle watches again by itself after a reconnect. Needs `shared-browser`. */

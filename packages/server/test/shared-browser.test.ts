@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	BROWSER_ACK_BYTES, BROWSER_FRAME, BROWSER_PICTURE_HEADER_BYTES, BROWSER_PICTURE_WINDOW, HARNESS_FEATURES, LEGACY_HARNESS_FEATURES, TERMINAL_FRAME,
-	decodeBrowserAck, decodeBrowserPicture, decodeTerminalFrame, encodeBrowserAck, encodeBrowserPicture, isBrowserFrame,
+	type BrowserInputEvent, decodeBrowserInput, encodeBrowserInput, decodeBrowserAck, decodeBrowserPicture, decodeTerminalFrame, encodeBrowserAck, encodeBrowserPicture, isBrowserFrame,
 } from "@kemiri/protocol";
+import { inputCalls, InputQueue } from "../src/shared-browser-native.ts";
 import { deniedCall } from "../src/shared-browser-proxy.ts";
 import { FramePacer, STREAM_TIERS } from "../src/shared-browser-pacer.ts";
 import { BrowserSites, siteCovers, siteHost } from "../src/shared-browser-sites.ts";
@@ -26,6 +27,38 @@ test("pictures and acks use their own frame kinds, apart from terminals", () => 
 	expect(decodeTerminalFrame(ack)).toBeUndefined();
 	expect(BROWSER_FRAME.picture).not.toBe(TERMINAL_FRAME.output);
 	expect(BROWSER_PICTURE_WINDOW).toBeGreaterThanOrEqual(3);
+});
+
+test("input frames preserve page coordinates, editing commands and composed text", () => {
+	const events: BrowserInputEvent[] = [
+		{ type: "mouse", action: "down", button: 1, buttons: 1, modifiers: 2, clickCount: 1, x: 90.5, y: 38 },
+		{ type: "wheel", modifiers: 0, x: 33, y: 45, deltaX: -4.25, deltaY: 10 },
+		{ type: "key", action: "down", key: "a", code: "KeyA", keyCode: 65, modifiers: 2, command: "selectAll", text: "a" },
+		{ type: "composition", start: 1, end: 2, text: "にほ" },
+		{ type: "text", text: "日本語 🪴" },
+	];
+	for (const event of events) {
+		const frame = encodeBrowserInput(17, event);
+		expect(decodeBrowserInput(frame)).toEqual({ tabId: 17, event });
+		expect(decodeBrowserInput(frame.subarray(0, 5))).toBeUndefined();
+		expect(decodeTerminalFrame(frame)).toBeUndefined();
+	}
+	expect(inputCalls(events[2]!)[0]?.params).toMatchObject({ commands: ["selectAll"], type: "rawKeyDown" });
+	expect(inputCalls(events[3]!)[0]?.method).toBe("Input.imeSetComposition");
+	expect(inputCalls(events[4]!)[0]?.method).toBe("Input.insertText");
+});
+
+test("a blocked input does not leave queued typing after a dialog opens", async () => {
+	const waiting = Promise.withResolvers<void>();
+	const sent: string[] = [];
+	const queue = new InputQueue(async call => { sent.push(call.method); await waiting.promise; });
+	queue.push(inputCalls({ type: "mouse", action: "up", button: 1, buttons: 0, modifiers: 0, clickCount: 1, x: 3, y: 4 }));
+	queue.push(inputCalls({ type: "text", text: "late" }));
+	expect(queue.size).toBe(1);
+	queue.clear();
+	waiting.resolve();
+	await Bun.sleep(0);
+	expect(sent).toEqual(["Input.dispatchMouseEvent"]);
 });
 
 test("the capability is advertised to new clients and absent from the legacy set", () => {
@@ -82,6 +115,18 @@ test("the pacer holds a window of at least three and keeps only the newest waiti
 	expect(big.canSend()).toBe(false);
 	big.acked(1);
 	expect(big.canSend()).toBe(true);
+});
+
+test("pictures acknowledged within the same millisecond do not lower quality", () => {
+	let now = 0;
+	const pacer = new FramePacer({ now: () => now });
+	for (let seq = 1; seq <= 3; seq++) {
+		pacer.sent(seq, 10_000);
+		pacer.acked(seq);
+		now += 1000;
+		pacer.evaluate();
+	}
+	expect(pacer.tierIndex).toBe(0);
 });
 
 test("the pacer steps quality and rate down when the link is the limit and back up after a calm stretch", () => {

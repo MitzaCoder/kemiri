@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
 	BROWSER_PICTURE_WINDOW, BROWSER_WINDOW_BYTES,
-	type BrowserProjectSetting, type BrowserSite, type BrowserSiteRule, type BrowserStatus, type BrowserTab, type McpRole,
+	type BrowserInputEvent, type BrowserProjectSetting, type BrowserSite, type BrowserSiteRule, type BrowserStatus, type BrowserTab, type McpRole,
 } from "@kemiri/protocol";
 import { findBrowserExecutable } from "./agent-browser.ts";
 import { ServerError } from "./errors.ts";
@@ -15,7 +15,7 @@ import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import { AgentBrowserRunner } from "./shared-browser-agent.ts";
 import { BrowserHost, type AgentIdentity, type SiteDecision, type Tab } from "./shared-browser-host.ts";
 import { ChromiumProcess } from "./shared-browser-process.ts";
-import { BrowserSites } from "./shared-browser-sites.ts";
+import { BrowserSites, siteHost } from "./shared-browser-sites.ts";
 import { createSharedBrowserExtension } from "./shared-browser-tools.ts";
 import type { TabViewer } from "./shared-browser-viewer.ts";
 import { defineExtension, type Registry } from "@earendil-works/pi-durable";
@@ -83,6 +83,7 @@ export class SharedBrowser {
 		});
 		this.host = new BrowserHost({
 			directory: this.directory, process: this.#process, sites: this.sites, log: options.log, ...(options.now ? { now: options.now } : {}),
+			disconnectAgent: tabId => { void this.runner.closeTab(tabId); },
 			changed: () => this.#publish(), askSite: (tab, host, url) => this.#askSite(tab, host, url),
 			...(options.retryDelays ? { retryDelays: options.retryDelays } : {}),
 		});
@@ -221,7 +222,7 @@ export class SharedBrowser {
 			running: this.host.connected, ...(this.host.version ? { chromium: this.host.version } : {}),
 			projects: Object.entries(this.#stored.projects).map(([projectId, value]) => ({ projectId, enabled: value.enabled, roles: value.roles })),
 			tabs: enabled ? this.host.list() : [], sites: this.sites.list(),
-			capabilities: { input: false }, limits: { pictureWindow: BROWSER_PICTURE_WINDOW, windowBytes: BROWSER_WINDOW_BYTES },
+			capabilities: { input: true }, limits: { pictureWindow: BROWSER_PICTURE_WINDOW, windowBytes: BROWSER_WINDOW_BYTES },
 		};
 	}
 
@@ -251,6 +252,43 @@ export class SharedBrowser {
 		if (!this.host.tab(tabId)) throw new ServerError("not_found", "There is no such browser tab");
 		try { return await this.host.watch(tabId, options); }
 		catch (error) { throw error instanceof ServerError ? error : new ServerError("bad_request", error instanceof Error ? error.message : "Could not watch the tab"); }
+	}
+
+	// --- taking a tab over ---------------------------------------------------------------------------------------
+
+	#on(): void { if (!this.#stored.enabled) throw new ServerError("bad_request", "The shared browser is turned off"); }
+
+	async takeOver(tabId: number, request: { holder: string; label: string; steal: boolean; connection?: object }): Promise<{ granted: boolean; tab: BrowserTab }> {
+		this.#on();
+		const { granted, tab } = await this.host.takeOver(tabId, request);
+		return { granted, tab: this.host.view(tab) };
+	}
+
+	async handBack(tabId: number, holder: string): Promise<BrowserTab> { this.#on(); return this.host.view(await this.host.handBack(tabId, holder)); }
+
+	/** A client's socket closed: its tabs are handed back after a short grace, unless it returns. */
+	connectionLost(holder: string, connection?: object): void { this.host.connectionLost(holder, connection); }
+
+	/** Input from the client that holds the tab. Never logged, never kept. */
+	input(tabId: number, holder: string, event: BrowserInputEvent): void { if (this.#stored.enabled) this.host.input(tabId, holder, event); }
+
+	answerDialog(...args: Parameters<BrowserHost["answerDialog"]>) { this.#on(); return this.host.answerDialog(...args); }
+	answerStandIn(...args: Parameters<BrowserHost["answerStandIn"]>) { this.#on(); return this.host.answerStandIn(...args); }
+	answerAuth(...args: Parameters<BrowserHost["answerAuth"]>) { this.#on(); return this.host.answerAuth(...args); }
+	answerUpload(...args: Parameters<BrowserHost["answerUpload"]>) { this.#on(); return this.host.answerUpload(...args); }
+	takeDownload(...args: Parameters<BrowserHost["takeDownload"]>) { this.#on(); return this.host.takeDownload(...args); }
+	closePopup(...args: Parameters<BrowserHost["closePopup"]>) { this.#on(); return this.host.closePopup(...args); }
+
+	signedIn() { this.#on(); return this.host.signedIn(); }
+
+	/** Sign out and clear a site: its cookies and page storage in the lasting profile. */
+	async clearSite(input: string): Promise<{ host: string; cookies: number; origins: number }> {
+		this.#on();
+		const host = siteHost(input);
+		if (!host) throw new ServerError("bad_request", "That is not a site address");
+		const cleared = await this.host.clearSite(host);
+		this.#publish();
+		return { host, ...cleared };
 	}
 
 	stopTab(tabId: number, resume: boolean): BrowserTab {

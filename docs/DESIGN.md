@@ -813,11 +813,11 @@ external navigation can still send data. It is not a promise of an offline page.
 off; self-contained files need no network. A later page policy cannot loosen the injected policy. Opaque-origin
 isolation remains the primary boundary, whether CSP is on or off. The pinned library list lives with the skill.
 
-### Shared browser (T716, stage 1: Watch, T719)
+### Shared browser (T716, Watch, T719 and Take over, T720)
 
 One Chromium per backend with one lasting profile, started and owned by the backend. Each agent task gets a tab. The
-owner watches a tab live in the app, on the same WebSocket as everything else. Stage 1 is **watching**: input from the
-client (taking a tab over, signing in by hand) is stage 2, Android is stage 3 and saved sign-ins are stage 4. The
+owner watches a tab live in the app, on the same WebSocket as everything else. On web the owner can also take over
+and sign in by hand. Android control is stage 3 and saved sign-ins are stage 4. The
 stage 0 trial is the T718 report; its throwaway code was not kept. Chosen with the owner: a backend-owned Chromium, one
 tab per agent task, streamed over the existing socket like terminals.
 
@@ -864,13 +864,12 @@ under the system temp directory in `ksb-<uid>-<hash of the data dir>/`, because 
 - **Keeping a tab live.** A tab that is not in front draws nothing. Every agent tab keeps its own DevTools session with
   `Emulation.setFocusEmulationEnabled`, and a fixed 1024 × 640 viewport (desktop width, but small enough to read in the side panel; a watcher's picture is scaled, the page is
   never resized for a watcher). A watcher's session sets focus emulation as well.
-- **Stand-ins in stage 1** (what an agent tab needs to not hang; stage 2 adds the owner's own versions): a page's `alert` and
+- **When an agent drives**: a page's `alert` and
   `beforeunload` are accepted, `confirm` and `prompt` are declined, and what the page said is a step; a file chooser is
   intercepted and refused; downloads are denied (`Browser.setDownloadBehavior`); permission prompts do not exist and
   their requests are denied by Chromium; a new window or `target=_blank` link opens in the same tab (an init script sets
   `window.open` and rewrites the target) and any window that still opens is closed. HTTP basic auth is not answered.
-  `<select>`, date and time pickers are drawn by the CLI's own actions (`select` by ref) and are not in the owner's view
-  until stage 2.
+  The CLI selects options by ref.
 
 #### Site rules (`shared-browser-sites.ts`, enforced in the host)
 
@@ -938,7 +937,7 @@ New binary frame kinds beside the terminal's 1 to 3, told apart by the first byt
 |---|---|---|
 | 16 picture | server to client | `kind u8 · tabId u32 · seq u32 · capturedAt f64 (ms) · width u16 · height u16 · JPEG`; width and height are the page's size in CSS pixels |
 | 17 ack | client to server | `kind u8 · tabId u32 · seq u32`, sent after the picture is drawn |
-| 18 input | client to server | **reserved for stage 2**; a stage 1 server ignores it |
+| 18 input | client to server | `kind u8 · tabId u32 · type u8 · body`; mouse, wheel, key, UTF-8 text or IME composition, only from the controlling connection |
 
 - **Each watcher has its own DevTools session** on the tab, with its own `Page.startScreencast` (width, quality, rate), so
   watchers do not affect each other or the agent. The first picture is a fresh capture (a still page produces no screencast
@@ -978,11 +977,36 @@ steps are coalesced to about 8 a second), `browser.settings.set`, `browser.watch
 is sent before the first picture), `browser.unwatch`, `browser.stop { tabId, resume? }`, `browser.close { tabId }` and
 `browser.site.set { host, rule | null }`. Events: `browser.changed` and `browser.watch.ended { tabId, reason }` (`closed`,
 `restarted`, `disabled`). A tab that is not open yet answers `not_ready` and the client tries again; no new error code was
-added. Tabs carry `driver` (`agent`, `idle`, `waiting`, `stopped`; `owner` and `host` are for stage 2), the last steps, the ask (the board
-question to answer) and `loaded`. **Left for stage 2 in the protocol, not built:** `watch` gets a `drive` mode, kind 18
-carries input frames, `capabilities.input` turns true, and `driver` gains `owner` (the agent's calls on that tab wait, and
-nothing is captured for the agent while the owner drives) and `host` (a private sign-in window). No stage 1 message
-changes for that.
+added. Tabs carry `driver` (`agent`, `idle`, `waiting`, `stopped`, `owner`; `host` reserved), the last steps, the ask
+and `loaded`. `capabilities.input` is true. The server buffers the first pictures until the watch response is sent:
+the client installs the handler on that response. Otherwise a lost first ack makes the pacer lower even a fast link to 6 fps.
+
+#### Taking over on web
+
+- A watch remains a watch. `browser.takeover { tabId, holder, label, steal? }` changes who drives. Many paired clients can
+  watch, but only the holding socket can send input or answer prompts. Another client can confirm a takeover. A lost socket
+  has 30 seconds to reclaim its tab with the same client ID before automatic hand-back. `browser.handback` releases it now.
+- Taking over aborts running calls and disconnects the CLI proxy, including the daemon's event subscriptions. New tool calls
+  wait without capturing anything for the agent, until release, stop, cancellation or a 30-minute timeout. A held call gets
+  a note about the interruption. The CLI starts a new session, so old refs are not reusable. Visiting a site by hand does
+  not grant the agent access: its next call checks the site again. The owner can visit Ask sites; Never still blocks requests.
+- Pictures still go to paired viewers, not to the model. Input, dialog replies and credentials never go into the tool
+  transcript, model request log or artifacts. While driving, the tab record keeps only the origin, not the page title or path.
+  The profile itself is persistent. Hand-back clears top-page password and one-time-code inputs; page content visible
+  after hand-back is again available to the agent. Sign in fully before handing back. This cannot protect against a site
+  that echoes a secret, another paired device or the same-computer-user limit below.
+- The canvas maps pointer positions to CSS pixels of the fixed desktop viewport, independent of JPEG resolution. A focused
+  textarea forwards keys, paste, committed text and IME updates. A per-tab queue merges adjacent moves and wheel turns.
+  `browser.dialog` bypasses the queue: Chromium may block input until alert, prompt, confirm or beforeunload is answered.
+  `browser.standin` answers page-script reports of select, date/time, colour and datalist controls. The host checks the
+  stand-in ID and applies the answer in its originating context. `browser.auth` answers Fetch authentication challenges.
+- `browser.upload` gives a file chooser private temporary files. `browser.download` saves or drops a download. The limit
+  is 16 MiB per transfer. Chromium's policy is profile-wide, so downloads use GUIDs and the host cancels downloads outside
+  a controlled main frame or popup. Transfer files are removed on release and startup. One popup at a time follows
+  `window.open`; the stream and input switch back when it closes or on `browser.popup.close`.
+- **Browser → Sites → Sign out and clear**: `browser.signedin` lists cookie hosts and counts, not values. Cookies do not
+  prove a login. `browser.site.clear` deletes matching cookies (including shared parent domains), clears HTTP and HTTPS
+  storage for the host and matching open origins, and reloads matching tabs. This clears browser state, not server sessions.
 
 #### The app (web)
 
@@ -990,7 +1014,7 @@ The **Browser tab** in the project's side panel (and on a phone, the same view i
 owner has the browser on for the computer: this project's tabs along the top, **Live** and **Sites**, the address of the page,
 the picture with its **ring** (a moving ring while an agent drives, amber when it needs the owner, none otherwise) and one **pill**:
 *Agent is working · what it is doing* with **Stop**, *Agent is idle*, *You stopped the agent* with **Let it carry on**, or the
-ask with the three answers. No take-over button yet. A globe in the project header with a small dot opens the tab while an
+ask with the three answers. **Take over** switches the pill to **Hand back**. A globe in the project header with a small dot opens the tab while an
 agent works in this project. In the chat, `browser_open` is the **card** of a run: a live thumbnail (watched only while it is on
 screen), the state and the last steps in plain words, and a link that opens the tab on it; every other `browser_*` call is
 a one-line step. The **Sites** view lists each site's rule with the three choices, an Add field and the limit below.

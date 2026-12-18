@@ -75,6 +75,7 @@ import {
 	encodeTerminalFrame,
 	terminalAckBytes,
 	decodeBrowserAck,
+	decodeBrowserInput,
 	isBrowserFrame,
 	BROWSER_FRAME,
 } from "@kemiri/protocol";
@@ -309,6 +310,8 @@ export class ClientConnection {
 	readonly #sharedBrowser: SharedBrowser | undefined;
 	/** The tabs this connection is watching, by the tab number its binary frames use. */
 	readonly #browserWatches = new Map<number, { stop: () => void; ack: (seq: number) => void }>();
+	/** The tabs this connection holds (taken over), by tab number, with the holder name the client gave. */
+	readonly #browserHeld = new Map<number, string>();
 	#browserSubscription: (() => void) | undefined;
 	readonly #drafts: DraftStore | undefined;
 	readonly #io: ConnectionIO;
@@ -604,6 +607,9 @@ export class ClientConnection {
 		for (const terminal of terminals) void terminal.detach().catch(() => undefined);
 		for (const watch of this.#browserWatches.values()) watch.stop();
 		this.#browserWatches.clear();
+		// A tab this connection held goes back to the agent after a short grace, unless the client returns and takes it again.
+		for (const holder of new Set(this.#browserHeld.values())) this.#sharedBrowser?.connectionLost(holder, this);
+		this.#browserHeld.clear();
 		this.#browserSubscription?.();
 		this.#browserSubscription = undefined;
 	}
@@ -2169,7 +2175,17 @@ export class ClientConnection {
 				case "browser.unwatch":
 				case "browser.stop":
 				case "browser.close":
-				case "browser.site.set": {
+				case "browser.site.set":
+				case "browser.takeover":
+				case "browser.handback":
+				case "browser.dialog":
+				case "browser.standin":
+				case "browser.auth":
+				case "browser.upload":
+				case "browser.download":
+				case "browser.popup.close":
+				case "browser.signedin":
+				case "browser.site.clear": {
 					const browser = this.#sharedBrowser;
 					if (browser === undefined) return this.#unknownRequest(request);
 					if (!this.#authorized(0, request.id)) return;
@@ -2685,6 +2701,9 @@ export class ClientConnection {
 
 	/** One `browser.*` request. Pictures go out as binary frames from the moment the watch response is sent. */
 	async #browserRequest(browser: SharedBrowser, request: Extract<ClientMessage, { type: `browser.${string}` }>): Promise<void> {
+		if ("holder" in request && request.type !== "browser.takeover" && browser.host.tab(request.tabId)?.controlConnection !== this) {
+			throw new ServerError("permission_denied", "This connection does not hold the tab");
+		}
 		switch (request.type) {
 			case "browser.status": {
 				if (request.subscribe === true && this.#browserSubscription === undefined) {
@@ -2704,19 +2723,38 @@ export class ClientConnection {
 				return;
 			}
 			case "browser.watch": {
-				this.#browserWatches.get(request.tabId)?.stop();
-				this.#browserWatches.delete(request.tabId);
-				const handle = await browser.watch(request.tabId, {
-					maxWidth: request.maxWidth ?? 1280,
-					send: frame => { try { this.#io.sendBinary(frame); return !this.#closed; } catch { return false; } },
-					ended: reason => {
-						this.#browserWatches.delete(request.tabId);
-						this.#respond({ type: "browser.watch.ended", tabId: request.tabId, reason });
-					},
-				});
-				if (this.#closed) { handle.stop(); return; }
-				this.#browserWatches.set(request.tabId, { stop: handle.stop, ack: seq => handle.viewer.ack(seq) });
-				this.#respond({ type: "browser.watch", id: request.id, tabId: request.tabId, width: handle.width, height: handle.height });
+				const { tabId } = request;
+				this.#browserWatches.get(tabId)?.stop();
+				// The client installs its picture handler on the watch reply. Sending the initial still first
+				// loses that ack forever and the pacer mistakes even a local link for a congested one.
+				let active: Awaited<ReturnType<SharedBrowser["watch"]>> | undefined;
+				const pending: Uint8Array[] = [];
+				const watch = { stop: () => active?.stop(), ack: (seq: number) => active?.viewer.ack(seq) };
+				this.#browserWatches.set(tabId, watch);
+				const current = () => this.#browserWatches.get(tabId) === watch;
+				try {
+					active = await browser.watch(tabId, {
+						maxWidth: request.maxWidth ?? 1280,
+						send: frame => {
+							if (!current()) return false;
+							if (!active) pending.push(frame);
+							else try { this.#io.sendBinary(frame); } catch { return false; }
+							return !this.#closed;
+						},
+						ended: reason => {
+							if (!current()) return;
+							this.#browserWatches.delete(tabId);
+							this.#respond({ type: "browser.watch.ended", tabId, reason });
+						},
+					});
+					if (!current()) throw new ServerError("not_ready", "This watch ended before the picture arrived");
+					this.#respond({ type: "browser.watch", id: request.id, tabId, width: active.width, height: active.height });
+					for (const frame of pending) this.#io.sendBinary(frame);
+				} catch (error) {
+					active?.stop();
+					if (current()) this.#browserWatches.delete(tabId);
+					throw error;
+				}
 				return;
 			}
 			case "browser.unwatch": {
@@ -2738,11 +2776,71 @@ export class ClientConnection {
 				this.#respond({ type: "browser.site.set", id: request.id, sites: await browser.setSite(request.host, request.rule) });
 				return;
 			}
+			case "browser.takeover": {
+				const { granted, tab } = await browser.takeOver(request.tabId, { holder: request.holder, label: request.label, steal: request.steal === true, connection: this });
+				if (granted && this.#closed) browser.connectionLost(request.holder, this);
+				else if (granted) this.#browserHeld.set(request.tabId, request.holder);
+				this.#respond({ type: "browser.takeover", id: request.id, granted, tab });
+				return;
+			}
+			case "browser.handback": {
+				const tab = await browser.handBack(request.tabId, request.holder);
+				this.#browserHeld.delete(request.tabId);
+				this.#respond({ type: "browser.handback", id: request.id, tab });
+				return;
+			}
+			case "browser.dialog": {
+				await browser.answerDialog(request.tabId, request.holder, request.standIn, request.accept, request.text);
+				this.#respond({ type: "browser.dialog", id: request.id });
+				return;
+			}
+			case "browser.standin": {
+				await browser.answerStandIn(request.tabId, request.holder, request.standIn, request.cancel === true ? undefined : request.value);
+				this.#respond({ type: "browser.standin", id: request.id });
+				return;
+			}
+			case "browser.auth": {
+				await browser.answerAuth(request.tabId, request.holder, request.standIn, request.cancel === true || request.username === undefined ? undefined : { username: request.username, password: request.password ?? "" });
+				this.#respond({ type: "browser.auth", id: request.id });
+				return;
+			}
+			case "browser.upload": {
+				await browser.answerUpload(request.tabId, request.holder, request.standIn, request.cancel === true ? undefined : request.files);
+				this.#respond({ type: "browser.upload", id: request.id });
+				return;
+			}
+			case "browser.download": {
+				const file = await browser.takeDownload(request.tabId, request.holder, request.downloadId, request.discard === true);
+				this.#respond({ type: "browser.download", id: request.id, name: file.name, size: file.size, ...(file.data === undefined ? {} : { data: file.data }) });
+				return;
+			}
+			case "browser.popup.close": {
+				await browser.closePopup(request.tabId, request.holder);
+				this.#respond({ type: "browser.popup.close", id: request.id });
+				return;
+			}
+			case "browser.signedin": {
+				const signedIn = await browser.signedIn();
+				this.#respond({ type: "browser.signedin", id: request.id, running: signedIn.running, sites: signedIn.sites });
+				return;
+			}
+			case "browser.site.clear": {
+				const cleared = await browser.clearSite(request.host);
+				this.#respond({ type: "browser.site.clear", id: request.id, host: cleared.host, cookies: cleared.cookies, origins: cleared.origins });
+				return;
+			}
 		}
 	}
 
-	/** A binary frame from the client for the shared browser: an ack of a picture. Input (kind 18) is stage 2 and ignored. */
+	/** A binary frame from the client for the shared browser: an ack of a picture, or input for a tab this connection holds. */
 	#browserFrame(raw: Uint8Array): void {
+		if (raw[0] === BROWSER_FRAME.input) {
+			// Input is never logged, not even its size. A frame for a tab this connection does not hold is dropped.
+			const input = decodeBrowserInput(raw);
+			const holder = input === undefined ? undefined : this.#browserHeld.get(input.tabId);
+			if (input !== undefined && holder !== undefined && this.#sharedBrowser?.host.tab(input.tabId)?.controlConnection === this) this.#sharedBrowser.input(input.tabId, holder, input.event);
+			return;
+		}
 		if (raw[0] !== BROWSER_FRAME.ack) return;
 		const ack = decodeBrowserAck(raw);
 		if (ack === undefined) { this.#error(undefined, "bad_request", "Not a browser ack"); return; }

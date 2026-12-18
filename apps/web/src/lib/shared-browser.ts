@@ -15,8 +15,8 @@ export const BROWSER_ROLES: readonly McpRole[] = ['coordinator', 'workers', 'bac
 export const SAME_USER_LIMIT =
 	"On a default install an agent's shell runs as the same computer user as the browser. Kemiri keeps cookies and page script out of the agent's tools, but it cannot stop an agent that deliberately reads that user's files.";
 
-export type BrowserPillKind = 'work' | 'idle' | 'ask' | 'stopped';
-export type BrowserPill = { kind: BrowserPillKind; title: string; detail?: string; orb: 'live' | 'idle' | 'wait' | 'stopped' };
+export type BrowserPillKind = 'work' | 'idle' | 'ask' | 'stopped' | 'mine' | 'other';
+export type BrowserPill = { kind: BrowserPillKind; title: string; detail?: string; orb: 'live' | 'idle' | 'wait' | 'stopped' | 'you' };
 
 /** The step the agent is on now, or the last one it finished. */
 export function narration(tab: Pick<BrowserTab, 'steps'>): string | undefined {
@@ -24,9 +24,16 @@ export function narration(tab: Pick<BrowserTab, 'steps'>): string | undefined {
 	return (steps.findLast(step => step.state !== 'done') ?? steps[steps.length - 1])?.text;
 }
 
-/** The one pill that says what an agent is doing on a tab. */
-export function pillFor(tab: Pick<BrowserTab, 'driver' | 'steps' | 'ask' | 'host'>): BrowserPill {
+/**
+ * The one pill that says who is driving a tab. `holder` is this client's own name: the pill says "You're in control" when it
+ * holds the tab and names the other device when another does.
+ */
+export function pillFor(tab: Pick<BrowserTab, 'driver' | 'steps' | 'ask' | 'host'> & Partial<Pick<BrowserTab, 'control' | 'held'>>, holder?: string): BrowserPill {
 	const detail = narration(tab);
+	if (tab.driver === 'owner' && tab.control) {
+		if (holder !== undefined && tab.control.holder === holder) return { kind: 'mine', title: "You're in control", detail: tab.held ? 'The agent is waiting for you' : 'The agent is paused', orb: 'you' };
+		return { kind: 'other', title: `${tab.control.label} is in control`, detail: tab.held ? 'The agent is waiting' : 'The agent is paused', orb: 'you' };
+	}
 	switch (tab.driver) {
 		case 'waiting':
 			return { kind: 'ask', title: tab.ask ? `Allow ${tab.ask.host}?` : 'The agent needs you', ...(detail ? { detail } : {}), orb: 'wait' };
@@ -46,6 +53,11 @@ export function ringFor(tab: Pick<BrowserTab, 'driver'>): 'agent' | 'wait' | 'st
 
 export function tabsOfProject(status: BrowserStatus | undefined, projectId: string): BrowserTab[] {
 	return (status?.tabs ?? []).filter(tab => tab.projectId === projectId);
+}
+
+/** Whether this client holds the tab. */
+export function heldBy(tab: Pick<BrowserTab, 'control'>, holder: string): boolean {
+	return tab.control?.holder === holder;
 }
 
 /** Tabs an agent is working in or waiting on, for the dot on the header's globe. */
@@ -86,6 +98,30 @@ export function rolesLabel(roles: readonly McpRole[]): string {
 export function pictureAge(capturedAt: number, drawnAt: number): number | undefined {
 	const age = drawnAt - capturedAt;
 	return age >= 0 && age < 60_000 ? age : undefined;
+}
+
+/**
+ * Tap to picture: from the moment a tap or key leaves for the backend to the first picture drawn that shows its result.
+ * "After it" is read from the picture's capture time, so it needs the clocks of the backend and this device to agree;
+ * on one machine or one network that holds to a few milliseconds. A tap that changes nothing makes no picture and is dropped.
+ */
+export class TapTracker {
+	readonly meter: AgeMeter;
+	readonly #pending: number[] = [];
+	constructor(meter = new AgeMeter()) { this.meter = meter; }
+	/** An input that should change the page was sent at `at` (ms since the epoch). */
+	sent(at = Date.now()): void { this.#pending.push(at); if (this.#pending.length > 20) this.#pending.shift(); }
+	/** A picture captured at `capturedAt` was drawn at `drawnAt`. */
+	drawn(capturedAt: number, drawnAt = Date.now()): void {
+		while (this.#pending.length && drawnAt - this.#pending[0]! > 3_000) this.#pending.shift();
+		// This picture shows every input sent before it was captured. The newest of them is the one that waited least, and is
+		// what a person feels; the older ones were in the same picture.
+		let last = -1;
+		for (let index = 0; index < this.#pending.length; index++) if (capturedAt >= this.#pending[index]!) last = index;
+		if (last < 0) return;
+		this.meter.add(drawnAt - this.#pending[last]!);
+		this.#pending.splice(0, last + 1);
+	}
 }
 
 export class AgeMeter {
