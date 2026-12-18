@@ -57,7 +57,7 @@ test('replaces a cited automatic thumbnail without shrinking Files or substituti
 	expect(artifacts).toHaveLength(2);
 	expect(reportProofArtifact(proof, artifacts)?.id).toBe('replay~2');
 	expect(reportProofArtifact(proof, [{ ...replay, versions: [newest] }])).toBeUndefined();
-	expect(automaticReportProof({ ...report, blocks: wireBlocks([proof, { kind: 'future' }]) }, artifacts)).toEqual(artifacts);
+	expect(automaticReportProof({ ...report, blocks: wireBlocks([proof, { kind: 'future' }]) }, artifacts)).toEqual([other, replay]);
 });
 
 const snapshot = (results: string, blocks?: ReportBlocks) => ({ title: 'Booking rehearsal', status: 'done' as const, report: { now: '', results, next: '', blocks } });

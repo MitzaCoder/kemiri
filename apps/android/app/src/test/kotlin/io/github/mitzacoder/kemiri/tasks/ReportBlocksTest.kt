@@ -111,11 +111,11 @@ class ReportBlocksTest {
 
     @Test fun proofDedupRunsBeforeTheCapAndOnlyForRenderableResults() {
         val proof = """{"kind":"proof","text":"The replay shows the handoff.","artifactRef":{"artifactId":"a","version":1}}"""
-        val artifacts = listOf(artifact("a", version = 2L), artifact("b"), artifact("c", "video"), artifact("d"), artifact("e", "file"))
+        val artifacts = listOf(artifact("a", version = 2L).copy(createdAt = "2026-01-02T00:00:00Z"), artifact("b"), artifact("c", "video"), artifact("d"), artifact("e", "file"))
         val rendered = readReportSection(report("""{"results":[$proof]}"""), ReportSectionKind.Results)
-        assertEquals(listOf("b", "c", "d"), automaticReportProof(rendered, artifacts).map { it.id })
+        assertEquals(listOf("d", "c", "b"), automaticReportProof(rendered, artifacts).map { it.id })
         val fallback = readReportSection(report("""{"results":[$proof,{"kind":"unknown"}]}"""), ReportSectionKind.Results)
-        assertEquals(listOf("a", "b", "c"), automaticReportProof(fallback, artifacts).map { it.id })
+        assertEquals(listOf("a", "d", "c"), automaticReportProof(fallback, artifacts).map { it.id })
         assertEquals(5, artifacts.size)
     }
 

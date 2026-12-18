@@ -56,15 +56,15 @@ describe("splitMedia", () => {
 		const audio = artifact({ kind: "audio", mimeType: "audio/mpeg" });
 		const pdf = artifact({ kind: "file", mimeType: "application/pdf" });
 		const zip = artifact({ kind: "file", mimeType: "application/zip" });
-		expect(splitMedia([pdf, zip, audio])).toEqual({ media: [audio, pdf], files: [zip] });
+		expect(splitMedia([pdf, zip, audio])).toEqual({ media: [pdf, audio], files: [zip] });
 	});
-	it("keeps images and videos oldest first and the rest newest first", () => {
+	it("shows newest saves first for media and other files", () => {
 		const log = artifact({ kind: "text", name: "run.log" });
 		const clip = artifact({ kind: "video", name: "clip.webm" });
 		const shot = artifact();
 		const report = artifact({ kind: "file", name: "r.pdf" });
 		const { media, files } = splitMedia([report, shot, clip, log]);
-		expect(media.map((item) => item.id)).toEqual([clip.id, shot.id]);
+		expect(media.map((item) => item.id)).toEqual([shot.id, clip.id]);
 		expect(files.map((item) => item.id)).toEqual([report.id, log.id]);
 		expect(isMedia(clip) && isMedia(shot) && !isMedia(log)).toBe(true);
 	});
@@ -326,11 +326,21 @@ describe("carousel motion", () => {
 
 
 describe("mediaSlides", () => {
-	it("collapses a pair at its earliest position with the after thumbnail and one count", () => {
+	it("moves a pair ahead of singles when its before image gets a new version, even under a filter", () => {
+		const before = artifact({ tags: ["web", "before"] });
+		const after = artifact({ tags: ["web", "after"] });
+		const solo = artifact({ tags: ["web"] });
+		const revised = { ...before, version: 2, createdAt: artifact().createdAt };
+		const { media } = splitMedia([after, solo, revised, artifact()]);
+		const web = filterByTag(media, "web");
+		expect(web).toEqual([revised, solo, after]);
+		expect(mediaSlides(web)).toEqual([{ artifact: after, pair: { before: revised, after } }, { artifact: solo }]);
+	});
+	it("collapses a pair at its newest position with the after thumbnail and one count", () => {
 		const before = artifact({ tags: ["web", "before"] });
 		const video = artifact({ kind: "video" });
 		const after = artifact({ tags: ["after", "web"], title: "Checkout" });
-		const slides = mediaSlides([before, video, after]);
+		const slides = mediaSlides(splitMedia([before, video, after]).media);
 		expect(slides.map((slide) => slide.artifact.id)).toEqual([after.id, video.id]);
 		expect(slides[0]?.pair).toEqual({ before, after });
 		expect(mediaSlideLabel(slides[0]!, 0, slides.length)).toBe("Before and after: Checkout");

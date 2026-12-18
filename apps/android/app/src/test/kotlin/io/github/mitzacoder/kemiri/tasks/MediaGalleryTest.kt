@@ -24,11 +24,12 @@ private fun artifact(
 
 /** Mirrors apps/web/test/media-gallery.test.ts (and the tag cases of packages/server/test/artifacts.test.ts). */
 class MediaGalleryTest {
-    @Test fun collapsesPairAtEarliestMemberWithAfterThumbnailAndOneCount() {
+    @Test fun collapsesPairAtNewestMemberWithAfterThumbnailAndOneCount() {
         val before = artifact(tags = listOf("web", "before"))
         val video = artifact(kind = "video")
         val after = artifact(tags = listOf("after", "web"), title = "Checkout")
-        val slides = mediaSlides(listOf(before, video, after))
+        val slides = mediaSlides(splitMedia(listOf(before, video, after)).media)
+        assertEquals(0, mediaSlideIndex(slides, null, 0))
         assertEquals(listOf(after.id, video.id), slides.map { it.artifact.id })
         assertEquals(ComparePair(before, after), slides[0].pair)
         assertEquals("Before and after: Checkout", mediaSlideLabel(slides[0], 0, slides.size))
@@ -92,13 +93,24 @@ class MediaGalleryTest {
         assertEquals("a".repeat(23), normalizeTag("a".repeat(23) + "-bbb"))
     }
 
-    @Test fun splitMediaKeepsImagesAndVideosOldestFirstAndTheRestNewestFirst() {
+    @Test fun revisedBeforeMovesItsPairAheadOfNewerSinglesWithinAFilter() {
+        val before = artifact(tags = listOf("web", "before"))
+        val after = artifact(tags = listOf("web", "after"))
+        val solo = artifact(tags = listOf("web"))
+        val revised = before.copy(version = 2L, createdAt = artifact().createdAt)
+        val items = splitMedia(listOf(after, solo, revised, artifact())).media
+        val web = filterByTag(items, "web")
+        assertEquals(listOf(revised, solo, after), web)
+        assertEquals(listOf(MediaSlide(after, ComparePair(revised, after)), MediaSlide(solo)), mediaSlides(web))
+    }
+
+    @Test fun splitMediaShowsNewestSavesFirst() {
         val log = artifact(kind = "text", name = "run.log")
         val clip = artifact(kind = "video", name = "clip.webm")
         val shot = artifact()
         val report = artifact(kind = "file", name = "r.pdf")
         val (media, files) = splitMedia(listOf(report, shot, clip, log))
-        assertEquals(listOf(clip.id, shot.id), media.map { it.id })
+        assertEquals(listOf(shot.id, clip.id), media.map { it.id })
         assertEquals(listOf(report.id, log.id), files.map { it.id })
         assertTrue(isMedia(clip) && isMedia(shot) && !isMedia(log))
     }

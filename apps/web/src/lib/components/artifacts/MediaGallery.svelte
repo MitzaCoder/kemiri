@@ -35,7 +35,7 @@
 	 * that filter it, one large slide at a time with the neighbours peeking, a thumbnail strip, and a caption with the title,
 	 * tags and note. An image opens in the full-screen viewer with a shared-element zoom; a video plays in place. A before
 	 * slide and its after (`comparePairs`) collapse into a compare view by default. With `canEditTags` the caption edits the tags.
-	 * `media` is oldest first (`splitMedia`).
+	 * `media` is newest first (`splitMedia`).
 	 */
 	let {
 		partLabel,
@@ -89,7 +89,7 @@
 	const taskTagNames = $derived(counts.map((entry) => entry.tag));
 	const projectTagNames = $derived(projectTags(projectFeed.current?.artifacts ?? []));
 
-	// The slide in view stays in view when the list changes (a save at the end, a delete, a tag change under a filter).
+	// The slide in view stays in view when the list changes (a new save, a delete, a tag change under a filter).
 	$effect(() => {
 		const id = untrack(() => anchorId);
 		const list = shown;

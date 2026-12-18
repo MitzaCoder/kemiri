@@ -4665,8 +4665,8 @@ later from this section.
   rendering. The full viewer still renders pages under its own policy.
 - **The Files section of a task** shows pages first, **Media** (images, videos, audio and PDFs) as a carousel, and **other files**
   (text, audio, anything else) as the simple row list under it, opening `ArtifactDialog` as before. Media
-  is ordered **oldest first** (save order), so a before/after sequence reads in order and "3 of 8" is stable while new
-  ones arrive at the end.
+  opens **newest save first** on web and Android. The strip, tag filters and automatic report previews use that
+  same order. A new version updates `createdAt` on the stable artifact. Live updates preserve the selected slide.
 - **The viewer's size follows the kind (T161).** `ArtifactDialog` sizes itself with `artifactDialogSizing`
   (`lib/dialog-layout.ts`): a Markdown page may reach `min(90dvh, 64rem)` tall and `min(60rem, 92vw)` wide, an HTML page
   the same height and `min(75rem, 92vw)` wide, and images, audio and files keep exactly the size they had.
@@ -4757,7 +4757,7 @@ later from this section.
   with `after` alone). Several items with the same other tags pair in order: the first `before` with the first `after`, the
   second with the second, by save time. An item whose other tags have no partner, or an item carrying both `before` and
   `after`, is unpaired. Both items must be in the filtered set; filtering by `before` alone hides the offer, so with a tag
-  filter the pair is found among what the filter shows. Each pair is **one slide**, at the position of its earliest member,
+  filter the pair is found among what the filter shows. Each pair is **one slide**, at the position of its newest member,
   showing the compare view by default: the *after* image over the *before*, a draggable divider (touch drag on the handle only, so a
   swipe elsewhere still changes slide), a `role="slider"` handle with ←/→ (Shift for a bigger step, Home/End to the ends),
   "Before" and "After" labels. The strip uses the after image with a split badge; slide positions and the strip count the

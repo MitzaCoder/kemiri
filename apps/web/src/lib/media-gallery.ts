@@ -62,12 +62,9 @@ function byTimeThenId(left: Pick<Artifact, "createdAt" | "id">, right: Pick<Arti
 	return left.id.localeCompare(right.id);
 }
 
-/**
- * A task's artifacts as the Files section shows them: the media oldest first (save order, so "3 of 8" stays put as new
- * ones arrive at the end) and the other files newest first, as the list reads them.
- */
+/** Both lists show newest saves first. createdAt belongs to the current version, not the stable ID. */
 export function splitMedia<T extends Pick<Artifact, "kind" | "createdAt" | "id">>(artifacts: readonly T[]): { media: T[]; files: T[] } {
-	const media = artifacts.filter(isMedia).sort(byTimeThenId);
+	const media = artifacts.filter(isMedia).sort((left, right) => byTimeThenId(right, left));
 	const files = artifacts.filter((artifact) => !isMedia(artifact)).sort((left, right) => byTimeThenId(right, left));
 	return { media, files };
 }
@@ -144,7 +141,7 @@ export type ComparePair<T> = { before: T; after: T };
 
 export type MediaSlide<T> = { artifact: T; pair?: ComparePair<T> };
 
-/** Collapse each filtered pair at its earliest member's position, using the after image for its thumbnail/caption. */
+/** Collapse each filtered pair at its newest member's position, using the after image for its thumbnail/caption. */
 export function mediaSlides<T extends Pick<Artifact, "id" | "kind" | "createdAt" | "tags">>(items: readonly T[], separate = false): MediaSlide<T>[] {
 	const pairs = comparePairs(items);
 	const seen = new Set<string>();

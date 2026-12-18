@@ -99,12 +99,9 @@ val byTimeThenId: Comparator<Artifact> = Comparator { left, right ->
 
 data class MediaSplit(val media: List<Artifact>, val files: List<Artifact>)
 
-/**
- * A task's artifacts as the Files section shows them: the media oldest first (save order, so "3 of 8" stays put as new
- * ones arrive at the end) and the other files newest first, as the list reads them.
- */
+/** Both lists show newest saves first. createdAt belongs to the current version, not the stable ID. */
 fun splitMedia(artifacts: List<Artifact>): MediaSplit = MediaSplit(
-    media = artifacts.filter(::isMedia).sortedWith(byTimeThenId),
+    media = artifacts.filter(::isMedia).sortedWith(byTimeThenId.reversed()),
     files = artifacts.filterNot(::isMedia).sortedWith(byTimeThenId.reversed()),
 )
 
@@ -182,7 +179,7 @@ data class ComparePair(val before: Artifact, val after: Artifact)
 
 data class MediaSlide(val artifact: Artifact, val pair: ComparePair? = null)
 
-/** Collapse each filtered pair at its earliest member, using after for the thumbnail/caption. */
+/** Collapse each filtered pair at its newest member, using after for the thumbnail/caption. */
 fun mediaSlides(items: List<Artifact>, separate: Boolean = false, partScope: (Artifact) -> String? = { null }): List<MediaSlide> {
     val pairs = comparePairs(items, partScope)
     val seen = HashSet<String>()
@@ -201,7 +198,7 @@ fun mediaSlideLabel(slide: MediaSlide, index: Int, total: Int): String =
 
 /** Retain either member's position when toggling pairs, filtering or changing tags. */
 fun mediaSlideIndex(slides: List<MediaSlide>, artifactId: String?, fallback: Int): Int {
-    if (slides.isEmpty()) return 0
+    if (slides.isEmpty() || artifactId == null) return 0
     val found = slides.indexOfFirst { it.artifact.id == artifactId || it.pair?.before?.id == artifactId }
     return if (found >= 0) found else fallback.coerceIn(0, slides.lastIndex)
 }

@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
  * carousel"): tag chips that filter it, one large slide at a time with the neighbours peeking, a thumbnail strip, and a
  * caption with the title, tags and note. An image opens in the full-screen viewer with a shared-element zoom; a video plays
  * in place. A before slide and its after ([comparePairs]) collapse into a compare view by default. With [onUpdateTags] the caption
- * edits the tags. [media] is oldest first ([splitMedia]).
+ * edits the tags. [media] is newest first ([splitMedia]).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -100,7 +100,7 @@ internal fun MediaGalleryView(
     val index = pager.currentPage.coerceIn(0, (shown.size - 1).coerceAtLeast(0))
     val current = shown.getOrNull(index)
 
-    // The slide in view stays in view when the list changes (a save at the end, a delete, a tag change under a filter).
+    // The slide in view stays in view when the list changes (a new save, a delete, a tag change under a filter).
     LaunchedEffect(keys) {
         if (keys.isEmpty()) return@LaunchedEffect
         val at = mediaSlideIndex(slides, anchorId, pager.currentPage)
