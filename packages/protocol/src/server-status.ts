@@ -88,11 +88,14 @@ export const ReleaseUpdatesSetRequestSchema = Type.Object({
 	type: Type.Literal("server.updates.set"),
 	id: RequestIdSchema,
 	enabled: Type.Optional(Type.Union([Type.Boolean(), Type.Null()], { description: "null restores installed-only default." })),
+	allowVersion: Type.Optional(Type.String({ maxLength: 200 })),
+	previewReport: Type.Optional(Type.Boolean()),
 	dismissVersion: Type.Optional(Type.String({ maxLength: 200 })),
 });
 export const ReleaseUpdatesSetResponseSchema = Type.Object({
 	type: Type.Literal("server.updates.set"),
 	id: RequestIdSchema,
+	report: Type.Optional(Type.String()),
 	updates: ReleaseUpdateStateSchema,
 });
 export type ReleaseUpdatesSetRequest = Static<typeof ReleaseUpdatesSetRequestSchema>;

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import UpdateSafety from "./UpdateSafety.svelte";
 	import type { BackendConnection } from '#lib/harness.svelte.js';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -47,7 +48,7 @@
 			</div>
 		{/if}
 	{:else}
-		{#if update && ['succeeded', 'rolled_back', 'failed', 'cancelled'].includes(update.phase)}<p role="status" class="text-xs text-(--chat-fg-muted)">{update.message}</p>{/if}
+		{#if update?.phase === 'rolled_back'}<UpdateSafety {backend} />{:else if update && ['succeeded', 'failed', 'cancelled'].includes(update.phase)}<p role="status" class="text-xs text-(--chat-fg-muted)">{update.message}</p>{/if}
 		{#if available && update?.enabled}
 			<Button size="sm" class="self-start" disabled={saving || backend.connection.status !== 'ready'} onclick={() => ask('start')} data-update-action="start">Update now</Button>
 		{:else if !compact && update?.disabledReason}<p class="text-xs text-(--chat-fg-muted)">{update.disabledReason}</p>{/if}

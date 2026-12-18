@@ -42,6 +42,7 @@ internal fun AboutSection(repository: HarnessRepository, navigator: SettingsNavi
                 if (available) LinkRow(backend.config.name, version, chip = { StatusChip("Update available", ChipTone.Info) }, onClick = {
                     navigator.open(Destination.Settings(computerPage(backend.config.key, ComputerSection.Overview)))
                 }) else SettingsRow(backend.config.name, hint = version)
+                io.github.mitzacoder.kemiri.features.status.UpdateSafety(backend, about = true)
             } }
         }
         SettingsGroup(title = "Open-source licences") {

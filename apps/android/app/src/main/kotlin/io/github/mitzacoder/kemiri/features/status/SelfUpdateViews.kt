@@ -56,7 +56,8 @@ fun SelfUpdateControls(backend: BackendSession, compact: Boolean = false) {
                 if (update.restartAllowed == true) TextButton(onClick = { ask("force") }, enabled = !saving) { Text("Restart anyway") }
             }
         } else {
-            if (update?.phase in listOf("succeeded", "rolled_back", "failed", "cancelled")) Text(update?.message.orEmpty(), style = MaterialTheme.typography.bodySmall)
+            if (update?.phase == "rolled_back") UpdateSafety(backend)
+            else if (update?.phase in listOf("succeeded", "failed", "cancelled")) Text(update?.message.orEmpty(), style = MaterialTheme.typography.bodySmall)
             if (available != null && update?.enabled == true) Button(onClick = { ask("start") }, enabled = !saving) { Text("Update now") }
             else if (!compact) update?.disabledReason?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }

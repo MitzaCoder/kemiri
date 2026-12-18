@@ -1385,7 +1385,7 @@ recording and commit can leave an unverified store, never a silently unrecorded 
   `failed` ("Nothing was deleted…") and idles. A restarted supervisor, and a second `kemiri start`, stay out. The owner's choice
   is a file `self-update-decision.json` `{ attempt, choice }`: `restore_backups` restores the copies as above (the later work
   is kept in quarantine) and starts the old release; `continue_with_new` stays on the new release and promotes it. A
-  decision for another attempt is ignored. An unreadable or mismatched ledger or a failed restore requires inspection instead. The asking UI is stage 2; stage 1 only records the state.
+  decision for another attempt is ignored. An unreadable or mismatched ledger or a failed restore requires inspection instead. `keep_data` returns to the selected old release without replacing stores or deleting work.
 
 Every return writes `data/update-reports/<attempt>.json` (failure, ledger, verdicts, action). A supervisor interrupted during
 a switch uses the same return, not a bare link swap. The return starts the old release and publishes `rolled_back`.
@@ -1397,6 +1397,27 @@ kept, an unreadable file left alone), so the service's in-memory copy cannot ove
 failed candidate (`available` is null) and exposes `failedVersions` when non-empty; a newer tag is offered normally. A
 damaged entry is dropped without disabling notices. `kemiri update` refuses a failed tag unless `--version <tag> --force`.
 The first record for a tag is kept. Interrupted switches are not quarantined: the cause is unknown.
+
+**Messages and local rescue (T726).** The web projects sidebar and Android drawer use the saved `rolled_back`
+state to name both versions and offer a report. Settings → About lists failed versions per computer. The existing
+`server.updates.set` accepts an exact `allowVersion` (remove that quarantine and matching dismissal, no install)
+or `previewReport` (read-only, no settings write). The server and `kemiri bug-report` build the same Markdown from
+an allow-list: release numbers, platform and numeric OS version, Bun and SQLite, journal phase and versions, and
+up to ten recent quarantined update errors. No raw log lines, paths, timestamps, summaries or arbitrary error codes.
+The preview allows copy, save and opening a GitHub issue draft. Only opening the link shares the text with GitHub.
+
+The supervisor serves a static page at the installed loopback port during crash backoff and while waiting for
+a recovery decision. It releases the port before restarting. No script, forms, project information or HTTP mutations:
+local shell ownership authorizes `kemiri rollback --keep-data` or `--restore-backups` for the pending attempt.
+An inspection-only pause offers neither. Older code might not be able to read current stores. Ordinary live
+`kemiri rollback` writes an atomic request scoped to supervisor PID, current version and a 45-second expiry.
+During probation this follows the normal ledger-based return. Otherwise the supervisor stops its child, checks
+for competing updates, swaps links, quarantines the rejected version and starts the retained release. The CLI
+checks for a link change, not health; use `kemiri status` afterwards. A stopped service still uses direct selection.
+The POSIX launcher probes the binary for rescue commands and falls back to `previous/kemiri` if it cannot start.
+A supervisor startup outside recovery refreshes a recognized launcher after stage-only upgrades.
+`kemiri doctor` adds the scrubbed report, previous release, PID and socket status, free disk, quarantine and
+project store readability using the same read-only SQLite fallback as rollback.
 
 **Supervisor reload.** After promotion, if the installed version differs from the version the supervisor started with,
 it waits until `server.status` reports no conversations, workers or tool calls, stops the server and `execve`s
@@ -1807,8 +1828,7 @@ for isolated installs. The installer normalizes repeated and trailing separators
 before checking the root and writing metadata. Both activation paths compare
 release paths under the physical `releases` directory so symlinked parents are safe.
 Updating prepares dependencies before switching `current`; `previous` retains one rollback
-candidate. Manual CLI updating/rollback never restarts a running process or reverses storage migrations: stop first and
-back up before upgrades. Uninstall removes update state and stale installer staging
+candidate. Manual CLI updating requires a stopped service. Back up before upgrades. A live rollback goes through the supervisor (see T726). Uninstall removes update state and stale installer staging
 directories but preserves data/config unless explicitly purged. The owner's `deploy/` remains
 independent; no installer action uses its units, roots or watcher.
 

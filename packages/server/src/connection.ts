@@ -1404,8 +1404,9 @@ export class ClientConnection {
 				}
 				case "server.updates.set": {
 					if (!this.#releaseUpdates || !this.#features.includes("release-updates")) throw new Error("Release updates are unsupported");
-					const updates = await this.#releaseUpdates.set(request);
-					this.#respond({ type: "server.updates.set", id: request.id, updates });
+					const updates = request.previewReport ? this.#releaseUpdates.state : await this.#releaseUpdates.set(request);
+					const report = request.previewReport ? this.#releaseUpdates.previewReport() : undefined;
+					this.#respond({ type: "server.updates.set", id: request.id, updates, ...(report ? { report } : {}) });
 					return;
 				}
 				case "user.settings.get":

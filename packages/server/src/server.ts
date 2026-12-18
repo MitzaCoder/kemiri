@@ -115,6 +115,7 @@ import { LedgerWriter } from "./update-ledger.ts";
 import { HealthCounters, type ServerHealth } from "./update-health.ts";
 import { childEnvironment as updateChildEnvironment } from "./child-environment.ts";
 import { resolveDeployStatusFile, resolveReleaseRoot } from "./server-status.ts";
+import { updateReport } from "./update-report.ts";
 import { ReleaseUpdates, type ReleaseUpdateOptions } from "./release-updates.ts";
 import { ServerStatusService } from "./server-status.ts";
 import { FcmSender, loadFcmServiceAccount, resolveFcmKeyFile } from "./fcm.ts";
@@ -1077,6 +1078,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	schedules.onEventStateChange = pushSchedules;
 
 	const releaseUpdates = await ReleaseUpdates.create({
+		report: () => updateReport(serverSettings.KEMIRI_INSTALL_DIR, dataDir, serverSettings.KEMIRI_INSTALLED_VERSION),
 		file: join(dataDir, "release-updates.json"),
 		installedVersion: serverSettings.KEMIRI_INSTALLED_VERSION ?? null,
 		...(serverSettings.KEMIRI_UPDATE_CHANNEL === "pilot" || serverSettings.KEMIRI_UPDATE_CHANNEL === "stable" || serverSettings.KEMIRI_UPDATE_CHANNEL === "rc" ? { channel: serverSettings.KEMIRI_UPDATE_CHANNEL } : {}),

@@ -1,8 +1,9 @@
+import { serveRescue } from "./rescue.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { SelfUpdateState } from "../packages/protocol/src/server-status.ts";
 import { childEnvironment } from "../packages/server/src/child-environment.ts";
-import { RECOVERY_JOURNAL_FILE, RECOVERY_MODE_FILE, readSelfUpdate, writeSelfUpdate } from "../packages/server/src/self-update.ts";
+import { RECOVERY_JOURNAL_FILE, RECOVERY_MODE_FILE, readSelfUpdate, updateInProgress, writeSelfUpdate } from "../packages/server/src/self-update.ts";
 import { assessLedger, removeAttemptMarkers, restoreStores, type LedgerAssessment } from "../packages/server/src/update-restore.ts";
 import { ledgerFilePresent, readLedger, removeLedger } from "../packages/server/src/update-ledger.ts";
 import { recordFailedVersion, writeJsonAtomicSync } from "../packages/server/src/update-failures.ts";
@@ -158,7 +159,7 @@ export type RecoveryModeState = {
 	reason: string;
 	stores: { path: string; backup: string; fromSchema: number | null; verdict: "unchanged" | "written" | "unknown"; detail: string }[];
 	/** `restore_backups` discards the work written since the upgrade (kept under `quarantine`). `continue_with_new` stays on the new release. */
-	options: ("restore_backups" | "continue_with_new")[];
+	options: ("restore_backups" | "continue_with_new" | "keep_data")[];
 	quarantine: string;
 	recovery: RecoveryJournal;
 };
@@ -656,7 +657,14 @@ export async function superviseInstallation(
 			await Bun.sleep(Math.min(pollIntervalMs, remaining));
 		}
 	};
+	let rescue: ReturnType<typeof serveRescue> | undefined;
+	const offerRescue = () => {
+		if (rescue || stopping) return;
+		try { rescue = serveRescue(Number(port), recoveryMode); }
+		catch { /* The port may still be in use. Never displace another listener. */ }
+	};
 	const start = () => {
+		void rescue?.stop(true); rescue = undefined;
 		// Only our stopped child can leave this file; never remove a live process's lock.
 		const serverState = inspectPidFile(serverPidPath);
 		if (serverState.state === "alive") throw new Error("Another server is running in this installation");
@@ -761,7 +769,7 @@ export async function superviseInstallation(
 			stores: assessment.verdicts.map(verdict => ({ path: verdict.store.path, backup: verdict.store.backup, fromSchema: verdict.store.fromSchema, verdict: verdict.state, detail: verdict.detail })) };
 		const pause = (why: string, requiresInspection = false): ReturnPause => {
 			const mode: RecoveryModeState = { schemaVersion: 1, state: "awaiting_decision", attempt, fromVersion, toVersion, since: base.at, failure, reason: why, stores: base.stores,
-				options: requiresInspection ? [] : ["restore_backups", "continue_with_new"], quarantine, recovery: { ...recovery, probation: undefined } };
+				options: requiresInspection ? [] : ["restore_backups", "continue_with_new", "keep_data"], quarantine, recovery: { ...recovery, probation: undefined } };
 			writeJsonAtomicSync(modePath, mode);
 			rmSync(recoveryPath, { force: true });
 			recoveryMode = mode;
@@ -901,7 +909,10 @@ export async function superviseInstallation(
 		rmSync(decisionPath, { force: true });
 		if (decision?.attempt !== mode.attempt || !mode.options.includes(decision.choice as "restore_backups")) return;
 		const { recovery } = mode;
-		if (decision.choice === "restore_backups") {
+		if (decision.choice === "keep_data") {
+			selectRetainedRelease({ ...recovery.installation }, recovery.selected, recovery.previous);
+			writeSelfUpdate(root, { ...recovery.state, phase: "rolled_back", message: "Kept current data. Upgraded stores may require a newer release." });
+		} else if (decision.choice === "restore_backups") {
 			const ledger = readLedger(root);
 			try {
 				if (!ledger || ledger.attempt !== mode.attempt || ledger.toVersion !== mode.toVersion) throw new Error("Missing or mismatched upgrade ledger");
@@ -1003,11 +1014,41 @@ export async function superviseInstallation(
 				returning = false;
 			}
 		}
-		if (!stopping && !childStarted) start();
+		if (!stopping && !childStarted) {
+			try { start(); } catch (error) {
+				if (inspectPidFile(serverPidPath).state === "alive") throw error;
+				childDead = true;
+			}
+		}
 		while (!stopping) {
 			await Bun.sleep(pollIntervalMs);
 			if (stopping) break;
-			if (recoveryMode) { await settleDecision(recoveryMode); continue; }
+			if (recoveryMode) { offerRescue(); await settleDecision(recoveryMode); continue; }
+			const requestPath = join(root, "rollback-request.json");
+			if (existsSync(requestPath)) {
+				let request;
+				try { request = JSON.parse(readFileSync(requestPath, "utf8")); } catch { /* malformed */ }
+				rmSync(requestPath, { force: true });
+				if (request?.pid === process.pid && request.until > Date.now() && request.version === readFileSync(join(root, "current/.ready"), "utf8").trim()) {
+					if (probation) {
+						await failProbation({ phase: "probation", code: "manual", summary: "Rollback requested locally." });
+						continue;
+					}
+					if (!existsSync(recoveryPath) && existsSync(join(root, "previous/.ready")) && !updateInProgress(readSelfUpdate(root)?.phase ?? "idle")) {
+						await stop();
+						const state = readSelfUpdate(root);
+						if (!state || !updateInProgress(state.phase)) {
+							const active = JSON.parse(readFileSync(join(root, ".aiki-install.json"), "utf8")) as Installation;
+							const rejected = active.version;
+							selectRetainedRelease(active, realpathSync(join(root, "previous")), realpathSync(join(root, "current")));
+							if (active.version !== rejected) recordFailedVersion(join(active.data, "release-updates.json"), rejected, { phase: "rollback", code: "manual", summary: "Rolled back manually." });
+							reloadPending = false;
+						}
+						if (!stopping) start();
+						continue;
+					}
+				}
+			}
 			if (probation) {
 				await watchProbation();
 				if (stopping) break;
@@ -1042,6 +1083,7 @@ export async function superviseInstallation(
 				continue;
 			}
 			if (isChildDead(child)) {
+				if (!probation) offerRescue();
 				if (childEverHealthy && Date.now() - childStartedAt >= stableRunMs) backoffMs = initialBackoffMs;
 				const delay = backoffMs;
 				backoffMs = Math.min(maxBackoffMs, backoffMs * 2);
@@ -1090,7 +1132,7 @@ export async function superviseInstallation(
 			}
 		}
 	} finally {
-		stopping = true; await stop(); removePidFileIfMatches(lock, process.pid);
+		stopping = true; await rescue?.stop(true); await stop(); removePidFileIfMatches(lock, process.pid);
 		process.off("SIGINT", shutdown); process.off("SIGTERM", shutdown);
 	}
 }

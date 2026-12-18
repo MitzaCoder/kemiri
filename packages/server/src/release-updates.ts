@@ -18,6 +18,7 @@ type SavedChecks = {
 	failedVersions?: Record<string, FailedRelease>;
 };
 export type ReleaseUpdateOptions = {
+	report?: () => string;
 	file: string;
 	installedVersion?: string | null;
 	channel?: UpdateChannel;
@@ -82,7 +83,12 @@ export class ReleaseUpdates {
 		await this.#save();
 		this.#options.onChange?.();
 	}
-	async set(change: Pick<ReleaseUpdatesSetRequest, "enabled" | "dismissVersion">): Promise<ReleaseUpdateState> {
+	previewReport() { return this.#options.report?.(); }
+	async set(change: Pick<ReleaseUpdatesSetRequest, "enabled" | "dismissVersion" | "allowVersion">): Promise<ReleaseUpdateState> {
+		if (change.allowVersion && this.#saved.failedVersions) {
+			delete this.#saved.failedVersions[change.allowVersion];
+			if (this.#saved.dismissedVersion === change.allowVersion) this.#saved.dismissedVersion = null;
+		}
 		if (change.enabled !== undefined) this.#saved.enabled = change.enabled;
 		if (change.dismissVersion !== undefined && change.dismissVersion === this.state.available?.version) this.#saved.dismissedVersion = change.dismissVersion;
 		await this.#save();

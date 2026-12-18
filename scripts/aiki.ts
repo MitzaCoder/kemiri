@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { updateReport } from "../packages/server/src/update-report.ts";
+import { RECOVERY_MODE_FILE, RECOVERY_JOURNAL_FILE } from "../packages/server/src/self-update.ts";
+import { statfsSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { defaultProductDirectory, discoverInstallRecord } from "../packages/server/src/data-dir.ts";
@@ -8,7 +10,7 @@ import { childEnvironment } from "../packages/server/src/child-environment.ts";
 import { packagedResources } from "../packages/server/src/packaged-resources.ts";
 import { openNodeSqliteReadOnly } from "../packages/server/src/sqlite-readonly.ts";
 import { mkdtempSync } from "node:fs";
-import { collectUnusedReleases, inspectInstallationStatus, inspectPidFile, superviseInstallation, selectRetainedRelease } from "./installed-supervisor.ts";
+import { RECOVERY_DECISION_FILE, type RecoveryModeState, collectUnusedReleases, inspectInstallationStatus, inspectPidFile, superviseInstallation, selectRetainedRelease } from "./installed-supervisor.ts";
 
 import { compareReleaseVersions, fetchChannelRelease, fetchYankedTags, releaseChannel, type UpdateChannel } from "../packages/protocol/src/release-versions.ts";
 import type { FailedRelease } from "../packages/protocol/src/server-status.ts";
@@ -176,6 +178,15 @@ export function launcherDefinition(root: string): string {
 # Kemiri launcher: ${root}
 export KEMIRI_INSTALL_DIR=${shellQuote(root)}
 export PATH=${shellQuote(join(root, "tools/bin"))}:"$PATH"
+case "\${1-}" in
+  rollback|doctor|bug-report|--rescue)
+    if [ "\${1-}" = --rescue ]; then shift; set -- rollback "$@"; fi
+    if [ -x "$KEMIRI_INSTALL_DIR/previous/kemiri" ] && [ ! -f "$KEMIRI_INSTALL_DIR/current/scripts/aiki.ts" ]; then
+      if ! "$KEMIRI_INSTALL_DIR/current/kemiri" --kemiri-version >/dev/null 2>&1; then
+        exec "$KEMIRI_INSTALL_DIR/previous/kemiri" "$@"
+      fi
+    fi ;;
+esac
 for binary in "$KEMIRI_INSTALL_DIR/current/kemiri" "$KEMIRI_INSTALL_DIR/current/aiki"; do
 	if [ -x "$binary" ]; then
 		if [ "\${1-}" = --version ]; then
@@ -289,7 +300,7 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 			KEMIRI_UPDATE_CHANNEL: installation.channel || releaseChannel(installation.version),
 		} : {}),
 		...(normalizeEnvironment(process.env).KEMIRI_PORT ? { KEMIRI_PORT: normalizeEnvironment(process.env).KEMIRI_PORT } : {}),
-	}, { readOnly: command === "self-test" || command === "tailscale" || tailnetPair });
+	}, { readOnly: command === "bug-report" || command === "doctor" || command === "self-test" || command === "tailscale" || tailnetPair });
 	const port = settings.KEMIRI_PORT || "7317";
 	if (command !== "auth" && command !== "pair" && (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535)) throw new Error("KEMIRI_PORT must be 1–65535");
 	const url = `http://127.0.0.1:${port}`;
@@ -299,6 +310,12 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 			const recordPath = join(root, ".aiki-install.json");
 			if (normalizeEnvironment(process.env).KEMIRI_UPDATE_CHILD !== "1") {
 				console.log(`Kemiri data: ${effective.dataDir} (from ${recordPath})\nKemiri config: ${effective.configDir}`);
+				// A stage-only update never rewrites the launcher. Refresh only our own
+				// script when the promoted supervisor takes over, never during probation.
+				if (!existsSync(join(root, RECOVERY_JOURNAL_FILE)) && !existsSync(join(root, RECOVERY_MODE_FILE)) && ownsLauncher(installation.launcher, root)) {
+					const script = launcherDefinition(root);
+					if (readFileSync(installation.launcher, "utf8") !== script) atomicText(installation.launcher, script, 0o755);
+				}
 				await superviseInstallation(installation, settings);
 				break;
 			}
@@ -368,7 +385,29 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 			break;
 		}
 		case "version": console.log(`Kemiri ${installation.version}\nBun ${Bun.version} (pinned ${BUN_VERSION})`); break;
+		case "bug-report": {
+			const report = updateReport(root, installation.data, installation.version);
+			console.log(report);
+			if (rest.includes("--save")) writeFileSync("kemiri-report.md", report, { flag: "wx", mode: 0o600 });
+			if (rest.includes("--issue")) console.log(`https://github.com/MitzaCoder/kemiri/issues/new?title=Update%20failure&body=${encodeURIComponent(report)}`);
+			if (rest.includes("--copy")) {
+				const cmd = process.platform === "darwin" ? ["pbcopy"] : Bun.which("wl-copy") ? ["wl-copy"] : ["xclip", "-selection", "clipboard"];
+				const copy = Bun.spawn(cmd, { env: childEnvironment(), stdin: new Blob([report]), stdout: "ignore", stderr: "inherit" });
+				if (await copy.exited) throw new Error("Clipboard unavailable. Select the report above instead.");
+			}
+			console.error("Options: --copy, --save (kemiri-report.md), --issue (GitHub draft link). Nothing sent.");
+			break;
+		}
 		case "doctor": {
+			console.log(updateReport(root, installation.data, installation.version));
+			const state = await inspectInstallationStatus(installation);
+			console.log(`Supervisor: ${state.supervisor.state}; server: ${state.server.state}; healthy: ${state.healthy}`);
+			const disk = statfsSync(existsSync(installation.data) ? installation.data : root);
+			console.log(`Free disk: ${Math.floor(disk.bavail * disk.bsize / 1048576)} MiB`);
+			console.log("Quarantine:", Object.keys(readFailedVersions(join(installation.data, "release-updates.json"))).join(", ") || "none");
+			console.log("Previous:", existsSync(join(root, "previous/.ready")) ? readFileSync(join(root, "previous/.ready"), "utf8").trim() : "none");
+			const warnings = rollbackWarnings(installation.data);
+			console.log("Project stores:", warnings.some(line => line.endsWith("(could not verify)")) ? "some could not open" : "readable", ...warnings);
 			console.log(`Kemiri ${installation.version}; Bun ${Bun.version}; ${process.platform}/${process.arch}\nData: ${installation.data}\nConfig: ${installation.config}\nLocal URL: ${url} (loopback only; use kemiri pair for device sign-in)`);
 			for (const [tool, hint] of [["git", "repository operations"], ["gh", "optional GitHub pull requests"], ["jj", "isolated workers"], ["tailscale", "future phone access"], ["zellij", "persistent app terminals"], ["ffprobe", "optional video metadata"]]) {
 				const executable = Bun.which(tool!);
@@ -417,6 +456,34 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 			break;
 		}
 		case "rollback": {
+			const modePath = join(root, RECOVERY_MODE_FILE);
+			const supervisor = inspectPidFile(join(root, "supervisor.pid"));
+			if (existsSync(modePath)) {
+				const mode = JSON.parse(readFileSync(modePath, "utf8")) as RecoveryModeState;
+				const choice = rest.length === 1 && rest[0] === "--keep-data" ? "keep_data" : rest.length === 1 && rest[0] === "--restore-backups" ? "restore_backups" : undefined;
+				if (!choice || !mode.options.includes(choice)) throw new Error(`Recovery paused. Review the data choices at ${url} before continuing.`);
+				atomicText(join(root, RECOVERY_DECISION_FILE), JSON.stringify({ attempt: mode.attempt, choice }));
+				console.log(supervisor.state === "alive" ? "Recovery requested. Check kemiri status." : "Choice saved. Run kemiri start.");
+				break;
+			}
+			if (rest.length) throw new Error("No recovery decision pending. Run kemiri rollback without flags.");
+			if (supervisor.state === "alive") {
+				const current = realpathSync(join(root, "current"));
+				if (!existsSync(join(root, "previous/.ready")) && !existsSync(join(root, RECOVERY_JOURNAL_FILE))) throw new Error("No previous release retained");
+				const warnings = rollbackWarnings(installation.data);
+				if (warnings.length) console.warn("Older releases may not read these stores. Current data is preserved:", ...warnings);
+				const until = Date.now() + 45000;
+				atomicText(join(root, "rollback-request.json"), JSON.stringify({ pid: supervisor.pid, version: installation.version, until }));
+				while (Date.now() < until) {
+					await Bun.sleep(200);
+					if (existsSync(modePath)) throw new Error(`Recent work needs a decision. Open ${url}`);
+					if (realpathSync(join(root, "current")) !== current) break;
+				}
+				if (realpathSync(join(root, "current")) === current) throw new Error("Rollback not confirmed. Check kemiri status before retrying.");
+				console.log("Release changed. Check kemiri status after restart.");
+				break;
+			}
+			if (existsSync(join(root, RECOVERY_JOURNAL_FILE))) throw new Error("Run kemiri start to finish update recovery first.");
 			requireStopped(root);
 			if (!existsSync(join(root, "previous"))) throw new Error("No previous release retained");
 			const previous = realpathSync(join(root, "previous"));
@@ -458,7 +525,7 @@ If a copy is missing or uncertain, restore the full pre-upgrade snapshot or retu
 			}
 			console.log(rest[1] === "1" ? "Uninstalled and purged Kemiri data/config. Repositories were not touched." : "Uninstalled. Data and config kept. Re-run the installer to reinstall."); break;
 		}
-		default: console.log("Usage: kemiri start|open|pair|auth|status|update|rollback|self-test|version|doctor|tailscale|service install|remove\nSee docs/INSTALL.md. Stop Kemiri before updating or rolling back.");
+		default: console.log("Usage: kemiri start|open|pair|auth|status|update|rollback|bug-report|self-test|version|doctor|tailscale|service install|remove\nSee docs/INSTALL.md. Stop Kemiri before a manual update.");
 	}
 }
 if (import.meta.main) {

@@ -479,3 +479,21 @@ test("with a supervisor that checks releases the server opens stores, answers se
 		await child.exited;
 	}
 }, 25_000);
+
+test("update reports discard private journal text and unrecognized error codes; allowing a tag persists", async () => {
+	const { updateReport } = await import("../src/update-report.ts");
+	const root = mkdtempSync(join(tmpdir(), "report-"));
+	try {
+		const file = join(root, "release-updates.json");
+		const service = await ReleaseUpdates.create({ file });
+		const tag = "v0.1.0-pilot.12";
+		await service.recordFailure(tag, { phase: "checking", code: "secret", summary: "private" });
+		await Bun.write(join(root, "self-update.json"), JSON.stringify({ schemaVersion: 1, enabled: true, disabledReason: null, phase: "rolled_back", attempt: "private", fromVersion: "private", toVersion: tag, notesUrl: "private", message: "private", agents: 0 }));
+		const report = updateReport(root, root, "private");
+		expect(report).toContain("rolled_back");
+		expect(report).toContain(tag);
+		expect(report).not.toMatch(/private|secret/);
+		await service.set({ allowVersion: tag });
+		expect((await ReleaseUpdates.create({ file })).state.failedVersions).toBeUndefined();
+	} finally { rmSync(root, { recursive: true, force: true }); }
+});

@@ -169,7 +169,13 @@ before consent; no account is needed to start sign-in and open its authorize pag
 - `kemiri update`: newest release on the saved channel (pilot skips rc and canary builds; stable skips all prereleases; rc includes test builds).
   `--channel pilot|stable|rc` switches channel; `--version TAG` selects an exact tag instead.
   `--runtime bun` forces the source/private-Bun fallback; `--runtime binary` requires a matching executable.
-- `kemiri rollback`: select the retained previous release, swapping it with current.
+- `kemiri rollback`: return to the previous release. A running supervisor with live rollback support restarts the server.
+  Check `kemiri status` afterwards. If a failed upgrade has new work, open the local Kemiri address on that computer.
+  `kemiri rollback --keep-data` keeps recent work but older code may not read it. `kemiri rollback --restore-backups`
+  restores upgraded projects from before the update and sets later work aside for manual recovery.
+- `kemiri bug-report`: preview a scrubbed Markdown report. `--copy` copies it, `--save` creates `kemiri-report.md`,
+  and `--issue` prints a GitHub issue draft link. Opening that link sends the text to GitHub.
+  Settings → About also offers the report and lets you allow skipped releases again.
 
 Default installation root: `${XDG_DATA_HOME:-~/.local/share}/kemiri`; runtime under `runtime/`, immutable releases
 under `releases/` (a binary release contains `kemiri` and `.ready`), backend state under `data/`, with `current`
@@ -250,9 +256,9 @@ No service-manager command is needed during an update. Keep the supervisor runni
 An interrupted switch is restored on the next `kemiri start`. The supervisor and `server.pid` locks must not be
 removed while their processes are alive. Native macOS launchd acceptance remains a release gate; automated coverage does not establish hands-on operation.
 
-**Manual CLI updates/rollback:** stop Kemiri first (Ctrl-C for foreground; `kemiri service remove` for an installed
+**Manual CLI updates or rollback with older supervisors:** stop Kemiri first (Ctrl-C for foreground; `kemiri service remove` for an installed
 user service), run `kemiri update` or `kemiri rollback`, then `kemiri start` or `kemiri service install`.
-The CLI refuses changes while the supervisor/server runs. Download/checksum/build failures leave the selected
+Manual updates require a stopped server. Download/checksum/build failures leave the selected
 release unchanged. An interrupted install can leave `.install-lock`; remove it only after confirming no installer
 is running. `install.sh --stage-only` prepares a release beside the current one without activating it.
 Source/development checkouts and deploy-watcher hosts cannot self-update; About explains why.

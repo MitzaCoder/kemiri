@@ -1,4 +1,5 @@
 <script lang="ts">
+    import UpdateSafety from "../UpdateSafety.svelte";
 	import { version as webVersion } from '../../../../package.json';
 	import BrandMark from '#lib/components/BrandMark.svelte';
 	import { harness } from '#lib/harness.svelte.js';
@@ -25,6 +26,7 @@
 					</a>
 				{/if}
 			</SettingsRow>
+            {#if updates}<UpdateSafety {backend} about />{/if}
 		{/each}
 	</SettingsGroup>
 </SettingsSection>

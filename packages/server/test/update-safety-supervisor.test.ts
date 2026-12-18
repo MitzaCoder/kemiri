@@ -289,7 +289,7 @@ for (const probation of [false, true]) test(`work written since the upgrade ${pr
 	const startsBefore = (await setup.starts()).length;
 	await until(() => setup.phase() === "failed");
 	const mode = JSON.parse(await readFile(join(setup.root, "self-update-recovery-mode.json"), "utf8"));
-	expect(mode).toMatchObject({ state: "awaiting_decision", toVersion: setup.target, fromVersion: setup.baseline, options: ["restore_backups", "continue_with_new"] });
+	expect(mode).toMatchObject({ state: "awaiting_decision", toVersion: setup.target, fromVersion: setup.baseline, options: ["restore_backups", "continue_with_new", "keep_data"] });
 	expect(mode.stores[0]).toMatchObject({ verdict: "written", fromSchema: 2 });
 	expect(readSelfUpdate(setup.root)!.message).toContain("Nothing was deleted");
 	// No server runs, the converted store is untouched, and the failed tag is already set aside.
@@ -360,3 +360,30 @@ test("an older install layout whose candidate fails to start returns with no pre
 	expect(existsSync(join(setup.root, "previous"))).toBe(false);
 	expect(setup.failures()[setup.target]?.code).toBe("crashed");
 }, 20_000);
+
+test("keep-data returns to the old release without replacing a store that has new work", async () => {
+	const { setup, store } = await pausedAfterWrites(true);
+	await until(() => setup.phase() === "failed");
+	const url = `http://127.0.0.1:${setup.port}/`;
+	await until(async () => { try { return (await (await fetch(url)).text()).includes("--keep-data"); } catch { return false; } });
+	expect((await fetch(url, { method: "POST" })).status).toBe(404);
+	await setup.settings("self-update-decision.json", { attempt: "attempt-1", choice: "keep_data" });
+	await until(() => setup.phase() === "rolled_back");
+	expect(await setup.link("current")).toBe(setup.baseline);
+	expect(schema(store)).toBe(3);
+	expect(taskCount(store)).toBe(2);
+}, 25_000);
+
+test("manual rollback stops a live child and quarantines the departing release before restart", async () => {
+	const setup = await install();
+	await writeFile(join(setup.root, ".aiki-managed"), "aiki-installer-v1");
+	await mkdir(setup.installation.config);
+	await writeFile(join(setup.installation.config, "server.env"), "", { mode: 0o600 });
+	const cli = Bun.spawn([process.execPath, join(repo, "scripts/aiki.ts"), "rollback"], {
+		env: { PATH: childEnvironment().PATH, HOME: setup.home, KEMIRI_INSTALL_DIR: setup.root }, stdout: "pipe", stderr: "pipe",
+	});
+	expect({code: await cli.exited, stderr: await new Response(cli.stderr).text()}).toEqual({code: 0, stderr: ""});
+	await until(async () => (await setup.starts()).at(-1)!.includes(setup.older));
+	expect(setup.failures()[setup.baseline]?.code).toBe("manual");
+	expect(await setup.link("current")).toBe(setup.older);
+}, 25_000);

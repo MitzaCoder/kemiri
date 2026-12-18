@@ -7531,6 +7531,8 @@ data class ReleaseUpdatesSetRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "server.updates.set",
     val `id`: String = java.util.UUID.randomUUID().toString(),
     val `enabled`: Boolean? = null,
+    val `allowVersion`: String? = null,
+    val `previewReport`: Boolean? = null,
     val `dismissVersion`: String? = null
 )
 
@@ -7538,6 +7540,7 @@ data class ReleaseUpdatesSetRequest(
 data class ReleaseUpdatesSetResponse(
     @kotlinx.serialization.EncodeDefault val `type`: String = "server.updates.set",
     val `id`: String,
+    val `report`: String? = null,
     val `updates`: ReleaseUpdateState
 )
 

@@ -56,7 +56,7 @@ async function fixture(symlinkParent = false) {
 	async function bunRelease(version: string) {
 		const tree = join(home, `source-${version}`, "kemiri");
 		await mkdir(join(tree, "scripts"), { recursive: true });
-		for (const file of ["install.sh", "scripts/aiki.ts", "scripts/installed-supervisor.ts", "packages/server/src/self-update.ts", "packages/server/src/errors.ts", "packages/protocol/src/release-versions.ts",
+		for (const file of ["install.sh", "scripts/aiki.ts", "scripts/installed-supervisor.ts", "scripts/rescue.ts", "packages/server/src/update-report.ts", "packages/server/src/self-update.ts", "packages/server/src/errors.ts", "packages/protocol/src/release-versions.ts",
 			"packages/server/src/child-environment.ts", "packages/server/src/environment-aliases.ts", "packages/server/src/packaged-resources.ts", "packages/server/src/server-env.ts", "packages/server/src/migrate-server-env.ts",
 			"packages/server/src/server-settings.ts", "packages/server/src/data-dir.ts", "packages/server/src/origins.ts", "packages/server/src/sqlite-readonly.ts",
 			"packages/server/src/update-restore.ts", "packages/server/src/update-ledger.ts", "packages/server/src/update-failures.ts", "packages/server/src/update-health.ts", "packages/server/src/store-fingerprint.ts", "packages/server/src/session-markers.ts"]) {
@@ -90,6 +90,18 @@ test("activation through a symlinked parent keeps both selected and rollback rel
 		expect((await setup.install("--version", version)).code).toBe(0);
 		expect(existsSync(join(setup.root, "current/kemiri"))).toBe(true);
 	}
+	expect((await setup.cli("rollback")).code).toBe(0);
+	expect((await setup.cli("version")).message).toContain("v0.1.0");
+});
+
+test("launcher uses previous for rescue when the selected binary cannot start", async () => {
+	const setup = await fixture();
+	for (const version of ["v0.1.0", "v0.2.0"]) {
+		await setup.binary(version);
+		expect((await setup.install("--version", version)).code).toBe(0);
+	}
+	await writeFile(join(setup.root, "current/kemiri"), "#!/bin/sh\nexit 126\n");
+	expect((await setup.cli("bug-report")).message).toContain("## Update journal");
 	expect((await setup.cli("rollback")).code).toBe(0);
 	expect((await setup.cli("version")).message).toContain("v0.1.0");
 });
