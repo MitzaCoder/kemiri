@@ -479,6 +479,22 @@ export class BrowserHost {
 		}, IDLE_AFTER_MS);
 	}
 
+	/** Read only the main document status. An isolated world keeps page scripts from replacing the timing API. */
+	async documentStatus(tab: Tab): Promise<number | undefined> {
+		const cdp = this.#cdp, { sessionId, mainFrameId, abort } = tab;
+		if (!cdp || !sessionId || !mainFrameId || tab.control || tab.signIn || abort.signal.aborted) return;
+		try {
+			const { executionContextId } = await cdp.send<{ executionContextId: number }>("Page.createIsolatedWorld", {
+				frameId: mainFrameId, worldName: "kemiri-navigation",
+			}, sessionId, 2_000);
+			if (abort.signal.aborted) return;
+			const { result } = await cdp.send<{ result: { value?: number } }>("Runtime.evaluate", {
+				contextId: executionContextId, expression: 'performance.getEntriesByType("navigation")[0]?.responseStatus', returnByValue: true,
+			}, sessionId, 2_000);
+			return result.value;
+		} catch { return undefined; } // A new document may already have replaced this one.
+	}
+
 	/** The step that was in progress is done, optionally with other words (for a step that failed). */
 	endStep(tab: Tab, text?: string): void {
 		const current = [...tab.steps].reverse().find(step => step.state !== "done");

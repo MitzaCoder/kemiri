@@ -103,6 +103,10 @@ export function createSharedBrowserExtension(service: SharedBrowser, binding: Br
 			service.host.endStep(tab, options.failStep ?? "That did not work");
 			return text(`${result.timedOut ? "The browser call timed out. " : ""}${untrustedPage(result.text, 2_000)}`, true);
 		}
+		if (args[0] === "open" && await service.host.documentStatus(tab) === 403) {
+			service.host.endStep(tab, "Site refused access (HTTP 403)");
+			return text("The site refused this automated request (HTTP 403). The reason is unknown. Do not retry. Suggest Take over only if the page offers a sign-in or another clear manual step.\n" + untrustedPage(result.text), true);
+		}
 		service.host.endStep(tab);
 		return text(options.page === false ? (result.text || "Done.") : untrustedPage(result.text || "Done."));
 	}

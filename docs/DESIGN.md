@@ -844,7 +844,9 @@ under the system temp directory in `ksb-<uid>-<hash of the data dir>/`, because 
   apps use), so a backend restart or deploy leaves it running; without a user scope it is detached only and the
   plain-process fallback may not survive a service restart. It runs `--headless=new` with `--remote-debugging-port=0`,
   `--webrtc-ip-handling-policy=disable_non_proxied_udp`, a password store of `basic` and no background networking. The
-  port is read from the profile's `DevToolsActivePort`. At backend start, if the owner has the browser on and that
+  port is read from the profile's `DevToolsActivePort`. Chromium inherits the backend’s system locale and time zone
+  through `childEnvironment()`; it chooses `Accept-Language` and `navigator.language` without a per-tab override.
+  At backend start, if the owner has the browser on and that
   Chromium still answers, the host **adopts** it; it never starts one until an agent needs it. Kemiri's launcher is its own:
   it does not read `AGENT_BROWSER_ALLOWED_DOMAINS` or any worker-browser setting, because the pinned CLI refuses an allowed
   domains list together with `--cdp`. Chromium is found as for worker browsers (`KEMIRI_BROWSER_EXECUTABLE`, then PATH).
@@ -895,6 +897,10 @@ three buttons and answers the same question. The tool call waits for the answer,
 query string of the address is not shown in the question.
 
 #### The agent's tools (`shared-browser-tools.ts`, `shared-browser-agent.ts`, `shared-browser-proxy.ts`)
+
+After a successful CLI `open`, the host checks the main document’s Navigation Timing `responseStatus` in an isolated
+world. HTTP 403 becomes a failed `browser_open` and a refusal step, not “Opened”. The reason is unknown. The agent
+should not retry or suggest Take over unless the page offers a manual step. If the status is unavailable the CLI result stands.
 
 Tools: `browser_open`, `browser_sign_in`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_select`, `browser_check`,
 `browser_press`, `browser_scroll`, `browser_text`, `browser_wait`, `browser_back` and `browser_screenshot` (saves a PNG
