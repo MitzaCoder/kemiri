@@ -166,8 +166,8 @@ before consent; no account is needed to start sign-in and open its authorize pag
 - `kemiri service install|remove`: user unit `aiki-local.service`, or launch agent
   `io.github.mitzacoder.aiki.local`. `--print` generates the platform's definition without writing or running it.
   Linux users who want startup before login may choose to enable linger themselves; Kemiri never does so.
-- `kemiri update`: newest release on the saved channel (pilot includes prereleases; stable excludes them).
-  `--channel pilot|stable` switches channel; `--version TAG` selects an exact tag instead.
+- `kemiri update`: newest release on the saved channel (pilot skips rc and canary builds; stable skips all prereleases; rc includes test builds).
+  `--channel pilot|stable|rc` switches channel; `--version TAG` selects an exact tag instead.
   `--runtime bun` forces the source/private-Bun fallback; `--runtime binary` requires a matching executable.
 - `kemiri rollback`: select the retained previous release, swapping it with current.
 
@@ -227,7 +227,7 @@ selected, **do not roll back again**: that would select the failed candidate. Af
 **One-click updates:** on a release with self-update support, use **Update now** beside the navigation version
 or in Settings → About. Review the exact from → to version and release notes, then confirm. Any paired owner
 device can do this; the backend logs its session ID. The backend downloads and verifies the same binary or
-source/private-Bun fallback as `kemiri update`, on the saved pilot/stable channel. When ready, it holds new tool calls and waits only for commands already running,
+source/private-Bun fallback as `kemiri update`, on the saved channel. When ready, it holds new tool calls and waits only for commands already running,
 not agents or turns. It shows “Waiting for 1 running command (bun test, 3m)…” with Cancel.
 After five minutes, “Restart anyway” appears and requires a second confirmation:
 running commands may be killed and unsafe to retry. Set `KEMIRI_UPDATE_WAIT_TIMEOUT_MS`
@@ -264,7 +264,7 @@ fallback as described in the pilot.8 notes and the bridge examples below. Instal
 (versionName `0.1.0-pilot.8`, code 1000008, same signing key). Public Android builds
 have connected in-app alerts but no push. Operator-configured builds are separate.
 
-Settings → About shows available versions and release notes. Installed releases check the public GitHub API
+Settings → About shows available versions and release notes. Installed releases check the public GitHub API and the per-OS stop list at `https://kemiri.dev/releases/status.json`
 about once a day, without credentials; turn this off there for the whole backend. Dismissal hides the bottom-left update notice
 for that version, not the About row. Source/deploy checkouts do not check unless explicitly enabled in About.
 **Pilot.3 and earlier users:** stop it and run `aiki update --version v0.1.0-pilot.4`.
@@ -332,9 +332,9 @@ kemiri rollback
 The builder uses an explicit source allow-list, a clean staging directory, frozen dependencies and a neutral web
 build; no `deploy/local`, Android config, node_modules or environment files enter the tarball. Dependencies retain
 their notices when installed; Bun and zellij keep their upstream licences. `.github/workflows/release.yml` runs
-checks on a `vMAJOR.MINOR.PATCH[-pilot.N]` tag and stages a draft with the tarball, checksum, installer and installer checksum.
+checks on a `vMAJOR.MINOR.PATCH[-pilot.N|-rc.N]` tag and stages a draft with the tarball, checksum, installer and installer checksum.
 The owner attaches the locally signed APK and notices before publication; see [RELEASE.md](RELEASE.md).
-The workflow does not create tags. The CLI remembers pilot/stable independently of rollback; neither channel updates automatically.
+The workflow does not create tags. The CLI remembers the channel independently of rollback; no channel installs automatically.
 
 ### Single-binary release assets
 

@@ -35,7 +35,7 @@ export function idleCommand(platform = process.platform, lookup: IdleCommandLook
 	} else if (which("ionice")) {
 		priority = ["ionice", "-c", "3"];
 	}
-	return [...priority, "nice", "-n", "19"];
+	return which("nice") ? [...priority, "nice", "-n", "19"] : priority;
 }
 
 export async function measureAtIdle(input: StorageInputs, signal: AbortSignal): Promise<StorageSnapshot> {

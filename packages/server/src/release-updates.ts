@@ -1,5 +1,5 @@
 import type { FailedRelease, ReleaseUpdateState, ReleaseUpdatesSetRequest } from "@kemiri/protocol";
-import { compareReleaseVersions, releaseChannel, RELEASES_API, selectChannelRelease, type PublishedRelease, type UpdateChannel } from "../../protocol/src/release-versions.ts";
+import { compareReleaseVersions, fetchYankedTags, releaseChannel, RELEASES_API, selectChannelRelease, type PublishedRelease, type UpdateChannel } from "../../protocol/src/release-versions.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import { validFailedVersions } from "./update-failures.ts";
 
@@ -12,6 +12,8 @@ type SavedChecks = {
 	etag: string | null;
 	stable: PublishedRelease | null;
 	pilot: PublishedRelease | null;
+	rc?: PublishedRelease | null;
+	yanked?: string[];
 	/** Exact tags that failed on this computer. Written by this service, and by the supervisor while no server runs. */
 	failedVersions?: Record<string, FailedRelease>;
 };
@@ -44,6 +46,9 @@ export class ReleaseUpdates {
 			if (raw !== undefined) {
 				if (!isSavedChecks(raw)) throw new Error("Invalid release update settings");
 				service.#saved = raw;
+				// Older installs cached every prerelease under pilot, including candidates.
+				if (raw.pilot && releaseChannel(raw.pilot.version) === "rc") raw.pilot = null;
+				if (raw.rc === undefined) raw.etag = null;
 				// A damaged quarantine entry must not disable notices or reset the request budget; drop only that entry.
 				const failed = validFailedVersions(raw.failedVersions);
 				if (Object.keys(failed).length > 0) service.#saved.failedVersions = failed; else delete service.#saved.failedVersions;
@@ -59,7 +64,7 @@ export class ReleaseUpdates {
 		const installedVersion = this.#options.installedVersion ?? null;
 		const enabled = this.#saved.enabled ?? installedVersion !== null;
 		const channel = this.#options.channel ?? releaseChannel(installedVersion ?? "v0.0.0-dev");
-		const candidate = this.#saved[channel];
+		const candidate = this.#saved[channel] ?? null;
 		const failedVersions = this.#saved.failedVersions;
 		// A failed tag is never offered again; the next newer tag still is.
 		const quarantined = candidate !== null && failedVersions !== undefined && Object.hasOwn(failedVersions, candidate.version);
@@ -116,6 +121,15 @@ export class ReleaseUpdates {
 		if (this.#closed) return;
 		this.#abort = new AbortController();
 		try {
+			const yanked = await fetchYankedTags(this.#options.transport, process.platform, this.#abort.signal);
+			// A halt or reinstatement changes the best tag even on an unchanged GitHub feed.
+			const tags = [...yanked].sort();
+			if (JSON.stringify(tags) !== JSON.stringify(this.#saved.yanked ?? [])) this.#saved.etag = null;
+			this.#saved.yanked = tags;
+			for (const channel of ["stable", "pilot", "rc"] as const) {
+				const cached = this.#saved[channel];
+				if (cached && yanked.has(cached.version)) this.#saved[channel] = null;
+			}
 			const response = await (this.#options.transport ?? fetch)(RELEASES_API, {
 				headers: { Accept: "application/vnd.github+json", "User-Agent": "Kemiri-release-check", "X-GitHub-Api-Version": "2022-11-28", ...(this.#saved.etag ? { "If-None-Match": this.#saved.etag } : {}) },
 				signal: AbortSignal.any([this.#abort.signal, AbortSignal.timeout(15_000)]),
@@ -128,8 +142,9 @@ export class ReleaseUpdates {
 			} else if (response.ok) {
 				const raw: unknown = await response.json();
 				if (!Array.isArray(raw)) return;
-				this.#saved.stable = selectChannelRelease(raw, "stable");
-				this.#saved.pilot = selectChannelRelease(raw, "pilot");
+				this.#saved.stable = selectChannelRelease(raw, "stable", yanked);
+				this.#saved.pilot = selectChannelRelease(raw, "pilot", yanked);
+				this.#saved.rc = selectChannelRelease(raw, "rc", yanked);
 				this.#saved.etag = response.headers.get("etag");
 			}
 			// 304 keeps both cached candidates; all other HTTP failures simply wait another day.
@@ -152,5 +167,5 @@ function isSavedChecks(raw: unknown): raw is SavedChecks {
 	const value = raw as SavedChecks;
 	const candidate = (release: PublishedRelease | null) => release === null || (release && typeof release.version === "string" && compareReleaseVersions(release.version, release.version) === 0 && ["aiki", "kemiri"].some(repo => release.notesUrl === `https://github.com/MitzaCoder/${repo}/releases/tag/${encodeURIComponent(release.version)}`));
 	return (value.enabled === null || typeof value.enabled === "boolean") && (value.dismissedVersion === null || typeof value.dismissedVersion === "string") &&
-		Number.isFinite(value.nextCheckAt) && value.nextCheckAt >= 0 && (value.etag === null || typeof value.etag === "string") && !!candidate(value.stable) && !!candidate(value.pilot);
+		Number.isFinite(value.nextCheckAt) && value.nextCheckAt >= 0 && (value.etag === null || typeof value.etag === "string") && !!candidate(value.stable) && !!candidate(value.pilot) && (value.rc === undefined || !!candidate(value.rc));
 }

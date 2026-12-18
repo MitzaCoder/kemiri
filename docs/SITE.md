@@ -82,7 +82,13 @@ The pilot.9 to pilot.10 pin change followed this checklist:
 
 ## Release notes
 
-`/releases/` lists every release, newest first. Releases from pilot.6 on have their own
+`/releases/status.json` is the public per-OS stop list for installed update
+checks, normally `{ "yanked": {} }`. It can only exclude exact GitHub tags,
+not supply links or assets. Keep reasons public and free of incident details
+that identify anyone. See [halt a release](RELEASE.md#halt-a-release-by-os).
+Test-only `-rc.N` builds have GitHub notes, not a site page or bootstrap pin.
+
+`/releases/` lists every pilot and stable release, newest first. Releases from pilot.6 on have their own
 page at `/releases/TAG/`; pilot.1 to pilot.5 link to their GitHub release pages. The
 homepage links to the index from the header and footer. The install section links
 to the pinned pilot’s notes.
@@ -94,7 +100,7 @@ are hand-written HTML with no build step.
 Start the next page with `bun scripts/new-release-page.ts TAG YYYY-MM-DD "Headline"`,
 which fills `scripts/release-page.template.html` and puts the release first in the
 index. The steps, and when the page may go live, are in [RELEASE.md](RELEASE.md).
-`scripts/site.test.ts` checks that every release with notes in `docs/releases/` is in
+`scripts/site.test.ts` checks that every non-RC release with notes in `docs/releases/` is in
 the index, that the latest one has a page with its update command and GitHub link, and
 that no template TODO is published.
 

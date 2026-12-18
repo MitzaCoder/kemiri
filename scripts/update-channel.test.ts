@@ -6,15 +6,18 @@ import { updateSelection } from "./aiki.ts";
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
-const feed = [{ tag_name: "v0.1.0-pilot.2", draft: false, prerelease: true }, { tag_name: "v0.0.9", draft: false, prerelease: false }];
+const feed = [{ tag_name: "v0.1.0-rc.2", draft: false, prerelease: true }, { tag_name: "v0.1.0-pilot.2", draft: false, prerelease: true }, { tag_name: "v0.0.9", draft: false, prerelease: false }];
 
 test("explicit version wins without network; channel override validates and old installs infer their channel", async () => {
 	const offline = (async () => { throw new Error("must not fetch"); }) as unknown as typeof fetch;
 	expect(await updateSelection(["--version", "v0.1.0-pilot.1", "--channel", "stable"], { version: "v0.1.0-pilot.1" }, offline)).toEqual({ version: "v0.1.0-pilot.1", channel: "stable" });
 	const fake = (async () => Response.json(feed)) as unknown as typeof fetch;
 	expect((await updateSelection([], { version: "v0.1.0-pilot.1" }, fake)).version).toBe("v0.1.0-pilot.2");
+	expect(await updateSelection(["--channel", "rc"], { version: "v0.1.0-pilot.1" }, fake)).toEqual({ version: "v0.1.0-rc.2", channel: "rc" });
+	expect((await updateSelection(["--version", "v0.1.0-rc.1"], { version: "v0.1.0-pilot.1" }, offline)).version).toBe("v0.1.0-rc.1");
 	expect((await updateSelection([], { version: "v0.0.8" }, fake)).version).toBe("v0.0.9");
-	await expect(updateSelection(["--channel", "nightly"], { version: "v0.1.0" }, offline)).rejects.toThrow("pilot or stable");
+	await expect(updateSelection([], { version: "v0.1.0-pilot.3" }, fake)).rejects.toThrow("No newer pilot release");
+	await expect(updateSelection(["--channel", "nightly"], { version: "v0.1.0" }, offline)).rejects.toThrow("pilot, rc or stable");
 	await expect(updateSelection(["--version"], { version: "v0.1.0" }, offline)).rejects.toThrow("needs a value");
 });
 
@@ -34,7 +37,7 @@ test("real installed update follows fake release server, persists switches, expl
 	await server.stdout.getReader().read();
 	console.log(`Fake release server: ${home}; data: ${join(home, "data")}; config: ${config}`);
 	const preload = join(home, "redirect.ts");
-	await writeFile(preload, `const original=globalThis.fetch;globalThis.fetch=async(url,init)=>{if(String(url).startsWith('https://api.github.com/repos/MitzaCoder/kemiri/releases')){const {port}=await Bun.file(${JSON.stringify(ready)}).json();return original('http://127.0.0.1:'+port,init)}throw Error('Unexpected network request: '+url)};`);
+	await writeFile(preload, `const original=globalThis.fetch;globalThis.fetch=async(url,init)=>{if(url==='https://kemiri.dev/releases/status.json')return Response.json({yanked:{'v0.1.0-pilot.3':{platforms:[process.platform]}}});if(String(url).startsWith('https://api.github.com/repos/MitzaCoder/kemiri/releases')){const {port}=await Bun.file(${JSON.stringify(ready)}).json();return original('http://127.0.0.1:'+port,init)}throw Error('Unexpected network request: '+url)};`);
 	const env = { HOME: home, USER: "test", PATH: process.env.PATH, KEMIRI_INSTALL_DIR: root };
 	async function run(...args: string[]) {
 		const child = Bun.spawn([process.execPath, "--preload", preload, cli, ...args], { env, stdout: "pipe", stderr: "pipe" });
@@ -52,6 +55,9 @@ test("real installed update follows fake release server, persists switches, expl
 	try {
 		await prepare("v0.1.0-pilot.1"); await run("activate", root, config, "v0.1.0-pilot.1", launcher);
 		expect((await metadata()).channel).toBe("pilot");
+		const stage = Bun.spawn([process.execPath, "--preload", preload, cli, "stage-update", "--version", "v0.1.0-pilot.3"], { env, stdout: "ignore", stderr: "pipe" });
+		expect(await stage.exited).not.toBe(0);
+		expect(await new Response(stage.stderr).text()).toContain("are paused on this platform");
 		await prepare("v0.1.0-pilot.2"); await run("update");
 		expect((await metadata()).version).toBe("v0.1.0-pilot.2");
 		await prepare("v0.0.9"); await run("update", "--channel", "stable");
@@ -63,5 +69,7 @@ test("real installed update follows fake release server, persists switches, expl
 		await run("update", "--version", "v0.0.9", "--force"); expect((await metadata()).version).toBe("v0.0.9");
 		await run("update", "--channel", "pilot", "--version", "v0.1.0-pilot.2");
 		expect((await metadata()).version).toBe("v0.1.0-pilot.2"); expect((await metadata()).channel).toBe("pilot");
+		await prepare("v0.1.0-rc.2"); await run("update", "--channel", "rc");
+		expect(await metadata()).toMatchObject({ version: "v0.1.0-rc.2", channel: "rc" });
 	} finally { server.kill(); await server.exited; }
 }, 15_000);

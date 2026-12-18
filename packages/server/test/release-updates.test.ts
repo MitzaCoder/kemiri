@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { RELEASE_STATUS } from "../../protocol/src/release-versions.ts";
 import { ReleaseUpdates, UPDATE_CHECK_INTERVAL_MS as DAY } from "../src/release-updates.ts";
 import { createSetup, TestClient } from "./support.ts";
 
@@ -9,7 +10,7 @@ const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 const feed = [{ tag_name: "v0.1.0-pilot.2", draft: false, prerelease: true }, { tag_name: "v0.0.9", draft: false, prerelease: false }];
 async function file() { const root = await mkdtemp(join(tmpdir(), "aiki-updates-")); roots.push(root); return join(root, "checks.json"); }
-const transport = (fn: (url: string | URL | Request, init?: RequestInit) => Promise<Response>) => fn as typeof fetch;
+const transport = (fn: (url: string | URL | Request, init?: RequestInit) => Promise<Response>) => ((url, init) => url === RELEASE_STATUS ? Promise.resolve(Response.json({ yanked: {} })) : fn(url, init)) as typeof fetch;
 
 test("installed pilot: ETag, 304, persisted daily budget, dismissal and setting survive restarts", async () => {
 	const path = await file(); let now = DAY; const headers: Headers[] = [];
@@ -115,4 +116,19 @@ test("a rolled-back pilot.8 install with dismissed pilot.9 is still offered pilo
 		expect(service.state.available?.version).not.toBe(service.state.dismissedVersion);
 		service.stop();
 	}
+});
+
+test("new halts invalidate cached notices even when GitHub goes offline, and lifting them restores selection", async () => {
+	let now = DAY, halted = false;
+	const version = feed[0]!.tag_name;
+	const service = await ReleaseUpdates.create({ file: await file(), installedVersion: "v0.1.0-pilot.1", now: () => now,
+		transport: (async url => {
+			if (url === RELEASE_STATUS) return Response.json({ yanked: halted ? { [version]: { platforms: [process.platform] } } : {} });
+			if (halted) throw Error("offline");
+			return Response.json([...feed, { tag_name: "v0.1.0-rc.1", draft: false, prerelease: true }], { headers: { etag: '"same"' } });
+		}) as typeof fetch });
+	await service.check(); expect(service.state.available?.version).toBe(version);
+	halted = true; now += DAY; await service.check(); expect(service.state.available).toBeNull();
+	halted = false; now += DAY; await service.check(); expect(service.state.available?.version).toBe(version);
+	await service.stop();
 });

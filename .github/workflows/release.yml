@@ -64,8 +64,40 @@ jobs:
           install -m 755 gitleaks "$RUNNER_TEMP/bin/gitleaks"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: bun scripts/check-public.ts --public-ci
+  upstream-sqlite:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - name: Build latest stable SQLite amalgamation outside the release tree
+        working-directory: ${{ runner.temp }}
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib, io, os, re, urllib.request, zipfile
+          base = 'https://www.sqlite.org/'
+          page = urllib.request.urlopen(base + 'download.html', timeout=30).read().decode()
+          version, path, digest = re.search(r'PRODUCT,(\d+\.\d+\.\d+),(\d{4}/sqlite-amalgamation-\d+\.zip),\d+,([0-9a-f]{64})', page).groups()
+          archive = urllib.request.urlopen(base + path, timeout=60).read()
+          if hashlib.sha3_256(archive).hexdigest() != digest:
+              raise ValueError('SQLite archive digest mismatch')
+          with zipfile.ZipFile(io.BytesIO(archive)) as files:
+              with open('sqlite3.c', 'wb') as source:
+                  source.write(files.read(path.split('/')[1][:-4] + '/sqlite3.c'))
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              print('SQLITE_UPSTREAM_VERSION=' + version, file=env)
+          PYTHON
+          clang -dynamiclib -O2 -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_COLUMN_METADATA sqlite3.c -o upstream.dylib
+      - name: Check migration, backfill, rollback warnings and optional host tools
+        run: |
+          TMPDIR=/tmp bun test --timeout=15000 --preload ./scripts/upstream-sqlite.ts packages/server/test/{session-schema,sqlite-readonly,storage-summary}.test.ts
   binaries:
-    needs: checks
+    needs: [checks, upstream-sqlite]
     strategy:
       fail-fast: false
       matrix:
@@ -79,6 +111,10 @@ jobs:
             platform: linux-arm64
             machine: aarch64
           - runner: macos-15
+            target: bun-darwin-arm64
+            platform: darwin-arm64
+            machine: arm64
+          - runner: macos-latest
             target: bun-darwin-arm64
             platform: darwin-arm64
             machine: arm64
@@ -133,6 +169,7 @@ jobs:
         run: |
           python3 scripts/smoke-binary.py --binary ".preview/binaries/kemiri-$VERSION-$PLATFORM" --smoke ".preview/binaries/kemiri-$VERSION-$PLATFORM-smoke" | tee .preview/binaries/smoke.log
       - name: Keep production executable, checksum and PDF dependency notices
+        if: matrix.runner != 'macos-latest'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kemiri-binary-${{ matrix.platform }}
@@ -147,7 +184,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: kemiri-smoke-${{ matrix.platform }}
+          name: kemiri-smoke-${{ matrix.runner }}
           path: .preview/binaries/smoke.log
           if-no-files-found: ignore
           retention-days: 7

@@ -1757,19 +1757,36 @@ identity. Binary updates unpack only the installer script into an owned 0700 tem
 shell, then remove it. Host tools remain external. See [build measurements and limits](research/single-binary-build.md).
 
 
+Release CI gates native builds on upstream SQLite on `macos-latest`. A test-only preload selects the
+verified amalgamation through Bun's macOS custom library hook and checks the loaded version. The native
+matrix also runs the shipped system-library path on both macOS runners, publishing only the macOS 15 build.
+The synthetic `scripts/fixtures/schema2-wal.sqlite` contains the first two durable migrations plus a terminal
+`"smoke"` task, checkpointed and closed in WAL mode. Smoke copies it, never opening the tracked file.
+The production CLI must accept the clone and reject an injected pilot.9 missing fallback. The faux executable
+checks a real `conversation.page` on one copy. First read creates durable board records, so another copy
+exercises no-write recovery: fail health after migration, run the supervisor transaction with injected
+process boundaries, assess the ledger and restore and verify the old schema and row. Missing taskpolicy,
+ionice or nice drops only that priority wrapper, not the storage measurement.
+
 ## Installed-release update notices
 
 The installed CLI passes its recorded version/channel in the private settings snapshot; `--ref` and source/deploy
-entry points do not. Installation metadata remembers pilot/stable, inferred from the first tag for old installs;
+entry points do not. Installation metadata remembers pilot/stable/rc, inferred from the first tag for old installs;
 `kemiri update --channel` changes it only after successful activation. Explicit `--version` wins; rollback swaps code
 without changing channel or data. Both CLI selection and notices use SemVer ordering, including numeric prereleases.
+Stable excludes prereleases. Pilot excludes rc and canary labels. The opt-in rc channel includes all three tracks.
 The CLI queries the public releases list then uses the existing checksum-verifying installer, with no auto-restart.
 
 `release-updates.json` in backend data holds the opt-in/out, per-version dismissal, ETag, channel candidates and
 next-check budget. Default checks require an installed release; an explicit About switch enables source checkouts.
 A 60-second startup delay and persisted 24-hour request floor include errors/restarts. Conditional unauthenticated
 GitHub requests have a 15-second timeout, no retries/pagination; 403/429 extend the floor with Retry-After/reset.
-Offline/invalid responses keep the last cache quietly. Corrupt settings fail closed without stopping the backend.
+Each daily check also fetches the same public `https://kemiri.dev/releases/status.json` for all hosts, without
+credentials or platform parameters. Exact tag entries under `yanked` with matching `platforms` are excluded locally.
+Changes invalidate the GitHub ETag and halted cached notices even if GitHub is down. CLI channel selection and
+in-app staging also check the site, so a daily cached offer cannot bypass a new halt. The stop list fails open
+on error or three-second timeout. Explicit CLI version pins skip network selection.
+Offline/invalid GitHub responses keep the last cache quietly. Corrupt settings fail closed without stopping the backend.
 `release-updates` advertises `server.updates.set`; optional `server.status.updates` has `schemaVersion: 1`, so old
 clients keep working. Settings/dismissal are backend-wide, across projects and devices. Web/Android About retain
 the row after dismissal; the navigation version footer announces undismissed updates (T155), replacing the original

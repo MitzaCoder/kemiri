@@ -191,10 +191,40 @@ try:
                 f'KEMIRI_AGENT_DIR={env["KEMIRI_AGENT_DIR"]}\nKEMIRI_CLAUDE_DIR={env["KEMIRI_CLAUDE_DIR"]}\n')
             baseline.append(production([str(Path(args.bun).resolve()), str(tree / "scripts/aiki.ts"), "start"], env, False))
         print(f"Bun install startup ms: {json.dumps(baseline)}; median {statistics.median(baseline):.1f}", flush=True)
+    env = environment("upgrade")
+    del env["KEMIRI_PORT"]
+    base = Path(env["HOME"]).parent
+    env["KEMIRI_INSTALL_DIR"] = str(base)
+    (Path(env["KEMIRI_CONFIG_DIR"]) / "server.env").touch()
+    (base / ".aiki-managed").write_text("aiki-installer-v1\n")
+    (base / ".aiki-install.json").write_text(json.dumps({
+        "root": str(base), "config": env["KEMIRI_CONFIG_DIR"], "data": env["KEMIRI_DATA_DIR"],
+        "launcher": str(root / "aiki"), "version": "v0.1.0-pilot.8"}))
+    fixture = Path(env["KEMIRI_DATA_DIR"]) / "projects/legacy/session.sqlite"
+    fixture.parent.mkdir(parents=True)
+    source = Path(__file__).parent / "fixtures/schema2-wal.sqlite"
+    shutil.copyfile(source, fixture)
+    assert fixture.read_bytes()[18:20] == b"\x02\x02", "Not a WAL database"
+    for fault in ["", "pilot9"]:
+        result = subprocess.run(clean_command([root / "aiki", "self-test", "--data", env["KEMIRI_DATA_DIR"]],
+                                {**env, "KEMIRI_SELF_TEST_SIMULATE": fault}), cwd=root, text=True,
+                                stdout=subprocess.PIPE, timeout=60)
+        print(result.stdout, flush=True)
+        assert result.stdout.strip(), f"No candidate report (exit {result.returncode})"
+        report = json.loads(result.stdout.strip().splitlines()[-1])
+        if fault:
+            assert result.returncode == 1 and not report["ok"] and report["checks"][0]["code"] == "SQLITE_CANTOPEN"
+        else:
+            assert result.returncode == 0 and report["ok"]
+            assert {"closed-wal-store", "schema-migration", "vacuum-into", "real-store-clone-1"} <= {
+                check["name"] for check in report["checks"] if check["ok"] and not check.get("skipped")}
+        assert fixture.read_bytes() == source.read_bytes()
+    print("PASS: production self-test accepts schema 2 and rejects injected pilot.9", flush=True)
     env = environment("faux")
+    env["SMOKE_STORE"] = str(fixture)
     process, pid, lines = launch([root / "aiki-smoke"], env)
     try:
-        passed = False
+        passed = rolled_back = False
         deadline = time.monotonic() + 80
         while True:
             line = lines.get(timeout=max(0.01, deadline - time.monotonic()))
@@ -202,7 +232,8 @@ try:
                 break
             print(line, end="", flush=True)
             passed = passed or line.startswith("PASS: coordinator")
-        assert process.wait(timeout=5) == 0 and passed, "Faux binary smoke failed"
+            rolled_back = rolled_back or line.startswith("PASS: rollback")
+        assert process.wait(timeout=5) == 0 and passed and rolled_back, "Faux binary smoke failed"
     finally:
         stop(process, pid)
     print("PASS: binary smoke complete", flush=True)

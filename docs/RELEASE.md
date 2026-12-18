@@ -5,6 +5,55 @@ Pilot.5 introduced canonical-only releases. Owner approval is required for publi
 Never move main, retarget a published tag, or deploy as a release step.
 Past release notes under `releases/` remain historical records.
 
+## Backend candidates before pilot publication
+
+1. Run the pre-publication gates below. Check both macOS smoke logs and both
+   Linux logs for the production self-test, rejected pilot.9 simulation and
+   restored schema-2 row. The additional macOS job builds the latest stable
+   SQLite from sqlite.org, verifies the archive SHA3-256 and checks Bun's
+   loaded version before testing. Do not waive a failure or substitute the
+   runner's older SQLite. No custom library ships with the binary.
+2. **Bootstrap first.** Pilot.10 and earlier clients treat every prerelease as
+   a pilot and cannot read the stop list. Until pilot installations have the
+   filtering release, keep RC builds in a draft and test downloaded artifacts
+   privately. Never assume a public prerelease is hidden from old clients.
+3. For an approved backend test tag `vX.Y.Z-rc.N`, write final GitHub notes
+   under `docs/releases/TAG.md`. Use the same reviewed tag and draft checks as
+   for a pilot. Keep the existing pilot identities, Android signing inputs,
+   site index and installer pin unchanged. Only the workflow's backend assets
+   are needed for this test. After separate approval, publish as a prerelease.
+4. On stopped, backed-up test installations on macOS and Linux, run
+   `kemiri update --channel rc --version TAG`, restart and verify the tag.
+   Exercise existing projects, new work, restart and recovery for 24–48 hours.
+   `kemiri update --channel rc` follows the newest eligible build thereafter.
+5. On success, prepare a separate approved pilot tag with the same tested
+   code, normal release identities and full gates. Never move a tag. To return
+   test machines to pilot, use `kemiri update --channel pilot --version TAG`
+   with the approved pilot tag: SemVer sorts rc above pilot on the same core.
+
+## Halt a release by OS
+
+Edit `site/releases/status.json` to add the exact tag, retaining existing entries:
+
+```json
+{ "yanked": { "v0.1.0-pilot.9": { "platforms": ["darwin"], "reason": "Session stores fail to open on macOS 27" } } }
+```
+
+Use `linux`, `darwin` or both. Run `bun scripts/check-site.ts` and
+`bun test scripts/site.test.ts`. Send the reviewed site change through normal
+approval and Pages deployment. Verify the served JSON at
+`https://kemiri.dev/releases/status.json` after caches refresh. Keep the
+assets and tag in place. Publish a fix under a new tag. Remove the entry only
+if that exact build is safe again, then repeat the checks and verification.
+
+The next channel lookup skips the tag. Notices refresh daily, but an in-app
+update checks the list again before staging, so even a cached offer stops
+once Pages serves the change. This does not cancel an in-progress download,
+roll back installed code, or block an explicit CLI `--version`, first install
+or offline override. If the site fails, GitHub selection still works. If the
+site installer pins the broken tag, also replace its pin and links with a
+verified safe release following [the site procedure](SITE.md).
+
 ## Notes for pilot.10
 
 Read the [pilot.10 notes](releases/v0.1.0-pilot.10.md) before upgrading. They fix
@@ -136,7 +185,7 @@ using the [restore procedure](#restore-pilot8-session-stores).
 
 ## Release notes page on kemiri.dev
 
-Every release gets a page at `https://kemiri.dev/releases/TAG/`, listed first in
+Every pilot or stable release gets a page at `https://kemiri.dev/releases/TAG/`, listed first in
 `site/releases/index.html`. It is written for people who use Kemiri: what is new and
 why it matters, what changed, how to update. It is not the commit log and not a copy
 of `docs/releases/TAG.md`, which stays the GitHub release text with the exact upgrade

@@ -9,6 +9,7 @@ import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/provid
 import { createRegistry, defineExtension, Harness, type ConversationId } from "@earendil-works/pi-durable";
 import { applySqliteMigrations, SQLITE_MIGRATIONS } from "@earendil-works/pi-durable/storage/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { openNodeSqliteReadOnly } from "../src/sqlite-readonly.ts";
 import { ensureSessionSchema, openSessionStorage } from "../src/session-schema.ts";
 import { openStorageReadOnly } from "../src/request-backfill.ts";
 import { createSetup } from "./support.ts";
@@ -28,7 +29,7 @@ async function legacy(path: string, kind = "example"): Promise<void> {
 }
 
 function snapshot(path: string) {
-	const db = new DatabaseSync(path, { readOnly: true });
+	const db = openNodeSqliteReadOnly(path);
 	try {
 		return { version: db.prepare("SELECT version FROM durable_schema").get()?.version, kind: db.prepare("SELECT kind FROM tasks").get()?.kind };
 	} finally { db.close(); }
@@ -174,7 +175,7 @@ async function pi18Store(path: string): Promise<void> {
 }
 
 function recordFormats(path: string) {
-	const db = new DatabaseSync(path, { readOnly: true });
+	const db = openNodeSqliteReadOnly(path);
 	try {
 		return {
 			schema: db.prepare("SELECT version FROM durable_schema").get()?.version,
@@ -193,7 +194,7 @@ test("back up an existing schema 3 store once, including WAL; refuse it when spa
 		expect(await readdir(dirname(path))).not.toContain(pi18Backup(path).split("/").at(-1));
 		await ensureSessionSchema(path);
 		const backup = pi18Backup(path);
-		const original = new DatabaseSync(backup, { readOnly: true });
+		const original = openNodeSqliteReadOnly(backup);
 		try {
 			expect(original.prepare("SELECT value FROM copy_check").get()?.value).toBe("committed before upgrade");
 			expect(original.prepare("SELECT name FROM sqlite_master WHERE name='kemiri_session_upgrades'").get()).toBeUndefined();

@@ -31,7 +31,7 @@ need_value() { [ "$#" -ge 2 ] || die "$1 needs a value"; [ -n "$2" ] || die "$1 
 while [ "$#" -gt 0 ]; do
  case $1 in
  --version) need_value "$@"; version=$2; shift 2 ;;
- --channel) need_value "$@"; channel=$2; case $channel in pilot|stable) ;; *) die '--channel must be pilot or stable' ;; esac; shift 2 ;;
+ --channel) need_value "$@"; channel=$2; case $channel in pilot|rc|stable) ;; *) die '--channel must be pilot, rc or stable' ;; esac; shift 2 ;;
  --dir) need_value "$@"; root=$2; custom_dir=1; shift 2 ;;
  --ref) need_value "$@"; ref=$2; shift 2 ;;
  --archive) need_value "$@"; archive=$2; shift 2 ;;
@@ -139,7 +139,7 @@ if [ -n "$ref" ]; then
  git -C "$work/git" archive FETCH_HEAD | tar -xf - -C "$work/source"
 else
  if [ "$version" = latest ]; then
-  [ "$channel" != pilot ] || die 'For a first pilot install use --version TAG; afterward kemiri update follows the saved channel'
+  [ "$channel" != pilot ] && [ "$channel" != rc ] || die 'For a first prerelease install use --version TAG; afterward kemiri update follows the saved channel'
   latest=$(curl --connect-timeout 15 --max-time 30 -fsSLI -o /dev/null -w '%{url_effective}' "$REPOSITORY/releases/latest")
   version=${latest##*/}
  fi

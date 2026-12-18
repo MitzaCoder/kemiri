@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { compareReleaseVersions, releaseChannel, selectChannelRelease } from "./release-versions.ts";
+import { fetchChannelRelease, fetchYankedTags, RELEASE_STATUS, compareReleaseVersions, releaseChannel, selectChannelRelease } from "./release-versions.ts";
 
 test("SemVer ordering includes pilot, numeric identifiers, stable, build metadata and invalid tags", () => {
 	const ordered = ["v0.1.0-pilot.1", "v0.1.0-pilot.2", "v0.1.0-pilot.10", "v0.1.0", "v0.1.1", "v1.0.0"];
@@ -23,4 +23,26 @@ test("pilot includes prereleases and stable; stable excludes prerelease flags an
 	expect(selectChannelRelease(null, "pilot")).toBeNull();
 	expect(releaseChannel("v0.1.0-pilot.1")).toBe("pilot");
 	expect(releaseChannel("v0.1.0")).toBe("stable");
+});
+
+test("pilot never selects candidates, even when GitHub mislabels a prerelease", () => {
+	const feed = ["v1.0.0-pilot.2", "v1.0.0-rc.2", "v1.0.0-rc.10", "v1.0.0-canary.3"].map(tag_name => ({ tag_name, draft: false, prerelease: false }));
+	expect(selectChannelRelease(feed, "pilot")?.version).toBe("v1.0.0-pilot.2");
+	expect(selectChannelRelease(feed, "stable")).toBeNull();
+	expect(selectChannelRelease(feed, "rc")?.version).toBe("v1.0.0-rc.10");
+	expect(releaseChannel("v1.0.0-rc.2")).toBe("rc");
+});
+
+test("the stop list only subtracts tags for this OS and fails open", async () => {
+	const latest = "v1.1.0", previous = "v1.0.0";
+	const feed = [latest, previous].map(tag_name => ({ tag_name, draft: false, prerelease: false }));
+	const mock = (status: () => Response) => (async url => url === RELEASE_STATUS ? status() : Response.json(feed)) as typeof fetch;
+	const mac = mock(() => Response.json({ yanked: { [latest]: { platforms: ["darwin"] } } }));
+	expect(await fetchYankedTags(mac, "linux")).toEqual(new Set());
+	expect(await fetchYankedTags(mac, "darwin")).toEqual(new Set([latest]));
+	const halted = mock(() => Response.json({ yanked: { [latest]: { platforms: [process.platform] } } }));
+	expect((await fetchChannelRelease("stable", halted)).version).toBe(previous);
+	for (const status of [() => { throw Error("offline"); }, () => new Response("broken"), () => new Response(null, { status: 503 }), () => Response.json({ yanked: { [latest]: { platforms: "linux" } } })]) {
+		expect((await fetchChannelRelease("stable", mock(status))).version).toBe(latest);
+	}
 });

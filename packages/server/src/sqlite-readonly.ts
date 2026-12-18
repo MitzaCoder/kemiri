@@ -38,7 +38,7 @@ function isExistingFile(path: string): boolean {
 	catch { return false; }
 }
 
-/** SQLite file format header bytes 18-19 are (2, 2) for WAL mode. Used only by test simulation for bun:sqlite. */
+/** SQLite file format header bytes 18-19 are (2, 2) for WAL mode. Used only by test simulation. */
 function isWalWithoutShm(path: string): boolean {
 	if (existsSync(`${path}-shm`)) return false;
 	let fd: number | undefined;
@@ -50,6 +50,13 @@ function isWalWithoutShm(path: string): boolean {
 		return false;
 	} finally {
 		if (fd !== undefined) try { closeSync(fd); } catch { /* ignore */ }
+	}
+}
+
+// Older system libraries silently ignore readonly_shm=1. Inject before either binding creates sidecars.
+function simulateClosedWalFailure(path: string): void {
+	if (strictReadOnlyShmSimulation && path !== ":memory:" && isWalWithoutShm(path)) {
+		throw Object.assign(new Error("unable to open database file"), { code: "SQLITE_CANTOPEN", errno: SQLITE_CANTOPEN });
 	}
 }
 
@@ -72,8 +79,8 @@ export function openNodeSqliteReadOnly(
 	const timeout = options.timeout ?? DEFAULT_BUSY_TIMEOUT_MS;
 	let attempt: DatabaseSync | undefined;
 	try {
-		const target = strictReadOnlyShmSimulation && path !== ":memory:" ? sqliteFileUri(path, "mode=ro&readonly_shm=1") : path;
-		attempt = new DatabaseSync(target, { readOnly: true, timeout });
+		simulateClosedWalFailure(path);
+		attempt = new DatabaseSync(path, { readOnly: true, timeout });
 		attempt.prepare("PRAGMA schema_version").get();
 		return attempt;
 	} catch (error) {
@@ -104,11 +111,9 @@ export function openBunSqliteReadOnly(
 	const strict = options.strict ?? false;
 	let attempt: Database | undefined;
 	try {
+		simulateClosedWalFailure(path);
 		attempt = new Database(path, { readonly: true, strict });
 		attempt.exec(`PRAGMA busy_timeout = ${timeout}`);
-		if (strictReadOnlyShmSimulation && path !== ":memory:" && isWalWithoutShm(path)) {
-			throw Object.assign(new Error("unable to open database file"), { code: "SQLITE_CANTOPEN", errno: SQLITE_CANTOPEN });
-		}
 		attempt.query("PRAGMA schema_version").get();
 		return attempt;
 	} catch (error) {

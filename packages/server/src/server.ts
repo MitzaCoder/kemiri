@@ -1079,7 +1079,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	const releaseUpdates = await ReleaseUpdates.create({
 		file: join(dataDir, "release-updates.json"),
 		installedVersion: serverSettings.KEMIRI_INSTALLED_VERSION ?? null,
-		...(serverSettings.KEMIRI_UPDATE_CHANNEL === "pilot" || serverSettings.KEMIRI_UPDATE_CHANNEL === "stable" ? { channel: serverSettings.KEMIRI_UPDATE_CHANNEL } : {}),
+		...(serverSettings.KEMIRI_UPDATE_CHANNEL === "pilot" || serverSettings.KEMIRI_UPDATE_CHANNEL === "stable" || serverSettings.KEMIRI_UPDATE_CHANNEL === "rc" ? { channel: serverSettings.KEMIRI_UPDATE_CHANNEL } : {}),
 		...options.updates,
 		onChange: () => { void serverStatus.changed(); },
 	});

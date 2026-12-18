@@ -75,7 +75,7 @@ export const ReleaseUpdateStateSchema = Type.Object({
 	schemaVersion: Type.Literal(1),
 	enabled: Type.Boolean(),
 	installedVersion: Type.Union([Type.String(), Type.Null()]),
-	channel: Type.Union([Type.Literal("pilot"), Type.Literal("stable")]),
+	channel: Type.Union([Type.Literal("pilot"), Type.Literal("stable"), Type.Literal("rc")]),
 	available: Type.Union([Type.Object({ version: Type.String(), notesUrl: Type.String() }), Type.Null()]),
 	dismissedVersion: Type.Union([Type.String(), Type.Null()]),
 	/** Releases that failed their self-test or startup checks here, keyed by exact tag. Absent when none failed. */

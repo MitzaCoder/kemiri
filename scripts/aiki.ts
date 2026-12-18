@@ -10,7 +10,7 @@ import { openNodeSqliteReadOnly } from "../packages/server/src/sqlite-readonly.t
 import { mkdtempSync } from "node:fs";
 import { collectUnusedReleases, inspectInstallationStatus, inspectPidFile, superviseInstallation, selectRetainedRelease } from "./installed-supervisor.ts";
 
-import { fetchChannelRelease, releaseChannel, type UpdateChannel } from "../packages/protocol/src/release-versions.ts";
+import { compareReleaseVersions, fetchChannelRelease, fetchYankedTags, releaseChannel, type UpdateChannel } from "../packages/protocol/src/release-versions.ts";
 import type { FailedRelease } from "../packages/protocol/src/server-status.ts";
 import { readFailedVersions, recordFailedVersion } from "../packages/server/src/update-failures.ts";
 
@@ -27,11 +27,15 @@ export async function updateSelection(args: string[], installation: Pick<Install
 			const value = args[++i];
 			if (!value || value.startsWith("--")) throw new Error(`${option} needs a value`);
 			if (option === "--version") version = value;
-			else if (value === "pilot" || value === "stable") channel = value;
-			else throw new Error("--channel must be pilot or stable");
+			else if (value === "pilot" || value === "stable" || value === "rc") channel = value;
+			else throw new Error("--channel must be pilot, rc or stable");
 		}
 	}
 	const selected = version ?? (args.includes("--ref") ? installation.version : (await fetchChannelRelease(channel, transport)).version);
+	// A halt can make the newest available tag older than the installed one. Never silently roll back data formats.
+	if (!version && !args.includes("--channel") && compareReleaseVersions(selected, installation.version) === -1) {
+		throw new Error(`No newer ${channel} release available. Use --version TAG to select an older release explicitly.`);
+	}
 	// A release that failed here is set aside. Only naming it with --version and --force tries it again.
 	const failure = Object.hasOwn(failed, selected) ? failed[selected] : undefined;
 	if (failure && !(version !== undefined && args.includes("--force"))) {
@@ -231,7 +235,7 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 		const [installDir, configDir, version, launcher, selectedChannel, releaseName = version] = rest;
 		if (!installDir || !configDir || !version || !launcher) throw new Error("Incomplete activation");
 		const root = resolve(installDir), config = resolve(configDir);
-		if (selectedChannel && selectedChannel !== "pilot" && selectedChannel !== "stable") throw new Error("Invalid update channel");
+		if (selectedChannel && selectedChannel !== "pilot" && selectedChannel !== "stable" && selectedChannel !== "rc") throw new Error("Invalid update channel");
 		if (![version, `${version}-bun`, `${version}-binary`].includes(releaseName)) throw new Error("Invalid release directory");
 		const old = existsSync(join(root, ".aiki-install.json")) ? metadata(root) : undefined;
 		const launchers = installationLaunchers(root, old?.launcher ?? resolve(launcher));
@@ -389,6 +393,10 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 			if (command === "update") requireStopped(root);
 			console.log("Back up your data first: rollback changes code, not database migrations. Restart manually after update.");
 			const selection = await updateSelection(rest, installation, fetch, readFailedVersions(join(installation.data, "release-updates.json")));
+			// The in-app action names yesterday's cached tag. Recheck before any download.
+			if (command === "stage-update" && (await fetchYankedTags()).has(selection.version)) {
+				throw new Error(`Updates to ${selection.version} are paused on this platform.`);
+			}
 			// A host shell cannot read Bun\'s embedded filesystem. Unpack only this script into an owned 0700 directory.
 			const temporary = packagedResources.installer ? mkdtempSync(join(root, ".update-")) : undefined;
 			try {

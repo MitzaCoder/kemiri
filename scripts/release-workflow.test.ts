@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-type Step = { name?: string; run?: string; uses?: string; with?: Record<string, string> };
+type Step = { if?: string; name?: string; run?: string; uses?: string; with?: Record<string, string> };
 type Job = { if?: string; needs?: string | string[]; permissions?: { contents?: string }; steps: Step[]; strategy?: { matrix: { include: { runner: string; target: string; platform: string }[] } } };
 type Workflow = { on: { push: { branches: string[]; tags: string[] }; workflow_dispatch: unknown }; permissions: { contents: string }; jobs: Record<string, Job> };
 const workflow = Bun.YAML.parse(await Bun.file(new URL('../.github/workflows/release.yml', import.meta.url)).text()) as Workflow;
@@ -24,12 +24,16 @@ test('branch and manual release checks share the real test job without release p
 
 test('native binary builds use standard runners, clean smoke tests and production-only artifacts', () => {
 	const binaries = workflow.jobs.binaries!;
-	expect(binaries.needs).toBe('checks');
+	expect(binaries.needs).toEqual(['checks', 'upstream-sqlite']);
+	const sqlite = workflow.jobs['upstream-sqlite']!;
+	expect(sqlite).toMatchObject({ 'runs-on': 'macos-latest' });
+	expect(sqlite.steps.some(step => step.run?.includes('--preload ./scripts/upstream-sqlite.ts'))).toBe(true);
 	expect(binaries.permissions?.contents ?? workflow.permissions.contents).toBe('read');
 	expect(binaries.strategy?.matrix.include.map(row => [row.runner, row.target])).toEqual([
 		['ubuntu-24.04', 'bun-linux-x64-baseline'],
 		['ubuntu-24.04-arm', 'bun-linux-arm64'],
 		['macos-15', 'bun-darwin-arm64'],
+		['macos-latest', 'bun-darwin-arm64'],
 	]);
 	const commands = binaries.steps.map(step => step.run ?? '').join('\n');
 	expect(commands).toContain('uname -m');
@@ -39,6 +43,7 @@ test('native binary builds use standard runners, clean smoke tests and productio
 	expect(commands).toContain('/lib64/ld-linux-x86-64.so.2');
 	expect(commands).toContain('/lib/ld-linux-aarch64.so.1');
 	const upload = binaries.steps.find(step => step.name === 'Keep production executable, checksum and PDF dependency notices')!;
+	expect(upload.if).toBe("matrix.runner != 'macos-latest'");
 	expect(upload.with?.path).not.toContain('*');
 	expect(upload.with?.path).not.toContain('-smoke');
 	expect(upload.with?.['if-no-files-found']).toBe('error');

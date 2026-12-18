@@ -92,6 +92,10 @@ test('release notes: every release is in the index, the newest has a finished pa
 	const tagged = [...new Bun.Glob('*.md').scanSync(join(root, 'docs/releases'))].map((name) => name.replace(/\.md$/, ''));
 	expect(tagged.length).toBeGreaterThan(4);
 	for (const tag of tagged) {
+		if (/-rc\.\d+$/.test(tag)) {
+			expect(listed).not.toContain(tag); // Test binaries have GitHub notes only, never the public pilot pin.
+			continue;
+		}
 		const notes = await Bun.file(join(root, 'docs/releases', tag + '.md')).text();
 		if (notes.includes('<!-- Draft release notes -->')) {
 			expect(tag).toBe(nextPilot);
@@ -345,5 +349,18 @@ test('Pages only publishes main, with immutable actions and separated permission
 			expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
 			if (step.uses.startsWith('actions/checkout@')) expect(step.with?.['persist-credentials']).toBe(false);
 		}
+	}
+});
+
+test('emergency stop list targets exact release tags and supported OS names', async () => {
+	const manifest = await Bun.file(new URL('../site/releases/status.json', import.meta.url)).json();
+	expect(Object.keys(manifest)).toEqual(['yanked']);
+	expect(manifest.yanked).toBeObject();
+	for (const [tag, entry] of Object.entries(manifest.yanked) as [string, { platforms: string[]; reason: string }][]) {
+		expect(tag).toMatch(/^v\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/);
+		expect(Array.isArray(entry.platforms)).toBe(true);
+		expect(entry.platforms.length).toBeGreaterThan(0);
+		for (const os of entry.platforms) expect(['darwin', 'linux']).toContain(os);
+		expect(entry.reason.trim().length).toBeGreaterThan(0);
 	}
 });

@@ -1,6 +1,12 @@
 /** Test-only executable, never released: real coordinator/tools with a deterministic local model. */
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { applySelfUpdate } from "../../../scripts/installed-supervisor.ts";
+import { LedgerWriter, readLedger } from "../src/update-ledger.ts";
+import { assessLedger, restoreStores } from "../src/update-restore.ts";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { openSessionStorage, setSessionUpgradeObserver } from "../src/session-schema.ts";
+import { openNodeSqliteReadOnly, setSqlite354SimulationForTests } from "../src/sqlite-readonly.ts";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { applyImmutable, type Op } from "@earendil-works/chord/delta";
 import { createModels } from "@earendil-works/pi-ai";
@@ -85,6 +91,16 @@ async function waitForView(predicate: (text: string) => boolean): Promise<void> 
 	});
 }
 
+function checkStore(path: string, version: number) {
+	const db = openNodeSqliteReadOnly(path);
+	try {
+		assert.equal(db.prepare("PRAGMA quick_check").get()?.quick_check, "ok");
+		assert.equal(db.prepare("SELECT version FROM durable_schema").get()?.version, version);
+		assert.equal(db.prepare("SELECT kind FROM tasks WHERE id=1").get()?.kind, version === 2 ? '"smoke"' : "smoke");
+	} finally { db.close(); }
+}
+
+let stopped = false;
 try {
 	assert.equal((await rpc({ type: "hello", protocolVersion: 1 })).type, "hello");
 	const status = await rpc({ type: "server.status" });
@@ -125,8 +141,56 @@ try {
 	assert.equal(prepared?.mimeType, "image/png");
 	assert.deepEqual(prepared?.resized?.to, { width: 2, height: 2 });
 	console.log("PASS: coordinator, codemode tool/read, worker report, QuickJS timeout/recovery/recreation, Photon thread decode/resize");
+
+	const legacy = join(config.dataDir, "legacy");
+	await mkdir(legacy);
+	const { store } = server.manager;
+	const { id } = await store.add(legacy);
+	const paged = store.sessionPath(id);
+	await copyFile(process.env.SMOKE_STORE!, paged);
+	setSqlite354SimulationForTests({ strictReadOnlyShm: true, rejectExistingVacuumTarget: true });
+	assert.equal((await rpc({ type: "conversation.page", projectId: id, limit: 1 })).type, "conversation.page");
+	checkStore(paged, 3);
+	// First page creates durable board records. Only a separate no-write upgrade can safely auto-restore.
+	const data = join(config.dataDir, "rollback");
+	await mkdir(join(data, "projects/legacy"), { recursive: true });
+	const path = join(data, "projects/legacy/session.sqlite");
+	await copyFile(process.env.SMOKE_STORE!, path);
+	const state = { schemaVersion: 1, enabled: true, disabledReason: null, attempt: "smoke", phase: "restarting",
+		fromVersion: "v0.1.0-pilot.8", toVersion: packagedResources.release!.name, notesUrl: "", agents: 0, message: "" } as const;
+	const ledger = new LedgerWriter(data, state.attempt, state.toVersion);
+	const phases: string[] = [];
+	let starts = 0;
+	await applySelfUpdate({
+		state, publish: event => phases.push(event.phase),
+		activate: async () => setSessionUpgradeObserver(event => ledger.record(event)),
+		start: () => { starts++; },
+		stop: async () => {
+			if (!starts) return;
+			socket.close();
+			await server.stop();
+			stopped = true;
+		},
+		health: async () => {
+			if (starts === 2) { checkStore(path, 2); return true; }
+			await (await openSessionStorage(path)).close(BACKGROUND_CONTEXT);
+			checkStore(path, 3);
+			return false;
+		},
+		failureReason: () => "injected after migration",
+		rollback: async reason => {
+			assert.equal(reason, "injected after migration");
+			const saved = readLedger(data)!;
+			assert.equal(assessLedger(saved).lossless, true);
+			checkStore(saved.stores[0]!.backup, 2);
+			assert.deepEqual(restoreStores(saved.stores, data, join(data, "quarantine")), [path]);
+		},
+	});
+	assert.deepEqual(phases, ["checking", "rolled_back"]);
+	assert.equal(starts, 2);
+	console.log("PASS: rollback after schema 2 migration and conversation.page restored the synthetic row");
 } finally {
 	socket.close();
-	await server.stop();
+	if (!stopped) await server.stop();
 	clearTimeout(deadline);
 }

@@ -9,7 +9,7 @@ import { recordFailedVersion, writeJsonAtomicSync } from "../packages/server/src
 import { systemicFailures, type ServerHealth } from "../packages/server/src/update-health.ts";
 import type { FailedRelease } from "../packages/protocol/src/server-status.ts";
 
-export type Installation = { root: string; config: string; data: string; launcher: string; version: string; channel?: "pilot" | "stable"; release?: string };
+export type Installation = { root: string; config: string; data: string; launcher: string; version: string; channel?: "pilot" | "stable" | "rc"; release?: string };
 export function atomicLink(root: string, name: string, target: string): void {
 	const temporary = join(root, `.${name}-${process.pid}`);
 	rmSync(temporary, { force: true }); symlinkSync(target, temporary); renameSync(temporary, join(root, name));
