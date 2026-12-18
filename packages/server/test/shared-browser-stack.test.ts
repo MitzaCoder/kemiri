@@ -26,7 +26,7 @@ function demoSite() {
 	const page = (title: string, body: string) => new Response(`<!doctype html><title>${title}</title><body style="font:16px sans-serif;margin:24px">${body}</body>`, { headers: { "content-type": "text/html" } });
 	const server = Bun.serve({
 		hostname: "127.0.0.1", port: 0,
-		fetch(request) {
+		async fetch(request) {
 			const url = new URL(request.url);
 			state.hits.push(url.pathname);
 			state.userAgent = request.headers.get("user-agent") ?? "";
@@ -34,7 +34,11 @@ function demoSite() {
 				state.language = request.headers.get("accept-language") ?? "";
 				return page("Locale", `<script>document.title = "Language: " + navigator.language</script>`);
 			}
+			if (url.pathname === "/links") return page("Links", '<a autofocus href="/denied">Open</a>');
+			if (url.pathname === "/verify") return new Response("Verification", { headers: { "cf-mitigated": "challenge", "content-type": "text/html" } });
+			if (url.pathname === "/slow") return new Response("Wait", { status: 429, headers: { "Retry-After": "120", "content-type": "text/html" } });
 			if (url.pathname === "/denied") {
+				await Bun.sleep(450);
 				return new Response(`<title>Denied</title><script>performance.getEntriesByType = () => [{responseStatus: 200}]</script>`, {
 					status: 403, headers: { "content-type": "text/html" },
 				});
@@ -125,6 +129,53 @@ stack("browser_open reports a document refusal and recovers on the next navigati
 	expect(denied).toMatchObject({ isError: true, text: expect.stringContaining("HTTP 403") });
 	expect((await callTool(runtime, "browser_open", { url: `${site.origin}/` })).isError).toBe(false);
 }, 30_000);
+
+stack("link refusals, verification, stale actions and a site pause", async () => {
+	const { client, projectId, runtime, browser } = await fixture();
+	const site = demoSite();
+	await client.request({ type: "browser.settings.set", enabled: true, project: { projectId, enabled: true, roles: ["coordinator"] } });
+	await client.request({ type: "browser.site.set", host: "127.0.0.1", rule: "always" });
+	const open = (path: string) => callTool(runtime, "browser_open", { url: site.origin + path });
+	await open("/links");
+	const snapshot = await callTool(runtime, "browser_snapshot", {});
+	const ref = /ref=(e\d+)/.exec(snapshot.text)![1];
+	expect(await callTool(runtime, "browser_click", { ref })).toMatchObject({ isError: true, text: expect.stringContaining("HTTP 403") });
+	expect((await callTool(runtime, "browser_back", {})).isError).toBe(false);
+	await open("/links");
+	expect(await callTool(runtime, "browser_press", { key: "Enter" })).toMatchObject({ isError: true, text: expect.stringContaining("HTTP 403") });
+	await open("/links");
+	expect(await callTool(runtime, "browser_back", {})).toMatchObject({ isError: true, text: expect.stringContaining("HTTP 403") });
+	expect(await open("/verify")).toMatchObject({ isError: true, text: expect.stringContaining("Take over") });
+	expect((await open("/invoice")).isError).toBe(true);
+	const tabId = (await status(client)).tabs[0]!.tabId;
+	expect(browser.host.tab(tabId)?.refused).toBe(true);
+	const holder = "manual";
+	await browser.host.takeOver(tabId, { holder, label: "test", steal: false });
+	browser.host.connectionLost(holder);
+	await Bun.sleep(31_000);
+	expect(browser.host.tab(tabId)?.control?.holder).toBe(holder);
+	await browser.host.takeOver(tabId, { holder, label: "test", steal: false, connection: {} });
+	const waiting = callTool(runtime, "browser_press", { key: "Enter" });
+	await until(() => browser.host.tab(tabId)?.held.size, "held call");
+	const look = callTool(runtime, "browser_snapshot", {});
+	const stale = open("/invoice");
+	await until(() => browser.host.tab(tabId)?.held.size === 3, "all three queued calls");
+	await browser.host.handBack(tabId, holder);
+	expect(await waiting).toMatchObject({ isError: true, text: expect.stringContaining("browser_snapshot") });
+	expect((await look).isError).toBe(false);
+	expect((await stale).isError).toBe(true);
+	expect(site.state.hits).not.toContain("/invoice");
+	await browser.host.takeOver(tabId, { holder, label: "test", steal: false });
+	await browser.host.handBack(tabId, holder);
+	expect((await callTool(runtime, "browser_text", {})).isError).toBe(false);
+	expect((await open("/invoice")).isError).toBe(true);
+	expect((await callTool(runtime, "browser_snapshot", {})).isError).toBe(false);
+	expect(await open("/slow")).toMatchObject({ isError: true, text: expect.stringContaining("HTTP 429") });
+	expect(browser.host.tab(tabId)?.refused).toBe(true);
+	await browser.host.closeTab(tabId);
+	expect(await open("/invoice")).toMatchObject({ isError: true, text: expect.stringContaining("Retry-After") });
+	expect(site.state.hits).not.toContain("/invoice");
+}, 60_000);
 
 const toolNames = (runtime: Awaited<ReturnType<typeof fixture>>["runtime"]) => runtime.registry.snapshot().tools().map(entry => entry.tool.name).filter(name => name.startsWith("browser_"));
 
@@ -314,7 +365,11 @@ stack("restarting Chromium does not fetch refused or stopped tabs", async () => 
 	await callTool(runtime, "browser_open", { url: `${site.origin}/denied` });
 	const refused = (await status(client)).tabs[0]!;
 	expect(browser.host.tab(refused.tabId)?.refused).toBe(true);
-	const stopped = await browser.host.tabFor({ key: "other", projectId, label: "Other", conversationId: 2, threadId: "main", kind: "worker" });
+	const challenged = await browser.host.tabFor({ key: "verification", projectId, label: "Verify", conversationId: runtime.conversation.id, threadId: "main", kind: "coordinator" });
+	await browser.host.connection!.send("Page.navigate", { url: `${site.origin}/verify` }, challenged.sessionId);
+	await until(() => challenged.block?.verification, "verification challenge");
+	expect(challenged.refused).toBe(true);
+	const stopped = await browser.host.tabFor({ key: "other", projectId, label: "Other", conversationId: runtime.conversation.id, threadId: "main", kind: "coordinator" });
 	await browser.host.connection!.send("Page.navigate", { url: `${site.origin}/invoice` }, stopped.sessionId);
 	await until(() => stopped.url.endsWith("/invoice"), "the second page");
 	await client.request({ type: "browser.stop", tabId: stopped.tabId });
@@ -322,16 +377,23 @@ stack("restarting Chromium does not fetch refused or stopped tabs", async () => 
 	await browser.runner.stopAll();
 	site.state.hits.length = 0;
 	await browser.host.connect();
-	expect(browser.host.list().map(tab => tab.url)).toEqual(["about:blank", "about:blank"]);
+	expect(browser.host.list().map(tab => tab.url)).toEqual(["about:blank", "about:blank", "about:blank"]);
 	expect(site.state.hits).toEqual([]);
 }, 60_000);
 
-stack("two calls at once from one agent share one tab", async () => {
-	const { client, projectId, runtime } = await fixture();
+stack("two calls at once from one agent use one tab in sequence", async () => {
+	const { client, projectId, runtime, browser } = await fixture();
+	const run = browser.runner.run.bind(browser.runner);
+	const overlapping: number[] = [];
+	browser.runner.run = async (tab, ...args) => {
+		overlapping.push(tab.calls);
+		return run(tab, ...args);
+	};
 	const site = demoSite();
 	await client.request({ type: "browser.settings.set", enabled: true, project: { projectId, enabled: true, roles: ["coordinator"] } });
 	await client.request({ type: "browser.site.set", host: "127.0.0.1", rule: "always" });
 	const both = await Promise.all([callTool(runtime, "browser_open", { url: `${site.origin}/` }), callTool(runtime, "browser_open", { url: `${site.origin}/invoice` })]);
 	expect(both.map(result => result.isError)).toEqual([false, false]);
+	expect(overlapping).toEqual([1, 1]);
 	expect((await status(client)).tabs).toHaveLength(1);
 }, 60_000);

@@ -21,6 +21,7 @@ import { SignInVault, exactOrigin, type Credentials, type SignInChange } from ".
 import { CdpConnection, type CdpEvent } from "./shared-browser-cdp.ts";
 import { base64Bytes, cookieBelongsToSite, cookieHost, InputQueue, inputCalls, NATIVE_APPLY, NATIVE_OWNER_FLAG, type NativeReport, pageScript, safeFileName } from "./shared-browser-native.ts";
 import { ChromiumProcess, type ChromiumHandle } from "./shared-browser-process.ts";
+import { BrowserBlocks, type BrowserBlock } from "./shared-browser-blocks.ts";
 import { BrowserSites, siteHost } from "./shared-browser-sites.ts";
 import { TabViewer } from "./shared-browser-viewer.ts";
 
@@ -66,6 +67,10 @@ export type Tab = {
 	last?: { jpeg: Uint8Array; width: number; height: number; capturedAt: number };
 	viewers: Set<{ viewer: TabViewer; ended: (reason: "closed" | "restarted" | "disabled") => void }>;
 	calls: number;
+	callQueue?: Promise<void>;
+	needsSnapshot?: boolean;
+	block?: BrowserBlock;
+	deniedNavigation?: string;
 	idleTimer?: ReturnType<typeof setTimeout>;
 	abort: AbortController;
 	pendingAsks: Map<string, Promise<boolean>>;
@@ -139,6 +144,11 @@ export class BrowserHost {
 	#standInSeq = 1;
 
 	readonly vault: SignInVault;
+	readonly blocks = new BrowserBlocks((tab, block, signal) => {
+		if (tab.steps.at(-1)?.state === "now") this.endStep(tab, block.step);
+		else this.step(tab, block.step);
+		this.options.notifyBlock?.(tab, block, signal);
+	}, () => this.#scheduleSave());
 	constructor(readonly options: {
 		configDir?: string;
 		directory: string;
@@ -149,7 +159,7 @@ export class BrowserHost {
 		/** Something changed that a client should hear about; coalesced. */
 		changed: () => void;
 		disconnectAgent?: (tabId: number) => void;
-		/** Ask the owner whether agents may open `host`. Resolves when answered or given up. */
+		notifyBlock?: (tab: Tab, block: BrowserBlock, signal: AbortSignal) => void;
 		notifySignIn?: (tab: Tab, attempt: PrivateSignIn, signal: AbortSignal) => void;
 		askSite: (tab: Tab, host: string, url: string) => Promise<SiteDecision>;
 		/** Reconnect delays in ms; tests shorten them. */
@@ -207,7 +217,7 @@ export class BrowserHost {
 	async save(): Promise<void> {
 		const tabs: StoredTab[] = [...this.tabs.values()].map(tab => ({
 			tabId: tab.tabId, key: tab.key, projectId: tab.projectId, ...(tab.taskId === undefined ? {} : { taskId: tab.taskId }), label: tab.label,
-			conversationId: tab.conversationId, threadId: tab.threadId, kind: tab.kind, url: tab.privateNavigation ? originOnly(tab.url) : tab.url, title: tab.privateNavigation ? "" : tab.title, createdAt: tab.createdAt, updatedAt: tab.updatedAt,
+			conversationId: tab.conversationId, threadId: tab.threadId, kind: tab.kind, url: tab.privateNavigation || tab.refused ? originOnly(tab.url) : tab.url, title: tab.privateNavigation || tab.refused ? "" : tab.title, createdAt: tab.createdAt, updatedAt: tab.updatedAt,
 			allowed: [...tab.allowed], stopped: tab.stopped, refused: tab.refused, ...(tab.targetId ? { targetId: tab.targetId } : {}),
 		}));
 		await writeJsonFile(this.#path, { version: 1, nextTabId: this.#nextTabId, tabs }, 0o600).catch(error => this.options.log(`shared browser: could not save tabs: ${error}`));
@@ -509,22 +519,6 @@ export class BrowserHost {
 		}, IDLE_AFTER_MS);
 	}
 
-	/** Read only the main document status. An isolated world keeps page scripts from replacing the timing API. */
-	async documentStatus(tab: Tab): Promise<number | undefined> {
-		const cdp = this.#cdp, { sessionId, mainFrameId, abort } = tab;
-		if (!cdp || !sessionId || !mainFrameId || tab.control || tab.signIn || abort.signal.aborted) return;
-		try {
-			const { executionContextId } = await cdp.send<{ executionContextId: number }>("Page.createIsolatedWorld", {
-				frameId: mainFrameId, worldName: "kemiri-navigation",
-			}, sessionId, 2_000);
-			if (abort.signal.aborted) return;
-			const { result } = await cdp.send<{ result: { value?: number } }>("Runtime.evaluate", {
-				contextId: executionContextId, expression: 'performance.getEntriesByType("navigation")[0]?.responseStatus', returnByValue: true,
-			}, sessionId, 2_000);
-			return result.value;
-		} catch { return undefined; } // A new document may already have replaced this one.
-	}
-
 	/** The step that was in progress is done, optionally with other words (for a step that failed). */
 	endStep(tab: Tab, text?: string): void {
 		const current = [...tab.steps].reverse().find(step => step.state !== "done");
@@ -556,6 +550,8 @@ export class BrowserHost {
 		if (parsed.protocol === "about:" && parsed.href === "about:blank") return { ok: true };
 		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return { ok: false, reason: `Only http and https pages can be opened (not ${parsed.protocol}).` };
 		const host = siteHost(url)!;
+		const cooldown = this.blocks.cooldown(host);
+		if (cooldown) return { ok: false, reason: cooldown };
 		const { rule } = this.options.sites.ruleFor(host);
 		if (rule === "never") return { ok: false, reason: `The owner does not allow agents on ${host}.` };
 		if (rule === "always" || tab.allowed.has(host)) return { ok: true };
@@ -612,12 +608,7 @@ export class BrowserHost {
 			if (!tab) return;
 			const page = this.#pageOf(tab, event.sessionId);
 			switch (event.method) {
-				case "Network.responseReceived":
-					if (!page.popup && event.params.type === "Document" && event.params.frameId === tab.mainFrameId) {
-						tab.refused = [401, 403, 429, 503].includes(event.params.response?.status);
-						this.#scheduleSave();
-					}
-					return;
+				case "Network.responseReceived": if (!page.popup) this.blocks.response(tab, event.params); return;
 				case "Page.windowOpen":
 					if (!tab.control) this.#windowUrls.set(tab, String(event.params.url ?? ""));
 					return;
@@ -631,7 +622,9 @@ export class BrowserHost {
 					if (event.params.name === this.#binding) this.#reported(tab, page, event.params);
 					return;
 				case "Page.frameNavigated": {
-					if (event.params.frame?.parentId) return;
+					const frame = event.params.frame;
+					if (!page.popup) this.blocks.frame(tab, frame.url, frame.parentId ? undefined : frame.loaderId);
+					if (frame.parentId) return;
 					void cdp.send("Emulation.setDeviceMetricsOverride", this.#metrics(page.popup ? undefined : tab.viewport), event.sessionId).catch(() => undefined);
 					if (page.popup && tab.popup) { tab.popup.url = String(event.params.frame.url ?? tab.popup.url); tab.popup.mainFrameId = event.params.frame.id; this.#changed(); return; }
 					if (!tab.control && !tab.signIn) tab.privateNavigation = false;
@@ -786,12 +779,25 @@ export class BrowserHost {
 				return false;
 			}
 			const isNavigation = params.resourceType === "Document" && params.frameId === page.mainFrameId;
+			if (!tab.control) {
+				const cooldown = this.blocks.cooldown(host);
+				if (cooldown) {
+					if (isNavigation) {
+						tab.deniedNavigation = cooldown;
+						tab.refused = true;
+						this.#scheduleSave();
+					}
+					return false;
+				}
+			}
 			// A page cannot reach the machine's own network unless the owner named that site.
 			if (!isNavigation && isPrivateHost(host) && !decided.site) {
 				let current = ""; try { current = new URL(tab.url).hostname; } catch { /* Blank. */ }
 				if (!isPrivateHost(current)) return false;
 			}
 			// While the owner drives, a page the owner reaches by clicking is the owner's own choice; Never still holds.
+			// Cross-origin iframes may be isolated targets without Page events on this session.
+			if (!isNavigation && params.resourceType === "Document" && params.frameId && page.mainFrameId) this.blocks.frame(tab, url.href);
 			if (isNavigation && decided.rule === "ask" && !tab.control) return (await this.authorize(tab, url.href)).ok;
 			return true;
 		};
@@ -950,6 +956,8 @@ export class BrowserHost {
 		tab.controlConnection = undefined; tab.changingControl = false;
 		tab.last = undefined;
 		tab.lastSpan = { from, to: this.#now() };
+		tab.needsSnapshot = true;
+		if (reason === "owner") this.blocks.clear(tab);
 		tab.driver = tab.pendingAsks.size > 0 ? "waiting" : this.#restingDriver(tab);
 		this.step(tab, reason === "disconnected" ? "The tab was handed back (that device went away)" : "You handed the tab back", "done");
 		for (const wake of [...tab.held]) wake();
@@ -962,7 +970,12 @@ export class BrowserHost {
 	connectionLost(holder: string, connection?: object): void {
 		for (const tab of this.tabs.values()) {
 			if (tab.control?.holder !== holder || tab.controlLost || (connection !== undefined && tab.controlConnection !== connection)) continue;
-			tab.controlLost = setTimeout(() => { tab.controlLost = undefined; void this.handBack(tab.tabId, holder, "disconnected").catch(() => undefined); }, BrowserHost.RELEASE_AFTER_MS);
+			tab.controlLost = setTimeout(() => {
+				// Leave the lost marker set so the same device can reclaim a verification even after the grace period.
+				if (tab.block?.verification) return;
+				tab.controlLost = undefined;
+				void this.handBack(tab.tabId, holder, "disconnected").catch(() => undefined);
+			}, BrowserHost.RELEASE_AFTER_MS);
 		}
 	}
 
@@ -1243,6 +1256,7 @@ export class BrowserHost {
 		try { origin = exactOrigin(tab.url); } catch { return false; }
 		const allowed = () => {
 			const host = new URL(origin).hostname;
+			if (this.blocks.cooldown(host)) return false;
 			const { rule } = this.options.sites.ruleFor(host);
 			return rule === "always" || (rule === "ask" && tab.allowed.has(host));
 		};

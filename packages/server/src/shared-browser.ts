@@ -86,6 +86,17 @@ export class SharedBrowser {
 		this.host = new BrowserHost({
 			...(options.configDir ? { configDir: options.configDir } : {}), directory: this.directory, process: this.#process, sites: this.sites, log: options.log, ...(options.now ? { now: options.now } : {}),
 			disconnectAgent: tabId => { void this.runner.closeTab(tabId); },
+			notifyBlock: (tab, block, signal) => {
+				const binding = [...this.#bindings].find(candidate => candidate.projectId === tab.projectId);
+				if (!binding) return;
+				const turnId = `browser-block:${tab.tabId}:${randomUUID()}`;
+				const action = block.verification ? "Choose Take over to verify, then Hand back." : "Choose Take over only if the page offers a manual step.";
+				void binding.board.ask({
+					key: turnId, conversationId: tab.conversationId, turnId, taskId: tab.taskId ?? null, threadId: tab.threadId,
+					text: `${block.host}: ${block.step}. The agent stopped. Open Browser → Live. ${action} Never send secrets in chat.`,
+					options: ["Dismiss"], onQuestion: () => {},
+				}, signal).finally(() => binding.board.finish(tab.conversationId, turnId)).catch(() => undefined);
+			},
 			notifySignIn: (tab, attempt, signal) => {
 				const binding = [...this.#bindings].find(candidate => candidate.projectId === tab.projectId);
 				if (!binding) return;

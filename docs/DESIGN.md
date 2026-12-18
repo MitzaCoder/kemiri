@@ -880,8 +880,8 @@ under the system temp directory in `ksb-<uid>-<hash of the data dir>/`, because 
   remembers. If Chromium restarts or crashes, the host reconnects with a delay (1, 2, 5, 15, 30 seconds), starts it again with
   `--restore-last-session` **and** `--no-startup-window` to preserve session cookies without Chromium fetching old pages.
   The host recreates blank targets under the same numbers, enables Fetch, then navigates only to authorized web addresses.
-  Stopped tabs and tabs whose last main document returned 401, 403, 429 or 503 stay blank. The host tracks this from
-  `Network.responseReceived` and saves a refusal flag, not headers or bodies. Watchers get `browser.watch.ended` with reason `restarted` and watch
+  Stopped, refused, verification and rate-limited tabs stay blank. The document and challenge checks below feed
+  the same saved refusal flag. No response headers or bodies are saved. Watchers get `browser.watch.ended` with reason `restarted` and watch
   again by themselves. The CLI's session for a tab is ended after a restart (`generation` counter) and started again with the
   next call.
 - **Keeping a tab live.** A tab that is not in front draws nothing. Every agent tab keeps its own DevTools session with
@@ -923,9 +923,18 @@ query string of the address is not shown in the question.
 
 #### The agent's tools (`shared-browser-tools.ts`, `shared-browser-agent.ts`, `shared-browser-proxy.ts`)
 
-After a successful CLI `open`, the host checks the main document’s Navigation Timing `responseStatus` in an isolated
-world. HTTP 403 becomes a failed `browser_open` and a refusal step, not “Opened”. The reason is unknown. The agent
-should not retry or suggest Take over unless the page offers a manual step. If the status is unavailable the CLI result stands.
+The host listens for Chromium `Network.responseReceived` on its own session. The main frame's committed loader
+identifies the document across open, click, press and back. HTTP 401, 403, 451, 429 and 503 stop the action. The host
+also recognizes verification by `cf-mitigated`, `x-amzn-waf-action`, `x-datadome`, `x-dd-b`, Google’s `/sorry/` path
+and known verification iframe origins and paths. It does not interpret page text, 202 or 405 alone as a challenge.
+The host reduces headers immediately to a reason and optional deadline. Board alerts use the sign-in question path
+with the host and reason only, never raw headers or page text. They direct the owner to Browser → Live → Take over.
+Only a manual step warrants Take over. A verification pauses agent tools until explicit Hand back. The agent must not
+solve a check, retry a refusal or look for another route. A plain 403 does not lock the site.
+
+For 429 and 503 an explicit `Retry-After` (seconds or HTTP date) sets an in-memory deadline for that hostname across
+all agent tabs on the backend. The host checks both tool authorization and intercepted requests, including redirects.
+It reports the earliest retry time in Europe/Bucharest. Owner control is exempt from this pause, not from Never rules.
 
 Tools: `browser_open`, `browser_sign_in`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_select`, `browser_check`,
 `browser_press`, `browser_scroll`, `browser_text`, `browser_wait`, `browser_back` and `browser_screenshot` (saves a PNG
@@ -1017,7 +1026,10 @@ the client installs the handler on that response. Otherwise a lost first ack mak
 
 - A watch remains a watch. `browser.takeover { tabId, holder, label, steal? }` changes who drives. Many paired clients can
   watch, but only the holding socket can send input or answer prompts. Another client can confirm a takeover. A lost socket
-  has 30 seconds to reclaim its tab with the same client ID before automatic hand-back. `browser.handback` releases it now.
+  has 30 seconds to reclaim its tab with the same client ID before automatic hand-back. Verification stays held even
+  after that grace period. `browser.handback` releases it now. Tool calls run one at a time per tab across workers.
+  Hand-back invalidates queued actions. Only a successful fresh `browser_snapshot` enables new actions, and it
+  cannot revive stale calls that were queued behind it.
 - Taking over aborts running calls and disconnects the CLI proxy, including the daemon's event subscriptions. New tool calls
   wait without capturing anything for the agent, until release, stop, cancellation or a 30-minute timeout. A held call gets
   a note about the interruption. The CLI starts a new session, so old refs are not reusable. Visiting a site by hand does
