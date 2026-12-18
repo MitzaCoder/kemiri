@@ -1,8 +1,8 @@
 # Install Kemiri locally
 
-The fresh-install commands below follow the verified public pilot.9 release.
-Read the [pilot.9 release notes](releases/v0.1.0-pilot.9.md) before updating:
-the database conversion is one-way and Antigravity permissions are wider.
+The fresh-install commands below follow the verified public pilot.10 release.
+Read the [pilot.10 release notes](releases/v0.1.0-pilot.10.md) before updating:
+the database conversion from pilot.8 is one-way and Antigravity permissions are wider.
 Linux is the tested host; the macOS background service and Android real-network pairing
 have automated coverage only, not hands-on acceptance.
 Pilot.4 remains the upgrade bridge. Pilot.3 itself uses `aiki`;
@@ -45,12 +45,12 @@ bridge: pilot.3 and earlier must update through it before moving to a newer pilo
 
 ## Install
 
-Install the published `v0.1.0-pilot.9` prerelease:
+Install the published `v0.1.0-pilot.10` prerelease:
 
 ```sh
-curl -fL https://github.com/MitzaCoder/kemiri/releases/download/v0.1.0-pilot.9/install.sh -o install.sh
+curl -fL https://github.com/MitzaCoder/kemiri/releases/download/v0.1.0-pilot.10/install.sh -o install.sh
 # Read install.sh before running it.
-sh install.sh --version v0.1.0-pilot.9
+sh install.sh --version v0.1.0-pilot.10
 ```
 
 Alternatively, download and review the domain bootstrap before running it:
@@ -58,12 +58,12 @@ Alternatively, download and review the domain bootstrap before running it:
 ```sh
 curl -fL https://kemiri.dev/install.sh -o install.sh
 # Read install.sh before running it.
-sh install.sh --version v0.1.0-pilot.9
+sh install.sh --version v0.1.0-pilot.10
 ```
 
 The [small bootstrap](../site/install.sh) downloads the exact version's `install.sh` and `install.sh.sha256`
 from GitHub Releases, validates the checksum, then runs that installer with the same arguments. No version
-means the pinned `v0.1.0-pilot.9`, not latest. An explicit `--version TAG` selects both the installer and release;
+means the pinned `v0.1.0-pilot.10`, not latest. An explicit `--version TAG` selects both the installer and release;
 `--version latest` is deliberately rejected. All other arguments (including `--no-service`) pass through.
 It requires HTTPS for both downloads and redirects, never executes an unverified installer, and cleans its
 temporary downloads on exit. The verified release installer still checks its own archives and runtimes.
@@ -98,7 +98,7 @@ The default tries to install and start a **user** service. Without a user system
 launchd GUI session (macOS), continue in the foreground instead:
 
 ```sh
-sh install.sh --version v0.1.0-pilot.9 --no-service
+sh install.sh --version v0.1.0-pilot.10 --no-service
 export PATH="$HOME/.local/bin:$PATH"   # if the installer says it is missing
 kemiri start                             # keep this terminal open
 # In another terminal:
@@ -114,7 +114,7 @@ choose a project folder, then choose its coordinator model. Providers still conn
 Claude Code and Codex CLIs are not required. Subscription access is subject to provider policy/account eligibility;
 paid API keys are the straightforward alternative. A saved credential is not proof of successful inference.
 
-### Optional features in pilot.9
+### Optional features in pilot.10
 
 - **Antigravity workers have wider access than in pilot.8.** Like other workers,
   they run commands with the backend account’s filesystem and network access.
@@ -208,10 +208,15 @@ Linux logs use the user journal.
 
 ## Updating, rollback, backup and removal
 
-**From pilot.8 to pilot.9:** let work finish and back up each
+**From pilot.9:** follow the [pilot.10 update steps](releases/v0.1.0-pilot.10.md#update).
+On macOS 27, keep the backup and watch the first start. Pilot.10 retries failed
+stores and clears the error marker on a healthy open. A store already converted
+by pilot.9 does not need another conversion.
+
+**From pilot.8 to pilot.10:** let work finish and back up each
 stopped backend before updating. Allow twice the size of each project database
 plus 128 MiB free before its conversion, after accounting for earlier copies.
-[Follow the pilot.9 update steps](releases/v0.1.0-pilot.9.md). Reverting code
+[Follow the pilot.10 update steps](releases/v0.1.0-pilot.10.md). Reverting code
 alone cannot undo this conversion. Keep the upgrade backups. After a one-click
 update, restart the service or foreground launcher once to get the new supervisor.
 Reload all browser tabs and install the matching signed APK before editing drafts.
@@ -236,7 +241,7 @@ resume a turn saved in the newer format.
 `kemiri start` keeps a small supervisor alive, whether started in a terminal, systemd --user or launchd. It stops
 its child before switching code, restarts and checks the owner-only health socket for up to 30 seconds. Failure
 restores the retained code and restarts it automatically. Clients reconnect and show “Updated to v…” or
-“Update failed, rolled back: …”. The pilot.9 supervisor keeps the prior manual rollback target on failure, if any, rather
+“Update failed, rolled back: …”. The pilot.10 supervisor keeps the prior manual rollback target on failure, if any, rather
 than offering the failed release. A rollback whose old code is also unhealthy reports that separately.
 Outside updates, the supervisor restarts a live server only after seven consecutive missed checks over at
 least a minute. A dead server restarts without waiting for those checks. Supervisor changes take effect after
@@ -263,14 +268,14 @@ Settings → About shows available versions and release notes. Installed release
 about once a day, without credentials; turn this off there for the whole backend. Dismissal hides the bottom-left update notice
 for that version, not the About row. Source/deploy checkouts do not check unless explicitly enabled in About.
 **Pilot.3 and earlier users:** stop it and run `aiki update --version v0.1.0-pilot.4`.
-For a supported binary install, then run `kemiri update --version v0.1.0-pilot.9`;
-for source/Bun installs use the downloaded pilot.9 installer as described below.
+For a supported binary install, then run `kemiri update --version v0.1.0-pilot.10`;
+for source/Bun installs use the downloaded pilot.10 installer as described below.
 Finally run `kemiri start`. For a user service, use `aiki service remove` before updating
 and `kemiri service install` afterwards. Keep existing folders and data.
 **Pilot.1 specifically:** the published exact-version update directly to pilot.4 works;
 no pilot.2/3 hop is needed. Its old updater installs pilot.4 through private Bun, not
-as a binary. Continue with the reviewed, checksum-verified pilot.9 installer:
-`sh install.sh --version v0.1.0-pilot.9 --dir "$ROOT" --runtime bun --no-service`,
+as a binary. Continue with the reviewed, checksum-verified pilot.10 installer:
+`sh install.sh --version v0.1.0-pilot.10 --dir "$ROOT" --runtime bun --no-service`,
 where `ROOT` is the same recorded absolute installation root. Then use `kemiri start`
 or `kemiri service install`. The bridge path was rehearsed with published assets
 on Linux x64; the pilot.6 source update and rollback were rehearsed with the release
@@ -279,9 +284,9 @@ If an old source launcher prints help for `--version`, use `aiki version` instea
 `.aiki-install.json` and `current/.ready` also record the selected version.
 **Pilot.3 and older releases lack the self-update API/supervisor.** This stopped manual
 upgrade acquires it before you can use the button.
-Later binary updates use plain `kemiri update`. For pilot.4 source/Bun fallback upgrades to pilot.9, download and review that release’s installer and run it with the same `--dir`: pilot.4’s embedded installer only accepts the old archive layout. Source activation can retain a harmless pilot.4-written `aiki` launcher pointing at the new release; use `kemiri` from now on. Self-update changes the backend, never Android's APK.
-Install the Android APK over the old app; the published pilot.9 APK uses the same owner signing key,
-versionName `0.1.0-pilot.9`, code 1000009.
+Later binary updates use plain `kemiri update`. For pilot.4 source/Bun fallback upgrades to pilot.10, download and review that release’s installer and run it with the same `--dir`: pilot.4’s embedded installer only accepts the old archive layout. Source activation can retain a harmless pilot.4-written `aiki` launcher pointing at the new release; use `kemiri` from now on. Self-update changes the backend, never Android's APK.
+Install the Android APK over the old app; the published pilot.10 APK uses the same owner signing key,
+versionName `0.1.0-pilot.10`, code 1000010.
 An older installer without channel support needs that first exact-version update to acquire this behavior.
 For an installation whose updater predates binary support, download/review the new installer and rerun it with
 an explicit reviewed `--version TAG` and the same `--dir` to switch directly. An old updater may first install the

@@ -1,9 +1,19 @@
 # Release procedure
 
-The bridge is **v0.1.0-pilot.4**. The verified public prerelease is **v0.1.0-pilot.9**.
+The bridge is **v0.1.0-pilot.4**. The verified public prerelease is **v0.1.0-pilot.10**.
 Pilot.5 introduced canonical-only releases. Owner approval is required for publication.
 Never move main, retarget a published tag, or deploy as a release step.
 Past release notes under `releases/` remain historical records.
+
+## Notes for pilot.10
+
+Read the [pilot.10 notes](releases/v0.1.0-pilot.10.md) before upgrading. They fix
+macOS 27 (system SQLite 3.54), where pilot.9 failed to open or back up session
+stores, and add the Skills and Info tabs and an optional watch-only shared browser.
+Pilot.9 warnings still apply when updating from pilot.8. Going back to pilot.9
+or earlier loses the four-mode skill choices (Never reads as Automatic).
+The macOS fix, the macOS background service and real-network Android pairing have
+automated coverage only; the notes must keep saying so.
 
 ## Notes for pilot.9
 
@@ -67,8 +77,8 @@ service/state names stay in place. Never rename them as part of this release.
 
 Bump the four workspace package versions and bun.lock, SERVER_VERSION in
 packages/protocol/src/common.ts, the Android default release tag and its increasing
-version-code regression, and scripts/release-workflow.test.ts. Pilot.9 is
-`0.1.0-pilot.9` / Android code `1000009`. The release builders embed the approved
+version-code regression, and scripts/release-workflow.test.ts. Pilot.10 is
+`0.1.0-pilot.10` / Android code `1000010`. The release builders embed the approved
 tag and commit; do not manufacture RELEASE.json or signed metadata in source.
 Prepare each future site-pin commit separately, using the checklist in [SITE.md](SITE.md).
 Keep that commit off main until the public assets verify.

@@ -52,29 +52,29 @@ The uploaded artifact is exactly `site/`, not the checkout or its local configur
 
 ## Published install pin
 
-The bootstrap and download links are pinned to the verified public pilot.9 release.
+The bootstrap and download links are pinned to the verified public pilot.10 release.
 Download `https://kemiri.dev/install.sh` and read it before running it with `sh`.
-Pilot.9 has its own notes and site page dated 17 December 2026. Pages publishes only
+Pilot.10 has its own notes and site page dated 18 December 2026. Pages publishes only
 from main; never publish a new release page until the release is public and approved.
 
 For each future release, prepare a separate, reviewed site-pin commit (not part of
 the release tag) only after its complete public asset set and checksums verify.
-The pilot.8 to pilot.9 pin change followed this checklist:
+The pilot.9 to pilot.10 pin change followed this checklist:
 
-1. In `site/install.sh`, change `version=v0.1.0-pilot.8` to `version=v0.1.0-pilot.9`.
-2. In `site/index.html`, change all exact pilot.8 tags to pilot.9: the visible pin,
+1. In `site/install.sh`, change `version=v0.1.0-pilot.9` to `version=v0.1.0-pilot.10`.
+2. In `site/index.html`, change all exact pilot.9 tags to pilot.10: the visible pin,
    release-notes link, displayed install command, its copy-button payload, and
    both tag/name occurrences in the signed APK download URL.
 3. In `README.md` and `docs/INSTALL.md`, update the pinned commands, download URLs,
-   legacy bridge examples and APK version/code to pilot.9. Remove transitional
+   legacy bridge examples and APK version/code to pilot.10. Remove transitional
    wording about an unpublished candidate; retain historical pilot.7 → pilot.8
    upgrade and pilot.6 rollback details. Keep the pilot.4 bridge itself unchanged.
 4. In `docs/AGENT-INSTALL.md`, change the single `KEMIRI_VERSION` assignment to
-   `v0.1.0-pilot.9`. Update published-pin wording in the root, web and Android
+   `v0.1.0-pilot.10`. Update published-pin wording in the root, web and Android
    READMEs, the installation and operations guides, this document and RELEASE.md.
    Preserve historical release notes and pages; the pilot.7 app-link setup remains relevant.
-5. In `scripts/site.test.ts`, update the three hard-coded pilot.8 expectations in
-   the bootstrap default dry-run test to pilot.9 (message, forwarded tag and request paths).
+5. In `scripts/site.test.ts`, update the three hard-coded pilot.9 expectations in
+   the bootstrap default dry-run test to pilot.10 (message, forwarded tag and request paths).
 6. Run `bun scripts/check-site.ts` and `bun test scripts/site.test.ts`, then the
    required release/public hygiene and deployment checks before moving main.
    Check the live homepage, release notes, privacy and bootstrap over HTTPS after
@@ -104,7 +104,7 @@ Pages cannot provide HTTP redirects, so the domain serves a small, reviewable PO
 shell **bootstrap**, not a second copy of the full installer that might silently
 drift from the release. Download/review it before running; do not use `curl | sh`.
 
-- The default is pinned to `v0.1.0-pilot.9`, never GitHub's `latest` (which excludes
+- The default is pinned to `v0.1.0-pilot.10`, never GitHub's `latest` (which excludes
   prereleases). `--version TAG` selects that exact release's installer and is passed
   unchanged to it. `--version latest`, path fragments and URLs are rejected.
 - It downloads `install.sh` and `install.sh.sha256` only from that version under
