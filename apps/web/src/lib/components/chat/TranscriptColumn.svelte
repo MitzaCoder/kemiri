@@ -397,6 +397,7 @@
 								target={waitingTarget}
 								onedit={onwaiting && (() => onwaiting(item.key, 'edit'))}
 								oncancel={onwaiting && (() => onwaiting(item.key, 'cancel'))}
+								resentAt={item.resentAt}
 								resendLabel={resendLabels?.get(item.key)}
 								onretry={onwaiting && (() => onwaiting(item.key, 'retry'))}
 							/>

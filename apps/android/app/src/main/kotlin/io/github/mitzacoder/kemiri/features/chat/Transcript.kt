@@ -41,7 +41,7 @@ internal fun contentImages(content: JsonElement?): List<TranscriptImage> =
         }
     }
 
-data class ChatPart(val key: String, val kind: String, val text: String = "", val name: String = "", val status: String = "", val arguments: JsonElement? = null, val details: JsonElement? = null, val nested: List<JsonObject> = emptyList(), val viaScript: String? = null, val sourceConversationId: Long? = null, val sourceEntryId: Long? = null, val diagnostics: List<JsonObject> = emptyList(), val timestamp: Long? = null, val durationMs: Long? = null, val detail: String? = null, val peerMessageId: String? = null, val errorCount: Int = 0, val retryAt: Long? = null, val tries: Int? = null, val codeAnchors: List<CodeContextAnchor> = emptyList(), val images: List<TranscriptImage> = emptyList(), val harnessInput: String? = null, val harnessSource: String = "")
+data class ChatPart(val key: String, val kind: String, val text: String = "", val name: String = "", val status: String = "", val arguments: JsonElement? = null, val details: JsonElement? = null, val nested: List<JsonObject> = emptyList(), val viaScript: String? = null, val sourceConversationId: Long? = null, val sourceEntryId: Long? = null, val diagnostics: List<JsonObject> = emptyList(), val timestamp: Long? = null, val durationMs: Long? = null, val detail: String? = null, val peerMessageId: String? = null, val errorCount: Int = 0, val retryAt: Long? = null, val tries: Int? = null, val codeAnchors: List<CodeContextAnchor> = emptyList(), val images: List<TranscriptImage> = emptyList(), val harnessInput: String? = null, val harnessSource: String = "", val resentAt: Long? = null)
 /**
  * What a turn (everything the coordinator did between two user messages) took, for the footer under its last row: its
  * start and end, the model, the tokens and cost summed over its requests, the requests that re-billed much of the
@@ -104,6 +104,7 @@ fun transcript(entries: List<EntryRecord>, liveValue: JsonElement?, keepWarm: Li
     peerMessages: Map<String, ThreadsMessagesResponseMessagesItem> = emptyMap(), showCoordinatorNotes: Boolean = false): List<ChatRow> {
     val warmByAnchor = cacheWarmByAnchor(keepWarm, entries.map { it.id }.toSet())
     val live = liveValue.obj()
+    val resends = ResendHistory(entries)
     val failure = live?.get("runFailure").obj()
     val firstFailedEntry = (failure?.get("first") as? JsonPrimitive)?.longOrNull ?: entries.lastOrNull { it.kind == "pi.user" }?.id ?: 0L
     val results = mutableMapOf<String,Pair<JsonObject,JsonElement?>>()
@@ -196,7 +197,7 @@ fun transcript(entries: List<EntryRecord>, liveValue: JsonElement?, keepWarm: Li
         val messages = e.model.orEmpty().mapNotNull { it.obj() }
         // Compactions, resets and instruction changes move the cache tracker; assistant messages are fed below.
         if(e.kind != "pi.assistant") cache.observeEntry(e.kind,e.model)
-        if(e.kind in setOf("pi.user","pi.reset","pi.compaction")) flush()
+        if(e.kind in setOf("pi.user","kemiri.owner-resend","pi.reset","pi.compaction")) flush()
         when(e.kind) {
             "kemiri.coordinator-note" -> if (showCoordinatorNotes) {
                 val data = e.data.obj()
@@ -231,13 +232,14 @@ fun transcript(entries: List<EntryRecord>, liveValue: JsonElement?, keepWarm: Li
                 val ids = transcriptMessageIds(e.data)
                 val joined = ids.isNotEmpty() && ids.all(peerMessages::containsKey)
                 if (joined && i == 0) ids.forEach { parts += ChatPart("entry-${e.id}-peer-$it", "peerMessage", sourceEntryId = e.id, peerMessageId = it) }
+                if (e.id in resends.original) return@forEachIndexed
                 val text = if (joined) contentText(e.data.obj()?.get("peerDisplayContent")) else contentText(m["content"])
                 val images = contentImages(m["content"])
                 val label = e.data.obj()?.s("harnessInput")?.ifEmpty { null }
                 val source = e.data.obj()?.s("sourceId").orEmpty()
                 val injected = images.isEmpty() && injectedInput(text, label, source) != null
-                if(text.isNotEmpty()) parts += ChatPart("entry-${e.id}-$i",if(injected) "notice" else "user",text,harnessInput = label,harnessSource = source,sourceEntryId = e.id,codeAnchors = codeChipsFromEntry(e.data),timestamp = (m["timestamp"] as? JsonPrimitive)?.longOrNull)
-                images.forEachIndexed { n, img -> parts += ChatPart("entry-${e.id}-$i-image-$n","image",img.data.orEmpty(),img.mimeType,images = listOf(img),sourceEntryId = e.id.takeIf { text.isEmpty() && n == 0 },timestamp = (m["timestamp"] as? JsonPrimitive)?.longOrNull) }
+                if(text.isNotEmpty()) parts += ChatPart("entry-${e.id}-$i",if(injected) "notice" else "user",text,harnessInput = label,harnessSource = source,sourceEntryId = e.id,resentAt = resends.resentAt(e.id),codeAnchors = codeChipsFromEntry(e.data),timestamp = (m["timestamp"] as? JsonPrimitive)?.longOrNull)
+                images.forEachIndexed { n, img -> parts += ChatPart("entry-${e.id}-$i-image-$n","image",img.data.orEmpty(),img.mimeType,images = listOf(img),resentAt = if (text.isEmpty() && n == 0) resends.resentAt(e.id) else null,sourceEntryId = e.id.takeIf { text.isEmpty() && n == 0 },timestamp = (m["timestamp"] as? JsonPrimitive)?.longOrNull) }
             }
             "pi.compaction" -> parts += ChatPart("entry-${e.id}","compaction",messages.map { contentText(it["content"]) }.filter(String::isNotBlank).joinToString("\n"),sourceConversationId = e.conversationId,sourceEntryId = e.id,
                 timestamp = messages.firstNotNullOfOrNull { (it["timestamp"] as? JsonPrimitive)?.longOrNull })

@@ -103,7 +103,7 @@ import { JjError, ensureJjWorkspace, jjRoot } from "./jj.ts";
 import { type Notifier, replyNotification, threadFailedNotification, threadFinishedNotification } from "./notifications.ts";
 import type { Project } from "./projects.ts";
 import { formatRunStamp } from "./schedules.ts";
-import { harnessEntry, OWNER_CHAT_ENTRY } from "./wire.ts";
+import { harnessEntry, OWNER_CHAT_ENTRY, OWNER_RESEND_ENTRY } from "./wire.ts";
 import {
 	DELEGATED_MODEL_OVERRIDE_DESCRIPTION,
 	ownerModelQuoteSchema,
@@ -1656,6 +1656,66 @@ export class ThreadService {
 		}, BACKGROUND_CONTEXT);
 		if (delivered) this.#options.harness.resume();
 		return delivered;
+	}
+
+	/** Resume the failed turn in place. A new admission ID records each attempt, not another owner input. */
+	async resendOwner(conversation: Conversation, requestId: string, attemptId: number) {
+		const id = await this.#options.harness.commit(async tx => {
+			const prior = await tx.submissionByRequest(conversation.id, requestId);
+			if (prior) return prior.id;
+			const attempt = await tx.entry(attemptId as EntryRecord["id"]);
+			const previous = attempt?.kind === OWNER_RESEND_ENTRY
+				? attempt.data as { source: EntryRecord["id"]; inputId?: EntryRecord["id"] } : undefined;
+			const source = previous ? await tx.entry(previous.source) : attempt;
+			if (!source || source.kind !== OWNER_CHAT_ENTRY || source.conversationId !== conversation.id || attempt?.conversationId !== conversation.id) {
+				throw new ServerError("bad_request", "That message is not in this chat.");
+			}
+			const place = this.coordinators.placeOf(conversation.id);
+			if (place?.kind === "coordinator" && place.threadId !== MAIN_THREAD_ID &&
+				(await tx.doc(ThreadsDoc, this.#mainId)).threads[place.threadId]?.held) {
+				throw new ServerError("bad_request", "Resume this coordinator before resending.");
+			}
+			const live = await tx.doc(LiveDoc, conversation.id);
+			if (live.run) throw new ServerError("bad_request", "Wait for the current reply before resending.");
+			// Check the selected attempt, not just the current run. An old failure may have newer messages after it.
+			let failed = false;
+			let newerInput = false;
+			let cursor;
+			do {
+				const page = await tx.scanEntries({ conversationId: conversation.id, minEntryId: attempt.id, order: "ascending" }, 100, cursor);
+				for (const entry of page.items) {
+					if (entry.id === attempt.id) continue;
+					if (entry.kind === OWNER_RESEND_ENTRY || entry.kind === "pi.reset" || entry.model?.some(m => m.role === "user")) {
+						newerInput = true;
+						break;
+					}
+					for (const m of entry.model ?? []) if (m.role === "assistant") failed = m.stopReason === "error";
+				}
+				cursor = page.next;
+			} while (cursor && !newerInput);
+			if (!failed && (newerInput || live.runFailure?.reason !== "model_error")) {
+				throw new ServerError("bad_request", "That reply no longer needs a retry.");
+			}
+			const at = this.now();
+			// Continue answers the tail. For an older failure move its input to the tail in model context only.
+			const head = await tx.latestHeadMarker(conversation.id);
+			// A moved attempt owns the input itself. A pure continuation remembers which entry owns it.
+			const inputId = previous?.inputId ?? attempt.id;
+			const active = !head || inputId >= head.head;
+			const move = newerInput || !active;
+			const submissionId = await conversation.admit(tx, { type: "continue", requestId });
+			await tx.appendEntry(conversation.id, {
+				kind: OWNER_RESEND_ENTRY,
+				data: { requestId, source: source.id, at, ...(move ? {} : { inputId }) },
+				...(move ? {
+					model: source.model?.filter(m => m.role === "user").map(m => ({ ...m, timestamp: at })),
+					...(active ? { edits: [{ target: inputId, action: "omit" as const }] } : {}),
+				} : {}),
+			});
+			return submissionId;
+		}, BACKGROUND_CONTEXT);
+		this.#options.harness.resume();
+		return id;
 	}
 
 	async submitOwner(conversation: Conversation, draft: InputSubmissionDraft) {

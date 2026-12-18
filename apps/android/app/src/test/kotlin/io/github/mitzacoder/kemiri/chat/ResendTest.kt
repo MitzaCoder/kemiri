@@ -35,6 +35,17 @@ class ResendTest {
         assertTrue(failedReplies(listOf(original, answer("aborted")), null).isEmpty())
     }
 
+    @Test fun repeatedFailureUsesLatestAttemptOnOriginalBubble() {
+        val question = original.copy(model = listOf(buildJsonObject { put("role", "user"); put("content", "look"); put("timestamp", 1) }))
+        val legacy = question.copy(id = 6, requestId = "resend-entry-4")
+        val retry = EntryRecord(8, 1, "kemiri.owner-resend", requestId = "resend-entry-6", data = buildJsonObject { put("at", 42) })
+        val entries = listOf(question, answer("error"), legacy, answer("error").copy(id = 7), retry, answer("error").copy(id = 9))
+        val part = transcript(entries, null).flatMap { it.parts }.single { it.kind == "user" }
+        assertEquals(42L, part.resentAt)
+        assertEquals("resend-entry-8", failedReplies(entries, null).getValue(4).id)
+        assertTrue(failedReplies(entries + answer("stop").copy(id = 10), null).isEmpty())
+    }
+
     @Test fun queueTracksWithdrawalNotPlacementOrReconnect() {
         val tracker = ChatResends()
         tracker.observe(state(listOf(queued)))

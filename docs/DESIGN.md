@@ -2970,8 +2970,15 @@ the same code through `threadId`):
 - **Resend** on web and Android submits without touching the composer (`keepDraft`). An ambiguous admission keeps its
   original request ID (Android keeps it with the draft). For a withdrawn input use `resend-queue-<submissionId>`; for
   a terminal model error use `resend-entry-<entryId>`. Both clients derive the same conversation-scoped key and disable
-  the action in flight. The original failed question reads **Resent** when admitted; a withdrawn bubble disappears.
-  The replacement is an ordinary new message. A successful answer supersedes intermediate errors; automatic retries,
+  the action in flight. Only a withdrawn input becomes an ordinary new message on resend. For a failed reply, the server
+  checks the selected owner entry or attempt in its original conversation, then admits a pi `continue` with a durable
+  `kemiri.owner-resend` marker in the same commit. The marker links the request ID, original entry and resend time.
+  The failed turn continues in place without another model input or task feedback. If a newer input intervened, the
+  marker moves the question to the model tail with an `omit` context edit for the previous copy. Outside the active
+  context it restores the question without an edit. A busy run must finish and a paused coordinator must resume first.
+  Web and Android follow the request IDs (including older `pi.user` resends) and put **Resent** and the latest time
+  beside the original time. The error stays in the transcript. A further failure retries the latest attempt from that
+  same bubble. Equal text with independent IDs stays separate. A successful answer supersedes intermediate errors; automatic retries,
   stopped runs and tool errors do not enable Resend. Android also tracks withdrawals between consecutive live views.
 - The backend projects `resend` on owner chat entries and queued inputs, not harness notes. It carries the original text,
   task, code anchors, file IDs and ordered pasted image IDs, not generated prompts or extracted file text. Submit resolves

@@ -438,6 +438,7 @@ export type TranscriptItem =
 			/** Images the bubble cannot show (a waiting message from another device is only known by how many). */
 			imageCount?: number;
 			timestamp?: number;
+			resentAt?: number;
 			waiting?: WaitingInfo;
 	  }
 	| {
@@ -578,21 +579,46 @@ export function liveState(view: ConversationView | undefined): LiveState | undef
 
 export type Resend = { id: string; input: ResendInput };
 
+// Follow admission IDs, not text. Older transcripts have a whole pi.user for each attempt.
+function resendHistory(entries: readonly EntryRecord[]) {
+	const questions = new Map<number, EntryRecord>();
+	const original = new Map<number, EntryRecord>();
+	const latest = new Map<number, EntryRecord>();
+	for (const entry of entries) {
+		if (entry.kind !== "kemiri.owner-resend" && !(entry.kind === "pi.user" && entry.resend)) continue;
+		const target = /^resend-entry-(\d+)$/.exec(entry.requestId ?? "");
+		const source = questions.get(Number(target?.[1])) ?? questions.get(Number((entry.data as {source?: number})?.source));
+		questions.set(entry.id, source ?? entry);
+		if (source) {
+			original.set(entry.id, source);
+			latest.set(source.id, entry);
+		}
+	}
+	function resentAt(id: number) {
+		const attempt = latest.get(id);
+		return attempt && ((attempt.data as {at?: number})?.at ?? messagesOf(attempt)[0]?.timestamp);
+	}
+	return { original, latest, resentAt };
+}
+
 /** A successful assistant reply supersedes intermediate errors, including automatic retries. */
 export function failedReplies(entries: readonly EntryRecord[], live?: LiveState, inputKeys?: ReadonlyMap<number, string>): Map<string, Resend> {
+	const { original, latest } = resendHistory(entries);
 	const failed = new Map<string, Resend>();
-	let question: EntryRecord | undefined;
+	let attempt: EntryRecord | undefined;
 	let modelError = false;
 	function finish() {
-		if (!modelError || !question?.resend) return;
+		if (!modelError || !attempt) return;
+		const question = original.get(attempt.id) ?? attempt;
+		if (!question.resend || (latest.get(question.id) ?? question) !== attempt) return;
 		const key = question.submissionId === undefined || (question.data as {answerId?: string} | undefined)?.answerId
 			? `entry-${question.id}` : inputKeys?.get(question.submissionId) ?? `input-${question.submissionId}`;
-		failed.set(key, { id: `resend-entry-${question.id}`, input: question.resend });
+		failed.set(key, { id: `resend-entry-${attempt.id}`, input: question.resend });
 	}
 	for (const entry of entries) {
-		if (entry.kind === "pi.user" || entry.kind === "pi.reset") {
+		if (entry.kind === "pi.user" || entry.kind === "kemiri.owner-resend" || entry.kind === "pi.reset") {
 			finish();
-			question = entry;
+			attempt = entry;
 			modelError = false;
 		} else if (entry.kind === "pi.assistant") {
 			const reply = messagesOf(entry).findLast(message => message.role === "assistant");
@@ -719,6 +745,7 @@ export function buildTranscript(
 	options: BuildOptions = {},
 ): TranscriptItem[] {
 	const items: TranscriptItem[] = [];
+	const { original, resentAt } = resendHistory(entries);
 	const failure = live?.runFailure;
 	const firstFailedEntry = failure?.first ?? entries.findLast(entry => entry.kind === "pi.user")?.id ?? 0;
 	const warmByAnchor = cacheWarmByAnchor(options.keepWarm ?? [], new Set(entries.map(entry => entry.id)));
@@ -802,6 +829,9 @@ export function buildTranscript(
 				items.push({ kind: "coordinatorNote", key: `entry-${entry.id}`, label: coordinatorNoteLabels[channel], summary: plain });
 				break;
 			}
+			case "kemiri.owner-resend":
+				flush();
+				break;
 			case "pi.user": {
 				flush();
 				const peer = options.threadMessages?.get(threadMessageId(entry.data) ?? "");
@@ -816,6 +846,7 @@ export function buildTranscript(
 				if (hasHeldPeers) for (const message of heldPeers!) {
 					items.push({ kind: "threadMessage", key: message!.id, message: message! });
 				}
+				if (original.has(entry.id)) break;
 				const messages = messagesOf(entry).filter((message) => message.role === "user");
 				if (hasHeldPeers && messages[0]) messages[0] = { ...messages[0], content: held?.peerDisplayContent };
 				const text = messages.map((message) => textOf(message.content)).filter((value) => value.length > 0).join("\n");
@@ -823,7 +854,7 @@ export function buildTranscript(
 				const timestamp = messages.find((message) => typeof message.timestamp === "number")?.timestamp;
 				// Keep the routing instruction in model context, not in the owner's question bubble.
 				if (held?.answerId && typeof held.ownerQuestion === "string") {
-					items.push({ kind: "user", key: `entry-${entry.id}`, text: held.ownerQuestion, images,
+					items.push({ kind: "user", key: `entry-${entry.id}`, text: held.ownerQuestion, images, resentAt: resentAt(entry.id),
 						...(timestamp === undefined ? {} : { timestamp }) });
 					break;
 				}
@@ -892,6 +923,7 @@ export function buildTranscript(
 				} else if (text.length > 0 || images.length > 0) {
 					items.push({
 						kind: "user",
+						resentAt: resentAt(entry.id),
 						...(entry.submissionId === undefined ? {} : { entryId: entry.id }),
 						...(label && label !== "owner" ? { nonOwner: true } : {}),
                         ...((entry.data as { codeAnchors?: CodeContextAnchor[] } | undefined)?.codeAnchors ? { codeAnchors: (entry.data as { codeAnchors: CodeContextAnchor[] }).codeAnchors } : {}),

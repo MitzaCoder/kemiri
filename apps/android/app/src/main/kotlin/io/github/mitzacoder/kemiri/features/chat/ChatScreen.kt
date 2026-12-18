@@ -541,12 +541,11 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                     val lost = resends.withdrawn[row.key]
                     val retry = lost?.resend?.let { Resend(row.key, it) }
                         ?: part?.sourceEntryId?.takeIf { part.kind == "user" || part.kind == "image" }?.let(failedReplies::get)
-                    if (retry != null && context.route.workerId == null) {
+                    if (retry != null && retry.id !in resends.accepted && context.route.workerId == null) {
                         val sending = retry.id in resends.sending
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                             if (lost != null) Text("Not sent · removed from queue", Modifier.weight(1f, fill = false), color = Jarvis.colors.warning, style = MaterialTheme.typography.labelSmall)
-                            if (retry.id in resends.accepted) Text("Resent", color = Jarvis.colors.fgSubtle, style = MaterialTheme.typography.labelMedium)
-                            else TextButton(enabled = ready && chatAllowed && !sending, onClick = {
+                            TextButton(enabled = ready && chatAllowed && !sending, onClick = {
                                 if (retry.id !in resends.sending && retry.id !in resends.accepted) {
                                     resends.sending[retry.id] = true
                                     error = null

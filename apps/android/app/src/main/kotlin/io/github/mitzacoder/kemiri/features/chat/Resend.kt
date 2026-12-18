@@ -16,19 +16,45 @@ internal data class Resend(val id: String, val input: ResendInput) {
     )
 }
 
+// Follow admission IDs, never message text. Older transcripts contain a whole pi.user for each attempt.
+internal class ResendHistory(entries: List<EntryRecord>) {
+    val original = mutableMapOf<Long, EntryRecord>()
+    val latest = mutableMapOf<Long, EntryRecord>()
+    init {
+        val questions = mutableMapOf<Long, EntryRecord>()
+        for (entry in entries) {
+            if (entry.kind != "kemiri.owner-resend" && (entry.kind != "pi.user" || entry.resend == null)) continue
+            val target = entry.requestId?.takeIf { it.startsWith("resend-entry-") }?.removePrefix("resend-entry-")?.toLongOrNull()
+            val source = questions[target] ?: questions[(entry.data.obj()?.get("source") as? JsonPrimitive)?.longOrNull]
+            questions[entry.id] = source ?: entry
+            if (source != null) {
+                original[entry.id] = source
+                latest[source.id] = entry
+            }
+        }
+    }
+    fun resentAt(id: Long): Long? = latest[id]?.let { attempt ->
+        ((attempt.data.obj()?.get("at") ?: attempt.model?.firstOrNull().obj()?.get("timestamp")) as? JsonPrimitive)?.longOrNull
+    }
+}
+
 /** A successful assistant reply supersedes intermediate errors, including automatic retries. */
 internal fun failedReplies(entries: List<EntryRecord>, live: JsonObject?): Map<Long, Resend> {
     val failed = mutableMapOf<Long, Resend>()
+    val history = ResendHistory(entries)
     var question: EntryRecord? = null
     var modelError = false
     fun finish() {
         val entry = question ?: return
-        if (modelError && entry.resend != null) failed[entry.id] = Resend("resend-entry-${entry.id}", entry.resend)
+        val source = history.original[entry.id] ?: entry
+        val latest = history.latest[source.id]
+        if (latest != null && latest.id != entry.id) return
+        if (modelError && source.resend != null) failed[source.id] = Resend("resend-entry-${entry.id}", source.resend)
     }
     for (entry in entries) when (entry.kind) {
-        "pi.user", "pi.reset" -> {
+        "pi.user", "kemiri.owner-resend", "pi.reset" -> {
             finish()
-            question = entry.takeIf { it.resend != null }
+            question = entry
             modelError = false
         }
         "pi.assistant" -> entry.model?.lastAssistant()?.let { modelError = it.s("stopReason") == "error" }

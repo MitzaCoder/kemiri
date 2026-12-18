@@ -24,7 +24,15 @@ function withoutFeedbackQuestionChecks(content: unknown): unknown {
 		typeof block.text !== "string" || !block.text.startsWith(FEEDBACK_QUESTION_CHECK_PREFIX)) : content;
 }
 
+export const OWNER_RESEND_ENTRY = "kemiri.owner-resend";
+
 export function wireEntry(entry: DurableEntryRecord): EntryRecord {
+	if (entry.kind === OWNER_RESEND_ENTRY) {
+		// The moved model input and its context edit are not a second display message.
+		const data = entry.data as { requestId: string; source: number; at: number };
+		return { id: entry.id, conversationId: entry.conversationId, kind: entry.kind, requestId: data.requestId,
+			data: { source: data.source, at: data.at } };
+	}
 	const step = acpToolStep(entry);
 	// Reuse the transcript's evidence anchor, without making a model-facing or executable tool result.
 	if (step) return { id: entry.id, conversationId: entry.conversationId, kind: "pi.tool-result", model: [{

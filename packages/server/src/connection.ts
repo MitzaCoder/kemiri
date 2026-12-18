@@ -1916,7 +1916,8 @@ export class ClientConnection {
 							ownerContent = typeof ownerContent === "string" ? reference.text : [{ type: "text", text: reference.text }, ...ownerContent.slice(1)];
 						}
 					}
-					if (taskId !== undefined) {
+					const retry = /^resend-entry-([1-9]\d*)$/.exec(request.requestId);
+					if (!retry && taskId !== undefined) {
 						await runtime.board.requireTask(taskId);
 						const task = (await runtime.board.state()).tasks.find(task => task.id === taskId);
 						threadId = await runtime.board.routeCoordinator(task?.ownerThreadId);
@@ -1927,6 +1928,14 @@ export class ClientConnection {
 						throw new ServerError("unknown_model", `Model no longer available: ${model.provider}/${model.modelId}. Choose another model before sending.`);
 					}
 					if (!this.#authorized(0, request.id)) return;
+					if (retry) {
+						await this.#manager.reviveThread(request.projectId, threadId);
+						if (!this.#authorized(0, request.id)) return;
+						if (this.#updateHolding?.()) throw new Error("Kemiri is restarting for an update. Try again after reconnecting.");
+						const submissionId = await runtime.threads.resendOwner(conversation, request.requestId, Number(retry[1]));
+						this.#respond({ type: "conversation.submit", id: request.id, submissionId, status: "placed" });
+						return;
+					}
 					const content = await this.#manager.files.message(request.projectId, conversation.id, ownerContent, request.fileIds, request.imageIds);
 					if (!this.#authorized(0, request.id)) return;
 					// The message becomes a feedback entry on the task, and its ID goes into the reference the coordinator reads.

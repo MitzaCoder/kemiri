@@ -36,6 +36,7 @@
 		target = 'coordinator',
 		onedit,
 		oncancel,
+		resentAt,
 		resendLabel,
 		onretry
 	}: {
@@ -58,6 +59,7 @@
 		/** Withdraw it for good, or drop a message that did not send. */
 		oncancel?: () => void;
 		/** Send a failed message again. */
+		resentAt?: number;
 		resendLabel?: string;
 		onretry?: () => void;
 	} = $props();
@@ -131,12 +133,6 @@
 	{#if discussion && chat && waiting === undefined && messageKey && timestamp && homeTaskId}
 		{#key messageKey}<DiscussionOverrule {chat} {homeTaskId} artifactTitle={discussion.title} {messageKey} sentAt={timestamp} />{/key}
 	{/if}
-	{#if resendLabel && onretry}
-		<div class="text-xs text-(--chat-fg-subtle)" role="status">
-			{#if resendLabel === 'Resend'}<button type="button" class="act" onclick={onretry}>Resend</button>
-			{:else}{resendLabel}{/if}
-		</div>
-	{/if}
 	{#if status !== undefined && waiting !== undefined}
 		<div
 			class="flex max-w-[85%] flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 text-xs text-(--chat-fg-subtle) sm:max-w-[75%]"
@@ -168,7 +164,7 @@
 			{/if}
 		</div>
 	{/if}
-	{#if waiting === undefined && (text || timestamp !== undefined)}
+	{#if waiting === undefined && (text || timestamp !== undefined || resendLabel || resentAt)}
 		<div class="flex items-center gap-1 text-xs text-(--chat-fg-subtle)">
 			{#if text}
 				<div class="opacity-0 transition-opacity group-hover:opacity-100 max-sm:opacity-100">
@@ -179,6 +175,13 @@
 				<time datetime={new Date(timestamp).toISOString()} title={fullTime(timestamp)}>
 					{clockTime(timestamp)}
 				</time>
+			{/if}
+			{#if resentAt !== undefined}
+				<span>· Resent <time datetime={new Date(resentAt).toISOString()} title={fullTime(resentAt)}>{clockTime(resentAt)}</time></span>
+			{/if}
+			{#if resendLabel && onretry}
+				{#if resendLabel === 'Resend'}<button type="button" class="act" onclick={onretry}>Resend</button>
+				{:else}<span role="status">· {resendLabel}</span>{/if}
 			{/if}
 		</div>
 	{/if}

@@ -48,6 +48,19 @@ test("only terminal model failures offer the original input, with stable identit
 	expect(failedReplies([userEntry(4, "[board]"), assistant("error")]).size).toBe(0);
 });
 
+test("resends stay on the original bubble across old entries, new markers and further failures", () => {
+	const input = { text: "look" };
+	const original = { ...userEntry(4, "look", 7), resend: input };
+	const legacy = { ...userEntry(6, "look"), resend: input, requestId: "resend-entry-4" };
+	const marker = { id: 8, conversationId: 1, kind: "kemiri.owner-resend", requestId: "resend-entry-6", data: { at: 42 } };
+	const failure = (id: number) => ({ id, conversationId: 1, kind: "pi.assistant", model: [{ role: "assistant", stopReason: "error" }] });
+	const entries = [original, failure(5), legacy, failure(7), marker, failure(9)];
+	expect(failedReplies(entries).get("input-7")).toEqual({ id: "resend-entry-8", input });
+	const bubbles = buildTranscript([...entries, userEntry(10, "look")], undefined).filter(item => item.kind === "user");
+	expect(bubbles).toHaveLength(2);
+	expect(bubbles[0]).toMatchObject({ timestamp: 5004, resentAt: 42 });
+});
+
 describe("what counts as a waiting message", () => {
 	test("the user's typing does, the harness's own notes do not", () => {
 		expect(isTypedInput("please also check the tests")).toBe(true);

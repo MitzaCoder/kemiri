@@ -186,11 +186,14 @@ private const val ORB_MIN_WIDTH_DP = 640
             first.kind == "tool" && first.name in codingTools -> CompactCodingCard(row, scope)
             first.kind == "tool" -> ToolCallCard(first,scope)
             first.kind == "compaction" -> CompactionMarker(first,scope.context)
-            first.kind == "image" -> TranscriptImageStrip(
-                images = first.images.ifEmpty { listOf(TranscriptImage(data = first.text, mimeType = first.name.ifBlank { "image/png" })) },
-                client = scope.context?.backend?.client,
-                alignment = Alignment.End,
-            )
+            first.kind == "image" -> {
+                TranscriptImageStrip(
+                    images = first.images.ifEmpty { listOf(TranscriptImage(data = first.text, mimeType = first.name.ifBlank { "image/png" })) },
+                    client = scope.context?.backend?.client,
+                    alignment = Alignment.End,
+                )
+                first.resentAt?.let { Text("Resent ${clockTime(it)}", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle) }
+            }
             first.kind == "user" -> UserMessage(first, scope.context, scope.artifacts)
             else -> RichMarkdown(first.text, Modifier.fillMaxWidth(), streaming = streaming || first.status == "running")
         }
@@ -388,6 +391,7 @@ private fun stepIcon(part: ChatPart): LucideIcon = when {
         Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             if(reference.text.isNotEmpty()) CopyTextButton(part.text,"Copy message")
             part.timestamp?.let { Text(clockTime(it),style = MaterialTheme.typography.labelSmall,color = Jarvis.colors.fgSubtle) }
+            part.resentAt?.let { Text(" · Resent ${clockTime(it)}", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle) }
         }
     }
     }
