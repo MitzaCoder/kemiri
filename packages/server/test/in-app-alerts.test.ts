@@ -322,17 +322,19 @@ test("steps notify once per changed report version and resolve when cleared or c
 	const now = Date.now();
 	const setup = await createSetup({ terminals: false, now: () => now });
 	const client = await alertClient(setup);
-	const projectId = await projectOf(client, setup);
+	const projectId = await projectOf(client, setup, true);
 	const { runtime } = await setup.server.manager.open(projectId);
 	const task = await runtime.board.saveTask({ task: fixtureTask }, "harness");
 	const commit: Parameters<BoardService["writeReport"]>[0] = change => runtime.harness.commit(change, BACKGROUND_CONTEXT);
+	// The coordinator writing steps may not own the task.
+	const kitchen = await runtime.threads.create({ title: "Kitchen", area: "Recipes" }, "create-kitchen");
 	const write = (key: string, steps: string) => runtime.board.writeReport(commit, {
-		taskId: task.id, sections: { steps, results: key }, by: coordinatorWriter("main"),
+		taskId: task.id, sections: { steps, results: key }, by: coordinatorWriter(kitchen.id),
 	}, key);
 	const written = await write("first", "1. Approve the fixture release.");
 	expect(written.report.steps).toBe("1. Approve the fixture release.");
 	const { alert: first } = await alertFor(client, ({ alert }) => alert.kind === "task_steps");
-	expect(first).toMatchObject({ level: "important", taskId: task.id, projectId, title: "Your steps · project", body: `${task.id} ${task.title}` });
+	expect(first).toMatchObject({ level: "important", coordinatorId: kitchen.id, taskId: task.id, projectId, title: "Your steps · project", body: `${task.id} ${task.title}` });
 	await write("unchanged-steps", "1. Approve the fixture release.");
 	expect((await recent(client, first.seq)).events).toEqual([]);
 	await write("clear", "");

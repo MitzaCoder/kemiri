@@ -259,6 +259,18 @@ private fun HarnessNavigation(
     }
     val catalogue = if (AnswersProjectTab.Answers in projectTabs && chat != null) backend!!.answers(chat.projectId) else null
     val answerCatalogue = catalogue?.catalogue?.collectAsStateWithLifecycle()?.value
+    // A cold start can receive a tap before the first board or answers snapshot.
+    val notificationOwner = when {
+        current is Destination.Task && current.resolveNotificationOwner && context != null ->
+            context.board.view.collectAsStateWithLifecycle().value.tasks.find { it.id == current.taskId }?.coordinatorId
+        answersRoute?.resolveNotificationOwner == true -> answerCatalogue?.answers?.find { it.id == answerId }?.coordinatorId
+        else -> null
+    }
+    LaunchedEffect(current, notificationOwner) {
+        if (notificationOwner != null) updateBackStack { previous ->
+            if (previous.current == current) previous.resolveNotificationOwner(notificationOwner) else previous
+        }
+    }
     val unreadAnswers = hasUnreadAnswers(answerCatalogue?.answers.orEmpty())
     val taskAttention = if (!phoneTask && context != null && chat?.workerId == null) rememberTaskAttentionCount(context) else 0L
     val selectProjectTab: (AnswersProjectTab) -> Unit = select@{ tab ->

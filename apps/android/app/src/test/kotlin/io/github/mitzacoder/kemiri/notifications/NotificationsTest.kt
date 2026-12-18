@@ -193,7 +193,15 @@ class NotificationsTest {
         fun open(payload: NotificationPayload) = (notificationLink(payload, backends) as AppLink.Open).destinations
         val pull = "https://github.com/example-org/bakery/pull/42"
         assertEquals(listOf(main, Destination.Panel(main, PanelTab.PullRequests, pullRef = pull)), open(payload(kind = "pull_review_requested").copy(pullRef = pull)))
-        assertEquals(listOf(main, Destination.Task(main, "T4")), open(payload(kind = "task_review", taskId = "T4", threadId = "t1")))
+        val kitchen = main.copy(threadId = "kitchen")
+        val steps = payload(kind = "task_steps", taskId = "T4", threadId = "kitchen")
+        assertEquals(listOf(kitchen, Destination.Task(kitchen, "T4")), open(steps))
+        val legacy = open(payload(kind = "task_review", taskId = "T4", threadId = "job"))
+        val stack = io.github.mitzacoder.kemiri.navigation.BackStack(legacy)
+        assertEquals(main, stack.back().current)
+        assertEquals(kitchen, stack.resolveNotificationOwner("kitchen").back().current)
+        val explicit = open(steps.copy(coordinatorId = "main"))
+        assertEquals(main, io.github.mitzacoder.kemiri.navigation.BackStack(explicit).resolveNotificationOwner("kitchen").back().current)
         assertEquals(listOf(main.copy(threadId = "t1", workerId = "w1")), open(payload(kind = "worker_failed", workerId = "w1", threadId = "t1")))
         assertEquals(listOf(main.copy(workerId = "w1")), open(payload(kind = "worker_report", workerId = "w1", threadId = "main")))
         assertEquals(listOf(main.copy(highlight = ChatHighlight.Thread("t1"))), open(payload(kind = "thread_finished", threadId = "t1")))
@@ -201,7 +209,7 @@ class NotificationsTest {
         assertEquals(listOf(main), open(payload()))
         val question = payload(kind = "board_question").copy(tag = "board-question:p1:Q3")
         assertEquals("Q3", (open(question).single() as Destination.Chat).highlight.let { (it as ChatHighlight.Question).questionId })
-        assertEquals(listOf(main, Destination.Task(main, "T4", attentionQuestionId = "Q3")), open(question.copy(taskId = "T4")))
+        assertEquals(listOf(main, Destination.Task(main, "T4", attentionQuestionId = "Q3", resolveNotificationOwner = true)), open(question.copy(taskId = "T4")))
         for ((kind, section) in mapOf("deploy_problem" to ComputerSection.Overview, "disk_low" to ComputerSection.Storage,
             "login_prompt" to ComputerSection.Accounts, "maintenance_failed" to ComputerSection.You, "compaction_failed" to ComputerSection.Advanced)) {
             val page = (open(payload(kind = kind, projectId = null)).single() as Destination.Settings).page

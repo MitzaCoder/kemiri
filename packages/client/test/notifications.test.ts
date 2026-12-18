@@ -329,7 +329,7 @@ describe("notification payload to URL", () => {
 			"/b/harness-pc/projects/project-1/threads/packing#entry-41",
 		);
 		expect(notificationUrl({ ...payload({ kind: "board_question", taskId: "T2" }), coordinatorId: "packing" })).toBe(
-			"/b/harness-pc/projects/project-1/threads/packing?task=T2",
+			"/b/harness-pc/projects/project-1/threads/packing?task=T2&notice=chat",
 		);
 		expect(notificationUrl(payload({ threadId: "main" }))).toBe("/b/harness-pc/projects/project-1");
 		expect(notificationUrl(payload({ threadId: "jira-run", workerId: "w1" }))).toBe(
@@ -341,16 +341,19 @@ describe("notification payload to URL", () => {
 		expect(threadFromAnchor("")).toBeUndefined();
 	});
 
-	it("opens a task's sheet over main's chat, whatever else the payload names", () => {
+	it("preserves notification origins and asks for the owner when a job is not a coordinator", () => {
+		expect(notificationUrl(payload({ kind: "task_steps", taskId: "T1", threadId: "kitchen" }))).toEndWith("/threads/kitchen?task=T1&notice=chat");
+		const reply = parseNotificationPayload(JSON.stringify({ ...payload({ kind: "reply" }), coordinatorId: "kitchen", answerId: "A1" }));
+		expect(notificationUrl(reply!)).toEndWith("/threads/kitchen?answer=A1&notice=chat");
 		const pullRef = "https://github.com/example-org/bakery/pull/42";
 		expect(notificationUrl(payload({ kind: "pull_review_requested", pullRef }))).toContain(`?pull=${encodeURIComponent(pullRef)}`);
 		expect(notificationUrl(payload({ kind: "task_review", taskId: "T12" }))).toBe(
-			"/b/harness-pc/projects/project-1?task=T12",
+			"/b/harness-pc/projects/project-1?task=T12&notice=owner",
 		);
 		expect(notificationUrl(payload({ kind: "task_review", taskId: "T12", threadId: "jira-run" }))).toBe(
-			"/b/harness-pc/projects/project-1?task=T12",
+			"/b/harness-pc/projects/project-1?task=T12&notice=owner",
 		);
-		expect(notificationUrl(payload({ taskId: "T 1/2" }))).toBe("/b/harness-pc/projects/project-1?task=T%201%2F2");
+		expect(notificationUrl(payload({ taskId: "T 1/2" }))).toBe("/b/harness-pc/projects/project-1?task=T%201%2F2&notice=owner");
 		expect(notificationUrl(payload({ taskId: null }))).toBe("/b/harness-pc/projects/project-1");
 	});
 

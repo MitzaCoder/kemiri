@@ -11057,6 +11057,15 @@ schedule targets take priority over a generic coordinator link. Subscription ale
 in Usage. On web, returned items open the board, question links use the board’s question resolver and manual
 steps link to their section in the task.
 
+Task, question and answer notifications open over the sending coordinator, even when the task has since
+moved. Board notices set the existing `coordinatorId` independently of the display title. Step and deploy
+notices also keep their old coordinator-valued `threadId`; a review’s `threadId` may instead identify a job.
+For older payloads with no sender, clients use the task or answer owner when available, otherwise General.
+Android opens the chat then the detail, binding an unknown owner once the project data arrives. Web push,
+pop-ups and inbox use a one-shot `notice` query parameter. After the layout attaches history state the chat
+replaces this landing entry, then pushes the normal detail link. Back returns to that chat even on cold start.
+Ordinary task links still open over the chat they were clicked in.
+
 ### Web pop-ups and the local alert list
 
 The web layout listens to every configured, authorized backend with `in-app-alerts`. It subscribes before reading

@@ -87,11 +87,11 @@ export function isNotificationFailure(kind: NotificationKind | "test"): boolean 
 }
 
 /**
- * Where the app's routes keep a payload: `/b/<backend>/projects/<project>`, then the task's sheet over main's chat
+ * Where the app's routes keep a payload: `/b/<backend>/projects/<project>`, then the task's sheet over its coordinator
  * (`?task=`), the worker, the background thread's card in main, or the schedule.
  */
 export type NotificationTarget = Pick<NotificationPayload, "backendKey" | "projectId" | "workerId" | "scheduleId"> &
-	Partial<Pick<NotificationPayload, "threadId" | "taskId" | "coordinatorId" | "entryId" | "answerId" | "kind" | "pullRef">>;
+	Partial<Pick<NotificationPayload, "threadId" | "taskId" | "coordinatorId" | "entryId" | "answerId" | "kind" | "pullRef" | "tag">> & { questionId?: string };
 
 /** The link a notification opens. A payload without a project (a deploy problem) opens the app's home page. */
 export function notificationUrl(target: NotificationTarget): string {
@@ -99,17 +99,24 @@ export function notificationUrl(target: NotificationTarget): string {
 	if (projectId === null) return "/";
 	const project = `/b/${encodeURIComponent(target.backendKey)}/projects/${encodeURIComponent(projectId)}`;
 	if (target.kind === "pull_review_requested" && target.pullRef) return `${project}?pull=${encodeURIComponent(target.pullRef)}`;
+	// Older step and deploy alerts carried the coordinator as threadId. A review's thread may be a job.
+	const origin = target.coordinatorId ?? (target.kind === "task_steps" || target.kind === "deploy_problem" || (target.kind === "reply" && !target.workerId)
+		? target.threadId : undefined);
+	const chat = !origin || origin === MAIN_THREAD_ID ? project : `${project}/threads/${encodeURIComponent(origin)}`;
+	// Consume this marker once on arrival, including on cold starts. Ordinary links keep their own history.
+	const notice = origin ? "chat" : "owner";
+	if (target.kind === "board_question") {
+		const prefix = `board-question:${projectId}:`;
+		const question = target.questionId ?? (target.tag?.startsWith(prefix) ? target.tag.slice(prefix.length) : undefined);
+		if (question && target.taskId) return `${chat}?task=${encodeURIComponent(target.taskId)}&notice=${notice}#task-question-${encodeURIComponent(question)}`;
+		if (question) return `${chat}?question=${encodeURIComponent(question)}&notice=${notice}`;
+	}
 	if (target.kind === "reply" && target.answerId !== undefined && /^A[1-9]\d*$/.test(target.answerId)) {
-		return `${project}?answer=${encodeURIComponent(target.answerId)}`;
+		return `${chat}?answer=${encodeURIComponent(target.answerId)}&notice=${notice}`;
 	}
-	if (target.coordinatorId != null) {
-		const chat = target.coordinatorId === MAIN_THREAD_ID ? project : `${project}/threads/${encodeURIComponent(target.coordinatorId)}`;
-		const task = target.taskId == null ? "" : `?task=${encodeURIComponent(target.taskId)}`;
-		const reply = target.entryId == null ? "" : `#entry-${target.entryId}`;
-		return `${chat}${task}${reply}`;
-	}
-	const taskId = target.taskId ?? null;
-	if (taskId !== null) return `${project}?task=${encodeURIComponent(taskId)}`;
+	const reply = target.entryId == null ? "" : `#entry-${target.entryId}`;
+	if (target.taskId != null) return `${chat}?task=${encodeURIComponent(target.taskId)}&notice=${notice}${reply}`;
+	if (origin) return `${chat}${reply}`;
 	const threadId = target.threadId ?? null;
 	const background = threadId !== null && threadId !== MAIN_THREAD_ID;
 	if (target.workerId !== null) {
@@ -191,6 +198,7 @@ export function parseNotificationPayload(raw: string | null | undefined): Notifi
 		...(entryId === undefined ? {} : { entryId }),
 		...(threadId === undefined ? {} : { threadId }),
 		...(taskId === undefined ? {} : { taskId }),
+		...(typeof record.answerId === "string" && /^A[1-9]\d*$/.test(record.answerId) ? { answerId: record.answerId } : {}),
 		...(typeof record.pullRef === "string" ? { pullRef: record.pullRef } : {}),
 		tag: record.tag,
 		...(typeof record.key === "string" ? { key: record.key } : {}),

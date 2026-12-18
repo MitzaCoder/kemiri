@@ -29,6 +29,7 @@ export const TASK_PARAM = "task";
 
 /** The task a URL asks to open, or null. */
 export function taskFromUrl(url: { searchParams: { get(name: string): string | null } }): string | null {
+	if (url.searchParams.get("notice")) return null;
 	const value = url.searchParams.get(TASK_PARAM)?.trim() ?? "";
 	return value.length === 0 ? null : value;
 }

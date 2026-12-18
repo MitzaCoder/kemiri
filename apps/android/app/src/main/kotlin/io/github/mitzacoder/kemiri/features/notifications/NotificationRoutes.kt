@@ -161,7 +161,7 @@ fun generalSettingsLink(parts: List<String>, backends: List<BackendConfig>): App
 }
 
 /**
- * Where a notification opens (client `notificationUrl`): the task's sheet over main, a worker's transcript, main with a
+ * Where a notification opens (client `notificationUrl`): the task's sheet over its coordinator, a worker's transcript, main with a
  * background job's card highlighted, a specific question, a scheduled run, or the named computer’s settings or Usage.
  */
 fun notificationLink(payload: NotificationPayload, backends: List<BackendConfig>): AppLink {
@@ -179,23 +179,29 @@ fun notificationLink(payload: NotificationPayload, backends: List<BackendConfig>
     }
     val main = Destination.Chat(backend.key, projectId)
     val thread = payload.threadId?.takeUnless { it == MAIN_THREAD_ID }
-    val coordinator = payload.coordinatorId?.let { id ->
+    // Older steps and deploy events put the coordinator in threadId. On reviews that
+    // field may name a job instead, so let the board resolve a missing coordinator.
+    val origin = payload.coordinatorId ?: payload.threadId?.takeIf {
+        payload.kind in setOf("task_steps", "deploy_problem", "reply")
+    }
+    val coordinator = origin?.let { id ->
         main.copy(threadId = id.takeUnless { it == MAIN_THREAD_ID }, highlight = payload.entryId?.let { ChatHighlight.Entry(it) })
     }
     val questionId = notificationQuestionId(payload)
-    val questionChat = coordinator?.takeUnless { it.threadId == null && thread != null } ?: main.copy(threadId = thread)
+    val parent = coordinator ?: main
+    val questionChat = coordinator ?: main.copy(threadId = thread)
     return AppLink.Open(when {
         payload.kind == "pull_review_requested" && payload.pullRef != null -> listOf(main, Destination.Panel(main, PanelTab.PullRequests, pullRef = payload.pullRef))
         payload.kind == "later_back" -> listOf(main, Destination.Panel(main, PanelTab.Board))
-        questionId != null && payload.taskId != null -> listOf(questionChat, Destination.Task(questionChat, payload.taskId, attentionQuestionId = questionId))
+        payload.kind == "reply" && !payload.answerId.isNullOrBlank() ->
+            listOf(parent, Destination.Answers(parent, payload.answerId, resolveNotificationOwner = origin == null))
+        payload.taskId != null && (questionId != null || payload.entryId == null || coordinator == null) ->
+            listOf(parent, Destination.Task(parent, payload.taskId, attentionQuestionId = questionId, resolveNotificationOwner = origin == null))
         questionId != null -> listOf(questionChat.copy(highlight = ChatHighlight.Question(questionId, System.currentTimeMillis())))
-        payload.kind == "reply" && !payload.answerId.isNullOrBlank() -> listOf(coordinator ?: main, Destination.Answers(coordinator ?: main, payload.answerId))
         payload.scheduleId != null && payload.workerId == null && thread == null && payload.taskId == null ->
             listOf(main, Destination.ProjectSettings(main, ProjectSection.Schedules, payload.scheduleId))
         payload.workerId != null && payload.taskId == null -> listOf(main.copy(threadId = thread, workerId = payload.workerId))
-        coordinator != null && payload.taskId != null && payload.entryId == null -> listOf(coordinator, Destination.Task(coordinator, payload.taskId))
         coordinator != null -> listOf(coordinator)
-        payload.taskId != null -> listOf(main, Destination.Task(main, payload.taskId))
         // A thread's news opens main, where its card is: the user talks to Main chat, not to the thread.
         thread != null -> listOf(main.copy(highlight = ChatHighlight.Thread(thread)))
         else -> listOf(main)

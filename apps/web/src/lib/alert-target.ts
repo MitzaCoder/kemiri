@@ -33,7 +33,6 @@ export function alertHref({ backendId, alert }: AlertRow): string | undefined {
 	if (projectId !== null) {
 		const project = projectHref(backendId, projectId);
 		if (kind === 'later_back') return `${project}#later`;
-		if (kind === 'board_question' && alert.questionId) return `${project}?question=${encodeURIComponent(alert.questionId)}`;
 	}
 	// A coordinator may own a worker or schedule without being the subject of its alert.
 	const specific = !taskId && (workerId || (scheduleId && (!threadId || threadId === 'main')));

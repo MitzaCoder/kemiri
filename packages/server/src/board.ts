@@ -117,7 +117,7 @@ type ChatDetailWrite = { chars: number; feedbackIds?: string[]; questionIds?: st
 type ChatDetailRun = { conversationId: ConversationId; first: number; last: number; ownerInputs: string[] | undefined; reply: string; answerFiled?: boolean };
 
 type TaskNoticeTurn = { conversationId: number; first: number };
-type TaskStepsNotice = { version: number; turn?: TaskNoticeTurn };
+type TaskStepsNotice = { version: number; turn?: TaskNoticeTurn; coordinatorId?: string };
 
 function taskNoticeTurn(conversationId: number, live: Readonly<LiveState> | null | undefined): TaskNoticeTurn | undefined {
 	return live?.run?.first !== undefined && !live.run.afterRun ? { conversationId, first: live.run.first } : undefined;
@@ -3488,7 +3488,9 @@ export class BoardService {
 			}
 			const turn = conversation && taskNoticeTurn(conversation.id, await tx.doc(LiveDoc, conversation.id));
 			state.taskStepsNotices ??= {};
-			state.taskStepsNotices[task.id] = { version: task.report.revision, ...(turn ? { turn } : {}) };
+			// Keep the writer across delayed delivery, including a handoff before the turn ends.
+			const writer = input.by.author === "coordinator" ? input.by.threadId ?? "main" : input.by.threadId ?? task.ownerThreadId;
+			state.taskStepsNotices[task.id] = { version: task.report.revision, coordinatorId: this.coordinatorId(writer), ...(turn ? { turn } : {}) };
 			return { task, sendWithoutTurn: turn === undefined };
 		});
 		if (sendWithoutTurn) await this.#deliverTaskStepsNotices();
@@ -3512,7 +3514,7 @@ export class BoardService {
 				const task = current.tasks.find(row => row.id === taskId);
 				const eligible = task && !taskLater(current, task) && hasOpenTaskSteps(task) && (task.parent != null || !sameTaskNoticeTurn(notice.turn, current.taskReviewNoticeTurns?.[taskId]));
 				return { taskId, version: notice.version, ...(eligible ? {
-					task: { title: task.title, revision: task.revision, ownerThreadId: task.ownerThreadId, requestTitle: partRequestTitle(task, current.tasks) },
+					task: { title: task.title, revision: task.revision, coordinatorId: notice.coordinatorId ?? this.coordinatorId(task.ownerThreadId), requestTitle: partRequestTitle(task, current.tasks) },
 				} : {}) };
 			});
 			const reviews = Object.entries(current.taskReviewNoticeTurns ?? {}).filter(([, turn]) => ready(turn));
@@ -3524,7 +3526,7 @@ export class BoardService {
 			if (!task) continue;
 			await notifications.queue(taskStepsNotification({
 				projectId: project.id, projectName: project.name, taskId, title: task.title,
-				requestTitle: task.requestTitle, revision: task.revision, stepsVersion: version, threadId: this.coordinatorId(task.ownerThreadId),
+				requestTitle: task.requestTitle, revision: task.revision, stepsVersion: version, threadId: task.coordinatorId,
 			})).catch(error => this.#options.log(`task steps notification: ${errorMessage(error)}`));
 		}
 		await this.#options.harness.commit(async tx => {
@@ -4052,7 +4054,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
 			this.#options.notifications?.notify(boardQuestionNotification({
 				projectId: project.id,
 				projectName: project.name,
-				...(title ? { coordinatorId, coordinatorTitle: title } : {}),
+				coordinatorId, ...(title ? { coordinatorTitle: title } : {}),
 				questionId: question.id,
 				text: question.exchanges?.at(-1)?.author.author === "coordinator" ? question.exchanges.at(-1)!.text : question.text,
 				threadId: question.threadId ?? "main",
@@ -4091,11 +4093,11 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
 	}
 
 	/** Tell the user's devices once that someone but the user moved a task to review. */
-	noticeReview(change: TaskChange): void {
+	noticeReview(change: TaskChange, sender = change.after.ownerThreadId): void {
 		if (change.after.parent != null || change.after.status !== "review" || change.before?.status === "review") return;
 		const project = this.#options.project();
 		if (!this.#options.notifications) return;
-		const coordinatorId = this.coordinatorId(change.after.ownerThreadId);
+		const coordinatorId = this.coordinatorId(sender);
 		void Promise.all([this.#options.threadTitle?.(coordinatorId), this.#reviewProofArtifactId(change.after)]).then(async ([title, proofArtifactId]) => {
    const state = await this.state();
    const task = state.tasks.find(task => task.id === change.after.id);
@@ -4104,7 +4106,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
 			taskReviewNotification({
 				projectId: project.id,
 				projectName: project.name,
-				...(title ? { coordinatorId, coordinatorTitle: title } : {}),
+				coordinatorId, ...(title ? { coordinatorTitle: title } : {}),
 				taskId: change.after.id,
 				title: change.after.title,
 				revision: change.after.revision,
@@ -4602,7 +4604,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
 			const { task, note } = returned;
    if (taskLater(await this.state(), task)) continue;
 			if (task.parent == null && task.status === "review") await this.#options.notifications?.deliver({
-				...taskReviewNotification({ projectId: project.id, projectName: project.name, taskId: task.id, title: task.title, revision: task.revision, proofArtifactId: await this.#reviewProofArtifactId(task), ...(task.ownerThreadId == null ? {} : { threadId: task.ownerThreadId }) }),
+				...taskReviewNotification({ projectId: project.id, projectName: project.name, coordinatorId: this.coordinatorId(task.ownerThreadId), taskId: task.id, title: task.title, revision: task.revision, proofArtifactId: await this.#reviewProofArtifactId(task), ...(task.ownerThreadId == null ? {} : { threadId: task.ownerThreadId }) }),
 				body: `${task.id} is back for review: waiting for ${note}`,
 			});
 			const target = await this.#deliveryThread(task.ownerThreadId);
@@ -5129,7 +5131,7 @@ function createBoardExtension(service: BoardService): Extension {
 						);
 						if (fromAnswer !== undefined) answers?.changed(fromAnswer);
 						const task = change.after;
-						service.noticeReview(change);
+						service.noticeReview(change, threadId);
 						const warnings = taskTextWarnings({ name: "Description", text: input.description }, { name: "Done when", text: input.acceptance });
 						return toolText(`Added ${task.id} (r${task.revision}).${duplicateOriginNotice(change, input.foundWhile)}${await service.similarTaskTitles(task)}${warnings}`, { details: { taskId: task.id } });
 					}
@@ -5174,7 +5176,7 @@ function createBoardExtension(service: BoardService): Extension {
        status === undefined ? undefined : id,
 						);
 						const task = change.after;
-						service.noticeReview(change);
+						service.noticeReview(change, threadId);
 						await service.noticeUnblocked(task, unblocked);
        const checkedPart = status === "review" && task.status === "done" ? `\nParts no longer go to review: ${task.id} was marked done because you checked it. Move its request to review once every part is done, dropped or waiting and the whole outcome is ready.` : "";
 						const warnings = taskTextWarnings({ name: "Description", text: input.description }, { name: "Done when", text: input.acceptance });

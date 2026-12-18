@@ -30,6 +30,18 @@ data class BackStack(
         return capped(withFileFolder(entries, child) + child, visit?.withProject(child, current))
     }
 
+    /** Bind an older notification once, never a normal sheet or a notification with an explicit sender. */
+    fun resolveNotificationOwner(coordinatorId: String): BackStack {
+        val parent = entries.getOrNull(entries.lastIndex - 1) as? Destination.Chat ?: return this
+        val chat = parent.copy(threadId = coordinatorId.takeUnless { it == io.github.mitzacoder.kemiri.protocol.MAIN_THREAD_ID })
+        val detail = when (val route = current) {
+            is Destination.Task -> if (route.resolveNotificationOwner) route.copy(chat = chat, resolveNotificationOwner = false) else return this
+            is Destination.Answers -> if (route.resolveNotificationOwner) route.copy(chat = chat, resolveNotificationOwner = false) else return this
+            else -> return this
+        }
+        return copy(entries = entries.dropLast(2) + chat + detail)
+    }
+
     fun replaceSibling(sibling: Destination): BackStack {
         if (sibling == current) return this
         val visit = if (sibling.isSettings()) settingsVisit ?: SettingsVisit(null, if (current.isSettings()) current.settingsFallback() else sibling.settingsFallback()) else null

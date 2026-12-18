@@ -49,9 +49,9 @@ test("scoped notifications open the root app route, never a backend origin or sc
 	const fixture = worker("/push/demo/");
 	fixture.api.clients.matchAll = async () => [];
 	let completed: Promise<void> | undefined;
-	const click = (url: string) => {
+	const click = (url: string, payload?: unknown) => {
 		fixture.listeners.get("notificationclick")!({
-			notification: { data: { url }, close() {} },
+			notification: { data: { url, payload }, close() {} },
 			waitUntil: (promise: Promise<void>) => {
 				completed = promise;
 			},
@@ -62,6 +62,9 @@ test("scoped notifications open the root app route, never a backend origin or sc
 	expect(fixture.opened).toEqual(["https://app.example.test/b/alpha/projects/synthetic"]);
 	await click("https://other.example.test/phish");
 	expect(fixture.opened).toHaveLength(1);
+	await click("/b/alpha/projects/synthetic?task=T1", { kind: "task_steps", backendKey: "alpha", title: "Check the menu", body: "", tag: "steps",
+		projectId: "synthetic", taskId: "T1", threadId: "kitchen", workerId: null, scheduleId: null });
+	expect(fixture.opened.at(-1)).toBe("https://app.example.test/b/alpha/projects/synthetic/threads/kitchen?task=T1&notice=chat");
 });
 
 const pushFailure = (fixture: ReturnType<typeof worker>): Promise<void> | undefined => {

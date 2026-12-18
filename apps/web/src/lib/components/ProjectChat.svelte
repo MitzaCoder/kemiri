@@ -288,7 +288,7 @@
 	let panelTabs = $state<ReturnType<typeof ProjectPanelTabs>>();
 	let sidebarExpanded = $state(false);
 	const supportsAnswers = $derived(answersSupported(backend.features));
-	const answerId = $derived(shown && supportsAnswers ? answerFromUrl(page.url) : undefined);
+	const answerId = $derived(shown && supportsAnswers && !page.url.searchParams.has('notice') ? answerFromUrl(page.url) : undefined);
 	const answerReplies = $derived(answers && supportsAnswers ? answersByReply(answers.answers, threadId ?? 'main') : undefined);
 	$effect(() => {
 		if (answerId) {
@@ -443,7 +443,32 @@
 	}
 	$effect(() => {
 		if (!shown) return;
-		const id = page.url.searchParams.get('question');
+		const url = page.url;
+		const id = url.searchParams.get('question');
+		const notice = url.searchParams.get('notice');
+		if (notice) {
+			// Let the layout finish attaching history state; its shallow navigation would cancel ours.
+			if (!page.state.navigation) return;
+			// A notification is a fresh visit, not a sheet over the previously visible project.
+			// Replace the landing URL with its chat before pushing the normal detail URL.
+			const answer = answerFromUrl(url);
+			const task = url.searchParams.get('task');
+			let parent = url.pathname;
+			if (notice === 'owner') {
+				if ((task && !board?.loaded) || (answer && supportsAnswers && !answers?.loaded)) return;
+				const owner = task ? board?.task(task)?.coordinatorId : answers?.answers.find(item => item.id === answer)?.coordinatorId;
+				parent = coordinatorHref(backend.id, projectId, owner);
+			}
+			sidebarOpen = false;
+			sidebarExpanded = false;
+			const query = new URLSearchParams(url.search);
+			query.delete('notice');
+			const detail = `${parent}?${query}${url.hash}`;
+			untrack(() => void goto(parent, { replace: true, reset: false, persistState: true, state: page.state }).then(() => {
+				if (page.url.pathname === parent && !page.url.search) return goto(detail, { reset: false });
+			}));
+			return;
+		}
 		if (id && board?.loaded) untrack(() => openQuestion(id));
 		else if (page.url.hash === '#later') untrack(() => {
 			if (tasksView.mode === 'overview') tasksView.set('list');

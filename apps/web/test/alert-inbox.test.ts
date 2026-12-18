@@ -95,9 +95,10 @@ test('computer alerts open a named section on the receiving computer with an exp
 	expect(alertHref(row({ kind: 'deploy_problem' }))).toBeUndefined();
 	expect(alertHref(row({ kind: 'schedule_problem', scheduleId: 'clock' }))).toEndWith('/settings#schedule-clock');
 	expect(alertHref(row({ kind: 'worker_failed', workerId: 'baker' }))).toEndWith('/workers/baker');
-	expect(alertHref(row({ kind: 'task_steps', taskId: 'T3' }))).toEndWith('?task=T3#task-steps');
+	expect(alertHref(row({ kind: 'task_steps', taskId: 'T3' }))).toEndWith('?task=T3&notice=chat#task-steps');
+	expect(alertHref(row({ kind: 'board_question', taskId: 'T3', questionId: 'Q2', threadId: 'job' }))).toEndWith('/threads/planner?task=T3&notice=chat#task-question-Q2');
 	expect(alertHref(row({ kind: 'later_back' }))).toEndWith('/recipes#later');
-	expect(alertHref(row({ kind: 'board_question', questionId: 'Q3' }))).toEndWith('/recipes?question=Q3');
+	expect(alertHref(row({ kind: 'board_question', questionId: 'Q3' }))).toEndWith('/recipes/threads/planner?question=Q3&notice=chat');
 });
 
 test('model changes open locally and render every model and impact, not just the preview', async () => {

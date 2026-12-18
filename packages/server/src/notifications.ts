@@ -1159,7 +1159,7 @@ export function projectDeployProblemNotification(input: {
 		body: notificationLine(input.summary),
 		projectId: input.projectId,
 		...(input.taskId === undefined ? {} : { taskId: input.taskId }),
-		...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+		...(input.threadId === undefined ? {} : { threadId: input.threadId, coordinatorId: input.threadId }),
 		tag: `project-deploy:${input.projectId}`,
 		key: `project-deploy:${input.projectId}:${input.attemptKey}`,
 	};
@@ -1365,6 +1365,7 @@ export function taskStepsNotification(input: {
 		projectId: input.projectId,
 		taskId: input.taskId,
 		threadId: input.threadId,
+		coordinatorId: input.threadId,
 		taskRevision: input.revision,
 		tag: `task-steps:${input.projectId}:${input.taskId}`,
 		key: `task-steps:${input.projectId}:${input.taskId}@${input.stepsVersion}`,

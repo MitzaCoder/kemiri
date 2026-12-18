@@ -1009,7 +1009,7 @@ describe("events", () => {
 			["board_question", "Ship the order · project", "The proof is old. · asked while building Print labels", "Q2"],
 			["task_steps", "Your steps · Ship the order", "asked while building Print labels", null],
 		] as const) {
-			const expected = { title, body, taskId: "T3", projectId };
+			const expected = { title, body, taskId: "T3", projectId, coordinatorId: "main" };
 			expect(push.ofKind(kind).find(event => event.payload?.body === body)?.payload).toMatchObject(expected);
 			expect(recent?.find(alert => alert.kind === kind && alert.body === body)).toMatchObject({ ...expected, ...(questionId ? { questionId } : {}) });
 		}

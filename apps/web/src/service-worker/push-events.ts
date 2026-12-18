@@ -51,8 +51,10 @@ export function installPushEvents(worker: ServiceWorkerGlobalScope): void {
 
 	worker.addEventListener("notificationclick", (event) => {
 		event.notification.close();
-		const data = event.notification.data as { url?: unknown } | null;
-		const path = typeof data?.url === "string" && data.url.length > 0 ? data.url : "/";
+		const data = event.notification.data as { url?: unknown; payload?: unknown } | null;
+		// A card already on screen at upgrade may have stored a project-only URL.
+		const payload = data?.payload ? parseNotificationPayload(JSON.stringify(data.payload)) : null;
+		const path = payload ? notificationUrl(payload) : typeof data?.url === "string" && data.url.length > 0 ? data.url : "/";
 		event.waitUntil(openApp(path));
 	});
 

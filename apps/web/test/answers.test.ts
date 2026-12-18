@@ -98,9 +98,9 @@ test('pop-up and inbox reply links target the answer instead of the chat, but le
 	const reply = { backendKey: 'demo', projectId: 'bakery', workerId: null, scheduleId: null, kind: 'reply' as const,
 		coordinatorId: 'editor', entryId: 23, taskId: 'T1' };
 	const href = notificationUrl({ ...reply, answerId: 'A3' });
-	expect(href).toBe('/b/demo/projects/bakery?answer=A3');
+	expect(href).toBe('/b/demo/projects/bakery/threads/editor?answer=A3&notice=chat');
 	expect(answerFromUrl(new URL(href, 'https://example.test'))).toBe('A3');
-	const legacyHref = '/b/demo/projects/bakery/threads/editor?task=T1#entry-23';
+	const legacyHref = '/b/demo/projects/bakery/threads/editor?task=T1&notice=chat#entry-23';
 	expect(notificationUrl(reply)).toBe(legacyHref);
 	expect(notificationUrl({ ...reply, kind: 'worker_report', answerId: 'A3' })).toBe(legacyHref);
 	expect(notificationUrl({ ...reply, answerId: '../x' })).toBe(legacyHref);
