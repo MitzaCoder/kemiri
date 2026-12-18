@@ -25,6 +25,10 @@ export class UsagePauseModels {
 
 	constructor(options: UsagePauseModelsOptions) { this.#options = options; }
 
+	atLimit(login: string): boolean {
+		return this.#options.gate.atLimit(login);
+	}
+
 	extension(projectId: string) {
 		return defineExtension({ name: "usage-pause-conversation", hooks: [hook(GenerationTask, {
 			beforeRequest: (request, api) => {
@@ -64,6 +68,7 @@ export class UsagePauseModels {
 			for (;;) {
 				signal?.throwIfAborted();
 				if (!gate.canSend(login, conversation)) {
+					if (gate.atLimit(login) && admission?.skipLimit?.()) throw new Error("Usage limit reached");
 					await admission?.set(retryAfterLimit ? "retry-after-limit" : "before-send");
 					await gate.wait(login, signal, conversation);
 					continue;
@@ -91,7 +96,8 @@ export class UsagePauseModels {
 				if (limit !== undefined && await isSubscriptionLogin(login)) {
 					signal?.throwIfAborted();
 					gate.limitReached(login, `${label(login)} usage limit`, limit.reset);
-					if (!retryAfterLimit && !emittedContent) {
+					if (!emittedContent && admission?.skipLimit?.()) return end(message);
+					if ((!retryAfterLimit || admission?.skipLimit) && !emittedContent) {
 						retryAfterLimit = true;
 						await admission?.set("retry-after-limit");
 						continue;

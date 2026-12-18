@@ -213,6 +213,7 @@ internal fun ColumnScope.ThisChatMenuGroup(
             Text(" · ${state.label}", style = MaterialTheme.typography.labelLarge, color = colors.fgMuted)
         }
         if (worker != null) {
+            worker.modelNote?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = colors.fgMuted) }
             val updated = remember(worker.updatedAt) { runCatching { fullTime(Instant.parse(worker.updatedAt).toEpochMilli()) }.getOrDefault(worker.updatedAt) }
             Text(listOfNotNull(worker.status, io.github.mitzacoder.kemiri.navigation.modelLabel(worker.model, models), worker.thinkingLevel?.let { "thinking $it" },
                 if (worker.isolation == "workspace") "own workspace" else "shared checkout",

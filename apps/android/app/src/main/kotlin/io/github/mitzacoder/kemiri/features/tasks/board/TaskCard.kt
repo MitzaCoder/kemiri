@@ -175,7 +175,7 @@ internal fun TaskCard(
                 if (linksEnabled) TaskRelationChips(task)
                 if (running.isNotEmpty() || blockers.isNotEmpty() || holder != null) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        running.forEach { worker -> Fact(BoardGlyphs.UserCog, colors.taskStatus(TaskStatusTone.Working), "Worker", worker.id, worker.title) }
+                        running.forEach { worker -> Fact(BoardGlyphs.UserCog, colors.taskStatus(TaskStatusTone.Working), "Worker", "${worker.id} · ${worker.modelNote ?: worker.model.modelId}", worker.title) }
                         if (blockers.isNotEmpty() && task.state?.kind != "blocked_by_task") Fact(BoardGlyphs.Link, colors.fgSubtle, "Waits for", blockers.joinToString { it.id }, blockers.joinToString { "${it.id} · ${it.title}" })
                         holder?.let { Fact(io.github.mitzacoder.kemiri.ui.components.Lucide.Layers, colors.fgSubtle, null, it, "A background job holds this task: $it") }
                     }

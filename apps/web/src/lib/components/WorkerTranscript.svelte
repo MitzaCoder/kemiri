@@ -448,6 +448,7 @@
 				class="flex {CHAT_COLUMN_CLASS} min-h-12 shrink-0 items-center gap-2 px-4 pb-[max(env(safe-area-inset-bottom),0.75rem)] text-[0.8125rem] text-(--chat-fg-muted) sm:px-6"
 			>
 				<p class="min-w-0 flex-1">
+					{#if worker?.modelNote}<span class="block text-xs [overflow-wrap:anywhere]">{worker.modelNote}</span>{/if}
 					Read-only. Steer it from <a href={coordinatorHref} class="text-(--accent-2) hover:underline" onclick={(event) => conversationBack(event, coordinatorHref)}>{parentTitle}</a>.
 				</p>
 				{#if worker}<span class="shrink-0 rounded-full px-2 py-1 text-xs text-(--chat-fg-muted)">{modelLabel(worker.model, backend.models)}</span>{/if}

@@ -63,7 +63,10 @@ internal fun LooseWorkers(context: ProjectScreenContext, tasks: List<BoardTask>)
     fun row(worker: WorkerSummary) = key(worker.threadId, worker.id) {
         OutlinedCard(onClick = { context.navigate(context.route.copy(threadId = worker.threadId, workerId = worker.id)) }, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(worker.title.ifEmpty { worker.id }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                    Text(worker.title.ifEmpty { worker.id }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(worker.modelNote ?: worker.model.modelId, style = MaterialTheme.typography.labelSmall)
+                }
                 StatusBadge(worker.status, domain = "worker")
                 LucideGlyph(Lucide.ChevronRight, size = 14.dp, tint = colors.fgSubtle)
             }

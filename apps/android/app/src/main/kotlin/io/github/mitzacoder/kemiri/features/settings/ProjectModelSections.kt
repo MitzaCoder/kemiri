@@ -163,7 +163,8 @@ internal fun WorkersSection(context: ProjectScreenContext, project: ProjectSumma
     SettingsSectionPage(ProjectSection.Workers) {
         SettingsGroup(
             title = if (projectDefault) "Worker models" else "Default worker models",
-            description = if (projectDefault) "The first one is used unless the main chat names another. The composer's worker picker changes the first one."
+            description = if (connection.supports("worker-model-fallback")) "Workers try these models in order. The composer's worker picker changes the first one."
+                else if (projectDefault) "The first one is used unless the main chat names another. The composer's worker picker changes the first one."
             else "Tried in this order when nothing else names a model.",
         ) {
             if (draft.isEmpty()) GroupNote("None yet. The coordinator then has to name a model when it delegates, or you pick one in the composer.")
@@ -194,7 +195,8 @@ internal fun WorkersSection(context: ProjectScreenContext, project: ProjectSumma
             } }
             SettingsRow(
                 "Add a model", hint = "Pick one to put it at the end of the list.", status = modelsSave, onRetry = { persist(draft) },
-                learn = { Text(if (projectDefault) "The main chat can name a different model or thinking level when it delegates. Otherwise new workers use the first model and its thinking level. “Model default” leaves the level to the model."
+                learn = { Text(if (connection.supports("worker-model-fallback")) "Workers only move to the next model on a usage limit, outage or overload. Each model uses its own thinking level."
+                    else if (projectDefault) "The main chat can name a different model or thinking level when it delegates. Otherwise new workers use the first model and its thinking level. “Model default” leaves the level to the model."
                     else "New workers run on the model the main chat names when it delegates, else the one picked in the composer, else the first of these that this computer offers. A model's thinking level applies unless the main chat or the composer names one; “Model default” leaves it to the model.") },
             ) {
                 Combobox(

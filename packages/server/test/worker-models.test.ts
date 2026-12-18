@@ -41,15 +41,15 @@ describe("resolveWorkerModel", () => {
 		const result = resolve({
 			projectModels: [{ ...UNKNOWN, thinkingLevel: "high" }, { ...FAUX, thinkingLevel: "medium" }],
 		});
-		expect(result).toEqual({ ok: true, value: { model: FAUX, thinkingLevel: "medium" } });
+		expect(result).toMatchObject({ ok: true, value: { model: FAUX, thinkingLevel: "medium" } });
 	});
 
 	it("leaves the level to the model when the list entry has none", () => {
-		expect(resolve({ projectModels: [FAUX] })).toEqual({
+		expect(resolve({ projectModels: [FAUX] })).toMatchObject({
 			ok: true,
 			value: { model: FAUX, thinkingLevel: null },
 		});
-		expect(resolve({ projectModels: [{ ...FAUX, thinkingLevel: null }] })).toEqual({
+		expect(resolve({ projectModels: [{ ...FAUX, thinkingLevel: null }] })).toMatchObject({
 			ok: true,
 			value: { model: FAUX, thinkingLevel: null },
 		});
@@ -59,26 +59,39 @@ describe("resolveWorkerModel", () => {
 		const projectModels: WorkerModel[] = [{ ...FAUX, thinkingLevel: "medium" }, { ...OTHER, thinkingLevel: "minimal" }];
 		expect(
 			resolve({ defaults: { model: FAUX, thinkingLevel: "high" }, projectModels }),
-		).toEqual({ ok: true, value: { model: FAUX, thinkingLevel: "high" } });
+		).toMatchObject({ ok: true, value: { model: FAUX, thinkingLevel: "high" } });
 		// No model picked in the composer: its level still applies to the project's model.
-		expect(resolve({ defaults: { model: null, thinkingLevel: "low" }, projectModels })).toEqual({
+		expect(resolve({ defaults: { model: null, thinkingLevel: "low" }, projectModels })).toMatchObject({
 			ok: true,
 			value: { model: FAUX, thinkingLevel: "low" },
 		});
 	});
 
+	it("refuses an agent's later pick but honors a saved schedule", () => {
+		const projectModels = [FAUX, OTHER];
+		expect(resolve({ projectModels, explicit: OTHER })).toMatchObject({ ok: false, message: expect.stringContaining("fallbacks in order") });
+		expect(resolveWorkerModel({ models, projectModels, explicit: OTHER, pinned: true })).toEqual({ ok: true, value: { model: OTHER, thinkingLevel: null } });
+	});
+
+	it.each(["hit its usage limit", "was unreachable", "was overloaded"])("skips a model that %s and records why", reason => {
+		const projectModels: WorkerModel[] = [FAUX, { ...OTHER, thinkingLevel: "high" }];
+		const health = (ref: ModelRef) => ref === FAUX ? reason : undefined;
+		expect(resolveWorkerModel({ models, projectModels, health })).toMatchObject({ ok: true,
+			value: { model: OTHER, thinkingLevel: "high" }, route: { modelNote: `Started on other-1: faux-1 ${reason}.` } });
+	});
+
 	it("uses the stored level for a model the coordinator names, unless it names one", () => {
-		const projectModels: WorkerModel[] = [{ ...FAUX, thinkingLevel: "medium" }, { ...OTHER, thinkingLevel: "minimal" }];
-		expect(resolve({ explicit: OTHER, projectModels })).toEqual({
+		const projectModels: WorkerModel[] = [{ ...OTHER, thinkingLevel: "minimal" }, { ...FAUX, thinkingLevel: "medium" }];
+		expect(resolve({ explicit: OTHER, projectModels })).toMatchObject({
 			ok: true,
 			value: { model: OTHER, thinkingLevel: "minimal" },
 		});
-		expect(resolve({ explicit: OTHER, explicitThinkingLevel: "max", projectModels })).toEqual({
+		expect(resolve({ explicit: OTHER, explicitThinkingLevel: "max", projectModels })).toMatchObject({
 			ok: true,
 			value: { model: OTHER, thinkingLevel: "max" },
 		});
 		// Not in the list: no stored level to fall back to.
-		expect(resolve({ explicit: FAUX, projectModels: [OTHER] })).toEqual({
+		expect(resolve({ explicit: FAUX, projectModels: [OTHER] })).toMatchObject({
 			ok: true,
 			value: { model: FAUX, thinkingLevel: null },
 		});
@@ -87,31 +100,31 @@ describe("resolveWorkerModel", () => {
 	it("uses the thread choice ahead of the project, but a named worker model wins", () => {
 		const projectModels: WorkerModel[] = [{ ...FAUX, thinkingLevel: "high" }];
 		const threadWorkerModel = { ...OTHER, thinkingLevel: null };
-		expect(resolve({ projectModels, threadWorkerModel })).toEqual({ ok: true, value: { model: OTHER, thinkingLevel: null } });
-		expect(resolve({ projectModels, threadWorkerModel: { ...UNKNOWN, thinkingLevel: "low" } })).toEqual({ ok: false, message: "Worker model no longer available: nope/nope-1. Choose another model." });
-		expect(resolve({ projectModels, defaults: { model: UNKNOWN, thinkingLevel: null } })).toEqual({ ok: false, message: "Worker model no longer available: nope/nope-1. Choose another model." });
-		expect(resolve({ projectModels, threadWorkerModel, explicit: FAUX })).toEqual({ ok: true, value: { model: FAUX, thinkingLevel: "high" } });
+		expect(resolve({ projectModels, threadWorkerModel })).toMatchObject({ ok: true, value: { model: OTHER, thinkingLevel: null } });
+		expect(resolve({ projectModels, threadWorkerModel: { ...UNKNOWN, thinkingLevel: "low" } })).toMatchObject({ ok: false, message: "Worker model no longer available: nope/nope-1. Choose another model." });
+		expect(resolve({ projectModels, defaults: { model: UNKNOWN, thinkingLevel: null } })).toMatchObject({ ok: false, message: "Worker model no longer available: nope/nope-1. Choose another model." });
+		expect(resolve({ projectModels, threadWorkerModel, explicit: FAUX })).toMatchObject({ ok: true, value: { model: FAUX, thinkingLevel: "high" } });
 	});
 
 	it("keeps the legacy order: named level, composer level, list level", () => {
 		const projectModels: WorkerModel[] = [{ ...FAUX, thinkingLevel: "medium" }];
 		const defaults = { model: OTHER, thinkingLevel: "high" as const };
-		expect(resolve({ explicit: FAUX, explicitThinkingLevel: "xhigh", projectModels, defaults })).toEqual({
+		expect(resolve({ explicit: FAUX, explicitThinkingLevel: "xhigh", projectModels, defaults })).toMatchObject({
 			ok: true,
 			value: { model: FAUX, thinkingLevel: "xhigh" },
 		});
-		expect(resolve({ explicit: FAUX, projectModels, defaults })).toEqual({
+		expect(resolve({ explicit: FAUX, projectModels, defaults })).toMatchObject({
 			ok: true,
 			value: { model: FAUX, thinkingLevel: "high" },
 		});
-		expect(resolve({ explicit: FAUX, projectModels, defaults: { model: OTHER, thinkingLevel: null } })).toEqual({
+		expect(resolve({ explicit: FAUX, projectModels, defaults: { model: OTHER, thinkingLevel: null } })).toMatchObject({
 			ok: true,
 			value: { model: FAUX, thinkingLevel: "medium" },
 		});
 	});
 
 	it("refuses a model the backend does not offer and reports when none is set", () => {
-		expect(resolve({ explicit: UNKNOWN, projectModels: [FAUX] })).toEqual({
+		expect(resolve({ explicit: UNKNOWN, projectModels: [FAUX] })).toMatchObject({
 			ok: false,
 			message: "Unknown model nope/nope-1.",
 		});

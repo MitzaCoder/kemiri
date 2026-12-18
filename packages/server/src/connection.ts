@@ -296,6 +296,7 @@ export class ClientConnection {
 	readonly #subscriptionUsage: SubscriptionUsageService | undefined;
 	readonly #usagePause: UsagePauseGate | undefined;
 	readonly #isSubscriptionLogin: ClientConnectionOptions["isSubscriptionLogin"];
+	#clientSupportsWorkerFallback = false;
 	#clientSupportsUsagePause = false;
 	#clientSupportsPullRequests = false;
 	#clientSupportsPullDiffs = false;
@@ -2333,6 +2334,7 @@ export class ClientConnection {
 		this.#clientSupportsPullDiffs = this.#features.includes("pull-diffs") && request.client?.features?.includes("pull-diffs") === true;
 		this.#clientSupportsPullReviewNotes = this.#clientSupportsPullDiffs && this.#features.includes("pull-review-notes") && request.client?.features?.includes("pull-review-notes") === true;
 		this.#clientSupportsPullRequests = this.#features.includes("pull-requests") && request.client?.features?.includes("pull-requests") === true;
+		this.#clientSupportsWorkerFallback = this.#features.includes("worker-model-fallback") && request.client?.features?.includes("worker-model-fallback") === true;
 		this.#clientSupportsUsagePause = this.#features.includes("usage-pause") && request.client?.features?.includes("usage-pause") === true;
 		this.#ready = true;
 		this.#respond({
@@ -2793,6 +2795,9 @@ export class ClientConnection {
 		}
 		if (this.#closed) return;
 		try {
+			if (!this.#clientSupportsWorkerFallback && (message.type === "workers.list" || message.type === "workers.state")) {
+				message = { ...message, workers: message.workers.map(({ modelNote, ...worker }) => worker) };
+			}
    if (!this.#clientSupportsPullRequests) {
     if (message.type === "notifications.alert" && message.alert.kind === "pull_review_requested") return;
     if (message.type === "notifications.recent") message = { ...message, events: message.events.filter(entry => entry.type !== "alert" || entry.alert.kind !== "pull_review_requested") };

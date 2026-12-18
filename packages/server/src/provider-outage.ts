@@ -1,3 +1,6 @@
+import type { ModelRef } from "@kemiri/protocol";
+import type { Context } from "@earendil-works/chord/context";
+import type { ModelMove } from "./worker-fallback.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createAssistantMessageEventStream, type AssistantMessage, type AssistantMessageEvent, type AssistantMessageEventStream, type Models, type ModelsSimpleStreamOptions } from "@earendil-works/pi-ai";
 import { defineDoc, defineExtension, GenerationTask, hook, modelRequestAdmission, type Harness, type ModelRequestAdmission, type SetTimer } from "@earendil-works/pi-durable";
@@ -27,6 +30,13 @@ export function isProviderNetworkError(error: string | undefined): boolean {
 		/^(?:fetch failed|failed to fetch|network(?: request)? failed|network error|(?:the )?network is offline|you are offline|offline|unable to connect|connection (?:refused|timed out|reset by peer))(?:$|[.:\s])/i.test(cause);
 }
 
+function availabilityFailure(error: string | undefined): string | undefined {
+	if (!error || /insufficient_quota|billing|invalid credentials/i.test(error)) return;
+	if (/usage[_ ]limit[_ ](?:reached|exceeded)|quota exhausted or rate limited|GoUsageLimitError|FreeUsageLimitError/i.test(error)) return "hit its usage limit";
+	if (!/overload/i.test(error) && /^(?:HTTP\s*)?(?:500|502|503|504|520|524|525)\b|\b(?:service|provider|model) (?:is )?(?:temporarily )?(?:unavailable|down)\b/i.test(error.trim())) return "was unavailable";
+	if (/^(?:HTTP\s*)?(?:429|529)\b|\b(?:overload(?:ed)?|overloaded_error|too many requests|server[_ ]busy|rate[_ ]limit(?:ed| exceeded|_error)?|model is at capacity|currently experiencing high demand)\b/i.test(error.trim())) return "was overloaded";
+}
+
 function hasOutput(message: AssistantMessage): boolean {
 	return message.content.some(block => block.type === "text" ? block.text.length > 0
 		: block.type === "thinking" ? block.thinking.length > 0 : true);
@@ -52,6 +62,7 @@ type GenerationRequest = {
 	taskId: number;
 	now(): number;
 	previous?: ProviderOutage;
+	move?: ModelMove | undefined;
 	save(outage: ProviderOutage | undefined): Promise<void>;
 };
 
@@ -73,7 +84,16 @@ export class ProviderOutageModels {
 		return this.#projectsWithOutages.has(harness) ? projectHasProviderOutage(harness) : undefined;
 	}
 
-	extension(harness: Harness) {
+	readonly #blocked = new Map<string, { reason: string; until: number }>();
+
+	unavailable({ provider, modelId }: ModelRef, now: number): string | undefined {
+		for (const key of [provider, `${provider}/${modelId}`]) {
+			const failure = this.#blocked.get(key);
+			if (failure && failure.until > now) return failure.reason;
+		}
+	}
+
+	extension(harness: Harness, fallback?: (id: number, context: Context) => Promise<ModelMove | undefined>) {
 		return defineExtension({ name: "provider-outage", hooks: [hook(GenerationTask, {
 			beforeRequest: async ({ messages }, api, context) => {
 				const last = messages.at(-1);
@@ -81,7 +101,7 @@ export class ProviderOutageModels {
 				const { conversationId, taskId } = api;
 				const previous = (await api.snapshot(ProviderOutageDoc, conversationId, context))?.outage;
 				this.#generationRequests.set(last, {
-					taskId, now: () => api.now(), ...(previous?.taskId === taskId ? { previous } : {}),
+					taskId, move: await fallback?.(conversationId, context), now: () => api.now(), ...(previous?.taskId === taskId ? { previous } : {}),
 					save: outage => {
 						if (outage?.retryAt !== undefined) this.#projectsWithOutages.add(harness);
 						return harness.commit(async tx => {
@@ -106,6 +126,12 @@ export class ProviderOutageModels {
 			this.#generationRequests.delete(last);
 			const signal = options?.signal;
 			const admission = options?.[modelRequestAdmission];
+			if (admission && request.move) admission.skipLimit = () => {
+				const change = request.move?.("hit its usage limit");
+				if (!change) return false;
+				admission.reprepare = change;
+				return true;
+			};
 			const label = models.getProvider(model.provider)?.name || model.provider;
 			const output = createAssistantMessageEventStream();
 			const finish = (message: AssistantMessage) => {
@@ -121,6 +147,12 @@ export class ProviderOutageModels {
 			};
 			const run = async () => {
 				let outage = request.previous?.provider === model.provider ? request.previous : undefined;
+				const key = `${model.provider}/${model.id}`;
+				if (outage?.retryAt !== undefined) {
+					const network = isProviderNetworkError(outage.error);
+					const reason = network ? "was unreachable" : availabilityFailure(outage.error);
+					if (reason) this.#blocked.set(network ? model.provider : key, { reason, until: outage.retryAt });
+				}
 				for (;;) {
 					signal?.throwIfAborted();
 					while (outage?.retryAt !== undefined && outage.retryAt > request.now())
@@ -142,16 +174,36 @@ export class ProviderOutageModels {
 						message = await response.result();
 					} catch (error) { message = failed(error); }
 					signal?.throwIfAborted();
-					if (message.stopReason !== "error" || !isProviderNetworkError(message.errorMessage)) {
+					const error = message.stopReason === "error" ? message.errorMessage : undefined;
+					const network = isProviderNetworkError(error);
+					const reason = network ? "was unreachable" : availabilityFailure(error);
+					const now = request.now();
+					const empty = !streamed && !hasOutput(message);
+					const delegated = request.move && empty;
+					let park = network;
+					if (message.stopReason !== "aborted" && message.stopReason !== "error") {
+						this.#blocked.delete(model.provider);
+						this.#blocked.delete(key);
+					} else if (!admission?.reprepare && reason && empty) {
+						const delay = NETWORK_RETRY_DELAYS_MS[Math.min(outage?.tries ?? 0, NETWORK_RETRY_DELAYS_MS.length - 1)]!;
+						this.#blocked.set(network ? model.provider : key, { reason, until: now + delay });
+						// With a successor, let pi finish its ordinary retries before changing models.
+						// Without one, keep the same generation at admission for the next probe.
+						const change = request.move?.(reason);
+						if (change && admission) {
+							park = false;
+							if (!admission.willRetry?.(message)) admission.reprepare = change;
+						} else if (delegated && !admission?.willRetry?.(message)) park = true;
+					}
+					if (admission?.reprepare || !park) {
 						if (request.previous || outage) await request.save(undefined);
-						if (start) output.push(start);
+						if (start && !admission?.reprepare) output.push(start);
 						return finish(message);
 					}
-					const now = request.now();
 					const startedAt = outage?.startedAt ?? now;
 					const tries = (outage?.tries ?? 0) + 1;
-					const deadline = startedAt + NETWORK_RETRY_LIMIT_MS;
-					const retryAt = !streamed && !hasOutput(message) && now < deadline
+					const deadline = delegated ? Infinity : startedAt + NETWORK_RETRY_LIMIT_MS;
+					const retryAt = empty && now < deadline
 						? Math.min(deadline, now + NETWORK_RETRY_DELAYS_MS[Math.min(tries - 1, NETWORK_RETRY_DELAYS_MS.length - 1)]!) : undefined;
 					outage = { taskId: request.taskId, provider: model.provider, label, startedAt, tries, error: message.errorMessage!, ...(retryAt === undefined ? {} : { retryAt }) };
 					if (retryAt !== undefined) await admission?.set("before-send");

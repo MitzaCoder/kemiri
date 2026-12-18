@@ -1,3 +1,4 @@
+import { modelMove, type ModelRoute } from "./worker-fallback.ts";
 import { laterUntilText, questionLater } from "./attention-later.ts";
 import { LANDING_TURN_GRANT_ENTRY, LANDING_TURN_NUDGE_KEY, LANDING_TURN_NUDGE_MS, LandingTurnDoc, type LandingTurnRequest } from "./landing-turn.ts";
 import { THREAD_MESSAGE_ENTRY, THREAD_MESSAGE_LIMIT, ThreadMessagesDoc } from "./thread-messages.ts";
@@ -130,7 +131,7 @@ const GENERAL = { title: "General", area: "Everything without a home.", color: n
 type MainThreadRecord = { title: string; area: string; color: string | null; lifecycleOperations?: string[] };
 type HeldInput = { entry?: InputSubmissionDraft["entry"]; content: import("@earendil-works/chord/json").JsonRepresentation<UserInput>; requestId: string };
 
-export type ThreadRecord = {
+export type ThreadRecord = ModelRoute & {
 	kind: ThreadKind;
 	parentThreadId?: string;
 	area?: string;
@@ -617,6 +618,14 @@ export class ThreadService {
 	async state(context: Context = BACKGROUND_CONTEXT): Promise<ThreadsState> {
 		const state = await this.#options.harness.snapshot(ThreadsDoc, this.#mainId, context);
 		return normalizeThreadsState(state);
+	}
+
+	async fallbackFor(conversationId: number, context: Context) {
+		const place = this.coordinators.placeOf(conversationId);
+		if (!place || place.kind !== "job") return;
+		const job = (await this.state(context)).threads[place.threadId];
+		if (!job) return;
+		return modelMove(job, this.#options.workers.modelHealth, async tx => (await tx.doc(ThreadsDoc, this.#mainId)).threads[job.id]);
 	}
 
 	/** Includes record-only jobs, which are left out of check-ins. */
@@ -1312,13 +1321,16 @@ export class ThreadService {
 		const agentStartedJob = input.startedBy === "main" && input.coordinator === undefined;
 		let model = input.model ?? project.coordinator.model;
 		let thinkingLevel = input.thinkingLevel ?? (input.model === null ? project.coordinator.thinkingLevel : null);
-		if (agentStartedJob) {
+		let route: ModelRoute | undefined;
+		if (agentStartedJob || (input.startedBy === "schedule" && input.model === null)) {
 			const models = this.#options.models;
 			if (input.model !== null && isWorkerOnlyModel(models, input.model)) {
 				return { ok: false, message: "Official-agent models run only in worker conversations, not coordinator threads." };
 			}
 			const resolved = resolveWorkerModel({
+				forThread: true,
 				explicit: input.model ?? undefined,
+				health: this.#options.workers.modelHealth,
 				explicitThinkingLevel: input.thinkingLevel ?? undefined,
 				projectModels: project.workerModels.filter(ref => !isWorkerOnlyModel(models, ref)),
 				models,
@@ -1327,6 +1339,7 @@ export class ThreadService {
 				? "No project worker model is available for background threads. Pick one in Settings → Workers, or use worker_spawn for an official-agent model."
 				: resolved.message };
 			({ model, thinkingLevel } = resolved.value);
+			route = resolved.route;
 		}
 		if (model === null) {
 			return { ok: false, message: "No model for the thread: name one, or set the project's coordinator model." };
@@ -1440,6 +1453,7 @@ export class ThreadService {
 				scheduleId: input.scheduleId,
 				taskId,
 				startedByKey: input.key,
+				...route,
 				...(agentStartedJob && input.model !== null ? { modelNamedByAgent: true } : {}),
 				model: { provider: threadModel.provider, modelId: threadModel.modelId },
 				thinkingLevel,
@@ -1574,6 +1588,8 @@ export class ThreadService {
 			if (model !== undefined) {
 				record.model = model;
 				delete record.modelNamedByAgent;
+				delete record.fallbacks;
+				delete record.modelNote;
 			}
 			if (thinkingLevel !== undefined) record.thinkingLevel = thinkingLevel;
 			if (workerModel === null) delete record.workerModel;
@@ -2183,7 +2199,7 @@ function createThreadStartExtension(service: ThreadService, models: Models): Ext
 		callers: ["model"],
 		description:
 			"Start a background thread: a full coordinator (its own workers, the shared board, memory) for big, long work, " +
-			"working in its own workspace, never in your checkout. It gets the brief as its first message and works on its " +
+			"working in its own workspace, never in your checkout. Leave model unset: listed models are tried in order. It gets the brief as its first message and works on its " +
 			'own; its summary arrives as a message starting with "[thread <id> finished]". Use a worker for one self-contained task.',
 		parameters: Type.Object({
 			title: Type.String({ minLength: 1, maxLength: 120, description: "One line naming the work; the thread's ID is made from it." }),
@@ -2237,7 +2253,7 @@ function createThreadStartExtension(service: ThreadService, models: Models): Ext
 			const modelNotice = args.model === undefined ? "" : await service.modelOverrideNotice(record.model, context);
 			if (started.existed) return toolText(`Background thread "${record.id}" is already started on ${modelRefText(record.model)} (${record.status}).${modelNotice}`, { details });
 			return toolText(
-				`Started background thread "${record.id}" on ${record.model.provider}/${record.model.modelId}, working in ${record.checkout}.${modelNotice} ` +
+				`Started background thread "${record.id}" on ${record.model.provider}/${record.model.modelId}, working in ${record.checkout}.${modelNotice}${record.modelNote ? ` ${record.modelNote}` : ""} ` +
 					`It works on its own: its summary arrives as "[thread ${record.id} finished]" (or "[thread ${record.id} failed: ...]"). ` +
 					`Look in with thread_peek, steer it with thread_send, stop it with thread_stop; keep going meanwhile.${started.notices?.length ? ` ${started.notices.join(" ")}` : ""}`,
 				{ details },

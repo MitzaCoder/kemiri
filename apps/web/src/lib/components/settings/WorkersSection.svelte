@@ -141,7 +141,7 @@
 
 <SettingsSection title="Workers" description="Which models workers run on, and when the coordinator checks on them." icon="users">
 	<SettingsGroup title={usesProjectWorkerDefault ? 'Worker models' : 'Default worker models'}
-		description={usesProjectWorkerDefault ? "The first one is used unless the main chat names another. The composer's worker picker changes the first one." : 'Tried in this order when nothing else names a model.'}>
+		description={backend.supports('worker-model-fallback') ? "Workers try these models in order. The composer's worker picker changes the first one." : usesProjectWorkerDefault ? "The first one is used unless the main chat names another. The composer's worker picker changes the first one." : 'Tried in this order when nothing else names a model.'}>
 		{#each draft as model, index (modelKey(model))}
 			{@const name = modelLabel(model, backend.models)}
 			<div class="flex flex-wrap items-center gap-x-3 gap-y-2.5 px-4 py-3 sm:px-5" data-worker-model={modelKey(model)}>
@@ -192,7 +192,9 @@
 			onretry={() => void persist(draft)}
 		>
 			{#snippet learn()}
-				{#if usesProjectWorkerDefault}
+				{#if backend.supports('worker-model-fallback')}
+					Workers only move to the next model on a usage limit, outage or overload. Each model uses its own thinking level.
+				{:else if usesProjectWorkerDefault}
 					The main chat can name a different model or thinking level when it delegates. Otherwise it starts with this list.
 					"Model default" leaves the thinking level to the model.
 				{:else}

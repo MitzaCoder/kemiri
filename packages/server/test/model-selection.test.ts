@@ -94,10 +94,22 @@ test("model tools use canonical refs in results, state, and off-list checks", as
 		setup.faux.setResponses(Array.from({ length: 30 }, () => request => {
 			const last = request.messages.at(-1);
 			const scenario = scenarios.find(({ call }) => last?.role === "user" && last.content === `Try ${call.name}`);
-			return scenario ? fauxAssistantMessage([scenario.call], { stopReason: "toolUse" }) : fauxAssistantMessage("Done with model selection.");
+			return scenario ? fauxAssistantMessage([{ ...scenario.call, id: crypto.randomUUID() }], { stopReason: "toolUse" }) : fauxAssistantMessage("Done with model selection.");
 		}));
 		const view = new ViewClient(client);
 		await view.start(projectId);
+		// Resolve loose names before testing membership. None of the three tools can use
+		// an alias or the outside-model exception to pin the second model.
+		await client.request({ type: "projects.configure", projectId, workerModels: [defaultModel, fixture] });
+		let refused = 0;
+		for (const { call } of scenarios.filter(({ call }) => ["worker_spawn", "thread_start", "schedule_save"].includes(call.name))) {
+			await client.request({ type: "conversation.submit", projectId, requestId: `blocked-${call.name}`, content: `Try ${call.name}` });
+			refused++;
+			await view.waitForView(value => value.entries.filter(entry => entry.kind === "pi.tool-result" && entryText(entry).includes("fallbacks in order")).length === refused);
+		}
+		expect(inference.state.callCount).toBe(0);
+		expect(await runtime.schedules.list()).toHaveLength(0);
+		await client.request({ type: "projects.configure", projectId, workerModels: [defaultModel] });
 		for (const { call, result } of scenarios) {
 			await client.request({ type: "conversation.submit", projectId, requestId: call.name, content: `Try ${call.name}` });
 			const text = (await view.waitForView(value => value.entries.some(entry => entry.kind === "pi.tool-result" && entryText(entry).includes(result))))

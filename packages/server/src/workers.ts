@@ -1,3 +1,4 @@
+import { firstUsable, modelMove, type ModelHealth, type ModelRoute } from "./worker-fallback.ts";
 import { agentCodeLinkSource } from "./agent-code-links.ts";
 import { recordOverviewLegacyWorker } from "./overview-records.ts";
 import { PROVIDER_UNREACHABLE } from "./provider-outage.ts";
@@ -129,7 +130,7 @@ export const KEPT_DONE_WORKERS = 20;
 /** An explicit passive answer to a queued request already covered by the previous report. */
 export const NO_NEW_WORKER_REPORT = "Nothing new.";
 
-export type WorkerRecord = {
+export type WorkerRecord = ModelRoute & {
  activityRunId?: string;
 	/** Retire the prior official-agent grant when assigning a new job, not when correcting a live link. */
 	bridgeGeneration?: string;
@@ -298,6 +299,7 @@ export function workerSummary(record: WorkerRecord, threadId?: string): WorkerSu
 		title: record.title,
 		status: record.status,
 		model: record.model,
+		...(record.modelNote ? { modelNote: record.modelNote } : {}),
 		thinkingLevel: record.thinkingLevel,
 		isolation: record.isolation,
 		workspacePath: record.workspacePath,
@@ -685,7 +687,7 @@ function failureReport(workerId: string, failure: string | null): string | null 
 export type ResolvedWorkerModel = { model: ModelRef; thinkingLevel: ThinkingLevel | null };
 
 export type ResolveWorkerModelResult =
-	| { ok: true; value: ResolvedWorkerModel }
+	| { ok: true; route?: ModelRoute; value: ResolvedWorkerModel }
 	| { ok: false; message: string };
 
 export function projectWorkerModel(projectModels: readonly WorkerModel[], ref: ModelRef): WorkerModel | undefined {
@@ -707,17 +709,15 @@ export async function countRunningModelOverrides(
 	return count;
 }
 
-export const DELEGATED_MODEL_OVERRIDE_DESCRIPTION = "Name a model only if the owner asked for it for this task; that request does not carry to the next task.";
+export const DELEGATED_MODEL_OVERRIDE_DESCRIPTION = "Project models are fallbacks in order, not choices. Leave model out. Name a model only if the owner asked for it for this task; that request does not carry to the next task.";
 export const DELEGATED_THINKING_DESCRIPTION = "Leave out to use the chosen worker model's configured thinking level or its own default. Set a level only if the owner asked for it for this task; that request does not carry to the next task.";
 
-/**
- * Use the model named by the coordinator or schedule, else the thread's worker pick, else the first available
- * project worker model. A named thinking level wins; otherwise use the level stored for the chosen model.
- * A saved explicit choice must still be offered; only the project's ordered list permits fallback.
- * A server without `worker-picker-project-default` still honors the legacy project composer override.
- */
+/** Saved schedule refs and off-list requests are pinned. Listed agent requests must match the first usable entry. */
 export function resolveWorkerModel(options: {
+	forThread?: boolean;
 	explicit?: ModelRef | undefined;
+	pinned?: boolean;
+	health?: ModelHealth;
 	explicitThinkingLevel?: ThinkingLevel | undefined;
 	legacyDefaults?: WorkerDefaults | undefined;
 	threadWorkerModel?: WorkerModel | undefined;
@@ -737,32 +737,39 @@ export function resolveWorkerModel(options: {
 		};
 	};
 
+	const named = options.explicit && splitModelThinking(options.explicit).model;
+	const listed = named && projectWorkerModel(options.projectModels, named);
 	if (options.explicit !== undefined) {
-		if (!available(options.explicit)) {
-			return {
-				ok: false,
-				message: `Unknown model ${options.explicit.provider}/${options.explicit.modelId}.`,
-			};
-		}
-		return { ok: true, value: resolve(options.explicit) };
+		if (!available(options.explicit)) return { ok: false, message: `Unknown model ${modelRefText(options.explicit)}.` };
+		if (options.pinned || !listed) return { ok: true, value: resolve(options.explicit) };
 	}
 
-	const fromThread = options.threadWorkerModel;
-	if (fromThread !== undefined) {
+	const fromThread = listed ? undefined : options.threadWorkerModel;
+	if (fromThread !== undefined && !projectWorkerModel(options.projectModels, fromThread)) {
 		if (!available(fromThread)) return { ok: false, message: `Worker model no longer available: ${fromThread.provider}/${fromThread.modelId}. Choose another model.` };
 		const { model, thinkingLevel } = splitModelThinking(fromThread);
 		return { ok: true, value: { model, thinkingLevel: options.explicitThinkingLevel ?? thinkingLevel ?? fromThread.thinkingLevel ?? null } };
 	}
 
-	const fromUser = options.legacyDefaults?.model;
-	if (fromUser != null) {
+	const fromUser = listed ? undefined : options.legacyDefaults?.model;
+	if (fromUser != null && !projectWorkerModel(options.projectModels, fromUser)) {
 		if (!available(fromUser)) return { ok: false, message: `Worker model no longer available: ${fromUser.provider}/${fromUser.modelId}. Choose another model.` };
 		return { ok: true, value: resolve(fromUser) };
 	}
 
-	const fromProject = options.projectModels.find((ref) => available(ref));
-	if (fromProject !== undefined) {
-		return { ok: true, value: resolve(fromProject) };
+	const candidates = options.projectModels.filter(available);
+	const chosen = firstUsable(candidates, options.health ?? (() => undefined));
+	// With every login blocked, start on the first and let request admission wait.
+	const first = chosen?.model ?? candidates[0];
+	if (first) {
+		if (listed && first !== listed) return { ok: false, message: `Worker models are fallbacks in order. Leave model out to start on ${modelRefText(first)} instead of ${modelRefText(listed)}.` };
+		// A thread with no alternative must report a failed turn to its parent.
+		if (options.forThread && candidates.length === 1) return { ok: true, value: resolve(options.explicit ?? first) };
+		const skipped = chosen?.skipped ?? [];
+		return { ok: true, value: resolve(options.explicit ?? first), route: {
+			fallbacks: chosen?.fallbacks ?? candidates.slice(1),
+			...(skipped.length ? { modelNote: `Started on ${first.modelId}: ${skipped.join(", ")}.` } : {}),
+		} };
 	}
 
 	return {
@@ -831,7 +838,7 @@ function checkInsParagraph(project: Project): string {
 }
 
 /** Shared by main and background coordinators. */
-const DELEGATED_MODEL_RULE = "Plan with the model the owner named, and build with the project's worker model.";
+const DELEGATED_MODEL_RULE = "Plan with the model the owner named, and build in project worker model order. Leave model unset: Kemiri moves to the next model only on a usage limit, outage or overload. Only name an off-list model when the owner requests it for this task.";
 
 const WORKER_MESSAGE_RULES = "To add to a running worker's current task, use worker_send with interrupt: true so it lands in the same run and report. Queue only a separate next task. To link or move a running worker now, send id and taskId alone. For a different job, wait for its report and send taskId, title and message.";
 
@@ -1284,6 +1291,7 @@ export type WorkerServiceOptions = {
 	memory?: Pick<MemoryStore, "read">;
 	/** Read at each use, so a reconfiguration of the project applies to the next worker. */
 	project(): Project;
+	modelHealth?: ModelHealth;
 	/** Present with `worker-picker-project-default`; absent for the legacy composer override. */
 	promoteWorkerModel?: (model: ModelRef, thinkingLevel: ThinkingLevel | null) => Promise<void>;
 	harness: Harness;
@@ -1356,7 +1364,7 @@ export type ScheduledRunResult =
 	| { ok: false; message: string };
 
 /** What a worker's creation commit needs, shared by the coordinator's `worker_spawn` and the schedule clock. */
-type CreateWorkerInput = {
+type CreateWorkerInput = ModelRoute & {
 	browserAvailability: WorkerBrowserAvailability;
 	/** Standing project/global worker brief, read outside the session commit line to avoid lock inversion with memory writes. */
 	projectBrief: string;
@@ -1610,6 +1618,7 @@ export class WorkerService {
   }
   const resolved = resolveWorkerModel({
 			explicit: args.model,
+			health: this.modelHealth,
 			explicitThinkingLevel: args.thinkingLevel,
 			legacyDefaults,
 			threadWorkerModel: place.workerModel,
@@ -1669,6 +1678,7 @@ export class WorkerService {
 				id: args.id,
 				title,
 				task: args.task,
+				...resolved.route,
 				...(images === undefined ? {} : { images }),
 				model,
 				thinkingLevel,
@@ -1696,7 +1706,7 @@ export class WorkerService {
 				: `\nWarning: ${task?.id}'s write scopes (${task?.writeScopes.join(", ")}) overlap ${overlaps.join("; ")}. Both work in the same checkout, so their edits can collide: tell them apart in the briefs, or give one a workspace.`;
 		const modelNotice = args.model === undefined ? "" : await this.modelOverrideNotice(model, context);
 		return toolText(
-			`Started worker "${args.id}" on ${model.provider}/${model.modelId}, working in ${where}${task === undefined ? "" : ` on ${task.id}`}.${modelNotice} Its report arrives as a message when it answers; keep going meanwhile.${created.boardNotices.length ? ` ${created.boardNotices.join(" ")}` : ""}${warning}`,
+			`Started worker "${args.id}" on ${model.provider}/${model.modelId}, working in ${where}${task === undefined ? "" : ` on ${task.id}`}.${modelNotice}${resolved.route?.modelNote ? ` ${resolved.route.modelNote}` : ""} Its report arrives as a message when it answers; keep going meanwhile.${created.boardNotices.length ? ` ${created.boardNotices.join(" ")}` : ""}${warning}`,
 			{ details: { workerId: args.id, conversationId: created.conversationId } },
 		);
   } finally { if (workspace) this.#workspaceReservations.delete(workspace); }
@@ -1815,6 +1825,17 @@ export class WorkerService {
 
 	async closeOfficialAgent(conversationId: number): Promise<void> {
 		await this.#options.officialAgents?.stopWorker(this.project.id, conversationId);
+	}
+
+	readonly modelHealth: ModelHealth = model => this.#options.modelHealth?.(model);
+
+	async fallbackFor(conversationId: number, context: Context) {
+		const worker = await this.workerOf(conversationId, context);
+		if (!worker) return;
+		const parent = this.coordinators.placeOfThread(worker.threadId)?.conversationId;
+		if (parent === undefined) return;
+		return modelMove(worker.record, this.modelHealth, async tx =>
+			(await tx.doc(WorkersDoc, parent as ConversationId)).workers[worker.record.id], model => this.isOfficialAgent(model));
 	}
 
 	/** The worker a conversation is, with the thread whose worker it is; undefined for a coordinator. */
@@ -2353,6 +2374,8 @@ export class WorkerService {
 			isolation: input.isolation,
 			workspacePath: input.workspace,
 			model: input.model,
+			...(input.fallbacks ? { fallbacks: input.fallbacks } : {}),
+			...(input.modelNote ? { modelNote: input.modelNote } : {}),
 			thinkingLevel: input.thinkingLevel,
 			status: "running",
 			scheduleId: input.scheduleId,
@@ -2419,9 +2442,9 @@ export class WorkerService {
 
 		const resolved = resolveWorkerModel({
 			explicit: run.model ?? undefined,
+			pinned: true,
+			health: this.modelHealth,
 			explicitThinkingLevel: run.thinkingLevel ?? undefined,
-			legacyDefaults: this.usesProjectWorkerDefault ? undefined : defaultsOf(state),
-			threadWorkerModel: place.workerModel,
 			projectModels: this.project.workerModels,
 			models: this.#options.models,
 		});
@@ -2460,6 +2483,7 @@ export class WorkerService {
 					id: workerId,
 					title: run.title.slice(0, 120),
 					task: run.brief,
+					...resolved.route,
 					model,
 					thinkingLevel,
 					isolation: run.isolation,
@@ -2664,6 +2688,7 @@ export function describeWorkerRecord(record: WorkerRecord): string {
 		`${record.id} — ${record.title}`,
 		`  status: ${describeStatus(record)}`,
 		`  model: ${record.model.provider}/${record.model.modelId}${thinking}`,
+		...(record.modelNote ? [`  ${record.modelNote}`] : []),
 		`  isolation: ${record.isolation}, ${place}`,
 		`  conversation: ${record.conversationId}`,
 	].join("\n");
@@ -2744,6 +2769,7 @@ function createWorkerExtension(service: WorkerService, models: Models): Extensio
 		callers: ["model"],
 		description:
 			"Start a background worker on a self-contained task and get its report back as a message when it answers. " +
+			"Leave model unset. Listed models are tried in order, never picked individually. " +
 			"The worker keeps its own conversation, remembers the messages you send it, and survives restarts. Only its " +
 			"final report enters your context. Pick `isolation: \"workspace\"` when its edits must stay out of the project " +
 			"checkout until you merge them (needs a jj repository); `shared` runs in the project directory.",

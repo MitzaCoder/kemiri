@@ -305,7 +305,10 @@ internal fun boardReorderedIds(tasks: List<BoardTask>, taskId: String, delta: In
                             val worker = workers.singleOrNull { it.id == id }
                             if (worker != null) Row(Modifier.fillMaxWidth().clickable { context.navigate(context.route.copy(threadId = worker.threadId, workerId = worker.id)) }.heightIn(min = 32.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(worker.title.ifEmpty { worker.id }, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                                    Text(worker.title.ifEmpty { worker.id }, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(worker.modelNote ?: worker.model.modelId, style = MaterialTheme.typography.labelSmall)
+                                }
                                 StatusBadge(worker.status, domain = "worker")
                                 LucideGlyph(Lucide.ChevronRight, size = 12.dp, tint = colors.fgSubtle)
                             } else Text(id, Modifier.semantics { contentDescription = "$id, this worker was forgotten" }, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, color = colors.fgSubtle)

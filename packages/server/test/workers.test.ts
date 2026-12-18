@@ -838,6 +838,49 @@ describe("worker isolation", () => {
 });
 
 describe("worker models", () => {
+	workerTest("continues the same worker through a subscription limit, outage and overload, then waits on exhaustion", async () => {
+		const clock = fakeClock(Date.now());
+		const providers = ["opencode-go", "offline", "busy", "last"].map(provider => fauxProvider({ provider, models: [{ id: `${provider}-1` }] }));
+		const test = await setup({ ...clock, configureModels: models => {
+			for (const provider of providers) models.setProvider(provider.provider);
+		} });
+		await test.credentials.modify("opencode-go", async () => ({ type: "api_key", key: "example-key" }));
+		const client = await connect(test.server);
+		await client.request({ type: "hello", protocolVersion: 1, client: { name: "test", version: "0", features: ["worker-model-fallback"] } });
+		const projectId = await addProject(client, test.projectDir);
+		const order: WorkerModel[] = providers.map((handle, i) => ({
+			provider: handle.getModel().provider, modelId: handle.getModel().id, thinkingLevel: i === 3 ? "high" : "low",
+		}));
+		await configure(client, projectId, order);
+		test.faux.setResponses(Array.from({ length: 10 }, () => script()));
+		const failure = (errorMessage: string) => fauxAssistantMessage([], { stopReason: "error", errorMessage });
+		providers[0]!.setResponses([failure("GoUsageLimitError")]);
+		providers[1]!.setResponses(Array(4).fill(failure("getaddrinfo ENOTFOUND example.test")));
+		providers[2]!.setResponses(Array(4).fill(failure("503 overloaded")));
+		let brief = "";
+		providers[3]!.setResponses([request => { brief = lastMessage(request).text; return failure("getaddrinfo ENOTFOUND example.test"); }]);
+		await client.request({ type: "conversation.submit", projectId, requestId: "delegate", content: "Delegate the reading." });
+		const worker = async () => (await listWorkers(client, projectId)).workers[0];
+		await until(async () => !!await worker());
+		const id = (await worker())!.conversationId;
+		await until(async () => {
+			if (providers[3]!.state.callCount) return true;
+			clock.advance(10_000);
+			await resume(test, projectId);
+			return false;
+		});
+		expect(providers.map(p => p.state.callCount)).toEqual([1, 4, 4, 1]);
+		expect(brief).toContain(BRIEF);
+		const view = new ViewClient(client);
+		await view.start(projectId, { workerId: "reader" });
+		await view.waitForView(value => !!(value.docs["pi.live"] as { providerOutage?: unknown })?.providerOutage);
+		expect(await worker()).toMatchObject({ conversationId: id, status: "running", thinkingLevel: "high", model: { provider: "last" },
+			modelNote: "Moved to last-1: busy-1 was overloaded." });
+		const legacy = await connect(test.server);
+		await greet(legacy);
+		expect((await listWorkers(legacy, projectId)).workers[0]?.modelNote).toBeUndefined();
+	});
+
 	workerTest("a model picked with a message becomes first in the project list", async () => {
 		const other = fauxProvider({ provider: "other", models: [{ id: "other-1" }] });
 		const test = await setup({ configureModels: (models) => models.setProvider(other.provider) });

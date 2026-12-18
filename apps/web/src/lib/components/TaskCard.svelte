@@ -179,7 +179,7 @@
 				{#each running as worker (worker.id)}
 					<li class="flex min-w-0 items-center gap-1.5" title={worker.title}>
 						<UserCogIcon class="size-3 shrink-0 text-(--task-status-working)" aria-hidden="true" />
-						<span class="truncate"><span class="text-(--chat-fg-subtle)">Worker</span> {worker.id}</span>
+						<span class="truncate"><span class="text-(--chat-fg-subtle)">Worker</span> {worker.id} · {worker.modelNote ?? worker.model.modelId}</span>
 					</li>
 				{/each}
 				{#each foreignBlockers as { blocker, coordinator } (blocker.id)}<li class="flex items-center gap-1">{#if coordinatorView && hasMultipleTaskCoordinators(coordinatorView)}<CoordinatorMark thread={coordinator} compact />{/if} Waits for {blocker.id}</li>{/each}

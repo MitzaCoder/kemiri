@@ -1836,6 +1836,8 @@ export class ProjectManager {
 
 		const drainTool = this.#drainInvestigation && usagePauseTool(this.#drainInvestigation, project.id, id => coordinators.isCoordinator(id));
 		const workers = new WorkerService({
+			modelHealth: ref => this.#usagePauseModels?.atLimit(ref.provider) ? "hit its usage limit"
+				: this.#providerOutages?.unavailable(ref, this.#clock()),
 			board,
 			...(this.apps === undefined ? {} : { apps: { registry: this.apps, active: requirePublisher => activeApps(requirePublisher) } }),
 			taskLive: this.#taskLive,
@@ -2155,7 +2157,8 @@ export class ProjectManager {
 		if (drainTool) registry.install(drainTool);
 		if (this.#usagePauseModels) registry.install(this.#usagePauseModels.extension(project.id));
 		// After hooks that replace the request context: tag the exact message sent to Models.
-		if (this.#providerOutages) registry.install(this.#providerOutages.extension(harness));
+		if (this.#providerOutages) registry.install(this.#providerOutages.extension(harness, (id, context) =>
+			coordinators.placeOf(id) ? threads.fallbackFor(id, context) : workers.fallbackFor(id, context)));
 		// Install drain last so its wraps see every tool and it holds only calls no other hook blocked.
 		registry.install(this.drain.extension(registry.snapshot().tools().map(({ tool }) => tool.name)));
 		try {

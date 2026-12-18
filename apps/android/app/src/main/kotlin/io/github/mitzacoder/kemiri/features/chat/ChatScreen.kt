@@ -805,6 +805,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
             val parent = chatParentTitle(context.route, threads)
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp,vertical = 4.dp),verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(androidx.compose.ui.text.buildAnnotatedString {
+                    activeWorker?.modelNote?.let { append(it); append("\n") }
                     append("Read-only. Steer it from ")
                     pushStyle(androidx.compose.ui.text.SpanStyle(color = Jarvis.colors.link)); append(parent); pop()
                     append(".")

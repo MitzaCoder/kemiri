@@ -58,6 +58,9 @@
 			</nav>
 		{/if}
 	</header>
+	{#each transcriptWorkers as worker (worker.conversationId)}
+		<p class="text-xs text-(--chat-fg-muted) [overflow-wrap:anywhere]">{transcriptWorkers.length > 1 ? `${worker.id} · ` : ''}{worker.modelNote ?? worker.model.modelId}</p>
+	{/each}
 	<p class="live-now">
 		<strong>Now</strong>
 		<span>{#if nowWorker}<a href={workerHref(nowWorker)} aria-label={`Transcript for ${nowWorker.id}`}>{nowWorker.id}</a>{now.text.slice(nowWorker.id.length)}{:else}{now.text}{/if}</span>

@@ -94,6 +94,7 @@ export const WorkerSummarySchema = Type.Object({
 	failure: Type.Union([Type.String(), Type.Null()], {
 		description: "Why the last message failed, when status is failed.",
 	}),
+	modelNote: Type.Optional(Type.String()),
 });
 export type WorkerSummary = Static<typeof WorkerSummarySchema>;
 

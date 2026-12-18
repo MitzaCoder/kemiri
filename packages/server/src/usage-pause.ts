@@ -74,6 +74,10 @@ export class UsagePauseGate {
 
 	refresh(): void { this.#options.onChange?.(this.state()); }
 
+	atLimit(providerLogin: string): boolean {
+		return this.#pauses.get(providerLogin)?.pausedBy === "limit-reached" && this.isPaused(providerLogin);
+	}
+
 	isPaused(providerLogin: string): boolean {
 		const pause = this.#pauses.get(providerLogin);
 		return pause !== undefined && active(pause.until, this.#now());

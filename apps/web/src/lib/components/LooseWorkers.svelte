@@ -32,7 +32,10 @@
 			class="flex min-w-0 items-center gap-1.5 rounded-xl border border-(--chat-border) px-2.5 py-1.5 text-xs hover:bg-(--chat-surface-2)/70"
 			data-worker={worker.id}
 		>
-			<span class="min-w-0 flex-1 truncate font-medium">{worker.title || worker.id}</span>
+			<span class="min-w-0 flex-1">
+				<span class="block truncate font-medium">{worker.title || worker.id}</span>
+				<span class="block text-xs text-(--chat-fg-muted) [overflow-wrap:anywhere]">{worker.modelNote ?? worker.model.modelId}</span>
+			</span>
 			<WorkerStatusBadge status={worker.status} class="shrink-0" />
 			<ChevronRightIcon class="size-3 shrink-0 text-(--chat-fg-subtle)" />
 		</a>

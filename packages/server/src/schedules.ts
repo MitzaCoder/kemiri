@@ -72,7 +72,8 @@ import {
 } from "./schedule-events.ts";
 import type { BoardService } from "./board.ts";
 import type { ThreadService } from "./threads.ts";
-import type { WorkerService } from "./workers.ts";
+import { isWorkerOnlyModel } from "./official-agents/provider.ts";
+import { resolveWorkerModel, type WorkerService } from "./workers.ts";
 
 /** The file, next to `project.json`, holding one project's schedules. */
 export const SCHEDULES_FILE = "schedules.json";
@@ -921,6 +922,13 @@ export class SchedulesService {
 		input: ScheduleInput,
 		options: { createdBy: "user" | "coordinator"; scheduleId?: string; actorThreadId?: string; validateOwner?: (id: string) => Promise<void> },
 	): Promise<Schedule> {
+		if (options.createdBy === "coordinator" && input.model) {
+			const workers = this.#options.workers;
+			const models = this.#options.models;
+			const order = workers.project.workerModels.filter(ref => input.kind !== "thread" || !isWorkerOnlyModel(models, ref));
+			const checked = resolveWorkerModel({ explicit: input.model, projectModels: order, models, health: workers.modelHealth });
+			if (!checked.ok) throw new ServerError("bad_request", checked.message);
+		}
 		return this.#options.store.save(this.#options.project().id, input, { ...options, validateOwner: async id => {
 			if (id === MAIN_THREAD_ID) return;
 			const owner = await this.#options.threads?.record(id);
@@ -1284,7 +1292,7 @@ const scheduleInputSchema = Type.Object({
 	spec: ScheduleSpecSchema,
 	model: Type.Optional(
 		Type.Union([agentModelNameSchema, Type.Null()], {
-			description: "Omit or pass null to use the default model for this kind of schedule.",
+			description: "Omit or pass null to follow project worker model order. Only pin a model when the owner requests one.",
 		}),
 	),
 	thinkingLevel: Type.Optional(Type.Union([ThinkingLevelSchema, Type.Null()])),
@@ -1338,13 +1346,13 @@ export function describeSchedule(schedule: Schedule, timezone: string): string {
 		: schedule.nextRunAt === null
 			? "paused (disabled)"
 			: `${formatLocalTime(Date.parse(schedule.nextRunAt), timezone)} (${schedule.nextRunAt})`;
-	const model = schedule.model === null ? "the project's worker model" : `${schedule.model.provider}/${schedule.model.modelId}`;
+	const model = schedule.model === null ? "project worker model order" : `${schedule.model.provider}/${schedule.model.modelId}`;
 	const thinking = schedule.thinkingLevel === null ? "" : `, thinking ${schedule.thinkingLevel}`;
 	const report =
 		schedule.onReport === "review" ? "its reports wake you" : "its reports are kept for your next turn";
 	const runs =
 		schedule.kind === "thread"
-			? `  background thread: ${schedule.model === null ? "the project's coordinator model" : model}${thinking}; ${report.replace("reports", "summaries")}`
+			? `  background thread: ${model}${thinking}; ${report.replace("reports", "summaries")}`
 			: `  worker: ${model}${thinking}, isolation ${schedule.isolation}; ${report}`;
 	return [
 		`${schedule.id} — ${schedule.title}`,

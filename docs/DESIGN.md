@@ -3542,9 +3542,25 @@ Status: backend, protocol, client and web UI done (milestone 2).
   Listing rechecks worker and task state
   and can reuse a refusal for the same worker conversation during the three-minute size cache window. Manual cleanup
   and thread archive never use cached refusals or a previous positive proof.
-- Model: the one named in `worker_spawn` or on the schedule, else the first available entry in the project's
-  ordered `workerModels`. A composer pick changes the first entry, not a separate override. With no available
-  model, the tool explains what to set. There are no built-in worker defaults.
+- **Ordered worker fallback (T730).** `worker_spawn` and `thread_start` resolve names before comparing with
+  `workerModels`. An agent naming a later entry gets a refusal identifying the first usable model. The same check
+  applies when an agent pins a model with `schedule_save`. Already saved schedule models stay pinned. Unpinned
+  schedules resolve the list at run time. A composer pick changes the first entry. There are no built-in defaults.
+  The resolver skips missing catalog entries and, for jobs, worker-only models. It consults live subscription limit
+  pauses and provider transport or model availability failures until their next probe. Owner and drain-monitor
+  pauses are not evidence of provider failure. Off-list requests keep the outside-model rules below.
+- The worker or job record holds the unused tail of the order at launch, including each thinking level. No tail
+  means pinned (including records created before this change). A thread with only one eligible model has no
+  tail and reports failed turns to its parent. An empty tail after skips or moves means wait on exhaustion. For an
+  empty failed generation, a confirmed limit can advance at usage admission. On a network or overload failure
+  with a successor, pi first spends its ordinary retry budget. The generation admission patch then commits the
+  new model, remaining order, note and return to `prepare` together. Preparation uses the new model's options,
+  tools and context window in the same conversation. It does not resubmit the task or replay a partial answer.
+  If nothing is usable, a subscription limit waits at the usage gate. Network and overload waits use the
+  existing cancellable provider probe backoff rather than manufacturing a subscription pause.
+- `worker-model-fallback` in both hello feature lists enables `WorkerSummary.modelNote` in worker lists and
+  updates. It explains the latest skip or move. Web and Android show it with the current model in worker lists,
+  on the worker page and in Live. Older clients receive the existing model field without the note.
 - **Agent-named models (T641).** `worker_spawn`, `thread_start`, `coordinator_start` and `schedule_save` take a
   model name, a `provider/modelId` string, or the existing object with `modelId` and optional `provider`.
   They share one resolver against the backend's chat catalog. An exact qualified ID wins. Otherwise it compares
@@ -3563,7 +3579,7 @@ Status: backend, protocol, client and web UI done (milestone 2).
   the existing project defaults and off-list rules in charge.
 - Thinking level: the named level wins, else the level stored for that model in `workerModels`; a null or absent
   level uses the model's default. The coordinator prompts say to plan with the model the owner named and build with
-  the project's worker model. The `worker_spawn` and `thread_start` tool schemas say to leave model and thinking
+  the project's worker models in order. The `worker_spawn` and `thread_start` tool schemas say to leave model and thinking
   level out unless the owner asked for them on this task, and not to carry that request forward.
 - An explicit model outside `workerModels` earns a notice from both tools. It lists the project models and counts
   running agent-named overrides across the project's workers and jobs, including record-only jobs. The count matches
@@ -3634,7 +3650,7 @@ Status: backend, protocol, client and web UI done (milestone 2).
   touch) or Android shows a compact Project worker models card above the model choices. It preserves project order,
   names each provider and effective thinking level, and marks the first catalog model Default, later ones Fallback,
   and missing catalog entries Unavailable. Change goes directly to Project settings → Workers. Web hover text also
-  lists the defaults. The coordinator can name another model, and the picker stays usable with an empty catalog so
+  lists the defaults. The coordinator can request an off-list model, and the picker stays usable with an empty catalog so
   its settings link remains reachable. With `worker-picker-project-default`, the composer changes the list itself;
   the separate composer override below that feature boundary is for older backends only.
 - Candidate, not decided (`docs/research/dsh.md`): named worker presets, a bundle of tools, prompt sections and
@@ -4288,8 +4304,8 @@ Backend (`packages/server/src/threads.ts`, `coordinators.ts`), as built on 2026-
   and the threads paragraph is a separate static section.
 - **Workers per thread.** Each coordinator's worker list lives on its own conversation, and reports go back to it; the
   board stays shared. An area or job can save its own worker model and thinking level in `aiki.threads`.
-  Workers it starts use that pick unless the coordinator or worker schedule names another model.
-  Clearing the pick (or removing that model from the catalog) falls back to the project defaults.
+  An off-list pick remains an owner default for unscheduled workers unless the coordinator names a model.
+  An on-list pick cannot change the project order. Clearing the pick restores the project defaults.
   This does not change General's composer or the project's ordered worker models.
   `workers.list`/`workers.state` carry every thread's workers with
   `threadId`; worker IDs are unique per thread only.
@@ -4313,8 +4329,8 @@ Backend (`packages/server/src/threads.ts`, `coordinators.ts`), as built on 2026-
   linked cards, the All coordinators feed (rail or tab), the Manage feed, and task messages.
   An older client keeps the ordinary tool card and `[from …]` bubble.
 - **Job model.** `thread_start` uses the first available project worker model that can run a job when no model is
-  named, taking its configured thinking level. Official-agent models can only run workers. Scheduled threads and
-  persistent coordinator creation keep their own model selection rules.
+  named, taking its configured thinking level. Official-agent models can only run workers. Unpinned scheduled
+  threads use the same order. Persistent coordinator creation keeps its own model selection rules.
 - **Schedules.** `kind: "thread"` runs as `<scheduleId>-<yyyy-mm-dd-hhmm>`; the next run is skipped while the
   previous thread is `running` or `idle` (a failed or stopped one does not block). `onReport` is `onFinish`, and a
   `record` thread does not keep main's check-ins going.
@@ -9418,7 +9434,8 @@ so a tool round or visible answer is not replayed, and the worker does not repor
 
 A conversation document records the generation ID, provider name, first failure time, attempt count, retry time and raw
 error. The wait starts at five seconds and backs off to at most two minutes. After three hours of continuous
-failure, the next unsuccessful probe ends the run. The existing model admission API marks the wait before sleeping and
+failure, the next unsuccessful probe ends a pinned run. Ordered worker and job runs instead wait for recovery
+when out of alternatives (T730). The existing model admission API marks the wait before sleeping and
 clears that marker before the provider request. Stop cancels the wait. A host restart during the wait reads the same
 retry time and deadline. A restart during a provider call follows pi-durable's ordinary interrupted-request rules.
 The wrapper applies to generation streams with a request hook, not separate compaction or deferred-result polling.
@@ -9584,7 +9601,8 @@ pi-durable patch gives model wrappers an optional admission callback. Before wai
 `retry-after-limit` on the existing request or compaction checkpoint without changing the task version. Reopening
 skips the interrupted-attempt and restart-limit checks for marked waits only. The wrapper clears the marker before
 sending. The integration test reopens six times before an initial send and six times before a limit retry. The
-first request sends once after Resume, and the retry remains a single retry even if the provider denies it again.
+first request sends once after Resume. Pinned requests retry only once. An ordered worker with no usable
+successor returns to the gate on another empty denial.
 
 A fresh header, stream or usage-endpoint reading of 100% or more holds the login until the latest reported reset plus
 15 seconds. Stale readings whose reset has passed do not re-arm it. A confirmed provider subscription denial also

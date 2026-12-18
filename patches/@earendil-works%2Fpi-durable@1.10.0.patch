@@ -83,14 +83,33 @@ index e456da6..035aebd 100644
                  return interrupted(runtime, task.state.checkpoint, context);
              const { attempt, compacted, model: ref, thinkingLevel, streamOptions, cutoff } = task.state.checkpoint;
              const conversationId = runtime.conversationId;
-@@ -148,6 +149,7 @@ export const GenerationTask = defineTask({
+@@ -148,6 +149,10 @@ export const GenerationTask = defineTask({
              const options = {
                  ...streamOptions,
                  signal: runtime.signal,
-+                [modelRequestAdmission]: requestAdmission(runtime, context, admission),
++                [modelRequestAdmission]: Object.assign(requestAdmission(runtime, context, admission), {
++                    willRetry: message => runtime.settings.retry.enabled && attempt <= runtime.settings.retry.maxRetries &&
++                        !isContextOverflow(message) && isRetryableAssistantError(message),
++                }),
                  telemetry: context.telemetry,
                  sessionId: await ensureProviderSessionId(runtime, context),
                  ...(thinkingLevel === "off" ? {} : { reasoning: thinkingLevel }),
+@@ -153,6 +158,15 @@ export const GenerationTask = defineTask({
+                 onPayload: (payload) => providerPayload(runtime, model, payload, context),
+             };
+             const message = await streamResponse(runtime, model, messages, options, attempt, context);
++            const change = options[modelRequestAdmission].reprepare;
++            if (change && message.stopReason === "error") {
++                await runtime.commit(async tx => {
++                    await change(tx);
++                    delete (await tx.doc(LiveDoc, conversationId)).generation;
++                    return { status: "running", checkpoint: { phase: "prepare", attempt: 1 } };
++                }, context);
++                return;
++            }
+             const request = { attempt, compacted, model: ref, thinkingLevel, cutoff, messages: view.messages };
+             await classify(runtime, request, message, context);
+         },
 diff --git a/dist/harness/prompt.js b/dist/harness/prompt.js
 index c78f234..64b19b1 100644
 --- a/dist/harness/prompt.js
@@ -126,13 +145,16 @@ diff --git a/dist/harness/provider.d.ts b/dist/harness/provider.d.ts
 index 7e8a4f3..acbc2eb 100644
 --- a/dist/harness/provider.d.ts
 +++ b/dist/harness/provider.d.ts
-@@ -13,4 +13,10 @@ export declare const providerSessionsByRuntime: WeakMap<object, Set<string>>;
+@@ -13,4 +13,13 @@ export declare const providerSessionsByRuntime: WeakMap<object, Set<string>>;
   * `pi.provider` gets one migration commit whose `tx.doc()` runs `initial()` before the provider request starts.
   */
  export declare function ensureProviderSessionId<I, S, R, H extends object>(runtime: TaskRuntime<I, S, R, H>, context: Context): Promise<string>;
 +export declare const modelRequestAdmission: unique symbol;
 +export type ModelAdmissionWait = "before-send" | "retry-after-limit";
 +export interface ModelRequestAdmission {
++    willRetry?(message: import("@earendil-works/pi-ai").AssistantMessage): boolean;
++    reprepare?: (tx: import("../index.js").Tx) => Promise<void>;
++    skipLimit?: () => boolean;
 +    readonly waiting: ModelAdmissionWait | undefined;
 +    set(waiting: ModelAdmissionWait | undefined): Promise<void>;
 +}

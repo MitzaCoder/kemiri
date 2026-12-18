@@ -678,6 +678,18 @@ describe("background threads", () => {
 		expect(answeredAfter(view.view, "[thread jira-run finished]")).toBe(false);
 	});
 
+	threadTest("reports a rejected request even with another model available", async () => {
+		const alternate = fauxProvider({ provider: "fixture", models: [{ id: "alternate" }] });
+		const test = await setup({ configureModels: models => models.setProvider(alternate.provider) });
+		script(test, turn => turn.who === "thread" && turn.text === THREAD_BRIEF
+			? fauxAssistantMessage("", { stopReason: "error", errorMessage: "400 invalid request" })
+			: undefined);
+		const { client, projectId, view } = await openProject(test);
+		await client.request({ type: "projects.configure", projectId, workerModels: [FAUX, { provider: "fixture", modelId: "alternate" }] });
+		await submit(client, projectId, "Start the thread.");
+		await view.waitForView(value => userEntries(value, "[thread jira-run failed: 400 invalid request]").length === 1);
+	});
+
 	threadTest("posts a failed turn to main once, and the thread recovers with the next message", async () => {
 		const test = await setup();
 		let fail = true;

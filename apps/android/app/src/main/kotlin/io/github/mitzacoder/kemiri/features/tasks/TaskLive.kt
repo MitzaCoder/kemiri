@@ -109,6 +109,10 @@ internal fun TaskLive(
                 }
             }
         }
+        transcriptWorkers.forEach { worker ->
+            val prefix = if (transcriptWorkers.size > 1) "${worker.id} · " else ""
+            Text(prefix + (worker.modelNote ?: worker.model.modelId), style = TaskType.xs, color = colors.fgMuted)
+        }
         val age = relativeTime(now.since, minute)
         val nowSemantics = if (nowWorker != null) Modifier else Modifier.semantics(mergeDescendants = true) {
             contentDescription = liveNowDescription(now, age)
