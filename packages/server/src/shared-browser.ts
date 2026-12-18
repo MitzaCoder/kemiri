@@ -45,6 +45,7 @@ type Stored = { version: 1; enabled: boolean; projects: Record<string, { enabled
 
 export type SharedBrowserOptions = {
 	dataDir: string;
+	configDir?: string;
 	log: (message: string) => void;
 	now?: () => string;
 	/** The agent-browser executable, installed on demand; null when it cannot be had. */
@@ -82,7 +83,7 @@ export class SharedBrowser {
 			scopeName: `kemiri-browser-${hash}.scope`, ...(options.startChromium ? { start: options.startChromium } : {}),
 		});
 		this.host = new BrowserHost({
-			directory: this.directory, process: this.#process, sites: this.sites, log: options.log, ...(options.now ? { now: options.now } : {}),
+			...(options.configDir ? { configDir: options.configDir } : {}), directory: this.directory, process: this.#process, sites: this.sites, log: options.log, ...(options.now ? { now: options.now } : {}),
 			disconnectAgent: tabId => { void this.runner.closeTab(tabId); },
 			changed: () => this.#publish(), askSite: (tab, host, url) => this.#askSite(tab, host, url),
 			...(options.retryDelays ? { retryDelays: options.retryDelays } : {}),
@@ -279,7 +280,13 @@ export class SharedBrowser {
 	takeDownload(...args: Parameters<BrowserHost["takeDownload"]>) { this.#on(); return this.host.takeDownload(...args); }
 	closePopup(...args: Parameters<BrowserHost["closePopup"]>) { this.#on(); return this.host.closePopup(...args); }
 
-	signedIn() { this.#on(); return this.host.signedIn(); }
+	async signedIn(change?: import("./shared-browser-vault.ts").SignInChange) {
+		this.#on();
+		try {
+			if (change) this.host.changeSignIn(change);
+			return { ...await this.host.signedIn(), saved: this.host.vault.list() };
+		} catch { throw new ServerError("bad_request", "Could not update sign-ins. Check the HTTPS address, fields and current prompt."); }
+	}
 
 	/** Sign out and clear a site: its cookies and page storage in the lasting profile. */
 	async clearSite(input: string): Promise<{ host: string; cookies: number; origins: number }> {

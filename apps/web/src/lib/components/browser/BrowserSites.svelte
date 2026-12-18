@@ -24,7 +24,29 @@
 		if (!error) draft = '';
 	}
 	/** Sites that hold sign-ins in the browser's lasting profile, with how many cookies. Names and counts only. */
-	let signedIn = $state<{ running: boolean; sites: { host: string; cookies: number }[] }>();
+	let signedIn = $state<Awaited<ReturnType<SharedBrowserFeed['signedIn']>>>();
+	const rules = { ask: 'Ask me, then sign in', manual: 'I sign in', auto: 'Sign in on its own' };
+	type Rule = keyof typeof rules;
+	let adding = $state(false);
+	let authenticator = $state(false);
+	let saveError = $state<string>();
+	async function update(change: Parameters<SharedBrowserFeed['client']['getBrowserSignedIn']>[0]) {
+		busy = true;
+		saveError = undefined;
+		try {
+			signedIn = await feed.client.getBrowserSignedIn(change);
+			if (change?.action === 'save') adding = false;
+		} catch { saveError = 'Could not save this change. Check the HTTPS address and any authenticator key.'; }
+		finally { busy = false; }
+	}
+	function save(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
+		event.preventDefault();
+		const data = new FormData(event.currentTarget);
+		event.currentTarget.reset();
+		const field = (name: string) => String(data.get(name) ?? '');
+		void update({ action: 'save', origin: field('origin'), username: field('username'), password: field('password'),
+			rule: field('rule') as Rule, ...(data.has('authenticator') ? { authenticator: field('authenticator') } : {}) });
+	}
 	let clearing = $state<string>();
 	let confirming = $state<string>();
 	async function loadSignedIn(): Promise<void> {
@@ -60,9 +82,54 @@
 	{:else}
 		<p class="empty">No site has a rule yet, so every site asks first.</p>
 	{/each}
+	<section class="signed" aria-label="Saved sign-ins">
+		<h5>Saved sign-ins</h5>
+		<p class="hint">Encrypted on this computer. Only the exact address can use a sign-in. Saving doesn’t allow agents onto a site.</p>
+		{#each signedIn?.saved ?? [] as entry (entry.origin)}
+			<details class="srow">
+				<summary>
+					<span class="fav" style:background={colour(entry.origin)}>{new URL(entry.origin).hostname[0]?.toUpperCase()}</span>
+					<span class="n"><b>{entry.origin}</b><small>{rules[entry.rule]}{entry.authenticator ? ' · Authenticator saved' : ''}</small></span>
+					<span class="st">Manage</span>
+				</summary>
+				<div class="sbody">
+					<label>When signed out
+						<select disabled={busy} value={entry.rule} onchange={event => void update({action: 'rule', origin: entry.origin, rule: event.currentTarget.value as Rule})}>
+							{#each Object.entries(rules) as [value, label]}<option {value}>{label}</option>{/each}
+						</select>
+					</label>
+					<b>Sign-in activity</b>
+					{#each entry.history as item}
+						<small>{new Date(item.at).toLocaleString()} · {item.taskId ?? 'Agent'} · {item.completed ? 'Submitted' : 'Interrupted'}</small>
+					{:else}<small>No sign-ins yet.</small>{/each}
+					<div class="line"><button class="btn danger" disabled={busy} onclick={() => void update({ action: 'forget', origin: entry.origin })}>Forget sign-in</button></div>
+				</div>
+			</details>
+		{/each}
+		<details class="srow" bind:open={adding} ontoggle={event => { if (!event.currentTarget.open) authenticator = false; }}>
+			<summary><b class="add">+ Save a sign-in</b></summary>
+			{#if adding}
+				<form class="sadd" onsubmit={save} autocomplete="off">
+					<label>Website address<input name="origin" type="url" placeholder="https://tessera.example" required /></label>
+					<label>Username or email<input name="username" autocapitalize="off" spellcheck="false" required /></label>
+					<label>Password<input name="password" type="password" autocomplete="new-password" required /></label>
+					<label>When signed out
+						<select name="rule">{#each Object.entries(rules) as [value, label]}<option {value}>{label}</option>{/each}</select>
+					</label>
+					<label class="line"><input type="checkbox" bind:checked={authenticator} />Save an authenticator key</label>
+					{#if authenticator}
+						<small class="warning">This puts both factors on one computer. Anyone who can read the key and vault can sign in without a phone.</small>
+						<label>Authenticator key (Base32)<input name="authenticator" type="password" required autocomplete="new-password" /></label>
+					{:else}<small>Kemiri will ask for a code if the site needs one.</small>{/if}
+					<div class="line"><button class="btn solid" type="submit" disabled={busy}>Save</button></div>
+				</form>
+			{/if}
+		</details>
+		{#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
+	</section>
 	<section class="signed" aria-label="Signed in" data-testid="browser-signed-in">
 		<h5>Signed in</h5>
-		<p class="hint">Sign-ins last in the browser's own profile on this backend, so the agent carries on signed in. Sign out and clear removes a site's cookies and saved page data.</p>
+		<p class="hint">Sign-ins last in the browser's own profile on this backend, so the agent carries on signed in. Sign out and clear removes a site's cookies and saved page data, not saved passwords.</p>
 		{#if signedIn && !signedIn.running}
 			<p class="empty">The browser is not running. Its sign-ins are kept and show here once it starts.</p>
 		{:else}
@@ -118,7 +185,12 @@
 	.sadd { display: grid; gap: 6px; padding: 10px 12px 12px 12px; }
 	.sadd label { color: var(--tone-fg-muted); font-size: 11.5px; }
 	.sadd small { color: var(--tone-fg-muted); font-size: 11.5px; }
-	.sadd input { border: 0; border-radius: 10px; background: var(--tone-surface-2); color: var(--tone-fg); padding: 8px 10px; font: inherit; flex: 1; min-width: 0; }
+	.add { color: var(--tone-primary); }
+	.signed label:not(.line) { display: grid; gap: 4px; min-width: 0; }
+	.signed .sadd { gap: 11px; }
+	.sadd .warning { color: var(--tone-danger); }
+	.sadd input[type='checkbox'] { flex: none; accent-color: var(--tone-primary); }
+	select, .sadd input { border: 0; border-radius: 10px; background: var(--tone-surface-2); color: var(--tone-fg); padding: 8px 10px; font: inherit; flex: 1; min-width: 0; }
 	.signed { display: grid; gap: 2px; padding: 8px 2px 4px; }
 	.signed h5 { margin: 0; padding: 0 10px; font-size: 12px; color: var(--tone-fg-muted); font-weight: 600; }
 	.hint { margin: 0; padding: 2px 10px 6px; color: var(--tone-fg-muted); font-size: 11.5px; }

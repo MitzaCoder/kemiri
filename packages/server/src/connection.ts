@@ -2821,8 +2821,8 @@ export class ClientConnection {
 				return;
 			}
 			case "browser.signedin": {
-				const signedIn = await browser.signedIn();
-				this.#respond({ type: "browser.signedin", id: request.id, running: signedIn.running, sites: signedIn.sites });
+				const signedIn = await browser.signedIn(request.change);
+				this.#respond({ type: "browser.signedin", id: request.id, ...signedIn });
 				return;
 			}
 			case "browser.site.clear": {

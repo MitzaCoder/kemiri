@@ -292,6 +292,9 @@ export const BrowserTabSchema = Type.Object({
 	ask: Type.Optional(BrowserAskSchema),
 	loaded: Type.Boolean({ description: "The tab is open in Chromium now. False for a tab remembered across a Chromium restart until it is reopened." }),
 	control: Type.Optional(BrowserControlSchema),
+	signIn: Type.Optional(Type.Object({ origin: Type.String(), token: Type.String(), phase: Type.Union([
+		Type.Literal("approve"), Type.Literal("private"), Type.Literal("code"), Type.Literal("manual"), Type.Literal("remember"),
+	]) })),
 	held: Type.Optional(Type.Boolean({ description: "An agent call is waiting for the owner to hand the tab back." })),
 	standIn: Type.Optional(BrowserStandInSchema),
 	downloads: Type.Optional(Type.Array(BrowserDownloadSchema)),
@@ -440,7 +443,15 @@ export const BrowserDownloadRequestSchema = Type.Object({
 export type BrowserDownloadRequest = Static<typeof BrowserDownloadRequestSchema>;
 
 /** The sites the browser holds sign-ins for: names and counts only, never the cookies. */
-export const BrowserSignedInRequestSchema = Type.Object({ type: Type.Literal("browser.signedin"), id: RequestIdSchema });
+const SignInRuleSchema = Type.Union([Type.Literal("manual"), Type.Literal("ask"), Type.Literal("auto")]);
+export const BrowserSignedInRequestSchema = Type.Object({
+	type: Type.Literal("browser.signedin"), id: RequestIdSchema,
+	change: Type.Optional(Type.Object({
+		action: Type.Union([Type.Literal("save"), Type.Literal("forget"), Type.Literal("rule"), Type.Literal("approve"), Type.Literal("code"), Type.Literal("cancel"), Type.Literal("remember")]),
+		origin: Type.String(), rule: Type.Optional(SignInRuleSchema), token: Type.Optional(Type.String()),
+		username: Type.Optional(Type.String()), password: Type.Optional(Type.String()), authenticator: Type.Optional(Type.String()), code: Type.Optional(Type.String()),
+	})),
+});
 export type BrowserSignedInRequest = Static<typeof BrowserSignedInRequestSchema>;
 
 /** Sign out and clear a site: its cookies and the storage of its pages, in the lasting profile. */
@@ -474,6 +485,9 @@ export const BrowserSignedInResponseSchema = Type.Object({
 	type: Type.Literal("browser.signedin"), id: RequestIdSchema,
 	running: Type.Boolean({ description: "False when the browser is not running; its sign-ins are in the profile and show here once it runs." }),
 	sites: Type.Array(Type.Object({ host: Type.String(), cookies: Type.Integer() })),
+	saved: Type.Array(Type.Object({ origin: Type.String(), rule: SignInRuleSchema, authenticator: Type.Boolean(),
+		history: Type.Array(Type.Object({ at: Type.String(), taskId: Type.Optional(Type.String()), completed: Type.Boolean() })),
+	})),
 });
 export const BrowserSiteClearResponseSchema = Type.Object({ type: Type.Literal("browser.site.clear"), id: RequestIdSchema, host: Type.String(), cookies: Type.Integer(), origins: Type.Integer() });
 

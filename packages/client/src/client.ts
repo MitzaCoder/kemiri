@@ -2095,9 +2095,9 @@ export class HarnessClient {
 	}
 
 	/** The sites that hold sign-ins in the browser's profile: names and counts. */
-	async getBrowserSignedIn(): Promise<{ running: boolean; sites: { host: string; cookies: number }[] }> {
-		const response = await this.#call<Extract<Response, { type: "browser.signedin" }>>({ type: "browser.signedin" });
-		return { running: response.running, sites: response.sites };
+	async getBrowserSignedIn(change?: import("@kemiri/protocol").BrowserSignedInRequest["change"]) {
+		const response = await this.#call<Extract<Response, { type: "browser.signedin" }>>({ type: "browser.signedin", ...(change ? { change } : {}) });
+		return { running: response.running, sites: response.sites, saved: response.saved };
 	}
 
 	/** Sign out and clear a site: its cookies and the storage of its pages. */

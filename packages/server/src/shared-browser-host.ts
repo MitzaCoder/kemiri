@@ -14,6 +14,10 @@ import { join } from "node:path";
 import { BROWSER_FILE_BYTES, type BrowserAsk, type BrowserDownload, type BrowserDriver, type BrowserInputEvent, type BrowserStandIn, type BrowserStep, type BrowserTab } from "@kemiri/protocol";
 import { ServerError } from "./errors.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
+import { existsSync } from "node:fs";
+import { writeFileAtomicSync } from "./fs-json.ts";
+import { PrivateSignIn, rememberScript } from "./shared-browser-sign-in.ts";
+import { SignInVault, exactOrigin, type Credentials, type SignInChange } from "./shared-browser-vault.ts";
 import { CdpConnection, type CdpEvent } from "./shared-browser-cdp.ts";
 import { base64Bytes, cookieBelongsToSite, cookieHost, InputQueue, inputCalls, NATIVE_OWNER_FLAG, type NativeReport, pageScript, safeFileName } from "./shared-browser-native.ts";
 import { ChromiumProcess, type ChromiumHandle } from "./shared-browser-process.ts";
@@ -82,6 +86,10 @@ export type Tab = {
 	/** Files the owner handed to a file chooser; removed on hand back. */
 	uploadDir?: string;
 	privateNavigation?: boolean;
+	signIn?: PrivateSignIn;
+	rememberBinding?: string;
+	rememberScriptId?: string;
+	remember?: { origin: string; token: string; credentials: Credentials };
 };
 
 /** Never persist a path, query, fragment or title from a private navigation, even after hand-back. */
@@ -122,7 +130,9 @@ export class BrowserHost {
 	readonly #script = pageScript(this.#binding);
 	#standInSeq = 1;
 
+	readonly vault: SignInVault;
 	constructor(readonly options: {
+		configDir?: string;
 		directory: string;
 		process: ChromiumProcess;
 		sites: BrowserSites;
@@ -136,6 +146,7 @@ export class BrowserHost {
 		/** Reconnect delays in ms; tests shorten them. */
 		retryDelays?: number[];
 	}) {
+		this.vault = new SignInVault(options.directory, options.configDir ?? join(options.directory, ".."));
 		this.#process = options.process;
 		this.#path = join(options.directory, "tabs.json");
 	}
@@ -158,6 +169,8 @@ export class BrowserHost {
 		this.#nextTabId = Math.max(1, Number(stored?.nextTabId) || 1);
 		for (const row of Array.isArray(stored?.tabs) ? stored.tabs : []) {
 			if (!Number.isInteger(row.tabId) || typeof row.key !== "string" || typeof row.projectId !== "string") continue;
+			// Do not reattach to a page that could still contain a credential after an abrupt restart.
+			if (existsSync(join(this.options.directory, `private-${row.tabId}`))) continue;
 			this.tabs.set(row.tabId, this.#makeTab({ ...row, label: row.label ?? "Agent", conversationId: row.conversationId ?? 0, threadId: row.threadId ?? "main", kind: row.kind ?? "thread" }, row));
 			this.#nextTabId = Math.max(this.#nextTabId, row.tabId + 1);
 		}
@@ -295,6 +308,7 @@ export class BrowserHost {
 		clearTimeout(this.#retryTimer);
 		const cdp = this.#cdp;
 		for (const tab of this.tabs.values()) {
+			tab.signIn?.cancel(); tab.remember = undefined;
 			clearTimeout(tab.controlLost); tab.input?.close(); tab.input = undefined;
 			tab.abort.abort(); tab.abort = new AbortController();
 			for (const wake of [...tab.held]) wake();
@@ -381,7 +395,8 @@ export class BrowserHost {
 		try { host = new URL(tab.url).hostname; } catch { /* A blank page has no host. */ }
 		return {
 			tabId: tab.tabId, projectId: tab.projectId, ...(tab.taskId === undefined ? {} : { taskId: tab.taskId }), label: tab.label,
-			url: tab.url, host, title: tab.title, driver: tab.driver, steps: tab.steps, ...(tab.ask ? { ask: tab.ask } : {}),
+			...(tab.signIn ? { signIn: tab.signIn.prompt } : tab.remember && !tab.control ? { signIn: { origin: tab.remember.origin, token: tab.remember.token, phase: "remember" as const } } : {}),
+			url: tab.signIn ? originOnly(tab.url) : tab.url, host, title: tab.signIn ? "" : tab.title, driver: tab.signIn ? (tab.signIn.prompt.phase === "private" ? "host" : "waiting") : tab.driver, steps: tab.steps, ...(tab.ask ? { ask: tab.ask } : {}),
 			loaded: tab.sessionId !== undefined, createdAt: tab.createdAt, updatedAt: tab.updatedAt,
 			...(tab.control ? { control: { holder: tab.control.holder, label: tab.control.label, since: tab.control.since } } : {}), ...(tab.held.size > 0 ? { held: true } : {}), ...(tab.standIn ? { standIn: tab.standIn } : {}),
 			...(tab.downloads.size > 0 ? { downloads: [...tab.downloads.values()].map(entry => entry.download) } : {}),
@@ -392,6 +407,7 @@ export class BrowserHost {
 	async closeTab(tabId: number): Promise<boolean> {
 		const tab = this.tabs.get(tabId);
 		if (!tab) return false;
+		tab.signIn?.cancel(); tab.remember = undefined;
 		tab.abort.abort();
 		clearTimeout(tab.idleTimer); clearTimeout(tab.controlLost);
 		tab.input?.close(); tab.input = undefined;
@@ -424,6 +440,7 @@ export class BrowserHost {
 		const tab = this.tabs.get(tabId);
 		if (!tab) return undefined;
 		tab.stopped = !resume;
+		if (!resume) tab.signIn?.cancel();
 		if (tab.stopped) {
 			tab.abort.abort();
 			tab.abort = new AbortController();
@@ -552,12 +569,15 @@ export class BrowserHost {
 				case "Page.javascriptDialogOpening": void this.#dialog(cdp, tab, page, event.params); return;
 				case "Page.javascriptDialogClosed": if (tab.standIn?.kind === "dialog") { tab.standIn = undefined; this.#changed(); } return;
 				case "Page.fileChooserOpened": this.#fileChooser(tab, page, event.params); return;
-				case "Runtime.bindingCalled": if (event.params.name === this.#binding) this.#reported(tab, page, event.params); return;
+				case "Runtime.bindingCalled":
+					if (tab.rememberBinding && event.params.name === tab.rememberBinding && !page.popup) this.#submitted(tab, event.params.payload);
+					if (event.params.name === this.#binding) this.#reported(tab, page, event.params);
+					return;
 				case "Page.frameNavigated": {
 					if (event.params.frame?.parentId) return;
 					void cdp.send("Emulation.setDeviceMetricsOverride", VIEWPORT_OVERRIDE, event.sessionId).catch(() => undefined);
 					if (page.popup && tab.popup) { tab.popup.url = String(event.params.frame.url ?? tab.popup.url); tab.popup.mainFrameId = event.params.frame.id; this.#changed(); return; }
-					if (!tab.control) tab.privateNavigation = false;
+					if (!tab.control && !tab.signIn) tab.privateNavigation = false;
 					tab.url = String(event.params.frame.url ?? tab.url); tab.mainFrameId = event.params.frame.id; tab.updatedAt = this.#now();
 					// A new page closes the stand-ins of the old one (a drop-down on a page that is gone).
 					if (tab.standIn && (tab.standIn.kind === "select" || tab.standIn.kind === "picker" || tab.standIn.kind === "datalist")) tab.standIn = undefined;
@@ -681,6 +701,8 @@ export class BrowserHost {
 			if (url.protocol === "data:" || url.protocol === "blob:" || url.protocol === "about:") return true;
 			if (url.protocol !== "http:" && url.protocol !== "https:") return false;
 			const host = siteHost(url.href)!;
+			// Do not forward a private POST to another origin, even across a 307 redirect.
+			if (tab.signIn && (params.resourceType === "Document" || params.request?.method === "POST") && url.origin !== tab.signIn.origin) return false;
 			const decided = this.options.sites.ruleFor(host);
 			if (decided.rule === "never") {
 				if (!tab.blockedNotes.has(host)) { tab.blockedNotes.add(host); this.step(tab, `Blocked ${host}`, "done"); }
@@ -731,7 +753,9 @@ export class BrowserHost {
 		if (!tab) throw new ServerError("not_found", "There is no such browser tab");
 		const cdp = this.#cdp;
 		if (!cdp || cdp.closed || !tab.sessionId) throw new ServerError("not_ready", "This tab is not open in the browser right now");
-		if (tab.changingControl) throw new ServerError("not_ready", "The driver is changing. Try again in a moment.");
+		if (tab.changingControl || (tab.signIn && !["approve", "manual"].includes(tab.signIn.prompt.phase))) throw new ServerError("not_ready", "The driver is changing. Try again in a moment.");
+		tab.signIn?.cancel();
+		tab.remember = undefined;
 		if (tab.control && !request.steal && (tab.control.holder !== request.holder || (!tab.controlLost && tab.controlConnection !== request.connection))) return { granted: false, tab };
 		clearTimeout(tab.controlLost); tab.controlLost = undefined;
 		tab.controlConnection = request.connection;
@@ -777,6 +801,11 @@ export class BrowserHost {
 		// The page's reporting function exists only for a session that has the Runtime domain on, so it is added after it.
 		await send("Runtime.enable");
 		await send("Runtime.addBinding", { name: this.#binding });
+		const binding = tab.rememberBinding = `__save${randomBytes(12).toString("hex")}`;
+		await send("Runtime.addBinding", { name: binding, executionContextName: binding });
+		tab.rememberScriptId = (await send("Page.addScriptToEvaluateOnNewDocument", {
+			worldName: binding, source: rememberScript(binding), runImmediately: true,
+		}) as { identifier: string }).identifier;
 		tab.ownerScriptId = (await send("Page.addScriptToEvaluateOnNewDocument", { source }) as { identifier: string }).identifier;
 		await send("Runtime.evaluate", { expression: source }).catch(() => undefined);
 		// Chromium's download policy is profile-wide. Use the DevTools GUID, never guess from a suggested filename.
@@ -829,6 +858,12 @@ export class BrowserHost {
 		const popup = tab.popup;
 		if (popup) { this.#dropPopup(tab); if (cdp && !cdp.closed) await cdp.send("Target.closeTarget", { targetId: popup.targetId }).catch(() => undefined); }
 		const scriptId = tab.ownerScriptId; tab.ownerScriptId = undefined;
+		if (tab.rememberBinding && tab.sessionId && cdp) {
+			await cdp.send("Runtime.removeBinding", { name: tab.rememberBinding }, tab.sessionId).catch(() => undefined);
+			await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: tab.rememberScriptId }, tab.sessionId).catch(() => undefined);
+			tab.rememberBinding = undefined;
+		}
+		if (reason !== "owner") tab.remember = undefined;
 		await this.#leaveOwnerMode(cdp, tab.sessionId, scriptId);
 		await this.#cleanTransfers(tab);
 		tab.control = undefined;
@@ -856,9 +891,9 @@ export class BrowserHost {
 	 * Returns what the call should be told when it carries on, or why it gave up.
 	 */
 	async waitForOwner(tab: Tab, signal: AbortSignal, maxMs = BrowserHost.HOLD_AT_MOST_MS): Promise<{ held: false } | { held: true; ms: number; outcome: "handed-back" | "stopped" | "too-long" }> {
-		if (!tab.control) return { held: false };
+		if (!tab.control && !tab.signIn) return { held: false };
 		const started = Date.now();
-		while (tab.control) {
+		while (tab.control || tab.signIn) {
 			if (signal.aborted || tab.stopped) return this.#heldDone(started, "stopped");
 			const left = maxMs - (Date.now() - started);
 			if (left <= 0) return this.#heldDone(started, "too-long");
@@ -1054,7 +1089,84 @@ export class BrowserHost {
 
 	// --- sign-ins kept in the profile ----------------------------------------------------------------------------
 
-	/** The sites that hold cookies, with how many. Names and counts only; a value never leaves this method. */
+	/** Reserve the tab synchronously, before asking or reading a credential. Never release a possibly filled page. */
+	async signIn(tab: Tab): Promise<boolean> {
+		const cdp = this.#cdp;
+		if (!cdp || tab.stopped || tab.calls > 1 || tab.control || tab.signIn || tab.remember || !tab.sessionId) return false;
+		let origin: string;
+		try { origin = exactOrigin(tab.url); } catch { return false; }
+		const allowed = () => {
+			const host = new URL(origin).hostname;
+			const { rule } = this.options.sites.ruleFor(host);
+			return rule === "always" || (rule === "ask" && tab.allowed.has(host));
+		};
+		if (!allowed()) return false;
+		const attempt = new PrivateSignIn(origin, () => this.#changed());
+		tab.signIn = attempt;
+		tab.last = undefined;
+		tab.privateNavigation = true;
+		this.options.disconnectAgent?.(tab.tabId);
+		this.#changed();
+		const timeout = setTimeout(() => attempt.cancel(), 120_000);
+		const marker = join(this.options.directory, `private-${tab.tabId}`);
+		let completed = false;
+		try {
+			writeFileAtomicSync(marker, "private");
+			await attempt.run(tab, this.vault, cdp, allowed);
+			completed = true;
+		} catch {
+			if (attempt.submitted && this.tabs.has(tab.tabId)) await this.closeTab(tab.tabId);
+		} finally {
+			clearTimeout(timeout);
+			if (completed || !attempt.submitted || !this.tabs.has(tab.tabId)) await rm(marker, { force: true }).catch(() => undefined);
+			tab.signIn = undefined;
+			tab.last = undefined;
+			if (attempt.submitted) {
+				try { this.vault.record(origin, completed, tab.taskId); } catch { this.options.log("shared browser: could not record sign-in"); }
+			}
+			for (const wake of [...tab.held]) wake();
+			this.#changed();
+		}
+		return completed;
+	}
+
+	changeSignIn(change: SignInChange) {
+		const origin = exactOrigin(change.origin);
+		if (["save", "rule", "forget"].includes(change.action)) {
+			for (const tab of this.tabs.values()) if (tab.signIn?.origin === origin) tab.signIn.cancel();
+			return this.vault.change(change);
+		}
+		if (!change.token) throw Error();
+		for (const tab of this.tabs.values()) {
+			if (tab.signIn?.origin === origin && tab.signIn.prompt.token === change.token) return tab.signIn.answer(change);
+			if (tab.remember?.origin === origin && tab.remember.token === change.token) {
+				if (change.action === "remember") {
+					this.vault.change({ action: "remember", origin, ...tab.remember.credentials });
+					this.vault.record(origin, true, tab.taskId);
+				} else if (change.action !== "cancel") throw Error();
+				tab.remember = undefined;
+				this.#changed();
+				return;
+			}
+		}
+		throw Error();
+	}
+
+	#submitted(tab: Tab, payload: string) {
+		if (!tab.control || tab.changingControl) return;
+		try {
+			const { origin, username, password } = JSON.parse(payload);
+			if (exactOrigin(origin) !== origin || this.vault.get(origin)) return;
+			const token = randomBytes(16).toString("hex");
+			tab.remember = { origin, token, credentials: { username, password } };
+			setTimeout(() => {
+				if (tab.remember?.token === token) { tab.remember = undefined; this.#changed(); }
+			}, 120_000).unref();
+			this.#changed();
+		} catch { /* Never report a binding payload. */ }
+	}
+
+	/** Cookie names and values never leave this method. */
 	async signedIn(): Promise<{ running: boolean; sites: { host: string; cookies: number }[] }> {
 		const cdp = this.#cdp;
 		if (!cdp || cdp.closed) return { running: false, sites: [] };
@@ -1103,7 +1215,7 @@ export class BrowserHost {
 			tabId, cdp, targetId: front.targetId, maxWidth: options.maxWidth, pageSize: VIEWPORT, send: options.send,
 			onEnded: () => { tab.viewers.delete(entry); },
 			// While the owner holds the tab the last picture is not kept: it would show the owner's page to the next viewer.
-			onPicture: picture => { if (!tab.control) tab.last = picture; },
+			onPicture: picture => { if (!tab.control && !tab.signIn) tab.last = picture; },
 		});
 		entry.viewer = viewer;
 		tab.viewers.add(entry);
@@ -1120,6 +1232,6 @@ export class BrowserHost {
 				format: "jpeg", quality: 70, clip: { x: 0, y: 0, width: VIEWPORT.width, height: VIEWPORT.height, scale },
 			}, sessionId, 5_000);
 			return { jpeg: Uint8Array.from(Buffer.from(shot.data, "base64")), width: VIEWPORT.width, height: VIEWPORT.height, capturedAt: Date.now() };
-		} catch { return tab.control ? undefined : tab.last; }
+		} catch { return tab.control || tab.signIn ? undefined : tab.last; }
 	}
 }

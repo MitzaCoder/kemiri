@@ -3075,6 +3075,7 @@ data class BrowserTab(
     val `ask`: BrowserTabAsk? = null,
     val `loaded`: Boolean,
     val `control`: BrowserControl? = null,
+    val `signIn`: BrowserTabSignIn? = null,
     val `held`: Boolean? = null,
     val `standIn`: BrowserStandIn? = null,
     val `downloads`: List<BrowserDownload>? = null,
@@ -3095,6 +3096,13 @@ data class BrowserTabAsk(
     val `questionId`: String,
     val `host`: String,
     val `options`: List<String>
+)
+
+@Serializable
+data class BrowserTabSignIn(
+    val `origin`: String,
+    val `token`: String,
+    val `phase`: String
 )
 
 @Serializable(with = BrowserStandInSerializer::class)
@@ -3354,7 +3362,20 @@ data class BrowserDownloadRequest(
 @Serializable
 data class BrowserSignedInRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "browser.signedin",
-    val `id`: String = java.util.UUID.randomUUID().toString()
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `change`: BrowserSignedInRequestChange? = null
+)
+
+@Serializable
+data class BrowserSignedInRequestChange(
+    val `action`: String,
+    val `origin`: String,
+    val `rule`: String? = null,
+    val `token`: String? = null,
+    val `username`: String? = null,
+    val `password`: String? = null,
+    val `authenticator`: String? = null,
+    val `code`: String? = null
 )
 
 @Serializable
@@ -3492,13 +3513,29 @@ data class BrowserSignedInResponse(
     @kotlinx.serialization.EncodeDefault val `type`: String = "browser.signedin",
     val `id`: String,
     val `running`: Boolean,
-    val `sites`: List<BrowserSignedInResponseSitesItem>
+    val `sites`: List<BrowserSignedInResponseSitesItem>,
+    val `saved`: List<BrowserSignedInResponseSavedItem>
 )
 
 @Serializable
 data class BrowserSignedInResponseSitesItem(
     val `host`: String,
     val `cookies`: Long
+)
+
+@Serializable
+data class BrowserSignedInResponseSavedItem(
+    val `origin`: String,
+    val `rule`: String,
+    val `authenticator`: Boolean,
+    val `history`: List<BrowserSignedInResponseSavedItemHistoryItem>
+)
+
+@Serializable
+data class BrowserSignedInResponseSavedItemHistoryItem(
+    val `at`: String,
+    val `taskId`: String? = null,
+    val `completed`: Boolean
 )
 
 @Serializable

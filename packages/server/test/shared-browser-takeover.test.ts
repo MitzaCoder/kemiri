@@ -9,7 +9,9 @@ import { inflateSync } from "node:zlib";
 import { join } from "node:path";
 import { BROWSER_MODIFIER, encodeBrowserInput, type BrowserInputEvent, type BrowserStatus, type BrowserTab } from "@kemiri/protocol";
 import { childEnvironment } from "../src/child-environment.ts";
-import { createSetup, errorOf, TestClient } from "./support.ts";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { authenticatorCode } from "../src/shared-browser-vault.ts";
+import { createSetup, entryText, errorOf, TestClient, ViewClient } from "./support.ts";
 
 const chromium = Bun.which("chromium") ?? Bun.which("chromium-browser") ?? Bun.which("google-chrome");
 const cli = childEnvironment().TEST_AGENT_BROWSER;
@@ -20,6 +22,8 @@ const faux = { provider: "faux", modelId: "faux-1" };
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
+// RFC 6238 Appendix B uses the ASCII sequence 1234567890 twice.
+const RFC6238_VECTOR = "GEZDGNBVGY3TQOJQ".repeat(2);
 const CANARY = "kemiri-canary-7f3a91c2";
 
 /** A synthetic site: a sign-in form, a members page, and one page with every kind of native UI. */
@@ -39,8 +43,13 @@ function demoSite() {
 			if (url.pathname === "/login" && request.method === "POST") {
 				const form = new URLSearchParams(await request.text());
 				state.posts.push(`${form.get("user")}:${form.get("pass")}`);
+				if (form.get("pass") === CANARY && form.get("user") === "member") return html("Code", `<form action="/verify" method="post"><input name="code" autocomplete="one-time-code"></form>`);
 				if (form.get("pass") === "open-sesame") return new Response(null, { status: 303, headers: { location: "/", "set-cookie": "sid=member; Path=/; HttpOnly" } });
 				return html("Sign in", "<h1>Wrong password</h1>");
+			}
+			if (url.pathname === "/verify") {
+				const code = new URLSearchParams(await request.text()).get("code");
+				if (code === "654321" || [Date.now(), Date.now() - 30000].some(time => code === authenticatorCode(RFC6238_VECTOR, time))) return html("Signed in", "Members only");
 			}
 			if (url.pathname === "/native") return html("Native", `
 				<select id="pick" aria-label="Plan"><option value="s">Starter<option value="p">Studio<option value="t">Team</select>
@@ -252,6 +261,9 @@ stack("the owner signs in by hand: the agent's calls wait, nothing typed is kept
 	// Hand back: the waiting call returns with a note, and the agent sees the signed-in page.
 	const back = await me.handBack();
 	expect(back).toMatchObject({ type: "browser.handback", tab: { driver: "idle" } });
+	const prompt = (await me.tab()).signIn!;
+	expect(prompt.phase).toBe("remember");
+	expect(await client.request({ type: "browser.signedin", change: { action: "remember", origin: prompt.origin, token: prompt.token } })).toMatchObject({ saved: [{ origin: site.origin, rule: "ask" }] });
 	const snapshot = await waiting;
 	expect(snapshot.isError).toBe(false);
 	expect(snapshot.text).toContain("The owner was in control of this tab");
@@ -516,3 +528,77 @@ stack("a page the agent navigates is pictured whole, not small in the corner of 
 		expect(red).toBeGreaterThanOrEqual(width - 2);
 	}
 }, 60_000);
+
+stack("saved sign-in holds calls through approval and the second factor and refuses a different port", async () => {
+	const f = await fixture();
+	const { client, runtime, browser, setup, logs } = f;
+	const site = demoSite(), other = demoSite();
+	const origin = site.origin;
+	const saved = await client.request({ type: "browser.signedin", change: { action: "save", origin, username: "member", password: CANARY } });
+	expect(saved).toMatchObject({ saved: [{ origin, rule: "ask", authenticator: false }] });
+	const me = owner(f, await openSite(f, "/", other.origin));
+	const wrong = callTool(runtime, "browser_sign_in", {});
+	const manual = await until(async () => (await me.tab()).signIn, "manual prompt");
+	expect(manual.phase).toBe("manual");
+	await client.request({ type: "browser.signedin", change: { action: "cancel", origin: other.origin, token: manual.token } });
+	expect((await wrong).isError).toBe(true);
+	expect(other.state.posts).toEqual([]);
+	await openSite(f, "/", origin);
+	const requests: string[] = [];
+	setup.faux.setResponses([
+		request => { requests.push(JSON.stringify(request)); return fauxAssistantMessage([fauxToolCall("browser_sign_in", {})], { stopReason: "toolUse" }); },
+		request => { requests.push(JSON.stringify(request)); return fauxAssistantMessage("Finished private request"); },
+	]);
+	const transcript = new ViewClient(client);
+	await transcript.start(f.projectId);
+	await client.request({ type: "conversation.submit", projectId: f.projectId, requestId: "private-demo", content: "Sign in to this demo." });
+	const approval = await until(async () => (await me.tab()).signIn, "approval");
+	expect(approval.phase).toBe("approve");
+	let finished = false;
+	const capture = callTool(runtime, "browser_screenshot", {});
+	const reading = callTool(runtime, "browser_text", {}).finally(() => { finished = true; });
+	await until(async () => (await me.tab()).held, "agent held");
+	await client.request({ type: "browser.signedin", change: { action: "approve", origin, token: approval.token } });
+	const prompt = await until(async () => { const p = (await me.tab()).signIn; return p?.phase === "code" && p; }, "code prompt");
+	expect(finished).toBe(false);
+	expect(await everyFile(join(browser.runner.directory, "shots"), () => false)).toEqual([]);
+	expect((await me.tab()).held).toBe(true);
+	await client.request({ type: "browser.signedin", change: { action: "code", origin, token: prompt.token, code: "654321" } });
+	await transcript.waitForView(view => view.entries.some(entry => entry.kind === "pi.assistant" && entryText(entry).includes("Finished private request")));
+	expect(requests.length).toBe(2);
+	expect(requests[1]!.includes("private sign-in form completed")).toBe(true);
+	expect(JSON.stringify({ requests, view: transcript.view }).includes(CANARY)).toBe(false);
+	expect((await reading).text).toContain("Members only");
+	expect((await capture).isError).toBe(false);
+	expect(await client.request({ type: "browser.signedin" })).toMatchObject({ saved: [{ origin, history: [{ completed: true }] }] });
+	expect(JSON.stringify({ outputs, logs, saved }).includes(CANARY)).toBe(false);
+	for (const path of [join(setup.configDir, "browser-sign-ins.key"), join(browser.directory, "sign-ins.enc")]) {
+		expect((await stat(path)).mode & 0o777).toBe(0o600);
+	}
+	for (const path of [...await everyFile(setup.dataDir, p => p.startsWith(join(browser.directory, "profile"))), ...await everyFile(browser.runner.directory, () => false)]) {
+		expect((await readFile(path)).includes(CANARY)).toBe(false);
+	}
+}, 120_000);
+
+test("authenticator codes use the six low digits of the RFC 6238 vector", () => {
+	expect(authenticatorCode(RFC6238_VECTOR, 59000)).toBe("287082");
+	expect(() => authenticatorCode("not a key")).toThrow();
+});
+
+stack("an automatic sign-in uses TOTP but never trusts the cached tab address instead of the real frame", async () => {
+	const f = await fixture();
+	const site = demoSite(), other = demoSite();
+	const saved = await f.client.request({ type: "browser.signedin", change: {
+		action: "save", origin: site.origin, rule: "auto", username: "member", password: CANARY, authenticator: RFC6238_VECTOR,
+	} });
+	expect(saved).toMatchObject({ saved: [{ rule: "auto", authenticator: true }] });
+	expect(JSON.stringify(saved).includes(RFC6238_VECTOR)).toBe(false);
+	await openSite(f, "/", site.origin);
+	expect((await callTool(f.runtime, "browser_sign_in", {})).isError).toBe(false);
+	expect((await callTool(f.runtime, "browser_text", {})).text).toContain("Members only");
+	const tabId = await openSite(f, "/", other.origin);
+	// Simulate the cached address lagging behind a navigation to a visually identical login page.
+	f.browser.host.tab(tabId)!.url = site.origin;
+	expect((await callTool(f.runtime, "browser_sign_in", {})).isError).toBe(true);
+	expect(other.state.posts).toEqual([]);
+}, 120_000);

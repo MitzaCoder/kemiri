@@ -563,7 +563,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	const sharedBrowser = options.sharedBrowser === false || (options.sharedBrowser === undefined && serverSettings.KEMIRI_SHARED_BROWSER?.trim().toLowerCase() === "off")
 		? undefined
 		: new SharedBrowser({
-			dataDir, log, ...(options.now === undefined ? {} : { now: () => new Date(options.now!()).toISOString() }),
+			configDir: options.configDir ?? resolveConfigDir(), dataDir, log, ...(options.now === undefined ? {} : { now: () => new Date(options.now!()).toISOString() }),
 			agentCommand: async () => { const ready = await browsers.ensureReady(); return typeof ready === "string" ? null : ready.binary; },
 			...(options.sharedBrowser ?? {}),
 		});

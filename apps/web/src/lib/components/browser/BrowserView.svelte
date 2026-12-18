@@ -50,7 +50,17 @@
 	let keys = $state<HTMLTextAreaElement>();
 	let busy = $state(false);
 	/** In a narrow view the question does not fit on the picture: it sits under it instead. */
-	const docked = $derived((pill.kind === 'ask' || standIn !== undefined) && width > 0 && width < 480);
+	const titles = { approve: 'Sign in?', manual: 'Sign in by hand', private: 'Signing in privately…', code: 'Enter the six-digit code', remember: 'Remember this sign-in?' };
+	async function reply(action: 'approve' | 'code' | 'remember' | 'cancel', value?: string) {
+		if (!tab.signIn || busy) return;
+		const { origin, token } = tab.signIn;
+		busy = true;
+		answerError = undefined;
+		try { await feed.client.getBrowserSignedIn({ origin, token, action, ...(value ? { code: value } : {}) }); }
+		catch { answerError = 'Could not answer this sign-in request.'; }
+		finally { busy = false; }
+	}
+	const docked = $derived((tab.signIn || pill.kind === 'ask' || standIn !== undefined) && width > 0 && width < 480);
 	const ring = $derived(ringFor(tab));
 	const question = $derived(tab.ask ? board?.board?.questions.find(row => row.id === tab.ask!.questionId && row.status === 'open') : undefined);
 
@@ -324,8 +334,33 @@
 {/snippet}
 
 {#snippet pillBody()}
-		<div class="pill" class:docked data-kind={pill.kind} role="status" aria-live="polite">
-			{#if pill.kind === 'ask'}
+		<div class="pill" class:docked data-kind={tab.signIn ? 'ask' : pill.kind} role="status" aria-live="polite">
+			{#if tab.signIn}
+				{@const phase = tab.signIn.phase}
+				<h4><span class="orb wait"></span>{titles[phase]}</h4>
+				<b class="origin">{tab.signIn.origin}</b>
+				{#if phase === 'remember'}
+					<p>Save it encrypted on this computer and ask before using it again?</p>
+				{:else}
+					<p>The agent is paused and can’t see the page.</p>
+				{/if}
+				{#if phase === 'code'}
+					<form class="row" onsubmit={event => { event.preventDefault(); const value = String(new FormData(event.currentTarget).get("code")); event.currentTarget.reset(); void reply('code', value); }}>
+						<input name="code" type="password" aria-label="Six-digit code" pattern={"[0-9]{6}"} maxlength="6" required inputmode="numeric" autocomplete="one-time-code" placeholder="······" />
+						<button class="btn solid" disabled={busy}>Continue</button>
+					</form>
+				{/if}
+				<div class="row">
+					<button class="btn quiet" disabled={busy} onclick={() => void reply('cancel')}>{phase === 'remember' ? 'Not now' : phase === 'private' || phase === 'code' ? 'Cancel and close tab' : 'Cancel'}</button>
+					{#if phase === 'approve' || phase === 'manual'}
+						<button class="btn" disabled={busy} onclick={() => void takeOver()}>Take over</button>
+					{/if}
+					{#if phase === 'approve' || phase === 'remember'}
+						<button class="btn solid" disabled={busy} onclick={() => void reply(phase)}>{phase === 'remember' ? 'Save' : 'Sign in'}</button>
+					{/if}
+				</div>
+				{#if answerError}<p class="error" role="alert">{answerError}</p>{/if}
+			{:else if pill.kind === 'ask'}
 				<h4><span class="orb wait"></span>{pill.title}</h4>
 				<p>
 					{tab.label} wants to open this site. Nobody has decided about it yet. A page can try to steer an agent, so allow only sites you trust for this work.
@@ -397,6 +432,8 @@
 	.pill p.error { color: var(--tone-danger); }
 	.pill .row { display: flex; gap: 4px; justify-content: flex-end; flex-wrap: wrap; }
 	.pill.docked[data-kind='ask'] { position: static; transform: none; width: auto; max-width: none; box-shadow: none; background: var(--tone-surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+	.pill input { border: 1px solid var(--tone-border); background: var(--tone-surface-2); color: var(--tone-fg); border-radius: 12px; font-size: 16px; letter-spacing: 5px; text-align: center; padding: 6px; flex: 1; min-width: 110px; width: 120px; }
+	.origin { overflow-wrap: anywhere; }
 	.pill .muted { color: var(--tone-fg-muted); }
 	.pill-error { color: var(--tone-danger); }
 	.btn { border: 0; background: transparent; color: var(--tone-primary); font-weight: 600; font-size: 12.5px; padding: 6px 12px; border-radius: 999px; white-space: nowrap; cursor: pointer; }

@@ -47,7 +47,7 @@ export class AgentBrowserRunner {
 			const proxy = TabProxy.start({
 				upstreamPort: () => host.port, browserVersion: () => host.version ?? "",
 				tab: () => { const current = host.tab(tab.tabId); return { targetId: current ? host.targetOf(current) : undefined, url: current?.url ?? "", title: current?.title ?? "" }; },
-				locked: () => host.tab(tab.tabId)?.control !== undefined,
+				locked: () => !!(tab.control || tab.signIn),
 				...(this.options.onCall ? { onCall: this.options.onCall } : {}), log: this.options.log,
 			});
 			entry = { proxy, generation: host.generation, session: `sb${tab.tabId}x${randomBytes(3).toString("hex")}` };
@@ -95,7 +95,7 @@ export class AgentBrowserRunner {
 		this.#prepare();
 		const binary = await this.options.command();
 		if (!binary) return { ok: false, text: "The agent-browser tool is not installed on this backend.", code: null, timedOut: false };
-		if (tab.control || signal.aborted) return { ok: false, code: null, timedOut: false, text: "The owner interrupted this browser call." };
+		if (tab.control || tab.signIn || signal.aborted) return { ok: false, code: null, timedOut: false, text: "The owner interrupted this browser call." };
 		const entry = this.#proxy(tab);
 		const state = this.#proxies.get(tab.tabId)!;
 		// After a Chromium restart the CLI's daemon holds a dead connection; end that session so this call starts a fresh one.

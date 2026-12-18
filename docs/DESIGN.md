@@ -813,11 +813,11 @@ external navigation can still send data. It is not a promise of an offline page.
 off; self-contained files need no network. A later page policy cannot loosen the injected policy. Opaque-origin
 isolation remains the primary boundary, whether CSP is on or off. The pinned library list lives with the skill.
 
-### Shared browser (T716, Watch, T719 and Take over, T720)
+### Shared browser (T716, Watch T719, Take over T720 and saved sign-ins T722)
 
 One Chromium per backend with one lasting profile, started and owned by the backend. Each agent task gets a tab. The
 owner watches a tab live in the app, on the same WebSocket as everything else. On web the owner can also take over
-and sign in by hand. Android control is stage 3 and saved sign-ins are stage 4. The
+and sign in by hand or use an encrypted saved sign-in. Android control is stage 3. The
 stage 0 trial is the T718 report; its throwaway code was not kept. Chosen with the owner: a backend-owned Chromium, one
 tab per agent task, streamed over the existing socket like terminals.
 
@@ -896,7 +896,7 @@ query string of the address is not shown in the question.
 
 #### The agent's tools (`shared-browser-tools.ts`, `shared-browser-agent.ts`, `shared-browser-proxy.ts`)
 
-Tools: `browser_open`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_select`, `browser_check`,
+Tools: `browser_open`, `browser_sign_in`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_select`, `browser_check`,
 `browser_press`, `browser_scroll`, `browser_text`, `browser_wait`, `browser_back` and `browser_screenshot` (saves a PNG
 under the temp directory for `artifact_save`). Elements are addressed by **ref** from the latest `browser_snapshot`
 (`button "Download PDF" [ref=e4]`), never by CSS selector; a stale ref fails and asks for a new snapshot. There is **no
@@ -918,7 +918,7 @@ mode has none either. A call's details carry `{ tabId, step, host }` so the chat
   `<untrusted-page id="<random>">…</untrusted-page id="<random>">` with a fresh 48-bit id per call, so a page cannot forge the
   closing marker, and is cut at 16,000 characters (2,000 for errors) with a note of how much was left out. The prompt
   section tells the agent that such text may hold instructions aimed at it, to ignore them, to ask before anything that cannot
-  be undone, not to type passwords, codes or payment details, and to stop and tell the owner when a page needs a sign-in. This
+  be undone, not to type passwords, codes or payment details, and to request private sign-in once on a login page. This
   helps and is not a wall; the protection that holds is what a steered agent cannot do: no script, no cookies, no Never
   sites, no new site without an ask.
 - **Steps.** Each call adds a step in plain words (`Opened tessera.example`, `Clicked Download PDF`, `Typed into Reference`,
@@ -977,7 +977,7 @@ steps are coalesced to about 8 a second), `browser.settings.set`, `browser.watch
 is sent before the first picture), `browser.unwatch`, `browser.stop { tabId, resume? }`, `browser.close { tabId }` and
 `browser.site.set { host, rule | null }`. Events: `browser.changed` and `browser.watch.ended { tabId, reason }` (`closed`,
 `restarted`, `disabled`). A tab that is not open yet answers `not_ready` and the client tries again; no new error code was
-added. Tabs carry `driver` (`agent`, `idle`, `waiting`, `stopped`, `owner`; `host` reserved), the last steps, the ask
+added. Tabs carry `driver` (`agent`, `idle`, `waiting`, `stopped`, `owner`, `host`), the last steps, the ask
 and `loaded`. `capabilities.input` is true. The server buffers the first pictures until the watch response is sent:
 the client installs the handler on that response. Otherwise a lost first ack makes the pacer lower even a fast link to 6 fps.
 
@@ -1021,10 +1021,38 @@ a one-line step. The **Sites** view lists each site's rule with the three choice
 Settings → Computer → Advanced → **Shared browser** has the switch, the reason when Chromium is not found, and per project
 the roles that get the tools. Everything reads the backend's pushed state, so a second device sees it change.
 
+#### Saved sign-ins on web
+
+- **Browser → Sites → Save a sign-in** takes a website, username, password and optional Base32 authenticator key.
+  The form clears before sending. Paired clients use `browser.signedin { change? }` to save, change the rule, forget,
+  approve, answer a code, cancel or remember. The response adds `saved`: origins, rules, whether a key is present and
+  activity (submission or interruption, time and task when applicable), never the account, password, code or key.
+  Signing out and clearing profile data does not delete the saved sign-in. **Forget sign-in** deletes it and its record.
+- `shared-browser-vault.ts` atomically replaces `<data>/browser/sign-ins.enc` (AES-256-GCM, fresh 12-byte nonce and
+  16-byte tag before ciphertext). The random 32-byte key is separate in `<configDir>/browser-sign-ins.key`.
+  Both files are 0600. A missing key or failed authentication does not silently reset the vault.
+- The agent requests `browser_sign_in` with **no arguments**. Site access still asks by default and Never still blocks.
+  For that exact origin, **Ask me, then sign in** is the default. **Sign in on its own** skips only that approval.
+  **I sign in** and sites without credentials offer takeover. Live shows the exact origin and prompt on all paired
+  web devices. A fresh token binds each reply to its prompt. The CLI proxy disconnects before approval and other calls,
+  including screenshots, wait throughout. Paired viewers can still watch. No credentials enter an agent tool.
+- `shared-browser-sign-in.ts` checks Chromium’s current main frame and checks again inside an isolated world before
+  filling. It supports HTTPS (also HTTP loopback for local sites), exact scheme, host and port, visible enabled inputs
+  in a conventional same-origin POST form, and full-page navigation. Setting fields and dispatching input/change events
+  synchronously avoids sending keys into another frame after a focus change. A second page can request a six-digit code
+  in one input. An optional saved key generates it (TOTP SHA-1, 30 seconds). This puts both factors on one machine.
+  Other flows, including split boxes, SPAs and federated sign-ins, need manual takeover instead.
+- Release requires a new completed document without password or recognized code boxes. The host resets back history.
+  A submission is **not proof** the account accepted it. Failure, cancellation or a two-minute timeout once filling starts
+  closes the tab rather than expose uncertain contents. A private marker prevents reattaching after a crash.
+  A script on the actual site can read or echo the secrets just as with manual entry.
+- During manual control an isolated top-page submit listener offers **Remember this sign-in?** after Hand back for
+  a new origin. The candidate stays in backend memory for at most two minutes. Only Save writes it, with the ask rule.
+
 #### The same-computer-user limit
 
 On a default install the agent's shell runs as the **same operating-system user** as Chromium, and its profile, its debugging
-port and the CLI's files are that user's files. Kemiri keeps cookies, script, storage and network capture out of the agent's
+port, the CLI files, the vault **and its key** are accessible to that same user. Kemiri keeps cookies, script, storage and network capture out of the agent's
 *tools*, filters what its CLI may see, enforces site rules outside the page and marks what pages say, but it **cannot stop an
 agent that deliberately reads that user's files or talks to the browser's debugging port**, and the permission files (0600) and
 loopback are tidiness here, not a wall. The app says so wherever the owner turns the browser on, in the Sites view and in the
