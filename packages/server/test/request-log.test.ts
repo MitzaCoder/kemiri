@@ -226,7 +226,7 @@ describe("request log", () => {
 		await test.restart();
 		await test.server.requestLogBackfill;
 		const back = await logged(test, 2);
-		const comparable = (row: RequestRow): RequestRow => ({ ...row, changes: null, retention: null, source: "backfill", billing: null });
+		const comparable = ({ firstTokenMs: _first, streamEndMs: _end, ...row }: RequestRow): RequestRow => ({ ...row, changes: null, retention: null, source: "backfill", billing: null });
 		expect(back).toEqual(live.map(comparable));
 		const rollup = () => {
 			using db = new Database(join(test.dataDir, REQUEST_LOG_FILE), { readonly: true });
@@ -288,8 +288,17 @@ describe("observing requests", () => {
 			streamSimple: (model: { provider: string }, _context: unknown, options?: { onPayload?: (payload: unknown, model: unknown) => unknown }) => {
 				calls += 1;
 				const payload = { system: [{ type: "text", text: calls === 1 ? "one" : "two" }], messages: [] };
-				const result = Promise.resolve(options?.onPayload?.(payload, {})).then(() => answer(calls * 1000, model.provider));
-				return { result: () => result };
+				const stream = {
+					push(_event: unknown) {},
+					result: () => result,
+				};
+				const result = Promise.resolve(options?.onPayload?.(payload, {})).then(() => {
+					stream.push({ type: "start" });
+					stream.push({ type: "text_delta", delta: "" });
+					if (calls === 1) stream.push({ type: "thinking_delta", delta: "thinking" });
+					return answer(calls * 1000, model.provider);
+				});
+				return stream;
 			},
 		} as unknown as Models;
 		const observed = log.observeModels(models);
@@ -320,6 +329,9 @@ describe("observing requests", () => {
 		await log.flush();
 		expect(sent).toHaveLength(5);
 		const rows = log.store.rows({ from: 0, to: 10_000 });
+		expect(rows[0]?.firstTokenMs).toBeNumber();
+		expect(rows[0]?.streamEndMs).toBeNumber();
+		expect(rows[1]?.firstTokenMs).toBeUndefined();
 		expect(rows.map((row) => row.at)).toEqual([1000, 3000, 4000, 5000]);
 		expect(rows.map((row) => [row.billing, row.priced])).toEqual([["api_key", false], ["subscription", true], ["plan_key", false], ["plan_key", false]]);
 		expect(rows[1]?.changes).toEqual(["wire:system[0]"]);
@@ -493,6 +505,44 @@ describe("cache stats", () => {
 		} finally {
 			store.close();
 		}
+	});
+
+	it("refreshes the project fit after inserts and withholds estimates for narrow or inverted trends", () => {
+		const store = RequestLogStore.open(":memory:");
+		try {
+			const latest = () => store.conversationActivity("p", 1, 100_000).modelSpeeds!;
+			expect(latest()).toEqual([]);
+			for (let i = 0; i < 10; i++) {
+				store.insert(row({ at: i, input: 1000 + i, firstTokenMs: 200 + i, streamEndMs: 1000 }));
+				store.insert(row({ at: i, model: "inverse", input: 500 * i, firstTokenMs: 800 - i * 50, streamEndMs: 1000 }));
+			}
+			const models = latest();
+			expect(models.find(m => m.model === "inverse")!.ranges[0]).toMatchObject({ prompt: null, latencyMs: 775, latencySamples: 2, unavailable: "No reliable timing trend" });
+			expect(models.find(m => m.model !== "inverse")!.ranges[0]).toMatchObject({ prompt: null, latencyMs: 204.5, latencySource: "all", unavailable: "Need more varied prompt sizes" });
+		} finally { store.close(); }
+	});
+
+	it("fits latency and uncached prompt speed independently of generation and trims queue stalls", () => {
+		const store = RequestLogStore.open(":memory:");
+		try {
+			const now = 40 * 86_400_000;
+			for (let i = 0; i < 12; i++) {
+				const firstTokenMs = i === 6 ? 90_000 : 200 + i * 500;
+				store.insert(row({ at: now - 1000 - i, input: 0, cacheWrite: i * 1000, cacheRead: 99_000,
+					firstTokenMs, streamEndMs: firstTokenMs + 2000, reasoning: 50, conversationId: 2 }));
+			}
+			const timed = { at: now - 100, firstTokenMs: 120, streamEndMs: 1000 };
+			store.insert(row({ ...timed, stopReason: "error" }));
+			store.insert(row({ ...timed, projectId: "other" }));
+			store.insert(row({ ...timed, provider: "other", output: 1, at: now - 2 * 86_400_000 }));
+			const speeds = store.conversationActivity("p", 1, now).modelSpeeds!;
+			expect(speeds).toHaveLength(2);
+			const hourly = speeds[0]!.ranges[0]!;
+			expect(hourly.buckets).toHaveLength(24);
+			expect(hourly.buckets.at(-1)).toMatchObject({ generation: 50, generationSamples: 12, prompt: 2000, latencyMs: 200, promptSamples: 11 });
+			expect(speeds[1]!.ranges[0]!.latencyMs).toBeNull();
+			expect(speeds[1]!.ranges[1]).toMatchObject({ generation: null, prompt: null, latencyMs: 120, latencySource: "small" });
+		} finally { store.close(); }
 	});
 
 	it("reads a conversation's days, busiest day, longest quiet stretch and context over time in one pass", () => {

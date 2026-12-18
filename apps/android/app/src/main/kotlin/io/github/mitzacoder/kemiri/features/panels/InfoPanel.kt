@@ -122,6 +122,7 @@ import kotlinx.coroutines.launch
             if (numbers.isNotEmpty() || facts.isNotEmpty() || activity != null || toolList.isNotEmpty()) {
                 GlanceNumbers(numbers, worker?.let { startedLabel(it.createdAt, now) } ?: sinceLabel(stats?.startedAt, now), facts, activity, toolList)
             }
+            stats?.activity?.modelSpeeds?.let { ModelSpeeds(it) }
             GlanceGiven(
                 info, usage?.contextWindow, ::copy,
                 openSkills = if (route.workerId == null && PanelTab.Skills in panelTabs) ({ context.navigate(Destination.Panel(route, PanelTab.Skills)) }) else null,

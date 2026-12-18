@@ -1,3 +1,4 @@
+import { summarizeSpeeds, type SpeedSample } from "./model-speeds.ts";
 import type { OverviewUsage } from "./coordinator-overview.ts";
 import type { CacheWarmStretch, ContextActivity } from "@kemiri/protocol";
 /**
@@ -111,6 +112,9 @@ export type RequestRow = ConversationIdentity & {
 	retention: string | null;
 	changes: string[] | null;
 	source: RequestSource;
+	reasoning?: number;
+	firstTokenMs?: number;
+	streamEndMs?: number;
 	durationMs: number | null;
 };
 
@@ -150,6 +154,9 @@ type DbRow = {
 	retention: string | null;
 	changes: string | null;
 	source: string;
+	reasoning: number | null;
+	first_token_ms: number | null;
+	stream_end_ms: number | null;
 	duration_ms: number | null;
 };
 
@@ -189,6 +196,9 @@ const COLUMNS = [
 	"retention",
 	"changes",
 	"source",
+	"reasoning",
+	"first_token_ms",
+	"stream_end_ms",
 	"duration_ms",
 ] as const;
 
@@ -229,6 +239,9 @@ function toDb(row: RequestRow): DbRow {
 		retention: row.retention,
 		changes: row.changes === null ? null : JSON.stringify(row.changes),
 		source: row.source,
+		reasoning: row.reasoning ?? null,
+		first_token_ms: row.firstTokenMs ?? null,
+		stream_end_ms: row.streamEndMs ?? null,
 		duration_ms: row.durationMs,
 	};
 }
@@ -270,6 +283,9 @@ function fromDb(row: DbRow): RequestRow {
 		retention: row.retention,
 		changes: row.changes === null ? null : (JSON.parse(row.changes) as string[]),
 		source: row.source as RequestSource,
+		...(row.reasoning == null ? {} : { reasoning: row.reasoning }),
+		...(row.first_token_ms == null ? {} : { firstTokenMs: row.first_token_ms }),
+		...(row.stream_end_ms == null ? {} : { streamEndMs: row.stream_end_ms }),
 		durationMs: row.duration_ms,
 	};
 }
@@ -334,6 +350,8 @@ export class RequestLogStore {
 	readonly #projectUsageVersion = new Map<string, number>();
 	readonly #projectMaxRequestAt = new Map<string, number>();
 	#initialMaxRequestAt = Number.NEGATIVE_INFINITY;
+	readonly #hasStreamTiming: boolean;
+	readonly #speedCache = new Map<string, { minute: number; speeds: ContextActivity["modelSpeeds"] }>();
 	readonly #overviewUsageCache = new Map<string, {
 		globalVersion: number;
 		projectVersion: number;
@@ -350,6 +368,7 @@ export class RequestLogStore {
 		this.ledger = new LimitLedger(db);
 		this.subscriptionTerms = new SubscriptionTerms(db, this.ledger);
 		const knownColumns = new Set(db.query<{ name: string }, []>("PRAGMA table_info(requests)").all().map(column => column.name));
+		this.#hasStreamTiming = knownColumns.has("first_token_ms");
 		const columns = COLUMNS.filter(column => knownColumns.has(column));
 		this.#insert = db.prepare(
 			`INSERT INTO requests (${columns.join(", ")}) VALUES (${columns.map((column) => `$${column}`).join(", ")})`,
@@ -445,7 +464,9 @@ export class RequestLogStore {
 				}
 				const columns = new Set(db.query<{ name: string }, []>("PRAGMA table_info(requests)").all().map(column => column.name));
 				// Additive nullable field: a rollback can still open the same log and insert its rows.
-				if (!columns.has("token_counts_reported")) db.exec("ALTER TABLE requests ADD COLUMN token_counts_reported INTEGER");
+				for (const name of ["token_counts_reported", "first_token_ms", "stream_end_ms", "reasoning"]) {
+					if (!columns.has(name)) db.exec(`ALTER TABLE requests ADD COLUMN ${name} INTEGER`);
+				}
 				if (Number(schema?.value) === SCHEMA_VERSION) return;
 				for (const [name, type] of [["purpose", "TEXT"], ["billing", "TEXT"], ["period_id", "INTEGER"], ["priced", "INTEGER"]] as const) {
 					if (!columns.has(name)) db.exec(`ALTER TABLE requests ADD COLUMN ${name} ${type}`);
@@ -566,6 +587,7 @@ export class RequestLogStore {
 			this.#db.query("UPDATE limit_periods SET api_value = api_value + ?, requests = requests + 1 WHERE id = ?")
 				.run(row.cost, row.periodId);
 		}
+		this.#speedCache.delete(row.projectId);
 		this.#projectUsageVersion.set(row.projectId, (this.#projectUsageVersion.get(row.projectId) ?? 0) + 1);
 		const prevMax = this.#projectMaxRequestAt.get(row.projectId) ?? this.#initialMaxRequestAt;
 		if (row.at > prevMax) this.#projectMaxRequestAt.set(row.projectId, row.at);
@@ -665,6 +687,7 @@ export class RequestLogStore {
 		if (removed > 0) {
 			this.#globalUsageVersion += 1;
 			this.#overviewUsageCache.clear();
+			this.#speedCache.clear();
 		}
 		if (prunedStretches > 0) this.#notifyWarm(undefined, undefined);
 		return removed;
@@ -756,10 +779,43 @@ export class RequestLogStore {
 		`).all(projectId, conversationId, from);
 		return {
 			days: recent,
+			...(this.#hasStreamTiming ? { modelSpeeds: this.#projectSpeeds(projectId, now) } : {}),
 			busiest,
 			longestQuietMs: quiet?.gap === null || quiet?.gap === undefined ? null : Math.round(quiet.gap),
 			contextOverTime: thinPoints(points, from, now, 120),
 		};
+	}
+
+	#projectSpeeds(projectId: string, now: number): ContextActivity["modelSpeeds"] {
+		// Every watched conversation receives context pushes. Share the fits until
+		// the next project request or minute, whichever comes first.
+		const minute = Math.floor(now / 60_000);
+		const cached = this.#speedCache.get(projectId);
+		if (cached?.minute === minute) return cached.speeds;
+		const day = 86_400_000;
+		const rows = this.#db.query<SpeedSample, [string, number, number]>(`
+			SELECT provider, model, at, input + cache_write AS tokens, first_token_ms AS wait,
+				CASE WHEN output >= 32 AND stream_end_ms - first_token_ms >= 50
+				THEN output * 1000.0 / (stream_end_ms - first_token_ms) END AS generation FROM requests
+			WHERE project_id = ? AND at > ? AND at <= ? AND source = 'live' AND purpose IS NULL
+			AND stop_reason IN ('stop', 'length', 'toolUse') AND token_counts_reported IS NOT 0
+			AND first_token_ms > 0 AND stream_end_ms > first_token_ms
+			ORDER BY at DESC
+		`).all(projectId, now - 30 * day, now);
+		const speeds = Array.from(Map.groupBy(rows, s => JSON.stringify([s.provider, s.model])).values(), group => ({
+			provider: group[0]!.provider, model: group[0]!.model,
+			ranges: [1, 7, 30].map(days => {
+				const samples = group.filter(s => now - s.at < days * day);
+				const buckets = Array.from({ length: days === 1 ? 24 : days }, (): SpeedSample[] => []);
+				for (const sample of samples) {
+					const age = Math.floor((now - sample.at) / (days === 1 ? day / 24 : day));
+					buckets[buckets.length - age - 1]!.push(sample);
+				}
+				return { days, ...summarizeSpeeds(samples), buckets: buckets.map(summarizeSpeeds) };
+			}),
+		}));
+		this.#speedCache.set(projectId, { minute, speeds });
+		return speeds;
 	}
 
 	/** Retained model requests for one worker conversation, even if its task changed or its name was reused. */

@@ -116,6 +116,11 @@ export type ContextUsage = Static<typeof ContextUsageSchema>;
  * conversation's entries that counts summaries and cache misses; `activity` comes from one read of the request log.
  * Feature `context-stats`; an older server sends none of it and the tab simply leaves those figures out.
  */
+const speedEstimate = Type.Union([Type.Number(), Type.Null()]);
+const speedMetrics = {
+	generation: speedEstimate, generationSamples: Type.Integer(), prompt: speedEstimate, promptSamples: Type.Integer(),
+	latencyMs: speedEstimate, latencySamples: Type.Integer(), latencySource: Type.String(), unavailable: Type.String(),
+};
 export const ContextActivitySchema = Type.Object({
 	days: Type.Array(Type.Object({ day: Type.String({ description: "YYYY-MM-DD, in the server's time zone." }), requests: Type.Integer({ minimum: 0 }) }), {
 		description: "Requests a day over the last 30 days, oldest first, with quiet days as zero.",
@@ -127,6 +132,13 @@ export const ContextActivitySchema = Type.Object({
 	contextOverTime: Type.Array(Type.Object({ at: Type.Integer({ minimum: 0 }), tokens: Type.Integer({ minimum: 0 }) }), {
 		description: "The prompt size of the last 7 days' requests, at most 120 points, oldest first: it climbs, then drops at each summary.",
 	}),
+	modelSpeeds: Type.Optional(Type.Array(Type.Object({
+		provider: Type.String(), model: Type.String(),
+		ranges: Type.Array(Type.Object({
+			days: Type.Integer(), ...speedMetrics,
+			buckets: Type.Array(Type.Object({ ...speedMetrics })),
+		})),
+	}), { description: "Project generation median, estimated prompt tokens/s and latency. Rolling 1, 7 and 30 days, hourly then daily, oldest first." })),
 });
 export type ContextActivity = Static<typeof ContextActivitySchema>;
 

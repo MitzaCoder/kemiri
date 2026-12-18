@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ModelSpeeds from './ModelSpeeds.svelte';
 	import Banner from '#lib/components/Banner.svelte';
 	import ContextGiven from '#lib/components/ContextGiven.svelte';
 	import ContextNumbers from '#lib/components/ContextNumbers.svelte';
@@ -127,6 +128,9 @@
 					activity={activityView(stats?.activity)}
 					tools={toolBars(stats)}
 				/>
+				{#if stats?.activity?.modelSpeeds}
+					<ModelSpeeds models={stats.activity.modelSpeeds} />
+				{/if}
 				<ContextGiven {context} window={context.usage?.contextWindow ?? null} {skillsHref} />
 			{/if}
 		</div>

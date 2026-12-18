@@ -92,6 +92,7 @@ type AssistantLike = {
 	stopReason?: unknown;
 	durationMs?: unknown;
 	usage?: {
+		reasoning?: number;
 		tokenCountsReported?: boolean;
 		input?: unknown;
 		output?: unknown;
@@ -177,6 +178,7 @@ export class ConversationRequests {
 			cacheWrite,
 			cacheWrite1h: typeof usage.cacheWrite1h === "number" ? usage.cacheWrite1h : null,
 			output: count(usage.output),
+			...(usage.reasoning === undefined ? {} : { reasoning: usage.reasoning }),
 			cost: count(cost.total),
 			costInput: count(cost.input),
 			costCacheRead: count(cost.cacheRead),
@@ -201,6 +203,7 @@ export class ConversationRequests {
 type RequestTag = { projectId: string; conversationId: number; identity: ConversationIdentity };
 
 type PendingRequest = {
+	streamTiming?: { firstTokenMs: number; streamEndMs: number };
 	recorded?: () => void;
 	captureWarm: boolean;
 	warm: Omit<WarmRequest, "row" | "payload">;
@@ -425,7 +428,11 @@ export class RequestLog {
 				} };
 				this.#pendingSpenders.add(start);
 				const recorded = () => { this.#pendingSpenders.delete(start); };
-				let stream: { result?: () => Promise<unknown> };
+				// Observe pi-ai's outer stream at delivery, not when a possibly slow consumer drains it.
+				// The telemetry first chunk can be a start event, before any tokens arrive.
+				const began = performance.now();
+				let firstTokenMs: number | undefined;
+				let stream: { result?: () => Promise<unknown>; push?: (event: { type: string; delta?: string }) => void };
 				try { stream = value.call(models, model, context, observed) as typeof stream; }
 				catch (error) { recorded(); throw error; }
 				const retention = typeof options?.cacheRetention === "string" ? options.cacheRetention : "short";
@@ -433,9 +440,21 @@ export class RequestLog {
 				// Maintenance replaces pi-ai's entire body, so it does not need a second copy of the transcript.
 				try {
 					if (!stream.result) recorded();
+					if (stream.push && Object.isExtensible(stream)) {
+						const push = stream.push.bind(stream);
+						stream.push = event => {
+							if (event.delta && (event.type === "text_delta" || event.type === "thinking_delta" || event.type === "toolcall_delta")) {
+								firstTokenMs = Math.round(performance.now() - began);
+								stream.push = push;
+							}
+							push(event);
+						};
+					}
 					void stream
 						.result?.()
-						.then((message) => this.#enqueue({ recorded, captureWarm, tag: by, messages: sent, payload, message: message as AssistantLike, retention, warm: { models, model: sentModel, context: { messages: [] }, ...(authFingerprint === undefined ? {} : { authFingerprint }), ...(cacheHeaders === undefined ? {} : { cacheHeaders }), options: { ...options } as WarmRequest["options"] } }))
+						.then((message) => this.#enqueue({
+							...(firstTokenMs === undefined ? {} : { streamTiming: { firstTokenMs, streamEndMs: Math.round(performance.now() - began) } }),
+							recorded, captureWarm, tag: by, messages: sent, payload, message: message as AssistantLike, retention, warm: { models, model: sentModel, context: { messages: [] }, ...(authFingerprint === undefined ? {} : { authFingerprint }), ...(cacheHeaders === undefined ? {} : { cacheHeaders }), options: { ...options } as WarmRequest["options"] } }))
 						.catch(recorded);
 				} catch {
 					recorded();
@@ -605,7 +624,7 @@ export class RequestLog {
 			changes,
 			source: "live",
 		});
-		await this.#writeLiveRow({ ...row, priced: request.message.usage?.tokenCountsReported !== false && hasCatalogPrice(request.warm.model) }, request.recorded);
+		await this.#writeLiveRow({ ...row, ...request.streamTiming, priced: request.message.usage?.tokenCountsReported !== false && hasCatalogPrice(request.warm.model) }, request.recorded);
 		live.fingerprint = fingerprint;
 		this.store.savePromptState(projectId, conversationId, fingerprint, row.at);
 		await this.warming.real({ ...request.warm, row, payload: request.captureWarm ? request.payload : undefined });

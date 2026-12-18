@@ -7381,7 +7381,8 @@ data class ContextActivity(
     val `days`: List<ContextActivityDaysItem>,
     val `busiest`: ContextActivityBusiest?,
     val `longestQuietMs`: Long?,
-    val `contextOverTime`: List<ContextActivityContextOverTimeItem>
+    val `contextOverTime`: List<ContextActivityContextOverTimeItem>,
+    val `modelSpeeds`: List<ContextActivityModelSpeedsItem>? = null
 )
 
 @Serializable
@@ -7400,6 +7401,39 @@ data class ContextActivityBusiest(
 data class ContextActivityContextOverTimeItem(
     val `at`: Long,
     val `tokens`: Long
+)
+
+@Serializable
+data class ContextActivityModelSpeedsItem(
+    val `provider`: String,
+    val `model`: String,
+    val `ranges`: List<ContextActivityModelSpeedsItemRangesItem>
+)
+
+@Serializable
+data class ContextActivityModelSpeedsItemRangesItem(
+    val `days`: Long,
+    val `generation`: Double?,
+    val `generationSamples`: Long,
+    val `prompt`: Double?,
+    val `promptSamples`: Long,
+    val `latencyMs`: Double?,
+    val `latencySamples`: Long,
+    val `latencySource`: String,
+    val `unavailable`: String,
+    val `buckets`: List<ContextActivityModelSpeedsItemRangesItemBucketsItem>
+)
+
+@Serializable
+data class ContextActivityModelSpeedsItemRangesItemBucketsItem(
+    val `generation`: Double?,
+    val `generationSamples`: Long,
+    val `prompt`: Double?,
+    val `promptSamples`: Long,
+    val `latencyMs`: Double?,
+    val `latencySamples`: Long,
+    val `latencySource`: String,
+    val `unavailable`: String
 )
 
 @Serializable

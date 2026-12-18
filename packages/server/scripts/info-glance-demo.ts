@@ -206,9 +206,12 @@ if (log === undefined) throw new Error('No request log');
 let seed = 11;
 const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 function logRequest(conversationId: number, kind: 'main' | 'worker', at: number, promptTokens: number, model: string): void {
+	const input = Math.round(random() * 8000);
+	const firstTokenMs = 180 + Math.round(random() * 100 + input / (2 + Math.sin(at / 90000000)));
 	log!.store.insert({
+		firstTokenMs, streamEndMs: firstTokenMs + Math.round((kind === 'worker' ? 3500 : 7000) * (0.6 + random())),
 		at: Math.round(at), projectId, conversationId, kind, threadId: 'main', workerId: kind === 'worker' ? worker!.id : null, taskId: kind === 'worker' ? task.id : null, scheduleId: null,
-		provider: 'demo', model, stopReason: 'stop', input: 800, cacheRead: Math.max(0, promptTokens - 800), cacheWrite: 0, cacheWrite1h: 0, output: 600, cost: 0.04,
+		provider: 'demo', model, stopReason: 'stop', input, cacheRead: Math.max(0, promptTokens - input), cacheWrite: 0, cacheWrite1h: 0, output: 600, cost: 0.04,
 		costInput: 0, costCacheRead: 0, costCacheWrite: 0, costOutput: 0, promptTokens, idleMs: null, missTokens: 0, missCost: 0, missReason: null, wake: 'user',
 		retention: 'long', changes: [], source: 'live', durationMs: null,
 	});

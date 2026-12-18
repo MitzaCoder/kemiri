@@ -3305,6 +3305,11 @@ older release therefore keeps working with its own log. Requests logged during a
   Anthropic reports it), output, each cost and the total; prompt tokens; the idle gap since the conversation's previous
   request; the miss (tokens, cost, reason, every miss, no threshold) by the protocol's `CacheMissTracker`; what woke the
   agent; pi-ai's cache retention; what changed in the prompt; `live` or `backfill`; the response's duration.
+- Live tagged streams also store the monotonic offsets `first_token_ms` and `stream_end_ms` from the call to
+  `streamSimple` to the first nonempty text, thinking or tool argument delta and to stream completion. The outer
+  pi-ai stream's `push` is observed before the consumer can delay delivery. The initial metadata event does not
+  count. Separate nullable columns preserve the provider's original duration and allow rollback. `reasoning`
+  records the provider's optional subset of output. Old requests have no stream timing and are not reconstructed.
 - Schema 3 adds billing, binding-window period and catalog price status. Live rows record the provider's credential
   type at write time: OAuth is `subscription`, plan keys are `plan_key`, and other API keys are `api_key`. `agent`
   is reserved for later. Unknown and historical billing stays null. `priced = 0` means there is no catalog price,
@@ -9610,6 +9615,23 @@ tests on both sides; the design study is the "Glance" page chosen over the X-ray
   "Context stats" below): age, requests, tool calls, workers started, what the cache saved, requests a day, the most
   used tools, the week's sawtooth under the percent, what has happened since the last summary and when the latest
   ones were, and two more facts (the busiest day, the longest quiet stretch).
+- **Model speeds (T742).** `stats.activity.modelSpeeds` pools the project's conversations for a larger range
+  of prompt sizes, grouped by provider and model ID. The server reads timed live requests from the retained log,
+  not minute totals (the fit needs paired observations). Reuse results across context pushes until the next
+  project request or minute. Rolling 24 h, 7 d and 30 d windows by request start have hourly, daily and daily
+  buckets respectively. Each window and bucket is computed independently, with counts and gaps, not zeros.
+  - Successful stops, length limits and streamed tool calls qualify. Exclude errors, aborts, maintenance,
+    internal rounds, unreported counts and requests without a positive wait and generation interval. Generation
+    is the median of output (already includes reported reasoning) divided by seconds after the first token,
+    requiring ≥32 output tokens and ≥50 ms. Short outputs can still contribute first-token timings.
+  - Fit time to first token in milliseconds against uncached tokens (input plus cache writes, never cache reads).
+    Seed the slope from medians of the shortest and longest thirds, trim absolute residuals about their median
+    above 4.5 MAD (5 ms floor), then fit least squares. Require eight observations and 512 tokens of middle-half
+    spread before and after trimming, positive slope, nonnegative intercept and R² ≥0.5. Prompt tokens/s is
+    1000 divided by slope. The intercept estimates latency including setup, queue and network. These are not
+    device counters: hidden reasoning, cache behavior, buffering and changing loads can bias estimates.
+    If unavailable, explain why and show median first-token time for ≤512 uncached tokens, or explicitly all
+    sizes if none are small. Pale latency bars indicate that fallback.
 - **What the model is given.** A thin bar of the system prompt's make-up (Kemiri's own sections, instruction files,
   skills list, model notes, by the usual four characters a token; the skills block is measured from the prompt's
   `<available_skills>` text) with "about 10.3k tokens · 1% of the window", then four rows that open in place:
