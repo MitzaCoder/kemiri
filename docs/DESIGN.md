@@ -1568,6 +1568,25 @@ native PDFs**. Upstream would need document/file user-content types, catalog PDF
 modality/limits and Anthropic Messages document / OpenAI Responses input_file
 conversion (including the Codex adapter), plus replay/serialization support.
 
+**Media previews (T732).** In history, web and Android keep the original download chip and add a tappable
+HEIC/HEIF, AVIF or TIFF image, a video poster with playback, audio playback or the first page of a PDF.
+Unknown files and failed photo/document conversions keep just the chip. Device-authenticated attachment GETs
+and inline signed artifact URLs accept `rendition=thumb` (480 px) or `rendition=preview` (2560 px) for JPEGs.
+The task gallery uses the same renditions, leaving the original artifact and attachment bytes, names, model inputs
+and transcript image handling unchanged. Clients use the declared MIME, with common extensions as a fallback
+for generic binary uploads. Android streams seeks through Media3 using authenticated single-range GETs; web
+chat reads a bounded blob on play because native media tags cannot attach the bearer. Signed artifact players
+retain HTTP range streaming. PDF viewers use the browser's PDF support or Android PdfRenderer with an unlinked
+private file. No public media links or bearer query parameters are added.
+
+`media-previews.ts` tries Bun.Image with system codecs, then ImageMagick 7 with explicit HEIC/TIFF readers
+(including libheif for tiled images), then FFmpeg for images. FFmpeg also supplies video posters.
+Install a recent `ffmpeg` with HEIF support and Poppler's `pdftoppm` on the backend PATH for the full set.
+FFmpeg applies orientation metadata and only opens local self-contained media formats. Poppler renders one page.
+External processes time out after 20 seconds. Concurrent requests share work. Successful JPEGs are renamed into
+place beside the immutable source; conversation, artifact and version cleanup removes them too. HEAD only probes
+existing variants. Neither chat's 50 MiB upload cap nor the separate artifact size limit changes.
+
 Web and Android main/background chat composers show removable name/size/type
 chips before send and downloadable chips in history. Their pickers, web drop/paste
 and Android share intents accept any MIME. Task-sheet reply pickers use the same
@@ -4610,7 +4629,7 @@ later from this section.
   The page loads in a sandboxed `srcdoc` frame, with no script execution, offline networking and a CSP that only
   permits inline CSS and embedded images and fonts. This intentionally omits external assets and script-driven
   rendering. The full viewer still renders pages under its own policy.
-- **The Files section of a task** shows pages first, **Media** (images and videos) as a carousel, and **other files**
+- **The Files section of a task** shows pages first, **Media** (images, videos, audio and PDFs) as a carousel, and **other files**
   (text, audio, anything else) as the simple row list under it, opening `ArtifactDialog` as before. Media
   is ordered **oldest first** (save order), so a before/after sequence reads in order and "3 of 8" is stable while new
   ones arrive at the end.

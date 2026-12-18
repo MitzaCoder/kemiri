@@ -226,7 +226,8 @@ fun ArtifactScreen(
                 TextButton(onClick = { imageAttempts = 0; imageError = null; refresh++ }) { Text("Retry image") }
             }
             val url = signed?.url
-            when (artifact?.kind) {
+            if (artifact?.mimeType == "application/pdf" && url != null) SignedPdfPages(url)
+            else when (artifact?.kind) {
                 "text" -> text?.let { loaded ->
                     val tourArtifact = artifact.takeIf { it.isCodeTour() }
                     if (tourArtifact != null) TourOverview(context, tourArtifact, loaded, textTruncated) else {
@@ -243,7 +244,7 @@ fun ArtifactScreen(
                 "image", "video", "audio" -> if (url != null) when (artifact.kind) {
                     "image" -> {
                         val android = LocalContext.current
-                        val request = remember(url,imageRevision) { coil3.request.ImageRequest.Builder(android).data(url).diskCachePolicy(coil3.request.CachePolicy.DISABLED).memoryCachePolicy(coil3.request.CachePolicy.DISABLED).build() }
+                        val request = remember(url,imageRevision) { coil3.request.ImageRequest.Builder(android).data(artifact.imageUrl(url, thumbnail = false)).diskCachePolicy(coil3.request.CachePolicy.DISABLED).memoryCachePolicy(coil3.request.CachePolicy.DISABLED).build() }
                         if (viewing) ImageViewer(request, artifactTitle(artifact)) { viewing = false }
                         AsyncImage(model = request,contentDescription = "${artifact.name}, opens full screen",modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 480.dp)
                                 .clip(RoundedCornerShape(16.dp)).clickable(onClickLabel = "Open full screen") { viewing = true },
@@ -258,7 +259,7 @@ fun ArtifactScreen(
                         val playsOn = remember { InlineVideos.playsOn(memoryKey) }
                         ArtifactMedia(url, { refresh++ }, memoryKey = memoryKey, seeks = seeks, onDuration = { videoDuration = it }, autoplay = playsOn)
                     }
-                    "audio" -> key(artifact.id) { ArtifactMedia(url, { refresh++ }) }
+                    "audio" -> key(artifact.id) { ArtifactMedia(url, { refresh++ }, audioOnly = true) }
                 } else if (error == null) CircularProgressIndicator()
                 null -> if (error == null) CircularProgressIndicator()
                 else -> ArtifactFileRow(artifact)
@@ -298,4 +299,9 @@ private val artifactHttp = OkHttpClient.Builder().build()
 internal fun artifactRefreshDelay(expiresAt: String, now: Long): Long {
     val expires = runCatching { Instant.parse(expiresAt).toEpochMilli() }.getOrDefault(now + 60000)
     return (expires - now - 5000).coerceIn(1000,3600000)
+}
+
+@Composable
+internal fun SignedPdfPages(url: String) = PdfPages(url) {
+    artifactHttp.newCall(Request.Builder().url(url).build()).execute()
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { artifactPicture } from '#lib/artifacts.js';
 	import ChevronsLeftRightIcon from '@lucide/svelte/icons/chevrons-left-right';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import type { HarnessClient } from '@kemiri/client';
@@ -31,8 +32,8 @@
 
 	const beforeSource = useArtifactSource(() => (near ? { client, projectId: before.projectId, artifactId: before.id } : undefined));
 	const afterSource = useArtifactSource(() => (near ? { client, projectId: after.projectId, artifactId: after.id } : undefined));
-	const beforeUrl = $derived(beforeSource.current?.url);
-	const afterUrl = $derived(afterSource.current?.url);
+	const beforeUrl = $derived(artifactPicture(beforeSource.current?.url, before));
+	const afterUrl = $derived(artifactPicture(afterSource.current?.url, after));
 
 	let box = $state<HTMLDivElement | null>(null);
 	let position = $state(100);

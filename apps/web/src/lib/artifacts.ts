@@ -1,3 +1,4 @@
+import { needsPhotoPreview } from "@kemiri/protocol";
 /**
  * Artifact logic outside the components: labels and sizes, the kind filter, what an `artifact_save` call in the chat
  * names, and the image lightbox's zoom and pan maths.
@@ -265,4 +266,10 @@ export function wheelFactor(deltaY: number, deltaMode: number): number {
 /** A swipe that should close the lightbox: mostly down, far enough, at fit. */
 export function isDismissSwipe(zoom: Zoom, dx: number, dy: number): boolean {
 	return zoom.scale <= ZOOM_MIN + 0.01 && dy > 90 && Math.abs(dy) > Math.abs(dx) * 1.5;
+}
+
+/** Signed download URLs always point at the original. Only image elements opt into JPEG variants. */
+export function artifactPicture(url: string | undefined, artifact: Artifact, thumbnail = false) {
+	if (!url || (!needsPhotoPreview(artifact.mimeType) && artifact.mimeType !== 'application/pdf')) return url;
+	return `${url}&rendition=${thumbnail ? 'thumb' : 'preview'}`;
 }

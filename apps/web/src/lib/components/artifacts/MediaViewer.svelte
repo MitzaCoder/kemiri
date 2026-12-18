@@ -19,6 +19,7 @@
 	import MediaCaption from './MediaCaption.svelte';
 	import MediaCarousel from './MediaCarousel.svelte';
 	import MediaStrip from './MediaStrip.svelte';
+	import ArtifactPlayer from './ArtifactPlayer.svelte';
 	import MediaVideoSlide from './MediaVideoSlide.svelte';
 	import MediaZoomImage from './MediaZoomImage.svelte';
 	import type ZoomPane from './ZoomPane.svelte';
@@ -274,7 +275,9 @@
 							{@const root = items[at]!}
 							{@const slidePair = item.version === root.version ? pairs.get(root.id) : undefined}
 							<div class="vstage" data-slide-stage>
-								{#if item.kind === 'video'}
+								{#if item.kind === 'audio' || item.mimeType === 'application/pdf'}
+						{#if active}<ArtifactPlayer artifact={item} {client} />{/if}
+					{:else if item.kind === 'video'}
 									<div class="video-stage">
 										<MediaVideoSlide artifact={item} {client} {active} {near} autoplay={autoplay && at === startIndex} />
 									</div>

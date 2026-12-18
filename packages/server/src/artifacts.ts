@@ -12,6 +12,7 @@
  * The token is the only authorization, so nothing is served without one that verifies (compared in constant time) and
  * has not expired. Responses honor one byte range (206), so a `<video>` seeks.
  */
+import { mediaPreview, removePreviews } from "./media-previews.ts";
 import { ArtifactThumbnails } from "./artifact-thumbnails.ts";
 import { childEnvironment } from "./child-environment.ts";
 import { serverSettings } from "./server-settings.ts";
@@ -65,6 +66,7 @@ const MIME_BY_EXTENSION: Record<string, string> = {
 	".jpeg": "image/jpeg",
 	".gif": "image/gif",
 	".webp": "image/webp",
+	".heic": "image/heic", ".heif": "image/heif", ".tif": "image/tiff", ".tiff": "image/tiff",
 	".avif": "image/avif",
 	".bmp": "image/bmp",
 	".svg": "image/svg+xml",
@@ -128,6 +130,7 @@ export function sniffMimeType(head: Uint8Array): string | undefined {
 		const brand = ascii(8, 12);
 		if (brand === "qt  ") return "video/quicktime";
 		if (brand === "M4A " || brand === "M4B ") return "audio/mp4";
+		if (/^(heic|heix|hevc|hevx|mif1|msf1)$/.test(brand)) return "image/heif";
 		if (brand === "avif" || brand === "avis") return "image/avif";
 		return "video/mp4";
 	}
@@ -443,6 +446,7 @@ export class ArtifactStore {
 		}
 		// Publish before pruning: failure/crash may retain extra bytes, never lose referenced bytes.
 		for (const snapshot of pruned) {
+			if ((snapshot.version ?? 1) === 1) await removePreviews(this.filePath(snapshot)).catch(() => {});
 			await rm((snapshot.version ?? 1) === 1 ? this.filePath(snapshot) : dirname(this.filePath(snapshot)), { force: true, recursive: true }).catch((error: unknown) => this.#log(`artifacts: prune failed: ${errorMessage(error)}`));
 		}
 		return saved;
@@ -882,6 +886,15 @@ export async function serveArtifact(
 		if (options.signer.verify(projectId, artifactId, url.searchParams.get("token")) === undefined)
 			return text(403, "Invalid or expired artifact token");
 		const sessionId = options.signer.sessionId(url.searchParams.get("token"));
+		const rendition = url.searchParams.get("rendition");
+		if (rendition && disposition === "inline") {
+			const picture = await mediaPreview(options.store.filePath(artifact), artifact, rendition, request.method === "GET");
+			if (!picture) return text(404, "No preview");
+			if (!options.signer.verify(projectId, artifactId, url.searchParams.get("token"))) return text(403, "Expired token");
+			return new Response(request.method === "HEAD" ? null : options.signer.stream(picture, sessionId), { headers: {
+				...cors, "content-type": "image/jpeg", "content-length": String(picture.size), "cache-control": "private, no-store", "x-content-type-options": "nosniff",
+			} });
+		}
 		if (url.searchParams.get("preview") === "1") {
 			if (artifact.kind !== "text" || !isHtmlArtifact(artifact)) return text(404, "No preview");
 			const preview = await options.store.thumbnails.find(options.store.filePath(artifact), request.method === "GET");

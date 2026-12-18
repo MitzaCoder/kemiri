@@ -52,6 +52,12 @@ function artifact(overrides: Partial<Artifact> = {}): Artifact {
 }
 
 describe("splitMedia", () => {
+	it("includes audio and PDF pages without reclassifying arbitrary downloads", () => {
+		const audio = artifact({ kind: "audio", mimeType: "audio/mpeg" });
+		const pdf = artifact({ kind: "file", mimeType: "application/pdf" });
+		const zip = artifact({ kind: "file", mimeType: "application/zip" });
+		expect(splitMedia([pdf, zip, audio])).toEqual({ media: [audio, pdf], files: [zip] });
+	});
 	it("keeps images and videos oldest first and the rest newest first", () => {
 		const log = artifact({ kind: "text", name: "run.log" });
 		const clip = artifact({ kind: "video", name: "clip.webm" });

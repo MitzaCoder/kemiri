@@ -26,6 +26,7 @@
 	import MediaCaption from './MediaCaption.svelte';
 	import MediaCarousel from './MediaCarousel.svelte';
 	import MediaStrip from './MediaStrip.svelte';
+	import ArtifactPlayer from './ArtifactPlayer.svelte';
 	import MediaVideoSlide from './MediaVideoSlide.svelte';
 	import MediaViewer from './MediaViewer.svelte';
 
@@ -194,7 +195,9 @@
 				<div class="flex items-center justify-between gap-2"><h4 class="line-clamp-2 text-sm leading-snug font-semibold break-words" title={artifactTitle(item)}>{artifactTitle(item)}</h4>{#if active}<DiscussButton artifact={item} {client} compact />{/if}</div>
 				{#if partLabel?.(item)}<p class="text-xs text-(--chat-fg-muted)">Part: {partLabel(item)}</p>{/if}
 				<div class="stage" role="group" aria-label="Artifact preview" data-slide-stage draggable="true" ondragstart={event => startArtifactDrag(event, client, item)} ondragend={endArtifactDrag}>
-					{#if item.kind === 'video'}
+					{#if item.kind === 'audio'}
+						{#if active}<ArtifactPlayer artifact={item} {client} />{/if}
+					{:else if item.kind === 'video'}
 						<MediaVideoSlide bind:this={videoSlides[at]} artifact={item} {client} {active} {near} />
 					{:else if pair !== undefined && comparing.has(item.id) && near}
 						<CompareSlider before={pair.before} after={pair.after} {client} onopen={() => active && openViewer(at)} />

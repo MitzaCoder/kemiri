@@ -87,11 +87,12 @@ class HarnessClient(
     private val eventBufferCapacity: Int = DEFAULT_EVENT_BUFFER_CAPACITY,
 ) : Closeable {
     /** Authenticated, same-backend file HTTP only. Never follow credential-bearing redirects. Caller closes response. */
-    internal suspend fun attachmentRequest(path: String, body: RequestBody? = null): Response = withContext(Dispatchers.IO) {
+    internal suspend fun attachmentRequest(path: String, body: RequestBody? = null, start: Long? = null): Response = withContext(Dispatchers.IO) {
         require(path.startsWith("/attachments/") && !path.startsWith("//"))
         val token = deviceAuth?.prepare()
         val request = Request.Builder().url(backend.url + path).header("Cache-Control", "no-store").apply {
             if (token != null) header("Authorization", "Bearer $token")
+            if (start != null) header("Range", "bytes=$start-")
             if (body != null) post(body)
         }.build()
         val response = http.newBuilder().followRedirects(false).followSslRedirects(false).callTimeout(120, java.util.concurrent.TimeUnit.SECONDS).build().newCall(request).execute()

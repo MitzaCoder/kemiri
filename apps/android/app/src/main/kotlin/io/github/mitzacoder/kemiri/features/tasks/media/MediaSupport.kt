@@ -1,6 +1,7 @@
 package io.github.mitzacoder.kemiri.features.tasks.media
 
 import android.content.Context
+import io.github.mitzacoder.kemiri.features.chat.imageUrl
 import androidx.compose.runtime.*
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionOnScreen
@@ -77,7 +78,7 @@ internal fun slideCacheKey(artifact: Artifact) = "media-slide:${artifact.project
  * while the full one loads.
  */
 internal fun mediaRequest(android: Context, url: String, artifact: Artifact, full: Boolean): ImageRequest =
-    ImageRequest.Builder(android).data(url)
+    ImageRequest.Builder(android).data(artifact.imageUrl(url, thumbnail = !full))
         .diskCachePolicy(CachePolicy.DISABLED)
         .memoryCachePolicy(CachePolicy.ENABLED)
         .memoryCacheKey(if (full) "media-full:${artifact.projectId}:${artifactVersionAddress(artifact)}" else slideCacheKey(artifact))

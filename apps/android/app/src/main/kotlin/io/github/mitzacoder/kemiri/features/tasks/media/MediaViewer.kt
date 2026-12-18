@@ -273,13 +273,17 @@ private fun ViewerContent(
                     val itemPair = if (item.version == root.version) pairs[root.id] else null
                     Box(Modifier.fillMaxSize().semantics { contentDescription = labels[at] }) {
                         when {
-                            item.kind == "video" -> {
+                            item.kind == "video" || item.kind == "audio" -> {
                                 val myAutoplay = autoplay && at == startIndex
                                 MediaVideoSlide(
                                     context, item, active = active, near = loadsFull(at - index), onPlayingChange = {},
                                     seeks = remember(item.id) { seeks.filter { it.first == item.id }.map { it.second } }, autoplay = myAutoplay,
                                     modifier = Modifier.padding(horizontal = 8.dp),
                                 )
+                            }
+                            item.mimeType == "application/pdf" -> if (active) {
+                                val source = rememberMediaUrl(context, item, enabled = true)
+                                source.value?.let { io.github.mitzacoder.kemiri.features.chat.SignedPdfPages(it) }
                             }
                             itemPair != null && root.id in comparing -> if (loadsFull(at - index)) CompareSlider(context, itemPair.before, itemPair.after, reducedMotion, full = true)
                             loadsFull(at - index) -> MediaZoomImage(

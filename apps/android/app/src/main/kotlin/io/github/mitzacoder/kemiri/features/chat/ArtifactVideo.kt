@@ -99,6 +99,8 @@ internal fun ArtifactMedia(
     active: Boolean = true,
     onPlayingChange: ((Boolean) -> Unit)? = null,
     frameModifier: Modifier? = null,
+    audioOnly: Boolean = false,
+    attachmentClient: io.github.mitzacoder.kemiri.data.HarnessClient? = null,
 ) {
     val android = LocalContext.current
     val player = remember {
@@ -180,7 +182,13 @@ internal fun ArtifactMedia(
         sourceRevision++; mediaFailure = null
         val position = player.currentPosition
         val playing = player.playWhenReady
-        player.setMediaItem(MediaItem.fromUri(url),position)
+        if (attachmentClient == null) player.setMediaItem(MediaItem.fromUri(url), position)
+        else {
+            val source = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(
+                androidx.media3.datasource.DataSource.Factory { AttachmentDataSource(attachmentClient, url) }
+            ).createMediaSource(MediaItem.fromUri(url))
+            player.setMediaSource(source, position)
+        }
         player.prepare(); player.playWhenReady = playing
     }
     // The place is kept every few seconds while it plays, so a crash or a killed app still resumes near it.
@@ -215,7 +223,8 @@ internal fun ArtifactMedia(
                 useController = true
                 // Pausing or ending must not pin the controls (the web hides them 1.5 s after any reveal).
                 controllerAutoShow = false
-                controllerShowTimeoutMs = CONTROLS_IDLE_MS
+                controllerShowTimeoutMs = if (audioOnly) 0 else CONTROLS_IDLE_MS
+                if (audioOnly) showController()
                 // Keys only reach a view that has focus; the stock one has none until Tab finds it.
                 isFocusable = true; isFocusableInTouchMode = true; descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
                 setShowPreviousButton(false); setShowNextButton(false)
@@ -245,7 +254,7 @@ internal fun ArtifactMedia(
         }, modifier = Modifier.fillMaxSize(), update = {
                 styleVideoControls(it, controlsSurface, controlsOnSurface)
                 // The viewer's playing slide takes keyboard focus, so Space and the arrows work without a tap first.
-                if (active && frameModifier != null && !it.hasFocus()) it.post { if (it.isAttachedToWindow) it.requestFocus() }
+                if (active && attachmentClient == null && frameModifier != null && !it.hasFocus()) it.post { if (it.isAttachedToWindow) it.requestFocus() }
             },
             onRelease = { it.player = null })
         cue?.let { shown -> VideoKeyCue(shown, onDone = { id -> if (cue?.id == id) cue = null }) }

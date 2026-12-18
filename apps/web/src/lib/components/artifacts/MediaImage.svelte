@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { artifactPicture } from '#lib/artifacts.js';
 	import type { HarnessClient } from '@kemiri/client';
 	import type { Artifact } from '@kemiri/protocol';
 	import { artifactTitle, MEDIA_RETRY_LIMIT } from '#lib/artifacts.js';
@@ -25,7 +26,7 @@
 	} = $props();
 
 	const source = useArtifactSource(() => (near ? { client, projectId: artifact.projectId, artifactId: artifact.id } : undefined));
-	const url = $derived(source.current?.url);
+	const url = $derived(artifactPicture(source.current?.url, artifact, true));
 	let ready = $state(false);
 	let failures = 0;
 

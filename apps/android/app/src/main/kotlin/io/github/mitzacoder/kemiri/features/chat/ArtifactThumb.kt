@@ -123,7 +123,7 @@ internal fun ArtifactThumb(
     val backend = context.backend.config.key
     val contentId = artifactVersionAddress(artifact)
     val video = artifact.kind == "video"
-    val pictured = video || artifact.kind == "image"
+    val pictured = video || artifact.kind == "image" || artifact.mimeType == "application/pdf"
     val connection by client.state.collectAsStateWithLifecycle()
     val online = connection.status == ConnectionStatus.Ready
     var poster by remember(backend, artifact.projectId, contentId) { mutableStateOf(if (video) VideoPosters.cached(backend, artifact.projectId, contentId) else null) }
@@ -143,7 +143,7 @@ internal fun ArtifactThumb(
                     failures++
                     continue
                 }
-                url = signed.url
+                url = artifact.imageUrl(signed.url, thumbnail = true)
                 delay(artifactRefreshDelay(signed.expiresAt, System.currentTimeMillis()))
             }
         } catch (e: CancellationException) { throw e }
@@ -166,7 +166,7 @@ internal fun ArtifactThumb(
     ) {
         val pictureShown = (video && poster != null) || (!video && ready)
         if (!pictureShown) LucideGlyph(artifactKindIcon(artifact.kind), Modifier.alpha(.8f), size = min(28.dp, maxWidth * .38f).coerceAtLeast(14.dp), tint = tint)
-        if (request != null && artifact.kind == "image") AsyncImage(
+        if (request != null && !video) AsyncImage(
             model = request, contentDescription = null, contentScale = contentScale,
             modifier = Modifier.fillMaxSize().alpha(if (ready) 1f else 0f),
             onSuccess = { ready = true; failures = 0 },

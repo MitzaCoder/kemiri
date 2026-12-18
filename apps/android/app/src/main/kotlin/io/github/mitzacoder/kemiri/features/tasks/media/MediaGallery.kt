@@ -85,7 +85,7 @@ fun normalizeTags(tags: List<String>?): List<String> {
 fun Artifact.tagList(): List<String> = tags.orEmpty()
 
 /** Photos and videos are shown in the carousel; everything else is a plain file. */
-fun isMedia(artifact: Artifact): Boolean = artifact.kind == "image" || artifact.kind == "video"
+fun isMedia(artifact: Artifact): Boolean = artifact.kind in setOf("image", "video", "audio") || artifact.mimeType == "application/pdf"
 
 private fun savedAt(artifact: Artifact): Long = runCatching { Instant.parse(artifact.createdAt).toEpochMilli() }.getOrDefault(Long.MIN_VALUE)
 
@@ -128,7 +128,7 @@ fun resolveTagFilter(counts: List<TagCount>, tag: String?): String? = if (tag !=
 
 /** "Screenshot 3 of 8: Checkout" for a slide; videos are "Video". The position counts the filtered media. */
 fun slideLabel(artifact: Artifact, index: Int, total: Int): String {
-    val noun = if (artifact.kind == "video") "Video" else "Screenshot"
+    val noun = when (artifact.kind) { "video" -> "Video"; "audio" -> "Audio"; "file" -> "PDF"; else -> "Screenshot" }
     val title = artifact.title?.trim()?.takeIf { it.isNotEmpty() } ?: artifact.name
     return "$noun ${index + 1} of $total: $title"
 }

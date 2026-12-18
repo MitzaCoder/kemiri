@@ -175,7 +175,7 @@ internal fun MediaGalleryView(
                 ) {
                     val comparingThis = pair != null && item.id in comparing
                     when {
-                        item.kind == "video" -> MediaVideoSlide(
+                        item.kind == "video" || item.kind == "audio" -> MediaVideoSlide(
                             context, item, active = active && !viewerOpen, near = near, onPlayingChange = { playing[item.id] = it },
                             seeks = remember(item.id) { kotlinx.coroutines.flow.flow<Int> { seeks.collect { if (it.first == item.id) emit(it.second) } } },
                         )

@@ -169,7 +169,7 @@ internal class ArtifactViewerSession(
                 return
             }
 
-            if (artifactNeedsSignedUrlRenewal(viewed.kind)) {
+            if (artifactNeedsSignedUrlRenewal(viewed.kind) || viewed.mimeType == "application/pdf") {
                 val current = mutableState.value
                 val reusableSigned = current.signed?.takeIf {
                     !forceReload && current.signedAddress == address && !artifactUrlExpiringSoon(it.expiresAt, now())

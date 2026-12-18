@@ -1,3 +1,4 @@
+import { mediaPreview } from "./media-previews.ts";
 import { validateProjectTour } from "./code-tours.ts";
 import { FolderSearch } from "./folder-search.ts";
 import { UsageDrainInvestigation } from "./usage-drain-investigation.ts";
@@ -35,6 +36,7 @@ import { basename, join } from "node:path";
 import {
 	ArtifactStore,
 	type ArtifactStoreOptions,
+	parseRange,
 	ArtifactUrlSigner,
 	loadOrCreateArtifactSecret,
 	serveArtifact,
@@ -1408,7 +1410,20 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 					}
 					if ((request.method === "GET" || request.method === "HEAD") && parts.length === 5) {
 						const file = await manager.files.get(projectId, Number(parts[3]), parts[4]!);
-						return new Response(request.method === "HEAD" ? null : Bun.file(file.path), { headers: { ...cors, "content-type": "application/octet-stream", "content-length": String(file.size), "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, "x-content-type-options": "nosniff", "content-security-policy": "sandbox", "cross-origin-resource-policy": "same-origin" } });
+						const rendition = url.searchParams.get("rendition");
+						const bytes = rendition === null ? Bun.file(file.path) : await mediaPreview(file.path, file, rendition, request.method === "GET");
+						if (!bytes) return new Response("No preview", { status: 404, headers: cors });
+						if (rendition && auth.mode !== "off") auth.authenticate(bearer(request));
+						const range = parseRange(request.headers.get("range"), bytes.size);
+						if (range === null) return new Response(null, { status: 416, headers: { ...cors, "content-range": `bytes */${bytes.size}` } });
+						const body = range ? bytes.slice(range.start, range.end + 1) : bytes;
+						return new Response(request.method === "HEAD" ? null : body, { status: range ? 206 : 200, headers: {
+							...cors, "accept-ranges": "bytes", "content-length": String(body.size),
+							...(range && { "content-range": `bytes ${range.start}-${range.end}/${bytes.size}` }),
+							"content-type": rendition ? "image/jpeg" : "application/octet-stream",
+							"content-disposition": rendition ? "inline" : `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+							"x-content-type-options": "nosniff", "content-security-policy": "sandbox", "cross-origin-resource-policy": "same-origin",
+						} });
 					}
 					return new Response("Not found", { status: 404, headers: cors });
 				} catch (error) {

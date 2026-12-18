@@ -31,7 +31,8 @@ internal fun MediaVideoSlide(
     if (near && url != null) key(artifact.id) {
         Column(modifier.fillMaxSize()) {
             ArtifactMedia(
-                url = url, refresh = { source.failed() }, memoryKey = videoKey(artifact.projectId, io.github.mitzacoder.kemiri.features.chat.artifactVersionAddress(artifact)), seeks = seeks,
+                url = url, refresh = { source.failed() }, audioOnly = artifact.kind == "audio",
+                memoryKey = if (artifact.kind == "audio") null else videoKey(artifact.projectId, io.github.mitzacoder.kemiri.features.chat.artifactVersionAddress(artifact)), seeks = seeks,
                 autoplay = autoplay, active = active, onPlayingChange = onPlayingChange,
                 frameModifier = Modifier.fillMaxWidth().weight(1f),
             )

@@ -464,6 +464,7 @@
 	{#if src !== undefined}
 		<video
 			bind:this={player.video}
+			poster={src ? `${src}&rendition=thumb` : undefined}
 			{src}
 			class="absolute inset-0 size-full object-contain"
 			playsinline

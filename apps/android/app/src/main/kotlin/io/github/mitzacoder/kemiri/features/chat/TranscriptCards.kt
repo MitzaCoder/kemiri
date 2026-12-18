@@ -363,7 +363,7 @@ private fun stepIcon(part: ChatPart): LucideIcon = when {
     val widest = minOf(640.dp,maxWidth * .88f)
     Column(Modifier.fillMaxWidth(),horizontalAlignment = Alignment.End,verticalArrangement = Arrangement.spacedBy(6.dp)) {
         reference.taskId?.let { TaskPill(it,Modifier.widthIn(max = widest), showTitle = reference.feedbackId == null, feedbackId = reference.feedbackId) }
-        if(attachment.files.isNotEmpty()) CompositionLocalProvider(LocalFileDownload provides download) { FileChips(attachment.files) }
+        if(attachment.files.isNotEmpty()) CompositionLocalProvider(LocalFileDownload provides download) { FileChips(attachment.files, context?.backend?.client) }
         downloadError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if(reference.text.isNotEmpty()) UserMessageSurface(Modifier.widthIn(max = widest)) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

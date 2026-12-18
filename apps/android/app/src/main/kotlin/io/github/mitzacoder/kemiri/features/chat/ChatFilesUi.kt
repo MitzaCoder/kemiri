@@ -39,24 +39,28 @@ internal fun rememberFileDownload(client: HarnessClient, onError: (String) -> Un
 
 /** Same labels in history and composer. Every remove/download action has at least a 48dp target. */
 @Composable
-internal fun FileChips(files: List<ChatFile>, onRemove: ((String) -> Unit)? = null) {
+internal fun FileChips(files: List<ChatFile>, client: HarnessClient? = null, onRemove: ((String) -> Unit)? = null) {
     val download = LocalFileDownload.current
-    Column(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val scroll = if (onRemove == null) Modifier else Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())
+    Column(Modifier.fillMaxWidth().then(scroll), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         files.forEach { file ->
             Surface(shape = MaterialTheme.shapes.medium, color = Jarvis.colors.surface2, border = androidx.compose.foundation.BorderStroke(1.dp, Jarvis.colors.border)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    val icon = when { file.mimeType.contains("zip") -> "ZIP"; file.mimeType.contains("pdf") -> "PDF"; file.mimeType.startsWith("text/") -> "TXT"; else -> "FILE" }
-                    io.github.mitzacoder.kemiri.ui.components.LucideGlyph(if (icon == "ZIP") io.github.mitzacoder.kemiri.ui.components.Lucide.Archive else io.github.mitzacoder.kemiri.ui.components.Lucide.FileText, size = 18.dp, modifier = Modifier.padding(start = 12.dp, end = 8.dp))
-                    if (onRemove != null) {
-                        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                            Text(file.name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            Text("${fileSizeLabel(file.size)} · ${file.mimeType}", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle)
-                        }
-                        TextButton(onClick = { onRemove(file.id) }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = "Remove ${file.name}" }) { Text("×") }
-                    } else TextButton(onClick = { download?.invoke(file) }, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp).semantics { contentDescription = "Download ${file.name}, ${fileSizeLabel(file.size)}" }) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Text(file.name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            Text("${fileSizeLabel(file.size)} · ${file.mimeType}", style = MaterialTheme.typography.labelSmall)
+                Column {
+                    if (client != null && onRemove == null) key(client, file.url) { FilePreview(file, client) }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        val icon = when { file.mimeType.contains("zip") -> "ZIP"; file.mimeType.contains("pdf") -> "PDF"; file.mimeType.startsWith("text/") -> "TXT"; else -> "FILE" }
+                        io.github.mitzacoder.kemiri.ui.components.LucideGlyph(if (icon == "ZIP") io.github.mitzacoder.kemiri.ui.components.Lucide.Archive else io.github.mitzacoder.kemiri.ui.components.Lucide.FileText, size = 18.dp, modifier = Modifier.padding(start = 12.dp, end = 8.dp))
+                        if (onRemove != null) {
+                            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                                Text(file.name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text("${fileSizeLabel(file.size)} · ${file.mimeType}", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle)
+                            }
+                            TextButton(onClick = { onRemove(file.id) }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = "Remove ${file.name}" }) { Text("×") }
+                        } else TextButton(onClick = { download?.invoke(file) }, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp).semantics { contentDescription = "Download ${file.name}, ${fileSizeLabel(file.size)}" }) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(file.name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text("${fileSizeLabel(file.size)} · ${file.mimeType}", style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                 }

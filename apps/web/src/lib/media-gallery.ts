@@ -51,9 +51,9 @@ export function tagsOf(artifact: Tagged): readonly string[] {
 	return artifact.tags ?? [];
 }
 
-/** Photos and videos are shown in the carousel; everything else is a plain file. */
-export function isMedia(artifact: Pick<Artifact, "kind">): boolean {
-	return artifact.kind === "image" || artifact.kind === "video";
+/** Photos, videos, audio and PDFs are shown in the carousel; everything else is a plain file. */
+export function isMedia(artifact: Pick<Artifact, "kind"> & Partial<Pick<Artifact, "mimeType">>): boolean {
+	return artifact.kind === "image" || artifact.kind === "video" || artifact.kind === "audio" || artifact.mimeType === "application/pdf";
 }
 
 function byTimeThenId(left: Pick<Artifact, "createdAt" | "id">, right: Pick<Artifact, "createdAt" | "id">): number {
@@ -93,7 +93,7 @@ export function resolveTagFilter(counts: readonly TagCount[], tag: string | null
 
 /** "Screenshot 3 of 8: Checkout" for a slide; videos are "Video". The position counts the filtered media. */
 export function slideLabel(artifact: Pick<Artifact, "kind" | "title" | "name">, index: number, total: number): string {
-	const noun = artifact.kind === "video" ? "Video" : "Screenshot";
+	const noun = artifact.kind === "video" ? "Video" : artifact.kind === "audio" ? "Audio" : artifact.kind === "file" ? "PDF" : "Screenshot";
 	return `${noun} ${index + 1} of ${total}: ${artifactTitle(artifact)}`;
 }
 

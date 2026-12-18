@@ -81,6 +81,8 @@ Open the private pairing URL in the same browser. Then connect a provider, choos
 
 The [agent guide](docs/AGENT-INSTALL.md) covers checks, sign-in boundaries and a source fallback.
 
+For media previews in source builds, put FFmpeg (video posters and photo conversion) and Poppler’s `pdftoppm` (PDF first pages) on the backend PATH. ImageMagick 7 with libheif can decode tiled phone photos. Originals remain downloadable without these tools.
+
 ## Board view
 
 <picture>

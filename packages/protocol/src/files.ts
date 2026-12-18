@@ -42,3 +42,20 @@ export function fileSizeLabel(bytes: number): string {
 	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
 	return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
+
+/** Presentation only. Never change the upload's MIME, model input or download. */
+export function previewMime(file: Pick<ChatFile, 'name' | 'mimeType'>): string {
+	const mime = file.mimeType.toLowerCase();
+	if (mime && mime !== 'application/octet-stream') return mime;
+	const extension = /\.([^.]+)$/.exec(file.name.toLowerCase())?.[1];
+	const types: Record<string, string> = {
+		heic: 'image/heic', heif: 'image/heif', tif: 'image/tiff', tiff: 'image/tiff', avif: 'image/avif',
+		mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mp3: 'audio/mpeg', m4a: 'audio/mp4',
+		wav: 'audio/wav', ogg: 'audio/ogg', pdf: 'application/pdf',
+	};
+	return extension && Object.hasOwn(types, extension) ? types[extension]! : mime;
+}
+
+export function needsPhotoPreview(mime: string): boolean {
+	return /^image\/(?:heic|heif|avif|tiff?)$/.test(mime);
+}

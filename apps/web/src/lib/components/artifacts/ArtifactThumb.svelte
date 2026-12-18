@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { artifactPicture } from '#lib/artifacts.js';
 	import PlayIcon from '@lucide/svelte/icons/play';
 	import type { HarnessClient } from '@kemiri/client';
 	import { isHtmlArtifact, type Artifact } from '@kemiri/protocol';
@@ -33,11 +34,11 @@
 	let visible = $state(false);
 	let failures = $state(0);
 	let ready = $state(false);
-	const pictured = $derived(artifact.kind === 'image' || artifact.kind === 'video');
+	const pictured = $derived(artifact.kind === 'image' || artifact.kind === 'video' || artifact.mimeType === 'application/pdf');
 	const source = useArtifactSource(() =>
 		visible && pictured ? { client, projectId: artifact.projectId, artifactId: artifact.id } : undefined
 	);
-	const url = $derived(source.current?.url);
+	const url = $derived(artifactPicture(source.current?.url, artifact, true));
 	const length = $derived(duration ? formatMediaDuration(artifact.durationSeconds) : '');
 
 	async function failed(): Promise<void> {
@@ -59,7 +60,7 @@
 	{#if !ready || !pictured}
 		<ArtifactKindIcon kind={artifact.kind} class="size-[38%] max-h-7 max-w-7 min-h-3.5 min-w-3.5 opacity-80" />
 	{/if}
-	{#if url !== undefined && artifact.kind === 'image'}
+	{#if url !== undefined && artifact.kind !== 'video'}
 		<img
 			src={url}
 			alt=""

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { artifactPicture } from '#lib/artifacts.js';
 	import type { HarnessClient } from '@kemiri/client';
 	import type { Artifact } from '@kemiri/protocol';
 	import { MEDIA_RETRY_LIMIT, ZOOM_FIT, type Zoom } from '#lib/artifacts.js';
@@ -32,7 +33,7 @@
 	} = $props();
 
 	const source = useArtifactSource(() => (near ? { client, projectId: artifact.projectId, artifactId: artifact.id } : undefined));
-	const url = $derived(source.current?.url);
+	const url = $derived(artifactPicture(source.current?.url, artifact));
 	let failures = 0;
 	let ready = $state(false);
 	let zoom = $state<Zoom>(ZOOM_FIT);

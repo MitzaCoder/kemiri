@@ -149,9 +149,47 @@ test('uploads and downloads require a current device bearer and reject untrusted
 		const response = await fetch(url, { method: 'POST', body: 'hello', headers });
 		expect(response.status).toBe(200); const file = await response.json();
 		expect((await fetch(s.server.url + file.url)).status).toBe(401);
+		expect((await fetch(s.server.url + file.url + '?rendition=thumb')).status).toBe(401);
+		expect((await fetch(s.server.url + file.url + '?rendition=thumb', { headers })).status).toBe(404);
+		const partial = await fetch(s.server.url + file.url, { headers: { ...headers, range: 'bytes=1-3' } });
+		expect(partial.status).toBe(206);
+		expect(partial.headers.get('content-range')).toBe('bytes 1-3/5');
+		expect(await partial.text()).toBe('ell');
+		expect((await fetch(s.server.url + file.url, { headers: { ...headers, range: 'bytes=5-' } })).status).toBe(416);
 		expect((await fetch(s.server.url + file.url, { headers: { ...headers, origin: 'https://evil.example.test' } })).status).toBe(403);
 		expect(await (await fetch(s.server.url + file.url, { headers })).text()).toBe('hello');
 		const preflight = await fetch(url, { method: 'OPTIONS', headers: { origin: 'https://app.example.test' } });
 		expect(preflight.headers.get('access-control-allow-headers')).toContain('Authorization');
+	} finally { await s.cleanup(); }
+}, 20_000);
+
+test.skipIf(!Bun.which('ffmpeg'))('media variants are cached separately from the original and removed with it', async () => {
+	const s = await createSetup();
+	try {
+		const project = await s.server.manager.store.add(s.projectDir);
+		const source = join(s.root, 'test.tif');
+		const encoder = Bun.spawn(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=teal:size=600x300', '-frames:v', '1', '-pix_fmt', 'rgb24', source]);
+		expect(await encoder.exited).toBe(0);
+		const original = await readFile(source);
+		const upload = await fetch(`${s.server.url}/attachments/${project.id}?name=test.tif`, {
+			method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: original,
+		});
+		const file = await upload.json();
+		const url = s.server.url + file.url;
+		const thumb = url + '?rendition=thumb';
+		expect((await fetch(thumb, { method: 'HEAD' })).status).toBe(404);
+		for (const [path, width] of [[thumb, 480], [url + '?rendition=preview', 600]] as const) {
+			const response = await fetch(path);
+			expect(response.headers.get('content-type')).toBe('image/jpeg');
+			const bytes = Buffer.from(await response.arrayBuffer());
+			expect(bytes.subarray(0, 2).toString('hex')).toBe('ffd8');
+			if (typeof Bun.Image === 'function') expect((await new Bun.Image(bytes).metadata()).width).toBe(width);
+		}
+		expect((await fetch(thumb, { method: 'HEAD' })).status).toBe(200);
+		expect(Buffer.from(await (await fetch(url)).arrayBuffer())).toEqual(original);
+		expect((await fetch(url + '?rendition=other')).status).toBe(404);
+		const conversationId = Number(file.url.split('/')[3]);
+		await s.server.manager.files.removeConversation(project.id, conversationId);
+		expect((await fetch(thumb)).ok).toBe(false);
 	} finally { await s.cleanup(); }
 }, 20_000);

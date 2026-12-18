@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { artifactPicture } from '#lib/artifacts.js';
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import ZoomInIcon from '@lucide/svelte/icons/zoom-in';
@@ -32,11 +33,11 @@
 	} = $props();
 
 	const title = $derived(artifactTitle(artifact));
-	const media = $derived(artifact.kind === 'image' || artifact.kind === 'audio');
+	const media = $derived(artifact.kind === 'image' || artifact.kind === 'audio' || artifact.mimeType === 'application/pdf');
 	const source = useArtifactSource(() =>
 		media ? { client, projectId: artifact.projectId, artifactId: artifact.id } : undefined
 	);
-	const url = $derived(source.current?.url);
+	const url = $derived(artifactPicture(source.current?.url, artifact));
 	let lightbox = $state(false);
 	let failures = 0;
 	let downloading = $state(false);
@@ -95,6 +96,12 @@
 			<audio src={url} controls preload="metadata" class="w-full" onerror={failed}></audio>
 		{/if}
 	</div>
+{:else if artifact.mimeType === 'application/pdf'}
+	{#if source.current?.url}
+		<object data={source.current.url} type="application/pdf" aria-label={title} class="h-[65dvh] w-full">
+			<a href={source.current.url} target="_blank" rel="noreferrer">Open PDF</a>
+		</object>
+	{/if}
 {:else if artifact.kind === 'text'}
 	<ArtifactText {artifact} {client} {compact} {roomy} />
 {:else}
