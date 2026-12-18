@@ -1,8 +1,8 @@
 # Operator and development reference
 
 For first installation and pairing, use the [install guide](INSTALL.md). The verified
-downloads are for pilot.9. The [pilot.9 notes](releases/v0.1.0-pilot.9.md)
-cover the one-way database conversion, permissions and update steps. Native macOS background-service and
+downloads are for pilot.10. The [pilot.10 notes](releases/v0.1.0-pilot.10.md)
+cover macOS 27 recovery, the one-way database conversion from pilot.8, permissions and update steps. Native macOS background-service and
 Android real-network pairing have automated coverage only.
 Commands and source paths below are relative to the repository root. For current
 authentication behavior, see [device sign-in](DESIGN.md#device-sign-in).

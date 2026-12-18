@@ -2,8 +2,8 @@
 
 Follow these steps in order. Report each check without copying credentials or pairing
 links into chat. Linux is tested; macOS and Windows inside WSL are experimental.
-This source guide describes pilot.9; see its [release notes](releases/v0.1.0-pilot.9.md).
-The install commands follow the verified public pilot.9 release.
+This source guide describes pilot.10; see its [release notes](releases/v0.1.0-pilot.10.md).
+The install commands follow the verified public pilot.10 release.
 Use the exact tag and reviewed assets as described in those notes.
 Use the published prerelease pinned by `KEMIRI_VERSION` in step 2. Step 3 also
 provides a forced Bun runtime and an exact-tag source-checkout fallback.
@@ -43,7 +43,7 @@ Pilot.3 and earlier users must update through pilot.4 (see step 6).
 
    ```sh
    # Keep this pin in sync with site/install.sh; scripts/site.test.ts checks it.
-   KEMIRI_VERSION=v0.1.0-pilot.9
+   KEMIRI_VERSION=v0.1.0-pilot.10
    KEMIRI_ROOT="$HOME/kemiri-local"
    KEMIRI_PORT=7317
    export KEMIRI_PORT
@@ -265,11 +265,14 @@ Stop the foreground process (Ctrl-C), or remove the authorized local service wit
 `kemiri service remove`. Back up `$KEMIRI_ROOT/data` and `$KEMIRI_ROOT/config` while stopped,
 and project repositories separately. Protect backups like secrets.
 
-**Existing pilot.8:** review the [permissions and one-way database upgrade](releases/v0.1.0-pilot.9.md)
+**Existing pilot.9:** follow the [pilot.10 update steps](releases/v0.1.0-pilot.10.md#update).
+On macOS 27, keep backups and check the first start for recovery of failed stores.
+
+**Existing pilot.8:** review the [permissions and one-way database upgrade](releases/v0.1.0-pilot.10.md)
 with the human. Get approval for the conversion before proceeding. Allow twice each database’s size
 plus 128 MiB free after earlier copies. Keep upgrade backups. While stopped, run
 `kemiri update --version "$KEMIRI_VERSION"`, then restart the backend.
-Reload all tabs and install the signed pilot.9 APK over the existing one only with separate approval.
+Reload all tabs and install the signed pilot.10 APK over the existing one only with separate approval.
 Wait to edit shared drafts until all clients are current.
 
 **Existing pilot.3 and earlier:** use the old command only to reach the bridge:

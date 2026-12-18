@@ -1,6 +1,6 @@
 # Release procedure
 
-The bridge is **v0.1.0-pilot.4**. The verified public prerelease is **v0.1.0-pilot.9**.
+The bridge is **v0.1.0-pilot.4**. The verified public prerelease is **v0.1.0-pilot.10**.
 Pilot.5 introduced canonical-only releases. Owner approval is required for publication.
 Never move main, retarget a published tag, or deploy as a release step.
 Past release notes under `releases/` remain historical records.

@@ -8,7 +8,7 @@ Pilot.8 introduced Tasks Overview, Later, the Answers inbox, task and part code 
 source-aware file quick open, backend-wide folder search, compact reading pages
 and model/thinking chips. Main-chat controls adjust the project model and worker
 defaults; per-coordinator model pickers are still web-only. The verified public install pin
-is [pilot.9](../../docs/releases/v0.1.0-pilot.9.md).
+is [pilot.10](../../docs/releases/v0.1.0-pilot.10.md).
 
 Jarvis and Neutral support system/light/dark. Jarvis uses restrained gradients,
 static-by-default orbs, a glass-like composer and Lucide controls. This is **not
