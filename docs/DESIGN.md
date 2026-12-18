@@ -1749,6 +1749,22 @@ send it automatically. Errors return `{error:{code}}` (including 413 for limits,
 502 for engine failure and 504 for timeout). Keep the failed take in client
 memory for explicit Retry or Discard.
 
+**Steady bar (web and Android).** Discard stays on the left. Stop becomes
+an inert spinner on the right during transcription and cleanup. Discard stops
+capture or cancels an upload immediately, but offers Undo for ten seconds.
+Undo restores audio for explicit Transcribe, or a pending transcript for Insert.
+The level trace samples RMS every 120 ms (a Web Audio analyser on the same
+stream, or read-only PCM windows on Android). Three seconds below the voice
+threshold shows “Can't hear you”; the last fifteen seconds count down.
+Reduced motion suppresses animated scrolling, pulsing, shimmer and countdown drain.
+
+Each composer can recover one take per draft and speech computer in memory.
+Leaving cancels uploads and keeps the recording for explicit Transcribe; failed
+uploads retain Retry. A recovered transcript requires Insert at the current
+cursor. The ten-second discard deadline still applies away from the chat.
+Reloading or closing the tab, Android process death or losing the device's
+capture buffer before any audio is delivered cannot be recovered.
+
 **Web composer.** Chat and task replies probe discovery on connection. When
 available, **Dictate message** requests microphone access in a secure context.
 MediaRecorder collects a take in memory. The recording row shows elapsed time,
@@ -1757,11 +1773,11 @@ overrides. Stop (also automatic just before the limit) releases the microphone.
 OfflineAudioContext decodes and resamples, then the client mixes down channels
 and writes PCM WAV. Only then does the authenticated upload begin.
 
-Each attempt gets a fresh ID. The keyed composer aborts and drops audio on
-teardown, page hide or Discard. If the draft changed during capture or upload,
+Each attempt gets a fresh ID. Page hide, backgrounding and microphone mute
+or disconnect stop capture without submitting. If the draft changed during capture or upload,
 **Insert** requires confirmation at the current cursor. Otherwise the transcript
 replaces the original selection in the editable draft. Only ordinary Send
-submits it. Retry reuses the recording in memory; leaving the chat loses it.
+submits it.
 
 Name: Kemiri (command and fresh data directory: `kemiri`; legacy aliases remain supported).
 
@@ -1775,8 +1791,8 @@ Stop or the duration limit releases the microphone and wraps only captured
 samples in WAV. An asynchronous device-authenticated HTTP call checks the
 returned take ID, with no redirects or automatic connection retries.
 
-The controller belongs to one backend and text field. Disposing it cancels
-work. No audio enters files, attachment storage, saved state or synced drafts.
+The controller belongs to one backend and text field. On disposal the capture
+finishes wrapping the partial WAV outside the field scope. No audio enters files, attachment storage, saved state or synced drafts.
 Retry reuses in-memory audio with a fresh ID. Success edits the original
 selection, or offers Insert at the current cursor if the draft changed.
 Only the regular Send action submits text.

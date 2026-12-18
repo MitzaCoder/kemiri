@@ -25,8 +25,20 @@ internal fun speechWav(pcm: ByteArray, length: Int): ByteArray {
     }.array()
 }
 
+internal data class SpeechCapture(val wav: ByteArray, val interrupted: Boolean)
+
+internal fun speechRms(pcm: ByteArray, start: Int, end: Int): Float {
+    var sum = 0.0
+    for (i in start until end step 2) {
+        val sample = (pcm[i].toInt() and 255) or (pcm[i + 1].toInt() shl 8)
+        sum += sample.toDouble() * sample
+    }
+    return (kotlin.math.sqrt(sum / ((end - start) / 2)) / 32768).toFloat()
+}
+
 /** Android supplies resampled PCM. Nonblocking reads keep cancellation independent of the capture driver. */
-internal suspend fun recordSpeech(context: Context, seconds: Int, stop: CompletableDeferred<Unit>): ByteArray = withContext(Dispatchers.IO) {
+internal suspend fun recordSpeech(context: Context, seconds: Int, stop: CompletableDeferred<Unit>,
+                                  onLevel: (Float) -> Unit): SpeechCapture = withContext(Dispatchers.IO) {
     val audio = context.getSystemService(AudioManager::class.java)
     val power = context.getSystemService(PowerManager::class.java)
     val channel = AudioFormat.CHANNEL_IN_MONO
@@ -36,6 +48,8 @@ internal suspend fun recordSpeech(context: Context, seconds: Int, stop: Completa
     val pcm = ByteArray(seconds * BYTES_PER_SECOND)
     val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE, channel, encoding, maxOf(minimum, 8192))
     var size = 0
+    var measured = 0
+    var interrupted = false
     try {
         check(audio.mode == AudioManager.MODE_NORMAL && power.isInteractive)
         recorder.startRecording()
@@ -47,11 +61,21 @@ internal suspend fun recordSpeech(context: Context, seconds: Int, stop: Completa
             val count = recorder.read(pcm, size, minOf(4096, pcm.size - size), AudioRecord.READ_NON_BLOCKING)
             check(count >= 0)
             size += count
+            while (size - measured >= BYTES_PER_SECOND * 120 / 1000) {
+                val end = measured + BYTES_PER_SECOND * 120 / 1000
+                val rms = speechRms(pcm, measured, end)
+                launch(Dispatchers.Main.immediate) { onLevel(rms) }
+                measured = end
+            }
             if (count == 0) delay(15)
         }
+    } catch (failure: Exception) {
+        if (failure is CancellationException || size == 0) throw failure
+        interrupted = true
     } finally {
         try { if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop() }
+        catch (_: IllegalStateException) { interrupted = true }
         finally { recorder.release() }
     }
-    speechWav(pcm, size)
+    SpeechCapture(speechWav(pcm, size), interrupted)
 }

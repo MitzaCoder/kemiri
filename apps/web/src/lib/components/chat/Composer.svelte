@@ -687,7 +687,7 @@
 	{/if}
 	{#key backend}
 		{#key speech}
-			{#if speech}<Dictation bind:this={dictation} backend={speech} empty={!messageBody} {snapshot} {insert} />{/if}
+			{#if speech}<Dictation draftKey={chatKey} bind:this={dictation} backend={speech} empty={!messageBody} {snapshot} {insert} />{/if}
 		{/key}
 	{/key}
 	{#if compact}

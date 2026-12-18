@@ -25,6 +25,7 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 @Composable
 internal fun MessageComposer(
     client: HarnessClient,
+    speechDraft: String,
     textState: TextFieldState,
     hint: String,
     images: List<DraftImage>,
@@ -48,7 +49,7 @@ internal fun MessageComposer(
     taskButton: (@Composable () -> Unit)? = null,
     skillButton: (@Composable () -> Unit)? = null,
 ) {
-    val dictation = rememberDictation(client, textState)
+    val dictation = rememberDictation(client, textState, speechDraft)
     val fieldStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp)
     Column(modifier) {
         beforeInput()

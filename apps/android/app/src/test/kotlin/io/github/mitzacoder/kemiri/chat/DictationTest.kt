@@ -6,6 +6,7 @@ import io.github.mitzacoder.kemiri.data.BackendConfig
 import io.github.mitzacoder.kemiri.data.HarnessClient
 import io.github.mitzacoder.kemiri.features.chat.speechInsertion
 import io.github.mitzacoder.kemiri.features.chat.speechWav
+import io.github.mitzacoder.kemiri.features.chat.speechRms
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -21,6 +22,15 @@ class DictationTest {
         }
         clients.forEach { it.close() }
     }
+    @Test fun meterReadsSignedLittleEndianWindowsWithoutChangingSamples() {
+        val pcm = byteArrayOf(0, -128, 0, 0, 0, 64, 0, -64)
+        val original = pcm.copyOf()
+        assertEquals(1f, speechRms(pcm, 0, 2), 0f)
+        assertEquals(0f, speechRms(pcm, 2, 4), 0f)
+        assertEquals(.5f, speechRms(pcm, 4, 8), 0f)
+        assertArrayEquals(original, pcm)
+    }
+
     @Test fun canonicalPcmIsLimitedToCapturedSamples() {
         val pcm = byteArrayOf(0, -128, -1, 127, 99, 99)
         val bytes = speechWav(pcm, 4)
