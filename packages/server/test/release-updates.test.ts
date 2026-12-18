@@ -86,3 +86,33 @@ test("status is optional/versioned; backend-wide settings and dismissal publish 
 		if (status.type === "server.status") expect(status.status.updates?.enabled).toBe(false);
 	} finally { await setup.cleanup(); }
 });
+
+test("a rolled-back pilot.8 install with dismissed pilot.9 is still offered pilot.10", async () => {
+	const path = await file();
+	const pilot10Feed = [
+		{ tag_name: "v0.1.0-pilot.9", draft: false, prerelease: true },
+		{ tag_name: "v0.1.0-pilot.10", draft: false, prerelease: true },
+	];
+	await writeFile(path, JSON.stringify({
+		enabled: true,
+		dismissedVersion: "v0.1.0-pilot.9",
+		nextCheckAt: 0,
+		etag: null,
+		stable: null,
+		pilot: { version: "v0.1.0-pilot.9", notesUrl: "https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.9" },
+	}));
+	for (const installedVersion of ["v0.1.0-pilot.8", "v0.1.0-pilot.9"]) {
+		const service = await ReleaseUpdates.create({
+			file: path,
+			installedVersion,
+			channel: "pilot",
+			now: () => DAY,
+			transport: transport(async () => Response.json(pilot10Feed)),
+		});
+		await service.check();
+		expect(service.state.available?.version).toBe("v0.1.0-pilot.10");
+		expect(service.state.dismissedVersion).toBe("v0.1.0-pilot.9");
+		expect(service.state.available?.version).not.toBe(service.state.dismissedVersion);
+		service.stop();
+	}
+});

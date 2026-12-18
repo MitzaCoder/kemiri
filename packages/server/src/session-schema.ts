@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, rmSync, statfsSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statfsSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { applySqliteMigrations, SqliteStorage, type SqliteDatabase, type SqliteExecutor } from "@earendil-works/pi-durable/storage/sqlite";
-import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { NodeSqliteDatabase, openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 
 import { DAY, fileIdentity, owned, requireSafe } from "./storage-cleanup-files.ts";
 import { lstat } from "node:fs/promises";
+import { openNodeSqliteReadOnly, vacuumCopySqlite } from "./sqlite-readonly.ts";
 
 const VERSION_QUERY = "SELECT version FROM durable_schema WHERE singleton = 1";
 const PI_RECORD_UPGRADE = "1.10.0";
@@ -20,31 +21,23 @@ export function sessionUpgradeBytes(databaseBytes: number): number {
 	return 2 * databaseBytes + 128 * 2 ** 20;
 }
 
+/** Read-only `SqliteDatabase` over `openNodeSqliteReadOnly`: skips WAL truncation on close and uses `BEGIN`. */
+export function openReadOnlySessionDatabase(path: string, timeout?: number): NodeSqliteDatabase {
+	return new NodeSqliteDatabase(openNodeSqliteReadOnly(path, { timeout }), "read-only");
+}
+
 function hasCurrentRecordFormat(path: string): boolean {
 	if (!existsSync(path)) return false;
-	const db = new DatabaseSync(path, { readOnly: true });
+	const db = openNodeSqliteReadOnly(path);
 	try {
 		return Boolean(db.prepare(FIND_TABLE).get(UPGRADE_TABLE) && db.prepare(FIND_UPGRADE).get(PI_RECORD_UPGRADE));
 	} finally { db.close(); }
 }
 
-function syncPath(path: string): void {
-	const fd = openSync(path, "r");
-	try { fsyncSync(fd); } finally { closeSync(fd); }
-}
-
 /** VACUUM reads the committed snapshot while the upgrade connection holds the write lock. Publish only a complete,
  * durable copy before allowing data writes. A killed copy cannot occupy the rollback name. */
 function copySession(path: string, backup: string): void {
-	const partial = `${backup}.${randomUUID()}.partial`;
-	closeSync(openSync(partial, "wx", 0o600));
-	try {
-		const source = new DatabaseSync(path, { readOnly: true });
-		try { source.prepare("VACUUM INTO ?").run(partial); } finally { source.close(); }
-		syncPath(partial);
-		renameSync(partial, backup);
-		syncPath(dirname(path));
-	} finally { rmSync(partial, { force: true }); }
+	vacuumCopySqlite(path, backup, { engine: "node", mode: 0o600 });
 }
 
 async function checkCopySpace(tx: SqliteExecutor, path: string, freeBytes: (path: string) => number): Promise<void> {
@@ -125,9 +118,9 @@ async function prepareSession(database: SqliteDatabase, path: string, freeBytes:
 }
 
 async function preparedDatabase(path: string): Promise<SqliteDatabase> {
-	const prepared = hasCurrentRecordFormat(path);
 	const database = await openNodeSqliteDatabase(path);
 	try {
+		const prepared = Boolean(await database.get(FIND_TABLE, UPGRADE_TABLE) && await database.get(FIND_UPGRADE, PI_RECORD_UPGRADE));
 		if (!prepared) await prepareSession(database, path, availableBytes);
 		return database;
 	} catch (error) {
@@ -171,7 +164,7 @@ export async function recordSessionUpgradeHealthy(path: string, now = Date.now()
 		const veto = lstatSync(marker, { throwIfNoEntry: false });
 		if (veto && (!veto.isFile() || veto.size !== VETO_MARKER.length || readFileSync(marker, "utf8") !== VETO_MARKER)) return;
 		const restart = veto !== undefined || failedOpens.has(path);
-		const db = new DatabaseSync(path);
+		const db = new DatabaseSync(path, { timeout: 5_000 });
 		try {
 			if (db.prepare(FIND_TABLE).get("kemiri_upgrade_copies") &&
 				(restart || db.prepare("SELECT 1 FROM kemiri_upgrade_copies WHERE opened IS NULL").get())) {
@@ -198,7 +191,7 @@ export async function verifyUpgradeCopy(path: string, backup: string, now: numbe
 		const absent = await lstat(file).then(() => false, error => error.code === "ENOENT");
 		requireSafe(absent, "Store open failed or rollback copy is in use.");
 	}
-	const db = await openNodeSqliteDatabase(path, { mode: "read-only" });
+	const db = openReadOnlySessionDatabase(path);
 	try {
 		requireSafe(await db.get(FIND_TABLE, "kemiri_upgrade_copies") && await db.get(FIND_UPGRADE, PI_RECORD_UPGRADE) &&
 			(await db.get<{ version: number }>(VERSION_QUERY))?.version === 3, "No verified upgrade receipt.");

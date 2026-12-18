@@ -1,7 +1,7 @@
 import { applyImmutable, type Op } from "@earendil-works/chord/delta";
-import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
+import { openReadOnlySessionDatabase } from "./session-schema.ts";
 import type { WorkerRecord, WorkersState } from "./workers.ts";
 
 /** Older releases pruned done workers even with a retained workspace. Recover only the last durable record of
@@ -10,7 +10,7 @@ import type { WorkerRecord, WorkersState } from "./workers.ts";
 export async function readForgottenWorkspaceRecords(sessionPath: string, kind: string, owner: number,
  paths: ReadonlyMap<string, string>, signal: AbortSignal): Promise<WorkerRecord[]> {
  if (!paths.size) return [];
- const database = await openNodeSqliteDatabase(sessionPath, { mode: "read-only" });
+ const database = openReadOnlySessionDatabase(sessionPath);
  try {
   const records = await database.transaction(async tx => {
    const document = await tx.get<{ id: number }>("SELECT id FROM documents WHERE kind = ? AND scope_kind = 'conversation' AND owner_id = ? AND retired_at IS NULL", kind, owner);

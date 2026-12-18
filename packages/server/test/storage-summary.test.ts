@@ -114,7 +114,9 @@ test("a folder timeout is partial and does not lose the following stores", async
 	expect(summary.projects[0]?.partial).toBe(true);
 	expect(summary.totals.conversationBytes).toBeGreaterThan(0);
 	expect(summary.totals.workspaceBytes).toBe(0);
-	expect(idleCommand("darwin")).toEqual(["/usr/bin/taskpolicy", "-b", "nice", "-n", "19"]);
+	expect(idleCommand("darwin", { exists: path => path === "/usr/sbin/taskpolicy", which: () => null })).toEqual(["/usr/sbin/taskpolicy", "-b", "nice", "-n", "19"]);
+	expect(idleCommand("darwin", { exists: () => false, which: () => "/opt/bin/taskpolicy" })).toEqual(["/opt/bin/taskpolicy", "-b", "nice", "-n", "19"]);
+	expect(idleCommand("darwin", { exists: () => false, which: () => null })).toEqual(["nice", "-n", "19"]);
 	expect(idleCommand("linux").slice(-3)).toEqual(["nice", "-n", "19"]);
 });
 

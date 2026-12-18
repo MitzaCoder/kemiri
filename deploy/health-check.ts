@@ -220,12 +220,37 @@ function resolveData(env: Record<string, string | undefined>): string {
 	return data ? resolve(expand(data)) : defaultProductDirectory(xdg ? resolve(expand(xdg)) : join(homedir(), ".local/share"));
 }
 
+function openReadOnlyDatabase(file: string): Database {
+	let attempt: Database | undefined;
+	try {
+		attempt = new Database(file, { readonly: true });
+		attempt.exec("PRAGMA busy_timeout = 5000");
+		attempt.query("PRAGMA schema_version").get();
+		return attempt;
+	} catch (error) {
+		try { attempt?.close(); } catch { /* Preserve the original open error. */ }
+		const sqlite = error as { code?: unknown; errno?: unknown } | null;
+		const cantOpen = (typeof sqlite?.errno === "number" && (sqlite.errno & 0xff) === 14) ||
+			(typeof sqlite?.code === "string" && (sqlite.code === "SQLITE_CANTOPEN" || sqlite.code.startsWith("SQLITE_CANTOPEN_")));
+		if (!cantOpen || !statSync(file, { throwIfNoEntry: false })?.isFile()) throw error;
+	}
+	const fallback = new Database(file, { readwrite: true, create: false });
+	try {
+		fallback.exec("PRAGMA busy_timeout = 5000; PRAGMA query_only = ON");
+		fallback.query("PRAGMA schema_version").get();
+		return fallback;
+	} catch (error) {
+		try { fallback.close(); } catch { /* Preserve the fallback error. */ }
+		throw error;
+	}
+}
+
 /** Read only: a dead backend must not make a required data directory safe to downgrade. */
 async function checkRelease(directory: string): Promise<void> {
 	const file = join(dataDirectory(), "auth.sqlite");
 	try { statSync(file); }
 	catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; } // pre-auth installation
-	const db = new Database(file, { readonly: true });
+	const db = openReadOnlyDatabase(file);
 	try {
 		const row = db.query("SELECT state FROM auth WHERE id=1").get() as { state: string } | null;
 		const mode = row && JSON.parse(row.state).mode;

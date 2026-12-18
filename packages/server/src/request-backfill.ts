@@ -10,8 +10,9 @@ import { stateKind } from "./state-identity.ts";
  * it: SQLite lets a reader in while the owner writes. Legacy stores pass the guarded schema upgrade first.
  */
 import { ensureSessionSchema } from "./session-schema.ts";
+import { openNodeSqliteReadOnly } from "./sqlite-readonly.ts";
 import { existsSync } from "node:fs";
-import { DatabaseSync, type StatementSync } from "node:sqlite";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { SqliteDatabase, SqliteExecutor, SqliteValue } from "@earendil-works/pi-durable/storage/sqlite";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
@@ -44,7 +45,7 @@ class ReadOnlySqlite implements SqliteDatabase {
 	#chain: Promise<unknown> = Promise.resolve();
 
 	constructor(path: string) {
-		this.#db = new DatabaseSync(path, { readOnly: true });
+		this.#db = openNodeSqliteReadOnly(path);
 	}
 
 	#statement(sql: string): StatementSync {

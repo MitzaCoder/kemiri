@@ -7821,7 +7821,8 @@ request and cleanup are separate. Workspace IDs match that request, but **finish
 - The backend loads `storage-summary.json` at startup. After 30 seconds, then every 15 minutes, `StorageMonitor`
   passes the data disk's latest free/total sample and workspace labels and states from already-open runtimes to a
   separate Bun process. No new SQLite connections. The child runs at nice 19, with Linux `ionice -c 3` where
-  available or macOS `taskpolicy -b`. It measures one directory tree at a time without following symlinks.
+  available or macOS `taskpolicy -b` when present (checking `/usr/sbin/taskpolicy` and `PATH`, falling back to
+  plain `nice -n 19` if absent). It measures one directory tree at a time without following symlinks.
   A 30-second budget per walk lets later rows proceed. A five-minute deadline or shutdown kills the process group,
   including Git. Passes never overlap. A failed pass leaves the prior snapshot, and missing measurements mark a
   partial summary. The server publishes only after an atomic private save.
@@ -9372,8 +9373,13 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   Before any legacy session store migrates, Kemiri holds SQLite's write lock, checks free disk space
   (twice the logical database size plus 128 MiB), and checks indexed strings for upstream's refused surrogate and
   NUL escapes. A refusal reports the affected columns and row IDs without copying or converting the database.
-  Otherwise a consistent `VACUUM INTO` copy includes committed WAL data. The dated schema-2 backup beside the
-  store is synced and published before mutation. A low-space refusal logs and sends a disk warning.
+  Otherwise a consistent `VACUUM INTO` copy includes committed WAL data, writing to a non-existent target inside
+  a private `0700` staging directory before setting `0600`, syncing and atomically renaming (avoiding SQLite builds
+  such as macOS 27's system 3.54 that reject pre-existing empty `VACUUM INTO` targets). Read-only SQLite opens probe
+  `PRAGMA schema_version` immediately and fall back on `SQLITE_CANTOPEN` for an existing file to a non-creating
+  read-write open with `PRAGMA query_only = ON` (keeping live WAL stores on genuine read-only connections while
+  surviving system SQLite builds that refuse read-only opens of cleanly closed WAL stores without `-shm` sidecars).
+  A low-space refusal logs and sends a disk warning.
   The owner socket answers `server.status` before session access. During an installed switch the server waits for
   `self-update.json` to confirm the selected release and for the supervisor to remove `self-update-recovery.json`.
   In particular pilot.8 can still undo a switch while that journal exists. HTTP (including WebSocket upgrades) returns

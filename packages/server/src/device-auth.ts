@@ -2,6 +2,7 @@
 import type { Environment } from "./data-dir.ts";
 import { serverSettings } from "./server-settings.ts";
 import { Database } from "bun:sqlite";
+import { openBunSqliteReadOnly } from "./sqlite-readonly.ts";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -117,7 +118,7 @@ function configuredBackendOrigins(env: Environment): string[] | undefined {
 export function readAllowedBackendOrigins(dataDir: string, env: Environment): string[] {
 	const file = join(dataDir, "auth.sqlite");
 	if (existsSync(file)) {
-		const db = new Database(file, { readonly: true });
+		const db = openBunSqliteReadOnly(file);
 		try {
 			const row = db.query<{ hosts: string }, []>("SELECT json_extract(state, '$.hosts') AS hosts FROM auth WHERE id=1").get();
 			if (row) {

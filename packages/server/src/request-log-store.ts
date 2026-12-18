@@ -7,7 +7,7 @@ import type { CacheWarmStretch, ContextActivity } from "@kemiri/protocol";
  * few hundred bytes, written off the request's path.
  */
 import { Database } from "bun:sqlite";
-import { existsSync, renameSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import {
 	type ApiKeySpendRate,
 	type CacheMissReason,
@@ -23,6 +23,7 @@ import { createLimitLedgerTables, createRequestEndIndex, LimitLedger, matchesMod
 import { SubscriptionTerms } from "./subscription-terms.ts";
 import { usageRole } from "./usage-analysis.ts";
 import { tokenCatalogCost, type TokenRates } from "./request-pricing.ts";
+import { openBunSqliteReadOnly, vacuumCopySqlite } from "./sqlite-readonly.ts";
 
 export type SubscriptionSpender = Pick<ConversationIdentity, "taskId" | "workerId" | "threadId"> & {
 	projectId: string;
@@ -363,22 +364,14 @@ export class RequestLogStore {
 	 */
 	static copyLegacy(legacyPath: string, path: string): boolean {
 		if (existsSync(path) || !existsSync(legacyPath)) return false;
-		const partial = `${path}.copying`;
-		rmSync(partial, { force: true });
-		const legacy = new Database(legacyPath, { readonly: true, strict: true });
-		try {
-			legacy.query("VACUUM INTO ?").run(partial);
-		} finally {
-			legacy.close();
-		}
-		renameSync(partial, path);
+		vacuumCopySqlite(legacyPath, path, { engine: "bun" });
 		return true;
 	}
 
 	/** Open or create the log; `now` stamps a new one's `liveSince`. `readonly` opens an existing file for reading only. */
 	static open(path: string, options: { now?: number; readonly?: boolean; catalogPricing?: RequestCatalogPricing } = {}): RequestLogStore {
 		if (options.readonly === true) {
-			const db = new Database(path, { readonly: true, strict: true });
+			const db = openBunSqliteReadOnly(path, { strict: true });
 			return new RequestLogStore(db);
 		}
 		const db = new Database(path, { create: true, strict: true });
@@ -992,6 +985,7 @@ export class RequestLogStore {
 	close(): void {
 		if (this.#closed) return;
 		this.#closed = true;
+		this.#insert.finalize();
 		this.#db.close();
 	}
 }

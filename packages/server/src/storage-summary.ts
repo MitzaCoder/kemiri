@@ -1,6 +1,7 @@
 /** One idle measurement per backend. Socket reads only see the last completed summary. */
 import { StorageSummarySchema, type StorageSummary } from "@kemiri/protocol";
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { Check } from "typebox/value";
@@ -19,8 +20,21 @@ export async function releaseDirectory(root: string) {
 	return path && basename(dirname(path)) === "releases" ? dirname(path) : undefined;
 }
 
-export function idleCommand(platform = process.platform): string[] {
-	const priority = platform === "darwin" ? ["/usr/bin/taskpolicy", "-b"] : Bun.which("ionice") ? ["ionice", "-c", "3"] : [];
+export type IdleCommandLookup = {
+	which?: (command: string) => string | null;
+	exists?: (path: string) => boolean;
+};
+
+export function idleCommand(platform = process.platform, lookup: IdleCommandLookup = {}): string[] {
+	const which = lookup.which ?? (command => Bun.which(command));
+	const exists = lookup.exists ?? existsSync;
+	let priority: string[] = [];
+	if (platform === "darwin") {
+		const taskpolicy = ["/usr/sbin/taskpolicy", "/usr/bin/taskpolicy"].find(exists) ?? which("taskpolicy");
+		if (taskpolicy) priority = [taskpolicy, "-b"];
+	} else if (which("ionice")) {
+		priority = ["ionice", "-c", "3"];
+	}
 	return [...priority, "nice", "-n", "19"];
 }
 

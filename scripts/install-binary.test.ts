@@ -58,7 +58,7 @@ async function fixture(symlinkParent = false) {
 		await mkdir(join(tree, "scripts"), { recursive: true });
 		for (const file of ["install.sh", "scripts/aiki.ts", "scripts/installed-supervisor.ts", "packages/server/src/self-update.ts", "packages/server/src/errors.ts", "packages/protocol/src/release-versions.ts",
 			"packages/server/src/child-environment.ts", "packages/server/src/environment-aliases.ts", "packages/server/src/packaged-resources.ts", "packages/server/src/server-env.ts", "packages/server/src/migrate-server-env.ts",
-			"packages/server/src/server-settings.ts", "packages/server/src/data-dir.ts", "packages/server/src/origins.ts"]) {
+			"packages/server/src/server-settings.ts", "packages/server/src/data-dir.ts", "packages/server/src/origins.ts", "packages/server/src/sqlite-readonly.ts"]) {
 			await mkdir(resolve(tree, file, ".."), { recursive: true });
 			await cp(join(repository, file), join(tree, file));
 		}

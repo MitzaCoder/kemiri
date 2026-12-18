@@ -6,8 +6,8 @@ import { defaultProductDirectory, discoverInstallRecord } from "../packages/serv
 import { normalizeEnvironment } from "../packages/server/src/environment-aliases.ts";
 import { childEnvironment } from "../packages/server/src/child-environment.ts";
 import { packagedResources } from "../packages/server/src/packaged-resources.ts";
+import { openNodeSqliteReadOnly } from "../packages/server/src/sqlite-readonly.ts";
 import { mkdtempSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
 import { collectUnusedReleases, inspectInstallationStatus, inspectPidFile, superviseInstallation, selectRetainedRelease } from "./installed-supervisor.ts";
 
 import { fetchChannelRelease, releaseChannel, type UpdateChannel } from "../packages/protocol/src/release-versions.ts";
@@ -194,7 +194,7 @@ async function installedServerEntry(root: string, settings: Readonly<Record<stri
 }
 
 /** Inspect stores, not backup filenames: copies can expire and newly created stores have none. */
-function rollbackWarnings(data: string): string[] {
+export function rollbackWarnings(data: string): string[] {
 	const projects = join(data, "projects");
 	const warnings: string[] = [];
 	if (!existsSync(projects)) return warnings;
@@ -205,7 +205,7 @@ function rollbackWarnings(data: string): string[] {
 			const file = lstatSync(path, { throwIfNoEntry: false });
 			if (!file) continue;
 			if (!file.isFile()) throw new Error("Not a session file");
-			const db = new DatabaseSync(path, { readOnly: true });
+			const db = openNodeSqliteReadOnly(path);
 			try {
 				const version = db.prepare("SELECT version FROM durable_schema WHERE singleton = 1").get()?.version;
 				if (version !== 2) warnings.push(`${JSON.stringify(path)} (schema ${version ?? "unknown"})`);
