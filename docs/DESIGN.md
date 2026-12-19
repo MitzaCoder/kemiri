@@ -621,6 +621,21 @@ release location, so unchanged deploys keep the same read paths and rendered ski
 Missing or edited copies are repaired on render; identical files are not rewritten. Old hash directories are retained
 because another server may still use them. Relative template paths remain siblings of their materialized `SKILL.md`.
 
+The bundled `url-to-markdown` skill reads live sources found with `internet-search` through an ordinary Bun command,
+`bun scripts/url-to-markdown.ts URL` relative to the skill. No additional tools, secrets or permissions are granted.
+`skillBytes` bundles entrypoints marked `// @bundle-skill` along with dependencies before hashing and copying:
+once per source backend (restart after dependency changes), or in the binary builder's staging tree. Thus a materialized
+script needs Bun on PATH, but no project packages, runtime package install, Python or external extraction service.
+
+The reader negotiates Markdown first. It pins a checked numeric address on each HTTP(S) hop, preserving Host and TLS
+identity, rejects credentials and HTTPS downgrades and caps wire and decoded bodies at 16 MiB. Private addresses require
+explicit trusted `--allow-private` use. Defuddle runs on linkedom with network extractors disabled; sparse results retry
+with the full body, then fall back to visible text with warnings. Optional Chromium replays only the checked document
+and guarded relative assets through a disposable proxy and profile. Access gates point to authorized shared browsing.
+Poppler reads PDFs from stdin. JSON and XML are indented. The provenance header keeps page dates separate from HTTP
+Last-Modified and retrieval, names the extraction method and points at the private full text. Untrusted previews default
+to 20,000 Unicode characters, with literal search, heading outline and offsets in the selected view.
+
 The bundled `agent-browser` skill (T247–T248 / D95 stages 1–2) is generic across projects: isolated CLI sessions,
 ref-based web UI checks, viewport/media emulation, screenshots and short recordings, named proof files, and cleanup.
 Both source releases and the binary builder's `builtinSkillFiles` enumeration ship the skill, not the native CLI.

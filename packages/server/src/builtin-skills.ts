@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { childEnvironment } from "./child-environment.ts";
 import { writeFileAtomicSync } from "./fs-json.ts";
 import { packagedResources } from "./packaged-resources.ts";
 
@@ -35,12 +36,29 @@ export function builtinSkillFiles(sourceDirectory: string): Record<string, strin
 	return files;
 }
 
+// Materialized scripts run outside the checkout. Bundle marked entrypoints with their
+// dependencies once per source backend, or once at build time for standalone binaries.
+const bundles = new Map<string, Buffer>();
+export function skillBytes(path: string): Buffer {
+	const source = readFileSync(path);
+	if (!source.subarray(0, 32).toString().startsWith("// @bundle-skill\n")) return source;
+	const key = path + createHash("sha256").update(source).digest("hex");
+	const cached = bundles.get(key);
+	if (cached) return cached;
+	const build = Bun.spawnSync([process.execPath, "build", path, "--target=bun", "--minify"], {
+		cwd: dirname(path), env: childEnvironment(), stdout: "pipe", stderr: "pipe",
+	});
+	if (!build.success) throw Error(`Cannot bundle skill: ${build.stderr.toString()}`);
+	bundles.set(key, build.stdout);
+	return build.stdout;
+}
+
 export function builtinSkillsDirectory(configDir: string, sourceDirectory = join(import.meta.dir, "../skills")): string {
 	const assets = packagedResources.skills ?? builtinSkillFiles(sourceDirectory);
 	const contents = Object.keys(assets).sort().map(name => {
 		validateSkillPath(name);
 		if (!name.includes("/")) throw new Error("Bundled skill files must be inside a skill folder");
-		return [name, readFileSync(assets[name]!)] as const;
+		return [name, skillBytes(assets[name]!)] as const;
 	});
 	const hash = createHash("sha256");
 	for (const [name, bytes] of contents) hash.update(JSON.stringify([name, bytes.length])).update(bytes);

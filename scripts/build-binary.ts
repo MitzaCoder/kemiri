@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { BUN_VERSION } from "./aiki.ts";
-import { builtinSkillFiles } from "../packages/server/src/builtin-skills.ts";
+import { builtinSkillFiles, skillBytes } from "../packages/server/src/builtin-skills.ts";
 
 const args = process.argv.slice(2);
 const valueOptions = new Set(["--version", "--target", "--out", "--archive"]);
@@ -63,7 +63,9 @@ try {
 	const skills: string[] = [];
 	const skillFiles = builtinSkillFiles(join(server, "skills"));
 	for (const name of Object.keys(skillFiles).sort()) {
-		skills.push(`${JSON.stringify(name)}: ${asset(`skill${skills.length}`, skillFiles[name]!)}`);
+		const path = skillFiles[name]!;
+		if (name.endsWith(".ts")) await writeFile(path, skillBytes(path));
+		skills.push(`${JSON.stringify(name)}: ${asset(`skill${skills.length}`, path)}`);
 	}
 	const web: string[] = [];
 	async function embedWeb(directory: string, prefix = ""): Promise<void> {
