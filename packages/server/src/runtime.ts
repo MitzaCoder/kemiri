@@ -99,7 +99,7 @@ import { cacheRetentionFor, type PromptCacheRetention } from "./cache-retention.
 import { createCodemodeSandbox, createHarnessCodemodeExtension } from "./codemode.ts";
 import { coordinatorNotesExtension, noteField, type PendingCoordinatorNote } from "./coordinator-notes.ts";
 import { Coordinators } from "./coordinators.ts";
-import { createAgentContextExtension, readConversationContext, loadAgentContext, type LoadedSkill } from "./context.ts";
+import { createAgentContextExtension, readerDateExtension, readConversationContext, loadAgentContext, type LoadedSkill } from "./context.ts";
 import { createFolderContextExtension } from "./folder-context.ts";
 import { resolveAgentDir, resolveClaudeDir, resolveConfigDir } from "./data-dir.ts";
 import { ServerError, errorMessage } from "./errors.ts";
@@ -2027,6 +2027,8 @@ export class ProjectManager {
 		registry.install(workers.taskExtension);
 		if (this.#taskLive) registry.install(workerCommandIntent);
 		registry.install(workers.workspaceExtension);
+		// After notices and workspace edits, before hooks tag the final message by identity.
+		registry.install(readerDateExtension(() => this.#userSettings?.readerTimezone));
 		registry.install(workers.officialAgentExtension);
 		registry.install(workers.browserExtension);
 		// The worker a conversation is, and the thread whose worker it is; undefined for a coordinator.

@@ -3159,6 +3159,12 @@ zone a tool names. The section depends only on the zone and the offset at the cu
 byte-identical text and write no `pi.system` entry, so the provider's prompt cache stays hit. It changes only when the
 owner reports another zone or a daylight-saving switch moves the offset. Without a known zone the section is omitted.
 
+With a reported zone, the `reader-date` generation hook prefixes model-facing user inputs (including worker briefs,
+threads and scheduled starts) with “Today is Saturday, 19 December 2026.” It formats pi's input placement timestamp
+in that zone, so a new turn sees the new day while earlier inputs replay unchanged across midnight. This runs after
+notices and workspace edits but before providers tag messages by identity. Neither stored chat nor the system prompt
+gets a date.
+
 Stored data and tool parameters do not change: board and protocol timestamps stay ISO UTC, date-only `waitUntil`
 stays midnight UTC, and schedules stay in the backend's timezone. Rejected alternatives: putting the current clock in
 the prompt (it changes every turn and breaks the prompt cache); rewriting agent prose in each client (unreliable for
@@ -3981,8 +3987,13 @@ The board stores a native request fingerprint, worker conversation and durable t
 backend restart finds the same unanswered question and consumes its answer once. On stop or normal turn completion,
 unanswered forms are withdrawn. During backend shutdown an open question survives the interrupted turn. The resumed
 agent must reissue the matching request.
-The process gets an explicit PATH, locale, private temporary directory and tool-owned HOME, with only the selected
-credential added. Raw stderr is never logged; only a capped byte count is kept. Prompt content travels by stdio, not argv.
+The process gets an explicit PATH, locale, private temporary directory, tool-owned HOME and the selected provider
+credential. Only worker launches also pass `BRAVE_SEARCH_API_KEY` for the search CLI. The backend checks that name,
+then `BRAVE_API_KEY` in `childEnvironment()`, then reads `brave-search/api-key` under XDG_CONFIG_HOME or `~/.config`.
+No host config directory is shared or key copied to the profile. The key stays out of argv and prompts, but like any
+inherited variable is readable by worker commands. Login and quota processes do not get it. Native pi shells already
+inherit the host HOME and XDG settings. Raw stderr is never logged; only a capped byte count is kept. Prompt content
+travels by stdio, not argv.
 
 **Interrupts and recovery:** a private atomic journal ties the ACP session and its workspace/model to the durable
 conversation session ID. A generation task ID identifies the same turn across retries, even if pi-durable preserves an

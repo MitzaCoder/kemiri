@@ -145,9 +145,12 @@ describe("local time in agent prompts", () => {
 		} finally { phone.close(); }
 
 		const prompts: string[] = [];
+		const inputs: string[] = [];
 		setup.faux.setResponses(Array.from({ length: 80 }, () => (request: TranscriptContext) => {
 			const system = systemText(request);
 			prompts.push(system);
+			const input = request.messages.find(message => message.role === "user");
+			if (input) inputs.push(messageText(input));
 			const last = request.messages.findLast((message) => message.role !== "system");
 			const text = JSON.stringify(last?.content);
 			if (last?.role !== "toolResult" && text.includes("Start synthetic worker")) {
@@ -175,10 +178,13 @@ describe("local time in agent prompts", () => {
 		await until(() => prompts.some((prompt) => prompt.includes("You are the background thread")));
 		expect(prompts.find((prompt) => prompt.includes('You are the worker "clock-proof"'))).toContain(expected);
 		expect(prompts.find((prompt) => prompt.includes("You are the background thread"))).toContain(expected);
+		expect(inputs.length).toBe(prompts.length);
+		for (const input of inputs) expect(input).toStartWith("Today is Thursday, 15 January 2026.");
 	});
 
-	it("keeps the prompt byte-identical across turns while the zone and offset stay the same", async () => {
-		setup = await createSetup({ timezone: "UTC", now: () => WINTER });
+	it("dates new inputs across local midnight without rewriting the system or earlier inputs", async () => {
+		let now = Date.UTC(2026, 11, 18, 21, 59);
+		setup = await createSetup({ timezone: "UTC", now: () => now });
 		const first = await TestClient.open(setup.server); client = first;
 		await first.request({
 			type: "hello", protocolVersion: 1,
@@ -192,8 +198,10 @@ describe("local time in agent prompts", () => {
 			coordinatorModel: FAUX, coordinatorThinkingLevel: "low", workerModels: [FAUX],
 		});
 		const prompts: string[] = [];
+		const inputs: string[][] = [];
 		setup.faux.setResponses(Array.from({ length: 20 }, () => (request: TranscriptContext) => {
 			prompts.push(systemText(request));
+			inputs.push(request.messages.filter(message => message.role === "user").map(messageText));
 			return fauxAssistantMessage("Done.");
 		}));
 		const systemEntries = async () => {
@@ -204,9 +212,12 @@ describe("local time in agent prompts", () => {
 		await first.request({ type: "conversation.submit", projectId, requestId: "t1", content: "First turn." });
 		await until(() => prompts.length === 1);
 		expect(prompts[0]).toContain(readerTimeInstructions("Europe/Bucharest", WINTER)!);
+		expect(inputs[0]).toEqual(["Today is Friday, 18 December 2026.\n\nFirst turn."]);
 		const afterFirst = await systemEntries();
+		now += 60_000;
 		await first.request({ type: "conversation.submit", projectId, requestId: "t2", content: "Second turn." });
 		await until(() => prompts.length === 2);
+		expect(inputs[1]).toEqual([...inputs[0]!, "Today is Saturday, 19 December 2026.\n\nSecond turn."]);
 		expect(prompts[1]).toBe(prompts[0]!);
 		expect(await systemEntries()).toBe(afterFirst);
 	});

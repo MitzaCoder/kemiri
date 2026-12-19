@@ -26,6 +26,8 @@ import {
 	type PromptInput,
 	type Registry,
 	defineExtension,
+	GenerationTask,
+	hook,
 	section,
 } from "@earendil-works/pi-durable";
 import type {
@@ -804,6 +806,25 @@ export function createAgentContextExtension(options: {
 }
 
 // --- what the next request is sent with --------------------------------------------------------------------------
+
+// Use pi's input placement time, not the current clock: later requests must replay
+// exactly the same dated prefix, even after midnight or a backend restart.
+export function readerDateExtension(readerTimezone: () => string | undefined): Extension {
+	return defineExtension({ name: "reader-date", hooks: [hook(GenerationTask, {
+		beforeRequest: ({ messages }) => {
+			const timeZone = readerTimezone();
+			if (!timeZone) return;
+			const date = new Intl.DateTimeFormat("en-GB", { timeZone, dateStyle: "full" });
+			return { messages: messages.map(message => {
+				if (message.role !== "user") return message;
+				const prefix = `Today is ${date.format(message.timestamp)}.\n\n`;
+				const content = typeof message.content === "string" ? prefix + message.content
+					: [{ type: "text" as const, text: prefix }, ...message.content];
+				return { ...message, content };
+			}) };
+		},
+	})] });
+}
 
 export type ConversationContextSources = {
 	homeDir?: string;

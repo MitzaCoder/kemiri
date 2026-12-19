@@ -4,7 +4,7 @@ import { fauxAssistantMessage, fauxToolCall, type FauxResponseFactory } from "@e
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AgentExecutionEnv } from "../src/agent-execution-env.ts";
-import { childEnvironment } from "../src/child-environment.ts";
+import { childEnvironment, isolatedSearchEnvironment } from "../src/child-environment.ts";
 import { runHostCommand } from "../src/host-commands.ts";
 import { TerminalHost } from "../src/terminals.ts";
 import { createSetup, entryText, TestClient, ViewClient, type TestSetup } from "./support.ts";
@@ -49,6 +49,25 @@ function expectChild(env: Record<string, string | undefined>) {
  expect(env.KEMIRI_CHILD_PROCESS).toBe("1");
  expect(Object.keys(env).filter(name => name.startsWith("KEMIRI_"))).toEqual(["KEMIRI_CHILD_PROCESS"]);
 }
+
+test("private HOME workers get only the search key, in CLI lookup order", async () => {
+	const { projectDir } = await setup();
+	const host = { HOME: projectDir, XDG_CONFIG_HOME: join(projectDir, "xdg"), OTHER_SECRET: "unrelated" };
+	const home = join(projectDir, ".config", "brave-search");
+	const xdg = join(host.XDG_CONFIG_HOME, "brave-search");
+	await mkdir(home, { recursive: true });
+	await mkdir(xdg, { recursive: true });
+	expect(await isolatedSearchEnvironment(host)).toEqual({});
+	await writeFile(join(home, "api-key"), "from-home\n");
+	await writeFile(join(xdg, "api-key"), " \n");
+	expect(await isolatedSearchEnvironment(host)).toEqual({ BRAVE_SEARCH_API_KEY: "from-home" });
+	await writeFile(join(xdg, "api-key"), "from-xdg\n");
+	expect(await isolatedSearchEnvironment(host)).toEqual({ BRAVE_SEARCH_API_KEY: "from-xdg" });
+	const legacy = { ...host, BRAVE_API_KEY: "legacy" };
+	expect(await isolatedSearchEnvironment(legacy)).toEqual({ BRAVE_SEARCH_API_KEY: "legacy" });
+	expect(await isolatedSearchEnvironment({ ...legacy, BRAVE_SEARCH_API_KEY: "primary" })).toEqual({ BRAVE_SEARCH_API_KEY: "primary" });
+	expect(childEnvironment(host)).not.toHaveProperty("BRAVE_SEARCH_API_KEY");
+});
 
 test("server settings cannot bypass the private configuration through native environment reads", async () => {
 	const nativeAccess: Record<string, string[]> = {};

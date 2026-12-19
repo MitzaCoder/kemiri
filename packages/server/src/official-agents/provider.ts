@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createAssistantMessageEventStream, getCurrentSystemPrompt, type AssistantMessage, type CredentialStore, type Models, type Provider, type StreamOptions, type TranscriptContext, type Model, type Usage } from "@earendil-works/pi-ai";
 import type { ProviderInfo, ThinkingLevel } from "@kemiri/protocol";
 import type { AcpOwnerQuestion } from "./acp-interactions.ts";
+import { isolatedSearchEnvironment } from "../child-environment.ts";
 import { OfficialAgentAccounts, officialAgentAccounts, officialAgentEnvironment } from "./auth.ts";
 import { readJsonFile, writeJsonFile } from "../fs-json.ts";
 import { acpActivityUpdate, acpToolLabel, type AcpActivityUpdate } from "./acp-activity.ts";
@@ -291,7 +292,11 @@ export class OfficialAgentSessions {
 						const scratch = await mkdtemp(join(profile, "tmp-"));
 						if (cancelled()) { await rm(scratch, { recursive: true, force: true }); checkCancelled(); }
 						running.scratch = scratch;
-						const env = { ...officialAgentEnvironment(profile, scratch), ...definition.environment(profile, login) };
+						const env = {
+							...officialAgentEnvironment(profile, scratch), ...definition.environment(profile, login),
+							...await isolatedSearchEnvironment(),
+						};
+						checkCancelled();
 						if (this.mcp && request.mcpScope) {
 							const scope = await request.mcpScope.create();
 							checkCancelled();
