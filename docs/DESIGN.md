@@ -879,7 +879,11 @@ new submissions. Switching off withdraws pending requests. Revocation invalidate
   role (coordinator, workers or background jobs), never the agent. The backend checks it before
   admitting a request and at launch. Removing a role withdraws its waiting requests.
 - `admin.requests.list` returns `requests` newest first and subscribes the socket to `admin.changed {request}`.
-  Repeat on reconnect. Merge by `requestId`. The TS client exposes `onAdminChanged` and `request`; Android
+  Repeat on reconnect. Merge by `requestId`. Each tool request stores its `callId`. Web and Android insert
+  the card immediately after the matching sudo call (or enclosing code mode call) before collapsing steps.
+  Older sudo results carry `requestId` in their JSON output. If no call is loaded, open requests stay at
+  the live edge and completed cards use the next user message as a fallback.
+  The TS client exposes `onAdminChanged` and `request`; Android
   uses the generated Admin DTOs. `admin.deny {requestId,note?}` returns the finished `request`.
 - `admin.begin {requestId}` opens an exclusive sheet for at most two minutes. Response: `computer`, `user`,
   `expiresAt`, `attempt` (opaque), `publicKey` and `aad`. Verify the displayed request against the AAD:

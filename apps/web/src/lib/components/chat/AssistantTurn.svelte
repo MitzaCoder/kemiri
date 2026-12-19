@@ -12,7 +12,7 @@
 	import { clockTime, compactNumber, duration, fullTime } from '#lib/chat/time.js';
 	import { cacheMissDetail, cacheMissLine, turnUsageTitle } from '#lib/chat/cache.js';
 	import { groupTurnParts, type TurnPart, type TurnUsage } from '#lib/transcript.js';
-	import type { CodeContextAnchor, CacheMiss, MemoryScope, WorkerSummary } from '@kemiri/protocol';
+	import type { AdminRequest, CodeContextAnchor, CacheMiss, MemoryScope, WorkerSummary } from '@kemiri/protocol';
 	import type { ThreadCards } from '#lib/threads.js';
 	import CallCard from './CallCard.svelte';
 	import CodingCalls from './CodingCalls.svelte';
@@ -25,7 +25,7 @@
 	 * thinking, its answer, tool calls, and how it ended.
 	 */
 	let {
-		clean = false, prior, priorTarget, priorSteps = 0,
+		clean = false, adminCard, prior, priorTarget, priorSteps = 0,
 		parts, answerHref, codeAnchors = [],
 		streaming = false,
 		motion,
@@ -44,6 +44,7 @@
 		cacheMisses = []
 	}: {
 		clean?: boolean;
+		adminCard?: Snippet<[AdminRequest]>;
 		prior?: Snippet;
 		priorTarget?: string;
 		priorSteps?: number;
@@ -132,6 +133,8 @@
 						{onopenboard}
 						{threadCards}
 					/>
+				{:else if row.part.type === 'admin'}
+					{@render adminCard?.(row.part.request)}
 				{:else if row.part.type === 'text' && quiet}
 					{#if row.part.text.trim()}<p class="px-1 text-xs leading-5 text-(--chat-fg-muted)">No reply needed</p>{/if}
 				{:else if row.part.type === 'text'}

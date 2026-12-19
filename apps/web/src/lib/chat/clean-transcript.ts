@@ -96,7 +96,7 @@ function toolActivity(name: string): string {
 /** A board question can stay open across later runs. Follow the run until its answer or terminal notice. */
 function liveActivity(item: TranscriptItem | undefined, waiting: boolean): string | undefined {
 	if (item?.kind === 'turn') {
-		const last = item.parts.at(-1);
+		const last = item.parts.findLast(part => part.type !== 'admin');
 		if (last && last.type !== 'tool' && last.type !== 'thinking') return;
 		const call = item.parts.findLast(p => p.type === 'tool' && p.status !== 'done');
 		if (call?.type === 'tool') return toolActivity(call.nestedCalls?.findLast(c => c.status !== 'done')?.name ?? call.name);

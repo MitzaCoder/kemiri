@@ -218,12 +218,13 @@ linux("project roles gate new requests and removing a role withdraws a pending a
 	const admin = new AdminCommands(options);
 	const input = { argv: ["/bin/sh", "-c", "true"], reason: "example" };
 	const worker = { ...agent, role: "workers" as const };
-	await admin.ask(worker, input, dataDir, false);
+	await admin.ask(worker, input, dataDir, false, undefined, "call-1");
 	expect(admin.list()[0]?.status).toBe("waiting");
 	admin.set(undefined, { projectId: "p", roles: ["coordinator"] });
 	expect(admin.list()[0]?.status).toBe("unavailable");
 	admin.close();
 	const reopened = new AdminCommands(options);
+	expect(reopened.list()[0]?.callId).toBe("call-1");
 	expect(await reopened.ask(worker, input, dataDir, false)).toBe("Administrator commands unavailable.");
 	await reopened.ask({ ...worker, role: "coordinator" }, input, dataDir, false);
 	expect(reopened.list()[0]?.status).toBe("waiting");

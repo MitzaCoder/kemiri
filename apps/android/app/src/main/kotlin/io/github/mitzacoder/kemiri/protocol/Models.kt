@@ -3296,6 +3296,7 @@ data class AdminPin(
 @Serializable
 data class AdminRequest(
     val `requestId`: String,
+    val `callId`: String? = null,
     val `projectId`: String,
     val `conversationId`: Long,
     val `role`: String? = null,

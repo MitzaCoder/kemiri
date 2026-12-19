@@ -84,7 +84,7 @@ data class TurnOrb(val first: Boolean, val active: Boolean)
 /** Whether a row belongs to a reply (thinking, text, calls, how it ended) rather than standing between replies. */
 internal fun isReplyRow(row: ChatRow): Boolean {
     val first = row.parts.first()
-    return first.kind in setOf("text","thinking","tool") || (first.kind == "notice" && first.key.endsWith("-end"))
+    return first.kind in setOf("text","thinking","tool","admin") || (first.kind == "notice" && first.key.endsWith("-end"))
 }
 
 /**
@@ -175,6 +175,7 @@ private const val ORB_MIN_WIDTH_DP = 640
     val first = row.parts.first()
     Column(Modifier.fillMaxWidth()) {
         when {
+            row.adminRequest != null -> scope.context?.let { io.github.mitzacoder.kemiri.features.admin.AdminCard(it.backend, row.adminRequest) }
             first.kind == "quiet" || first.kind == "coordinatorNote" -> Text(first.text, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             first.kind == "peerMessage" -> scope.context?.let { context ->
                 scope.peerMessages[first.peerMessageId]?.let { io.github.mitzacoder.kemiri.features.coordinators.CoordinatorMessageCard(context, it, scope.threads, context.route.threadId ?: "main") }

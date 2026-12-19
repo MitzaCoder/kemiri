@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { placeAdminRequests } from '#lib/chat/admin-transcript.js';
 	import AdminCard from '../AdminCard.svelte';
 	import type { BackendConnection } from '#lib/harness.svelte.js';
 	import type { AdminRequest } from '@kemiri/protocol';
@@ -120,17 +121,18 @@
 		messageAnchor?: string;
 	} = $props();
 
-	const rows: readonly CleanRow[] = $derived(clean ? cleanTranscript(items, viewingThread, running, waitingForUser) : items);
-	// Keep open approvals at the live edge. Completed cards stay above the next user message.
+	const placed = $derived.by(() => {
+		const commands = admin?.backend.adminRequests.filter(r => r.projectId === admin.projectId &&
+			(admin.workerId ? admin.workerId === r.workerId : admin.threadId === 'main' || admin.threadId === r.threadId));
+		return placeAdminRequests(items, commands?.reverse() ?? [], admin?.threadId, admin?.workerId);
+	});
+	const rows: readonly CleanRow[] = $derived(clean ? cleanTranscript(placed.items, viewingThread, running, waitingForUser) : placed.items);
+	// Fallback for calls outside loaded history or surfaced here from a different conversation.
 	const approvals = $derived.by(() => {
 		const groups = new Map<string, AdminRequest[]>();
-		if (!admin) return groups;
-		const {backend, projectId, workerId, threadId} = admin;
-		const commands = backend.adminRequests.filter(r => r.projectId === projectId &&
-			(workerId ? workerId === r.workerId : threadId === 'main' || threadId === r.threadId));
-		if (!commands.length) return groups;
+		if (!placed.remaining.size) return groups;
 		const turns = rows.filter(row => row.kind === 'user' && !row.waiting && row.timestamp);
-		for (const request of commands.reverse()) {
+		for (const request of placed.remaining) {
 			let key = '';
 			if (request.finishedAt) {
 				const finished = Date.parse(request.finishedAt);
@@ -351,6 +353,9 @@
 	const LINE_KINDS: ReadonlySet<string> = new Set(['report', 'checkin', 'thread', 'board', 'reports', 'coordinatorNote']);
 </script>
 
+{#snippet adminCard(request: AdminRequest)}
+	{#if admin}<AdminCard backend={admin.backend} {request}/>{/if}
+{/snippet}
 {#snippet adminCards(key:string)}
 	{#if admin}
 		{#each approvals.get(key) ?? [] as request (request.requestId)}
@@ -445,6 +450,7 @@
 							</p>
 						{:else if item.kind === 'turn'}
 							<AssistantTurn
+								{adminCard}
 								clean={before !== undefined}
 								priorSteps={before ? stepCount(before) : 0}
 								priorTarget={before && disclosureTarget(before, messageAnchor)}

@@ -10,6 +10,7 @@ export const AdminPinSchema = Type.Object({
 });
 export const AdminRequestSchema = Type.Object({
 	requestId: Type.String(),
+	callId: Type.Optional(Type.String()),
 	projectId: Type.String(),
 	conversationId: Type.Integer(),
 	role: Type.Optional(McpRoleSchema),

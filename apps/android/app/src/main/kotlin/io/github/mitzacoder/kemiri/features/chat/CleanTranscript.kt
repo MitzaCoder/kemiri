@@ -167,7 +167,7 @@ internal fun cleanTranscript(
             val start = index - 1
             index = replyEnd(rows, start)
             val turn = rows.subList(start, index)
-            current = turn.last()
+            current = turn.lastOrNull { it.adminRequest == null }
             if (running) activeSteps = stepCount(before) + stepCount(turn)
             val group = fold?.groups?.lastOrNull()
             val details = quietAnswer(turn, saved, legacyCheck && before.isEmpty())

@@ -111,7 +111,12 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val failedReplies = remember(state.entries, state.view?.docs?.get("pi.live")) {
         failedReplies(state.entries, state.view?.docs?.get("pi.live").obj())
     }
-    val originalRows = if (resends.withdrawn.isEmpty()) transcriptRows else transcriptRows + resends.withdrawn.map { (id, item) ->
+    val (requestRows, unplacedRequests) = remember(transcriptRows, conversationRequests, context.route) {
+        placeAdminRequests(transcriptRows, conversationRequests) { request ->
+            request.workerId == context.route.workerId && (request.workerId != null || sameThread(request.threadId, context.route.threadId))
+        }
+    }
+    val originalRows = if (resends.withdrawn.isEmpty()) requestRows else requestRows + resends.withdrawn.map { (id, item) ->
         val text = item.text.ifEmpty { "${item.images ?: 1} image(s)" }
         ChatRow(id, listOf(ChatPart(id, "user", text, codeAnchors = item.resend?.codeAnchors.orEmpty())))
     }
@@ -390,12 +395,12 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     }
     val showWorkingRow = if (clean) projection?.working != null else showsAgentActivityRow(waitingForUser,working,completed) &&
         ((working && (!wideReplies || !hasLiveAgentReply)) || (completed && lastAvatar < 0))
-    // Keep completed commands with their turn without shifting row indices used by chapter navigation.
-    val commandsByNextTurn = remember(rows, conversationRequests) {
+    // Fallback for calls outside loaded history or surfaced here from a different conversation.
+    val commandsByNextTurn = remember(rows, unplacedRequests) {
         val turns = rows.mapNotNull { row ->
             row.parts.firstOrNull { it.kind == "user" }?.timestamp?.let { row.key to it }
         }
-        conversationRequests.groupBy { request ->
+        unplacedRequests.groupBy { request ->
             request.finishedAt?.let { at ->
                 val finished = java.time.Instant.parse(at).toEpochMilli()
                 turns.firstOrNull { it.second > finished }?.first

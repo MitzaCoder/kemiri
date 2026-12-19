@@ -1,5 +1,5 @@
 import { threadMessageId } from "./thread-messages.ts";
-import type { ThreadMessage } from "@kemiri/protocol";
+import type { AdminRequest, ThreadMessage } from "@kemiri/protocol";
 import type { CacheWarmStretch } from "@kemiri/protocol";
 import { cacheWarmByAnchor } from "./chat/cache-warm.js";
 /**
@@ -138,6 +138,7 @@ export type ToolPart = {
 
 /** A piece of a turn, in the order the model produced it. */
 export type TurnPart =
+	| { type: "admin"; key: string; request: AdminRequest }
 	| { type: "thinking"; key: string; text: string; streaming?: boolean }
 	| { type: "text"; key: string; text: string; entryAnchor?: number; answerId?: string }
 	| ToolPart

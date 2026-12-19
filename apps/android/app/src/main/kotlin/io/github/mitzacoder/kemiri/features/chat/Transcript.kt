@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.features.chat
 
+import io.github.mitzacoder.kemiri.protocol.AdminRequest
 import io.github.mitzacoder.kemiri.protocol.CodeContextAnchor
 import io.github.mitzacoder.kemiri.protocol.EntryRecord
 import io.github.mitzacoder.kemiri.protocol.CacheWarmStretch
@@ -49,10 +50,50 @@ data class ChatPart(val key: String, val kind: String, val text: String = "", va
  */
 data class TurnMeta(val timestamp: Long? = null, val ended: Long? = null, val model: String? = null, val usage: TurnUsage? = null, val cacheMisses: List<CacheMiss> = emptyList(), val text: String = "", val streaming: Boolean = false)
 /** One transcript row: a part, or a group of them (thinking steps, a coding run, a run of other calls); [turn] on a turn's last row. */
-data class ChatRow(val key: String, val parts: List<ChatPart>, val turn: TurnMeta? = null) {
+data class ChatRow(val key: String, val parts: List<ChatPart>, val turn: TurnMeta? = null, val adminRequest: AdminRequest? = null) {
     /** A run of two or more calls that are not coding calls, folded into one "N steps" row. */
     val isSteps: Boolean get() = parts.size > 1 && parts.first().kind == "tool" && parts.first().name !in coding && parts.none { it.name == "thread_start" }
 }
+/** Insert before Clean folds tools away. Keep the footer on the last row of the original turn. */
+internal fun placeAdminRequests(rows: List<ChatRow>, requests: List<AdminRequest>,
+    inConversation: (AdminRequest) -> Boolean = { true },
+): Pair<List<ChatRow>, List<AdminRequest>> {
+    if (requests.isEmpty()) return rows to requests
+    val remaining = requests.toMutableList()
+    val placed = rows.flatMap { row ->
+        val parts = mutableListOf<ChatPart>()
+        val cards = mutableMapOf<String, AdminRequest>()
+        for (part in row.parts) {
+            parts += part
+            if (part.kind != "tool" || part.name !in listOf("sudo", "codemode")) continue
+            val callId = part.key.removePrefix("call-")
+            // Older requests have no call ID, but sudo returned the request ID in its JSON result.
+            val resultId = if (part.name == "sudo" && part.text.startsWith("{"))
+                runCatching { Json.parseToJsonElement(part.text).obj()?.s("requestId") }.getOrNull() else null
+            val matches = remaining.filter { request ->
+                if (!inConversation(request)) return@filter false
+                when {
+                    part.name == "codemode" -> request.callId?.startsWith("$callId/") == true
+                    request.callId != null -> request.callId == callId
+                    else -> request.requestId == resultId
+                }
+            }
+            for (request in matches) {
+                val key = "admin:${request.requestId}"
+                parts += ChatPart(key, "admin")
+                cards[key] = request
+                remaining.remove(request)
+            }
+        }
+        if (cards.isEmpty()) listOf(row) else {
+            val split = groupParts(parts)
+            split.mapIndexed { index, item -> item.copy(adminRequest = cards[item.key],
+                turn = if (index == split.lastIndex) row.turn else null) }
+        }
+    }
+    return placed to remaining
+}
+
 private val standaloneTools = setOf("thread_start", "app_publish")
 private val coding = setOf("read","write","edit","bash")
 fun groupParts(parts: List<ChatPart>): List<ChatRow> {

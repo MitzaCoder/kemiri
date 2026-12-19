@@ -375,7 +375,7 @@ read -r answer`;
 		}
 		return this.#finish(r, { status: "interrupted" });
 	}
-	async ask(agent: Agent, input: AdminInput, folder: string, wait: boolean, signal?: AbortSignal) {
+	async ask(agent: Agent, input: AdminInput, folder: string, wait: boolean, signal?: AbortSignal, callId?: string) {
 		if (!this.enabled || !this.#allowed(agent) || signal?.aborted) return "Administrator commands unavailable.";
 		if (
 			this.list().some(
@@ -388,6 +388,7 @@ read -r answer`;
 			...agent,
 			...inspectCommand(input, folder),
 			requestId: crypto.randomUUID(),
+			...(callId ? { callId } : {}),
 			createdAt: new Date(now).toISOString(),
 			expiresAt: new Date(now + 86400000).toISOString(),
 			tries: 0,
@@ -439,7 +440,7 @@ read -r answer`;
 						{
 							type: "text" as const,
 							text: target
-								? await this.ask(target.agent, input, folder(), target.wait, context.abortSignal)
+								? await this.ask(target.agent, input, folder(), target.wait, context.abortSignal, api.callId)
 								: "Unavailable.",
 						},
 					],

@@ -2,6 +2,7 @@ package io.github.mitzacoder.kemiri
 
 import io.github.mitzacoder.kemiri.data.*
 import io.github.mitzacoder.kemiri.features.admin.literal
+import io.github.mitzacoder.kemiri.features.chat.*
 import io.github.mitzacoder.kemiri.features.notifications.*
 import io.github.mitzacoder.kemiri.protocol.*
 import org.junit.Assert.*
@@ -16,6 +17,24 @@ class AdminApprovalTest {
         threadId = "main", argv = listOf("/bin/echo", "one two"), reason = "Test", cwd = "/tmp",
         timeoutSeconds = 10, fingerprint = digest, pins = listOf(AdminPin("/bin/echo", "/usr/bin/echo", 0, 33261, "abc")),
         createdAt = "", expiresAt = "", tries = 0, status = "waiting")
+    @Test fun sudoStaysVisibleBeforeAndAfterReply() {
+        val tool = ChatPart("call-one", "tool", name = "sudo", status = "running")
+        val waiting = request.copy(callId = "one")
+        val (live, pending) = placeAdminRequests(groupParts(listOf(tool)), listOf(waiting))
+        assertTrue(pending.isEmpty())
+        val active = CleanTranscriptList(cleanTranscript(live, running = true), emptyMap(), null)
+        assertEquals(waiting, active.rows.single().adminRequest)
+
+        val finished = request.copy(status = "ran") // Restored history without a stored call ID.
+        val rows = groupParts(listOf(ChatPart("other", "tool", name = "board"),
+            tool.copy(status = "done", text = """{"requestId":"req"}"""), ChatPart("reply", "text", "Done.")))
+        val (restored, remaining) = placeAdminRequests(rows, listOf(finished))
+        assertTrue(remaining.isEmpty())
+        assertEquals(listOf("other", "admin:req", "reply"), restored.map { it.key })
+        val clean = CleanTranscriptList(cleanTranscript(restored), emptyMap(), null)
+        assertEquals(listOf("admin:req", "reply"), clean.rows.map { it.key })
+    }
+
     private val sheet = AdminBeginResponse(id = "begin", attempt = "attempt", publicKey = "",
         aad = """["req","$digest","device",1,"attempt"]""", expiresAt = "", computer = "demo", user = "sam")
 
