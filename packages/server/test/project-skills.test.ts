@@ -194,7 +194,7 @@ it("renders each mode: listed, full text, or absent, and restores the roles when
 	expect(prompt.match(/<name>whole<\/name>/g)).toHaveLength(1);
 	expect(prompt).not.toContain("description>About whole");
 	expect(renderSkills(store.filter("p", "workers", loaded))).not.toContain("Follow this every time.");
-	expect(store.pickable("p", loaded).map(s => s.name).filter(name => !["html-artifacts", "serve-apps", "url-to-markdown"].includes(name)).sort()).toEqual(["commanded", "listed"]);
+	expect(store.pickable("p", loaded).map(s => s.name).filter(name => !["html-artifacts", "internet-search", "serve-apps", "url-to-markdown"].includes(name)).sort()).toEqual(["commanded", "listed"]);
 	// An old client reads the same choices as roles; its write maps back to a mode.
 	const roles = Object.fromEntries(store.list("p", loaded).map(s => [s.name, s.roles]));
 	expect(roles).toMatchObject({ listed: ["coordinator", "workers", "background"], commanded: [], hidden: [], whole: ["coordinator"] });

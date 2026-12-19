@@ -636,6 +636,20 @@ Poppler reads PDFs from stdin. JSON and XML are indented. The provenance header 
 Last-Modified and retrieval, names the extraction method and points at the private full text. Untrusted previews default
 to 20,000 Unicode characters, with literal search, heading outline and offsets in the selected view.
 
+The bundled `internet-search` skill runs `bun scripts/search.ts` relative to its materialized directory. It needs
+Bun on PATH, not a checkout or package install. The CLI validates filters, queries only Brave's web endpoint without
+redirects, and presents dated, unverified leads with a quoted absolute path to the sibling `url-to-markdown` script.
+The default is five leads and one short snippet each. Processes with the same uid share an advisory lock on a private,
+owner-checked one-byte file in `/tmp`; its mtime spaces requests by 1.1 seconds even across private worker homes.
+Only temporary HTTP 429 `RATE_LIMITED` responses can retry, never exhausted quotas. No search data is cached on disk.
+
+Web and Android expose Web search under the computer's AI accounts when the backend advertises `brave-search`
+and `credentials`. The reserved `brave-search` credential uses `credentials.set/list/delete` and the existing 0600
+credential store without registering an AI provider. Clients only receive presence and type, not key bytes. Clearing
+the stored key restores the host fallback. The setting is per computer, not per project. Native agent commands
+resolve the key at execution, not when opening a project. It is not injected into terminals, apps or host helpers.
+Like other shell environment values it is accessible to commands, so only run trusted projects on that backend.
+
 The bundled `agent-browser` skill (T247–T248 / D95 stages 1–2) is generic across projects: isolated CLI sessions,
 ref-based web UI checks, viewport/media emulation, screenshots and short recordings, named proof files, and cleanup.
 Both source releases and the binary builder's `builtinSkillFiles` enumeration ship the skill, not the native CLI.
@@ -4013,7 +4027,8 @@ backend restart finds the same unanswered question and consumes its answer once.
 unanswered forms are withdrawn. During backend shutdown an open question survives the interrupted turn. The resumed
 agent must reissue the matching request.
 The process gets an explicit PATH, locale, private temporary directory, tool-owned HOME and the selected provider
-credential. Only worker launches also pass `BRAVE_SEARCH_API_KEY` for the search CLI. The backend checks that name,
+credential. Only worker launches (not login or quota probes) also pass `BRAVE_SEARCH_API_KEY` for search. As with native
+agent commands, the backend checks the stored Brave credential first, then that environment name,
 then `BRAVE_API_KEY` in `childEnvironment()`, then reads `brave-search/api-key` under XDG_CONFIG_HOME or `~/.config`.
 No host config directory is shared or key copied to the profile. The key stays out of argv and prompts, but like any
 inherited variable is readable by worker commands. Login and quota processes do not get it. Native pi shells already

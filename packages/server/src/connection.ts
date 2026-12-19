@@ -93,6 +93,7 @@ import type { OAuthLoginManager } from "./logins.ts";
 import { officialAgentAccounts } from "./official-agents/auth.ts";
 import { credentialBilling, requestBilling } from "./request-billing.ts";
 import { subscriptionBilling } from "./subscription-terms.ts";
+import { BRAVE_CREDENTIAL } from "./child-environment.ts";
 import { readSubscriptionValue, valueMonth } from "./subscription-value.ts";
 import { readTaskUsage } from "./task-usage.ts";
 import type { UsagePause } from "@kemiri/protocol";
@@ -2387,6 +2388,13 @@ export class ClientConnection {
 	}
 
 	async #setCredential(id: string, providerId: string, apiKey: string): Promise<void> {
+		if (providerId === BRAVE_CREDENTIAL && this.#features.includes("brave-search")) {
+			const key = apiKey.trim();
+			if (!/^[!-~]+$/.test(key)) throw new ServerError("bad_request", "Enter a Brave API key without spaces or control characters.");
+			await this.#credentials.modify(providerId, async () => ({ type: "api_key", key }));
+			this.#respond({ type: "credentials.set", id, credential: { providerId, type: "api_key" } });
+			return;
+		}
 		const provider = this.#manager.models.getProvider(providerId);
 		if (provider === undefined) {
 			throw new ServerError("unknown_provider", `Unknown provider "${providerId}"`);

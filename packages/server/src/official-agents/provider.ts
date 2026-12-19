@@ -294,7 +294,7 @@ export class OfficialAgentSessions {
 						running.scratch = scratch;
 						const env = {
 							...officialAgentEnvironment(profile, scratch), ...definition.environment(profile, login),
-							...await isolatedSearchEnvironment(),
+							...await isolatedSearchEnvironment(undefined, this.credentials),
 						};
 						checkCancelled();
 						if (this.mcp && request.mcpScope) {

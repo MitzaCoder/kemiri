@@ -278,6 +278,33 @@ internal fun AccountsPage(backend: BackendSession) {
     }) {
         error?.let { ToneBanner(BannerTone.Error) { Text(it, style = MaterialTheme.typography.bodySmall) } }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (canKeys && connection.supports("brave-search")) {
+            val providerId = "brave-search"
+            val stored = credentials.any { it.providerId == providerId }
+            var keyDraft by remember(backend) { mutableStateOf("") }
+            var confirmClear by remember(backend) { mutableStateOf(false) }
+            SettingsGroup(title = "Web search", description = "Agents use Brave Search on this computer. Clearing the saved key restores any key from the environment or file.") {
+                SettingsRow("Brave Search API key", control = RowControl.Auto, below = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        SecretField(keyDraft, { keyDraft = it; confirmClear = false }, if (stored) "Replace saved key" else "Paste an API key", Modifier.fillMaxWidth())
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingsAction(if (stored) "Replace key" else "Save key", Lucide.Check, enabled = !busy && keyDraft.isNotBlank(), onClick = {
+                                val value = keyDraft.trim()
+                                keyDraft = ""
+                                act { client.request(CredentialsSetRequest(providerId = providerId, apiKey = value)); refreshCredentials() }
+                            })
+                            if (stored) TextButton(enabled = !busy, onClick = {
+                                if (confirmClear) {
+                                    confirmClear = false
+                                    keyDraft = ""
+                                    act { client.request(CredentialsDeleteRequest(providerId = providerId)); refreshCredentials() }
+                                } else confirmClear = true
+                            }) { Text(if (confirmClear) "Confirm clear" else "Clear key", color = Jarvis.colors.danger) }
+                        }
+                    }
+                }) { StatusChip(if (stored) "Saved" else "Not saved", if (stored) ChipTone.Ok else ChipTone.Info) }
+            }
+        }
         if (!supported) ToneBanner(BannerTone.Warning) { Text("This computer does not offer accounts or API keys.", style = MaterialTheme.typography.bodySmall) }
         else if (providers.isEmpty()) Text(if (connection.status == ConnectionStatus.Ready) "Loading providers…" else "Waiting for ${backend.config.name}…", style = MaterialTheme.typography.bodyMedium, color = Jarvis.colors.fgMuted)
         else {

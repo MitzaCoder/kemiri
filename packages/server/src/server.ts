@@ -896,6 +896,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	});
 	await commandMeter.open();
 	const manager = new ProjectManager({
+		credentials,
 		apps,
 		officialAgents,
 		browsers,

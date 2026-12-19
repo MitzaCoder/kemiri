@@ -21,6 +21,7 @@ Kemiri is a personal AI workbench: coordinators delegate to background agents an
 - **Come back later.** Put eligible requests aside without closing them. Durable runs resume after a normal backend restart, and reports and artifacts stay with their tasks.
 - **Review the code.** Keep files and diffs open in tabs. Ask about selected lines in chat or follow a guided code tour on web and Android.
 - **Choose how skills run.** Set each skill per project to Never, On command, Automatic or Always, and pick one in the message box or with `/name`.
+- **Search public sources.** The built-in `internet-search` skill runs with Bun on the computer. Set a Brave Search API key in Settings → This computer → AI accounts → Web search. Results are unverified leads with dates and a command to read the live source.
 - **Watch agents browse.** An optional, off-by-default shared browser lets you watch or take over on web and Android. Linux requires a hidden screen, typically Xvfb. Agents share the browser's computer user, so read the [setup and limit](docs/OPERATIONS.md#shared-browser) first.
 - **Read public pages.** The built-in `url-to-markdown` skill uses Bun to open a live source, report its final URL and dates, and search or outline the text. Poppler adds PDF support. Local Chromium can replay JavaScript pages without a signed-in session.
 - **Review GitHub pull requests.** With the optional GitHub CLI (`gh`), see requests for review, read changes and draft comments. Posting requires separate approval.

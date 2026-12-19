@@ -36,7 +36,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import type { ProviderOutageModels } from "./provider-outage.ts";
 import type { UsagePauseModels } from "./usage-pause-models.ts";
-import type { Models } from "@earendil-works/pi-ai";
+import type { CredentialStore, Models } from "@earendil-works/pi-ai";
 import type { Conversation, ConversationView, Harness, Registry } from "@earendil-works/pi-durable";
 import { Harness as HarnessImpl, LiveDoc, createRegistry, defineExtension, section } from "@earendil-works/pi-durable";
 import { AgentExecutionEnv } from "./agent-execution-env.ts";
@@ -323,6 +323,7 @@ export type ProjectManagerOptions = {
 	startupRecovery?: StartupRecoveryConfig;
 	/** One line per low disk, for main's check-ins. Default: none. */
 	diskWarnings?: () => string[];
+	credentials?: CredentialStore;
 	/** The server-wide command meter. Default: none (commands still run at lower priority). */
 	commandMeter?: CommandMeter;
 	/** A migration could not start because its rollback copy would not fit. */
@@ -440,6 +441,7 @@ export class ProjectManager {
 	readonly #workFinished: { minWorkMs: number; quietMs: number };
 	readonly #startupRecovery: StartupRecoveryConfig | undefined;
 	readonly #diskWarnings: (() => string[]) | undefined;
+	readonly #credentials: CredentialStore | undefined;
 	readonly #commandMeter: CommandMeter | undefined;
 	readonly #onSessionUpgradeLowSpace: ProjectManagerOptions["onSessionUpgradeLowSpace"];
 	readonly #sessionUpgradeWarnings = new Map<string, string>();
@@ -510,6 +512,7 @@ export class ProjectManager {
 		this.#toolCallCapMs = options.toolCallCapMs ?? DEFAULT_TOOL_CALL_CAP_MS;
 		this.drain = options.drain ?? new ToolCallDrain({ log: this.#log });
 		this.#diskWarnings = () => [...(options.diskWarnings?.() ?? []), ...this.#sessionUpgradeWarnings.values()];
+		this.#credentials = options.credentials;
 		this.#commandMeter = options.commandMeter;
 		this.#onSessionUpgradeLowSpace = options.onSessionUpgradeLowSpace;
 		this.#requestLog = options.requestLog;
@@ -1678,6 +1681,7 @@ export class ProjectManager {
 					...(this.#now === undefined ? {} : { now: this.#now }),
 					...(this.#setTimer === undefined ? {} : { setTimer: this.#setTimer }),
 					env: ({ cwd, conversationId }) => new AgentExecutionEnv({
+						...(this.#credentials && { credentials: this.#credentials }),
 						cwd: cwd ?? project.path,
 						lowerPriority: resolveLowerCommandPriority() && (this.#userSettings?.lowerCommandPriority ?? true),
 						...(this.#commandMeter === undefined ? {} : {

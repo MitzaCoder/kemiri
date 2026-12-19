@@ -80,7 +80,7 @@ test("server settings cannot bypass the private configuration through native env
 	}
 	// Exact boundary statements only: catches direct AIKI reads, computed keys, aliases and Bun.env routes.
 	expect(nativeAccess).toEqual({
-		"agent-execution-env.ts": ['env: childEnvironment({ ...(options?.inheritEnv === false ? {} : process.env), ...options?.env }),'],
+		"agent-execution-env.ts": ['const env = childEnvironment({ ...(options?.inheritEnv === false ? {} : process.env), ...options?.env });'],
 		"child-environment.ts": ['env: Readonly<Record<string, string | undefined>> = process.env,'],
 		"server-env.ts": ['export function loadServerEnv(env: Environment = process.env, { readOnly = false, execPath }: { readOnly?: boolean; execPath?: string } = {}): Record<string, string | undefined> {'],
 		"server-settings.ts": [

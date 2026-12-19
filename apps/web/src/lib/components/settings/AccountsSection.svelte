@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BraveSearchSettings from "./BraveSearchSettings.svelte";
 	import { COMPUTER_ACCOUNTS } from "#lib/settings.js";
 	import { onMount } from 'svelte';
 	import Banner from '#lib/components/Banner.svelte';
@@ -94,6 +95,10 @@
 	{#if planPriceError}<Banner tone="warning">Could not load monthly plan prices.</Banner>{/if}
 
 	{#if backend.lastError}<Banner tone="error">{backend.lastError}</Banner>{/if}
+
+	{#if backend.supports("credentials") && backend.supports("brave-search")}
+		{#key backend.id}<BraveSearchSettings {backend} />{/key}
+	{/if}
 
 	{#if !supported}
 		<Banner tone="warning">This computer does not offer accounts or API keys.</Banner>

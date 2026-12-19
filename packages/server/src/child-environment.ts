@@ -1,3 +1,4 @@
+import type { CredentialStore } from "@earendil-works/pi-ai";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { privateSetting } from "./environment-aliases.ts";
@@ -19,8 +20,12 @@ export function childEnvironment(
 	return child;
 }
 
-/** Only for worker processes with a private HOME. Never forward the rest of the host environment. */
-export async function isolatedSearchEnvironment(host = childEnvironment()): Promise<Record<string, string>> {
+export const BRAVE_CREDENTIAL = "brave-search";
+
+/** Resolve for each agent command or private HOME worker launch, never for terminals or host helpers. */
+export async function isolatedSearchEnvironment(host = childEnvironment(), credentials?: CredentialStore): Promise<Record<string, string>> {
+	const stored = await credentials?.read(BRAVE_CREDENTIAL);
+	if (stored?.type === "api_key" && stored.key) return { BRAVE_SEARCH_API_KEY: stored.key };
 	const inherited = host.BRAVE_SEARCH_API_KEY?.trim() || host.BRAVE_API_KEY?.trim();
 	if (inherited) return { BRAVE_SEARCH_API_KEY: inherited };
 	for (const root of [host.XDG_CONFIG_HOME, host.HOME && join(host.HOME, ".config")]) {

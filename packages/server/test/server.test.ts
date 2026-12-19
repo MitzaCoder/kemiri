@@ -1,3 +1,6 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { AgentExecutionEnv } from "../src/agent-execution-env.ts";
+import { isolatedSearchEnvironment } from "../src/child-environment.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { HARNESS_FEATURES, type ConversationView, type ServerMessage } from "@kemiri/protocol";
@@ -203,6 +206,30 @@ describe("projects", () => {
 });
 
 describe("models and credentials", () => {
+	it("sets, replaces and clears a write-only search key for agent commands", async () => {
+		const test = await setup();
+		const client = await connect(test.server);
+		await greet(client);
+		const providerId = "brave-search";
+		const host = { BRAVE_SEARCH_API_KEY: "fallback" };
+		const env = new AgentExecutionEnv({ cwd: test.projectDir, credentials: test.credentials });
+		for (const apiKey of ["synthetic-first", "synthetic-second"]) {
+			const set = await client.request({ type: "credentials.set", providerId, apiKey });
+			expect(set.type).toBe("credentials.set");
+			const list = await client.request({ type: "credentials.list" });
+			expect(JSON.stringify([set, list])).not.toContain(apiKey);
+			expect(await isolatedSearchEnvironment(host, test.credentials)).toEqual({ BRAVE_SEARCH_API_KEY: apiKey });
+			let output = "";
+			await env.exec([process.execPath, "-e", 'const k = process.env.BRAVE_SEARCH_API_KEY; process.stdout.write(k.slice(0,5)); await Bun.sleep(20); console.log(k.slice(5))'], {
+				env: host, onOutput: text => { output += text; },
+			}, BACKGROUND_CONTEXT);
+			expect(output.trim()).toBe("[redacted]");
+		}
+		expect(errorOf(await client.request({ type: "credentials.set", providerId, apiKey: "bad\nkey" })).code).toBe("bad_request");
+		expect((await client.request({ type: "credentials.delete", providerId })).type).toBe("credentials.delete");
+		expect(await isolatedSearchEnvironment(host, test.credentials)).toEqual(host);
+	});
+
 	it("lists models with provider availability and keeps credential secrets on the server", async () => {
 		const test = await setup();
 		const client = await connect(test.server);
