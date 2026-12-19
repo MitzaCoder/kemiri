@@ -28,6 +28,7 @@ import io.github.mitzacoder.kemiri.protocol.ProjectLinks
 import io.github.mitzacoder.kemiri.protocol.RefDetails
 import io.github.mitzacoder.kemiri.protocol.RefDetailsIssue
 import io.github.mitzacoder.kemiri.protocol.RefDetailsJira
+import io.github.mitzacoder.kemiri.protocol.RefDetailsJiraUnavailable
 import io.github.mitzacoder.kemiri.protocol.RefDetailsPull
 import io.github.mitzacoder.kemiri.protocol.RefStatus
 import io.github.mitzacoder.kemiri.ui.components.Lucide
@@ -126,6 +127,7 @@ private fun RefCardContent(
                 updated?.let { append(" · updated ${relativeTimeWords(it, now)}") }
             }
             Text(byline, style = textStyle(0.75f, 1f / 0.75f), color = colors.fgSubtle)
+            if (details is RefDetailsJiraUnavailable) Text(details.message, style = small, color = colors.fgMuted)
         }
 
         when {

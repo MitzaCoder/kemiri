@@ -1,18 +1,19 @@
 /**
  * What a ref's card shows, for `refs.details`: a pull request's branches, checks, reviews and size and an issue's people
  * and labels through the host's `gh` (one GraphQL query, more pages only to name failing checks), a Jira ticket's
- * people, parent, sprint and description through its `acli`. Read when a card first opens, so one ref at a time; kept
+ * people, parent, sprint and description through `acli` or the shared browser. Read when a card first opens, so one ref at a time; kept
  * for a minute (finished things longer), and asks that arrive together share one read. Without a tool or its login the
- * source rests for ten minutes and the answer is null; a failed read answers what was known before.
+ * source rests for ten minutes. A failed read answers what was known before or explains why Jira is unavailable.
  */
 import { isSensitiveCodePath } from "./project-files.ts";
 import type { PullRequestChecks, PullRequestReviews, ProjectLinks, RefDetails, ResolvedRef } from "@kemiri/protocol";
-import { refIdentity, resolveRef } from "@kemiri/protocol";
+import { resolveRef } from "@kemiri/protocol";
+import type { JiraBrowser } from "./jira-browser.ts";
 import { type RunCommand, runHostCommand } from "./host-commands.ts";
-import { hostOf, jiraCategory, jsonIn } from "./ref-status.ts";
+import { hostOf, jiraCategory, jsonIn, refCacheKey } from "./ref-status.ts";
 
 /** Details without the `ref` they were asked by, since `#12` and its URL share one. */
-type Found = RefDetails extends infer Details ? (Details extends RefDetails ? Omit<Details, "ref"> : never) : never;
+type Found = RefDetails extends infer Details ? (Details extends Exclude<RefDetails, { kind: "jiraUnavailable" }> ? Omit<Details, "ref"> : never) : never;
 
 /** What a read came back with: the details, null when there is no such thing, undefined when it could not be read. */
 type ReadResult = Found | null | undefined;
@@ -189,18 +190,21 @@ export class RefDetailsService {
 	readonly #run: RunCommand;
 	readonly #now: () => number;
 	readonly #log: (message: string) => void;
+	readonly #jiraBrowser: JiraBrowser | undefined;
 	readonly #jiraSite: () => Promise<string | undefined>;
 	readonly #cache = new Map<string, CacheEntry>();
 	readonly #reading = new Map<string, Promise<Found | null>>();
 	readonly #restingUntil = new Map<"github" | "jira", number>();
 
 	constructor(options: {
+		jiraBrowser?: JiraBrowser;
 		jiraSite: () => Promise<string | undefined>;
 		run?: RunCommand;
 		now?: () => number;
 		log?: (message: string) => void;
 	}) {
 		this.#jiraSite = options.jiraSite;
+		this.#jiraBrowser = options.jiraBrowser;
 		this.#run = options.run ?? runHostCommand;
 		this.#now = options.now ?? Date.now;
 		this.#log = options.log ?? ((message) => console.log(message));
@@ -210,25 +214,29 @@ export class RefDetailsService {
 	async details(ref: string, links: ProjectLinks): Promise<RefDetails | null> {
 		const resolved = resolveRef(ref, links);
 		if (resolved === undefined || resolved.source === "web") return null;
-		const identity = refIdentity(resolved);
+		const configured = resolved.source === "jira" && resolved.site === links.jiraSite;
+		const identity = refCacheKey(resolved, links);
 		const cached = this.#cache.get(identity);
 		let found: Found | null;
 		if (cached !== undefined && cached.expiresAt > this.#now()) found = cached.found;
 		else {
 			let reading = this.#reading.get(identity);
 			if (reading === undefined) {
-				reading = this.#read(identity, resolved).finally(() => this.#reading.delete(identity));
+				reading = this.#read(identity, resolved, configured).finally(() => this.#reading.delete(identity));
 				this.#reading.set(identity, reading);
 			}
 			found = await reading;
 		}
+		if (found === null && resolved.source === "jira" && this.#jiraBrowser) {
+			return { kind: "jiraUnavailable", ref, url: resolved.url, message: configured ? this.#jiraBrowser.message(resolved.site) : "This Jira site isn't configured for this project." };
+		}
 		return found === null ? null : ({ ...found, ref } as RefDetails);
 	}
 
-	async #read(identity: string, resolved: Exclude<ResolvedRef, { source: "web" }>): Promise<Found | null> {
+	async #read(identity: string, resolved: Exclude<ResolvedRef, { source: "web" }>, configured: boolean): Promise<Found | null> {
 		let result: ReadResult;
 		try {
-			result = resolved.source === "github" ? await this.#readGithub(resolved) : await this.#readJira(resolved);
+			result = resolved.source === "github" ? await this.#readGithub(resolved) : await this.#readJira(resolved, configured);
 		} catch (error) {
 			this.#log(`ref details: ${error instanceof Error ? error.message : String(error)}`);
 			result = undefined;
@@ -365,12 +373,12 @@ export class RefDetailsService {
 		return [...names];
 	}
 
-	async #readJira(resolved: Extract<ResolvedRef, { source: "jira" }>): Promise<ReadResult> {
+	async #viewJira(resolved: Extract<ResolvedRef, { source: "jira" }>) {
 		if (this.#resting("jira")) return undefined;
 		const site = await this.#jiraSite();
 		if (site === undefined) return this.#rest("jira", "acli is not installed or not logged in");
 		// A ticket of another site cannot be read with this login.
-		if (hostOf(resolved.site) !== hostOf(site)) return null;
+		if (hostOf(resolved.site) !== hostOf(site)) return undefined;
 		const result = await this.#run("acli", ["jira", "workitem", "view", resolved.key, "--fields", "*navigable", "--json"], {
 			timeoutMs: COMMAND_TIMEOUT_MS,
 		});
@@ -380,7 +388,16 @@ export class RefDetailsService {
 			if (/does not exist|do not have permission/i.test(result.stderr)) return null;
 			return this.#rest("jira", result.stderr.trim().split("\n")[0] || `acli exited ${result.exitCode}`);
 		}
-		const fields = item.fields;
+		return item.fields;
+	}
+
+	async #readJira(resolved: Extract<ResolvedRef, { source: "jira" }>, configured: boolean): Promise<ReadResult> {
+		let fields = await this.#viewJira(resolved).catch(() => this.#rest("jira", "acli failed"));
+		if (!fields && configured && this.#jiraBrowser) {
+			const issues = await this.#jiraBrowser.read(resolved.site, [resolved.key], true);
+			if (issues) fields = issues[0]?.fields ?? null;
+		}
+		if (!fields) return fields;
 		const status = fields.status as { name?: unknown; statusCategory?: { key?: unknown } } | undefined;
 		if (typeof status?.name !== "string") return null;
 		const parent = fields.parent as { key?: unknown; fields?: { summary?: unknown; issuetype?: unknown } } | undefined;

@@ -7477,13 +7477,24 @@ Decided with the user on 2026-11-06 (cards on 2026-11-07). Contract in `packages
 - **Live state.** `refs.status` answers the state of the refs the host can read: pull requests (open, draft, merged,
   closed, checks passing/failing/running on the latest commit) and issues through `gh api graphql` (one query for up
   to 40, about one point of GitHub's 5,000 an hour), Jira tickets through `acli jira workitem search` (one search for
-  up to 50, only for the site `acli` is logged in to). Cached on the server (`ref-status.ts`): open things 2 minutes,
+  up to 50, only for the site `acli` is logged in to), then the shared browser below. Cached on the server (`ref-status.ts`): open things 2 minutes,
   finished ones and missing ones 30 minutes, concurrent asks share one read, a failed read keeps what was known, and a
   source whose tool is missing, logged out or rate limited rests 10 minutes. What cannot be read is left out, never
   an error. The app reads the board's refs when they change, every 2 minutes while the page is visible and on coming
   back to it (`ProjectRefStatus`). Chips get a dot in the task tones (open like working, draft or not started like to
   do, merged or done like done, closed like dropped, failing checks like blocked); the sheet lists each ref with its
   state in words and its title.
+- **Jira through the shared browser (T744).** When `acli` cannot read the configured Jira site, the backend can
+  use its enabled shared browser. Both `refs.status` and `refs.details` check the exact project link site, including
+  any context path. Unconfigured browse links cannot start a browser read or reuse its cached result. `JiraBrowser`
+  serializes reads per host. A hidden, temporary target gets an empty document at that origin by intercepting just
+  its navigation. No site scripts, service worker, redirects, agent permissions, visible tabs or saved sign-ins are
+  involved. Chromium fetches with its own cookies, checks `/rest/api/2/myself` first (anonymous search may succeed),
+  then uses Cloud v3 search/jql or v2 search for up to 50 keys, or the issue endpoint with `*navigable` for a card.
+  Only selected fields come back. Take over, sign-in, Never, active refusals and the host's Retry-After pause block
+  reads. A 429 or 503 deadline also applies to agents. Browser failures including 401 and redirects rest that site
+  for ten minutes independently of `acli`. With no known details, `jiraUnavailable` gives web and Android a quiet
+  explanation without replacing any known board state.
 - **Cards.** Every link to a pull request, issue or Jira ticket on a project screen has a card: chips on rows and
   board cards, the task sheet, linked keys and numbers in chat, reports and user messages. One `RefCardHost` per
   screen listens to the page (no wrapper per link, so `{@html}` Markdown links get cards too). A pull request's card:
@@ -7508,7 +7519,7 @@ Decided with the user on 2026-11-06 (cards on 2026-11-07). Contract in `packages
   label, the link, the state last read for the board and the tasks naming it, never an error.
 - **Older clients and backends.** Everything is optional on the wire: an older backend sends no `links` and lists no
   `ref-status` or `ref-details`, so only full URLs link, no state shows and cards carry only what the app knows; the
-  Android app ignores all of it.
+  Android app ignores unknown detail variants.
 
 ### Pull request catalogue and attention (T575, Find)
 

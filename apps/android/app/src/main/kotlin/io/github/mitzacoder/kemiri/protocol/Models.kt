@@ -5040,10 +5040,19 @@ data class UnknownRefDetails(override val raw: JsonObject) : RefDetails, Unknown
 }
 
 object RefDetailsSerializer : UnionSerializer<RefDetails>("RefDetails", "kind", mapOf(
+    "jiraUnavailable" to RefDetailsJiraUnavailable.serializer(),
     "pull" to RefDetailsPull.serializer(),
     "issue" to RefDetailsIssue.serializer(),
     "jira" to RefDetailsJira.serializer(),
 ), { it.`kind` }, ::UnknownRefDetails)
+
+@Serializable
+data class RefDetailsJiraUnavailable(
+    @kotlinx.serialization.EncodeDefault override val `kind`: String = "jiraUnavailable",
+    val `ref`: String,
+    val `url`: String,
+    val `message`: String
+) : RefDetails
 
 @Serializable
 data class RefDetailsPull(

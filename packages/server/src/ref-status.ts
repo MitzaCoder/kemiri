@@ -1,12 +1,13 @@
 /**
  * The live state of a task's tickets and pull requests, for `refs.status`: pull requests and issues through the host's
- * `gh` (one GraphQL query for many, about one point of GitHub's 5,000 an hour), Jira tickets through its `acli` (one
+ * `gh` (one GraphQL query for many, about one point of GitHub's 5,000 an hour), Jira tickets through `acli` or the shared browser (one
  * search for many). Every answer is cached: open things for a couple of minutes, finished ones for half an hour, so
  * clients may ask every few minutes and the tools are hardly ever run. Without a tool or its login the source rests
  * for ten minutes and its refs are simply left out; nothing here is ever an error for the client.
  */
 import type { ChecksState, JiraStatusCategory, ProjectLinks, RefStatus, ResolvedRef } from "@kemiri/protocol";
 import { refIdentity, resolveRef } from "@kemiri/protocol";
+import type { JiraBrowser } from "./jira-browser.ts";
 import { type RunCommand, runHostCommand } from "./host-commands.ts";
 
 /** A status without the `ref` it was asked by, since `#12` and its URL share one. */
@@ -75,23 +76,31 @@ export function hostOf(site: string): string {
 	}
 }
 
+/** An arbitrary browse link must not pick up a browser result cached for a project that configured the site. */
+export function refCacheKey(resolved: ResolvedRef, links: ProjectLinks): string {
+	return resolved.source === "jira" && resolved.site === links.jiraSite ? `configured:${resolved.site}:${resolved.key}` : refIdentity(resolved);
+}
+
 export class RefStatusService {
 	readonly #run: RunCommand;
 	readonly #now: () => number;
 	readonly #log: (message: string) => void;
-	/** The Jira site `acli` is logged in to (`ProjectLinkDetector.jiraLoginSite`); only its tickets can be read. */
+	/** The Jira site `acli` is logged in to (`ProjectLinkDetector.jiraLoginSite`); other sites skip this source. */
 	readonly #jiraSite: () => Promise<string | undefined>;
+	readonly #jiraBrowser: JiraBrowser | undefined;
 	readonly #cache = new Map<string, CacheEntry>();
 	readonly #fetching = new Map<string, Promise<void>>();
 	readonly #restingUntil = new Map<"github" | "jira", number>();
 
 	constructor(options: {
+		jiraBrowser?: JiraBrowser;
 		jiraSite: () => Promise<string | undefined>;
 		run?: RunCommand;
 		now?: () => number;
 		log?: (message: string) => void;
 	}) {
 		this.#jiraSite = options.jiraSite;
+		this.#jiraBrowser = options.jiraBrowser;
 		this.#run = options.run ?? runHostCommand;
 		this.#now = options.now ?? Date.now;
 		this.#log = options.log ?? ((message) => console.log(message));
@@ -103,7 +112,7 @@ export class RefStatusService {
 		for (const ref of new Set(refs.map((entry) => entry.trim()).filter((entry) => entry.length > 0))) {
 			const resolved = resolveRef(ref, links);
 			if (resolved === undefined || resolved.source === "web") continue;
-			const identity = refIdentity(resolved);
+			const identity = refCacheKey(resolved, links);
 			asked.set(identity, [...(asked.get(identity) ?? []), { ref, resolved }]);
 		}
 		const now = this.#now();
@@ -126,7 +135,7 @@ export class RefStatusService {
 			waits.push(this.#track(github.slice(start, start + GITHUB_BATCH), (batch) => this.#readGithub(batch)));
 		}
 		for (let start = 0; start < jira.length; start += JIRA_BATCH) {
-			waits.push(this.#track(jira.slice(start, start + JIRA_BATCH), (batch) => this.#readJira(batch)));
+			waits.push(this.#track(jira.slice(start, start + JIRA_BATCH), (batch) => this.#readJira(batch, links.jiraSite)));
 		}
 		await Promise.all(waits);
 
@@ -205,14 +214,23 @@ export class RefStatusService {
 		}
 	}
 
-	async #readJira(batch: JiraItem[]): Promise<void> {
-		if (this.#resting("jira")) return;
-		const site = await this.#jiraSite();
-		if (site === undefined) return this.#rest("jira", "acli is not installed or not logged in");
-		const readable = batch.filter((item) => hostOf(item.site) === hostOf(site));
-		// Tickets of another site cannot be read with this login; they get no status.
-		for (const item of batch) if (!readable.includes(item)) this.#store(item.identity, null);
-		if (readable.length === 0) return;
+	async #readJira(batch: JiraItem[], configured: string | null): Promise<void> {
+		let login: string | undefined;
+		if (!this.#resting("jira")) {
+			login = await this.#jiraSite().catch(() => undefined);
+			if (!login) this.#rest("jira", "acli is not installed or not logged in");
+		}
+		const readable = batch.filter(item => login && hostOf(item.site) === hostOf(login));
+		const items = readable.length ? await this.#searchJira(readable).catch(() => this.#rest("jira", "acli failed")) : undefined;
+		if (items) this.#storeJira(readable, items);
+		const fallback = batch.filter(item => item.site === configured && !(items && readable.includes(item)));
+		if (!configured || !fallback.length) return;
+		const issues = await this.#jiraBrowser?.read(configured, fallback.map(item => item.key), false);
+		if (issues) this.#storeJira(fallback, issues);
+		else this.#keepStale(fallback.map(item => item.identity));
+	}
+
+	async #searchJira(readable: JiraItem[]) {
 		const jql = `key in (${readable.map((item) => item.key).join(", ")})`;
 		const result = await this.#run(
 			"acli",
@@ -222,9 +240,12 @@ export class RefStatusService {
 		if (result.missing) return this.#rest("jira", "acli is not installed");
 		const items = jsonIn(result.stdout, "[");
 		if (result.exitCode !== 0 || !Array.isArray(items)) {
-			this.#keepStale(readable.map((item) => item.identity));
 			return this.#rest("jira", result.stderr.trim().split("\n")[0] || `acli exited ${result.exitCode}`);
 		}
+		return items;
+	}
+
+	#storeJira(readable: JiraItem[], items: Record<string, unknown>[]) {
 		const byKey = new Map<string, Record<string, unknown>>();
 		for (const entry of items as Record<string, unknown>[]) if (typeof entry?.key === "string") byKey.set(entry.key, entry);
 		for (const item of readable) {

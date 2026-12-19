@@ -55,7 +55,7 @@
 
 	const label = $derived(cardRefLabel(cardRef));
 	const kind = $derived(cardKindWords(cardRef, details, status));
-	const title = $derived(details?.title || status?.title || '');
+	const title = $derived((details?.kind !== 'jiraUnavailable' && details?.title) || status?.title || '');
 	const now = Date.now();
 
 	/** The state in a word and its colour: from the details when read, else the state last read for the board. */
@@ -137,6 +137,9 @@
 			{@render byline(details.updatedAt)}
 		{:else}
 			{@render byline(null)}
+		{/if}
+		{#if details?.kind === 'jiraUnavailable'}
+			<p class="text-xs text-(--chat-fg-muted)">{details.message}</p>
 		{/if}
 	</header>
 

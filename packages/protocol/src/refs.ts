@@ -276,6 +276,12 @@ const RefDetailsBase = {
 
 export const RefDetailsSchema = Type.Union([
 	Type.Object({
+		kind: Type.Literal("jiraUnavailable"),
+		ref: Type.String(),
+		url: Type.String(),
+		message: Type.String(),
+	}),
+	Type.Object({
 		...RefDetailsBase,
 		kind: Type.Literal("pull"),
 		repo: Type.String({ description: '"owner/name"' }),

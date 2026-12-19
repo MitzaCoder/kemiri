@@ -124,6 +124,7 @@ import { OutsideModelApprovals } from "./outside-model-approvals.ts";
 import { isRepositoryPath, normalizeOutsideModelRunLimit, type Project, type ProjectChange, type ProjectStore } from "./projects.ts";
 import { ProjectLinkDetector } from "./project-links.ts";
 import type { FireEventOptions, ReviewRequest, ScheduleEventPoller } from "./schedule-events.ts";
+import { JiraBrowser } from "./jira-browser.ts";
 import { RefDetailsService } from "./ref-details.ts";
 import { RefStatusService } from "./ref-status.ts";
 import type { BusyState } from "./server-status.ts";
@@ -525,10 +526,11 @@ export class ProjectManager {
 		this.#images = options.images;
 		this.linkDetector = options.linkDetector ?? new ProjectLinkDetector();
 		this.linkDetector.onChange = (path) => void this.#emitProjectsAt(path);
+		const jiraBrowser = new JiraBrowser(this.sharedBrowser);
 		this.#refStatus =
-			options.refStatus ?? new RefStatusService({ jiraSite: () => this.linkDetector.jiraLoginSite(), log: this.#log });
+			options.refStatus ?? new RefStatusService({ jiraBrowser, jiraSite: () => this.linkDetector.jiraLoginSite(), log: this.#log });
 		this.#refDetails =
-			options.refDetails ?? new RefDetailsService({ jiraSite: () => this.linkDetector.jiraLoginSite(), log: this.#log });
+			options.refDetails ?? new RefDetailsService({ jiraBrowser, jiraSite: () => this.linkDetector.jiraLoginSite(), log: this.#log });
 	}
 
 	/** The project directory supplies the catalogue; choices always use the project ID. */
