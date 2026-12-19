@@ -114,6 +114,15 @@ describe("workerInstructions", () => {
 		}
 	});
 
+	it("turns every recommended phase into a task with the analysis in context", () => {
+		for (const text of [coordinatorSection(project()), threadCoordinatorSection(project())]) {
+			expect(text).toContain("add one task per phase right away");
+			expect(text).toContain("Set `parent` to the analysis task or its request before or when asking to build");
+			expect(text).toContain("name the phase and point to the analysis task and its report or saved page");
+			expect(text).toContain("Use `blockedBy` where order matters. Give each worker its phase task.");
+		}
+	});
+
 	it("asks to go live once per request, with a do-not-ask-again choice", () => {
 		for (const text of [coordinatorSection(project()), threadCoordinatorSection(project())]) {
 			expect(text).toContain("ask once per request, on the request, when its outcome is ready to show");

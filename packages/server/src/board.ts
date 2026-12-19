@@ -4995,6 +4995,10 @@ const boardToolParameters = (answers: boolean, workingAnswers: boolean) => Type.
 
 type BoardToolArguments = Static<ReturnType<typeof boardToolParameters>> & { answerId?: string; fromAnswer?: string };
 
+export const PHASE_TASK_RULE = `When a study, review or analysis recommends several phases or stages, add one task per phase right away.
+Set \`parent\` to the analysis task or its request before or when asking to build.
+In each description, name the phase and point to the analysis task and its report or saved page.
+Use \`blockedBy\` where order matters. Give each worker its phase task.`;
 
 function createBoardExtension(service: BoardService): Extension {
 	const boardTool = defineTool({
@@ -5010,6 +5014,7 @@ function createBoardExtension(service: BoardService): Extension {
 			"claim a task before you work on it, so no other thread takes it too, and release or hand it over when you stop. " +
 			"Tasks link to each other, each link shown from both sides: a required part (`parent`), the task a new one was found while working on (`foundWhile`), `related`, and `blockedBy`. " +
 			"Work needed to finish a request gets parent only, even if unplanned. foundWhile is for separate work discovered along the way, never a duplicate of parent. If the owner sends a request back, fix it on that request, not as a new task. " +
+			PHASE_TASK_RULE + " " +
 			"Messages about a task are feedback entries on it (F3): a note can answer, change or leave a question unchanged. Settle each question sent back by the note before marking it `handling` or `addressed`. When done, say what addressed it. " +
 			"Write task text in whole sentences with their small words; short is good, shorthand is not. Limit each line, not the number of lines. Style warnings are advisory: the text is saved.",
 		parameters: boardToolParameters(service.answers !== undefined, service.workAndTaskAnswersEnabled),

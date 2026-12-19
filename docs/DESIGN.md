@@ -4908,6 +4908,10 @@ is where they talk.
   request to `review` once it is ready (a `task_review` notification goes out), but cannot close it. A task with
   a parent is a part. The coordinator checks it and marks it `done`, or drops it with a reason. A worker's
   report does not close a part or send a request to review.
+- **One task per phase.** The coordinator prompts and board tool tell coordinators to record every phase
+  recommended by a study, review or analysis before or when asking to build. Each phase is a part of the
+  analysis or its request. Its description names the phase and points to the analysis task and report or
+  saved page. Coordinators use `blockedBy` for dependencies and assign each worker its phase task.
 - **Go live once per request.** When a project's rules ask the owner before going live, the coordinator prompts
   ask once per request, on the request, when its outcome is ready to show. Parts land on the request's line of
   work without a question each. The question offers "Deploy, and do not ask again for this request"; that answer

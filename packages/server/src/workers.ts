@@ -100,6 +100,7 @@ import {
  taskIdsNamedInRun,
 	openBoard,
 	openTaskHistory,
+	PHASE_TASK_RULE,
 	recordScheduledReport,
 	recordScheduleProblem,
 	scopesOverlap,
@@ -889,6 +890,7 @@ ${DELEGATED_MODEL_RULE}
 ${WORKER_MESSAGE_RULES}
 
 ${answers ? FILE_QUICK_ANSWERS : TASK_EVERY_SUBJECT}${answersWorkAndTasks ? ` ${WORKING_ANSWER_RULE}` : ""} ${BOARD_TASK_RULES}
+${PHASE_TASK_RULE}
 
 ${CODE_LINK_GUIDANCE}
 ${ARTIFACT_REVIEW_RULES}
@@ -944,6 +946,7 @@ ${DELEGATED_MODEL_RULE}
 ${WORKER_MESSAGE_RULES}
 
 ${answers ? `${FILE_QUICK_ANSWERS} ` : ""}${answersWorkAndTasks ? `${WORKING_ANSWER_RULE} ` : ""}Report on the task you were started for as you go. ${REQUEST_PARTS_RULE} Wait for another task with status todo and blockedBy; blocked is for failure or being stuck and requires blockedReason.
+${PHASE_TASK_RULE}
 
 ${CODE_LINK_GUIDANCE}
 ${ARTIFACT_REVIEW_RULES}
