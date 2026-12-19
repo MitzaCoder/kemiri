@@ -4,14 +4,15 @@
  * `task-reports` feature) the chat shows no task links and every line still reads on its own.
  */
 import { getContext, setContext } from "svelte";
-import type { BoardTask, BoardTaskStatus } from "@kemiri/protocol";
+import type { BoardQuestion, BoardTask, BoardTaskStatus, ThreadSummary } from "@kemiri/protocol";
 import { taskStateStatus } from "./task-state.js";
+import { questionAskedBy } from "./threads.js";
 import { taskHref } from "./task-chat.ts";
 
-type LinkedTask = Pick<BoardTask, "id" | "title" | "status" | "state" | "waiting">;
-
 export type TaskLinks = {
-	task: (taskId: string) => LinkedTask | undefined;
+	questions: () => readonly BoardQuestion[];
+	askedBy: (question: BoardQuestion) => string | undefined;
+	task: (taskId: string) => BoardTask | undefined;
 	/** The title of a task on the board; undefined for a task the board does not hold (or has not loaded). */
 	title: (taskId: string) => string | undefined;
 	/** The status of a task on the board, so its chip wears the same colour as its row. */
@@ -31,10 +32,14 @@ export function useTaskLinks(): () => TaskLinks | undefined {
 }
 
 export function boardTaskLinks(
-	tasks: () => readonly LinkedTask[],
+	tasks: () => readonly BoardTask[],
+	questions: () => readonly BoardQuestion[] = () => [],
+	threads: () => readonly ThreadSummary[] = () => [],
 ): TaskLinks {
 	const task = (taskId: string) => tasks().find(item => item.id === taskId);
 	return {
+		questions,
+		askedBy: question => questionAskedBy(question, threads()),
 		task,
 		title: (taskId) => task(taskId)?.title,
 		status: (taskId) => { const found = task(taskId); return found && taskStateStatus(found); },

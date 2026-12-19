@@ -1,4 +1,10 @@
 <script lang="ts">
+	import Brief from './Brief.svelte';
+	import ArrowRight from '@lucide/svelte/icons/arrow-right';
+	import MessageSquare from '@lucide/svelte/icons/message-square';
+	import Check from '@lucide/svelte/icons/check';
+	import Clock from '@lucide/svelte/icons/clock';
+	import X from '@lucide/svelte/icons/x';
 	import CircleDotIcon from '@lucide/svelte/icons/circle-dot';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import GitMergeIcon from '@lucide/svelte/icons/git-merge';
@@ -22,7 +28,7 @@
 	} from '#lib/ref-card.js';
 	import { refStatusToneClass, refStatusWords } from '#lib/refs.js';
 	import { exactTime, relativeTime } from '#lib/relative-time.js';
-	import { taskStatusToneClass } from '#lib/tasks.js';
+	import { taskStatusToneClass, taskStatusWords } from '#lib/tasks.js';
 
 	/**
 	 * What a ticket or pull request's card says: what it is and where it stands, then the details the backend read (a pull
@@ -56,6 +62,10 @@
 	const label = $derived(cardRefLabel(cardRef));
 	const kind = $derived(cardKindWords(cardRef, details, status));
 	const title = $derived((details?.kind !== 'jiraUnavailable' && details?.title) || status?.title || '');
+	const count = new Intl.NumberFormat('en');
+	const known = $derived(details?.kind === 'jiraUnavailable' ? undefined : details);
+	const author = $derived(known && known.kind !== 'jira' ? known.author : null);
+	const overview = $derived(details?.kind === 'pull' ? details.overview : undefined);
 	const now = Date.now();
 
 	/** The state in a word and its colour: from the details when read, else the state last read for the board. */
@@ -77,10 +87,9 @@
 	});
 
 	const pullState = $derived(details?.kind === 'pull' ? details.state : status?.kind === 'pull' ? status.state : undefined);
+	const review = $derived(pullState && reviewHref);
 	const isOpenPull = $derived(pullState === 'open' || pullState === 'draft');
 
-	const row = 'grid grid-cols-[4.75rem_minmax(0,1fr)] items-baseline gap-x-2';
-	const term = 'text-(--chat-fg-subtle)';
 </script>
 
 {#snippet kindIcon()}
@@ -99,195 +108,152 @@
 	{/if}
 {/snippet}
 
-{#snippet byline(at: string | null, author?: string | null)}
-	<p class="flex flex-wrap items-center gap-x-1.5 text-[0.6875rem] text-(--chat-fg-subtle)">
-		<span>{kind}{#if author}&nbsp;by <span class="text-(--chat-fg-muted)">{author}</span>{/if}</span>
-		{#if at}<span aria-hidden="true">·</span><span title={exactTime(at)}>updated {relativeTime(at, now)}</span>{/if}
-	</p>
+{#snippet avatar(login: string)}
+	{@const names = login.split(/[-_.]+/).filter(Boolean)}
+	<span class="avatar" aria-hidden="true" style:--hue={(login.charCodeAt(0) * 47) % 360}>
+		{(names.length > 1 ? names.map(name => name[0]).join('') : login).slice(0, 2).toUpperCase()}
+	</span>
 {/snippet}
 
-{#snippet excerpt(text: string | null)}
-	<!-- A description that only repeats the title (a link to a spec named like the ticket) says nothing new. -->
-	{#if text && text.trim() !== title.trim()}
-		<p class="line-clamp-3 border-l-2 border-(--chat-border) pl-2 text-xs leading-relaxed whitespace-pre-line text-(--chat-fg-muted)">{text}</p>
-	{/if}
+{#snippet indicator(tone: string)}
+	<span class="indicator task-status-{tone}" aria-hidden="true">
+		{#if tone === 'done'}<Check />{:else if tone === 'blocked'}<X />{:else}<Clock />{/if}
+	</span>
 {/snippet}
 
-<div class="flex flex-col gap-2.5 p-3.5">
-	<header class="flex min-w-0 flex-col gap-1">
-		<div class="flex min-w-0 items-center gap-2 text-xs text-(--chat-fg-muted)">
-			<span class="shrink-0 {state?.tone ?? ''}" style={state === undefined ? undefined : 'color: var(--task-status)'} aria-hidden="true">{@render kindIcon()}</span>
-			{#if cardRef.source === 'github'}
-				<span class="flex min-w-0 items-baseline gap-1 font-mono text-[0.75rem]" title="{cardRef.repo} #{cardRef.number}"
-					><span class="min-w-0 truncate">{cardRef.repo}</span><span class="shrink-0 text-(--chat-fg)">#{cardRef.number}</span></span
-				>
-			{:else}
-				<span class="min-w-0 truncate font-mono text-[0.75rem] text-(--chat-fg)">{label}</span>
-			{/if}
-			{#if state !== undefined}
-				<span class="task-status-badge {state.tone} ml-auto max-w-[45%] shrink-0"><span class="truncate">{state.words}</span></span>
-			{/if}
-		</div>
-		{#if title}
-			<p class="line-clamp-3 text-sm leading-snug font-semibold break-words text-(--chat-fg)">{title}</p>
-		{/if}
-		{#if details?.kind === 'pull' || details?.kind === 'issue'}
-			{@render byline(details.updatedAt, details.author)}
-		{:else if details?.kind === 'jira'}
-			{@render byline(details.updatedAt)}
+<Brief {title} status={state?.words} tone={state?.tone} note={known?.checkedAt ? `${details?.kind === 'pull' && details.stale ? 'Stale · read' : 'Read'} ${relativeTime(known.checkedAt, now)}` : undefined}>
+	{#snippet identity()}
+		<span class="text-(--task-status)" aria-hidden="true">{@render kindIcon()}</span>
+		{#if cardRef.source === 'github'}
+			<span class="truncate font-mono" title={cardRef.repo}>{cardRef.repo}</span>
+			<b class="font-mono text-(--chat-fg)">#{cardRef.number}</b>
 		{:else}
-			{@render byline(null)}
+			<b class="truncate font-mono text-(--chat-fg)">{label}</b>
 		{/if}
-		{#if details?.kind === 'jiraUnavailable'}
-			<p class="text-xs text-(--chat-fg-muted)">{details.message}</p>
-		{/if}
-	</header>
-
-	{#if details === undefined && loading}
-		<div class="flex flex-col gap-1.5" aria-hidden="true">
-			<span class="h-3 w-3/4 animate-pulse rounded bg-(--chat-surface-2)"></span>
-			<span class="h-3 w-1/2 animate-pulse rounded bg-(--chat-surface-2)"></span>
-			<span class="h-3 w-2/3 animate-pulse rounded bg-(--chat-surface-2)"></span>
-		</div>
+	{/snippet}
+	<p class="brief-meta">
+		{#if author}
+			{@render avatar(author)}<b class="text-(--chat-fg)">{author}</b>
+			{#if overview?.createdAt && isOpenPull}opened {relativeTime(overview.createdAt, now)}{/if}
+		{:else}{kind}{/if}
+		{#if known?.updatedAt} · <span title={exactTime(known.updatedAt)}>updated {relativeTime(known.updatedAt, now)}</span>{/if}
+		{#if details?.kind === 'pull' && !isOpenPull} · <span class="truncate">into <b class="font-mono">{details.baseBranch}</b></span>{/if}
+	</p>
+	{#if details?.kind === 'jiraUnavailable'}
+		<p class="text-(--chat-fg-muted)">{details.message}</p>
+	{:else if !details && loading}
+		<div class="h-12 w-3/4 animate-pulse rounded bg-(--chat-surface-2)" aria-hidden="true"></div>
 	{:else if details?.kind === 'pull'}
-		<div class="flex flex-col gap-1.5 text-xs">
-			<div class={row}>
-				<span class={term}>Branch</span>
-				<span class="min-w-0">
-					<span class="block truncate font-mono text-[0.71875rem] text-(--chat-fg)" title={details.headBranch}>{details.headBranch}</span>
-					<span class="block truncate font-mono text-[0.71875rem] text-(--chat-fg-muted)" title="into {details.baseBranch}"
-						><span class="text-(--chat-fg-subtle)" aria-label="into">→</span> {details.baseBranch}</span
-					>
-					{#if isOpenPull && details.conflicts !== null}
-						<span class="block {details.conflicts ? 'text-(--chat-danger)' : 'text-(--chat-fg-subtle)'}"
-							>{details.conflicts ? 'Has conflicts with the base branch' : 'No conflicts'}</span
-						>
+		{#if isOpenPull}
+			{@const checks = details.checks}
+			{@const reviews = details.reviews}
+			{@const lines = reviewLines(reviews)}
+			{@const people = [...reviews.changesRequestedBy, ...reviews.approvedBy, ...reviews.waitingOn]}
+			<p class="branch"><b title={details.headBranch}>{details.headBranch}</b><ArrowRight class="size-[1em] shrink-0" aria-label="into" /><b title={details.baseBranch}>{details.baseBranch}</b></p>
+			<ul class="brief-inset flex flex-col gap-[.55em]">
+				<li>
+					{@render indicator(checks ? checksTone(checks) : 'todo')}<b>Checks</b>
+					<span>{checks ? checksWords(checks) : 'None'}</span>
+					{#if checks}
+						<span class="meter" aria-hidden="true">
+							{#if checks.passed}<i class="bg-(--chat-success)" style:flex={checks.passed}></i>{/if}
+							{#if checks.failing}<i class="bg-(--chat-danger)" style:flex={checks.failing}></i>{/if}
+							{#if checks.running}<i class="bg-(--accent-2)" style:flex={checks.running}></i>{/if}
+						</span>
+						{#if failingChecksWords(checks)}<span class="col-[3/-1] font-mono text-[.9em] text-(--chat-danger)">{failingChecksWords(checks)}</span>{/if}
 					{/if}
-				</span>
-			</div>
-			<div class={row}>
-				<span class={term}>Checks</span>
-				{#if details.checks === null}
-					<span class="text-(--chat-fg-subtle)">None</span>
-				{:else}
-					{@const failing = failingChecksWords(details.checks)}
-					<span class="min-w-0">
-						<span class="inline-flex items-center gap-1.5 text-(--chat-fg) task-status-{checksTone(details.checks)}"
-							><span class="task-status-dot" aria-hidden="true"></span>{checksWords(details.checks)}</span
-						>
-						{#if failing}
-							<span class="block break-words text-(--chat-fg-muted)">Failing: {failing}</span>
-						{/if}
-					</span>
-				{/if}
-			</div>
-			<div class={row}>
-				<span class={term}>Reviews</span>
-				<span class="flex min-w-0 flex-col">
-					{#each reviewLines(details.reviews) as line (line.text)}
-						<span class="flex min-w-0 items-baseline gap-1.5 text-(--chat-fg) task-status-{line.tone}"
-							><span class="task-status-dot shrink-0 -translate-y-px" aria-hidden="true"></span><span class="min-w-0 break-words">{line.text}</span></span
-						>
-					{/each}
-				</span>
-			</div>
-			<div class={row}>
-				<span class={term}>Changes</span>
-				<span class="text-(--chat-fg)">{changeWords(details)}</span>
-			</div>
-		</div>
-	{:else if details?.kind === 'issue'}
-		<div class="flex flex-col gap-1.5 text-xs">
-			<div class={row}>
-				<span class={term}>Assignees</span>
-				<span class="min-w-0 truncate {details.assignees.length === 0 ? 'text-(--chat-fg-subtle)' : 'text-(--chat-fg)'}"
-					>{details.assignees.length === 0 ? 'Nobody' : details.assignees.join(', ')}</span
-				>
-			</div>
-			{#if details.labels.length > 0}
-				<div class={row}>
-					<span class={term}>Labels</span>
-					<span class="flex min-w-0 flex-wrap gap-1">
-						{#each details.labels as name (name)}<span class="task-ref max-w-[10rem] truncate font-sans">{name}</span>{/each}
-					</span>
-				</div>
-			{/if}
-			<div class={row}>
-				<span class={term}>Comments</span>
-				<span class="text-(--chat-fg)">{details.comments}</span>
-			</div>
-		</div>
-		{@render excerpt(details.excerpt)}
-	{:else if details?.kind === 'jira'}
-		<div class="flex flex-col gap-1.5 text-xs">
-			{#if details.priority}
-				<div class={row}><span class={term}>Priority</span><span class="text-(--chat-fg)">{details.priority}</span></div>
-			{/if}
-			<div class={row}>
-				<span class={term}>Assignee</span>
-				<span class="min-w-0 truncate {details.assignee === null ? 'text-(--chat-fg-subtle)' : 'text-(--chat-fg)'}">{details.assignee ?? 'Unassigned'}</span>
-			</div>
-			{#if details.reporter}
-				<div class={row}><span class={term}>Reporter</span><span class="min-w-0 truncate text-(--chat-fg)">{details.reporter}</span></div>
-			{/if}
-			{#if details.parent}
-				<div class={row}>
-					<span class={term}>{details.parent.type ?? 'Parent'}</span>
-					<a
-						href={details.parent.url}
-						target="_blank"
-						rel="noopener noreferrer"
-						onclick={onleave}
-						class="min-w-0 truncate text-(--chat-fg) underline decoration-(--chat-border-strong) underline-offset-2 hover:decoration-current"
-						title="{details.parent.key} · {details.parent.title}"
-						><span class="font-mono text-[0.71875rem]">{details.parent.key}</span> {details.parent.title}</a
-					>
-				</div>
-			{/if}
-			{#if details.sprint}
-				<div class={row}><span class={term}>Sprint</span><span class="min-w-0 truncate text-(--chat-fg)">{details.sprint}</span></div>
-			{/if}
-		</div>
-		{@render excerpt(details.excerpt)}
-	{/if}
-
-	{#if tasks.length > 0}
-		<div class="flex flex-col gap-1 border-t border-(--chat-border) pt-2.5">
-			<p class="text-[0.6875rem] font-medium text-(--chat-fg-subtle)">{tasks.length === 1 ? 'Task' : 'Tasks'} naming it</p>
-			<ul class="flex flex-col">
-				{#each tasks as task (task.id)}
-					<li class="flex min-w-0">
-						{#if taskHref}
-							<a
-								href={taskHref(task.id)}
-								onclick={onleave}
-								class="-mx-1.5 flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-(--chat-surface-2) {taskStatusToneClass(task.status as BoardTaskStatus)}"
-							>
-								<span class="task-status-dot shrink-0" aria-hidden="true"></span>
-								<span class="shrink-0 font-mono font-semibold text-(--accent-2)">{task.id}</span>
-								<span class="min-w-0 truncate text-(--chat-fg)">{task.title}</span>
-							</a>
-						{:else}
-							<span class="flex min-w-0 flex-1 items-center gap-2 py-1 text-xs {taskStatusToneClass(task.status as BoardTaskStatus)}">
-								<span class="task-status-dot shrink-0" aria-hidden="true"></span>
-								<span class="shrink-0 font-mono font-semibold text-(--accent-2)">{task.id}</span>
-								<span class="min-w-0 truncate text-(--chat-fg)">{task.title}</span>
-							</span>
-						{/if}
-					</li>
-				{/each}
+				</li>
+				<li>
+					{@render indicator(reviews.changesRequestedBy.length || reviews.decision === 'changes_requested' ? 'blocked' : reviews.waitingOn.length ? 'review' : lines[0]?.tone ?? 'todo')}
+					<b>Review</b><span>{lines.map(line => line.text).join(' · ')}</span>
+					<span class="flex -space-x-1">{#each people.slice(0, 3) as login}{@render avatar(login)}{/each}</span>
+				</li>
+				<li>
+					{@render indicator(details.conflicts === null ? 'todo' : details.conflicts ? 'blocked' : 'done')}
+					<b>Merge</b><span>{details.conflicts === null ? 'Conflicts unknown' : details.conflicts ? `Conflicts with ${details.baseBranch}` : overview?.mergeState === 'CLEAN' && pullState === 'open' ? 'Ready, no conflicts' : `No conflicts with ${details.baseBranch}`}</span>
+				</li>
 			</ul>
+		{/if}
+		{@const total = details.additions + details.deletions}
+		{@const added = details.deletions === 0 ? 5 : details.additions === 0 ? 0 : Math.min(4, Math.max(1, Math.round(5 * details.additions / total)))}
+		<p class="changes" title={changeWords(details)}>
+			<b class="font-mono text-(--chat-success)">+{count.format(details.additions)}</b>
+			<b class="font-mono text-(--chat-danger)">−{count.format(details.deletions)}</b>
+			{#if total}<span class="flex gap-[1.5px]" aria-hidden="true">{#each [0,1,2,3,4] as index}<i class="size-[.5em] rounded-[1.5px] {index < added ? 'bg-(--chat-success)' : 'bg-(--chat-danger)'}"></i>{/each}</span>{/if}
+			<span>{details.changedFiles} {details.changedFiles === 1 ? 'file' : 'files'}</span>
+			{#if overview}
+				<span>{overview.commitCount} {overview.commitCount === 1 ? 'commit' : 'commits'}</span>
+				{#if overview.openThreads || overview.moreThreads}<span class="ml-auto flex items-center gap-1" title="Open review threads"><MessageSquare class="size-[1em]" />{overview.openThreads}{overview.moreThreads ? '+' : ''} open</span>{/if}
+			{/if}
+		</p>
+		{#each overview?.issues ?? [] as issue}
+			<p class="flex items-center gap-1 text-[.94em] text-(--chat-fg-muted)"><CircleDotIcon class="size-[1em] shrink-0" /><span class="truncate" title={issue.title}>Closes <b class="font-mono text-(--chat-fg)">#{issue.number}</b> {issue.title}</span></p>
+		{/each}
+	{:else if details}
+		{#if details.excerpt && details.excerpt.trim() !== title.trim()}
+			<p class="line-clamp-3 border-l-2 border-(--chat-border-strong) pl-[.7em] whitespace-pre-line text-(--chat-fg-muted)">{details.excerpt}</p>
+		{/if}
+		<dl class="brief-inset">
+			{#if details.kind === 'issue'}
+				<dt>Assignees</dt><dd>{details.assignees.join(', ') || 'Nobody'}</dd>
+				{#if details.labels.length}
+					<dt>Labels</dt><dd class="flex flex-wrap gap-1">{#each details.labels as name}<span class="rounded-full border border-(--chat-border-strong) px-2 text-[.92em]">{name}</span>{/each}</dd>
+				{/if}
+				<dt>Comments</dt><dd>{details.comments}</dd>
+			{:else}
+				{#if details.priority}<dt>Priority</dt><dd>{details.priority}</dd>{/if}
+				<dt>Assignee</dt><dd>{details.assignee ?? 'Unassigned'}</dd>
+				{#if details.reporter}<dt>Reporter</dt><dd>{details.reporter}</dd>{/if}
+				{#if details.parent}
+					<dt>{details.parent.type ?? 'Parent'}</dt>
+					<dd><a href={details.parent.url} target="_blank" rel="noopener noreferrer" onclick={onleave} class="hover:underline"><b class="font-mono">{details.parent.key}</b> {details.parent.title}</a></dd>
+				{/if}
+				{#if details.sprint}<dt>Sprint</dt><dd>{details.sprint}</dd>{/if}
+			{/if}
+		</dl>
+	{/if}
+	{#if tasks.length}
+		<div class="border-t border-(--chat-border) pt-[.5em]">
+			{#each tasks as task (task.id)}
+				<a href={taskHref?.(task.id)} onclick={onleave}
+					class="flex items-center gap-[.55em] py-[.2em] hover:bg-(--chat-surface-2) {taskStatusToneClass(task.status as BoardTaskStatus)}">
+					<span class="task-status-dot"></span><b class="font-mono text-(--accent-2)">{task.id}</b>
+					<span class="flex-1 truncate" title={task.title}>{task.title}</span>
+					<span class="text-[.9em] font-medium text-(--task-status)">{taskStatusWords(task.status as BoardTaskStatus)}</span>
+				</a>
+			{/each}
 		</div>
 	{/if}
+	{#snippet actions()}
+		{#if review}<a href={review} onclick={onleave}>Review in Kemiri</a>{/if}
+		<a {href} target="_blank" rel="noopener noreferrer" onclick={onleave} aria-label={openWords(cardRef)}>
+			{review ? 'GitHub' : openWords(cardRef)}<ExternalLinkIcon class="size-[1em]" aria-hidden="true" />
+		</a>
+	{/snippet}
+</Brief>
 
-	{#if reviewHref && (details?.kind === 'pull' || status?.kind === 'pull')}<a class="inline-flex h-8 items-center justify-center rounded-lg bg-(--chat-surface-2) px-3 text-xs font-semibold" href={reviewHref} onclick={onleave}>Review in Kemiri</a>{/if}
-	<a
-		{href}
-		target="_blank"
-		rel="noopener noreferrer"
-		onclick={onleave}
-		class="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-(--chat-border) bg-(--chat-surface-2)/60 px-3 text-xs font-medium text-(--chat-fg) transition-colors hover:bg-(--chat-surface-2) focus-visible:outline-2 focus-visible:outline-(--accent-2)"
-	>
-		{openWords(cardRef)}<ExternalLinkIcon class="size-3.5" aria-hidden="true" />
-	</a>
-</div>
+<style>
+	.avatar {
+		display: inline-grid; place-items: center; flex: none; width: 1.9em; height: 1.9em; border-radius: 50%;
+		font-size: .68em; font-weight: 700; color: white; background: oklch(.54 .13 var(--hue));
+		box-shadow: 0 0 0 1.5px var(--chat-surface);
+	}
+	.branch, .changes { display: flex; align-items: center; color: var(--chat-fg-muted); }
+	.branch { gap: .4em; font-size: .88em; }
+	.branch b {
+		font: 500 1em/1.6 var(--font-mono); color: var(--chat-fg); background: var(--chat-surface-2);
+		border-radius: .35em; padding: 0 .45em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+	}
+	li { display: grid; grid-template-columns: 1.35em 3.9em minmax(0, 1fr) auto; gap: .1em .55em; align-items: center; color: var(--chat-fg-muted); }
+	li b { color: var(--chat-fg); }
+	.indicator {
+		display: grid; place-items: center; width: 1.35em; height: 1.35em; border-radius: 50%; color: var(--task-status);
+		background: color-mix(in oklab, currentColor 16%, transparent);
+	}
+	.indicator :global(svg) { width: .8em; height: .8em; stroke-width: 3; }
+	.meter { display: flex; gap: 1.5px; width: 3.4em; height: .4em; border-radius: 9px; overflow: hidden; }
+	.meter i { min-width: 2px; }
+	.changes { flex-wrap: wrap; gap: .25em .7em; font-size: .94em; }
+	dl { display: grid; grid-template-columns: 5.5em minmax(0,1fr); gap: .45em .7em; }
+	dt { color: var(--chat-fg-muted); }
+</style>

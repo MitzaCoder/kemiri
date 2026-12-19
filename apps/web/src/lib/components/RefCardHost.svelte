@@ -7,7 +7,7 @@
 	import { taskIdFromHref } from '#lib/task-chat.js';
 	import { refCardAnchor } from '#lib/ref-card-anchor.js';
 	import RefCard from '#lib/components/RefCard.svelte';
-	import TaskStatusBadge from '#lib/components/TaskStatusBadge.svelte';
+	import TaskBrief from '#lib/components/TaskBrief.svelte';
 	import { type CardRef, boardRefFor, cardKindWords, cardRefLabel, cardRefOf, containsTarget, placeCard, tasksNaming, visiblePart } from '#lib/ref-card.js';
 	import { useRefLinks } from '#lib/ref-links.svelte.js';
 	import { useTaskLinks } from '#lib/task-links.svelte.js';
@@ -356,7 +356,7 @@
 		data-ref-card
 		role="dialog"
 		aria-label={shown.taskId !== undefined ? `Task ${shown.taskId}` : shown.ref !== undefined ? `${cardKindWords(shown.ref, details, status)} ${cardRefLabel(shown.ref)}` : 'Reference'}
-		class="ref-card fixed z-[60] w-[22rem] max-w-[calc(100vw-1rem)] overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-(--chat-border) bg-popover text-popover-foreground shadow-lg ring-1 ring-black/5"
+		class="ref-card fixed z-[60] w-[22rem] max-w-[calc(100vw-1rem)] overflow-x-hidden overflow-y-auto overscroll-contain rounded-[0.875rem] border border-(--chat-border) bg-(--chat-surface) text-(--chat-fg) shadow-(--chat-shadow) ring-1 ring-black/5"
 		style="left: {place.x}px; top: {place.y}px; max-height: {place.maxHeight > 0 ? `${place.maxHeight}px` : 'calc(100dvh - 1rem)'}; visibility: {place.ready
 			? 'visible'
 			: 'hidden'}"
@@ -365,17 +365,12 @@
 		{#key shown.anchor}
 			<div class="ref-card-in" class:ref-card-ready={place.ready}>
 				{#if shown.taskId !== undefined}
-					{@const title = taskLinks()?.title(shown.taskId)}
-					{@const task = taskLinks()?.task(shown.taskId)}
-					<div class="flex flex-col gap-3 p-4" data-task-preview>
-						<div class="flex items-center justify-between gap-3"><strong class="font-mono text-(--accent-2)">{shown.taskId}</strong><button type="button" aria-label="Close preview" onclick={() => close({ focusLink: true })}>×</button></div>
-						{#if title !== undefined}
-							<p class="font-semibold">{title}</p>
-							{#if task}
-								<TaskStatusBadge status={task.status} state={task.state} waiting={task.waiting} class="self-start" />
-							{/if}
-							<a class="text-sm font-medium text-(--accent-2) underline" href={taskLinks()?.href(shown.taskId)} onclick={() => close()}>Open task</a>
-						{:else}<p>Task not found.</p>{/if}
+					{@const links = taskLinks()}
+					{@const task = links?.task(shown.taskId)}
+					<div data-task-preview>
+						{#if links && task}
+							<TaskBrief {task} {links} onleave={() => close()} />
+						{:else}<p class="p-4 text-sm">{shown.taskId} · Task not found.</p>{/if}
 					</div>
 				{:else if shown.ref !== undefined}
 				<RefCard

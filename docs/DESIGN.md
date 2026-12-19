@@ -7541,7 +7541,10 @@ Decided with the user on 2026-11-06 (cards on 2026-11-07). Contract in `packages
   added and removed, files, last update. An issue: people, labels, comments, the start of its description. A ticket:
   key, type, status, title, priority, assignee, reporter, parent (the epic), sprint, the start of its description,
   last update. All: the tasks whose refs name the same thing (by `refIdentity`, so `#12` and its URL are one; each
-  opens the task sheet) and an "Open in GitHub" / "Open in Jira" button. With a mouse it opens after 400 ms of hover
+  opens the task sheet) and a GitHub or Jira link. The web Brief layout shares a faint status wash, identity,
+  title, details and action footer with task previews. For open pulls the checks, review and conflicts sit together;
+  merged pulls show the author and last update, not a guessed merger or merge time. When the overview is available,
+  the card adds commit and open thread counts and closing issues. Review in Kemiri is capability-gated. With a mouse it opens after 400 ms of hover
   (150 ms when moving from one card's link to the next) and stays while the pointer is on it; keyboard focus opens it,
   Tab from the link goes into it, Escape closes only the card (not the sheet it sits in) and gives focus back; a click
   on the link still opens GitHub or Jira. On a touch screen a tap opens the card and not the link; a tap elsewhere
@@ -7910,7 +7913,12 @@ Task previews were not previously part of the chat's external-reference cards: t
 directly. The web `RefCardHost` now also recognises same-page task links, reusing its
 hover/focus/tap placement, keyboard handling and dialog portal. Android's shared `ProvideTaskLinks`
 owns a task-preview bottom sheet; Markdown task taps request it. Both show ID, title, status and
-Open task; explicit missing web task links say not found. Ordinary task link clicks and relation-row
+Open task; explicit missing web task links say not found. The web Brief reads the full linked board task,
+questions, threads and cached ref statuses without fetching more. It shows the parent, timing, outcome, parts,
+checks, proof and Not done counts where available. Active work shows its plan and counters, blocked work its
+prerequisites. Question choices are read-only; Answer follows the existing task-question anchor, including when
+attention comes from a part. At phone widths the same anchored card uses larger text and touch targets. Escape,
+moving away or tapping outside dismisses it without a separate close button. Ordinary task link clicks and relation-row
 navigation are unchanged.
 
 Existing GitHub issue/PR and configured Jira references retain the same highlights and external

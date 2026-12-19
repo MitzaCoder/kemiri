@@ -322,7 +322,7 @@
 	const boardTabName = $derived(supportsTasks ? 'Tasks' : 'Board');
 	/** Task links in the chat, and the composer's task reference, need the board and the server's task reports. */
 	const supportsTaskReports = $derived(backend.supports('task-reports'));
-	const taskLinks = $derived(supportsTaskReports && board !== undefined ? boardTaskLinks(() => board?.board?.tasks ?? []) : undefined);
+	const taskLinks = $derived(supportsTaskReports && board !== undefined ? boardTaskLinks(() => board?.board?.tasks ?? [], () => board?.board?.questions ?? [], () => threadList) : undefined);
 	provideTaskLinks(() => taskLinks);
 	/** Keys and PR numbers link through the project's settings; the board's refs show the state the backend reads. */
 	const refStatus = $derived(projectReads.refStatus);
