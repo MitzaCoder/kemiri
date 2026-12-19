@@ -38,6 +38,7 @@ export type BrowserBinding = {
 	projectId: string;
 	registry: Registry;
 	role(conversationId: number): McpRole | Promise<McpRole>;
+	handBack(threadId: string, conversationId: number, taskId: string | undefined, tabName: string): Promise<void>;
 	agent(conversationId: number): Promise<AgentIdentity | undefined>;
 	board: BrowserBoard;
 };
@@ -86,6 +87,14 @@ export class SharedBrowser {
 		this.host = new BrowserHost({
 			...(options.configDir ? { configDir: options.configDir } : {}), directory: this.directory, process: this.#process, sites: this.sites, log: options.log, ...(options.now ? { now: options.now } : {}),
 			disconnectAgent: tabId => { void this.runner.closeTab(tabId); },
+			notifyHandBack: (tab, conversationId, threadId) => {
+				const binding = [...this.#bindings].find(candidate => candidate.projectId === tab.projectId);
+				if (!binding || !this.projectEnabled(tab.projectId)) return;
+				const host = /^https?:/.test(tab.url) ? siteHost(tab.url) : undefined;
+				const name = `browser tab ${tab.tabId}${host ? ` (${host})` : ""}`;
+				void binding.handBack(threadId, conversationId, tab.taskId, name)
+					.catch(error => options.log(`Browser hand-back notice: ${String(error)}`));
+			},
 			notifyBlock: (tab, block, signal) => {
 				const binding = [...this.#bindings].find(candidate => candidate.projectId === tab.projectId);
 				if (!binding) return;

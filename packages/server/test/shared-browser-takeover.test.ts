@@ -675,3 +675,31 @@ stack("phone layout is controller-only, remembers Desktop and sends a separate s
 	await me.takeOver();
 	expect(await f.client.request(layout)).toMatchObject({ layout: "desktop", suggestDesktop: false });
 }, 60_000);
+
+stack("browser hand-back waits a second, cancels on takeover and does not duplicate a held call", async () => {
+	const f = await fixture();
+	const me = owner(f, await openSite(f, "/", demoSite().origin));
+	const notices: string[] = [];
+	f.setup.faux.setResponses(Array.from({ length: 5 }, () => request => {
+		notices.push(JSON.stringify(request.messages.at(-1)));
+		return fauxAssistantMessage("Ready.");
+	}));
+	await me.takeOver();
+	await me.handBack();
+	await me.takeOver();
+	const held = callTool(f.runtime, "browser_snapshot", {});
+	await until(async () => (await me.tab()).held, "snapshot waiting");
+	await me.handBack();
+	expect((await held).text).toContain("handed it back");
+	await Bun.sleep(1200);
+	expect(notices).toEqual([]);
+	await me.takeOver();
+	await me.handBack();
+	await me.handBack(); // repeated request, no transition
+	await Bun.sleep(500);
+	expect(notices).toEqual([]);
+	await until(() => notices.length, "hand-back message");
+	expect(notices).toHaveLength(1);
+	expect(notices[0]).toContain("127.0.0.1");
+	expect(notices[0]).toContain("fresh browser_snapshot");
+}, 40_000);

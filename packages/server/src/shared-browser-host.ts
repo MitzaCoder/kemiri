@@ -76,14 +76,14 @@ export type Tab = {
 	pendingAsks: Map<string, Promise<boolean>>;
 	blockedNotes: Set<string>;
 	/** Who holds the tab, when a person does. While set, `driver` is `owner`. */
-	control?: { holder: string; label: string; since: string };
+	control?: { holder: string; label: string; since: string; conversationId: number; threadId: string };
 	/** A held client that lost its socket keeps the tab this long (a reconnect takes it back), then it is handed back. */
 	controlLost?: ReturnType<typeof setTimeout>;
 	/** The connection that holds it now, so a socket that closes late does not release a tab its client already took back on a new one. */
 	controlConnection?: object;
 	changingControl?: boolean;
 	/** Agent calls waiting for the tab to be handed back, and who to wake. */
-	held: Set<() => void>;
+	held: Map<() => void, number>;
 	/** When the last owner span began and ended, for the note a held call gets. */
 	lastSpan?: { from: string; to: string };
 	standIn?: BrowserStandIn;
@@ -159,6 +159,7 @@ export class BrowserHost {
 		/** Something changed that a client should hear about; coalesced. */
 		changed: () => void;
 		disconnectAgent?: (tabId: number) => void;
+		notifyHandBack?: (tab: Tab, conversationId: number, threadId: string) => void;
 		notifyBlock?: (tab: Tab, block: BrowserBlock, signal: AbortSignal) => void;
 		notifySignIn?: (tab: Tab, attempt: PrivateSignIn, signal: AbortSignal) => void;
 		askSite: (tab: Tab, host: string, url: string) => Promise<SiteDecision>;
@@ -205,7 +206,7 @@ export class BrowserHost {
 			steps: [], driver: stored?.stopped ? "stopped" : "idle", stopped: stored?.stopped ?? false, refused: stored?.refused,
 			allowed: new Set(stored?.allowed ?? []), ...(stored?.targetId ? { targetId: stored.targetId } : {}),
 			viewers: new Set(), calls: 0, abort: new AbortController(), pendingAsks: new Map(), blockedNotes: new Set(),
-			held: new Set(), pending: {}, downloads: new Map(),
+			held: new Map(), pending: {}, downloads: new Map(),
 		};
 	}
 
@@ -352,7 +353,7 @@ export class BrowserHost {
 			tab.signIn?.cancel(); tab.remember = undefined;
 			clearTimeout(tab.controlLost); tab.input?.close(); tab.input = undefined;
 			tab.abort.abort(); tab.abort = new AbortController();
-			for (const wake of [...tab.held]) wake();
+			for (const wake of [...tab.held.keys()]) wake();
 			for (const entry of [...tab.viewers]) { tab.viewers.delete(entry); entry.viewer.close(); entry.ended(closeBrowser ? "disabled" : "restarted"); }
 			if (tab.control && !tab.changingControl) await this.handBack(tab.tabId, undefined, "closed");
 			else await this.#cleanTransfers(tab);
@@ -453,7 +454,7 @@ export class BrowserHost {
 		tab.abort.abort();
 		clearTimeout(tab.idleTimer); clearTimeout(tab.controlLost);
 		tab.input?.close(); tab.input = undefined;
-		for (const wake of [...tab.held]) wake();
+		for (const wake of [...tab.held.keys()]) wake();
 		for (const entry of [...tab.viewers]) { tab.viewers.delete(entry); entry.viewer.close(); entry.ended("closed"); }
 		await this.#cleanTransfers(tab);
 		if (tab.popup) {
@@ -846,11 +847,12 @@ export class BrowserHost {
 			// The same client again (it reconnected) or another that took it: hold on, only the name may change.
 			tab.input?.clear();
 			if (tab.control.holder !== request.holder) void this.#resetViewport(tab);
-			tab.control = { holder: request.holder, label: request.label, since: tab.control.since };
+			tab.control = { ...tab.control, holder: request.holder, label: request.label };
 			this.#changed();
 			return { granted: true, tab };
 		}
-		tab.control = { holder: request.holder, label: request.label, since: this.#now() };
+		// Another worker on this task may call a tool while the owner drives.
+		tab.control = { holder: request.holder, label: request.label, since: this.#now(), conversationId: tab.conversationId, threadId: tab.threadId };
 		tab.driver = "owner";
 		tab.privateNavigation = true;
 		// Calls in flight end now, with a note that says why; the ones that follow wait for the hand back.
@@ -867,7 +869,7 @@ export class BrowserHost {
 		catch {
 			tab.control = undefined; tab.controlConnection = undefined; tab.input.close(); tab.input = undefined;
 			tab.driver = this.#restingDriver(tab);
-			for (const wake of [...tab.held]) wake();
+			for (const wake of [...tab.held.keys()]) wake();
 			this.#changed();
 			throw new ServerError("bad_request", "Could not take the tab over");
 		} finally { tab.changingControl = false; }
@@ -933,7 +935,7 @@ export class BrowserHost {
 		clearTimeout(tab.controlLost); tab.controlLost = undefined;
 		const cdp = this.#cdp;
 		tab.changingControl = true;
-		const from = tab.control.since;
+		const { since: from, conversationId, threadId } = tab.control;
 		tab.input?.close(); tab.input = undefined;
 		// A question the page is still waiting on is answered the way an agent's would be, so the page is not left stuck.
 		const sessionId = tab.pending.sessionId ?? tab.sessionId;
@@ -957,10 +959,22 @@ export class BrowserHost {
 		tab.last = undefined;
 		tab.lastSpan = { from, to: this.#now() };
 		tab.needsSnapshot = true;
-		if (reason === "owner") this.blocks.clear(tab);
+		if (reason === "owner") {
+			this.blocks.clear(tab);
+			// A held tool already tells its caller. The same signal cancels the grace
+			// period on Stop, close, disconnect or another Take over.
+			if (![...tab.held.values()].includes(conversationId)) {
+				const { signal } = tab.abort;
+				setTimeout(() => {
+					if (!signal.aborted && !tab.stopped && !tab.control && this.tabs.get(tabId) === tab) {
+						this.options.notifyHandBack?.(tab, conversationId, threadId);
+					}
+				}, 1000).unref();
+			}
+		}
 		tab.driver = tab.pendingAsks.size > 0 ? "waiting" : this.#restingDriver(tab);
 		this.step(tab, reason === "disconnected" ? "The tab was handed back (that device went away)" : "You handed the tab back", "done");
-		for (const wake of [...tab.held]) wake();
+		for (const wake of [...tab.held.keys()]) wake();
 		this.#scheduleSave();
 		this.#changed();
 		return tab;
@@ -983,7 +997,7 @@ export class BrowserHost {
 	 * An agent's call arrives. While the owner holds the tab it waits here, so it neither reads the page nor types into it.
 	 * Returns what the call should be told when it carries on, or why it gave up.
 	 */
-	async waitForOwner(tab: Tab, signal: AbortSignal, maxMs = BrowserHost.HOLD_AT_MOST_MS): Promise<{ held: false } | { held: true; ms: number; outcome: "handed-back" | "stopped" | "too-long" }> {
+	async waitForOwner(tab: Tab, signal: AbortSignal, maxMs = BrowserHost.HOLD_AT_MOST_MS, conversationId = tab.conversationId): Promise<{ held: false } | { held: true; ms: number; outcome: "handed-back" | "stopped" | "too-long" }> {
 		if (!tab.control && !tab.signIn) return { held: false };
 		const started = Date.now();
 		while (tab.control || tab.signIn) {
@@ -994,7 +1008,7 @@ export class BrowserHost {
 				const wake = (): void => { clearTimeout(timer); signal.removeEventListener("abort", wake); tab.held.delete(wake); resolve(); };
 				const timer = setTimeout(wake, Math.min(left, 60_000));
 				signal.addEventListener("abort", wake, { once: true });
-				tab.held.add(wake);
+				tab.held.set(wake, conversationId);
 				this.#changed();
 			});
 		}
@@ -1293,7 +1307,7 @@ export class BrowserHost {
 			if (attempt.submitted) {
 				try { this.vault.record(origin, completed, tab.taskId); } catch { this.options.log("shared browser: could not record sign-in"); }
 			}
-			for (const wake of [...tab.held]) wake();
+			for (const wake of [...tab.held.keys()]) wake();
 			this.#changed();
 		}
 		return completed;

@@ -2098,3 +2098,19 @@ workerTest("link and move a running worker without a second answer or misdirecte
 		expect(entries.some(entry => entry.detail?.includes("Finished the reading."))).toBe(id === "T2");
 	}
 });
+
+workerTest("browser hand-back wakes an idle worker through its reporter but not a released worker", async () => {
+	const { client, runtime, projectId, start } = await workspaceReleaseFixture();
+	await start("start-browser-worker");
+	const reader = (await runtime.workers.conversation("reader"))!;
+	const send = (text: string) => runtime.threads.deliverBrowserHandBack("main", reader.id, undefined, text);
+	const transcript = async () => JSON.stringify((await reader.entries({}, 50, undefined, BACKGROUND_CONTEXT)).items);
+	await send("Browser returned.");
+	await until(async () => (await transcript()).includes("Browser returned."));
+	await until(async () => (await listWorkers(client, projectId)).workers[0]?.status === "idle");
+	expect(await transcript()).toContain('"systemSender":true');
+	await client.request({ type: "conversation.submit", projectId, requestId: "release-browser-worker", content: "Forget the reader." });
+	await until(async () => !(await listWorkers(client, projectId)).workers.some(worker => worker.id === "reader" && worker.status !== "done"));
+	await send("Late notice.");
+	expect(await transcript()).not.toContain("Late notice.");
+});

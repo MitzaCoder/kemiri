@@ -73,7 +73,7 @@ export function createSharedBrowserExtension(service: SharedBrowser, binding: Br
 		const stale = !!tab.needsSnapshot;
 		const priorBlock = tab.block;
 		// Register the held call immediately, even when a private sign-in owns the queue.
-		const waiting = service.host.waitForOwner(tab, signal);
+		const waiting = service.host.waitForOwner(tab, signal, undefined, conversationId);
 		const previous = tab.callQueue;
 		const { promise, resolve } = Promise.withResolvers<void>();
 		tab.callQueue = promise;

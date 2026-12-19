@@ -103,7 +103,7 @@ import { JjError, ensureJjWorkspace, jjRoot } from "./jj.ts";
 import { type Notifier, replyNotification, threadFailedNotification, threadFinishedNotification } from "./notifications.ts";
 import type { Project } from "./projects.ts";
 import { formatRunStamp } from "./schedules.ts";
-import { harnessEntry, OWNER_CHAT_ENTRY, OWNER_RESEND_ENTRY } from "./wire.ts";
+import { browserNoticeEntry, harnessEntry, OWNER_CHAT_ENTRY, OWNER_RESEND_ENTRY } from "./wire.ts";
 import {
 	DELEGATED_MODEL_OVERRIDE_DESCRIPTION,
 	ownerModelQuoteSchema,
@@ -1627,6 +1627,35 @@ export class ThreadService {
 		if (id === undefined) return undefined;
 		this.#options.harness.resume();
 		return this.#options.harness.submission(id, context);
+	}
+
+	/** Address the conversation that drove the tab, never a replacement with the same worker name. */
+	async deliverBrowserHandBack(threadId: string, conversationId: number, taskId: string | undefined, content: string): Promise<void> {
+		const parent = await this.conversation(threadId);
+		const requestId = `browser-handback:${crypto.randomUUID()}`;
+		const { harness, workers } = this.#options;
+		const delivered = await harness.commit(async tx => {
+			if (threadId !== MAIN_THREAD_ID) {
+				const record = (await tx.doc(ThreadsDoc, this.#mainId)).threads[threadId];
+				if (!record || record.conversationId !== parent.id || record.archived || !isLive(record.status)) return false;
+			}
+			if (parent.id === conversationId) {
+				const entry = browserNoticeEntry();
+				if (!await this.coordinators.queueWhileHeld?.(tx, parent.id, content, requestId, entry)) {
+					await parent.admit(tx, { type: "input", entry, content, whenBusy: "steer", requestId });
+				}
+			} else {
+				const doc = await tx.doc(WorkersDoc, parent.id);
+				const worker = Object.values(doc.workers).find(row => row.conversationId === conversationId);
+				if (!worker || worker.status === "done" || worker.status === "stopped" || (worker.taskId ?? undefined) !== taskId) return false;
+				await tx.createTask(workers.reporterTask, {
+					workerId: worker.id, conversationId, callId: requestId, message: content, followUp: false,
+					browserHandBack: { taskId: taskId ?? null },
+				}, { ownership: { kind: "conversation" }, conversationId: parent.id, background: true });
+			}
+			return true;
+		}, BACKGROUND_CONTEXT);
+		if (delivered) harness.resume();
 	}
 
 	/** A drain investigation wakes its chosen conversation without lifting an owner hold. */

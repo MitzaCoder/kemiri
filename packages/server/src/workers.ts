@@ -5,7 +5,7 @@ import { PROVIDER_UNREACHABLE } from "./provider-outage.ts";
 import type { AgentApps } from "./agent-apps.ts";
 import type { ActiveApps } from "./app-tools.ts";
 import { ownerQuestion } from "./answers.ts";
-import { harnessEntry, OWNER_CHAT_ENTRY } from "./wire.ts";
+import { browserNoticeEntry, harnessEntry, OWNER_CHAT_ENTRY } from "./wire.ts";
 import type { ChatFileStore } from "./chat-files.ts";
 import { isInlineImageBlock, isTranscriptImageRef } from "./transcript-images.ts";
 import { workerCommandIntent } from "./worker-command-intent.ts";
@@ -345,6 +345,7 @@ const WorkerAnchor = defineTask<null, { phase: "done" }, null>({
 });
 
 type ReporterInput = {
+	browserHandBack?: { taskId: string | null };
 	workerId: string;
 	/** The worker's conversation. */
 	conversationId: number;
@@ -395,6 +396,7 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 						const state = await tx.doc(WorkersDoc, runtime.conversationId);
 						const worker = state.workers[workerId];
 						forgotten = worker === undefined || worker.status === "done" || worker.conversationId !== conversationId;
+						if (reporter.input.browserHandBack && (worker?.status === "stopped" || (worker?.taskId ?? null) !== reporter.input.browserHandBack.taskId)) forgotten = true;
 						if (forgotten || worker === undefined) return;
 						if (worker.status !== "running" && worker.taskId != null) {
 							const board = await openBoard(tx, service.mainId as ConversationId);
@@ -409,7 +411,7 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 					const worker = await runtime.conversation(conversationId as ConversationId, context);
 					return worker?.submit(
 						// Forwarded pasted images are TranscriptImageRef blocks hydrated in beforeRequest.
-						{ type: "input", content: message as unknown as string | (TextContent | ImageContent)[], whenBusy: followUp ? "followUp" : "steer", requestId: `worker-message:${callId}` },
+						{ type: "input", ...(reporter.input.browserHandBack ? { entry: browserNoticeEntry() } : {}), content: message as unknown as string | (TextContent | ImageContent)[], whenBusy: followUp ? "followUp" : "steer", requestId: `worker-message:${callId}` },
 						context,
 					);
 				});

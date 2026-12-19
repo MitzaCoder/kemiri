@@ -1028,6 +1028,13 @@ the client installs the handler on that response. Otherwise a lost first ack mak
   watch, but only the holding socket can send input or answer prompts. Another client can confirm a takeover. A lost socket
   has 30 seconds to reclaim its tab with the same client ID before automatic hand-back. Verification stays held even
   after that grace period. `browser.handback` releases it now. Tool calls run one at a time per tab across workers.
+  On explicit hand-back, a tool already waiting for the displaced conversation serves as its notice.
+  Otherwise, after one second the host sends that conversation a Browser message naming the tab and host
+  and asking for a fresh snapshot. Another takeover, Stop or closing the tab cancels the grace period.
+  The recipient is fixed at takeover even if another worker shares the task. The harness steers or wakes
+  the existing worker through its reporter or the live thread through its normal input queue, respecting holds.
+  Released, stopped or reassigned workers and inactive threads get nothing. Web shows the harness sender
+  without an Open link, since Browser is not a thread. No site or tool permissions change.
   Hand-back invalidates queued actions. Only a successful fresh `browser_snapshot` enables new actions, and it
   cannot revive stale calls that were queued behind it.
 - Taking over aborts running calls and disconnects the CLI proxy, including the daemon's event subscriptions. New tool calls

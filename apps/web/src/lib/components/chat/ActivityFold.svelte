@@ -24,6 +24,7 @@
 			return `Checked on the worker${n > 1 ? ` · ${n} times` : ''}`;
 		}
 		if (event.kind === 'threadMessage' || event.kind === 'thread') {
+			if (event.kind === 'thread' && !event.threadId && event.notice.kind === 'message') return `From ${event.notice.from}`;
 			const from = event.kind === 'threadMessage' ? event.message.from : event.threadId;
 			const who = from && (messageLinks?.thread(from)?.title || from);
 			return event.kind === 'threadMessage' && event.message.kind === 'reply' ? `${who} replied` : `From ${who}`;

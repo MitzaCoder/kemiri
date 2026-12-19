@@ -839,7 +839,7 @@ export function buildTranscript(
 					items.push({ kind: "threadMessage", key: peer.id, message: peer });
 					break;
 				}
-				const held = entry.data as { harnessInput?: string; sourceId?: string; threadMessageIds?: string[]; peerDisplayContent?: unknown; answerId?: string; ownerQuestion?: unknown } | undefined;
+				const held = entry.data as { harnessInput?: string; sourceId?: string; systemSender?: boolean; threadMessageIds?: string[]; peerDisplayContent?: unknown; answerId?: string; ownerQuestion?: unknown } | undefined;
 				const heldPeers = options.threadMessages && Array.isArray(held?.threadMessageIds)
 					? held.threadMessageIds.map(id => options.threadMessages?.get(id)) : undefined;
 				const hasHeldPeers = heldPeers?.length && heldPeers.every(message => message !== undefined);
@@ -909,7 +909,7 @@ export function buildTranscript(
 						kind: "thread",
 						key: `entry-${entry.id}`,
 						notice: threadNotice,
-						threadId: threadIdOfNotice(threadNotice),
+						threadId: held?.systemSender ? null : threadIdOfNotice(threadNotice),
 						...(timestamp === undefined ? {} : { timestamp }),
 					});
 				} else if (boardNotice !== undefined) {

@@ -1771,3 +1771,25 @@ threadTest("keeps a live job’s task and refuses to archive its busy parent", a
 	await runtime.threads.update(started.record.id, { promote: true, area: "Courier bag inventory." });
 	expect((await runtime.board.get()).tasks.find(row => row.id === task.id)).toMatchObject({ ownerThreadId: started.record.id, coordinatorId: started.record.id });
 });
+
+threadTest("browser hand-back wakes an idle job but leaves a stopped job alone", async () => {
+	const test = await setup();
+	const notices: string[] = [];
+	script(test, turn => {
+		if (turn.who !== "thread") return;
+		if (turn.text !== THREAD_BRIEF) notices.push(turn.text);
+		return fauxAssistantMessage("Waiting.");
+	});
+	const { client, projectId } = await openProject(test);
+	const { runtime } = await test.server.manager.open(projectId);
+	await submit(client, projectId, "Start the thread.");
+	const id = "jira-run";
+	await until(async () => (await thread(client, projectId, id))?.status === "idle");
+	const job = await runtime.threads.conversation(id);
+	await runtime.threads.deliverBrowserHandBack(id, job.id, undefined, "Browser returned.");
+	await until(() => notices.includes("Browser returned."));
+	await runtime.threads.stopThread(id);
+	await runtime.threads.deliverBrowserHandBack(id, job.id, undefined, "Late notice.");
+	expect((await runtime.threads.record(id))?.status).toBe("stopped");
+	expect(JSON.stringify((await job.entries({}, 50, undefined, BACKGROUND_CONTEXT)).items)).not.toContain("Late notice.");
+});

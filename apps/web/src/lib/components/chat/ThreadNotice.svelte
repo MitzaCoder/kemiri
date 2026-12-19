@@ -22,7 +22,7 @@
 	const notice = $derived(item.notice);
 	const threadId = $derived(item.threadId ?? undefined);
 	const thread = $derived(threadId === undefined ? undefined : cards?.threads.find((entry) => entry.id === threadId));
-	const name = $derived(threadId === undefined ? 'A background job' : threadName(threadId, cards?.threads ?? []));
+	const name = $derived(threadId === undefined ? (notice.kind === 'message' ? notice.from : 'A background job') : threadName(threadId, cards?.threads ?? []));
 	const href = $derived(threadId === undefined || threadId === 'main' ? undefined : cards?.href(threadId));
 </script>
 

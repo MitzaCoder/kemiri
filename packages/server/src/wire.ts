@@ -14,6 +14,12 @@ export function harnessEntry(harnessInput: "checkin" | "report" | "failure" | "b
 	return { kind: "pi.user", data: { harnessInput, ...(sourceId === undefined ? {} : { sourceId }) } };
 }
 
+/** A harness message has a display name but no conversation to open. */
+export function browserNoticeEntry() {
+	const entry = harnessEntry("message", "Browser");
+	return { ...entry, data: { ...entry.data, systemSender: true } };
+}
+
 /** Durable provenance for chat submitted by a client, projected as the existing user entry on the wire. */
 export { OWNER_CHAT_ENTRY };
 /** A separate model-facing block; not part of the owner's note in the transcript. */

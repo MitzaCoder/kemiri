@@ -2076,6 +2076,12 @@ export class ProjectManager {
   if (this.sharedBrowser) {
    const browser = this.sharedBrowser;
    entry.stopSharedBrowser = browser.bind({ projectId: project.id, registry, role,
+    handBack: async (threadId, conversationId, taskId, tabName) => {
+     if (!browser.permitted(project.id, await role(conversationId))) return;
+     const owner = this.#userSettings?.get().userName || "The owner";
+     await threads.deliverBrowserHandBack(threadId, conversationId, taskId,
+      `${owner} handed ${tabName} back. You may continue. Take a fresh browser_snapshot first.`);
+    },
     agent: async conversationId => {
      const place = coordinators.placeOf(conversationId);
      if (place) return { key: `thread:${place.threadId}`, projectId: project.id, label: place.kind === "coordinator" ? project.name : `Thread ${place.threadId}`, conversationId, threadId: place.threadId, kind: place.kind === "coordinator" ? "coordinator" as const : "thread" as const };
