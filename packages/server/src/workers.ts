@@ -346,7 +346,7 @@ const WorkerAnchor = defineTask<null, { phase: "done" }, null>({
 });
 
 type ReporterInput = {
-	browserHandBack?: { taskId: string | null };
+	browserHandBack?: { taskId: string | null; sender?: string };
 	workerId: string;
 	/** The worker's conversation. */
 	conversationId: number;
@@ -412,7 +412,7 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 					const worker = await runtime.conversation(conversationId as ConversationId, context);
 					return worker?.submit(
 						// Forwarded pasted images are TranscriptImageRef blocks hydrated in beforeRequest.
-						{ type: "input", ...(reporter.input.browserHandBack ? { entry: browserNoticeEntry() } : {}), content: message as unknown as string | (TextContent | ImageContent)[], whenBusy: followUp ? "followUp" : "steer", requestId: `worker-message:${callId}` },
+						{ type: "input", ...(reporter.input.browserHandBack ? { entry: browserNoticeEntry(reporter.input.browserHandBack.sender) } : {}), content: message as unknown as string | (TextContent | ImageContent)[], whenBusy: followUp ? "followUp" : "steer", requestId: `worker-message:${callId}` },
 						context,
 					);
 				});

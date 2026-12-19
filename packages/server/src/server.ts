@@ -50,6 +50,7 @@ import { type LoadedSkill, loadAgentContext } from "./context.ts";
 import { FileCredentialStore } from "./credentials.ts";
 import { SubscriptionUsageService, type SubscriptionUsageOptions } from "./subscription-usage.ts";
 import { usageRoleLabel } from "./usage-analysis.ts";
+import { AdminCommands } from "./admin.ts";
 import { UsageDrainMonitor } from "./usage-drain.ts";
 import { UsagePauseGate } from "./usage-pause.ts";
 import { ProviderOutageModels } from "./provider-outage.ts";
@@ -268,6 +269,8 @@ export type StartServerOptions = {
 	 * The shared browser (feature `shared-browser`). Default: advertised, unless `KEMIRI_SHARED_BROWSER` is `off`; `false`
 	 * removes the capability. Even then it does nothing until the owner turns it on in the app. Tests hand in seams.
 	 */
+	/** Substitute a nonprivileged executable for transport tests. */
+	findSudo?: () => string;
 	sharedBrowser?: false | Partial<Pick<SharedBrowserOptions, "agentCommand" | "findChromium" | "retryDelays" | "onProxyCall" | "askTimeoutMs" | "startChromium">>;
 	/** Read-only code roots are advertised unless disabled here or with `KEMIRI_PROJECT_FILES=off`. */
 	projectFiles?: boolean;
@@ -589,6 +592,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			((feature !== "answers-work-and-tasks" && feature !== "answers-bulk-read") || (options.features ?? HARNESS_FEATURES).includes("answers")) &&
 			(feature !== "usage-drain" || usageDrain !== undefined) &&
 			(feature !== "terminal" || terminals !== undefined) &&
+			(feature !== "admin-commands" || auth.mode === "required") &&
 			(feature !== "shared-browser" || sharedBrowser !== undefined) &&
 			(feature !== "project-files" || projectFiles !== undefined) &&
 			(feature !== "pull-review-notes" || ["pull-diffs", "pull-requests"].every(required => (options.features ?? HARNESS_FEATURES).includes(required as typeof HARNESS_FEATURES[number]))) &&
@@ -984,7 +988,20 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			for (const connection of connections) connection.notifyWorkers(projectId, workers, defaults);
 		},
 	});
-	const commandMemoryAlerts = new CommandMemoryAlerts({
+	if (features.includes("admin-commands")) {
+  manager.admin = new AdminCommands({ dataDir, ...(options.findSudo ? {findSudo:options.findSudo} : {}), drain: manager.drain, required: () => auth.mode === "required",
+   changed: request => { for(const connection of connections) connection.notifyAdmin(request); },
+   wake: async (r,message) => {
+    const {runtime}=await manager.open(r.projectId);
+    if(runtime.project.archived)return;
+    const id=`admin:${r.requestId}`;
+    if(await runtime.threads.deliverAgentNotice(r.threadId,r.conversationId,r.taskId,message,id,"Administrator command").catch(()=>false))return;
+    await runtime.threads.deliverAlertMessage("main",message,id,"queue");
+   },
+  });
+  manager.admin.recover();
+ }
+ const commandMemoryAlerts = new CommandMemoryAlerts({
 		notify: event => notifications.notify(event),
 		ownerAlertsEnabled: () => userSettings.commandMemoryAlerts,
 		wake: async (target) => {
@@ -1548,6 +1565,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	if (options.webDir) mcpOrigins.push(`http://127.0.0.1:${actualPort}`, `http://localhost:${actualPort}`);
 
 	auth.onRevoke = async (sessionId) => {
+		manager.admin?.revoke(sessionId);
 		for (const ws of sockets)
 			if (ws.data.identity?.sessionId === sessionId) {
 				ws.send(JSON.stringify({ type: "auth.sessionRevoked", sessionId }));
@@ -1558,6 +1576,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		await notifications.revokeSession(sessionId);
 	};
 	auth.onMode = (mode) => {
+		manager.admin?.refresh();
 		if (mode === "required")
 			for (const ws of sockets)
 				if (
@@ -1857,7 +1876,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 						usagePause?.stopBackgroundWaits();
 						serverStatus.stop();
 						selfUpdate.stop();
-						manager.drain.stop();
+						manager.admin?.close();
+					manager.drain.stop();
 						diskMonitor?.stop();
 						stopModelCatalogDrift?.();
 						notifications.stop();

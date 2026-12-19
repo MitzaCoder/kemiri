@@ -1,0 +1,207 @@
+import { expect, test, afterEach } from "bun:test";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, lstatSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AdminCommands } from "../src/admin.ts";
+import { ToolCallDrain } from "../src/drain.ts";
+import { authClient, authSetup, httpEnroll, until } from "./device-auth-test-support.ts";
+import { ViewClient } from "./support.ts";
+
+const linux = test.skipIf(process.platform !== "linux");
+function fixture() {
+	const dataDir = mkdtempSync(join(tmpdir(), "admin-test-"));
+	afterEach(() => rmSync(dataDir, { recursive: true, force: true }));
+	const path = join(dataDir, "stand-in");
+	const marker = crypto.randomUUID();
+	const digest = createHash("sha256").update(marker).digest("hex");
+	writeFileSync(
+		path,
+		`#!/bin/sh
+set -eu
+[ "$1 $2 $3" = '-A -k --' ] || exit 1
+shift 3
+case "$*" in
+ *skip*) ;;
+ *crash*) "$SUDO_ASKPASS" ignored >&2; exit 1;;
+ *) value=$("$SUDO_ASKPASS" ignored)
+ if [ "$(printf %s "$value" | sha256sum | cut -d' ' -f1)" != '${digest}' ]; then
+   "$SUDO_ASKPASS" second && exit 99
+   exit 1
+ fi;;
+esac
+exec "$@"`,
+		{ mode: 0o700 },
+	);
+	return { dataDir, marker, findSudo: () => path };
+}
+async function seal({ publicKey, aad }: { publicKey: string; aad: string }, password: string) {
+	const alg = { name: "ECDH", namedCurve: "P-256" };
+	const peer = await crypto.subtle.importKey("raw", Buffer.from(publicKey, "base64"), alg, false, []);
+	const key = await crypto.subtle.generateKey(alg, true, ["deriveKey"]);
+	const aes = await crypto.subtle.deriveKey(
+		{ name: "ECDH", public: peer },
+		key.privateKey,
+		{ name: "AES-GCM", length: 256 },
+		false,
+		["encrypt"],
+	);
+	const iv = crypto.getRandomValues(new Uint8Array(12));
+	const data = await crypto.subtle.encrypt(
+		{ name: "AES-GCM", iv, additionalData: Buffer.from(aad) },
+		aes,
+		Buffer.from(password),
+	);
+	return Buffer.concat([
+		Buffer.from(await crypto.subtle.exportKey("raw", key.publicKey)),
+		iv,
+		Buffer.from(data),
+	]).toString("base64");
+}
+function scan(root: string, forbidden: string[]) {
+	for (const name of readdirSync(root, { recursive: true })) {
+		const path = join(root, String(name));
+		if (!lstatSync(path).isFile()) continue;
+		const data = readFileSync(path);
+		for (const token of forbidden) expect(data.includes(token)).toBe(false);
+	}
+}
+linux(
+	"a model request and a signed-in device: only the command result returns to the model",
+	async () => {
+		const { findSudo, marker } = fixture();
+		const log: string[] = [];
+		const s = await authSetup({ findSudo, log: (m) => log.push(m) });
+		const { client } = await authClient(s, await httpEnroll(s));
+		const added = await client.request({ type: "projects.add", path: s.projectDir });
+		if (added.type !== "projects.add") throw Error(JSON.stringify(added));
+		const projectId = added.project.id,
+			model = { provider: "faux", modelId: "faux-1" };
+		await client.request({ type: "projects.configure", projectId, coordinatorModel: model, workerModels: [model] });
+		const view = new ViewClient(client);
+		await view.start(projectId);
+		const requests: string[] = [];
+		s.faux.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("sudo", {
+						argv: ["/bin/sh", "-c", "! read line && echo approved-output; echo diagnostic >&2; exit 9"],
+						reason: "Test one command",
+					}),
+				],
+				{ stopReason: "toolUse" },
+			),
+			...Array.from({ length: 5 }, () => (ctx: unknown) => {
+				requests.push(JSON.stringify(ctx));
+				return fauxAssistantMessage("Done");
+			}),
+		]);
+		expect(await client.request({ type: "admin.requests.list" })).toMatchObject({ requests: [] });
+		await client.request({ type: "conversation.submit", projectId, requestId: "ask", content: "Test approval" });
+		await until(() => client.messages.some((m) => m.type === "admin.changed"), 10000);
+		const requestId = s.server.manager.admin!.list()[0]!.requestId;
+		const sheet = await client.request({ type: "admin.begin", requestId });
+		if (sheet.type !== "admin.begin") throw Error(JSON.stringify(sheet));
+		const sealed = await seal(sheet, marker);
+		const submit = { type: "admin.submit", requestId, attempt: sheet.attempt, sealed };
+		expect(await client.request({ ...submit, password: "invalid" })).toMatchObject({ type: "error" });
+		expect(await client.request(submit)).toMatchObject({
+			request: { status: "ran", exitCode: 9, output: "approved-output\ndiagnostic\n", used: true },
+		});
+		expect(await client.request(submit)).toMatchObject({ type: "error" });
+		await until(() => requests.some((text) => text.includes("approved-output")), 10000);
+		for (const token of [marker, sealed])
+			expect(JSON.stringify([client.messages, requests, log]).includes(token)).toBe(false);
+		scan(s.root, [marker, sealed]);
+	},
+	30000,
+);
+
+test("optional sign-in offers no tool or device controls", async () => {
+	const s = await authSetup({ auth: { mode: "optional" } });
+	const { client } = await authClient(s);
+	expect(s.server.manager.admin).toBeUndefined();
+	expect((await client.request({ type: "admin.requests.list" })).type).toBe("error");
+});
+const agent = { projectId: "p", conversationId: 1, threadId: "main" };
+linux(
+	"expiry, replay, changed files, session binding, skip, drain, refusal and crash diagnostics",
+	async () => {
+		const { dataDir, findSudo, marker } = fixture();
+		let now = Date.now();
+		const seen: string[] = [];
+		const drain = new ToolCallDrain({ log: () => {} });
+		const options = {
+			dataDir,
+			findSudo,
+			now: () => now,
+			drain,
+			changed: (r: unknown) => seen.push(JSON.stringify(r)),
+			wake: async (_: unknown, m: string) => {
+				seen.push(m);
+			},
+		};
+		let admin = new AdminCommands(options);
+		afterEach(() => admin.close());
+		const ask = async (arg: string) => {
+			await admin.ask(agent, { argv: ["/bin/sh", "-c", 'echo "$1"', "test", arg], reason: "test" }, dataDir, false);
+			return admin.list()[0]!.requestId;
+		};
+		const submit = async (id: string, value: string = marker) => {
+			const s = await admin.begin(id, "device");
+			return admin.submit(id, "device", s.attempt, await seal(s, value));
+		};
+		const waiting = admin.ask(agent, { argv: ["/bin/sh", "-c", "true"], reason: "Test waiting" }, dataDir, true);
+		const first = admin.list()[0]!.requestId;
+		admin.close();
+		expect(JSON.parse(await waiting).status).toBe("waiting");
+		admin = new AdminCommands(options);
+		admin.recover();
+		expect(admin.list()[0]?.requestId).toBe(first);
+		now += 86400000;
+		expect(admin.list()[0]?.status).toBe("expired");
+		const id = await ask("skip");
+		const sheet = await admin.begin(id, "device");
+		const sealed = await seal(sheet, marker);
+		await expect(admin.submit(id, "other", sheet.attempt, sealed)).rejects.toThrow();
+		drain.drain();
+		await expect(admin.submit(id, "device", sheet.attempt, sealed)).rejects.toThrow();
+		drain.end();
+		expect(await admin.submit(id, "device", sheet.attempt, sealed)).toMatchObject({
+			status: "ran",
+			used: false,
+			output: "skip\n",
+		});
+		const tamper = await ask("sealed");
+		const challenge = await admin.begin(tamper, "device");
+		expect(
+			(await admin.submit(tamper, "device", challenge.attempt, await seal({ ...challenge, aad: "different" }, marker)))
+				.status,
+		).toBe("interrupted");
+		const file = join(dataDir, "pin");
+		writeFileSync(file, "a");
+		const pin = await ask(file);
+		writeFileSync(file, "b");
+		expect((await submit(pin)).status).toBe("file_changed");
+		const crash = await ask("crash");
+		expect((await submit(crash)).status).toBe("waiting");
+		admin.deny(crash);
+		const wrong = await ask("bad");
+		expect((await submit(wrong, "invalid")).tries).toBe(1);
+		expect((await submit(wrong, "invalid")).tries).toBe(2);
+		await expect(admin.begin(wrong, "device")).rejects.toThrow();
+		now += 61000;
+		expect((await submit(wrong, "invalid")).status).toBe("could_not_sign_in");
+		const pending = await ask("pending");
+		await admin.begin(pending, "device");
+		admin.revoke("device");
+		expect(admin.list()[0]?.status).toBe("unavailable");
+		await ask("disabled");
+		admin.set(false);
+		expect(admin.list()[0]?.status).toBe("unavailable");
+		expect(JSON.stringify(seen).includes(marker)).toBe(false);
+		scan(dataDir, [marker, sealed]);
+	},
+	20000,
+);

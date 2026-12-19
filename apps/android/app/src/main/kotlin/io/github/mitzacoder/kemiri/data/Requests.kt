@@ -404,6 +404,30 @@ suspend fun HarnessClient.request(value: BrowserStopRequest, explicitNulls: Set<
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserStopRequest.serializer(), value).jsonObject, explicitNulls), BrowserStopResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: AdminSettingsGetRequest, explicitNulls: Set<String> = emptySet()): AdminSettingsGetResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(AdminSettingsGetRequest.serializer(), value).jsonObject, explicitNulls), AdminSettingsGetResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: AdminSettingsSetRequest, explicitNulls: Set<String> = emptySet()): AdminSettingsSetResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(AdminSettingsSetRequest.serializer(), value).jsonObject, explicitNulls), AdminSettingsSetResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: AdminRequestsListRequest, explicitNulls: Set<String> = emptySet()): AdminRequestsListResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(AdminRequestsListRequest.serializer(), value).jsonObject, explicitNulls), AdminRequestsListResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: AdminBeginRequest, explicitNulls: Set<String> = emptySet()): AdminBeginResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(AdminBeginRequest.serializer(), value).jsonObject, explicitNulls), AdminBeginResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: AdminSubmitRequest, explicitNulls: Set<String> = emptySet()): AdminSubmitResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(AdminSubmitRequest.serializer(), value).jsonObject, explicitNulls), AdminSubmitResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: AdminDenyRequest, explicitNulls: Set<String> = emptySet()): AdminDenyResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(AdminDenyRequest.serializer(), value).jsonObject, explicitNulls), AdminDenyResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: BrowserCloseRequest, explicitNulls: Set<String> = emptySet()): BrowserCloseResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(BrowserCloseRequest.serializer(), value).jsonObject, explicitNulls), BrowserCloseResponse.serializer()
 )

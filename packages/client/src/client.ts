@@ -402,6 +402,7 @@ export class HarnessClient {
 	readonly #terminalsById = new Map<number, TerminalSession>();
 	/** The shared-browser tabs this client watches, by tab number. */
 	readonly #browserWatches = new Map<number, BrowserWatch>();
+	readonly #adminListeners = new Set<(request: import("@kemiri/protocol").AdminRequest) => void>();
 	readonly #browserListeners = new Set<(status: BrowserStatus) => void>();
 
 	#socket: HarnessWebSocket | undefined;
@@ -748,6 +749,12 @@ export class HarnessClient {
 			throw new ClientError("disconnected", "Not connected");
 		}
 		return (await this.#sendOn(socket, message, timeoutMs)) as T | ErrorResponse;
+	}
+
+	/** List requests on each connection to start the stream. */
+	onAdminChanged(listener: (request: import("@kemiri/protocol").AdminRequest) => void): () => void {
+		this.#adminListeners.add(listener);
+		return () => this.#adminListeners.delete(listener);
 	}
 
 	onAppsChanged(listener: (projectId: string) => void): () => void {
@@ -2542,6 +2549,10 @@ export class HarnessClient {
 						// A consumer's listener must not break message handling.
 					}
 				}
+				return;
+			}
+			case "admin.changed": {
+				for (const listener of this.#adminListeners) { try { listener(message.request); } catch { /* Isolate listeners. */ } }
 				return;
 			}
 			case "browser.changed": {

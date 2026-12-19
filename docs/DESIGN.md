@@ -842,6 +842,73 @@ external navigation can still send data. It is not a promise of an offline page.
 off; self-contained files need no network. A later page policy cannot loosen the injected policy. Opaque-origin
 isolation remains the primary boundary, whether CSP is on or off. The pinned library list lives with the skill.
 
+### Administrator commands (`admin-commands`, Linux backend)
+
+The `sudo` tool **asks**, never approves. It is installed only with required device sign-in, a supported host
+and the per-computer switch on (default on). No unsigned or local-control connection may answer. All paired
+devices are equally trusted. No remembered grants. The Linux probe checks a non-root service without
+`NoNewPrivs`, root-owned non-writable system tools and setuid sudo, preferring `/run/wrappers/bin/sudo`
+to `/usr/bin/sudo`, never PATH. It cannot predict sudoers, PAM or whether this sudo supports askpass.
+Unsupported policy, inaccessible procfs, missing Linux primitives or a broken askpass path can still fail at
+approval. Do not fall back to a terminal, `sudo -S`, or collecting credentials in chat.
+
+`sudo({argv,reason,cwd?,timeoutSeconds?})` takes one program and literal arguments. The project is the default
+folder. Program lookup uses a fixed system PATH. The tool records the absolute executable, cwd, timeout
+(120 seconds, at most 1800), reason, and pins (path, real path, uid, mode and SHA-256 for the program and
+existing regular files named directly by arguments). The fingerprint hashes the JSON of these details. The
+helper recomputes it before sudo and again at the start barrier. These checks detect changes, **not** a
+filesystem sandbox: a final rename race, script contents embedded in arguments, indirect inputs and files
+read by the approved program remain the approver's responsibility. The card should render literal arguments,
+flag scripts and writable files, and explain that output goes to the agent. Only explicit shell invocations
+should contain shell code. Never present the agent's reason as a host fact.
+
+One unfinished request per project conversation. The coordinator returns immediately, other callers wait
+up to ten minutes. A later result is admitted as a system notice to the original conversation, falling back
+to the main coordinator when the recipient is gone. Requests expire after 24 hours. The private, atomically
+replaced `admin/requests.json` contains the switch, failure cooldown, waiting requests and finished history,
+including the last 50,000 output bytes. It never contains a challenge, key or envelope. On restart waiting
+requests survive, open sheets do not, and authenticating/running requests become interrupted without replay.
+A submitted command counts towards deploy drain even after its initiating tool has returned. A drain refuses
+new submissions. Switching off withdraws pending requests. Revocation invalidates that device's open sheets.
+
+**WebSocket contract.** Requests have the usual `id` and `type`; responses echo them. ISO dates are UTC.
+
+- `admin.settings.get` and `admin.settings.set {enabled}` return `settings` with enabled, sudo path or
+  unavailable reason, and optional `retryAt`. Clients must also check the advertised feature.
+- `admin.requests.list` returns `requests` newest first and subscribes the socket to `admin.changed {request}`.
+  Repeat on reconnect. Merge by `requestId`. The TS client exposes `onAdminChanged` and `request`; Android
+  uses the generated Admin DTOs. `admin.deny {requestId,note?}` returns the finished `request`.
+- `admin.begin {requestId}` opens an exclusive sheet for at most two minutes. Response: `computer`, `user`,
+  `expiresAt`, `attempt` (opaque), `publicKey` and `aad`. Verify the displayed request against the AAD:
+  the exact UTF-8 bytes of its JSON string encode `[requestId,fingerprint,sessionId,tries+1,attempt]`.
+  Use the returned string unchanged as associated data. A fresh begin is required after expiry or failure.
+- Generate an ephemeral P-256 ECDH key. Import `publicKey` as standard base64 of the uncompressed SEC1 point
+  (65 bytes). Use the 32-byte ECDH shared secret directly as the AES-256-GCM key. Encrypt UTF-8 password
+  bytes (1–254 bytes, no NUL/CR/LF) with a fresh random 12-byte IV and 128-bit tag. `sealed` is standard
+  base64 of **client uncompressed point || IV || ciphertext || tag**. Never persist or log the envelope.
+- `admin.submit {requestId,attempt,sealed}` consumes the sheet before the first await. It returns `request`
+  after completion or failed sign-in. Follow events while waiting (`authenticating`, `running`, terminal
+  state or `waiting` with incremented tries). After a transport timeout, list again; do not resubmit. `used`
+  reports whether sudo asked. Three unsuccessful sign-ins end a request; three consecutive failures on the
+  computer pause sign-in for a minute. A rejection may also mean additional PAM requirements. No automatic
+  password retries. `ran` includes the exit code and merged stdout/stderr tail. GNU timeout code 124 is
+  reported as `timed_out` (indistinguishable from an application returning 124).
+
+**One-shot processes.** The server creates a sealed executable memfd containing only an askpass launcher.
+A separate undumpable Bun child generates the private key and opens the envelope. `sudo -A -k` gets an
+unnamed socket on stdin, the launcher as `SUDO_ASKPASS`, clean environment, no terminal and discarded stderr.
+The askpass child also sets and verifies `PR_SET_DUMPABLE=0` before reading. Only its first request on that
+socket receives the password; stdout goes to sudo's private pipe. Extra prompts close the channel. The fixed
+root `/bin/sh` barrier, not the approved command, signals readiness over the socket. The helper wipes the
+password buffer, checks pins and requires a server acknowledgement after persisting `running`. Only then
+does it release the barrier, which replaces stdin with `/dev/null`, changes folder and execs `env -i` and
+`timeout` with literal argv. A no-password policy goes straight to the barrier. No output, prompt text or
+process snapshot can trigger delivery. Crash diagnostics from both children are discarded. The security
+boundary assumes the installed backend, runtime, operating system, sudo and PAM are trusted. A hostile
+program with the backend's own uid may replace its files or tamper with a future launch. This is not
+isolation from that account. The marker test exercises real device transport and a faux model with a
+nonprivileged sudo stand-in; release tests never need a privileged command.
+
 ### Shared browser (T716, Watch T719, Take over T720, Android T721 and saved sign-ins T722)
 
 One Chromium per backend with one lasting profile, started and owned by the backend. Each agent task gets a tab. The

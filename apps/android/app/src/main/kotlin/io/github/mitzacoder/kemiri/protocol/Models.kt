@@ -3285,6 +3285,144 @@ data class BrowserStopRequest(
 )
 
 @Serializable
+data class AdminPin(
+    val `path`: String,
+    val `realPath`: String,
+    val `uid`: Long,
+    val `mode`: Long,
+    val `sha256`: String
+)
+
+@Serializable
+data class AdminRequest(
+    val `requestId`: String,
+    val `projectId`: String,
+    val `conversationId`: Long,
+    val `threadId`: String,
+    val `taskId`: String? = null,
+    val `workerId`: String? = null,
+    val `argv`: List<String>,
+    val `reason`: String,
+    val `cwd`: String,
+    val `timeoutSeconds`: Long,
+    val `fingerprint`: String,
+    val `pins`: List<AdminPin>,
+    val `createdAt`: String,
+    val `expiresAt`: String,
+    val `tries`: Long,
+    val `used`: Boolean? = null,
+    val `status`: String,
+    val `note`: String? = null,
+    val `exitCode`: Long? = null,
+    val `output`: String? = null,
+    val `finishedAt`: String? = null
+)
+
+@Serializable
+data class AdminSettings(
+    val `enabled`: Boolean,
+    val `unavailable`: String? = null,
+    val `sudo`: String? = null,
+    val `retryAt`: String? = null
+)
+
+@Serializable
+data class AdminChangedEvent(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "admin.changed",
+    val `request`: AdminRequest
+) : ProtocolEvent
+
+@Serializable
+data class AdminSettingsGetRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "admin.settings.get",
+    val `id`: String = java.util.UUID.randomUUID().toString()
+)
+
+@Serializable
+data class AdminSettingsGetResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "admin.settings.get",
+    val `id`: String,
+    val `settings`: AdminSettings
+)
+
+@Serializable
+data class AdminSettingsSetRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "admin.settings.set",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `enabled`: Boolean
+)
+
+@Serializable
+data class AdminSettingsSetResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "admin.settings.set",
+    val `id`: String,
+    val `settings`: AdminSettings
+)
+
+@Serializable
+data class AdminRequestsListRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "admin.requests.list",
+    val `id`: String = java.util.UUID.randomUUID().toString()
+)
+
+@Serializable
+data class AdminRequestsListResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "admin.requests.list",
+    val `id`: String,
+    val `requests`: List<AdminRequest>
+)
+
+@Serializable
+data class AdminBeginRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "admin.begin",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `requestId`: String
+)
+
+@Serializable
+data class AdminBeginResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "admin.begin",
+    val `id`: String,
+    val `publicKey`: String,
+    val `aad`: String,
+    val `attempt`: String,
+    val `expiresAt`: String,
+    val `computer`: String,
+    val `user`: String
+)
+
+@Serializable
+data class AdminSubmitRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "admin.submit",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `requestId`: String,
+    val `attempt`: String,
+    val `sealed`: String
+)
+
+@Serializable
+data class AdminSubmitResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "admin.submit",
+    val `id`: String,
+    val `request`: AdminRequest
+)
+
+@Serializable
+data class AdminDenyRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "admin.deny",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `requestId`: String,
+    val `note`: String? = null
+)
+
+@Serializable
+data class AdminDenyResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "admin.deny",
+    val `id`: String,
+    val `request`: AdminRequest
+)
+
+@Serializable
 data class BrowserCloseRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "browser.close",
     val `id`: String = java.util.UUID.randomUUID().toString(),
@@ -8048,6 +8186,7 @@ fun decodeProtocolEvent(raw: JsonObject, json: Json): ProtocolEvent = when(raw["
     "artifacts.changed" -> json.decodeFromJsonElement(ArtifactsChangedEvent.serializer(), raw)
     "terminal.closed" -> json.decodeFromJsonElement(TerminalClosedEvent.serializer(), raw)
     "terminal.resync" -> json.decodeFromJsonElement(TerminalResyncEvent.serializer(), raw)
+    "admin.changed" -> json.decodeFromJsonElement(AdminChangedEvent.serializer(), raw)
     "browser.changed" -> json.decodeFromJsonElement(BrowserChangedEvent.serializer(), raw)
     "browser.watch.ended" -> json.decodeFromJsonElement(BrowserWatchEndedEvent.serializer(), raw)
     "drafts.changed" -> json.decodeFromJsonElement(DraftsChangedEvent.serializer(), raw)

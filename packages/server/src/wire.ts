@@ -15,8 +15,8 @@ export function harnessEntry(harnessInput: "checkin" | "report" | "failure" | "b
 }
 
 /** A harness message has a display name but no conversation to open. */
-export function browserNoticeEntry() {
-	const entry = harnessEntry("message", "Browser");
+export function browserNoticeEntry(sender = "Browser") {
+	const entry = harnessEntry("message", sender);
 	return { ...entry, data: { ...entry.data, systemSender: true } };
 }
 

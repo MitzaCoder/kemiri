@@ -33,6 +33,7 @@ export type TestSetup = {
 };
 
 type TestSetupOptions = {
+	findSudo?: () => string;
 	reusePortOnRestart?: boolean;
 	createBrowsers?: (dataDir: string) => WorkerBrowserService;
 	appListenerSource?: StartServerOptions["appListenerSource"];
@@ -142,6 +143,7 @@ async function startTestSetup(root: string, options?: TestSetupOptions): Promise
 	let selectedPort = 0;
 	const start = (): Promise<HarnessServer> =>
 		startServer({
+			...(options?.findSudo ? {findSudo:options.findSudo} : {}),
 			...(options?.appListenerSource === undefined ? {} : { appListenerSource: options.appListenerSource }),
 			...(options?.appTailscale === undefined ? {} : { appTailscale: options.appTailscale }),
 			browsers: options?.createBrowsers?.(dataDir) ?? new WorkerBrowserService({ dataDir, findBrowser: () => null, log: () => {} }),

@@ -210,6 +210,7 @@ type RuntimeEntry = {
 	/** Stops the worker-list watch of an open runtime. */
 	stopWorkersWatch?: () => Promise<void>;
  stopMcp?: () => void;
+ stopAdmin?: () => void;
  stopSharedBrowser?: () => void;
 	stopBoardWatch?: () => Promise<void>;
 	stopTaskChanges?: () => Promise<void>;
@@ -377,6 +378,7 @@ export class ProjectManager {
 	readonly #userSettings: UserSettingsStore | undefined;
 	readonly store: ProjectStore;
  readonly mcp: McpService | undefined;
+	admin?: import("./admin.ts").AdminCommands;
 	readonly sharedBrowser: SharedBrowser | undefined;
  readonly skills: ProjectSkillStore;
  readonly #homeDir: string | undefined;
@@ -1546,6 +1548,7 @@ export class ProjectManager {
 			entry.stopStartupRecovery?.();
 			await entry.stopWorkFinished?.().catch(() => undefined);
 			entry.stopMcp?.();
+			entry.stopAdmin?.();
 			entry.stopSharedBrowser?.();
 			await entry.stopWorkersWatch?.().catch(() => undefined);
 			await entry.stopBoardWatch?.().catch(() => undefined);
@@ -2084,6 +2087,15 @@ export class ProjectManager {
     } },
    });
   }
+  if (this.admin) entry.stopAdmin = this.admin.bind(registry, () => entry.project.path, async conversationId => {
+   const place = coordinators.placeOf(conversationId);
+   const agent = { projectId: project.id, conversationId };
+   if (place) return { agent: { ...agent, threadId: place.threadId }, wait: place.kind !== "coordinator" };
+   const worker = await workers.workerOf(conversationId);
+   if (!worker || worker.record.status === "done") return undefined;
+   return { agent: { ...agent, threadId: worker.threadId, workerId: worker.record.id,
+    ...(worker.record.taskId ? {taskId:worker.record.taskId} : {}) }, wait:true };
+  });
   if (this.sharedBrowser) {
    const browser = this.sharedBrowser;
    entry.stopSharedBrowser = browser.bind({ projectId: project.id, registry, role,
@@ -2446,6 +2458,7 @@ export class ProjectManager {
 			const current = this.#runtimes.get(project.id);
 			if (current?.runtime !== runtime) return;
 			current.stopMcp?.();
+			current.stopAdmin?.();
 			current.stopSharedBrowser?.();
 			current.runtime = undefined;
 			current.state = end.kind === "failed" ? "failed" : "closed";

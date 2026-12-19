@@ -18,6 +18,7 @@ export async function runBinaryEntry(
 	args = process.argv.slice(2),
 	options: { execPath?: string } = {},
 ): Promise<void> {
+	if (args[0] === "--admin-helper") return (await import("./admin-helper.ts")).adminHelper(args[1]);
 	if (args[0] === STORAGE_MEASURE_CHILD) return (await import("./storage-measure.ts")).runStorageMeasurement();
 	if (args[0] === MANAGED_APP_CHILD) return (await import("./managed-app-child.ts")).runManagedAppChild(args);
 	if (args[0] === OFFICIAL_AGENT_MCP_COMMAND) return runServerEntry(undefined, args);

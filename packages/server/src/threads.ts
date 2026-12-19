@@ -1631,8 +1631,11 @@ export class ThreadService {
 
 	/** Address the conversation that drove the tab, never a replacement with the same worker name. */
 	async deliverBrowserHandBack(threadId: string, conversationId: number, taskId: string | undefined, content: string): Promise<void> {
-		const parent = await this.conversation(threadId);
-		const requestId = `browser-handback:${crypto.randomUUID()}`;
+		await this.deliverAgentNotice(threadId,conversationId,taskId,content,`browser-handback:${crypto.randomUUID()}`,"Browser");
+ }
+
+ async deliverAgentNotice(threadId:string,conversationId:number,taskId:string|undefined,content:string,requestId:string,sender:string):Promise<boolean>{
+  const parent = await this.conversation(threadId);
 		const { harness, workers } = this.#options;
 		const delivered = await harness.commit(async tx => {
 			if (threadId !== MAIN_THREAD_ID) {
@@ -1640,7 +1643,7 @@ export class ThreadService {
 				if (!record || record.conversationId !== parent.id || record.archived || !isLive(record.status)) return false;
 			}
 			if (parent.id === conversationId) {
-				const entry = browserNoticeEntry();
+				const entry = browserNoticeEntry(sender);
 				if (!await this.coordinators.queueWhileHeld?.(tx, parent.id, content, requestId, entry)) {
 					await parent.admit(tx, { type: "input", entry, content, whenBusy: "steer", requestId });
 				}
@@ -1650,12 +1653,13 @@ export class ThreadService {
 				if (!worker || worker.status === "done" || worker.status === "stopped" || (worker.taskId ?? undefined) !== taskId) return false;
 				await tx.createTask(workers.reporterTask, {
 					workerId: worker.id, conversationId, callId: requestId, message: content, followUp: false,
-					browserHandBack: { taskId: taskId ?? null },
+					browserHandBack: { taskId: taskId ?? null, sender },
 				}, { ownership: { kind: "conversation" }, conversationId: parent.id, background: true });
 			}
 			return true;
 		}, BACKGROUND_CONTEXT);
 		if (delivered) harness.resume();
+		return delivered;
 	}
 
 	/** A drain investigation wakes its chosen conversation without lifting an owner hold. */

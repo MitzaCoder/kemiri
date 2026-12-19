@@ -57,6 +57,13 @@ export class ToolCallDrain {
 		return this.#executing;
 	}
 
+	/** Device approvals can arrive after the initiating tool has returned. */
+	startAdminCommand(): () => void {
+		if (this.#ended) throw Error("Updating. Reopen the sheet after reconnecting.");
+		this.#executing++;
+		return () => { this.#executing--; };
+	}
+
 	get runningCommands(): { label: string; started: number }[] { return [...this.#running.values()]; }
 
 	/** Hold using the deploy hook until the owner explicitly releases it, including after a prompt timeout. */

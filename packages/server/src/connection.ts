@@ -407,7 +407,11 @@ export class ClientConnection {
 		if (this.canReceiveNotificationAlerts) this.#respond(event);
 	}
 
-	notifyApps(projectId: string): void {
+	#adminUpdates = false;
+ notifyAdmin(request: import("@kemiri/protocol").AdminRequest): void {
+  if (this.#ready && !this.#closed && this.#adminUpdates && this.#deviceAuth?.identity && this.#deviceAuth.store.mode === "required") this.#respond({ type:"admin.changed", request });
+ }
+ notifyApps(projectId: string): void {
 		if (this.#clientSupportsApps) this.#respond({ type: "apps.changed", projectId });
 	}
 
@@ -667,7 +671,20 @@ export class ClientConnection {
 			) {
 				this.#notifications.checkSessionDevice(request.deviceId, this.#deviceAuth?.identity?.sessionId);
 			}
-			if (request.type.startsWith("auth.")) {
+			if (request.type.startsWith("admin.")) {
+    const admin = this.#manager.admin, auth = this.#deviceAuth;
+    if (!admin || auth?.store.mode !== "required" || !auth.identity || !this.#features.includes("admin-commands")) throw new DeviceAuthError("auth_required");
+    const {id} = request, session = auth.identity.sessionId;
+    switch (request.type) {
+     case "admin.settings.get": return this.#respond({id,type:request.type,settings:admin.settings()});
+     case "admin.settings.set": return this.#respond({id,type:request.type,settings:admin.set(request.enabled)});
+     case "admin.requests.list": this.#adminUpdates=true;return this.#respond({id,type:request.type,requests:admin.list()});
+     case "admin.begin": return this.#respond({id,type:request.type,...await admin.begin(request.requestId,session)});
+     case "admin.deny": return this.#respond({id,type:request.type,request:admin.deny(request.requestId,request.note)});
+     case "admin.submit": return this.#respond({id,type:request.type,request:await admin.submit(request.requestId,session,request.attempt,request.sealed)});
+    }
+   }
+   if (request.type.startsWith("auth.")) {
 				const authority = this.#deviceAuth,
 					identity = authority?.identity;
 				if (!authority || !identity) throw new DeviceAuthError("auth_required");
@@ -2059,6 +2076,7 @@ export class ClientConnection {
 				}
 				case "conversation.abort": {
 					const { conversation, runtime } = await this.#manager.conversation(request.projectId, request.threadId);
+					this.#manager.admin?.withdraw(request.projectId,conversation.id);
 					runtime.workers.cancelWorkspaceCleanups(conversation.id);
 					await conversation.abort(BACKGROUND_CONTEXT, request.background === true ? { background: true } : undefined);
 					await runtime.threads.dropLandingTurn(request.threadId ?? "main");

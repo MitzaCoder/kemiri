@@ -104,7 +104,7 @@ test("new host-process spawn sites require an environment audit", async () => {
 		expect(text).toContain("childEnvironment");
 	}
 	// Update only after reviewing every new site's explicit env. This is an inventory tripwire, not a parser.
-	expect(found).toEqual({ "antigravity-install.ts": 1, "app-listeners.ts": 1, "artifact-thumbnails.ts": 1, "artifacts.ts": 1, "builtin-skills.ts": 1, "candidate-self-test.ts": 1, "command-meter.ts": 1, "host-commands.ts": 1, "jj.ts": 2, "managed-app-child.ts": 1, "managed-app-process.ts": 2, "marketplaces.ts": 1, "media-previews.ts": 1, "memory.ts": 1, "server.ts": 1, "shared-browser-agent.ts": 1, "shared-browser-process.ts": 1, "storage-summary.ts": 1, "tailscale.ts": 2, "task-changes.ts": 2, "terminals.ts": 2, "worker-browser.ts": 2 });
+	expect(found).toEqual({ "admin.ts": 1, "admin-helper.ts": 1, "antigravity-install.ts": 1, "app-listeners.ts": 1, "artifact-thumbnails.ts": 1, "artifacts.ts": 1, "builtin-skills.ts": 1, "candidate-self-test.ts": 1, "command-meter.ts": 1, "host-commands.ts": 1, "jj.ts": 2, "managed-app-child.ts": 1, "managed-app-process.ts": 2, "marketplaces.ts": 1, "media-previews.ts": 1, "memory.ts": 1, "server.ts": 1, "shared-browser-agent.ts": 1, "shared-browser-process.ts": 1, "storage-summary.ts": 1, "tailscale.ts": 2, "task-changes.ts": 2, "terminals.ts": 2, "worker-browser.ts": 2 });
 });
 
 test("one scrubber removes all current and future installation settings, retaining tooling", () => {
