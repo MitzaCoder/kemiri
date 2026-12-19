@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { harness } from '#lib/harness.svelte.js';
 	import OverviewIcon from '@lucide/svelte/icons/layout-dashboard';
 	import CoordinatorOverview from './CoordinatorOverview.svelte';
 	import ListIcon from '@lucide/svelte/icons/list';
@@ -83,9 +84,9 @@
 	<div class="shrink-0 border-b border-(--chat-border) px-3 py-2">{@render viewSwitch()}</div>
 	<CoordinatorOverview snapshot={overview} board={board?.board} {roster} error={overviewError} {taskHref} {questionHref} {coordinatorHref} {oncoordinator} />
 {:else if mode === 'board'}
-	<TaskBoard {board} {workers} {threads} {workerHref} {taskHref} {canNote} {onsendreason} {viewSwitch} />
+	<TaskBoard backend={harness.backend(backendId)} {board} {workers} {threads} {workerHref} {taskHref} {canNote} {onsendreason} {viewSwitch} />
 {:else if mode === 'graph'}
 	{#key scope}<TaskGraph {board} {scope} {backendId} {projectId} {selectedTaskId} workers={graphWorkers} {threads} {taskHref} {viewSwitch} />{/key}
 {:else}
-	<TasksPanel {board} {threads} {workers} {workerHref} {taskHref} toolbarStart={viewSwitch} />
+	<TasksPanel backend={harness.backend(backendId)} {board} {threads} {workers} {workerHref} {taskHref} toolbarStart={viewSwitch} />
 {/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AdminCards from '#lib/components/AdminCards.svelte';
 	import { requestAttentionLink, requestRows } from '#lib/request-parts.js';
 	import { useCoordinatorTaskView, tasksInCoordinatorView, questionsInCoordinatorView } from '#lib/coordinator-task-view.js';
 	import TaskCoordinatorPicker from './TaskCoordinatorPicker.svelte';
@@ -58,7 +59,7 @@
 	 * column. On a narrow screen one column shows at a time, with the column names as tabs and a swipe between them.
 	 */
 	let {
-		board,
+		backend, board,
 		workers = [],
 		threads = [],
 		workerHref,
@@ -68,6 +69,7 @@
 		onsendreason,
 		viewSwitch
 	}: {
+		backend?: import('#lib/harness.svelte.js').BackendConnection;
 		board: ProjectBoard | undefined;
 		workers?: readonly WorkerSummary[];
 		threads?: readonly ThreadSummary[];
@@ -678,6 +680,7 @@
 			</section>
 		{/if}
 
+		{#if backend && board}<AdminCards {backend} projectId={board.projectId} pending/>{/if}
 		{#if board?.laterEnabled && !onlyNeedsYou}
 			<div class="max-h-[45%] shrink-0 overflow-y-auto px-3 pb-1"><LaterGroup {board} tasks={shownTasks} {questions} {threads} {taskHref} {onopentask} /></div>
 		{/if}

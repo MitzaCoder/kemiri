@@ -2090,10 +2090,10 @@ export class ProjectManager {
   if (this.admin) entry.stopAdmin = this.admin.bind(registry, () => entry.project.path, async conversationId => {
    const place = coordinators.placeOf(conversationId);
    const agent = { projectId: project.id, conversationId };
-   if (place) return { agent: { ...agent, threadId: place.threadId }, wait: place.kind !== "coordinator" };
+   if (place) return { agent: { ...agent, threadId: place.threadId, role: place.kind === "coordinator" ? "coordinator" : "background" }, wait: place.kind !== "coordinator" };
    const worker = await workers.workerOf(conversationId);
    if (!worker || worker.record.status === "done") return undefined;
-   return { agent: { ...agent, threadId: worker.threadId, workerId: worker.record.id,
+   return { agent: { ...agent, role: "workers", threadId: worker.threadId, workerId: worker.record.id,
     ...(worker.record.taskId ? {taskId:worker.record.taskId} : {}) }, wait:true };
   });
   if (this.sharedBrowser) {

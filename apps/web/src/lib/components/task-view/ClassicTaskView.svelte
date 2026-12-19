@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AdminCards from '#lib/components/AdminCards.svelte';
 	import PartsChecklist from './PartsChecklist.svelte';
 	import CopyToAnswers from '#lib/components/answers/CopyToAnswers.svelte';
 	import { answerRequests, answersWorkAndTasksSupported } from '#lib/answers.js';
@@ -183,6 +184,7 @@
 		<div bind:this={taskBody} use:registerQuoteScope data-navigation-scroll="task-body" use:overlayScroll={'parent'}
 			class="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-task-body>
 			{#key model.viewTaskKey}
+				<AdminCards {backend} {projectId} taskId={task.id}/>
 				{#if compact}<div class="task-introduction">{@render introduction()}</div>{/if}
 				{#if editing}
 					{@render editor()}

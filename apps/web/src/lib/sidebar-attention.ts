@@ -1,5 +1,5 @@
 /** Cross-project triage from the projects subscription alone; no per-project board watches. */
-import type { PullRequestCatalogue, PullRequestRow, ProjectSummary } from "@kemiri/protocol";
+import type { AdminRequest, PullRequestCatalogue, PullRequestRow, ProjectSummary } from "@kemiri/protocol";
 import { projectHref, threadHref } from "./backends.js";
 import type { ProjectRow } from "./projects.js";
 
@@ -31,11 +31,19 @@ export function attentionCount(project: ProjectSummary): number {
 	return projectAttentionActions(project).reduce((count, action) => count + action.count, 0);
 }
 
-export function needsYouLinks(backends: readonly { id: string; name: string; projects: readonly ProjectSummary[]; pullRequests?: PullRequestCatalogue }[]): ProjectAttentionLink[] {
+export function needsYouLinks(backends: readonly { adminRequests?: readonly AdminRequest[]; id: string; name: string; projects: readonly ProjectSummary[]; pullRequests?: PullRequestCatalogue }[]): ProjectAttentionLink[] {
 	const links: ProjectAttentionLink[] = backends.flatMap((backend) => backend.projects.flatMap((project) => projectAttentionActions(project).map((action) => ({
 		...action, key: `${backend.id}/${project.id}/${action.kind}`, projectName: project.name, backendName: backend.name, projectId: project.id, backendId: backend.id,
 		href: action.threadId ? threadHref(backend.id, project.id, action.threadId) : `${projectHref(backend.id, project.id)}${action.taskId ? `?task=${encodeURIComponent(action.taskId)}` : ""}`,
 	})))).sort((left, right) => priority[left.kind] - priority[right.kind]);
+	for (const backend of backends) for (const request of backend.adminRequests ?? []) {
+		if (request.status !== 'waiting') continue;
+		const project = backend.projects.find(p=>p.id===request.projectId);
+		if (!project) continue;
+		links.unshift({ kind: 'question', count:1, key:`${backend.id}/admin/${request.requestId}`, label:'Run as administrator?',
+			backendId:backend.id, backendName:backend.name, projectId:project.id, projectName:project.name,
+			href: projectHref(backend.id,project.id) + (request.taskId ? `?task=${encodeURIComponent(request.taskId)}` : '') });
+	}
 	const seen = new Set<string>();
 	for (const backend of backends) for (const row of backend.pullRequests?.rows ?? []) {
 		if ((!row.waiting && !(row.own && row.review === "CHANGES_REQUESTED")) || row.later) continue;

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AdminCards from '#lib/components/AdminCards.svelte';
 	import { hasMultipleTaskCoordinators, taskCoordinatorInAllView, useCoordinatorTaskView, tasksInCoordinatorView, questionsInCoordinatorView } from '#lib/coordinator-task-view.js';
 	import { coordinatorRoster, externalParts, taskCoordinator } from '#lib/coordinators.js';
 	import CoordinatorMark from './CoordinatorMark.svelte';
@@ -82,7 +83,7 @@
 	 * bottom.
 	 */
 	let {
-		board,
+		backend, board,
 		threads = [],
 		workers = [],
 		workerHref,
@@ -90,6 +91,7 @@
 		onopentask,
 		toolbarStart
 	}: {
+		backend?: import('#lib/harness.svelte.js').BackendConnection;
 		board: ProjectBoard | undefined;
 		threads?: readonly ThreadSummary[];
 		/** The project's workers, and where one opens: the ones no task lists show under the tasks. */
@@ -502,6 +504,7 @@
 					</Button>
 				</div>
 
+				{#if backend && board}<AdminCards {backend} projectId={board.projectId} pending/>{/if}
 				<TaskSearchBox query={search.query} onchange={search.setQuery} />
 				{#if searching}
 					<label class="px-1 text-xs text-(--chat-fg-muted)"><input type="checkbox" checked={sectionOpen.closed === true} onchange={event => sectionOpen.closed = event.currentTarget.checked} /> Show closed</label>

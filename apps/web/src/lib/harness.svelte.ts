@@ -1,3 +1,5 @@
+import { adminRequest } from './admin-commands.js';
+import type { AdminRequest } from '@kemiri/protocol';
 /**
  * The app's per-backend harness connections and the reactive state screens read. Svelte runes live here; the client
  * package itself stays framework-free.
@@ -135,6 +137,20 @@ export class BackendConnection {
 	name = $state("");
 	readonly url: string;
 	readonly client: HarnessClient;
+	adminRequests = $state.raw<AdminRequest[]>([]);
+	adminError = $state('');
+	async refreshAdminRequests() {
+		const session = this.authSessionId;
+		if (!session || !this.connection.features?.includes('admin-commands')) return;
+		try {
+			const { requests } = await adminRequest(this.client, {type: 'admin.requests.list'});
+			if (session !== this.authSessionId) return;
+			this.adminRequests = requests;
+			this.adminError = '';
+		} catch {
+			if (session === this.authSessionId) this.adminError = 'Could not load administrator commands.';
+		}
+	}
 
 	connection = $state<ClientState>({ status: "idle", attempt: 0 });
 	/** Advertised by `hello`; undefined until the first handshake, when the app assumes everything works. */
@@ -253,6 +269,8 @@ export class BackendConnection {
 				clearTimeout(this.#renewTimer);
 				clearTimeout(this.#migrationTimer);
 				this.authSessionId = undefined;
+				this.adminRequests = [];
+				this.adminError = '';
 				this.usagePauseLoaded = false;
 				this.#usagePauseRevision += 1;
 			}
@@ -266,10 +284,14 @@ export class BackendConnection {
 				if (this.authSessionId) { this.authNotice = undefined; this.#scheduleRenewal(); }
 				else if (this.authMode === "optional") void this.pollMigration();
 				this.features = state.features ?? [...HARNESS_FEATURES];
+				if (!wasReady) void this.refreshAdminRequests();
 				if (!wasReady && this.#started) void this.refreshAll();
 				if (!wasReady && this.supports("usage-pause")) void this.#readUsagePauses().catch(() => { /* No controls until state is read. */ });
 				if (state.error === undefined) this.lastError = undefined;
 			}
+		});
+		this.client.onAdminChanged(request => {
+			if (this.authSessionId) this.adminRequests = [request, ...this.adminRequests.filter(r => r.requestId !== request.requestId)];
 		});
 		this.client.onPullRequestsChanged(event => { this.pullRequests = event.catalogue; });
 		this.client.onDeviceAuth(event => {

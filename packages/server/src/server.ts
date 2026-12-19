@@ -990,7 +990,16 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	});
 	if (features.includes("admin-commands")) {
   manager.admin = new AdminCommands({ dataDir, ...(options.findSudo ? {findSudo:options.findSudo} : {}), drain: manager.drain, required: () => auth.mode === "required",
-   changed: request => { for(const connection of connections) connection.notifyAdmin(request); },
+   changed: request => {
+    for (const connection of connections) connection.notifyAdmin(request);
+    const tag = `admin:${request.requestId}`;
+    if (request.status === "waiting") {
+     notifications.notify({kind: "board_question", tag, key: `${tag}:${request.tries}`,
+      projectId: request.projectId, ...(request.taskId ? {taskId: request.taskId} : {}),
+      title: "Run as administrator?", body: "Open Kemiri to review one command. Nothing runs without approval.",
+      expiresAt: request.expiresAt});
+    } else void notifications.resolveAlerts(alert => alert.tag === tag);
+   },
    wake: async (r,message) => {
     const {runtime}=await manager.open(r.projectId);
     if(runtime.project.archived)return;

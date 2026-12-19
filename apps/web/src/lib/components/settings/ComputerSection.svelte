@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AdminSettingsGroup from './AdminSettingsGroup.svelte';
 	import StorageView from './StorageView.svelte';
 	import LocalModels from "./LocalModels.svelte";
 	import UsageDrainRow from "./UsageDrainRow.svelte";
@@ -76,6 +77,7 @@
 {:else if section === 'devices'}
 	<DevicesSection {backend} />
 {:else if section === 'advanced'}
+	{#key backend.id}<AdminSettingsGroup {backend} />{/key}
 	{#if backend.features?.includes('apps')}<AppSettingsGroup {backend} />{/if}
 	{#if backend.features?.includes('shared-browser')}<BrowserSettingsGroup {backend} />{/if}
 	{#if backend.features?.includes('coordinator-compaction-settings')}

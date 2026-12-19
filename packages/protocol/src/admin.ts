@@ -1,4 +1,5 @@
 import { Type, type Static } from "typebox";
+import { McpRoleSchema } from "./mcp.ts";
 import { RequestIdSchema } from "./common.ts";
 export const AdminPinSchema = Type.Object({
 	path: Type.String(),
@@ -11,6 +12,7 @@ export const AdminRequestSchema = Type.Object({
 	requestId: Type.String(),
 	projectId: Type.String(),
 	conversationId: Type.Integer(),
+	role: Type.Optional(McpRoleSchema),
 	threadId: Type.String(),
 	taskId: Type.Optional(Type.String()),
 	workerId: Type.Optional(Type.String()),
@@ -43,7 +45,9 @@ export const AdminRequestSchema = Type.Object({
 	finishedAt: Type.Optional(Type.String()),
 });
 export type AdminRequest = Static<typeof AdminRequestSchema>;
+const ProjectRoles = Type.Object({ projectId: Type.String(), roles: Type.Array(McpRoleSchema) });
 export const AdminSettingsSchema = Type.Object({
+	projects: Type.Array(ProjectRoles),
 	enabled: Type.Boolean(),
 	unavailable: Type.Optional(Type.String()),
 	sudo: Type.Optional(Type.String()),
@@ -62,7 +66,7 @@ export const AdminSettingsGetResponseSchema = Type.Object(
 	{ additionalProperties: false },
 );
 export const AdminSettingsSetRequestSchema = Type.Object(
-	{ type: Type.Literal("admin.settings.set"), id: RequestIdSchema, enabled: Type.Boolean() },
+	{ type: Type.Literal("admin.settings.set"), id: RequestIdSchema, enabled: Type.Optional(Type.Boolean()), project: Type.Optional(ProjectRoles) },
 	{ additionalProperties: false },
 );
 export const AdminSettingsSetResponseSchema = Type.Object(

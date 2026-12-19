@@ -147,13 +147,19 @@ test('the part page names who closed it and never renders the review close contr
 			const partPage = requestPartPage(shown, root, negotiated);
 			return render(RequestPartView, { props: { model: {
 				task: shown, partPage, canClose: taskCanClose(partPage), needsYou: taskNeedsYou(shown, [], false, true),
-				backend: { id: 'demo', ready: true, supports: () => false }, projectId: 'demo', derivedNotDone: [],
+				backend: { id: 'demo', name:'host', ready: true, supports: () => false, projects: [], adminRequests: [{
+					requestId:'request', projectId:'demo', threadId:'main', taskId:closedPart.id, status:'waiting',
+					argv:['/bin/echo','two words'], cwd:'/tmp', pins:[], reason:'Check the task', timeoutSeconds:10, expiresAt:at,
+				}] }, projectId: 'demo', derivedNotDone: [],
 				decided: [], taskWorkers: [], artifacts: [], tasks: [root, shown], blockers: [], taskHref: href,
 				supportsLinks: false, ago: () => 'Just now', registerQuoteScope: () => undefined,
 			} } }).body;
 		}
 		const checked = renderSheet(closedPart, true);
 		expect(checked).toContain('Part 2 of 7');
+		expect(checked).toContain('Review and run…');
+		expect(checked).toContain('Check the task');
+		expect(renderSheet({ ...closedPart, id:'T99' }, true)).not.toContain('Check the task');
 		expect(checked).toContain('Checked by the coordinator · ');
 		expect(checked).toContain('Reopen with a note…');
 		expect(checked).toContain('Comment');

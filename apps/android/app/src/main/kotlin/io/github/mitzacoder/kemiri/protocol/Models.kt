@@ -3298,6 +3298,7 @@ data class AdminRequest(
     val `requestId`: String,
     val `projectId`: String,
     val `conversationId`: Long,
+    val `role`: String? = null,
     val `threadId`: String,
     val `taskId`: String? = null,
     val `workerId`: String? = null,
@@ -3320,10 +3321,17 @@ data class AdminRequest(
 
 @Serializable
 data class AdminSettings(
+    val `projects`: List<AdminSettingsProjectsItem>,
     val `enabled`: Boolean,
     val `unavailable`: String? = null,
     val `sudo`: String? = null,
     val `retryAt`: String? = null
+)
+
+@Serializable
+data class AdminSettingsProjectsItem(
+    val `projectId`: String,
+    val `roles`: List<String>
 )
 
 @Serializable
@@ -3349,7 +3357,8 @@ data class AdminSettingsGetResponse(
 data class AdminSettingsSetRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "admin.settings.set",
     val `id`: String = java.util.UUID.randomUUID().toString(),
-    val `enabled`: Boolean
+    val `enabled`: Boolean? = null,
+    val `project`: AdminSettingsProjectsItem? = null
 )
 
 @Serializable

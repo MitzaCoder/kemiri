@@ -518,7 +518,8 @@
 		? (workers?.allWorkers ?? []).filter(worker => coordinatorOfThread(worker.threadId, threadList) === coordinatorId)
 		: supportsAssignment ? (workers?.allWorkers ?? []).filter(worker => !hiddenCoordinators.has(coordinatorOfThread(worker.threadId, threadList))) : workers?.workers ?? []);
 	const taskChoices = $derived((!isThread || coordinatorChat) && supportsTaskReports && board !== undefined ? taskOptions(supportsAssignment ? scopedTasks(board.tasks, coordinatorId) : board.tasks) : undefined);
-	const questionsWaiting = $derived(supportsAssignment && roster.length ? (viewingCoordinator ? coordinatorBadges(viewingCoordinator).needsYou : 0) : board?.openQuestionCount ?? 0);
+	const adminWaiting = $derived(backend.adminRequests.filter(r=>r.projectId===projectId && r.status==='waiting').length);
+	const questionsWaiting = $derived(adminWaiting + (supportsAssignment && roster.length ? (viewingCoordinator ? coordinatorBadges(viewingCoordinator).needsYou : 0) : board?.openQuestionCount ?? 0));
 	$effect(() => {
 		const id = threadId;
 		const project = projectId;
@@ -1579,7 +1580,7 @@
 		</div>
 		<div inert={inlinePhoneTab} class="chat-transcript flex min-h-0 flex-1 flex-col overflow-hidden" class:hidden={inCode && (dockTab !== 'chat' || readerSelected)}>
 				{#key session}
-				<TranscriptColumn
+				<TranscriptColumn admin={{backend, projectId, threadId:threadId ?? 'main'}}
 					chapterSource={{ active: shown, first: session?.entries[0]?.id,
 						page: backend.supports('chat-chapters') ? (before) => backend.client.page(projectId, { chaptersOnly: true, ...(threadId ? {threadId} : {}), ...(before ? {before} : {}) }) : undefined }}
 					onReadingHistory={reading => { if (session) session.watch.retainHistory = reading; }}
@@ -1802,7 +1803,7 @@
 								onsendreason={backend.supports('conversation') ? sendTaskReason : undefined}
 							/>
 						{:else if supportsTasks}
-							<TasksPanel {board} threads={threadList} workers={panelWorkers} workerHref={(worker) => workerLink(worker)} taskHref={taskLink} />
+							<TasksPanel {backend} {board} threads={threadList} workers={panelWorkers} workerHref={(worker) => workerLink(worker)} taskHref={taskLink} />
 						{:else}
 							<BoardPanel {board} workers={workerList} threads={threadList} hrefOf={(worker) => workerLink(worker)} />
 						{/if}

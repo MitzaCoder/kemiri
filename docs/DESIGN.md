@@ -873,8 +873,11 @@ new submissions. Switching off withdraws pending requests. Revocation invalidate
 
 **WebSocket contract.** Requests have the usual `id` and `type`; responses echo them. ISO dates are UTC.
 
-- `admin.settings.get` and `admin.settings.set {enabled}` return `settings` with enabled, sudo path or
-  unavailable reason, and optional `retryAt`. Clients must also check the advertised feature.
+- `admin.settings.get` and `admin.settings.set {enabled?, project?:{projectId,roles}}` return `settings`
+  with `enabled`, `projects` (role overrides), sudo path or unavailable reason, and optional `retryAt`.
+  Clients must also check the advertised feature. All roles may ask by default. The runtime supplies the
+  role (coordinator, workers or background jobs), never the agent. The backend checks it before
+  admitting a request and at launch. Removing a role withdraws its waiting requests.
 - `admin.requests.list` returns `requests` newest first and subscribes the socket to `admin.changed {request}`.
   Repeat on reconnect. Merge by `requestId`. The TS client exposes `onAdminChanged` and `request`; Android
   uses the generated Admin DTOs. `admin.deny {requestId,note?}` returns the finished `request`.
@@ -893,6 +896,21 @@ new submissions. Switching off withdraws pending requests. Revocation invalidate
   computer pause sign-in for a minute. A rejection may also mean additional PAM requirements. No automatic
   password retries. `ran` includes the exit code and merged stdout/stderr tail. GNU timeout code 124 is
   reported as `timed_out` (indistinguishable from an application returning 124).
+
+**Web.** Each signed-in backend lists and subscribes on every ready connection and drops the in-memory
+list on disconnect. The card appears in the transcript, task detail, task list and board. Waiting items
+also contribute links to Needs you. Generic `board_question` notices tagged `admin:<requestId>` route to
+chat or the task without question choices or approval actions. Leaving waiting resolves them. Under
+Settings → This computer → Advanced, Administrator commands holds the computer switch, per-project roles
+and history. Unsupported computers explain the restriction instead of offering a password prompt.
+
+Review and run opens a native modal dialog, a bottom sheet on narrow screens. It repeats literal argv
+(ASCII with JSON quoting and escapes for ambiguous arguments), folder, input policy and timeout. The
+client rehashes the displayed command and pins and checks AAD before showing the field and submitting.
+The password input is outside a form, with autocomplete off, no value binding and no persistence.
+It clears before sealing with Web Crypto, and on cancellation, expiry, page hide or unmount. Mutable
+UTF-8 bytes are wiped in `finally`; browsers cannot guarantee erasure of immutable strings or control
+password managers. A rejection requires a new manual review. A timeout refreshes history, never retries.
 
 **One-shot processes.** The server creates a sealed executable memfd containing only an askpass launcher.
 A separate undumpable Bun child generates the private key and opens the envelope. `sudo -A -k` gets an

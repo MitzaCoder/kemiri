@@ -677,7 +677,7 @@ export class ClientConnection {
     const {id} = request, session = auth.identity.sessionId;
     switch (request.type) {
      case "admin.settings.get": return this.#respond({id,type:request.type,settings:admin.settings()});
-     case "admin.settings.set": return this.#respond({id,type:request.type,settings:admin.set(request.enabled)});
+     case "admin.settings.set": return this.#respond({id,type:request.type,settings:admin.set(request.enabled, request.project)});
      case "admin.requests.list": this.#adminUpdates=true;return this.#respond({id,type:request.type,requests:admin.list()});
      case "admin.begin": return this.#respond({id,type:request.type,...await admin.begin(request.requestId,session)});
      case "admin.deny": return this.#respond({id,type:request.type,request:admin.deny(request.requestId,request.note)});

@@ -1,6 +1,6 @@
 import { dlopen, ptr } from "bun:ffi";
 import { defineExtension, defineTool, type Registry, type ToolRegistration } from "@earendil-works/pi-durable";
-import type { AdminRequest } from "@kemiri/protocol";
+import type { AdminRequest, SkillRole } from "@kemiri/protocol";
 import { Type } from "typebox";
 import {
 	closeSync,
@@ -18,9 +18,10 @@ import { adminPath, inspectCommand, linuxSudo, type AdminInput } from "./admin-c
 import { childEnvironment } from "./child-environment.ts";
 import type { ToolCallDrain } from "./drain.ts";
 
-type Agent = Pick<AdminRequest, "projectId" | "conversationId" | "threadId" | "workerId" | "taskId">;
+type Agent = Pick<AdminRequest, "projectId" | "conversationId" | "role" | "threadId" | "workerId" | "taskId">;
 type Result = Pick<AdminRequest, "status" | "output" | "exitCode" | "note">;
-type State = { enabled: boolean; failures: number; retryAt: number; requests: AdminRequest[] };
+type ProjectRoles = { projectId: string; roles: SkillRole[] };
+type State = { projects?: ProjectRoles[]; enabled: boolean; failures: number; retryAt: number; requests: AdminRequest[] };
 type Options = {
 	required?: () => boolean;
 	dataDir: string;
@@ -135,7 +136,7 @@ export class AdminCommands {
 		for (const r of this.#state.requests)
 			if (!r.finishedAt) {
 				if (r.status !== "waiting") this.#finish(r, { status: "interrupted" });
-				else if (!this.enabled) this.#finish(r, { status: "unavailable" });
+				else if (!this.enabled || !this.#allowed(r)) this.#finish(r, { status: "unavailable" });
 			}
 		this.expire();
 	}
@@ -152,6 +153,7 @@ export class AdminCommands {
 	settings() {
 		return {
 			enabled: this.#state.enabled,
+			projects: this.#state.projects ?? [],
 			...(this.#sudo
 				? { sudo: this.#sudo }
 				: { unavailable: "Requires Linux, a setuid sudo, a shell, timeout and a service allowed to elevate." }),
@@ -165,9 +167,19 @@ export class AdminCommands {
 		}
 		for (const install of this.#bindings) install();
 	}
-	set(enabled: boolean) {
-		this.#state.enabled = enabled;
+	#allowed(agent: Agent) {
+		const policy = this.#state.projects?.find(p => p.projectId === agent.projectId);
+		return !policy || (!!agent.role && policy.roles.includes(agent.role));
+	}
+	set(enabled?: boolean, project?: ProjectRoles) {
+		if (project) {
+			this.#state.projects = [...(this.#state.projects ?? []).filter(p => p.projectId !== project.projectId), project];
+		}
+		if (enabled !== undefined) this.#state.enabled = enabled;
 		this.#save();
+		for (const r of this.#state.requests) {
+			if (!this.#allowed(r) && r.status === "waiting") this.#finish(r, { status: "unavailable" });
+		}
 		this.refresh();
 		return this.settings();
 	}
@@ -288,8 +300,8 @@ export class AdminCommands {
 			for await (const frame of sheet.lines) {
 				if (frame.status === "ready") {
 					// Persist the launch decision before the helper can release the root barrier.
-					if (!this.enabled || Date.parse(r.expiresAt) <= this.#now())
-						return this.#finish(r, { status: this.enabled ? "expired" : "unavailable" });
+					if (!this.enabled || !this.#allowed(r) || Date.parse(r.expiresAt) <= this.#now())
+						return this.#finish(r, { status: this.enabled && this.#allowed(r) ? "expired" : "unavailable" });
 					this.#authenticating.delete(r);
 					r.status = "running";
 					r.used = frame.used;
@@ -304,7 +316,7 @@ export class AdminCommands {
 						this.#state.retryAt = this.#now() + 60000;
 						this.#state.failures = 0;
 					}
-					if (r.tries < 3 && this.enabled) {
+					if (r.tries < 3 && this.enabled && this.#allowed(r)) {
 						r.status = "waiting";
 						this.#save(r);
 						return r;
@@ -326,7 +338,7 @@ export class AdminCommands {
 		return this.#finish(r, { status: "interrupted" });
 	}
 	async ask(agent: Agent, input: AdminInput, folder: string, wait: boolean, signal?: AbortSignal) {
-		if (!this.enabled || signal?.aborted) return "Administrator commands unavailable.";
+		if (!this.enabled || !this.#allowed(agent) || signal?.aborted) return "Administrator commands unavailable.";
 		if (
 			this.list().some(
 				(r) => r.projectId === agent.projectId && r.conversationId === agent.conversationId && !r.finishedAt,

@@ -1,4 +1,7 @@
 <script lang="ts">
+	import AdminCard from '../AdminCard.svelte';
+	import type { BackendConnection } from '#lib/harness.svelte.js';
+	import type { AdminRequest } from '@kemiri/protocol';
 	import ChapterNavigation from './ChapterNavigation.svelte';
 	import type { ChapterSource } from '#lib/chat/chapters.js';
 	import { cleanTranscript, disclosureTarget, stepCount, type CleanRow } from '#lib/chat/clean-transcript.js';
@@ -63,6 +66,7 @@
 		onquote,
 		resendLabels,
 		onwaiting,
+		admin,
 		waitingTarget = 'coordinator',
 		answerHref, messageLinks, viewingThread = 'main', messageAnchor
 	}: {
@@ -102,6 +106,7 @@
 		undoErrorFor?: (commit: string) => string | undefined;
 		/** What to show when there is nothing to read yet. */
 		empty?: Snippet;
+		admin?: {backend:BackendConnection; projectId:string; threadId?:string; workerId?:string};
 		/** Text selected in the transcript can be quoted into the message; undefined where there is nothing to write. */
 		onquote?: (quote: string) => void;
 		/** Status under a message whose reply failed. */
@@ -116,6 +121,28 @@
 	} = $props();
 
 	const rows: readonly CleanRow[] = $derived(clean ? cleanTranscript(items, viewingThread, running, waitingForUser) : items);
+	// Keep open approvals at the live edge. Completed cards stay above the next user message.
+	const approvals = $derived.by(() => {
+		const groups = new Map<string, AdminRequest[]>();
+		if (!admin) return groups;
+		const {backend, projectId, workerId, threadId} = admin;
+		const commands = backend.adminRequests.filter(r => r.projectId === projectId &&
+			(workerId ? workerId === r.workerId : threadId === 'main' || threadId === r.threadId));
+		if (!commands.length) return groups;
+		const turns = rows.filter(row => row.kind === 'user' && !row.waiting && row.timestamp);
+		for (const request of commands.reverse()) {
+			let key = '';
+			if (request.finishedAt) {
+				const finished = Date.parse(request.finishedAt);
+				const next = turns.find(row => row.kind === 'user' && row.timestamp! > finished);
+				if (next && next === turns[0]) continue;
+				key = next?.key ?? '';
+			}
+			if (!groups.has(key)) groups.set(key, []);
+			groups.get(key)!.push(request);
+		}
+		return groups;
+	});
 	const lastTurn = $derived(items.filter(item => item.kind === 'turn').at(-1));
 	const liveTurn = $derived(items.some(item => item.kind === 'turn' && agentTurnWorking(item, running)));
 	const failed = $derived(runFailed || (lastTurn?.parts.some(part => part.type === 'error' || part.type === 'stopped') ?? false));
@@ -324,6 +351,14 @@
 	const LINE_KINDS: ReadonlySet<string> = new Set(['report', 'checkin', 'thread', 'board', 'reports', 'coordinatorNote']);
 </script>
 
+{#snippet adminCards(key:string)}
+	{#if admin}
+		{#each approvals.get(key) ?? [] as request (request.requestId)}
+			<div class="mb-3"><AdminCard backend={admin.backend} {request}/></div>
+		{/each}
+	{/if}
+{/snippet}
+
 <div class="relative min-h-0 flex-1" class:fade-top={fadeTop}>
 	<div
 		bind:this={scroller}
@@ -348,6 +383,7 @@
 					{/if}
 
 					{#each rows as item, index (item.key)}
+						{@render adminCards(item.key)}
 						<div data-transcript-key={item.key} data-chapter={item.kind === 'user' && !item.waiting ? item.entryId ?? item.key.slice(6) : undefined} class={LINE_KINDS.has(item.kind) && LINE_KINDS.has(rows[index - 1]?.kind ?? '') ? '-mt-[1.1rem]' : undefined}>
 							{#if item.kind === 'fold'}
 								<ActivityFold fold={item} {workers} {messageLinks} {messageAnchor} renderItems={originals} />
@@ -476,6 +512,8 @@
 					{/if}
 				</div>
 			{/if}
+			{#if admin?.backend.adminError}<button onclick={()=>admin?.backend.refreshAdminRequests()}>{admin.backend.adminError} Retry</button>{/if}
+			{@render adminCards('')}
 		</div>
 	</div>
 

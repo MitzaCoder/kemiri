@@ -28,6 +28,7 @@
 	const headline = $derived(alerts.hideText ? 'New question'
 		: popup.kind === 'catch-up' ? `While you were away: ${missedCount} ${missedCount === 1 ? 'thing' : 'things'}${projectCount ? ` in ${projectCount} ${projectCount === 1 ? 'project' : 'projects'}` : ''}`
 		: popup.kind === 'burst' ? `${projectName}: ${popup.members.length} new things`
+		: alert.tag.startsWith('admin:') ? alert.title
 		: alert.kind === 'board_question' ? alert.warning ? 'Warning' : 'Needs your answer'
 		: alert.kind === 'task_review' ? 'Ready for you to check'
 		: alert.kind === 'memory_shortage' || alert.kind === 'disk_low' ? alert.title

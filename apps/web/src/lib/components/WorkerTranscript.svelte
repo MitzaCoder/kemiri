@@ -427,7 +427,7 @@
 			{/if}
 	
 			{#key session}
-			<TranscriptColumn
+			<TranscriptColumn admin={{backend, projectId, workerId}}
 				clean={chatView.current === 'clean'}
 				{items}
 				cwd={worker?.isolation === 'shared' ? project?.path : (worker?.workspacePath ?? project?.path)}
