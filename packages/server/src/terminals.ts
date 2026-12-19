@@ -92,6 +92,7 @@ export type OpenTerminal = {
 	session?: string;
 	prefix?: string;
 	cwd?: string;
+	manual?: () => { cwd: string; command: string[] };
 	cols: number;
 	rows: number;
 };
@@ -339,14 +340,18 @@ export class TerminalHost {
 		if (this.#attachments.size >= this.limits.perServer) {
 			throw new ServerError("terminal_limit", `This backend already has ${this.limits.perServer} terminals attached; close one first`);
 		}
-		const cwd = await this.#directory(request.cwd);
+		let cwd = await this.#directory(request.cwd);
 		const cols = clampSize(request.cols, TERMINAL_MAX_COLS);
 		const rows = clampSize(request.rows, TERMINAL_MAX_ROWS);
 
 		let session: string;
 		let command: string[];
 		let created = false;
-		if (this.#multiplexer === "none") {
+		if (request.manual) {
+			({ cwd, command } = request.manual());
+			session = request.session!;
+			created = true;
+		} else if (this.#multiplexer === "none") {
 			session = request.session ?? `${terminalPrefix(request.prefix ?? "term")}-${this.#attachments.size + 1}`;
 			command = [...(this.#command ?? [this.#env().SHELL ?? "/bin/sh"])];
 			created = true;
@@ -380,8 +385,8 @@ export class TerminalHost {
 			windowBytes: this.#windowBytes,
 			pendingLimitBytes: this.#pendingLimit,
 			flushMs: this.#flushMs,
-			repaint: this.#multiplexer === "zellij",
-			holdInputUntilRaw: this.#multiplexer === "zellij",
+			repaint: !request.manual && this.#multiplexer === "zellij",
+			holdInputUntilRaw: !request.manual && this.#multiplexer === "zellij",
 			onEnd: (ended) => this.#attachments.delete(ended),
 			log: this.#log,
 		});
@@ -389,7 +394,7 @@ export class TerminalHost {
 		// Do not probe a booting server with list-sessions. Zellij 0.45.1 handles that probe's disconnect before
 		// session_data exists and panics (RemoveClient in zellij-server/src/lib.rs). Its first screen is the readiness
 		// event: the session exists by then, without creating and dropping another client during initialization.
-		if (this.#multiplexer === "zellij" && created) {
+		if (!request.manual && this.#multiplexer === "zellij" && created) {
 			try {
 				await attachment.waitForRender();
 			} catch (error) {

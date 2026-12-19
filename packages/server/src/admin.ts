@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
-import { adminPath, inspectCommand, linuxSudo, type AdminInput } from "./admin-command.ts";
+import { adminPath, inspectCommand, macAskpass, systemSudo, type AdminInput } from "./admin-command.ts";
 import { childEnvironment } from "./child-environment.ts";
 import type { ToolCallDrain } from "./drain.ts";
 
@@ -33,7 +33,7 @@ type Options = {
 };
 function result(r: AdminRequest) {
 	const { status, exitCode, output, note, requestId } = r;
-	return JSON.stringify({ requestId, status, exitCode, output, note });
+	return JSON.stringify({ requestId, status, exitCode, output: r.privateOutput ? undefined : output, note });
 }
 // sudo execs SUDO_ASKPASS by pathname, not by descriptor. Keep the public launcher
 // in a sealed Linux memfd: no writable script in /tmp, no password in the file.
@@ -69,7 +69,7 @@ function startHelper() {
 		...(Bun.main.startsWith("/$bunfs/") ? [] : ["--no-env-file", join(import.meta.dir, "admin-helper.ts")]),
 		"--admin-helper",
 	];
-	const launcher = createLauncher(entry);
+	const launcher = process.platform === "darwin" ? { ask: macAskpass, fd: -1 } : createLauncher(entry);
 	try {
 		const child = Bun.spawn(entry, {
 			env: childEnvironment({ PATH: adminPath, BUN_DISABLE_CRASH_REPORTING: "1" }),
@@ -94,11 +94,11 @@ function startHelper() {
 			lines: lines(),
 			close: () => {
 				child.kill("SIGKILL");
-				closeSync(launcher.fd);
+				if (launcher.fd >= 0) closeSync(launcher.fd);
 			},
 		};
 	} catch (error) {
-		closeSync(launcher.fd);
+		if (launcher.fd >= 0) closeSync(launcher.fd);
 		throw error;
 	}
 }
@@ -112,6 +112,7 @@ export class AdminCommands {
 	readonly #file: string;
 	readonly #state: State;
 	readonly #sheets = new Map<AdminRequest, Sheet>();
+	readonly #running = new Map<AdminRequest, Sheet>();
 	readonly #authenticating = new Map<AdminRequest, Sheet>();
 	readonly #waiters = new Map<AdminRequest, () => void>();
 	readonly #bindings = new Set<() => void>();
@@ -121,7 +122,7 @@ export class AdminCommands {
 	constructor(private options: Options) {
 		this.#now = options.now ?? Date.now;
 		try {
-			this.#sudo = (options.findSudo ?? linuxSudo)();
+			this.#sudo = (options.findSudo ?? systemSudo)();
 		} catch {
 			/* Settings report unavailable. */
 		}
@@ -143,6 +144,7 @@ export class AdminCommands {
 	close() {
 		clearInterval(this.#timer);
 		// Shutdown is not a refusal. Leave the request on disk to wake the caller after restart.
+		for (const sheet of this.#running.values()) sheet.child.kill("SIGKILL");
 		for (const done of this.#waiters.values()) done();
 		for (const r of this.#sheets.keys()) this.#cancel(r);
 		for (const sheet of this.#authenticating.values()) sheet.child.kill("SIGKILL");
@@ -156,7 +158,7 @@ export class AdminCommands {
 			projects: this.#state.projects ?? [],
 			...(this.#sudo
 				? { sudo: this.#sudo }
-				: { unavailable: "Requires Linux, a setuid sudo, a shell, timeout and a service allowed to elevate." }),
+				: { unavailable: "Requires setuid sudo, Perl and a service allowed to elevate. macOS also requires the installed Kemiri askpass helper." }),
 			...(this.#state.retryAt > this.#now() ? { retryAt: new Date(this.#state.retryAt).toISOString() } : {}),
 		};
 	}
@@ -190,7 +192,9 @@ export class AdminCommands {
 	#save(r?: AdminRequest) {
 		mkdirSync(join(this.options.dataDir, "admin"), { mode: 0o700, recursive: true });
 		const tmp = this.#file + "." + crypto.randomUUID();
-		writeFileSync(tmp, JSON.stringify(this.#state), { flag: "wx", mode: 0o600 });
+		writeFileSync(tmp, JSON.stringify(this.#state, function (key, value) {
+			return key === "output" && this.privateOutput ? undefined : value;
+		}), { flag: "wx", mode: 0o600 });
 		renameSync(tmp, this.#file);
 		if (r) this.options.changed(r);
 	}
@@ -274,7 +278,33 @@ export class AdminCommands {
 			throw Error("Cannot open a protected approval sheet.");
 		}
 	}
-	async submit(id: string, session: string, attempt: string, sealed: string) {
+	terminal(id: string) {
+		const r = this.#waiting(id);
+		if (inspectCommand(r, r.cwd).fingerprint !== r.fingerprint) throw Error("Files changed.");
+		this.#finish(r, { status: "terminal" });
+		// Fresh PTY, never paste shell text into an existing session. Print only escaped ASCII.
+		const preview = JSON.stringify(r.argv).replace(/[^ -~]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+		const prompt = `printf '%s\\n' 'Manual sudo · no timeout or agent output' "$1" 'Type run and press Enter to start, or Enter to cancel.'
+IFS= read -r answer && [ "$answer" = run ] || exit 1
+shift
+"$@"
+printf '\\nExit %d. Press Enter to close.\\n' "$?"
+read -r answer`;
+		return { cwd: r.cwd, command: ["/bin/sh", "-c", prompt, "manual", preview, this.#sudo!, "-k", "--", ...r.argv] };
+	}
+	async stop(id: string) {
+		const r = this.list().find(row => row.requestId === id);
+		const sheet = r && this.#running.get(r);
+		if (!r || !sheet || r.status !== "running") throw Error("Not running.");
+		if (!r.stopping) {
+			sheet.child.stdin.write("stop\n");
+			r.stopping = true;
+			this.options.changed(r);
+			await sheet.child.stdin.flush();
+		}
+		return r;
+	}
+	async submit(id: string, session: string, attempt: string, sealed: string, privateOutput = false) {
 		const r = this.#waiting(id);
 		this.#checkRate();
 		const sheet = this.#sheets.get(r);
@@ -292,6 +322,7 @@ export class AdminCommands {
 		this.#authenticating.set(r, sheet);
 		const watchdog = setTimeout(() => sheet.child.kill("SIGKILL"), (r.timeoutSeconds + 125) * 1000);
 		try {
+			r.privateOutput = privateOutput;
 			r.status = "authenticating";
 			r.tries++;
 			this.#save(r);
@@ -307,8 +338,14 @@ export class AdminCommands {
 					r.used = frame.used;
 					this.#state.failures = 0;
 					this.#save(r);
+					this.#running.set(r, sheet);
 					sheet.child.stdin.write("go\n");
-					await sheet.child.stdin.end();
+					await sheet.child.stdin.flush();
+					continue;
+				}
+				if (frame.status === "output" && r.status === "running") {
+					r.output = frame.output;
+					this.options.changed(r);
 					continue;
 				}
 				if (frame.status === "could_not_sign_in") {
@@ -331,6 +368,7 @@ export class AdminCommands {
 			/* Never report a child diagnostic or inbound frame. */
 		} finally {
 			this.#authenticating.delete(r);
+			this.#running.delete(r);
 			clearTimeout(watchdog);
 			sheet.close();
 			release();

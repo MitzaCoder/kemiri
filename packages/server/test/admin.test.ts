@@ -229,3 +229,65 @@ linux("project roles gate new requests and removing a role withdraws a pending a
 	expect(reopened.list()[0]?.status).toBe("waiting");
 	reopened.close();
 });
+
+linux("private live tail stays off disk and out of agent messages; Stop reaps detached children", async () => {
+	const { dataDir, findSudo, marker } = fixture();
+	const notices: string[] = [];
+	const admin = new AdminCommands({ dataDir, findSudo, drain: new ToolCallDrain({log: () => {}}),
+		changed: () => {}, wake: async (_, message) => { notices.push(message); } });
+	afterEach(() => admin.close());
+	const secret = crypto.randomUUID();
+	await admin.ask(agent, {argv:["/bin/sh", "-c", 'setsid sleep 30 & echo $!; read line < value; echo "$line"; exit 0'], reason:"example"}, dataDir, false);
+	writeFileSync(join(dataDir,"value"), secret);
+	const r = admin.list()[0]!;
+	const sheet = await admin.begin(r.requestId, "device");
+	const done = admin.submit(r.requestId, "device", sheet.attempt, await seal(sheet,marker),true);
+	await until(() => !!r.output?.includes(secret), 4000);
+	const pid = Number(r.output!.split("\n")[0]);
+	expect(pid).toBeGreaterThan(1);
+	process.kill(pid,0);
+	await admin.stop(r.requestId);
+	expect((await done).status).toBe("stopped");
+	expect(() => process.kill(pid,0)).toThrow();
+	expect(notices.join()).not.toContain(secret);
+	expect(notices.join()).toContain('"exitCode":0');
+	scan(join(dataDir,"admin"),[secret]);
+});
+
+linux("same socket can stop a pending submit; exit 124 is not a timeout", async () => {
+	const { findSudo, marker } = fixture();
+	const setup = await authSetup({ findSudo });
+	const { client } = await authClient(setup, await httpEnroll(setup));
+	const admin = setup.server.manager.admin!;
+	await client.request({ type: "admin.requests.list" });
+	for (const [command, status] of [["exit 124", "ran"], ["sleep 5", "timed_out"], ["echo live; sleep 6", "stopped"]] as const) {
+		await admin.ask(agent, { argv: ["/bin/sh", "-c", command], reason: "test", timeoutSeconds: status === "timed_out" ? 1 : 8 }, setup.projectDir, false);
+		const requestId = admin.list()[0]!.requestId;
+		const sheet = await client.request({ type: "admin.begin", requestId });
+		if (sheet.type !== "admin.begin") throw Error();
+		const done = client.request({ type: "admin.submit", requestId, attempt: sheet.attempt, sealed: await seal(sheet,marker) });
+		if (status === "stopped") {
+			await until(() => client.messages.some(m => m.type === "admin.changed" && m.request.output === "live\n"));
+			expect(await client.request({ type: "admin.stop", requestId })).toMatchObject({ type: "admin.stop" });
+		}
+		expect(await done).toMatchObject({request: {status}});
+	}
+},15000);
+
+linux("manual terminal waits for run and forwards literal argv once without returning output", async () => {
+	const {dataDir, findSudo} = fixture();
+	const notices: string[] = [];
+	const admin = new AdminCommands({dataDir,findSudo,drain:new ToolCallDrain({log:()=>{}}),changed:()=>{},wake:async (_,message)=>{notices.push(message)}});
+	afterEach(()=>admin.close());
+	const argv = ["/bin/sh", "-c", "printf 'manual-result:%s' \"$1\"", "test", "$(false)\n' ; *"];
+	writeFileSync(findSudo(), '#!/bin/sh\nshift 2\nexec "$@"');
+	await admin.ask(agent,{argv,reason:"example"},dataDir,false);
+	const id = admin.list()[0]!.requestId;
+	const {command,cwd} = admin.terminal(id);
+	expect(()=>admin.terminal(id)).toThrow();
+	const run = (input:string) => Bun.spawnSync(command,{cwd,stdin:Buffer.from(input)}).stdout.toString();
+	expect(run("\n")).not.toContain("manual-result:$(false)");
+	expect(run("run\n\n")).toContain("manual-result:"+argv[4]);
+	expect(notices.join()).toContain('"status":"terminal"');
+	expect(notices.join()).not.toContain('"output":');
+});

@@ -681,7 +681,8 @@ export class ClientConnection {
      case "admin.requests.list": this.#adminUpdates=true;return this.#respond({id,type:request.type,requests:admin.list()});
      case "admin.begin": return this.#respond({id,type:request.type,...await admin.begin(request.requestId,session)});
      case "admin.deny": return this.#respond({id,type:request.type,request:admin.deny(request.requestId,request.note)});
-     case "admin.submit": return this.#respond({id,type:request.type,request:await admin.submit(request.requestId,session,request.attempt,request.sealed)});
+     case "admin.stop": return this.#respond({id,type:request.type,request:await admin.stop(request.requestId)});
+     case "admin.submit": return this.#respond({id,type:request.type,request:await admin.submit(request.requestId,session,request.attempt,request.sealed,request.privateOutput)});
     }
    }
    if (request.type.startsWith("auth.")) {
@@ -2137,9 +2138,13 @@ export class ClientConnection {
 						if (opened) send();
 						else startup.push(send);
 					};
+					const manual = /^admin-([0-9a-f-]{36})$/.exec(request.session ?? "");
+					if (manual && (!this.#manager.admin || this.#deviceAuth?.store.mode !== "required" || !this.#deviceAuth.identity))
+						throw new DeviceAuthError("auth_required");
 					const terminal = await host.open(
 						{
 							...(request.session === undefined ? {} : { session: request.session }),
+							...(manual ? { manual: () => this.#manager.admin!.terminal(manual[1]!) } : {}),
 							...(request.prefix === undefined ? {} : { prefix: request.prefix }),
 							...(request.cwd === undefined ? {} : { cwd: request.cwd }),
 							cols: request.cols,

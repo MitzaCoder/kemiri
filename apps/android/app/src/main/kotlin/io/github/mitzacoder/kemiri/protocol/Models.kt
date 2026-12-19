@@ -3311,6 +3311,8 @@ data class AdminRequest(
     val `createdAt`: String,
     val `expiresAt`: String,
     val `tries`: Long,
+    val `privateOutput`: Boolean? = null,
+    val `stopping`: Boolean? = null,
     val `used`: Boolean? = null,
     val `status`: String,
     val `note`: String? = null,
@@ -3406,6 +3408,7 @@ data class AdminSubmitRequest(
     val `id`: String = java.util.UUID.randomUUID().toString(),
     val `requestId`: String,
     val `attempt`: String,
+    val `privateOutput`: Boolean? = null,
     val `sealed`: String
 )
 
@@ -3417,11 +3420,25 @@ data class AdminSubmitResponse(
 )
 
 @Serializable
+data class AdminStopRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "admin.stop",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `requestId`: String
+)
+
+@Serializable
 data class AdminDenyRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "admin.deny",
     val `id`: String = java.util.UUID.randomUUID().toString(),
     val `requestId`: String,
     val `note`: String? = null
+)
+
+@Serializable
+data class AdminStopResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "admin.stop",
+    val `id`: String,
+    val `request`: AdminRequest
 )
 
 @Serializable

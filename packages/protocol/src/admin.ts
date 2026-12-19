@@ -25,12 +25,16 @@ export const AdminRequestSchema = Type.Object({
 	createdAt: Type.String(),
 	expiresAt: Type.String(),
 	tries: Type.Integer(),
+	privateOutput: Type.Optional(Type.Boolean()),
+	stopping: Type.Optional(Type.Boolean()),
 	used: Type.Optional(Type.Boolean()),
 	status: Type.Union([
 		Type.Literal("waiting"),
 		Type.Literal("authenticating"),
 		Type.Literal("running"),
 		Type.Literal("ran"),
+		Type.Literal("stopped"),
+		Type.Literal("terminal"),
 		Type.Literal("could_not_sign_in"),
 		Type.Literal("expired"),
 		Type.Literal("file_changed"),
@@ -104,6 +108,7 @@ export const AdminSubmitRequestSchema = Type.Object(
 		id: RequestIdSchema,
 		requestId: Type.String(),
 		attempt: Type.String(),
+		privateOutput: Type.Optional(Type.Boolean()),
 		sealed: Type.String({ maxLength: 512, pattern: "^[A-Za-z0-9+/]+=*$" }),
 	},
 	{ additionalProperties: false },
@@ -123,5 +128,17 @@ export const AdminDenyRequestSchema = Type.Object(
 );
 export const AdminDenyResponseSchema = Type.Object(
 	{ type: Type.Literal("admin.deny"), id: RequestIdSchema, request: AdminRequestSchema },
+	{ additionalProperties: false },
+);
+export const AdminStopRequestSchema = Type.Object(
+	{
+		type: Type.Literal("admin.stop"),
+		id: RequestIdSchema,
+		requestId: Type.String(),
+	},
+	{ additionalProperties: false },
+);
+export const AdminStopResponseSchema = Type.Object(
+	{ type: Type.Literal("admin.stop"), id: RequestIdSchema, request: AdminRequestSchema },
 	{ additionalProperties: false },
 );

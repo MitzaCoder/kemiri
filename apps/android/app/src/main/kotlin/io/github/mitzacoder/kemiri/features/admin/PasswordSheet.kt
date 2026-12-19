@@ -38,7 +38,7 @@ private fun EditText.takeBytes(): ByteArray = try {
 
 @Composable
 internal fun PasswordSheet(r: AdminRequest, project: String, challenge: AdminBeginResponse,
-    close: () -> Unit, submit: (String) -> Unit) {
+    privateOutput: Boolean, change: (Boolean) -> Unit, close: () -> Unit, submit: (String) -> Unit) {
     Dialog(onDismissRequest = close, properties = DialogProperties(
         securePolicy = SecureFlagPolicy.SecureOn, usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
     )) {
@@ -69,7 +69,8 @@ internal fun PasswordSheet(r: AdminRequest, project: String, challenge: AdminBeg
                     Text("Run as administrator", style = MaterialTheme.typography.titleMedium, color = colors.fg)
                     AdminNote("On ${challenge.computer} as root. Asked by ${r.agent} · $project.")
                     CommandDetails(r)
-                    AdminNote("Root can change anything on this computer. Output goes to the agent.", true)
+                    AdminNote("Root can change anything on this computer.", true)
+                    SharingChoice(privateOutput, change)
                     Text("Password for ${challenge.user} on ${challenge.computer}", style = MaterialTheme.typography.labelLarge, color = colors.fg)
                     Surface(shape = RoundedCornerShape(10.dp), color = colors.bg) {
                         AndroidView(factory = { field }, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))

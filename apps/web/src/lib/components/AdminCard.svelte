@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy, tick } from 'svelte';
+	import { terminalHref } from '#lib/terminal.js';
 	import { projectHref } from '#lib/backends.js';
 	import { pathInCheckout } from '#lib/code/file-location.js';
 	import Shield from '@lucide/svelte/icons/shield-check';
@@ -16,6 +17,8 @@
 		waiting: 'Needs you',
 		authenticating: 'Checking password…',
 		running: 'Approved · Running',
+		stopped: 'Stopped',
+		terminal: 'Terminal chosen',
 		ran: `Finished · exit ${r.exitCode}`,
 		not_run: 'Not run',
 		expired: 'Expired',
@@ -27,6 +30,12 @@
 	});
 	const warning = $derived(r.pins.some((pin) => pin.uid !== 0 || (pin.mode & 0o022) !== 0));
 	const script = $derived(/\/(?:\w*sh|python[\d.]*|perl|ruby|node|bun|env)$/.test(r.argv[0]) || r.pins.length > 1);
+	let privateOutput = $state(false);
+	let output = $state<HTMLPreElement>();
+	let followOutput = true;
+	$effect(() => {
+		if (output && r.output && followOutput) output.scrollTop = output.scrollHeight;
+	});
 	let dialog = $state<HTMLDialogElement>();
 	let input = $state<HTMLInputElement>();
 	let challenge = $state.raw<Challenge>();
@@ -104,6 +113,7 @@
 				type: 'admin.submit',
 				requestId: r.requestId,
 				attempt: sheet.attempt,
+				privateOutput,
 				sealed,
 			});
 		} catch {
@@ -113,17 +123,18 @@
 			busy = false;
 		}
 	}
-	async function deny() {
-		if (busy) return;
-		busy = true;
+	let responding = $state(false);
+	async function respond(action: 'admin.deny' | 'admin.stop') {
+		if (responding || (busy && action === 'admin.deny')) return;
+		responding = true;
 		error = '';
 		try {
-			await adminRequest(backend.client, { type: 'admin.deny', requestId: r.requestId });
+			await adminRequest(backend.client, { type: action, requestId: r.requestId });
 		} catch {
-			error = 'Could not confirm refusal.';
+			error = action === 'admin.stop' ? 'Stop not confirmed. Check the latest status.' : 'Could not confirm refusal.';
 			await backend.refreshAdminRequests();
 		} finally {
-			busy = false;
+			responding = false;
 		}
 	}
 </script>
@@ -143,6 +154,10 @@
   </details>
  {/if}
 {/snippet}
+{#snippet sharing()}
+ <label class="sharing"><input type="checkbox" bind:checked={privateOutput}/>Only show me the output</label>
+ <p class="muted">{privateOutput?'Only paired devices see output. The agent gets the exit code.':'Output goes to the agent.'}</p>
+{/snippet}
 <article class:pending={r.status==='waiting'}>
  <header><strong><Shield size={17}/>Run as administrator</strong><span role="status">{states[r.status]}</span></header>
  <p class="muted"><bdi>{project}</bdi> · <bdi>{agent}</bdi>{r.taskId ? ` · ${r.taskId}`:''} · on <bdi>{backend.name}</bdi> as root</p>
@@ -150,18 +165,30 @@
  <p><b>The agent says</b> <bdi>{r.reason}</bdi></p>
  {#if r.status==='waiting'}
   {#if r.tries}<p class="warn" role="alert">Wrong password or sign-in refused. Nothing ran. {3-r.tries} {r.tries===2?'try':'tries'} left.</p>{/if}
-  <p class="muted">Output goes to the agent. Expires {new Date(r.expiresAt).toLocaleString()}.</p>
+  <p class="muted">Expires {new Date(r.expiresAt).toLocaleString()}.</p>
+  {@render sharing()}
   {#if error}<p role="alert" class="warn">{error}</p>{/if}
-  <footer><Button variant="outline" disabled={busy} onclick={deny}>Don’t run</Button><Button disabled={busy} onclick={review}>Review and run…</Button></footer>
+  <footer><Button variant="outline" disabled={busy || responding} onclick={()=>respond('admin.deny')}>Don’t run</Button><Button disabled={busy || responding} onclick={review}>Review and run…</Button></footer>
+  {#if backend.features?.includes('terminal')}
+   <a class="underline" href={`${terminalHref(backend.id)}?session=admin-${encodeURIComponent(r.requestId)}`}>Open in a terminal instead</a>
+  {/if}
+ {:else if r.status==='terminal'}<p>Manual run selected. No result goes to the agent.</p>
  {:else if r.status==='interrupted'}<p class="warn">Connection to the runner lost. Check the computer before running again.</p>
  {:else if r.status==='file_changed'}<p class="warn">Nothing ran. Ask for a new command after checking the files.</p>
  {:else if r.status==='unavailable'}<p class="warn">Approval unavailable. Check device sign-in, permissions and sudo support.</p>
  {:else if r.status==='could_not_sign_in'}<p class="warn">Nothing ran. Check the password and sudo policy.</p>
  {:else if r.status==='expired'}<p>Nothing ran. A new request is needed.</p>
  {:else if r.status==='not_run'}<p>Refused or withdrawn. {r.note ?? ''}</p>
- {:else if r.status==='ran' || r.status==='timed_out'}
-  <pre class="output">{r.output || 'No output'}</pre>
-  <p class="muted">Output shared with the agent.{r.used===false?' sudo did not ask for a password.':''}</p>
+ {/if}
+ {#if ['running','ran','stopped','timed_out'].includes(r.status)}
+  <pre class="output" bind:this={output} onscroll={(e)=>{const box=e.currentTarget; followOutput=box.scrollHeight-box.scrollTop<=box.clientHeight+1}}>{r.output || (r.status==='running'?'Waiting for output…':r.privateOutput && r.output===undefined?'Private output not saved':'No output')}</pre>
+  <p class="muted">{r.privateOutput?'Private output · exit code only for the agent.':'Output shared with the agent.'}{r.used===false?' sudo did not ask for a password.':''}</p>
+ {/if}
+ {#if r.status==='running'}
+  {#if error}<p role="alert" class="warn">{error}</p>{/if}
+  <footer><Button variant="outline" disabled={responding || r.stopping} onclick={()=>respond('admin.stop')}>{r.stopping?'Stopping…':'Stop'}</Button></footer>
+ {:else if r.status==='stopped' || r.status==='timed_out'}
+  <p class="warn">Changes aren’t undone. Detached processes may still run on macOS.</p>
  {/if}
  {#if r.finishedAt}<p class="muted">{new Date(r.finishedAt).toLocaleString()}</p>{/if}
 </article>
@@ -171,7 +198,8 @@
    <strong><Shield size={19}/>Run as administrator</strong>
    <p>On <bdi>{challenge.computer}</bdi> as <b>root</b>. Asked by <bdi>{agent}</bdi> · <bdi>{project}</bdi>.</p>
    {@render command()}
-   <p class="warn">Root can change anything on this computer. Output goes to the agent.</p>
+   <p class="warn">Root can change anything on this computer.</p>
+   {@render sharing()}
    <label>Password for <bdi>{challenge.user}</bdi> on <bdi>{challenge.computer}</bdi>
     <input bind:this={input} type={visible?'text':'password'} autocomplete="off" autocapitalize="off" spellcheck="false" autocorrect="off" />
    </label>
@@ -195,6 +223,6 @@
  .output {max-height:17rem;overflow:auto} footer {justify-content:flex-end;margin-top:3px}
  dialog {margin:auto;width:min(460px,calc(100% - 24px));max-height:92dvh;overflow:auto;box-shadow:var(--chat-shadow);pointer-events:auto}
  dialog::backdrop {background:#080b1166;backdrop-filter:blur(3px)} section {padding:20px;gap:12px} section strong {font-size:18px}
- label {font-weight:600} input {display:block;margin-top:6px;width:100%;font-size:16px;background:var(--chat-bg);border-radius:9px;border:1px solid var(--chat-border);padding:10px}
+ .sharing {display:flex;align-items:center;gap:8px} label {font-weight:600} input:not([type=checkbox]) {display:block;margin-top:6px;width:100%;font-size:16px;background:var(--chat-bg);border-radius:9px;border:1px solid var(--chat-border);padding:10px}
  @media(max-width:540px){dialog {width:100%;max-width:none;margin:auto 0 0;border-radius:20px 20px 0 0;padding-bottom:env(safe-area-inset-bottom)}footer :global(button){min-height:44px}}
 </style>

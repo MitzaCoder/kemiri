@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 
-export const adminPath = "/run/current-system/sw/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+export const adminPath = process.platform === "darwin" ? "/usr/sbin:/usr/bin:/sbin:/bin" : "/run/current-system/sw/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 export function trustedProgram(paths: string[], setuid = false) {
 	for (const path of paths) {
 		if (!existsSync(path)) continue;
@@ -13,16 +13,28 @@ export function trustedProgram(paths: string[], setuid = false) {
 	}
 	throw Error("Missing trusted program");
 }
-export function linuxSudo() {
+export const macAskpass = "/Library/PrivilegedHelperTools/kemiri-askpass";
+export const perlPaths = ["/run/current-system/sw/bin/perl", "/usr/bin/perl"];
+export function systemSudo() {
+	if (process.platform === "darwin" && process.getuid?.()) {
+		for (const path of ["/Library", "/Library/PrivilegedHelperTools", macAskpass]) {
+			const file = lstatSync(path);
+			if (file.isSymbolicLink() || file.uid !== 0 || file.mode & 0o022 || (path === macAskpass && file.mode & 0o6000))
+				throw Error("Untrusted password helper");
+		}
+		for (const path of ["/bin/sh", "/usr/bin/env", "/usr/bin/perl", macAskpass]) trustedProgram([path]);
+		return trustedProgram(["/usr/bin/sudo"], true);
+	}
 	if (
 		process.platform !== "linux" ||
+		!["x64", "arm64"].includes(process.arch) ||
 		!process.getuid?.() ||
 		!/^NoNewPrivs:\s+0$/m.test(readFileSync("/proc/self/status", "utf8"))
 	)
 		throw Error("Unsupported service");
 	trustedProgram(["/bin/sh"]);
 	trustedProgram(["/run/current-system/sw/bin/env", "/usr/bin/env"]);
-	trustedProgram(["/run/current-system/sw/bin/timeout", "/usr/bin/timeout"]);
+	trustedProgram(perlPaths);
 	return trustedProgram(["/run/wrappers/bin/sudo", "/usr/bin/sudo"], true);
 }
 export type AdminInput = { argv: string[]; cwd?: string; timeoutSeconds?: number; reason: string };

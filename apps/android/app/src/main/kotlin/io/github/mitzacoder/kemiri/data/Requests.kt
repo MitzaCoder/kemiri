@@ -424,6 +424,10 @@ suspend fun HarnessClient.request(value: AdminSubmitRequest, explicitNulls: Set<
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(AdminSubmitRequest.serializer(), value).jsonObject, explicitNulls), AdminSubmitResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: AdminStopRequest, explicitNulls: Set<String> = emptySet()): AdminStopResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(AdminStopRequest.serializer(), value).jsonObject, explicitNulls), AdminStopResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: AdminDenyRequest, explicitNulls: Set<String> = emptySet()): AdminDenyResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(AdminDenyRequest.serializer(), value).jsonObject, explicitNulls), AdminDenyResponse.serializer()
 )

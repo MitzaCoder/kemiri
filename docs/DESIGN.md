@@ -842,7 +842,7 @@ external navigation can still send data. It is not a promise of an offline page.
 off; self-contained files need no network. A later page policy cannot loosen the injected policy. Opaque-origin
 isolation remains the primary boundary, whether CSP is on or off. The pinned library list lives with the skill.
 
-### Administrator commands (`admin-commands`, Linux backend)
+### Administrator commands (`admin-commands`, Linux and macOS backends)
 
 The `sudo` tool **asks**, never approves. It is installed only with required device sign-in, a supported host
 and the per-computer switch on (default on). No unsigned or local-control connection may answer. All paired
@@ -866,7 +866,7 @@ One unfinished request per project conversation. The coordinator returns immedia
 up to ten minutes. A later result is admitted as a system notice to the original conversation, falling back
 to the main coordinator when the recipient is gone. Requests expire after 24 hours. The private, atomically
 replaced `admin/requests.json` contains the switch, failure cooldown, waiting requests and finished history,
-including the last 50,000 output bytes. It never contains a challenge, key or envelope. On restart waiting
+including the last 50,000 output bytes for shared commands. It never contains a challenge, key or envelope. On restart waiting
 requests survive, open sheets do not, and authenticating/running requests become interrupted without replay.
 A submitted command counts towards deploy drain even after its initiating tool has returned. A drain refuses
 new submissions. Switching off withdraws pending requests. Revocation invalidates that device's open sheets.
@@ -889,13 +889,27 @@ new submissions. Switching off withdraws pending requests. Revocation invalidate
   (65 bytes). Use the 32-byte ECDH shared secret directly as the AES-256-GCM key. Encrypt UTF-8 password
   bytes (1–254 bytes, no NUL/CR/LF) with a fresh random 12-byte IV and 128-bit tag. `sealed` is standard
   base64 of **client uncompressed point || IV || ciphertext || tag**. Never persist or log the envelope.
-- `admin.submit {requestId,attempt,sealed}` consumes the sheet before the first await. It returns `request`
+- `admin.submit {requestId,attempt,sealed,privateOutput?}` consumes the sheet before the first await. It returns `request`
   after completion or failed sign-in. Follow events while waiting (`authenticating`, `running`, terminal
   state or `waiting` with incremented tries). After a transport timeout, list again; do not resubmit. `used`
   reports whether sudo asked. Three unsuccessful sign-ins end a request; three consecutive failures on the
   computer pause sign-in for a minute. A rejection may also mean additional PAM requirements. No automatic
-  password retries. `ran` includes the exit code and merged stdout/stderr tail. GNU timeout code 124 is
-  reported as `timed_out` (indistinguishable from an application returning 124).
+  password retries. `ran` includes the exit code and merged stdout/stderr tail. The supervisor reports deadlines
+  separately, so a program returning 124 is `ran`. A platform sign-in failure counter may advance twice
+  when sudo asks again. Neither helper nor client retries automatically.
+- Running cards merge `admin.changed` snapshots with the current tail, including on reconnect via list.
+  **Only show me the output** sets `privateOutput`. The signed-in devices on this backend still see
+  that tail, but it stays in memory only. Tool returns and late messages carry status and exit code
+  without output. This doesn't hide argv, the reason, files, effects or the command's own logs.
+- `admin.stop {requestId}` requests a hard stop only while running. `stopping` is not confirmation.
+  Wait for `stopped`, normal completion, `timed_out` or `interrupted`. Do not assume rollback.
+- **Open in a terminal instead** opens `terminal.open` with reserved session `admin-<request UUID>`.
+  On a signed-in device, the server rechecks the waiting command, consumes the request as `terminal`,
+  closes any approval sheet and starts a fresh, nonpersistent PTY in the reviewed folder. No agent
+  terminal output or exit notification. The fixed prompt shows escaped argv, waits for `run` then Enter,
+  and invokes system sudo with `-k --` and literal argv. This is manual sudo with interactive input, no
+  timeout and no second file check at Enter. Failed PTY creation after consumption does not restore
+  the request. Reconnecting cannot replay it.
 
 **Web.** Each signed-in backend lists and subscribes on every ready connection and drops the in-memory
 list on disconnect. The card appears in the transcript, task detail, task list and board. Waiting items
@@ -927,20 +941,32 @@ with the platform crypto provider, wipes app-owned UTF-8 and shared-secret buffe
 checks the binding again before a single send on that socket generation. This does not guarantee erasure
 of copies internal to the keyboard, text widget or crypto provider. Failure never retries the password.
 
-**One-shot processes.** The server creates a sealed executable memfd containing only an askpass launcher.
+**One-shot processes.** On Linux the server creates a sealed executable memfd containing only an askpass launcher.
 A separate undumpable Bun child generates the private key and opens the envelope. `sudo -A -k` gets an
 unnamed socket on stdin, the launcher as `SUDO_ASKPASS`, clean environment, no terminal and discarded stderr.
 The askpass child also sets and verifies `PR_SET_DUMPABLE=0` before reading. Only its first request on that
 socket receives the password; stdout goes to sudo's private pipe. Extra prompts close the channel. The fixed
-root `/bin/sh` barrier, not the approved command, signals readiness over the socket. The helper wipes the
+root Perl supervisor in a clean `env -i` environment, not the approved command, signals readiness over the socket. The helper wipes the
 password buffer, checks pins and requires a server acknowledgement after persisting `running`. Only then
-does it release the barrier, which replaces stdin with `/dev/null`, changes folder and execs `env -i` and
-`timeout` with literal argv. A no-password policy goes straight to the barrier. No output, prompt text or
+does it release the barrier. The child gets `/dev/null` stdin, merged output and literal argv in a new
+process group. The supervisor retains the socket. On Stop, monotonic deadline or socket loss it signals
+that group with SIGKILL before reaping the leader. On Linux (x64/arm64), it also becomes a subreaper
+and kills and reaps adopted descendants, even across sessions. Only a supervisor acknowledgement after
+reaping confirms Stop. An already completed command can win the race. Detached processes on macOS and
+jobs started by external services are outside the group. A lost supervisor is not proof of termination. A no-password policy goes straight to the barrier. No output, prompt text or
 process snapshot can trigger delivery. Crash diagnostics from both children are discarded. The security
 boundary assumes the installed backend, runtime, operating system, sudo and PAM are trusted. A hostile
 program with the backend's own uid may replace its files or tamper with a future launch. This is not
 isolation from that account. The marker test exercises real device transport and a faux model with a
 nonprivileged sudo stand-in; release tests never need a privileged command.
+
+**macOS.** The system Perl and `/usr/bin/sudo` are required. Instead of a writable launcher or Linux
+memfd, a machine administrator must separately compile `packages/server/native/kemiri-askpass.c` with
+system clang and install the executable as `/Library/PrivilegedHelperTools/kemiri-askpass` (root:wheel,
+0755, never setuid). The probe rejects symlinks or writable/non-root helper path components. The helper
+and askpass disable cores and use `PT_DENY_ATTACH`; failures abort. The same unnamed socket, one-shot
+password request, fixed root barrier and pin checks apply. No child-process observation or prompt parsing.
+Without the trusted installation or with incompatible sudo behavior, approval fails closed.
 
 ### Shared browser (T716, Watch T719, Take over T720, Android T721 and saved sign-ins T722)
 

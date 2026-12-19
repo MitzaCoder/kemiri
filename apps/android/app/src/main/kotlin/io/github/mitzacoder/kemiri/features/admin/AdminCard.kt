@@ -10,6 +10,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.data.*
 import io.github.mitzacoder.kemiri.protocol.*
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
@@ -20,6 +21,8 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.JsonPrimitive
+
+internal val LocalAdminNavigation = staticCompositionLocalOf<(Destination) -> Unit> { {} }
 
 private val safeArgument = Regex("[a-zA-Z0-9_./:=,+@%-]+")
 internal fun literal(argument: String): String = if (safeArgument.matches(argument)) argument else buildString {
@@ -72,6 +75,8 @@ private val AdminRequest.label get() = when (status) {
     "waiting" -> "Needs you"
     "authenticating" -> "Checking password…"
     "running" -> "Approved · Running"
+    "terminal" -> "Terminal chosen"
+    "stopped" -> "Stopped"
     "ran" -> "Finished · exit $exitCode"
     "not_run" -> "Not run"
     "expired" -> "Expired"
@@ -103,8 +108,8 @@ internal fun AdminCard(backend: BackendSession, r: AdminRequest, modifier: Modif
             when (r.status) {
                 "waiting" -> {
                     if (r.tries > 0) AdminNote("Wrong password or sign-in refused. Nothing ran. ${3 - r.tries} ${if (r.tries == 2L) "try" else "tries"} left.", true)
-                    AdminNote("Output goes to the agent. Expires ${r.expiresAt.localDate()}.")
-                    if (state.adminAvailable) key(r, state.generation) { ApprovalActions(client, state, r, project) }
+                    AdminNote("Expires ${r.expiresAt.localDate()}.")
+                    if (state.adminAvailable) key(r, state.generation) { ApprovalActions(client, state, r, project, backend.config.key) }
                     else AdminNote("Unavailable. Check device sign-in and sudo support.", true)
                 }
                 "interrupted" -> AdminNote("Connection to the runner lost. Check the computer before running again.", true)
@@ -113,9 +118,34 @@ internal fun AdminCard(backend: BackendSession, r: AdminRequest, modifier: Modif
                 "could_not_sign_in" -> AdminNote("Nothing ran. Check the password and sudo policy.", true)
                 "expired" -> AdminNote("Nothing ran. A new request is needed.")
                 "not_run" -> AdminNote("Refused or withdrawn. ${r.note.orEmpty()}")
-                "ran", "timed_out" -> {
-                    CommandText(r.output?.ifEmpty { null } ?: "No output", Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()))
-                    AdminNote("Output shared with the agent." + if (r.used == false) " sudo did not ask for a password." else "")
+                "terminal" -> AdminNote("Manual run selected. No result goes to the agent.")
+                "running", "stopped", "ran", "timed_out" -> {
+                    val empty = when {
+                        r.status == "running" -> "Waiting for output…"
+                        r.privateOutput == true && r.output == null -> "Private output not saved"
+                        else -> "No output"
+                    }
+                    val scroll = rememberScrollState()
+                    var lastEnd by remember { mutableIntStateOf(0) }
+                    LaunchedEffect(scroll.maxValue) {
+                        if (scroll.value >= lastEnd) scroll.scrollTo(scroll.maxValue)
+                        lastEnd = scroll.maxValue
+                    }
+                    CommandText(r.output?.ifEmpty { null } ?: empty, Modifier.heightIn(max = 240.dp).verticalScroll(scroll))
+                    AdminNote(if (r.privateOutput == true) "Private output · exit code only for the agent." else "Output shared with the agent.")
+                    if (r.used == false) AdminNote("sudo did not ask for a password.")
+                    if (r.status == "running") {
+                        val scope = rememberCoroutineScope()
+                        var error by remember { mutableStateOf(false) }
+                        if (error) AdminNote("Stop not confirmed. Check the latest status.", true)
+                        OutlinedButton(enabled = r.stopping != true, onClick = {
+                            scope.launch {
+                                try { client.request(AdminStopRequest(requestId = r.requestId)) }
+                                catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { error = true; client.refreshAdminRequests() }
+                            }
+                        }) { Text(if (r.stopping == true) "Stopping…" else "Stop") }
+                    } else if (r.status != "ran") AdminNote("Changes aren’t undone. Detached processes may still run on macOS.", true)
                 }
             }
             r.finishedAt?.let { AdminNote(it.localDate()) }
@@ -124,7 +154,7 @@ internal fun AdminCard(backend: BackendSession, r: AdminRequest, modifier: Modif
 }
 
 @Composable
-private fun ApprovalActions(client: HarnessClient, state: ConnectionState, r: AdminRequest, project: String) {
+private fun ApprovalActions(client: HarnessClient, state: ConnectionState, r: AdminRequest, project: String, backendKey: String) {
     val session = requireNotNull(state.hello?.auth?.sessionId)
     val scope = rememberCoroutineScope()
     var sheet by remember { mutableStateOf<AdminBeginResponse?>(null) }
@@ -144,6 +174,8 @@ private fun ApprovalActions(client: HarnessClient, state: ConnectionState, r: Ad
             finally { busy = false }
         }
     }
+    var privateOutput by remember { mutableStateOf(false) }
+    SharingChoice(privateOutput) { privateOutput = it }
     if (error.isNotEmpty()) AdminNote(error, true)
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(enabled = !busy, onClick = {
@@ -158,19 +190,25 @@ private fun ApprovalActions(client: HarnessClient, state: ConnectionState, r: Ad
             }
         }) { Text("Review and run…") }
     }
+    if (state.supports("terminal")) {
+        val navigate = LocalAdminNavigation.current
+        TextButton(enabled = !busy, onClick = {
+            navigate(Destination.Terminal(backendKey, session = "admin-${r.requestId}"))
+        }) { Text("Open in a terminal instead") }
+    }
     sheet?.let { challenge ->
         LaunchedEffect(challenge) {
             delay(Instant.parse(challenge.expiresAt).toEpochMilli() - System.currentTimeMillis())
             sheet = null
             error = "Approval expired. Review again to continue."
         }
-        PasswordSheet(r, project, challenge, close = { sheet = null }) { envelope ->
+        PasswordSheet(r, project, challenge, privateOutput, { privateOutput = it }, close = { sheet = null }) { envelope ->
             if (sheet !== challenge) return@PasswordSheet
             sheet = null
             send("Could not confirm submission. Check the latest status before trying again.") {
                 challengeCheck(r, challenge, session)
                 val identity = SignedInSocket(requireNotNull(state.hello.backendId), session)
-                val submit = AdminSubmitRequest(requestId = r.requestId, attempt = challenge.attempt, sealed = envelope)
+                val submit = AdminSubmitRequest(requestId = r.requestId, attempt = challenge.attempt, sealed = envelope, privateOutput = privateOutput)
                 client.exchangeAsSession(identity, submit.id, submit, AdminSubmitRequest.serializer(),
                     AdminSubmitResponse.serializer(), state.generation)
             }
@@ -181,4 +219,14 @@ private fun ApprovalActions(client: HarnessClient, state: ConnectionState, r: Ad
 private fun challengeCheck(r: AdminRequest, challenge: AdminBeginResponse, session: String) {
     check(Instant.now().isBefore(Instant.parse(challenge.expiresAt)))
     r.verifyApproval(challenge, session)
+}
+
+@Composable
+internal fun SharingChoice(privateOutput: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.clickable { change(!privateOutput) }.heightIn(min = 44.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Checkbox(privateOutput, onCheckedChange = change)
+        Text("Only show me the output", style = MaterialTheme.typography.bodyMedium, color = Jarvis.colors.fg)
+    }
+    AdminNote(if (privateOutput) "Only paired devices see output. The agent gets the exit code." else "Output goes to the agent.")
 }

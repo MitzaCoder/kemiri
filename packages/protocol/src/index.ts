@@ -1,5 +1,5 @@
 export * from "./admin.ts";
-import { AdminPinSchema, AdminRequestSchema, AdminSettingsSchema, AdminChangedEventSchema, AdminSettingsGetRequestSchema, AdminSettingsGetResponseSchema, AdminSettingsSetRequestSchema, AdminSettingsSetResponseSchema, AdminRequestsListRequestSchema, AdminRequestsListResponseSchema, AdminBeginRequestSchema, AdminBeginResponseSchema, AdminSubmitRequestSchema, AdminSubmitResponseSchema, AdminDenyRequestSchema, AdminDenyResponseSchema } from "./admin.ts";
+import { AdminPinSchema, AdminRequestSchema, AdminSettingsSchema, AdminChangedEventSchema, AdminSettingsGetRequestSchema, AdminSettingsGetResponseSchema, AdminSettingsSetRequestSchema, AdminSettingsSetResponseSchema, AdminRequestsListRequestSchema, AdminRequestsListResponseSchema, AdminBeginRequestSchema, AdminBeginResponseSchema, AdminSubmitRequestSchema, AdminSubmitResponseSchema, AdminStopRequestSchema, AdminDenyRequestSchema, AdminStopResponseSchema, AdminDenyResponseSchema } from "./admin.ts";
 import {
 	type CleanupEntry, CleanupEntrySchema,
 	type CleanupReviewRequest, CleanupReviewRequestSchema,
@@ -1232,6 +1232,7 @@ export const ClientMessageSchema = Type.Union([
 	AdminRequestsListRequestSchema,
 	AdminBeginRequestSchema,
 	AdminSubmitRequestSchema,
+	AdminStopRequestSchema,
 	AdminDenyRequestSchema,
 	BrowserCloseRequestSchema,
 	BrowserSiteSetRequestSchema,
@@ -1438,6 +1439,7 @@ export const ResponseSchema = Type.Union([
 	AdminRequestsListResponseSchema,
 	AdminBeginResponseSchema,
 	AdminSubmitResponseSchema,
+	AdminStopResponseSchema,
 	AdminDenyResponseSchema,
 	BrowserCloseResponseSchema,
 	BrowserSiteSetResponseSchema,
@@ -1859,7 +1861,9 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	AdminBeginResponse: AdminBeginResponseSchema,
 	AdminSubmitRequest: AdminSubmitRequestSchema,
 	AdminSubmitResponse: AdminSubmitResponseSchema,
+	AdminStopRequest: AdminStopRequestSchema,
 	AdminDenyRequest: AdminDenyRequestSchema,
+	AdminStopResponse: AdminStopResponseSchema,
 	AdminDenyResponse: AdminDenyResponseSchema,
 	BrowserCloseRequest: BrowserCloseRequestSchema,
 	BrowserSiteSetRequest: BrowserSiteSetRequestSchema,

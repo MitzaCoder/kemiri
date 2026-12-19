@@ -339,7 +339,7 @@ private fun HarnessNavigation(
     var htmlArtifactViewport by remember(current) { mutableStateOf(false) }
     val apps = io.github.mitzacoder.kemiri.features.apps.rememberProjectApps(backend?.client, chat?.projectId)
     val tabs = if (backend != null) rememberPanelTabs(backend.client) else emptyList()
-    CompositionLocalProvider(LocalChatAdmissions provides chatAdmissions, LocalNestedBackTargets provides nestedBackTargets, io.github.mitzacoder.kemiri.features.apps.LocalProjectApps provides apps) {
+    CompositionLocalProvider(io.github.mitzacoder.kemiri.features.admin.LocalAdminNavigation provides navigate, LocalChatAdmissions provides chatAdmissions, LocalNestedBackTargets provides nestedBackTargets, io.github.mitzacoder.kemiri.features.apps.LocalProjectApps provides apps) {
     LaunchedEffect(wide) { if (wide) drawer.snapTo(DrawerValue.Closed) }
     ModalNavigationDrawer(
         drawerState = drawer,
