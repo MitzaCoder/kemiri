@@ -158,7 +158,15 @@ private fun ColumnScope.ProjectsNav(repository: HarnessRepository, current: Dest
         val pulls by backend.pullRequests.collectAsStateWithLifecycle()
         BackendAttentionProjects(backend.config.key, backend.config.name, projects, boards, pulls)
     }
-    val attentionLinks = needsYouLinks(attentionProjects)
+    val commands = sessions.flatMap { backend ->
+        val requests by backend.client.adminRequests.collectAsStateWithLifecycle()
+        requests.filter { it.status == "waiting" }.map { request ->
+            val project = attentionProjects.first { it.key == backend.config.key }.projects.find { it.id == request.projectId }
+            ProjectAttentionLink(backend.config.key, backend.config.name, request.projectId, project?.name ?: request.projectId,
+                AttentionAction(AttentionKind.Coordinator, 1, "Run as administrator?", taskId = request.taskId))
+        }
+    }
+    val attentionLinks = commands + needsYouLinks(attentionProjects)
     val pullLater = pullLaterLinks(attentionProjects)
     val workDayStart by repository.collectSettings { it.workDayStart }
     val laterProjects = if (rail) emptyList() else attentionProjects.flatMap { backend ->

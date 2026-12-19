@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.features.tasks.board
 
+import io.github.mitzacoder.kemiri.features.admin.*
 import io.github.mitzacoder.kemiri.features.coordinators.*
 
 import android.os.SystemClock
@@ -413,12 +414,15 @@ internal fun TaskBoard(
                     Text(error, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = textStyle(0.8125f, 1.4f))
                 }
             }
-            if (loose.isNotEmpty()) {
+            val requests by client.adminRequests.collectAsStateWithLifecycle()
+            val commands = requests.filter { it.projectId == project && it.inProgress }
+            if (loose.isNotEmpty() || commands.isNotEmpty()) {
                 Column(
                     Modifier.fillMaxWidth().heightIn(max = boardHeight * 0.4f).verticalScroll(rememberScrollState()).padding(bottom = 8.dp)
-                        .semantics { contentDescription = "Questions not about a task" },
+                        .semantics { contentDescription = "Administrator commands and questions" },
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    commands.forEach { AdminCard(context.backend, it) }
                     loose.filter { !onlyNeedsYou || it.waitingOn != "agent" }.groupBy { it.waitingOn == "agent" }.forEach { (agentWaiting, questions) ->
                         Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(if (agentWaiting) "Waiting for the agent" else "Waiting for you", style = textStyle(0.8125f, 1.4f, weight = 600), color = if (agentWaiting) colors.fgMuted else colors.accent2)

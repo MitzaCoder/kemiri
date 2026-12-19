@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.features.tasks
 
+import io.github.mitzacoder.kemiri.features.admin.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 
@@ -97,6 +98,7 @@ internal fun ClassicTaskView(sheet: TaskSheetState) {
             TaskSheetBar(sheet, titleInBar = titleInBar, onMoveToCoordinator = moveTask)
             HorizontalDivider(color = colors.border)
 
+            val commands by context.backend.client.adminRequests.collectAsStateWithLifecycle()
             LazyColumn(
                 state = if (sheet.editing) editorScroll else bodyState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -150,6 +152,9 @@ internal fun ClassicTaskView(sheet: TaskSheetState) {
                             }
                             status.problem?.let { TaskDetailText(it, style = TaskType.xs, color = colors.danger) }
                         }
+                    }
+                    commands.filter { it.projectId == context.route.projectId && it.taskId == task.id }.forEach { request ->
+                        item(key = "admin:${request.requestId}") { AdminCard(context.backend, request) }
                     }
                     if (task.later != null || task.state?.later != null) item(key = "task-later") { TaskLaterPanel(context, task) }
                     sheet.raisedAttention?.let { attention ->

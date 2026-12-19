@@ -7,6 +7,8 @@ import io.github.mitzacoder.kemiri.data.ClientException
 import io.github.mitzacoder.kemiri.data.ConnectionStatus
 import io.github.mitzacoder.kemiri.data.HarnessClient
 import io.github.mitzacoder.kemiri.data.SignedInSocket
+import io.github.mitzacoder.kemiri.protocol.AdminDenyRequest
+import io.github.mitzacoder.kemiri.protocol.AdminDenyResponse
 import io.github.mitzacoder.kemiri.protocol.AnswersUpdateRequest
 import io.github.mitzacoder.kemiri.protocol.AnswersUpdateResponse
 import io.github.mitzacoder.kemiri.protocol.BoardGetRequest
@@ -67,6 +69,11 @@ internal suspend fun deliverPushAction(app: HarnessApplication, action: PendingP
         val binding = requireNotNull(action.binding)
         val identity = SignedInSocket(binding.backendId, binding.sessionId)
         when (action.kind) {
+            PushActionKind.DenyAdmin -> {
+                val request = AdminDenyRequest(requestId = payload.adminRequestId ?: return PushActionResult.Rejected)
+                mayHaveCommitted = true
+                client.exchangeAsSession(identity, request.id, request, AdminDenyRequest.serializer(), AdminDenyResponse.serializer())
+            }
             PushActionKind.Answer -> {
                 val question = payload.question?.takeIf { pushQuestionActions(payload) != null } ?: return PushActionResult.ReadInApp
                 val read = BoardGetRequest(projectId = project)

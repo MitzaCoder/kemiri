@@ -20,6 +20,12 @@ internal const val MAX_SHADE_REPLY_LENGTH = 12_000
 internal data class PushQuestionActions(val directChoices: List<String>, val replyChoices: List<String>)
 
 /** Reserve a slot for Later when offered. Remaining choices go in native reply chips. */
+internal val NotificationPayload.adminRequestId: String?
+    get() = tag.removePrefix("admin:").takeIf { id ->
+        kind == "board_question" && projectId != null && tag.startsWith("admin:") && question == null &&
+            runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)
+    }
+
 internal fun pushQuestionActions(payload: NotificationPayload): PushQuestionActions? {
     val question = payload.question ?: return null
     if (payload.kind != "board_question" || payload.projectId == null || question.id.isBlank() || question.revision < 1 ||
@@ -47,13 +53,18 @@ internal fun NotificationCompat.Builder.addPushActions(context: Context, payload
     val question = pushQuestionActions(payload)
     val reply = payload.kind == "reply" && payload.projectId != null
     val later = payload.offersLater()
-    if (question == null && !reply && !later) {
+    if (question == null && !reply && !later && payload.adminRequestId == null) {
         if (payload.kind == "board_question") addAction(unlockedPushAction("Open", tap, opensApp = true))
         return
     }
     val token = UUID.randomUUID().toString()
     extras.putString(EXTRA_ACTION_TOKEN, token)
     extras.putString(EXTRA_ACTION_SOURCE, wireJson.encodeToString(NotificationPayload.serializer(), payload))
+    if (payload.adminRequestId != null) {
+        addAction(unlockedPushAction("Open", tap, opensApp = true))
+        addAction(unlockedPushAction("Don’t run", pushActionIntent(context, token, "deny")))
+        return
+    }
     question?.directChoices?.forEachIndexed { index, label ->
         addAction(unlockedPushAction(label, pushActionIntent(context, token, "choice", index.toString())))
     }

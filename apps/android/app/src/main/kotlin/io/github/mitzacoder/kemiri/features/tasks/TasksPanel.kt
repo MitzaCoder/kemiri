@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.features.tasks
 
+import io.github.mitzacoder.kemiri.features.admin.*
 import io.github.mitzacoder.kemiri.data.collectSettings
 import io.github.mitzacoder.kemiri.data.projectThreads
 import io.github.mitzacoder.kemiri.features.coordinators.*
@@ -112,7 +113,9 @@ private fun TasksPanelContent(context: ProjectScreenContext, search: TaskSearchS
         .flatMap { it.attentionFailures.orEmpty() }.filter { it.taskId !in failedTaskIds }
     val empty = view.loaded && tasks.isEmpty() && loose.isEmpty() && failures.isEmpty()
     // Error or empty messages and loose questions precede the first section.
-    val needsYouIndex = familySections.indexOf(needsYouSection) +
+    val requests by context.backend.client.adminRequests.collectAsStateWithLifecycle()
+    val commands = requests.filter { it.projectId == context.route.projectId && it.inProgress }
+    val needsYouIndex = commands.size + familySections.indexOf(needsYouSection) +
         (if (view.error != null) 1 else 0) + (if (!view.loaded || empty) 1 else 0) + looseGroups.size
     var jumpToTask by remember(stateKey) { mutableStateOf<String?>(null) }
     var highlightedTask by remember(stateKey) { mutableStateOf<String?>(null) }
@@ -153,6 +156,9 @@ private fun TasksPanelContent(context: ProjectScreenContext, search: TaskSearchS
     val listScrolling = remember(list) { derivedStateOf { list.isScrollInProgress } }
     CompositionLocalProvider(LocalTaskMascotListScrolling provides listScrolling) {
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        commands.forEach { request -> item(key = "admin:${request.requestId}") {
+            AdminCard(context.backend, request, Modifier.padding(horizontal = 12.dp))
+        } }
         view.error?.let { error ->
             item(key = "error") {
                 Text(error, Modifier.fillMaxWidth().background(colors.danger.copy(alpha = .1f), RoundedCornerShape(10.dp)).padding(10.dp), style = TaskType.xs, color = colors.danger)

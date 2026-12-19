@@ -67,6 +67,7 @@ internal fun ComputerAdvanced(repository: HarnessRepository, backend: BackendSes
     var confirmingRemove by rememberSaveable { mutableStateOf(false) }
     val connection by backend.client.state.collectAsStateWithLifecycle()
     SettingsSectionPage(ComputerSection.Advanced) {
+        AdminSettingsGroup(backend)
         if (connection.supports("shared-browser")) {
             val browser = rememberBrowser(backend.client, connection.status == ConnectionStatus.Ready, connection.generation)
             val save = rememberSaveState(backend.config.key)

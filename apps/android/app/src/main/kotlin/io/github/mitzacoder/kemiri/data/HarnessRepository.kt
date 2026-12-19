@@ -95,6 +95,13 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
     /** The release, last deploy and disks the backend reports (`server-status`), shared by the header, banners and Backends. */
     val serverStatus = ServerStatusStore(client, scope)
     val usagePause = io.github.mitzacoder.kemiri.features.usage.UsagePauseStore(client, scope)
+    init {
+        scope.launch {
+            client.state.collectLatest { connection ->
+                if (connection.adminAvailable) client.refreshAdminRequests()
+            }
+        }
+    }
     val mcp = io.github.mitzacoder.kemiri.features.settings.McpSession(client, scope)
     /** Skills picked for the next message of each chat. */
     val skillPicks = io.github.mitzacoder.kemiri.features.skills.SkillPicks()

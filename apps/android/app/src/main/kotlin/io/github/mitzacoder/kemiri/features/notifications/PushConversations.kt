@@ -22,6 +22,7 @@ internal data class PushConversation(val shortcutId: String, val name: String, v
 
 internal fun pushConversation(payload: NotificationPayload, projectName: String?): PushConversation? {
     val projectId = payload.projectId ?: return null
+    if (payload.adminRequestId != null) return null
     if (payload.kind != "reply" && (payload.kind != "board_question" || payload.question?.approval == true || payload.question?.warning == true ||
         (payload.question == null && payload.title.startsWith("Warning · ")))) return null
     // A background job is not a coordinator chat. When the push explicitly names a coordinator, use that chat.

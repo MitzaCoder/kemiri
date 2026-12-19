@@ -23,6 +23,7 @@ internal suspend fun postPushActionStatus(app: HarnessApplication, action: Pendi
     val pending = result == null && action.phase == PushActionPhase.Waiting
     val (title, line) = when (result) {
         null -> when {
+            action.kind == PushActionKind.DenyAdmin -> "Refusing administrator command" to if (pending) "In 5 seconds. Undo cancels it." else "Sending refusal…"
             action.kind == PushActionKind.Later -> "Putting aside until tomorrow morning" to if (pending) "In 5 seconds. Undo cancels it." else "Putting aside…"
             action.kind == PushActionKind.MarkRead -> "Marking read" to if (pending) "In 5 seconds. Undo cancels it." else "Marking this reply read…"
             visibleText && preview != null -> "Sending “$preview”" to if (pending) "In 5 seconds. Undo cancels it." else "Sending to $name…"

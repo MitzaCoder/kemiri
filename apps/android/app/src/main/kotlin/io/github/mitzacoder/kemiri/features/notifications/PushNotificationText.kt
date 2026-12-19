@@ -37,6 +37,7 @@ internal fun hiddenNotificationTitle(kind: String) = when (kind) {
 }
 
 internal fun hiddenNotificationTitle(payload: NotificationPayload) = when {
+    payload.adminRequestId != null -> "Run as administrator?"
     payload.kind == "board_question" && payload.question?.approval == true -> "An approval is waiting"
     payload.kind == "board_question" && payload.question?.warning == true -> "A warning needs attention"
     else -> hiddenNotificationTitle(payload.kind)

@@ -24,7 +24,7 @@ internal const val PUSH_UNDO_MS = 5_000L
 private const val ACTION_MAX_DELAY_MS = 120_000L
 internal const val PUSH_JOB_ACTION_ID = "actionId"
 
-@Serializable internal enum class PushActionKind { Answer, Reply, MarkRead, Later }
+@Serializable internal enum class PushActionKind { Answer, Reply, MarkRead, Later, DenyAdmin }
 @Serializable internal enum class PushActionPhase { Waiting, Sending, Failed }
 @Serializable internal data class PushActionBinding(val backendId: String, val sessionId: String)
 
@@ -93,7 +93,7 @@ internal class PendingPushActions(private val app: HarnessApplication) {
             "undo" -> undo(token, restore = true)
             "dismiss" -> undo(token, restore = false)
             "retry" -> retry(token)
-            "choice", "reply", "read", "later" -> stage(token, operation, parts.getOrNull(2)?.toIntOrNull(), pushRemoteText(intent))
+            "choice", "reply", "read", "later", "deny" -> stage(token, operation, parts.getOrNull(2)?.toIntOrNull(), pushRemoteText(intent))
         }
     }
 
@@ -103,6 +103,7 @@ internal class PendingPushActions(private val app: HarnessApplication) {
         val payload = source.payload
         val question = pushQuestionActions(payload)
         val kind = when {
+            operation == "deny" && payload.adminRequestId != null -> PushActionKind.DenyAdmin
             operation == "choice" && question != null -> PushActionKind.Answer
             operation == "reply" && question != null -> PushActionKind.Answer
             operation == "reply" && payload.kind == "reply" -> PushActionKind.Reply

@@ -143,6 +143,20 @@ class HarnessClient(
         extraBufferCapacity = eventBufferCapacity,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
+    private val mutableAdminRequests = MutableStateFlow<List<AdminRequest>>(emptyList())
+    internal val adminRequests = mutableAdminRequests.asStateFlow()
+
+    // Install snapshots and changes on the same receiver, before waking request callers.
+    @Synchronized private fun acceptAdmin(source: WebSocket, requests: List<AdminRequest>, replace: Boolean) {
+        if (source !== socket || !state.value.adminAvailable) return
+        mutableAdminRequests.value = if (replace) requests else {
+            val changed = requests.single()
+            val prior = mutableAdminRequests.value
+            if (prior.none { it.requestId == changed.requestId }) requests + prior
+            else prior.map { if (it.requestId == changed.requestId) changed else it }
+        }
+    }
+
     /** Events are typed; unknown future types survive as UnknownEvent. Collect before requesting snapshots. */
     val events: SharedFlow<ProtocolEvent> = mutableEvents.asSharedFlow()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
@@ -204,6 +218,9 @@ class HarnessClient(
                                 mutableEvents.tryEmit(snapshot)
                             }
                         }
+                        if (type == "admin.requests.list") {
+                            acceptAdmin(source, wireJson.decodeFromJsonElement(AdminRequestsListResponse.serializer(), raw).requests, true)
+                        }
                         pending.remove(id)?.complete(raw)
                     } else if (type == "terminal.closed") {
                         val event = wireJson.decodeFromJsonElement(TerminalClosedEvent.serializer(), raw)
@@ -216,6 +233,10 @@ class HarnessClient(
                             source.close(4403, "auth_revoked")
                         }
                         when (val event = decodeProtocolEvent(raw, wireJson)) {
+                            is AdminChangedEvent -> {
+                                acceptAdmin(source, listOf(event.request), false)
+                                mutableEvents.tryEmit(event)
+                            }
                             is BoardStateEvent -> {
                                 boardStreams.accept(event)
                                 mutableEvents.tryEmit(event)
@@ -358,12 +379,12 @@ class HarnessClient(
 
     /** Pin the guarded mutation to the socket whose signed-in hello matched the already confirmed device session. */
     internal suspend fun <T, R> exchangeAsSession(identity: SignedInSocket, id: String, value: T, serializer: kotlinx.serialization.SerializationStrategy<T>,
-        response: DeserializationStrategy<R>): R {
+        response: DeserializationStrategy<R>, generation: Int? = null): R {
         val active = socket ?: throw ClientException("not_ready", "Backend is not connected")
         val ready = state.value
         if (ready.status != ConnectionStatus.Ready) throw ClientException("not_ready", "Backend is not connected")
         val hello = ready.hello
-        if (hello?.backendId != identity.backendId || hello.auth?.sessionId != identity.sessionId)
+        if ((generation != null && ready.generation != generation) || hello?.backendId != identity.backendId || hello.auth?.sessionId != identity.sessionId)
             throw ClientException("auth_required", "This device sign-in changed")
         return wireJson.decodeFromJsonElement(response, exchangeOn(active, id, wireJson.encodeToJsonElement(serializer, value).jsonObject))
     }
@@ -484,6 +505,7 @@ class HarnessClient(
 
     @Synchronized private fun publishState(next: ConnectionState) {
         if (!closed) mutableState.value = next
+        if (!next.adminAvailable) mutableAdminRequests.value = emptyList()
     }
 
     private fun failPending(error: Throwable) {
@@ -492,6 +514,7 @@ class HarnessClient(
 
     @Synchronized override fun close() {
         closed = true
+        mutableAdminRequests.value = emptyList()
         mutableState.value = ConnectionState(ConnectionStatus.Closed)
         socket?.close(1000, "Client closed")
         socket?.cancel(); socket = null

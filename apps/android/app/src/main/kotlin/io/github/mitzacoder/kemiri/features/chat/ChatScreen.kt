@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.features.chat
 
+import io.github.mitzacoder.kemiri.features.admin.*
 import io.github.mitzacoder.kemiri.features.coordinators.*
 
 import androidx.compose.ui.focus.focusRequester
@@ -92,6 +93,14 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val artifacts = rememberTranscriptArtifacts(context)
     val connection by context.backend.client.state.collectAsStateWithLifecycle()
     val projectId = context.route.projectId
+    val requests by context.backend.client.adminRequests.collectAsStateWithLifecycle()
+    val conversationRequests = requests.filter { request ->
+        request.projectId == projectId && when {
+            context.route.workerId != null -> request.workerId == context.route.workerId
+            sameThread(context.route.threadId, null) -> true // Generic administrator alerts open Main chat.
+            else -> sameThread(context.route.threadId, request.threadId)
+        }
+    }.asReversed()
     val threads = rememberCoordinatorThreads(context, connection.supports("threads"))
     val coordinator = if (connection.supports("coordinators")) coordinatorForChat(context.route, threads) else null
     val messages = rememberCoordinatorMessages(context, connection.supports("coordinator-messages"), loadHistory = true).messages
@@ -381,12 +390,25 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     }
     val showWorkingRow = if (clean) projection?.working != null else showsAgentActivityRow(waitingForUser,working,completed) &&
         ((working && (!wideReplies || !hasLiveAgentReply)) || (completed && lastAvatar < 0))
+    // Keep completed commands with their turn without shifting row indices used by chapter navigation.
+    val commandsByNextTurn = remember(rows, conversationRequests) {
+        val turns = rows.mapNotNull { row ->
+            row.parts.firstOrNull { it.kind == "user" }?.timestamp?.let { row.key to it }
+        }
+        conversationRequests.groupBy { request ->
+            request.finishedAt?.let { at ->
+                val finished = java.time.Instant.parse(at).toEpochMilli()
+                turns.firstOrNull { it.second > finished }?.first
+            }
+        }.minus(turns.firstOrNull()?.first ?: "")
+    }
+    val commands = commandsByNextTurn[null].orEmpty()
     val firstPageLoaded = state.view != null
     val highlighting by rememberUpdatedState(transcriptHighlight != null && !highlightDone)
-    LaunchedEffect(watch,firstPageLoaded,realRows,showWorkingRow,chatVisible,imeTargetVisible,sheetHeight) {
+    LaunchedEffect(watch,firstPageLoaded,realRows,commands,showWorkingRow,chatVisible,imeTargetVisible,sheetHeight) {
         if (!chatVisible || (code != null && imeTargetVisible) || highlighting || state.loadingEarlier || rows.isEmpty()) return@LaunchedEffect
         if (code != null) withFrameNanos { }
-        val lastIndex = rows.lastIndex + (if (earlierRow) 1 else 0) + (if (showWorkingRow) 1 else 0)
+        val lastIndex = rows.lastIndex + commands.size + (if (earlierRow) 1 else 0) + (if (showWorkingRow) 1 else 0)
         scroll.latestAnchorIndex(firstPageLoaded, lastIndex)?.let { list.scrollToEnd(it) }
     }
     LaunchedEffect(list, bar) {
@@ -470,7 +492,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         // Only the transcript owns the overlay: banners and composer stay outside it.
         Box(Modifier.weight(1f).fillMaxWidth()) {
         CompositionLocalProvider(LocalQuoteHandler provides onQuote, LocalKeepTranscriptPosition provides keepDisclosurePosition) {
-        if(!showWorkingRow && rows.isEmpty() && state.status == WatchStatus.Live && !state.canLoadEarlier && context.route.workerId == null) {
+        if(commands.isEmpty() && !showWorkingRow && rows.isEmpty() && state.status == WatchStatus.Live && !state.canLoadEarlier && context.route.workerId == null) {
             if (code != null) Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                 Text("No messages yet", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodyMedium)
             } else if(sameThread(context.route.threadId,null)) ChatEmptyState(projects.firstOrNull { it.id == context.route.projectId }?.name ?: "Ready",
@@ -504,8 +526,11 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                     }
                 }
             }
-            if (!showWorkingRow && rows.isEmpty()) item { Text(if (state.status == WatchStatus.Live) "Nothing here yet." else "Connecting…",color = Jarvis.colors.fgMuted) }
+            if (commands.isEmpty() && !showWorkingRow && rows.isEmpty()) item { Text(if (state.status == WatchStatus.Live) "Nothing here yet." else "Connecting…",color = Jarvis.colors.fgMuted) }
             itemsIndexed(rows, key = { _,row -> "${context.route.threadId}:${context.route.workerId}:${row.key}" }) { index,row ->
+                commandsByNextTurn[row.key]?.forEach { request ->
+                    AdminCard(context.backend, request, Modifier.padding(top = 12.dp))
+                }
                 // Task lines that follow each other sit close together; everything else keeps the chat's rhythm.
                 val header = projection?.headers?.get(row.key)
                 val footer = projection?.footers?.get(row.key)
@@ -564,6 +589,9 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                         }
                     }
                 }
+            }
+            itemsIndexed(commands, key = { _, request -> "admin:${request.requestId}" }) { _, request ->
+                AdminCard(context.backend, request, Modifier.padding(top = 12.dp))
             }
             if(showWorkingRow) item(key = "working") { WorkingRow(Modifier.padding(top = if(rows.isEmpty()) 0.dp else 16.dp),progress = projection?.working,motion = if(completed) AgentMotion.Done else AgentMotion.Working) }
         }

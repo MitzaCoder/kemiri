@@ -912,6 +912,21 @@ It clears before sealing with Web Crypto, and on cancellation, expiry, page hide
 UTF-8 bytes are wiped in `finally`; browsers cannot guarantee erasure of immutable strings or control
 password managers. A rejection requires a new manual review. A timeout refreshes history, never retries.
 
+**Android.** Each signed-in `BackendSession` lists on every ready socket generation. The socket receiver
+applies snapshots and changes in wire order and drops them on disconnect. Main chat includes project
+requests so a generic notice without a task has a destination. Worker and thread chats and task detail
+show their own commands. The task list and board show active commands. Waiting commands also appear in
+Needs you. Settings → This computer → Advanced has the switch, per-project roles and history. The
+`admin:<requestId>` notification has Open and Don’t run only. Refusal uses the existing unlocked,
+session-bound notification action with Undo. No approval or envelope enters that queue.
+
+Review and run checks the fingerprint and AAD and opens a `FLAG_SECURE` dialog. Its native password
+field opts out of view saving, autofill, content capture and personalized IME learning. Pause, disposal,
+expiry or a change of request or socket closes the sheet. Submission clears the field before sealing
+with the platform crypto provider, wipes app-owned UTF-8 and shared-secret buffers in `finally`, and
+checks the binding again before a single send on that socket generation. This does not guarantee erasure
+of copies internal to the keyboard, text widget or crypto provider. Failure never retries the password.
+
 **One-shot processes.** The server creates a sealed executable memfd containing only an askpass launcher.
 A separate undumpable Bun child generates the private key and opens the envelope. `sudo -A -k` gets an
 unnamed socket on stdin, the launcher as `SUDO_ASKPASS`, clean environment, no terminal and discarded stderr.
