@@ -3201,6 +3201,7 @@ data class BrowserStatus(
     val `available`: Boolean,
     val `reason`: String? = null,
     val `running`: Boolean,
+    val `screen`: String? = null,
     val `headed`: Boolean? = null,
     val `chromium`: String? = null,
     val `projects`: List<BrowserProjectSetting>,
@@ -3241,6 +3242,7 @@ data class BrowserSettingsSetRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "browser.settings.set",
     val `id`: String = java.util.UUID.randomUUID().toString(),
     val `enabled`: Boolean? = null,
+    val `screen`: String? = null,
     val `project`: BrowserProjectSetting? = null
 )
 

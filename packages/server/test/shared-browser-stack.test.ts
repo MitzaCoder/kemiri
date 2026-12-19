@@ -277,7 +277,7 @@ stack("the owner watches a tab: pictures arrive paced by acks, and a still page 
 		if (acking) watcher.sendBinary(encodeBrowserAck(picture.tabId, picture.seq));
 	});
 	const watching = await watcher.request({ type: "browser.watch", tabId: tab.tabId, maxWidth: 800 });
-	expect(watching).toMatchObject({ type: "browser.watch", tabId: tab.tabId, width: 1024, height: 640 });
+	expect(watching).toMatchObject({ type: "browser.watch", tabId: tab.tabId, width: 1366, height: expect.any(Number) });
 	await until(() => pictures.length > 0 && true, "the first picture");
 	// A still page sends nothing more.
 	await Bun.sleep(800);
@@ -328,8 +328,8 @@ stack("a backend restart leaves Chromium running and the tab is picked up again;
 		returnByValue: true,
 	}, tab.sessionId);
 	expect(identity).toMatchObject({ result: { value: {
-		ua: site.state.userAgent, webdriver: false, focus: true, width: 1024, height: 640,
-		...(headed && !process.env.KEMIRI_BROWSER_DISPLAY ? { screenWidth: 1920, screenHeight: 1080, outerWidth: 1024, devicePixelRatio: 1 } : {}),
+		ua: site.state.userAgent, webdriver: false, focus: true, width: 1366, height: expect.any(Number),
+		...(headed && !process.env.KEMIRI_BROWSER_DISPLAY ? { screenWidth: 1366, screenHeight: 768, outerWidth: 1366, devicePixelRatio: 1 } : {}),
 	} } });
 	const pid = host.pid!;
 	expect(pid).toBeGreaterThan(1);

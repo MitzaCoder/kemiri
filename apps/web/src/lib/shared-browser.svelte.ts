@@ -1,5 +1,5 @@
 import type { HarnessClient } from '@kemiri/client';
-import type { BrowserStatus, BrowserSiteRule } from '@kemiri/protocol';
+import type { BrowserScreen, BrowserStatus, BrowserSiteRule } from '@kemiri/protocol';
 import { getContext, setContext } from 'svelte';
 import { AgeMeter, TapTracker } from './shared-browser.js';
 
@@ -43,6 +43,7 @@ export class SharedBrowserFeed {
 		}
 	}
 
+	setScreen(screen: BrowserScreen) { return this.client.setBrowserScreen(screen).then(status => { this.status = status; }); }
 	setEnabled(enabled: boolean) { return this.client.setBrowserEnabled(enabled).then(status => { this.status = status; }); }
 	setProject(projectId: string, enabled: boolean, roles: Parameters<HarnessClient['setBrowserProject']>[0]['roles']) {
 		return this.client.setBrowserProject({ projectId, enabled, roles }).then(status => { this.status = status; });

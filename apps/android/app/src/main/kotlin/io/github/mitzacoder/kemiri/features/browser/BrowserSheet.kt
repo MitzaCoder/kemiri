@@ -26,8 +26,7 @@ import kotlinx.coroutines.*
 import java.util.UUID
 
 @Composable
-internal fun rememberBrowser(context: ProjectScreenContext, supported: Boolean, generation: Int): BrowserStatus? {
-    val client = context.backend.client
+internal fun rememberBrowser(client: HarnessClient, supported: Boolean, generation: Int): BrowserStatus? {
     var status by remember(client, generation) { mutableStateOf<BrowserStatus?>(null) }
     LaunchedEffect(client, supported, generation) {
         if (!supported) return@LaunchedEffect

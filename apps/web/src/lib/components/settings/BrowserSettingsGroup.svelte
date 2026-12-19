@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { McpRole } from '@kemiri/protocol';
+	import { BROWSER_SCREENS, type BrowserScreen, type McpRole } from '@kemiri/protocol';
 	import type { BackendConnection } from '#lib/harness.svelte.js';
 	import { useSharedBrowser } from '#lib/shared-browser.svelte.js';
 	import { BROWSER_ROLES, BROWSER_ROLE_LABELS, SAME_USER_LIMIT } from '#lib/shared-browser.js';
@@ -22,6 +22,7 @@
 		error = undefined;
 		try { await work(); } catch (cause) { error = cause instanceof Error ? cause.message : String(cause); } finally { busy = false; }
 	}
+	const screens = Object.keys(BROWSER_SCREENS) as BrowserScreen[];
 	const setting = (projectId: string) => status?.projects.find(entry => entry.projectId === projectId);
 	function toggleRole(projectId: string, role: McpRole): Promise<void> {
 		const current = setting(projectId);
@@ -53,6 +54,18 @@
 			{#if error}<p role="alert" class="note warn">{error}</p>{/if}
 		{/snippet}
 	</SettingsRow>
+	{#if status?.screen}
+		<SettingsRow label="Screen size" hint="Changing the size restarts the shared browser for all projects. Tabs and sign-ins stay." control="full">
+			<div class="roles" role="group" aria-label="Screen size">
+				{#each screens as screen (screen)}
+					{@const preset = BROWSER_SCREENS[screen]}
+					<button type="button" aria-pressed={status.screen === screen} disabled={busy} onclick={() => void run(() => feed!.setScreen(screen))}>
+						{preset.label} · {preset.width} × {preset.height}
+					</button>
+				{/each}
+			</div>
+		</SettingsRow>
+	{/if}
 	{#if status?.enabled}
 		{#each backend.projects as project (project.id)}
 			{@const current = setting(project.id)}

@@ -2729,6 +2729,7 @@ export class ClientConnection {
 			}
 			case "browser.settings.set": {
 				let status = await browser.status();
+				if (request.screen !== undefined) status = await browser.setScreen(request.screen);
 				if (request.project !== undefined) status = await browser.setProject(request.project);
 				if (request.enabled !== undefined) status = await browser.setEnabled(request.enabled);
 				this.#respond({ type: "browser.settings.set", id: request.id, status });

@@ -7,7 +7,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
 	BROWSER_PICTURE_WINDOW, BROWSER_WINDOW_BYTES,
-	type BrowserInputEvent, type BrowserProjectSetting, type BrowserSite, type BrowserSiteRule, type BrowserStatus, type BrowserTab, type McpRole,
+	BROWSER_SCREENS, type BrowserScreen, type BrowserInputEvent, type BrowserProjectSetting, type BrowserSite, type BrowserSiteRule, type BrowserStatus, type BrowserTab, type McpRole,
 } from "@kemiri/protocol";
 import { findBrowserExecutable } from "./agent-browser.ts";
 import { ServerError } from "./errors.ts";
@@ -43,7 +43,7 @@ export type BrowserBinding = {
 	board: BrowserBoard;
 };
 
-type Stored = { version: 1; enabled: boolean; projects: Record<string, { enabled: boolean; roles: McpRole[] }> };
+type Stored = { version: 1; screen: BrowserScreen; enabled: boolean; projects: Record<string, { enabled: boolean; roles: McpRole[] }> };
 
 export type SharedBrowserOptions = {
 	dataDir: string;
@@ -72,7 +72,7 @@ export class SharedBrowser {
 	readonly #process: ChromiumProcess;
 	readonly #bindings = new Set<BrowserBinding>();
 	readonly #listeners = new Set<(status: BrowserStatus) => void>();
-	#stored: Stored = { version: 1, enabled: false, projects: {} };
+	#stored: Stored = { version: 1, screen: "laptop", enabled: false, projects: {} };
 	#chain: Promise<unknown> = Promise.resolve();
 	#availability: { at: number; value: { available: boolean; reason?: string } } | undefined;
 
@@ -82,7 +82,7 @@ export class SharedBrowser {
 		const hash = createHash("sha256").update(options.dataDir).digest("hex").slice(0, 8);
 		this.#process = new ChromiumProcess({
 			directory: this.directory, executable: options.findChromium ?? (() => findBrowserExecutable()), log: options.log,
-			scopePrefix: `kemiri-browser-${hash}`, ...(options.startChromium ? { start: options.startChromium } : {}),
+			screen: () => this.#stored.screen, scopePrefix: `kemiri-browser-${hash}`, ...(options.startChromium ? { start: options.startChromium } : {}),
 		});
 		this.host = new BrowserHost({
 			...(options.configDir ? { configDir: options.configDir } : {}), directory: this.directory, process: this.#process, sites: this.sites, log: options.log, ...(options.now ? { now: options.now } : {}),
@@ -131,6 +131,7 @@ export class SharedBrowser {
 	async open(): Promise<void> {
 		const stored = await readJsonFile(join(this.directory, "settings.json")).catch(() => undefined) as Partial<Stored> | undefined;
 		this.#stored = {
+			screen: stored?.screen && Object.hasOwn(BROWSER_SCREENS, stored.screen) ? stored.screen : "laptop",
 			version: 1, enabled: stored?.enabled === true,
 			projects: Object.fromEntries(Object.entries(stored?.projects ?? {}).filter(([, value]) => value && typeof value.enabled === "boolean" && Array.isArray(value.roles))
 				.map(([id, value]) => [id, { enabled: value.enabled, roles: value.roles.filter(role => BROWSER_ROLES.includes(role)) }])),
@@ -172,6 +173,21 @@ export class SharedBrowser {
 			if (!enabled) {
 				await this.runner.stopAll().catch(() => undefined);
 				await this.host.disconnect(true);
+			}
+			this.#publish();
+			return this.status();
+		});
+	}
+
+	setScreen(screen: BrowserScreen): Promise<BrowserStatus> {
+		return this.#serialize(async () => {
+			if (screen === this.#stored.screen) return this.status();
+			const next = { ...this.#stored, screen };
+			await writeJsonFile(join(this.directory, "settings.json"), next, 0o600);
+			this.#stored = next;
+			if (this.enabled) {
+				await this.runner.stopAll();
+				await this.host.restartIfRunning();
 			}
 			this.#publish();
 			return this.status();
@@ -257,7 +273,7 @@ export class SharedBrowser {
 		const availability = await this.availability();
 		const enabled = this.#stored.enabled;
 		return {
-			enabled, ...(this.host.connected ? { available: true } : this.host.startError ? { available: false, reason: this.host.startError } : availability),
+			enabled, screen: this.#stored.screen, ...(this.host.connected ? { available: true } : this.host.startError ? { available: false, reason: this.host.startError } : availability),
 			headed: this.host.connected ? this.host.headed : Boolean(hiddenScreen()),
 			running: this.host.connected, ...(this.host.version ? { chromium: this.host.version } : {}),
 			projects: Object.entries(this.#stored.projects).map(([projectId, value]) => ({ projectId, enabled: value.enabled, roles: value.roles })),

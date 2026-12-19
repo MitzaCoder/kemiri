@@ -35,7 +35,7 @@ function authority() {
 // server even when Chromium crashes or is closed by a different backend process.
 // All paths and settings are arguments, never interpolated into shell source.
 const runOnScreen = `
-dir=$1; display=$2; xvfb=$3; shift 3
+dir=$1; display=$2; xvfb=$3; geometry=$4; shift 4
 cleanup() {
 	if [ -n "$server" ]; then kill "$server"; wait "$server"; fi
 	rm -f -- "$dir/auth" "$dir/display" "$dir/pid"
@@ -45,7 +45,7 @@ server=
 trap cleanup EXIT
 if [ -n "$xvfb" ]; then
 	export XAUTHORITY="$dir/auth"
-	"$xvfb" -displayfd 3 -auth "$XAUTHORITY" -nolisten tcp -dpi 96 -screen 0 1920x1080x24 3>"$dir/display" &
+	"$xvfb" -displayfd 3 -auth "$XAUTHORITY" -nolisten tcp -dpi 96 -screen 0 "$geometry" 3>"$dir/display" &
 	server=$!
 	tries=0
 	until read -r number < "$dir/display"; do
@@ -63,8 +63,8 @@ echo "$browser" > "$dir/pid"
 wait "$browser"
 `;
 
-export async function screenCommand(directory: string, screen: NonNullable<ReturnType<typeof hiddenScreen>>, command: string[]) {
+export async function screenCommand(directory: string, screen: NonNullable<ReturnType<typeof hiddenScreen>>, geometry: string, command: string[]) {
 	const dir = await mkdtemp(join(directory, "screen-"));
 	if (screen.xvfb) await writeFile(join(dir, "auth"), authority(), { mode: 0o600 });
-	return { dir, command: ["/bin/sh", "-c", runOnScreen, "shared-browser", dir, screen.display, screen.xvfb, ...command] };
+	return { dir, command: ["/bin/sh", "-c", runOnScreen, "shared-browser", dir, screen.display, screen.xvfb, geometry, ...command] };
 }

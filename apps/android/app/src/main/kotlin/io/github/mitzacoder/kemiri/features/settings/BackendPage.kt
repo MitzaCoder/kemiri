@@ -8,6 +8,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.*
+import io.github.mitzacoder.kemiri.features.browser.rememberBrowser
+import io.github.mitzacoder.kemiri.protocol.BrowserSettingsSetRequest
 import io.github.mitzacoder.kemiri.features.status.*
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
@@ -65,6 +67,26 @@ internal fun ComputerAdvanced(repository: HarnessRepository, backend: BackendSes
     var confirmingRemove by rememberSaveable { mutableStateOf(false) }
     val connection by backend.client.state.collectAsStateWithLifecycle()
     SettingsSectionPage(ComputerSection.Advanced) {
+        if (connection.supports("shared-browser")) {
+            val browser = rememberBrowser(backend.client, connection.status == ConnectionStatus.Ready, connection.generation)
+            val save = rememberSaveState(backend.config.key)
+            browser?.screen?.let { screen ->
+                SettingsGroup(title = "Shared browser") {
+                    SettingsRow("Screen size", status = save, control = RowControl.Full,
+                        hint = "Changing the size restarts the shared browser for all projects. Tabs and sign-ins stay.") {
+                        Combobox(listOf(
+                            ComboOption("compact", "Compact · 1024 × 768"),
+                            ComboOption("laptop", "Laptop · 1366 × 768"),
+                            ComboOption("large-laptop", "Large laptop · 1536 × 864"),
+                            ComboOption("macbook", "MacBook · 1440 × 900"),
+                            ComboOption("full-hd", "Full HD · 1920 × 1080"),
+                        ), screen, { next ->
+                            if (next != screen) save.launch { backend.client.request(BrowserSettingsSetRequest(screen = next)) }
+                        }, "Screen size", enabled = save.status != SaveStatus.Saving)
+                    }
+                }
+            }
+        }
         if (connection.supports(io.github.mitzacoder.kemiri.data.HarnessFeature.APPS)) {
             AppAddressSettings(backend.client, connection.status == ConnectionStatus.Ready)
         }

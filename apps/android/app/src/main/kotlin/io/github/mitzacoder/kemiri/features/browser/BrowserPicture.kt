@@ -53,10 +53,14 @@ internal class BrowserInput(val tab: Long, val send: (ByteArray) -> Boolean) {
     }
 }
 
+private fun fitScale(page: IntSize, view: IntSize) = min(
+    view.width.coerceAtLeast(1).toFloat() / page.width, view.height.coerceAtLeast(1).toFloat() / page.height,
+)
+
 internal data class BrowserTransform(val scale: Float, val origin: Offset = Offset.Zero) {
     fun pagePoint(point: Offset) = (point - origin) / scale
     fun move(center: Offset, pan: Offset, zoom: Float, page: IntSize, view: IntSize): BrowserTransform {
-        val fit = view.width.toFloat() / page.width
+        val fit = fitScale(page, view)
         val next = (scale * zoom).coerceIn(fit, fit * 6)
         val corner = center + pan - pagePoint(center) * next
         return BrowserTransform(next, Offset(corner.x.coerceIn(min(0f, view.width - page.width * next), 0f),
@@ -79,7 +83,7 @@ internal fun BrowserPicture(client: HarnessClient, input: BrowserInput, holder: 
     var region by remember { mutableStateOf<CompletableDeferred<ImageBitmap>?>(null) }
     val base = picture
     val page = base?.size ?: IntSize(1, 1)
-    val fit = view.width.coerceAtLeast(1).toFloat() / page.width
+    val fit = fitScale(page, view)
     var transform by remember(page, view, desktop) { mutableStateOf(BrowserTransform(fit)) }
     var detail by remember { mutableStateOf<Detail?>(null) }
     val sharp = detail?.takeIf { it.base === base && it.transform == transform }

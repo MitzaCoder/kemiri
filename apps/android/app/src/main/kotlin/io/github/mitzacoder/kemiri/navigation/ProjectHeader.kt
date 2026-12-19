@@ -313,7 +313,7 @@ fun RowScope.ProjectHeaderActions(context: ProjectScreenContext, panel: Destinat
     val tasksName = if (connection.supports(HarnessFeature.TASK_REPORTS)) "Tasks" else "Board"
     // A worker's page offers what reads its transcript: its context and memory (web `WorkerTranscript`).
     val worker = route.workerId != null
-    val browser = io.github.mitzacoder.kemiri.features.browser.rememberBrowser(context, connection.supports("shared-browser"), connection.generation)
+    val browser = io.github.mitzacoder.kemiri.features.browser.rememberBrowser(client, connection.supports("shared-browser"), connection.generation)
     var showBrowser by rememberSaveable(backend.config.key, route.projectId) { mutableStateOf(false) }
     if (showBrowser) io.github.mitzacoder.kemiri.features.browser.BrowserSheet(context, browser) { showBrowser = false }
     val actions = buildList {

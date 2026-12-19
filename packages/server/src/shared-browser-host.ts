@@ -23,6 +23,7 @@ import { base64Bytes, cookieBelongsToSite, cookieHost, InputQueue, inputCalls, N
 import { ChromiumProcess, type ChromiumHandle } from "./shared-browser-process.ts";
 import { BrowserBlocks, type BrowserBlock } from "./shared-browser-blocks.ts";
 import { BrowserSites, siteHost } from "./shared-browser-sites.ts";
+import { fitXvfbWindow } from "./shared-browser-x11.ts";
 import { TabViewer } from "./shared-browser-viewer.ts";
 
 // A native permission bubble is outside the screencast. Leave notifications at
@@ -33,8 +34,6 @@ const PROMPT_PERMISSIONS = [
 	"loopback-network", "keyboard-lock", "pointer-lock", "captured-surface-control", "automatic-fullscreen", "vr", "ar",
 ];
 
-/** Desktop width, small enough that a page stays readable in the side panel; a watcher's picture is scaled, the page never resized for it. */
-export const VIEWPORT = { width: 1024, height: 640 } as const;
 const MAX_STEPS = 8;
 const IDLE_AFTER_MS = 3_000;
 
@@ -233,6 +232,7 @@ export class BrowserHost {
 
 	/** Start (or adopt) Chromium, connect, and attach every known tab. Concurrent callers share one attempt. */
 	connect(): Promise<CdpConnection> {
+		if (this.#restarting) return this.#restarting;
 		this.#wanted = true;
 		if (this.#connecting) return this.#connecting;
 		if (this.#cdp && !this.#cdp.closed) return Promise.resolve(this.#cdp);
@@ -329,7 +329,7 @@ export class BrowserHost {
 		for (const off of this.#unsubscribe.splice(0)) off();
 		this.#sessions.clear();
 		for (const tab of this.tabs.values()) {
-			tab.sessionId = undefined;
+			tab.sessionId = undefined; tab.last = undefined;
 			// What the page was waiting on went with it; the owner keeps the tab and gets the page again once it is reopened.
 			tab.popup = undefined; tab.standIn = undefined; tab.pending = {}; tab.ownerScriptId = undefined;
 			for (const entry of [...tab.viewers]) { tab.viewers.delete(entry); entry.viewer.close(); entry.ended("restarted"); }
@@ -343,8 +343,21 @@ export class BrowserHost {
 		this.#retryTimer = setTimeout(() => { void this.connect().catch(error => { this.options.log(`shared browser: reconnect failed: ${error}`); if (!this.#cdp) this.#lost(cdp); }); }, delay);
 	}
 
+	#restarting?: Promise<CdpConnection>;
+
+	async restartIfRunning(): Promise<void> {
+		if (!this.#wanted) return;
+		this.#restarting = (async () => {
+			await this.#connecting?.catch(() => undefined);
+			await this.disconnect(true, true);
+			this.#wanted = true;
+			return this.#connect();
+		})();
+		try { await this.#restarting; } finally { this.#restarting = undefined; }
+	}
+
 	/** Planned stop: leave Chromium running when `closeBrowser` is false (a backend shutdown), close it cleanly when true. */
-	async disconnect(closeBrowser: boolean): Promise<void> {
+	async disconnect(closeBrowser: boolean, restarting = false): Promise<void> {
 		this.#wanted = false;
 		this.startError = undefined;
 		clearTimeout(this.#retryTimer);
@@ -354,7 +367,7 @@ export class BrowserHost {
 			clearTimeout(tab.controlLost); tab.input?.close(); tab.input = undefined;
 			tab.abort.abort(); tab.abort = new AbortController();
 			for (const wake of [...tab.held.keys()]) wake();
-			for (const entry of [...tab.viewers]) { tab.viewers.delete(entry); entry.viewer.close(); entry.ended(closeBrowser ? "disabled" : "restarted"); }
+			for (const entry of [...tab.viewers]) { tab.viewers.delete(entry); entry.viewer.close(); entry.ended(closeBrowser && !restarting ? "disabled" : "restarted"); }
 			if (tab.control && !tab.changingControl) await this.handBack(tab.tabId, undefined, "closed");
 			else await this.#cleanTransfers(tab);
 			tab.control = undefined; tab.controlConnection = undefined; tab.driver = this.#restingDriver(tab);
@@ -363,6 +376,7 @@ export class BrowserHost {
 		cdp?.close();
 		this.#cdp = undefined;
 		clearTimeout(this.#changeTimer); clearTimeout(this.#saveTimer);
+		this.#changeTimer = this.#saveTimer = undefined;
 		await this.save();
 	}
 
@@ -375,9 +389,26 @@ export class BrowserHost {
 		this.#sessions.set(sessionId, tab);
 		const send = (method: string, params: object = {}) => cdp.send(method, params, sessionId);
 		await send("Page.enable");
-		if (this.headed) await send("Page.bringToFront");
+		await send("Page.bringToFront");
+		// A restored profile can remember smaller bounds. Measure the actual page after
+		// sizing the window: browser chrome varies by platform and Chromium version.
+		const { width, height } = this.#process.dimensions;
+		const { windowId, bounds } = await cdp.send<{ windowId: number; bounds: { width: number; height: number } }>("Browser.getWindowForTarget", { targetId });
+		if (bounds.width !== width || bounds.height !== height) {
+			await cdp.send("Browser.setWindowBounds", { windowId, bounds: { left: 0, top: 0, width, height } });
+			if (this.#handle?.displayDir) await fitXvfbWindow(this.#handle.displayDir, width, height);
+		}
+		// X11 and the renderer process the resize asynchronously.
+		for (let attempt = 0; ; attempt++) {
+			const { cssVisualViewport: page } = await cdp.send<{ cssVisualViewport: { clientWidth: number; clientHeight: number } }>("Page.getLayoutMetrics", {}, sessionId);
+			if (page.clientWidth === width || attempt === 20) {
+				this.#pageSize = { width, height: Math.round(page.clientHeight) };
+				break;
+			}
+			await Bun.sleep(20);
+		}
 		await send("Emulation.setFocusEmulationEnabled", { enabled: true });
-		await send("Emulation.setDeviceMetricsOverride", this.#metrics(tab.viewport));
+		if (tab.viewport || !this.headed) await send("Emulation.setDeviceMetricsOverride", this.#metrics(tab.viewport));
 		await send("Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => undefined);
 		await send("Network.enable");
 		// handleAuthRequests: a site's sign-in prompt comes to the host, which answers it (the owner) or cancels it (an agent).
@@ -626,7 +657,7 @@ export class BrowserHost {
 					const frame = event.params.frame;
 					if (!page.popup) this.blocks.frame(tab, frame.url, frame.parentId ? undefined : frame.loaderId);
 					if (frame.parentId) return;
-					void cdp.send("Emulation.setDeviceMetricsOverride", this.#metrics(page.popup ? undefined : tab.viewport), event.sessionId).catch(() => undefined);
+					if (!this.headed || tab.viewport || page.popup) void cdp.send("Emulation.setDeviceMetricsOverride", this.#metrics(page.popup ? undefined : tab.viewport), event.sessionId).catch(() => undefined);
 					if (page.popup && tab.popup) { tab.popup.url = String(event.params.frame.url ?? tab.popup.url); tab.popup.mainFrameId = event.params.frame.id; this.#changed(); return; }
 					if (!tab.control && !tab.signIn) tab.privateNavigation = false;
 					tab.url = String(event.params.frame.url ?? tab.url); tab.mainFrameId = event.params.frame.id; tab.updatedAt = this.#now();
@@ -1020,11 +1051,11 @@ export class BrowserHost {
 		return { held: true, ms: Date.now() - started, outcome };
 	}
 
-	#metrics(size: Tab["viewport"] = VIEWPORT) {
-		// The viewport can be smaller (or taller) than the window. Keep X11's real
-		// screen dimensions rather than reporting a screen narrower than the window.
-		return { ...size, deviceScaleFactor: 1, mobile: false,
-			...(this.headed ? {} : { screenWidth: Math.max(1024, size.width), screenHeight: Math.max(728, size.height) }) };
+	#pageSize!: { width: number; height: number };
+
+	#metrics(size: Tab["viewport"] = this.#pageSize) {
+		const { width, height } = this.#process.dimensions;
+		return { ...size, deviceScaleFactor: 1, mobile: false, ...(this.headed ? {} : { screenWidth: width, screenHeight: height }) };
 	}
 
 	async #resetViewport(tab: Tab) {
@@ -1045,7 +1076,7 @@ export class BrowserHost {
 		const layout = choice ?? "phone";
 		// Keep 1 CSS pixel per input unit even without a viewport meta tag. Mobile emulation
 		// would apply Chrome's implicit 980px layout and invalidate the input transform.
-		tab.viewport = layout === "phone" ? { width, height } : { width: VIEWPORT.width, height: Math.min(2560, Math.round(height * VIEWPORT.width / width)) };
+		tab.viewport = layout === "phone" ? { width, height } : { width: 1024, height: Math.min(2560, Math.round(height * 1024 / width)) };
 		const saved = request.layout && host ? sites.setLayout(host, request.layout) : undefined;
 		const [viewport] = await Promise.all([
 			choice ? undefined : cdp.send<{ result: { value?: boolean } }>("Runtime.evaluate", {
@@ -1395,7 +1426,7 @@ export class BrowserHost {
 		if (!cdp || cdp.closed || !front) throw new ServerError("not_ready", "This tab is not open in the browser right now");
 		const entry = { viewer: undefined as unknown as TabViewer, ended: options.ended };
 		const viewer = new TabViewer({
-			tabId, cdp, targetId: front.targetId, maxWidth: options.maxWidth, pageSize: () => tab.popup ? VIEWPORT : tab.viewport ?? VIEWPORT, send: options.send,
+			tabId, cdp, targetId: front.targetId, maxWidth: options.maxWidth, pageSize: () => tab.popup ? this.#pageSize : tab.viewport ?? this.#pageSize, send: options.send,
 			onEnded: () => { tab.viewers.delete(entry); },
 			// While the owner holds the tab the last picture is not kept: it would show the owner's page to the next viewer.
 			onPicture: picture => { if (!tab.control && !tab.signIn) tab.last = picture; },
@@ -1404,13 +1435,13 @@ export class BrowserHost {
 		tab.viewers.add(entry);
 		const initial = await this.#firstPicture(cdp, tab, front.sessionId, options.maxWidth);
 		await viewer.start(initial);
-		return { viewer, ...(tab.popup ? VIEWPORT : tab.viewport ?? VIEWPORT), stop: () => { tab.viewers.delete(entry); viewer.close(); } };
+		return { viewer, ...(tab.popup ? this.#pageSize : tab.viewport ?? this.#pageSize), stop: () => { tab.viewers.delete(entry); viewer.close(); } };
 	}
 
 	/** The picture a viewer sees first: a fresh capture, since a still page produces no screencast frames. */
 	async #firstPicture(cdp: CdpConnection, tab: Tab, sessionId: string, maxWidth: number): Promise<{ jpeg: Uint8Array; width: number; height: number; capturedAt: number } | undefined> {
 		try {
-			const size = tab.popup ? VIEWPORT : tab.viewport ?? VIEWPORT;
+			const size = tab.popup ? this.#pageSize : tab.viewport ?? this.#pageSize;
 			const scale = Math.min(1, maxWidth / size.width);
 			const shot = await cdp.send<{ data: string }>("Page.captureScreenshot", {
 				format: "jpeg", quality: 70, clip: { x: 0, y: 0, ...size, scale },

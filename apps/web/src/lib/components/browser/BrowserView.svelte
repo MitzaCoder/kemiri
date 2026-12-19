@@ -18,7 +18,7 @@
 		feed: SharedBrowserFeed;
 		tab: BrowserTab;
 		board?: ProjectBoard;
-		/** The widest picture to ask for; by default the view's own width in device pixels, at most the page's 1024. */
+		/** The widest picture to ask for; by default the view's own width in device pixels, up to the stream limit of 1024. */
 		maxWidth?: number;
 		/** A small picture for a chat card: no pill, no ring. */
 		compact?: boolean;
@@ -199,7 +199,7 @@
 			const point = pointOf(event);
 			if (!point) return;
 			event.preventDefault();
-			const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 640 : 1;
+			const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? pageSize.height : 1;
 			send({ type: 'wheel', modifiers: modifiersOf(event), ...point, deltaX: event.deltaX * unit, deltaY: event.deltaY * unit }, true);
 		};
 		element.addEventListener('wheel', wheel, { passive: false });
@@ -269,7 +269,7 @@
 </script>
 
 <div class="wrap">
-<div class="view" bind:clientWidth={width} class:compact class:mine data-ring={compact ? 'none' : ring} data-testid="browser-view" data-tab={tab.tabId}>
+<div class="view" style:aspect-ratio={`${pageSize.width} / ${pageSize.height}`} bind:clientWidth={width} class:compact class:mine data-ring={compact ? 'none' : ring} data-testid="browser-view" data-tab={tab.tabId}>
 	<canvas
 		bind:this={canvas}
 		class="picture"
@@ -404,7 +404,7 @@
 
 <style>
 	.wrap { width: 100%; display: flex; flex-direction: column; gap: 8px; }
-	.view { position: relative; width: 100%; aspect-ratio: 1280 / 800; border-radius: 14px; overflow: hidden; background: var(--chat-surface-2); isolation: isolate; box-shadow: 0 0 0 1px var(--tone-border); transition: box-shadow 0.5s; font-size: 12.5px; }
+	.view { position: relative; width: 100%; border-radius: 14px; overflow: hidden; background: var(--chat-surface-2); isolation: isolate; box-shadow: 0 0 0 1px var(--tone-border); transition: box-shadow 0.5s; font-size: 12.5px; }
 	.view.compact { border-radius: 9px; }
 	.picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #fff; opacity: 0; transition: opacity 0.2s; }
 	.picture.drawn { opacity: 1; }

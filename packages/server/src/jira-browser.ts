@@ -1,5 +1,5 @@
 import type { SharedBrowser } from "./shared-browser.ts";
-import type { CdpConnection } from "./shared-browser-cdp.ts";
+import { CdpError, type CdpConnection } from "./shared-browser-cdp.ts";
 import { siteHost } from "./shared-browser-sites.ts";
 
 type JiraIssue = { key: string; fields: Record<string, unknown> };
@@ -60,10 +60,23 @@ export class JiraBrowser {
 	}
 }
 
+async function createHiddenPage(cdp: CdpConnection) {
+	const create = () => cdp.send<{ targetId: string }>("Target.createTarget", { url: "about:blank", background: true, hidden: true });
+	try { return await create(); }
+	catch (error) {
+		// Chromium 157 checks for an existing frame to detect remote debugging.
+		// With --no-startup-window there may be none yet. Never navigate the blank tab.
+		if (!(error instanceof CdpError) || !error.message.includes("Hidden target can be created only when remote debugging is enabled")) throw error;
+		const blank = await cdp.send("Target.createTarget", { url: "about:blank", background: true });
+		try { return await create(); }
+		finally { await cdp.send("Target.closeTarget", { targetId: blank.targetId }).catch(() => undefined); }
+	}
+}
+
 /** Give an empty document the site's origin without loading the site's scripts, redirects or service worker.
  * Only the synthetic document is intercepted. Chromium handles credentials on the REST calls itself. */
 async function requestIssues(cdp: CdpConnection, site: string, keys: string[], details: boolean, allowed: () => boolean): Promise<Answer | undefined> {
-	const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank", background: true, hidden: true });
+	const { targetId } = await createHiddenPage(cdp);
 	try {
 		const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
 		const send = (method: string, params: object) => cdp.send(method, params, sessionId, 15_000);

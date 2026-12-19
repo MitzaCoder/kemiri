@@ -2027,6 +2027,10 @@ export class HarnessClient {
 		return (await this.#call<Extract<Response, { type: "browser.settings.set" }>>({ type: "browser.settings.set", enabled })).status;
 	}
 
+	async setBrowserScreen(screen: import("@kemiri/protocol").BrowserScreen): Promise<BrowserStatus> {
+		return (await this.#call<Extract<Response, { type: "browser.settings.set" }>>({ type: "browser.settings.set", screen })).status;
+	}
+
 	async setBrowserProject(project: BrowserProjectSetting): Promise<BrowserStatus> {
 		return (await this.#call<Extract<Response, { type: "browser.settings.set" }>>({ type: "browser.settings.set", project })).status;
 	}

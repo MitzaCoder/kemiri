@@ -64,7 +64,7 @@ function demoSite() {
 				<a id="secret" href="/secret">Members only</a>
 				<div id="out"></div>
 				<script>for (const id of ['pick','when','tone','fruit','file']) document.getElementById(id).addEventListener('change', event => { document.getElementById('out').textContent += id + '=' + (event.target.files ? event.target.files[0].name : event.target.value) + ';'; });</script>`);
-			if (url.pathname === "/bar") return html("Bar", `<div style="position:fixed;left:0;top:0;width:1024px;height:12px;background:#cc3333"></div>`);
+			if (url.pathname === "/bar") return html("Bar", `<div style="position:fixed;left:0;top:0;width:100vw;height:12px;background:#cc3333"></div>`);
 			if (url.pathname === "/popup") return html("Popup", `<h1>Sign in with a provider</h1><button id="approve" onclick="window.opener.postMessage('approved', '*'); window.close()">Approve</button>`);
 			if (url.pathname === "/report.txt") return new Response("quarterly numbers", { headers: { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="report.txt"' } });
 			if (url.pathname === "/secret") {
@@ -647,6 +647,7 @@ stack("phone layout is controller-only, remembers Desktop and sends a separate s
 	const site = demoSite();
 	const tabId = await openSite(f, "/", site.origin);
 	const me = owner(f, tabId);
+	const originalHeight = await me.page("innerHeight");
 	const layout = { type: "browser.layout", host: "127.0.0.1", tabId, holder: me.holder, width: 390, height: 720 } as const;
 	expect((await status(f.client)).capabilities.phone).toBe(true);
 	expect((await f.client.request(layout)).type).toBe("error");
@@ -671,7 +672,7 @@ stack("phone layout is controller-only, remembers Desktop and sends a separate s
 	expect(f.client.binaryFrames.length).toBe(before + 1); // No clip-sized screencast or refresh loop.
 	expect((await f.client.request({ ...sharp, x: 980 })).type).toBe("error");
 	await me.handBack();
-	expect(await me.page("innerHeight")).toBe(640);
+	expect(await me.page("innerHeight")).toBe(originalHeight);
 	await me.takeOver();
 	expect(await f.client.request(layout)).toMatchObject({ layout: "desktop", suggestDesktop: false });
 }, 60_000);

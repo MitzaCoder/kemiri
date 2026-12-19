@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-	BROWSER_ACK_BYTES, BROWSER_FRAME, BROWSER_PICTURE_HEADER_BYTES, BROWSER_PICTURE_WINDOW, HARNESS_FEATURES, LEGACY_HARNESS_FEATURES, TERMINAL_FRAME,
+	BROWSER_SCREENS, type BrowserScreen, BROWSER_ACK_BYTES, BROWSER_FRAME, BROWSER_PICTURE_HEADER_BYTES, BROWSER_PICTURE_WINDOW, HARNESS_FEATURES, LEGACY_HARNESS_FEATURES, TERMINAL_FRAME,
 	type BrowserInputEvent, decodeBrowserInput, encodeBrowserInput, decodeBrowserAck, decodeBrowserPicture, decodeTerminalFrame, encodeBrowserAck, encodeBrowserPicture, isBrowserFrame,
 } from "@kemiri/protocol";
 import { inputCalls, InputQueue } from "../src/shared-browser-native.ts";
@@ -242,3 +242,57 @@ test.skipIf(process.platform !== "linux" || !Bun.which("Xvfb"))("a failed hidden
 		expect(await browser.status()).toMatchObject({ available: false, running: false, reason: expect.stringContaining("Xvfb") });
 	} finally { await browser.host.disconnect(true); await rm(dataDir, { recursive: true, force: true }); }
 });
+
+test("a screen choice survives reopening without enabling the browser or granting roles", async () => {
+	const dataDir = await mkdtemp(join(tmpdir(), "browser-screen-"));
+	const options = { dataDir, log() {}, agentCommand: async () => null };
+	try {
+		await Bun.write(join(dataDir, "browser/settings.json"), JSON.stringify({ version: 1, enabled: false, projects: {} }));
+		const browser = new SharedBrowser(options);
+		await browser.open();
+		expect((await browser.status()).screen).toBe("laptop");
+		await browser.setScreen("macbook");
+		const reopened = new SharedBrowser(options);
+		await reopened.open();
+		expect(await reopened.status()).toMatchObject({ enabled: false, running: false, projects: [], screen: "macbook" });
+	} finally { await rm(dataDir, { recursive: true, force: true }); }
+});
+
+test.skipIf(!Bun.which("chromium") || (process.platform === "linux" && !Bun.which("Xvfb")) || process.platform === "win32")(
+	"each hidden screen fits the window and Live page, keeping the tab and session across resizes", async () => {
+	const dataDir = await mkdtemp(join(tmpdir(), "browser-screen-"));
+	const browser = new SharedBrowser({ dataDir, log() {}, agentCommand: async () => null, findChromium: () => Bun.which("chromium") });
+	const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("<title>Display</title>Ready", { headers: { "content-type": "text/html" } }) });
+	try {
+		await browser.open();
+		await browser.setEnabled(true);
+		await browser.setSite("127.0.0.1", "always");
+		const tab = await browser.host.tabFor({ key: "demo", projectId: "demo", kind: "coordinator", threadId: "main", label: "Demo", conversationId: 1 });
+		const url = `http://127.0.0.1:${site.port}/`;
+		await browser.host.connection!.send("Page.navigate", { url }, tab.sessionId);
+		await browser.host.connection!.send("Network.setCookie", { url, name: "session", value: "demo" }, tab.sessionId);
+		for (let i = 0; i < 100 && tab.url !== url; i++) await Bun.sleep(20);
+		for (const screen of Object.keys(BROWSER_SCREENS) as BrowserScreen[]) {
+			const { width, height } = BROWSER_SCREENS[screen];
+			const status = await browser.setScreen(screen);
+			expect(status.tabs[0]).toMatchObject({ tabId: tab.tabId, loaded: true });
+			const pid = browser.host.pid;
+			await browser.setScreen(screen);
+			expect(browser.host.pid).toBe(pid);
+			const view = await browser.watch(tab.tabId, { maxWidth: 640, send: () => true, ended() {} });
+			try {
+				expect(view.width).toBe(width);
+				expect(view.height).toBeLessThan(height);
+				expect(view.height).toBeGreaterThan(0);
+				const { result } = await browser.host.connection!.send<{ result: { value: unknown } }>("Runtime.evaluate", {
+					expression: `[location.href, screen.width, screen.height, outerWidth, outerHeight, innerWidth, innerHeight, document.cookie]`, returnByValue: true,
+				}, tab.sessionId);
+				expect(result.value).toEqual([url, width, height, width, height, width, view.height, "session=demo"]);
+			} finally { view.stop(); }
+		}
+	} finally {
+		await browser.host.disconnect(true);
+		site.stop(true);
+		await rm(dataDir, { recursive: true, force: true });
+	}
+}, 60_000);

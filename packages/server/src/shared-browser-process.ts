@@ -9,6 +9,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readlink, rm } from "node:fs/promises";
+import { BROWSER_SCREENS, type BrowserScreen } from "@kemiri/protocol";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { hasRenderNode, hiddenScreen, screenCommand } from "./shared-browser-display.ts";
@@ -18,8 +19,8 @@ import { CdpConnection } from "./shared-browser-cdp.ts";
 import { runUserScopeCommand } from "./managed-app-process.ts";
 import { scopeCommand, UserScopeProbe, userScopeEnvironment } from "./user-scopes.ts";
 
-export type ChromiumHandle = { port: number; wsUrl: string; version: string; pid: number | undefined; headed: boolean; adopted: boolean };
-type ChromiumRecord = { pid: number | undefined; port: number; startedAt: string; wsUrl?: string; headed?: boolean };
+export type ChromiumHandle = { displayDir?: string; screen?: BrowserScreen; port: number; wsUrl: string; version: string; pid: number | undefined; headed: boolean; adopted: boolean };
+type ChromiumRecord = { displayDir?: string; screen?: BrowserScreen; pid: number | undefined; port: number; startedAt: string; wsUrl?: string; headed?: boolean };
 
 export const CHROMIUM_FLAGS = [
 	"--no-first-run",
@@ -29,7 +30,6 @@ export const CHROMIUM_FLAGS = [
 	"--password-store=basic",
 	// A page cannot find the machine's addresses through WebRTC.
 	"--webrtc-ip-handling-policy=disable_non_proxied_udp",
-	"--window-size=1024,728",
 ] as const;
 
 export async function chromiumVersionOf(port: number): Promise<{ webSocketDebuggerUrl: string; browser: string } | undefined> {
@@ -81,7 +81,10 @@ export class ChromiumProcess {
 	/** The Chromium this object last started or adopted, so a planned stop still finds it after its profile folder is gone. */
 	#known: ChromiumHandle | undefined;
 
+	get dimensions() { return BROWSER_SCREENS[this.options.screen()]; }
+
 	constructor(readonly options: {
+		screen: () => BrowserScreen;
 		directory: string;
 		executable: () => string | null;
 		log: (message: string) => void;
@@ -101,7 +104,7 @@ export class ChromiumProcess {
 		if (!endpoint) return undefined;
 		const version = await chromiumVersionOf(endpoint.port);
 		if (!version || (record?.wsUrl && record.wsUrl !== version.webSocketDebuggerUrl)) return undefined;
-		return this.#known = { port: endpoint.port, wsUrl: version.webSocketDebuggerUrl, version: version.browser,
+		return this.#known = { displayDir: record?.displayDir, screen: record?.screen, port: endpoint.port, wsUrl: version.webSocketDebuggerUrl, version: version.browser,
 			pid: record?.port === endpoint.port ? record.pid : undefined, headed: record?.headed === true, adopted: true };
 	}
 
@@ -113,7 +116,11 @@ export class ChromiumProcess {
 
 	async #ensure(): Promise<ChromiumHandle> {
 		const existing = await this.adopt();
-		if (existing) return existing;
+		const preset = this.options.screen();
+		if (existing?.screen === preset) return existing;
+		// A detached pre-preset browser, or a backend stopped between saving and restarting.
+		if (existing) await this.close();
+		const { width, height } = BROWSER_SCREENS[preset];
 		const executable = this.options.executable();
 		if (!executable) throw new Error("No Chromium or Chrome was found. Install one or set KEMIRI_BROWSER_EXECUTABLE.");
 		await checkProfile(this.profile);
@@ -125,27 +132,28 @@ export class ChromiumProcess {
 		const port = listener.port;
 		listener.stop(true);
 		const args = [`--user-data-dir=${this.profile}`, "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${port}`, ...CHROMIUM_FLAGS,
+			`--window-size=${width},${height}`, "--window-position=0,0", "--force-device-scale-factor=1",
 			...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
 			// Keep session cookies but never open the previous windows before Fetch is attached.
 			"--restore-last-session", "--no-startup-window"];
 		const screen = hiddenScreen();
 		if (screen) {
-			const launch = await screenCommand(this.options.directory, screen,
-				[executable, "--ozone-platform=x11", "--force-device-scale-factor=1",
+			const launch = await screenCommand(this.options.directory, screen, `${width}x${height}x24`,
+				[executable, "--ozone-platform=x11",
 					...(hasRenderNode() ? ["--use-gl=angle", "--use-angle=gl-egl"] : []), ...args]);
 			await this.#launch(launch.command);
-			const handle = await this.#waitForBrowser(port, { dir: launch.dir });
+			const handle = await this.#waitForBrowser(port, preset, { dir: launch.dir });
 			if (handle) return handle;
 			throw new Error(SCREEN_FAILURE);
 		}
 		if (process.platform === "linux") throw new Error(SCREEN_FAILURE);
-		const pid = await this.#launch([executable, "--headless=new", ...args]);
-		const handle = await this.#waitForBrowser(port, { pid });
+		const pid = await this.#launch([executable, "--headless=new", `--screen-info={${width}x${height}}`, ...args]);
+		const handle = await this.#waitForBrowser(port, preset, { pid });
 		if (handle) return handle;
 		throw new Error("Chromium did not start");
 	}
 
-	async #waitForBrowser(port: number, start: { dir: string } | { pid: number | undefined }) {
+	async #waitForBrowser(port: number, screen: BrowserScreen, start: { dir: string } | { pid: number | undefined }) {
 		const headed = "dir" in start;
 		const browserPid = () => headed ? Number(readFileSync(join(start.dir, "pid"), "utf8")) : start.pid;
 		try {
@@ -160,7 +168,7 @@ export class ChromiumProcess {
 					const { processInfo } = await cdp.send<{ processInfo: { type: string; id: number }[] }>("SystemInfo.getProcessInfo", {});
 					if (!processInfo.some(p => p.type === "browser" && p.id === pid)) throw new Error("Unexpected Chromium on the debugging port");
 				} finally { cdp.close(); }
-				const record = { pid, port, wsUrl, headed, startedAt: new Date().toISOString() } satisfies ChromiumRecord;
+				const record = { ...("dir" in start && existsSync(join(start.dir, "auth")) ? { displayDir: start.dir } : {}), screen, pid, port, wsUrl, headed, startedAt: new Date().toISOString() } satisfies ChromiumRecord;
 				await writeJsonFile(this.#recordPath, record, 0o600);
 				return this.#known = { ...record, version: version.browser, adopted: false };
 			}

@@ -845,22 +845,31 @@ under the system temp directory in `ksb-<uid>-<hash of the data dir>/`, because 
   plain-process fallback may not survive a service restart. On Linux, use the existing private X display named by
   `KEMIRI_BROWSER_DISPLAY` (never the desktop's `DISPLAY`), otherwise `Xvfb` on `PATH`. A shell in the same detached
   scope starts Xvfb with `-displayfd` for atomic display selection, no TCP listener and a fresh private Xauthority cookie.
-  Its 1920 × 1080 screen uses 96 DPI. Headed tabs keep the real screen dimensions while DevTools sizes the page
-  independently, including tall phone and Desktop layouts. Where a GPU render node is accessible, Chromium uses
+  Its screen uses 96 DPI. **Screen size** (`browser.settings.set { screen }`, T745) is a backend setting in
+  `browser/settings.json`: Compact 1024 × 768, Laptop 1366 × 768 (default, including existing installations),
+  Large laptop 1536 × 864, MacBook 1440 × 900 or Full HD 1920 × 1080. A change closes running Chromium cleanly
+  and reconnects through the normal tab recovery path, keeping the profile and session cookies. An idle backend
+  with no browser process stays idle. Neither project roles nor site permissions change.
+  The private Xvfb screen and Chromium window share the selected dimensions. Chromium trims one pixel from
+  each dimension on bare X11, even for DevTools window bounds. On its own Xvfb only, the host uses the private
+  cookie and X11 ConfigureWindow to resize that window as a window manager would. A supplied display stays
+  operator-managed. DevTools measures the page left after browser chrome; the Live frame and input mapping
+  follow that size rather than a fixed aspect ratio. Android's temporary Phone and Desktop layouts still resize
+  the page independently during Take over. Where a GPU render node is accessible, Chromium uses
   ANGLE with EGL for hardware WebGL. Otherwise it chooses its normal graphics backend. The shell waits for Chromium, then stops only the X server
   it started and removes the private files. A backend adopting Chromium also inherits this display lifetime.
-  Headed Chromium uses X11 at unit scale, a 1024 × 728 window and a 1024 × 640 page. The host brings each
+  Headed Chromium uses X11 at unit scale. The host brings each
   attached tab to the front once so Chromium initializes its window dimensions before it goes into the background.
   By the owner's choice, `navigator.webdriver` stays false for agent work and Take over. In both modes Kemiri picks
   a free loopback debugging port and passes the number explicitly: port zero alone turns the flag on. There is no
   user-agent, navigator or automation override. The launcher verifies Chromium's PID via DevTools and records the
-  browser WebSocket URL for adoption, rejecting a different browser on a reused port. An older running Chromium
-  is still adopted via `DevToolsActivePort` until the shared browser is switched off and back on.
+  browser WebSocket URL for adoption, rejecting a different browser on a reused port. The record also tracks the preset. A running
+  browser with a different or missing preset is restarted once rather than adopted at the wrong size.
   Linux requires the hidden display. A missing or failed display prevents launch instead of changing the lasting
   profile to headless. Browser and Settings show the failure or label a headless session (including adoption).
   On Linux the launcher checks the 108-byte Unix socket limit including the terminator. It refuses live, foreign
   or unverifiable profile locks and leaves reclamation of a dead local PID's lock to Chromium itself.
-  macOS runs `--headless=new` with screen dimensions at least as large as the window: moving a native window off-screen cannot guarantee it stays hidden or avoids taking desktop focus.
+  macOS runs `--headless=new` with matching `--screen-info`, window dimensions and DevTools screen metrics: moving a native window off-screen cannot guarantee it stays hidden or avoids taking desktop focus.
   Settings shows the running mode (including an adopted session) or the detected mode before launch. Both modes use
   `--webrtc-ip-handling-policy=disable_non_proxied_udp`, a password store of `basic` and no background networking.
   Chromium inherits the backend’s system locale and time zone
@@ -1071,7 +1080,8 @@ agent works in this project. In the chat, `browser_open` is the **card** of a ru
 screen), the state and the last steps in plain words, and a link that opens the tab on it; every other `browser_*` call is
 a one-line step. The **Sites** view lists each site's rule with the three choices, an Add field and the limit below.
 Settings → Computer → Advanced → **Shared browser** has the switch, the reason when Chromium is not found, and per project
-the roles that get the tools. Everything reads the backend's pushed state, so a second device sees it change.
+the roles that get the tools. On web and Android this group also shows Screen size and warns about the restart.
+Everything reads the backend's pushed state, so a second device sees it change.
 
 #### Android Browser sheet (T721)
 
@@ -7513,8 +7523,11 @@ Decided with the user on 2026-11-06 (cards on 2026-11-07). Contract in `packages
   use its enabled shared browser. Both `refs.status` and `refs.details` check the exact project link site, including
   any context path. Unconfigured browse links cannot start a browser read or reuse its cached result. `JiraBrowser`
   serializes reads per host. A hidden, temporary target gets an empty document at that origin by intercepting just
-  its navigation. No site scripts, service worker, redirects, agent permissions, visible tabs or saved sign-ins are
-  involved. Chromium fetches with its own cookies, checks `/rest/api/2/myself` first (anonymous search may succeed),
+  its navigation. If Chromium rejects hidden target creation because it finds no frame for remote debugging,
+  the backend opens a temporary background `about:blank` tab, retries hidden target creation once and closes
+  the blank tab. Only the hidden target receives the Jira origin. No site scripts, service worker, redirects,
+  agent permissions or saved sign-ins are involved. Chromium fetches with its own cookies, checks
+  `/rest/api/2/myself` first (anonymous search may succeed),
   then uses Cloud v3 search/jql or v2 search for up to 50 keys, or the issue endpoint with `*navigable` for a card.
   Only selected fields come back. Take over, sign-in, Never, active refusals and the host's Retry-After pause block
   reads. A 429 or 503 deadline also applies to agents. Browser failures including 401 and redirects rest that site

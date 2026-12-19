@@ -313,11 +313,24 @@ export const BrowserProjectSettingSchema = Type.Object({
 });
 export type BrowserProjectSetting = Static<typeof BrowserProjectSettingSchema>;
 
+export const BrowserScreenSchema = Type.Union([
+	Type.Literal("compact"), Type.Literal("laptop"), Type.Literal("large-laptop"), Type.Literal("macbook"), Type.Literal("full-hd"),
+]);
+export type BrowserScreen = Static<typeof BrowserScreenSchema>;
+export const BROWSER_SCREENS = {
+	compact: { label: "Compact", width: 1024, height: 768 },
+	laptop: { label: "Laptop", width: 1366, height: 768 },
+	"large-laptop": { label: "Large laptop", width: 1536, height: 864 },
+	macbook: { label: "MacBook", width: 1440, height: 900 },
+	"full-hd": { label: "Full HD", width: 1920, height: 1080 },
+} satisfies Record<BrowserScreen, { label: string; width: number; height: number }>;
+
 export const BrowserStatusSchema = Type.Object({
 	enabled: Type.Boolean({ description: "The owner turned the shared browser on for this backend. Off by default." }),
 	available: Type.Boolean({ description: "Chromium and the agent-browser tool can run here." }),
 	reason: Type.Optional(Type.String({ description: "Why not, in a sentence for the owner." })),
 	running: Type.Boolean({ description: "Chromium is running now." }),
+	screen: Type.Optional(BrowserScreenSchema),
 	headed: Type.Optional(Type.Boolean({ description: "Uses a hidden display, or will on next launch if not running." })),
 	chromium: Type.Optional(Type.String({ description: "Chromium's version." })),
 	projects: Type.Array(BrowserProjectSettingSchema),
@@ -344,11 +357,12 @@ export const BrowserStatusRequestSchema = Type.Object({
 });
 export type BrowserStatusRequest = Static<typeof BrowserStatusRequestSchema>;
 
-/** Turn the browser on or off for the backend, or choose which agents of one project get its tools. */
+/** Set the backend screen, turn the browser on or off, or choose which agents of one project get its tools. */
 export const BrowserSettingsSetRequestSchema = Type.Object({
 	type: Type.Literal("browser.settings.set"),
 	id: RequestIdSchema,
 	enabled: Type.Optional(Type.Boolean()),
+	screen: Type.Optional(BrowserScreenSchema),
 	project: Type.Optional(BrowserProjectSettingSchema),
 });
 export type BrowserSettingsSetRequest = Static<typeof BrowserSettingsSetRequestSchema>;
