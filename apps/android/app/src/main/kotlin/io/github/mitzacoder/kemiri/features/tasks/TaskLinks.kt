@@ -1,13 +1,12 @@
 package io.github.mitzacoder.kemiri.features.tasks
 
 import androidx.compose.runtime.*
-import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import io.github.mitzacoder.kemiri.ui.theme.TaskStatusTone
-import io.github.mitzacoder.kemiri.ui.components.TaskStatusBadge
+import io.github.mitzacoder.kemiri.features.refs.BriefSheet
+import io.github.mitzacoder.kemiri.features.refs.LocalRefLinks
+import io.github.mitzacoder.kemiri.data.projectThreads
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.HarnessFeature
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
@@ -58,7 +57,6 @@ class TaskLinks internal constructor(
 val LocalTaskLinks = compositionLocalOf<TaskLinks?> { null }
 
 /** Offers [TaskLinks] from the project's shared board to everything in [content]. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProvideTaskLinks(context: ProjectScreenContext?, content: @Composable () -> Unit) {
     if (context == null || context.route.workerId != null) {
@@ -77,23 +75,20 @@ fun ProvideTaskLinks(context: ProjectScreenContext?, content: @Composable () -> 
     val links = registry.takeIf { supported && loaded }
     CompositionLocalProvider(LocalTaskLinks provides links, LocalPreviewTaskId provides previewTaskId, content = content)
     previewTaskId?.let { id ->
-        val task = links?.task(id)
-        ModalBottomSheet(onDismissRequest = { previewTaskId = null }, containerColor = Jarvis.colors.bg) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(id, style = MaterialTheme.typography.labelLarge, color = Jarvis.colors.accent2)
-                if (task == null) Text("Task not found.")
-                else {
-                    Text(task.title, style = MaterialTheme.typography.titleMedium, color = Jarvis.colors.fg)
-                    if (statusDetails && task.state != null) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TaskStatusBadge(taskStateLabel(task), taskStateTone(task))
-                            if (task.state.additionalRunningWork() != null) TaskStatusBadge("Working", TaskStatusTone.Working)
-                        }
-                    } else TaskStatusBadge(task.status)
-                    TextButton(onClick = { previewTaskId = null; links?.open(id) }) { Text("Open task") }
-                }
-                TextButton(onClick = { previewTaskId = null }) { Text("Close preview") }
+        val view by board.view.collectAsStateWithLifecycle()
+        val task = view.task(id)?.let { if (statusDetails) it else it.copy(state = null) }
+        val dismiss = { previewTaskId = null }
+        if (task == null || links == null) {
+            BriefSheet(null, dismiss) { Text("$id · Task not found.", color = Jarvis.colors.fg) }
+        } else {
+            val refs = LocalRefLinks.current
+            val question = briefQuestion(task, view.questions)
+            val askedBy = question?.let {
+                val threads = projectThreads(context, connection.supports("threads") || connection.supports("coordinators"))
+                questionAskedBy(it, threads?.value?.threads.orEmpty())
             }
+            TaskBrief(task, view.tasks, question, askedBy, refs?.links, { refs?.status(it) },
+                open = { questionId -> dismiss(); latest.openTask(id, questionId) }, dismiss = dismiss)
         }
     }
 }

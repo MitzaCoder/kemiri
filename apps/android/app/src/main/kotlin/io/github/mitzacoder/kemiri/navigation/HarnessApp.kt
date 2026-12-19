@@ -369,7 +369,7 @@ private fun HarnessNavigation(
         // Task and ref links reach the chat, the panels and the task sheet, which all sit inside.
         CompositionLocalProvider(LocalTaskMascotSurfaceVisible provides (wide || drawer.isClosed),
             LocalTaskMascotProject provides "${chat?.backendKey}:${chat?.projectId}") {
-        ProvideTaskLinks(context) { io.github.mitzacoder.kemiri.features.files.ProvideCodeLinks(context, current) { ProvideRefLinks(context) {
+        io.github.mitzacoder.kemiri.features.files.ProvideCodeLinks(context, current) { ProvideRefLinks(context) { ProvideTaskLinks(context) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
             val sideBySide = panel != null && !phoneTasksTab && maxWidth >= 840.dp && context != null
             val visibleContext = context?.copy(activePanel = if (sideBySide) resolvedPanelTab(panel.tab, tabs) else null)

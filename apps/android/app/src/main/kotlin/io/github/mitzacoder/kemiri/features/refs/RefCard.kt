@@ -5,9 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,7 +20,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.mitzacoder.kemiri.features.tasks.taskStatusTone
+import io.github.mitzacoder.kemiri.features.tasks.TaskType
+import io.github.mitzacoder.kemiri.features.tasks.rememberTaskMinuteNow
 import io.github.mitzacoder.kemiri.protocol.BoardTask
 import io.github.mitzacoder.kemiri.protocol.ProjectLinks
 import io.github.mitzacoder.kemiri.protocol.RefDetails
@@ -31,7 +30,6 @@ import io.github.mitzacoder.kemiri.protocol.RefDetailsJira
 import io.github.mitzacoder.kemiri.protocol.RefDetailsJiraUnavailable
 import io.github.mitzacoder.kemiri.protocol.RefDetailsPull
 import io.github.mitzacoder.kemiri.protocol.RefStatus
-import io.github.mitzacoder.kemiri.ui.components.Lucide
 import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
 import io.github.mitzacoder.kemiri.ui.components.TaskStatusDot
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
@@ -45,7 +43,6 @@ import io.github.mitzacoder.kemiri.ui.theme.textStyle
  * way out to GitHub or Jira. Without details (no `ref-details`, no tool or login) it says what is known: the label, the
  * link and the state last read for the board, never an error.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RefCardSheet(
     card: ShownCard,
@@ -65,16 +62,14 @@ internal fun RefCardSheet(
     val known by details.known.collectAsStateWithLifecycle()
     val loading by details.loading.collectAsStateWithLifecycle()
     val read = known[identity]?.details
-    val status = remember(card.ref, tasks, links, statuses) {
-        boardRefFor(card.ref, tasks.flatMap { it.refs }, links)?.let(statuses)
-    }
+    val status = remember(card.ref, tasks, links) {
+        boardRefFor(card.ref, tasks.flatMap { it.refs }, links)
+    }?.let(statuses)
     val naming = remember(card.ref, tasks, links) { tasksNaming(card.ref, tasks, links) }
     val href = when (read) { is RefDetailsPull -> read.url; is RefDetailsIssue -> read.url; is RefDetailsJira -> read.url; else -> null }
         ?: status?.url ?: card.href
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Jarvis.colors.surface) {
-        RefCardContent(card.ref, read, status, loading = read == null && identity in loading, naming, canOpenTasks, href, openTask, openAddress, reviewPull,
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp))
-    }
+    RefCardContent(card.ref, read, status, loading = read == null && identity in loading, naming, canOpenTasks,
+        href, openTask, openAddress, reviewPull, onDismiss)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -90,16 +85,16 @@ private fun RefCardContent(
     openTask: (String) -> Unit,
     openAddress: (String) -> Unit,
     reviewPull: ((String) -> Unit)?,
-    modifier: Modifier,
+    dismiss: () -> Unit,
 ) {
     val colors = Jarvis.colors
-    val now = remember { System.currentTimeMillis() }
+    val now = rememberTaskMinuteNow()
     val state = cardState(details, status)
     val pullState = cardPullState(details, status)
     val title = when (details) { is RefDetailsPull -> details.title; is RefDetailsIssue -> details.title; is RefDetailsJira -> details.title; else -> null }
         ?.takeIf { it.isNotEmpty() } ?: status?.title.orEmpty()
     val small = textStyle(0.8125f, 1.25f / 0.8125f)
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    BriefSheet(state?.second, dismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 val icon = when {
@@ -118,15 +113,23 @@ private fun RefCardContent(
                 } else Text(cardRefLabel(ref), Modifier.weight(1f), style = mono, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 state?.let { (words, tone) -> StateBadge(words, tone, Modifier.widthIn(max = 180.dp)) }
             }
-            if (title.isNotEmpty()) Text(title, Modifier.semantics { heading() }, style = textStyle(1f, 1.375f, weight = 600), color = colors.fg, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (title.isNotEmpty()) Text(title, Modifier.semantics { heading() }, style = textStyle(1.125f, 1.3f, weight = 600), color = colors.fg, maxLines = 3, overflow = TextOverflow.Ellipsis)
             val author = when (details) { is RefDetailsPull -> details.author; is RefDetailsIssue -> details.author; else -> null }
             val updated = when (details) { is RefDetailsPull -> details.updatedAt; is RefDetailsIssue -> details.updatedAt; is RefDetailsJira -> details.updatedAt; else -> null }
-            val byline = buildString {
-                append(cardKindWords(ref, details, status))
-                author?.let { append(" by $it") }
-                updated?.let { append(" · updated ${relativeTimeWords(it, now)}") }
+            val opened = (details as? RefDetailsPull)?.overview?.createdAt.takeUnless { pullState == "merged" }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (author != null) {
+                    Initials(author)
+                    Text(if (pullState == "merged") "Author: $author" else author, Modifier.widthIn(max = 125.dp), style = TaskType.xsSemibold, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                val byline = listOfNotNull(
+                    cardKindWords(ref, details, status).takeIf { author == null },
+                    opened?.let { "opened ${relativeTimeWords(it, now)}" },
+                    (details as? RefDetailsPull)?.takeIf { it.state == "merged" }?.let { "merged into ${it.baseBranch}" },
+                    updated?.let { "updated ${relativeTimeWords(it, now)}" },
+                ).joinToString(" · ")
+                if (byline.isNotEmpty()) Text(byline, style = TaskType.xs, color = colors.fgMuted)
             }
-            Text(byline, style = textStyle(0.75f, 1f / 0.75f), color = colors.fgSubtle)
             if (details is RefDetailsJiraUnavailable) Text(details.message, style = small, color = colors.fgMuted)
         }
 
@@ -134,41 +137,8 @@ private fun RefCardContent(
             details == null && loading -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(.75f, .5f, .66f).forEach { Box(Modifier.fillMaxWidth(it).height(12.dp).clip(RoundedCornerShape(4.dp)).background(colors.surface2)) }
             }
-            details is RefDetailsPull -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FactRow("Branch") {
-                    Column {
-                        Text(details.headBranch, style = textStyle(0.75f, 1.4f, mono = true), color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("→ ${details.baseBranch}", style = textStyle(0.75f, 1.4f, mono = true), color = colors.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val conflicts = details.conflicts
-                        if ((pullState == "open" || pullState == "draft") && conflicts != null) {
-                            Text(if (conflicts) "Has conflicts with the base branch" else "No conflicts", style = small, color = if (conflicts) colors.danger else colors.fgSubtle)
-                        }
-                    }
-                }
-                FactRow("Checks") {
-                    val checks = details.checks
-                    if (checks == null) Text("None", style = small, color = colors.fgSubtle)
-                    else Column {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TaskStatusDot(checksTone(checks))
-                            Text(checksWords(checks), style = small, color = colors.fg)
-                        }
-                        failingChecksWords(checks)?.let { Text("Failing: $it", style = small, color = colors.fgMuted) }
-                    }
-                }
-                FactRow("Reviews") {
-                    Column {
-                        reviewLines(details.reviews).forEach { line ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
-                                TaskStatusDot(line.tone, Modifier.padding(top = 7.dp))
-                                Text(line.text, style = small, color = colors.fg)
-                            }
-                        }
-                    }
-                }
-                FactRow("Changes") { Text(changeWords(details.additions, details.deletions, details.changedFiles), style = small, color = colors.fg) }
-            }
-            details is RefDetailsIssue -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            details is RefDetailsPull -> PullBrief(details, openAddress)
+            details is RefDetailsIssue -> BriefFacts {
                 FactRow("Assignees") {
                     Text(details.assignees.ifEmpty { null }?.joinToString(", ") ?: "Nobody", style = small,
                         color = if (details.assignees.isEmpty()) colors.fgSubtle else colors.fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -185,7 +155,7 @@ private fun RefCardContent(
                 FactRow("Comments") { Text("${details.comments}", style = small, color = colors.fg) }
                 Excerpt(details.excerpt, title)
             }
-            details is RefDetailsJira -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            details is RefDetailsJira -> BriefFacts {
                 details.priority?.let { FactRow("Priority") { Text(it, style = small, color = colors.fg) } }
                 FactRow("Assignee") { Text(details.assignee ?: "Unassigned", style = small, color = if (details.assignee == null) colors.fgSubtle else colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 details.reporter?.let { FactRow("Reporter") { Text(it, style = small, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
@@ -202,37 +172,38 @@ private fun RefCardContent(
             }
         }
 
-        if (tasks.isNotEmpty()) Column(Modifier.fillMaxWidth().drawBehind {
-            drawLine(colors.border, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(size.width, 0f), 1.dp.toPx())
-        }.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(if (tasks.size == 1) "Task naming it" else "Tasks naming it", style = textStyle(0.75f, 1f / 0.75f, weight = 500), color = colors.fgSubtle)
+        if (tasks.isNotEmpty()) Column {
+            HorizontalDivider(color = colors.border)
             tasks.forEach { task ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(6.dp))
-                    .then(if (canOpenTasks) Modifier.clickable(role = Role.Button) { openTask(task.id) } else Modifier)
-                    .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TaskStatusDot(taskStatusTone(task.status))
-                    Text(task.id, style = textStyle(0.8125f, 1.25f / 0.8125f, weight = 600, mono = true), color = colors.accent2)
-                    Text(task.title, Modifier.weight(1f), style = small, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                BriefTaskRow(task.id, task, Modifier.heightIn(min = 48.dp)
+                    .then(if (canOpenTasks) Modifier.clickable(role = Role.Button) { openTask(task.id) } else Modifier))
             }
         }
+        val checked = when (details) {
+            is RefDetailsPull -> details.checkedAt to details.stale
+            is RefDetailsIssue -> details.checkedAt to null
+            is RefDetailsJira -> details.checkedAt to null
+            else -> null
+        }
+        val note = checked?.let { (at, stale) -> (if (stale == true) "Last known · " else "") + "Read ${relativeTimeWords(at, now)}" }
+        val reviewable = details is RefDetailsPull || pullState != null || (ref is ResolvedRef.Github && ref.kind == "pull")
+        if (reviewPull != null && reviewable) {
+            BriefFooter("Review in Kemiri", { reviewPull(href) }, note, "GitHub", { openAddress(href) }, external = true)
+        } else BriefFooter(openWords(ref), { openAddress(href) }, note, external = true)
+    }
+}
 
-        if (reviewPull != null && (details is RefDetailsPull || status is io.github.mitzacoder.kemiri.protocol.RefStatusPull || (ref is ResolvedRef.Github && ref.kind == "pull"))) {
-            Button(onClick = { reviewPull(href) }, Modifier.fillMaxWidth()) { Text("Review in Kemiri") }
-        }
-        OutlinedButton(onClick = { openAddress(href) }, Modifier.fillMaxWidth(), border = BorderStroke(1.dp, colors.border),
-            colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.surface2.copy(alpha = .6f), contentColor = colors.fg)) {
-            Text(openWords(ref), style = textStyle(0.8125f, 1.25f / 0.8125f, weight = 500))
-            Spacer(Modifier.width(6.dp))
-            LucideGlyph(Lucide.ExternalLink, size = 14.dp)
-        }
+@Composable
+internal fun BriefFacts(content: @Composable ColumnScope.() -> Unit) {
+    val colors = Jarvis.colors
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = colors.bg.copy(alpha = .62f), border = BorderStroke(1.dp, colors.border)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp), content = content)
     }
 }
 
 /** A state as a pill in its tone (web `.task-status-badge`). */
 @Composable
-private fun StateBadge(words: String, tone: TaskStatusTone, modifier: Modifier = Modifier) {
+internal fun StateBadge(words: String, tone: TaskStatusTone, modifier: Modifier = Modifier) {
     val color = Jarvis.colors.taskStatus(tone)
     Surface(modifier, shape = RoundedCornerShape(50), color = color.copy(alpha = .12f), contentColor = color, border = BorderStroke(1.dp, color.copy(alpha = .40f))) {
         Row(Modifier.padding(horizontal = 8.dp).heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

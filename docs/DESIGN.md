@@ -7927,6 +7927,18 @@ generic live-reference matcher in chat, so none is invented here. Artifact/commi
 ordinary external URLs retain their existing dedicated behavior. No protocol/backend changes or
 reference fetching are added.
 
+**Android Brief previews.** `ProvideTaskLinks` sits inside the reference provider so task sheets
+can show the same cached ref states as the board. The read-only `TaskBrief` chooses a current
+owner question, live work, blocking tasks or a report from the shared board. Answer opens the task
+with the question ID through the same attention route as notifications. Choices are labels, not
+answer controls. Postponed and agent questions do not prompt for an answer.
+
+Tasks and external cards share a scrollable Material bottom sheet with a faint status tint.
+Swipe down, tap outside or use Back to dismiss. Open pull requests show checks, review and
+conflicts; closed and merged ones omit those gates. A merged card names the author and last update,
+not the merger or merge time. Commit, discussion and closing-issue details come from the existing
+optional pull overview. Issue and Jira cards keep their people, fields and description excerpts.
+
 ### Task links and feedback
 
 Artifact reviews (T215 / D88) are plain Markdown: `Comments on "…"` followed by an
