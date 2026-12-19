@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.terminal
 
+import io.github.mitzacoder.kemiri.MockServerWebSocketListener
 import io.github.mitzacoder.kemiri.data.*
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.*
@@ -29,7 +30,7 @@ class TerminalHandleTest {
         var ignoreOpens = 0
         private var nextTerminal = 7L
 
-        fun listener() = object : WebSocketListener() {
+        fun listener() = object : MockServerWebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { sockets.add(webSocket) }
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) { frames.add(bytes.toByteArray()) }
             override fun onMessage(webSocket: WebSocket, text: String) {

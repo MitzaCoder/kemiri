@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.usage
 
+import io.github.mitzacoder.kemiri.MockServerWebSocketListener
 import io.github.mitzacoder.kemiri.data.*
 import io.github.mitzacoder.kemiri.features.usage.*
 import kotlinx.coroutines.*
@@ -18,7 +19,7 @@ class UsageWatchTest {
         val sockets = CopyOnWriteArrayList<WebSocket>()
         val server = MockWebServer()
         fun subscription(label: String) = """[{"providerId":"test","label":"$label","plan":null,"account":null,"windows":[],"source":"usage_api","updatedAt":null,"error":null}]"""
-        fun listener(supported: Boolean) = object : WebSocketListener() {
+        fun listener(supported: Boolean) = object : MockServerWebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { sockets.add(webSocket) }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val r = wireJson.parseToJsonElement(text).jsonObject

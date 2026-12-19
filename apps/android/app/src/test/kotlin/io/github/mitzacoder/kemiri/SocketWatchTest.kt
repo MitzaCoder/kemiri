@@ -17,7 +17,7 @@ class SocketWatchTest {
         val received = CopyOnWriteArrayList<JsonObject>()
         val sockets = CopyOnWriteArrayList<WebSocket>()
         val server = MockWebServer()
-        fun listener(number: Int) = object : WebSocketListener() {
+        fun listener(number: Int) = object : MockServerWebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { sockets.add(webSocket) }
             override fun onMessage(ws: WebSocket, text: String) {
                 val req = wireJson.parseToJsonElement(text).jsonObject

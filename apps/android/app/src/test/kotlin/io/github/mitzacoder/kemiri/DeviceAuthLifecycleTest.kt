@@ -179,7 +179,7 @@ class DeviceAuthLifecycleTest {
             val store = Store(SavedDeviceAuth("backend", sessionId = "session", sessionToken = "retained", rotateAfter = "2030-01-31T00:00:00Z"))
             server.reply("""{"backendId":"backend","mode":"required","authVersion":1}""")
             server.reply("""{"backendId":"backend","sessionId":"session","accessToken":"access-memory","accessExpiresAt":"2030-01-01T00:15:00Z","rotateAfter":"2030-01-31T00:00:00Z"}""")
-            server.enqueue(MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
+            server.enqueue(MockResponse.Builder().webSocketUpgrade(object : MockServerWebSocketListener() {
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     val request = wireJson.parseToJsonElement(text).jsonObject
                     assertEquals("access-memory", request.getValue("auth").jsonObject.string("accessToken"))
@@ -187,7 +187,6 @@ class DeviceAuthLifecycleTest {
                     webSocket.send("""{"type":"hello","id":"$id","protocolVersion":1,"server":{"name":"test","version":"1"},"backendId":"backend","auth":{"mode":"required","sessionId":"session","accessExpiresAt":"2030-01-01T00:15:00Z"},"features":["device-auth-v1"]}""")
                     webSocket.send("""{"type":"auth.sessionRevoked","sessionId":"session"}""")
                 }
-                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, reason) }
             }).build())
             val client = HarnessClient(BackendConfig("Test", origin), deviceAuth = DeviceAuth(origin, store, label = "Test phone"))
             try {

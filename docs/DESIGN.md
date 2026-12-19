@@ -11680,7 +11680,10 @@ answer immediately with stored state and stream updates as recovery lands:
   `terminal.open`) and routes `conversation.view` and `conversation.watchEnded` directly into that watch's
   bounded channel (default 256 events) while still publishing on `client.events`. If a watch falls behind its
   own bounded buffer, `WatchSink` closes the channel with an overflow fault so `ConversationWatch` re-attaches
-  cleanly from its last entry ID instead of silently dropping Chord ops.
+  cleanly from its last entry ID instead of silently dropping Chord ops. On disconnect, the client removes
+  each watch or terminal sink by ID and instance before notifying it. A concurrent release or client close
+  can win that removal without causing a second notification or invalidating a singleton list copy.
+  Android socket tests use `MockServerWebSocketListener` to answer close frames so MockWebServer can drain its workers.
 - **Generation-aware reconnect re-attachment**: Because `client.state` is a conflated `StateFlow`, a fast
   network handoff (`Ready(gen=N) -> Reconnecting -> Ready(gen=N+1)`) can skip the intermediate non-ready state.
   `ConversationWatch` tracks the socket `generation` it attached to and resets any stale watch state whenever

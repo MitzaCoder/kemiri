@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.settings
 
+import io.github.mitzacoder.kemiri.MockServerWebSocketListener
 import io.github.mitzacoder.kemiri.data.*
 import io.github.mitzacoder.kemiri.features.settings.mergeLogin
 import io.github.mitzacoder.kemiri.features.settings.LoginSnapshots
@@ -95,7 +96,7 @@ class AuthLifecycleRegressionTest {
         val socket = AtomicReference<WebSocket>()
         val modelReads = AtomicInteger()
         val server = MockWebServer()
-        server.enqueue(MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(object : MockServerWebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { socket.set(webSocket) }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val ws = webSocket

@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.settings
 
+import io.github.mitzacoder.kemiri.MockServerWebSocketListener
 import io.github.mitzacoder.kemiri.data.*
 import io.github.mitzacoder.kemiri.protocol.*
 import java.util.concurrent.atomic.AtomicBoolean
@@ -24,7 +25,7 @@ class BackendCatalogRegressionTest {
         private val http = OkHttpClient()
         val backend: BackendSession
         init {
-            server.enqueue(MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
+            server.enqueue(MockResponse.Builder().webSocketUpgrade(object : MockServerWebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) { socket.set(webSocket) }
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     val ws = webSocket

@@ -614,7 +614,7 @@ class ProtocolRegressionTest {
         init {
             for (number in 1..6) server.enqueue(MockResponse.Builder().apply {
                 if (number == 1 && openingDelayMs > 0) headersDelay(openingDelayMs, TimeUnit.MILLISECONDS)
-            }.webSocketUpgrade(object : WebSocketListener() {
+            }.webSocketUpgrade(object : MockServerWebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) { sockets.add(webSocket) }
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     val request = wireJson.parseToJsonElement(text).jsonObject

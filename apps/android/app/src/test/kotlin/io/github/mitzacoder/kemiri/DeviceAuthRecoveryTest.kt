@@ -27,14 +27,13 @@ class DeviceAuthRecoveryTest {
     private fun MockWebServer.reply(body: String, status: Int = 200) = enqueue(MockResponse.Builder().code(status).body(body).build())
     private fun MockWebServer.discovery() = reply("""{"backendId":"backend","mode":"required","authVersion":1}""")
     private fun MockWebServer.refresh() = reply("""{"backendId":"backend","sessionId":"session","accessToken":"access-memory","accessExpiresAt":"2030-01-01T00:15:00Z","rotateAfter":"2030-01-31T00:00:00Z"}""")
-    private fun MockWebServer.socket(expire: Boolean = false, onHello: () -> Unit = {}) = enqueue(MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
+    private fun MockWebServer.socket(expire: Boolean = false, onHello: () -> Unit = {}) = enqueue(MockResponse.Builder().webSocketUpgrade(object : MockServerWebSocketListener() {
         override fun onMessage(webSocket: WebSocket, text: String) {
             onHello()
             val id = wireJson.parseToJsonElement(text).jsonObject.string("id")
             webSocket.send("""{"type":"hello","id":"$id","protocolVersion":1,"server":{"name":"test","version":"1"},"backendId":"backend","auth":{"mode":"required","sessionId":"session","accessExpiresAt":"2030-01-01T00:15:00Z"},"features":["device-auth-v1"]}""")
             if (expire) webSocket.close(4401, "auth_expired")
         }
-        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, reason) }
     }).build())
     private fun client(server: MockWebServer, store: Store): HarnessClient {
         val origin = server.url("/").toString().trimEnd('/')

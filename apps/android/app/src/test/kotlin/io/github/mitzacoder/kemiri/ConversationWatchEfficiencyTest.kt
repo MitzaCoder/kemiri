@@ -29,7 +29,7 @@ class ConversationWatchEfficiencyTest {
         fun entryJson(id: Long) = """{"id":$id,"conversationId":1,"kind":"${if (id % 2 == 0L) "pi.assistant" else "pi.user"}","model":[{"role":"${if (id % 2 == 0L) "assistant" else "user"}","content":"message $id"}]}"""
         val windowEntries = (401L..500L).joinToString(",") { entryJson(it) }
         val earlierEntries = (1L..400L).joinToString(",") { entryJson(it) }
-        server.enqueue(MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(object : MockServerWebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { sockets.add(webSocket) }
             override fun onMessage(ws: WebSocket, text: String) {
                 val req = wireJson.parseToJsonElement(text).jsonObject

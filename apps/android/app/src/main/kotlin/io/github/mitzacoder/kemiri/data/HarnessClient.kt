@@ -409,17 +409,19 @@ class HarnessClient(
     /** Send a binary terminal frame; false when there is no socket to put it on. */
     fun sendBinary(frame: ByteArray): Boolean = socket?.send(frame.toByteString()) ?: false
 
+    // Release, close and the connection's finally block can race. A singleton values.toList()
+    // can lose its only element between size and next(). Only the remover notifies the sink.
     private fun dropTerminals() {
-        val lost = terminalsById.values.toList()
-        terminalsById.clear()
-        lost.forEach { it.onConnectionLost() }
+        terminalsById.entries.forEach { (id, sink) ->
+            if (terminalsById.remove(id, sink)) sink.onConnectionLost()
+        }
     }
 
     private fun dropWatches() {
-        val lost = watchesById.values.toList()
-        watchesById.clear()
         watchOpens.clear()
-        lost.forEach { it.onConnectionLost() }
+        watchesById.entries.forEach { (id, sink) ->
+            if (watchesById.remove(id, sink)) sink.onConnectionLost()
+        }
     }
 
     private fun enqueueIncoming(webSocket: WebSocket, frame: Incoming, ended: CompletableDeferred<Throwable>) {
