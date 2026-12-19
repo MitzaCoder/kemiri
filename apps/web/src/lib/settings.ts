@@ -51,6 +51,7 @@ export type GeneralSectionId = (typeof GENERAL_SECTIONS)[number]["id"];
 export const COMPUTER_SECTIONS = [
 	{ id: "overview", label: "Overview", hint: "Status and software updates", icon: "server" },
 	{ id: "accounts", ...COMPUTER_ACCOUNTS, icon: "key-round" },
+	{ id: "local-models", label: "Local models", hint: "OpenAI-compatible servers on this computer or a trusted network", icon: "server" },
 	{ id: "storage", label: "Storage", hint: "Disk use by kind and project", icon: "hard-drive" },
 	{ id: "you", label: "You and memory", hint: "Your name and automatic memory cleanup", icon: "users" },
 	{ id: "mcp", ...COMPUTER_APPS, icon: "server" },

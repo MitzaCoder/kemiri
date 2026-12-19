@@ -224,6 +224,7 @@ type RuntimeEntry = {
 };
 
 export type ProjectManagerOptions = {
+	localServers?: import("./local-models.ts").LocalModelServers;
 	officialAgents?: OfficialAgentSessions;
 	browsers?: WorkerBrowserService;
 	sharedBrowser?: SharedBrowser;
@@ -383,6 +384,7 @@ export class ProjectManager {
 	readonly files: ChatFileStore;
 	readonly wireImages = new WireImageExternalizer();
 	readonly models: Models;
+	readonly localServers: ProjectManagerOptions["localServers"];
 	/** Every project's artifacts: `artifact_save` writes them, the `artifacts.*` requests read and delete them. */
 	readonly artifacts: ArtifactStore;
 	readonly #log: (message: string) => void;
@@ -470,6 +472,7 @@ export class ProjectManager {
  this.skills = options.skills ?? new ProjectSkillStore(options.store.dataDir);
  this.#homeDir = options.homeDir;
 		this.models = options.models;
+		this.localServers = options.localServers;
 		this.#log = options.log ?? ((message) => console.log(message));
 		this.browsers = options.browsers ?? new WorkerBrowserService({ dataDir: options.store.dataDir, log: this.#log });
 		this.artifacts = options.artifacts ?? new ArtifactStore({ dataDir: options.store.dataDir, log: this.#log, ...(projectFilesEnabled() ? { validateTour: async (projectId, input) => validateProjectTour(input, (await options.store.require(projectId)).path) } : {}) });
@@ -2023,7 +2026,7 @@ export class ProjectManager {
 		registry.install(board.extension);
   registry.install(defineExtension({ name: "attention-later-guidance", sections: [section("attention-later", () => LATER_INSTRUCTION)] }));
 		registry.install(workers.extension);
-		registry.install(createModelListExtension(this.models));
+		registry.install(createModelListExtension(this.models, async () => this.localServers?.refresh()));
 		registry.install(schedules.extension);
 		registry.install(threads.startExtension);
 		registry.install(threads.extension);

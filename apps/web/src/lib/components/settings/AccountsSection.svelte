@@ -41,8 +41,9 @@
 	const inProgress = (provider: ProviderInfo): boolean =>
 		backend.loginFor(provider.id) !== undefined || backend.finishedLoginFor(provider.id) !== undefined;
 
-	const configured = $derived(backend.providers.filter((provider) => provider.configured));
-	const others = $derived(backend.providers.filter((provider) => !provider.configured));
+	const providers = $derived(backend.providers.filter(provider => !provider.id.startsWith("local-")));
+	const configured = $derived(providers.filter((provider) => provider.configured));
+	const others = $derived(providers.filter((provider) => !provider.configured));
 	const signingIn = $derived(others.filter((provider) => inProgress(provider) && provider.id !== adding));
 	const addOptions = $derived<ComboOption[]>(
 		others.map((provider) => ({
@@ -85,9 +86,9 @@
 	icon="key-round"
 >
 	{#snippet actions()}
-		{#if backend.providers.length > 0}
+		{#if providers.length > 0}
 			<StatusChip tone={configured.length > 0 ? 'ok' : 'warn'} class="mt-1.5 max-sm:hidden">
-				{configured.length} of {backend.providers.length} ready
+				{configured.length} of {providers.length} ready
 			</StatusChip>
 		{/if}
 	{/snippet}
@@ -102,7 +103,7 @@
 
 	{#if !supported}
 		<Banner tone="warning">This computer does not offer accounts or API keys.</Banner>
-	{:else if backend.providers.length === 0}
+	{:else if providers.length === 0}
 		<p class="text-sm text-muted-foreground" role="status">Loading providers…</p>
 	{:else}
 		{#if signingIn.length > 0}

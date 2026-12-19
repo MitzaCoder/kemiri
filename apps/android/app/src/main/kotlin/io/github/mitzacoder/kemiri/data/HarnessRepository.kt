@@ -142,9 +142,9 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
         client.connect()
     }
     /** Only the newest requested catalog may publish; an older in-flight read cannot undo credential changes. */
-    suspend fun refreshModels() {
+    suspend fun refreshModels(change: ModelsListRequestLocalServer? = null) {
         val revision = synchronized(modelsLock) { ++modelsRevision }
-        val catalog = client.request(ModelsListRequest())
+        val catalog = client.request(ModelsListRequest(localServer = change))
         synchronized(modelsLock) {
             if (revision == modelsRevision) {
                 mutableModels.value = catalog.models

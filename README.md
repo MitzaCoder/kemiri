@@ -75,6 +75,8 @@ kemiri pair
 
 Open the private pairing URL in the same browser. Then connect a provider, choose a project folder and pick a coordinator model. **New coordinator** in the web sidebar starts another chat on the same project.
 
+**Local models.** On web or Android open **Settings → This computer → Local models**. Kemiri checks common localhost ports and loopback OpenAI-compatible servers in `~/.pi/agent/models.json`. For another trusted machine, enter its API address (for example `https://models.example.org/v1`) and choose **Add server**. Use **Refresh** after adding models. Search by model ID in chat, project worker settings or schedules. The backend must reach the server without a key. Selected models receive conversation and tool data, so use a trusted network. Kemiri records local usage at zero cost.
+
 [Download the signed Android APK](https://github.com/MitzaCoder/kemiri/releases/download/v0.1.0-pilot.10/kemiri-v0.1.0-pilot.10-android-universal.apk) (Android 12+, version code 1000009). Your phone needs your backend reachable over HTTPS; the APK is not a tunnel. Real-network Android pairing and macOS background service acceptance have automated coverage only.
 
 ### Install with your coding agent

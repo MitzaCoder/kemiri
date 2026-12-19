@@ -165,7 +165,7 @@ export async function resolveAgentModel(models: Models, input: AgentModelName, u
 }
 
 /** Read on demand so neither the model catalog nor credentials enter the recurring prompt. */
-export function createModelListExtension(models: Models): Extension {
+export function createModelListExtension(models: Models, refreshLocal?: () => Promise<unknown>): Extension {
 	const modelList = defineTool({
 		name: "model_list",
 		description: "Find ready models on this backend. Shows exact IDs and names. Use thread for jobs or coordinators.",
@@ -176,6 +176,7 @@ export function createModelListExtension(models: Models): Extension {
 		}),
 		replay: "safe",
 		execute: async ({ query, use = "worker", offset = 0 }) => {
+			await refreshLocal?.();
 			const toolText = (text: string) => ({ output: [{ type: "text" as const, text }] });
 			const queryWords = words(query ?? "");
 			const matching = catalogModels(models).filter(model => {

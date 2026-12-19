@@ -29,6 +29,7 @@ enum class GeneralSection(override val id: String, override val label: String, o
 enum class ComputerSection(override val id: String, override val label: String, override val hint: String, override val icon: SettingsIcon, override val term: String? = null) : SettingsSectionInfo {
     Overview("overview", "Overview", "Status and software updates", SettingsIcon.Server),
     Accounts("accounts", "AI accounts", "Sign in to AI providers or add API keys", SettingsIcon.KeyRound, "Accounts and API keys"),
+    LocalModels("local-models", "Local models", "OpenAI-compatible servers on this computer or a trusted network", SettingsIcon.Server),
     Storage("storage", "Storage", "Disk use by kind and project", SettingsIcon.HardDrive),
     You("you", "You and memory", "Your name and automatic memory cleanup", SettingsIcon.Users),
     Mcp("mcp", "Connected apps", "Outside tools agents can use", SettingsIcon.Server, "MCP servers"),

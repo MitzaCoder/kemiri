@@ -67,6 +67,7 @@ internal fun GeneralSettingsScreen(
                 page.alertReason?.let { reason -> ToneBanner(BannerTone.Warning) { Text(reason) } }
                 when (computerSectionFor(active)) {
                     ComputerSection.Accounts -> AccountsPage(backend)
+                    ComputerSection.LocalModels -> LocalModelsPage(backend)
                     ComputerSection.Storage -> SettingsSectionPage(ComputerSection.Storage) {
                         StorageView(backend, navigate = navigator.open)
                     }

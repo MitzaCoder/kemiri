@@ -1595,15 +1595,30 @@ data class ProjectStateEvent(
 @Serializable
 data class ModelsListRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "models.list",
-    val `id`: String = java.util.UUID.randomUUID().toString()
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `localServer`: ModelsListRequestLocalServer? = null
+)
+
+@Serializable
+data class ModelsListRequestLocalServer(
+    val `address`: String,
+    val `remove`: Boolean
 )
 
 @Serializable
 data class ModelsListResponse(
     @kotlinx.serialization.EncodeDefault val `type`: String = "models.list",
     val `id`: String,
+    val `localServers`: List<ModelsListResponseLocalServersItem>? = null,
     val `providers`: List<ProviderInfo>,
     val `models`: List<ModelInfo>
+)
+
+@Serializable
+data class ModelsListResponseLocalServersItem(
+    val `address`: String,
+    val `automatic`: Boolean,
+    val `count`: Long
 )
 
 @Serializable

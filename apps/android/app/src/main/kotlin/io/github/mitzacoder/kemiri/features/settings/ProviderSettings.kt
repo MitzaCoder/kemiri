@@ -200,7 +200,7 @@ internal fun AccountsPage(backend: BackendSession) {
     }
     var expanded by rememberSaveable { mutableStateOf(listOf<String>()) }
     var adding by rememberSaveable { mutableStateOf("") }
-    val providers = catalog?.providers.orEmpty()
+    val providers = catalog?.providers.orEmpty().filterNot { it.id.startsWith("local-") }
     val configured = providers.filter { it.configured }
     val others = providers.filter { !it.configured }
     fun inProgress(provider: ProviderInfo) = logins.values.any { it.providerId == provider.id }
@@ -459,5 +459,47 @@ internal fun SecureWhileShown() {
     DisposableEffect(window) {
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         onDispose { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+}
+
+@Composable
+internal fun LocalModelsPage(backend: BackendSession) {
+    val catalog by backend.modelCatalog.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var address by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(false) }
+    fun refresh(change: ModelsListRequestLocalServer? = null) {
+        busy = true
+        error = false
+        scope.launch {
+            try {
+                backend.refreshModels(change)
+                if (change?.remove == false) address = ""
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { error = true }
+            finally { busy = false }
+        }
+    }
+    SettingsSectionPage(ComputerSection.LocalModels) {
+        if (error) ToneBanner(BannerTone.Error) { Text("Check the server address and try again.") }
+        SettingsGroup(title = "Model servers", description = "Local servers appear automatically. Selecting a model sends conversation and tool data to that server.") {
+            val servers = catalog?.localServers
+            if (servers == null) Text("Local discovery unavailable on this computer.")
+            else {
+                servers.forEach { server ->
+                    SettingsRow(server.address, hint = if (server.count < 0) "Unavailable" else "${server.count} chat models") {
+                        if (server.automatic) Text("Automatic", style = MaterialTheme.typography.labelSmall)
+                        else TextButton(enabled = !busy, onClick = { refresh(ModelsListRequestLocalServer(server.address, true)) }) { Text("Remove") }
+                    }
+                }
+                OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Server address") }, placeholder = { Text("http://computer:8080/v1") })
+                Row {
+                    TextButton(enabled = !busy, onClick = { refresh() }) { Text("Refresh") }
+                    Button(enabled = !busy && address.isNotBlank(), onClick = { refresh(ModelsListRequestLocalServer(address.trim(), false)) }) { Text("Add server") }
+                }
+            }
+        }
     }
 }

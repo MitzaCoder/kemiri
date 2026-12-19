@@ -45,7 +45,7 @@ export function modelDisplayName(provider: string, model: Pick<Model<string>, "i
 /** Claude Code version sent with Anthropic requests; kept aligned with pi-ai's OAuth identity (1.6.0: 2.1.322). */
 export const CLAUDE_CODE_VERSION = "2.1.322";
 
-export function createHarnessModels(options: { credentials: CredentialStore; officialAgent?: Provider }): Models {
+export function createHarnessModels(options: { credentials: CredentialStore; officialAgent?: Provider }): ReturnType<typeof createModels> {
 	const models = createModels({ credentials: options.credentials });
 	// Side-effect free factories: their API SDKs load lazily on the first request.
 	models.setProvider(opencodeGoProvider());

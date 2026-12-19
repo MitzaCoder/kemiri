@@ -334,7 +334,11 @@ export const ProjectsConfigureRequestSchema = Type.Object({
 });
 export type ProjectsConfigureRequest = Static<typeof ProjectsConfigureRequestSchema>;
 
-export const ModelsListRequestSchema = Type.Object({ type: Type.Literal("models.list"), id: RequestIdSchema });
+export const ModelsListRequestSchema = Type.Object({
+	type: Type.Literal("models.list"),
+	id: RequestIdSchema,
+	localServer: Type.Optional(Type.Object({ address: Type.String(), remove: Type.Boolean() })),
+});
 export type ModelsListRequest = Static<typeof ModelsListRequestSchema>;
 
 export const CredentialsListRequestSchema = Type.Object({
@@ -728,6 +732,7 @@ export type ModelInfo = Static<typeof ModelInfoSchema>;
 export const ModelsListResponseSchema = Type.Object({
 	type: Type.Literal("models.list"),
 	id: RequestIdSchema,
+	localServers: Type.Optional(Type.Array(Type.Object({ address: Type.String(), automatic: Type.Boolean(), count: Type.Integer() }))),
 	providers: Type.Array(ProviderInfoSchema),
 	models: Type.Array(ModelInfoSchema),
 });

@@ -9870,6 +9870,27 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   costs. See [release facts and compatibility](research/fable-5-2.md)
   for the prefix-binding migration, 30-day retention and subscription quota caveats.
 - Providers: opencode-go, anthropic, openai (all exist in pi-ai).
+- **Local models.** The server creates its own pi-ai registry, not the pi CLI registry. Before wrapping it for
+  usage, timing and outage handling, it adds OpenAI Chat Completions providers discovered by `LocalModelServers`.
+  It refreshes on `models.list` and the agent's `model_list`, not by running completion probes. Discovery reads
+  `/v1/models` on loopback ports 11434, 1234, 12434 and 8080, plus loopback `openai-completions` providers in
+  `~/.pi/agent/models.json` and explicitly added HTTP(S) base URLs. A bare host defaults to HTTP and a root path
+  to `/v1`. Only owner-added addresses persist in the backend data directory (`local-model-servers.json`).
+  On both clients Settings → This computer → Local models sends an optional add/remove with `models.list` and
+  receives a fresh catalog and server list (count -1 means unavailable). Automatic servers disappear on failure;
+  saved ones stay visible. A provider ID hashes the normalized address, so equal model IDs on different servers
+  stay distinct. Removing a server never silently changes saved model choices or worker fallback order.
+  Servers must allow anonymous access. Discovery rejects redirects and never sends credentials. The completions
+  client supplies a placeholder key, not pi secrets. Only connect trusted servers: they see prompts and tool data.
+
+  A boolean chat capability or an explicit chat entry in a capabilities list takes precedence. Otherwise exclude
+  likely embeddings, ranking, speech, transcription, diffusion, image generation and prompt upsampling by task,
+  type, capability and ID. This is heuristic when metadata is missing. Loading models to test chat support can
+  evict a running model. Matching pi entries by base URL and exact ID contribute display name, context and output
+  limits, input modalities, reasoning, effort mapping, sampling parameters and compatibility settings. For other
+  IDs use reported context length or a 32K estimate, up to 8K output, text only and thinking off. Local rates
+  are known zero, not unknown prices. Normal live request logging and Model speeds apply to these models too.
+  Chat, coordinator, worker, thread, job and schedule selection use the shared catalog without a separate allowlist.
 - Client pickers, the agent's `model_list`, name matching and suggestions share display-name corrections keyed
   by provider, model ID and the exact bundled name. OpenCode Go's `deepseek-v4.1-flash` displays
   **DeepSeek V4.1 Flash 1214** while pi-ai calls it 1017. Once pi-ai changes that name, its new name wins.
@@ -10513,6 +10534,7 @@ The shared section order and route names (a quiet technical term follows the pla
 | This device | About (Android: About and licences) | `about` | Kemiri versions; licences on Android |
 | This computer | Overview | `overview` | Connection, release, disk, deploy and software updates |
 | This computer | AI accounts (Accounts and API keys) | `accounts` | Sign-in, API keys and monthly plan prices |
+| This computer | Local models | `local-models` | Discovered chat models and trusted server addresses |
 | This computer | Storage | `storage` | Cached disk use by kind and project (`storage-summary`) |
 | This computer | You and memory | `you` | Your name and automatic memory cleanup |
 | This computer | Connected apps (MCP servers) | `mcp` | Outside tools and their computer-wide policies |

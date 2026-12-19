@@ -806,8 +806,9 @@ export class ClientConnection {
 					return;
 				}
 				case "models.list": {
+					const localServers = await this.#manager.localServers?.refresh(request.localServer);
 					const catalog = await this.#manager.catalog();
-					this.#respond({ type: "models.list", id: request.id, ...catalog });
+					this.#respond({ type: "models.list", id: request.id, ...(localServers && { localServers }), ...catalog });
 					return;
 				}
     case "skills.marketplace": {

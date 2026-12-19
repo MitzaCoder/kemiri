@@ -151,6 +151,7 @@ export class BackendConnection {
 	models = $state<ModelInfo[]>([]);
 	providers = $state<ProviderInfo[]>([]);
 	modelsLoaded = $state(false);
+	localServers = $state<{ address: string; automatic: boolean; count: number }[]>();
 	credentials = $state<CredentialInfo[]>([]);
 	/** Running OAuth logins, plus recently finished ones. A reloaded page picks them up here. */
 	logins = $state<AuthLogin[]>([]);
@@ -450,13 +451,15 @@ export class BackendConnection {
 		}
 	}
 
-	async refreshModels(): Promise<void> {
+	async refreshModels(change?: { address: string; remove: boolean }): Promise<void> {
 		try {
-			const catalog = await this.client.listModels();
+			const catalog = await this.client.listModels(change);
+			this.localServers = catalog.localServers;
 			this.models = catalog.models;
 			this.providers = catalog.providers;
 			this.modelsLoaded = true;
 		} catch (error) {
+			if (change) throw error;
 			this.lastError = messageOf(error);
 		}
 	}

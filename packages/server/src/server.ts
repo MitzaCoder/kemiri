@@ -75,6 +75,7 @@ import { OfficialAgentMcpBridge } from "./official-agents/mcp-bridge.ts";
 import { OfficialAgentSessions } from "./official-agents/provider.ts";
 import { officialAgentAccounts } from "./official-agents/auth.ts";
 import { readAntigravityQuota } from "./official-agents/antigravity-quota.ts";
+import { LocalModelServers } from "./local-models.ts";
 import { createHarnessModels } from "./models.ts";
 import { startModelCatalogDriftCheck, type ModelCatalogDriftOptions } from "./model-catalog-drift.ts";
 import {
@@ -408,7 +409,10 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	const antigravity = antigravityDefinition(dataDir, options.antigravityCommand, options.antigravityInstaller?.(dataDir));
 	const officialAgent: Provider = officialAgents.provider(antigravity);
 	const antigravityAccounts = officialAgentAccounts.get(officialAgent)!;
-	const unobservedModels = options.models ?? createHarnessModels({ credentials, officialAgent });
+	const registry = options.models ? undefined : createHarnessModels({ credentials, officialAgent });
+	const unobservedModels = options.models ?? registry!;
+	const localServers = registry && new LocalModelServers(registry, dataDir, options.homeDir);
+	await localServers?.refresh();
 	if (options.models && (options.antigravityCommand || options.antigravityInstaller)) {
 		// Test setups supply a mutable catalog to retain their scripted coordinator provider.
 		if (!("setProvider" in options.models) || typeof options.models.setProvider !== "function") throw new Error("An injected Antigravity command requires mutable models");
@@ -896,6 +900,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	});
 	await commandMeter.open();
 	const manager = new ProjectManager({
+		...(localServers && { localServers }),
 		credentials,
 		apps,
 		officialAgents,

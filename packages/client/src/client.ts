@@ -837,8 +837,8 @@ export class HarnessClient {
 		return response.project;
 	}
 
-	listModels(): Promise<ModelsListResponse> {
-		return this.#call<ModelsListResponse>({ type: "models.list" });
+	listModels(localServer?: { address: string; remove: boolean }): Promise<ModelsListResponse> {
+		return this.#call<ModelsListResponse>({ type: "models.list", ...(localServer && { localServer }) });
 	}
 
 	/** List one host directory's subdirectories. Without a path it starts at the server user's home directory. */

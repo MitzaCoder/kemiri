@@ -1,5 +1,6 @@
 <script lang="ts">
 	import StorageView from './StorageView.svelte';
+	import LocalModels from "./LocalModels.svelte";
 	import UsageDrainRow from "./UsageDrainRow.svelte";
 	import CommandSettingsGroup from "./CommandSettingsGroup.svelte";
 	import AppSettingsGroup from './AppSettingsGroup.svelte';
@@ -65,6 +66,8 @@
 	</SettingsGroup>
 
 	<SoftwareUpdatesGroup {backend} />
+{:else if section === 'local-models'}
+	{#key backend.id}<LocalModels {backend} />{/key}
 {:else if section === 'storage'}
 	<StorageView {backend} />
 {:else if section === 'you'}

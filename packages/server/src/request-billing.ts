@@ -17,6 +17,7 @@ export function credentialBilling(provider: string, type: string | undefined): R
 
 /** The catalog represents undetermined prices with all zero rates. An empty response can still be priced. */
 export function hasCatalogPrice(model: ReturnType<Models["getModel"]>): boolean {
+	if (model?.provider.startsWith("local-")) return true;
 	const cost = model?.cost;
 	return cost !== undefined && [cost, ...(cost.tiers ?? [])].some(
 		({ input, output, cacheRead, cacheWrite }) => input > 0 || output > 0 || cacheRead > 0 || cacheWrite > 0,
