@@ -8,7 +8,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.*
-import io.github.mitzacoder.kemiri.features.browser.rememberBrowser
+import io.github.mitzacoder.kemiri.features.browser.rememberBrowserState
+import io.github.mitzacoder.kemiri.protocol.BrowserProjectSetting
 import io.github.mitzacoder.kemiri.protocol.BrowserSettingsSetRequest
 import io.github.mitzacoder.kemiri.features.status.*
 import io.github.mitzacoder.kemiri.navigation.Destination
@@ -68,25 +69,8 @@ internal fun ComputerAdvanced(repository: HarnessRepository, backend: BackendSes
     val connection by backend.client.state.collectAsStateWithLifecycle()
     SettingsSectionPage(ComputerSection.Advanced) {
         AdminSettingsGroup(backend)
-        if (connection.supports("shared-browser")) {
-            val browser = rememberBrowser(backend.client, connection.status == ConnectionStatus.Ready, connection.generation)
-            val save = rememberSaveState(backend.config.key)
-            browser?.screen?.let { screen ->
-                SettingsGroup(title = "Shared browser") {
-                    SettingsRow("Screen size", status = save, control = RowControl.Full,
-                        hint = "Changing the size restarts the shared browser for all projects. Tabs and sign-ins stay.") {
-                        Combobox(listOf(
-                            ComboOption("compact", "Compact · 1024 × 768"),
-                            ComboOption("laptop", "Laptop · 1366 × 768"),
-                            ComboOption("large-laptop", "Large laptop · 1536 × 864"),
-                            ComboOption("macbook", "MacBook · 1440 × 900"),
-                            ComboOption("full-hd", "Full HD · 1920 × 1080"),
-                        ), screen, { next ->
-                            if (next != screen) save.launch { backend.client.request(BrowserSettingsSetRequest(screen = next)) }
-                        }, "Screen size", enabled = save.status != SaveStatus.Saving)
-                    }
-                }
-            }
+        if (connection.supports("shared-browser")) key(backend.config.key, connection.generation) {
+            BrowserSettingsGroup(backend, connection.status == ConnectionStatus.Ready, connection.generation)
         }
         if (connection.supports(io.github.mitzacoder.kemiri.data.HarnessFeature.APPS)) {
             AppAddressSettings(backend.client, connection.status == ConnectionStatus.Ready)
@@ -121,6 +105,70 @@ internal fun ComputerAdvanced(repository: HarnessRepository, backend: BackendSes
                         colors = ButtonDefaults.buttonColors(containerColor = Jarvis.colors.danger), modifier = Modifier.heightIn(min = 44.dp),
                     ) { Text("Remove") }
                 } else OutlinedButton(onClick = { confirmingRemove = true }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Remove", color = Jarvis.colors.danger) }
+            }
+        }
+    }
+}
+
+private val browserRoles = listOf("coordinator" to "Coordinator", "workers" to "Workers", "background" to "Jobs")
+
+@Composable
+private fun BrowserSettingsGroup(backend: BackendSession, ready: Boolean, generation: Int) {
+    var status by rememberBrowserState(backend.client, ready, generation)
+    val browser = status ?: return
+    val projects by backend.projects.collectAsStateWithLifecycle()
+    val save = rememberSaveState()
+    var saving by remember { mutableStateOf<BrowserSettingsSetRequest?>(null) }
+    val editable = ready && save.status != SaveStatus.Saving
+    fun update(request: BrowserSettingsSetRequest) {
+        saving = request
+        save.launch { status = backend.client.request(request).status }
+    }
+    SettingsGroup(title = "Shared browser") {
+        val label = "Let agents use a browser you can watch"
+        SettingsRow(label, control = RowControl.Inline, status = save.takeIf { saving?.enabled != null }, below = {
+            GroupLessNote("Chromium runs on this computer and keeps its own profile. Each agent task gets a tab. Open Browser in the project to watch.")
+            Spacer(Modifier.height(6.dp))
+            if (!browser.available) browser.reason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.warning) }
+            else when (browser.headed) {
+                true -> GroupLessNote("Normal browser on a hidden screen")
+                false -> Text("Headless browser · No hidden screen. Some sites may refuse access.", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.warning)
+                null -> Unit
+            }
+            if (browser.enabled && browser.running) browser.chromium?.let { GroupLessNote("Running: $it") }
+            Spacer(Modifier.height(6.dp))
+            GroupLessNote("On a default install an agent's shell runs as the same computer user as the browser. Kemiri keeps cookies and page script out of the agent's tools, but it cannot stop an agent that deliberately reads that user's files.")
+        }) {
+            SettingsSwitch(browser.enabled, { update(BrowserSettingsSetRequest(enabled = it)) }, label,
+                enabled = editable && (browser.available || browser.enabled))
+        }
+        browser.screen?.let { screen ->
+            SettingsRow("Screen size", status = save.takeIf { saving?.screen != null }, control = RowControl.Full,
+                hint = "Changing the size restarts the shared browser for all projects. Tabs and sign-ins stay.") {
+                Combobox(listOf(
+                    ComboOption("compact", "Compact · 1024 × 768"),
+                    ComboOption("laptop", "Laptop · 1366 × 768"),
+                    ComboOption("large-laptop", "Large laptop · 1536 × 864"),
+                    ComboOption("macbook", "MacBook · 1440 × 900"),
+                    ComboOption("full-hd", "Full HD · 1920 × 1080"),
+                ), screen, { next ->
+                    if (next != screen) update(BrowserSettingsSetRequest(screen = next))
+                }, "Screen size", enabled = editable)
+            }
+        }
+        if (browser.enabled) projects.forEach { project ->
+            val access = browser.projects.find { it.projectId == project.id }
+            val roles = access?.roles.orEmpty()
+            SettingsRow(project.name, control = RowControl.Full, status = save.takeIf { saving?.project?.projectId == project.id },
+                hint = if (access?.enabled == true) "These agents get the browser tools." else "Off for this project.") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    browserRoles.forEach { (role, name) ->
+                        FilterChip(selected = role in roles, label = { Text(name) }, enabled = editable, onClick = {
+                            val next = if (role in roles) roles - role else roles + role
+                            update(BrowserSettingsSetRequest(project = BrowserProjectSetting(project.id, next.isNotEmpty(), next)))
+                        })
+                    }
+                }
             }
         }
     }

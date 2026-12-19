@@ -26,15 +26,20 @@ import kotlinx.coroutines.*
 import java.util.UUID
 
 @Composable
-internal fun rememberBrowser(client: HarnessClient, supported: Boolean, generation: Int): BrowserStatus? {
-    var status by remember(client, generation) { mutableStateOf<BrowserStatus?>(null) }
+internal fun rememberBrowser(client: HarnessClient, supported: Boolean, generation: Int): BrowserStatus? =
+    rememberBrowserState(client, supported, generation).value
+
+/** Settings also apply the response before the next tap, without waiting for a browser.changed push. */
+@Composable
+internal fun rememberBrowserState(client: HarnessClient, supported: Boolean, generation: Int): MutableState<BrowserStatus?> {
+    val status = remember(client, generation) { mutableStateOf<BrowserStatus?>(null) }
     LaunchedEffect(client, supported, generation) {
         if (!supported) return@LaunchedEffect
         try {
             launch(start = CoroutineStart.UNDISPATCHED) {
-                client.events.collect { if (it is BrowserChangedEvent) status = it.status }
+                client.events.collect { if (it is BrowserChangedEvent) status.value = it.status }
             }
-            runCatching { client.request(BrowserStatusRequest(subscribe = true)).status }.onSuccess { status = it }
+            runCatching { client.request(BrowserStatusRequest(subscribe = true)).status }.onSuccess { status.value = it }
             awaitCancellation()
         } finally {
             if (client.state.value.generation == generation) withContext(NonCancellable) {

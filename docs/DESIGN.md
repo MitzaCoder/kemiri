@@ -1234,8 +1234,9 @@ ask with the three answers. **Take over** switches the pill to **Hand back**. A 
 agent works in this project. In the chat, `browser_open` is the **card** of a run: a live thumbnail (watched only while it is on
 screen), the state and the last steps in plain words, and a link that opens the tab on it; every other `browser_*` call is
 a one-line step. The **Sites** view lists each site's rule with the three choices, an Add field and the limit below.
-Settings → Computer → Advanced → **Shared browser** has the switch, the reason when Chromium is not found, and per project
-the roles that get the tools. On web and Android this group also shows Screen size and warns about the restart.
+On web and Android, Settings → This computer → Advanced → **Shared browser** shows the switch, the same-user warning,
+the hidden-screen or headless mode (or the reason Chromium is unavailable), and Screen size with its restart warning.
+While enabled, each project has Coordinator, Workers and Jobs choices. Clearing the last role turns access off for that project.
 Everything reads the backend's pushed state, so a second device sees it change.
 
 #### Android Browser sheet (T721)
