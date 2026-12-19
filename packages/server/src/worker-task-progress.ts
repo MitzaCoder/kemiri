@@ -15,7 +15,7 @@ export const workerTaskProgressTool = (taskLive: boolean) => ({
 		"Keep the report of your assigned board task current; the board report is the record of your work. " +
 		"Now is written automatically. Optional `now` is a few-word phase, only when it really changes; prefer `addResultBlocks` for finished Results, one fact per block. " +
 		"`checks` updates checks by name; `milestone` saves a snapshot of the task. Questions and warnings go in your final report, not here. " +
-		(taskLive ? "Use `plan` to write or replace the run plan and `tick` to mark steps done by number. " : "") +
+		(taskLive ? "Write `plan` once unless steps change. As each step finishes, send {\"tick\":[1]} (use its number). Do not wait until the end. " : "") +
 		"With no update fields, reads the task and its eventSeq. You can pass that as coveredEventSeq when writing later, so anything that happened since stays marked.",
 	parameters: Type.Object({
 		now: Type.Optional(

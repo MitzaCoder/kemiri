@@ -1,5 +1,6 @@
 /** The worker prompt rule against chained `cat`/`grep` false failures (`workers.ts`'s `workerInstructions`). */
 import { describe, expect, it } from "bun:test";
+import { workerTaskProgressTool } from "../src/worker-task-progress.ts";
 import type { Project } from "../src/projects.ts";
 import { COMMAND_CARE_RULE, coordinatorSection, threadCoordinatorSection, workerInstructions } from "../src/workers.ts";
 
@@ -87,8 +88,14 @@ describe("workerInstructions", () => {
 		expect(official).toContain("`artifact_save` (the task is assigned automatically)");
 		expect(official).toContain("`task_progress` tool from the `kemiri` MCP server");
 		expect(worker).toContain("Give the coordinator any questions, warnings, complete steps or full answers in your final report");
-		expect(worker).toContain("Start substantial work with a plan of three to seven steps in `task_progress`.");
-		expect(worker).toContain("Tick steps as they finish and rewrite the plan if the work changes.");
+		for (const prompt of [worker, official]) {
+			expect(prompt).toContain("Start substantial work with a plan of three to seven steps in `task_progress`.");
+			expect(prompt).toContain('As each step finishes, before the next, call `task_progress` with {"tick":[1]}');
+			expect(prompt).toContain("Replace `plan` if the work changes.");
+		}
+		expect(workerTaskProgressTool(true).description).toContain('{"tick":[1]}');
+		expect(workerTaskProgressTool(false).description).not.toContain("tick");
+		expect(official).not.toContain("Give commands a short `intent`");
 		expect(worker).toContain("Give commands a short `intent` when their purpose is not obvious.");
 		for (const other of [coordinatorSection(project()), threadCoordinatorSection(project()), workerInstructions({ ...options, taskLive: false }), workerInstructions({ ...options, taskId: null })]) {
 			expect(other).not.toContain("Start substantial work with a plan");

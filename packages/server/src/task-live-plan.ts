@@ -6,9 +6,9 @@ import { ServerError } from "./errors.ts";
 export const LivePlanInputSchema = Type.Array(Type.Object({
  text: Type.String({ minLength: 1, maxLength: LIVE_PLAN_STEP_MAX_CHARS, pattern: "\\S" }),
  status: Type.Optional(BoardLivePlanStatusSchema),
-}), { minItems: LIVE_PLAN_MIN_STEPS, maxItems: LIVE_PLAN_MAX_STEPS, description: "Replace the run's plan with three to seven short steps. Omit status to keep the status of a matching step." });
+}), { minItems: LIVE_PLAN_MIN_STEPS, maxItems: LIVE_PLAN_MAX_STEPS, description: "Set or revise 3–7 steps. Omit status to keep matching steps or start new ones as todo. Use tick for progress." });
 export const LivePlanTickSchema = Type.Array(Type.Integer({ minimum: 1, maximum: LIVE_PLAN_MAX_STEPS }), {
- minItems: 1, maxItems: LIVE_PLAN_MAX_STEPS, uniqueItems: true, description: "Mark these 1-based plan steps done. With a replacement plan, tick numbers refer to that new plan.",
+ minItems: 1, maxItems: LIVE_PLAN_MAX_STEPS, uniqueItems: true, description: "Mark completed steps by 1-based number, e.g. [2] for step 2. Do not resend the plan. With a replacement plan, use its numbers.",
 });
 export type LivePlanUpdate = {
  plan?: unknown;

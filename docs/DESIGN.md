@@ -6629,6 +6629,16 @@ its expanded trail uses the same Recorded styling. It never shows the live pulse
 
 #### Worker plans and command intent (T317, stage C of T305)
 
+With `task-live`, assigned native and official-agent workers get the same planning
+rule at creation: write a plan for substantial work, tick each finished step before
+starting the next, and replace the plan when the work changes. The shared tool
+description and schema show how to tick without resending the plan. These are
+instructions, not automatic completion or periodic reminders. The opt-in provider
+exercise `packages/server/scripts/eval-plan.ts` records tick timing and progress calls
+on synthetic data. Its `--remind` comparison adds a sentence to a simulated result
+after eight calls without a plan or twelve with one, once per stretch between
+progress calls. The comparison does not register hooks in the worker harness.
+
 With `task-live`, a task worker can replace its run plan in `task_progress`: `plan` is
 three to seven entries with nonblank `text` up to 80 characters and optional `status`
 (`todo`, `doing` or `done`). An entry with no status inherits it when its text matches

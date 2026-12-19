@@ -983,12 +983,13 @@ export function workerInstructions(options: {
 }): string {
 	const { id, title, project, cwd, isolation } = options;
 	const planInstructions = options.taskLive
-		? " Start substantial work with a plan of three to seven steps in `task_progress`. Tick steps as they finish and rewrite the plan if the work changes. Give commands a short `intent` when their purpose is not obvious."
+		? " Start substantial work with a plan of three to seven steps in `task_progress`. As each step finishes, before the next, call `task_progress` with {\"tick\":[1]} for step 1, then {\"tick\":[2]} for step 2, and so on. Tick the last completed step before replying. Never batch at the end. Replace `plan` if the work changes." +
+			(options.officialAgent ? "" : " Give commands a short `intent` when their purpose is not obvious.")
 		: "";
 	const task =
 		options.taskId === undefined || options.taskId === null
 			? ""
-			: `\n\nYour first board task is ${options.taskId}. If reassigned, use the board task named in the new brief. The owner reads that task, not this conversation. Keep its report current with ${options.officialAgent ? "the `task_progress` tool from the `kemiri` MCP server. Use it after the first meaningful result and before the final report if there is more to record. If it is unavailable, mention that in the final report." : "task_progress."} Now is written automatically; use \`now\` only when the phase changes. Append finished Results with \`addResultBlocks\`, or \`addResult\` for one plain bullet. ${RESULTS_BLOCK_RULE} \`checks\` updates checks by name; save a short \`milestone\` only for meaningful changes.${options.officialAgent ? "" : planInstructions} Nothing made up. Give the coordinator any questions, warnings, complete steps or full answers in your final report so they can put those on the board.\n\n${options.officialAgent ? WRITING_RULE.replace(" and `taskId`", " (the task is assigned automatically)") : WRITING_RULE}`;
+			: `\n\nYour first board task is ${options.taskId}. If reassigned, use the board task named in the new brief. The owner reads that task, not this conversation. Keep its report current with ${options.officialAgent ? "the `task_progress` tool from the `kemiri` MCP server. Record meaningful results as they happen. If it is unavailable, mention that in the final report." : "task_progress."} Now is written automatically; use \`now\` only when the phase changes. Append finished Results with \`addResultBlocks\`, or \`addResult\` for one plain bullet. ${RESULTS_BLOCK_RULE} \`checks\` updates checks by name; save a short \`milestone\` only for meaningful changes.${planInstructions} Nothing made up. Give the coordinator any questions, warnings, complete steps or full answers in your final report so they can put those on the board.\n\n${options.officialAgent ? WRITING_RULE.replace(" and `taskId`", " (the task is assigned automatically)") : WRITING_RULE}`;
 	const thread = options.threadId === undefined || options.threadId === "main" ? undefined : options.threadId;
 	const shared =
 		thread === undefined
