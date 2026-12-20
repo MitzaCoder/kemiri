@@ -753,6 +753,11 @@ rather than opening historical tool output. The task view lists its apps beside 
 
 ### Managed worker browsers (T248)
 
+The launcher, worker instructions and agent-browser skill direct local UI proof to the supplied launcher,
+public or signed-in sites to shared browser tools when available, and public reading to url-to-markdown.
+Report missing access rather than starting another browser. The shared prompt tells coordinators the enabled
+roles, never a site list. A role refusal names the Shared browser settings screen.
+
 `agent-browser-pin.ts` carries native agent-browser **0.45.1**, upstream `vercel-labs/agent-browser`, with each npm
 package name, tarball URL and sha512 SRI for Linux x64/arm64 glibc/musl and macOS x64/arm64. Refresh with
 `bun scripts/pin-agent-browser.ts <version>` and review the generated diff as part of a Kemiri release. Runtime does

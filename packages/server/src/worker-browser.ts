@@ -17,12 +17,13 @@ export function unsavedProofList(proof: UnsavedProof): string {
 export type WorkerBrowserAvailability = { binary: string; chromium: string } | string;
 export type WorkerBrowser = { directory: string; launcher: string; session: string; proof: string; socket: string; allowedDomains: string };
 const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+const siteGuidance = "For public sites use browser_* tools if available, or url-to-markdown for reading. Report sites you need but cannot reach; do not start another browser.";
 export function workerBrowserInstructions(browser: WorkerBrowser | string): string {
 	if (typeof browser === "string") return `Browser unavailable: ${browser}`;
-	return `Browser: use ${browser.launcher} as ab (the launcher carries isolation and restrictions). Session: ${browser.session}. Proof folder: ${browser.proof}. Allowed domains: ${browser.allowedDomains}. Never use a real profile or auto-connect. The harness closes this browser when the worker ends; proof stays until forget.`;
+	return `Local browser: use ${browser.launcher} as ab for UI checks and proof on pages you serve here. Session: ${browser.session}. Proof folder: ${browser.proof}. Local by design: ${browser.allowedDomains}. ${siteGuidance} Never use a real profile or auto-connect. The harness closes this browser when the worker ends; proof stays until forget.`;
 }
 export function workerBrowserLauncher(binary: string, chromium: string, browser: WorkerBrowser): string {
-	return `#!/bin/sh\n${Object.entries({ HOME: join(browser.directory, "home"), AGENT_BROWSER_SESSION: browser.session,
+	return `#!/bin/sh\n# Local UI checks and proof only. Domain not allowed? Wrong browser for that site.\n# ${siteGuidance}\n${Object.entries({ HOME: join(browser.directory, "home"), AGENT_BROWSER_SESSION: browser.session,
 		AGENT_BROWSER_SOCKET_DIR: browser.socket, AGENT_BROWSER_EXECUTABLE_PATH: chromium,
 		AGENT_BROWSER_NO_VERSION_CHECK: "1", AGENT_BROWSER_ALLOWED_DOMAINS: browser.allowedDomains,
 		TMPDIR: join(browser.directory, "tmp"), BROWSER_PROOF_DIR: browser.proof }).map(([key, value]) => `export ${key}=${quote(value)}`).join("\n")}\nexec ${quote(binary)} "$@"\n`;
