@@ -806,6 +806,11 @@ persisted with the other instructions; it does not flap or retry setup during la
 worker's answer, its durable reporter may send one proof reminder (T249): select files with `artifact_save` or explain
 why they are not worth keeping. This is advisory, never auto-save; see **Unsaved worker proof** under Artifacts.
 
+Each launcher records its backend data path and PID in a private `kemiri-browser-owner.json`, refreshed on restart.
+Backend startup scans short launcher directories in the background. Only private, same-user directories with a
+missing data path and a dead owner are removed. Unmarked folders are left alone. The local index sweep drops
+entries for vanished folders. Test teardown forgets all indexed browsers after stopping the server.
+
 A private `<data>/tools/browser-workers/<hash(project,conversation)>.json` index survives restarts. Run-end hooks
 start cleanup without awaiting it in report delivery; the next request waits for any outstanding cleanup so an old
 close cannot race a new browser run. Failures, explicit stop and forget also request cleanup. Forget removes the entire

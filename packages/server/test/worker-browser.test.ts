@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { GenerationHooks, HookApi, RunSummary } from "@earendil-works/pi-durable";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { childEnvironment } from "../src/child-environment.ts";
-import { WorkerBrowserService, workerBrowserInstructions, type WorkerBrowser } from "../src/worker-browser.ts";
+import { sweepOrphanLaunchers, WorkerBrowserService, workerBrowserInstructions, type WorkerBrowser } from "../src/worker-browser.ts";
 import { createWorkerBrowserExtension, workerInstructions, type WorkerRecord } from "../src/workers.ts";
 import { resolveArtifactSource } from "../src/artifact-tools.ts";
 
@@ -304,4 +304,40 @@ test("failed ensureReady passes a plain unavailable reason into prepare without 
 		await service.ensureReady(); // Only a later pre-commit spawn preparation retries.
 		expect(installs).toBe(2);
 	} finally { await rm(fixture.root, { recursive: true, force: true }); }
+});
+
+test("orphan sweep requires a missing data folder and a dead backend", async () => {
+	const root = await mkdtemp(join(tmpdir(), "launcher-sweep-"));
+	try {
+		const dataDir = join(root, "data");
+		await mkdir(dataDir);
+		const exited = Bun.spawn(["true"], { env: childEnvironment() });
+		await exited.exited;
+		for (const [name, pid] of [["kab-orphan", exited.pid], ["kab-active", process.pid], ["kab-legacy", null]] as const) {
+			const directory = join(root, name);
+			await mkdir(directory, { mode: 0o700 });
+			if (pid) await writeFile(join(directory, "kemiri-browser-owner.json"), JSON.stringify({ dataDir, pid }));
+		}
+		await sweepOrphanLaunchers(root, console.error);
+		expect(await readdir(root)).toHaveLength(4);
+		await rm(dataDir, { recursive: true });
+		await sweepOrphanLaunchers(root, console.error);
+		expect((await readdir(root)).sort()).toEqual(["kab-active", "kab-legacy"]);
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("startup prunes missing launchers and teardown forgets retained ones", async () => {
+	const { service, root } = await createFixture();
+	try {
+		const ready = await service.ensureReady();
+		const first = await service.prepare("project", 1, ready);
+		const second = await service.prepare("project", 2, ready);
+		if (typeof first === "string" || typeof second === "string") throw new Error("missing launcher");
+		expect(JSON.parse(await readFile(join(first.directory, "kemiri-browser-owner.json"), "utf8")).pid).toBe(process.pid);
+		await rm(first.directory, { recursive: true });
+		await service.sweep();
+		expect(await readdir(join(root, "tools", "browser-workers"))).toHaveLength(1);
+		await service.forgetAll();
+		expect(await Bun.file(second.launcher).exists()).toBe(false);
+	} finally { await service.forgetAll(); await rm(root, { recursive: true, force: true }); }
 });

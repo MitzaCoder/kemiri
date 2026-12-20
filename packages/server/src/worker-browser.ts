@@ -86,6 +86,33 @@ export async function closeWorkerBrowser(browser: WorkerBrowser): Promise<void> 
 
 type WorkerBrowserInstaller = Pick<AgentBrowserInstaller, "ensure"> & Partial<Pick<AgentBrowserInstaller, "findInstalled">>;
 
+const ownerFile = "kemiri-browser-owner.json";
+
+// A shared temp directory can contain other installs and retained proof. Missing or
+// unreadable metadata is not evidence that a launcher is abandoned.
+export async function sweepOrphanLaunchers(temp: string, log: (message: string) => void): Promise<void> {
+	for (const name of await readdir(temp)) {
+		if (!/^kab-[A-Za-z0-9]{6}$/.test(name)) continue;
+		const directory = join(temp, name);
+		try {
+			const info = await lstat(directory);
+			if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077)) continue;
+			const marker = join(directory, ownerFile);
+			if (!(await lstat(marker)).isFile()) continue;
+			const { dataDir, pid } = JSON.parse(await readFile(marker, "utf8"));
+			if (typeof dataDir !== "string" || !isAbsolute(dataDir) || !Number.isSafeInteger(pid) || pid <= 0) continue;
+			try { await lstat(dataDir); continue; }
+			catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") continue; }
+			// Even a temporarily missing data mount must not cost a running worker its proof.
+			try { process.kill(pid, 0); continue; }
+			catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") continue; }
+			await rm(directory, { recursive: true, force: true });
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") log(`agent-browser orphan cleanup: ${error}`);
+		}
+	}
+}
+
 export class WorkerBrowserService {
 	readonly ready: Promise<void>;
 	readonly #installer: WorkerBrowserInstaller;
@@ -121,22 +148,29 @@ export class WorkerBrowserService {
 		if (binary) this.#verified = { binary, chromium };
 	}
 	#key(projectId: string, conversationId: number | string): string { return createHash("sha256").update(JSON.stringify([projectId, conversationId])).digest("hex"); }
-	async #read(key: string): Promise<WorkerBrowser | undefined> {
+	async #recordOwner(directory: string): Promise<void> {
+		await writeJsonFile(join(directory, ownerFile), { dataDir: await realpath(this.options.dataDir), pid: process.pid }, 0o600);
+	}
+	async #read(key: string, pruneMissing = false): Promise<WorkerBrowser | undefined> {
 		try {
 			const browser: WorkerBrowser = JSON.parse(await readFile(join(this.#root, `${key}.json`), "utf8"));
 			// The private index may outlive temp files; never follow a foreign replacement at startup.
 			if (dirname(browser.directory) !== tmpdir() || !basename(browser.directory).startsWith("kab-") ||
 				browser.launcher !== join(browser.directory, "agent-browser") || browser.socket !== join(browser.directory, "s") ||
 				browser.proof !== join(browser.directory, "proof")) return undefined;
-			const info = await lstat(browser.directory);
+			const info = await lstat(browser.directory).catch(async error => {
+				if (pruneMissing && error.code === "ENOENT") await rm(join(this.#root, `${key}.json`), { force: true });
+				throw error;
+			});
 			if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid?.()) return undefined;
 			return browser;
 		} catch { return undefined; }
 	}
 	async sweep(): Promise<void> { await this.ready; await this.#sweep(); }
-	async #sweep(): Promise<void> {
+	async forgetAll(): Promise<void> { await this.ready; await this.#sweep(true); }
+	async #sweep(forget = false): Promise<void> {
 		await mkdir(this.#root, { recursive: true, mode: 0o700 });
-		for (const name of await readdir(this.#root)) if (/^[a-f0-9]{64}\.json$/.test(name)) await this.#cleanup(name.slice(0, -5), false);
+		for (const name of await readdir(this.#root)) if (/^[a-f0-9]{64}\.json$/.test(name)) await this.#cleanup(name.slice(0, -5), forget, true);
 	}
 	/** Call outside durable commits. Success is verified once per backend process; later spawns retry failures. */
 	ensureReady(): Promise<WorkerBrowserAvailability> {
@@ -197,6 +231,7 @@ export class WorkerBrowserService {
 				socket: join(directory, "s"), proof: join(directory, "proof"),
 				allowedDomains: this.options.allowedDomains ?? (serverSettings.KEMIRI_BROWSER_ALLOWED_DOMAINS?.trim() || "localhost,127.0.0.1,[::1],::1") };
 			try {
+				await this.#recordOwner(directory);
 				for (const name of ["home", "s", "proof", "tmp"]) await mkdir(join(directory, name), { mode: 0o700 });
 				await writeFileAtomic(browser.launcher, workerBrowserLauncher(binary, chromium, browser), 0o700);
 				await writeJsonFile(join(this.#root, `${key}.json`), browser, 0o600);
@@ -290,11 +325,12 @@ export class WorkerBrowserService {
 	cleanup(projectId: string, conversationId: number, forget = false): Promise<void> {
 		return this.#cleanup(this.#key(projectId, conversationId), forget);
 	}
-	#cleanup(key: string, forget: boolean): Promise<void> {
+	#cleanup(key: string, forget: boolean, sweep = false): Promise<void> {
 		const pending = this.#closing.get(key) ?? Promise.resolve();
 		const cleanup = pending.then(async () => {
-			const browser = await this.#read(key);
+			const browser = await this.#read(key, sweep);
 			if (browser) {
+				if (sweep && !forget) await this.#recordOwner(browser.directory);
 				let timer: ReturnType<typeof setTimeout> | undefined;
 				try {
 					await Promise.race([closeWorkerBrowser(browser), new Promise<never>((_, reject) => {

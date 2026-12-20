@@ -101,7 +101,8 @@ export async function createSetup(options?: TestSetupOptions): Promise<TestSetup
 	let cleaning: Promise<void> | undefined;
 	const cleanup = () => cleaning ??= (async () => {
 		try {
-			await setup?.server.stop();
+			try { await setup?.server.stop(); }
+			finally { await setup?.server.manager.browsers.forgetAll(); }
 		} finally {
 			await rm(root, { recursive: true, force: true });
 		}

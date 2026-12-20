@@ -10,7 +10,7 @@ import { AgentApps } from "./agent-apps.ts";
 import { ProjectFileWrites } from "./project-file-writes.ts";
 import { ProjectFiles, projectFilesEnabled } from "./project-files.ts";
 import { PhoneUpdates, phoneUpdateRoute, phoneUpdatesDirectory } from "./phone-updates.ts";
-import { WorkerBrowserService } from "./worker-browser.ts";
+import { WorkerBrowserService, sweepOrphanLaunchers } from "./worker-browser.ts";
 import { UserSettingsStore } from "./user-settings.ts";
 import { ProjectSkillStore } from "./skills.ts";
 import { McpService } from "./mcp.ts";
@@ -20,7 +20,7 @@ import { McpService } from "./mcp.ts";
  */
 import { serverSettings } from "./server-settings.ts";
 import { isIP } from "node:net";
-import { hostname as computerHostname } from "node:os";
+import { hostname as computerHostname, tmpdir } from "node:os";
 import { existsSync, statSync } from "node:fs";
 import type { ServerWebSocket } from "bun";
 import { DeviceAuth, DeviceAuthError, type AuthOptions, type Identity } from "./device-auth.ts";
@@ -402,6 +402,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	auth.onAudit = (event, identifier) => log(`auth: ${event} ${identifier} minute=${Math.floor(auth.now() / 60_000)}`);
 	await ensureDataDir(dataDir);
 
+	if (!options.browsers) void sweepOrphanLaunchers(tmpdir(), log).catch(error => log(`agent-browser orphan sweep: ${error}`));
 	const browsers = options.browsers ?? new WorkerBrowserService({ dataDir, log });
 	const store = new ProjectStore(dataDir);
 	const credentials = options.credentials ?? new FileCredentialStore(join(dataDir, "credentials.json"));
