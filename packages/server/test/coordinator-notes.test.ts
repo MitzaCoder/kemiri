@@ -97,7 +97,7 @@ it("queues memory once, leaves idle transcripts and prompt bytes alone, and deli
 	expect(JSON.stringify(await entries(reader))).toContain("Use the kitchen ticket.");
 	expect((await runtime.memory.store.read("project", projectId, "orders-api")).body).not.toContain("Stale draft.");
 	await submit(reader, "Edit without revision.");
-	expect(JSON.stringify(await entries(reader))).toContain("this section was changed by kitchen-api");
+	expect(JSON.stringify(await entries(reader))).toContain(`this section was changed by ${kitchen.id}`);
 	const file = await runtime.memory.store.read("project", projectId, "orders-api");
 	expect(await client.request({ type: "memory.section.edit", projectId, scope: "project", fileId: "orders-api", heading: "Gift note",
 		expectedRevision: file.sections![0]!.revision, text: "Print one ticket per order." })).toMatchObject({ type: "memory.section.edit" });
@@ -131,7 +131,7 @@ it("delivers global notes to open projects and combines held and roster updates 
 	await receiver.waitForIdle(BACKGROUND_CONTEXT);
 	expect(await notes(receiver)).toEqual([expect.stringContaining("global:receipt-style: Receipt footer, by General")]);
 	const roster = (await notes(receiver, "coordinators")).join("\n");
-	for (const action of ["renamed", "re-scoped", "paused", "resumed", "archived"]) expect(roster).toContain(`(kitchen-api) ${action}`);
+	for (const action of ["renamed", "re-scoped", "paused", "resumed", "archived"]) expect(roster).toContain(`(${kitchen.id}) ${action}`);
 	expect(JSON.stringify(await entries(receiver))).toContain("Read the new order instructions.");
 	for (const project of [first, second]) {
 		const { conversation } = project.runtime;
@@ -140,7 +140,7 @@ it("delivers global notes to open projects and combines held and roster updates 
 		await conversation.waitForIdle(BACKGROUND_CONTEXT);
 	}
 	expect(await notes(first.runtime.conversation)).toEqual([]);
-	expect(await notes(first.runtime.conversation, "coordinators")).toEqual([expect.stringContaining("(kitchen-api) created")]);
+	expect(await notes(first.runtime.conversation, "coordinators")).toEqual([expect.stringContaining(`(${kitchen.id}) created`)]);
 	expect(await notes(second.runtime.conversation)).toEqual([expect.stringContaining("global:receipt-style")]);
 }, 45_000);
 

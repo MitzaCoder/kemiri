@@ -75,7 +75,7 @@ if(section==="schedules-artifacts"){await tap(/^Open project panels$/);await tai
 await shot("chat-main-real");
 // Explicit collapsed/expanded thinking and coding states, with actual tool results.
 if(section!=="panels") {
- await tap(/^1 open question · Answer here$/);await find(/^Thread: release-channel-review$/);await shot("chat-question-pin-expanded-real");await tap(/^1 open question · Collapse$/);
+ await tap(/^1 open question · Answer here$/);await find(/^Thread: th-[a-f0-9]{16}$/);await shot("chat-question-pin-expanded-real");await tap(/^1 open question · Collapse$/);
  await chatFind(/^Thought$/,"up");await tap(/^Thought$/);await shot("chat-thinking-expanded-real");await tap(/^Thought$/);
  await frameChatText(/^Copy code$/);await shot("chat-code-header-copy-real");
  const group=/^Wrote 1 file · Read 1 file · Ran 1 command$/;

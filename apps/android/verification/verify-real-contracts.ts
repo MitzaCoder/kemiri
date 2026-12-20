@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
 import { connect } from "./wire.ts";
-import { FINISH_SUMMARY, PROOF_THREAD, SOURCE_TEXT, TASK_TITLE, contentText } from "./real-scenarios.ts";
+import { FINISH_SUMMARY, SOURCE_TEXT, TASK_TITLE, contentText } from "./real-scenarios.ts";
 
 export async function until<T>(read: () => Promise<T>, accept: (value: T) => boolean, label: string, timeout = 20000): Promise<T> {
 	const deadline = Date.now() + timeout;
@@ -50,6 +50,8 @@ export async function verifyRealContracts(url: string, projectId: string, root: 
 		assert(hello.features.includes("threads") && hello.features.includes("artifacts"));
 		await scoped("conversation.watch");
 		await submit("R2 start");
+		const roster = await until(threads, ts => ts.some(t => t.title === "Contract proof"), "proof thread");
+		const PROOF_THREAD = roster.find(t => t.title === "Contract proof").id;
 		await until(async () => (await scoped("artifacts.list", { threadId: PROOF_THREAD })).artifacts, (a) => a.length === 4, "four tool-saved artifacts");
 		await idle();
 		const started = tools(await page(), "thread_start");
@@ -215,7 +217,9 @@ export async function verifyRealContracts(url: string, projectId: string, root: 
 		await idle();
 		assert.equal(tools(await page(), "artifact_save").find((r) => r.isError).details, undefined);
 		await submit("R2 failure");
-		await until(() => page(), (es) => texts(es).some((t) => t.startsWith("[thread failure-proof failed:")), "real failed notice");
+		const failedRoster = await until(threads, ts => ts.some(t => t.title === "Failure proof"), "failure thread");
+		const failureId = failedRoster.find(t => t.title === "Failure proof").id;
+		await until(() => page(), (es) => texts(es).some((t) => t.startsWith(`[thread ${failureId} failed:`)), "real failed notice");
 		await idle();
 		if (!seedOnly) {
 			assert.equal((await scoped("threads.stop", { threadId: PROOF_THREAD })).thread.status, "done", "stopping a finished thread is a no-op");

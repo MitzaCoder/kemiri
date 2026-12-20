@@ -245,7 +245,7 @@ function slug(value: string, max: number): string {
 export type EventRunKind = { rerunAt?: number };
 
 /**
- * The identity of one event run: the worker or thread ID, and the key the reporter's request IDs derive from. Both come
+ * The identity of one event run: the worker ID and the key used for thread and reporter IDs. Both come
  * from the schedule, the pull request and the request time, so a retried event finds what it already started.
  */
 export function eventRunIdentity(scheduleId: string, request: ReviewRequest, kind: EventRunKind = {}): { id: string; key: string } {

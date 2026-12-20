@@ -4,7 +4,6 @@ import { fauxAssistantMessage, fauxToolCall } from "../../../packages/server/nod
 import { join } from "node:path";
 import { visualScenario } from "./round2-visual-scenarios.ts";
 
-export const PROOF_THREAD = "contract-proof";
 export const TASK_TITLE = 'Contract "evidence" \\ trail\nnotes';
 export const FINISH_SUMMARY = "Real tools saved text, image, video and file evidence for T1.";
 export const SOURCE_TEXT = "# Real thread evidence\n\nWritten by the actual write tool, saved by artifact_save.\n";
@@ -32,13 +31,15 @@ export function scenarioResponse(request: TranscriptContext, root: string) {
 	const tool = last?.role === "toolResult" ? last.toolName : undefined;
 	const inputIndex = messages.findLastIndex((m) => m.role === "user");
 	const input = contentText(messages[inputIndex]?.content);
+	const proofStart = messages.find(message => message.role === "toolResult" && message.toolName === "thread_start");
+	const proofThreadId = /Started background thread "([^"]+)"/.exec(contentText(proofStart?.content))?.[1];
 	const project = join(root, "project");
 	if (worker) {
 		if (!tool) return call("write", { path: "worker-report.txt", content: "Actual background worker evidence.\n" });
 		if (tool === "write") return call("artifact_save", { path: "worker-report.txt", title: "Worker evidence", taskId: "T1" });
 		return say("## Report\nOutcome: done\nSaved actual worker evidence for T1.");
 	}
-	if (thread === "failure-proof") return say("", { stopReason: "error", errorMessage: "Deterministic verification model failure [not a server fixture]" });
+	if (thread && input === "Fail deterministically.") return say("", { stopReason: "error", errorMessage: "Deterministic verification model failure [not a server fixture]" });
 	if (thread) {
 		if (input === "R2 background kickoff") {
 			// thread_start already claimed T1 for this thread.
@@ -69,7 +70,7 @@ export function scenarioResponse(request: TranscriptContext, root: string) {
 		if (!tool) return call("board", { action: "add_task", title: TASK_TITLE, description: "Tool-driven real background proof" });
 		if (tool === "board") return call("thread_start", { title: "Contract proof", brief: "R2 background kickoff", onFinish: "review", taskId: "T1" });
 	}
-	if (input === "R2 return" && !tool) return call("board", { action: "handoff", id: "T1", expectedRevision: 4, toThread: PROOF_THREAD });
+	if (input === "R2 return" && !tool) return call("board", { action: "handoff", id: "T1", expectedRevision: 4, toThread: proofThreadId });
 	if (input === "R2 bad message" && !tool) return call("thread_send", { id: "missing-real-thread", message: "Do not create a success card" });
 	if (input === "R2 bad save" && !tool) return call("artifact_save", { path: "missing-real-file.txt", title: "Must not create preview" });
 	if (input === "R2 main save") {
@@ -78,18 +79,18 @@ export function scenarioResponse(request: TranscriptContext, root: string) {
 	}
 	if (input === "R2 main worker" && !tool) return call("worker_spawn", { id: "proof-worker", task: "Save actual worker evidence for T1.", isolation: "shared" });
 	if (input === "R2 flood" && !tool) return call("codemode", { code: `for (let i = 0; i < 501; i++) { const path = ${JSON.stringify(join(project, "window-proof-"))} + i + ".txt"; await tools.write({ path, content: "Synthetic list-window proof " + i }); await tools.artifact_save({ path, title: "Window proof " + i }); } return "501 real artifact_save calls completed";` });
-	if (input === "R2 message" && !tool) return call("thread_send", { id: PROOF_THREAD, message: "Real steering from main", reply: false });
+	if (input === "R2 message" && !tool) return call("thread_send", { id: proofThreadId, message: "Real steering from main", reply: false });
 	if (input === "R2 inspect") {
 		if (!tool) return call("thread_list", {});
-		if (tool === "thread_list") return call("thread_peek", { id: PROOF_THREAD });
+		if (tool === "thread_list") return call("thread_peek", { id: proofThreadId });
 	}
 	if (input === "R2 failure") {
 		// Every thread starts for a board task: T2, after the proof's T1.
 		if (!tool) return call("board", { action: "add_task", title: "Failure proof" });
 		if (tool === "board") return call("thread_start", { title: "Failure proof", brief: "Fail deterministically.", onFinish: "review", taskId: "T2" });
 	}
-	if (input === "R2 stop" && !tool) return call("thread_stop", { id: PROOF_THREAD });
-	if (input === "R2 archive" && !tool) return call("thread_archive", { id: PROOF_THREAD });
+	if (input === "R2 stop" && !tool) return call("thread_stop", { id: proofThreadId });
+	if (input === "R2 archive" && !tool) return call("thread_archive", { id: proofThreadId });
 	if (tool) return say(`Real ${tool} completed.`);
 	if (text.startsWith("[thread ")) return say("Reviewed the real background result.");
 	if (text.startsWith("[from ")) return say("Read the real thread message.");

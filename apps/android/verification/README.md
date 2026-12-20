@@ -211,7 +211,7 @@ composers**, with RPC reads/assertions only:
 
 | Where | Input/effect |
 |---|---|
-| Main | `R2 start`: board T1, background contract-proof |
+| Main | `R2 start`: board T1, background Contract proof |
 | Background automatic | claim, thread_send, write, four artifact_save |
 | Background | `R2 scoped`: main entries unchanged |
 | Background | `R2 worker`, `R2 handoff`, `R2 finish` |

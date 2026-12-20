@@ -4755,6 +4755,10 @@ Backend (`packages/server/src/threads.ts`, `coordinators.ts`), as built on 2026-
   This does not change General's composer or the project's ordered worker models.
   `workers.list`/`workers.state` carry every thread's workers with
   `threadId`; worker IDs are unique per thread only.
+- **Thread IDs.** New coordinators and background jobs use `th-` plus the first 16 lowercase hex digits of
+  SHA-256 over the JSON pair `[projectId, startKey]`. A retry prepares the same checkout even before the roster
+  commit. Titles are display names, never ID inputs. Look up existing starts by `startedByKey` first and keep
+  stored IDs (including pending model approvals) unchanged. General remains `main`.
 - **Workspaces.** `<data>/projects/<id>/threads/<thread>/checkout`: a jj workspace (`harness-thread-<id>`) when the
   project is jj, else a plain directory the prompt says to make git worktrees in. A thread's `shared` workers run
   there; its `workspace` workers get jj workspaces under `threads/<thread>/workers/` (`harness-<thread>-<worker>`).
@@ -4777,7 +4781,7 @@ Backend (`packages/server/src/threads.ts`, `coordinators.ts`), as built on 2026-
 - **Job model.** `thread_start` uses the first available project worker model that can run a job when no model is
   named, taking its configured thinking level. Official-agent models can only run workers. Unpinned scheduled
   threads use the same order. Persistent coordinator creation keeps its own model selection rules.
-- **Schedules.** `kind: "thread"` runs as `<scheduleId>-<yyyy-mm-dd-hhmm>`; the next run is skipped while the
+- **Schedules.** `kind: "thread"` uses the schedule ID and due time or event in its start key; the next run is skipped while the
   previous thread is `running` or `idle` (a failed or stopped one does not block). `onReport` is `onFinish`, and a
   `record` thread does not keep main's check-ins going.
 - **Archive.** Schedule-started threads archive 7 days after `finishedAt` (applied by the clock in every view,

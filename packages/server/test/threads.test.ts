@@ -194,6 +194,16 @@ async function threads(client: TestClient, projectId: string, includeArchived = 
 	return response.threads;
 }
 
+async function waitForJobId(client: TestClient, projectId: string): Promise<string> {
+	let job: ThreadSummary | undefined;
+	await until(async () => {
+		job = (await threads(client, projectId)).find(entry => entry.kind === "job");
+		return job !== undefined;
+	});
+	expect(job!.id).toMatch(/^th-[a-f0-9]{16}$/);
+	return job!.id;
+}
+
 async function thread(client: TestClient, projectId: string, id: string): Promise<ThreadSummary | undefined> {
 	return (await threads(client, projectId, true)).find((candidate) => candidate.id === id);
 }
@@ -282,13 +292,14 @@ describe("background threads", () => {
 		script(test);
 		delegated.setResponses(Array.from({ length: 10 }, () => call("thread_finish", { summary: SUMMARY })));
 		await submit(client, projectId, "Start the thread.");
+		const jobId = await waitForJobId(client, projectId);
 		await view.waitForView(value => toolResultTexts(value, "thread_start").length > 0);
 		const result = toolResultTexts(view.view, "thread_start")[0]!;
 		expect(result.isError).toBe(false);
-		expect(result.text).toContain('Started background thread "jira-run" on fixture/delegate');
+		expect(result.text).toContain(`Started background thread "${jobId}" on fixture/delegate`);
 		expect(result.text).not.toContain("not one of the project's worker models");
-		await until(async () => (await thread(client, projectId, "jira-run"))?.status === "done");
-		expect(await thread(client, projectId, "jira-run")).toMatchObject({ model, thinkingLevel: "high" });
+		await until(async () => (await thread(client, projectId, jobId))?.status === "done");
+		expect(await thread(client, projectId, jobId)).toMatchObject({ model, thinkingLevel: "high" });
 	});
 
 	threadTest("a named job starts at a later model and keeps its successors", async () => {
@@ -301,10 +312,11 @@ describe("background threads", () => {
 		script(test, undefined, { model });
 		delegated.setResponses([call("thread_finish", { summary: SUMMARY })]);
 		await submit(client, projectId, "Start the thread.");
+		const jobId = await waitForJobId(client, projectId);
 		await view.waitForView(value => toolResultTexts(value, "thread_start").length === 1);
-		expect(toolResultTexts(view.view, "thread_start")[0]?.text).toContain('Started background thread "jira-run" on fixture/delegate');
+		expect(toolResultTexts(view.view, "thread_start")[0]?.text).toContain(`Started background thread "${jobId}" on fixture/delegate`);
 		const { runtime } = await test.server.manager.open(projectId);
-		expect(await runtime.threads.record("jira-run")).toMatchObject({
+		expect(await runtime.threads.record(jobId)).toMatchObject({
 			model, modelNamedByAgent: true, fallbacks: [later],
 		});
 	});
@@ -329,13 +341,14 @@ describe("background threads", () => {
 			return fauxAssistantMessage("Reviewed.");
 		}));
 		await submit(client, projectId, "Start the thread.");
+		const jobId = await waitForJobId(client, projectId);
 		await view.waitForView(value => toolResultTexts(value, "thread_start").length > 0);
 		const started = toolResultTexts(view.view, "thread_start")[0]!;
 		expect(started.text).toContain("This model is not one of the project's worker models (faux/faux-1).");
 		expect(started.text).toContain("1 run started by an agent on a model outside that list is live in this project.");
 
 		const jobView = new ViewClient(client);
-		await jobView.start(projectId, { threadId: "jira-run" });
+		await jobView.start(projectId, { threadId: jobId });
 		jobGate.release();
 		await jobView.waitForView(value => toolResultTexts(value, "worker_spawn").length > 0);
 		expect(toolResultTexts(jobView.view, "worker_spawn")[0]?.text).toContain("2 runs started by agents on models outside that list are live in this project.");
@@ -353,7 +366,7 @@ describe("background threads", () => {
 		await view.waitForView(value => userEntries(value, "[worker reader started after the owner's approval in Q1]").length === 1);
 		expect((await workers(client, projectId, "main")).workers.find(worker => worker.id === "reader")?.model).toEqual(model);
 		expect(await countRunningModelOverrides(runtime.workers)).toBe(3);
-		const updated = await client.request({ type: "threads.update", projectId, threadId: "jira-run", model });
+		const updated = await client.request({ type: "threads.update", projectId, threadId: jobId, model });
 		expect(updated.type).toBe("threads.update");
 		expect(await countRunningModelOverrides(runtime.workers)).toBe(2);
 		workerGate.release();
@@ -377,7 +390,7 @@ describe("background threads", () => {
 		expect(toolResultTexts(view.view, "thread_start")[0]).toMatchObject({ isError: false, text: expect.stringContaining("Waiting for the owner's approval in Q1") });
 		await submit(client, projectId, "Approve it from the agent.");
 		await view.waitForView(value => toolResultTexts(value, "board").some(result => result.isError && result.text.includes("Only the owner")));
-		expect(await thread(client, projectId, "jira-run")).toBeUndefined();
+		expect(await threads(client, projectId)).toHaveLength(1);
 		client.close();
 		await test.restart();
 		const reopened = await connect(test.server);
@@ -387,10 +400,11 @@ describe("background threads", () => {
 		const { runtime } = await test.server.manager.open(projectId);
 		const question = (await runtime.board.state()).questions.find(q => q.id === "Q1")!;
 		expect(question).toMatchObject({ status: "open", taskId: "T1", options: [START_OUTSIDE_MODEL_RUN, DECLINE_OUTSIDE_MODEL_RUN] });
+		const refusedId = (await runtime.board.state()).outsideModelApprovals!.Q1!.request!.args.id;
 		const refused = await reopened.request({ type: "board.question.answer", projectId, questionId: question.id, expectedRevision: question.revision, answer: DECLINE_OUTSIDE_MODEL_RUN });
 		expect(refused.type).toBe("board.question.answer");
-		await reopenedView.waitForView(value => userEntries(value, "[job jira-run was not started: the owner declined Q1").length === 1);
-		expect(await thread(reopened, projectId, "jira-run")).toBeUndefined();
+		await reopenedView.waitForView(value => userEntries(value, `[job ${refusedId} was not started: the owner declined Q1`).length === 1);
+		expect(await threads(reopened, projectId)).toHaveLength(1);
 
 		await submit(reopened, projectId, "Start the thread.");
 		await reopenedView.waitForView(value => toolResultTexts(value, "thread_start").some(result => result.text.includes("approval in Q2")));
@@ -400,10 +414,11 @@ describe("background threads", () => {
 
 		await submit(reopened, projectId, "Start the thread.");
 		await reopenedView.waitForView(value => toolResultTexts(value, "thread_start").some(result => result.text.includes("approval in Q3")));
+		const jobId = (await runtime.board.state()).outsideModelApprovals!.Q3!.request!.args.id;
 		const approved = await reopened.request({ type: "board.question.answer", projectId, questionId: "Q3", expectedRevision: 1, answer: START_OUTSIDE_MODEL_RUN });
 		expect(approved.type).toBe("board.question.answer");
-		await reopenedView.waitForView(value => userEntries(value, "[job jira-run started after the owner's approval in Q3]").length === 1);
-		expect(await thread(reopened, projectId, "jira-run")).toMatchObject({ model, thinkingLevel: "high", onFinish: "record", taskId: "T3" });
+		await reopenedView.waitForView(value => userEntries(value, `[job ${jobId} started after the owner's approval in Q3]`).length === 1);
+		expect(await thread(reopened, projectId, jobId)).toMatchObject({ model, thinkingLevel: "high", onFinish: "record", taskId: "T3" });
 	});
 
 	threadTest("an approved worker does not replace a worker started on a project model while waiting", async () => {
@@ -493,13 +508,14 @@ describe("background threads", () => {
 			text: "Synthetic convention.",
 		});
 		await submit(client, projectId, "Start the thread.");
+		const jobId = await waitForJobId(client, projectId);
 
-		const finished = await view.waitForView((value) => answeredAfter(value, "[thread jira-run finished]"));
-		expect(userEntries(finished, "[thread jira-run finished]")[0]!.data).toMatchObject({ harnessInput: "finished", sourceId: "jira-run" });
-		expect(entryText(userEntries(finished, "[thread jira-run finished]")[0]!)).toBe(`[thread jira-run finished]\n${SUMMARY}`);
+		const finished = await view.waitForView((value) => answeredAfter(value, `[thread ${jobId} finished]`));
+		expect(userEntries(finished, `[thread ${jobId} finished]`)[0]!.data).toMatchObject({ harnessInput: "finished", sourceId: jobId });
+		expect(entryText(userEntries(finished, `[thread ${jobId} finished]`)[0]!)).toBe(`[thread ${jobId} finished]\n${SUMMARY}`);
 
 		const list = await threads(client, projectId);
-		expect(list.map((entry) => entry.id)).toEqual(["main", "jira-run"]);
+		expect(list.map((entry) => entry.id)).toEqual(["main", jobId]);
 		expect(list[0]).toMatchObject({ main: true, startedBy: null, status: "idle", state: "paused" });
 		const record = list[1]!;
 		expect(record).toMatchObject({
@@ -520,11 +536,11 @@ describe("background threads", () => {
 		expect(record.conversationId).toBeGreaterThan(1);
 
 		// It never works in the project checkout: its own directory under the data directory (no jj here).
-		const threadContext = await context(client, projectId, { threadId: "jira-run" });
-		expect(threadContext.threadId).toBe("jira-run");
-		expect(threadContext.cwd).toBe(join(test.dataDir, "projects", projectId, "threads", "jira-run", "checkout"));
+		const threadContext = await context(client, projectId, { threadId: jobId });
+		expect(threadContext.threadId).toBe(jobId);
+		expect(threadContext.cwd).toBe(join(test.dataDir, "projects", projectId, "threads", jobId, "checkout"));
 		expect((await stat(threadContext.cwd)).isDirectory()).toBe(true);
-		expect(threadContext.systemPrompt).toContain('You are the background thread "jira-run"');
+		expect(threadContext.systemPrompt).toContain(`You are the background thread "${jobId}"`);
 		expect(threadContext.systemPrompt).toContain("worktree add");
 		expect(threadContext.systemPrompt).toContain("You are a background thread of the project");
 		expect(threadContext.systemPrompt).not.toContain(MAIN_THREADS_SECTION.slice(0, 60));
@@ -549,10 +565,10 @@ describe("background threads", () => {
 
 		// The thread's transcript can be watched and paged on its own.
 		const threadView = new ViewClient(client);
-		await threadView.start(projectId, { threadId: "jira-run" });
+		await threadView.start(projectId, { threadId: jobId });
 		expect(threadView.view?.conversation.id).toBe(record.conversationId);
 		expect(threadView.view?.entries.some((entry) => entryText(entry) === THREAD_BRIEF)).toBe(true);
-		const page = await client.request({ type: "conversation.page", projectId, threadId: "jira-run", order: "ascending" });
+		const page = await client.request({ type: "conversation.page", projectId, threadId: jobId, order: "ascending" });
 		if (page.type !== "conversation.page") throw new Error(JSON.stringify(page));
 		expect(page.entries[0]?.conversationId).toBe(record.conversationId);
 
@@ -561,7 +577,7 @@ describe("background threads", () => {
 			(message) =>
 				message.type === "threads.state" &&
 				message.projectId === projectId &&
-				message.threads.some((entry) => entry.id === "jira-run" && entry.status === "done" && entry.state === "finished"),
+				message.threads.some((entry) => entry.id === jobId && entry.status === "done" && entry.state === "finished"),
 		);
 		expect(pushed.type).toBe("threads.state");
 	});
@@ -578,11 +594,12 @@ describe("background threads", () => {
 		});
 		const { client, projectId, view } = await openProject(test);
 		await submit(client, projectId, "Start the thread.");
-		await view.waitForView((value) => answeredAfter(value, "[thread jira-run finished]"));
+		const jobId = await waitForJobId(client, projectId);
+		await view.waitForView((value) => answeredAfter(value, `[thread ${jobId} finished]`));
 
-		const response = await client.request({ type: "artifacts.list", projectId, threadId: "jira-run" });
+		const response = await client.request({ type: "artifacts.list", projectId, threadId: jobId });
 		if (response.type !== "artifacts.list") throw new Error(JSON.stringify(response));
-		expect(response.artifacts.map((artifact) => [artifact.title, artifact.threadId, artifact.workerId])).toEqual([["Clip", "jira-run", "maker"]]);
+		expect(response.artifacts.map((artifact) => [artifact.title, artifact.threadId, artifact.workerId])).toEqual([["Clip", jobId, "maker"]]);
 	});
 
 	threadTest("refuses thread_finish while the thread's own question is open", async () => {
@@ -599,9 +616,10 @@ describe("background threads", () => {
 		});
 		const { client, projectId } = await openProject(test);
 		await submit(client, projectId, "Start the thread.");
+		const jobId = await waitForJobId(client, projectId);
 		await until(() => refusal !== undefined);
 		expect(refusal).toContain("Q1 is still open");
-		await until(async () => (await thread(client, projectId, "jira-run"))?.status === "idle");
+		await until(async () => (await thread(client, projectId, jobId))?.status === "idle");
 	});
 
 	threadTest("a task handed to a finished thread brings it back", async () => {
@@ -613,7 +631,7 @@ describe("background threads", () => {
 				return call("board", { action: "claim", id: "T2", expectedRevision: 1 });
 			}
 			if (turn.who === "main" && turn.toolName === "board" && turn.text.includes("is yours")) {
-				return call("board", { action: "handoff", id: "T2", expectedRevision: 2, toThread: "jira-run" });
+				return call("board", { action: "handoff", id: "T2", expectedRevision: 2, toThread: jobId });
 			}
 			if (turn.who === "thread" && turn.text.startsWith('[board] Thread "main" handed T2')) {
 				handed = true;
@@ -623,12 +641,13 @@ describe("background threads", () => {
 		});
 		const { client, projectId } = await openProject(test);
 		await submit(client, projectId, "Start the thread.");
-		await until(async () => (await thread(client, projectId, "jira-run"))?.status === "done");
+		const jobId = await waitForJobId(client, projectId);
+		await until(async () => (await thread(client, projectId, jobId))?.status === "done");
 		await submit(client, projectId, "Hand it over.");
 		await until(() => handed);
-		await until(async () => (await thread(client, projectId, "jira-run"))?.status === "idle");
+		await until(async () => (await thread(client, projectId, jobId))?.status === "idle");
 		// The thread released T1, the task it was started for, when it finished.
-		expect((await thread(client, projectId, "jira-run"))?.ownedTasks).toEqual(["T2"]);
+		expect((await thread(client, projectId, jobId))?.ownedTasks).toEqual(["T2"]);
 	});
 
 	threadTest("extracts memories from a background thread's compaction, tracked apart from main's", async () => {
@@ -645,13 +664,14 @@ describe("background threads", () => {
 		});
 		const { client, projectId } = await openProject(test);
 		await submit(client, projectId, "Start the thread.");
-		await until(async () => (await thread(client, projectId, "jira-run"))?.status === "idle");
-		const compacted = await client.request({ type: "conversation.compact", projectId, threadId: "jira-run" });
+		const jobId = await waitForJobId(client, projectId);
+		await until(async () => (await thread(client, projectId, jobId))?.status === "idle");
+		const compacted = await client.request({ type: "conversation.compact", projectId, threadId: jobId });
 		expect(compacted.type).toBe("conversation.compact");
 		await until(() => extracted.length > 0);
 		// The thread's own transcript, not main's.
 		expect(extracted).toContain(THREAD_BRIEF);
-		const record = await thread(client, projectId, "jira-run");
+		const record = await thread(client, projectId, jobId);
 		await until(async () => {
 			const file = Bun.file(join(test.dataDir, "projects", projectId, "memory-extraction.json"));
 			if (!(await file.exists())) return false;
@@ -668,21 +688,22 @@ describe("background threads", () => {
 			: undefined, { onFinish });
 		const { client, projectId, view } = await openProject(test);
 		await submit(client, projectId, "Start the thread.");
-		await view.waitForView((value) => userEntries(value, "[thread jira-run finished]").length === 1);
+		const jobId = await waitForJobId(client, projectId);
+		await view.waitForView((value) => userEntries(value, `[thread ${jobId} finished]`).length === 1);
 		const { runtime } = await test.server.manager.open(projectId);
 		await runtime.conversation.waitForIdle(BACKGROUND_CONTEXT);
-		expect(await runtime.harness.commit((tx) => tx.submissionByRequest(runtime.conversation.id, `thread-finished:jira-run:${callId}`), BACKGROUND_CONTEXT)).toBeDefined();
-		const record = (await runtime.threads.record("jira-run"))!;
+		expect(await runtime.harness.commit((tx) => tx.submissionByRequest(runtime.conversation.id, `thread-finished:${jobId}:${callId}`), BACKGROUND_CONTEXT)).toBeDefined();
+		const record = (await runtime.threads.record(jobId))!;
 		await runtime.threads.finish(record, SUMMARY, callId);
 		const server = await test.restart();
 		const next = await connect(server);
 		await next.hello();
 		const { runtime: reopened } = await server.manager.open(projectId);
-		await reopened.threads.finish((await reopened.threads.record("jira-run"))!, SUMMARY, callId);
+		await reopened.threads.finish((await reopened.threads.record(jobId))!, SUMMARY, callId);
 		await reopened.conversation.waitForIdle(BACKGROUND_CONTEXT);
 		const nextView = new ViewClient(next);
 		await nextView.start(projectId);
-		expect(userEntries(nextView.view, "[thread jira-run finished]")).toHaveLength(1);
+		expect(userEntries(nextView.view, `[thread ${jobId} finished]`)).toHaveLength(1);
 	});
 
 	threadTest("records a summary without waking main when onFinish is record", async () => {
@@ -690,10 +711,11 @@ describe("background threads", () => {
 		script(test, () => undefined, { onFinish: "record" });
 		const { client, projectId, view } = await openProject(test);
 		await submit(client, projectId, "Start the thread.");
-		await view.waitForView((value) => userEntries(value, "[thread jira-run finished]").length === 1);
-		await until(async () => (await thread(client, projectId, "jira-run"))?.status === "done");
+		const jobId = await waitForJobId(client, projectId);
+		await view.waitForView((value) => userEntries(value, `[thread ${jobId} finished]`).length === 1);
+		await until(async () => (await thread(client, projectId, jobId))?.status === "done");
 		await new Promise((resolve) => setTimeout(resolve, 300));
-		expect(answeredAfter(view.view, "[thread jira-run finished]")).toBe(false);
+		expect(answeredAfter(view.view, `[thread ${jobId} finished]`)).toBe(false);
 	});
 
 	threadTest("reports a rejected request even with another model available", async () => {
@@ -705,7 +727,8 @@ describe("background threads", () => {
 		const { client, projectId, view } = await openProject(test);
 		await client.request({ type: "projects.configure", projectId, workerModels: [FAUX, { provider: "fixture", modelId: "alternate" }] });
 		await submit(client, projectId, "Start the thread.");
-		await view.waitForView(value => userEntries(value, "[thread jira-run failed: 400 invalid request]").length === 1);
+		const jobId = await waitForJobId(client, projectId);
+		await view.waitForView(value => userEntries(value, `[thread ${jobId} failed: 400 invalid request]`).length === 1);
 	});
 
 	threadTest("posts a failed turn to main once, and the thread recovers with the next message", async () => {
@@ -720,19 +743,20 @@ describe("background threads", () => {
 		});
 		const { client, projectId, view } = await openProject(test);
 		await submit(client, projectId, "Start the thread.");
-		const failed = await view.waitForView((value) => userEntries(value, "[thread jira-run failed:").length > 0);
-		expect(userEntries(failed, "[thread jira-run failed:")[0]!.data).toMatchObject({ harnessInput: "failed", sourceId: "jira-run" });
-		expect(entryText(userEntries(failed, "[thread jira-run failed:")[0]!)).toBe("[thread jira-run failed: provider is down]");
-		await until(async () => (await thread(client, projectId, "jira-run"))?.status === "failed");
-		expect((await thread(client, projectId, "jira-run"))?.failure).toBe("provider is down");
+		const jobId = await waitForJobId(client, projectId);
+		const failed = await view.waitForView((value) => userEntries(value, `[thread ${jobId} failed:`).length > 0);
+		expect(userEntries(failed, `[thread ${jobId} failed:`)[0]!.data).toMatchObject({ harnessInput: "failed", sourceId: jobId });
+		expect(entryText(userEntries(failed, `[thread ${jobId} failed:`)[0]!)).toBe(`[thread ${jobId} failed: provider is down]`);
+		await until(async () => (await thread(client, projectId, jobId))?.status === "failed");
+		expect((await thread(client, projectId, jobId))?.failure).toBe("provider is down");
 		await new Promise((resolve) => setTimeout(resolve, 300));
-		expect(userEntries(view.view, "[thread jira-run failed:")).toHaveLength(1);
+		expect(userEntries(view.view, `[thread ${jobId} failed:`)).toHaveLength(1);
 
 		// A message wakes it again; it finishes this time.
 		fail = false;
-		await submit(client, projectId, "[from main] try again", "jira-run");
-		await view.waitForView((value) => userEntries(value, "[thread jira-run finished]").length === 1);
-		await until(async () => (await thread(client, projectId, "jira-run"))?.status === "done");
+		await submit(client, projectId, "[from main] try again", jobId);
+		await view.waitForView((value) => userEntries(value, `[thread ${jobId} finished]`).length === 1);
+		await until(async () => (await thread(client, projectId, jobId))?.status === "done");
 	});
 
 	threadTest("keeps one level: a thread cannot start threads", async () => {
@@ -746,13 +770,14 @@ describe("background threads", () => {
 		});
 		const { client, projectId, view } = await openProject(test);
 		await submit(client, projectId, "Start the thread.");
-		await view.waitForView((value) => userEntries(value, "[thread jira-run finished]").length === 1);
+		const jobId = await waitForJobId(client, projectId);
+		await view.waitForView((value) => userEntries(value, `[thread ${jobId} finished]`).length === 1);
 		const threadView = new ViewClient(client);
-		await threadView.start(projectId, { threadId: "jira-run" });
+		await threadView.start(projectId, { threadId: jobId });
 		const results = toolResultTexts(threadView.view, "thread_start");
 		expect(results).toHaveLength(1);
 		expect(results[0]?.isError).toBe(true);
-		expect((await threads(client, projectId, true)).map((entry) => entry.id)).toEqual(["main", "jira-run"]);
+		expect((await threads(client, projectId, true)).map((entry) => entry.id)).toEqual(["main", jobId]);
 	});
 
 	threadTest("delivers requests and batches of replies without waking an idle thread for replies", async () => {
@@ -765,16 +790,16 @@ describe("background threads", () => {
 			}
 			if (turn.who === "thread" && turn.toolName === "thread_send") return fauxAssistantMessage("Asked main; waiting.");
 			if (turn.who === "thread" && turn.text.startsWith("[from main]")) return fauxAssistantMessage("Thread woke up.");
-			if (turn.who === "main" && turn.text.startsWith("[from jira-run]")) {
+			if (turn.who === "main" && turn.text.startsWith("[from ")) {
 				mainReplies = true;
 				return fauxAssistantMessage("Will answer later.");
 			}
 			if (turn.who === "main" && turn.text === "Answer the thread.") {
-				return call("thread_send", { id: "jira-run", message: "Project ABC.", reply: true });
+				return call("thread_send", { id: jobId, message: "Project ABC.", reply: true });
 			}
 			if (turn.who === "main" && turn.text === "Send the updates.") {
 				return fauxAssistantMessage(
-					replies.map((message) => fauxToolCall("thread_send", { id: "jira-run", message, reply: true })),
+					replies.map((message) => fauxToolCall("thread_send", { id: jobId, message, reply: true })),
 					{ stopReason: "toolUse" },
 				);
 			}
@@ -782,20 +807,21 @@ describe("background threads", () => {
 		});
 		const { client, projectId, view } = await openProject(test);
 		await submit(client, projectId, "Start the thread.");
+		const jobId = await waitForJobId(client, projectId);
 
 		// The request wakes main, marked as coming from the thread.
-		await view.waitForView((value) => answeredAfter(value, "[from jira-run] Which Jira project?"));
+		await view.waitForView((value) => answeredAfter(value, `[from ${jobId}] Which Jira project?`));
 		expect(mainReplies).toBe(true);
-		await until(async () => (await thread(client, projectId, "jira-run"))?.status === "idle");
+		await until(async () => (await thread(client, projectId, jobId))?.status === "idle");
 
 		// Main's reply lands in the idle thread without starting a turn there.
 		await submit(client, projectId, "Answer the thread.");
 		const threadView = new ViewClient(client);
-		await threadView.start(projectId, { threadId: "jira-run" });
+		await threadView.start(projectId, { threadId: jobId });
 		await threadView.waitForView((value) => userEntries(value, "[from main] Project ABC.").length === 1);
 		await new Promise((resolve) => setTimeout(resolve, 400));
 		expect(answeredAfter(threadView.view, "[from main] Project ABC.")).toBe(false);
-		expect((await thread(client, projectId, "jira-run"))?.status).toBe("idle");
+		expect((await thread(client, projectId, jobId))?.status).toBe("idle");
 
 		await submit(client, projectId, "Send the updates.");
 		await view.waitForView((value) => toolResultTexts(value, "thread_send").length === replies.length + 1);
@@ -804,7 +830,7 @@ describe("background threads", () => {
 		expect(userEntries(threadView.view, "[from main] Update ").map(entryText).sort()).toEqual(
 			replies.map((message) => `[from main] ${message}`).sort(),
 		);
-		expect((await thread(client, projectId, "jira-run"))?.status).toBe("idle");
+		expect((await thread(client, projectId, jobId))?.status).toBe("idle");
 	});
 
 	threadTest("resumes a thread and its workers after a restart with the same memory brief", async () => {
@@ -833,16 +859,17 @@ describe("background threads", () => {
 		await test.server.memory.write({ target: { scope: "global" }, fileId: "worker-brief", title: "Worker brief", text: "Use short reports." });
 		await test.server.memory.write({ target: { scope: "project", projectId }, fileId: "worker-brief", title: "Worker brief", text: "Install dependencies in a fresh workspace." });
 		await submit(client, projectId, "Start the thread.");
+		const jobId = await waitForJobId(client, projectId);
 		await until(() => attempts === 1);
 
 		// The thread's worker works in the thread's workspace and is listed under the thread.
-		const listed = await workers(client, projectId, "jira-run");
-		expect(listed.workers.map((worker) => [worker.id, worker.threadId, worker.status])).toEqual([["reader", "jira-run", "running"]]);
+		const listed = await workers(client, projectId, jobId);
+		expect(listed.workers.map((worker) => [worker.id, worker.threadId, worker.status])).toEqual([["reader", jobId, "running"]]);
 		expect((await workers(client, projectId, "main")).workers).toHaveLength(0);
-		expect((await workers(client, projectId)).workers.map((worker) => worker.threadId)).toEqual(["jira-run"]);
-		const workerContext = await context(client, projectId, { threadId: "jira-run", workerId: "reader" });
-		expect(workerContext.cwd).toBe(join(test.dataDir, "projects", projectId, "threads", "jira-run", "checkout"));
-		expect(workerContext.systemPrompt).toContain('workspace of the background thread "jira-run"');
+		expect((await workers(client, projectId)).workers.map((worker) => worker.threadId)).toEqual([jobId]);
+		const workerContext = await context(client, projectId, { threadId: jobId, workerId: "reader" });
+		expect(workerContext.cwd).toBe(join(test.dataDir, "projects", projectId, "threads", jobId, "checkout"));
+		expect(workerContext.systemPrompt).toContain(`workspace of the background thread "${jobId}"`);
 		expect(workerContext.systemPrompt).not.toContain("<memory>");
 		expect(workerContext.systemPrompt).not.toContain("Memory index");
 		expect(workerContext.systemPrompt).toContain("<project-brief>");
@@ -851,7 +878,7 @@ describe("background threads", () => {
 		expect(workerContext.tools.map((tool) => tool.name).filter((name) => name.startsWith("thread_"))).toEqual([]);
 		expect(errorOf(await client.request({ type: "workers.list", projectId, threadId: "nope" })).code).toBe("unknown_thread");
 		const pushed = await client.waitFor(
-			(message) => message.type === "workers.state" && message.workers.some((worker) => worker.threadId === "jira-run"),
+			(message) => message.type === "workers.state" && message.workers.some((worker) => worker.threadId === jobId),
 		);
 		expect(pushed.type).toBe("workers.state");
 
@@ -861,13 +888,13 @@ describe("background threads", () => {
 		expect((await next.hello()).type).toBe("hello");
 		const nextView = new ViewClient(next);
 		await nextView.start(projectId);
-		await nextView.waitForView((value) => userEntries(value, "[thread jira-run finished]").length === 1, 45_000);
-		expect(entryText(userEntries(nextView.view, "[thread jira-run finished]")[0]!)).toContain("Outcome: done after the restart");
+		await nextView.waitForView((value) => userEntries(value, `[thread ${jobId} finished]`).length === 1, 45_000);
+		expect(entryText(userEntries(nextView.view, `[thread ${jobId} finished]`)[0]!)).toContain("Outcome: done after the restart");
 		await new Promise((resolve) => setTimeout(resolve, 300));
-		expect(userEntries(nextView.view, "[thread jira-run finished]")).toHaveLength(1);
-		expect((await thread(next, projectId, "jira-run"))?.status).toBe("done");
-		expect((await workers(next, projectId, "jira-run")).workers[0]?.status).toBe("idle");
-		const resumedContext = await context(next, projectId, { threadId: "jira-run", workerId: "reader" });
+		expect(userEntries(nextView.view, `[thread ${jobId} finished]`)).toHaveLength(1);
+		expect((await thread(next, projectId, jobId))?.status).toBe("done");
+		expect((await workers(next, projectId, jobId)).workers[0]?.status).toBe("idle");
+		const resumedContext = await context(next, projectId, { threadId: jobId, workerId: "reader" });
 		const briefBlock = (prompt: string) => prompt.slice(prompt.indexOf("<project-brief>"), prompt.indexOf("</project-brief>") + "</project-brief>".length);
 		expect(briefBlock(resumedContext.systemPrompt)).toBe(briefBlock(workerContext.systemPrompt));
 		expect(resumedContext.systemPrompt).not.toContain("A different rule for future workers.");
@@ -901,6 +928,7 @@ describe("background threads", () => {
 		taskRevision = saved.task.revision;
 
 		await submit(client, projectId, "Start the thread.");
+		const jobId = await waitForJobId(client, projectId);
 		const board = async () => {
 			const response = await client.request({ type: "board.get", projectId });
 			if (response.type !== "board.get") throw new Error(JSON.stringify(response));
@@ -912,12 +940,12 @@ describe("background threads", () => {
  await until(async () => (await board()).questions.length === 1);
  await client.waitFor(message => message.type === "project.state" && message.project.id === projectId && message.project.activity?.backgroundJobs?.needsYou === 1);
 		const current = await board();
-		expect(current.tasks[0]?.ownerThreadId).toBe("jira-run");
+		expect(current.tasks[0]?.ownerThreadId).toBe(jobId);
 		const question = current.questions[0]!;
-		expect(question.threadId).toBe("jira-run");
+		expect(question.threadId).toBe(jobId);
 		// T2 is the task main started it for; it claimed T1 itself.
-		expect((await thread(client, projectId, "jira-run"))?.ownedTasks).toEqual(["T1", "T2"]);
-		expect((await thread(client, projectId, "jira-run"))?.openQuestions).toBe(1);
+		expect((await thread(client, projectId, jobId))?.ownedTasks).toEqual(["T1", "T2"]);
+		expect((await thread(client, projectId, jobId))?.openQuestions).toBe(1);
 
 		// Main cannot take a task another thread holds.
 		await submit(client, projectId, "Claim T1.");
@@ -925,7 +953,7 @@ describe("background threads", () => {
 		await view.waitForView((value) => toolResultTexts(value, "board").length === 2);
 		const refused = toolResultTexts(view.view, "board")[1]!;
 		expect(refused.isError).toBe(true);
-		expect(refused.text).toContain('claimed by thread "jira-run"');
+		expect(refused.text).toContain(`claimed by thread "${jobId}"`);
 
 		// The user's answer goes to the thread that asked, not to main.
  const beforeAnswer = client.messages.length;
@@ -939,7 +967,7 @@ describe("background threads", () => {
 		expect(answered.type).toBe("board.question.answer");
  await until(() => client.messages.slice(beforeAnswer).some(message => message.type === "project.state" && message.project.id === projectId && message.project.activity?.openQuestions === 0 && message.project.activity?.backgroundJobs?.needsYou === 0));
 		const threadView = new ViewClient(client);
-		await threadView.start(projectId, { threadId: "jira-run" });
+		await threadView.start(projectId, { threadId: jobId });
 		await threadView.waitForView((value) => answeredAfter(value, "[board] The user answered Q1"));
 		expect(userEntries(view.view, "[board] The user answered")).toHaveLength(0);
 	});
@@ -958,25 +986,26 @@ describe("background threads", () => {
   });
   const { client, projectId, view } = await openProject(test);
   await submit(client, projectId, "Start the thread.");
-  await until(async () => (await thread(client, projectId, "jira-run"))?.status === (finished ? "done" : "idle"));
+  const jobId = await waitForJobId(client, projectId);
+  await until(async () => (await thread(client, projectId, jobId))?.status === (finished ? "done" : "idle"));
   const { runtime } = await test.server.manager.open(projectId);
   await runtime.harness.commit(async tx => {
    const state = await openBoard(tx, runtime.conversation.id);
-   askQuestion(state, { text: "Which option?", options: [], taskId: null, threadId: "jira-run", now: new Date().toISOString() });
+   askQuestion(state, { text: "Which option?", options: [], taskId: null, threadId: jobId, now: new Date().toISOString() });
   }, BACKGROUND_CONTEXT);
-  await until(async () => (await thread(client, projectId, "jira-run"))?.openQuestions === 1);
+  await until(async () => (await thread(client, projectId, jobId))?.openQuestions === 1);
   const response = await client.request({ type: "board.question.clarify", projectId, questionId: "Q1", expectedRevision: 1, text: "Why this option?" });
   expect(response.type).toBe("board.question.clarify");
   await until(async () => {
-   const current = await thread(client, projectId, "jira-run");
+   const current = await thread(client, projectId, jobId);
    return current?.openQuestions === 0 && current.state === "working";
   });
   gate.release();
-  const threadView = new ViewClient(client); await threadView.start(projectId, { threadId: "jira-run" });
+  const threadView = new ViewClient(client); await threadView.start(projectId, { threadId: jobId });
   await threadView.waitForView(v => v.entries.some(e => entryText(e) === "Clarified the question."));
   expect(userEntries(threadView.view, "[board] The user asked back")).toHaveLength(1);
   expect(userEntries(view.view, "[board] The user asked back")).toHaveLength(0);
-  await until(async () => (await thread(client, projectId, "jira-run"))?.state === "needs_you");
+  await until(async () => (await thread(client, projectId, jobId))?.state === "needs_you");
  });
 
 	threadTest("stops a thread with its workers and releases its tasks; archives only what no longer works", async () => {
@@ -999,43 +1028,44 @@ describe("background threads", () => {
 			task: { title: "Triage", description: "", acceptance: null, status: "todo", blockedBy: [], blockedReason: null, writeScopes: [] },
 		});
 		await submit(client, projectId, "Start the thread.");
-		await until(async () => (await thread(client, projectId, "jira-run")) !== undefined);
-		await until(async () => (await workers(client, projectId, "jira-run")).workers[0]?.status === "running");
- await client.waitFor(message => message.type === "threads.state" && message.projectId === projectId && message.threads.some(t => t.id === "jira-run" && t.runningWorkers === 1 && t.state === "working"));
+		const jobId = await waitForJobId(client, projectId);
+		await until(async () => (await thread(client, projectId, jobId)) !== undefined);
+		await until(async () => (await workers(client, projectId, jobId)).workers[0]?.status === "running");
+ await client.waitFor(message => message.type === "threads.state" && message.projectId === projectId && message.threads.some(t => t.id === jobId && t.runningWorkers === 1 && t.state === "working"));
  await client.waitFor(message => message.type === "project.state" && message.project.id === projectId && message.project.activity?.backgroundJobs?.working === 1);
 
-		const refused = await client.request({ type: "threads.archive", projectId, threadId: "jira-run", archived: true });
+		const refused = await client.request({ type: "threads.archive", projectId, threadId: jobId, archived: true });
 		expect(errorOf(refused).code).toBe("bad_request");
 		// A running thread's checkout is listed but cannot be cleaned.
 		const storage = await client.request({ type: "projects.storage", projectId });
 		if (storage.type !== "projects.storage") throw new Error(JSON.stringify(storage));
-		const checkout = storage.items.find((item) => item.id === "thread:jira-run");
+		const checkout = storage.items.find((item) => item.id === `thread:${jobId}`);
 		expect(checkout).toMatchObject({ kind: "thread", label: "Jira run", removable: false });
-		const notCleaned = await client.request({ type: "projects.storage.clean", projectId, itemIds: ["thread:jira-run"] });
+		const notCleaned = await client.request({ type: "projects.storage.clean", projectId, itemIds: [`thread:${jobId}`] });
 		if (notCleaned.type !== "projects.storage.clean") throw new Error(JSON.stringify(notCleaned));
 		expect(notCleaned.removed).toEqual([]);
-		expect(notCleaned.refused[0]?.id).toBe("thread:jira-run");
+		expect(notCleaned.refused[0]?.id).toBe(`thread:${jobId}`);
 		expect(errorOf(await client.request({ type: "threads.stop", projectId, threadId: "main" })).code).toBe("bad_request");
 		expect(errorOf(await client.request({ type: "threads.stop", projectId, threadId: "nope" })).code).toBe("unknown_thread");
 
 		const beforeStop = client.messages.length;
-		const stopped = await client.request({ type: "threads.stop", projectId, threadId: "jira-run" });
+		const stopped = await client.request({ type: "threads.stop", projectId, threadId: jobId });
 		if (stopped.type !== "threads.stop") throw new Error(JSON.stringify(stopped));
 		expect(stopped.thread.status).toBe("stopped");
  await until(() => client.messages.slice(beforeStop).some(message => message.type === "project.state" && message.project.id === projectId && message.project.activity?.backgroundJobs?.working === 0));
-		expect((await workers(client, projectId, "jira-run")).workers[0]?.status).toBe("stopped");
+		expect((await workers(client, projectId, jobId)).workers[0]?.status).toBe("stopped");
 		const board = await client.request({ type: "board.get", projectId });
 		if (board.type !== "board.get") throw new Error(JSON.stringify(board));
 		expect(board.board.tasks[0]?.ownerThreadId).toBeNull();
 		gate.release();
 
-		const archived = await client.request({ type: "threads.archive", projectId, threadId: "jira-run", archived: true });
+		const archived = await client.request({ type: "threads.archive", projectId, threadId: jobId, archived: true });
 		if (archived.type !== "threads.archive") throw new Error(JSON.stringify(archived));
 		expect(archived.thread.archived).toBe(true);
 		// Archiving removes the thread's checkout.
 		await until(async () => (await stat(checkout!.path).catch(() => undefined)) === undefined);
 		expect((await threads(client, projectId)).map((entry) => entry.id)).toEqual(["main"]);
-		expect((await threads(client, projectId, true)).map((entry) => entry.id)).toEqual(["main", "jira-run"]);
+		expect((await threads(client, projectId, true)).map((entry) => entry.id)).toEqual(["main", jobId]);
 	});
 
 	threadTest("routes the conversation requests by threadId and refuses an unknown thread", async () => {
@@ -1046,7 +1076,8 @@ describe("background threads", () => {
 		});
 		const { client, projectId, view } = await openProject(test);
 		await submit(client, projectId, "Start the thread.");
-		await view.waitForView((value) => answeredAfter(value, "[thread jira-run finished]"));
+		const jobId = await waitForJobId(client, projectId);
+		await view.waitForView((value) => answeredAfter(value, `[thread ${jobId} finished]`));
 
 		for (const request of [
 			{ type: "conversation.watch" },
@@ -1061,13 +1092,13 @@ describe("background threads", () => {
 		}
 
 		// The user types into a finished thread: it works again and answers there, not in main.
-		await submit(client, projectId, "Anything else?", "jira-run");
+		await submit(client, projectId, "Anything else?", jobId);
 		const threadView = new ViewClient(client);
-		await threadView.start(projectId, { threadId: "jira-run" });
+		await threadView.start(projectId, { threadId: jobId });
 		await threadView.waitForView((value) => value.entries.some((entry) => entryText(entry) === "Thread answers the user."));
 		expect(view.view?.entries.some((entry) => entryText(entry) === "Anything else?")).toBe(false);
-		await until(async () => (await thread(client, projectId, "jira-run"))?.status === "idle");
-		expect((await client.request({ type: "conversation.abort", projectId, threadId: "jira-run" })).type).toBe("conversation.abort");
+		await until(async () => (await thread(client, projectId, jobId))?.status === "idle");
+		expect((await client.request({ type: "conversation.abort", projectId, threadId: jobId })).type).toBe("conversation.abort");
 
 		// The project's activity counts background threads at work or waiting.
 		const listed = await client.request({ type: "projects.list" });
@@ -1091,17 +1122,18 @@ describe("background threads", () => {
 		const { client, projectId, view } = await openProject(test);
 		await client.request({ type: "projects.configure", projectId, checkIns: { enabled: true, intervalMinutes: 1 } });
 		await submit(client, projectId, "Start the thread.");
-		await until(async () => (await thread(client, projectId, "jira-run"))?.current === "Thinking");
+		const jobId = await waitForJobId(client, projectId);
+		await until(async () => (await thread(client, projectId, jobId))?.current === "Thinking");
 
 		clock.advance(61_000);
 		await resume(test, projectId);
 		const checked = await view.waitForView((value) => userEntries(value, "[check-in]").length === 1);
 		const text = entryText(userEntries(checked, "[check-in]")[0]!);
 		expect(text).toContain("1 background thread is still running");
-		expect(text).toContain("thread jira-run — Jira run");
+		expect(text).toContain(`thread ${jobId} — Jira run`);
 		expect(text).toContain("thread_send");
 		gate.release();
-		await view.waitForView((value) => userEntries(value, "[thread jira-run finished]").length === 1);
+		await view.waitForView((value) => userEntries(value, `[thread ${jobId} finished]`).length === 1);
 	});
 });
 
@@ -1145,7 +1177,7 @@ describe("scheduled threads", () => {
 		expect(first.run.outcome).toBe("started");
 		expect(first.run.workerId).toBeNull();
 		const threadId = first.run.threadId!;
-		expect(threadId.startsWith(`${scheduleId}-`)).toBe(true);
+		expect(threadId).toMatch(/^th-[a-f0-9]{16}$/);
 		const started = (await thread(client, projectId, threadId))!;
 		expect(started).toMatchObject({ startedBy: "schedule", scheduleId, model: FAUX, thinkingLevel: "high", onFinish: "review" });
 
@@ -1227,7 +1259,13 @@ threadTest("defaults a legacy v1 thread list without rewriting its shape or losi
 	script(test);
 	const { projectId } = await openProject(test);
 	const { runtime } = await test.server.manager.open(projectId);
-	const running = await runtime.threads.create({ title: "Packing", area: "Packing orders." }, "fixture-running");
+	const coordinator = { title: "Packing", area: "Packing orders." };
+	const started = await runtime.threads.start({ id: "packing", coordinator, title: coordinator.title, brief: "",
+		model: null, thinkingLevel: null, onFinish: "record", startedBy: "user", scheduleId: null, taskId: null,
+		key: "coordinator:fixture-running" });
+	if (!started.ok) throw new Error(started.message);
+	const running = await runtime.threads.create(coordinator, "fixture-running");
+	expect(running.id).toBe("packing");
 	const finished = await runtime.threads.create({ title: "Labels", area: "Printing labels." }, "fixture-finished");
 	const archived = await runtime.threads.create({ title: "Stock", area: "Counting stock." }, "fixture-archived");
 	const conversation = await runtime.threads.conversation(running.id);
@@ -1345,6 +1383,7 @@ threadTest("keeps coordinator lifecycle, routing and prompt bytes across restart
 	const created = await client.request(request);
 	if (created.type !== "threads.create") throw new Error(JSON.stringify(created));
 	const packing = created.thread.id;
+	expect(packing).toMatch(/^th-[a-f0-9]{16}$/);
 	const second = await client.request({ type: "threads.create", projectId, title: "Stock", area: "Count stored items." });
 	if (second.type !== "threads.create") throw new Error(JSON.stringify(second));
 	const stock = second.thread.id;
@@ -1498,7 +1537,7 @@ threadTest("awaited peer replies wake idle askers, with durable task history and
 	expect(peerTurns).toBe(2);
 	const oldView = new ViewClient(legacy);
 	await oldView.start(projectId, { threadId: packing });
-	expect(userEntries(oldView.view, "[from stock]")).toHaveLength(14);
+	expect(userEntries(oldView.view, `[from ${stock}]`)).toHaveLength(14);
 	expect((await runtime.threads.list(false)).find(t => t.id === packing)?.lastReplyAt).toBeNull();
 	const page = await client.request({ type: "threads.messages", projectId, taskId, limit: 4 });
 	if (page.type !== "threads.messages") throw new Error(JSON.stringify(page));
@@ -1720,19 +1759,20 @@ threadTest("routes an area’s job summary, failure and released tasks to its pa
 	const parentView = new ViewClient(client);
 	await parentView.start(projectId, { threadId: parent.id });
 	await submit(client, projectId, "Start the label audit.", parent.id);
-	await until(async () => (await thread(client, projectId, "label-audit"))?.parentThreadId === parent.id);
-	const job = (await runtime.threads.record("label-audit"))!;
+	const jobId = await waitForJobId(client, projectId);
+	await until(async () => (await thread(client, projectId, jobId))?.parentThreadId === parent.id);
+	const job = (await runtime.threads.record(jobId))!;
 	expect(await client.request({ type: "threads.update", projectId, threadId: job.id, thinkingLevel: "high", workerModel: { ...FAUX, thinkingLevel: "medium" } }))
 		.toMatchObject({ type: "threads.update", thread: { kind: "job", conversationId: job.conversationId, thinkingLevel: "high", workerModel: { ...FAUX, thinkingLevel: "medium" } } });
 	expect((await runtime.board.get()).tasks.find(row => row.id === task.id)).toMatchObject({ ownerThreadId: job.id, coordinatorId: parent.id });
 	const jobView = new ViewClient(client);
 	await jobView.start(projectId, { threadId: job.id });
 	await submit(client, projectId, "Fail the audit.", job.id);
-	await parentView.waitForView(value => userEntries(value, "[thread label-audit failed:").length === 1);
+	await parentView.waitForView(value => userEntries(value, `[thread ${jobId} failed:`).length === 1);
 	await until(async () => (await runtime.board.get()).tasks.find(row => row.id === task.id)?.ownerThreadId === parent.id);
 	await submit(client, projectId, "Finish the audit.", job.id);
-	await parentView.waitForView(value => userEntries(value, "[thread label-audit finished]").length === 1);
-	expect(userEntries(general.view, "[thread label-audit")).toHaveLength(0);
+	await parentView.waitForView(value => userEntries(value, `[thread ${jobId} finished]`).length === 1);
+	expect(userEntries(general.view, `[thread ${jobId}`)).toHaveLength(0);
 	const kept = await client.request({ type: "threads.update", projectId, threadId: job.id, promote: true, area: "Label standards.", operationId: "keep-audit" });
 	expect(kept).toMatchObject({ type: "threads.update", thread: { kind: "coordinator", id: job.id, conversationId: job.conversationId, status: "idle" } });
 	const promoted = await runtime.threads.record(job.id);
@@ -1776,7 +1816,7 @@ threadTest("browser hand-back wakes an idle job but leaves a stopped job alone",
 	const { client, projectId } = await openProject(test);
 	const { runtime } = await test.server.manager.open(projectId);
 	await submit(client, projectId, "Start the thread.");
-	const id = "jira-run";
+	const id = await waitForJobId(client, projectId);
 	await until(async () => (await thread(client, projectId, id))?.status === "idle");
 	const job = await runtime.threads.conversation(id);
 	await runtime.threads.deliverBrowserHandBack(id, job.id, undefined, "Browser returned.");

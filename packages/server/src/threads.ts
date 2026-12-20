@@ -77,6 +77,7 @@ import {
 	type WorkerModel,
 	type WorkerSummary,
 } from "@kemiri/protocol";
+import { createHash } from "node:crypto";
 import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Type } from "typebox";
@@ -102,7 +103,6 @@ import { failureLine } from "./failure-line.ts";
 import { JjError, ensureJjWorkspace, jjRoot } from "./jj.ts";
 import { type Notifier, replyNotification, threadFailedNotification, threadFinishedNotification } from "./notifications.ts";
 import type { Project } from "./projects.ts";
-import { formatRunStamp } from "./schedules.ts";
 import { browserNoticeEntry, harnessEntry, OWNER_CHAT_ENTRY, OWNER_RESEND_ENTRY } from "./wire.ts";
 import {
 	DELEGATED_MODEL_OVERRIDE_DESCRIPTION,
@@ -459,7 +459,7 @@ export type ThreadStartInput = {
 	taskId: string | null;
 	/** The tool call or schedule slot: the thread's request IDs derive from it, so a rerun starts nothing twice. */
 	key: string;
-	/** A fixed ID (a schedule's `<scheduleId>-<stamp>`); otherwise one is made from the title. */
+	/** ID saved with a pending model approval, including approvals from earlier releases. */
 	id?: string;
 };
 
@@ -474,9 +474,8 @@ export type ScheduledThreadInput = {
 	thinkingLevel: ThinkingLevel | null;
 	onFinish: "review" | "record";
 	at: number;
-	timezone: string;
-	/** An event run: its own thread ID and key (from the schedule, the event and its time) and the task it claims. */
-	event?: { id: string; key: string; taskId: string };
+	/** An event run: its own key (from the schedule, the event and its time) and the task it claims. */
+	event?: { key: string; taskId: string };
 };
 
 const THREAD_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
@@ -531,15 +530,10 @@ function heldPeerData(items: HeldInput[], ownerContent?: UserInput) {
 		peerDisplayContent: Array.isArray(displayed) ? displayed.map(part => ({ ...part })) : displayed ?? "" };
 }
 
-function slugify(title: string): string {
-	const slug = title
-		.toLowerCase()
-		.normalize("NFKD")
-		.replace(/[^a-z0-9]+/g, "-")
-		.replace(/^-+|-+$/g, "")
-		.slice(0, 32)
-		.replace(/-+$/g, "");
-	return slug.length === 0 || slug === MAIN_THREAD_ID ? "thread" : slug;
+/** A retry before the roster commit must prepare the same checkout, without embedding a title or schedule ID. */
+function threadIdForStart(projectId: string, key: string): string {
+	const digest = createHash("sha256").update(JSON.stringify([projectId, key])).digest("hex");
+	return `th-${digest.slice(0, 16)}`;
 }
 
 function toolText(text: string, options: { isError?: boolean; details?: JsonObject } = {}): {
@@ -1262,16 +1256,6 @@ export class ThreadService {
 
 	// --- starting ------------------------------------------------------------------------------------------------
 
-	/** A free ID made from the title: `jira-run`, then `jira-run-2`, … */
-	#freeId(state: ThreadsState, title: string): string {
-		const base = slugify(title);
-		if (state.threads[base] === undefined) return base;
-		for (let attempt = 2; ; attempt += 1) {
-			const candidate = `${base.slice(0, 40)}-${attempt}`;
-			if (state.threads[candidate] === undefined) return candidate;
-		}
-	}
-
 	/** A thread whose checkout was cleaned up gets it back before it works again. */
 	async #ensureCheckout(threadId: string): Promise<void> {
 		const record = await this.record(threadId);
@@ -1354,7 +1338,7 @@ export class ThreadService {
 			if (problem) return { ok: false, message: problem };
 		}
 		const threadModel = model;
-		const id = input.id ?? this.#freeId(state, input.title);
+		const id = input.id ?? threadIdForStart(project.id, input.key);
 		if (state.threads[id] !== undefined || id === MAIN_THREAD_ID || !THREAD_ID_PATTERN.test(id)) {
 			return { ok: false, message: `The thread ID "${id}" is taken or not valid.` };
 		}
@@ -1490,10 +1474,6 @@ export class ThreadService {
 		return { ok: true, record, existed, notices };
 	}
 
-	/**
-	 * Start the thread of a scheduled run: ID `<scheduleId>-<yyyy-mm-dd-hhmm>` in the backend's timezone, so a retried
-	 * slot finds the thread it already started.
-	 */
 	async create(input: CoordinatorCreate, key: string, commit?: <T>(change: (tx: Tx) => Promise<T>) => Promise<T>): Promise<ThreadSummary> {
 		const title = requiredText(input.title, "Title");
 		const area = requiredText(input.area, "Area");
@@ -1858,7 +1838,6 @@ export class ThreadService {
 	}
 
 	async startScheduled(run: ScheduledThreadInput): Promise<ThreadStartResult> {
-		const safe = run.scheduleId.toLowerCase().replace(/[^a-z0-9._-]/g, "-").slice(0, 32);
 		return this.start({
 			title: run.title,
 			brief: run.brief,
@@ -1870,7 +1849,6 @@ export class ThreadService {
 			scheduleId: run.scheduleId,
 			taskId: run.event?.taskId ?? null,
 			key: `schedule:${run.scheduleId}:${run.event?.key ?? new Date(run.at).toISOString()}`,
-			id: run.event?.id ?? `${safe}-${formatRunStamp(run.at, run.timezone)}`.slice(0, 48),
 		});
 	}
 
@@ -2295,7 +2273,7 @@ function createThreadStartExtension(service: ThreadService, models: Models): Ext
 			"working in its own workspace, never in your checkout. " + DELEGATED_MODEL_OVERRIDE_DESCRIPTION + " It gets the brief as its first message and works on its " +
 			'own; its summary arrives as a message starting with "[thread <id> finished]". Use a worker for one self-contained task.',
 		parameters: Type.Object({
-			title: Type.String({ minLength: 1, maxLength: 120, description: "One line naming the work; the thread's ID is made from it." }),
+			title: Type.String({ minLength: 1, maxLength: 120, description: "One line naming the work. Use the returned thread ID for follow-ups." }),
 			brief: Type.String({
 				minLength: 1,
 				description: "The complete brief: goal, scope, constraints, how to verify, what the summary must say. The thread never sees this conversation.",

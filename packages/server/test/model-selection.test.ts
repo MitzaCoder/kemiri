@@ -88,8 +88,8 @@ test.each([true, false])("model tools honor canonical choices (second on list: %
 		const scenarios = [
 			{ call: fauxToolCall("model_list", { query: "Neon sample", use: "thread" }), result: "fixture/sample-4-neon — Sample 4 Neon" },
 			{ call: fauxToolCall("worker_spawn", { id: "sample", task: "Write a sample note.", taskId: null, model: "wrong/sample-neon-4" }), result: 'Started worker "sample" on fixture/sample-4-neon' },
-			{ call: fauxToolCall("thread_start", { title: "Sample job", brief: "Write a sample report.", taskId: task.id, model: { modelId: "Sample 4 Neon" }, onFinish: "record" }), result: 'Started background thread "sample-job" on fixture/sample-4-neon' },
-			{ call: fauxToolCall("coordinator_start", { title: "Samples", area: "Sample reports", model: { provider: "fixture", modelId: "sample-neon-4" } }), result: "Coordinator Samples (samples) is ready on fixture/sample-4-neon" },
+			{ call: fauxToolCall("thread_start", { title: "Sample job", brief: "Write a sample report.", taskId: task.id, model: { modelId: "Sample 4 Neon" }, onFinish: "record" }), result: /Started background thread "th-[a-f0-9]{16}" on fixture\/sample-4-neon/ },
+			{ call: fauxToolCall("coordinator_start", { title: "Samples", area: "Sample reports", model: { provider: "fixture", modelId: "sample-neon-4" } }), result: /Coordinator Samples \(th-[a-f0-9]{16}\) is ready on fixture\/sample-4-neon/ },
 			{ call: fauxToolCall("schedule_save", { title: "Read samples", brief: "Read a sample note.", kind: "thread", spec: { kind: "daily", time: "03:15" }, enabled: false, model: "Sample 4 Neon" }), result: "background thread: fixture/sample-4-neon" },
 		];
 		setup.faux.setResponses(Array.from({ length: 30 }, () => request => {
@@ -101,8 +101,9 @@ test.each([true, false])("model tools honor canonical choices (second on list: %
 		await view.start(projectId);
 		for (const { call, result } of scenarios) {
 			await client.request({ type: "conversation.submit", projectId, requestId: call.name, content: `Try ${call.name}` });
-			const text = (await view.waitForView(value => value.entries.some(entry => entry.kind === "pi.tool-result" && entryText(entry).includes(result))))
-				.entries.map(entryText).find(text => text.includes(result));
+			const matches = (text: string) => typeof result === "string" ? text.includes(result) : result.test(text);
+			const text = (await view.waitForView(value => value.entries.some(entry => entry.kind === "pi.tool-result" && matches(entryText(entry)))))
+				.entries.map(entryText).find(matches);
 			if (["worker_spawn", "thread_start", "schedule_save"].includes(call.name)) {
 				expect(text).toContain("The project starts with faux/faux-1.");
 			}
@@ -110,7 +111,7 @@ test.each([true, false])("model tools honor canonical choices (second on list: %
 				expect(text).toContain("This model is not one of the project's worker models (faux/faux-1).");
 			}
 		}
-		expect(await runtime.threads.record("samples")).toMatchObject({ model: fixture });
+		expect((await runtime.threads.list(false)).find(thread => thread.title === "Samples")).toMatchObject({ model: fixture });
 		const schedules = await runtime.schedules.list();
 		expect(schedules).toMatchObject([{ model: fixture, kind: "thread" }]);
 		signedIn = false;

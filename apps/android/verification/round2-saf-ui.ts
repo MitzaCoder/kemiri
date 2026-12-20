@@ -24,7 +24,7 @@ const field=(await tree()).find(n=>n.className.endsWith("EditText"));if(!field)t
 // Set the destination AFTER DocumentsUI recreation. This does not claim Android's picker retains edited names.
 await typeNode(field,filename,true);
 await tap(/^SAVE$/i);await Bun.sleep(1600);await device("phone");
-await find(/^Real saved file$/);await find(/^File · 256 B · Thread contract-proof · For T1$/);
+await find(/^Real saved file$/);await find(/^File · 256 B · Thread th-[a-f0-9]{16} · For T1$/);
 const destination=`/sdcard/Download/${filename}`;
 const result=await device("adb","shell","sha256sum",destination);
 const destinationHash=/^[a-f0-9]{64}/.exec(result)?.[0];

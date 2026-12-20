@@ -683,14 +683,17 @@ describe("a user's message about a task", () => {
 		};
 		test.faux.setResponses(Array.from({ length: 80 }, () => factory));
 		await client.request({ type: "conversation.submit", projectId, requestId: "s1", content: "Start it." });
+		let threadId: string | undefined;
 		await until(async () => {
 			const list = await client.request({ type: "threads.list", projectId });
-			return list.type === "threads.list" && list.threads.some((entry) => entry.id === "jira-run" && entry.status === "done");
+			if (list.type !== "threads.list") return false;
+			threadId = list.threads.find(entry => entry.kind === "job" && entry.status === "done")?.id;
+			return threadId !== undefined;
 		}, 30_000);
 
 		const generalView = new ViewClient(client);
 		await generalView.start(projectId);
-		const sent = await client.request({ type: "conversation.submit", projectId, threadId: "jira-run", requestId: "s2", content: "Also check the Q3 ones.", taskId: "T1" });
+		const sent = await client.request({ type: "conversation.submit", projectId, threadId: threadId!, requestId: "s2", content: "Also check the Q3 ones.", taskId: "T1" });
 		if (sent.type !== "conversation.submit") throw errorOf(sent);
 		await generalView.waitForView((value) => value.entries.some((entry) => entryText(entry) === "[task T1, feedback F1] Also check the Q3 ones."));
 		const { feedback } = await timelineOf(client, projectId, "T1");

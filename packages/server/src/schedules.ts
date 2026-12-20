@@ -28,8 +28,8 @@
  * `workspace` run stays until the coordinator merges its work and calls `worker_forget`.
  *
  * A schedule of kind `thread` starts a background thread instead (`threads.ts`): the brief is its first message, the
- * schedule's model and thinking level are the thread's, `onReport` is its `onFinish`, and the thread ID derives from
- * the due time the same way. Its previous thread still at work (running or idle) makes the next run `skipped`.
+ * schedule's model and thinking level are the thread's, `onReport` is its `onFinish`, and the start key includes
+ * the schedule and due time or event. Its previous thread still at work (running or idle) makes the next run `skipped`.
  */
 import type { Extension, JsonObject, SetTimer, ToolRegistration } from "@earendil-works/pi-durable";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
@@ -1004,7 +1004,6 @@ export class SchedulesService {
 								thinkingLevel: schedule.thinkingLevel,
 								onFinish: schedule.onReport,
 								at: Date.parse(request.requestedAt),
-								timezone: this.timezone,
 								event,
 							});
 				run = started.ok
@@ -1154,7 +1153,6 @@ export class SchedulesService {
 						thinkingLevel: schedule.thinkingLevel,
 						onFinish: schedule.onReport,
 						at,
-						timezone: this.timezone,
 					});
 		// The thread took the schedule's one board task when it started (`taskForSchedule`, in its own commit).
 		const taskId = started.ok ? started.record.taskId : undefined;
