@@ -930,6 +930,12 @@ export class ProjectManager {
 
 	async removeCoordinatorRecords(projectId: string, cleanup: DeletionCleanup) {
 		const threads = new Set(cleanup.threadIds);
+		const writer = { projectId, threads, conversations: new Set(cleanup.conversationIds),
+			removeSoleWriterNotes: cleanup.removeSoleWriterNotes ?? false };
+		for (const target of [{ scope: "project", projectId }, { scope: "global" }] as const) {
+			if (this.#maintenance) await this.#maintenance.forgetWriter(target, writer);
+			else await this.#memory.scope(target).forgetWriter(writer, async () => {});
+		}
 		await this.#schedules.removeOwners(projectId, threads);
 		for (const id of cleanup.scheduleIds) await this.#scheduleEvents?.forget(projectId, id);
 		await this.deletions.options.drafts?.removeThreads(projectId, threads);

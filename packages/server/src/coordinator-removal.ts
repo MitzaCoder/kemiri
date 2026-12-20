@@ -17,6 +17,7 @@ import { WorkersDoc } from "./workers.ts";
 // The journal lives in the same commit as the roster change. Only physical cleanup remains after that commit.
 export type DeletionCleanup = {
 	id: string; threadIds: string[]; conversationIds: number[]; taskIds: string[]; answerIds: string[];
+	removeSoleWriterNotes?: boolean;
 	questionIds: string[]; scheduleIds: string[]; alerts: number[];
 	workspaces: { threadId: string; workerId?: string; jj: boolean }[];
 };
@@ -186,6 +187,7 @@ export async function commitDeletion(runtime: ProjectRuntime, event: ThreadsDele
 		for (const [target, lines] of notices) board.userMoveNotices.push({ target, content: `[board] ${[...lines].join(" ")}`, requestId: `board-change:${id}:${target}` });
 
 		const cleanup: DeletionCleanup = { id, threadIds: [...threads], conversationIds: [...chats], taskIds: [...removed],
+			removeSoleWriterNotes: event.removeSoleWriterNotes ?? false,
 			answerIds: [...answerIds], questionIds: [...questions], scheduleIds: [...schedules], alerts: preview.erased.alerts.ids.map(Number), workspaces: [] };
 		for (const thread of Object.values(roster.threads)) {
 			if (!threads.has(thread.id)) {

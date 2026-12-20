@@ -4461,7 +4461,17 @@ editing existing rows. Transcripts, workspaces, board rows and memory stay in pl
     Parts in surviving requests go back to their request owner. Task numbers and others' free text are preserved.
   - Conversation lookup follows the roster. Immutable peer deliveries are masked by entry ID and context edits,
     not by searching arbitrary text. Physical session rows, backup copies and backend accounting records await
-    a later idle scrub. Shared memory stays untouched.
+    a later idle scrub.
+  - Memory cleanup keeps project and global topics by default. `removeSoleWriterNotes` (default false) removes
+    a current topic from every tree only with a matching current source, positive history and no other or
+    unknown writer. Cleanup snapshots hand edits first and recomputes ownership by project and thread or chat.
+    It clears matching front matter in all revisions and replaces the writer's messages and undo quotations
+    with anonymous ones. It does not search and replace names inside note prose.
+  - Each scope drains active maintenance and holds its write queue through the rewrite. Git objects are rebuilt
+    parent first, retaining empty commits and remapping undo targets. A single ref transaction publishes the
+    new tips and a marker for a retry journal under `.git`. Before dropping the marker, cleanup updates the
+    worktree, index, maintenance heads and run links. It expires reflogs, collects unreachable objects and
+    rebuilds the search index while keeping retrieval counts for surviving files.
   - The commit journals file cleanup for retry at project open. `cleanupPending` on the deleted event means a
     cleanup failed. The journal drops completed work. Cleanup filters shared artifact versions and draft blobs,
     clears schedule owners and event state, lessons, attachments, worker browsers and notifications. It verifies

@@ -1,3 +1,5 @@
+import { childEnvironment } from "../src/child-environment.ts";
+import { renderCommitMessage, scopeKey } from "../src/memory.ts";
 import { coordinatorSection, countRunningModelOverrides } from "../src/workers.ts";
 import { Database } from "bun:sqlite";
 import { Value } from "typebox/value";
@@ -2044,4 +2046,60 @@ threadTest("coordinator deletion skips schedules, wakes one peer once, and rejec
 	expect((await runtime.schedules.list()).length).toBe(0);
 	expect(await client.request(request)).toMatchObject({ type: "error" });
 	await expect(runtime.threads.deliver({ sender: "main", receiver: threadId, message: "Again?", callId: "late" })).rejects.toThrow();
+});
+
+function memoryGit(dir: string, ...args: string[]) {
+	const result = Bun.spawnSync(["git", "-C", dir, ...args], { env: childEnvironment(), timeout: 5000 });
+	if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+	return result.stdout.toString();
+}
+
+for (const remove of [false, true]) threadTest(`coordinator deletion forgets memory writer and ${remove ? "drops sole" : "keeps all"} notes`, async () => {
+	const { test, client, projectId, threadId, conversationId, request, expire } = await deletionFixture();
+	const source = { projectId, coordinatorId: threadId, conversationId, entryId: 99 };
+	const target = { scope: "project" as const, projectId };
+	const scope = test.server.memory.scope(target);
+	const global = test.server.memory.scope({ scope: "global" });
+	const note = { target, fileId: "boxes", text: "Cardboard only.", create: true, source };
+	await test.server.memory.write(note);
+	await test.server.memory.write({ ...note, target: { scope: "global" } });
+	await test.server.memory.write({ ...note, fileId: "labels", text: "Use blue.", source: { ...source, projectId: "another", coordinatorId: "other" } });
+	await test.server.memory.write({ ...note, fileId: "labels", text: "Use green." });
+	const extraction = await scope.applyBatch([{ type: "write", input: { ...note, fileId: "tape" } }], () =>
+		renderCommitMessage("Packing extraction", "Saved by Packing", { kind: "extraction", source }));
+	await scope.undo(extraction.commit!);
+	const maintenance = await scope.applyBatch([{ type: "write", input: { ...note, fileId: "sizes", source: null } }], () =>
+		renderCommitMessage("Daily check", null, { kind: "maintenance" }));
+	const run = { at: new Date().toISOString(), outcome: "ok" as const, commit: maintenance.commit, message: null };
+	const store = test.server.memoryMaintenance.store;
+	await store.updateScope(scopeKey(target), { lastRunHead: maintenance.commit, lastAttemptHead: extraction.commit,
+		lastRun: run, recentRuns: [{ ...run, trigger: "manual" }] });
+	const objects = (dir: string) => memoryGit(dir, "cat-file", "--batch-all-objects", "--batch");
+	memoryGit(scope.dir, "gc", "--prune=now");
+	expect(objects(scope.dir)).toContain("Packing");
+	expect(objects(scope.dir)).toContain(threadId);
+	expect(await client.request(remove ? { ...request, removeSoleWriterNotes: true } : request)).toMatchObject({ status: "pending" });
+	await expire();
+	for (const repo of [scope, global]) {
+		const data = objects(repo.dir) + memoryGit(repo.dir, "reflog", "show", "--all");
+		expect(await Bun.file(join(repo.dir, ".git", "COMMIT_EDITMSG")).exists()).toBe(false);
+		expect(data).not.toContain(threadId);
+		expect(data).not.toContain("Packing");
+		expect(memoryGit(repo.dir, "fsck", "--full", "--unreachable")).toBe("");
+		expect(memoryGit(repo.dir, "status", "--porcelain")).toBe("");
+		const hits = await repo.search({ query: "Cardboard", limit: 10 });
+		expect(hits.some(hit => hit.fileId === "boxes")).toBe(!remove);
+		if (!remove) expect((await repo.read("boxes")).file.source).toBeNull();
+		else expect(data).not.toContain("boxes.md");
+	}
+	expect((await scope.read("labels")).file).toMatchObject({ source: null });
+	const changes = await scope.history(20);
+	expect(changes.some(change => change.coordinatorId === "other")).toBe(true);
+	const extracted = changes.find(change => change.kind === "extraction")!;
+	expect(extracted.undoneBy).toBe(changes.find(change => change.kind === "undo")!.commit);
+	const head = await scope.head();
+	expect(head).not.toBe(maintenance.commit);
+	expect(await store.scopeRecord(scopeKey(target))).toMatchObject({ lastRunHead: head, lastAttemptHead: extracted.commit,
+		lastRun: { commit: head }, recentRuns: [{ commit: head }] });
+	await scope.undo(head!);
 });

@@ -41,6 +41,7 @@ import {
 	memoryScopesOnDisk,
 	scopeKey,
 } from "./memory.ts";
+import type { ForgottenWriter } from "./memory-history-rewrite.ts";
 import { isWorkerOnlyModel } from "./official-agents/provider.ts";
 import { findModel } from "./models.ts";
 import { WorkerLessonStore, workerLessonBatch } from "./worker-lessons.ts";
@@ -322,7 +323,8 @@ export class MemoryMaintenanceService {
 	readonly #log: (message: string) => void;
 	readonly #running = new Set<string>();
 	/** The runs in progress, so a server that stops can wait for them instead of leaving writes behind. */
-	readonly #runs = new Set<Promise<void>>();
+	readonly #runs = new Map<string, Promise<void>>();
+	readonly #rewriting = new Map<string, number>();
 	#stopped = false;
 
 	constructor(options: MemoryMaintenanceServiceOptions) {
@@ -413,6 +415,7 @@ export class MemoryMaintenanceService {
 		if (this.#running.has(key)) return;
 		const settings = await this.store.settings();
 		if (settings.model === null || (reason !== "manual" && !settings.enabled)) return;
+		if (this.#running.has(key) || this.#rewriting.has(key)) return;
 		this.#running.add(key);
 		this.#notice(target);
 		const run = (async () => {
@@ -423,18 +426,41 @@ export class MemoryMaintenanceService {
 				this.#notice(target);
 			}
 		})();
-		this.#runs.add(run);
+		this.#runs.set(key, run);
 		try {
 			await run;
 		} finally {
-			this.#runs.delete(run);
+			this.#runs.delete(key);
+		}
+	}
+
+	/** A run records its start and end heads outside the memory queue. Drain it before replacing either. */
+	async forgetWriter(target: MemoryTarget, writer: ForgottenWriter): Promise<void> {
+		const key = scopeKey(target);
+		// Different projects share the global queue. Keep runs paused until the last rewrite finishes.
+		this.#rewriting.set(key, (this.#rewriting.get(key) ?? 0) + 1);
+		try {
+			await this.#runs.get(key);
+			await this.#memory.scope(target).forgetWriter(writer, async ids => {
+				const record = await this.store.scopeRecord(key);
+				const mapped = (id: string | null) => id ? ids.get(id) ?? id : null;
+				await this.store.updateScope(key, {
+					lastRunHead: mapped(record.lastRunHead), lastAttemptHead: mapped(record.lastAttemptHead),
+					lastRun: record.lastRun && { ...record.lastRun, commit: mapped(record.lastRun.commit) },
+					recentRuns: record.recentRuns.map(run => ({ ...run, commit: mapped(run.commit) })),
+				});
+			});
+		} finally {
+			const remaining = this.#rewriting.get(key)! - 1;
+			if (remaining) this.#rewriting.set(key, remaining);
+			else this.#rewriting.delete(key);
 		}
 	}
 
 	/** Stop starting runs and wait for the ones in progress, but never for longer than a shutdown should take. */
 	async stop(timeoutMs = 5_000): Promise<void> {
 		this.#stopped = true;
-		await withinTimeout(Promise.allSettled([...this.#runs]), timeoutMs);
+		await withinTimeout(Promise.allSettled([...this.#runs.values()]), timeoutMs);
 	}
 
 	async #execute(

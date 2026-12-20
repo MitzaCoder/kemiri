@@ -362,12 +362,13 @@ const deletionTarget = { projectId: ProjectIdSchema, threadId: Type.String({ min
 export const ThreadsDeleteRequestSchema = Type.Object({
 	type: Type.Literal("threads.delete"), id: RequestIdSchema, ...deletionTarget,
 	keepOpenTasks: Type.Optional(Type.Boolean()),
+	removeSoleWriterNotes: Type.Optional(Type.Boolean()),
 });
 export type ThreadsDeleteRequest = Static<typeof ThreadsDeleteRequestSchema>;
 export const ThreadsUndoDeleteRequestSchema = Type.Object({ type: Type.Literal("threads.undoDelete"), id: RequestIdSchema, ...deletionTarget });
 export type ThreadsUndoDeleteRequest = Static<typeof ThreadsUndoDeleteRequestSchema>;
 const deletionState = {
-	...deletionTarget, keepOpenTasks: Type.Boolean(), deadline: Type.String(),
+	...deletionTarget, removeSoleWriterNotes: Type.Optional(Type.Boolean()), keepOpenTasks: Type.Boolean(), deadline: Type.String(),
 	status: Type.Union([Type.Literal("pending"), Type.Literal("deleting"), Type.Literal("cancelled"), Type.Literal("deleted"), Type.Literal("failed")]),
 	threadIds: Type.Array(Type.String()), conversationIds: Type.Array(Type.Integer()),
 	cleanupPending: Type.Optional(Type.Boolean()),

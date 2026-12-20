@@ -1262,3 +1262,25 @@ describe("memory protocol and tools", () => {
 		expect(coordinatorPrompt()).toContain("memory-catalog: context-");
 	});
 });
+
+it("replays a published memory rewrite if saving maintenance bookmarks failed", async () => {
+	const { store } = await storeAt();
+	const scope = store.scope(PROJECT_TARGET);
+	const source = { projectId: PROJECT_TARGET.projectId, coordinatorId: "removed", conversationId: 7, entryId: null };
+	const writer = { projectId: source.projectId, threads: new Set([source.coordinatorId]), conversations: new Set([7]), removeSoleWriterNotes: true };
+	await store.write({ target: PROJECT_TARGET, fileId: "topic", text: "Original text.", source });
+	const path = join(scope.dir, "topic.md");
+	// A hand edit after the preview means this file must no longer qualify for removal.
+	await writeFile(path, (await readFile(path, "utf8")) + "\nEditor's addition.\n");
+	const old = (await scope.head())!;
+	await expect(scope.forgetWriter(writer, async () => { throw new Error("save failed"); })).rejects.toThrow("save failed");
+	let mapped: string | undefined;
+	await scope.forgetWriter(writer, async ids => { mapped = ids.get(old); });
+	const history = await scope.history(5);
+	expect(mapped).toBeDefined();
+	expect(mapped).not.toBe(old);
+	expect(history[1]?.commit).toBe(mapped!);
+	expect(history[0]?.kind).toBe("hand");
+	expect((await scope.read("topic")).file.source).toBeNull();
+	expect(await readFile(path, "utf8")).toContain("Editor's addition.");
+});

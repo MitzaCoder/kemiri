@@ -43,6 +43,7 @@ import type {
 	MemoryStatus,
 } from "@kemiri/protocol";
 import { ServerError, errorMessage } from "./errors.ts";
+import { rewriteMemoryHistory, type ForgottenWriter } from "./memory-history-rewrite.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 
 /** The directory name of a scope's memory files, under `global/` or `projects/<id>/`. */
@@ -437,7 +438,7 @@ function ftsQuery(query: string): string | undefined {
 // --- git ----------------------------------------------------------------------------------------------------------
 
 type GitResult = { code: number; stdout: string; stderr: string; timedOut: boolean; aborted: boolean };
-type GitOptions = { timeoutMs: number; signal?: AbortSignal; forceKillSignal?: AbortSignal; binary?: string };
+type GitOptions = { input?: Buffer; binaryOutput?: boolean; timeoutMs: number; signal?: AbortSignal; forceKillSignal?: AbortSignal; binary?: string };
 
 function killProcessGroup(pid: number | undefined, child: ChildProcess, signal: "SIGTERM" | "SIGKILL"): void {
 	if (pid !== undefined && process.platform !== "win32") {
@@ -470,7 +471,7 @@ async function git(dir: string, args: readonly string[], options: GitOptions): P
 
 		const child = spawn(options.binary ?? "git", ["-C", dir, ...args], {
 			detached: process.platform !== "win32",
-			stdio: ["ignore", "pipe", "pipe"],
+			stdio: ["pipe", "pipe", "pipe"],
 			env: { ...childEnvironment(), GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "true" },
 		});
 
@@ -525,7 +526,9 @@ async function git(dir: string, args: readonly string[], options: GitOptions): P
 			});
 		};
 
-		child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+		child.stdin.on("error", error => { stderr += error.message; });
+		child.stdin.end(options.input);
+		child.stdout.setEncoding(options.binaryOutput ? "latin1" : "utf8").on("data", (chunk: string) => {
 			stdout += chunk;
 		});
 		child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
@@ -1123,8 +1126,9 @@ export class MemoryScopeStore {
 		this.#observeCommits = options.observeCommits;
 	}
 
-	async #git(args: readonly string[]): Promise<GitResult> {
+	async #git(args: readonly string[], input?: Buffer, binaryOutput = false): Promise<GitResult> {
 		const result = await git(this.dir, args, {
+			...(input ? { input } : {}), binaryOutput,
 			timeoutMs: this.#gitTimeoutMs,
 			signal: this.#closeAbort.signal,
 			forceKillSignal: this.#forceKillAbort.signal,
@@ -1477,6 +1481,24 @@ export class MemoryScopeStore {
 		});
 		if (result.code !== 0 && !/does not have any commits/.test(result.stderr)) throw new ServerError("internal", "Cannot read memory history");
 		return parseHistory(result.stdout, Infinity);
+	}
+
+	async forgetWriter(writer: ForgottenWriter, remap: (ids: Map<string, string>) => Promise<void>): Promise<void> {
+		if (!existsSync(this.dir)) return;
+		await this.#runReady(async () => {
+			await rewriteMemoryHistory(this.dir, writer, remap, async (args, input, binary) => {
+				const result = await this.#git(args, input, binary);
+				if (result.code !== 0) throw new Error(`Memory rewrite: git ${args[0]} failed: ${result.stderr}`);
+				return result.stdout;
+			}, async () => {
+				await this.#commit(renderCommitMessage(HAND_EDITS_COMMIT_MESSAGE, null, { kind: "hand" }));
+			});
+			this.#signature = undefined;
+			this.#refresh();
+			const db = this.#database();
+			db.exec("INSERT INTO sections(sections) VALUES('optimize'); VACUUM; PRAGMA wal_checkpoint(TRUNCATE)");
+			this.#emit();
+		});
 	}
 
 	async history(limit: number): Promise<MemoryChange[]> {

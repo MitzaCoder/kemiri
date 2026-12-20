@@ -1508,8 +1508,8 @@ export class HarnessClient {
 		return () => this.#deletionListeners.delete(listener);
 	}
 
-	async deleteCoordinator(projectId: string, threadId: string, operationId: string, keepOpenTasks = false) {
-		return this.#call<ThreadsDeleteResponse>({ type: "threads.delete", projectId, threadId, operationId, keepOpenTasks });
+	async deleteCoordinator(projectId: string, threadId: string, operationId: string, keepOpenTasks = false, removeSoleWriterNotes = false) {
+		return this.#call<ThreadsDeleteResponse>({ type: "threads.delete", projectId, threadId, operationId, keepOpenTasks, removeSoleWriterNotes });
 	}
 
 	async undoCoordinatorDeletion(projectId: string, threadId: string, operationId: string) {

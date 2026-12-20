@@ -2825,7 +2825,8 @@ data class ThreadsDeleteRequest(
     val `projectId`: String,
     val `threadId`: String,
     val `operationId`: String,
-    val `keepOpenTasks`: Boolean? = null
+    val `keepOpenTasks`: Boolean? = null,
+    val `removeSoleWriterNotes`: Boolean? = null
 )
 
 @Serializable
@@ -2972,6 +2973,7 @@ data class ThreadsDeleteResponse(
     val `projectId`: String,
     val `threadId`: String,
     val `operationId`: String,
+    val `removeSoleWriterNotes`: Boolean? = null,
     val `keepOpenTasks`: Boolean,
     val `deadline`: String,
     val `status`: String,
@@ -2987,6 +2989,7 @@ data class ThreadsUndoDeleteResponse(
     val `projectId`: String,
     val `threadId`: String,
     val `operationId`: String,
+    val `removeSoleWriterNotes`: Boolean? = null,
     val `keepOpenTasks`: Boolean,
     val `deadline`: String,
     val `status`: String,
@@ -4126,6 +4129,7 @@ data class ThreadsDeletionEvent(
     val `projectId`: String,
     val `threadId`: String,
     val `operationId`: String,
+    val `removeSoleWriterNotes`: Boolean? = null,
     val `keepOpenTasks`: Boolean,
     val `deadline`: String,
     val `status`: String,

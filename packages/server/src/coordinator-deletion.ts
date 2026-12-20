@@ -64,6 +64,7 @@ export class CoordinatorDeletions {
 			await runtime.threads.hold(threadId, true, operationId, "pause");
 			if (this.#closed) throw new ServerError("bad_request", "Server stopping.");
 			const event: ThreadsDeletionEvent = { type: "threads.deletion", status: "pending", threadId, operationId, projectId,
+				removeSoleWriterNotes: request.removeSoleWriterNotes ?? false,
 				keepOpenTasks: request.keepOpenTasks ?? false, deadline: new Date(this.options.now() + UNDO_MS).toISOString(),
 				threadIds, conversationIds: preview.erased.chats.items.map(c => c.conversationId) };
 			const start = () => {
