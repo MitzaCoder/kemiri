@@ -357,3 +357,24 @@ export const ThreadsDeletePreviewResponseSchema = Type.Object({
 	kept: Type.Object({ handedAway: ids, memoryNotes, soleWriterNotes: memoryNotes }),
 });
 export type ThreadsDeletePreviewResponse = Static<typeof ThreadsDeletePreviewResponseSchema>;
+
+const deletionTarget = { projectId: ProjectIdSchema, threadId: Type.String({ minLength: 1 }), operationId: RequestIdSchema };
+export const ThreadsDeleteRequestSchema = Type.Object({
+	type: Type.Literal("threads.delete"), id: RequestIdSchema, ...deletionTarget,
+	keepOpenTasks: Type.Optional(Type.Boolean()),
+});
+export type ThreadsDeleteRequest = Static<typeof ThreadsDeleteRequestSchema>;
+export const ThreadsUndoDeleteRequestSchema = Type.Object({ type: Type.Literal("threads.undoDelete"), id: RequestIdSchema, ...deletionTarget });
+export type ThreadsUndoDeleteRequest = Static<typeof ThreadsUndoDeleteRequestSchema>;
+const deletionState = {
+	...deletionTarget, keepOpenTasks: Type.Boolean(), deadline: Type.String(),
+	status: Type.Union([Type.Literal("pending"), Type.Literal("deleting"), Type.Literal("cancelled"), Type.Literal("deleted"), Type.Literal("failed")]),
+	threadIds: Type.Array(Type.String()), conversationIds: Type.Array(Type.Integer()),
+	cleanupPending: Type.Optional(Type.Boolean()),
+};
+export const ThreadsDeletionEventSchema = Type.Object({ type: Type.Literal("threads.deletion"), ...deletionState });
+export type ThreadsDeletionEvent = Static<typeof ThreadsDeletionEventSchema>;
+export const ThreadsDeleteResponseSchema = Type.Object({ type: Type.Literal("threads.delete"), id: RequestIdSchema, ...deletionState });
+export type ThreadsDeleteResponse = Static<typeof ThreadsDeleteResponseSchema>;
+export const ThreadsUndoDeleteResponseSchema = Type.Object({ type: Type.Literal("threads.undoDelete"), id: RequestIdSchema, ...deletionState });
+export type ThreadsUndoDeleteResponse = Static<typeof ThreadsUndoDeleteResponseSchema>;

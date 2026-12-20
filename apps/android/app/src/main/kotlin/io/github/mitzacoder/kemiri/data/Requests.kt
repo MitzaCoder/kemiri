@@ -348,6 +348,14 @@ suspend fun HarnessClient.request(value: ThreadsAcknowledgeFailureRequest, expli
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(ThreadsAcknowledgeFailureRequest.serializer(), value).jsonObject, explicitNulls), ThreadsAcknowledgeFailureResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: ThreadsDeleteRequest, explicitNulls: Set<String> = emptySet()): ThreadsDeleteResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(ThreadsDeleteRequest.serializer(), value).jsonObject, explicitNulls), ThreadsDeleteResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: ThreadsUndoDeleteRequest, explicitNulls: Set<String> = emptySet()): ThreadsUndoDeleteResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(ThreadsUndoDeleteRequest.serializer(), value).jsonObject, explicitNulls), ThreadsUndoDeleteResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: ThreadsDeletePreviewRequest, explicitNulls: Set<String> = emptySet()): ThreadsDeletePreviewResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(ThreadsDeletePreviewRequest.serializer(), value).jsonObject, explicitNulls), ThreadsDeletePreviewResponse.serializer()
 )

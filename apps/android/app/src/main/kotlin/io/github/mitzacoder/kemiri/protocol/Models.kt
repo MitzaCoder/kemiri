@@ -2819,6 +2819,25 @@ data class ThreadsAcknowledgeFailureRequest(
 )
 
 @Serializable
+data class ThreadsDeleteRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "threads.delete",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `threadId`: String,
+    val `operationId`: String,
+    val `keepOpenTasks`: Boolean? = null
+)
+
+@Serializable
+data class ThreadsUndoDeleteRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "threads.undoDelete",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `threadId`: String,
+    val `operationId`: String
+)
+
+@Serializable
 data class ThreadsDeletePreviewRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "threads.deletePreview",
     val `id`: String = java.util.UUID.randomUUID().toString(),
@@ -2944,6 +2963,36 @@ data class ThreadsStopResponse(
 data class ThreadsAcknowledgeFailureResponse(
     @kotlinx.serialization.EncodeDefault val `type`: String = "threads.acknowledgeFailure",
     val `id`: String
+)
+
+@Serializable
+data class ThreadsDeleteResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "threads.delete",
+    val `id`: String,
+    val `projectId`: String,
+    val `threadId`: String,
+    val `operationId`: String,
+    val `keepOpenTasks`: Boolean,
+    val `deadline`: String,
+    val `status`: String,
+    val `threadIds`: List<String>,
+    val `conversationIds`: List<Long>,
+    val `cleanupPending`: Boolean? = null
+)
+
+@Serializable
+data class ThreadsUndoDeleteResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "threads.undoDelete",
+    val `id`: String,
+    val `projectId`: String,
+    val `threadId`: String,
+    val `operationId`: String,
+    val `keepOpenTasks`: Boolean,
+    val `deadline`: String,
+    val `status`: String,
+    val `threadIds`: List<String>,
+    val `conversationIds`: List<Long>,
+    val `cleanupPending`: Boolean? = null
 )
 
 @Serializable
@@ -4069,6 +4118,20 @@ data class ThreadsStateEvent(
     val `projectId`: String,
     val `threads`: List<ThreadSummary>,
     val `landingTurn`: LandingTurn? = null
+) : ProtocolEvent
+
+@Serializable
+data class ThreadsDeletionEvent(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "threads.deletion",
+    val `projectId`: String,
+    val `threadId`: String,
+    val `operationId`: String,
+    val `keepOpenTasks`: Boolean,
+    val `deadline`: String,
+    val `status`: String,
+    val `threadIds`: List<String>,
+    val `conversationIds`: List<Long>,
+    val `cleanupPending`: Boolean? = null
 ) : ProtocolEvent
 
 @Serializable
@@ -8383,6 +8446,7 @@ fun decodeProtocolEvent(raw: JsonObject, json: Json): ProtocolEvent = when(raw["
     "browser.watch.ended" -> json.decodeFromJsonElement(BrowserWatchEndedEvent.serializer(), raw)
     "drafts.changed" -> json.decodeFromJsonElement(DraftsChangedEvent.serializer(), raw)
     "threads.state" -> json.decodeFromJsonElement(ThreadsStateEvent.serializer(), raw)
+    "threads.deletion" -> json.decodeFromJsonElement(ThreadsDeletionEvent.serializer(), raw)
     "threads.message" -> json.decodeFromJsonElement(ThreadsMessageEvent.serializer(), raw)
     "subscriptions.usage.changed" -> json.decodeFromJsonElement(SubscriptionsUsageEvent.serializer(), raw)
     "usage-pause.changed" -> json.decodeFromJsonElement(UsagePauseEvent.serializer(), raw)

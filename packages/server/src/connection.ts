@@ -116,6 +116,7 @@ import type { SharedBrowser } from "./shared-browser.ts";
 import type { ReleaseUpdates } from "./release-updates.ts";
 
 type WatchState = {
+	projectId: string; conversationId: number; refreshEntries?: () => void;
 	handle: ConversationWatch;
 	tracker: WatchWindow;
 	explicitStop: boolean;
@@ -482,6 +483,17 @@ export class ClientConnection {
 	notifyThreads(projectId: string, threads: ThreadSummary[], landingTurn: LandingTurn): void {
 		if (!this.#threadProjects.has(projectId)) return;
 		this.#respond({ type: "threads.state", projectId, threads: threads.map(thread => this.#threadForClient(projectId, thread)), ...(this.#features.includes("landing-turn") ? { landingTurn } : {}) });
+	}
+
+	notifyDeletion(event: import("@kemiri/protocol").ThreadsDeletionEvent): void {
+		if (!this.#ready || this.#closed || !this.#authorized()) return;
+		if (event.status === "deleted") for (const [id, watch] of this.#watches) {
+			if (watch.projectId === event.projectId && event.conversationIds.includes(watch.conversationId)) {
+				this.#watches.delete(id);
+				void this.#disposeWatch(watch, true);
+			} else if (watch.projectId === event.projectId) watch.refreshEntries?.();
+		}
+		this.#respond(event);
 	}
 
 	notifyThreadMessage(event: ThreadsMessageEvent): void {
@@ -1529,7 +1541,15 @@ export class ClientConnection {
 					this.#respond({ type: request.type, id: request.id, thread: this.#threadForClient(request.projectId, thread) });
 					return;
 				}
+				case "threads.delete":
+				case "threads.undoDelete": {
+					if (!this.#features.includes("coordinators")) return this.#unknownRequest(request);
+					const state = await this.#manager.deletions.request(request);
+					this.#respond({ ...state, type: request.type, id: request.id });
+					return;
+				}
 				case "threads.deletePreview": {
+					if (!this.#features.includes("coordinators")) return this.#unknownRequest(request);
 					const preview = await this.#manager.deletePreview(request.projectId, request.threadId, this.#drafts);
 					this.#respond({ type: request.type, id: request.id, ...preview });
 					return;
@@ -2253,6 +2273,9 @@ export class ClientConnection {
 					if (drafts === undefined) return this.#unknownRequest(request);
 					await this.#manager.requireProject(request.projectId);
 					if (!this.#authorized()) return;
+					if (this.#manager.deletions.events().some(event => event.projectId === request.projectId && event.threadIds.includes(request.threadId))) {
+						throw new ServerError("bad_request", "Coordinator deletion is pending.");
+					}
 					const result = await drafts.set(
 						request.projectId,
 						request.threadId,
@@ -2416,6 +2439,7 @@ export class ClientConnection {
 					}
 				: {}),
 		});
+		for (const event of this.#manager.deletions.events()) this.notifyDeletion(event);
 	}
 
 	async #setCredential(id: string, providerId: string, apiKey: string): Promise<void> {
@@ -2492,7 +2516,7 @@ export class ClientConnection {
 
 		// Cache wired entries by durable entry reference; streamed token commits reuse handle.value.entries by reference
 		// and skip entry wiring and image externalization completely.
-		const wiredEntryCache = new WeakMap<(typeof handle.value.entries)[number], EntryRecord>();
+		let wiredEntryCache = new WeakMap<(typeof handle.value.entries)[number], EntryRecord>();
 		let cachedRawEntries: typeof handle.value.entries | undefined;
 		let cachedWiredEntries: EntryRecord[] = [];
 		const wireEntries = async (entries: typeof handle.value.entries): Promise<EntryRecord[]> => {
@@ -2568,6 +2592,7 @@ export class ClientConnection {
 		}
 		const watchId = `watch-${++this.#watchSequence}`;
 		const state: WatchState = {
+			projectId: request.projectId, conversationId: conversation.id,
 			handle,
 			tracker,
 			explicitStop: false,
@@ -2599,6 +2624,11 @@ export class ClientConnection {
 			if (!this.#closed && !state.explicitStop && !state.disposed && update.ops.length) this.#respond({ type: "conversation.view", watchId, ops: update.ops });
 		}).catch(error => this.#log(`conversation view: ${errorMessage(error)}`));
 		refreshMetadata = () => { void applyUpdate(handle.value); };
+		state.refreshEntries = () => {
+			wiredEntryCache = new WeakMap();
+			cachedRawEntries = undefined;
+			void applyUpdate(handle.value);
+		};
 		void handle.closed.then((end) => {
 			if (this.#watches.get(watchId) === state) this.#watches.delete(watchId);
 			void this.#disposeWatch(state, false);
@@ -2937,6 +2967,11 @@ export class ClientConnection {
 	 * attachment storage as they are read. Any other client keeps getting inline images, as before references existed.
 	 */
 	#entryForClient(entry: EntryRecord, projectId: string): Promise<EntryRecord> {
+		if (this.#manager.entryHidden(projectId, entry.id)) {
+			const ordinary = (entry.data as { peerDisplayContent?: unknown } | undefined)?.peerDisplayContent;
+			return Promise.resolve({ id: entry.id, conversationId: entry.conversationId, kind: "pi.user",
+				model: ordinary ? [{ role: "user", content: ordinary }] : [] });
+		}
 		return this.#clientSupportsTranscriptImageRefs
 			? this.#manager.wireImages.externalize(entry, projectId, this.#manager.files)
 			: inlineEntryImages(entry, projectId, this.#manager.files);

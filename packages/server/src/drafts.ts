@@ -75,6 +75,22 @@ export class DraftStore {
 
 	/** One chat's entry (an empty list when it has none), or every entry of the project, tombstones included. */
 	/** Include stored drafts past their display lifetime, without sweeping or discarding unreadable data. */
+	async removeThreads(projectId: string, threads: Set<string>) {
+		await this.#run(projectId, async () => {
+			const file = await readJsonFile(this.#path(projectId)) as DraftsFile | undefined;
+			if (!file) return;
+			const kept = file.drafts.filter(row => !threads.has(row.threadId));
+			const shared = new Set(kept.flatMap(row => row.content?.attachments?.map(a => a.id) ?? []));
+			for (const row of file.drafts) if (threads.has(row.threadId)) {
+				for (const attachment of row.content?.attachments ?? []) {
+					if (shared.has(attachment.id) || !/^[a-f0-9]{64}$/.test(attachment.id)) continue;
+					for (const ext of Object.values(EXTENSIONS)) await rm(join(this.#attachmentsDir(projectId), `${attachment.id}.${ext}`), { force: true });
+				}
+			}
+			if (kept.length !== file.drafts.length) await writeJsonFile(this.#path(projectId), { ...file, drafts: kept });
+		});
+	}
+
 	async storedDrafts(projectId: string): Promise<ChatDraft[]> {
 		return this.#run(projectId, async () => {
 			const file = await readJsonFile(this.#path(projectId)) as DraftsFile | undefined;

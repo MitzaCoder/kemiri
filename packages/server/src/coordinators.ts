@@ -33,6 +33,18 @@ export class Coordinators {
 	readonly #main: Conversation;
 	readonly #byConversation = new Map<number, CoordinatorPlace>();
 	readonly #byThread = new Map<string, CoordinatorPlace>();
+	readonly hiddenEntries = new Set<number>();
+	readonly deleting = new Set<string>();
+	readonly removedConversations = new Set<number>();
+
+	remove(threadId: string) {
+		const place = this.#byThread.get(threadId);
+		if (!place || threadId === MAIN_THREAD_ID) return;
+		this.removedConversations.add(place.conversationId);
+		this.#byConversation.delete(place.conversationId);
+		this.#byThread.delete(threadId);
+	}
+
 	readonly #listeners = new Set<(place: CoordinatorPlace) => void>();
 
 	constructor(options: { harness: Harness; main: Conversation; checkout: () => string; workspacesDir: string }) {

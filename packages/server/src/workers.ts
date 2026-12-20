@@ -2378,6 +2378,7 @@ export class WorkerService {
 		const checkout = place?.checkout ?? project.path;
 		const { projectBrief } = input;
 		// A transaction may not read tables after its first write, so the document comes first. The board is main's.
+		if (this.coordinators.deleting.has(this.coordinators.threadIdOf(coordinatorId) ?? "") || this.coordinators.removedConversations.has(coordinatorId)) throw new ServerError("bad_request", "Coordinator unavailable.");
 		const doc = await tx.doc(WorkersDoc, coordinatorId as ConversationId);
 		const board = input.taskId === null ? undefined : await openBoard(tx, this.mainId as ConversationId);
 		if (board !== undefined && !board.tasks.some((task) => task.id === input.taskId)) {

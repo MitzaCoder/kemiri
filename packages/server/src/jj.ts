@@ -194,3 +194,20 @@ export async function removeJjWorkspace(options: { repo: string; name: string; p
 export function workspacePath(workspacesDir: string, workerId: string): string {
 	return join(workspacesDir, workerId);
 }
+
+/** Snapshot the registered checkout before forgetting it. Never abandon the saved working-copy change. */
+export async function saveAndRemoveWorkspace(project: string, name: string, path: string) {
+	const repo = await jjRoot(project);
+	if (!repo) throw new JjError("Cannot verify the workspace repository");
+	await removeJjWorkspace({ repo, name, path, beforeRemove: async () => {
+		const registered = await run(["workspace", "root", "--name", name, "--ignore-working-copy"], repo);
+		if (registered.stdout.trim() !== path) throw new JjError("Workspace registration changed");
+		const current = await run(["log", "-r", "@", "--no-graph", "-T", "empty"], path);
+		if (current.stderr.trim()) throw new JjError("Workspace could not be snapshotted without warnings");
+		if (current.stdout.trim() === "false") {
+			await run(["new"], path);
+			const verify = await run(["log", "-r", "@", "--no-graph", "-T", "empty"], path);
+			if (verify.stdout.trim() !== "true" || verify.stderr.trim()) throw new JjError("Workspace changed while saving edits");
+		} else if (current.stdout.trim() !== "true") throw new JjError("Unknown workspace state");
+	} });
+}

@@ -352,7 +352,7 @@ export class ArtifactStore {
 			const priorMetadata = input.continueArtifactId === undefined ? undefined : previous;
 			const tags = normalizeTags(input.tags ?? priorMetadata?.tags);
 			const rootId = previous?.id ?? id;
-			const version = (previous?.version ?? (previous === undefined ? 0 : 1)) + 1;
+			const version = (previous?.versionCount ?? previous?.version ?? (previous === undefined ? 0 : 1)) + 1;
 			const dir = this.dir(input.projectId);
 			const partial = join(dir, `${id}.partial`);
 			const final = version === 1 ? join(dir, rootId) : join(dir, `${rootId}.versions`, String(version));
@@ -539,6 +539,48 @@ export class ArtifactStore {
 		});
 		this.#emit({ type: "artifacts.changed", projectId, artifact, deleted: false });
 		return artifact;
+	}
+
+	/** Remove only the affected versions. Keep version numbers stable when the newest save disappears. */
+	async removeCoordinator(projectId: string, threads: Set<string>, tasks: Set<string>, chats: Set<number>) {
+		const events = await this.#write(projectId, async index => {
+			const events: { artifact: Artifact; deleted?: true }[] = [];
+			const removed = new Set<string>();
+			const kept: Artifact[] = [];
+			for (const artifact of index.artifacts) {
+				const all = snapshots(artifact);
+				const versions = all.filter(v => !threads.has(v.threadId) && !tasks.has(v.madeForTaskId ?? v.taskId ?? ""));
+				const later = artifact.laterTaskIds?.filter(key => !tasks.has(key));
+				if (versions.length === all.length && later?.length === artifact.laterTaskIds?.length && !tasks.has(artifact.taskId ?? "")) {
+					kept.push(artifact);
+					continue;
+				}
+				if (!ARTIFACT_ID_PATTERN.test(artifact.id)) throw new Error("Invalid artifact ID");
+				for (const version of all) if (!versions.includes(version)) {
+					removed.add(version.id);
+					const path = (version.version ?? 1) === 1 ? join(this.dir(projectId), artifact.id)
+						: join(this.dir(projectId), `${artifact.id}.versions`, String(version.version));
+					await rm(path, { recursive: true, force: true });
+				}
+				const latest = versions.at(-1);
+				if (!latest) {
+					await rm(join(this.dir(projectId), `${artifact.id}.versions`), { recursive: true, force: true });
+					events.push({ artifact, deleted: true });
+					continue;
+				}
+				for (const row of versions) if (tasks.has(row.taskId ?? "")) row.taskId = null;
+				const next: Artifact = { ...latest, id: artifact.id, versions, versionCount: artifact.versionCount ?? artifact.version ?? 1,
+					...(later ? { laterTaskIds: later } : {}), ...(artifact.pinned ? { pinned: true } : {}), ...(artifact.living ? { living: artifact.living } : {}) };
+				kept.push(next);
+				events.push({ artifact: next });
+			}
+			index.artifacts = kept;
+			for (const [key, address] of Object.entries(index.receipts ?? {})) if (removed.has(address)) delete index.receipts![key];
+			for (const [key, scope] of Object.entries(index.conversationScopes ?? {})) if (threads.has(scope.threadId) || !kept.some(a => a.id === key)) delete index.conversationScopes![key];
+			if (index.taskSaves) index.taskSaves = index.taskSaves.filter(row => !tasks.has(row.taskId) && !chats.has(row.conversationId));
+			return events;
+		});
+		for (const event of events) this.#emit({ type: "artifacts.changed", projectId, deleted: false, ...event });
 	}
 
 	/** Drop the row, then the bytes; a crash between them leaves an unlisted directory, never a row without bytes. */

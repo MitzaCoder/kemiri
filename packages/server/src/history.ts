@@ -224,7 +224,7 @@ export class HistoryService {
 				context,
 			);
 			scanned += page.items.length;
-			for (const hit of hitsOf(page.items, terms)) {
+			for (const hit of hitsOf(page.items.filter(e => !this.#coordinators?.hiddenEntries.has(e.id)), terms)) {
 				hits.push(hit);
 				if (hits.length >= options.limit) {
 					truncated = true;
@@ -256,7 +256,7 @@ export class HistoryService {
 			undefined,
 			options.context ?? BACKGROUND_CONTEXT,
 		);
-		return { entries: page.items, more: page.next !== undefined };
+		return { entries: page.items.filter(e => !this.#coordinators?.hiddenEntries.has(e.id)), more: page.next !== undefined };
 	}
 }
 

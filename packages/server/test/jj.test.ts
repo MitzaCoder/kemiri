@@ -2,7 +2,8 @@ import { afterEach, expect, it } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ensureJjWorkspace, jjWorkspaceRevision, keepJjWorkspaceCurrent, removeJjWorkspace } from "../src/jj.ts";
+import { childEnvironment } from "../src/child-environment.ts";
+import { saveAndRemoveWorkspace, ensureJjWorkspace, jjWorkspaceRevision, keepJjWorkspaceCurrent, removeJjWorkspace } from "../src/jj.ts";
 
 const roots: string[] = [];
 
@@ -48,7 +49,7 @@ it("serializes concurrent workspace creation, reuse and removal in one repositor
 
 async function jj(cwd: string, ...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
 	const child = Bun.spawn(["jj", "--config", "user.name=Test", "--config", "user.email=test@example.com", ...args], {
-		cwd, stdout: "pipe", stderr: "pipe", timeout: 60_000,
+		cwd, env: childEnvironment(), stdout: "pipe", stderr: "pipe", timeout: 60_000,
 	});
 	const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
 	return { code, stdout, stderr };
@@ -163,3 +164,18 @@ it("makes only one update attempt on failure and leaves edits available", async 
 	expect(attempts).toBe(1);
 	expect(await readFile(join(ws.path, "precious.txt"), "utf8")).toBe("keep this\n");
 });
+
+it("coordinator deletion saves an uncommitted edit and refuses a different workspace", async () => {
+	const root = await mkdtemp(join(tmpdir(), "kemiri-save-test-"));
+	roots.push(root);
+	const repo = join(root, "repo"), path = join(root, "checkout"), name = "sample";
+	await mkdir(repo);
+	expect((await jj(repo, "git", "init")).code).toBe(0);
+	await ensureJjWorkspace({ repo, name, path });
+	await writeFile(join(path, "draft.txt"), "Recorded before deletion");
+	await expect(saveAndRemoveWorkspace(repo, name, repo)).rejects.toThrow();
+	await saveAndRemoveWorkspace(repo, name, path);
+	expect(await readdir(root)).toEqual(["repo"]);
+	const saved = await jj(repo, "file", "show", "-r", "latest(files('draft.txt'))", "draft.txt");
+	expect(saved.stdout).toBe("Recorded before deletion");
+}, 60_000);

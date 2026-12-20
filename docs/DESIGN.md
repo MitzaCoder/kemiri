@@ -4448,6 +4448,25 @@ editing existing rows. Transcripts, workspaces, board rows and memory stay in pl
   - `kept` lists previously handed-away tasks from recorded ownership facts and current project and global
     memory topics with a matching project and writer in front matter or history. Sole-writer topics require
     positive history and no other or unknown writer. No transcript text, command output or memory text is returned.
+- **Delete and undo.** New area coordinators get opaque IDs. `threads.delete` requires the project, thread and
+  a unique `operationId`. `keepOpenTasks` defaults to false. General and jobs are not deletion targets.
+  A fresh preview precedes a ten-second pause. `threads.undoDelete` needs the same three IDs before the deadline.
+  Each ready client receives `threads.deletion` (`pending`, `cancelled`, `deleting`, `deleted` or `failed`) with
+  deadline, operation, thread and conversation IDs. Hello replays outstanding deletions. The timer is process-local:
+  the next project open restores the prior hold if the process exited before removal committed.
+  - Admission closes for the coordinator and owned jobs. No work is aborted during the undo period. Expiry
+    refreshes the inventory and aborts their conversations and workers. A single session commit resolves current
+    ownership, drops the roster entries and landing turn, retires removed task histories, updates board, overview,
+    answers, notes and peer log, and queues deduplicated notices. Open tasks optionally go to General instead.
+    Parts in surviving requests go back to their request owner. Task numbers and others' free text are preserved.
+  - Conversation lookup follows the roster. Immutable peer deliveries are masked by entry ID and context edits,
+    not by searching arbitrary text. Physical session rows, backup copies and backend accounting records await
+    a later idle scrub. Shared memory stays untouched.
+  - The commit journals file cleanup for retry at project open. `cleanupPending` on the deleted event means a
+    cleanup failed. The journal drops completed work. Cleanup filters shared artifact versions and draft blobs,
+    clears schedule owners and event state, lessons, attachments, worker browsers and notifications. It verifies
+    jj workspace registration and snapshots edits as a change before forgetting each checkout. The main workspace
+    is never a cleanup target. Plain nonempty checkouts without a revision store move to private `saved-changes`.
 - **Wire compatibility.** Feature `coordinators` advertises the mutations and optional
   roster metadata: kind, parent, area, paths, color, order, held, attention, reply marks and
   open task count. `thread-model-settings` enables the web composer controls for areas and jobs.

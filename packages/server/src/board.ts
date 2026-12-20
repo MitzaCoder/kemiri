@@ -2245,7 +2245,7 @@ function claimHarnessKey(state: BoardState, key: string): boolean {
 	return true;
 }
 
-function touchByHarness(state: BoardState, task: BoardTask, status: BoardTask["status"], now: string, actor: BoardAuthor = "harness"): void {
+export function touchByHarness(state: BoardState, task: BoardTask, status: BoardTask["status"], now: string, actor: BoardAuthor = "harness"): void {
 	if (status !== "waiting") delete task.waiting;
 	if (status !== task.status) {
   if (task.status === "dropped" && state.partDropReasons) delete state.partDropReasons[task.id];
@@ -2921,7 +2921,7 @@ export class BoardService {
 	/** Whether `threadId` names a thread of this project. */
 	knowsThread(threadId: string): boolean {
 		if (threadId === "main") return true;
-		return this.#options.coordinators?.placeOfThread(threadId) !== undefined;
+		return !this.#options.coordinators?.deleting.has(threadId) && this.#options.coordinators?.placeOfThread(threadId) !== undefined;
 	}
 
 	coordinatorId(owner?: string | null): string {
@@ -2951,7 +2951,7 @@ export class BoardService {
 
 	async coordinatorOwner(owner: string | null): Promise<string | null> {
 		if (owner === null || owner === "main") return null;
-		if (this.#options.coordinators?.placeOfThread(owner)?.kind !== "coordinator" || await this.#options.threadAvailable?.(owner) === false) {
+		if (!this.knowsThread(owner) || this.#options.coordinators?.placeOfThread(owner)?.kind !== "coordinator" || await this.#options.threadAvailable?.(owner) === false) {
 			throw new ServerError("bad_request", `Choose an available coordinator, not ${owner}.`);
 		}
 		return owner;
@@ -3388,6 +3388,10 @@ export class BoardService {
  const ownersBefore = new Map(state.tasks.map(task => [task.id, task.ownerThreadId]));
 		const now = this.#iso();
 		const result = await change(state, now);
+		if (this.#options.coordinators) for (const task of state.tasks) {
+			const owner = task.ownerThreadId;
+			if (owner && owner !== ownersBefore.get(task.id) && !this.knowsThread(owner)) throw new ServerError("bad_request", "Task owner unavailable.");
+		}
   normalizeLater(state);
   if (!options?.skipPartRepair) repairTaskParts(state, now);
 		if (this.#options.notifications && by.author === "coordinator") {

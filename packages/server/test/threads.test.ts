@@ -1891,3 +1891,157 @@ threadTest("deletion preview distinguishes retained versions, attachments, draft
 	}, kept: { memoryNotes: { count: 2 }, soleWriterNotes: { items: [{ scope: "project", fileId: topic.fileId }] } } });
 	expect((await test.server.manager.files.get(projectId, conversationId, file.id)).id).toBe(file.id);
 });
+
+async function deletionFixture() {
+	const clock = fakeClock();
+	const timers = new Set<() => void>();
+	const errors: string[] = [];
+	const test = await setup({ now: clock.now, boardEditDebounceMs: 60_000,
+		log: message => { if (/deletion failed|cleanup pending/i.test(message)) errors.push(message); },
+		setTimer: (fn, delay) => {
+			if (delay === 10_000) timers.add(fn);
+			return () => { timers.delete(fn); };
+		} });
+	script(test, () => fauxAssistantMessage("Received."));
+	const { client, projectId } = await openProject(test);
+	const { runtime } = await test.server.manager.open(projectId);
+	const { id: threadId, conversationId } = await runtime.threads.create({ title: "Packing", area: "Pack boxes." }, "create-packing");
+	const target = { projectId, threadId, operationId: "remove-packing" };
+	const request = { ...target, type: "threads.delete" };
+	const undo = { ...target, type: "threads.undoDelete" };
+	const expire = async () => {
+		clock.advance(10_000);
+		for (const fn of [...timers]) fn();
+		await until(() => client.messages.some(m => m.type === "threads.deletion" && ["failed", "deleted"].includes(m.status)), 5000);
+		expect(errors).toEqual([]);
+		expect(client.messages).toContainEqual(expect.objectContaining({ type: "threads.deletion", status: "deleted" }));
+	};
+	return { test, runtime, client, projectId, threadId, conversationId, request, undo, expire, clock };
+}
+
+threadTest("coordinator deletion broadcasts pending, gates admission and lets another client undo only the matching operation", async () => {
+	const { test, runtime, client, projectId, threadId, request, undo, clock } = await deletionFixture();
+	expect(await client.request({ ...request, threadId: "main" })).toMatchObject({ type: "error" });
+	const first = await client.request(request);
+	expect(first).toMatchObject({ status: "pending", deadline: new Date(clock.now() + 10_000).toISOString() });
+	expect(await client.request(request)).toMatchObject({ status: "pending" });
+	const second = await connect(test.server);
+	await second.hello();
+	await second.waitFor(m => m.type === "threads.deletion" && m.status === "pending");
+	expect(await runtime.threads.record(threadId)).toMatchObject({ held: true });
+	expect(await second.request({ ...undo, operationId: "stale" })).toMatchObject({ type: "error" });
+	expect(await second.request({ type: "conversation.submit", projectId, threadId, content: "Race", requestId: "race" })).toMatchObject({ type: "error" });
+	await expect(runtime.threads.deliver({ sender: "main", receiver: threadId, message: "Race", callId: "peer-race" })).rejects.toThrow();
+	await expect(runtime.board.saveTask({ task: syntheticTask("Pack boxes"), ownerThreadId: threadId }, "user")).rejects.toThrow();
+	expect(await second.request(undo)).toMatchObject({ status: "cancelled" });
+	await client.waitFor(m => m.type === "threads.deletion" && m.status === "cancelled");
+	expect((await runtime.threads.record(threadId))?.held).toBe(false);
+	expect(await client.request(request)).toMatchObject({ type: "error" });
+});
+
+threadTest("coordinator deletion is cancelled on restart without resuming a previously paused coordinator", async () => {
+	const { test, runtime, client, projectId, threadId, request } = await deletionFixture();
+	await runtime.threads.hold(threadId, true, "prior");
+	expect(await client.request(request)).toMatchObject({ status: "pending" });
+	const reopened = await (await test.restart()).manager.open(projectId);
+	const current = await reopened.runtime.threads.record(threadId);
+	expect(current?.held).toBe(true);
+	expect(current?.deletePause).toBeUndefined();
+	expect(test.server.manager.deletions.events()).toEqual([]);
+});
+
+threadTest("coordinator deletion removes a shared request, returns parts, clears blockers and retires files", async () => {
+	const { test, runtime, client, projectId, threadId, conversationId, request, undo, expire } = await deletionFixture();
+	const { id: stock } = await runtime.threads.create({ title: "Stock", area: "Count boxes." }, "create-stock");
+	const add = (title: string, ownerThreadId: string, links: { parent?: string; related?: string[]; blockedBy?: string[] } = {}) =>
+		runtime.board.saveTask({ task: { ...syntheticTask(title), ...links }, ownerThreadId }, "user");
+	const root = await add("Pack boxes", threadId);
+	const part = await add("Locate boxes", stock, { parent: root.id });
+	const kept = await add("Count boxes", stock, { blockedBy: [root.id], related: [part.id] });
+	const back = await add("Count bags", threadId, { parent: kept.id });
+	const moved = await add("Label bags", threadId);
+	await runtime.board.saveTask({ taskId: moved.id, expectedRevision: moved.revision, task: syntheticTask(moved.title), ownerThreadId: stock }, "user");
+	await runtime.threads.projectTurn(threadId, { action: "take" }, "take");
+	await runtime.threads.deliver({ sender: threadId, receiver: stock, kind: "note", message: "Private packing message", callId: "private-note" });
+	const sourcePath = join(test.projectDir, "proof.md");
+	await Bun.write(sourcePath, "Proof");
+	const artifact = await test.server.artifacts.save({ projectId, sourcePath, title: null, note: null, threadId, workerId: null, taskId: null });
+	const file = await test.server.manager.files.putBytes(projectId, conversationId, "note.txt", "text/plain", new Uint8Array([65]));
+	const checkout = (await runtime.threads.record(threadId))!.checkout;
+	expect(await client.request(request)).toMatchObject({ status: "pending" });
+	expect((await runtime.threads.landingTurn()).holder?.coordinatorId).toBe(threadId);
+	await expire();
+	expect(await client.request(undo)).toMatchObject({ type: "error" });
+	expect(await runtime.threads.record(threadId)).toBeUndefined();
+	expect(runtime.coordinators.placeOfThread(threadId)).toBeUndefined();
+	expect((await runtime.threads.landingTurn()).holder).toBeUndefined();
+	expect((await runtime.threads.messages({})).messages).toEqual([]);
+	const tasks = (await runtime.board.state()).tasks;
+	expect(tasks.map(t => t.id).sort()).toEqual([kept.id, back.id, moved.id]);
+	expect(tasks.find(t => t.id === moved.id)?.ownerThreadId).toBe(stock);
+	const history = await client.request({ type: "board.task.timeline", projectId, taskId: moved.id, grouped: true });
+	expect(JSON.stringify(history)).toContain("a deleted coordinator");
+	expect(tasks.find(t => t.id === kept.id)).toMatchObject({ related: [], blockedBy: [] });
+	expect(tasks.find(t => t.id === back.id)?.ownerThreadId).toBe(stock);
+	expect(await test.server.artifacts.get(projectId, artifact.id)).toBeUndefined();
+	expect(await Bun.file(file.path).exists()).toBe(false);
+	expect(await stat(checkout).catch(() => undefined)).toBeUndefined();
+	const reopened = await (await test.restart()).manager.open(projectId);
+	expect(await reopened.runtime.threads.record(threadId)).toBeUndefined();
+	expect(reopened.runtime.coordinators.hiddenEntries.size).toBeGreaterThan(0);
+});
+
+threadTest("coordinator deletion transfers open tasks to General only when requested", async () => {
+	const { runtime, client, threadId, request, expire } = await deletionFixture();
+	const task = await runtime.board.saveTask({ task: syntheticTask("Pack boxes"), ownerThreadId: threadId }, "user");
+	expect(await client.request({ ...request, keepOpenTasks: true })).toMatchObject({ status: "pending" });
+	await expire();
+	expect((await runtime.board.get()).tasks.find(t => t.id === task.id)).toMatchObject({ coordinatorId: "main" });
+});
+
+threadTest("coordinator deletion aborts an active job and its worker only after expiry", async () => {
+	const { test, runtime, client, threadId, request, expire } = await deletionFixture();
+	const gate = deferredGate();
+	let worker: AbortSignal | undefined, job: AbortSignal | undefined;
+	script(test, async turn => {
+		if (turn.text === THREAD_BRIEF) return call("worker_spawn", { id: "reader", task: WORKER_BRIEF, title: "Read" });
+		if (turn.who === "worker" || turn.toolName === "worker_spawn") {
+			if (turn.who === "worker") worker = turn.signal;
+			else job = turn.signal;
+			await hold(gate.promise, turn.signal);
+		}
+		return fauxAssistantMessage("Received.");
+	});
+	const task = await runtime.board.saveTask({ task: syntheticTask("Pack boxes"), ownerThreadId: threadId }, "user");
+	const started = await runtime.threads.start({ title: "Find boxes", brief: THREAD_BRIEF, model: null, thinkingLevel: null,
+		onFinish: "review", startedBy: "main", parentThreadId: threadId, scheduleId: null, taskId: task.id, key: "boxes" });
+	if (!started.ok) throw new Error(started.message);
+	try {
+		await until(() => !!worker && !!job, 5000);
+		expect(await client.request(request)).toMatchObject({ status: "pending" });
+		expect(worker?.aborted).toBe(false);
+		expect(job?.aborted).toBe(false);
+		await expire();
+		expect(worker?.aborted).toBe(true);
+		expect(job?.aborted).toBe(true);
+		expect(await runtime.threads.record(started.record.id)).toBeUndefined();
+		expect((await runtime.workers.list()).workers).toHaveLength(0);
+	} finally { gate.release(); }
+});
+
+threadTest("coordinator deletion skips schedules, wakes one peer once, and rejects late messages and duplicate deletes", async () => {
+	const { test, runtime, client, projectId, threadId, request, expire } = await deletionFixture();
+	const schedule = await test.server.manager.saveSchedule(projectId, { title: "Box check", brief: "Count boxes.",
+		spec: { kind: "daily", time: "03:30" }, model: null, thinkingLevel: null, isolation: "shared", onReport: "review", enabled: true, ownerThreadId: threadId });
+	for (const callId of ["ask-1", "ask-2"]) await runtime.threads.deliver({ sender: "main", receiver: threadId, message: "Ready?", awaitReply: true, callId });
+	await (await runtime.threads.conversation(threadId)).waitForIdle(BACKGROUND_CONTEXT);
+	expect(await client.request(request)).toMatchObject({ status: "pending" });
+	await expect(test.server.manager.runSchedule(projectId, schedule.id)).rejects.toThrow();
+	await expire();
+	await runtime.conversation.waitForIdle(BACKGROUND_CONTEXT);
+	const page = await runtime.conversation.entries({}, 100, undefined, BACKGROUND_CONTEXT);
+	expect(page.items.filter(e => JSON.stringify(e.model)?.includes("A coordinator was deleted."))).toHaveLength(1);
+	expect((await runtime.schedules.list()).length).toBe(0);
+	expect(await client.request(request)).toMatchObject({ type: "error" });
+	await expect(runtime.threads.deliver({ sender: "main", receiver: threadId, message: "Again?", callId: "late" })).rejects.toThrow();
+});

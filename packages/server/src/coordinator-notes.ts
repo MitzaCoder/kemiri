@@ -6,7 +6,7 @@ export const COORDINATOR_NOTE_ENTRY = "kemiri.coordinator-note";
 export type CoordinatorNoteChannel = "memory" | "coordinators" | "repository" | "turn" | "board";
 export type PendingCoordinatorNote = { channel: CoordinatorNoteChannel; key: string; line: string; display?: string };
 
-const PendingCoordinatorNotes = defineDoc<{ notes: PendingCoordinatorNote[] }>({
+export const PendingCoordinatorNotes = defineDoc<{ notes: PendingCoordinatorNote[] }>({
 	kind: "kemiri.pending-coordinator-notes",
 	version: 1,
 	scope: "conversation",

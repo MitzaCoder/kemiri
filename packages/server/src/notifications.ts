@@ -1843,6 +1843,14 @@ export class Notifier {
 		}
 	}
 
+	async removeCoordinatorAlerts(projectId: string, cleanup: import("./coordinator-removal.ts").DeletionCleanup) {
+		const matches: MatchesPushCard = card => card.projectId === projectId && (
+			cleanup.threadIds.includes(card.coordinatorId ?? "") || cleanup.threadIds.includes(card.threadId ?? "") ||
+			cleanup.taskIds.includes(card.taskId ?? "") || cleanup.answerIds.includes(card.answerId ?? "") || cleanup.questionIds.includes(card.questionId ?? ""));
+		await this.resolveAlerts(matches);
+		await this.#inAppAlerts?.store.removeStored(alert => matches(alert) || (alert.projectId === projectId && cleanup.alerts.includes(alert.seq)));
+	}
+
 	storedAlerts() {
 		return this.#inAppAlerts?.store.storedAlerts() ?? [];
 	}

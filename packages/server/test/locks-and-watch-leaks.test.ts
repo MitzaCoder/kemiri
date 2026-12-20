@@ -556,6 +556,7 @@ describe("Watch listener leaks", () => {
 			},
 		};
 		const manager = {
+			deletions: { events: () => [] }, entryHidden: () => false,
 			conversation: async () => ({ conversation, runtime }),
 			watchContext: options.watchContextImpl,
 			wireImages: { externalize: async (entry: unknown) => entry },

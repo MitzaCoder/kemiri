@@ -140,6 +140,7 @@ export type ThreadRecord = ModelRoute & {
 	order?: number;
 	held?: boolean;
 	heldAt?: string | null;
+	deletePause?: { operationId: string; wasHeld: boolean };
 	heldInputs?: HeldInput[];
 	heldInputReceipts?: string[];
 	lifecycleOperations?: string[];
@@ -263,7 +264,7 @@ const ThreadKickoff = defineTask<KickoffInput, { phase: "deliver" }, null>({
 				const state = await tx.doc(ThreadsDoc, runtime.conversationId);
 				const record = Object.values(state.threads).find(record => record.conversationId === conversationId);
 				const entry = harnessEntry(record?.kind === "coordinator" ? "board" : "brief");
-				if (!record?.archived && !(record && queueHeldInput(record, content, requestId, entry))) {
+				if (record && !record.archived && !queueHeldInput(record, content, requestId, entry)) {
 					await conversation?.admit(tx, { type: "input", entry, content, whenBusy: "followUp", requestId });
 				}
 				return { status: "terminal", outcome: { status: "completed", result: null } };
@@ -669,6 +670,8 @@ export class ThreadService {
 				const conversation = await this.#options.harness.conversation(record.conversationId as ConversationId, BACKGROUND_CONTEXT);
 				if (conversation) this.#landingTurnConversations.set(record.id, conversation);
 			}
+			// No timer survives a restart. Restore only pauses introduced by deletion.
+			if (record.deletePause) await this.hold(record.id, false, record.deletePause.operationId, "undo");
 		}
 	}
 
@@ -977,7 +980,7 @@ export class ThreadService {
 	#canHoldLandingTurn(roster: StoredThreadsState, threadId: string): boolean {
 		if (threadId === MAIN_THREAD_ID) return this.#options.mainActivity().coordinator !== "failed";
 		const record = roster.threads[threadId];
-		return record?.kind === "coordinator" && !record.held && !record.archived && isLive(record.status);
+		return record?.kind === "coordinator" && (!record.held || !!record.deletePause) && !record.archived && isLive(record.status);
 	}
 
 	/** The new holder and its waking submission commit together. A crash cannot strand a granted waiter. */
@@ -1057,7 +1060,7 @@ export class ThreadService {
 		}
 		const result = await this.#options.harness.commit(async tx => {
 			const roster = await tx.doc(ThreadsDoc, this.#mainId);
-			if (threadId !== MAIN_THREAD_ID && roster.threads[threadId]?.kind !== "coordinator") {
+			if (threadId !== MAIN_THREAD_ID && (roster.threads[threadId]?.kind !== "coordinator" || roster.threads[threadId]?.deletePause)) {
 				throw new ServerError("bad_request", "Only General and area coordinators can use the landing turn.");
 			}
 			const turn = await tx.doc(LandingTurnDoc, this.#mainId);
@@ -1339,7 +1342,7 @@ export class ThreadService {
 		}
 		const threadModel = model;
 		const id = input.id ?? threadIdForStart(project.id, input.key);
-		if (state.threads[id] !== undefined || id === MAIN_THREAD_ID || !THREAD_ID_PATTERN.test(id)) {
+		if (state.threads[id] !== undefined || this.coordinators.deleting.has(id) || id === MAIN_THREAD_ID || !THREAD_ID_PATTERN.test(id)) {
 			return { ok: false, message: `The thread ID "${id}" is taken or not valid.` };
 		}
 
@@ -1507,6 +1510,7 @@ export class ThreadService {
 	}
 
 	async update(threadId: string, input: Omit<ThreadsUpdateRequest, "type" | "id" | "projectId" | "threadId">): Promise<ThreadSummary> {
+		if (this.coordinators.deleting.has(threadId)) throw new ServerError("bad_request", "Coordinator deletion is pending.");
 		const title = input.title === undefined ? undefined : requiredText(input.title, "Title");
 		const area = input.area === undefined ? undefined : requiredText(input.area, "Area");
 		const { model, thinkingLevel, workerModel, color, paths, order } = input;
@@ -1538,7 +1542,7 @@ export class ThreadService {
 				return;
 			}
 			const record = doc.threads[threadId];
-			if (!record) throw new ServerError("bad_request", "Choose a coordinator or job.");
+			if (!record || record.deletePause || this.coordinators.deleting.has(threadId)) throw new ServerError("bad_request", "Choose a coordinator or job.");
 			if (!applyLifecycleOperation(record, "update", input.operationId)) return;
 			if (changesModelSettings && isThreadArchived(normalizeThreadRecord(record), this.now())) {
 				throw new ServerError("bad_request", "Restore this thread before changing its model settings.");
@@ -1730,6 +1734,7 @@ export class ThreadService {
 
 	async submitOwner(conversation: Conversation, draft: InputSubmissionDraft) {
 		const place = this.coordinators.placeOf(conversation.id);
+		if (this.coordinators.removedConversations.has(conversation.id) || (place && this.coordinators.deleting.has(place.threadId))) throw new ServerError("bad_request", "Conversation unavailable.");
 		if (!place || place.kind !== "coordinator" || place.threadId === MAIN_THREAD_ID) return conversation.submit(draft, BACKGROUND_CONTEXT);
 		await this.revive(place.threadId);
 		const id = await this.#options.harness.commit(async tx => {
@@ -1746,6 +1751,7 @@ export class ThreadService {
 	/** Prepare a durable owner record and its input in one commit. A replay can return the record without a new input. */
 	async submitOwnerRecorded<T>(conversation: Conversation, prepare: (tx: Tx) => Promise<{ result: T; draft?: InputSubmissionDraft }>): Promise<T> {
 		const place = this.coordinators.placeOf(conversation.id);
+		if (this.coordinators.removedConversations.has(conversation.id) || (place && this.coordinators.deleting.has(place.threadId))) throw new ServerError("bad_request", "Conversation unavailable.");
 		const threadId = place?.kind === "coordinator" && place.threadId !== MAIN_THREAD_ID ? place.threadId : undefined;
 		if (threadId) await this.revive(threadId);
 		const result = await this.#options.harness.commit(async tx => {
@@ -1759,6 +1765,7 @@ export class ThreadService {
 	}
 
 	async #submitOwnerIn(tx: Tx, conversation: Conversation, draft: InputSubmissionDraft, threadId: string | undefined, record: StoredThreadRecord | undefined) {
+		if (threadId && (!record || record.deletePause)) throw new ServerError("bad_request", "Coordinator unavailable.");
 		if (record?.held && threadId) {
 			const items = record.heldInputs ?? [];
 			const queued = heldText(items);
@@ -1783,19 +1790,32 @@ export class ThreadService {
 		record.updatedAt = new Date(this.now()).toISOString();
 	}
 
-	async hold(threadId: string, held: boolean, requestId: string): Promise<ThreadSummary> {
+	async hold(threadId: string, held: boolean, requestId: string, deletion?: "pause" | "undo"): Promise<ThreadSummary> {
 		const current = await this.#requireBackground(threadId);
 		const conversation = await this.conversation(threadId);
 		await this.#options.harness.commit(async tx => {
 			const roster = await tx.doc(ThreadsDoc, this.#mainId);
 			const record = roster.threads[threadId]!;
-			if (record.kind !== "coordinator" || record.archived) throw new ServerError("bad_request", "Only an unarchived coordinator can be paused.");
-			if (!applyLifecycleOperation(record, "hold", requestId) || (record.held ?? false) === held) return;
-			await this.#rosterNote(tx, threadId, conversation.id, record.title, held ? "paused" : "resumed");
+			if (!record || record.kind !== "coordinator" || (!deletion && record.archived)) throw new ServerError("bad_request", "Only an unarchived coordinator can be paused.");
+			if (deletion === "undo") {
+				if (record.deletePause?.operationId !== requestId) return;
+				const { wasHeld } = record.deletePause;
+				delete record.deletePause;
+				if (wasHeld) return;
+			} else {
+				if (record.deletePause) throw new ServerError("bad_request", "Coordinator deletion is pending.");
+				if (deletion) {
+					if (!applyLifecycleOperation(record, "delete", requestId)) throw new ServerError("bad_request", "This deletion was already cancelled.");
+					record.deletePause = { operationId: requestId, wasHeld: !!record.held };
+				}
+				else if (!applyLifecycleOperation(record, "hold", requestId)) return;
+				if ((record.held ?? false) === held) return;
+				if (!deletion) await this.#rosterNote(tx, threadId, conversation.id, record.title, held ? "paused" : "resumed");
+			}
 			if (held) {
 				record.held = true;
 				record.heldAt = record.updatedAt = new Date(this.now()).toISOString();
-				await this.#advanceLandingTurn(tx, roster, threadId);
+				if (!deletion) await this.#advanceLandingTurn(tx, roster, threadId);
 				// Take not-yet-placed inputs away from the turn boundary. Their content is admitted together on resume.
 				const inbox = await tx.doc(InboxDoc, conversation.id);
 				for (const item of inbox.items) {
@@ -1855,8 +1875,36 @@ export class ThreadService {
 	// --- stopping, archiving, reviving ---------------------------------------------------------------------------
 
 	/** Stop a background thread: its running workers and its turn are aborted, its open tasks released. */
+	async removeFromRoster(tx: Tx, roster: StoredThreadsState, departing: string, ids: Set<string>, removedTasks: Set<string>) {
+		const turn = await tx.doc(LandingTurnDoc, this.#mainId);
+		for (const row of [...turn.queue, turn.holder]) if (row?.taskId && removedTasks.has(row.taskId)) delete row.taskId;
+		for (const [key, text] of Object.entries(turn.receipts ?? {})) {
+			if (ids.has(key.split(":")[0]!)) delete turn.receipts![key];
+			else if ([...ids].some(id => text.includes(`(${id}`))) turn.receipts![key] = "The landing turn changed. Check its current status.";
+		}
+		await this.#advanceLandingTurn(tx, roster, departing);
+		for (const id of ids) delete roster.threads[id];
+		for (const key of Object.keys(roster.acknowledgedFailures ?? {})) {
+			if (ids.has(JSON.parse(key)[1])) delete roster.acknowledgedFailures![key];
+		}
+	}
+
+	async detachDeleted(ids: Set<string>) {
+		for (const id of ids) {
+			this.coordinators.remove(id);
+			this.#landingTurnConversations.delete(id);
+			this.#activities.delete(id);
+			const watch = this.#watches.get(id);
+			this.#watches.delete(id);
+			await watch?.stop().catch(() => undefined);
+		}
+		this.#workers = this.#workers.filter(worker => !ids.has(worker.threadId ?? MAIN_THREAD_ID));
+		this.#landingTurnChanged();
+	}
+
 	async stopThread(threadId: string): Promise<ThreadSummary> {
 		const record = await this.#requireBackground(threadId);
+		if (this.coordinators.deleting.has(threadId)) throw new ServerError("bad_request", "Coordinator deletion is pending.");
 		if (record.status !== "done" && record.status !== "stopped") {
 			const workers = await this.#options.workers.runningWorkers(BACKGROUND_CONTEXT, record.conversationId);
 			for (const worker of workers) {
@@ -1900,6 +1948,7 @@ export class ThreadService {
 	 */
 	async archive(threadId: string, archived: boolean, moveTasksTo?: string, operationId?: string, schedules: "move" | "disable" = "move"): Promise<ThreadSummary> {
 		const record = await this.#requireBackground(threadId);
+		if (this.coordinators.deleting.has(threadId) || (moveTasksTo && this.coordinators.deleting.has(moveTasksTo))) throw new ServerError("bad_request", "Coordinator deletion is pending.");
 		if (moveTasksTo !== undefined && record.kind !== "coordinator") throw new ServerError("bad_request", "Only coordinators can move tasks on archive.");
 		if (record.kind === "job" && archived && isLive(record.status)) {
 			throw new ServerError("bad_request", `Thread "${threadId}" is still ${record.status}; stop it before archiving it.`, { threadId });
@@ -1913,6 +1962,7 @@ export class ThreadService {
 			await this.#options.harness.commit(async tx => {
 				const doc = await tx.doc(ThreadsDoc, this.#mainId);
 				const current = doc.threads[threadId]!;
+				if (!current || current.deletePause || this.coordinators.deleting.has(threadId) || this.coordinators.deleting.has(to)) throw new ServerError("bad_request", "Coordinator deletion is pending.");
 				if (!applyLifecycleOperation(current, "archive", operationId) || current.archived === archived) return;
 				if (archived) {
 					const live = await tx.doc(LiveDoc, current.conversationId as ConversationId);
@@ -1974,6 +2024,7 @@ export class ThreadService {
 	 * its status follows its transcript from now on. An archived thread comes back to the list.
 	 */
 	async revive(threadId: string): Promise<void> {
+		if (this.coordinators.deleting.has(threadId)) throw new ServerError("bad_request", "Coordinator deletion is pending.");
 		if (threadId === MAIN_THREAD_ID) return;
 		const record = await this.record(threadId);
 		if (record === undefined || (isLive(record.status) && !record.archived)) return;
@@ -2049,6 +2100,7 @@ export class ThreadService {
 			const doc = await tx.doc(ThreadMessagesDoc, this.#mainId);
 			const roster = await tx.doc(ThreadsDoc, this.#mainId);
 			const receiver = roster.threads[input.receiver];
+			if (input.receiver !== MAIN_THREAD_ID && (!receiver || receiver.deletePause || this.coordinators.deleting.has(input.receiver))) throw new ServerError("bad_request", "The receiving thread is unavailable.");
 			if (doc.messages.some(message => message.id === id) || await tx.submissionByRequest(conversation.id, id)
 				|| receiver?.heldInputReceipts?.includes(id)) return undefined;
 			if (receiver?.archived) throw new ServerError("bad_request", "The receiving thread is archived.");
@@ -2159,7 +2211,7 @@ export class ThreadService {
 		const board = await this.#options.board.get();
 		return describeThreadActivity({
 			record,
-			entries: page?.items ?? [],
+			entries: page?.items.filter(entry => !this.coordinators.hiddenEntries.has(entry.id)) ?? [],
 			live,
 			workers,
 			ownedTasks: board.tasks

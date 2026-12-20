@@ -150,7 +150,7 @@ import type {
 	RefsStatusResponse,
 	ThinkingLevel,
 	ThreadSummary,
-	ThreadsDeletePreviewResponse,
+	ThreadsDeletePreviewResponse, ThreadsDeletionEvent, ThreadsDeleteResponse, ThreadsUndoDeleteResponse,
 	ThreadsArchiveResponse,
 	ThreadsCreateRequest,
 	ThreadsCreateResponse,
@@ -384,6 +384,7 @@ export class HarnessClient {
 	readonly #boardStreams = new Map<string, { board: Board; sequence: number }>();
 	readonly #requestedBoards = new Set<string>();
 	readonly #boardRecoveries = new Map<string, Promise<ServerMessage>>();
+	readonly #deletionListeners = new Set<(event: ThreadsDeletionEvent) => void>();
 	readonly #threadMessageListeners = new Set<(event: ThreadsMessageEvent) => void>();
 	readonly #threadListeners = new Set<(state: ThreadsSnapshot & { projectId: string }) => void>();
 	readonly #usagePauseListeners = new Set<(pauses: UsagePause[]) => void>();
@@ -1502,6 +1503,19 @@ export class HarnessClient {
 		return (await this.#call<ThreadsHoldResponse>({ type: "threads.hold", projectId, threadId, held, operationId })).thread;
 	}
 
+	onCoordinatorDeletion(listener: (event: ThreadsDeletionEvent) => void) {
+		this.#deletionListeners.add(listener);
+		return () => this.#deletionListeners.delete(listener);
+	}
+
+	async deleteCoordinator(projectId: string, threadId: string, operationId: string, keepOpenTasks = false) {
+		return this.#call<ThreadsDeleteResponse>({ type: "threads.delete", projectId, threadId, operationId, keepOpenTasks });
+	}
+
+	async undoCoordinatorDeletion(projectId: string, threadId: string, operationId: string) {
+		return this.#call<ThreadsUndoDeleteResponse>({ type: "threads.undoDelete", projectId, threadId, operationId });
+	}
+
 	async previewCoordinatorDeletion(projectId: string, threadId: string): Promise<ThreadsDeletePreviewResponse> {
 		return this.#call<ThreadsDeletePreviewResponse>({ type: "threads.deletePreview", projectId, threadId });
 	}
@@ -2419,6 +2433,10 @@ export class HarnessClient {
 						// A consumer's listener must not break message handling.
 					}
 				}
+				return;
+			}
+			case "threads.deletion": {
+				for (const listener of this.#deletionListeners) { try { listener(message); } catch { /* Isolate listeners. */ } }
 				return;
 			}
 			case "threads.message": {

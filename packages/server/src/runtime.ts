@@ -1,3 +1,5 @@
+import { RemovalDoc, finishDeletion, type DeletionCleanup } from "./coordinator-removal.ts";
+import { CoordinatorDeletions } from "./coordinator-deletion.ts";
 import { previewCoordinatorDeletion } from "./coordinator-delete-preview.ts";
 import { validateProjectTour } from "./code-tours.ts";
 import { projectFilesEnabled } from "./project-files.ts";
@@ -282,6 +284,9 @@ export type ProjectManagerOptions = {
 	onAnswersChanged?: (projectId: string, answerId: string, deleted?: true) => void;
 	/** Called whenever a project's threads change (without archived ones), so connections can push `threads.state`. */
 	onThreadsMessage?: (event: ThreadsMessageEvent) => void;
+	drafts?: import("./drafts.ts").DraftStore;
+	scheduleEvents?: import("./schedule-events.ts").ScheduleEventStore;
+	onDeletion?: (event: import("@kemiri/protocol").ThreadsDeletionEvent) => void;
 	onThreadsState?: (projectId: string, threads: ThreadSummary[], landingTurn: LandingTurn) => void;
 	/** How long the user's board edits wait for another before they reach the coordinator. Default 3 s. */
 	boardEditDebounceMs?: number;
@@ -464,6 +469,8 @@ export class ProjectManager {
 	#images: ImageProcessor | null | undefined;
 	#imagesPromise: Promise<ImageProcessor | null> | undefined;
 
+	readonly deletions: CoordinatorDeletions;
+	readonly #scheduleEvents: ProjectManagerOptions["scheduleEvents"];
 	constructor(options: ProjectManagerOptions) {
 		this.#officialAgents = options.officialAgents;
 		this.#userSettings = options.userSettings;
@@ -504,6 +511,9 @@ export class ProjectManager {
   this.#taskWatcher = this.#taskLive && options.taskWatcher !== false;
 		this.#now = options.now;
 		this.#setTimer = options.setTimer;
+		this.#scheduleEvents = options.scheduleEvents;
+		this.deletions = new CoordinatorDeletions(this, { now: () => this.#clock(), setTimer: options.setTimer,
+			drafts: options.drafts, emit: options.onDeletion, log: message => this.#log(message) });
 		this.#agentDir = options.agentDir ?? resolveAgentDir();
 		this.#configDir = options.configDir ?? resolveConfigDir();
 		this.#claudeDir = options.claudeDir ?? resolveClaudeDir();
@@ -916,6 +926,24 @@ export class ProjectManager {
 	): Promise<{ removed: string[]; freedBytes: number; refused: { id: string; reason: string }[] }> {
 		const { runtime } = await this.open(projectId);
 		return runtime.storage.clean(itemIds);
+	}
+
+	async removeCoordinatorRecords(projectId: string, cleanup: DeletionCleanup) {
+		const threads = new Set(cleanup.threadIds);
+		await this.#schedules.removeOwners(projectId, threads);
+		for (const id of cleanup.scheduleIds) await this.#scheduleEvents?.forget(projectId, id);
+		await this.deletions.options.drafts?.removeThreads(projectId, threads);
+		if (this.#maintenance) {
+			const lessons = (await this.#maintenance.lessons.list(projectId)).filter(row => threads.has(row.threadId ?? "") || cleanup.taskIds.includes(row.taskId ?? ""));
+			if (lessons.length) await this.#maintenance.lessons.consume(projectId, lessons.map(row => row.id));
+		}
+		for (const id of cleanup.answerIds) this.#onAnswersChanged?.(projectId, id, true);
+		for (const cid of cleanup.conversationIds) this.#requestLog?.warming.invalidate(projectId, "Conversation removed", cid);
+		await this.#notifications?.removeCoordinatorAlerts(projectId, cleanup);
+	}
+
+	entryHidden(projectId: string, entryId: number) {
+		return this.#runtimes.get(projectId)?.runtime?.coordinators.hiddenEntries.has(entryId) ?? false;
 	}
 
 	async deletePreview(projectId: string, threadId: string, drafts?: import("./drafts.ts").DraftStore) {
@@ -1544,6 +1572,7 @@ export class ProjectManager {
 	}
 
 	async closeAll(): Promise<void> {
+		await this.deletions.shutdown();
 		this.#closing = true;
 		for (const timer of this.#attentionTimers.values()) clearTimeout(timer);
 		this.#attentionTimers.clear();
@@ -2218,6 +2247,10 @@ export class ProjectManager {
 			await workers.migrateDefaults();
 			// Register saved threads before board notices or a resumed turn can reach them.
 			await threads.open();
+			const removal = await harness.snapshot(RemovalDoc, conversation.id, BACKGROUND_CONTEXT);
+			for (const id of removal?.hiddenEntries ?? []) coordinators.hiddenEntries.add(id);
+			for (const id of removal?.retiredChats ?? []) coordinators.removedConversations.add(id);
+			for (const row of removal?.cleanup ?? []) for (const id of row.threadIds) coordinators.deleting.add(id);
 			await workers.migrateLegacyWorkerModels();
 			await board.ensureDocument();
 			await board.answers?.repairTitles(message => this.#log(`project ${project.id}: ${message}`));
@@ -2486,6 +2519,8 @@ export class ProjectManager {
 				await this.#notify(current.project, current.failure);
 			})();
 		});
+		const pending = await harness.snapshot(RemovalDoc, conversation.id, BACKGROUND_CONTEXT);
+		for (const row of pending?.cleanup ?? []) await finishDeletion(this, runtime, row).catch(error => this.#log(`Coordinator cleanup pending: ${errorMessage(error)}`));
 		return runtime;
 	}
 

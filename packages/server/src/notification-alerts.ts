@@ -125,6 +125,12 @@ export class NotificationRecentStore {
 		return this.#events.some(entry => entry.type === "alert" && !entry.resolved && entry.alert.tag === tag);
 	}
 
+	removeStored(matches: (alert: NotificationAlert) => boolean) {
+		const kept = this.#events.filter(e => e.type !== "alert" || !matches(e.alert));
+		if (kept.length !== this.#events.length) { this.#events = kept; this.#persist(); }
+		return this.flush();
+	}
+
 	storedAlerts() {
 		return this.#events.flatMap(event => event.type === "alert" ? [event.alert] : []);
 	}

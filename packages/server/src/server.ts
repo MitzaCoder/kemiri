@@ -904,7 +904,11 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		...options.commands,
 	});
 	await commandMeter.open();
+	const scheduleEventStore = new ScheduleEventStore({ projects: store, log });
 	const manager = new ProjectManager({
+		scheduleEvents: scheduleEventStore,
+		drafts,
+		onDeletion: event => { for (const connection of connections) connection.notifyDeletion(event); },
 		...(localServers && { localServers }),
 		credentials,
 		apps,
@@ -1071,7 +1075,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	// The poll of GitHub for event schedules: it reads once for every project, and opens a project only to run a request.
 	const scheduleEvents = new ScheduleEventPoller({
 		store: schedules,
-		events: new ScheduleEventStore({ projects: store, log }),
+		events: scheduleEventStore,
 		projects: store,
 		reader: manager.pullRequests ? { read: () => manager.pullRequests!.readReviews() } : new GithubReviewReader({
 			...(options.githubReviews?.run === undefined ? {} : { run: options.githubReviews.run }),

@@ -613,6 +613,14 @@ export class ScheduleStore {
 		});
 	}
 
+	async removeOwners(projectId: string, owners: Set<string>) {
+		return this.#enqueue(async () => {
+			const list = await this.list(projectId);
+			const kept = list.filter(schedule => !owners.has(scheduleOwner(schedule)));
+			if (kept.length !== list.length) await this.#persist(projectId, kept);
+		});
+	}
+
 	async archiveOwner(projectId: string, ownerThreadId: string, action: "move" | "disable"): Promise<void> {
 		await this.#enqueue(async () => {
 			const list = await this.list(projectId);
@@ -924,7 +932,7 @@ export class SchedulesService {
 		return this.#options.store.save(this.#options.project().id, input, { ...options, validateOwner: async id => {
 			if (id === MAIN_THREAD_ID) return;
 			const owner = await this.#options.threads?.record(id);
-			if (owner?.kind !== "coordinator" || owner.archived) throw new ServerError("bad_request", "Choose an unarchived coordinator as the schedule owner.");
+			if (owner?.kind !== "coordinator" || owner.archived || owner.deletePause) throw new ServerError("bad_request", "Choose an unarchived coordinator as the schedule owner.");
 		} });
 	}
 
@@ -1231,7 +1239,8 @@ export class SchedulesService {
 		const ownerId = scheduleOwner(schedule);
 		if (ownerId === MAIN_THREAD_ID) return undefined;
 		const owner = await this.#options.threads?.record(ownerId);
-		if (owner?.kind === "coordinator" && !owner.held && !owner.archived) return undefined;
+		if (owner?.deletePause || !owner) throw new ServerError("bad_request", "Schedule owner unavailable.");
+		if (owner.kind === "coordinator" && !owner.held && !owner.archived) return undefined;
 		const run: ScheduleRun = { at: new Date(at).toISOString(), trigger, outcome: "skipped", workerId: null,
 			message: owner?.archived ? "schedule owner is archived" : owner?.held ? "schedule owner is paused" : "schedule owner is unavailable",
 			...(ref === undefined ? {} : { ref }) };
