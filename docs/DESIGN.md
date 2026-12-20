@@ -6076,7 +6076,11 @@ actor harness for Results/Next; starts/progress invalidate Next only. Closed tas
 
 **Release checks and publication.** The root `bun run test:release` gate uses Bun's parallel file
 runner (up to 12 processes, 15-second default timeout). Each run gets a clean environment and each
-worker gets a private Vite dependency cache. A failed batch must have a complete, attributable failure
+worker gets a private Vite dependency cache. Each attempt puts TMPDIR alongside HOME under a short
+private `/tmp/kr-…` root so socket paths remain short. The runner removes it on success or failure,
+including child termination. The next invocation removes marked runs whose runner and test PIDs
+are both gone. Direct tests retry fixture removal at process exit for late writes after teardown.
+A failed batch must have a complete, attributable failure
 count before any retry can clear it. Each failed file gets one fresh serial run and appears in the
 unstable list. Deploy runs this gate on the archived commit, then typechecks and uses the web check's
 build directly. The watcher prioritizes a new commit over pending catch-up. After the web and host steps, remote jobs run concurrently, including optional SSH

@@ -6,6 +6,7 @@ import type { MutableModels } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai";
 import { fauxProvider, type FauxProviderHandle } from "@earendil-works/pi-ai/providers/faux";
 import type { ConversationView, ServerMessage } from "@kemiri/protocol";
+import { rmSync } from "node:fs";
 import { afterEach } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -95,6 +96,13 @@ type TestSetupOptions = {
 	sharedBrowser?: StartServerOptions["sharedBrowser"];
 };
 
+// Pending writes can recreate a fixture after afterEach. Give direct Bun test
+// invocations one last synchronous pass once the process stops running tests.
+const fixtureRoots = new Set<string>();
+process.once("exit", () => {
+	for (const root of fixtureRoots) rmSync(root, { recursive: true, force: true });
+});
+
 export async function createSetup(options?: TestSetupOptions): Promise<TestSetup> {
 	const root = await mkdtemp(join(tmpdir(), "aiki-test-"));
 	let setup: Omit<TestSetup, "cleanup"> | undefined;
@@ -111,6 +119,7 @@ export async function createSetup(options?: TestSetupOptions): Promise<TestSetup
 		try {
 			// Register while the test is running, not when this shared module is first imported.
 			afterEach(cleanup);
+			fixtureRoots.add(root);
 		} catch (error) {
 			// Standalone demo scripts own the fixture via the returned cleanup function.
 			if (!(error instanceof Error && error.message.startsWith("Cannot use afterEach() outside of the test runner."))) throw error;
