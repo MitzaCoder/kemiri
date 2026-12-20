@@ -74,6 +74,14 @@ export class DraftStore {
 	}
 
 	/** One chat's entry (an empty list when it has none), or every entry of the project, tombstones included. */
+	/** Include stored drafts past their display lifetime, without sweeping or discarding unreadable data. */
+	async storedDrafts(projectId: string): Promise<ChatDraft[]> {
+		return this.#run(projectId, async () => {
+			const file = await readJsonFile(this.#path(projectId)) as DraftsFile | undefined;
+			return file?.drafts ?? [];
+		});
+	}
+
 	async get(projectId: string, threadId?: string): Promise<ChatDraft[]> {
 		const file = await this.#run(projectId, async () => this.#read(projectId));
 		return threadId === undefined ? file.drafts : file.drafts.filter((entry) => entry.threadId === threadId);

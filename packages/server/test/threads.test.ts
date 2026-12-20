@@ -1786,3 +1786,68 @@ threadTest("browser hand-back wakes an idle job but leaves a stopped job alone",
 	expect((await runtime.threads.record(id))?.status).toBe("stopped");
 	expect(JSON.stringify((await job.entries({}, 50, undefined, BACKGROUND_CONTEXT)).items)).not.toContain("Late notice.");
 });
+
+threadTest("deletion preview follows shared requests, handoffs and surviving links without changing the board", async () => {
+	const test = await setup({ boardEditDebounceMs: 60_000 });
+	script(test, () => fauxAssistantMessage("Fixture response."));
+	const { client, projectId } = await openProject(test);
+	const { runtime } = await test.server.manager.open(projectId);
+	const create = async (title: string) => {
+		const response = await client.request({ type: "threads.create", projectId, title, area: `Manage ${title}` });
+		if (response.type !== "threads.create") throw new Error(JSON.stringify(response));
+		return response.thread.id;
+	};
+	const packing = await create("Packing"), stock = await create("Stock");
+	const add = (title: string, ownerThreadId: string, links: { parent?: string; related?: string[]; blockedBy?: string[] } = {}) =>
+		runtime.board.saveTask({ task: { ...syntheticTask(title), ...links }, ownerThreadId }, "user");
+	const request = await add("Pack orders", packing);
+	const part = await add("Find stock", stock, { parent: request.id });
+	const other = await add("Count boxes", stock, { related: [part.id], blockedBy: [request.id] });
+	const back = await add("Count bags", packing, { parent: other.id });
+	const moved = await add("Label bags", packing);
+	await runtime.board.saveTask({ taskId: moved.id, expectedRevision: moved.revision, task: syntheticTask(moved.title), ownerThreadId: stock }, "user");
+	await (await runtime.threads.conversation(packing)).waitForIdle(BACKGROUND_CONTEXT);
+	await (await runtime.threads.conversation(stock)).waitForIdle(BACKGROUND_CONTEXT);
+	const before = await runtime.board.state();
+	const preview = (threadId: string) => client.request({ type: "threads.deletePreview", projectId, threadId });
+	expect(await preview("main")).toMatchObject({ type: "error", error: { code: "bad_request" } });
+	const result = await preview(packing);
+	expect(result).toMatchObject({ type: "threads.deletePreview", erased: {
+		requests: { ids: [request.id] }, parts: { ids: [part.id] }, partsOwnedByOthers: { count: 1 },
+		chats: { count: 1, runningTurn: false }, checkouts: { ids: [packing] },
+	}, changed: {
+		handBack: { items: [{ taskId: back.id, requestId: other.id, to: stock }] },
+		links: { items: [{ taskId: other.id, targetId: part.id, kind: "related" }] },
+		blockers: { items: [{ taskId: other.id, targetId: request.id }] },
+	}, kept: { handedAway: { ids: [moved.id] } } });
+	if (result.type !== "threads.deletePreview") throw new Error(JSON.stringify(result));
+	expect(result.erased.chats.messageCount).toBeGreaterThan(0);
+	expect(await runtime.board.state()).toEqual(before);
+});
+
+threadTest("deletion preview distinguishes retained versions, attachments, drafts and shared memory", async () => {
+	const test = await setup();
+	const { client, projectId } = await openProject(test);
+	const created = await client.request({ type: "threads.create", projectId, title: "Packing", area: "Pack orders" });
+	if (created.type !== "threads.create") throw new Error(JSON.stringify(created));
+	const { id: threadId, conversationId } = created.thread;
+	const source = { projectId, coordinatorId: threadId, conversationId, entryId: null };
+	const topic = { target: { scope: "project" as const, projectId }, fileId: "boxes", title: "Boxes", text: "Use small boxes.", source };
+	await test.server.memory.write(topic);
+	await test.server.memory.write({ ...topic, target: { scope: "global" } });
+	await test.server.memory.write({ ...topic, target: { scope: "global" }, text: "Use medium boxes.", source: { ...source, projectId: "another-project" } });
+	const sourcePath = join(test.projectDir, "proof.md");
+	await Bun.write(sourcePath, "Proof");
+	const save = { projectId, sourcePath, title: null, note: null, threadId, workerId: null, taskId: null };
+	const artifact = await test.server.artifacts.save(save);
+	await Bun.write(sourcePath, "Updated proof");
+	await test.server.artifacts.save({ ...save, continueArtifactId: artifact.id });
+	const file = await test.server.manager.files.putBytes(projectId, conversationId, "note.txt", "text/plain", new Uint8Array([65]));
+	expect(await client.request({ type: "drafts.set", projectId, threadId, content: { text: "Hello", quotes: [] }, baseRevision: 0 })).toMatchObject({ applied: true });
+	const response = await client.request({ type: "threads.deletePreview", projectId, threadId });
+	expect(response).toMatchObject({ type: "threads.deletePreview", erased: {
+		artifacts: { ids: [artifact.id] }, artifactVersions: { count: 2 }, drafts: { ids: [threadId] },
+		attachments: { items: [{ conversationId, id: file.id }] },
+	}, kept: { memoryNotes: { count: 2 }, soleWriterNotes: { items: [{ scope: "project", fileId: topic.fileId }] } } });
+	expect((await test.server.manager.files.get(projectId, conversationId, file.id)).id).toBe(file.id);
+});

@@ -946,6 +946,13 @@ export class RequestLogStore {
 	}
 
 	/** Rows in `[from, to)`, oldest first; one project's when `projectId` is given. */
+	conversationRowIds(projectId: string, conversations: ReadonlySet<number>, threads: ReadonlySet<string>) {
+		return this.#db.query<{ id: number }, [string, string, string]>(`
+			SELECT id FROM requests WHERE project_id = ? AND
+			(conversation_id IN (SELECT value FROM json_each(?)) OR thread_id IN (SELECT value FROM json_each(?))) ORDER BY id
+		`).all(projectId, JSON.stringify([...conversations]), JSON.stringify([...threads])).map(row => row.id);
+	}
+
 	rows(query: { from: number; to: number; projectId?: string }): RequestRow[] {
 		const rows =
 			query.projectId === undefined

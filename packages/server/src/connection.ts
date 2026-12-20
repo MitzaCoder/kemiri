@@ -1529,6 +1529,11 @@ export class ClientConnection {
 					this.#respond({ type: request.type, id: request.id, thread: this.#threadForClient(request.projectId, thread) });
 					return;
 				}
+				case "threads.deletePreview": {
+					const preview = await this.#manager.deletePreview(request.projectId, request.threadId, this.#drafts);
+					this.#respond({ type: request.type, id: request.id, ...preview });
+					return;
+				}
 				case "threads.archive": {
 					const thread = await this.#manager.archiveThread(request.projectId, request.threadId, request.archived, this.#features.includes("coordinators") ? request.moveTasksTo : undefined, request.operationId, this.#features.includes("coordinator-schedules") ? request.schedules : undefined);
 					this.#respond({ type: "threads.archive", id: request.id, thread: this.#threadForClient(request.projectId, thread) });

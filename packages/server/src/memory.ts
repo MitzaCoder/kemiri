@@ -1469,6 +1469,16 @@ export class MemoryScopeStore {
 		});
 	}
 
+	/** Do not initialize a repository, refresh the index or run lock recovery for a deletion preview. */
+	async storedHistory(): Promise<MemoryChange[]> {
+		if (!existsSync(join(this.dir, ".git"))) return [];
+		const result = await git(this.dir, ["log", "--name-only", `--format=${MEMORY_LOG_FORMAT}`], {
+			timeoutMs: this.#gitTimeoutMs, ...(this.#gitBinary ? { binary: this.#gitBinary } : {}),
+		});
+		if (result.code !== 0 && !/does not have any commits/.test(result.stderr)) throw new ServerError("internal", "Cannot read memory history");
+		return parseHistory(result.stdout, Infinity);
+	}
+
 	async history(limit: number): Promise<MemoryChange[]> {
 		return this.#runReady(() => this.#historyNow(limit));
 	}

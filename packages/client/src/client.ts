@@ -150,6 +150,7 @@ import type {
 	RefsStatusResponse,
 	ThinkingLevel,
 	ThreadSummary,
+	ThreadsDeletePreviewResponse,
 	ThreadsArchiveResponse,
 	ThreadsCreateRequest,
 	ThreadsCreateResponse,
@@ -1499,6 +1500,10 @@ export class HarnessClient {
 
 	async holdCoordinator(projectId: string, threadId: string, held: boolean, operationId: string): Promise<ThreadSummary> {
 		return (await this.#call<ThreadsHoldResponse>({ type: "threads.hold", projectId, threadId, held, operationId })).thread;
+	}
+
+	async previewCoordinatorDeletion(projectId: string, threadId: string): Promise<ThreadsDeletePreviewResponse> {
+		return this.#call<ThreadsDeletePreviewResponse>({ type: "threads.deletePreview", projectId, threadId });
 	}
 
 	/** Archive a background thread, or bring it back with `archived: false`. */

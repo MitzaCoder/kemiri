@@ -2819,6 +2819,14 @@ data class ThreadsAcknowledgeFailureRequest(
 )
 
 @Serializable
+data class ThreadsDeletePreviewRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "threads.deletePreview",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `threadId`: String
+)
+
+@Serializable
 data class ThreadsArchiveRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "threads.archive",
     val `id`: String = java.util.UUID.randomUUID().toString(),
@@ -2936,6 +2944,162 @@ data class ThreadsStopResponse(
 data class ThreadsAcknowledgeFailureResponse(
     @kotlinx.serialization.EncodeDefault val `type`: String = "threads.acknowledgeFailure",
     val `id`: String
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "threads.deletePreview",
+    val `id`: String,
+    val `projectId`: String,
+    val `threadId`: String,
+    val `erased`: ThreadsDeletePreviewResponseErased,
+    val `changed`: ThreadsDeletePreviewResponseChanged,
+    val `kept`: ThreadsDeletePreviewResponseKept
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseErased(
+    val `chats`: ThreadsDeletePreviewResponseErasedChats,
+    val `requests`: ThreadsDeletePreviewResponseErasedRequests,
+    val `parts`: ThreadsDeletePreviewResponseErasedRequests,
+    val `partsOwnedByOthers`: ThreadsDeletePreviewResponseErasedRequests,
+    val `openTasks`: ThreadsDeletePreviewResponseErasedRequests,
+    val `questions`: ThreadsDeletePreviewResponseErasedRequests,
+    val `decisions`: ThreadsDeletePreviewResponseErasedRequests,
+    val `answers`: ThreadsDeletePreviewResponseErasedRequests,
+    val `peerMessages`: ThreadsDeletePreviewResponseErasedRequests,
+    val `artifacts`: ThreadsDeletePreviewResponseErasedRequests,
+    val `artifactVersions`: ThreadsDeletePreviewResponseErasedRequests,
+    val `schedules`: ThreadsDeletePreviewResponseErasedRequests,
+    val `drafts`: ThreadsDeletePreviewResponseErasedRequests,
+    val `draftAttachments`: ThreadsDeletePreviewResponseErasedRequests,
+    val `attachments`: ThreadsDeletePreviewResponseErasedAttachments,
+    val `workspaces`: ThreadsDeletePreviewResponseErasedRequests,
+    val `checkouts`: ThreadsDeletePreviewResponseErasedRequests,
+    val `browserProfiles`: ThreadsDeletePreviewResponseErasedRequests,
+    val `alerts`: ThreadsDeletePreviewResponseErasedRequests,
+    val `adminRequests`: ThreadsDeletePreviewResponseErasedRequests
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseErasedChats(
+    val `count`: Long,
+    val `items`: List<ThreadsDeletePreviewResponseErasedChatsItemsItem>,
+    val `messageCount`: Long,
+    val `queuedCount`: Long,
+    val `jobs`: Long,
+    val `workers`: Long,
+    val `runningJobs`: Long,
+    val `runningWorkers`: Long,
+    val `runningTurn`: Boolean
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseErasedChatsItemsItem(
+    val `kind`: String,
+    val `threadId`: String,
+    val `workerId`: String? = null,
+    val `conversationId`: Long,
+    val `messageCount`: Long,
+    val `queuedCount`: Long,
+    val `running`: Boolean
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseErasedRequests(
+    val `count`: Long,
+    val `ids`: List<String>
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseErasedAttachments(
+    val `count`: Long,
+    val `items`: List<ThreadsDeletePreviewResponseErasedAttachmentsItemsItem>
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseErasedAttachmentsItemsItem(
+    val `conversationId`: Long,
+    val `id`: String
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseChanged(
+    val `handBack`: ThreadsDeletePreviewResponseChangedHandBack,
+    val `links`: ThreadsDeletePreviewResponseChangedLinks,
+    val `blockers`: ThreadsDeletePreviewResponseChangedBlockers,
+    val `questions`: ThreadsDeletePreviewResponseErasedRequests,
+    val `decisions`: ThreadsDeletePreviewResponseErasedRequests,
+    val `answers`: ThreadsDeletePreviewResponseErasedRequests,
+    val `artifacts`: ThreadsDeletePreviewResponseErasedRequests,
+    val `waitingForReply`: ThreadsDeletePreviewResponseErasedRequests,
+    val `peerChats`: ThreadsDeletePreviewResponseErasedRequests,
+    val `landingPosition`: Long,
+    val `requestLogRows`: ThreadsDeletePreviewResponseChangedRequestLogRows,
+    val `memoryCommits`: ThreadsDeletePreviewResponseErasedRequests
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseChangedHandBack(
+    val `count`: Long,
+    val `items`: List<ThreadsDeletePreviewResponseChangedHandBackItemsItem>
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseChangedHandBackItemsItem(
+    val `taskId`: String,
+    val `requestId`: String,
+    val `to`: String
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseChangedLinks(
+    val `count`: Long,
+    val `items`: List<ThreadsDeletePreviewResponseChangedLinksItemsItem>
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseChangedLinksItemsItem(
+    val `taskId`: String,
+    val `targetId`: String,
+    val `kind`: String
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseChangedBlockers(
+    val `count`: Long,
+    val `items`: List<ThreadsDeletePreviewResponseChangedBlockersItemsItem>
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseChangedBlockersItemsItem(
+    val `taskId`: String,
+    val `targetId`: String
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseChangedRequestLogRows(
+    val `count`: Long,
+    val `ids`: List<Long>
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseKept(
+    val `handedAway`: ThreadsDeletePreviewResponseErasedRequests,
+    val `memoryNotes`: ThreadsDeletePreviewResponseKeptMemoryNotes,
+    val `soleWriterNotes`: ThreadsDeletePreviewResponseKeptMemoryNotes
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseKeptMemoryNotes(
+    val `count`: Long,
+    val `items`: List<ThreadsDeletePreviewResponseKeptMemoryNotesItemsItem>
+)
+
+@Serializable
+data class ThreadsDeletePreviewResponseKeptMemoryNotesItemsItem(
+    val `scope`: String,
+    val `fileId`: String
 )
 
 @Serializable

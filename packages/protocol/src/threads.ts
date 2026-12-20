@@ -317,3 +317,43 @@ export const ThreadsMessageEventSchema = Type.Object({
 	answeredRequest: Type.Optional(ThreadMessageSchema),
 });
 export type ThreadsMessageEvent = Static<typeof ThreadsMessageEventSchema>;
+
+export const ThreadsDeletePreviewRequestSchema = Type.Object({
+	type: Type.Literal("threads.deletePreview"), id: RequestIdSchema,
+	projectId: ProjectIdSchema, threadId: Type.String({ minLength: 1 }),
+});
+export type ThreadsDeletePreviewRequest = Static<typeof ThreadsDeletePreviewRequestSchema>;
+
+const ids = Type.Object({ count: Type.Integer(), ids: Type.Array(Type.String()) });
+const taskEdge = Type.Object({ taskId: Type.String(), targetId: Type.String() });
+const memoryNotes = Type.Object({ count: Type.Integer(), items: Type.Array(Type.Object({
+	scope: Type.String(), fileId: Type.String(),
+})) });
+const chat = Type.Object({
+	kind: Type.Union([Type.Literal("coordinator"), Type.Literal("job"), Type.Literal("worker")]),
+	threadId: Type.String(), workerId: Type.Optional(Type.String()), conversationId: Type.Integer(),
+	messageCount: Type.Integer(), queuedCount: Type.Integer(), running: Type.Boolean(),
+});
+export const ThreadsDeletePreviewResponseSchema = Type.Object({
+	type: Type.Literal("threads.deletePreview"), id: RequestIdSchema, projectId: ProjectIdSchema, threadId: Type.String(),
+	erased: Type.Object({
+		chats: Type.Object({ count: Type.Integer(), items: Type.Array(chat), messageCount: Type.Integer(), queuedCount: Type.Integer(),
+			jobs: Type.Integer(), workers: Type.Integer(), runningJobs: Type.Integer(), runningWorkers: Type.Integer(), runningTurn: Type.Boolean() }),
+		requests: ids, parts: ids, partsOwnedByOthers: ids, openTasks: ids,
+		questions: ids, decisions: ids, answers: ids, peerMessages: ids,
+		artifacts: ids, artifactVersions: ids, schedules: ids, drafts: ids, draftAttachments: ids,
+		attachments: Type.Object({ count: Type.Integer(), items: Type.Array(Type.Object({ conversationId: Type.Integer(), id: Type.String() })) }),
+		workspaces: ids, checkouts: ids, browserProfiles: ids, alerts: ids, adminRequests: ids,
+	}),
+	changed: Type.Object({
+		handBack: Type.Object({ count: Type.Integer(), items: Type.Array(Type.Object({ taskId: Type.String(), requestId: Type.String(), to: Type.String() })) }),
+		links: Type.Object({ count: Type.Integer(), items: Type.Array(Type.Object({ ...taskEdge.properties, kind: Type.String() })) }),
+		blockers: Type.Object({ count: Type.Integer(), items: Type.Array(taskEdge) }),
+		questions: ids, decisions: ids, answers: ids, artifacts: ids, waitingForReply: ids, peerChats: ids,
+		landingPosition: Type.Integer({ description: "-1 absent, 0 holder, otherwise one-based queue position." }),
+		requestLogRows: Type.Object({ count: Type.Integer(), ids: Type.Array(Type.Integer()) }),
+		memoryCommits: ids,
+	}),
+	kept: Type.Object({ handedAway: ids, memoryNotes, soleWriterNotes: memoryNotes }),
+});
+export type ThreadsDeletePreviewResponse = Static<typeof ThreadsDeletePreviewResponseSchema>;

@@ -1843,6 +1843,10 @@ export class Notifier {
 		}
 	}
 
+	storedAlerts() {
+		return this.#inAppAlerts?.store.storedAlerts() ?? [];
+	}
+
 	async recent(after: number) {
 		const store = this.#inAppAlerts?.store;
 		if (!store) return undefined;

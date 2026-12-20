@@ -1,3 +1,4 @@
+import { previewCoordinatorDeletion } from "./coordinator-delete-preview.ts";
 import { validateProjectTour } from "./code-tours.ts";
 import { projectFilesEnabled } from "./project-files.ts";
 import { rememberOverviewEstimates } from "./overview-records.ts";
@@ -915,6 +916,15 @@ export class ProjectManager {
 	): Promise<{ removed: string[]; freedBytes: number; refused: { id: string; reason: string }[] }> {
 		const { runtime } = await this.open(projectId);
 		return runtime.storage.clean(itemIds);
+	}
+
+	async deletePreview(projectId: string, threadId: string, drafts?: import("./drafts.ts").DraftStore) {
+		await this.store.require(projectId);
+		return previewCoordinatorDeletion(projectId, threadId, {
+			sessionPath: this.store.sessionPath(projectId), files: this.files, browsers: this.browsers,
+			artifacts: this.artifacts, memory: this.#memory, schedules: this.#schedules, drafts,
+			admin: this.admin, log: this.#requestLog?.store, notifications: this.#notifications,
+		});
 	}
 
 	async archiveThread(projectId: string, threadId: string, archived: boolean, moveTasksTo?: string, operationId?: string, schedules?: "move" | "disable"): Promise<ThreadSummary> {

@@ -4432,6 +4432,22 @@ editing existing rows. Transcripts, workspaces, board rows and memory stay in pl
   closed-task owners and chat history. `threads.archive` with `archived: false` restores the
   workspace without moving tasks back. Lifecycle mutations accept an optional stable `operationId`
   across retries. The response `id` remains a correlation ID and is not a durable operation ID.
+- **Deletion preview.** `threads.deletePreview` takes `projectId` and `threadId` (a coordinator other than
+  General, including archived ones). This is only an inventory. It replays current session documents in a
+  read-only transaction without opening a runtime, then reads project files, memory history and backend stores.
+  The result is not a lock or authorization. Recompute before acting, as live work and files can change.
+  - `erased` counts and identifies coordinator, job and worker chats (model-bearing entries, queued and
+    held inputs, running work), requests and all descendants, board records, answers, peer messages,
+    schedules, artifacts and retained versions, attachments, drafts, checkouts, workspaces, browser profiles,
+    alerts and admin requests. `openTasks` and `partsOwnedByOthers` are subsets, not extra deletions.
+    Checkouts and drafts use thread IDs. Profiles and workspaces use conversation IDs. Alerts use sequence numbers.
+  - `changed` includes parts returned to another request owner, links and blockers removed on surviving tasks,
+    retained questions and decisions needing attribution removed, affected answers and mixed artifacts,
+    peer chats and waiters, landing position (0 holder, positive queue place, -1 absent), request log row IDs
+    for anonymization and memory commits. A version follows its writer or deleted task. Mixed roots survive.
+  - `kept` lists previously handed-away tasks from recorded ownership facts and current project and global
+    memory topics with a matching project and writer in front matter or history. Sole-writer topics require
+    positive history and no other or unknown writer. No transcript text, command output or memory text is returned.
 - **Wire compatibility.** Feature `coordinators` advertises the mutations and optional
   roster metadata: kind, parent, area, paths, color, order, held, attention, reply marks and
   open task count. `thread-model-settings` enables the web composer controls for areas and jobs.

@@ -185,6 +185,10 @@ export class AdminCommands {
 		this.refresh();
 		return this.settings();
 	}
+	/** Unlike list(), do not expire pending requests while inspecting ownership. */
+	requestIdsFor(projectId: string, conversations: ReadonlySet<number>) {
+		return this.#state.requests.filter(r => r.projectId === projectId && conversations.has(r.conversationId)).map(r => r.requestId);
+	}
 	list() {
 		this.expire();
 		return this.#state.requests;

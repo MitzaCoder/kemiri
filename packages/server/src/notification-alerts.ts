@@ -125,6 +125,10 @@ export class NotificationRecentStore {
 		return this.#events.some(entry => entry.type === "alert" && !entry.resolved && entry.alert.tag === tag);
 	}
 
+	storedAlerts() {
+		return this.#events.flatMap(event => event.type === "alert" ? [event.alert] : []);
+	}
+
 	recent(after: number, now: number): RecentPage {
 		if (this.#prune(now)) this.#persist();
 		return { backendEpoch: this.#backendEpoch, latestSeq: this.#latestSeq, events: this.#events.filter((entry) => sequence(entry) > after) };
