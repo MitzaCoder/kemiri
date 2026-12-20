@@ -160,7 +160,7 @@ export async function resolveAgentModel(models: Models, input: AgentModelName, u
 		`${ambiguous ? "Ambiguous" : "Unknown"} model ${JSON.stringify(requested.slice(0, 160))}.`,
 		lines.length ? "Use an exact provider/model ID:" : "No ready models for this use on this backend.",
 		...lines,
-		"Use model_list to search this backend's ready models.",
+		"Use model_list to search this backend's ready models. If unsure which model the owner meant, ask them with the candidates as choices.",
 	].join("\n") };
 }
 

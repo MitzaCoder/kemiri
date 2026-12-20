@@ -3,6 +3,7 @@
 	import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { sameModel } from '#lib/models.js';
 	import { workerScheduleLabel } from '#lib/schedules.js';
 	import type { ModelRef, WorkerSummary } from '@kemiri/protocol';
 	import { getContext } from 'svelte';
@@ -33,6 +34,7 @@
 	} = $props();
 
 	const projectModels = getContext<(() => readonly ModelRef[] | undefined) | undefined>(PROJECT_WORKER_MODELS);
+	const firstModel = $derived(projectModels?.()?.[0]);
 	const outsideWorkerModels = $derived(isOutsideWorkerModels(worker.model, projectModels?.()));
 	const sentLine = $derived(workerSendLine(part, previousTitle));
 
@@ -59,6 +61,14 @@
 				.filter((piece) => piece !== undefined)
 				.join(' · ')}
 		</span>
+		{#if worker.coordinatorModel}
+			<span class="text-xs text-(--chat-fg-muted) [overflow-wrap:anywhere]">
+				Coordinator chose {worker.coordinatorModel.modelId}
+				{#if firstModel && !sameModel(firstModel, worker.coordinatorModel)}
+					· Project starts with {firstModel.modelId}
+				{/if}
+			</span>
+		{/if}
 		{#if outsideWorkerModels}
 			<span class="w-fit rounded bg-(--chat-surface-2) px-1.5 text-[0.6875rem] text-(--chat-fg-muted)">outside worker models</span>
 		{/if}

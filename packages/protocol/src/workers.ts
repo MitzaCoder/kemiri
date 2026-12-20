@@ -95,6 +95,7 @@ export const WorkerSummarySchema = Type.Object({
 		description: "Why the last message failed, when status is failed.",
 	}),
 	modelNote: Type.Optional(Type.String()),
+	coordinatorModel: Type.Optional(ModelRefSchema),
 });
 export type WorkerSummary = Static<typeof WorkerSummarySchema>;
 

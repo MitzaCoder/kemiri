@@ -846,16 +846,15 @@ describe("worker models", () => {
 		} });
 		await test.credentials.modify("opencode-go", async () => ({ type: "api_key", key: "example-key" }));
 		const client = await connect(test.server);
-		await client.request({ type: "hello", protocolVersion: 1, client: { name: "test", version: "0", features: ["worker-model-fallback"] } });
+		await client.request({ type: "hello", protocolVersion: 1, client: { name: "test", version: "0", features: ["worker-model-fallback", "worker-coordinator-model"] } });
 		const projectId = await addProject(client, test.projectDir);
 		const order: WorkerModel[] = providers.map((handle, i) => ({
 			provider: handle.getModel().provider, modelId: handle.getModel().id, thinkingLevel: i === 3 ? "high" : "low",
 		}));
 		// An owner request starts at the second entry, never circling back to the coordinator model.
 		await configure(client, projectId, [{ provider: "faux", modelId: "faux-1" }, ...order]);
-		const quote = "opencode-go-1";
-		const delegate = { text: `Delegate the reading to ${quote}.`, call: {
-			id: "reader", task: BRIEF, model: quote, ownerModelQuote: quote,
+		const delegate = { text: "Delegate the reading to it.", call: {
+			id: "reader", task: BRIEF, model: "opencode-go-1",
 		} };
 		test.faux.setResponses(Array.from({ length: 10 }, () => script({ delegate })));
 		const failure = (errorMessage: string) => fauxAssistantMessage([], { stopReason: "error", errorMessage });
@@ -875,19 +874,18 @@ describe("worker models", () => {
 			return false;
 		});
 		expect(providers.map(p => p.state.callCount)).toEqual([1, 4, 4, 1]);
-		const { runtime } = await test.server.manager.open(projectId);
-		expect((await runtime.workers.state()).workers.reader?.ownerModelRequest).toMatchObject({
-			quote, entryId: expect.any(Number), model: { provider: "opencode-go", modelId: quote },
-		});
 		expect(brief).toContain(BRIEF);
 		const view = new ViewClient(client);
 		await view.start(projectId, { workerId: "reader" });
 		await view.waitForView(value => !!(value.docs["pi.live"] as { providerOutage?: unknown })?.providerOutage);
 		expect(await worker()).toMatchObject({ conversationId: id, status: "running", thinkingLevel: "high", model: { provider: "last" },
+			coordinatorModel: { provider: "opencode-go", modelId: "opencode-go-1" },
 			modelNote: "Moved to last-1: busy-1 was overloaded." });
 		const legacy = await connect(test.server);
 		await greet(legacy);
-		expect((await listWorkers(legacy, projectId)).workers[0]?.modelNote).toBeUndefined();
+		const oldSummary = (await listWorkers(legacy, projectId)).workers[0];
+		expect(oldSummary?.modelNote).toBeUndefined();
+		expect(oldSummary?.coordinatorModel).toBeUndefined();
 	});
 
 	workerTest("a model picked with a message becomes first in the project list", async () => {

@@ -299,6 +299,7 @@ export class ClientConnection {
 	readonly #usagePause: UsagePauseGate | undefined;
 	readonly #isSubscriptionLogin: ClientConnectionOptions["isSubscriptionLogin"];
 	#clientSupportsWorkerFallback = false;
+	#clientSupportsCoordinatorModel = false;
 	#clientSupportsUsagePause = false;
 	#clientSupportsPullRequests = false;
 	#clientSupportsPullDiffs = false;
@@ -2387,6 +2388,7 @@ export class ClientConnection {
 		this.#clientSupportsPullDiffs = this.#features.includes("pull-diffs") && request.client?.features?.includes("pull-diffs") === true;
 		this.#clientSupportsPullReviewNotes = this.#clientSupportsPullDiffs && this.#features.includes("pull-review-notes") && request.client?.features?.includes("pull-review-notes") === true;
 		this.#clientSupportsPullRequests = this.#features.includes("pull-requests") && request.client?.features?.includes("pull-requests") === true;
+		this.#clientSupportsCoordinatorModel = request.client?.features?.includes("worker-coordinator-model") === true;
 		this.#clientSupportsWorkerFallback = this.#features.includes("worker-model-fallback") && request.client?.features?.includes("worker-model-fallback") === true;
 		this.#clientSupportsUsagePause = this.#features.includes("usage-pause") && request.client?.features?.includes("usage-pause") === true;
 		this.#ready = true;
@@ -2949,6 +2951,9 @@ export class ClientConnection {
 		}
 		if (this.#closed) return;
 		try {
+			if (!this.#clientSupportsCoordinatorModel && (message.type === "workers.list" || message.type === "workers.state")) {
+				message = { ...message, workers: message.workers.map(({ coordinatorModel, ...worker }) => worker) };
+			}
 			if (!this.#clientSupportsWorkerFallback && (message.type === "workers.list" || message.type === "workers.state")) {
 				message = { ...message, workers: message.workers.map(({ modelNote, ...worker }) => worker) };
 			}

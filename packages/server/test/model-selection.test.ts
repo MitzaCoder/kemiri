@@ -48,6 +48,7 @@ test("an ambiguous display name never selects by provider order or sign-in statu
 	const selection = await resolveAgentModel(models, "Gemini 4 Neon", "worker");
 	if (selection.ok) throw new Error("An ambiguous name must not resolve");
 	expect(selection.message).toContain("Ambiguous model");
+	expect(selection.message).toContain("ask them with the candidates");
 	expect(selection.message).toContain("antigravity/gemini-4-neon — Gemini 4 Neon");
 	expect(selection.message).toContain("mirror/mirror-neon — Gemini 4 Neon (not signed in)");
 	expect(await resolveAgentModel(models, "antigravity/gemini-4-neon", "worker")).toEqual({ ok: true, model: neon });
@@ -64,7 +65,7 @@ test("a near but unknown name lists real candidates without guessing the edition
 	expect(await resolveAgentModel(models, "Gemini 4.1 Flash", "worker")).toMatchObject({ ok: false });
 });
 
-test("model tools use canonical refs in results, state, and off-list checks", async () => {
+test.each([true, false])("model tools honor canonical choices (second on list: %s)", async listed => {
 	const inference = fauxProvider({ provider: fixture.provider, models: [{ id: fixture.modelId, name: "Sample 4 Neon" }] });
 	inference.setResponses([fauxAssistantMessage("Worker done."), fauxAssistantMessage("Thread done.")]);
 	let signedIn = true;
@@ -78,7 +79,7 @@ test("model tools use canonical refs in results, state, and off-list checks", as
 		if (added.type !== "projects.add") throw new Error(JSON.stringify(added));
 		const projectId = added.project.id;
 		const defaultModel = { provider: "faux", modelId: "faux-1" };
-		await client.request({ type: "projects.configure", projectId, coordinatorModel: defaultModel, workerModels: [defaultModel] });
+		await client.request({ type: "projects.configure", projectId, coordinatorModel: defaultModel, workerModels: listed ? [defaultModel, fixture] : [defaultModel] });
 		const { runtime } = await setup.server.manager.open(projectId);
 		const task = await runtime.harness.commit(async tx => {
 			const board = await openBoard(tx, runtime.conversation.id);
@@ -98,23 +99,14 @@ test("model tools use canonical refs in results, state, and off-list checks", as
 		}));
 		const view = new ViewClient(client);
 		await view.start(projectId);
-		// Resolve loose names before testing membership. None of the three tools can use
-		// an alias or the outside-model exception to pin the second model.
-		await client.request({ type: "projects.configure", projectId, workerModels: [defaultModel, fixture] });
-		let refused = 0;
-		for (const { call } of scenarios.filter(({ call }) => ["worker_spawn", "thread_start", "schedule_save"].includes(call.name))) {
-			await client.request({ type: "conversation.submit", projectId, requestId: `blocked-${call.name}`, content: `Try ${call.name}` });
-			refused++;
-			await view.waitForView(value => value.entries.filter(entry => entry.kind === "pi.tool-result" && entryText(entry).includes("fallbacks in order")).length === refused);
-		}
-		expect(inference.state.callCount).toBe(0);
-		expect(await runtime.schedules.list()).toHaveLength(0);
-		await client.request({ type: "projects.configure", projectId, workerModels: [defaultModel] });
 		for (const { call, result } of scenarios) {
 			await client.request({ type: "conversation.submit", projectId, requestId: call.name, content: `Try ${call.name}` });
 			const text = (await view.waitForView(value => value.entries.some(entry => entry.kind === "pi.tool-result" && entryText(entry).includes(result))))
 				.entries.map(entryText).find(text => text.includes(result));
-			if (call.name === "worker_spawn" || call.name === "thread_start") {
+			if (["worker_spawn", "thread_start", "schedule_save"].includes(call.name)) {
+				expect(text).toContain("The project starts with faux/faux-1.");
+			}
+			if (!listed && (call.name === "worker_spawn" || call.name === "thread_start")) {
 				expect(text).toContain("This model is not one of the project's worker models (faux/faux-1).");
 			}
 		}

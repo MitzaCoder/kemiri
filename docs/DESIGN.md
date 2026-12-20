@@ -3961,20 +3961,19 @@ Status: backend, protocol, client and web UI done (milestone 2).
   Listing rechecks worker and task state
   and can reuse a refusal for the same worker conversation during the three-minute size cache window. Manual cleanup
   and thread archive never use cached refusals or a previous positive proof.
-- **Ordered worker fallback (T730).** `worker_spawn` and `thread_start` resolve names before comparing with
-  `workerModels`. An agent naming a later entry gets a refusal identifying the first usable model. The same check
-  applies when an agent pins a model with `schedule_save`. Already saved schedule models stay pinned. Unpinned
+- **Ordered worker fallback (T730).** When `model` is omitted, workers and jobs use project order. Unpinned
   schedules resolve the list at run time. A composer pick changes the first entry. There are no built-in defaults.
   The resolver skips missing catalog entries and, for jobs, worker-only models. It consults live subscription limit
   pauses and provider transport or model availability failures until their next probe. Owner and drain-monitor
   pauses are not evidence of provider failure. Off-list requests keep the outside-model rules below.
-- **Owner-named start (T737).** For `worker_spawn` and `thread_start`, the coordinator can attest that the
-  owner requested this model for this task with `ownerModelQuote` alongside `model`. The quoted model name
-  must resolve to that model and appear verbatim in an owner message in this turn. Intent is the coordinator’s
-  judgment, not inferred from a mention. The run stores `ownerModelRequest` (quote, source entry ID and
-  canonical starting model) separately from the changing model and fallback note. A listed pick starts there
-  and keeps only eligible successors, without reordering settings. It is still on-list, so no outside-model
-  slot or approval is needed. A quote never exempts an off-list model from the usual approval check.
+- **Coordinator model choice (T774).** Passing `model` to `worker_spawn`, `thread_start` or `schedule_save`
+  means the owner named it for this work, even in an earlier message, task or answer. The coordinator asks
+  when unsure. Unknown or ambiguous names suggest candidates rather than guessing. Any ready model for the
+  role can start. A listed pick keeps only eligible successors without changing settings. Schedule pins stay
+  pinned. Off-list approvals and usage drain are unchanged. Tools advise when a pick differs from the first
+  project model. Worker summaries carry the original `coordinatorModel` to clients advertising
+  `worker-coordinator-model`. Web and Android show the choice on worker call cards and identify a different
+  project default, even if the current model has since changed.
 - The worker or job record holds the unused tail of the order at launch, including each thinking level. No tail
   means pinned (including records created before this change). A thread with only one eligible model has no
   tail and reports failed turns to its parent. An empty tail after skips or moves means wait on exhaustion. For an
@@ -4004,8 +4003,7 @@ Status: backend, protocol, client and web UI done (milestone 2).
   settings, including memory jobs, and stored model refs still use exact IDs. Leaving the tool's model unset leaves
   the existing project defaults and off-list rules in charge.
 - Thinking level: the named level wins, else the level stored for that model in `workerModels`; a null or absent
-  level uses the model's default. The coordinator prompts say to plan with the model the owner named and build with
-  the project's worker models in order. The `worker_spawn` and `thread_start` tool schemas say to leave model and thinking
+  level uses the model's default. The `worker_spawn` and `thread_start` tool schemas say to leave model and thinking
   level out unless the owner asked for them on this task, and not to carry that request forward.
 - An explicit model outside `workerModels` earns a notice from both tools. It lists the project models and counts
   running agent-named overrides across the project's workers and jobs, including record-only jobs. The count matches

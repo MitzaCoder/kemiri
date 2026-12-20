@@ -67,9 +67,9 @@ describe("resolveWorkerModel", () => {
 		});
 	});
 
-	it("refuses an agent's later pick but honors a saved schedule", () => {
+	it("starts at the requested model but keeps a saved schedule pinned", () => {
 		const projectModels = [FAUX, OTHER];
-		expect(resolve({ projectModels, explicit: OTHER })).toMatchObject({ ok: false, message: expect.stringContaining("fallbacks in order") });
+		expect(resolve({ projectModels, explicit: OTHER })).toMatchObject({ ok: true, value: { model: OTHER }, route: { fallbacks: [] } });
 		expect(resolveWorkerModel({ models, projectModels, explicit: OTHER, pinned: true })).toEqual({ ok: true, value: { model: OTHER, thinkingLevel: null } });
 	});
 

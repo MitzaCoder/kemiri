@@ -1,10 +1,9 @@
-import { firstUsable, modelMove, type ModelHealth, type ModelRoute, type OwnerModelRequest } from "./worker-fallback.ts";
+import { firstUsable, modelMove, type ModelHealth, type ModelRoute } from "./worker-fallback.ts";
 import { agentCodeLinkSource } from "./agent-code-links.ts";
 import { recordOverviewLegacyWorker } from "./overview-records.ts";
 import { PROVIDER_UNREACHABLE } from "./provider-outage.ts";
 import type { AgentApps } from "./agent-apps.ts";
 import type { ActiveApps } from "./app-tools.ts";
-import { ownerQuestion } from "./answers.ts";
 import { browserNoticeEntry, harnessEntry, OWNER_CHAT_ENTRY } from "./wire.ts";
 import type { ChatFileStore } from "./chat-files.ts";
 import { isInlineImageBlock, isTranscriptImageRef } from "./transcript-images.ts";
@@ -149,6 +148,8 @@ export type WorkerRecord = ModelRoute & {
 	status: WorkerStatus;
 	/** Missing on older records and on starts without an explicit agent choice. */
 	modelNamedByAgent?: true;
+	/** Original pick, even after fallback. */
+	coordinatorModel?: ModelRef;
 	/** The schedule that started this worker, when the harness started it rather than the coordinator. */
 	scheduleId?: string | null;
 	/** The board task the worker runs, when the coordinator named one; absent on workers started before the board. */
@@ -304,6 +305,7 @@ export function workerSummary(record: WorkerRecord, threadId?: string): WorkerSu
 		title: record.title,
 		status: record.status,
 		model: record.model,
+		...(record.coordinatorModel ? { coordinatorModel: record.coordinatorModel } : {}),
 		...(record.modelNote ? { modelNote: record.modelNote } : {}),
 		thinkingLevel: record.thinkingLevel,
 		isolation: record.isolation,
@@ -726,18 +728,21 @@ export async function countRunningModelOverrides(
 	return count;
 }
 
-export const DELEGATED_MODEL_OVERRIDE_DESCRIPTION = "Project models are fallbacks in order, not choices. Leave model out. Only name a model requested by the owner for this task. To start out of order, also pass ownerModelQuote.";
-export const ownerModelQuoteSchema = Type.Optional(Type.String({ minLength: 1, maxLength: 200,
-	description: "Only when the owner explicitly requested this model for this task: copy just the model name verbatim from this turn’s owner message. Set model too.",
-}));
+export const DELEGATED_MODEL_OVERRIDE_DESCRIPTION = "Leave model unset for ordered fallback. Pass it only when the owner named a model for this work. Ask the owner if unsure which model they meant.";
+
+export function modelChoiceAdvice(model: ModelRef, order: readonly WorkerModel[]): string {
+	const first = order[0];
+	if (!first || projectWorkerModel([first], model)) return "";
+	return `\nThe project starts with ${modelRefText(first)}. Keep this choice if the owner named it. Otherwise start again with model unset.`;
+}
+
 export const DELEGATED_THINKING_DESCRIPTION = "Leave out to use the chosen worker model's configured thinking level or its own default. Set a level only if the owner asked for it for this task; that request does not carry to the next task.";
 
-/** Saved schedule refs and off-list requests are pinned. Listed agent requests must match the first usable entry. */
+/** Explicit starts keep only later fallbacks. Saved schedules and unlisted models stay pinned. */
 export function resolveWorkerModel(options: {
 	forThread?: boolean;
 	explicit?: ModelRef | undefined;
 	pinned?: boolean;
-	ownerModelRequest?: OwnerModelRequest | undefined;
 	health?: ModelHealth;
 	explicitThinkingLevel?: ThinkingLevel | undefined;
 	legacyDefaults?: WorkerDefaults | undefined;
@@ -758,30 +763,24 @@ export function resolveWorkerModel(options: {
 		};
 	};
 
-	const named = options.explicit && splitModelThinking(options.explicit).model;
-	const listed = named && projectWorkerModel(options.projectModels, named);
 	if (options.explicit !== undefined) {
 		if (!available(options.explicit)) return { ok: false, message: `Unknown model ${modelRefText(options.explicit)}.` };
-		if (options.ownerModelRequest) {
-			// Start exactly here, but retain later eligible entries for provider failures.
-			const candidates = options.projectModels.filter(available);
-			return { ok: true, value: resolve(options.explicit), route: {
-				ownerModelRequest: options.ownerModelRequest,
-				...(listed && !(options.forThread && candidates.length === 1)
-					? { fallbacks: candidates.slice(candidates.indexOf(listed) + 1) } : {}),
-			} };
-		}
-		if (options.pinned || !listed) return { ok: true, value: resolve(options.explicit) };
+		const value = resolve(options.explicit);
+		const listed = projectWorkerModel(options.projectModels, value.model);
+		if (options.pinned || !listed) return { ok: true, value };
+		const candidates = options.projectModels.filter(available);
+		if (options.forThread && candidates.length === 1) return { ok: true, value };
+		return { ok: true, value, route: { fallbacks: candidates.slice(candidates.indexOf(listed) + 1) } };
 	}
 
-	const fromThread = listed ? undefined : options.threadWorkerModel;
+	const fromThread = options.threadWorkerModel;
 	if (fromThread !== undefined && !projectWorkerModel(options.projectModels, fromThread)) {
 		if (!available(fromThread)) return { ok: false, message: `Worker model no longer available: ${fromThread.provider}/${fromThread.modelId}. Choose another model.` };
 		const { model, thinkingLevel } = splitModelThinking(fromThread);
 		return { ok: true, value: { model, thinkingLevel: options.explicitThinkingLevel ?? thinkingLevel ?? fromThread.thinkingLevel ?? null } };
 	}
 
-	const fromUser = listed ? undefined : options.legacyDefaults?.model;
+	const fromUser = options.legacyDefaults?.model;
 	if (fromUser != null && !projectWorkerModel(options.projectModels, fromUser)) {
 		if (!available(fromUser)) return { ok: false, message: `Worker model no longer available: ${fromUser.provider}/${fromUser.modelId}. Choose another model.` };
 		return { ok: true, value: resolve(fromUser) };
@@ -792,11 +791,10 @@ export function resolveWorkerModel(options: {
 	// With every login blocked, start on the first and let request admission wait.
 	const first = chosen?.model ?? candidates[0];
 	if (first) {
-		if (listed && first !== listed) return { ok: false, message: `Worker models are fallbacks in order. Leave model out to start on ${modelRefText(first)} instead of ${modelRefText(listed)}.` };
 		// A thread with no alternative must report a failed turn to its parent.
-		if (options.forThread && candidates.length === 1) return { ok: true, value: resolve(options.explicit ?? first) };
+		if (options.forThread && candidates.length === 1) return { ok: true, value: resolve(first) };
 		const skipped = chosen?.skipped ?? [];
-		return { ok: true, value: resolve(options.explicit ?? first), route: {
+		return { ok: true, value: resolve(first), route: {
 			fallbacks: chosen?.fallbacks ?? candidates.slice(1),
 			...(skipped.length ? { modelNote: `Started on ${first.modelId}: ${skipped.join(", ")}.` } : {}),
 		} };
@@ -868,7 +866,7 @@ function checkInsParagraph(project: Project): string {
 }
 
 /** Shared by main and background coordinators. */
-const DELEGATED_MODEL_RULE = "Plan with the model the owner named, and build in project worker model order. Leave model unset: Kemiri moves to the next model only on a usage limit, outage or overload. Only name a model when the owner requests it for this task. For worker_spawn or thread_start out of order, pass model and ownerModelQuote (the exact model name from this turn’s owner message). Never carry a request to another task.";
+const DELEGATED_MODEL_RULE = "Leave model unset: work starts on the project's first worker model and Kemiri moves down the list only on a usage limit, outage or overload. When the owner names a model for work in chat, on the task or in an answer, pass it as model for that work. If unsure which model they meant or whether it still applies, ask the owner. Do not choose a model yourself.";
 
 const WORKER_MESSAGE_RULES = "To add to a running worker's current task, use worker_send with interrupt: true so it lands in the same run and report. Queue only a separate next task. To link or move a running worker now, send id and taskId alone. For a different job, wait for its report and send taskId, title and message.";
 
@@ -1547,30 +1545,11 @@ export class WorkerService {
 
 	async modelOverrideNotice(model: ModelRef, context: Context): Promise<string> {
 		const projectModels = this.project.workerModels;
-		if (projectWorkerModel(projectModels, model)) return "";
+		const advice = modelChoiceAdvice(model, projectModels);
+		if (projectWorkerModel(projectModels, model)) return advice;
 		const count = await countRunningModelOverrides(this, projectModels, context);
 		const list = projectModels.map(({ provider, modelId }) => `${provider}/${modelId}`).join(", ") || "none set";
-		return ` This model is not one of the project's worker models (${list}). ${count} ${count === 1 ? "run started by an agent on a model outside that list is" : "runs started by agents on models outside that list are"} live in this project.`;
-	}
-
-	/** Check the quote before an approval can defer the start beyond this turn. */
-	async verifyOwnerModelRequest(conversationId: ConversationId, quote: string, model: ModelRef | undefined, context: Context): Promise<OwnerModelRequest | string> {
-		if (!model || !quote.trim()) return "ownerModelQuote requires a model and its exact name from the owner’s message.";
-		const named = await resolveAgentModel(this.#options.models, { provider: model.provider, modelId: quote }, "worker");
-		if (!named.ok || modelRefText(named.model) !== modelRefText(model)) return "ownerModelQuote must name the requested model.";
-		const first = (await this.harness.snapshot(LiveDoc, conversationId, context))?.run?.first;
-		const conversation = await this.harness.conversation(conversationId, context);
-		if (conversation && first !== undefined) {
-			let cursor: Parameters<Conversation["entries"]>[2];
-			do {
-				const page = await conversation.entries({ minEntryId: first }, 100, cursor, context);
-				for (const entry of page.items) {
-					if (ownerQuestion(entry)?.question.includes(quote)) return { quote, entryId: entry.id, model };
-				}
-				cursor = page.next;
-			} while (cursor !== undefined);
-		}
-		return "ownerModelQuote must come from this turn’s owner message. Otherwise leave model unset.";
+		return ` This model is not one of the project's worker models (${list}). ${count} ${count === 1 ? "run started by an agent on a model outside that list is" : "runs started by agents on models outside that list are"} live in this project.${advice}`;
 	}
 
 	outsideModelApprovals?: OutsideModelApprovals;
@@ -1691,7 +1670,6 @@ export class WorkerService {
   }
   const resolved = resolveWorkerModel({
 			explicit: args.model,
-			ownerModelRequest: args.ownerModelRequest,
 			health: this.modelHealth,
 			explicitThinkingLevel: args.thinkingLevel,
 			legacyDefaults,
@@ -2448,7 +2426,6 @@ export class WorkerService {
 			isolation: input.isolation,
 			workspacePath: input.workspace,
 			model: input.model,
-			...(input.ownerModelRequest ? { ownerModelRequest: input.ownerModelRequest } : {}),
 			...(input.fallbacks ? { fallbacks: input.fallbacks } : {}),
 			...(input.modelNote ? { modelNote: input.modelNote } : {}),
 			thinkingLevel: input.thinkingLevel,
@@ -2456,7 +2433,7 @@ export class WorkerService {
 			scheduleId: input.scheduleId,
 			taskId: input.taskId,
 			spawnedByCallId: input.spawnedByCallId,
-			...(input.modelNamedByAgent === true ? { modelNamedByAgent: true } : {}),
+			...(input.modelNamedByAgent === true ? { modelNamedByAgent: true, coordinatorModel: input.model } : {}),
    activityRunId: input.callId,
 			createdAt: now,
 			updatedAt: now,
@@ -2785,7 +2762,7 @@ function scheduledWorkerId(scheduleId: string, at: number, timezone: string): st
 
 const WORKER_ID_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]*$";
 
-const workerModelNameSchema = { ...agentModelNameSchema, description: `${MODEL_NAME_DESCRIPTION} Leave out to use the default worker model. ${DELEGATED_MODEL_OVERRIDE_DESCRIPTION}` };
+const workerModelNameSchema = { ...agentModelNameSchema, description: `${MODEL_NAME_DESCRIPTION} ${DELEGATED_MODEL_OVERRIDE_DESCRIPTION}` };
 
 const thinkingLevelSchema = Type.Union(THINKING_LEVELS.map((level) => Type.Literal(level)), { description: DELEGATED_THINKING_DESCRIPTION });
 
@@ -2823,7 +2800,6 @@ const workerSpawnParameters = Type.Object({
 		}),
 	),
 	model: Type.Optional(workerModelNameSchema),
-	ownerModelQuote: ownerModelQuoteSchema,
 	thinkingLevel: Type.Optional(thinkingLevelSchema),
 	includeImages: Type.Optional(Type.Boolean({ description: "Forward pasted images from the latest owner message in this turn only when the owner wants them included in the worker brief." })),
 	taskId: Type.Optional(
@@ -2832,8 +2808,7 @@ const workerSpawnParameters = Type.Object({
 		}),
 	),
 }, { additionalProperties: false });
-export type WorkerSpawnArgs = Omit<Static<typeof workerSpawnParameters>, "model" | "thinkingLevel" | "ownerModelQuote"> & {
-	ownerModelRequest?: OwnerModelRequest;
+export type WorkerSpawnArgs = Omit<Static<typeof workerSpawnParameters>, "model" | "thinkingLevel"> & {
 	model?: ModelRef;
 	thinkingLevel?: ThinkingLevel | undefined;
 	imageEntryId?: number;
@@ -2846,22 +2821,20 @@ function createWorkerExtension(service: WorkerService, models: Models): Extensio
 		callers: ["model"],
 		description:
 			"Start a background worker on a self-contained task and get its report back as a message when it answers. " +
-			"Leave model unset for ordered fallback. Only an explicit owner request with ownerModelQuote can start out of order. " +
+			`${DELEGATED_MODEL_OVERRIDE_DESCRIPTION} ` +
 			"The worker keeps its own conversation, remembers the messages you send it, and survives restarts. Only its " +
 			"final report enters your context. Pick `isolation: \"workspace\"` when its edits must stay out of the project " +
 			"checkout until you merge them (needs a jj repository); `shared` runs in the project directory.",
 		parameters: workerSpawnParameters,
 		// Spawning creates workspaces, browser dirs, board updates and a worker conversation; never auto-replay after a kill.
 		replay: "unsafe",
-		execute: async ({ model, thinkingLevel, ownerModelQuote, ...args }, api, context) => {
+		execute: async ({ model, thinkingLevel, ...args }, api, context) => {
 			const start = async () => {
 				const selection = model === undefined ? undefined : await resolveAgentModel(models, model, "worker");
 				if (selection?.ok === false) return toolText(selection.message, { isError: true });
-				const ownerModelRequest = ownerModelQuote === undefined ? undefined : await service.verifyOwnerModelRequest(api.conversationId, ownerModelQuote, selection?.model, context);
-				if (typeof ownerModelRequest === "string") return toolText(ownerModelRequest, { isError: true });
 				const selectedThinking = thinkingLevel ?? selection?.thinkingLevel;
 				return service.spawnAgentWorker({
-					...args, ...(ownerModelRequest ? { ownerModelRequest } : {}), ...(selection ? { model: selection.model } : {}),
+					...args, ...(selection ? { model: selection.model } : {}),
 					...(selectedThinking === undefined ? {} : { thinkingLevel: selectedThinking }),
 				}, {
 					conversationId: api.conversationId, callId: api.callId, commit: change => api.commit(change, context),

@@ -72,8 +72,7 @@ import {
 } from "./schedule-events.ts";
 import type { BoardService } from "./board.ts";
 import type { ThreadService } from "./threads.ts";
-import { isWorkerOnlyModel } from "./official-agents/provider.ts";
-import { resolveWorkerModel, type WorkerService } from "./workers.ts";
+import { modelChoiceAdvice, type WorkerService } from "./workers.ts";
 
 /** The file, next to `project.json`, holding one project's schedules. */
 export const SCHEDULES_FILE = "schedules.json";
@@ -909,7 +908,7 @@ export class SchedulesService {
 
 	/** The extension the coordinator selects and workers remove: the `schedule_*` tools. */
 	get extension(): Extension {
-		this.#extension ??= createScheduleExtension(this, this.#options.models);
+		this.#extension ??= createScheduleExtension(this, this.#options.models, this.#options.workers);
 		return this.#extension;
 	}
 
@@ -922,13 +921,6 @@ export class SchedulesService {
 		input: ScheduleInput,
 		options: { createdBy: "user" | "coordinator"; scheduleId?: string; actorThreadId?: string; validateOwner?: (id: string) => Promise<void> },
 	): Promise<Schedule> {
-		if (options.createdBy === "coordinator" && input.model) {
-			const workers = this.#options.workers;
-			const models = this.#options.models;
-			const order = workers.project.workerModels.filter(ref => input.kind !== "thread" || !isWorkerOnlyModel(models, ref));
-			const checked = resolveWorkerModel({ explicit: input.model, projectModels: order, models, health: workers.modelHealth });
-			if (!checked.ok) throw new ServerError("bad_request", checked.message);
-		}
 		return this.#options.store.save(this.#options.project().id, input, { ...options, validateOwner: async id => {
 			if (id === MAIN_THREAD_ID) return;
 			const owner = await this.#options.threads?.record(id);
@@ -1292,7 +1284,7 @@ const scheduleInputSchema = Type.Object({
 	spec: ScheduleSpecSchema,
 	model: Type.Optional(
 		Type.Union([agentModelNameSchema, Type.Null()], {
-			description: "Omit or pass null to follow project worker model order. Only pin a model when the owner requests one.",
+			description: "Omit or pass null to follow project worker model order. Only pin a model the owner named for this schedule. Ask the owner if unsure which model they meant.",
 		}),
 	),
 	thinkingLevel: Type.Optional(Type.Union([ThinkingLevelSchema, Type.Null()])),
@@ -1379,7 +1371,7 @@ function describeRun(run: ScheduleRun, timezone: string): string {
 	}
 }
 
-function createScheduleExtension(service: SchedulesService, models: Models): Extension {
+function createScheduleExtension(service: SchedulesService, models: Models, workers: WorkerService): Extension {
 	const listTool = defineTool({
 		name: "schedule_list",
 		description:
@@ -1443,7 +1435,7 @@ function createScheduleExtension(service: SchedulesService, models: Models): Ext
 					...(args.id === undefined ? {} : { scheduleId: args.id }),
 				});
 				return toolText(
-					`Saved the schedule.\n\n${describeSchedule(schedule, service.timezone)}`,
+					`Saved the schedule.${selection ? modelChoiceAdvice(selection.model, workers.project.workerModels) : ""}\n\n${describeSchedule(schedule, service.timezone)}`,
 					{ details: { scheduleId: schedule.id } },
 				);
 			} catch (error) {

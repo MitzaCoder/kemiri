@@ -99,6 +99,12 @@ internal fun countWorkersOutsideModels(workers: List<WorkerSummary>, projectMode
             sent?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted) }
             Text(listOfNotNull(if (sent == null) workerToolAction(part.name) else null, workerPlace(worker), worker.model.modelId).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            worker.coordinatorModel?.let { choice ->
+                val first = projectWorkerModels?.firstOrNull()
+                val advice = if (first != null && (choice.provider != first.provider || choice.modelId != first.modelId))
+                    " · Project starts with ${first.modelId}" else ""
+                Text("Coordinator chose ${choice.modelId}$advice", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
+            }
             if (isOutsideWorkerModels(worker.model, projectWorkerModels)) {
                 Text("outside worker models", Modifier.clip(MaterialTheme.shapes.extraSmall).background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(horizontal = 5.dp, vertical = 1.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

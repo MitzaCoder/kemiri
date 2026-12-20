@@ -2002,7 +2002,8 @@ data class WorkerSummary(
     val `updatedAt`: String,
     val `lastReport`: String?,
     val `failure`: String?,
-    val `modelNote`: String? = null
+    val `modelNote`: String? = null,
+    val `coordinatorModel`: ModelRef? = null
 )
 
 @Serializable

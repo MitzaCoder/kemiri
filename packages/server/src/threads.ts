@@ -1,4 +1,4 @@
-import { modelMove, type ModelRoute, type OwnerModelRequest } from "./worker-fallback.ts";
+import { modelMove, type ModelRoute } from "./worker-fallback.ts";
 import { laterUntilText, questionLater } from "./attention-later.ts";
 import { LANDING_TURN_GRANT_ENTRY, LANDING_TURN_NUDGE_KEY, LANDING_TURN_NUDGE_MS, LandingTurnDoc, type LandingTurnRequest } from "./landing-turn.ts";
 import { THREAD_MESSAGE_ENTRY, THREAD_MESSAGE_LIMIT, ThreadMessagesDoc } from "./thread-messages.ts";
@@ -106,7 +106,6 @@ import { formatRunStamp } from "./schedules.ts";
 import { browserNoticeEntry, harnessEntry, OWNER_CHAT_ENTRY, OWNER_RESEND_ENTRY } from "./wire.ts";
 import {
 	DELEGATED_MODEL_OVERRIDE_DESCRIPTION,
-	ownerModelQuoteSchema,
 	DELEGATED_THINKING_DESCRIPTION,
 	type WorkerService,
 	WorkersDoc,
@@ -444,7 +443,6 @@ export type ThreadServiceOptions = {
 type CoordinatorCreate = Pick<ThreadsCreateRequest, "title" | "area" | "paths" | "color" | "model" | "thinkingLevel" | "taskIds">;
 
 export type ThreadStartInput = {
-	ownerModelRequest?: OwnerModelRequest;
 	coordinator?: CoordinatorCreate;
 	parentThreadId?: string;
 	title: string;
@@ -601,7 +599,7 @@ export class ThreadService {
 
 	/** Coordinator job tools and their durable start tasks; jobs remove this extension. */
 	get startExtension(): Extension {
-		this.#startExtension ??= createThreadStartExtension(this, this.#options.models, this.#options.workers);
+		this.#startExtension ??= createThreadStartExtension(this, this.#options.models);
 		return this.#startExtension;
 	}
 
@@ -1331,7 +1329,6 @@ export class ThreadService {
 			}
 			const resolved = resolveWorkerModel({
 				forThread: true,
-				ownerModelRequest: input.ownerModelRequest,
 				explicit: input.model ?? undefined,
 				health: this.#options.workers.modelHealth,
 				explicitThinkingLevel: input.thinkingLevel ?? undefined,
@@ -2270,7 +2267,7 @@ function describeRecordLine(summary: ThreadSummary): string {
 	return parts.join("\n");
 }
 
-function createThreadStartExtension(service: ThreadService, models: Models, workers: WorkerService): Extension {
+function createThreadStartExtension(service: ThreadService, models: Models): Extension {
 	const onlyMain = (tool: string): string =>
 		`${tool} is main's: only the thread the user talks to starts, stops and archives background threads. A background thread cannot start threads (one level only); use workers, or ask main with thread_send.`;
 
@@ -2295,7 +2292,7 @@ function createThreadStartExtension(service: ThreadService, models: Models, work
 		callers: ["model"],
 		description:
 			"Start a background thread: a full coordinator (its own workers, the shared board, memory) for big, long work, " +
-			"working in its own workspace, never in your checkout. Leave model unset for ordered fallback. Only an explicit owner request with ownerModelQuote can start out of order. It gets the brief as its first message and works on its " +
+			"working in its own workspace, never in your checkout. " + DELEGATED_MODEL_OVERRIDE_DESCRIPTION + " It gets the brief as its first message and works on its " +
 			'own; its summary arrives as a message starting with "[thread <id> finished]". Use a worker for one self-contained task.',
 		parameters: Type.Object({
 			title: Type.String({ minLength: 1, maxLength: 120, description: "One line naming the work; the thread's ID is made from it." }),
@@ -2305,9 +2302,8 @@ function createThreadStartExtension(service: ThreadService, models: Models, work
 			}),
 			model: Type.Optional({
 				...agentModelNameSchema,
-				description: `${MODEL_NAME_DESCRIPTION} Leave out to use the project's first available worker model for threads. ${DELEGATED_MODEL_OVERRIDE_DESCRIPTION}`,
+				description: `${MODEL_NAME_DESCRIPTION} ${DELEGATED_MODEL_OVERRIDE_DESCRIPTION}`,
 			}),
-			ownerModelQuote: ownerModelQuoteSchema,
 			thinkingLevel: Type.Optional({ ...thinkingLevelSchema, description: DELEGATED_THINKING_DESCRIPTION }),
 			onFinish: Type.Optional(
 				Type.Union([Type.Literal("review"), Type.Literal("record")], {
@@ -2326,11 +2322,8 @@ function createThreadStartExtension(service: ThreadService, models: Models, work
 			if (parent?.kind !== "coordinator") return toolText("Only coordinators can start background jobs; jobs cannot start jobs.", { isError: true });
 			const selection = args.model === undefined ? undefined : await resolveAgentModel(models, args.model, "thread");
 			if (selection?.ok === false) return toolText(selection.message, { isError: true });
-			const ownerModelRequest = args.ownerModelQuote === undefined ? undefined : await workers.verifyOwnerModelRequest(api.conversationId, args.ownerModelQuote, selection?.model, context);
-			if (typeof ownerModelRequest === "string") return toolText(ownerModelRequest, { isError: true });
 			const started = await service.serializeAgentStart(() => service.start(
 				{
-					...(ownerModelRequest ? { ownerModelRequest } : {}),
 					title: args.title,
 					brief: args.brief,
 					model: selection?.model ?? null,
