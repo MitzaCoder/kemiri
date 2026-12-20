@@ -22,6 +22,16 @@ class CoordinatorPresentationTest {
         finishedAt = null, archived = false,
     )
 
+    @Test fun countdownUsesTheBackendDeadlineAndOnlyPendingOperationsOfferUndo() {
+        val event = ThreadsDeletionEvent(projectId = "p", threadId = "shop", operationId = "a", keepOpenTasks = false,
+            deadline = "1970-01-01T00:00:10Z", status = "pending", threadIds = listOf("shop"), conversationIds = listOf(1L))
+        assertEquals(10L, deletionSeconds(event, 0))
+        assertEquals(4L, deletionSeconds(event, 6_008))
+        assertEquals(1L, deletionSeconds(event, 9_999))
+        assertEquals(0L, deletionSeconds(event, 10_000))
+        assertEquals(0L, deletionSeconds(event.copy(status = "deleting"), 5_000))
+    }
+
     @Test fun rosterOrderIgnoresAttentionAndOmitsJobsAndArchivedCoordinators() {
         val rows = listOf(thread("shop", order = 2), thread("old").copy(archived = true), thread("job", "job"), thread("main", order = 7),
             thread("kitchen", order = 1).copy(runningWorkers = 3), thread("delivery", order = 1))

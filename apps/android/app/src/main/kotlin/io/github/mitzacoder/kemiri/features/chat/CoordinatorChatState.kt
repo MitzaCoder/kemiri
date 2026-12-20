@@ -62,7 +62,9 @@ internal fun rememberCoordinatorChat(
     var recents by remember(client, context.route.projectId) { mutableStateOf(emptyList<ConversationTarget>()) }
     val admission = LocalChatAdmissions.current ?: rememberChatAdmissions()
     val target = context.target
-    val visited = if (retain) visitCoordinator(recents, target, 4) else recents
+    val deletions by context.backend.deletions.collectAsStateWithLifecycle()
+    val remaining = recents.filterNot { it.threadId in deletions.removed[it.projectId].orEmpty() }
+    val visited = if (retain) visitCoordinator(remaining, target, 4) else remaining
     SideEffect { recents = visited }
     var selected: Pair<CoordinatorChatState, List<ChatRow>>? = null
     for (retained in (visited + target).distinct()) key(client, retained) {

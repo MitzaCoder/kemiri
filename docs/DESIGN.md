@@ -4620,6 +4620,17 @@ Coordinator push titles come from the backend; Android groups by backend and pro
 and opens the coordinator chat at the reply entry when supplied. These surfaces are
 feature-gated and require no server document version changes.
 
+**Deleting a coordinator on Android.** Manage coordinators offers Delete beside Archive
+and Restore, never on General. The sheet reads the inventory before confirmation and
+starts both choices off. Running work changes Delete forever to Stop and delete.
+Each backend session tracks deletion events even off the project screen. Undo uses
+the operation ID and deadline from the event, including after hello replay. A completed
+deletion closes retained chats, refreshes archived rows and replaces an open chat with
+Go to General. Only then does Android forget the visit, reply marks, task scope, code
+resume state, composer drafts and attachments not shared with another draft. It clears
+matching banners, notification cards, pending notification actions and the conversation
+shortcut. The removed IDs live only in the session, not a local deletion history.
+
 **Switching between coordinators (T403).** The project layout on web owns the chat
 surface across the General and thread URLs. The title menu, sidebar and
 Back/Forward still use those URLs. The four most recent coordinators keep

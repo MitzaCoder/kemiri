@@ -77,6 +77,17 @@ internal class PendingPushActions(private val app: HarnessApplication) {
 
     fun startRecovery() { initialized.start() }
 
+    suspend fun forgetMatching(matches: (NotificationPayload) -> Boolean) {
+        initialized.await()
+        lock.withLock {
+            for (action in store.all()) if (matches(action.payload)) {
+                store.remove(action.id)
+                jobs?.cancel(action.jobId)
+                notifications?.cancel(action.statusTag, 0)
+            }
+        }
+    }
+
     suspend fun refreshStatusPrivacy() {
         initialized.await()
         lock.withLock { store.all().forEach { postPushActionStatus(app, it, it.failure, retry = it.failure != null) } }
@@ -209,6 +220,8 @@ internal class PendingPushActions(private val app: HarnessApplication) {
     }
 
     private suspend fun finish(action: PendingPushAction, result: PushActionResult) {
+        // A coordinator deletion may have retired this action while delivery was in flight.
+        if (store.get(action.id) == null) return
         val retry = when (result) {
             PushActionResult.Offline -> action.binding != null || action.kind == PushActionKind.MarkRead && action.payload.answerId == null
             // A reply ID and the answer revision survive retries. Never automatically retry a possibly committed action.

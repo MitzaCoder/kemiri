@@ -50,6 +50,14 @@ internal class DraftCacheState(initial: Map<String, StoredDraft> = emptyMap()) {
         return StoredDraft(mine ?: DraftContent(text = "", quotes = emptyList()), now, synced.revision, base).also { entries[key] = it }
     }
 
+    /** Attachment IDs are content hashes and can be shared across projects and backends. */
+    fun forget(key: String): Set<String> {
+        fun StoredDraft.images() = (draft.attachments.orEmpty() + base?.attachments.orEmpty()).map { it.id }
+        val unused = entries.remove(key)?.images()?.toMutableSet() ?: return emptySet()
+        for (other in entries.values) unused.removeAll(other.images().toSet())
+        return unused
+    }
+
     /** Puts a stored entry back (at start-up) unless this process already changed that chat. */
     fun restore(key: String, stored: StoredDraft) { if (key !in entries) entries[key] = stored }
 }
@@ -97,8 +105,24 @@ class DraftCache private constructor(private val appContext: Context) {
 
     fun load(key: String, now: Long = System.currentTimeMillis()): CachedDraft = synchronized(lock) { state.load(key, now) }
 
+    // A closing editor or an in-flight sync must not write a deleted draft back.
+    private val forgotten = mutableSetOf<String>()
+    fun forget(key: String) {
+        io.launch {
+            awaitLoaded()
+            val unused = synchronized(lock) {
+                forgotten.add(key)
+                state.forget(key).also { persist(key, null) }
+            }
+            for (id in unused) if (id.matches(Regex("[0-9a-f]{64}"))) File(images(), id).delete()
+        }
+    }
+
     fun save(key: String, draft: DraftContent?, synced: SyncedDraft, now: Long = System.currentTimeMillis()) {
-        val stored = synchronized(lock) { state.save(key, draft, synced, now) }
+        synchronized(lock) { if (key !in forgotten) persist(key, state.save(key, draft, synced, now)) }
+    }
+
+    private fun persist(key: String, stored: StoredDraft?) {
         // Only the newest change of a chat is written; an older one still waiting is replaced.
         pending.put(key, io.launch {
             try {

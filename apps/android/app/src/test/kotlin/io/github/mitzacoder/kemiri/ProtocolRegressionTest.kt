@@ -17,6 +17,39 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProtocolRegressionTest {
+    @Test fun deletionPushesReachOtherScreensAndOnlyCompletionClearsTheDevice() = runBlocking {
+        val event = ThreadsDeletionEvent(projectId = "p", threadId = "shop", operationId = "remote", keepOpenTasks = false,
+            deadline = "2026-01-01T00:00:10Z", status = "pending", threadIds = listOf("shop", "audit"), conversationIds = listOf(2L, 3L))
+        val cleared = CompletableDeferred<Pair<String, ThreadsDeletionEvent>>()
+        Stub(timeoutMs = 5_000, onRequest = { _, socket, request ->
+            when (request.type) {
+                "projects.list" -> reply(socket, request, """{"projects":[]}""")
+                "threads.undoDelete" -> {
+                    val cancelled = wireJson.encodeToString(ThreadsDeletionEvent.serializer(), event.copy(status = "cancelled"))
+                    reply(socket, request, cancelled)
+                    socket.send(cancelled)
+                }
+            }
+        }).use { stub ->
+            BackendSession(stub.client.backend, stub.client) { backend, deleted -> cleared.complete(backend to deleted) }.use { session ->
+                withTimeout(3_000) { session.projectsLoaded.first { it } }
+                val socket = stub.sockets.single()
+                socket.send(wireJson.encodeToString(ThreadsDeletionEvent.serializer(), event))
+                withTimeout(3_000) { session.deletions.first { it.active["p"] == event } }
+                session.undoDeletion(event)
+                val request = stub.awaitRequest("threads.undoDelete")
+                assertEquals(JsonPrimitive(event.operationId), request["operationId"])
+                withTimeout(3_000) { session.deletions.first { it.active.isEmpty() } }
+                assertFalse(cleared.isCompleted)
+                assertTrue(session.deletions.value.removed.isEmpty())
+                val deleted = event.copy(operationId = "second", status = "deleted")
+                socket.send(wireJson.encodeToString(ThreadsDeletionEvent.serializer(), deleted))
+                assertEquals(session.config.key to deleted, withTimeout(3_000) { cleared.await() })
+                assertEquals(setOf("shop", "audit"), session.deletions.value.removed["p"])
+            }
+        }
+    }
+
     @Test fun storageReadsOnlyTheSavedSummaryAndDoesNotOverwriteAPushWhileWaiting() = runBlocking {
         Stub(timeoutMs = 5_000, features = listOf("storage", "storage-summary"), onRequest = { _, socket, request ->
             if (request.type == "projects.list") reply(socket, request, """{"projects":[]}""")

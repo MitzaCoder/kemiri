@@ -33,6 +33,8 @@ import io.github.mitzacoder.kemiri.features.chat.*
 import io.github.mitzacoder.kemiri.features.answers.*
 import io.github.mitzacoder.kemiri.features.panels.PanelsScreen
 import io.github.mitzacoder.kemiri.features.coordinators.coordinatorForChat
+import io.github.mitzacoder.kemiri.features.coordinators.CoordinatorDeletionNotices
+import io.github.mitzacoder.kemiri.features.coordinators.DeletedCoordinator
 import io.github.mitzacoder.kemiri.features.settings.*
 import io.github.mitzacoder.kemiri.features.notifications.HandleAppLink
 import io.github.mitzacoder.kemiri.features.notifications.PendingAppLink
@@ -72,6 +74,7 @@ fun HarnessApp(
         // has at least SETTINGS_SPLIT_WIDTH. Read width when opening, never from an effect.
         HarnessNavigation(repository, connectPayload, onConnectHandled, pendingLink, onLinkHandled,
             splitSettings = maxWidth >= SETTINGS_SPLIT_WIDTH, wide = maxWidth >= 1024.dp, phoneWidth = maxWidth < 600.dp)
+        CoordinatorDeletionNotices(repository, Modifier.align(Alignment.BottomCenter))
     } }
 }
 
@@ -106,6 +109,16 @@ private fun HarnessNavigation(
     val drawerSaveableState = rememberSaveableStateHolder()
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val sessions by repository.sessions.collectAsStateWithLifecycle()
+    for (session in sessions) key(session) {
+        val state by session.deletions.collectAsStateWithLifecycle()
+        LaunchedEffect(state.removed) {
+            for ((project, ids) in state.removed) for (id in ids) {
+                val route = Destination.Chat(session.config.key, project, id).screenStateKey()
+                chatAdmissions.remove("pending:$route")
+                chatAdmissions.remove("files:$route")
+            }
+        }
+    }
     val loaded by repository.loaded.collectAsStateWithLifecycle()
     val artifactLibraryReads = remember(repository) { mutableStateMapOf<String, LibraryRead>() }
     LaunchedEffect(sessions) { artifactLibraryReads.keys.retainAll(sessions.map { it.config.key }.toSet()) }
@@ -194,6 +207,15 @@ private fun HarnessNavigation(
     }
 
     val chat = current.chatRoute()
+    val backend = sessions.firstOrNull { it.config.key == chat?.backendKey }
+    val deletions = backend?.deletions?.collectAsStateWithLifecycle()?.value
+    if (chat != null && chat.threadId in deletions?.removed?.get(chat.projectId).orEmpty()) {
+        ReportScreenPresence(null, null, null, null)
+        DeletedCoordinator {
+            updateBackStack { it.replaceSibling(Destination.Chat(chat.backendKey, chat.projectId)) }
+        }
+        return
+    }
     val coordinatorOnScreen = (current as? Destination.Chat)?.takeIf { it.workerId == null }
         ?.let { it.threadId ?: io.github.mitzacoder.kemiri.protocol.MAIN_THREAD_ID }
     ReportScreenPresence(chat?.backendKey, chat?.projectId, coordinatorOnScreen, (current as? Destination.Task)?.taskId)
@@ -216,7 +238,6 @@ private fun HarnessNavigation(
         }
         if (wide) sidebarCollapsed = false else scope.launch { drawer.open() }
     }
-    val backend = sessions.firstOrNull { it.config.key == chat?.backendKey }
     val terminal = current as? Destination.Terminal
     val codeView = current is Destination.PullReview || current is Destination.TaskChangesIndex || current is Destination.Changes || current is Destination.WorkingChanges || current is Destination.Files
     val highlight = (current as? Destination.Chat)?.highlight

@@ -51,6 +51,12 @@ internal fun forgetCoordinatorVisit(android: Context, chat: Destination.Chat, id
     if (preferences.getString(key, null) == id) preferences.edit().remove(key).apply()
 }
 
+internal fun forgetCoordinatorPreferences(android: Context, chat: Destination.Chat) {
+    val id = requireNotNull(chat.threadId)
+    forgetCoordinatorVisit(android, chat, id)
+    android.coordinatorPreferences().edit().remove(chat.preferenceKey("reply:$id")).remove(chat.tasksScopePreferenceKey()).apply()
+}
+
 internal class CoordinatorMessages {
     var messages by mutableStateOf(emptyMap<String, ThreadsMessagesResponseMessagesItem>())
         private set
@@ -81,7 +87,9 @@ internal fun rememberCoordinatorMessages(context: ProjectScreenContext, enabled:
     val client = context.backend.client
     val project = context.route.projectId
     val connection by client.state.collectAsStateWithLifecycle()
-    val feed = remember(client, project, taskId, enabled) { CoordinatorMessages() }
+    // A deletion changes the retained peer log, not just future messages.
+    val deletions by context.backend.deletions.collectAsStateWithLifecycle()
+    val feed = remember(client, project, taskId, enabled, deletions.removed[project]) { CoordinatorMessages() }
     LaunchedEffect(feed, connection.generation, connection.status) {
         if (!enabled || connection.status != ConnectionStatus.Ready) return@LaunchedEffect
         launch(start = CoroutineStart.UNDISPATCHED) {

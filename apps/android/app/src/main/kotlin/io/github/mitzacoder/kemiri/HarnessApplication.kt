@@ -12,13 +12,33 @@ import io.github.mitzacoder.kemiri.features.notifications.FirebasePush
 import io.github.mitzacoder.kemiri.features.notifications.NotificationCenter
 import io.github.mitzacoder.kemiri.features.notifications.ensureNotificationChannels
 import io.github.mitzacoder.kemiri.features.notifications.PendingPushActions
+import io.github.mitzacoder.kemiri.features.notifications.cancelPushCards
+import io.github.mitzacoder.kemiri.features.notifications.removePushConversation
+import io.github.mitzacoder.kemiri.features.coordinators.forgetCoordinatorPreferences
+import io.github.mitzacoder.kemiri.navigation.Destination
+import io.github.mitzacoder.kemiri.protocol.ThreadsDeletionEvent
+import io.github.mitzacoder.kemiri.protocol.NotificationPayload
+import io.github.mitzacoder.kemiri.data.DraftCache
 import io.github.mitzacoder.kemiri.features.notifications.PushActionBinding
 
 class HarnessApplication : Application() {
     private val authStore by lazy { DeviceAuthStore(this) }
     private val authControllers = java.util.concurrent.ConcurrentHashMap<String, DeviceAuth>()
-    private val repositoryDelegate = lazy { HarnessRepository(DeviceStore(this), authStore, ::deviceAuthFor) }
+    private val repositoryDelegate = lazy { HarnessRepository(DeviceStore(this), authStore, ::deviceAuthFor, ::forgetDeletedCoordinator) }
     val repository by repositoryDelegate
+
+    private suspend fun forgetDeletedCoordinator(backend: String, event: ThreadsDeletionEvent) {
+        for (id in event.threadIds) {
+            forgetCoordinatorPreferences(this, Destination.Chat(backend, event.projectId, id))
+            DraftCache.of(this).forget("$backend|${event.projectId}|$id")
+        }
+        fun matches(card: NotificationPayload) = card.backendKey == backend && card.projectId == event.projectId &&
+            (card.threadId in event.threadIds || card.coordinatorId in event.threadIds)
+        notificationsIfStarted?.forgetCoordinatorAlerts(backend, event)
+        cancelPushCards(this) { card, _ -> matches(card) }
+        pendingPushActions.forgetMatching(::matches)
+        removePushConversation(this, backend, event.projectId, event.threadId)
+    }
 
     internal fun deviceAuthFor(origin: String): DeviceAuth = authControllers.computeIfAbsent(origin) {
         DeviceAuth(it, authStore, beforeSignOut = { if (repositoryDelegate.isInitialized()) repository.notificationCleanup(it) })

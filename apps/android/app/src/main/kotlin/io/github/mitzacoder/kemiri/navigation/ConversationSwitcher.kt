@@ -169,6 +169,8 @@ private fun CoordinatorSwitcher(context: ProjectScreenContext, threads: List<Thr
         SheetAction(Lucide.Layers, "All jobs") { dismiss(); context.navigate(Destination.Panel(context.route, PanelTab.Threads, allJobs = true)) },
         SheetAction(Lucide.SlidersHorizontal, "Manage") { dismiss(); openPage("manage") },
     )
+    val deletions by context.backend.deletions.collectAsStateWithLifecycle()
+    val deletion = deletions.active[context.route.projectId]
     SwitcherSheet(title, dismiss, actions) {
         roster.forEachIndexed { index, coordinator ->
             val isOpen = coordinator.id == openId
@@ -179,14 +181,25 @@ private fun CoordinatorSwitcher(context: ProjectScreenContext, threads: List<Thr
                 Rise(coordinator.id, index, seen) {
                     Column {
                         CalmCard(color, isOpen) {
-                            CalmCoordinatorRow(color, isOpen, coordinator.title, coordinatorQuietLine(coordinator, overviewCounts[coordinator.id]?.open),
+                            val event = deletion?.takeIf { it.threadId == coordinator.id }
+                            val seconds = event?.let { rememberDeletionSeconds(it) }
+                            val quiet = when {
+                                seconds == null -> coordinatorQuietLine(coordinator, overviewCounts[coordinator.id]?.open)
+                                seconds > 0 -> "Paused · deleting in $seconds s"
+                                else -> "Deleting…"
+                            }
+                            CalmCoordinatorRow(color, isOpen, coordinator.title, quiet,
                                 { choose(coordinator.id) }, stateText = badges.description(),
                                 avatar = { SwitcherAvatar(coordinator.title.trim().let { if (it.isEmpty()) "?" else String(Character.toChars(it.codePointAt(0))).uppercase() }, color,
                                     working = badges.working && !badges.paused && !coordinator.archived) },
                                 unread = badges.unread,
                                 tokens = {
-                                    if (badges.paused) LucideGlyph(Lucide.Pause, size = 14.dp, tint = Jarvis.colors.fgMuted)
-                                    if (badges.needsYou > 0) AmberCount(badges.needsYou)
+                                    if (event != null) {
+                                        if ((seconds ?: 0) > 0) TextButton(onClick = { context.backend.undoDeletion(event) }) { Text("Undo") }
+                                    } else {
+                                        if (badges.paused) LucideGlyph(Lucide.Pause, size = 14.dp, tint = Jarvis.colors.fgMuted)
+                                        if (badges.needsYou > 0) AmberCount(badges.needsYou)
+                                    }
                                 })
                             if (isOpen) AreaLine(coordinator, editingArea, areaError, startEditing = { areaError = null; editingArea = true },
                                 save = { saveArea(coordinator, it) }, cancel = { editingArea = false })

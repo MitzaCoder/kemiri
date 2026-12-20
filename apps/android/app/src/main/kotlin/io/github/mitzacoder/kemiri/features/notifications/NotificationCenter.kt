@@ -252,6 +252,14 @@ class NotificationCenter(
         return item.canPopUp(screen, settings.inAppAlerts, muted, now)
     }
 
+    internal fun forgetCoordinatorAlerts(backend: String, event: ThreadsDeletionEvent) = synchronized(alertLock) {
+        fun matches(alert: NotificationAlert) = alert.projectId == event.projectId &&
+            (alert.threadId in event.threadIds || alert.coordinatorId in event.threadIds)
+        shownTags.entries.removeAll { it.key.first == backend && matches(it.value) }
+        alertQueue.retain { it.backendKey != backend || !matches(it.alert) }
+        publishBanners()
+    }
+
     private fun publishBanners() { mutableBanners.value = alertQueue.ordered }
 
     private fun filterBanners() {

@@ -13,7 +13,20 @@ import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 
 /** A backend owns the socket and catalog; screens must reuse it, never create another client. */
-class BackendSession(val config: BackendConfig, val client: HarnessClient) : Closeable {
+class BackendSession(val config: BackendConfig, val client: HarnessClient,
+    onDeleted: suspend (String, ThreadsDeletionEvent) -> Unit = { _, _ -> },
+) : Closeable {
+    private val mutableDeletions = MutableStateFlow(CoordinatorDeletions())
+    internal val deletions = mutableDeletions.asStateFlow()
+    internal fun dismissDeletionNotice() { mutableDeletions.update { it.copy(notice = null) } }
+    internal fun undoDeletion(event: ThreadsDeletionEvent) {
+        scope.launch {
+            try { client.request(ThreadsUndoDeleteRequest(projectId = event.projectId, threadId = event.threadId, operationId = event.operationId)) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { mutableDeletions.update { it.copy(notice = e.message ?: "Could not undo deletion.") } }
+        }
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mutableUserName = MutableStateFlow<String?>(null)
     val userName = mutableUserName.asStateFlow()
@@ -118,6 +131,18 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
                 if (event is SkillsProjectChangedEvent && client.state.value.supports("project-skills")) {
                     skills[event.projectId]?.refresh()
                 }
+                if (event is ThreadsDeletionEvent) {
+                    mutableDeletions.update { it.apply(event) }
+                    if (event.status == "deleted") {
+                        projectThreads[event.projectId]?.refresh() // Archived rows aren't in thread pushes.
+                        for (id in event.threadIds) skillPicks.set(io.github.mitzacoder.kemiri.features.skills.skillPickKey(event.projectId, id), emptyList())
+                        launch(Dispatchers.IO) {
+                            try { onDeleted(config.key, event) }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { mutableDeletions.update { it.copy(notice = "Deleted. Some local data could not be cleared.") } }
+                        }
+                    }
+                }
                 if (event is StorageSummaryEvent) mutableStorage.value = event.summary
                 if (event is PullRequestsChangedEvent) mutablePullRequests.value = event.catalogue
                 if (event is UserSettingsChangedEvent) applyUserSettings(event.settings)
@@ -136,6 +161,7 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
         scope.launch {
             client.state.map { (it.status == ConnectionStatus.Ready) to it.generation }.distinctUntilChanged().collectLatest { (ready, _) ->
                 if (!ready) {
+                    mutableDeletions.update { it.copy(active = emptyMap()) }
                     mutableProjectsLoaded.value = false
                 } else {
                     val connection = client.state.value
@@ -170,6 +196,7 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient) : Clo
 /** Application-scoped. Settings mutations are durable before the UI/list of sockets changes. */
 class HarnessRepository(private val store: DeviceStore, private val authStore: DeviceAuthStorage? = null,
     private val sharedDeviceAuth: ((String) -> DeviceAuth)? = null,
+    private val onDeleted: suspend (String, ThreadsDeletionEvent) -> Unit = { _, _ -> },
 ) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
@@ -205,6 +232,7 @@ class HarnessRepository(private val store: DeviceStore, private val authStore: D
     internal fun resumeCode(chat: io.github.mitzacoder.kemiri.navigation.Destination.Chat, changesOnly: Boolean = false) =
         codeResumeDestination(codeResumes.value,chat,changesOnly)
     internal fun updateCodeResume(chat: io.github.mitzacoder.kemiri.navigation.Destination.Chat, transform: (CodeResumeState) -> CodeResumeState) {
+        if (chat.threadId in session(chat.backendKey)?.deletions?.value?.removed?.get(chat.projectId).orEmpty()) return
         val key = codeResumeScope(chat)
         codeResumes.update { old ->
             val previous = old.find { it.key == key }?.state ?: CodeResumeState(wrap=settings.value.codeViewWrap)
@@ -300,12 +328,18 @@ class HarnessRepository(private val store: DeviceStore, private val authStore: D
         mutableSettings.value = next
         reconcile(next.backends)
     }
+    private suspend fun forgetChats(backend: String, event: ThreadsDeletionEvent) {
+        val keys = event.threadIds.map { codeResumeScope(io.github.mitzacoder.kemiri.navigation.Destination.Chat(backend, event.projectId, it)) }
+        codeResumes.update { scopes -> scopes.filterNot { it.key in keys } }
+        codeResumeWrites.trySend(Unit)
+        onDeleted(backend, event)
+    }
     private fun reconcile(configs: List<BackendConfig>) {
         val old = sessions.value.associateBy { it.config.key }.toMutableMap()
         mutableSessions.value = configs.map { config ->
             old.remove(config.key)?.let { previous ->
-                if (previous.config == config) previous else { previous.close(); BackendSession(config, client(config)) }
-            } ?: BackendSession(config, client(config))
+                if (previous.config == config) previous else { previous.close(); BackendSession(config, client(config), ::forgetChats) }
+            } ?: BackendSession(config, client(config), ::forgetChats)
         }
         old.values.forEach { it.close() }
     }

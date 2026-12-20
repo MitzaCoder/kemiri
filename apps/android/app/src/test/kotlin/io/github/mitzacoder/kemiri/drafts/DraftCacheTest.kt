@@ -57,6 +57,21 @@ class DraftCacheTest {
         assertEquals(SyncedDraft(0, null), cache.load("x", t0).synced)
     }
 
+    @Test fun forgetRemovesLocalAndSyncedContentButProtectsSharedImages() {
+        val cache = DraftCacheState()
+        val shared = DraftAttachment(id = "a".repeat(64), mimeType = "image/png", size = 3)
+        val onlyHere = shared.copy(id = "b".repeat(64))
+        val remote = shared.copy(id = "c".repeat(64))
+        val local = d("local", attachments = listOf(shared, onlyHere))
+        cache.save("a|p|shop", local, SyncedDraft(5, d("remote", attachments = listOf(remote))), t0)
+        cache.save("b|p|shop", d("other", attachments = listOf(shared)), SyncedDraft(), t0)
+        assertEquals(setOf(onlyHere.id, remote.id), cache.forget("a|p|shop"))
+        assertNull(cache.load("a|p|shop", t0).draft)
+        assertEquals(SyncedDraft(), cache.load("a|p|shop", t0).synced)
+        assertEquals("other", cache.load("b|p|shop", t0).draft?.text)
+        assertTrue(cache.forget("a|p|shop").isEmpty())
+    }
+
     @Test fun attachmentsFromAnotherDeviceSurviveARoundTrip() {
         val cache = DraftCacheState()
         val attachments = listOf(DraftAttachment(id = "a".repeat(64), mimeType = "image/png", size = 3))

@@ -117,6 +117,31 @@ internal class CoordinatorOperations {
             finally { busy = false }
         }
     }
+    var deletion by remember(project) { mutableStateOf<Pair<ThreadSummary, ThreadsDeletePreviewResponse>?>(null) }
+    val deletions by context.backend.deletions.collectAsStateWithLifecycle()
+    LaunchedEffect(deletions.active[project]) {
+        if (project in deletions.active) dismiss()
+    }
+    @Composable fun DeleteAction(thread: ThreadSummary) {
+        if (thread.main || thread.id == MAIN_THREAD_ID) return
+        TextButton(onClick = { mutate {
+            val preview = client.request(ThreadsDeletePreviewRequest(projectId = project, threadId = thread.id))
+            deletion = thread to preview
+        } }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Delete…", color = MaterialTheme.colorScheme.error)
+        }
+    }
+    deletion?.let { (thread, preview) ->
+        CoordinatorDeleteSheet(thread, preview, busy, error, cancel = { deletion = null; error = null }) { keep, remove ->
+            mutate {
+                val request = ThreadsDeleteRequest(id = "", projectId = project, threadId = thread.id, operationId = "",
+                    keepOpenTasks = keep, removeSoleWriterNotes = remove)
+                operations.run(request) { client.request(request.copy(id = UUID.randomUUID().toString(), operationId = it)) }
+                dismiss()
+            }
+        }
+        return
+    }
     fun archive(thread: ThreadSummary, archived: Boolean, moveTo: String? = null, schedules: String? = null) = mutate {
         val request = ThreadsArchiveRequest(id = "", projectId = project, threadId = thread.id, archived = archived, moveTasksTo = moveTo, schedules = schedules)
         operations.run(request) { client.request(request.copy(id = UUID.randomUUID().toString(), operationId = it)) }
@@ -151,7 +176,10 @@ internal class CoordinatorOperations {
                                 val request = ThreadsHoldRequest(id = "", projectId = project, threadId = thread.id, held = thread.held != true)
                                 operations.run(request) { client.request(request.copy(id = UUID.randomUUID().toString(), operationId = it)) }
                             } }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (thread.held == true) "Resume" else "Pause") }
-                            TextButton(onClick = { archiving = thread }, enabled = !busy && !coordinatorBadges(thread).working, modifier = Modifier.heightIn(min = 48.dp)) { Text("Archive") }
+                            Row {
+                                TextButton(onClick = { archiving = thread }, enabled = !busy && !coordinatorBadges(thread).working, modifier = Modifier.heightIn(min = 48.dp)) { Text("Archive") }
+                                DeleteAction(thread)
+                            }
                         }
                     }
                     HorizontalDivider()
@@ -162,6 +190,7 @@ internal class CoordinatorOperations {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(thread.title, Modifier.weight(1f))
                     TextButton(onClick = { archive(thread, false) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Restore") }
+                    DeleteAction(thread)
                 }
             }
             if (client.supports("coordinator-messages")) item { CoordinatorMessageFeed(context, threads) }

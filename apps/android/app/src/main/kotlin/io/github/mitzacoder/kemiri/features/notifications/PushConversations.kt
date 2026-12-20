@@ -30,8 +30,16 @@ internal fun pushConversation(payload: NotificationPayload, projectName: String?
     val name = (payload.coordinatorName ?: if (payload.coordinatorId != null && payload.kind == "reply") {
         payload.title.substringAfter(" · ", "").ifBlank { null }
     } else null) ?: "Main chat".takeIf { coordinatorId == MAIN_THREAD_ID } ?: "Coordinator"
-    val digest = MessageDigest.getInstance("SHA-256").digest(listOf(payload.backendKey, projectId, coordinatorId).joinToString("\u0000").toByteArray())
-    return PushConversation(CHAT_SHORTCUT_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(digest), name, projectName, coordinatorId)
+    return PushConversation(shortcutId(payload.backendKey, projectId, coordinatorId), name, projectName, coordinatorId)
+}
+
+private fun shortcutId(backend: String, projectId: String, coordinatorId: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(listOf(backend, projectId, coordinatorId).joinToString("\u0000").toByteArray())
+    return CHAT_SHORTCUT_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+}
+
+internal fun removePushConversation(context: Context, backend: String, projectId: String, coordinatorId: String) {
+    context.getSystemService(ShortcutManager::class.java)?.removeLongLivedShortcuts(listOf(shortcutId(backend, projectId, coordinatorId)))
 }
 
 /** The same shortcut/person identifies a chat across notifications, title changes and process restarts. */
