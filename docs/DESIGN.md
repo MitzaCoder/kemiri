@@ -3502,6 +3502,7 @@ misses can be analysed with real numbers rather than per-conversation totals.
 Releases before schema 3 kept it in `request-log.sqlite` and refuse a newer schema. On first start a newer release copies
 that file into the new one (`VACUUM INTO`) and migrates the copy, leaving the old file unchanged. A deploy rollback to an
 older release therefore keeps working with its own log. Requests logged during a rollback stay in the old file only.
+The coordinator scrub is an exception: it removes the old copy altogether.
 
 - A row: project, conversation and its kind (`main`, `thread`, `worker`, `other`) with thread, worker, board task and
   schedule IDs; provider and model; the response's timestamp; input, cache read, cache write (and the 1-hour part when
@@ -4461,10 +4462,10 @@ editing existing rows. Transcripts, workspaces, board rows and memory stay in pl
     Parts in surviving requests go back to their request owner. Task numbers and others' free text are preserved.
   - Conversation lookup follows the roster. Immutable peer deliveries are masked by entry ID and context edits,
     not by searching arbitrary text. Physical session rows, backup copies and backend accounting records await
-    a later idle scrub.
-  - Memory cleanup keeps project and global topics by default. `removeSoleWriterNotes` (default false) removes
-    a current topic from every tree only with a matching current source, positive history and no other or
-    unknown writer. Cleanup snapshots hand edits first and recomputes ownership by project and thread or chat.
+    the next exclusive startup scrub.
+  - Memory cleanup runs at deletion, before the startup scrub. It keeps project and global topics by default.
+    `removeSoleWriterNotes` (default false) removes a current topic from every tree only with a matching
+    current source, positive history and no other or unknown writer. Cleanup snapshots hand edits first and recomputes ownership by project and thread or chat.
     It clears matching front matter in all revisions and replaces the writer's messages and undo quotations
     with anonymous ones. It does not search and replace names inside note prose.
   - Each scope drains active maintenance and holds its write queue through the rewrite. Git objects are rebuilt
@@ -4484,6 +4485,22 @@ editing existing rows. Transcripts, workspaces, board rows and memory stay in pl
   so the app can show a deadline-based Undo outside the originating project as well as in the roster.
   Only a deleted event removes mounted chats, local and synced draft copies, seen marks, task scope,
   last coordinator and matching alert rows. An open chat shows Go to General instead of navigating silently.
+- **Physical deletion.** At backend start, before any runtime, board reader, usage writer or notification
+  buffer opens, the server checks each session for a committed removal. Pending workspace cleanup must finish
+  first. Sessions run one at a time with SQLite exclusive locking and integrity checks. An error emits only a
+  nameless warning. The journal stays until commit; an empty compaction marker covers a crash after commit.
+  - One transaction removes retired conversations, anchor tasks, entries, engine tasks, submissions, scoped
+    documents and their revisions, retired board histories, ID registrations and the removal document itself.
+    ID counters never rewind. Other chats keep linked entry positions and ordinary input but not structured peer
+    payloads or their context edits. The scrub clears writer notices from the project’s chat history and queue.
+    Shared latest-only documents become single current bases at their last
+    sequence and version. Surviving rewindable agent instructions retain their history.
+  - Before committing, remove matching admin requests and alert history, and anonymize request rows and usage
+    rollups by project. Merge colliding buckets without changing costs or times. Discard matching prompt and
+    warming state and the rollback request-log copy. Each pass is safe to repeat after interruption.
+  - Secure deletion, VACUUM, integrity checks and WAL truncation cover the affected SQLite files. Remove both
+    schema and pre-pi upgrade copies and sidecars. No completion record remains. This does not erase arbitrary
+    free text, filesystem snapshots or copies kept outside the backend.
 - **Wire compatibility.** Feature `coordinators` advertises the mutations and optional
   roster metadata: kind, parent, area, paths, color, order, held, attention, reply marks and
   open task count. `thread-model-settings` enables the web composer controls for areas and jobs.

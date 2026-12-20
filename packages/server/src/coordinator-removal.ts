@@ -7,7 +7,7 @@ import type { ThreadsDeletionEvent, ThreadsDeletePreviewResponse } from "@kemiri
 import { AnswersDoc } from "./answers.ts";
 import { openBoard, TaskHistoryDoc, touchByHarness, type BoardState, type TaskHistoryState } from "./board.ts";
 import { deletionTasks } from "./coordinator-delete-preview.ts";
-import { PendingCoordinatorNotes } from "./coordinator-notes.ts";
+import { namesMemoryWriter, PendingCoordinatorNotes } from "./coordinator-notes.ts";
 import { OverviewRecordsDoc } from "./overview-records.ts";
 import type { ProjectManager, ProjectRuntime } from "./runtime.ts";
 import { ThreadMessagesDoc } from "./thread-messages.ts";
@@ -21,7 +21,9 @@ export type DeletionCleanup = {
 	questionIds: string[]; scheduleIds: string[]; alerts: number[];
 	workspaces: { threadId: string; workerId?: string; jj: boolean }[];
 };
-export const RemovalDoc = defineDoc<{ cleanup: DeletionCleanup[]; hiddenEntries: number[]; retiredChats: number[] }>({
+export type ScrubTargets = Pick<DeletionCleanup, "threadIds" | "conversationIds" | "taskIds" | "answerIds" | "questionIds" | "scheduleIds" | "alerts">;
+export type RemovalState = { scrub?: ScrubTargets[]; cleanup: DeletionCleanup[]; hiddenEntries: number[]; retiredChats: number[] };
+export const RemovalDoc = defineDoc<RemovalState>({
 	kind: "kemiri.coordinator-removal", scope: "conversation", version: 1, history: "latest", fork: "initial",
 	initial: () => ({ cleanup: [], hiddenEntries: [], retiredChats: [] }), checkpointWhen: () => true,
 });
@@ -211,7 +213,8 @@ export async function commitDeletion(runtime: ProjectRuntime, event: ThreadsDele
 			const cid = place.conversationId as ConversationId;
 			if (chats.has(cid)) continue;
 			const notes = await tx.doc(PendingCoordinatorNotes, cid);
-			notes.notes = notes.notes.filter(n => ![...threads].some(t => n.key.startsWith(`${t}:`)));
+			notes.notes = notes.notes.filter(n => n.channel === "memory" ? !namesMemoryWriter(n.line, event.threadIds)
+				: !event.threadIds.some(t => n.key.startsWith(`${t}:`)));
 			const inbox = await tx.doc(InboxDoc, cid);
 			for (const input of inbox.items) if (isPeer(input.entry?.data, threads, messageIds)) settle.push(input.id);
 			inbox.items = inbox.items.filter(input => !settle.includes(input.id));
@@ -229,6 +232,9 @@ export async function commitDeletion(runtime: ProjectRuntime, event: ThreadsDele
 		journal.hiddenEntries.push(...hidden);
 		journal.retiredChats.push(...chats);
 		journal.cleanup.push(cleanup);
+		journal.scrub ??= [];
+		const { id: _operation, workspaces: _files, ...targets } = cleanup;
+		journal.scrub.push(targets);
 		await runtime.threads.removeFromRoster(tx, roster, event.threadId, threads, removed);
 		for (const [cid, entries] of edits) {
 			await tx.appendEntry(cid, { kind: "kemiri.peer-redaction", edits: entries.map(entry => {

@@ -22,6 +22,11 @@ export function noteField(text: string, limit = 120): string {
 		.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
+/** Only inspect the generated attribution suffix, never a topic title or ordinary chat text. */
+export function namesMemoryWriter(text: string, ids: readonly string[]): boolean {
+	return text.split("\n").some(line => ids.some(id => line.endsWith(`(${id}))`) || line.endsWith(`, by ${id})`)));
+}
+
 export async function enqueueCoordinatorNotes(tx: Tx, recipient: ConversationId, notes: readonly PendingCoordinatorNote[]): Promise<void> {
 	if (!notes.length) return;
 	const pending = await tx.doc(PendingCoordinatorNotes, recipient);

@@ -27,6 +27,7 @@ import { DeviceAuth, DeviceAuthError, type AuthOptions, type Identity } from "./
 import { authFailure, authJson, handleAuthHttp, bearer } from "./device-auth-http.ts";
 import { startAuthControl } from "./device-auth-cli.ts";
 import { speechService } from "./transcription.ts";
+import { scrubSession } from "./coordinator-scrub.ts";
 import { assertDataDirNotOwned } from "./data-dir-owner.ts";
 import type { CredentialStore, Models, Provider } from "@earendil-works/pi-ai";
 import type { SetTimer } from "@earendil-works/pi-durable";
@@ -405,6 +406,11 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	if (!options.browsers) void sweepOrphanLaunchers(tmpdir(), log).catch(error => log(`agent-browser orphan sweep: ${error}`));
 	const browsers = options.browsers ?? new WorkerBrowserService({ dataDir, log });
 	const store = new ProjectStore(dataDir);
+	// No runtime, board reader, notification buffer, admin queue or usage writer has opened yet.
+	for (const project of await store.list()) {
+		try { await scrubSession(store, project.id, options.requestLog ? options.requestLog.file : undefined); }
+		catch { log("Storage cleanup incomplete. Will retry at next startup."); }
+	}
 	const credentials = options.credentials ?? new FileCredentialStore(join(dataDir, "credentials.json"));
 	const connections = new Set<ClientConnection>();
 	const sockets = new Set<ServerWebSocket<SocketData>>();

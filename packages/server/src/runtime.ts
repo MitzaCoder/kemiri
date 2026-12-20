@@ -2526,7 +2526,7 @@ export class ProjectManager {
 			})();
 		});
 		const pending = await harness.snapshot(RemovalDoc, conversation.id, BACKGROUND_CONTEXT);
-		for (const row of pending?.cleanup ?? []) await finishDeletion(this, runtime, row).catch(error => this.#log(`Coordinator cleanup pending: ${errorMessage(error)}`));
+		for (const row of pending?.cleanup ?? []) await finishDeletion(this, runtime, row).catch(() => this.#log("Coordinator cleanup pending."));
 		return runtime;
 	}
 

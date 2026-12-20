@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId, SetTimer } from "@earendil-works/pi-durable";
 import type { ThreadsDeleteRequest, ThreadsDeletionEvent, ThreadsUndoDeleteRequest } from "@kemiri/protocol";
-import { ServerError, errorMessage } from "./errors.ts";
+import { ServerError } from "./errors.ts";
 import type { ProjectManager, ProjectRuntime } from "./runtime.ts";
 import type { DraftStore } from "./drafts.ts";
 import { commitDeletion, finishDeletion } from "./coordinator-removal.ts";
@@ -115,13 +115,13 @@ export class CoordinatorDeletions {
 			const cleanup = await commitDeletion(runtime, event, preview, this.options.now());
 			try {
 				await finishDeletion(this.manager, runtime, cleanup);
-			} catch (error) {
+			} catch {
 				event.cleanupPending = true;
-				this.options.log(`Coordinator cleanup pending: ${errorMessage(error)}`);
+				this.options.log("Coordinator cleanup pending.");
 			}
 			this.#emit(pending, "deleted");
-		} catch (error) {
-			this.options.log(`Coordinator deletion failed: ${errorMessage(error)}`);
+		} catch {
+			this.options.log("Coordinator deletion failed.");
 			await runtime.threads.hold(threadId, false, operationId, "undo").catch(() => undefined);
 			this.#emit(pending, "failed");
 		} finally { this.#release(pending); }

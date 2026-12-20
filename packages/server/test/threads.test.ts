@@ -18,7 +18,10 @@ import type {
 	ThreadSummary,
 	WorkersListResponse,
 } from "@kemiri/protocol";
-import { stat } from "node:fs/promises";
+import { ProjectStore } from "../src/projects.ts";
+import { scrubSession } from "../src/coordinator-scrub.ts";
+import { LEGACY_REQUEST_LOG_FILE, REQUEST_LOG_FILE, RequestLogStore } from "../src/request-log-store.ts";
+import { cp, copyFile, readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { DECLINE_OUTSIDE_MODEL_RUN, START_OUTSIDE_MODEL_RUN, type BoardState, changeOwner, emptyBoardState, askQuestion, openBoard, saveTask } from "../src/board.ts";
 import { THREAD_ARCHIVE_AFTER_MS, MAIN_THREADS_SECTION, PEER_THREADS_SECTION, ThreadsDoc, threadInstructions } from "../src/threads.ts";
@@ -1990,7 +1993,10 @@ threadTest("coordinator deletion removes a shared request, returns parts, clears
 	expect(await stat(checkout).catch(() => undefined)).toBeUndefined();
 	const reopened = await (await test.restart()).manager.open(projectId);
 	expect(await reopened.runtime.threads.record(threadId)).toBeUndefined();
-	expect(reopened.runtime.coordinators.hiddenEntries.size).toBeGreaterThan(0);
+	expect(reopened.runtime.coordinators.hiddenEntries.size).toBe(0);
+	expect(reopened.runtime.coordinators.removedConversations.size).toBe(0);
+	expect((await reopened.runtime.board.get()).tasks.map(t => t.id).sort()).toEqual([kept.id, back.id, moved.id]);
+	await expectScrubbed(test.server.manager.store.sessionPath(projectId), [threadId, "Packing", "Private packing message"]);
 });
 
 threadTest("coordinator deletion transfers open tasks to General only when requested", async () => {
@@ -2029,6 +2035,9 @@ threadTest("coordinator deletion aborts an active job and its worker only after 
 		expect(await runtime.threads.record(started.record.id)).toBeUndefined();
 		expect((await runtime.workers.list()).workers).toHaveLength(0);
 	} finally { gate.release(); }
+	const projectId = request.projectId;
+	await (await test.restart()).manager.open(projectId);
+	await expectScrubbed(test.server.manager.store.sessionPath(projectId), [threadId, started.record.id, "Find boxes", "Packing", THREAD_BRIEF]);
 });
 
 threadTest("coordinator deletion skips schedules, wakes one peer once, and rejects late messages and duplicate deletes", async () => {
@@ -2062,6 +2071,9 @@ for (const remove of [false, true]) threadTest(`coordinator deletion forgets mem
 	const global = test.server.memory.scope({ scope: "global" });
 	const note = { target, fileId: "boxes", text: "Cardboard only.", create: true, source };
 	await test.server.memory.write(note);
+	// Deliver one writer notice and leave the next queued to cover both representations.
+	await client.request({ type: "conversation.submit", projectId, requestId: "read-notice", content: "Check notes" });
+	await (await test.server.manager.open(projectId)).runtime.conversation.waitForIdle(BACKGROUND_CONTEXT);
 	await test.server.memory.write({ ...note, target: { scope: "global" } });
 	await test.server.memory.write({ ...note, fileId: "labels", text: "Use blue.", source: { ...source, projectId: "another", coordinatorId: "other" } });
 	await test.server.memory.write({ ...note, fileId: "labels", text: "Use green." });
@@ -2102,4 +2114,95 @@ for (const remove of [false, true]) threadTest(`coordinator deletion forgets mem
 	expect(await store.scopeRecord(scopeKey(target))).toMatchObject({ lastRunHead: head, lastAttemptHead: extracted.commit,
 		lastRun: { commit: head }, recentRuns: [{ commit: head }] });
 	await scope.undo(head!);
+
+	// Memory was rewritten at expiry, while the retired conversations still await exclusive startup.
+	const path = test.server.manager.store.sessionPath(projectId);
+	const before = new Database(path, { readonly: true });
+	try { expect(before.query("SELECT id FROM conversations WHERE id=?").get(conversationId)).not.toBeNull(); }
+	finally { before.close(); }
+	const rewritten = await scope.head();
+	const restarted = await test.restart();
+	await expectScrubbed(path, [threadId, "Packing"]);
+	const reopened = restarted.memory.scope(target);
+	expect(await reopened.head()).toBe(rewritten);
+	expect((await reopened.search({ query: "Cardboard", limit: 10 })).some(hit => hit.fileId === "boxes")).toBe(!remove);
+	expect(objects(reopened.dir)).not.toContain(threadId);
+});
+
+async function expectScrubbed(path: string, needles: string[]) {
+	for (const suffix of ["", "-wal", "-journal"]) {
+		const file = Bun.file(path + suffix);
+		if (suffix && !await file.exists()) continue;
+		const bytes = await readFile(path + suffix);
+		for (const needle of needles) expect(bytes.includes(needle), `Found ${needle} in ${path}${suffix}`).toBe(false);
+	}
+}
+
+threadTest("startup scrub rehearses on a copy, refuses a busy store and preserves usage while removing all copies", async () => {
+	const { test, runtime, client, projectId, threadId, conversationId, request, expire } = await deletionFixture();
+	script(test, turn => turn.text === "Send now" ? call("thread_send", { id: threadId, message: "Confidential reply" }) : fauxAssistantMessage("Received."));
+	await client.request({ type: "conversation.submit", projectId, requestId: "example", content: "Send now" });
+	await runtime.conversation.waitForIdle(BACKGROUND_CONTEXT);
+	await runtime.threads.deliver({ sender: threadId, receiver: "main", message: "Private dispatch", callId: "hello" });
+	await runtime.conversation.waitForIdle(BACKGROUND_CONTEXT);
+	await client.request(request);
+	await expire();
+	await test.server.stop();
+	const copy = join(test.root, "rehearsal");
+	await cp(test.dataDir, copy, { recursive: true });
+	const store = new ProjectStore(copy), path = store.sessionPath(projectId);
+	const original = test.server.manager.store.sessionPath(projectId);
+	const before = await readFile(original);
+	for (const needle of [threadId, "Packing", "Private dispatch"]) expect(before.includes(needle)).toBe(true);
+	for (const suffix of ["pre-pi-1.10.0", `schema-2-2025-01-02T03-04-05.006Z-${crypto.randomUUID()}`]) {
+		await copyFile(path, `${path}.${suffix}.backup`);
+		await Bun.write(`${path}.${suffix}.backup-wal`, threadId);
+	}
+	const file = join(copy, REQUEST_LOG_FILE), legacy = join(copy, LEGACY_REQUEST_LOG_FILE);
+	const log = RequestLogStore.open(file);
+	const at = Date.now();
+	for (const workerId of ["Packing", "Another"]) log.insert({ at, projectId, conversationId, kind: "worker", workerId, threadId,
+		taskId: "T27", scheduleId: null, provider: "fixture", model: "sample", stopReason: "stop", input: 10, cacheRead: 0,
+		cacheWrite: 0, cacheWrite1h: null, output: 100, cost: 0.25, costInput: 0, costCacheRead: 0, costCacheWrite: 0, costOutput: 0.25,
+		promptTokens: 0, idleMs: null, missTokens: 0, missCost: 0, missReason: null, wake: "user", retention: "short", changes: [], source: "live", durationMs: null });
+	log.close();
+	await copyFile(file, legacy);
+	const admin = join(copy, "admin", "requests.json"), recent = join(copy, "notifications", "recent.json");
+	await Bun.write(admin, JSON.stringify({ enabled: true, requests: [{ projectId, conversationId, output: "Packing" }, { projectId: "other", conversationId }] }));
+	await Bun.write(recent, JSON.stringify({ events: [{ type: "alert", alert: { projectId, coordinatorId: threadId, title: "Packing" } },
+		{ type: "resolved", tags: [`reply:${projectId}:${threadId}`, "other"] }] }));
+	const held = new Database(path);
+	try {
+		held.exec("BEGIN IMMEDIATE");
+		await expect(scrubSession(store, projectId)).rejects.toThrow();
+		expect(await Bun.file(legacy).exists()).toBe(true);
+	} finally { held.exec("ROLLBACK"); held.close(); }
+	// Fail after row deletion has begun. The session must still have its conversations and journal for retry.
+	const fault = new Database(path);
+	fault.exec("CREATE TRIGGER interrupt BEFORE DELETE ON record_ids BEGIN SELECT RAISE(ABORT,'interrupt'); END");
+	fault.close();
+	await expect(scrubSession(store, projectId)).rejects.toThrow("interrupt");
+	const interrupted = new Database(path);
+	try {
+		expect(interrupted.query("SELECT id FROM conversations WHERE id=?").get(conversationId)).not.toBeNull();
+		expect(interrupted.query("SELECT id FROM documents WHERE kind='kemiri.coordinator-removal'").get()).not.toBeNull();
+		interrupted.exec("DROP TRIGGER interrupt");
+	} finally { interrupted.close(); }
+	await scrubSession(store, projectId);
+	await scrubSession(store, projectId);
+	expect(await readFile(original)).toEqual(before);
+	for (const name of [path, file, admin, recent]) await expectScrubbed(name, [threadId, "Packing", "Private dispatch", "Confidential reply"]);
+	expect(await Bun.file(legacy).exists()).toBe(false);
+	expect((await readdir(store.projectDir(projectId))).filter(name => name.includes(".backup") || name.endsWith(".compact"))).toEqual([]);
+	expect((await Bun.file(admin).json()).requests).toEqual([{ projectId: "other", conversationId }]);
+	expect((await Bun.file(recent).json()).events).toEqual([{ type: "resolved", tags: ["other"] }]);
+	const session = new Database(path), usage = new Database(file);
+	try {
+		expect(session.query("PRAGMA integrity_check").values()).toEqual([["ok"]]);
+		expect(session.query("SELECT id FROM record_ids WHERE id=?").get(conversationId)).toBeNull();
+		expect(session.query("SELECT id FROM documents WHERE kind='kemiri.coordinator-removal'").get()).toBeNull();
+		expect(session.query("SELECT 1 FROM document_revisions r JOIN documents d ON r.document_id=d.id WHERE json_extract(d.record,'$.history')='latest' AND r.kind!='base'").get()).toBeNull();
+		expect(usage.query("SELECT count(*),sum(cost),min(at),max(at) FROM requests WHERE conversation_id=0 AND worker_id IS NULL AND thread_id IS NULL AND provider='fixture'").values()).toEqual([[2, 0.5, at, at]]);
+		expect(usage.query("SELECT requests,cost FROM usage_rollup WHERE provider='fixture' AND thread_id IS NULL AND worker_id IS NULL").values()).toEqual([[2, 0.5]]);
+	} finally { session.close(); usage.close(); }
 });
