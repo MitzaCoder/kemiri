@@ -4477,6 +4477,13 @@ editing existing rows. Transcripts, workspaces, board rows and memory stay in pl
     clears schedule owners and event state, lessons, attachments, worker browsers and notifications. It verifies
     jj workspace registration and snapshots edits as a change before forgetting each checkout. The main workspace
     is never a cleanup target. Plain nonempty checkouts without a revision store move to private `saved-changes`.
+- **Web deletion.** Manage coordinators offers Delete beside Archive or Restore, never for General.
+  The preview groups counts under Erased, Changed and Stays. Keeping open tasks in General and
+  removing sole-writer notes both start off. The memory checkbox appears only for eligible notes.
+  Running work changes the confirmation to Stop and delete. Each backend connection listens before hello,
+  so the app can show a deadline-based Undo outside the originating project as well as in the roster.
+  Only a deleted event removes mounted chats, local and synced draft copies, seen marks, task scope,
+  last coordinator and matching alert rows. An open chat shows Go to General instead of navigating silently.
 - **Wire compatibility.** Feature `coordinators` advertises the mutations and optional
   roster metadata: kind, parent, area, paths, color, order, held, attention, reply marks and
   open task count. `thread-model-settings` enables the web composer controls for areas and jobs.

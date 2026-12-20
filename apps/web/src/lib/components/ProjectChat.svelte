@@ -531,7 +531,7 @@
 			archivedThread = snapshot.threads.find(row => row.id === id && row.archived);
 			const key = coordinatorStorageKey(backendId, project, 'last');
 			if (readCoordinatorPreference(key) === id) projectsNav.rememberCoordinator(key, 'main');
-			if (!archivedThread && !snapshot.threads.some(row => row.id === id)) void goto(projectHref(backendId, project), { replaceState: true });
+			if (!archivedThread && !backend.deletions.active.some(event => event.projectId === project && event.threadIds.includes(id)) && !backend.deletions.removed.get(project)?.has(id) && !snapshot.threads.some(row => row.id === id)) void goto(projectHref(backendId, project), { replaceState: true });
 		}).catch(() => { /* A reconnect refreshes the roster and retries. */ });
 		return () => { keep = false; };
 	});

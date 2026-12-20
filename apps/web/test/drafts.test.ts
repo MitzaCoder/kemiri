@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DRAFTS_STORAGE_KEY, DRAFT_MAX_AGE_MS, clearDraft, draftKey, loadDraft, loadDraftState, saveDraft, saveDraftState, type DraftStorage } from "../src/lib/drafts.ts";
+import { DRAFTS_STORAGE_KEY, DRAFT_MAX_AGE_MS, clearDraft, forgetDrafts, draftKey, loadDraft, loadDraftState, saveDraft, saveDraftState, type DraftStorage } from "../src/lib/drafts.ts";
 
 function memory(): DraftStorage & { map: Map<string, string> } {
 	const map = new Map<string, string>();
@@ -18,6 +18,18 @@ describe("draft keys", () => {
 });
 
 describe("draft store", () => {
+	test("deleting a coordinator forgets local and synced job drafts but not another project's", () => {
+		const storage = memory();
+		const coordinator = draftKey("a", "p", "shop");
+		const job = draftKey("a", "p", "job");
+		const other = draftKey("a", "q", "shop");
+		for (const key of [coordinator, job, other]) {
+			saveDraftState(storage, key, { text: "local", quotes: [] }, { revision: 3, content: { text: "remote", quotes: [] } });
+		}
+		forgetDrafts(storage, [coordinator, job]);
+		for (const key of [coordinator, job]) expect(loadDraftState(storage, key)).toEqual(loadDraftState(memory(), key));
+		expect(loadDraft(storage, other).text).toBe("local");
+	});
 	test("restores text, task and quotes per chat", () => {
 		const storage = memory();
 		saveDraft(storage, draftKey("a", "p"), { text: "hello", taskId: "T1", quotes: ["q1"] });

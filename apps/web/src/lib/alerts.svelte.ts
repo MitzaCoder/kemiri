@@ -242,6 +242,14 @@ class Alerts {
 			if (this.#connections.has(backend.id)) continue;
 			const connection: AlertConnection = { backend, ready: false, buffering: true, generation: 0, pending: [], dispose: () => {} };
 			this.#connections.set(backend.id, connection);
+			const offDeletion = backend.client.onCoordinatorDeletion(event => {
+				if (event.status !== 'deleted') return;
+				const keep = ({ backendId, alert }: AlertRow) => backendId !== backend.id || alert.projectId !== event.projectId ||
+					!(event.threadIds.includes(alert.threadId ?? '') || event.threadIds.includes(alert.coordinatorId ?? ''));
+				this.#setRows(this.rows.filter(keep));
+				// #saveRows merges with other tabs. Remove stale entries from its input too.
+				writeStored(ROWS_PREFIX + backend.id, cachedRows(backend.id).filter(keep));
+			});
 			const offAlert = backend.client.onNotificationAlert(({ alert, sound }) =>
 				this.#receiveLive(connection, { type: 'alert', alert, resolved: false }, sound));
 			const offResolved = backend.client.onNotificationResolved(({ tags, seq, backendEpoch, at }) =>
@@ -269,7 +277,7 @@ class Alerts {
 			connection.dispose = () => {
 				connection.generation++;
 				clearTimeout(connection.retry);
-				offConnection(); offAlert(); offResolved();
+				offConnection(); offDeletion(); offAlert(); offResolved();
 			};
 			onConnection(backend.client.state);
 		}

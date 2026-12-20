@@ -5,7 +5,7 @@
  *
  * Everything that can be decided without state lives in `projects.ts`.
  */
-import { readCoordinatorPreference, saveCoordinatorPreference } from './coordinators.js';
+import { coordinatorStorageKey, readCoordinatorPreference, saveCoordinatorPreference } from './coordinators.js';
 import type { ProjectActivity } from "@kemiri/protocol";
 import {
 	loadProjectSeens,
@@ -41,6 +41,16 @@ class ProjectsNavigation {
 		if (this.#lastCoordinators[key] === id) return;
 		this.#lastCoordinators = { ...this.#lastCoordinators, [key]: id };
 		saveCoordinatorPreference(key, id);
+	}
+
+	forgetCoordinator(backend: string, project: string, id: string) {
+		const key = (field: string) => coordinatorStorageKey(backend, project, field);
+		delete this.#coordinatorSeens[key(`seen:${id}`)];
+		if (this.lastCoordinator(key('last')) === id) delete this.#lastCoordinators[key('last')];
+		try {
+			if (localStorage.getItem(key('last')) === id) localStorage.removeItem(key('last'));
+			for (const field of ['scope', 'seen']) localStorage.removeItem(key(`${field}:${id}`));
+		} catch { /* Optional storage. */ }
 	}
 
 	#loaded = false;

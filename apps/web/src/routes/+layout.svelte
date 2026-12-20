@@ -4,6 +4,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { alerts } from '#lib/alerts.svelte.js';
 	import LaterNotice from '#lib/components/LaterNotice.svelte';
+	import DeletionCountdown from '#lib/components/DeletionCountdown.svelte';
 	import AlertStack from '#lib/components/alerts/AlertStack.svelte';
 	import AlertInbox from '#lib/components/alerts/AlertInbox.svelte';
 	import AttentionBadge from '#lib/components/alerts/AttentionBadge.svelte';
@@ -168,6 +169,20 @@
 	</div>
 </CoordinatorCreation>
 <AlertStack />
+<div class="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-[100] grid w-[min(28rem,94vw)] -translate-x-1/2 gap-2 text-sm">
+	{#each harness.backends as backend (backend.id)}
+		{#each backend.deletions.active as event (event.operationId)}
+			<div class="flex items-center gap-3 rounded-xl border border-(--chat-border) bg-popover p-3 text-popover-foreground shadow-lg" role="status">
+				<DeletionCountdown {backend} {event} />
+			</div>
+		{/each}
+		{#if backend.deletions.notice}
+			<div class="flex items-center justify-between gap-3 rounded-xl bg-popover p-3 text-popover-foreground shadow-lg" role="alert">
+				{backend.deletions.notice}<button onclick={() => backend.deletions.notice = ''}>Dismiss</button>
+			</div>
+		{/if}
+	{/each}
+</div>
 <AlertInbox />
 <LaterNotice />
 <AttentionBadge />

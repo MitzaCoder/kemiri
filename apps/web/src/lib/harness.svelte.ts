@@ -1,3 +1,4 @@
+import { CoordinatorDeletions } from './coordinator-deletions.svelte.js';
 import { adminRequest } from './admin-commands.js';
 import type { AdminRequest } from '@kemiri/protocol';
 /**
@@ -100,6 +101,7 @@ export function modelLabel(model: ModelRef | null, models: readonly ModelInfo[])
 
 /** One backend's socket and the data the app has loaded from it. */
 export class BackendConnection {
+	readonly deletions: CoordinatorDeletions;
 	userName = $state("");
 	userSettingsLoaded = $state(false);
 	coordinatorCompaction = $state<CoordinatorCompaction>();
@@ -261,6 +263,7 @@ export class BackendConnection {
 			},
 			reconnect: { initialDelayMs: 300, maxDelayMs: 10_000, jitter: 0.2 },
 		});
+		this.deletions = new CoordinatorDeletions(this.client, this.id);
 		this.client.subscribe((state) => {
 			const wasReady = this.#lastStatus === "ready";
 			this.connection = state;

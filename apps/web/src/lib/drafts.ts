@@ -167,3 +167,10 @@ export function saveDraft(storage: DraftStorage, key: string, draft: Draft, now 
 export function clearDraft(storage: DraftStorage, key: string, now = Date.now()): void {
 	saveDraft(storage, key, { text: "", quotes: [] }, now);
 }
+
+/** Unlike clearing the editor, deletion also drops the last synced content and revision. */
+export function forgetDrafts(storage: DraftStorage, keys: string[]): void {
+	const all = read(storage, Date.now());
+	for (const key of keys) delete all[key];
+	write(storage, all);
+}

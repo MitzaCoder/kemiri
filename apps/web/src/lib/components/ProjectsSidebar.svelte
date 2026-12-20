@@ -26,6 +26,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { coordinatorBadges, coordinatorHref, coordinatorRoster, coordinatorStorageKey, projectEntryHref } from '#lib/coordinators.js';
+	import DeletionCountdown from './DeletionCountdown.svelte';
 	import CoordinatorMark from './CoordinatorMark.svelte';
 	import { connectionDotClass, connectionStatusLabel, connectionView } from '#lib/connection.js';
 	import { harness, type BackendConnection } from '#lib/harness.svelte.js';
@@ -429,6 +430,7 @@
 											{#each currentRoster as coordinator (coordinator.id)}
 												{@const here = coordinator.id === (page.params.threadId ?? 'main')}
 												{@const badges = coordinatorBadges(coordinator, projectsNav.coordinatorSeen(coordinatorStorageKey(backend.id, project.id, `seen:${coordinator.id}`)))}
+												{@const deletion = backend.deletions.active.find(row => row.projectId === project.id && row.threadId === coordinator.id)}
 												{@const coordinatorKey = `coordinator:${backend.id}:${project.id}:${coordinator.id}`}
 												<div
 													class="sidebar-row coordinator-row"
@@ -446,17 +448,21 @@
 														<CoordinatorMark thread={coordinator} />
 														<span class="row-name">{coordinator.title}</span>
 													</a>
-													<span class="row-trail" aria-hidden="true">
-														{#if badges.needsYou && backend.ready && backend.supports('attention-later')}
-															<ProjectLaterMenu {backend} projectId={project.id} label={coordinator.title} coordinatorId={coordinator.id} threads={openJobThreads?.threads ?? currentRoster} openRequest={laterRequestFor(coordinatorKey)} />
-														{/if}
-														{#if badges.unread}<span class="unread-dot" title="Unread reply"></span>{/if}
-														{#if badges.paused}<span class="pause" title="Paused"><PauseIcon size={12} /></span>{/if}
-														{#if badges.working}<span class="spin" title="Working"></span>{/if}
-														{#if badges.needsYou}
-															{#key badges.needsYou}<span class="n {coordinatorAttentionTone(coordinator)}">{badges.needsYou > 99 ? '99+' : badges.needsYou}</span>{/key}
-														{/if}
-													</span>
+													{#if deletion}
+														<DeletionCountdown {backend} event={deletion} compact />
+													{:else}
+														<span class="row-trail" aria-hidden="true">
+															{#if badges.needsYou && backend.ready && backend.supports('attention-later')}
+																<ProjectLaterMenu {backend} projectId={project.id} label={coordinator.title} coordinatorId={coordinator.id} threads={openJobThreads?.threads ?? currentRoster} openRequest={laterRequestFor(coordinatorKey)} />
+															{/if}
+															{#if badges.unread}<span class="unread-dot" title="Unread reply"></span>{/if}
+															{#if badges.paused}<span class="pause" title="Paused"><PauseIcon size={12} /></span>{/if}
+															{#if badges.working}<span class="spin" title="Working"></span>{/if}
+															{#if badges.needsYou}
+																{#key badges.needsYou}<span class="n {coordinatorAttentionTone(coordinator)}">{badges.needsYou > 99 ? '99+' : badges.needsYou}</span>{/key}
+															{/if}
+														</span>
+													{/if}
 												</div>
 											{/each}
 											<button

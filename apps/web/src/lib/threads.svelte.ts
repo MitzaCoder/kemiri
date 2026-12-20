@@ -79,6 +79,14 @@ export class ProjectThreads {
 		else this.archived = [];
 	}
 
+	previewDeletion(threadId: string) {
+		return this.#client.previewCoordinatorDeletion(this.projectId, threadId);
+	}
+
+	deleteCoordinator(threadId: string, operationId: string, keepOpenTasks: boolean, removeSoleWriterNotes: boolean) {
+		return this.#client.deleteCoordinator(this.projectId, threadId, operationId, keepOpenTasks, removeSoleWriterNotes);
+	}
+
 	async stopThread(threadId: string): Promise<boolean> {
 		return this.#act(threadId, () => this.#client.stopThread(this.projectId, threadId));
 	}

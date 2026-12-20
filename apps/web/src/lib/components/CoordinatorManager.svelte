@@ -1,8 +1,9 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { BoardTask, ModelInfo, ThreadSummary } from '@kemiri/protocol';
+	import type { BoardTask, ModelInfo, ThreadsDeletePreviewResponse, ThreadSummary } from '@kemiri/protocol';
 	import { Button } from './ui/button/index.js';
 	import * as Dialog from './ui/dialog/index.js';
+	import CoordinatorDeletePreview from './CoordinatorDeletePreview.svelte';
 	import CoordinatorMark from './CoordinatorMark.svelte';
 	import { COORDINATOR_COLORS, coordinatorBadges, coordinatorColor } from '#lib/coordinators.js';
 	import { modelKey } from '#lib/models.js';
@@ -17,7 +18,7 @@
 		oncreated: (id: string) => void; onarchived?: (id: string) => void;
 	} = $props();
 
-	let screen = $state<'new' | 'manage' | 'edit' | 'archive' | 'promote'>('manage');
+	let screen = $state<'new' | 'manage' | 'edit' | 'archive' | 'delete' | 'promote'>('manage');
 	let editing = $state<ThreadSummary>();
 	let title = $state('');
 	let area = $state('');
@@ -34,6 +35,17 @@
 	const taskChoices = $derived(tasks.filter(task => !task.archived && task.status !== 'done' && task.status !== 'dropped' && `${task.id} ${task.title}`.toLowerCase().includes(query.trim().toLowerCase())));
 	const archived = $derived(store.archived.filter(thread => thread.kind === 'coordinator'));
 	const heading = $derived(screen === 'new' ? 'New coordinator' : screen === 'manage' ? 'Manage coordinators' : screen === 'promote' ? 'Keep as coordinator' : screen === 'archive' ? `Archive ${editing?.title}` : `Edit ${editing?.title}`);
+
+	let preview = $state.raw<ThreadsDeletePreviewResponse>();
+	async function previewDelete(thread: ThreadSummary) {
+		error = ''; pending = true;
+		try {
+			preview = await store.previewDeletion(thread.id);
+			editing = thread;
+			screen = 'delete';
+		} catch (cause) { error = cause instanceof Error ? cause.message : String(cause); }
+		finally { pending = false; }
+	}
 
 	function edit(thread: ThreadSummary) {
 		editing = thread;
@@ -114,7 +126,19 @@
 </script>
 
 <Dialog.Root open onOpenChange={open => { if (!open && !pending) onclose(); }}>
-	<Dialog.Content class="max-h-[calc(100dvh-1.5rem)] overflow-y-auto sm:max-w-xl" onEscapeKeydown={event => { if (pending) event.preventDefault(); }} onInteractOutside={event => { if (pending) event.preventDefault(); }}>
+	<Dialog.Content class={screen === 'delete' ? 'max-h-[96dvh] overflow-y-auto gap-3 p-4 sm:max-w-lg max-sm:top-auto max-sm:bottom-0 max-sm:translate-y-0 max-sm:max-w-full max-sm:rounded-b-none' : 'max-h-[calc(100dvh-1.5rem)] overflow-y-auto max-sm:p-4 sm:max-w-xl'} onEscapeKeydown={event => { if (pending) event.preventDefault(); }} onInteractOutside={event => { if (pending) event.preventDefault(); }}>
+		{#if screen === 'delete' && editing && preview}
+			{@const thread = editing}
+			<Dialog.Header class="text-left">
+				<Dialog.Title class="flex items-center gap-2 pr-6 wrap-anywhere"><CoordinatorMark {thread} />Delete {thread.title} forever?</Dialog.Title>
+				<Dialog.Description>This removes {thread.title} from this backend and from your devices. <strong>After 10 seconds it cannot be undone.</strong></Dialog.Description>
+			</Dialog.Header>
+			<CoordinatorDeletePreview {preview} title={thread.title} {pending} cancel={() => { screen = 'manage'; error = ''; }}
+				confirm={(keep, removeNotes) => void mutate(['delete', thread.id, keep, removeNotes], async operationId => {
+					await store.deleteCoordinator(thread.id, operationId, keep, removeNotes);
+					onclose();
+				})} />
+		{:else}
 		<Dialog.Header>
 			<Dialog.Title>{heading}</Dialog.Title>
 			<Dialog.Description>{screen === 'new' ? 'Give this coordinator a clear area of work. It will have its own chat and share this project’s board.' : screen === 'archive' ? 'The chat and closed tasks stay in the project history.' : screen === 'promote' ? 'The job keeps its chat, workspace, and assigned tasks.' : 'Set who does what in this project.'}</Dialog.Description>
@@ -124,21 +148,25 @@
 			<ul class="grid gap-2">
 				{#each roster as coordinator, index (coordinator.id)}
 					<li class="rounded-lg border border-(--chat-border) p-2.5">
-						<div class="flex items-center gap-2"><CoordinatorMark thread={coordinator} /><strong class="flex-1 truncate text-sm">{coordinator.title}</strong><small class="text-(--chat-fg-muted)">{coordinatorBadges(coordinator).state}</small></div>
+						<div class="flex items-center gap-2"><CoordinatorMark thread={coordinator} /><strong class="flex-1 truncate text-sm">{coordinator.title}</strong><small class="text-(--chat-fg-muted)">{coordinatorBadges(coordinator).state}</small>
+							{#if !coordinator.main}
+								<Button size="icon-sm" variant="ghost" aria-label="Move {coordinator.title} up" disabled={pending || index <= 1} onclick={() => reorder(index, -1)}><ArrowUp /></Button>
+								<Button size="icon-sm" variant="ghost" aria-label="Move {coordinator.title} down" disabled={pending || index === roster.length - 1} onclick={() => reorder(index, 1)}><ArrowDown /></Button>
+							{/if}
+						</div>
 						<div class="mt-1 flex flex-wrap items-center gap-1">
 							<Button size="sm" variant="ghost" disabled={pending} onclick={() => edit(coordinator)}>Edit</Button>
 							{#if !coordinator.main}
 								<Button size="sm" variant="ghost" disabled={pending} onclick={() => void mutate(['held', coordinator.id, !coordinator.held], async id => requireSuccess(await store.holdCoordinator(coordinator.id, !coordinator.held, id)))}>{coordinator.held ? 'Resume' : 'Pause'}</Button>
 								<Button size="sm" variant="ghost" disabled={pending || coordinatorBadges(coordinator).working} onclick={() => { editing = coordinator; moveTasksTo = 'main'; schedules = 'move'; error = ''; screen = 'archive'; }}>Archive</Button>
-								<Button size="icon-sm" variant="ghost" aria-label="Move {coordinator.title} up" disabled={pending || index <= 1} onclick={() => reorder(index, -1)}><ArrowUp /></Button>
-								<Button size="icon-sm" variant="ghost" aria-label="Move {coordinator.title} down" disabled={pending || index === roster.length - 1} onclick={() => reorder(index, 1)}><ArrowDown /></Button>
+								<Button size="sm" variant="ghost" class="text-(--chat-danger)" disabled={pending} onclick={() => previewDelete(coordinator)}>Delete…</Button>
 							{/if}
 						</div>
 					</li>
 				{/each}
 			</ul>
 			{#if archived.length}<h3 class="text-sm font-semibold">Archived coordinators</h3>
-				<ul>{#each archived as coordinator (coordinator.id)}<li class="flex items-center gap-2"><CoordinatorMark thread={coordinator} /><span class="min-w-0 flex-1 truncate">{coordinator.title}</span><Button size="sm" variant="outline" disabled={pending} onclick={() => archive(coordinator, false)}>Restore</Button></li>{/each}</ul>
+				<ul>{#each archived as coordinator (coordinator.id)}<li class="flex items-center gap-2"><CoordinatorMark thread={coordinator} /><span class="min-w-0 flex-1 truncate">{coordinator.title}</span><Button size="sm" variant="outline" disabled={pending} onclick={() => archive(coordinator, false)}>Restore</Button><Button size="sm" variant="ghost" class="text-(--chat-danger)" disabled={pending} onclick={() => previewDelete(coordinator)}>Delete…</Button></li>{/each}</ul>
 			{/if}
 			{#if store.error}<p class="text-sm text-(--chat-danger)" role="alert">{store.error}</p>{/if}
 		{:else if screen === 'archive' && editing}
@@ -171,6 +199,7 @@
 					<Button type="submit" disabled={pending || !title.trim() || !area.trim()}>{pending ? 'Saving…' : screen === 'new' ? 'Create coordinator' : screen === 'promote' ? 'Keep as coordinator' : 'Save changes'}</Button>
 				</div>
 			</form>
+		{/if}
 		{/if}
 		{#if error}<p class="text-sm text-(--chat-danger)" role="alert">{error}</p>{/if}
 	</Dialog.Content>

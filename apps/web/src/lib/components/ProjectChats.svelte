@@ -11,6 +11,8 @@
 	import { SERVER_STATUS_REFRESH_MS } from '#lib/server-status.js';
 	import { taskRefs } from '#lib/tasks.js';
 	import { retainCoordinator } from '#lib/coordinator-recents.js';
+	import { projectHref } from '#lib/backends.js';
+	import { Button } from './ui/button/index.js';
 	import ProjectChat from './ProjectChat.svelte';
 	import { answersSupported } from '#lib/answers.js';
 	import { ProjectAnswers } from '#lib/answers.svelte.js';
@@ -42,7 +44,8 @@
 	// A current URL (including Back/Forward) always shows its chat in the same update.
 	// Sort by stable key so updating recency never moves mounted scroll containers.
 	const visiting = $derived(canRetain(shownId) ? retainCoordinator(recents, shownId, limit) : recents);
-	const rendered = $derived([...new Set([...visiting, shownId])].sort());
+	const removed = $derived(backend.deletions.removed.get(projectId));
+	const rendered = $derived([...new Set([...visiting, shownId])].filter(id => !removed?.has(id)).sort());
 	$effect(() => { recents = visiting; });
 	function prefetchCoordinator(id: string) {
 		if (canRetain(id) && id !== shownId) recents = retainCoordinator(recents, id, limit, true);
@@ -76,6 +79,14 @@
 </script>
 
 <div class="relative h-full min-w-0 flex-1 overflow-hidden">
+	{#if removed?.has(shownId)}
+		<div class="grid h-full place-content-center justify-items-center gap-3 p-6 text-center">
+			<span aria-hidden="true" class="text-3xl text-(--chat-fg-muted)">∅</span>
+			<h1 class="text-lg font-semibold">This coordinator was deleted</h1>
+			<p class="text-sm text-(--chat-fg-muted)">Its chat, tasks and files are gone from this device too.</p>
+			<Button href={projectHref(backend.id, projectId)}>Go to General</Button>
+		</div>
+	{/if}
 	{#each rendered as id (id)}
 		{@const shown = id === shownId}
 		<div class="absolute inset-0" class:invisible={!shown} inert={!shown} aria-hidden={!shown || undefined}>
