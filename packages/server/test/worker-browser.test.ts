@@ -174,6 +174,7 @@ test("run-end hook starts cleanup without waiting for it; next request waits, co
 		spawnedByCallId: null, taskId: null, createdAt: "", updatedAt: "", lastReport: null, failure: null, anchorTaskId: 1,
 	};
 	const extension = createWorkerBrowserExtension({
+		recordBrowserOverrides: async () => undefined,
 		workerOf: async () => worker ? { record, threadId: "main" } : undefined,
 		cleanupBrowser: () => { events.push("cleanup"); return pending; },
 		waitBrowser: async () => { events.push("wait"); await pending; events.push("ready"); },

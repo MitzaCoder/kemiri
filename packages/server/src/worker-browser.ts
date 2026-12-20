@@ -1,3 +1,4 @@
+import { browserOverrides } from "./browser-overrides.ts";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, lstat, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -266,6 +267,12 @@ export class WorkerBrowserService {
 			await writeFileAtomic(browser.launcher, workerBrowserLauncher(availability.binary, availability.chromium, browser), 0o700)
 				.catch(error => this.options.log(`agent-browser resume: ${error}`));
 		}
+	}
+	async overrides(projectId: string, conversationId: number, command: string): Promise<string[]> {
+		if (!/agent-browser|AGENT_BROWSER_|BROWSER_PROOF_DIR|--(?:allowed-domains|session|profile|executable-path|auto-connect|cdp)/.test(command)
+			&& !(this.#verified && command.includes(this.#verified.binary))) return [];
+		const browser = await this.#read(this.#key(projectId, conversationId));
+		return browser ? browserOverrides(command, browser, this.#verified) : [];
 	}
 	/** A scoped artifact root, not the rest of the browser's private directory. */
 	async proofDirectory(projectId: string, conversationId: number): Promise<string | undefined> {

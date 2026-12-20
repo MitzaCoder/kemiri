@@ -81,11 +81,13 @@ import {
 	type WorkerModel,
 	type WorkerStatus,
 	type WorkerSummary,
+	type BoardQuestion,
 } from "@kemiri/protocol";
 import { type Static, Type } from "typebox";
 import { mkdir } from "node:fs/promises";
 import {
 	BoardDoc,
+	askQuestion,
 	type BoardService,
 	foldTaskLiveIn,
 	type BoardState,
@@ -133,6 +135,7 @@ export const KEPT_DONE_WORKERS = 20;
 export const NO_NEW_WORKER_REPORT = "Nothing new.";
 
 export type WorkerRecord = ModelRoute & {
+	pendingBrowserOverrides?: string[];
  activityRunId?: string;
 	/** Retire the prior official-agent grant when assigning a new job, not when correcting a live link. */
 	bridgeGeneration?: string;
@@ -541,10 +544,11 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 				}
 				const owner = (await service.coordinators.conversation(runtime.conversationId)) ?? service.coordinator;
 				const body = text === null ? failureReport(workerId, failure) : reportText(workerId, text);
-				const report = body === null ? null : body + (reporter.state.checkpoint.proofSuffix ?? "");
+				const workerReport = body === null ? null : body + (reporter.state.checkpoint.proofSuffix ?? "");
 				const scheduledRecord = schedule?.onReport === "record";
 				const forget = schedule?.isolation === "shared";
 				let notify = false;
+				let browserWarning: BoardQuestion | undefined;
 				let notificationTaskId: string | null = null;
 				let lessonReport: { taskId: string | null; at: string } | undefined;
 				await service.withReportAdmission(conversationId, () => runtime.commit(async (tx) => {
@@ -583,7 +587,7 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 						const recordsRun = scheduledRecord && scheduleId !== null && worker.status !== "stopped" && status === "idle" && text !== null && taskId !== null;
 						// The board is the project's, on main's conversation, whichever thread's worker this is.
 						const board =
-							taskId !== null || (moves && scheduleId !== null) || recordsRun
+							taskId !== null || (moves && scheduleId !== null) || recordsRun || worker.pendingBrowserOverrides?.length
 								? await openBoard(tx, service.mainId as ConversationId)
 								: undefined;
 						const history =
@@ -591,6 +595,13 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 						const now = new Date().toISOString();
 						if (board !== undefined) {
 							const key = requestId;
+							if (worker.pendingBrowserOverrides?.length) {
+								browserWarning = askQuestion(board, {
+									kind: "warning", threadId: service.coordinators.threadIdOf(owner.id) ?? "main", taskId, now, options: [], blocksWork: false,
+									text: `Worker ${workerId} used its own browser settings (${worker.pendingBrowserOverrides.join(", ")}). Kemiri let the command run.`,
+								});
+								delete worker.pendingBrowserOverrides;
+							}
 							const reason = `worker ${workerId} failed: ${failure ?? "no reason given"}`;
 							const before = statusesOf(board);
 							if (recordsRun && scheduleId !== null && taskId !== null && text !== null) {
@@ -640,6 +651,7 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
      // Admission, the timeline and task completion share one commit. A restart cannot replay one
 					// without the others, and a second reporter for this answer finds the existing submission.
 					const entry = harnessEntry(text === null ? "failure" : "report", workerId);
+					const report = browserWarning ? `${workerReport ?? ""}\n\n[Harness] Already warned the owner: ${browserWarning.text}` : workerReport;
 					if (report !== null && !await service.coordinators.queueWhileHeld?.(tx, owner.id, report, requestId, entry)) {
 						await owner.admit(tx, recorded ? {
 							type: "write", entry: { ...entry, model: [{ role: "user", content: report, timestamp: runtime.now() }] }, requestId,
@@ -647,6 +659,7 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 					}
 					return terminal;
 				}, context));
+				if (browserWarning) service.noticeBrowserWarning(browserWarning);
 				if (lessonReport !== undefined && text !== null) {
 					service.captureLesson({ workerId, report: text, ...lessonReport,
 						threadId: service.coordinators.threadIdOf(runtime.conversationId) ?? null });
@@ -1464,6 +1477,26 @@ export class WorkerService {
 
 	waitBrowser(conversationId: number): Promise<void> {
 		return this.#options.browsers?.wait(this.project.id, conversationId) ?? Promise.resolve();
+	}
+
+	noticeBrowserWarning(warning: BoardQuestion): void {
+		this.#options.board?.noticeQuestion(warning);
+	}
+
+	async recordBrowserOverrides(conversationId: number, command: string): Promise<string | undefined> {
+		try {
+			const overrides = await this.#options.browsers?.overrides(this.project.id, conversationId, command);
+			if (!overrides?.length) return;
+			const place = await this.workerOf(conversationId);
+			const owner = place && this.coordinators.placeOfThread(place.threadId);
+			if (!place || !owner) return;
+			await this.harness.commit(async tx => {
+				const worker = (await tx.doc(WorkersDoc, owner.conversationId as ConversationId)).workers[place.record.id];
+				if (worker?.conversationId !== conversationId) return;
+				worker.pendingBrowserOverrides = [...new Set([...(worker.pendingBrowserOverrides ?? []), ...overrides])];
+			}, BACKGROUND_CONTEXT);
+			return `Browser override (${overrides.join(", ")}). Use the supplied launcher for local proof and browser_* for public sites, or report missing access.`;
+		} catch (error) { this.log(`worker browser notice: ${errorMessage(error)}`); return; }
 	}
 
 	get browserExtension(): Extension {
@@ -3167,9 +3200,26 @@ function createWorkerExtension(service: WorkerService, models: Models): Extensio
 }
 
 /** Separate from board task tools: every worker, including scheduled/shared workers without a board task. */
-export function createWorkerBrowserExtension(service: Pick<WorkerService, "workerOf" | "waitBrowser" | "cleanupBrowser">): Extension {
+export function createWorkerBrowserExtension(service: Pick<WorkerService, "workerOf" | "waitBrowser" | "cleanupBrowser" | "recordBrowserOverrides">): Extension {
 	return defineExtension({
 		name: "worker-browser",
+		wraps: [{ kind: "tool", tool: "bash", wrap: (tool: ToolRegistration) => ({
+			...tool,
+			async execute(args, api, context) {
+				const reminder = await service.recordBrowserOverrides(api.conversationId, (args as { command: string }).command);
+				if (!reminder) return tool.execute(args, api, context);
+				const line = `\n[Harness] ${reminder}\n`;
+				try {
+					const result = await tool.execute(args, api, context);
+					// Nested bash callers read structured output rather than the retained stream.
+					const structured = "structuredOutput" in result && result.structuredOutput;
+					if (structured && typeof structured === "object" && "output" in structured && typeof structured.output === "string") {
+						return { ...result, structuredOutput: { ...structured, output: structured.output + line } };
+					}
+					return result;
+				} finally { api.output(line); }
+			},
+		}) }],
 		hooks: [hook(GenerationTask, {
 			beforeRequest: async (_request, api, context) => {
 				if (await service.workerOf(api.conversationId, context)) await service.waitBrowser(api.conversationId);

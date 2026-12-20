@@ -758,6 +758,16 @@ public or signed-in sites to shared browser tools when available, and public rea
 Report missing access rather than starting another browser. The shared prompt tells coordinators the enabled
 roles, never a site list. A role refusal names the Shared browser settings screen.
 
+For workers with a managed launcher, the browser extension wraps `bash` (including nested calls).
+It looks for explicit changes to browser-specific environment values, session/profile and connection
+flags on browser invocations, or direct use of the CLI instead of the launcher. Ordinary HOME/TMPDIR
+changes, commands in other projects and tests merely mentioning flags do not count. This is a heuristic,
+not shell execution or a security boundary: scripts, aliases and expansion can hide commands. Nothing is
+blocked. A reminder follows shell output. Only setting names accumulate on the coordinator's durable worker
+record. Report admission consumes them once, appends a harness note for the coordinator and files a normal
+nonblocking board warning for that thread and task (project-wide without a task). The usual question
+notification runs after commit. No site names, paths, command text or values go into the warning.
+
 `agent-browser-pin.ts` carries native agent-browser **0.45.1**, upstream `vercel-labs/agent-browser`, with each npm
 package name, tarball URL and sha512 SRI for Linux x64/arm64 glibc/musl and macOS x64/arm64. Refresh with
 `bun scripts/pin-agent-browser.ts <version>` and review the generated diff as part of a Kemiri release. Runtime does
