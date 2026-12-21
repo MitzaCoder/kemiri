@@ -26,6 +26,13 @@ export async function rebuild(
 		requests: InspectorTimeline['requests'] = [];
 	const active = new Map<number, Part[]>();
 	const logged = new Map<string, RequestRow[]>();
+	const contentIds = new Map<string, number>();
+	function contentId(digest: string) {
+		const alias = contentIds.get(digest) ?? contentIds.size + 1;
+		contentIds.set(digest, alias);
+		return alias;
+	}
+	let replaced: Part[] | undefined;
 	const origins = new Map<string, { kind: string; label: string }>();
 	for (const row of rows) {
 		const key = `${row.at}:${row.model}`;
@@ -47,6 +54,7 @@ export async function rebuild(
 			at: row.at,
 			model: row.model,
 			wake: row.wake ?? wake,
+			...(summary && replaced ? { replaced } : {}),
 			summary,
 			startWorker,
 			prompt: row.promptTokens,
@@ -66,7 +74,14 @@ export async function rebuild(
 	const results = new Map<string, number>();
 	for await (const entry of source) {
 		if (entry.head !== undefined) {
-			for (const position of active.keys()) if (position < entry.head || position === head) end(position);
+			// Include even entries written between the last request and the summary. A new
+			// standing baseline is compared separately from the history cut.
+			replaced = entry.kind === 'pi.compaction' ? [] : undefined;
+			for (const [position, list] of active) {
+				if (position >= entry.head && position !== head) continue;
+				if (replaced) for (const p of list) if (p.source !== 'pi.system') replaced.push(p);
+				end(position);
+			}
 			head = entry.id;
 			summary = entry.kind === 'pi.compaction';
 			fallback.restart();
@@ -104,9 +119,10 @@ export async function rebuild(
 		}
 		for (const edit of entry.edits ?? []) end(edit.target);
 		splitInspectorParts(entry, ({ text, index, kind, label, position }) => {
-			if (recordings && ['summary', 'owner', 'harness'].includes(kind))
-				origins.set(Bun.SHA256.hash(text, 'hex'), { kind, label });
+			const digest = Bun.SHA256.hash(text, 'hex');
+			if (recordings && ['summary', 'owner', 'harness'].includes(kind)) origins.set(digest, { kind, label });
 			const part = {
+				contentId: contentId(digest),
 				entry: Number(entry.id),
 				index,
 				position: resultPosition ?? position,
@@ -138,7 +154,7 @@ export async function rebuild(
 			p.until = indices.get(original[p.until - 1])! + 1;
 		}
 	}
-	return { requests, parts: recordings.overlay({ projectId, conversationId }, requests, kept, origins) };
+	return { requests, parts: recordings.overlay({ projectId, conversationId }, requests, kept, origins, contentId) };
 }
 
 export class Inspector {

@@ -4833,7 +4833,7 @@ data class InspectorResponseContent(
 @Serializable
 data class InspectorResponseTimeline(
     val `requests`: List<InspectorResponseTimelineRequestsItem>,
-    val `parts`: List<InspectorResponseTimelinePartsItem>,
+    val `parts`: List<InspectorResponseTimelineRequestsItemReplacedItem>,
     val `family`: List<InspectorResponseTimelineFamilyItem>
 )
 
@@ -4844,6 +4844,7 @@ data class InspectorResponseTimelineRequestsItem(
     val `model`: String,
     val `wake`: String,
     val `summary`: Boolean,
+    val `replaced`: List<InspectorResponseTimelineRequestsItemReplacedItem>? = null,
     val `startWorker`: Boolean,
     val `prompt`: Double,
     val `read`: Double,
@@ -4857,7 +4858,8 @@ data class InspectorResponseTimelineRequestsItem(
 )
 
 @Serializable
-data class InspectorResponseTimelinePartsItem(
+data class InspectorResponseTimelineRequestsItemReplacedItem(
+    val `contentId`: Double? = null,
     val `recordingId`: Double? = null,
     val `entry`: Double,
     val `index`: Double,

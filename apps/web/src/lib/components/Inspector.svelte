@@ -1,4 +1,5 @@
 <script lang="ts">
+	import InspectorChanges from './InspectorChanges.svelte';
 	import InspectorWire from './InspectorWire.svelte';
 	import { onMount } from 'svelte';
 	import type { InspectorRequest, InspectorTimeline, InspectorResponse } from '@kemiri/protocol';
@@ -15,7 +16,7 @@
 	const project = $derived(backend.projects.find((p) => p.id === target.projectId));
 	const current = $derived(data?.family.find((f) => f.workerId === target.workerId));
 	const all = $derived(data ? columns(data) : []);
-	let showWire = $state(false);
+	let mode = $state<'parts' | 'changes' | 'wire'>('parts');
 	let selected = $state(0),
 		tab = $state('Make-up'),
 		kind = $state(''),
@@ -55,7 +56,7 @@
 	const time = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 	function choose(i: number) {
 		selected = i;
-		if (!all[i]?.recordingId) showWire = false;
+		if (!all[i]?.recordingId && mode === 'wire') mode = 'parts';
 		detail = true;
 		kind = '';
 		offset = 0;
@@ -80,6 +81,13 @@
 		partError = $state(''),
 		copied = $state('');
 	let sheet: HTMLDialogElement;
+	async function read(p: Part, reveal = false) {
+		const { content } = await backend.client.inspector({
+			target: { ...target, part: { recordingId: p.recordingId, entry: p.entry, index: p.index, reveal } },
+		});
+		if (!content) throw new Error('Part not available');
+		return content;
+	}
 	async function open(p: Part, reveal = false) {
 		part = p;
 		content = undefined;
@@ -87,10 +95,8 @@
 		copied = '';
 		if (!sheet.open) sheet.showModal();
 		try {
-			const result = await backend.client.inspector({
-				target: { ...target, part: { recordingId: p.recordingId, entry: p.entry, index: p.index, reveal } },
-			});
-			if (part === p) content = result.content;
+			const result = await read(p, reveal);
+			if (part === p) content = result;
 		} catch (e) {
 			if (part === p) partError = String(e);
 		}
@@ -210,7 +216,7 @@
 									class="line row"
 									aria-pressed={kind === k[0]}
 									onclick={() => {
-										showWire = false;
+										mode = 'parts';
 										kind = kind === k[0] ? '' : k[0];
 										offset = 0;
 										detail = true;
@@ -225,7 +231,7 @@
 					{:else}
 						{#each chunk as r}<button class="line row" aria-pressed={selected === r.i} onclick={() => choose(r.i)}>
 								#{r.i + 1} <small>{time(r.at)}</small><span>
-									{r.wake.replaceAll('_', ' ')}
+									{r.summary ? '↘ Summary' : r.wake.replaceAll('_', ' ')}
 									{r.miss ? '●' : ''}
 								</span>{fmt(r.total)}
 							</button>{/each}
@@ -247,13 +253,10 @@
 						scaled to input tokens.
 					</p>
 					<div class="line tools">
-						{#if q.recordingId}<button aria-pressed={!showWire} onclick={() => (showWire = false)}>Parts</button><button
-								aria-pressed={showWire}
-								onclick={() => (showWire = true)}
-							>
-								Wire
-							</button>{:else}<b>Parts</b>{/if}
-						{#if !showWire}<span>{filtered.length}</span>
+						<button aria-pressed={mode === 'parts'} onclick={() => (mode = 'parts')}>Parts</button>
+						<button aria-pressed={mode === 'changes'} onclick={() => (mode = 'changes')}>Changes</button>
+						{#if q.recordingId}<button aria-pressed={mode === 'wire'} onclick={() => (mode = 'wire')}>Wire</button>{/if}
+						{#if mode === 'parts'}<span>{filtered.length}</span>
 							{#if kind}<button
 									onclick={() => {
 										kind = '';
@@ -280,9 +283,21 @@
 								Biggest first
 							</button>{/if}
 					</div>
-					{#if showWire && q.recordingId}
+					{#if mode === 'changes'}
+						{#key selected}<InspectorChanges
+								parts={data.parts}
+								current={q}
+								previous={all[selected - 1]}
+								{open}
+								read={async (p) => (await read(p)).text}
+							/>{/key}
+					{:else if mode === 'wire' && q.recordingId}
 						{#key q.recordingId}<InspectorWire {backend} {target} recordingId={q.recordingId} />{/key}
-					{:else}<div class="parts">
+					{:else}
+						{#if q.summary}<button class="summary-link" onclick={() => (mode = 'changes')}>
+								↘ A summary landed before this request. See what it replaced ›
+							</button>{/if}
+						<div class="parts">
 							<div class="column">
 								{#each stack as row}<i style:background={row.color} style:flex={row.tokens}></i>{/each}
 								<div style:top={pct(q.read, q.total)}></div>
@@ -330,9 +345,9 @@
 					: 'project store'}
 			</p>
 			<p>
-				Sent {part.until - part.from}
-				{part.until - part.from === 1 ? 'time' : 'times'} · #{part.from + 1}–{part.until} · ≈ {money(carried)} carried at
-				API prices
+				{#if part.until === part.from}Stored before the summary, not yet sent.{:else}Sent {part.until - part.from}
+					{part.until - part.from === 1 ? 'time' : 'times'} · #{part.from + 1}–{part.until} · ≈ {money(carried)} carried at
+					API prices{/if}
 			</p>
 			{#if content}
 				<div class="line tools">
@@ -514,6 +529,13 @@
 		width: 10px;
 		height: 10px;
 		border-radius: 3px;
+	}
+	.summary-link {
+		display: block;
+		color: var(--accent);
+		background: var(--hover);
+		margin: 8px 0;
+		width: 100%;
 	}
 	.tools {
 		margin: 12px 0;

@@ -29,6 +29,8 @@ const n = Type.Number();
 const text = Type.String();
 // Half-open request ranges keep the index linear even when a baseline lasts for thousands of calls.
 const part = Type.Object({
+	// Equality alias local to this timeline. Never expose a credential-bearing text digest.
+	contentId: Type.Optional(n),
 	recordingId: Type.Optional(n),
 	entry: n,
 	index: n,
@@ -46,6 +48,7 @@ const request = Type.Object({
 	model: text,
 	wake: text,
 	summary: Type.Boolean(),
+	replaced: Type.Optional(Type.Array(part)),
 	startWorker: Type.Boolean(),
 	prompt: n,
 	read: n,

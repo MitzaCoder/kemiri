@@ -177,12 +177,13 @@ export class InspectorRecordings {
 		requests: InspectorTimeline['requests'],
 		rebuilt: InspectorTimeline['parts'],
 		origins: Map<string, { kind: string; label: string }>,
+		contentId: (digest: string) => number,
 	) {
 		type Part = InspectorTimeline['parts'][number];
 		const parts: Part[] = [];
 		const recorded = new Set<number>();
 		const previous = new Map<number, { id: number; part: Part }>();
-		const byId = new Map<number, ReturnType<typeof origins.get>>();
+		const byId = new Map<number, { alias: number; origin: ReturnType<typeof origins.get> }>();
 		requests.forEach((request, i) => {
 			if (!request.recordingId) return;
 			const manifest = this.get(scope, request.recordingId);
@@ -194,24 +195,25 @@ export class InspectorRecordings {
 			manifest.parts.forEach(([id, kind, label, bytes], index) => {
 				const prior = previous.get(index);
 
-				if (kind === 'owner') {
-					if (!byId.has(id)) {
-						const digest = this.db
-							.query<{ hash: string }, [number]>('SELECT hash FROM inspector_parts WHERE id=?')
-							.get(id)?.hash;
-						byId.set(id, digest ? origins.get(digest) : undefined);
-					}
-					const origin = byId.get(id);
-					if (origin) {
-						kind = origin.kind;
-						label = origin.label;
-					}
+				let identity = byId.get(id);
+				if (!identity) {
+					const digest = this.db
+						.query<{ hash: string }, [number]>('SELECT hash FROM inspector_parts WHERE id=?')
+						.get(id)?.hash;
+					if (!digest) throw new Error('Part not available');
+					identity = { alias: contentId(digest), origin: origins.get(digest) };
+					byId.set(id, identity);
+				}
+				if (kind === 'owner' && identity.origin) {
+					kind = identity.origin.kind;
+					label = identity.origin.label;
 				}
 				if (prior?.id === id && prior.part.until === i && prior.part.kind === kind && prior.part.label === label) {
 					prior.part.until++;
 					return;
 				}
 				const part = {
+					contentId: identity.alias,
 					recordingId: request.recordingId,
 					entry: request.recordingId!,
 					index,

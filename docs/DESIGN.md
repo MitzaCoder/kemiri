@@ -3699,6 +3699,20 @@ compares with the observed full HTTP JSON (after decoding Zstandard content enco
 If only the adapter body is known, as for a shortened continuation, socket frames or an unrecognized transport,
 **Matches the body Kemiri built** checks that full pre-transport JSON instead. Neither check asserts provider receipt.
 
+**Inspector → Changes (T792).** This request view compares the selected stack with its immediate predecessor,
+including across recording boundaries. The backend assigns timeline-local numbers to distinct text digests so the
+browser can match equal content without receiving raw hashes or loading the text. Match occurrences separately,
+from the tail when a summary cut the oldest history. A longest increasing subsequence of retained positions separates
+moves from shifts due to additions and removals. Pair standing updates by section or tool name, noting when the earlier
+copy remains. For other changed text, pair the same kind at an edited entry or recorded position outside a summary.
+Masked text and line differences load on demand through the existing owner-only part read. Both requests share one
+bar scale with cache-read boundaries; a first differing part does not establish why a cache miss happened.
+
+At compaction, the server collects the history entries before the first retained entry and the previous summary,
+including intervening replies not yet sent. The replacement list uses the stored entry references so the original text
+stays accessible for both recorded and rebuilt requests. The standing prompt is compared separately. Text bytes saved
+compare the replaced history with the summary; the change in total input tokens also reflects new input and prompt updates.
+
 **Cache health (T488).** A computer with a request log advertises `cache-health`. The optional `cache.stats`
 `cacheHealth: true` read returns the prompt-token read share, keep-warm success and attempt counts, and two
 warning flags. Older clients do not request or receive these fields. The share divides cached reads by uncached

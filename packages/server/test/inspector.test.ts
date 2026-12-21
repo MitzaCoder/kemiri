@@ -86,3 +86,77 @@ test('computer switch is off by default, survives restart, and rejects forwarded
 	expect(await owner.request({ type: 'inspector', enable: false })).toMatchObject({ enabled: false });
 	owner.close();
 });
+
+test('a summary identifies the cut entries independently of the visible request ranges', async () => {
+	const assistant = {
+		kind: 'pi.assistant',
+		model: [{ role: 'assistant', content: [{ type: 'text', text: 'last reply' }], model: 'demo', timestamp: 10 }],
+	};
+	async function* transcript() {
+		const data = [
+			{ kind: 'pi.user', model: [{ role: 'user', content: 'private message' }] },
+			assistant,
+			{ kind: 'pi.user', model: [{ role: 'user', content: 'private message' }] },
+			{ kind: 'pi.compaction', head: 3, model: [{ role: 'user', content: 'short summary' }] },
+			assistant,
+		];
+		for (const [i, entry] of data.entries()) yield { id: i + 1, conversationId: 1, ...entry } as unknown as EntryRecord;
+	}
+	const timeline = await rebuild(
+		transcript(),
+		'demo',
+		1,
+		{ threadId: 'main', kind: 'main', workerId: null, scheduleId: null, taskId: null },
+		[],
+	);
+	expect(timeline.requests[1]?.replaced?.map((p) => p.entry)).toEqual([1, 2]);
+	expect(timeline.parts[0]?.contentId).toBe(timeline.parts[1]?.contentId);
+	expect(JSON.stringify(timeline)).not.toContain('private message');
+});
+
+import { RequestLogStore } from '../src/request-log-store.ts';
+import { ConversationRequests } from '../src/request-log.ts';
+
+test('worker comparisons bridge a rebuilt prompt and a recorded summary without exposing text hashes', async () => {
+	const store = RequestLogStore.open(':memory:');
+	const identity = { kind: 'worker' as const, threadId: 'area', workerId: 'review', taskId: null, scheduleId: null };
+	const log = new ConversationRequests({ projectId: 'demo', conversationId: 42, identity });
+	const prompt = { role: 'system', sections: { skills: 'fixture instructions' } };
+	const summary = { role: 'user', content: 'summary text' };
+	const reply = (timestamp: number) => ({
+		role: 'assistant',
+		content: [{ type: 'text', text: 'noted' }],
+		model: 'demo',
+		timestamp,
+	});
+	async function* transcript() {
+		const data = [
+			{ kind: 'pi.system', model: [prompt] },
+			{ kind: 'pi.user', model: [{ role: 'user', content: 'worker brief' }] },
+			{ kind: 'pi.assistant', model: [reply(1)] },
+			{ kind: 'pi.compaction', head: 3, model: [summary] },
+			{ kind: 'pi.system', model: [prompt] },
+			{ kind: 'pi.assistant', model: [reply(2)] },
+		];
+		for (const [i, entry] of data.entries())
+			yield { id: i + 1, conversationId: 42, ...entry } as unknown as EntryRecord;
+	}
+	try {
+		const id = store.insert(
+			log.request(reply(2), { wake: 'continue', source: 'live', changes: null, retention: 'long' }),
+		);
+		const messages = [prompt, summary, reply(1)];
+		store.recordings.save(id, { messages, payload: { messages }, retention: 'long' });
+		const t = await rebuild(transcript(), 'demo', 42, identity, store.inspectorRows('demo', 42), store.recordings);
+		expect(t.requests.map((q) => q.recordingId)).toEqual([undefined, id]);
+		expect(t.requests[1]?.replaced?.map((p) => p.entry)).toEqual([2]);
+		const sections = t.parts.filter((p) => p.kind === 'skills');
+		expect(sections).toHaveLength(2);
+		expect(sections[0]!.contentId).toBeNumber();
+		expect(sections[0]!.contentId).toEqual(sections[1]!.contentId);
+		expect(t.parts.find((p) => p.kind === 'summary')?.recordingId).toBe(id);
+		expect(JSON.stringify(t)).not.toContain(Bun.SHA256.hash('fixture instructions', 'hex'));
+	} finally {
+		store.close();
+	}
+});
