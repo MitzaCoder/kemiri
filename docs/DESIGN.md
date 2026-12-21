@@ -3713,6 +3713,18 @@ including intervening replies not yet sent. The replacement list uses the stored
 stays accessible for both recorded and rebuilt requests. The standing prompt is compared separately. Text bytes saved
 compare the replaced history with the summary; the change in total input tokens also reflects new input and prompt updates.
 
+**Inspector → Items and Findings (T793).** Both tabs use the open conversation’s timeline, not its family or
+only the selected request. Items lists each continuous stored range. A reorder or recording boundary can give a
+part a new row. Size is mean estimated tokens per send. Carried sums those estimates over the range. Cost allocates
+input and cache charges by estimated share and stays unpriced if any price is missing. Prefix sums keep this linear
+in requests plus ranges. Repeats counts the peak concurrent copies of a kind, label and content across the timeline,
+not repeated sends of a single copy. Sort any column or filter by label, kind and repeated content.
+
+Findings links back to the masked source or a filtered table. It checks matching tool output, overlapping versions
+of a named section or definition, and the final prompt’s largest definition, standing share and tools without a
+matching call or result. No visible read call is a clue about listed skills, not proof they were unused. Indirect
+calls and activity absent from sent history cannot be inferred. No extra text is fetched until a part is opened.
+
 **Cache health (T488).** A computer with a request log advertises `cache-health`. The optional `cache.stats`
 `cacheHealth: true` read returns the prompt-token read share, keep-warm success and attempt counts, and two
 warning flags. Older clients do not request or receive these fields. The share divides cached reads by uncached

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import InspectorItems from './InspectorItems.svelte';
 	import InspectorChanges from './InspectorChanges.svelte';
 	import InspectorWire from './InspectorWire.svelte';
 	import { onMount } from 'svelte';
@@ -176,7 +177,7 @@
 			</section>
 		{/if}
 		<nav>
-			{#each ['Make-up', 'Requests', 'Family'] as name}<button
+			{#each ['Make-up', 'Requests', 'Items', 'Findings', 'Family'] as name}<button
 					aria-pressed={tab === name}
 					onclick={() => {
 						tab = name;
@@ -188,7 +189,11 @@
 					{name}
 				</button>{/each}
 		</nav>
-		{#if tab === 'Family'}
+		{#if tab === 'Items' || tab === 'Findings'}
+			<div class="ledger">
+				<InspectorItems parts={data.parts} requests={all} {tab} {open} showItems={() => (tab = 'Items')} />
+			</div>
+		{:else if tab === 'Family'}
 			<div class="family">
 				{#each data.family as member}
 					<a
@@ -494,6 +499,9 @@
 	.legend {
 		padding-top: 7px;
 	}
+	.ledger {
+		container: ledger / inline-size;
+	}
 	nav {
 		border-bottom: 1px solid var(--rule);
 		margin-bottom: 14px;
@@ -601,6 +609,14 @@
 		font-size: 12px;
 	}
 	@media (max-width: 700px) {
+		nav {
+			justify-content: space-between;
+			flex-wrap: wrap;
+		}
+		nav button {
+			padding: 10px 3px;
+			font-size: 12px;
+		}
 		.facts {
 			grid-template-columns: 1fr 1fr;
 			gap: 8px 0;
