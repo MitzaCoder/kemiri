@@ -430,7 +430,8 @@ private fun HarnessNavigation(
                                 expandedHeight = (if (projectHeader && context != null) 56.dp else 64.dp) *
                                     (if (context != null) LocalDensity.current.fontScale.coerceAtLeast(1f) else 1f),
                                 title = {
-                                    if (answerId != null) Text("Answers")
+                                    if (current is Destination.Inspector) Text("Inspector")
+                                    else if (answerId != null) Text("Answers")
                                     else if (current.isSettings()) Text("Settings")
                                     else if (headerContext != null) ProjectHeaderTitle(headerContext, chatWidth)
                                     else Text(when (current) {
@@ -486,6 +487,7 @@ private fun HarnessNavigation(
                             Destination.Usage -> UsageScreen(repository, modifier, navigate)
                             is Destination.ComputerUsage -> UsageScreen(repository, modifier, navigate, current.backendKey)
                             Destination.ArtifactLibrary -> ArtifactLibraryScreen(repository, sessions, artifactLibraryReads, modifier, navigate, onDiscuss = ::discuss)
+                            is Destination.Inspector -> if (context != null) io.github.mitzacoder.kemiri.features.inspector.InspectorScreen(context, modifier) else MissingBackend(modifier)
                             is Destination.ArtifactStudio -> if (context != null) ArtifactStudioScreen(context, current.artifactId, ::pop, modifier, onDiscuss = { discuss(context.route, it) }) else MissingBackend(modifier)
                             is Destination.Settings -> GeneralSettingsScreen(repository, current.page, settingsNavigator, requireNotNull(settingsScopes), navigate, connectPayload, onConnectHandled, modifier)
                             is Destination.ProjectSettings -> if (context != null) ProjectSettingsScreen(context, current.section, current.scheduleId, settingsNavigator, requireNotNull(settingsScopes), modifier, current.unavailableSection, current.advancedGroup) else MissingProjectSettings(settingsNavigator, requireNotNull(settingsScopes), modifier)

@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.BackendConfig
 import io.github.mitzacoder.kemiri.data.BackendSession
+import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.protocol.CacheStats
 import io.github.mitzacoder.kemiri.protocol.RecordedUsage
 import io.github.mitzacoder.kemiri.ui.components.Lucide
@@ -331,7 +332,7 @@ private fun PromptBilledAgain(stats: List<Pair<BackendConfig, CacheStats>>, comp
 }
 
 @Composable
-internal fun WorthALook(stats: List<Pair<BackendConfig, CacheStats>>, computerCount: Int, loading: Boolean, modifier: Modifier) {
+internal fun WorthALook(stats: List<Pair<BackendConfig, CacheStats>>, computerCount: Int, loading: Boolean, backends: List<BackendSession>, navigate: (Destination) -> Unit, modifier: Modifier) {
     var showingDiagnosis by rememberSaveable { mutableStateOf(false) }
     val reports = stats.map { it.second }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -356,7 +357,10 @@ internal fun WorthALook(stats: List<Pair<BackendConfig, CacheStats>>, computerCo
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     stats.forEach { (computer, report) -> key(computer.key) {
                         Text(computer.name, style = MaterialTheme.typography.titleMedium)
-                        CacheSection(report, wide)
+                        val enabled = backends.find { it.config.key == computer.key }?.inspectorEnabled?.collectAsStateWithLifecycle()?.value
+                        CacheSection(report, wide, if (enabled == true) { project, thread, worker ->
+                            navigate(Destination.Inspector(Destination.Chat(computer.key, project, thread, worker)))
+                        } else null)
                     } }
                 }
             }

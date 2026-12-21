@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -216,8 +217,11 @@ private const val ORB_MIN_WIDTH_DP = 640
     val publishedApp = if (apps != null) io.github.mitzacoder.kemiri.features.apps.appIdFromCall(part) else null
     val board = if(part.name == "board") boardCallView(part.arguments,part.text) else null
     when {
-        worker != null && context != null -> WorkerCallCard(part, worker, scope.workerTitlesBefore[part.key], worker.scheduleId?.let { scope.scheduleTitles[it] }, scope.projectWorkerModels) {
-            context.navigate(context.route.copy(workerId = worker.id,threadId = worker.threadId ?: context.route.threadId))
+        worker != null && context != null -> {
+            val chat = context.route.copy(workerId = worker.id, threadId = worker.threadId ?: context.route.threadId)
+            val inspect = context.backend.inspectorEnabled.collectAsStateWithLifecycle().value == true
+            WorkerCallCard(part, worker, scope.workerTitlesBefore[part.key], worker.scheduleId?.let { scope.scheduleTitles[it] }, scope.projectWorkerModels,
+                inspect = if (inspect) ({ context.navigate(Destination.Inspector(chat)) }) else null) { context.navigate(chat) }
         }
         runApprovalQuestionId(part) != null -> GenericToolCard(part, scope)
         part.name.startsWith("thread_") -> ThreadToolCard(part,scope.threads.find { it.id == threadCallId(part) },context,scope.artifacts)

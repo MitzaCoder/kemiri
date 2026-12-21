@@ -3743,6 +3743,20 @@ project brief from worker instructions. Sizes are UTF-8 bytes. Opening a sample 
 stored instructions, inputs and replies, including the final reply. These are the visible sides of the exchange, not
 a replay of the outside agent's private history, tools or individual provider calls.
 
+**Inspector on Android (T794).** Settings → This computer → Advanced uses the same server switch. The session
+reads it on connect. When enabled, More actions, worker cards, Info and Usage’s cache conversation rows open a
+backend/project/thread/worker-scoped Inspector destination. Family pushes another destination so Back returns to
+the caller. Only selection and navigation state are saveable. The request index and reveal state live in composition,
+not saved preferences. Opening a part or Wire asks for masked text first. Reveal explicitly reads that source again.
+
+The native phone layout uses a lazy horizontal timeline and lazy vertical lists. It builds category deltas,
+price and size prefix sums, simultaneous copy counts and findings off the UI thread. Only the selected and preceding
+stacks are needed for Changes. Rebuilt requests have no Wire action. Comparisons use the same timeline-local
+aliases as web, display the compaction cut and use the Android code viewer’s line comparison on masked text.
+
+Internal and Project load separately from conversation totals. Each sample opens on its recorded thread and worker
+or its internal scope. Outside-agent conversations show Exchange rather than a reconstructed request timeline.
+
 **Cache health (T488).** A computer with a request log advertises `cache-health`. The optional `cache.stats`
 `cacheHealth: true` read returns the prompt-token read share, keep-warm success and attempt counts, and two
 warning flags. Older clients do not request or receive these fields. The share divides cached reads by uncached

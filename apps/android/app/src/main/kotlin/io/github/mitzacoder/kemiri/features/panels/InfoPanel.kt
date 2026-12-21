@@ -103,6 +103,9 @@ import kotlinx.coroutines.launch
                 identity.name, identity.color, identity.kind, identity.area, identity.model, identity.thinking,
                 listOf("Project" to info.projectPath, "Working directory" to info.cwd).distinctBy { it.second }.map { (label, path) -> Triple(label, humanPath(path, info.homeDir), path) },
             ) { label, path -> copy(label, path) }
+            if (context.backend.inspectorEnabled.collectAsStateWithLifecycle().value == true) {
+                TextButton(onClick = { context.navigate(Destination.Inspector(route)) }) { Text("Inspect conversation") }
+            }
             if (usage != null) GlanceContext(
                 usage, stats, now, canSummarise, formOpen, instructions, sending, compactError,
                 onOpenForm = { formOpen = true }, onCancel = { formOpen = false }, onInstructions = { instructions = it }, onSubmit = ::summarise,

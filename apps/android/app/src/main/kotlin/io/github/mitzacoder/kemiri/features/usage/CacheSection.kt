@@ -38,7 +38,7 @@ private const val SHORT_LIST = 15
 
 /** Prompt-cache diagnosis for a computer and the period already read by Glance. */
 @Composable
-internal fun CacheSection(stats: CacheStats, wide: Boolean) {
+internal fun CacheSection(stats: CacheStats, wide: Boolean, inspect: ((String, String, String?) -> Unit)? = null) {
     val colors = Jarvis.colors
     val days = ((parseTime(stats.to) ?: 0.0) - (parseTime(stats.from) ?: 0.0))
         .div(86_400_000.0).let { kotlin.math.ceil(it).toLong().coerceAtLeast(1) }
@@ -63,6 +63,9 @@ internal fun CacheSection(stats: CacheStats, wide: Boolean) {
     if (stats.conversations.isNotEmpty()) CacheCard("Conversations that lost the most", wide) {
         stats.conversations.take(8).forEach { row ->
             ValueRow("${conversationLabel(row)} · ${row.projectName}", "${row.misses}× of ${row.requests}", money(row.missedCost), warn = true)
+            if (inspect != null && row.threadId != null) TextButton(onClick = { inspect(row.projectId, row.threadId, row.workerId) }) {
+                Text("Inspect ${conversationLabel(row)}")
+            }
         }
     }
     if (stats.misses.isNotEmpty()) MissesCard(stats, wide)

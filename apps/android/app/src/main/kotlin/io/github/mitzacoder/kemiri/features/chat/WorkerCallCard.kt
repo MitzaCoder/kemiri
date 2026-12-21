@@ -78,7 +78,7 @@ internal fun countWorkersOutsideModels(workers: List<WorkerSummary>, projectMode
     workers.count { (it.status == "running" || it.status == "idle") && isOutsideWorkerModels(it.model, projectModels) }
 
 @Composable internal fun WorkerCallCard(part: ChatPart, worker: WorkerSummary, previousTitle: String?, scheduleTitle: String?,
-    projectWorkerModels: List<WorkerModel>?, onOpen: (() -> Unit)?) {
+    projectWorkerModels: List<WorkerModel>?, inspect: (() -> Unit)? = null, onOpen: (() -> Unit)?) {
     val sent = workerSendLine(part, previousTitle)
     val schedule = workerScheduleLabel(worker.scheduleId, scheduleTitle)
     val shape = RoundedCornerShape(16.dp)
@@ -96,6 +96,7 @@ internal fun countWorkersOutsideModels(workers: List<WorkerSummary>, projectMode
                 Text(worker.title.ifBlank { worker.id }, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(worker.id, Modifier.widthIn(max = 112.dp), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = Jarvis.colors.fgSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            if (inspect != null) TextButton(onClick = inspect) { Text("Inspect conversation") }
             sent?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted) }
             Text(listOfNotNull(if (sent == null) workerToolAction(part.name) else null, workerPlace(worker), worker.model.modelId).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)

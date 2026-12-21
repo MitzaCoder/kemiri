@@ -28,6 +28,12 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient,
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val inspectorSetting = MutableStateFlow<Boolean?>(null)
+    val inspectorEnabled = inspectorSetting.asStateFlow()
+    private val inspectorLock = Mutex()
+    suspend fun loadInspector(enable: Boolean? = null) = inspectorLock.withLock {
+        inspectorSetting.value = client.request(InspectorRequest(enable = enable)).enabled
+    }
     private val mutableUserName = MutableStateFlow<String?>(null)
     val userName = mutableUserName.asStateFlow()
     private val mutableCoordinatorCompaction = MutableStateFlow<CoordinatorCompaction?>(null)
@@ -163,8 +169,12 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient,
                 if (!ready) {
                     mutableDeletions.update { it.copy(active = emptyMap()) }
                     mutableProjectsLoaded.value = false
+                    inspectorSetting.value = null
                 } else {
                     val connection = client.state.value
+                    if (connection.supports("inspector")) launch {
+                        try { loadInspector() } catch (e: CancellationException) { throw e } catch (_: Exception) { inspectorSetting.value = null }
+                    }
                     if (connection.supports("user-settings")) try { applyUserSettings(client.request(UserSettingsGetRequest()).settings) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
                     try { refreshProjects() } catch (e: CancellationException) { throw e } catch (e: Exception) { mutableError.value = e.message }
                     if (connection.supports("models")) try { refreshModels() } catch (e: CancellationException) { throw e } catch (_: Exception) {}

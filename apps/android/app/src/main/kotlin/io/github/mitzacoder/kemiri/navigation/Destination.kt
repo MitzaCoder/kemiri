@@ -18,6 +18,7 @@ sealed interface Destination {
     @Serializable @SerialName("io.github.mitzacoder.aiki.navigation.Destination.Usage") data object Usage : Destination
     @Serializable data class ComputerUsage(val backendKey: String) : Destination
     @Serializable data object ArtifactLibrary : Destination
+    @Serializable data class Inspector(val chat: Chat) : Destination
     @Serializable data class ArtifactStudio(val chat: Chat, val artifactId: String) : Destination
     /** General settings (web `/settings/...`): a section of this device's settings, a backend's page, or its Accounts; null is the list. */
     @Serializable @SerialName("io.github.mitzacoder.aiki.navigation.Destination.Settings") data class Settings(val page: GeneralPage = GeneralPage()) : Destination
@@ -85,6 +86,7 @@ fun Destination.chatRoute(): Destination.Chat? = when (this) {
     is Destination.Panel -> chat.copy(highlight = null)
     is Destination.Answers -> chat.copy(highlight = null)
     is Destination.Artifact -> chat.copy(highlight = null)
+    is Destination.Inspector -> chat.copy(highlight = null)
     is Destination.ArtifactStudio -> chat.copy(highlight = null)
     is Destination.ProjectSettings -> chat.copy(highlight = null)
     is Destination.Task -> chat.copy(highlight = null)

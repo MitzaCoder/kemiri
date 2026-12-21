@@ -68,6 +68,20 @@ internal fun ComputerAdvanced(repository: HarnessRepository, backend: BackendSes
     var confirmingRemove by rememberSaveable { mutableStateOf(false) }
     val connection by backend.client.state.collectAsStateWithLifecycle()
     SettingsSectionPage(ComputerSection.Advanced) {
+        if (connection.supports("inspector")) {
+            val enabled by backend.inspectorEnabled.collectAsStateWithLifecycle()
+            val save = rememberSaveState(backend.config.key)
+            SettingsGroup(title = "Inspector") {
+                SettingsRow("Inspect conversations", hint = "Rebuild saved conversations and record new requests for 90 days. Secrets are stored as sent and masked on screen where detected. Turning this off stops recording, not expiry.", status = save, control = RowControl.Inline) {
+                    if (enabled == null) TextButton(onClick = { scope.launch { save.run {
+                        try { backend.loadInspector() } catch (e: ClientException) {
+                            if (e.code == "auth_required") error("Sign in on this computer to use Inspector.") else throw e
+                        }
+                    } } }) { Text("Retry") }
+                    else SettingsSwitch(enabled == true, { next -> scope.launch { save.run { backend.loadInspector(next) } } }, "Inspector", connection.status == ConnectionStatus.Ready && save.status != SaveStatus.Saving)
+                }
+            }
+        }
         AdminSettingsGroup(backend)
         if (connection.supports("shared-browser")) key(backend.config.key, connection.generation) {
             BrowserSettingsGroup(backend, connection.status == ConnectionStatus.Ready, connection.generation)

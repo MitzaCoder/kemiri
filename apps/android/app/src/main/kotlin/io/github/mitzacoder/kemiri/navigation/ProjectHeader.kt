@@ -410,6 +410,9 @@ fun RowScope.ProjectHeaderActions(context: ProjectScreenContext, panel: Destinat
                 lineHeight = with(LocalDensity.current) { 12.dp.toSp() })
         }
         DropdownMenu(menu, { menu = false }) {
+            if (context.backend.inspectorEnabled.collectAsStateWithLifecycle().value == true) {
+                DropdownMenuItem(text = { Text("Inspect conversation") }, onClick = { menu = false; context.navigate(Destination.Inspector(route)) })
+            }
             ThisChatMenuGroup(context, threads, workers.firstOrNull { it.id == route.workerId }, models,
                 close = { menu = false }, askPromote = { promoting = true }, askStop = { stopping = true })
             Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {

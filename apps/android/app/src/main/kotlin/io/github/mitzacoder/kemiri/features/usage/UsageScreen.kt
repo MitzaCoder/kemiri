@@ -172,7 +172,7 @@ fun UsageScreen(repository: HarnessRepository, modifier: Modifier = Modifier, na
                             monthReadFailed = computers.any { it.monthly.error != null },
                             modifier = Modifier.onGloballyPositioned { sectionOffsets["Spend"] = it.positionInParent().y.roundToInt() },
                             openSpend = { row -> sheets = listOf(row.subscription?.let { UsageSheet.Subscription(it) } ?: UsageSheet.Spend(row, range, totalCost)) })
-                        WorthALook(stats, computers.size, readingSpend, Modifier.onGloballyPositioned { sectionOffsets["Worth a look"] = it.positionInParent().y.roundToInt() })
+                        WorthALook(stats, computers.size, readingSpend, selected, navigate, Modifier.onGloballyPositioned { sectionOffsets["Worth a look"] = it.positionInParent().y.roundToInt() })
                     }
                 }
             }
