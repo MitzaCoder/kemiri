@@ -206,6 +206,8 @@ type PendingRequest = {
 	streamTiming?: { firstTokenMs: number; streamEndMs: number };
 	recorded?: () => void;
 	captureWarm: boolean;
+	captureInspector: boolean;
+	http?: string | Uint8Array;
 	warm: Omit<WarmRequest, "row" | "payload">;
 	tag: RequestTag;
 	messages: readonly unknown[];
@@ -263,6 +265,7 @@ export function requestTail(messages: readonly unknown[]): RequestTail & { updat
 }
 
 export type RequestLogOptions = {
+	inspectorEnabled?: () => boolean;
 	store: RequestLogStore;
 	billingFor?: (provider: string) => Promise<RequestBilling | null>;
 	log?: (message: string) => void;
@@ -277,6 +280,7 @@ const LIVE_CONVERSATIONS = 64;
 
 export class RequestLog {
 	readonly store: RequestLogStore;
+	readonly #inspectorEnabled: () => boolean;
 	readonly warming: CoordinatorCacheWarm;
 	readonly #log: (message: string) => void;
 	readonly #now: () => number;
@@ -298,6 +302,7 @@ export class RequestLog {
 
 	constructor(options: RequestLogOptions) {
 		this.store = options.store;
+		this.#inspectorEnabled = options.inspectorEnabled ?? (() => false);
 		this.store.markWarmRestarted();
 		this.#log = options.log ?? ((message) => console.log(message));
 		this.#billingFor = async (provider) => {
@@ -395,6 +400,8 @@ export class RequestLog {
 				// The list as sent: a later change to the caller's array is not this request's.
 				const sent = [...messages];
 				let payload: unknown;
+				let http: string | Uint8Array | undefined;
+				const captureInspector = this.#inspectorEnabled();
 				let authFingerprint: string | undefined;
 				let cacheHeaders: Record<string, string> | undefined;
 				const sentModel = model as WarmRequest["model"];
@@ -402,16 +409,23 @@ export class RequestLog {
 				const captureWarm = this.warming.wantsWarm(tag.projectId, tag.identity.kind, sentModel);
 				const transport = (options?.fetch as typeof fetch | undefined) ?? globalThis.fetch;
 				const captureFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-					const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-					authFingerprint = cacheWarmAuthFingerprint(headers);
-					cacheHeaders = cacheWarmHeaders(headers);
+					if (captureInspector && init?.method?.toUpperCase() === "POST") {
+						if (typeof init.body === "string") http = init.body;
+						else if (init.body instanceof Uint8Array && new Headers(init.headers).get("content-encoding") === "zstd") http = init.body;
+					}
+					if (captureWarm) {
+						const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+						authFingerprint = cacheWarmAuthFingerprint(headers);
+						cacheHeaders = cacheWarmHeaders(headers);
+					}
 					return transport(input, init);
 				}) as typeof fetch;
 				const given = options?.onPayload as ((payload: unknown, model: unknown) => unknown) | undefined;
 				const observed = {
 					...options,
-					...(captureWarm ? { fetch: captureFetch } : {}),
+					...(captureWarm || captureInspector ? { fetch: captureFetch } : {}),
 					onPayload: async (body: unknown, bodyModel: unknown) => {
+						http = undefined;
 						const replaced = await given?.(body, bodyModel);
 						const sentBody = replaced ?? body;
 						if (isAnthropic && isRecord(sentBody)) {
@@ -454,7 +468,7 @@ export class RequestLog {
 						.result?.()
 						.then((message) => this.#enqueue({
 							...(firstTokenMs === undefined ? {} : { streamTiming: { firstTokenMs, streamEndMs: Math.round(performance.now() - began) } }),
-							recorded, captureWarm, tag: by, messages: sent, payload, message: message as AssistantLike, retention, warm: { models, model: sentModel, context: { messages: [] }, ...(authFingerprint === undefined ? {} : { authFingerprint }), ...(cacheHeaders === undefined ? {} : { cacheHeaders }), options: { ...options } as WarmRequest["options"] } }))
+							recorded, captureWarm, captureInspector, http, tag: by, messages: sent, payload, message: message as AssistantLike, retention, warm: { models, model: sentModel, context: { messages: [] }, ...(authFingerprint === undefined ? {} : { authFingerprint }), ...(cacheHeaders === undefined ? {} : { cacheHeaders }), options: { ...options } as WarmRequest["options"] } }))
 						.catch(recorded);
 				} catch {
 					recorded();
@@ -624,15 +638,20 @@ export class RequestLog {
 			changes,
 			source: "live",
 		});
-		await this.#writeLiveRow({ ...row, ...request.streamTiming, priced: request.message.usage?.tokenCountsReported !== false && hasCatalogPrice(request.warm.model) }, request.recorded);
+		const requestId = await this.#writeLiveRow({ ...row, ...request.streamTiming, priced: request.message.usage?.tokenCountsReported !== false && hasCatalogPrice(request.warm.model) }, request.recorded);
+		if (request.captureInspector && this.#inspectorEnabled() && isRecord(request.payload)) {
+			try { this.store.recordings.save(requestId, request); }
+			catch { this.#log("Inspector could not record a provider body. Usage was saved."); }
+		}
 		live.fingerprint = fingerprint;
 		this.store.savePromptState(projectId, conversationId, fingerprint, row.at);
 		await this.warming.real({ ...request.warm, row, payload: request.captureWarm ? request.payload : undefined });
 	}
-	async #writeLiveRow(row: RequestRow, recorded?: () => void): Promise<void> {
+	async #writeLiveRow(row: RequestRow, recorded?: () => void): Promise<number> {
 		const billing = await this.#billingFor(row.provider);
-		this.store.insert({ ...row, billing });
+		const id = this.store.insert({ ...row, billing });
 		recorded?.();
+		return id;
 	}
 }
 

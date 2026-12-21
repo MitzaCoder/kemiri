@@ -1,4 +1,5 @@
 <script lang="ts">
+	import InspectorWire from './InspectorWire.svelte';
 	import { onMount } from 'svelte';
 	import type { InspectorRequest, InspectorTimeline, InspectorResponse } from '@kemiri/protocol';
 	import type { BackendConnection } from '#lib/harness.svelte.js';
@@ -14,6 +15,7 @@
 	const project = $derived(backend.projects.find((p) => p.id === target.projectId));
 	const current = $derived(data?.family.find((f) => f.workerId === target.workerId));
 	const all = $derived(data ? columns(data) : []);
+	let showWire = $state(false);
 	let selected = $state(0),
 		tab = $state('Make-up'),
 		kind = $state(''),
@@ -53,6 +55,7 @@
 	const time = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 	function choose(i: number) {
 		selected = i;
+		if (!all[i]?.recordingId) showWire = false;
 		detail = true;
 		kind = '';
 		offset = 0;
@@ -85,7 +88,7 @@
 		if (!sheet.open) sheet.showModal();
 		try {
 			const result = await backend.client.inspector({
-				target: { ...target, part: { entry: p.entry, index: p.index, reveal } },
+				target: { ...target, part: { recordingId: p.recordingId, entry: p.entry, index: p.index, reveal } },
 			});
 			if (part === p) content = result.content;
 		} catch (e) {
@@ -116,7 +119,7 @@
 	<header>
 		<a href={back} aria-label="Back to conversation">←</a><b>Inspector</b><span>
 			{project?.name} / {current?.title ?? target.threadId}
-		</span><em>Rebuilt</em>
+		</span><em>{q?.recordingId ? 'Exact' : 'Rebuilt'}</em>
 	</header>
 	{#if data}
 		{#if q}
@@ -145,6 +148,7 @@
 					{#each chunk as r}
 						<button
 							class="bar"
+							class:rebuilt={!r.recordingId}
 							aria-label="Request {r.i + 1}"
 							aria-pressed={selected === r.i}
 							title="#{r.i + 1} · {time(r.at)} · {fmt(r.total)} · {r.wake}"
@@ -206,6 +210,7 @@
 									class="line row"
 									aria-pressed={kind === k[0]}
 									onclick={() => {
+										showWire = false;
 										kind = kind === k[0] ? '' : k[0];
 										offset = 0;
 										detail = true;
@@ -237,63 +242,75 @@
 							? `· ${fmt(q.miss)} missed (${q.reason})`
 							: ''}
 					</p>
-					<p>Rebuilt from stored messages, not the wire. ≈ Shares use text size scaled to input tokens.</p>
+					<p>
+						{q.recordingId ? 'Recorded at send time.' : 'Rebuilt from stored messages, not the wire.'} ≈ Shares use text size
+						scaled to input tokens.
+					</p>
 					<div class="line tools">
-						<b>Parts</b><span>{filtered.length}</span>
-						{#if kind}<button
+						{#if q.recordingId}<button aria-pressed={!showWire} onclick={() => (showWire = false)}>Parts</button><button
+								aria-pressed={showWire}
+								onclick={() => (showWire = true)}
+							>
+								Wire
+							</button>{:else}<b>Parts</b>{/if}
+						{#if !showWire}<span>{filtered.length}</span>
+							{#if kind}<button
+									onclick={() => {
+										kind = '';
+										offset = 0;
+									}}
+								>
+									{kinds.find((k) => k[0] === kind)?.[1]} ×
+								</button>{/if}
+							<button
+								aria-pressed={!biggest}
 								onclick={() => {
-									kind = '';
+									biggest = false;
 									offset = 0;
 								}}
 							>
-								{kinds.find((k) => k[0] === kind)?.[1]} ×
+								In order
+							</button><button
+								aria-pressed={biggest}
+								onclick={() => {
+									biggest = true;
+									offset = 0;
+								}}
+							>
+								Biggest first
 							</button>{/if}
-						<button
-							aria-pressed={!biggest}
-							onclick={() => {
-								biggest = false;
-								offset = 0;
-							}}
-						>
-							In order
-						</button><button
-							aria-pressed={biggest}
-							onclick={() => {
-								biggest = true;
-								offset = 0;
-							}}
-						>
-							Biggest first
-						</button>
 					</div>
-					<div class="parts">
-						<div class="column">
-							{#each stack as row}<i style:background={row.color} style:flex={row.tokens}></i>{/each}
-							<div style:top={pct(q.read, q.total)}></div>
-						</div>
-						<div class="rows">
-							{#each filtered.slice(offset, offset + pageSize) as row, i}
-								{#if !kind && !biggest && offset + i === boundary}<div class="water">
+					{#if showWire && q.recordingId}
+						{#key q.recordingId}<InspectorWire {backend} {target} recordingId={q.recordingId} />{/key}
+					{:else}<div class="parts">
+							<div class="column">
+								{#each stack as row}<i style:background={row.color} style:flex={row.tokens}></i>{/each}
+								<div style:top={pct(q.read, q.total)}></div>
+							</div>
+							<div class="rows">
+								{#each filtered.slice(offset, offset + pageSize) as row, i}
+									{#if !kind && !biggest && offset + i === boundary}<div class="water">
+											Cache line · {fmt(q.read)} read above
+										</div>{/if}
+									<button class="line row" onclick={() => open(row.p)}>
+										<i style:background={row.color}></i><span>{row.p.label}</span>≈ {fmt(row.tokens)} ›
+									</button>
+								{/each}
+								{#if !kind && !biggest && boundary === stack.length && offset + pageSize >= stack.length}<div
+										class="water"
+									>
 										Cache line · {fmt(q.read)} read above
 									</div>{/if}
-								<button class="line row" onclick={() => open(row.p)}>
-									<i style:background={row.color}></i><span>{row.p.label}</span>≈ {fmt(row.tokens)} ›
-								</button>
-							{/each}
-							{#if !kind && !biggest && boundary === stack.length && offset + pageSize >= stack.length}<div
-									class="water"
-								>
-									Cache line · {fmt(q.read)} read above
-								</div>{/if}
-							{#if filtered.length > pageSize}<div class="line">
-									<button disabled={!offset} onclick={() => (offset -= pageSize)}>Previous</button><span>
-										{offset + 1}–{Math.min(filtered.length, offset + pageSize)}
-									</span><button disabled={offset + pageSize >= filtered.length} onclick={() => (offset += pageSize)}>
-										Next
-									</button>
-								</div>{/if}
+								{#if filtered.length > pageSize}<div class="line">
+										<button disabled={!offset} onclick={() => (offset -= pageSize)}>Previous</button><span>
+											{offset + 1}–{Math.min(filtered.length, offset + pageSize)}
+										</span><button disabled={offset + pageSize >= filtered.length} onclick={() => (offset += pageSize)}>
+											Next
+										</button>
+									</div>{/if}
+							</div>
 						</div>
-					</div>
+					{/if}
 				</article>
 			</div>
 		{:else}<p>No stored requests yet.</p>{/if}
@@ -307,7 +324,11 @@
 	>
 		{#if part}
 			<div class="line"><b>{part.label}</b><span></span><button onclick={() => sheet.close()}>Close ×</button></div>
-			<p>Source · {part.source} #{part.entry} · {part.bytes.toLocaleString()} bytes of text in the project store</p>
+			<p>
+				Source · {part.source} #{part.entry} · {part.bytes.toLocaleString()} bytes of text in the {part.recordingId
+					? 'recording'
+					: 'project store'}
+			</p>
 			<p>
 				Sent {part.until - part.from}
 				{part.until - part.from === 1 ? 'time' : 'times'} · #{part.from + 1}–{part.until} · ≈ {money(carried)} carried at
@@ -442,7 +463,7 @@
 	.bar[aria-pressed='true'] {
 		outline: 2px solid var(--accent);
 	}
-	.bar:after {
+	.bar.rebuilt:after {
 		content: '';
 		position: absolute;
 		inset: 0;

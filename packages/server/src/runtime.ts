@@ -944,6 +944,7 @@ export class ProjectManager {
 			if (lessons.length) await this.#maintenance.lessons.consume(projectId, lessons.map(row => row.id));
 		}
 		for (const id of cleanup.answerIds) this.#onAnswersChanged?.(projectId, id, true);
+		this.#requestLog?.store.recordings.forget(projectId, cleanup.conversationIds);
 		for (const cid of cleanup.conversationIds) this.#requestLog?.warming.invalidate(projectId, "Conversation removed", cid);
 		await this.#notifications?.removeCoordinatorAlerts(projectId, cleanup);
 	}

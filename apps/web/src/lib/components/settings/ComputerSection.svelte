@@ -82,7 +82,7 @@
 {:else if section === 'advanced'}
  {#if backend.features?.includes('inspector')}
   <SettingsGroup title="Conversations">
-   <SettingsRow label="Inspector" for="inspect" control="auto" status={inspectorSave} hint="Rebuild requests from saved conversations on this computer. The request log covers 90 days. No extra recording. Likely secrets stay masked until revealed.">
+   <SettingsRow label="Inspector" for="inspect" control="auto" status={inspectorSave} hint="Record requests for 90 days on this computer. Secrets are stored as sent. Likely secrets are masked until revealed. Older requests are rebuilt.">
     <Switch id="inspect" checked={backend.inspectorEnabled} disabled={inspectorSave.status==='saving'} onchange={on=>void inspectorSave.run(()=>backend.loadInspectorSetting(on))} />
    </SettingsRow>
   </SettingsGroup>

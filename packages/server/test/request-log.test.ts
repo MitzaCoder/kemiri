@@ -328,6 +328,7 @@ describe("observing requests", () => {
 		await request(true, "opencode-go", undefined, toolUpdate);
 		await log.flush();
 		expect(sent).toHaveLength(5);
+		expect(log.store.inspectorRows("p", 1).some(row => row.recordingId !== undefined)).toBe(false);
 		const rows = log.store.rows({ from: 0, to: 10_000 });
 		expect(rows[0]?.firstTokenMs).toBeNumber();
 		expect(rows[0]?.streamEndMs).toBeNumber();

@@ -4769,11 +4769,19 @@ data class InspectorRequestTarget(
     val `projectId`: String,
     val `threadId`: String,
     val `workerId`: String? = null,
+    val `wire`: InspectorRequestTargetWire? = null,
     val `part`: InspectorRequestTargetPart? = null
 )
 
 @Serializable
+data class InspectorRequestTargetWire(
+    val `recordingId`: Long,
+    val `reveal`: Boolean
+)
+
+@Serializable
 data class InspectorRequestTargetPart(
+    val `recordingId`: Long? = null,
     val `entry`: Long,
     val `index`: Long,
     val `reveal`: Boolean
@@ -4797,8 +4805,23 @@ data class InspectorResponse(
     @kotlinx.serialization.EncodeDefault val `type`: String = "inspector",
     val `id`: String,
     val `enabled`: Boolean,
+    val `wire`: InspectorResponseWire? = null,
     val `content`: InspectorResponseContent? = null,
     val `timeline`: InspectorResponseTimeline? = null
+)
+
+@Serializable
+data class InspectorResponseWire(
+    val `match`: Boolean,
+    val `http`: Boolean,
+    val `missing`: Boolean,
+    val `digest`: String,
+    val `images`: Double,
+    val `marks`: List<String>,
+    val `retention`: String,
+    val `settings`: String,
+    val `text`: String,
+    val `masked`: Boolean
 )
 
 @Serializable
@@ -4816,6 +4839,7 @@ data class InspectorResponseTimeline(
 
 @Serializable
 data class InspectorResponseTimelineRequestsItem(
+    val `recordingId`: Double? = null,
     val `at`: Double,
     val `model`: String,
     val `wake`: String,
@@ -4834,6 +4858,7 @@ data class InspectorResponseTimelineRequestsItem(
 
 @Serializable
 data class InspectorResponseTimelinePartsItem(
+    val `recordingId`: Double? = null,
     val `entry`: Double,
     val `index`: Double,
     val `position`: Double,

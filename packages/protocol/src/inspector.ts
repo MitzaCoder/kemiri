@@ -11,8 +11,10 @@ export const InspectorRequestSchema = Type.Object({
 			projectId: key,
 			threadId: key,
 			workerId: Type.Optional(key),
+			wire: Type.Optional(Type.Object({ recordingId: Type.Integer({ minimum: 1 }), reveal: Type.Boolean() })),
 			part: Type.Optional(
 				Type.Object({
+					recordingId: Type.Optional(Type.Integer({ minimum: 1 })),
 					entry: Type.Integer({ minimum: 1 }),
 					index: Type.Integer({ minimum: 0 }),
 					reveal: Type.Boolean(),
@@ -27,6 +29,7 @@ const n = Type.Number();
 const text = Type.String();
 // Half-open request ranges keep the index linear even when a baseline lasts for thousands of calls.
 const part = Type.Object({
+	recordingId: Type.Optional(n),
 	entry: n,
 	index: n,
 	position: n,
@@ -38,6 +41,7 @@ const part = Type.Object({
 	bytes: n,
 });
 const request = Type.Object({
+	recordingId: Type.Optional(n),
 	at: n,
 	model: text,
 	wake: text,
@@ -56,6 +60,20 @@ const request = Type.Object({
 export const InspectorResponseSchema = Type.Object({
 	...header,
 	enabled: Type.Boolean(),
+	wire: Type.Optional(
+		Type.Object({
+			match: Type.Boolean(),
+			http: Type.Boolean(),
+			missing: Type.Boolean(),
+			digest: text,
+			images: n,
+			marks: Type.Array(text),
+			retention: text,
+			settings: text,
+			text,
+			masked: Type.Boolean(),
+		}),
+	),
 	content: Type.Optional(Type.Object({ text, masked: Type.Boolean() })),
 	timeline: Type.Optional(
 		Type.Object({

@@ -434,7 +434,9 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		const perMillion = unobservedModels.getModel(provider, modelId)?.cost.cacheRead;
 		return perMillion === undefined ? undefined : perMillion / 1_000_000;
 	};
+	const inspectorFlag = join(dataDir, "inspector.enabled");
 	const requestLog = openRequestLog(options.requestLog, dataDir, {
+		inspectorEnabled: () => existsSync(inspectorFlag),
 		log,
 		cacheReadPerToken,
 		billingFor: (provider) => requestBilling(credentials, unobservedModels, provider),
@@ -1222,8 +1224,12 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	const startedAt = new Date().toISOString();
 	const folderSearch = new FolderSearch(options.homeDir);
 	const connectionOptions = {
-  inspector: new Inspector(join(dataDir, 'inspector.enabled'), async id => { await store.require(id); return store.sessionPath(id); },
-    (id, conversationId) => requestLog?.store.inspectorRows(id, conversationId) ?? []),
+		inspector: new Inspector(
+			inspectorFlag,
+			async id => { await store.require(id); return store.sessionPath(id); },
+			(id, conversationId) => requestLog?.store.inspectorRows(id, conversationId) ?? [],
+			manager.files, requestLog?.store.recordings,
+		),
 		health: healthCounters,
 		folderSearch,
 		userSettings,

@@ -1,3 +1,5 @@
+import type { ChatFileStore } from './chat-files.ts';
+import type { InspectorRecordings } from './inspector-recordings.ts';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { ConversationId, EntryRecord } from '@earendil-works/pi-durable';
@@ -5,85 +7,12 @@ import type { InspectorRequest, InspectorResponse, InspectorTimeline } from '@ke
 import { entries, identities, openStorageReadOnly } from './request-backfill.ts';
 import { ConversationRequests, wakeOf } from './request-log.ts';
 import type { ConversationIdentity, RequestRow } from './request-log-store.ts';
-import { OWNER_CHAT_ENTRY } from './wire.ts';
+
 import { ServerError } from './errors.ts';
 
 type Part = InspectorTimeline['parts'][number];
-type Messages = NonNullable<EntryRecord['model']>;
-
-export function maskSecrets(value: string) {
-	return value
-		.replace(/-----BEGIN [^-\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\n]*PRIVATE KEY-----|$)/g, '••••')
-		.replace(/\b(Bearer|Basic)\s+[^\s"',;]+/gi, '$1 ••••')
-		.replace(
-			/(\b[\w.-]{0,80}(?:key|token|password|passwd|secret|authorization|cookie|credential)[\w.-]{0,80}["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi,
-			'$1••••',
-		)
-		.replace(/\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|eyJ)[\w.\/-]{6,}/g, '••••')
-		.replace(/(https?:\/\/)[^\s/@]+@/gi, '$1••••@');
-}
-
-// A stable index within the source entry also addresses replacements without ever reading application-only data.
-function split(
-	entry: EntryRecord,
-	visit: (part: { index: number; kind: string; label: string; position: number; text: string }) => void,
-) {
-	let index = 0;
-	function contribute(messages: Messages, position: number) {
-		function add(kind: string, label: string, text: string) {
-			if (text) visit({ index: index++, kind, label, position, text });
-		}
-		for (const message of messages) {
-			if (message.role === 'system') {
-				if (typeof message.content === 'string') add('rules', 'System prompt', message.content);
-				for (const [name, value] of Object.entries(message.sections ?? {})) {
-					const kind = /memory/.test(name)
-						? 'memory'
-						: /skills/.test(name)
-							? 'skills'
-							: /context|model_notes|addendum|preamble/.test(name)
-								? 'files'
-								: 'rules';
-					add(kind, name, value ?? `[remove ${name}]`);
-				}
-				for (const name of message.toolsRemoved ?? []) add('tools', 'Remove tool', JSON.stringify(name));
-				for (const tool of message.toolsAdded ?? []) add('tools', tool.name, JSON.stringify(tool, null, 2));
-				continue;
-			}
-			if (message.role === 'assistant' && ['aborted', 'error', 'deferred'].includes(message.stopReason)) continue;
-			const kind =
-				entry.kind === 'pi.compaction'
-					? 'summary'
-					: message.role === 'assistant'
-						? 'reply'
-						: message.role === 'toolResult'
-							? 'results'
-							: entry.kind === OWNER_CHAT_ENTRY
-								? 'owner'
-								: 'harness';
-			const label =
-				message.role === 'toolResult'
-					? message.toolName
-					: kind === 'summary'
-						? 'Conversation summary'
-						: kind === 'owner'
-							? 'Owner message'
-							: kind === 'reply'
-								? 'Reply'
-								: 'Harness message';
-			if (typeof message.content === 'string') add(kind, label, message.content);
-			else
-				for (const block of message.content) {
-					if (block.type === 'toolCall') add('calls', block.name, JSON.stringify(block, null, 2));
-					else if (block.type === 'thinking') add('thinking', 'Thinking', block.thinking);
-					else if (block.type === 'text') add(kind, label, block.text);
-					else add(kind, 'Attachment', `[${block.type} · binary data not shown]`);
-				}
-		}
-	}
-	contribute(entry.model ?? [], entry.id);
-	for (const edit of entry.edits ?? []) if (edit.messages) contribute(edit.messages, edit.target);
-}
+import { splitInspectorParts, maskSecrets } from './inspector-parts.ts';
+export { maskSecrets };
 
 export async function rebuild(
 	source: AsyncIterable<EntryRecord>,
@@ -91,11 +20,19 @@ export async function rebuild(
 	conversationId: number,
 	identity: ConversationIdentity,
 	rows: RequestRow[],
+	recordings?: InspectorRecordings,
 ) {
 	const parts: Part[] = [],
 		requests: InspectorTimeline['requests'] = [];
 	const active = new Map<number, Part[]>();
-	const logged = new Map(rows.map((row) => [`${row.at}:${row.model}`, row]));
+	const logged = new Map<string, RequestRow[]>();
+	const origins = new Map<string, { kind: string; label: string }>();
+	for (const row of rows) {
+		const key = `${row.at}:${row.model}`;
+		const list = logged.get(key) ?? [];
+		list.push(row);
+		logged.set(key, list);
+	}
 	const fallback = new ConversationRequests({ projectId, conversationId, identity });
 	let summary = false,
 		userTexts: string[] = [],
@@ -103,6 +40,25 @@ export async function rebuild(
 	function end(position: number) {
 		for (const part of active.get(position) ?? []) part.until = requests.length;
 		active.delete(position);
+	}
+	function addRequest(row: RequestRow, summary: boolean, startWorker: boolean, wake: string) {
+		requests.push({
+			recordingId: row.recordingId,
+			at: row.at,
+			model: row.model,
+			wake: row.wake ?? wake,
+			summary,
+			startWorker,
+			prompt: row.promptTokens,
+			read: row.cacheRead,
+			write: row.cacheWrite,
+			output: row.output,
+			...(row.priced === false || (!row.cost && row.priced !== true) ? {} : { cost: row.cost }),
+			readCost: row.costCacheRead,
+			newCost: row.costInput + row.costCacheWrite,
+			miss: row.missTokens,
+			reason: row.missReason ?? '',
+		});
 	}
 	let head = 0;
 	// A parallel batch can finish out of order. Like pi-durable, present results immediately
@@ -135,29 +91,21 @@ export async function rebuild(
 				continue;
 			const wake = wakeOf({ userTexts, toolResults, firstTurn: requests.length === 0, repeated: false }, identity);
 			const estimate = fallback.request(message, { source: 'backfill', wake, changes: null, retention: null });
-			const row = logged.get(`${message.timestamp}:${message.model}`) ?? estimate;
-			requests.push({
-				at: row.at,
-				model: row.model,
-				wake: row.wake ?? wake,
+			const row = logged.get(`${message.timestamp}:${message.model}`)?.shift() ?? estimate;
+			addRequest(
+				row,
 				summary,
-				startWorker: message.content.some((b) => b.type === 'toolCall' && b.name === 'worker_spawn'),
-				prompt: row.promptTokens,
-				read: row.cacheRead,
-				write: row.cacheWrite,
-				output: row.output,
-				...(row.priced === false || (!row.cost && row.priced !== true) ? {} : { cost: row.cost }),
-				readCost: row.costCacheRead,
-				newCost: row.costInput + row.costCacheWrite,
-				miss: row.missTokens,
-				reason: row.missReason ?? '',
-			});
+				message.content.some((b) => b.type === 'toolCall' && b.name === 'worker_spawn'),
+				wake,
+			);
 			summary = false;
 			userTexts = [];
 			toolResults = 0;
 		}
 		for (const edit of entry.edits ?? []) end(edit.target);
-		split(entry, ({ text, index, kind, label, position }) => {
+		splitInspectorParts(entry, ({ text, index, kind, label, position }) => {
+			if (recordings && ['summary', 'owner', 'harness'].includes(kind))
+				origins.set(Bun.SHA256.hash(text, 'hex'), { kind, label });
 			const part = {
 				entry: Number(entry.id),
 				index,
@@ -176,7 +124,21 @@ export async function rebuild(
 		});
 	}
 	for (const position of active.keys()) end(position);
-	return { requests, parts: parts.filter((p) => p.until > p.from) };
+	const kept = parts.filter((p) => p.until > p.from);
+	if (!recordings) return { requests, parts: kept };
+	// A failed attempt can have a recording without a committed assistant entry.
+	const extra = [...logged.values()].flat().filter((row) => row.recordingId);
+	if (extra.length) {
+		const original = [...requests];
+		for (const row of extra) addRequest(row, false, false, 'unknown');
+		requests.sort((a, b) => a.at - b.at);
+		const indices = new Map(requests.map((q, i) => [q, i]));
+		for (const p of kept) {
+			p.from = indices.get(original[p.from])!;
+			p.until = indices.get(original[p.until - 1])! + 1;
+		}
+	}
+	return { requests, parts: recordings.overlay({ projectId, conversationId }, requests, kept, origins) };
 }
 
 export class Inspector {
@@ -184,6 +146,8 @@ export class Inspector {
 		private flag: string,
 		private path: (projectId: string) => Promise<string>,
 		private rows: (projectId: string, conversationId: number) => RequestRow[],
+		private files: ChatFileStore,
+		private recordings?: InspectorRecordings,
 	) {}
 	async read({ id, type, enable, target }: InspectorRequest): Promise<InspectorResponse> {
 		if (enable !== undefined && target) throw new ServerError('bad_request', 'Separate switch and read requests');
@@ -201,6 +165,18 @@ export class Inspector {
 			if (!match) throw new ServerError('bad_request', 'Conversation not found');
 			const [number, identity] = match,
 				conversationId = number as ConversationId;
+			const scope = { projectId, conversationId: number };
+			if (target.wire) {
+				const wire = await this.recordings?.wire(scope, target.wire.recordingId, this.files, target.wire.reveal);
+				if (!wire || !existsSync(this.flag)) throw new ServerError('bad_request', 'Recording unavailable');
+				return { ...response, wire };
+			}
+			if (part?.recordingId) {
+				const raw = this.recordings?.part(scope, part.recordingId, part.index);
+				if (raw === undefined || !existsSync(this.flag)) throw new ServerError('bad_request', 'Recording unavailable');
+				const text = part.reveal ? raw : maskSecrets(raw);
+				return { ...response, content: { text, masked: text !== raw } };
+			}
 			if (part) {
 				const entryId = part.entry as EntryRecord['id'];
 				const [entry] = (
@@ -213,7 +189,7 @@ export class Inspector {
 				).items;
 				let raw: string | undefined;
 				if (entry)
-					split(entry, (p) => {
+					splitInspectorParts(entry, (p) => {
 						if (p.index === part.index) raw = p.text;
 					});
 				if (raw === undefined) throw new ServerError('bad_request', 'Part no longer available');
@@ -233,6 +209,7 @@ export class Inspector {
 				number,
 				identity,
 				this.rows(projectId, number),
+				this.recordings,
 			);
 			if (!existsSync(this.flag)) throw new ServerError('bad_request', 'Inspector is off');
 			return { ...response, timeline: { ...timeline, family } };

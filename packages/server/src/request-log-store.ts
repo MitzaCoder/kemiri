@@ -1,3 +1,4 @@
+import { createRecordingTables, InspectorRecordings } from "./inspector-recordings.ts";
 import { summarizeSpeeds, type SpeedSample } from "./model-speeds.ts";
 import type { OverviewUsage } from "./coordinator-overview.ts";
 import type { CacheWarmStretch, ContextActivity } from "@kemiri/protocol";
@@ -75,6 +76,7 @@ export function isKeepWarmSuccess({ stopReason, cacheRead, cacheWrite }: Pick<Re
 }
 
 export type RequestRow = ConversationIdentity & {
+	recordingId?: number;
 	billing?: RequestBilling | null;
 	periodId?: number | null;
 	/** Null for legacy rows whose catalog price at the time of the request is unknown. */
@@ -341,6 +343,7 @@ export type BackfillRecord = { projectId: string; doneAt: number; rows: number; 
 export class RequestLogStore {
 	readonly #db: Database;
 	#closed = false;
+	readonly recordings: InspectorRecordings;
 	readonly ledger: LimitLedger;
 	readonly subscriptionTerms: SubscriptionTerms;
 	readonly #warmListeners = new Set<(projectId?: string, conversationId?: number) => void>();
@@ -365,6 +368,7 @@ export class RequestLogStore {
 
 	private constructor(db: Database, private readonly catalogPricing?: RequestCatalogPricing) {
 		this.#db = db;
+		this.recordings = new InspectorRecordings(db);
 		this.ledger = new LimitLedger(db);
 		this.subscriptionTerms = new SubscriptionTerms(db, this.ledger);
 		const knownColumns = new Set(db.query<{ name: string }, []>("PRAGMA table_info(requests)").all().map(column => column.name));
@@ -498,6 +502,7 @@ export class RequestLogStore {
 			db.close();
 			throw error;
 		}
+		createRecordingTables(db);
 		db.exec("CREATE INDEX IF NOT EXISTS usage_rollup_by_task ON usage_rollup (project_id, task_id) WHERE task_id IS NOT NULL");
 		db.query("INSERT OR IGNORE INTO meta (key, value) VALUES ('internal_since', ?)").run(String(options.now ?? Date.now()));
 		db.query("INSERT OR IGNORE INTO meta (key, value) VALUES ('live_since', ?)").run(String(options.now ?? Date.now()));
@@ -569,16 +574,16 @@ export class RequestLogStore {
 		return row === null ? null : Number(row.value);
 	}
 
-	insert(row: RequestRow): void {
-		this.#db.transaction(() => this.#insertRequest(row))();
+	insert(row: RequestRow): number {
+		return this.#db.transaction(() => this.#insertRequest(row))();
 	}
 
-	#insertRequest(row: RequestRow): void {
+	#insertRequest(row: RequestRow): number {
 		row = this.#withCatalogCost(row);
 		if (row.periodId === undefined && (row.billing === "subscription" || row.billing === "plan_key")) {
 			row = { ...row, periodId: this.ledger.bindingPeriodId(row.provider, row.at) };
 		}
-		this.#insert.run(toDb(row) as never);
+		const result = this.#insert.run(toDb(row) as never);
 		addToUsageRollup(this.#db, row);
 		if (row.billing === "subscription" || row.billing === "plan_key") {
 			this.ledger.requestEnded(row.provider, row.at + (row.durationMs ?? 0));
@@ -591,6 +596,7 @@ export class RequestLogStore {
 		this.#projectUsageVersion.set(row.projectId, (this.#projectUsageVersion.get(row.projectId) ?? 0) + 1);
 		const prevMax = this.#projectMaxRequestAt.get(row.projectId) ?? this.#initialMaxRequestAt;
 		if (row.at > prevMax) this.#projectMaxRequestAt.set(row.projectId, row.at);
+		return Number(result.lastInsertRowid);
 	}
 
 	insertMany(rows: readonly RequestRow[]): void {
@@ -599,13 +605,14 @@ export class RequestLogStore {
 		})();
 	}
 
-	/** The conversation's newest request, for a tracker to go on from after a restart. */
 	inspectorRows(projectId: string, conversationId: number): RequestRow[] {
-  return this.#db.query<DbRow, [string, number]>(
-   "SELECT * FROM requests WHERE project_id = ? AND conversation_id = ? AND source != 'keepWarm' AND purpose IS NULL ORDER BY at, id",
-  ).all(projectId, conversationId).map(fromDb);
- }
+		return this.#db.query<DbRow & { request_id: number | null }, [string, number]>(`
+			SELECT r.*, i.request_id FROM requests r LEFT JOIN inspector_records i ON r.id = i.request_id
+			WHERE project_id = ? AND conversation_id = ? AND source != 'keepWarm' AND purpose IS NULL ORDER BY at, id
+		`).all(projectId, conversationId).map(row => ({ ...fromDb(row), ...(row.request_id ? { recordingId: row.request_id } : {}) }));
+	}
 
+	/** The conversation's newest request, for a tracker to go on from after a restart. */
 	previousRequest(projectId: string, conversationId: number): (PreviousRequest & { at: number }) | undefined {
 		const row = this.#db
 			.query<{ at: number; prompt_tokens: number; provider: string; model: string }, [string, number]>(
@@ -687,6 +694,7 @@ export class RequestLogStore {
 		this.#db.query("DELETE FROM cache_warm_snapshots WHERE json_extract(snapshot, '$.request.row.at') < ?").run(now - 8 * 3_600_000);
 		const prunedStretches = this.#db.query("DELETE FROM cache_warm_stretches WHERE at < ?").run(cutoff).changes;
 		this.ledger.closeExpired(now, cutoff);
+		this.recordings.removeBefore(cutoff);
 		const removed = this.#db.query("DELETE FROM requests WHERE at < ?").run(cutoff).changes;
 		this.#db.query("DELETE FROM prompt_state WHERE updated_at < ?").run(cutoff);
 		this.#db.query("DELETE FROM limit_samples WHERE at < ?").run(cutoff);

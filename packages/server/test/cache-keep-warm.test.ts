@@ -1,3 +1,4 @@
+import { ChatFileStore } from '../src/chat-files.ts';
 import { createHarnessModels } from "../src/models.ts";
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { cacheWarmAuthFingerprint, cacheWarmHeaders } from "../src/cache-warm-transport.ts";
@@ -220,7 +221,7 @@ it.each(["read", "write", "error"] as const)("replays the full Anthropic continu
 	const clock = new Clock();
 	clock.at = Date.now();
 	const store = RequestLogStore.open(":memory:");
-	const log = new RequestLog({ store, warmClock: clock });
+	const log = new RequestLog({ store, warmClock: clock, inspectorEnabled: () => true });
 	try {
 		const credentials = new InMemoryCredentialStore();
 		await credentials.modify("anthropic", async () => ({ type: "api_key", key: "fake-test-only" }));
@@ -265,6 +266,15 @@ it.each(["read", "write", "error"] as const)("replays the full Anthropic continu
 		const second = await models.streamSimple(model, continued, options).result();
 		expect(second.stopReason).toBe("stop");
 		await log.flush();
+		const inspected = store.inspectorRows("p", 1);
+		expect(inspected).toHaveLength(2);
+		for (const [index, row] of inspected.entries()) {
+			const wire = await store.recordings.wire({ projectId: "p", conversationId: 1 }, row.recordingId!, new ChatFileStore("unused"), true);
+			expect(wire.match).toBe(true);
+			expect(wire.http).toBe(index === 0);
+			expect(JSON.parse(wire.text)).toEqual(index === 0 ? wireBodies[0] : fullBodies[1]);
+			expect(wire.marks.length).toBeGreaterThan(0);
+		}
 		expect(wireBodies[0]).toEqual({ ...fullBodies[0], thread: { type: "create" } });
 		expect(wireBodies[1]?.thread).toEqual({ type: "continue", previous_message_id: "real-1" });
 		expect(wireBodies[1]?.system).toBeUndefined();

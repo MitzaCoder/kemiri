@@ -3660,10 +3660,10 @@ Subscription and spend details open in bottom sheets. The subscription sheet ret
 current calendar month for plan comparison. Plan prices can be edited in AI accounts. Project breakdowns include work
 without a task; task rows can open the original task on its computer.
 
-**Inspector (T790, rebuilt web view).** Settings → This computer → Advanced → Inspector controls one
+**Inspector (T790–T791, web).** Settings → This computer → Advanced → Inspector controls one
 `inspector.enabled` flag per backend, absent by default. The `inspector` WebSocket request requires an authenticated
-owner session (or a direct local owner with authentication off), including for switch changes. There is no agent tool,
-model prompt addition or extra request recording. Links appear in chat More actions and Info, the graph's worker
+owner session (or a direct local owner with authentication off), including for switch changes. There is no agent tool or
+model prompt addition. Links appear in chat More actions and Info, the graph's worker
 preview and Usage → Worth a look → Prompt-cache diagnosis → Conversations that lost the most. The project route
 `inspector?thread=…&worker=…` uses the same stored thread and worker ownership as request backfill. Family follows
 those links between General, area or job coordinators and their workers.
@@ -3672,12 +3672,32 @@ The server scans stored model entries in pages, closing part ranges on edits, re
 retained history. The initial system sections and tool declarations lead the stack; patches remain positional.
 Assistant entries mark request boundaries. Matching request-log rows by conversation, timestamp and model supplies
 usage, cost, misses and wakes for the retained 90 days. Beyond that, stored usage and inferred wakes remain where
-available. Internal, keep-warm and unmatched attempts have no separate column. This is not a provider payload:
-adapter changes, non-text attachments and unstored calls cannot be recovered. The client sweeps the part ranges
+available. **Rebuilt** requests cannot recover adapter changes, non-text attachments or unstored calls. The client sweeps the part ranges
 into a timeline, shows requests and parts in pages and estimates shares by UTF-8 size scaled to reported input
 (or four bytes per token without a total). The cache boundary is approximate; carried cost shares input and cache
 cost by size. Opening a part reads that entry separately. The server masks likely secrets by default, including in
 copies. Reveal requests unmasked text for that part. Pattern detection cannot guarantee that every secret is found.
+
+**Exact and Wire.** With the switch on, the existing `RequestLog.observeModels` listener captures tagged conversation
+requests for which the provider exposes a JSON body. There is no pi-durable change. Internal maintenance and keep-warm
+calls are not conversation recordings. The listener observes the final `onPayload` replacement and the fetch body,
+without reading streams, storing HTTP headers or changing the request. The completion queue saves the normal usage row
+first and checks the switch again before writing a separate recording. Failed captures leave usage intact. A provider
+without a payload hook or an unavailable log leaves the transcript-based view; an unmatched recorded attempt still
+gets a column. Turning the switch off hides Inspector and stops recording, not the existing 90-day expiry clock.
+
+`inspector_records` in the request log keys a Zstandard-compressed manifest by usage row ID. It orders message parts
+(including the reader date), cache-mark paths, retention and lossless JSON fragments by local IDs for `inspector_parts`
+SHA-256 hashes. Text and syntax share compressed blobs. Provider settings live in the body. Images refer to the
+conversation's existing content-addressed attachments; a missing file prevents verification. The log’s daily prune
+and coordinator removal drop manifests and reclaim only parts whose final reference went away. Raw secrets may occur
+in this store. Owner-only reads scope both the row and its parts by project and conversation. The timeline merges
+consecutive equal recorded positions and fills unrecorded intervals from transcript ranges.
+
+Wire reconstructs and hashes JSON before formatting, masking or substituting image labels. **Matches what was sent**
+compares with the observed full HTTP JSON (after decoding Zstandard content encoding), including provider thread creation.
+If only the adapter body is known, as for a shortened continuation, socket frames or an unrecognized transport,
+**Matches the body Kemiri built** checks that full pre-transport JSON instead. Neither check asserts provider receipt.
 
 **Cache health (T488).** A computer with a request log advertises `cache-health`. The optional `cache.stats`
 `cacheHealth: true` read returns the prompt-token read share, keep-warm success and attempt counts, and two
@@ -7213,7 +7233,7 @@ closes. Concurrent triggers share one promise. Restart restores admission, so un
 not retried even after failure/crash/stop; new evidence is eligible later. Audit-created stale facts
 are not their own new evidence. Provider results flow through `observeInternalModels` with purpose
 `report_audit`: usage breakdown labels **Report audit**, attributed to project/model (not a fake task
-or conversation). No prompt text is stored in the request log. No audit-specific pushes are added.
+or conversation). No audit prompt text is stored in the request log. No audit-specific pushes are added.
 
 ### Task watcher, offline (T313, stage D of T305)
 
