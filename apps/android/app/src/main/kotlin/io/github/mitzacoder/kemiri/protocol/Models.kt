@@ -4767,6 +4767,8 @@ data class InspectorRequest(
 @Serializable
 data class InspectorRequestTarget(
     val `projectId`: String,
+    val `standing`: Boolean? = null,
+    val `internal`: String? = null,
     val `threadId`: String,
     val `workerId`: String? = null,
     val `wire`: InspectorRequestTargetWire? = null,
@@ -4805,9 +4807,49 @@ data class InspectorResponse(
     @kotlinx.serialization.EncodeDefault val `type`: String = "inspector",
     val `id`: String,
     val `enabled`: Boolean,
+    val `internal`: List<InspectorResponseInternalItem>? = null,
+    val `standing`: InspectorResponseStanding? = null,
     val `wire`: InspectorResponseWire? = null,
     val `content`: InspectorResponseContent? = null,
     val `timeline`: InspectorResponseTimeline? = null
+)
+
+@Serializable
+data class InspectorResponseInternalItem(
+    val `recordingId`: Double,
+    val `at`: Double,
+    val `purpose`: String,
+    val `model`: String,
+    val `wire`: Boolean,
+    val `parts`: List<InspectorResponseInternalItemPartsItem>
+)
+
+@Serializable
+data class InspectorResponseInternalItemPartsItem(
+    val `index`: Double,
+    val `kind`: String,
+    val `label`: String,
+    val `bytes`: Double
+)
+
+@Serializable
+data class InspectorResponseStanding(
+    val `coordinator`: Double,
+    val `worker`: Double,
+    val `parts`: List<InspectorResponseStandingPartsItem>
+)
+
+@Serializable
+data class InspectorResponseStandingPartsItem(
+    val `index`: Double,
+    val `kind`: String,
+    val `label`: String,
+    val `bytes`: Double,
+    val `coordinator`: Double,
+    val `worker`: Double,
+    val `recordingId`: Double,
+    val `threadId`: String,
+    val `workerId`: String? = null
 )
 
 @Serializable
@@ -4833,6 +4875,7 @@ data class InspectorResponseContent(
 @Serializable
 data class InspectorResponseTimeline(
     val `requests`: List<InspectorResponseTimelineRequestsItem>,
+    val `outside`: List<InspectorResponseTimelineRequestsItemReplacedItem>? = null,
     val `parts`: List<InspectorResponseTimelineRequestsItemReplacedItem>,
     val `family`: List<InspectorResponseTimelineFamilyItem>
 )

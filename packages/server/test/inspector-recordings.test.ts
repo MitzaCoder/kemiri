@@ -109,3 +109,48 @@ test('storage slope for 2,000 requests/day with a rolling 700 kB prompt and 13 k
 	expect(daily).toBeLessThan(12_000_000);
 	db.close();
 }, 60000);
+
+test('standing counts distinct requests by role, excludes internal calls and scopes project brief samples', () => {
+	const store = RequestLogStore.open(':memory:');
+	const main = { kind: 'main' as const, threadId: 'main', workerId: null, scheduleId: null, taskId: null };
+	const worker = { ...main, kind: 'worker' as const, workerId: 'design' };
+	try {
+		for (const [i, conversationId] of [1, 2, 2, 2].entries()) {
+			const log = new ConversationRequests({
+				...scope,
+				conversationId,
+				identity: conversationId === 1 ? main : worker,
+			});
+			const row = log.request({ timestamp: i + 1 }, { wake: 'user', retention: 'long', changes: null, source: 'live' });
+			const id = store.insert(i === 3 ? { ...row, purpose: 'compaction' } : row);
+			const messages = [
+				{
+					role: 'system',
+					sections: {
+						skills: 'One',
+						instructions: conversationId === 1 ? 'Rules' : 'Rules<project-brief>Check</project-brief>',
+					},
+				},
+				{ role: 'system', sections: { skills: 'One' } },
+			];
+			store.recordings.save(id, { messages, payload: { messages }, retention: 'long' });
+		}
+		const known = new Map<number, typeof main | typeof worker>([
+			[1, main],
+			[2, worker],
+		]);
+		const result = store.recordings.standing('demo', known);
+		expect(result).toMatchObject({ coordinator: 1, worker: 2 });
+		expect(result.parts).toHaveLength(3);
+		const brief = result.parts.find((p) => p.label === 'Project brief')!;
+		for (const part of result.parts) expect(part).toMatchObject({ coordinator: part === brief ? 0 : 1, worker: 2 });
+		expect(brief.workerId).toBe('design');
+		expect(store.recordings.part(scope, brief.recordingId, brief.index)).toBeUndefined();
+		expect(store.recordings.part({ ...scope, conversationId: 2 }, brief.recordingId, brief.index)).toBe(
+			'<project-brief>Check</project-brief>',
+		);
+		expect(store.recordings.standing('another', known).parts).toEqual([]);
+	} finally {
+		store.close();
+	}
+});

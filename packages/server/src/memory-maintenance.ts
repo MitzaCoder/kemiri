@@ -1,3 +1,4 @@
+import { internalRequest } from "./internal-request.ts";
 /**
  * Memory maintenance: the pass that keeps a scope's topics few, true and findable.
  *
@@ -503,7 +504,7 @@ export class MemoryMaintenanceService {
 					`Maintain it now. Use memory_list and memory_read when you need the full text.`,
 					...(lessonIds.length === 0 ? [] : ["", batch.text]),
 				].join("\n");
-				await runMemoryAgent({
+				await internalRequest.run(target.scope === "project" ? { projectId: target.projectId } : {}, () => runMemoryAgent({
 					models: this.#models,
 					model: settings.model as ModelRef,
 					thinkingLevel: settings.thinkingLevel as ThinkingLevel | null,
@@ -512,7 +513,7 @@ export class MemoryMaintenanceService {
 					tools: memoryAgentTools({ scopes: [target.scope], archives: true }),
 					execute: memoryAgentExecutor(editor),
 					log: this.#log,
-				});
+				}));
 				const result = await editor.commit({
 					kind: "maintenance",
 					source: this.#source(target),

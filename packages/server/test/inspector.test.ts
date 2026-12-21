@@ -160,3 +160,38 @@ test('worker comparisons bridge a rebuilt prompt and a recorded summary without 
 		store.close();
 	}
 });
+
+test('outside agents expose the stored exchange and final answer, not an estimated prompt', async () => {
+	async function* history() {
+		yield {
+			id: 1,
+			kind: 'input',
+			conversationId: 3,
+			model: [{ role: 'user', content: 'Brief' }],
+		} as unknown as EntryRecord;
+		yield {
+			id: 2,
+			kind: 'pi.assistant',
+			conversationId: 3,
+			model: [
+				{
+					role: 'assistant',
+					api: 'official-agent',
+					model: 'fixture',
+					content: [{ type: 'text', text: 'All done' }],
+					timestamp: 14,
+				},
+			],
+		} as unknown as EntryRecord;
+	}
+	const result = await rebuild(
+		history(),
+		'p',
+		3,
+		{ kind: 'worker', threadId: 'main', workerId: 'worker', taskId: null, scheduleId: null },
+		[],
+	);
+	expect(result.requests).toEqual([]);
+	expect(result.outside?.map((p) => p.kind)).toEqual(['harness', 'reply']);
+	expect(JSON.stringify(result)).not.toContain('All done');
+});

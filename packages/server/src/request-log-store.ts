@@ -605,10 +605,10 @@ export class RequestLogStore {
 		})();
 	}
 
-	inspectorRows(projectId: string, conversationId: number): RequestRow[] {
+	inspectorRows(projectId: string, conversationId: number, internal = false): RequestRow[] {
 		return this.#db.query<DbRow & { request_id: number | null }, [string, number]>(`
 			SELECT r.*, i.request_id FROM requests r LEFT JOIN inspector_records i ON r.id = i.request_id
-			WHERE project_id = ? AND conversation_id = ? AND source != 'keepWarm' AND purpose IS NULL ORDER BY at, id
+			WHERE project_id = ? AND conversation_id = ? AND source != 'keepWarm' AND ${internal ? 'purpose IS NOT NULL AND i.request_id IS NOT NULL' : 'purpose IS NULL'} ORDER BY at, id
 		`).all(projectId, conversationId).map(row => ({ ...fromDb(row), ...(row.request_id ? { recordingId: row.request_id } : {}) }));
 	}
 
@@ -616,19 +616,19 @@ export class RequestLogStore {
 	previousRequest(projectId: string, conversationId: number): (PreviousRequest & { at: number }) | undefined {
 		const row = this.#db
 			.query<{ at: number; prompt_tokens: number; provider: string; model: string }, [string, number]>(
-				"SELECT at, prompt_tokens, provider, model FROM requests WHERE project_id = ? AND conversation_id = ? AND source != 'keepWarm' AND prompt_tokens > 0 ORDER BY at DESC, id DESC LIMIT 1",
+				"SELECT at, prompt_tokens, provider, model FROM requests WHERE project_id = ? AND conversation_id = ? AND source != 'keepWarm' AND purpose IS NULL AND prompt_tokens > 0 ORDER BY at DESC, id DESC LIMIT 1",
 			)
 			.get(projectId, conversationId);
 		if (row === null) return undefined;
 		const cached = this.#db
 			.query<{ found: number }, [string, number]>(
-				"SELECT EXISTS (SELECT 1 FROM requests WHERE project_id = ? AND conversation_id = ? AND source != 'keepWarm' AND cache_read + cache_write > 0) AS found",
+				"SELECT EXISTS (SELECT 1 FROM requests WHERE project_id = ? AND conversation_id = ? AND source != 'keepWarm' AND purpose IS NULL AND cache_read + cache_write > 0) AS found",
 			)
 			.get(projectId, conversationId);
 		// The cache lasts as long as the newest write asked for: the tracker's rule (`CacheMissTracker`), from the rows.
 		const write = this.#db
 			.query<{ hour: number | null }, [string, number]>(
-				"SELECT cache_write_1h AS hour FROM requests WHERE project_id = ? AND conversation_id = ? AND source != 'keepWarm' AND cache_write > 0 ORDER BY at DESC, id DESC LIMIT 1",
+				"SELECT cache_write_1h AS hour FROM requests WHERE project_id = ? AND conversation_id = ? AND source != 'keepWarm' AND purpose IS NULL AND cache_write > 0 ORDER BY at DESC, id DESC LIMIT 1",
 			)
 			.get(projectId, conversationId);
 		return {
@@ -645,7 +645,7 @@ export class RequestLogStore {
 	lastRequestAt(projectId: string, conversationId: number): number | undefined {
 		const row = this.#db
 			.query<{ at: number }, [string, number]>(
-				"SELECT MAX(at) AS at FROM requests WHERE project_id = ? AND conversation_id = ? AND source != 'keepWarm'",
+				"SELECT MAX(at) AS at FROM requests WHERE project_id = ? AND conversation_id = ? AND source != 'keepWarm' AND purpose IS NULL",
 			)
 			.get(projectId, conversationId);
 		return row?.at ?? undefined;

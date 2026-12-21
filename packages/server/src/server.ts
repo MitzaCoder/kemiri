@@ -75,7 +75,7 @@ import { MemoryStore } from "./memory.ts";
 import type { AntigravityInstaller } from "./antigravity-install.ts";
 import { antigravityDefinition } from "./official-agents/antigravity.ts";
 import { OfficialAgentMcpBridge } from "./official-agents/mcp-bridge.ts";
-import { OfficialAgentSessions } from "./official-agents/provider.ts";
+import { OfficialAgentSessions, isWorkerOnlyModel } from "./official-agents/provider.ts";
 import { officialAgentAccounts } from "./official-agents/auth.ts";
 import { readAntigravityQuota } from "./official-agents/antigravity-quota.ts";
 import { LocalModelServers } from "./local-models.ts";
@@ -1227,8 +1227,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		inspector: new Inspector(
 			inspectorFlag,
 			async id => { await store.require(id); return store.sessionPath(id); },
-			(id, conversationId) => requestLog?.store.inspectorRows(id, conversationId) ?? [],
-			manager.files, requestLog?.store.recordings,
+			(id, conversationId, internal) => requestLog?.store.inspectorRows(id, conversationId, internal) ?? [],
+			manager.files, requestLog?.store.recordings, model => isWorkerOnlyModel(models, model),
 		),
 		health: healthCounters,
 		folderSearch,

@@ -1,3 +1,4 @@
+import { internalRequest } from "./internal-request.ts";
 import { isWorkerOnlyModel } from "./official-agents/provider.ts";
 /**
  * Compaction of the coordinator.
@@ -446,14 +447,14 @@ export class CompactionService {
 		];
 		let answer: AssistantMessage;
 		try {
-			answer = await this.#models.completeSimple(model, { messages }, {
+			answer = await internalRequest.run({ conversationId: conversation.id }, () => this.#models.completeSimple(model, { messages }, {
 				// A summary is asked once: it is not worth warming a provider cache with it.
 				sessionId,
 				cacheRetention: "none",
 				maxTokens: summaryMaxTokens(model),
 				...(agent.thinkingLevel === "off" ? {} : { reasoning: agent.thinkingLevel }),
 				...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }),
-			});
+			}));
 		} catch (error) {
 			this.#log(`compaction summary request failed: ${errorMessage(error)}`);
 			return undefined;

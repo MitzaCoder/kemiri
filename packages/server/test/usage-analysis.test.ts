@@ -282,3 +282,31 @@ it('reads a full local month and task/project details from pruned roll-ups witho
 		{ key: '["garden","T2"]', cost: 4 },
 	]);
 });
+
+it("keeps internal prompts only while enabled, separate from the served conversation turns", async () => {
+	const store = RequestLogStore.open(":memory:");
+	let enabled = false;
+	const log = new RequestLog({ store, inspectorEnabled: () => enabled });
+	cleanups.push(() => log.close());
+	const faux = fauxProvider();
+	const models = createModels();
+	models.setProvider(faux.provider);
+	faux.setResponses(Array.from({ length: 3 }, () => () => fauxAssistantMessage("Done")));
+	const observed = log.observeInternalModels(models, "garden", "memory_extraction", 7);
+	for (const state of [false, true, true]) {
+		enabled = state;
+		const messages = [{ role: "user" as const, content: "Remember this", timestamp: 100 }];
+		await observed.completeSimple(observed.getModel("faux", "faux-1")!, { systemPrompt: "Choose facts", messages });
+		messages.push({ ...messages[0]! });
+		if (store.rows({ from: 0, to: Date.now() + 1 }).length === 2) enabled = false;
+		await log.flush();
+	}
+	const scope = { projectId: "garden", conversationId: 7 };
+	expect(store.inspectorRows("garden", 7)).toEqual([]);
+	expect(store.previousRequest("garden", 7)).toBeUndefined();
+	const calls = store.recordings.internal(store.inspectorRows("garden", 7, true), scope);
+	expect(calls).toHaveLength(1);
+	expect(calls[0]?.parts.map((p) => p.kind)).toEqual(["rules", "harness"]);
+	expect(store.recordings.part(scope, calls[0]!.recordingId, 1)).toBe("Remember this");
+	expect(store.inspectorRows("garden", 8, true)).toEqual([]);
+});

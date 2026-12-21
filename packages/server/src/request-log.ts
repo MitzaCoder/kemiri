@@ -1,3 +1,4 @@
+import { internalRequest } from "./internal-request.ts";
 import { matchesModelScope } from "./limit-ledger.ts";
 import { stateKind } from "./state-identity.ts";
 import { cacheWarmAuthFingerprint, cacheWarmHeaders, supportsCacheWarm } from "./cache-warm-transport.ts";
@@ -485,30 +486,74 @@ export class RequestLog {
 		});
 	}
 
-	/** Known internal services only. Never guesses a role from prompt text, and never persists prompt content. */
-	observeInternalModels(models: Models, projectId: string, purpose: InternalUsagePurpose): Models {
-		const record = (message: AssistantLike, priced: boolean): void => {
-			if (this.#closed) return;
-			this.#queue = this.#queue.then(async () => {
-				await new Promise(resolve => setTimeout(resolve, 0));
-				try {
-					const requests = new ConversationRequests({ projectId, conversationId: 0, identity: UNKNOWN_IDENTITY });
-					const row = requests.request(message, { wake: null, retention: "none", changes: null, source: "live" });
-					await this.#writeLiveRow({ ...row, purpose, priced });
-				} catch (error) { this.#log(`request log: internal usage could not be recorded: ${errorMessage(error)}`); }
-			});
+	/** Keep maintenance usage separate from turns, even when it serves one conversation. */
+	observeInternalModels(
+		models: Models,
+		project: string,
+		purpose: InternalUsagePurpose,
+		conversation: number | ((session: string) => Promise<number>) = 0,
+	): Models {
+		const complete: Models["completeSimple"] = async (model, context, options) => {
+			const scope = internalRequest.getStore();
+			const projectId = scope?.projectId ?? project;
+			const capture = this.#inspectorEnabled();
+			// Memory agents append to the same array between rounds. Snapshot before awaiting.
+			const messages = capture
+				? [
+						...(context.systemPrompt || context.tools
+							? [{ role: "system", content: context.systemPrompt, toolsAdded: context.tools }]
+							: []),
+						...context.messages,
+					]
+				: [];
+			let payload: unknown;
+			const answer = await models.completeSimple(
+				model,
+				context,
+				!capture
+					? options
+					: {
+							...options,
+							onPayload: async (body, ref) => {
+								const replacement = await options?.onPayload?.(body, ref);
+								payload = replacement ?? body;
+								return replacement;
+							},
+						},
+			);
+			if (!this.#closed)
+				this.#queue = this.#queue.then(async () => {
+					await new Promise((resolve) => setTimeout(resolve, 0));
+					try {
+						const conversationId =
+							scope?.conversationId ??
+							(typeof conversation === "number"
+								? conversation
+								: options?.sessionId
+									? await conversation(options.sessionId).catch(() => 0)
+									: 0);
+						const requests = new ConversationRequests({ projectId, conversationId, identity: UNKNOWN_IDENTITY });
+						const retention = options?.cacheRetention ?? "none";
+						const row = requests.request(answer, { wake: null, retention, changes: null, source: "live" });
+						const requestId = await this.#writeLiveRow({ ...row, purpose, priced: hasCatalogPrice(model) });
+						if (capture && this.#inspectorEnabled()) {
+							try {
+								this.store.recordings.save(requestId, { messages, payload, retention, internal: true });
+							} catch {
+								this.#log("Inspector could not record an internal request. Usage was saved.");
+							}
+						}
+					} catch (error) {
+						this.#log(`request log: internal usage could not be recorded: ${errorMessage(error)}`);
+					}
+				});
+			return answer;
 		};
 		return new Proxy(models, {
 			get(target, property, receiver) {
+				if (property === "completeSimple") return complete;
 				const value = Reflect.get(target, property, receiver) as unknown;
-				if (typeof value !== "function") return value;
-				if (property === "completeSimple") return async (...args: unknown[]) => {
-					const priced = hasCatalogPrice(args[0] as WarmRequest["model"] | undefined);
-					const answer = await value.apply(target, args) as AssistantLike;
-					record(answer, priced);
-					return answer;
-				};
-				return value.bind(target);
+				return typeof value === "function" ? value.bind(target) : value;
 			},
 		});
 	}

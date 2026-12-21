@@ -108,7 +108,7 @@ export async function openStorageReadOnly(path: string): Promise<SqliteStorage> 
 	return SqliteStorage.open(new ReadOnlySqlite(path));
 }
 
-type WorkerLike = { title?: unknown; id?: unknown; conversationId?: unknown; taskId?: unknown; scheduleId?: unknown };
+type WorkerLike = { model?: { provider: string; modelId: string }; title?: unknown; id?: unknown; conversationId?: unknown; taskId?: unknown; scheduleId?: unknown };
 type ThreadLike = WorkerLike;
 
 async function documentValue(storage: Storage, kind: string, conversationId: number): Promise<Record<string, unknown> | undefined> {
@@ -122,8 +122,16 @@ function text(value: unknown): string | null {
 	return typeof value === "string" && value.length > 0 ? value : null;
 }
 
+/** The built-in summarizer supplies a durable session ID rather than a conversation ID. */
+export async function providerConversation(storage: Storage, sessionId: string) {
+	for (const id of (await identities(storage)).keys()) {
+		if ((await documentValue(storage, "pi.provider", id))?.sessionId === sessionId) return id;
+	}
+	return 0;
+}
+
 /** Who each conversation is: main, the threads in main's thread list, the workers in every coordinator's worker list. */
-export async function identities(storage: Storage, titles?: Map<number, string>): Promise<Map<number, ConversationIdentity>> {
+export async function identities(storage: Storage, titles?: Map<number, string>, models?: Map<number, { provider: string; modelId: string }>): Promise<Map<number, ConversationIdentity>> {
 	const main = Number(ROOT_CONVERSATION_ID);
 	const known = new Map<number, ConversationIdentity>([
 		[main, { kind: "main", threadId: MAIN_THREAD_ID, workerId: null, taskId: null, scheduleId: null }],
@@ -151,6 +159,7 @@ export async function identities(storage: Storage, titles?: Map<number, string>)
 		for (const worker of Object.values(workers as Record<string, WorkerLike>)) {
 			const id = text(worker.id);
 			if (id === null || typeof worker.conversationId !== "number") continue;
+			if (worker.model) models?.set(worker.conversationId, worker.model);
 			titles?.set(worker.conversationId, text(worker.title) ?? id);
 			known.set(worker.conversationId, {
 				kind: "worker",

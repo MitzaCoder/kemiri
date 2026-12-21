@@ -1,3 +1,4 @@
+import { providerConversation } from "./request-backfill.ts";
 import { RemovalDoc, finishDeletion, type DeletionCleanup } from "./coordinator-removal.ts";
 import { CoordinatorDeletions } from "./coordinator-deletion.ts";
 import { previewCoordinatorDeletion } from "./coordinator-delete-preview.ts";
@@ -1717,7 +1718,9 @@ export class ProjectManager {
 			harness = await HarnessImpl.open(
 				storage,
 				{
-					models: this.models,
+					// pi-durable uses completeSimple for worker and fallback compaction, streamSimple for turns.
+					models: this.#requestLog?.observeInternalModels(this.models, project.id, "compaction",
+						session => providerConversation(storage, session)) ?? this.models,
 					registry,
 					settings: () => ({
 						// A run that fails with a model error keeps the inputs queued behind it until another input arrives
@@ -1862,7 +1865,7 @@ export class ProjectManager {
 			conversation,
 			memory: this.#memory,
 			store: this.#extractions,
-			models: this.#requestLog?.observeInternalModels(this.models, project.id, "memory_extraction") ?? this.models,
+			models: this.#requestLog?.observeInternalModels(this.models, project.id, "memory_extraction", conversation.id) ?? this.models,
 			log: (message) => this.#log(`project ${project.id}: ${message}`),
 		});
 		// A background thread's compactions are extracted too, each conversation by its own service.
@@ -1883,7 +1886,7 @@ export class ProjectManager {
 						background: true,
 						memory: this.#memory,
 						store: this.#extractions,
-						models: this.#requestLog?.observeInternalModels(this.models, project.id, "memory_extraction") ?? this.models,
+						models: this.#requestLog?.observeInternalModels(this.models, project.id, "memory_extraction", conversationId) ?? this.models,
 						log,
 					});
 					threadExtractions.set(conversationId, service);

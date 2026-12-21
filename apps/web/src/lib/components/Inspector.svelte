@@ -1,6 +1,7 @@
 <script lang="ts">
 	import InspectorItems from './InspectorItems.svelte';
 	import InspectorChanges from './InspectorChanges.svelte';
+	import InspectorScope from './InspectorScope.svelte';
 	import InspectorWire from './InspectorWire.svelte';
 	import { onMount } from 'svelte';
 	import type { InspectorRequest, InspectorTimeline, InspectorResponse } from '@kemiri/protocol';
@@ -71,6 +72,7 @@
 	onMount(async () => {
 		try {
 			data = (await backend.client.inspector({ target })).timeline;
+			if (data?.outside) tab = 'Exchange';
 			selected = Math.max(0, (data?.requests.length ?? 0) - 1);
 			start = Math.floor(selected / pageSize) * pageSize;
 		} catch (e) {
@@ -126,10 +128,12 @@
 	<header>
 		<a href={back} aria-label="Back to conversation">←</a><b>Inspector</b><span>
 			{project?.name} / {current?.title ?? target.threadId}
-		</span><em>{q?.recordingId ? 'Exact' : 'Rebuilt'}</em>
+		</span>{#if data?.outside}<em>Outside agent</em>{:else if q && !['Project', 'Internal'].includes(tab)}<em>
+				{q.recordingId ? 'Exact' : 'Rebuilt'}
+			</em>{/if}
 	</header>
 	{#if data}
-		{#if q}
+		{#if q && !['Project', 'Internal'].includes(tab)}
 			<div class="facts">
 				<div>Request #{selected + 1} sent<b>{q.prompt ? '' : '≈ '}{fmt(q.total)}</b>input tokens</div>
 				<div>Standing prompt<b>≈ {fmt(q.standing)}</b>{pct(q.standing, q.total)} of this request</div>
@@ -177,7 +181,7 @@
 			</section>
 		{/if}
 		<nav>
-			{#each ['Make-up', 'Requests', 'Items', 'Findings', 'Family'] as name}<button
+			{#each [...(data.outside ? ['Exchange'] : ['Make-up', 'Requests', 'Items', 'Findings']), 'Internal', 'Project', 'Family'] as name}<button
 					aria-pressed={tab === name}
 					onclick={() => {
 						tab = name;
@@ -193,6 +197,8 @@
 			<div class="ledger">
 				<InspectorItems parts={data.parts} requests={all} {tab} {open} showItems={() => (tab = 'Items')} />
 			</div>
+		{:else if tab === 'Internal' || tab === 'Project' || tab === 'Exchange'}
+			{#key tab}<InspectorScope {backend} {target} {tab} outside={data.outside} />{/key}
 		{:else if tab === 'Family'}
 			<div class="family">
 				{#each data.family as member}
@@ -377,6 +383,7 @@
 		overflow: auto;
 		background: var(--chat-bg);
 		color: var(--chat-fg);
+		--columns: minmax(0, 1fr) minmax(76px, 15%) repeat(2, minmax(48px, 12%));
 		--rule: var(--chat-border);
 		--muted: var(--chat-fg-muted);
 		--accent: light-dark(#275d86, #8acdf5);
@@ -503,11 +510,13 @@
 		container: ledger / inline-size;
 	}
 	nav {
+		gap: 2px;
+		flex-wrap: wrap;
 		border-bottom: 1px solid var(--rule);
 		margin-bottom: 14px;
 	}
 	nav button {
-		padding: 10px 12px;
+		padding: 10px clamp(4px, 1vw, 12px);
 		font-weight: 600;
 		border-radius: 0;
 	}

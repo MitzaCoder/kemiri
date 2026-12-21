@@ -3660,7 +3660,7 @@ Subscription and spend details open in bottom sheets. The subscription sheet ret
 current calendar month for plan comparison. Plan prices can be edited in AI accounts. Project breakdowns include work
 without a task; task rows can open the original task on its computer.
 
-**Inspector (T790–T791, web).** Settings → This computer → Advanced → Inspector controls one
+**Inspector (T790–T791, T795, web).** Settings → This computer → Advanced → Inspector controls one
 `inspector.enabled` flag per backend, absent by default. The `inspector` WebSocket request requires an authenticated
 owner session (or a direct local owner with authentication off), including for switch changes. There is no agent tool or
 model prompt addition. Links appear in chat More actions and Info, the graph's worker
@@ -3679,8 +3679,7 @@ cost by size. Opening a part reads that entry separately. The server masks likel
 copies. Reveal requests unmasked text for that part. Pattern detection cannot guarantee that every secret is found.
 
 **Exact and Wire.** With the switch on, the existing `RequestLog.observeModels` listener captures tagged conversation
-requests for which the provider exposes a JSON body. There is no pi-durable change. Internal maintenance and keep-warm
-calls are not conversation recordings. The listener observes the final `onPayload` replacement and the fetch body,
+requests for which the provider exposes a JSON body. There is no pi-durable change. Internal requests have a separate view. Keep-warm calls are not conversation recordings. The listener observes the final `onPayload` replacement and the fetch body,
 without reading streams, storing HTTP headers or changing the request. The completion queue saves the normal usage row
 first and checks the switch again before writing a separate recording. Failed captures leave usage intact. A provider
 without a payload hook or an unavailable log leaves the transcript-based view; an unmatched recorded attempt still
@@ -3724,6 +3723,25 @@ Findings links back to the masked source or a filtered table. It checks matching
 of a named section or definition, and the final prompt’s largest definition, standing share and tools without a
 matching call or result. No visible read call is a clue about listed skills, not proof they were unused. Indirect
 calls and activity absent from sent history cannot be inferred. No extra text is fetched until a part is opened.
+
+**Internal.** The same switch, owner checks, ledger, masks and expiry apply to harness `completeSimple` calls.
+The observer snapshots the message list before a memory agent can append another round. It expands system and tool
+shorthand and captures the adapter's final payload when available. Without that hook only the prompt is shown, never a
+fabricated Wire match. Internal rows keep their usage purpose and stay out of chat totals, cache chains and timelines.
+Conversation scope uses the coordinator or extraction service's conversation, or the live news source. For pi-durable's
+worker and fallback summaries, the provider session ID resolves to its stored conversation. Shared services use async
+call scope rather than writing identifiers into model options. Project scope (conversation zero) covers multi-task
+report audits, project memory cleanup and unresolved summaries. Computer scope shows global memory cleanup, not unsent
+dictation or provider traffic outside harness work.
+
+**Project.** On demand, Inspector counts standing parts in the project's retained conversation recordings, not
+rebuilt estimates or internal calls. Each distinct section, skill list, tool declaration, memory index or worker brief
+version counts once per request per role, by kind, label and exact content. New recordings separate the embedded
+project brief from worker instructions. Sizes are UTF-8 bytes. Opening a sample reads it from its original conversation.
+
+**Exchange.** A worker's registered outside model or a stored outside-agent reply replaces the prompt estimate with
+stored instructions, inputs and replies, including the final reply. These are the visible sides of the exchange, not
+a replay of the outside agent's private history, tools or individual provider calls.
 
 **Cache health (T488).** A computer with a request log advertises `cache-health`. The optional `cache.stats`
 `cacheHealth: true` read returns the prompt-token read share, keep-warm success and attempt counts, and two

@@ -9,6 +9,10 @@ export const InspectorRequestSchema = Type.Object({
 	target: Type.Optional(
 		Type.Object({
 			projectId: key,
+			standing: Type.Optional(Type.Boolean()),
+			internal: Type.Optional(
+				Type.Union([Type.Literal('conversation'), Type.Literal('project'), Type.Literal('computer')]),
+			),
 			threadId: key,
 			workerId: Type.Optional(key),
 			wire: Type.Optional(Type.Object({ recordingId: Type.Integer({ minimum: 1 }), reveal: Type.Boolean() })),
@@ -60,9 +64,38 @@ const request = Type.Object({
 	miss: n,
 	reason: text,
 });
+const recordedPart = Type.Object({ index: n, kind: text, label: text, bytes: n });
 export const InspectorResponseSchema = Type.Object({
 	...header,
 	enabled: Type.Boolean(),
+	internal: Type.Optional(
+		Type.Array(
+			Type.Object({
+				recordingId: n,
+				at: n,
+				purpose: text,
+				model: text,
+				wire: Type.Boolean(),
+				parts: Type.Array(recordedPart),
+			}),
+		),
+	),
+	standing: Type.Optional(
+		Type.Object({
+			coordinator: n,
+			worker: n,
+			parts: Type.Array(
+				Type.Object({
+					...recordedPart.properties,
+					coordinator: n,
+					worker: n,
+					recordingId: n,
+					threadId: text,
+					workerId: Type.Optional(text),
+				}),
+			),
+		}),
+	),
 	wire: Type.Optional(
 		Type.Object({
 			match: Type.Boolean(),
@@ -81,6 +114,7 @@ export const InspectorResponseSchema = Type.Object({
 	timeline: Type.Optional(
 		Type.Object({
 			requests: Type.Array(request),
+			outside: Type.Optional(Type.Array(part)),
 			parts: Type.Array(part),
 			family: Type.Array(
 				Type.Object({ title: text, threadId: text, workerId: Type.Optional(text), taskId: Type.Optional(text) }),

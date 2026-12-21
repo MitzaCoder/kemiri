@@ -1,3 +1,4 @@
+import { internalRequest } from "./internal-request.ts";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import type { Models } from "@earendil-works/pi-ai";
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
@@ -280,10 +281,10 @@ export class TaskWatcherLiveService {
     controller.signal.addEventListener("abort", () => reject(new Error("watcher stopped or timed out")), { once: true });
     timer = setTimeout(() => controller.abort(), this.timeoutMs);
    });
-   const result = await Promise.race([this.models.completeSimple(model, { systemPrompt: prompt.system, messages: [{ role: "user", content: prompt.user, timestamp: now }] }, {
+   const result = await Promise.race([internalRequest.run({ conversationId: job.source.conversationId }, () => this.models.completeSimple(model, { systemPrompt: prompt.system, messages: [{ role: "user", content: prompt.user, timestamp: now }] }, {
     sessionId: newModelSessionId(), signal: controller.signal, cacheRetention: "none", maxTokens: MAX_ANSWER_TOKENS,
     ...(model.reasoning && !model.api.startsWith("anthropic") ? { reasoning: "minimal" as const } : {}),
-   }), timeout]);
+   })), timeout]);
    const usage = result.usage;
    tokens = Math.max(0, usage.input + usage.output + usage.cacheRead + usage.cacheWrite);
    if (result.stopReason === "stop" && result.content.every(block => block.type === "text" || block.type === "thinking")) {

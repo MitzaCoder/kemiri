@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { Database } from 'bun:sqlite';
 import type { EntryRecord } from '@earendil-works/pi-durable';
-import type { InspectorTimeline } from '@kemiri/protocol';
+import type { ConversationIdentity } from './request-log-store.ts';
+import type { InspectorTimeline, InspectorResponse } from '@kemiri/protocol';
 import type { ChatFileStore } from './chat-files.ts';
 import { maskSecrets, splitInspectorParts } from './inspector-parts.ts';
 import { OWNER_CHAT_ENTRY } from './queued-inputs.ts';
@@ -18,7 +19,13 @@ type Manifest = {
 	retention: string;
 };
 type Scope = { projectId: string; conversationId: number };
-export type Capture = { messages: readonly unknown[]; payload: unknown; http?: string | Uint8Array; retention: string };
+export type Capture = {
+	internal?: boolean;
+	messages: readonly unknown[];
+	payload: unknown;
+	http?: string | Uint8Array;
+	retention: string;
+};
 const hash = (text: string | Uint8Array) => Bun.SHA256.hash(text, 'hex');
 const decode = (blob: Uint8Array) => Buffer.from(Bun.zstdDecompressSync(blob)).toString();
 const unpack = (blob: Uint8Array) => JSON.parse(decode(blob)) as Manifest;
@@ -71,7 +78,7 @@ function marks(body: unknown, path = '', found: string[] = []): string[] {
 
 function record(capture: Capture, put: (text: string) => number): Manifest {
 	const { messages, payload, retention } = capture;
-	const built = JSON.stringify(payload);
+	const built = JSON.stringify(payload) ?? '';
 	// Fetch is only authoritative for a full JSON POST. A continuation or a different
 	// endpoint (e.g. token refresh) must never replace the adapter's full payload.
 	let http = false,
@@ -97,12 +104,20 @@ function record(capture: Capture, put: (text: string) => number): Manifest {
 		images = new Map<string, string>();
 	for (const message of messages as NonNullable<EntryRecord['model']>) {
 		splitInspectorParts(
-			{ id: 1, kind: OWNER_CHAT_ENTRY, model: [message] },
+			{ id: 1, kind: capture.internal ? 'internal' : OWNER_CHAT_ENTRY, model: [message] },
 			({ kind, label, text }) => {
 				const date = message.role === 'user' ? /^Today is [^\n]+\.\n\n/.exec(text)?.[0] : undefined;
 				if (date) {
 					parts.push([put(date), 'harness', 'Send-time date', Buffer.byteLength(date)]);
 					text = text.slice(date.length);
+				}
+				// The project brief is embedded in the worker instructions. Preserve the bytes of both pieces.
+				const brief = kind === 'rules' ? /<project-brief>[^]*?<\/project-brief>/.exec(text) : null;
+				if (brief) {
+					const before = text.slice(0, brief.index);
+					if (before) parts.push([put(before), kind, label, Buffer.byteLength(before)]);
+					parts.push([put(brief[0]), 'memory', 'Project brief', Buffer.byteLength(brief[0])]);
+					text = text.slice(brief.index + brief[0].length);
 				}
 				if (text) parts.push([put(text), kind, label, Buffer.byteLength(text)]);
 			},
@@ -113,7 +128,14 @@ function record(capture: Capture, put: (text: string) => number): Manifest {
 			},
 		);
 	}
-	return { parts, wire: pieces(raw, images, put), digest: hash(raw), marks: marks(payload), http, retention };
+	return {
+		parts,
+		wire: pieces(raw, images, put),
+		digest: raw ? hash(raw) : '',
+		marks: marks(payload),
+		http,
+		retention,
+	};
 }
 
 function ids(m: Manifest) {
@@ -169,6 +191,69 @@ export class InspectorRecordings {
 			}
 			if (changed) this.db.exec('DELETE FROM inspector_parts WHERE uses=0');
 		})();
+	}
+	internal(rows: { recordingId?: number; purpose?: string | null; at: number; model: string }[], scope: Scope) {
+		return rows.flatMap((row) => {
+			if (!row.recordingId || !row.purpose) return [];
+			const manifest = this.get(scope, row.recordingId);
+			if (!manifest) return [];
+			return [
+				{
+					recordingId: row.recordingId,
+					purpose: row.purpose,
+					at: row.at,
+					model: row.model,
+					wire: !!manifest.digest,
+					parts: manifest.parts.map(([, kind, label, bytes], index) => ({
+						index,
+						kind,
+						label: maskSecrets(label),
+						bytes,
+					})),
+				},
+			];
+		});
+	}
+	standing(projectId: string, conversations: Map<number, ConversationIdentity>) {
+		type Standing = NonNullable<InspectorResponse['standing']>;
+		const totals = { coordinator: 0, worker: 0 };
+		const parts = new Map<string, Standing['parts'][number]>();
+		const rows = this.db.query<{ conversation_id: number; request_id: number; manifest: Uint8Array }, [string]>(
+			`SELECT r.conversation_id,i.* FROM inspector_records i JOIN requests r ON r.id=i.request_id
+			 WHERE r.project_id=? AND r.purpose IS NULL`,
+		);
+		for (const row of rows.iterate(projectId)) {
+			const identity = conversations.get(row.conversation_id);
+			if (!identity?.threadId) continue;
+			const role = identity.workerId ? 'worker' : 'coordinator';
+			totals[role]++;
+			const carried = new Set<string>();
+			unpack(row.manifest).parts.forEach(([id, kind, label, bytes], index) => {
+				if (!['rules', 'files', 'skills', 'tools', 'memory'].includes(kind)) return;
+				const key = JSON.stringify([id, kind, label]);
+				if (carried.has(key)) return;
+				carried.add(key);
+				const part = parts.get(key) ?? {
+					kind,
+					label: maskSecrets(label),
+					bytes,
+					index,
+					recordingId: row.request_id,
+					threadId: identity.threadId!,
+					...(identity.workerId ? { workerId: identity.workerId } : {}),
+					coordinator: 0,
+					worker: 0,
+				};
+				part[role]++;
+				parts.set(key, part);
+			});
+		}
+		return {
+			...totals,
+			parts: [...parts.values()].sort(
+				(a, b) => b.bytes * (b.worker + b.coordinator) - a.bytes * (a.worker + a.coordinator),
+			),
+		};
 	}
 	// Turn consecutive identical positions back into half-open ranges for the timeline.
 	// No content blobs or image files are read until a part or Wire is opened.
@@ -267,7 +352,7 @@ export class InspectorRecordings {
 	}
 	async wire(scope: Scope, requestId: number, files: ChatFileStore, reveal: boolean) {
 		const manifest = this.get(scope, requestId);
-		if (!manifest) throw new Error('Recording not available');
+		if (!manifest?.digest) throw new Error('Recording not available');
 		const chunks: string[] = [],
 			display: string[] = [];
 		let missing = false,
