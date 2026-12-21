@@ -2154,7 +2154,7 @@ threadTest("startup scrub rehearses on a copy, refuses a busy store and preserve
 	const original = test.server.manager.store.sessionPath(projectId);
 	const before = await readFile(original);
 	for (const needle of [threadId, "Packing", "Private dispatch"]) expect(before.includes(needle)).toBe(true);
-	for (const suffix of ["pre-pi-1.10.0", `schema-2-2025-01-02T03-04-05.006Z-${crypto.randomUUID()}`]) {
+	for (const suffix of ["pre-pi-1.10.0", "pre-pi-1.11.0", `schema-2-2025-01-02T03-04-05.006Z-${crypto.randomUUID()}`]) {
 		await copyFile(path, `${path}.${suffix}.backup`);
 		await Bun.write(`${path}.${suffix}.backup-wal`, threadId);
 	}

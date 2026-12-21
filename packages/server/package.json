@@ -13,11 +13,11 @@
 		"cache-report": "bun run src/cache-report.ts"
 	},
 	"dependencies": {
-		"@earendil-works/chord": "1.10.0",
-		"@earendil-works/pi-ai": "1.10.0",
-		"@earendil-works/pi-codemode": "1.10.0",
-		"@earendil-works/pi-durable": "1.10.0",
-		"@earendil-works/pi-mcp": "1.10.0",
+		"@earendil-works/chord": "1.11.0",
+		"@earendil-works/pi-ai": "1.11.0",
+		"@earendil-works/pi-codemode": "1.11.0",
+		"@earendil-works/pi-durable": "1.11.0",
+		"@earendil-works/pi-mcp": "1.11.0",
 		"@kemiri/protocol": "workspace:*",
 		"defuddle": "^0.19.13",
 		"entities": "9.0.0",

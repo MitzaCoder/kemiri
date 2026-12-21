@@ -1796,7 +1796,7 @@ first PDF use and remains embedded in Bun-compiled executables. Extraction walks
 at most 200 pages and inlines at most 100 KiB UTF-8, with page count, truncation
 notice and original tool path. Image-only, encrypted or malformed PDFs keep their
 original path without extracted text; no OCR, rendering or archive expansion.
-Installed pi-ai 1.10.0's `UserMessage.content` is text/image only and its
+Installed pi-ai 1.11.0's `UserMessage.content` is text/image only and its
 `MODEL_INPUT_MODALITIES` is `["text", "image"]`. Its Anthropic, OpenAI and Codex
 adapters expose no document/file content block. Therefore **no current model gets
 native PDFs**. Upstream would need document/file user-content types, catalog PDF
@@ -2810,7 +2810,7 @@ of the exact executable, argument array, working directory and environment names
 (values masked). Changing the executable or arguments requires confirmation again.
 Commands run directly, never through a shell, with the backend user's PATH via
 `childEnvironment`. Environment overrides live only in `mcp:<id>` credentials,
-not definitions, diagnostics or prompts. The installed pi-mcp 1.10.0
+not definitions, diagnostics or prompts. The installed pi-mcp 1.11.0
 `StdioTransport` provides process-group shutdown, bounded framing and stderr capture.
 Connections start lazily on discovery/use or explicit refresh; idle children stop
 after five minutes. Crashes reconnect with 500 ms–30 s exponential backoff, never
@@ -2944,8 +2944,8 @@ never automatically retried after an ambiguous failure. Approval storage and boa
 routing sit behind a small interface. D72 permits command provisioning from any
 paired device after confirmation.
 
-Compatibility: standalone `@earendil-works/pi-mcp` 1.10.0 runs under Bun with
-pi-ai/pi-durable/pi-codemode 1.10.0. It tightens schemas, OAuth callbacks and
+Compatibility: standalone `@earendil-works/pi-mcp` 1.11.0 runs under Bun with
+pi-ai/pi-durable/pi-codemode 1.11.0. It tightens schemas, OAuth callbacks and
 transport close deadlines. Its client follows catalogue pagination and the
 Streamable HTTP transport accepts an injected `AuthProvider`.
 The fake peer proves initialization, bearer auth, GET-stream list notifications,
@@ -10147,6 +10147,12 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   defaults. No persistent reasoning or new input media is enabled. Google AI Ultra is not registered.
   The Anthropic user-agent override still matches pi-ai's Claude Code identity, 2.1.322.
 
+  [Pi 1.11.0](https://github.com/earendil-works/pi/releases/tag/v1.11.0) supplies Claude Opus 5.6 and Sonnet 5.6
+  through the pinned Anthropic catalog. Both clients use its names, prices, limits and low/medium/high/xhigh/max
+  efforts for chat and workers. Both support mid-conversation effort, system and tool changes. Pi retries
+  `schema_enforcement_failed` with preferred strict tools downgraded for the session. The Anthropic and Codex
+  login prompts still offer a choice rather than automatically taking pi's browser default.
+
   Native Fable 5.2 supplies $8/$40 input/output, $0.20 cache reads, $10 short writes ($16 long writes),
   1M context and 128K output. Managed effort suppresses temperature without a local compat override.
   Thinking stays adaptive (no Off); per-message effort defaults to high, but the fixed top-level effort
@@ -10191,15 +10197,18 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   Code rollback alone cannot make schema 3 readable on pilot.8. `kemiri rollback` checks actual stores even if
   backups are gone, warns about newer or unverifiable stores and prints restore steps instead of suggesting a restart.
   Drain work before upgrading and see [RELEASE.md](RELEASE.md#restore-pilot8-session-stores) for the per-backend restore procedure.
-  Pi-ai, pi-durable, pi-codemode, pi-mcp and chord now pin 1.10.0. SQLite remains at schema 3, but `pi.live` v4
-  fills in missing generation and compaction retry start times with their due times. New and resumed `pi.tool`
-  tasks use v5. Before any writes to a schema-3 project store, the same write-locked preflight saves a private
-  `session.sqlite.pre-pi-1.10.0.backup` with its committed WAL data and syncs it to disk. A per-store release marker
+  Pi-ai, pi-durable, pi-codemode, pi-mcp and chord now pin 1.11.0. SQLite remains at schema 3, but `pi.live` v4
+  (introduced in 1.10.0) fills in missing generation and compaction retry start times with their due times. New and resumed `pi.tool`
+  tasks use v5. Generation and compaction checkpoints remain v3 and v1. A held run may store an after-run
+  summary, and nested tool results may include a subject. Timed code mode scripts parked on nested calls
+  can create a `pi.codemode.deadline` task that pi 1.10.0 cannot run. Kemiri uses Chord context, JSON and
+  delta helpers, not Chord's separate v4 store. Before any writes to a schema-3 project store, the same write-locked preflight saves a private
+  `session.sqlite.pre-pi-1.11.0.backup` with its committed WAL data and syncs it to disk. A per-store release marker
   is committed only after the copy is durable; subsequent opens do not copy it again. An interrupted upgrade
   without the marker can rebuild the snapshot rather than reusing a stale copy. Fresh stores are initialized and
   marked in one transaction without a copy; legacy schema-2 stores use the existing dated backup before conversion.
-  Startup maintenance includes closed and archived projects. Restore the copies to roll back to pi 1.8.0,
-  following [RELEASE.md](RELEASE.md#pi-1100-session-store-rollback).
+  Startup maintenance includes closed and archived projects. Restore the matching copies to roll back to pi 1.10.0,
+  following [RELEASE.md](RELEASE.md#pi-1110-session-store-rollback).
   The thinking-binding beta still uses `drop_block` for prefix edits; dropped thinking can raise
   costs. See [release facts and compatibility](research/fable-5-2.md)
   for the prefix-binding migration, 30-day retention and subscription quota caveats.
@@ -11971,7 +11980,7 @@ project mutes still use `mutedProjects`, and Android omits new mute fields on ba
   `@earendil-works/chord/delta`.
 
 - TypeScript on Bun. No Nix flake for now.
-- `@earendil-works/pi-durable` is pinned to 1.10.0. Its Bun patch preserves the provider admission handshake for
+- `@earendil-works/pi-durable` is pinned to 1.11.0. Its Bun patch preserves the provider admission handshake for
   both generation and compaction: a pre-send or provider-limit wait in the checkpoint survives restart without
   treating the wait as an interrupted provider attempt. Upstream now writes at most one incremental `pi.system`
   entry per preparation, with changed sections and tools only. Existing sections and unchanged tools keep their

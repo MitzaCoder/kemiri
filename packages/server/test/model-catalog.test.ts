@@ -19,7 +19,7 @@ const usage = (hour = false): Usage => ({
 });
 
 describe("pi model catalog", () => {
-	const openAiEfforts: ThinkingLevel[] = ["low", "medium", "high", "xhigh", "max"];
+	const lowToMax: ThinkingLevel[] = ["low", "medium", "high", "xhigh", "max"];
 	for (const [factory, contextWindows] of [
 		[openaiProvider, [1_050_000, 1_050_000]],
 		[openaiCodexProvider, [272_000, 500_000]],
@@ -41,7 +41,7 @@ describe("pi model catalog", () => {
 				expect(model as Model<Api>).toEqual({ ...native, contextWindow, thinkingLevelMap: { ...native.thinkingLevelMap, minimal: null } });
 				expect(model).toMatchObject({ reasoning: true, input: ["text", "image"], cost, maxTokens: 128_000 });
 				expect(models.getAllModels(provider.id).filter(entry => entry.id === modelId)).toEqual([model]);
-				expect(catalog.models.find(entry => entry.provider === provider.id && entry.modelId === modelId)).toMatchObject({ contextWindow, maxTokens: 128_000, thinkingLevels: openAiEfforts });
+				expect(catalog.models.find(entry => entry.provider === provider.id && entry.modelId === modelId)).toMatchObject({ contextWindow, maxTokens: 128_000, thinkingLevels: lowToMax });
 				const atThreshold = { ...usage(), input: 272_000, cacheRead: 0, cacheWrite: 0, totalTokens: 1_272_000 };
 				expect(calculateCost(model, atThreshold).output).toBe(cost.output);
 				expect(calculateCost(model, { ...atThreshold, input: 272_001 }).output).toBe(cost.output * 1.5);
@@ -105,7 +105,7 @@ describe("pi model catalog", () => {
 		}
 	});
 
-	it("lists Astra and accepts an explicit choice for main chat and workers on both providers", async () => {
+	it("lists Astra and Claude 5.6 and accepts an explicit choice for main chat and workers", async () => {
 		const setup = await createSetup({ configureModels: (models) => {
 			for (const provider of createHarnessModels({ credentials: credentials() }).getProviders()) models.setProvider(provider);
 		} });
@@ -118,9 +118,27 @@ describe("pi model catalog", () => {
 			const added = await client.request({ type: "projects.add", path: setup.projectDir });
 			if (added.type !== "projects.add") throw new Error(JSON.stringify(added));
 			const projectId = added.project.id;
+			for (const [family, input, output, cacheRead, cacheWrite] of [
+				["Opus", 4, 20, 0.2, 5], ["Sonnet", 2, 10, 0.1, 2.5],
+			] as const) {
+				const claude = { provider: "anthropic", modelId: `claude-${family.toLowerCase()}-5-6` };
+				const model = findModel(createHarnessModels({ credentials: credentials() }), claude)!;
+				expect(calculateCost(model, usage())).toMatchObject({ input, output, cacheRead, cacheWrite });
+				expect(model.compat).toMatchObject({ supportsStrictTools: true, supportsMidConvoEffort: true,
+					supportsMidConvoSystemMessages: true, supportsMidConvoToolChanges: true });
+				const selected = catalog.models.find(m => m.provider === claude.provider && m.modelId === claude.modelId);
+				expect(selected).toMatchObject({ name: `Claude ${family} 5.6`, input: ["text", "image"],
+					contextWindow: 1_000_000, maxTokens: 128_000, thinkingLevels: lowToMax });
+				expect(selected?.workerOnly).toBeUndefined();
+				const configured = await client.request({ type: "projects.configure", projectId, coordinatorModel: claude,
+					coordinatorThinkingLevel: "max", workerModels: [{ ...claude, thinkingLevel: "low" }] });
+				expect(configured).toMatchObject({ type: "projects.configure", project: {
+					coordinator: { model: claude, thinkingLevel: "max" }, workerModels: [{ ...claude, thinkingLevel: "low" }],
+				} });
+			}
 			for (const provider of ["openai", "openai-codex"]) {
 				for (const modelId of ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"]) {
-					expect(catalog.models.find(model => model.provider === provider && model.modelId === modelId)).toMatchObject({ thinkingLevels: openAiEfforts, maxTokens: 128_000 });
+					expect(catalog.models.find(model => model.provider === provider && model.modelId === modelId)).toMatchObject({ thinkingLevels: lowToMax, maxTokens: 128_000 });
 				}
 				const astra = { provider, modelId: "gpt-6.3-astra" };
 				const selected = catalog.models.find(model => model.provider === astra.provider && model.modelId === astra.modelId);

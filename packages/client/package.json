@@ -9,10 +9,10 @@
 	},
 	"types": "./src/index.ts",
 	"dependencies": {
-		"@earendil-works/chord": "1.10.0",
+		"@earendil-works/chord": "1.11.0",
 		"@kemiri/protocol": "workspace:*"
 	},
 	"devDependencies": {
-		"@earendil-works/pi-ai": "1.10.0"
+		"@earendil-works/pi-ai": "1.11.0"
 	}
 }

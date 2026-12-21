@@ -12,7 +12,7 @@ import { VETO_MARKER } from "./session-markers.ts";
 import { fingerprintUpgrade, type StoreFingerprint } from "./store-fingerprint.ts";
 
 const VERSION_QUERY = "SELECT version FROM durable_schema WHERE singleton = 1";
-const PI_RECORD_UPGRADE = "1.10.0";
+const PI_RECORD_UPGRADE = "1.11.0";
 const UPGRADE_TABLE = "kemiri_session_upgrades";
 const FIND_TABLE = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?";
 const FIND_UPGRADE = `SELECT 1 FROM ${UPGRADE_TABLE} WHERE pi_release = ?`;
@@ -237,7 +237,7 @@ export async function recordSessionUpgradeHealthy(path: string, now = Date.now()
 /** Never run migrations or initialize missing stores while reviewing cleanup. */
 export async function verifyUpgradeCopy(path: string, backup: string, now: number) {
 	requireSafe(!failedOpens.has(path), "A store open failed.");
-	requireSafe(backup === `${path}.pre-pi-${PI_RECORD_UPGRADE}.backup` ||
+	requireSafe(backup === `${path}.pre-pi-1.10.0.backup` || backup === `${path}.pre-pi-${PI_RECORD_UPGRADE}.backup` ||
 		/^\.schema-\d+-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-[a-f0-9-]{36}\.backup$/.test(backup.slice(path.length)), "Unrecognized upgrade copy.");
 	const store = await owned(path);
 	const copy = await owned(backup);

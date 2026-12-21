@@ -286,6 +286,16 @@ verified copy, or other changes outside the session stores must also be reversed
 restore the complete pre-upgrade data and config snapshot instead. If that is not
 available, keep all current files and use the newer release rather than starting pilot.8.
 
+### Pi 1.11.0 session-store rollback
+
+Drain work and take a stopped backup on each backend before updating. Schema 3
+is unchanged, but pi 1.10.0 cannot resume a live `pi.codemode.deadline` task.
+Do not rely on code rollback alone. Follow the restoration steps below, using
+`session.sqlite.pre-pi-1.11.0.backup` for each store upgraded from pi 1.10.0
+(or directly from pi 1.8.0). Use the copy from the actual upgrade being undone,
+not an earlier release's backup. Set aside stores first created on pi 1.11.0.
+Restoring loses subsequent changes. Space and retention rules below still apply.
+
 ### Pi 1.10.0 session-store rollback
 
 In builds with **Review and free up**, keep **Upgrade backups** unticked while a rollback may still be needed.

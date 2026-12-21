@@ -166,7 +166,7 @@ test("read-only access to a schema 2 store first takes a rollback copy and conve
 }));
 
 const pi18Fixture = new URL("./fixtures/pi-1.8-session.sql", import.meta.url);
-const pi18Backup = (path: string) => `${path}.pre-pi-1.10.0.backup`;
+const preUpgradeBackup = (path: string) => `${path}.pre-pi-1.11.0.backup`;
 
 async function pi18Store(path: string): Promise<void> {
 	const sql = await Bun.file(pi18Fixture).text();
@@ -191,9 +191,9 @@ test("back up an existing schema 3 store once, including WAL; refuse it when spa
 	try {
 		writer.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE copy_check (value TEXT); INSERT INTO copy_check VALUES ('committed before upgrade');");
 		await expect(ensureSessionSchema(path, () => 0)).rejects.toThrow("not enough free disk space");
-		expect(await readdir(dirname(path))).not.toContain(pi18Backup(path).split("/").at(-1));
+		expect(await readdir(dirname(path))).not.toContain(preUpgradeBackup(path).split("/").at(-1));
 		await ensureSessionSchema(path);
-		const backup = pi18Backup(path);
+		const backup = preUpgradeBackup(path);
 		const original = openNodeSqliteReadOnly(backup);
 		try {
 			expect(original.prepare("SELECT value FROM copy_check").get()?.value).toBe("committed before upgrade");
@@ -204,6 +204,25 @@ test("back up an existing schema 3 store once, including WAL; refuse it when spa
 	} finally { writer.close(); }
 }));
 
+test("a pi 1.10 marker and earlier backup do not prevent a fresh rollback copy", () => fixture(async path => {
+	await pi18Store(path);
+	const previous = `${path}.pre-pi-1.10.0.backup`;
+	await copyFile(path, previous);
+	const db = new DatabaseSync(path);
+	try {
+		db.exec(`CREATE TABLE kemiri_session_upgrades (pi_release TEXT PRIMARY KEY NOT NULL);
+			INSERT INTO kemiri_session_upgrades VALUES ('1.10.0')`);
+	} finally { db.close(); }
+	await ensureSessionSchema(path);
+	for (const [file, releases] of [[previous, []], [preUpgradeBackup(path), ["1.10.0"]], [path, ["1.10.0", "1.11.0"]]] as const) {
+		const copy = openNodeSqliteReadOnly(file);
+		try {
+			if (releases.length === 0) expect(copy.prepare("SELECT name FROM sqlite_master WHERE name='kemiri_session_upgrades'").get()).toBeUndefined();
+			else expect(copy.prepare("SELECT pi_release FROM kemiri_session_upgrades ORDER BY pi_release").all().map(row => row.pi_release)).toEqual([...releases]);
+		} finally { copy.close(); }
+	}
+}));
+
 test("new stores and their subsequent opens do not need a rollback copy", () => fixture(async path => {
 	await ensureSessionSchema(path);
 	expect(await readdir(dirname(path))).toEqual([]);
@@ -211,7 +230,7 @@ test("new stores and their subsequent opens do not need a rollback copy", () => 
 		const storage = await openSessionStorage(path);
 		await storage.close(BACKGROUND_CONTEXT);
 	}
-	expect(await Bun.file(pi18Backup(path)).exists()).toBe(false);
+	expect(await Bun.file(preUpgradeBackup(path)).exists()).toBe(false);
 }));
 
 test("startup also backs up existing schema 3 stores for closed and archived projects", async () => {
@@ -224,8 +243,8 @@ test("startup also backs up existing schema 3 stores for closed and archived pro
 	const paths = [closed, archived].map(project => setup.server.manager.store.sessionPath(project.id));
 	for (const path of paths) await pi18Store(path);
 	const server = await setup.restart();
-	for (let attempt = 0; attempt < 150 && !(await Promise.all(paths.map(path => Bun.file(pi18Backup(path)).exists()))).every(Boolean); attempt++) await Bun.sleep(20);
-	for (const path of paths) expect(recordFormats(pi18Backup(path))).toEqual({ schema: 3, liveVersions: [3], tool: { status: "running", version: 4 } });
+	for (let attempt = 0; attempt < 150 && !(await Promise.all(paths.map(path => Bun.file(preUpgradeBackup(path)).exists()))).every(Boolean); attempt++) await Bun.sleep(20);
+	for (const path of paths) expect(recordFormats(preUpgradeBackup(path))).toEqual({ schema: 3, liveVersions: [3], tool: { status: "running", version: 4 } });
 	expect((await server.manager.list()).filter(project => project.state === "open")).toHaveLength(0);
 });
 
@@ -233,7 +252,7 @@ test("resume the active tool and both retry checkpoints from a copied pi 1.8 sto
 	await pi18Store(path);
 	const context = BACKGROUND_CONTEXT;
 	const storage = await openSessionStorage(path);
-	const backup = pi18Backup(path);
+	const backup = preUpgradeBackup(path);
 	const oldFormats = { schema: 3, liveVersions: [3], tool: { status: "running", version: 4 } };
 	expect(recordFormats(backup)).toEqual(oldFormats);
 	const registry = createRegistry();
@@ -324,7 +343,7 @@ test("a failed backup timestamp keeps the copy but does not break Harness open",
 	finally { db.close(); }
 	await manager.open(project.id);
 	expect(await Bun.file(`${path}.upgrade-error`).exists()).toBe(true);
-	expect(await Bun.file(pi18Backup(path)).exists()).toBe(true);
+	expect(await Bun.file(preUpgradeBackup(path)).exists()).toBe(true);
 });
 
 test("closed-project maintenance never starts upgrade copy expiry; confirmation needs an actual project Harness open", async () => {
@@ -339,7 +358,7 @@ test("closed-project maintenance never starts upgrade copy expiry; confirmation 
 		await pi18Store(path);
 		// Startup maintenance backs up the closed store but never opens Harness, so the copy must stay.
 		await manager.maintainClosedBoards();
-		const backup = pi18Backup(path);
+		const backup = preUpgradeBackup(path);
 		const manual = path + ".manual.backup";
 		await copyFile(backup, manual);
 		now += 15 * day;
