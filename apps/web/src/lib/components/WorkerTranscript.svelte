@@ -1,4 +1,5 @@
 <script lang="ts">
+ import { inspectorHref } from '#lib/backends.js';
 	import { provideProjectApps, useProjectApps } from '#lib/agent-apps.svelte.js';
 	import { provideSharedBrowser, useSharedBrowser } from '#lib/shared-browser.svelte.js';
 	import { rememberConversationView, conversationBack } from "#lib/conversation-navigation.svelte.js";
@@ -367,7 +368,10 @@
 								<p class="px-2 py-1 text-xs text-(--chat-fg-muted)">It reports to {parentTitle}. You steer it from there.</p>
 								<Separator class="my-1" />
 							{/if}
-							<div class="flex items-center justify-between gap-1 px-2 py-1 text-xs text-(--chat-fg-muted)">Chat view <ChatViewSwitch onpick={() => menuOpen = false} /></div>
+							{#if backend.inspectorEnabled}
+        <Button variant="ghost" size="sm" class="h-8 w-full justify-start px-2 font-normal" href={backend.inspectorEnabled ? inspectorHref(backend.id, projectId, threadId, workerId) : undefined}>Inspect conversation</Button>
+       {/if}
+       <div class="flex items-center justify-between gap-1 px-2 py-1 text-xs text-(--chat-fg-muted)">Chat view <ChatViewSwitch onpick={() => menuOpen = false} /></div>
 							<Separator class="my-1" />
 							{#if backend.supports('server-status')}
 								<DiskMenuRows status={backend.status} settingsHref={storageHref} onpick={() => menuOpen = false} />
@@ -471,6 +475,7 @@
 				{/snippet}
 				{#snippet infoPanel()}
 					<ContextPanel
+       inspectHref={backend.inspectorEnabled ? inspectorHref(backend.id, projectId, threadId, workerId) : undefined}
 						identity={infoIdentity}
 						spendDoc={session?.view?.docs?.['pi.usage']}
 						since={worker ? startedLabel(worker.createdAt, Date.now()) : undefined}

@@ -1,4 +1,5 @@
 <script lang="ts">
+ import { inspectorHref } from '#lib/backends.js';
 	import { formatTime } from '#lib/time-format.ts';
 
 	import CoinsIcon from '@lucide/svelte/icons/coins';
@@ -28,7 +29,7 @@
 	 * One backend's prompt cache statistics: what its model requests cost, how much of that billed a cached prompt again
 	 * and why, where and after what, what would have helped, and each costly miss with what changed in the request.
 	 */
-	let { stats, days }: { stats: CacheStats; days: number } = $props();
+	let { stats, days, inspectorBackend }: { inspectorBackend?: string; stats: CacheStats; days: number } = $props();
 	const summary = $derived(summaryLines(stats));
 	const bars = $derived(dayBars(stats));
 	const ideas = $derived([longCacheLine(stats), ...wakeAdvice(stats, days)].filter((line) => line !== undefined));
@@ -196,7 +197,9 @@
 					{#each stats.conversations.slice(0, 8) as conversation (`${conversation.projectId}:${conversation.conversationId}`)}
 						<li class="flex items-baseline gap-2 border-t border-(--chat-border)/60 py-1 first:border-t-0">
 							<span class="min-w-0 flex-1 truncate">
-								{conversationLabel(conversation)}
+								{#if inspectorBackend && conversation.threadId}
+         <a class="underline underline-offset-4" href={inspectorHref(inspectorBackend, conversation.projectId,conversation.threadId,conversation.workerId)}>Inspect {conversationLabel(conversation)}</a>
+        {:else}{conversationLabel(conversation)}{/if}
 								<span class="text-(--chat-fg-subtle)">· {conversation.projectName}</span>
 							</span>
 							<span class="text-xs text-(--chat-fg-subtle) tabular-nums">{conversation.misses}× of {conversation.requests}</span>

@@ -1,3 +1,4 @@
+import type { Inspector } from "./inspector.ts";
 import { messageChapter } from "./message-chapters.ts";
 import { StorageCleanup } from "./storage-cleanup.ts";
 import type { StorageSummary } from "@kemiri/protocol";
@@ -137,7 +138,8 @@ export type ConnectionIO = {
 export type ClientConnectionOptions = {
 	/** Counts requests and unexpected failures for the installed supervisor's probation watch. */
 	health?: { request(): void; internalError(): void };
-	userSettings?: UserSettingsStore;
+	inspector?: Inspector;
+ userSettings?: UserSettingsStore;
 	deviceAuth?: { store: DeviceAuth; identity: Identity | undefined; localOwner?: boolean };
 	manager: ProjectManager;
 	folderSearch?: FolderSearch;
@@ -273,7 +275,8 @@ function overviewFingerprint({ asOf: _at, more, inFlight, ...overview }: Overvie
 
 export class ClientConnection {
  readonly #overviewSubscriptions = new Map<string, OverviewSubscription>();
-	readonly #userSettings: UserSettingsStore | undefined;
+	readonly #inspector: Inspector | undefined;
+ readonly #userSettings: UserSettingsStore | undefined;
 	notifyUserSettings(settings: UserSettings): void {
 		this.#respond({ type: "user.settings.changed", settings });
 	}
@@ -349,7 +352,8 @@ export class ClientConnection {
 	readonly #closeAbort = new AbortController();
 
 	constructor(options: ClientConnectionOptions) {
-		this.#userSettings = options.userSettings;
+		this.#inspector = options.inspector;
+  this.#userSettings = options.userSettings;
 		this.#deviceAuth = options.deviceAuth;
 		this.#manager = options.manager;
 		this.#projectFiles = options.projectFiles;
@@ -1149,7 +1153,14 @@ export class ClientConnection {
 					this.#respond({ type: "usage.detail", id: request.id, usage });
 					return;
 				}
-				case "cache.stats": {
+				case "inspector": {
+     const auth = this.#deviceAuth;
+     if (!auth?.identity && !(auth?.localOwner && auth.store.mode === 'off')) throw new DeviceAuthError('auth_required');
+     if (!this.#inspector || !this.#features.includes('inspector')) return this.#unknownRequest(request);
+     this.#respond(await this.#inspector.read(request));
+     return;
+    }
+    case "cache.stats": {
 					if (this.#requestLog === undefined) {
 						throw new ServerError("internal", "This backend keeps no request log");
 					}

@@ -108,7 +108,7 @@ export async function openStorageReadOnly(path: string): Promise<SqliteStorage> 
 	return SqliteStorage.open(new ReadOnlySqlite(path));
 }
 
-type WorkerLike = { id?: unknown; conversationId?: unknown; taskId?: unknown; scheduleId?: unknown };
+type WorkerLike = { title?: unknown; id?: unknown; conversationId?: unknown; taskId?: unknown; scheduleId?: unknown };
 type ThreadLike = WorkerLike;
 
 async function documentValue(storage: Storage, kind: string, conversationId: number): Promise<Record<string, unknown> | undefined> {
@@ -123,7 +123,7 @@ function text(value: unknown): string | null {
 }
 
 /** Who each conversation is: main, the threads in main's thread list, the workers in every coordinator's worker list. */
-async function identities(storage: Storage): Promise<Map<number, ConversationIdentity>> {
+export async function identities(storage: Storage, titles?: Map<number, string>): Promise<Map<number, ConversationIdentity>> {
 	const main = Number(ROOT_CONVERSATION_ID);
 	const known = new Map<number, ConversationIdentity>([
 		[main, { kind: "main", threadId: MAIN_THREAD_ID, workerId: null, taskId: null, scheduleId: null }],
@@ -134,6 +134,7 @@ async function identities(storage: Storage): Promise<Map<number, ConversationIde
 		for (const thread of Object.values(threads as Record<string, ThreadLike>)) {
 			const id = text(thread.id);
 			if (id === null || typeof thread.conversationId !== "number") continue;
+			titles?.set(thread.conversationId, text(thread.title) ?? id);
 			known.set(thread.conversationId, {
 				kind: "thread",
 				threadId: id,
@@ -150,6 +151,7 @@ async function identities(storage: Storage): Promise<Map<number, ConversationIde
 		for (const worker of Object.values(workers as Record<string, WorkerLike>)) {
 			const id = text(worker.id);
 			if (id === null || typeof worker.conversationId !== "number") continue;
+			titles?.set(worker.conversationId, text(worker.title) ?? id);
 			known.set(worker.conversationId, {
 				kind: "worker",
 				threadId: place.threadId,
@@ -181,7 +183,7 @@ async function* conversations(storage: Storage): AsyncGenerator<ConversationReco
 	} while (cursor !== undefined);
 }
 
-async function* entries(storage: Storage, conversationId: ConversationId): AsyncGenerator<EntryRecord> {
+export async function* entries(storage: Storage, conversationId: ConversationId): AsyncGenerator<EntryRecord> {
 	let cursor: Cursor | undefined;
 	do {
 		const page = await storage.scanEntries({ conversationId, order: "ascending" }, PAGE, cursor, BACKGROUND_CONTEXT);

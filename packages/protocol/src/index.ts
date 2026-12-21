@@ -196,6 +196,8 @@ import { type Static, type TSchema, Type } from "typebox";
 export { REPORT_BLOCK_SECTIONS, ReportBlockSchema, ReportBlocksSchema, ReportBlocksInputSchema, ResultBlockSchema, type ReportBlock, type ReportBlocks, type ReportBlocksInput, type ReportBlockSection, type ResultBlock } from "./board.ts";
 export { REPORT_SECTION_VIEW_SECTIONS, ReportSectionViewSchema, ReportSectionViewsSchema, type ReportSectionView, type ReportSectionViews, type ReportSectionViewSection } from "./board.ts";
 export * from "./cache-misses.ts";
+export * from "./inspector.ts";
+import { InspectorRequestSchema, InspectorResponseSchema } from "./inspector.ts";
 export * from "./cache-stats.ts";
 export * from "./common.ts";
 export * from "./conversation.ts";
@@ -1198,6 +1200,7 @@ export const ClientMessageSchema = Type.Union([
 	UsagePausePauseRequestSchema,
 	UsagePauseResumeRequestSchema,
 	UsageDetailRequestSchema,
+	InspectorRequestSchema,
 	CacheStatsRequestSchema,
 	RefsStatusRequestSchema,
 	RefsDetailsRequestSchema,
@@ -1408,6 +1411,7 @@ export const ResponseSchema = Type.Union([
 	UsagePausePauseResponseSchema,
 	UsagePauseResumeResponseSchema,
 	UsageDetailResponseSchema,
+	InspectorResponseSchema,
 	CacheStatsResponseSchema,
 	RefsStatusResponseSchema,
 	RefsDetailsResponseSchema,
@@ -2001,7 +2005,9 @@ export const PROTOCOL_SCHEMAS: Readonly<Record<string, TSchema>> = {
 	CacheHealth: CacheHealthSchema,
 	CacheStats: CacheStatsSchema,
 	ApiKeySpendRate: ApiKeySpendRateSchema,
+	InspectorRequest: InspectorRequestSchema,
 	CacheStatsRequest: CacheStatsRequestSchema,
+	InspectorResponse: InspectorResponseSchema,
 	CacheStatsResponse: CacheStatsResponseSchema,
 	ProjectLinks: ProjectLinksSchema,
 	ProjectLinkSettings: ProjectLinkSettingsSchema,

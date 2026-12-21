@@ -141,6 +141,7 @@ import type {
 	SubscriptionUsage,
 	SubscriptionsUsageResponse,
 	UsageTaskResponse,
+	InspectorRequest, InspectorResponse,
 	CacheStats,
 	CacheStatsResponse,
 	ProjectLinks,
@@ -343,6 +344,9 @@ type Pending = {
 type BoardUpdate = { projectId: string; board: Board; liveOnly?: boolean };
 
 export class HarnessClient {
+ inspector(options: Omit<InspectorRequest, 'id' | 'type'> = {}): Promise<InspectorResponse> {
+  return this.#call<InspectorResponse>({ type: 'inspector', ...options });
+ }
 	readonly #userSettingsListeners = new Set<(settings: UserSettings) => void>();
 	onUserSettingsChanged(listener: (settings: UserSettings) => void): () => void {
 		this.#userSettingsListeners.add(listener);

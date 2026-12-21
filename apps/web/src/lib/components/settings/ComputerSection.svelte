@@ -1,5 +1,8 @@
 <script lang="ts">
-	import AdminSettingsGroup from './AdminSettingsGroup.svelte';
+	import Switch from './Switch.svelte';
+ import { SaveState } from '#lib/save-state.svelte.js';
+ const inspectorSave = new SaveState();
+ import AdminSettingsGroup from './AdminSettingsGroup.svelte';
 	import StorageView from './StorageView.svelte';
 	import LocalModels from "./LocalModels.svelte";
 	import UsageDrainRow from "./UsageDrainRow.svelte";
@@ -77,6 +80,13 @@
 {:else if section === 'devices'}
 	<DevicesSection {backend} />
 {:else if section === 'advanced'}
+ {#if backend.features?.includes('inspector')}
+  <SettingsGroup title="Conversations">
+   <SettingsRow label="Inspector" for="inspect" control="auto" status={inspectorSave} hint="Rebuild requests from saved conversations on this computer. The request log covers 90 days. No extra recording. Likely secrets stay masked until revealed.">
+    <Switch id="inspect" checked={backend.inspectorEnabled} disabled={inspectorSave.status==='saving'} onchange={on=>void inspectorSave.run(()=>backend.loadInspectorSetting(on))} />
+   </SettingsRow>
+  </SettingsGroup>
+ {/if}
 	{#key backend.id}<AdminSettingsGroup {backend} />{/key}
 	{#if backend.features?.includes('apps')}<AppSettingsGroup {backend} />{/if}
 	{#if backend.features?.includes('shared-browser')}<BrowserSettingsGroup {backend} />{/if}

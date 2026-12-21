@@ -143,6 +143,12 @@ export function settingsHref(backendId: string, projectId: string): string {
 	return `${projectHref(backendId, projectId)}/settings`;
 }
 
+export function inspectorHref(backend: string, project: string, thread?: string | null, worker?: string | null): string {
+ const query = new URLSearchParams({ thread: thread ?? 'main' });
+ if (worker) query.set('worker',worker);
+ return `${projectHref(backend, project)}/inspector?${query}`;
+}
+
 /** Path of one worker's read-only transcript; a background thread's worker sits under its thread. */
 export function workerHref(backendId: string, projectId: string, workerId: string, threadId?: string): string {
 	const base = threadId === undefined ? projectHref(backendId, projectId) : threadHref(backendId, projectId, threadId);

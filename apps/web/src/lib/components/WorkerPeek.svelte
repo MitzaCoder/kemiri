@@ -1,8 +1,9 @@
 <script lang="ts">
+ import { inspectorHref } from '#lib/backends.js';
 	import { markdownText, type BoardQuestion, type BoardTask, type ModelInfo, type ThreadSummary, type WorkerSummary } from '@kemiri/protocol';
 	import { activityMinute } from '#lib/activity-minute.js';
 	import { threadHref, workerHref } from '#lib/backends.js';
-	import { modelLabel } from '#lib/harness.svelte.js';
+	import { harness, modelLabel } from '#lib/harness.svelte.js';
 	import { elapsedFor, exactTime, relativeTime } from '#lib/relative-time.js';
 	import { taskActivityAge } from '#lib/task-activity.js';
 	import { workerMotion } from '#lib/worker-motion.js';
@@ -83,7 +84,10 @@
 			<dt>Started</dt><dd><time datetime={entry.createdAt} title={exactTime(entry.createdAt)}>{relativeTime(entry.createdAt, $activityMinute)}</time></dd>
 		</dl>
 	</div>
-	<footer class="flex shrink-0 flex-wrap items-center gap-2 border-t border-(--chat-border) pt-3">
+	{#if harness.backend(backendId)?.inspectorEnabled}
+  <a class="text-sm underline underline-offset-4" href={inspectorHref(backendId, projectId, worker ? workerTranscriptThread(worker) : entry.id, worker?.id)}>Inspect conversation</a>
+ {/if}
+ <footer class="flex shrink-0 flex-wrap items-center gap-2 border-t border-(--chat-border) pt-3">
 		<Button size="sm" href={transcriptHref}>{thread ? 'Open chat' : 'Open transcript'}</Button>
 		{#if entry.taskId}<Button size="sm" variant="outline" onclick={() => onOpenTask(entry.taskId!)}>Open task</Button>{/if}
 	</footer>

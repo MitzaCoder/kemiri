@@ -156,7 +156,11 @@ export class BackendConnection {
 
 	connection = $state<ClientState>({ status: "idle", attempt: 0 });
 	/** Advertised by `hello`; undefined until the first handshake, when the app assumes everything works. */
-	features = $state<readonly string[] | undefined>(undefined);
+	inspectorEnabled = $state(false);
+ async loadInspectorSetting(enable?: boolean) {
+  this.inspectorEnabled = (await this.client.inspector({enable})).enabled;
+ }
+ features = $state<readonly string[] | undefined>(undefined);
 	projects = $state<ProjectSummary[]>([]);
 	pullRequests = $state<import("@kemiri/protocol").PullRequestCatalogue | undefined>(undefined);
 	async refreshPullRequests(): Promise<void> {
@@ -287,7 +291,8 @@ export class BackendConnection {
 				if (this.authSessionId) { this.authNotice = undefined; this.#scheduleRenewal(); }
 				else if (this.authMode === "optional") void this.pollMigration();
 				this.features = state.features ?? [...HARNESS_FEATURES];
-				if (!wasReady) void this.refreshAdminRequests();
+				if (!wasReady && state.features?.includes('inspector')) void this.loadInspectorSetting().catch(() => this.inspectorEnabled = false);
+    if (!wasReady) void this.refreshAdminRequests();
 				if (!wasReady && this.#started) void this.refreshAll();
 				if (!wasReady && this.supports("usage-pause")) void this.#readUsagePauses().catch(() => { /* No controls until state is read. */ });
 				if (state.error === undefined) this.lastError = undefined;

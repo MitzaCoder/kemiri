@@ -3660,6 +3660,25 @@ Subscription and spend details open in bottom sheets. The subscription sheet ret
 current calendar month for plan comparison. Plan prices can be edited in AI accounts. Project breakdowns include work
 without a task; task rows can open the original task on its computer.
 
+**Inspector (T790, rebuilt web view).** Settings → This computer → Advanced → Inspector controls one
+`inspector.enabled` flag per backend, absent by default. The `inspector` WebSocket request requires an authenticated
+owner session (or a direct local owner with authentication off), including for switch changes. There is no agent tool,
+model prompt addition or extra request recording. Links appear in chat More actions and Info, the graph's worker
+preview and Usage → Worth a look → Prompt-cache diagnosis → Conversations that lost the most. The project route
+`inspector?thread=…&worker=…` uses the same stored thread and worker ownership as request backfill. Family follows
+those links between General, area or job coordinators and their workers.
+
+The server scans stored model entries in pages, closing part ranges on edits, resets and compactions and keeping
+retained history. The initial system sections and tool declarations lead the stack; patches remain positional.
+Assistant entries mark request boundaries. Matching request-log rows by conversation, timestamp and model supplies
+usage, cost, misses and wakes for the retained 90 days. Beyond that, stored usage and inferred wakes remain where
+available. Internal, keep-warm and unmatched attempts have no separate column. This is not a provider payload:
+adapter changes, non-text attachments and unstored calls cannot be recovered. The client sweeps the part ranges
+into a timeline, shows requests and parts in pages and estimates shares by UTF-8 size scaled to reported input
+(or four bytes per token without a total). The cache boundary is approximate; carried cost shares input and cache
+cost by size. Opening a part reads that entry separately. The server masks likely secrets by default, including in
+copies. Reveal requests unmasked text for that part. Pattern detection cannot guarantee that every secret is found.
+
 **Cache health (T488).** A computer with a request log advertises `cache-health`. The optional `cache.stats`
 `cacheHealth: true` read returns the prompt-token read share, keep-warm success and attempt counts, and two
 warning flags. Older clients do not request or receive these fields. The share divides cached reads by uncached

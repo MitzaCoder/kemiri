@@ -600,6 +600,12 @@ export class RequestLogStore {
 	}
 
 	/** The conversation's newest request, for a tracker to go on from after a restart. */
+	inspectorRows(projectId: string, conversationId: number): RequestRow[] {
+  return this.#db.query<DbRow, [string, number]>(
+   "SELECT * FROM requests WHERE project_id = ? AND conversation_id = ? AND source != 'keepWarm' AND purpose IS NULL ORDER BY at, id",
+  ).all(projectId, conversationId).map(fromDb);
+ }
+
 	previousRequest(projectId: string, conversationId: number): (PreviousRequest & { at: number }) | undefined {
 		const row = this.#db
 			.query<{ at: number; prompt_tokens: number; provider: string; model: string }, [string, number]>(

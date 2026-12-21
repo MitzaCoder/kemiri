@@ -352,7 +352,7 @@
 					</ul>
 					{#if !cacheHealthReports.length && cacheReadShare !== null}<p class="mt-2 text-xs text-muted-foreground">{Math.round(100 * cacheReadShare)}% of prompt tokens were read from cache.</p>{/if}
 					<details class="usage-disclosure"><summary>Prompt-cache diagnosis</summary>
-						{#each recorded as { computer, stats } (computer.id)}<div class="mt-4 min-w-0"><h3 class="mb-2 font-semibold">{computer.name}</h3><CacheSection {stats} days={Math.max(1, stats.days.length)} /></div>{/each}
+						{#each recorded as { computer, stats } (computer.id)}<div class="mt-4 min-w-0"><h3 class="mb-2 font-semibold">{computer.name}</h3><CacheSection inspectorBackend={computer.inspectorEnabled ? computer.id : undefined} {stats} days={Math.max(1, stats.days.length)} /></div>{/each}
 					</details>
 				{:else if readingRecorded}<p class="empty-copy">Reading prompt-cache numbers…</p>
 				{:else}<p class="empty-copy">Prompt-cache numbers are unavailable for this selection.</p>{/if}

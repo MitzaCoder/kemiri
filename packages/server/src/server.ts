@@ -1,3 +1,4 @@
+import { Inspector } from "./inspector.ts";
 import { mediaPreview } from "./media-previews.ts";
 import { validateProjectTour } from "./code-tours.ts";
 import { FolderSearch } from "./folder-search.ts";
@@ -1221,6 +1222,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	const startedAt = new Date().toISOString();
 	const folderSearch = new FolderSearch(options.homeDir);
 	const connectionOptions = {
+  inspector: new Inspector(join(dataDir, 'inspector.enabled'), async id => { await store.require(id); return store.sessionPath(id); },
+    (id, conversationId) => requestLog?.store.inspectorRows(id, conversationId) ?? []),
 		health: healthCounters,
 		folderSearch,
 		userSettings,

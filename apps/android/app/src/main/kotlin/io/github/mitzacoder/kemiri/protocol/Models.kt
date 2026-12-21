@@ -10,7 +10,7 @@ import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.*
 
 /** Same absent-hello-features fallback as packages/client. An explicit empty list stays empty. */
-val DEFAULT_HARNESS_FEATURES: Set<String> = setOf("projects", "filesystem", "models", "credentials", "logins", "conversation", "workers", "context", "server-status", "release-updates", "memory", "schedules", "memory-maintenance", "notifications", "board", "subscription-usage", "threads", "artifacts", "storage", "drain", "task-reports", "cache-stats", "usage-breakdown", "subscription-resets", "ref-status", "board-moves", "ref-details", "fcm-push", "schedule-events", "project-archive", "filesystem-complete", "filesystem-edit", "artifact-tags", "artifact-library", "terminal", "queued-inputs", "chat-drafts", "notification-hold", "ui-proof", "task-links", "task-waiting", "sidebar-attention", "cache-keep-warm")
+val DEFAULT_HARNESS_FEATURES: Set<String> = setOf("projects", "filesystem", "models", "credentials", "logins", "conversation", "workers", "context", "server-status", "release-updates", "memory", "schedules", "memory-maintenance", "notifications", "board", "subscription-usage", "threads", "artifacts", "storage", "drain", "task-reports", "inspector", "cache-stats", "usage-breakdown", "subscription-resets", "ref-status", "board-moves", "ref-details", "fcm-push", "schedule-events", "project-archive", "filesystem-complete", "filesystem-edit", "artifact-tags", "artifact-library", "terminal", "queued-inputs", "chat-drafts", "notification-hold", "ui-proof", "task-links", "task-waiting", "sidebar-attention", "cache-keep-warm")
 
 /** Default coordinator summary points, as percentages of the model's context window. */
 val DEFAULT_COORDINATOR_COMPACTION = CoordinatorCompaction(
@@ -4757,6 +4757,29 @@ data class ApiKeySpendRate(
 )
 
 @Serializable
+data class InspectorRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "inspector",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `enable`: Boolean? = null,
+    val `target`: InspectorRequestTarget? = null
+)
+
+@Serializable
+data class InspectorRequestTarget(
+    val `projectId`: String,
+    val `threadId`: String,
+    val `workerId`: String? = null,
+    val `part`: InspectorRequestTargetPart? = null
+)
+
+@Serializable
+data class InspectorRequestTargetPart(
+    val `entry`: Long,
+    val `index`: Long,
+    val `reveal`: Boolean
+)
+
+@Serializable
 data class CacheStatsRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "cache.stats",
     val `id`: String = java.util.UUID.randomUUID().toString(),
@@ -4767,6 +4790,67 @@ data class CacheStatsRequest(
     val `cacheHealth`: Boolean? = null,
     val `recorded`: Boolean? = null,
     val `projectId`: String? = null
+)
+
+@Serializable
+data class InspectorResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "inspector",
+    val `id`: String,
+    val `enabled`: Boolean,
+    val `content`: InspectorResponseContent? = null,
+    val `timeline`: InspectorResponseTimeline? = null
+)
+
+@Serializable
+data class InspectorResponseContent(
+    val `text`: String,
+    val `masked`: Boolean
+)
+
+@Serializable
+data class InspectorResponseTimeline(
+    val `requests`: List<InspectorResponseTimelineRequestsItem>,
+    val `parts`: List<InspectorResponseTimelinePartsItem>,
+    val `family`: List<InspectorResponseTimelineFamilyItem>
+)
+
+@Serializable
+data class InspectorResponseTimelineRequestsItem(
+    val `at`: Double,
+    val `model`: String,
+    val `wake`: String,
+    val `summary`: Boolean,
+    val `startWorker`: Boolean,
+    val `prompt`: Double,
+    val `read`: Double,
+    val `write`: Double,
+    val `output`: Double,
+    val `cost`: Double? = null,
+    val `readCost`: Double,
+    val `newCost`: Double,
+    val `miss`: Double,
+    val `reason`: String
+)
+
+@Serializable
+data class InspectorResponseTimelinePartsItem(
+    val `entry`: Double,
+    val `index`: Double,
+    val `position`: Double,
+    val `from`: Double,
+    val `until`: Double,
+    val `source`: String,
+    val `kind`: String,
+    val `label`: String,
+    val `bytes`: Double
+)
+
+@Serializable
+data class InspectorResponseTimelineFamilyItem(
+    val `title`: String,
+    val `threadId`: String,
+    val `workerId`: String? = null,
+    val `taskId`: String? = null
 )
 
 @Serializable

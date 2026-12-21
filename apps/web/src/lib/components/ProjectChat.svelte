@@ -1,4 +1,5 @@
 <script lang="ts">
+ import { inspectorHref } from '#lib/backends.js';
 	import ChatViewSwitch from "./chat/ChatViewSwitch.svelte";
 	import { chatView } from "#lib/chat/view.svelte.js";
 	import { provideProjectApps, useProjectApps } from '#lib/agent-apps.svelte.js';
@@ -1497,7 +1498,10 @@
 								<p class="px-2 py-1 text-xs text-(--chat-fg-muted)" data-job-menu-note>{jobReportNote(parentTitle, supportsCoordinators)}</p>
 								<Separator class="my-1" />
 							{/if}
-							<div class="flex items-center justify-between gap-1 px-2 py-1 text-xs text-(--chat-fg-muted)">Chat view <ChatViewSwitch onpick={() => headerMenuOpen = false} /></div>
+							{#if backend.inspectorEnabled}
+        <Button variant="ghost" size="sm" class="h-8 w-full justify-start px-2 font-normal" href={backend.inspectorEnabled ? inspectorHref(backend.id, projectId, threadId) : undefined}>Inspect conversation</Button>
+       {/if}
+       <div class="flex items-center justify-between gap-1 px-2 py-1 text-xs text-(--chat-fg-muted)">Chat view <ChatViewSwitch onpick={() => headerMenuOpen = false} /></div>
 							{#if backend.supports('chat-chapters')}
 								<Button variant="ghost" size="sm" class="h-8 w-full justify-start px-2 font-normal" onclick={() => { headerMenuOpen = false; transcript?.openChapters(); }}>Your messages</Button>
 							{/if}
@@ -1862,6 +1866,7 @@
 					{/snippet}
 					{#snippet infoPanel()}
 						<ContextPanel
+       inspectHref={backend.inspectorEnabled ? inspectorHref(backend.id, projectId, threadId) : undefined}
 							identity={infoIdentity}
 							skillsHref={!isThread && sidebarTabs.includes('skills') ? projectSkillsHref(backend.id, projectId) : undefined}
 							spendDoc={session?.view?.docs?.['pi.usage']}

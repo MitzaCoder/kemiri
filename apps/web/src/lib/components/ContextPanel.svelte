@@ -29,7 +29,7 @@
 		compacting = false,
 		compactError,
 		oncompact,
-		usageHref,
+		inspectHref, usageHref,
 		skillsHref
 	}: {
 		/** Who this is: name, kind, model, and for a coordinator its area. */
@@ -49,7 +49,7 @@
 		compactError?: string;
 		oncompact?: (instructions?: string) => void | Promise<void>;
 		/** Where "Open in Usage" goes. */
-		usageHref?: string;
+		inspectHref?: string; usageHref?: string;
 		/** Where "Open Skills" goes: the Skills tab, when this conversation has one. */
 		skillsHref?: string;
 	} = $props();
@@ -84,7 +84,8 @@
 				{#if identity.area !== undefined}
 					<p class="glance-area">{identity.area || 'No area set'}</p>
 				{/if}
-				<div class="glance-meta">
+				{#if inspectHref}<a class="text-sm underline underline-offset-4" href={inspectHref}>Inspect conversation</a>{/if}
+    <div class="glance-meta">
 					{#if identity.model}
 						<span>{identity.model}{identity.thinking ? ` · ${identity.thinking}` : ''}</span>
 					{/if}
