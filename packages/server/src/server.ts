@@ -68,7 +68,7 @@ import {
 	resolvePort,
 } from "./data-dir.ts";
 import { loadOrCreateDeviceId } from "./device-id.ts";
-import { errorMessage } from "./errors.ts";
+import { errorMessage, LOW_DISK_SPACE } from "./errors.ts";
 import { OAuthLoginManager } from "./logins.ts";
 import { MemoryMaintenanceClock, MemoryMaintenanceService, MemoryMaintenanceStore } from "./memory-maintenance.ts";
 import { MemoryStore } from "./memory.ts";
@@ -949,7 +949,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		onSessionUpgradeLowSpace: (projectId, message) => {
 			// This is a backend storage warning even if the affected project is archived (project events are muted).
 			void store.load(projectId).catch(() => undefined).then(project => notifications.notify({
-				kind: "disk_low", title: `Session store upgrade paused · ${project?.name ?? projectId}`,
+				kind: "disk_low", title: `Not enough disk space · ${project?.name ?? projectId}`,
 				body: message, tag: `disk_low:session-upgrade:${projectId}`,
 			}));
 		},
@@ -1681,8 +1681,10 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			const failures: NonNullable<ServerHealth["deep"]>["failures"] = [];
 			for (const { project } of projects) {
 				try {
-					const answer = await askOwner(JSON.stringify({ type: "conversation.page", id: "health-page", projectId: project.id, limit: 1 }), "conversation.page") as { type?: string; error?: { code?: string; message?: string } } | undefined;
-					if (answer?.type === "error") failures.push({ projectId: project.id, code: answer.error?.code ?? "internal", message: answer.error?.message ?? "Internal server error", defect: true });
+					const answer = await askOwner(JSON.stringify({ type: "conversation.page", id: "health-page", projectId: project.id, limit: 1 }), "conversation.page") as { type?: string; error?: { code?: string; message?: string; data?: { reason?: string; neededBytes: number; freeBytes: number } } } | undefined;
+					const shortage = answer?.error?.data?.reason === LOW_DISK_SPACE ? answer.error.data : undefined;
+					if (shortage) failures.push({ projectId: project.id, code: LOW_DISK_SPACE, message: answer!.error!.message!, defect: false, shortage: { neededBytes: shortage.neededBytes, freeBytes: shortage.freeBytes } });
+					else if (answer?.type === "error") failures.push({ projectId: project.id, code: answer.error?.code ?? "internal", message: answer.error?.message ?? "Internal server error", defect: true });
 					else if (answer?.type !== "conversation.page") failures.push({ projectId: project.id, code: "no_answer", message: "No answer", defect: true });
 				} catch (error) { failures.push({ projectId: project.id, code: "threw", message: errorMessage(error).slice(0, 300), defect: true }); }
 			}

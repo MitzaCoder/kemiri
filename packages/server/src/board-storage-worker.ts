@@ -5,6 +5,7 @@ import { maintainBoardStorage, type BoardMaintenance } from "./board-checkpoint.
 import { readArtifactBoardFacts, readArtifactTrail, readRequestPartIds } from "./artifact-board-facts.ts";
 import { readStoredAttention } from "./sidebar-attention-migration.ts";
 
+import { LowDiskSpaceError } from "./errors.ts";
 import { openSessionStorage, setSessionUpgradeObserver } from "./session-schema.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 
@@ -56,6 +57,7 @@ if (parentPort) {
 		});
 		parentPort.postMessage({ result: await dispatch(request) });
 	} catch (error) {
-		parentPort.postMessage({ error: error instanceof Error ? error.message : String(error) });
+		parentPort.postMessage({ error: error instanceof Error ? error.message : String(error),
+			...(error instanceof LowDiskSpaceError ? { shortage: error.shortage } : {}) });
 	}
 }

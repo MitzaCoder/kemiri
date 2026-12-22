@@ -10,7 +10,8 @@ import { createRegistry, defineExtension, Harness, type ConversationId } from "@
 import { applySqliteMigrations, SQLITE_MIGRATIONS } from "@earendil-works/pi-durable/storage/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { openNodeSqliteReadOnly } from "../src/sqlite-readonly.ts";
-import { ensureSessionSchema, openSessionStorage } from "../src/session-schema.ts";
+import { ensureSessionSchema, failedSessionOpens, lowDiskError, openSessionStorage } from "../src/session-schema.ts";
+import { LowDiskSpaceError } from "../src/errors.ts";
 import { openStorageReadOnly } from "../src/request-backfill.ts";
 import { createSetup } from "./support.ts";
 import { ownerControl } from "./device-auth-test-support.ts";
@@ -62,9 +63,24 @@ test("schema 2 is backed up before migration, including committed WAL data; reop
 
 test("insufficient free space leaves schema 2 unchanged with no partial backup", () => fixture(async path => {
 	await legacy(path);
-	await expect(ensureSessionSchema(path, () => 0)).rejects.toThrow("not enough free disk space");
+	await expect(ensureSessionSchema(path, () => 0)).rejects.toThrow("Not enough free disk space");
 	expect(snapshot(path)).toEqual({ version: 2, kind: '"example"' });
 	expect(await copies(path)).toEqual([]);
+	// Freeing space must be enough, and nothing may blame the release: no veto marker, no defect.
+	expect(await readdir(dirname(path))).not.toContain(`${path.split("/").at(-1)}.upgrade-error`);
+	expect(failedSessionOpens().filter(failure => failure.path === path)).toEqual([{ path, code: "low_disk_space", defect: false }]);
+	await ensureSessionSchema(path);
+	expect(snapshot(path).version).toBe(3);
+}));
+
+test("a full disk explains a SQLite failure that would otherwise blame the release", () => fixture(async path => {
+	await legacy(path);
+	const cantOpen = Object.assign(new Error("unable to open database file"), { code: "SQLITE_CANTOPEN" });
+	expect(lowDiskError(path, cantOpen, () => 0)).toBeInstanceOf(LowDiskSpaceError);
+	expect(lowDiskError(path, cantOpen, () => 2 ** 40)).toBe(cantOpen);
+	expect(lowDiskError(path, Object.assign(new Error("database or disk is full"), { errcode: 13 }), () => 2 ** 40)).toBeInstanceOf(LowDiskSpaceError);
+	const other = new Error("synthetic");
+	expect(lowDiskError(path, other, () => 0)).toBe(other);
 }));
 
 for (const kind of ["bad\u0000kind", "bad\ud800kind"]) test(`invalid indexed string ${JSON.stringify(kind)} is reported and preserved in schema 2`, () => fixture(async path => {
@@ -190,7 +206,7 @@ test("back up an existing schema 3 store once, including WAL; refuse it when spa
 	const writer = new DatabaseSync(path);
 	try {
 		writer.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE copy_check (value TEXT); INSERT INTO copy_check VALUES ('committed before upgrade');");
-		await expect(ensureSessionSchema(path, () => 0)).rejects.toThrow("not enough free disk space");
+		await expect(ensureSessionSchema(path, () => 0)).rejects.toThrow("Not enough free disk space");
 		expect(await readdir(dirname(path))).not.toContain(preUpgradeBackup(path).split("/").at(-1));
 		await ensureSessionSchema(path);
 		const backup = preUpgradeBackup(path);
@@ -320,7 +336,7 @@ test("a verified Harness reopen restarts fourteen healthy days after a transient
 	const day = 86_400_000;
 	const start = Date.now();
 	await legacy(path);
-	await expect(ensureSessionSchema(path, () => 0)).rejects.toThrow("not enough free disk space");
+	await expect(ensureSessionSchema(path, () => 0)).rejects.toThrow("Not enough free disk space");
 	await ensureSessionSchema(path);
 	const [backup] = await copies(path);
 	await recordSessionUpgradeHealthy(path, start);

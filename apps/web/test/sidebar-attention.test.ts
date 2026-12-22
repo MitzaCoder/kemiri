@@ -120,3 +120,11 @@ test("a scheduled PR and its review task share one Needs you row; Later stays ou
 	row.later = undefined; row.waiting = false; row.own = true; row.number = 43; row.review = 'CHANGES_REQUESTED'; row.title = 'Update opening hours';
 	expect(needsYouLinks([backend])).toMatchObject([{label:'Changes requested on #43 Update opening hours'}]);
 });
+
+test("a project that failed to open is one row with the same count, so no list key repeats", () => {
+	const failed = project("shut", { failedCoordinators: 1, failedCoordinatorId: "main" });
+	failed.state = "failed";
+	const links = needsYouLinks([{ id: "a", name: "Studio", projects: [failed] }]);
+	expect(links.map((link) => `${link.label} ${link.count}`)).toEqual(["Project failed 2"]);
+	expect(new Set(links.map((link) => link.key)).size).toBe(links.length);
+});

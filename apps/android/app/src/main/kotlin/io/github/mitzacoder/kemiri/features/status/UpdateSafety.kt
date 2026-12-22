@@ -44,7 +44,10 @@ internal fun UpdateSafety(backend: BackendSession, about: Boolean = false) {
             Text("Skipped $tag · ${failure.code}", style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { request(tag) }) { Text("Allow $tag again") }
         } else if (update != null) {
-            Text("${update.toVersion} didn’t work. Kemiri returned to ${update.fromVersion}, the last working version. Your data is safe.", style = MaterialTheme.typography.bodySmall)
+            // Too little disk space is no fault of the new version; the supervisor's message says what to do.
+            val message = update.message.takeIf { it.startsWith("Not enough free disk space") }
+                ?: "${update.toVersion} didn’t work. Kemiri returned to ${update.fromVersion}, the last working version. Your data is safe."
+            Text(message, style = MaterialTheme.typography.bodySmall)
         }
         TextButton(onClick = { request() }) { Text("Create bug report") }
         error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

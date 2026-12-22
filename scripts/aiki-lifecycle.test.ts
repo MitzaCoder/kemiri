@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { serviceSteps } from "./aiki.ts";
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -64,26 +65,98 @@ test("activation is idempotent; update/rollback retain one previous code release
 	expect(existsSync(join(fixture.root, "releases/v0.2.0"))).toBe(false);
 });
 
-test("rollback warns about schema 3 even after backup cleanup and gives pilot.8 restore steps", async () => {
+const SCHEMA_2_COPY = "session.sqlite.schema-2-2026-12-01T10-20-30.000Z-00000000-0000-4000-8000-000000000000.backup";
+function store(path: string, schema: number, deadline?: "waiting" | "terminal") {
+	const db = new DatabaseSync(path);
+	try {
+		db.exec(`CREATE TABLE durable_schema (singleton INTEGER, version INTEGER); INSERT INTO durable_schema VALUES (1, ${schema});
+			CREATE TABLE tasks (kind TEXT, status TEXT);`);
+		if (deadline) db.prepare("INSERT INTO tasks VALUES ('pi.codemode.deadline', ?)").run(deadline);
+	} finally { db.close(); }
+}
+async function installed(from: string, to: string) {
 	const fixture = await setup();
-	await fixture.release("v0.1.0-pilot.8");
-	await fixture.release("v0.1.0-pilot.9");
-	const project = join(fixture.root, "data/projects/archived");
-	await mkdir(project, { recursive: true });
-	const db = new DatabaseSync(join(project, "session.sqlite"));
-	try { db.exec(`CREATE TABLE durable_schema (singleton INTEGER, version INTEGER); INSERT INTO durable_schema VALUES (1, 3);
-		CREATE TABLE kemiri_session_upgrades (pi_release TEXT); INSERT INTO kemiri_session_upgrades VALUES ('1.10.0');`); }
-	finally { db.close(); }
-	const { code, out, err } = await fixture.run("rollback");
+	await fixture.release(from);
+	await fixture.release(to);
+	const project = async (id: string) => {
+		const folder = join(fixture.root, "data/projects", id);
+		await mkdir(folder, { recursive: true });
+		await writeFile(join(folder, "project.json"), JSON.stringify({ name: `${id} notes` }));
+		return folder;
+	};
+	return { ...fixture, project };
+}
+
+test("going back to pilot.8 prints commands which put each converted project's older copy back", async () => {
+	const fixture = await installed("v0.1.0-pilot.8", "v0.1.0-pilot.11");
+	const converted = await fixture.project("converted");
+	store(join(converted, "session.sqlite"), 3);
+	store(join(converted, SCHEMA_2_COPY), 2);
+	const untouched = await fixture.project("untouched");
+	store(join(untouched, "session.sqlite"), 2);
+	const added = await fixture.project("added");
+	store(join(added, "session.sqlite"), 3);
+	const { code, out } = await fixture.run("rollback");
 	expect(code).toBe(0);
-	expect(out).not.toContain("Run kemiri start");
-	expect(err).toContain("schema 3");
-	expect(err).toContain(project);
-	expect(err).toContain("session.sqlite.schema-2-*.backup");
-	expect(err).toContain("-wal");
-	expect(err).toContain("-shm");
-	expect(err).toContain("SELECT version FROM durable_schema");
-	expect(err).toContain("pre-upgrade");
+	expect(out).toContain("Do not start Kemiri yet. v0.1.0-pilot.8 cannot open 1 project");
+	expect(out).toContain('cannot open "added notes": there is no older copy');
+	expect(out).not.toContain("untouched notes");
+	expect(out).toContain("systemctl");
+	const command = out.split("\n").find(line => line.startsWith("cd "))!;
+	expect(await Bun.spawn(["sh", "-c", command]).exited).toBe(0);
+	const schema = (path: string) => {
+		const db = new DatabaseSync(path, { readOnly: true });
+		try { return db.prepare("SELECT version FROM durable_schema").get()?.version; } finally { db.close(); }
+	};
+	expect(schema(join(converted, "session.sqlite"))).toBe(2);
+	const kept = (await readdir(converted)).find(name => name.startsWith("newer-"))!;
+	expect(schema(join(converted, kept, "session.sqlite"))).toBe(3);
+});
+
+test("going back to pilot.8 when nothing was converted asks for no restore", async () => {
+	const fixture = await installed("v0.1.0-pilot.8", "v0.1.0-pilot.11");
+	store(join(await fixture.project("untouched"), "session.sqlite"), 2);
+	const { out } = await fixture.run("rollback");
+	expect(out).toContain("None of your projects was converted");
+	expect(out).toContain("Start Kemiri:");
+	expect(out).not.toContain("cd ");
+});
+
+test("going back to pilot.10 keeps the converted data and names only the unfinished script limit", async () => {
+	const fixture = await installed("v0.1.0-pilot.10", "v0.1.0-pilot.11");
+	const finished = await fixture.project("finished");
+	store(join(finished, "session.sqlite"), 3, "terminal");
+	store(join(finished, SCHEMA_2_COPY), 2);
+	store(join(await fixture.project("waiting"), "session.sqlite"), 3, "waiting");
+	const { code, out, err } = await fixture.run("rollback");
+	expect({ code, err }).toEqual({ code: 0, err: "" });
+	expect(out).toContain("v0.1.0-pilot.10 reads your projects as they are. Do not put back any older copy.");
+	expect(out).toContain('in "waiting notes", a script with a time limit');
+	expect(out).not.toContain("finished notes");
+	expect(out).not.toContain("cd ");
+});
+
+test("an older supervisor still running gets stop, rollback and start steps at once", async () => {
+	const fixture = await installed("v0.1.0-pilot.10", "v0.1.0-pilot.11");
+	await writeFile(join(fixture.root, "supervisor.pid"), String(process.pid));
+	const started = performance.now();
+	const { code, err } = await fixture.run("rollback");
+	expect(performance.now() - started).toBeLessThan(10_000);
+	expect(code).toBe(1);
+	expect(err).toContain("has not been fully restarted since the update");
+	expect(err).toContain("Nothing was changed");
+	expect(err).toContain("systemctl --user stop aiki-local.service");
+	expect(err).toContain("kemiri rollback");
+	expect(err).toContain("systemctl --user start aiki-local.service");
+	expect(existsSync(join(fixture.root, "rollback-request.json"))).toBe(false);
+	expect((await fixture.run("version")).out).toContain("v0.1.0-pilot.11");
+});
+
+test("service steps name launchd on a Mac", () => {
+	const steps = serviceSteps("darwin");
+	expect(steps.stop.join("\n")).toContain("launchctl bootout gui/$(id -u)/io.github.mitzacoder.aiki.local");
+	expect(steps.start.join("\n")).toContain("launchctl bootstrap gui/$(id -u)");
+	expect(steps.start.join("\n")).toContain("io.github.mitzacoder.aiki.local.plist");
 });
 
 test("installed start ignores inherited backend data/config/env-file paths", async () => {

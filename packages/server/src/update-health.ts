@@ -1,3 +1,4 @@
+import type { DiskShortage } from "./errors.ts";
 import type { StoreFailure } from "./session-schema.ts";
 
 /** What the installed supervisor reads over the owner socket while it checks and then watches a freshly started release. */
@@ -12,7 +13,8 @@ export type ServerHealth = {
 	deep?: {
 		projects: number;
 		paged: number;
-		failures: { projectId: string; code: string; message: string; defect: boolean }[];
+		/** `shortage` comes with `low_disk_space`: not a defect, but the release cannot be checked on that project yet. */
+		failures: { projectId: string; code: string; message: string; defect: boolean; shortage?: DiskShortage }[];
 	};
 	/** Stores whose open failed in this process. A `defect` among them fails a release being checked. */
 	storeOpenFailures: StoreFailure[];

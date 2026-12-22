@@ -17,6 +17,8 @@ test("explicit version wins without network; channel override validates and old 
 	expect((await updateSelection(["--version", "v0.1.0-rc.1"], { version: "v0.1.0-pilot.1" }, offline)).version).toBe("v0.1.0-rc.1");
 	expect((await updateSelection([], { version: "v0.0.8" }, fake)).version).toBe("v0.0.9");
 	await expect(updateSelection([], { version: "v0.1.0-pilot.3" }, fake)).rejects.toThrow("No newer pilot release");
+	// The channel option does not make an older release acceptable, for instance when the installed one is halted.
+	await expect(updateSelection(["--channel", "pilot"], { version: "v0.1.0-pilot.3" }, fake)).rejects.toThrow("is older than the installed v0.1.0-pilot.3");
 	await expect(updateSelection(["--channel", "nightly"], { version: "v0.1.0" }, offline)).rejects.toThrow("pilot, rc or stable");
 	await expect(updateSelection(["--version"], { version: "v0.1.0" }, offline)).rejects.toThrow("needs a value");
 });
@@ -60,7 +62,13 @@ test("real installed update follows fake release server, persists switches, expl
 		expect(await new Response(stage.stderr).text()).toContain("are paused on this platform");
 		await prepare("v0.1.0-pilot.2"); await run("update");
 		expect((await metadata()).version).toBe("v0.1.0-pilot.2");
-		await prepare("v0.0.9"); await run("update", "--channel", "stable");
+		// Asking for a channel alone never goes back; naming the version does.
+		await prepare("v0.0.9");
+		const older = Bun.spawn([process.execPath, "--preload", preload, cli, "update", "--channel", "stable"], { env, stdout: "ignore", stderr: "pipe" });
+		expect(await older.exited).toBe(1);
+		expect(await new Response(older.stderr).text()).toContain("kemiri update --channel stable --version v0.0.9");
+		expect((await metadata()).version).toBe("v0.1.0-pilot.2");
+		await run("update", "--channel", "stable", "--version", "v0.0.9");
 		expect((await metadata()).channel).toBe("stable"); expect((await metadata()).version).toBe("v0.0.9");
 		await run("rollback"); expect((await metadata()).version).toBe("v0.1.0-pilot.2"); expect((await metadata()).channel).toBe("stable");
 		// A manual rollback quarantines the departed tag, even on a channel change.

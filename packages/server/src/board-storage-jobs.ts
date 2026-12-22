@@ -1,6 +1,7 @@
 import { Worker } from "node:worker_threads";
 import { serverSettings } from "./server-settings.ts";
 import { packagedResources } from "./packaged-resources.ts";
+import { LowDiskSpaceError } from "./errors.ts";
 import { adoptWorkerUpgradeEvent, observingSessionUpgrades } from "./session-schema.ts";
 import type { BoardMaintenance } from "./board-checkpoint.ts";
 import type { BoardStorageRequest, BoardStorageResults } from "./board-storage-worker.ts";
@@ -64,7 +65,7 @@ export class BoardStorageJobs {
 							Atomics.notify(reply.ack, 0);
 						}
 					}
-					else if ("error" in reply) reject(new Error(reply.error));
+					else if ("error" in reply) reject(reply.shortage ? new LowDiskSpaceError(reply.shortage) : new Error(reply.error));
 					else resolve(reply.result);
 				});
 				worker.once("error", reject);

@@ -1692,7 +1692,11 @@ SQLite errors other than busy, locked, corrupt, full or not-a-database count as 
 upgrade-error marker for an otherwise unclassified open failure. `requests` counts requests and unexpected `internal` failures over the last minute (validation and provider
 errors never count). The supervisor judges `checking`: child exit, a defect in `storeOpenFailures`, a deep page failure
 or a timeout (30 s to the first `server.health` answer, then up to 2 minutes while stores open) returns to the previous
-release. A candidate without `server.health` is judged by `server.status` alone, promoted at once and not watched.
+release. A deep page refused for lack of disk space is `low_disk_space` with `defect: false` and its `shortage`: with no
+other defect the supervisor still returns, so the project keeps working, but records no failed version and publishes a
+`rolled_back` message that starts with "Not enough free disk space". Web and Android show that message instead of
+saying the version didn't work. The first update from pilot.10 or older has no deep check: it is kept and the project
+shows the low-space message until space is freed. A candidate without `server.health` is judged by `server.status` alone, promoted at once and not watched.
 
 **Probation.** A candidate that passes is published as `succeeded` with `probationEndsAt` (additive and optional in
 `SelfUpdateState`; no new phase, so older clients still parse it). The journal gets `probation.endsAt` first, so a
@@ -1755,6 +1759,21 @@ During probation this follows the normal ledger-based return. Otherwise the supe
 for competing updates, swaps links, quarantines the rejected version and starts the retained release. The CLI
 checks for a link change, not health; use `kemiri status` afterwards. A stopped service still uses direct selection.
 The POSIX launcher probes the binary for rescue commands and falls back to `previous/kemiri` if it cannot start.
+
+**Rollback under an older supervisor.** The supervisors of pilot.10 and older never read the request and stay resident
+after an update until Kemiri is stopped. A supervisor that reads it writes its PID to `rollback-supervisor.pid` after
+claiming `supervisor.pid` (removed on exit and before the reload `execve`). If that file does not name the live
+supervisor, `kemiri rollback` changes nothing and at once prints the steps: stop Kemiri, `kemiri rollback`, start
+it, with the `kemiri` and the systemd or launchd commands (during a running update it says to wait).
+
+**Data advice after going back** (`rollbackAdvice` in `scripts/aiki.ts`) depends on the target release and on what each
+store really holds. A release before pilot.9 reads only schema 2: for each schema-3 project with one identifiable
+schema-2 copy it prints one shell command that keeps the newer files aside and puts the copy back; a project with no
+such copy is named as staying closed until the next update; a data set with nothing converted needs nothing. pilot.9
+and later read the converted stores, so it says not to restore anything. pi 1.10 (pilot.9 and pilot.10) has no
+`pi.codemode.deadline` task: only when a store holds an unfinished one, it names the project and says to press Stop
+if that chat stays busy (Stop orphans the task). A live rollback that would need a restore is refused with the same
+stop-first steps. **A release that changes what session stores hold must extend the version thresholds there.**
 A supervisor startup outside recovery refreshes a recognized launcher after stage-only upgrades.
 `kemiri doctor` adds the scrubbed report, previous release, PID and socket status, free disk, quarantine and
 project store readability using the same read-only SQLite fallback as rollback.
@@ -2175,7 +2194,9 @@ ionice or nice drops only that priority wrapper, not the storage measurement.
 The installed CLI passes its recorded version/channel in the private settings snapshot; `--ref` and source/deploy
 entry points do not. Installation metadata remembers pilot/stable/rc, inferred from the first tag for old installs;
 `kemiri update --channel` changes it only after successful activation. Explicit `--version` wins; rollback swaps code
-without changing channel or data. Both CLI selection and notices use SemVer ordering, including numeric prereleases.
+without changing channel or data. No update without `--version` selects a release older than the installed one, with
+or without `--channel` (a halted installed release can make the channel's newest one older); the refusal prints the
+command that names that version. Both CLI selection and notices use SemVer ordering, including numeric prereleases.
 Stable excludes prereleases. Pilot excludes rc and canary labels. The opt-in rc channel includes all three tracks.
 The CLI queries the public releases list then uses the existing checksum-verifying installer, with no auto-restart.
 
@@ -2779,7 +2800,9 @@ icon, its words (for example “1 question” or “2 with your steps”), the p
 visible Later clock at the right; the warm tint replaces the old border, shadow and jump arrow. Three rows show, with a
 keyboard-accessible “N more” disclosure; empty means no panel. Questions and failures lead, then steps, then reviews.
 A steps or review row opens the first matching task when known; otherwise it opens the project. Waiting tasks are not
-urgent until the server returns them to review. Later rows stay one line with their return date.
+urgent until the server returns them to review. Later rows stay one line with their return date. On web a project that
+failed to open is one “Project failed” row whose count includes its failed coordinators: the list is keyed by project
+and kind, and a repeated key stops the page updating.
 
 Below are one-line 32 px rows on desktop and 44 px in the phone drawer (T655): each project and each coordinator is a
 picture or colour mark, its name, and a trailing indicator aligned at the right edge. The indicator is one count pill
@@ -10237,7 +10260,13 @@ nudges defer rather than treating the wait as lost work. A stopped, failed or fi
   `PRAGMA schema_version` immediately and fall back on `SQLITE_CANTOPEN` for an existing file to a non-creating
   read-write open with `PRAGMA query_only = ON` (keeping live WAL stores on genuine read-only connections while
   surviving system SQLite builds that refuse read-only opens of cleanly closed WAL stores without `-shm` sidecars).
-  A low-space refusal logs and sends a disk warning.
+  A low-space refusal is a `LowDiskSpaceError` (`errors.ts`): `harness_failed` with the space needed and free, saying
+  that nothing was changed, and `data: { reason: "low_disk_space", neededBytes, freeBytes }`. It is the project's
+  `failure` and the answer to every request that opens the project, and it logs and sends a disk warning. It writes no
+  `.upgrade-error` marker and is never a store defect, so nothing blames the release, and the next open retries: freeing
+  space is enough. The board worker thread sends the shortage back as data. A full disk can also break SQLite before
+  the space check (`lowDiskError`): a full-disk error, or any SQLite error with less free space than the upgrade
+  needs, is reported the same way. The self-test skips a check that fails for lack of space.
   The owner socket answers `server.status` before session access. During an installed switch the server waits for
   `self-update.json` to confirm the selected release and for the supervisor to remove `self-update-recovery.json`.
   In particular pilot.8 can still undo a switch while that journal exists. Under a T725 supervisor the server instead opens stores for the

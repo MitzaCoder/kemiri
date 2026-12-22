@@ -186,6 +186,35 @@ test("a candidate that cannot load a real project's conversation fails the deep 
 	expect(setup.failures()[setup.target]?.code).toBe("page_failed");
 }, 20_000);
 
+test("too little disk space for the new release returns without setting it aside", async () => {
+	const setup = await install();
+	await setup.settings("health-v0.1.0-pilot.10.json", { pageFailures: [{ projectId: "p", code: "low_disk_space", message: "Not enough free disk space", defect: false,
+		shortage: { neededBytes: 728_400_000, freeBytes: 199_600_000 } }] });
+	setup.requestUpdate();
+	await until(() => setup.phase() === "rolled_back");
+	expect(await setup.link("current")).toBe(setup.baseline);
+	expect(readSelfUpdate(setup.root)!.message).toBe("Not enough free disk space to update to v0.1.0-pilot.10: a project needs 729 MB free, and the disk has 199 MB free. Kemiri stayed on v0.1.0-pilot.8 and nothing was changed. Free some space, then update again.");
+	expect(setup.failures()).toEqual({});
+}, 20_000);
+
+test("rollback needs Kemiri stopped when the running supervisor leaves no marker", async () => {
+	const setup = await install();
+	await writeFile(join(setup.root, ".aiki-managed"), "aiki-installer-v1");
+	await mkdir(setup.installation.config);
+	await writeFile(join(setup.installation.config, "server.env"), "", { mode: 0o600 });
+	const marker = join(setup.root, "rollback-supervisor.pid");
+	expect(await readFile(marker, "utf8")).toBe(String(setup.supervisor.pid));
+	// A pilot.10 supervisor is running but writes no marker.
+	await rm(marker);
+	const cli = Bun.spawn([process.execPath, join(repo, "scripts/aiki.ts"), "rollback"], {
+		env: { PATH: childEnvironment().PATH, HOME: setup.home, KEMIRI_INSTALL_DIR: setup.root }, stdout: "pipe", stderr: "pipe",
+	});
+	expect(await cli.exited).toBe(1);
+	expect(await new Response(cli.stderr).text()).toContain("cannot go back while it runs");
+	expect(await setup.link("current")).toBe(setup.baseline);
+	expect(existsSync(join(setup.root, "rollback-request.json"))).toBe(false);
+}, 20_000);
+
 test("a healthy release is watched, then kept, advances previous, and reloads the supervisor in place", async () => {
 	const setup = await install();
 	setup.requestUpdate();

@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { applySqliteMigrations, SqliteStorage, type SqliteDatabase, type SqliteExecutor } from "@earendil-works/pi-durable/storage/sqlite";
 import { NodeSqliteDatabase, openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 
+import { isDiskFull, LOW_DISK_SPACE, LowDiskSpaceError } from "./errors.ts";
 import { DAY, fileIdentity, owned, requireSafe } from "./storage-cleanup-files.ts";
 import { lstat } from "node:fs/promises";
 import { openNodeSqliteReadOnly, vacuumCopySqlite } from "./sqlite-readonly.ts";
@@ -16,7 +17,6 @@ const PI_RECORD_UPGRADE = "1.11.0";
 const UPGRADE_TABLE = "kemiri_session_upgrades";
 const FIND_TABLE = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?";
 const FIND_UPGRADE = `SELECT 1 FROM ${UPGRADE_TABLE} WHERE pi_release = ?`;
-export const SESSION_UPGRADE_SPACE_WARNING = "Session store upgrade paused: not enough free disk space";
 
 /** One database for the rollback copy, another for migration's journal and rewritten pages, plus overhead. */
 export function sessionUpgradeBytes(databaseBytes: number): number {
@@ -54,6 +54,7 @@ const ENVIRONMENTAL_CODES = new Set([5, 6, 11, 13, 26]);
 const SQLITE_NAMES: Record<number, string> = { 1: "SQLITE_ERROR", 5: "SQLITE_BUSY", 6: "SQLITE_LOCKED", 8: "SQLITE_READONLY", 10: "SQLITE_IOERR", 11: "SQLITE_CORRUPT", 13: "SQLITE_FULL", 14: "SQLITE_CANTOPEN", 26: "SQLITE_NOTADB" };
 /** Name a failed store open. Only SQLite failures of a kind a new release can cause may fail that release. */
 export function classifyStoreFailure(error: unknown): { code: string; defect: boolean } {
+	if (error instanceof LowDiskSpaceError) return { code: LOW_DISK_SPACE, defect: false };
 	const value = (error && typeof error === "object" ? error : {}) as { code?: unknown; errcode?: unknown; message?: unknown };
 	const named = typeof value.code === "string" && value.code.startsWith("SQLITE_") ? value.code : undefined;
 	if (named !== undefined) return { code: named, defect: ENVIRONMENTAL_SQLITE[named.split("_").slice(0, 2).join("_")] !== true };
@@ -89,7 +90,7 @@ async function checkCopySpace(tx: SqliteExecutor, path: string, freeBytes: (path
 	const pageSize = (await tx.get<{ page_size: number }>("PRAGMA page_size"))!.page_size;
 	const needed = sessionUpgradeBytes(pages * pageSize);
 	const free = freeBytes(path);
-	if (free < needed) throw new Error(`${SESSION_UPGRADE_SPACE_WARNING}. Need ${needed} bytes free, have ${free}. No upgrade made.`);
+	if (free < needed) throw new LowDiskSpaceError({ neededBytes: needed, freeBytes: free });
 }
 
 /** Match pi 1.8's migration predicate, including its conservative refusal of escaped surrogate code units. */
@@ -112,13 +113,37 @@ function availableBytes(path: string): number {
 	return fs.bavail * fs.bsize;
 }
 
+/**
+ * A full disk can also break a store open before the space check runs, with SQLite codes a faulty release could cause.
+ * Answer with the shortage when it explains the failure, else with the error itself.
+ */
+export function lowDiskError(path: string, error: unknown, freeBytes = availableBytes): unknown {
+	if (error instanceof LowDiskSpaceError) return error;
+	const sqlite = classifyStoreFailure(error).code.startsWith("SQLITE_");
+	if (!sqlite && !isDiskFull(error)) return error;
+	try {
+		let upgraded = false;
+		try { upgraded = hasCurrentRecordFormat(path); } catch { /* Unreadable: count it as still to upgrade. */ }
+		const size = [path, `${path}-wal`].reduce((sum, file) => sum + (statSync(file, { throwIfNoEntry: false })?.size ?? 0), 0);
+		const needed = sessionUpgradeBytes(upgraded ? 0 : size);
+		const free = freeBytes(dirname(path));
+		// An upgraded store needs little to open, so only a disk that is all but full explains its failure.
+		if (isDiskFull(error) || free < (upgraded ? 2 ** 20 : needed)) return new LowDiskSpaceError({ neededBytes: needed, freeBytes: free });
+	} catch { /* The space cannot be read. Keep the original error. */ }
+	return error;
+}
+
 /** A missing store on the read-back path must stay missing. Writable opens initialize it under the same lock. */
 export async function ensureSessionSchema(path: string, freeBytes = availableBytes): Promise<void> {
 	try {
 		if (!existsSync(path) || hasCurrentRecordFormat(path)) return;
 		const database = await openNodeSqliteDatabase(path);
 		try { await prepareSession(database, path, freeBytes); } finally { await database.close(); }
-	} catch (error) { vetoUpgradeExpiry(path, error); throw error; }
+	} catch (error) {
+		const cause = lowDiskError(path, error, freeBytes);
+		vetoUpgradeExpiry(path, cause);
+		throw cause;
+	}
 }
 
 /** The write lock covers both snapshot publication and the format marker. No other opener can write in between. */
@@ -183,6 +208,12 @@ export { VETO_MARKER };
 const observedDefects = new Map<string, { code: string; defect: boolean }>();
 const failedOpens = new Map<string, { code: string; defect: boolean }>();
 export function vetoUpgradeExpiry(path: string, error?: unknown) {
+	// Too little space changed nothing and says nothing about the store or the release: no marker, never a defect.
+	if (error instanceof LowDiskSpaceError) {
+		failedOpens.set(path, classifyStoreFailure(error));
+		notifyUpgrade({ kind: "open-failed", path, marker: false, ...classifyStoreFailure(error) });
+		return;
+	}
 	failedOpens.set(path, error === undefined ? { code: "unknown", defect: false } : classifyStoreFailure(error));
 	let marker = false;
 	try {
@@ -196,7 +227,11 @@ export function vetoUpgradeExpiry(path: string, error?: unknown) {
 
 export async function openSessionDatabase(path: string): Promise<SqliteDatabase> {
 	try { return await preparedDatabase(path); }
-	catch (error) { vetoUpgradeExpiry(path, error); throw error; }
+	catch (error) {
+		const cause = lowDiskError(path, error);
+		vetoUpgradeExpiry(path, cause);
+		throw cause;
+	}
 }
 
 export async function openSessionStorage(path: string): Promise<SqliteStorage> {
@@ -204,9 +239,10 @@ export async function openSessionStorage(path: string): Promise<SqliteStorage> {
 	try {
 		return await SqliteStorage.open(database);
 	} catch (error) {
-		vetoUpgradeExpiry(path, error);
+		const cause = lowDiskError(path, error);
+		vetoUpgradeExpiry(path, cause);
 		await database.close().catch(() => undefined);
-		throw error;
+		throw cause;
 	}
 }
 

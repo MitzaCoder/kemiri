@@ -1662,11 +1662,13 @@
 						{/if}
 
 						{#if session && session.status !== 'live'}
+							<!-- Why the project failed to open is already said above. -->
+							{@const detail = session.error && session.error !== project?.failure ? ` ${session.error}` : ''}
 							<Banner tone="warning">
 								{#if session.status === 'connecting'}
 									Connecting to the transcript…
 								{:else if session.status === 'reconnecting'}
-									Reconnecting to the transcript…{session.error ? ` ${session.error}` : ''}
+									Reconnecting to the transcript…{detail}
 								{:else if session.status === 'ended'}
 									The transcript view stopped.{session.error ? ` ${session.error}` : ''}
 								{:else}

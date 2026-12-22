@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Database } from "bun:sqlite";
-import { classifyStoreFailure, forgetSessionOpenFailures, openSessionStorage, SESSION_UPGRADE_SPACE_WARNING } from "./session-schema.ts";
+import { isDiskFull, LowDiskSpaceError } from "./errors.ts";
+import { classifyStoreFailure, forgetSessionOpenFailures, openSessionStorage } from "./session-schema.ts";
 import { openBunSqliteReadOnly, openNodeSqliteReadOnly, setSqlite354SimulationForTests, vacuumCopySqlite } from "./sqlite-readonly.ts";
 
 export type SelfTestCheck = {
@@ -65,6 +66,11 @@ async function timed(checks: SelfTestCheck[], name: string, run: () => Promise<s
 		else checks.push({ name, ok: true, skipped: true, detail: result.skipped, ms });
 		return true;
 	} catch (error) {
+		// Too little disk space says nothing about the release.
+		if (error instanceof LowDiskSpaceError || isDiskFull(error)) {
+			checks.push({ name, ok: true, skipped: true, detail: "Not enough free disk space for this check", ms: Math.round(performance.now() - started) });
+			return true;
+		}
 		checks.push({ name, ok: false, code: errorCode(error), detail: describe(error), ms: Math.round(performance.now() - started) });
 		return false;
 	}
@@ -182,6 +188,7 @@ export async function runSelfTest(options: SelfTestOptions = {}): Promise<SelfTe
 			});
 			await timed(checks, "vacuum-into", async () => {
 				const backups = readdirSync(scratch).filter(name => name.startsWith("synthetic.sqlite.schema-2-") && name.endsWith(".backup"));
+				if (checks.some(check => check.name === "schema-migration" && check.skipped)) return { skipped: "The store was not migrated" };
 				if (backups.length !== 1) throw new Error(`Expected one rollback copy, found ${backups.length}`);
 				if (schemaVersion(join(scratch, backups[0]!)) !== 2) throw new Error("The rollback copy is not schema 2");
 				const again = join(scratch, "again.sqlite");
@@ -237,7 +244,7 @@ export async function runSelfTest(options: SelfTestOptions = {}): Promise<SelfTe
 						await storage.close(BACKGROUND_CONTEXT);
 					} catch (error) {
 						// The scratch space shares the data disk. Too little room to upgrade a copy says nothing about the release.
-						if (describe(error).includes(SESSION_UPGRADE_SPACE_WARNING)) return { skipped: "Not enough free disk space to upgrade a scratch copy" };
+						if (error instanceof LowDiskSpaceError) return { skipped: "Not enough free disk space to upgrade a scratch copy" };
 						throw error;
 					}
 					quickCheck(clone);

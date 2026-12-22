@@ -48,7 +48,7 @@ import { resolveLowerCommandPriority, type CommandAgent, type CommandMeter } fro
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { packagedResources } from "./packaged-resources.ts";
 import { createPackagedPhotonImages } from "./binary-images.ts";
-import { SESSION_UPGRADE_SPACE_WARNING, openSessionStorage, recordSessionUpgradeHealthy, vetoUpgradeExpiry } from "./session-schema.ts";
+import { lowDiskError, openSessionStorage, recordSessionUpgradeHealthy, vetoUpgradeExpiry } from "./session-schema.ts";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import type { SetTimer } from "@earendil-works/pi-durable";
@@ -106,7 +106,7 @@ import { Coordinators } from "./coordinators.ts";
 import { createAgentContextExtension, readerDateExtension, readConversationContext, loadAgentContext, type LoadedSkill } from "./context.ts";
 import { createFolderContextExtension } from "./folder-context.ts";
 import { resolveAgentDir, resolveClaudeDir, resolveConfigDir } from "./data-dir.ts";
-import { ServerError, errorMessage } from "./errors.ts";
+import { LowDiskSpaceError, ServerError, errorMessage } from "./errors.ts";
 import { MemoryExtractionService, MemoryExtractionStore } from "./memory-extraction.ts";
 import type { MemoryMaintenanceService } from "./memory-maintenance.ts";
 import { MemoryStore, type MemoryCommit } from "./memory.ts";
@@ -672,10 +672,9 @@ export class ProjectManager {
 
 	async #maintainBoard(projectId: string): Promise<void> {
 		const result = await this.#boardStorage.maintain(this.store.sessionPath(projectId), this.#coordinatorOverview).catch(error => {
-			const message = errorMessage(error);
-			if (message.startsWith(SESSION_UPGRADE_SPACE_WARNING)) {
-				if (!this.#sessionUpgradeWarnings.has(projectId)) this.#onSessionUpgradeLowSpace?.(projectId, message);
-				this.#sessionUpgradeWarnings.set(projectId, `Project ${projectId}: ${message}`);
+			if (error instanceof LowDiskSpaceError) {
+				if (!this.#sessionUpgradeWarnings.has(projectId)) this.#onSessionUpgradeLowSpace?.(projectId, error.message);
+				this.#sessionUpgradeWarnings.set(projectId, `Project ${projectId}: ${error.message}`);
 			}
 			throw error;
 		});
@@ -819,7 +818,8 @@ export class ProjectManager {
 			entry.failure = undefined;
 			await this.#notify(entry.project);
 			return { project: entry.project, runtime };
-		} catch (error) {
+		} catch (caught) {
+			const error = lowDiskError(this.store.sessionPath(projectId), caught);
 			vetoUpgradeExpiry(this.store.sessionPath(projectId), error);
 			entry.state = "failed";
 			entry.opening = undefined;

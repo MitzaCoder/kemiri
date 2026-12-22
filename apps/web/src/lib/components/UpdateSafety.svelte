@@ -32,7 +32,8 @@
 			<Button size="sm" variant="outline" disabled={busy} onclick={() => request(tag)}>Allow {tag} again</Button>
 		{/each}
 	{:else if update}
-		<p role="status" class="text-xs leading-relaxed">{update.toVersion} didn’t work. Kemiri returned to {update.fromVersion}, the last working version. Your data is safe.</p>
+		<!-- Too little disk space is no fault of the new version; the supervisor's message says what to do. -->
+		<p role="status" class="text-xs leading-relaxed">{#if update.message.startsWith('Not enough free disk space')}{update.message}{:else}{update.toVersion} didn’t work. Kemiri returned to {update.fromVersion}, the last working version. Your data is safe.{/if}</p>
 	{/if}
 	<Button size="sm" variant="outline" disabled={busy} onclick={() => request()}>Create bug report</Button>
 	{#if !report && feedback}<p role="status">{feedback}</p>{/if}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { updateReport } from "../packages/server/src/update-report.ts";
-import { RECOVERY_MODE_FILE, RECOVERY_JOURNAL_FILE } from "../packages/server/src/self-update.ts";
+import { RECOVERY_MODE_FILE, RECOVERY_JOURNAL_FILE, readSelfUpdate, updateInProgress } from "../packages/server/src/self-update.ts";
 import { statfsSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -10,7 +10,7 @@ import { childEnvironment } from "../packages/server/src/child-environment.ts";
 import { packagedResources } from "../packages/server/src/packaged-resources.ts";
 import { openNodeSqliteReadOnly } from "../packages/server/src/sqlite-readonly.ts";
 import { mkdtempSync } from "node:fs";
-import { RECOVERY_DECISION_FILE, type RecoveryModeState, collectUnusedReleases, inspectInstallationStatus, inspectPidFile, superviseInstallation, selectRetainedRelease } from "./installed-supervisor.ts";
+import { RECOVERY_DECISION_FILE, ROLLBACK_SUPERVISOR_FILE, type RecoveryModeState, collectUnusedReleases, inspectInstallationStatus, inspectPidFile, superviseInstallation, selectRetainedRelease } from "./installed-supervisor.ts";
 
 import { compareReleaseVersions, fetchChannelRelease, fetchYankedTags, releaseChannel, type UpdateChannel } from "../packages/protocol/src/release-versions.ts";
 import type { FailedRelease } from "../packages/protocol/src/server-status.ts";
@@ -34,9 +34,9 @@ export async function updateSelection(args: string[], installation: Pick<Install
 		}
 	}
 	const selected = version ?? (args.includes("--ref") ? installation.version : (await fetchChannelRelease(channel, transport)).version);
-	// A halt can make the newest available tag older than the installed one. Never silently roll back data formats.
-	if (!version && !args.includes("--channel") && compareReleaseVersions(selected, installation.version) === -1) {
-		throw new Error(`No newer ${channel} release available. Use --version TAG to select an older release explicitly.`);
+	// A halt can make the newest available tag older than the installed one. Only naming a version goes back.
+	if (!version && compareReleaseVersions(selected, installation.version) === -1) {
+		throw new Error(`No newer ${channel} release available: the newest one, ${selected}, is older than the installed ${installation.version}. Nothing was changed. To go back to it anyway: kemiri update --channel ${channel} --version ${selected}`);
 	}
 	// A release that failed here is set aside. Only naming it with --version and --force tries it again.
 	const failure = Object.hasOwn(failed, selected) ? failed[selected] : undefined;
@@ -216,14 +216,20 @@ async function installedServerEntry(root: string, settings: Readonly<Record<stri
 	await runServerEntry(settings, args);
 }
 
-/** Inspect stores, not backup filenames: copies can expire and newly created stores have none. */
-export function rollbackWarnings(data: string): string[] {
+type ProjectStore = { path: string; folder: string; name: string; schema?: number };
+
+/** Inspect stores, not backup filenames: copies can expire and newly created stores have none. No `schema`: unreadable. */
+function projectStores(data: string): ProjectStore[] {
 	const projects = join(data, "projects");
-	const warnings: string[] = [];
-	if (!existsSync(projects)) return warnings;
+	const stores: ProjectStore[] = [];
+	if (!existsSync(projects)) return stores;
 	for (const project of readdirSync(projects, { withFileTypes: true })) {
 		if (!project.isDirectory()) continue;
-		const path = join(projects, project.name, "session.sqlite");
+		const folder = join(projects, project.name);
+		const path = join(folder, "session.sqlite");
+		let name = project.name;
+		try { name = String((JSON.parse(readFileSync(join(folder, "project.json"), "utf8")) as { name?: unknown }).name || name); }
+		catch { /* The folder name identifies it. */ }
 		try {
 			const file = lstatSync(path, { throwIfNoEntry: false });
 			if (!file) continue;
@@ -231,11 +237,116 @@ export function rollbackWarnings(data: string): string[] {
 			const db = openNodeSqliteReadOnly(path);
 			try {
 				const version = db.prepare("SELECT version FROM durable_schema WHERE singleton = 1").get()?.version;
-				if (version !== 2) warnings.push(`${JSON.stringify(path)} (schema ${version ?? "unknown"})`);
+				stores.push({ path, folder, name, ...(typeof version === "number" ? { schema: version } : {}) });
 			} finally { db.close(); }
-		} catch { warnings.push(`${JSON.stringify(path)} (could not verify)`); }
+		} catch { stores.push({ path, folder, name }); }
 	}
-	return warnings;
+	return stores;
+}
+
+/** Stores which are not the schema pilot.8 reads, for `kemiri doctor`. */
+export function rollbackWarnings(data: string): string[] {
+	return projectStores(data).filter(store => store.schema !== 2)
+		.map(store => `${JSON.stringify(store.path)} (${store.schema === undefined ? "could not verify" : `schema ${store.schema}`})`);
+}
+
+// What releases can read. Extend these when a release changes what the session stores hold.
+/** Older releases read only schema 2 (pi before 1.10). */
+const FIRST_SCHEMA_3_READER = "v0.1.0-pilot.9";
+/** Older releases have no `pi.codemode.deadline` task (pi before 1.11). */
+const FIRST_DEADLINE_TASK_READER = "v0.1.0-pilot.11";
+
+/** The complete schema-2 copy made when this store was converted. Never guesses between several. */
+function copyBeforeConversion(store: ProjectStore): string | undefined {
+	const isCopy = (name: string) => name.startsWith("session.sqlite.schema-2-") && name.endsWith(".backup") && existsSync(join(store.folder, name));
+	try {
+		const db = openNodeSqliteReadOnly(store.path);
+		try {
+			const recorded = db.prepare("SELECT name FROM kemiri_upgrade_copies").all().map(row => String(row.name)).filter(isCopy);
+			if (recorded.length === 1) return recorded[0];
+		} finally { db.close(); }
+	} catch { /* No record to read: the files beside the store are all there is. */ }
+	const copies = readdirSync(store.folder).filter(isCopy);
+	return copies.length === 1 ? copies[0] : undefined;
+}
+
+function unfinishedDeadlines(store: ProjectStore): boolean {
+	try {
+		const db = openNodeSqliteReadOnly(store.path);
+		try { return db.prepare("SELECT 1 FROM tasks WHERE kind = 'pi.codemode.deadline' AND status != 'terminal'").get() !== undefined; }
+		finally { db.close(); }
+	} catch { return false; }
+}
+
+function localMinute(copy: string): string | undefined {
+	const match = /\.schema-2-(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2}\.\d{3}Z)-/.exec(copy);
+	if (!match) return undefined;
+	const date = new Date(`${match[1]}:${match[2]}:${match[3]}`);
+	const two = (value: number) => String(value).padStart(2, "0");
+	return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
+export type RollbackAdvice = {
+	/** Commands to run with Kemiri stopped, one project each. Empty when `target` needs no older copy. */
+	restore: { name: string; copiedAt?: string; command: string }[];
+	/** What else to know about `target` and these projects. */
+	notes: string[];
+};
+
+/** What going back to `target` needs, from what each project store really holds. Run restore commands with Kemiri stopped. */
+export function rollbackAdvice(data: string, target: string, now = Date.now()): RollbackAdvice {
+	const stores = projectStores(data);
+	const order = compareReleaseVersions(target, FIRST_SCHEMA_3_READER);
+	if (order === undefined) return { restore: [], notes: [`Kemiri cannot tell which projects ${target} can read. If one does not open, update again.`] };
+	const restore: RollbackAdvice["restore"] = [];
+	const notes: string[] = [];
+	if (order === -1) {
+		const kept = `newer-${new Date(now).toISOString().replace(/\D/g, "").slice(0, 14)}`;
+		for (const store of stores) {
+			if (store.schema === 2) continue;
+			if (store.schema === undefined) {
+				notes.push(`Could not check "${store.name}" (${store.folder}). Delete nothing there. If ${target} cannot open it, see docs/RELEASE.md.`);
+				continue;
+			}
+			const copy = copyBeforeConversion(store);
+			if (!copy) {
+				notes.push(`${target} cannot open "${store.name}": there is no older copy to put back, or more than one. Leave its files where they are; it opens again when you update.`);
+				continue;
+			}
+			const copiedAt = localMinute(copy);
+			restore.push({ name: store.name, ...(copiedAt ? { copiedAt } : {}),
+				// Whichever sidecars exist when this runs must leave: beside the older copy they would damage it.
+				command: `cd ${shellQuote(store.folder)} && mkdir ${kept} && mv session.sqlite ${kept}/ && { mv session.sqlite-wal session.sqlite-shm session.sqlite-journal ${kept}/ 2>/dev/null; cp -p ${shellQuote(copy)} session.sqlite; }` });
+		}
+		if (restore.length === 0 && notes.length === 0) notes.push(`None of your projects was converted, so ${target} can read them and there is nothing to restore.`);
+		return { restore, notes };
+	}
+	notes.push(`${target} reads your projects as they are. Do not put back any older copy.`);
+	if (compareReleaseVersions(target, FIRST_DEADLINE_TASK_READER) === -1) {
+		for (const store of stores.filter(unfinishedDeadlines)) {
+			notes.push(`One exception: in "${store.name}", a script with a time limit was still waiting when Kemiri stopped. ${target} cannot finish it. If that chat stays busy, press Stop there.`);
+		}
+	}
+	return { restore, notes };
+}
+
+/** How to stop and start Kemiri, with the user service (systemd or launchd) or in a terminal. */
+export function serviceSteps(platform: string = process.platform): { stop: string[]; start: string[] } {
+	const manager = platform === "darwin"
+		? { stop: "launchctl bootout gui/$(id -u)/io.github.mitzacoder.aiki.local", start: `launchctl bootstrap gui/$(id -u) ${shellQuote(servicePath(platform))}` }
+		: { stop: "systemctl --user stop aiki-local.service", start: "systemctl --user start aiki-local.service" };
+	return {
+		stop: [`   With the background service:  ${manager.stop}`, "   Without it:                   press Ctrl-C in the terminal that runs kemiri start"],
+		start: [`   With the background service:  ${manager.start}`, "   Without it:                   kemiri start"],
+	};
+}
+
+/** For a running Kemiri which cannot go back by itself. */
+function stopThenRollback(reason: string): string {
+	const { stop, start } = serviceSteps();
+	return [`${reason} Nothing was changed. Do this:`, "", "1. Stop Kemiri.", ...stop,
+		"2. Go back, and read what it prints:", "   kemiri rollback",
+		"3. Start Kemiri again, after anything step 2 asks you to restore.", ...start].join("\n");
 }
 
 export async function runInstalledCli(args: string[]): Promise<void> {
@@ -467,11 +578,22 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 				break;
 			}
 			if (rest.length) throw new Error("No recovery decision pending. Run kemiri rollback without flags.");
+			const journalPath = join(root, RECOVERY_JOURNAL_FILE);
 			if (supervisor.state === "alive") {
 				const current = realpathSync(join(root, "current"));
-				if (!existsSync(join(root, "previous/.ready")) && !existsSync(join(root, RECOVERY_JOURNAL_FILE))) throw new Error("No previous release retained");
-				const warnings = rollbackWarnings(installation.data);
-				if (warnings.length) console.warn("Older releases may not read these stores. Current data is preserved:", ...warnings);
+				if (!existsSync(join(root, "previous/.ready")) && !existsSync(journalPath)) throw new Error("No previous release retained");
+				let takesRequests = false;
+				try { takesRequests = readFileSync(join(root, ROLLBACK_SUPERVISOR_FILE), "utf8") === String(supervisor.pid); } catch { /* An older supervisor leaves none. */ }
+				if (!takesRequests) {
+					if (updateInProgress(readSelfUpdate(root)?.phase ?? "idle")) throw new Error("An update is still running. Wait for it to finish, then run kemiri rollback again. Nothing was changed.");
+					throw new Error(stopThenRollback("Kemiri has not been fully restarted since the update, so it cannot go back while it runs."));
+				}
+				// While a release is on trial the journal names what it replaced; `previous` still names the one before.
+				let target: string | undefined;
+				try { target = (JSON.parse(readFileSync(journalPath, "utf8")) as { state: { fromVersion: string } }).state.fromVersion; } catch { /* Not on trial. */ }
+				target ??= readFileSync(join(root, "previous/.ready"), "utf8").trim();
+				const advice = rollbackAdvice(installation.data, target);
+				if (advice.restore.length) throw new Error(stopThenRollback(`${target} cannot open the projects a newer release converted. Their older copies must be put back while Kemiri is stopped.`));
 				const until = Date.now() + 45000;
 				atomicText(join(root, "rollback-request.json"), JSON.stringify({ pid: supervisor.pid, version: installation.version, until }));
 				while (Date.now() < until) {
@@ -480,26 +602,28 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 					if (realpathSync(join(root, "current")) !== current) break;
 				}
 				if (realpathSync(join(root, "current")) === current) throw new Error("Rollback not confirmed. Check kemiri status before retrying.");
-				console.log("Release changed. Check kemiri status after restart.");
+				console.log([`Going back to ${target}. Check kemiri status in a moment.`, ...advice.notes].join("\n"));
 				break;
 			}
-			if (existsSync(join(root, RECOVERY_JOURNAL_FILE))) throw new Error("Run kemiri start to finish update recovery first.");
+			if (existsSync(journalPath)) throw new Error("Run kemiri start to finish update recovery first.");
 			requireStopped(root);
 			if (!existsSync(join(root, "previous"))) throw new Error("No previous release retained");
 			const previous = realpathSync(join(root, "previous"));
 			const current = realpathSync(join(root, "current"));
-			const warnings = rollbackWarnings(installation.data);
 			const rejected = installation.version;
 			selectRetainedRelease(installation, previous, current);
 			if (rejected !== installation.version) recordFailedVersion(join(installation.data, "release-updates.json"), rejected, { phase: "rollback", code: "manual", summary: "Rolled back manually." });
-			console.log(`Selected ${installation.version}. Data was not rolled back.${warnings.length ? "" : " Run kemiri start."}`);
-			if (warnings.length) console.warn(`Warning: keep Kemiri stopped until these stores are compatible with ${installation.version}:
-${warnings.join("\n")}
-Pilot.8 cannot read schema 3. Restoring a backup loses later work.
-1. Save each converted session.sqlite and its -wal, -shm and -journal files together outside the project. Move them, do not overwrite them.
-2. For pilot.8, copy the matching complete session.sqlite.schema-2-*.backup to session.sqlite with the original permissions. Never use a .partial file.
-3. Check SELECT version FROM durable_schema WHERE singleton = 1; it must return 2 for pilot.8.
-If a copy is missing or uncertain, restore the full pre-upgrade snapshot or return to the newer code. For Pi 1.8 use the pre-pi-1.10.0 backup instead. See docs/RELEASE.md.`);
+			const advice = rollbackAdvice(installation.data, installation.version);
+			const lines = [`Selected ${installation.version}. Your data was not changed.`];
+			if (advice.restore.length) {
+				const count = advice.restore.length === 1 ? "1 project" : `${advice.restore.length} projects`;
+				lines.push("", `Do not start Kemiri yet. ${installation.version} cannot open ${count} that a newer release converted.`,
+					"Each command keeps the newer files in a folder beside the project, then puts the older copy back.",
+					"Anything added to a project after its copy was made will not be in it.");
+				for (const project of advice.restore) lines.push("", `# ${project.name.replace(/\s+/g, " ")}${project.copiedAt ? ` (copy made ${project.copiedAt})` : ""}`, project.command);
+				lines.push("", ...advice.notes, ...(advice.notes.length ? [""] : []), "Then start Kemiri:");
+			} else lines.push(...advice.notes, "Start Kemiri:");
+			console.log([...lines, ...serviceSteps().start].join("\n"));
 			break;
 		}
 		case "service": await service(installation, rest[0] || "", rest.includes("--print")); break;
@@ -509,7 +633,7 @@ If a copy is missing or uncertain, restore the full pre-upgrade snapshot or retu
 			for (const path of [...installationLaunchers(root, installation.launcher), join(homedir(), ".local/bin/aiki")]) {
 				if (existsSync(path) && ownsLauncher(path, root)) rmSync(path);
 			}
-			for (const path of ["current", "previous", "releases", "runtime", "tools", "server.pid", "supervisor.pid", "self-update.json", "self-update-recovery.json", "service.log"]) rmSync(join(root, path), { recursive: true, force: true });
+			for (const path of ["current", "previous", "releases", "runtime", "tools", "server.pid", "supervisor.pid", "self-update.json", "self-update-recovery.json", ROLLBACK_SUPERVISOR_FILE, "service.log"]) rmSync(join(root, path), { recursive: true, force: true });
 			// Only the installer’s mkdtemp directories and interrupted atomic state writes.
 			for (const entry of readdirSync(root, { withFileTypes: true })) {
 				const staging = entry.isDirectory() && entry.name.startsWith(".update-") &&

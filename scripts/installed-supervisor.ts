@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameS
 import { basename, join } from "node:path";
 import type { SelfUpdateState } from "../packages/protocol/src/server-status.ts";
 import { childEnvironment } from "../packages/server/src/child-environment.ts";
+import { diskSize, LOW_DISK_SPACE } from "../packages/server/src/errors.ts";
 import { RECOVERY_JOURNAL_FILE, RECOVERY_MODE_FILE, readSelfUpdate, updateInProgress, writeSelfUpdate } from "../packages/server/src/self-update.ts";
 import { assessLedger, removeAttemptMarkers, restoreStores, type LedgerAssessment } from "../packages/server/src/update-restore.ts";
 import { ledgerFilePresent, readLedger, removeLedger } from "../packages/server/src/update-ledger.ts";
@@ -65,6 +66,8 @@ type Transaction = {
 	probation?: () => string | undefined;
 	/** Why the last health check failed, when it knows more than "it did not answer". */
 	failureReason?: () => string | undefined;
+	/** Replaces "Update failed, rolled back: …" when the release was not at fault. */
+	rolledBackMessage?: () => string | undefined;
 };
 /** Restart boundary is injected so health/activation failures can be tested without touching a service. */
 export async function applySelfUpdate(transaction: Transaction): Promise<SelfUpdateOutcome> {
@@ -110,15 +113,16 @@ export async function returnToPrevious(transaction: Transaction, reason: string)
 			publish({ ...state, phase: "failed", probationEndsAt: undefined, message: paused.paused });
 			return "paused";
 		}
+		const message = transaction.rolledBackMessage?.() ?? `Update failed, rolled back: ${reason}`;
 		if (stopping()) {
-			publish({ ...state, phase: "rolled_back", message: `Update failed, rolled back: ${reason}` });
+			publish({ ...state, phase: "rolled_back", message });
 			return "completed";
 		}
 		transaction.start();
 		const healthy = await transaction.health();
 		if (healthy || stopping()) {
 			if (!healthy) await transaction.stop();
-			publish({ ...state, phase: "rolled_back", message: `Update failed, rolled back: ${reason}` });
+			publish({ ...state, phase: "rolled_back", message });
 			return "completed";
 		}
 		publish({ ...state, phase: "failed", message: `Rollback selected the old release but it is not healthy: ${reason}` });
@@ -164,6 +168,11 @@ export type RecoveryModeState = {
 	recovery: RecoveryJournal;
 };
 export const RECOVERY_DECISION_FILE = "self-update-decision.json";
+/**
+ * Holds the PID of a running supervisor that reads `rollback-request.json`. Supervisors of pilot.10 and older do not,
+ * and stay running after an update until Kemiri is stopped, so `kemiri rollback` checks this before asking.
+ */
+export const ROLLBACK_SUPERVISOR_FILE = "rollback-supervisor.pid";
 
 
 function writeRecovery(path: string, recovery: RecoveryJournal): void {
@@ -613,6 +622,12 @@ export async function superviseInstallation(
 			throw error;
 		}
 	}
+	const rollbackSupervisorPath = join(root, ROLLBACK_SUPERVISOR_FILE);
+	const takeRollbackRequests = () => {
+		try { writeFileSync(rollbackSupervisorPath, String(process.pid), { mode: 0o600 }); }
+		catch (error) { log(`Kemiri supervisor: kemiri rollback will need Kemiri stopped: ${error instanceof Error ? error.message : String(error)}`); }
+	};
+	takeRollbackRequests();
 	const recoveryPath = join(root, RECOVERY_JOURNAL_FILE);
 	const modePath = join(root, RECOVERY_MODE_FILE);
 	const decisionPath = join(root, RECOVERY_DECISION_FILE);
@@ -709,6 +724,13 @@ export async function superviseInstallation(
 			return "fail";
 		}
 		const page = deep.health.deep?.failures.find(failure => failure.defect);
+		// Too little space to open a project: go back, so it keeps working, without setting the release aside.
+		const short = deep.health.deep?.failures.find(failure => failure.shortage);
+		if (!page && short) {
+			const { neededBytes, freeBytes } = short.shortage!;
+			lastFailure = { phase: "checking", code: LOW_DISK_SPACE, summary: `Not enough free disk space to update to ${expectedVersion}: a project needs ${diskSize(neededBytes, Math.ceil)} free, and the disk has ${diskSize(freeBytes, Math.floor)} free.` };
+			return "fail";
+		}
 		if (page || deep.health.deep.paged !== deep.health.deep.projects) {
 			lastFailure = { phase: "checking", code: "page_failed", summary: `The new release could not load a project's conversation (${page?.message ?? "incomplete read"}).` };
 			return "fail";
@@ -759,7 +781,7 @@ export async function superviseInstallation(
 		const { attempt, fromVersion, toVersion } = recovery.state;
 		// A crash during restoration must resume the return, not launch the candidate on partially restored stores.
 		writeRecovery(recoveryPath, { ...recovery, resume: false, probation: undefined, returnFailure: record ? failure : undefined });
-		if (record) recordFailedVersion(releaseUpdatesFile, toVersion, failure);
+		if (record && failure.code !== LOW_DISK_SPACE) recordFailedVersion(releaseUpdatesFile, toVersion, failure);
 		const ledger = readLedger(root);
 		const unreadable = ledgerFilePresent(root) && (!ledger || ledger.attempt !== attempt || ledger.toVersion !== toVersion);
 		const assessment: LedgerAssessment = assessLedger(unreadable ? undefined : ledger);
@@ -811,6 +833,9 @@ export async function superviseInstallation(
 			return new Date(endsAt).toISOString();
 		},
 		failureReason: () => lastFailure?.summary,
+		rolledBackMessage: () => lastFailure?.code === LOW_DISK_SPACE
+			? `${lastFailure.summary} Kemiri stayed on ${recovery.state.fromVersion} and nothing was changed. Free some space, then update again.`
+			: undefined,
 	});
 	const beginProbation = (recovery: RecoveryJournal, transaction: Transaction, endsAt: number): void => {
 		probation = { recovery, transaction, endsAt, startedAt: Date.now(), missed: 0, crashes: 0, httpSeen: false, lastTickAt: 0, countedDeath: undefined };
@@ -940,6 +965,8 @@ export async function superviseInstallation(
 		log("Kemiri supervisor: reloading so the new release's supervisor code runs");
 		await stop();
 		process.off("SIGINT", shutdown); process.off("SIGTERM", shutdown);
+		// The next program keeps this PID. It writes the marker again if it reads rollback requests.
+		rmSync(rollbackSupervisorPath, { force: true });
 		try {
 			const run = options.reload ?? ((launcher: string, args: string[]) => (process as unknown as { execve(file: string, args: string[], env: Record<string, string | undefined>): never }).execve(launcher, [launcher, ...args], { ...childEnvironment(), KEMIRI_INSTALL_DIR: root, KEMIRI_PORT: port }));
 			run(installation.launcher, ["start"]);
@@ -948,6 +975,7 @@ export async function superviseInstallation(
 		} catch (error) {
 			log(`Kemiri supervisor: reload failed, continuing: ${error instanceof Error ? error.message : String(error)}`);
 			process.on("SIGINT", shutdown); process.on("SIGTERM", shutdown);
+			takeRollbackRequests();
 			try { start(); } catch { /* The next loop restarts it with backoff. */ }
 			return false;
 		}
@@ -1132,7 +1160,8 @@ export async function superviseInstallation(
 			}
 		}
 	} finally {
-		stopping = true; await rescue?.stop(true); await stop(); removePidFileIfMatches(lock, process.pid);
+		stopping = true; await rescue?.stop(true); await stop();
+		removePidFileIfMatches(rollbackSupervisorPath, process.pid); removePidFileIfMatches(lock, process.pid);
 		process.off("SIGINT", shutdown); process.off("SIGTERM", shutdown);
 	}
 }
