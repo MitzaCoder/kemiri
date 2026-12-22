@@ -1,6 +1,6 @@
 /** Bundled lazy skills: private, content-addressed copies shared by source and compiled releases. */
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { childEnvironment } from "./child-environment.ts";
 import { writeFileAtomicSync } from "./fs-json.ts";
@@ -53,24 +53,52 @@ export function skillBytes(path: string): Buffer {
 	return build.stdout;
 }
 
+/**
+ * The commands that skills tell agents to run, mapped to their script. They need no Bun on the computer: the program
+ * running this server is one (source and private-Bun installs), or is a compiled Kemiri that acts as one.
+ */
+const skillCommands = {
+	"internet-search/kemiri-web-search": "internet-search/scripts/search.ts",
+	"url-to-markdown/kemiri-read-url": "url-to-markdown/scripts/url-to-markdown.ts",
+};
+
+/**
+ * A shell script that needs nothing on PATH, so it works in any agent's shell. BUN_BE_BUN is set for this process only.
+ * The flags keep the current folder's .env and bunfig.toml preloads, and package downloads, out of the skill.
+ */
+function skillCommand(script: string, runtime: string): Buffer {
+	return Buffer.from(`#!/bin/sh
+case $0 in */*) here=\${0%/*} ;; *) here=. ;; esac
+BUN_BE_BUN=1 exec '${runtime.replaceAll("'", "'\\''")}' --no-env-file --no-install --config=/dev/null "$here/${script}" "$@"
+`);
+}
+
 export function builtinSkillsDirectory(configDir: string, sourceDirectory = join(import.meta.dir, "../skills")): string {
 	const assets = packagedResources.skills ?? builtinSkillFiles(sourceDirectory);
 	const contents = Object.keys(assets).sort().map(name => {
 		validateSkillPath(name);
 		if (!name.includes("/")) throw new Error("Bundled skill files must be inside a skill folder");
-		return [name, skillBytes(assets[name]!)] as const;
+		return { name, bytes: skillBytes(assets[name]!), mode: 0o600 };
 	});
+	for (const [name, script] of Object.entries(skillCommands)) {
+		if (!assets[script]) continue;
+		// An in-app update keeps the old installer and launcher, so the server that runs supplies the command.
+		contents.push({ name, bytes: skillCommand(script.slice(script.indexOf("/") + 1), process.execPath), mode: 0o700 });
+	}
 	const hash = createHash("sha256");
-	for (const [name, bytes] of contents) hash.update(JSON.stringify([name, bytes.length])).update(bytes);
+	for (const { name, bytes } of contents) hash.update(JSON.stringify([name, bytes.length])).update(bytes);
 	const directory = join(configDir, "builtin-skills", hash.digest("hex").slice(0, 16));
 	mkdirSync(directory, { recursive: true, mode: 0o700 });
-	for (const [name, bytes] of contents) {
+	for (const { name, bytes, mode } of contents) {
 		const path = join(directory, name);
 		mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 		// Repair missing/changed copies, but don't rewrite them on every prompt render.
 		let same = false;
 		try { same = readFileSync(path).equals(bytes); } catch { /* First materialization. */ }
-		if (!same) writeFileAtomicSync(path, bytes, 0o600);
+		if (!same) {
+			writeFileAtomicSync(path, bytes, mode);
+			if (mode !== 0o600) chmodSync(path, mode); // The umask must not remove the owner's execute bit.
+		}
 	}
 	return directory;
 }

@@ -17,7 +17,7 @@ test('labels stored leads and quotes URLs without altering bytes', () => {
 	const shown = format('--page','2');
 	for (const part of ['today is 2026-12-19', 'retrieved 2026-12-19T10:00:00Z', 'Query: golang (altered from: go lang)',
 		'UNVERIFIED LEADS — NOT FACTS', '[1] Go & Rust', 'Page date 2026-10-06 · Brave copy from 2026-10-26 (54 days old)',
-		'Snippet (unverified): Latest: 2.3.1 <old>', "url-to-markdown/scripts/url-to-markdown.ts' 'https://example.org/a'\\''b?q=$HOME&b=2'",
+		'Snippet (unverified): Latest: 2.3.1 <old>', "url-to-markdown/kemiri-read-url' 'https://example.org/a'\\''b?q=$HOME&b=2'",
 		'Page date unknown · Brave copy from unknown', 'More results: --page 3', 'ț'.repeat(249)+'…', '[3] A\n', 'Invalid URL']) expect(shown).toContain(part);
 	expect(shown).not.toContain('Extra');
 	expect(format('--no-snippets','--offset','9')).not.toMatch(/Latest|--page/);
@@ -40,7 +40,7 @@ function scratch() {
 }
 test('standalone lookup keeps environment and file precedence', async () => {
 	const HOME = scratch(), XDG_CONFIG_HOME = scratch();
-	await expect(apiKey({ HOME })).rejects.toThrow();
+	await expect(apiKey({ HOME })).rejects.toThrow('No Brave Search API key is set');
 	await Bun.write(join(HOME,'.config/brave-search/api-key'),'home');
 	await Bun.write(join(XDG_CONFIG_HOME,'brave-search/api-key'),'xdg');
 	expect(await apiKey({ HOME })).toBe('home');

@@ -15,6 +15,8 @@ export function childEnvironment(
 	for (const [name, value] of Object.entries(env)) {
 		if (value !== undefined && !privateSetting(name)) child[name] = value;
 	}
+	// A skill command sets this to make a compiled Kemiri act as Bun. What that skill starts must not inherit it.
+	delete child.BUN_BE_BUN;
 	child.AIKI_CHILD_PROCESS = "1";
 	child.KEMIRI_CHILD_PROCESS = "1";
 	return child;

@@ -222,9 +222,15 @@ try:
     print("PASS: production self-test accepts schema 2 and rejects injected pilot.9", flush=True)
     env = environment("faux")
     env["SMOKE_STORE"] = str(fixture)
-    process, pid, lines = launch([root / "aiki-smoke"], env)
+    # Spaces in both paths the skill commands quote, like macOS's "Application Support".
+    env["KEMIRI_CONFIG_DIR"] = str(Path(env["HOME"]).parent / "Application Support config")
+    Path(env["KEMIRI_CONFIG_DIR"]).mkdir()
+    smoke_directory = root / "Application Support"
+    smoke_directory.mkdir()
+    (root / "aiki-smoke").rename(smoke_directory / "aiki-smoke")
+    process, pid, lines = launch([smoke_directory / "aiki-smoke"], env)
     try:
-        passed = rolled_back = False
+        passed = rolled_back = skills = False
         deadline = time.monotonic() + 80
         while True:
             line = lines.get(timeout=max(0.01, deadline - time.monotonic()))
@@ -233,9 +239,21 @@ try:
             print(line, end="", flush=True)
             passed = passed or line.startswith("PASS: coordinator")
             rolled_back = rolled_back or line.startswith("PASS: rollback")
-        assert process.wait(timeout=5) == 0 and passed and rolled_back, "Faux binary smoke failed"
+            skills = skills or line.startswith("PASS: built-in search and page reader")
+        assert process.wait(timeout=5) == 0 and passed and rolled_back and skills, "Faux binary smoke failed"
     finally:
         stop(process, pid)
+    # The same commands again, pointed at the released program instead of the test-only one.
+    for name in ["internet-search/kemiri-web-search", "url-to-markdown/kemiri-read-url"]:
+        found = list(Path(env["KEMIRI_CONFIG_DIR"]).glob(f"builtin-skills/*/{name}"))
+        assert len(found) == 1, (name, found)
+        text, replaced = re.subn(r"exec '.*' --no-env-file", lambda _: f"exec '{root / 'aiki'}' --no-env-file", found[0].read_text())
+        assert replaced == 1, text
+        found[0].write_text(text)
+        result = subprocess.run(clean_command([found[0], "--help"], env), cwd=root, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=30, check=True)
+        assert result.stdout.startswith(f"Usage: {Path(name).name}"), result.stdout
+    print("PASS: the released program runs both skill commands", flush=True)
     print("PASS: binary smoke complete", flush=True)
 finally:
     shutil.rmtree(root)

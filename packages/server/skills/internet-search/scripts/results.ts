@@ -40,8 +40,8 @@ function quote(value: string) { return `'${value.replaceAll("'", "'\\''")}'`; }
 function readCommand(url = '') {
 	const parsed = URL.parse(url);
 	if (!parsed?.hostname || !/^https?:\/\//i.test(url) || parsed.username || parsed.password || /[\p{C}\p{Zl}\p{Zp}]/u.test(url)) return 'Invalid URL; cannot read.';
-	const reader = join(import.meta.dir, '../../url-to-markdown/scripts/url-to-markdown.ts');
-	return `Read: bun ${quote(reader)} ${quote(url)}`;
+	const reader = join(import.meta.dir, '../../url-to-markdown/kemiri-read-url');
+	return `Read: ${quote(reader)} ${quote(url)}`;
 }
 
 export function formatLeads(response: SearchResponse, options: ReturnType<typeof parseArgs>, now: Date) {

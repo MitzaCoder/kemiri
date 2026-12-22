@@ -8,7 +8,7 @@ import { extract } from "../../../src/page-reader/extract.ts";
 import { chromium, pdfinfo, pdftotext } from "../../../src/page-reader/local-tools.ts";
 import { preview } from "../../../src/page-reader/preview.ts";
 
-const usage = `bun scripts/url-to-markdown.ts URL [--find TEXT | --outline] [--start N] [--max-chars N]
+const usage = `Usage: kemiri-read-url URL [--find TEXT | --outline] [--start N] [--max-chars N]
   [-o FILE | --output FILE] [--pages A-B] [--render auto|always|never] [--timeout SECONDS]
   [--allow-private] (only for explicitly trusted destinations, including redirects)
   --doctor checks local dependencies offline. Defaults: 20000 characters, 30 seconds, auto replay.`;

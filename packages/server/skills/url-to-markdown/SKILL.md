@@ -5,11 +5,12 @@ description: Read, summarize, quote or verify any live public URL, including lin
 
 # URL to Markdown
 
-Resolve the scripts relative to this SKILL.md, not the project. For discovery, read the sibling `internet-search` skill and run `bun ../internet-search/scripts/search.ts 'release notes'`.
+`kemiri-read-url` comes with Kemiri and needs no Bun or Node. Call it by full path, relative to the folder of this SKILL.md,
+not the project. For discovery, read the sibling `internet-search` skill and run `../internet-search/kemiri-web-search 'release notes'`.
 For authorized shared browsing use `browser_open` and `browser_snapshot` when available.
 
 ```bash
-bun scripts/url-to-markdown.ts 'https://go.dev/doc/devel/release' --find 'security'
+./kemiri-read-url 'https://go.dev/doc/devel/release' --find 'security'
 ```
 
 Use HTTP(S) URLs without credentials. Read HTML, Markdown, PDF, JSON, XML or plain text.
@@ -43,4 +44,6 @@ repeat the same options with the suggested `--start` offset. For 404/410, search
 | `--timeout N` | Total deadline in positive whole seconds, default 30 |
 | `--allow-private` | Allow private destinations including redirects. Only for explicitly authorized trusted targets. |
 | `--doctor` | Check local dependencies offline, no URL needed |
+
+PDFs need Poppler on the computer. Chromium is only used to replay pages built by JavaScript.
 | `-h`, `--help` | Show usage |

@@ -2,7 +2,7 @@ import { join, isAbsolute } from 'node:path';
 import { requestBrave } from './brave.ts';
 import { formatLeads } from './results.ts';
 
-const usage = `Usage: search <query> [options]
+const usage = `Usage: kemiri-web-search <query> [options]
   --count N            Results (1–20, default 5)
   --page N             Zero-based page (0–9, alias --offset)
   --site DOMAIN        Restrict to a domain, e.g. go.dev
@@ -93,7 +93,7 @@ export async function apiKey(env: Record<string,string | undefined>) {
 		const value = (await Bun.file(join(root, 'brave-search', 'api-key')).text().catch(() => '')).trim();
 		if (value) return value;
 	}
-	throw Error('Set a Brave Search API key in computer settings.');
+	throw Error('No Brave Search API key is set, so web search is off. The owner can add one in Settings → This computer → AI accounts → Web search. Reading a page with kemiri-read-url needs no key.');
 }
 
 export async function search(args: string[]) {

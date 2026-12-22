@@ -4,11 +4,12 @@ description: Find public sources for current facts, documentation, releases and 
 ---
 
 # Internet search
-Run these commands relative to this SKILL.md. Never print environment variables or keys.
+These commands come with Kemiri and need no Bun or Node. Call them by full path, relative to the folder of this SKILL.md.
+Never print environment variables or keys.
 
 ```bash
-bun scripts/search.ts 'release notes' --site go.dev
-bun ../url-to-markdown/scripts/url-to-markdown.ts 'https://go.dev/doc/devel/release' --find 'security'
+./kemiri-web-search 'release notes' --site go.dev
+../url-to-markdown/kemiri-read-url 'https://go.dev/doc/devel/release' --find 'security'
 ```
 
 Quote the query (up to 600 characters and 75 words including any site filter).
@@ -44,3 +45,4 @@ Use the result’s Read URL to verify the passage. Date filters can hide undated
 | `-h`, `--help` | Show usage |
 
 The CLI paces requests and retries temporary rate limits. Stop on quota errors.
+Without a Brave key it says so: pass that on, and read pages you already know.

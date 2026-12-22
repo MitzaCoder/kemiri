@@ -26,7 +26,7 @@ async function run(command: string[], input?: Buffer) {
 }
 
 export async function pdf(body: Buffer, pages?: string) {
-	if (!pdfinfo || !pdftotext) throw Error("PDF reading needs Poppler (pdfinfo and pdftotext) on PATH");
+	if (!pdfinfo || !pdftotext) throw Error("PDF reading needs Poppler, which is not installed (pdfinfo and pdftotext were not found on PATH). Install poppler-utils (Linux) or `brew install poppler` (macOS). Other pages can be read without it.");
 	const details = await run([pdfinfo, "-isodates", "-"], body);
 	const fields = Object.fromEntries([...details.matchAll(/^([A-Za-z]+):[ \t]*(.*)$/gm)].map(([, key, value]) => [key, value]));
 	const selection: string[] = [];

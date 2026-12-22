@@ -33,10 +33,40 @@ const credentials = new FileCredentialStore(join(config.dataDir, "credentials.js
 const models = createModels({ credentials });
 const faux = fauxProvider();
 models.setProvider(faux.provider);
+// The two built-in skill commands, run as an agent runs them: by the paths in its skill list, through its own shell.
+const page = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(
+	"<title>Smoke page</title><article><h1>Smoke page</h1><p>The binary skill page probe sentence is on this local page, long enough to extract.</p></article>",
+	{ headers: { "content-type": "text/html" } }) });
+// A project's own Bun settings must not run inside a skill command.
+await writeFile(join(projectDir, "bunfig.toml"), 'preload = ["./preload.ts"]\n');
+await writeFile(join(projectDir, "preload.ts"), 'console.log("PROJECT_PRELOAD_RAN")\n');
+let skillOutput: string | undefined;
+function skillShell(prompt: string): string {
+	const command = (skill: string, name: string) => {
+		const location = new RegExp(`<location>([^<]*)/${skill}/SKILL\\.md</location>`).exec(prompt)?.[1];
+		assert.ok(location, `No ${skill} skill in the prompt`);
+		return `'${location.replaceAll("&apos;", "'")}/${skill}/${name}'`;
+	};
+	const search = command("internet-search", "kemiri-web-search"), reader = command("url-to-markdown", "kemiri-read-url");
+	return [
+		"command -v bun || echo NO_BUN_ON_PATH",
+		`${search} --help`, `${reader} --help`, `${reader} --doctor`,
+		`${reader} --allow-private ${page.url.href} --find "skill page probe"`,
+		`${search} 'no key is set, so nothing is sent' 2>&1`,
+		'echo "AGENT_BUN_BE_BUN=${BUN_BE_BUN-unset}"',
+	].join("\n");
+}
 faux.setResponses(Array.from({ length: 40 }, () => request => {
 	const last = request.messages.findLast(message => message.role !== "system");
 	const text = typeof last?.content === "string" ? last.content : JSON.stringify(last?.content);
-	if (last?.role === "toolResult") return fauxAssistantMessage("Tool finished.");
+	if (last?.role === "toolResult") {
+		if (text.includes("NO_BUN_ON_PATH")) skillOutput = text;
+		return fauxAssistantMessage("Tool finished.");
+	}
+	if (text?.includes("SKILLS_PROBE")) return fauxAssistantMessage([
+		// JSON turns the prompt into one string whatever its shape; undo only its newlines for the pattern above.
+		fauxToolCall("bash", { command: skillShell(JSON.stringify(request.messages).replaceAll("\\n", "\n")) }),
+	], { stopReason: "toolUse" });
 	if (text?.includes("CODEMODE_PROBE")) return fauxAssistantMessage([
 		fauxToolCall("codemode", { code: 'const readme = await tools.read({path:"README.md"}); return {readme, sum:6*7};' }),
 	], { stopReason: "toolUse" });
@@ -115,6 +145,14 @@ try {
 	await rpc({ type: "conversation.submit", projectId: project.id, requestId: "pdf", content: "Review the PDF", fileIds: [pdfFile.id] });
 	await waitForView(text => text.includes("BINARY_PDF_TEXT_PROBE") && text.includes("text extracted; the original is at"));
 	console.log("PASS: compiled PDF upload, page count and bounded text fallback");
+	await rpc({ type: "conversation.submit", projectId: project.id, requestId: "skills", content: "SKILLS_PROBE" });
+	await waitForView(text => text.includes("AGENT_BUN_BE_BUN=") && text.includes("Tool finished."));
+	for (const expected of ["NO_BUN_ON_PATH", "Usage: kemiri-web-search", "Usage: kemiri-read-url", `Bun ${Bun.version}; HTML`,
+		"The binary skill page probe sentence", "http_status: 200", "No Brave Search API key is set", "AGENT_BUN_BE_BUN=unset"]) {
+		assert.ok(skillOutput?.includes(expected), `Skill commands: missing ${JSON.stringify(expected)} in ${skillOutput}`);
+	}
+	assert.ok(!skillOutput!.includes("PROJECT_PRELOAD_RAN"), "A skill command ran the project's bunfig.toml preload");
+	console.log("PASS: built-in search and page reader commands run in an agent shell without Bun");
 	await rpc({ type: "conversation.submit", projectId: project.id, requestId: "code", content: "CODEMODE_PROBE" });
 	await waitForView(text => text.includes("Script completed") && text.includes("binary smoke fixture") && text.includes("42"));
 	await rpc({ type: "conversation.submit", projectId: project.id, requestId: "worker", content: "WORKER_PROBE" });
@@ -191,6 +229,7 @@ try {
 	console.log("PASS: rollback after schema 2 migration and conversation.page restored the synthetic row");
 } finally {
 	socket.close();
+	page.stop(true);
 	if (!stopped) await server.stop();
 	clearTimeout(deadline);
 }

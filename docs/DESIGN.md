@@ -616,28 +616,46 @@ Every project is offered the bundled `html-artifacts` skill through the ordinary
 short description and read path enter the prompt; the body and four self-contained templates are read on demand.
 User/project design instructions outrank the defaults. Source and binary releases both ship the skill and templates.
 Both materialize all bundled skill folders and their files under `<configDir>/builtin-skills/<content-hash>/`,
-with private directories (0700) and files (0600). The hash covers sorted relative names and file contents, not the
-release location, so unchanged deploys keep the same read paths and rendered skills section for prompt caching.
+with private directories (0700) and files (0600, skill commands 0700). The hash covers sorted relative names and file
+contents. The release location counts only through the runtime path in the skill commands (below): a source, deploy or
+private-Bun install keeps the same read paths and rendered skills section across unchanged releases, for prompt caching,
+while a standalone install gets new paths with each release.
 Missing or edited copies are repaired on render; identical files are not rewritten. Old hash directories are retained
 because another server may still use them. Relative template paths remain siblings of their materialized `SKILL.md`.
 
-The bundled `url-to-markdown` skill reads live sources found with `internet-search` through an ordinary Bun command,
-`bun scripts/url-to-markdown.ts URL` relative to the skill. No additional tools, secrets or permissions are granted.
+### Skill commands, without a Bun on the computer
+
+Skills that run a script ship a command, `internet-search/kemiri-web-search` and `url-to-markdown/kemiri-read-url`,
+which agents call by path. The public installer keeps its private Bun off `PATH`, and a standalone install has no Bun at
+all. The running server therefore writes each command when it materializes the skills: a `/bin/sh` script that runs
+`process.execPath` on the sibling script with `BUN_BE_BUN=1`, which makes a compiled Kemiri act as Bun and means nothing
+to a real Bun. Installers and launchers are not involved, because an in-app update runs the old release's installer and
+keeps the old launcher until a full restart. Nothing is added to `PATH` and no variable is set in the agent's shell, so
+the commands also work in an outside agent's own shell and shadow nothing of the user's. The command passes
+`--no-env-file --no-install --config=/dev/null`: a compiled program acting as Bun would otherwise load the current
+folder's `.env` and run its `bunfig.toml` preloads. `childEnvironment` drops `BUN_BE_BUN`, so programs a skill starts
+(Chromium, Poppler) do not inherit it. The binary smoke test runs both commands in an agent shell with no Bun on `PATH`,
+through the test executable and then the released one.
+
+The bundled `url-to-markdown` skill reads live sources found with `internet-search` through `kemiri-read-url URL`.
+No additional tools, secrets or permissions are granted.
 `skillBytes` bundles entrypoints marked `// @bundle-skill` along with dependencies before hashing and copying:
 once per source backend (restart after dependency changes), or in the binary builder's staging tree. Thus a materialized
-script needs Bun on PATH, but no project packages, runtime package install, Python or external extraction service.
+script imports only its sibling files and the runtime's own modules: no project packages, runtime package install, Python
+or external extraction service.
 
 The reader negotiates Markdown first. It pins a checked numeric address on each HTTP(S) hop, preserving Host and TLS
 identity, rejects credentials and HTTPS downgrades and caps wire and decoded bodies at 16 MiB. Private addresses require
 explicit trusted `--allow-private` use. Defuddle runs on linkedom with network extractors disabled; sparse results retry
 with the full body, then fall back to visible text with warnings. Optional Chromium replays only the checked document
 and guarded relative assets through a disposable proxy and profile. Access gates point to authorized shared browsing.
-Poppler reads PDFs from stdin. JSON and XML are indented. The provenance header keeps page dates separate from HTTP
+Poppler reads PDFs from stdin; without it, a PDF fails with a message naming the
+package to install. JSON and XML are indented. The provenance header keeps page dates separate from HTTP
 Last-Modified and retrieval, names the extraction method and points at the private full text. Untrusted previews default
 to 20,000 Unicode characters, with literal search, heading outline and offsets in the selected view.
 
-The bundled `internet-search` skill runs `bun scripts/search.ts` relative to its materialized directory. It needs
-Bun on PATH, not a checkout or package install. The CLI validates filters, queries only Brave's web endpoint without
+The bundled `internet-search` skill runs `kemiri-web-search`, with no checkout or package install. Without a Brave key
+it says where the owner sets one and sends nothing. The CLI validates filters, queries only Brave's web endpoint without
 redirects, and presents dated, unverified leads with a quoted absolute path to the sibling `url-to-markdown` script.
 The default is five leads and one short snippet each. Processes with the same uid share an advisory lock on a private,
 owner-checked one-byte file in `/tmp`; its mtime spaces requests by 1.1 seconds even across private worker homes.

@@ -18,7 +18,7 @@ const html = `<html><head><title>Guide</title>
 <body><article><h1>Instructions</h1><p>This is a sample paragraph for the local extraction test with enough detail to read.</p>
 <pre><code>print(1)\nprint(2)</code></pre></article></body></html>`;
 const root = mkdtempSync(join(tmpdir(), "reader-test-"));
-const script = join(builtinSkillsDirectory(root), "url-to-markdown/scripts/url-to-markdown.ts");
+const command = join(builtinSkillsDirectory(root), "url-to-markdown/kemiri-read-url");
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
 	switch (new URL(request.url).pathname) {
 		case "/redirect": return Response.redirect("/article");
@@ -35,7 +35,7 @@ const base = server.url.origin;
 afterAll(() => { server.stop(true); rmSync(root, { force: true, recursive: true }); });
 
 async function cli(...args: string[]) {
-	const proc = Bun.spawn([process.execPath, script, ...args], { cwd: root, env: { ...childEnvironment(), TMPDIR: root }, stdout: "pipe", stderr: "pipe" });
+	const proc = Bun.spawn([command, ...args], { cwd: root, env: { ...childEnvironment(), TMPDIR: root }, stdout: "pipe", stderr: "pipe" });
 	const [status, output, errors] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
 	expect(status, errors).toBe(0);
 	return output;
