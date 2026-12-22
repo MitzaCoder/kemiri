@@ -6,22 +6,30 @@ import {
 	closeSync,
 	fchmodSync,
 	writeSync,
-	existsSync,
-	mkdirSync,
 	readFileSync,
 	renameSync,
-	writeFileSync,
 } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
-import { adminPath, inspectCommand, macAskpass, systemSudo, type AdminInput } from "./admin-command.ts";
+import { adminPath, AdminUnsupported, inspectCommand, macAskpass, systemSudo, type AdminInput } from "./admin-command.ts";
 import { childEnvironment } from "./child-environment.ts";
 import type { ToolCallDrain } from "./drain.ts";
+import { writeFileAtomicSync } from "./fs-json.ts";
 
 type Agent = Pick<AdminRequest, "projectId" | "conversationId" | "role" | "threadId" | "workerId" | "taskId">;
 type Result = Pick<AdminRequest, "status" | "output" | "exitCode" | "note">;
 type ProjectRoles = { projectId: string; roles: SkillRole[] };
-type State = { projects?: ProjectRoles[]; enabled: boolean; failures: number; retryAt: number; requests: AdminRequest[] };
+type State = {
+	projects?: ProjectRoles[];
+	enabled: boolean;
+	/** The saved history was damaged and the switch and roles with it. Cleared when the switch is set. */
+	historyDamaged?: boolean;
+	failures: number;
+	retryAt: number;
+	requests: AdminRequest[];
+};
+/** Finished requests kept in the history. Unfinished ones are always kept. */
+export const finishedLimit = 100;
 type Options = {
 	required?: () => boolean;
 	dataDir: string;
@@ -34,6 +42,40 @@ type Options = {
 function result(r: AdminRequest) {
 	const { status, exitCode, output, note, requestId } = r;
 	return JSON.stringify({ requestId, status, exitCode, output: r.privateOutput ? undefined : output, note });
+}
+const emptyState = (): State => ({ enabled: true, requests: [], failures: 0, retryAt: 0 });
+function isState(value: unknown): value is State {
+	const state = value as State | null;
+	return (
+		typeof state?.enabled === "boolean" &&
+		(state.projects === undefined ||
+			(Array.isArray(state.projects) && state.projects.every((p) => typeof p?.projectId === "string" && Array.isArray(p.roles)))) &&
+		Array.isArray(state.requests) &&
+		state.requests.every((r) => typeof r?.requestId === "string" && typeof r.status === "string" && Array.isArray(r.argv) && Array.isArray(r.pins))
+	);
+}
+/** A damaged file is set aside and nothing in it is trusted. It must not keep the backend from starting. */
+function loadState(file: string, now: number): State {
+	let text: string;
+	try {
+		text = readFileSync(file, "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyState();
+		throw error;
+	}
+	try {
+		const state: unknown = JSON.parse(text);
+		if (isState(state)) return state;
+	} catch {
+		/* Empty or cut short. */
+	}
+	const aside = `${file}.damaged-${new Date(now).toISOString().replaceAll(":", "-")}`;
+	renameSync(file, aside);
+	// The switch and project roles are lost too. Stay off until someone turns it on again, also after a restart.
+	const state: State = { ...emptyState(), enabled: false, historyDamaged: true };
+	writeFileAtomicSync(file, JSON.stringify(state));
+	console.warn(`Administrator command history was damaged and is kept at ${aside}. Commands are off.`);
+	return state;
 }
 // sudo execs SUDO_ASKPASS by pathname, not by descriptor. Keep the public launcher
 // in a sealed Linux memfd: no writable script in /tmp, no password in the file.
@@ -116,20 +158,24 @@ export class AdminCommands {
 	readonly #authenticating = new Map<AdminRequest, Sheet>();
 	readonly #waiters = new Map<AdminRequest, () => void>();
 	readonly #bindings = new Set<() => void>();
+	/** Asks whose files are still being read, by conversation. */
+	readonly #inspecting = new Map<string, { withdrawn: boolean }>();
+	#closed = false;
 	readonly #timer: ReturnType<typeof setInterval>;
 	readonly #now: () => number;
 	readonly #sudo: string | undefined;
+	readonly #unavailable: string | undefined;
 	constructor(private options: Options) {
 		this.#now = options.now ?? Date.now;
 		try {
 			this.#sudo = (options.findSudo ?? systemSudo)();
-		} catch {
-			/* Settings report unavailable. */
+		} catch (error) {
+			this.#unavailable =
+				error instanceof AdminUnsupported ? error.message : "Requires setuid sudo, Perl and a service allowed to elevate.";
 		}
 		this.#file = join(options.dataDir, "admin", "requests.json");
-		this.#state = existsSync(this.#file)
-			? JSON.parse(readFileSync(this.#file, "utf8"))
-			: { enabled: true, requests: [], failures: 0, retryAt: 0 };
+		this.#state = loadState(this.#file, this.#now());
+		this.#trim();
 		this.#timer = setInterval(() => this.expire(), 10000);
 		this.#timer.unref();
 	}
@@ -142,6 +188,7 @@ export class AdminCommands {
 		this.expire();
 	}
 	close() {
+		this.#closed = true;
 		clearInterval(this.#timer);
 		// Shutdown is not a refusal. Leave the request on disk to wake the caller after restart.
 		for (const sheet of this.#running.values()) sheet.child.kill("SIGKILL");
@@ -156,9 +203,10 @@ export class AdminCommands {
 		return {
 			enabled: this.#state.enabled,
 			projects: this.#state.projects ?? [],
-			...(this.#sudo
-				? { sudo: this.#sudo }
-				: { unavailable: "Requires setuid sudo, Perl and a service allowed to elevate. macOS also requires the installed Kemiri askpass helper." }),
+			...(this.#sudo ? { sudo: this.#sudo } : { unavailable: this.#unavailable! }),
+			...(this.#state.historyDamaged
+				? { notice: "The saved command history was damaged, so commands are off and project roles were reset." }
+				: {}),
 			...(this.#state.retryAt > this.#now() ? { retryAt: new Date(this.#state.retryAt).toISOString() } : {}),
 		};
 	}
@@ -177,7 +225,10 @@ export class AdminCommands {
 		if (project) {
 			this.#state.projects = [...(this.#state.projects ?? []).filter(p => p.projectId !== project.projectId), project];
 		}
-		if (enabled !== undefined) this.#state.enabled = enabled;
+		if (enabled !== undefined) {
+			this.#state.enabled = enabled;
+			delete this.#state.historyDamaged;
+		}
 		this.#save();
 		for (const r of this.#state.requests) {
 			if (!this.#allowed(r) && r.status === "waiting") this.#finish(r, { status: "unavailable" });
@@ -193,13 +244,21 @@ export class AdminCommands {
 		this.expire();
 		return this.#state.requests;
 	}
+	/** Drop the oldest finished requests, by the time they finished. */
+	#trim() {
+		const finished = this.#state.requests.filter((r) => r.finishedAt);
+		if (finished.length <= finishedLimit) return;
+		const dropped = new Set(finished.sort((a, b) => b.finishedAt!.localeCompare(a.finishedAt!)).slice(finishedLimit));
+		this.#state.requests = this.#state.requests.filter((r) => !dropped.has(r));
+	}
 	#save(r?: AdminRequest) {
-		mkdirSync(join(this.options.dataDir, "admin"), { mode: 0o700, recursive: true });
-		const tmp = this.#file + "." + crypto.randomUUID();
-		writeFileSync(tmp, JSON.stringify(this.#state, function (key, value) {
-			return key === "output" && this.privateOutput ? undefined : value;
-		}), { flag: "wx", mode: 0o600 });
-		renameSync(tmp, this.#file);
+		this.#trim();
+		writeFileAtomicSync(
+			this.#file,
+			JSON.stringify(this.#state, function (key, value) {
+				return key === "output" && this.privateOutput ? undefined : value;
+			}),
+		);
 		if (r) this.options.changed(r);
 	}
 	#finish(r: AdminRequest, res: Result, wake = true) {
@@ -232,6 +291,8 @@ export class AdminCommands {
 		}
 	}
 	withdraw(projectId: string, conversationId: number) {
+		const inspecting = this.#inspecting.get(`${projectId} ${conversationId}`);
+		if (inspecting) inspecting.withdrawn = true;
 		for (const r of this.#state.requests)
 			if (r.projectId === projectId && r.conversationId === conversationId && r.status === "waiting")
 				this.#finish(r, { status: "not_run" }, false);
@@ -282,9 +343,11 @@ export class AdminCommands {
 			throw Error("Cannot open a protected approval sheet.");
 		}
 	}
-	terminal(id: string) {
-		const r = this.#waiting(id);
-		if (inspectCommand(r, r.cwd).fingerprint !== r.fingerprint) throw Error("Files changed.");
+	async terminal(id: string) {
+		let r = this.#waiting(id);
+		const { fingerprint } = await inspectCommand(r, r.cwd);
+		r = this.#waiting(id); // It may have been answered while the files were read.
+		if (fingerprint !== r.fingerprint) throw Error("Files changed.");
 		this.#finish(r, { status: "terminal" });
 		// Fresh PTY, never paste shell text into an existing session. Print only escaped ASCII.
 		const preview = JSON.stringify(r.argv).replace(/[^ -~]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
@@ -381,16 +444,29 @@ read -r answer`;
 	}
 	async ask(agent: Agent, input: AdminInput, folder: string, wait: boolean, signal?: AbortSignal, callId?: string) {
 		if (!this.enabled || !this.#allowed(agent) || signal?.aborted) return "Administrator commands unavailable.";
+		const conversation = `${agent.projectId} ${agent.conversationId}`;
 		if (
+			this.#inspecting.has(conversation) ||
 			this.list().some(
 				(r) => r.projectId === agent.projectId && r.conversationId === agent.conversationId && !r.finishedAt,
 			)
 		)
 			return "Already waiting for approval.";
+		const inspecting = { withdrawn: false };
+		this.#inspecting.set(conversation, inspecting);
+		let command;
+		try {
+			command = await inspectCommand(input, folder);
+		} finally {
+			this.#inspecting.delete(conversation);
+		}
+		// Reading large files takes a while, so ask again whether this may still be requested.
+		if (inspecting.withdrawn || this.#closed || !this.enabled || !this.#allowed(agent) || signal?.aborted)
+			return "Administrator commands unavailable.";
 		const now = this.#now();
 		const r: AdminRequest = {
 			...agent,
-			...inspectCommand(input, folder),
+			...command,
 			requestId: crypto.randomUUID(),
 			...(callId ? { callId } : {}),
 			createdAt: new Date(now).toISOString(),

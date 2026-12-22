@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createECDH, createDecipheriv, createHash } from 'node:crypto';
-import { literal, sealPassword, verifyChallenge } from '../src/lib/admin-commands.js';
+import { literal, sealPassword, uncheckedReason, verifyChallenge } from '../src/lib/admin-commands.js';
 
 const details = { argv: ['/bin/echo', 'two words'], reason: 'example', cwd: '/tmp', timeoutSeconds: 10, pins: [] };
 const fingerprint = createHash('sha256').update(JSON.stringify(details)).digest('hex');
@@ -36,6 +36,14 @@ test('reject changes to the displayed command, session or attempt', async () => 
 	await expect(verifyChallenge({ ...request, cwd: '/' }, challenge, 'device')).rejects.toThrow();
 	await expect(verifyChallenge(request, challenge, 'other')).rejects.toThrow();
 	await expect(verifyChallenge({ ...request, tries: 1 }, challenge, 'device')).rejects.toThrow();
+});
+test('the sheet says why a file was not checked', () => {
+	const pin = { path: '/etc/demo', realPath: '/etc/demo', uid: 0, mode: 0o440, sha256: '', size: 2_100_000_000, stamp: '1' };
+	expect(uncheckedReason({ ...pin, unchecked: 'unreadable' })).toStartWith('Only root can read it.');
+	expect(uncheckedReason({ ...pin, unchecked: 'too_large' })).toStartWith('Too large to check (2.1 GB).');
+	expect(uncheckedReason({ ...pin, unchecked: 'hidden' })).toBe(
+		'Inside a folder only root can open. Nothing about it is checked.',
+	);
 });
 test('the helper can open the web envelope and input bytes are wiped on success or error', async () => {
 	const bytes = new TextEncoder().encode('synthetic');

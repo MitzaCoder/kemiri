@@ -50,8 +50,9 @@ private fun AdminControls(backend: BackendSession) {
     val saved = settings ?: return
     val label = "Let agents ask to run commands as administrator"
     SettingsRow(label, hint = "Each command needs a password. Turning this off withdraws pending requests.") {
-        SettingsSwitch(saved.enabled, { update(AdminSettingsSetRequest(enabled = it)) }, label, !busy && saved.unavailable == null)
+        SettingsSwitch(saved.enabled && saved.unavailable == null, { update(AdminSettingsSetRequest(enabled = it)) }, label, !busy && saved.unavailable == null)
     }
+    saved.notice?.let { GroupNote(it) }
     GroupNote(saved.unavailable ?: "Ready · ${saved.sudo}")
     GroupNote("Root can change anything on ${backend.config.name}. Agents run as the same computer user as Kemiri. Read every command before approving.")
     if (saved.enabled && saved.unavailable == null) {

@@ -132,14 +132,14 @@ async function run() {
 	const key = createECDH("prime256v1");
 	send({ publicKey: key.generateKeys("base64") });
 	const sealed = (await lines.next()).value!;
-	const unchanged = () => {
+	const unchanged = async () => {
 		try {
-			return inspectCommand(command, command.cwd).fingerprint === command.fingerprint;
+			return (await inspectCommand(command, command.cwd)).fingerprint === command.fingerprint;
 		} catch {
 			return false;
 		}
 	};
-	if (!unchanged()) return send({ status: "file_changed" });
+	if (!(await unchanged())) return send({ status: "file_changed" });
 	if (mac && systemSudo() !== sudo) throw Error();
 	const password = openSeal(key, aad, sealed);
 	const fds = new Int32Array(2);
@@ -186,11 +186,11 @@ async function run() {
 					password.fill(0);
 					writeSync(fd, "\n");
 				} else if (byte[0] === 33) {
-					if (!unchanged()) {
+					password.fill(0); // sudo has it; the check below can take a while.
+					if (!(await unchanged())) {
 						changed = true;
 						break;
 					}
-					password.fill(0);
 					send({ status: "ready", used });
 					if ((await lines.next()).value !== "go") throw Error();
 					writeSync(fd, "go\n");

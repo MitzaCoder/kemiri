@@ -6,7 +6,13 @@ export const AdminPinSchema = Type.Object({
 	realPath: Type.String(),
 	uid: Type.Integer(),
 	mode: Type.Integer(),
+	/** Empty when `unchecked` is set. */
 	sha256: Type.String(),
+	/** Why the contents are not pinned. `hidden`: inside a folder only root can open, so nothing is. */
+	unchecked: Type.Optional(Type.Union([Type.Literal("unreadable"), Type.Literal("too_large"), Type.Literal("hidden")])),
+	size: Type.Optional(Type.Integer()),
+	/** Opaque identity and change times, checked again before the command runs. */
+	stamp: Type.Optional(Type.String()),
 });
 export const AdminRequestSchema = Type.Object({
 	requestId: Type.String(),
@@ -55,6 +61,8 @@ export const AdminSettingsSchema = Type.Object({
 	projects: Type.Array(ProjectRoles),
 	enabled: Type.Boolean(),
 	unavailable: Type.Optional(Type.String()),
+	/** Why the backend changed these settings itself, until the next change of `enabled`. */
+	notice: Type.Optional(Type.String()),
 	sudo: Type.Optional(Type.String()),
 	retryAt: Type.Optional(Type.String()),
 });

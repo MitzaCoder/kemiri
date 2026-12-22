@@ -2,12 +2,14 @@ package io.github.mitzacoder.kemiri
 
 import io.github.mitzacoder.kemiri.data.*
 import io.github.mitzacoder.kemiri.features.admin.literal
+import io.github.mitzacoder.kemiri.features.admin.uncheckedReason
 import io.github.mitzacoder.kemiri.features.chat.*
 import io.github.mitzacoder.kemiri.features.notifications.*
 import io.github.mitzacoder.kemiri.protocol.*
 import org.junit.Assert.*
 import org.junit.Test
 import java.security.KeyPairGenerator
+import java.security.MessageDigest
 import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 
@@ -45,6 +47,19 @@ class AdminApprovalTest {
         assertThrows(IllegalArgumentException::class.java) { request.copy(tries = 1).verifyApproval(sheet, "device") }
         assertEquals("\"a\\n\\u202e\"", literal("a\n\u202e"))
         assertEquals("\"\"", literal(""))
+    }
+
+    @Test fun uncheckedPinsKeepTheServerFieldOrderAndSayWhy() {
+        val pin = AdminPin("/etc/demo", "/etc/demo", 0, 33056, "", unchecked = "unreadable", size = 12, stamp = "1:2:3:4")
+        val json = """{"argv":["/bin/echo"],"reason":"Test","cwd":"/tmp","timeoutSeconds":10,"pins":[""" +
+            """{"path":"/etc/demo","realPath":"/etc/demo","uid":0,"mode":33056,"sha256":"","unchecked":"unreadable","size":12,"stamp":"1:2:3:4"}]}"""
+        val fingerprint = MessageDigest.getInstance("SHA-256").digest(json.encodeToByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val sealed = request.copy(argv = listOf("/bin/echo"), pins = listOf(pin), fingerprint = fingerprint)
+        sealed.verifyApproval(sheet.copy(aad = """["req","$fingerprint","device",1,"attempt"]"""), "device")
+        assertTrue(uncheckedReason(pin).startsWith("Only root can read it."))
+        assertTrue(uncheckedReason(pin.copy(unchecked = "too_large", size = 2_100_000_000)).startsWith("Too large to check (2.1 GB)."))
+        assertEquals("Inside a folder only root can open. Nothing about it is checked.", uncheckedReason(pin.copy(unchecked = "hidden")))
     }
 
     @Test fun passwordIsClearedOnBothPathsAndEnvelopeUsesRawPoint() {

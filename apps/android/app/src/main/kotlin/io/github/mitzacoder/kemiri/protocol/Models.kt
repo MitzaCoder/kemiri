@@ -3508,7 +3508,10 @@ data class AdminPin(
     val `realPath`: String,
     val `uid`: Long,
     val `mode`: Long,
-    val `sha256`: String
+    val `sha256`: String,
+    val `unchecked`: String? = null,
+    val `size`: Long? = null,
+    val `stamp`: String? = null
 )
 
 @Serializable
@@ -3545,6 +3548,7 @@ data class AdminSettings(
     val `projects`: List<AdminSettingsProjectsItem>,
     val `enabled`: Boolean,
     val `unavailable`: String? = null,
+    val `notice`: String? = null,
     val `sudo`: String? = null,
     val `retryAt`: String? = null
 )

@@ -1,5 +1,6 @@
 import type { AdminRequest, ServerMessage } from '@kemiri/protocol';
 import type { ClientRequest, HarnessClient } from '@kemiri/client';
+import { formatBytes } from './artifacts.ts';
 
 type AdminMessage = Extract<ClientRequest, { type: `admin.${string}` }>;
 export type Challenge = Extract<ServerMessage, { type: 'admin.begin' }>;
@@ -20,6 +21,16 @@ export function literal(text: string) {
 	return /^[a-zA-Z0-9_./:=,+@%-]+$/.test(text)
 		? text
 		: JSON.stringify(text).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+/** What the sheet says about a file whose contents are not pinned. */
+export function uncheckedReason(pin: AdminRequest['pins'][number]) {
+	if (pin.unchecked === 'hidden') return 'Inside a folder only root can open. Nothing about it is checked.';
+	const why =
+		pin.unchecked === 'unreadable'
+			? 'Only root can read it.'
+			: `Too large to check${pin.size ? ` (${formatBytes(pin.size)})` : ''}.`;
+	return `${why} Before running, Kemiri only checks it is the same file, with the same size and times.`;
 }
 
 const encoder = new TextEncoder();

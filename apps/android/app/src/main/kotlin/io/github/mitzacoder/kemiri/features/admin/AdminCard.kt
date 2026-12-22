@@ -10,6 +10,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.mitzacoder.kemiri.features.status.formatBytes
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.data.*
 import io.github.mitzacoder.kemiri.protocol.*
@@ -51,6 +52,32 @@ private fun CommandText(text: String, modifier: Modifier = Modifier) {
         color = Jarvis.colors.fg)
 }
 
+/** What the sheet says about a file whose contents are not pinned (web `uncheckedReason`). */
+internal fun uncheckedReason(pin: AdminPin): String {
+    if (pin.unchecked == "hidden") return "Inside a folder only root can open. Nothing about it is checked."
+    val why = if (pin.unchecked == "unreadable") "Only root can read it."
+    else "Too large to check" + (pin.size?.takeIf { it > 0 }?.let { " (${formatBytes(it)})" }.orEmpty()) + "."
+    return "$why Before running, Kemiri only checks it is the same file, with the same size and times."
+}
+
+@Composable
+private fun UncheckedFiles(pins: List<AdminPin>) {
+    val colors = Jarvis.colors
+    Column(
+        Modifier.fillMaxWidth().background(colors.warning.copy(alpha = 0.11f), RoundedCornerShape(10.dp)).padding(11.dp, 9.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("Contents not checked", style = MaterialTheme.typography.labelMedium, color = colors.warning.mix(colors.fg, 62f))
+        pins.forEach {
+            Column {
+                Text(literal(it.path), style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr), color = colors.fg)
+                AdminNote(uncheckedReason(it), true)
+            }
+        }
+    }
+}
+
 @Composable
 internal fun CommandDetails(r: AdminRequest) {
     CommandText(r.argv.joinToString(" ", transform = ::literal))
@@ -62,11 +89,16 @@ internal fun CommandDetails(r: AdminRequest) {
     if (r.pins.size > 1 || Regex("/(\\w*sh|python[0-9.]*|perl|ruby|node|bun|env)$").containsMatchIn(r.argv.first())) {
         AdminNote("Check scripts and file contents before approving.", true)
     }
-    if (writable || r.pins.size > 1) {
+    val unchecked = r.pins.filter { it.unchecked != null }
+    if (unchecked.isNotEmpty()) UncheckedFiles(unchecked)
+    // Files behind a folder only root can open have nothing to list among the checked ones.
+    val checked = r.pins.filter { it.unchecked != "hidden" }
+    if (writable || checked.size > 1) {
         var expanded by remember { mutableStateOf(false) }
-        TextButton(onClick = { expanded = !expanded }) { Text("Files checked before launch · ${r.pins.size}") }
-        if (expanded) r.pins.forEach {
-            AdminNote("${literal(it.path)} → ${literal(it.realPath)} · UID ${it.uid} · ${(it.mode and 4095L).toString(8)}")
+        TextButton(onClick = { expanded = !expanded }) { Text("Files checked before launch · ${checked.size}") }
+        if (expanded) checked.forEach {
+            val contents = if (it.unchecked != null) " · contents not checked" else ""
+            AdminNote("${literal(it.path)} → ${literal(it.realPath)} · UID ${it.uid} · ${(it.mode and 4095L).toString(8)}$contents")
         }
     }
 }

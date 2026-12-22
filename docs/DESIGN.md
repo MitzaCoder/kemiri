@@ -880,31 +880,50 @@ external navigation can still send data. It is not a promise of an offline page.
 off; self-contained files need no network. A later page policy cannot loosen the injected policy. Opaque-origin
 isolation remains the primary boundary, whether CSP is on or off. The pinned library list lives with the skill.
 
-### Administrator commands (`admin-commands`, Linux and macOS backends)
+### Administrator commands (`admin-commands`, Linux backends)
 
 The `sudo` tool **asks**, never approves. It is installed only with required device sign-in, a supported host
 and the per-computer switch on (default on). No unsigned or local-control connection may answer. All paired
 devices are equally trusted. No remembered grants. The Linux probe checks a non-root service without
 `NoNewPrivs`, root-owned non-writable system tools and setuid sudo, preferring `/run/wrappers/bin/sudo`
-to `/usr/bin/sudo`, never PATH. It cannot predict sudoers, PAM or whether this sudo supports askpass.
+to `/usr/bin/sudo`, never PATH. It loads the libc functions the server and helper call, so Linux without
+glibc (musl) is unavailable from the start. This release supports Linux only: macOS does not ship the askpass
+helper. `unavailable` in the settings says which of these applies, the switch shows off and no tool is
+installed. It cannot predict sudoers, PAM or whether this sudo supports askpass.
 Unsupported policy, inaccessible procfs, missing Linux primitives or a broken askpass path can still fail at
 approval. Do not fall back to a terminal, `sudo -S`, or collecting credentials in chat.
 
 `sudo({argv,reason,cwd?,timeoutSeconds?})` takes one program and literal arguments. The project is the default
 folder. Program lookup uses a fixed system PATH. The tool records the absolute executable, cwd, timeout
 (120 seconds, at most 1800), reason, and pins (path, real path, uid, mode and SHA-256 for the program and
-existing regular files named directly by arguments). The fingerprint hashes the JSON of these details. The
+existing regular files named directly by arguments). Files are hashed in 1 MiB pieces, without blocking
+the event loop. When the contents cannot be pinned, `sha256` is empty and `unchecked` says why:
+
+- `unreadable`: only root can read the file. `size` and `stamp` (device, inode, mtime and ctime in
+  nanoseconds) are pinned instead. A user cannot set ctime back.
+- `too_large`: over 256 MiB, including a virtual file that reports no size. Same `size` and `stamp`.
+- `hidden`: inside a folder only root can open, so the file cannot even be inspected. Only the path, and
+  the link target when the argument is a link, are pinned. Arguments starting with `-` are not listed.
+
+Web and Android list unchecked files and the reason on the card and in the password sheet. An app without
+this field fails the fingerprint check and cannot approve such a request. A program that only root may
+execute is accepted. The fingerprint hashes the JSON of these details. The
 helper recomputes it before sudo and again at the start barrier. These checks detect changes, **not** a
 filesystem sandbox: a final rename race, script contents embedded in arguments, indirect inputs and files
 read by the approved program remain the approver's responsibility. The card should render literal arguments,
 flag scripts and writable files, and explain that output goes to the agent. Only explicit shell invocations
 should contain shell code. Never present the agent's reason as a host fact.
 
-One unfinished request per project conversation. The coordinator returns immediately, other callers wait
+One unfinished request per project conversation, also while its files are still being read. A stop of the
+conversation during that time withdraws it. The coordinator returns immediately, other callers wait
 up to ten minutes. A later result is admitted as a system notice to the original conversation, falling back
 to the main coordinator when the recipient is gone. Requests expire after 24 hours. The private, atomically
 replaced `admin/requests.json` contains the switch, failure cooldown, waiting requests and finished history,
-including the last 50,000 output bytes for shared commands. It never contains a challenge, key or envelope. On restart waiting
+including the last 50,000 output bytes for shared commands. It never contains a challenge, key or envelope.
+History keeps the 100 most recently finished requests; unfinished ones are never dropped. An empty, cut off
+or misshapen file does not stop startup: it is renamed `requests.json.damaged-<time>`, nothing in it is
+used, and administrator commands stay off (project roles reset) until someone turns the switch on. Settings
+carry `notice` to say so. Coordinator deletion does not rewrite the damaged copy. On restart waiting
 requests survive, open sheets do not, and authenticating/running requests become interrupted without replay.
 A submitted command counts towards deploy drain even after its initiating tool has returned. A drain refuses
 new submissions. Switching off withdraws pending requests. Revocation invalidates that device's open sheets.
@@ -912,7 +931,7 @@ new submissions. Switching off withdraws pending requests. Revocation invalidate
 **WebSocket contract.** Requests have the usual `id` and `type`; responses echo them. ISO dates are UTC.
 
 - `admin.settings.get` and `admin.settings.set {enabled?, project?:{projectId,roles}}` return `settings`
-  with `enabled`, `projects` (role overrides), sudo path or unavailable reason, and optional `retryAt`.
+  with `enabled`, `projects` (role overrides), sudo path or unavailable reason, and optional `notice` and `retryAt`.
   Clients must also check the advertised feature. All roles may ask by default. The runtime supplies the
   role (coordinator, workers or background jobs), never the agent. The backend checks it before
   admitting a request and at launch. Removing a role withdraws its waiting requests.
@@ -1002,8 +1021,9 @@ program with the backend's own uid may replace its files or tamper with a future
 isolation from that account. The marker test exercises real device transport and a faux model with a
 nonprivileged sudo stand-in; release tests never need a privileged command.
 
-**macOS.** The system Perl and `/usr/bin/sudo` are required. Instead of a writable launcher or Linux
-memfd, a machine administrator must separately compile `packages/server/native/kemiri-askpass.c` with
+**macOS.** Not supported in this release. The code path below stays for a later one and runs only where
+the helper was installed by hand. The system Perl and `/usr/bin/sudo` are required. Instead of a writable
+launcher or Linux memfd, a machine administrator must separately compile `packages/server/native/kemiri-askpass.c` with
 system clang and install the executable as `/Library/PrivilegedHelperTools/kemiri-askpass` (root:wheel,
 0755, never setuid). The probe rejects symlinks or writable/non-root helper path components. The helper
 and askpass disable cores and use `PT_DENY_ATTACH`; failures abort. The same unnamed socket, one-shot

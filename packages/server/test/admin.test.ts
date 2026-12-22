@@ -1,10 +1,23 @@
 import { expect, test, afterEach } from "bun:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, lstatSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	truncateSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AdminCommands } from "../src/admin.ts";
+import { AdminUnsupported, hashLimit, requireGlibc, systemSudo } from "../src/admin-command.ts";
+import { AdminCommands, finishedLimit } from "../src/admin.ts";
 import { ToolCallDrain } from "../src/drain.ts";
 import { authClient, authSetup, httpEnroll, until } from "./device-auth-test-support.ts";
 import { ViewClient } from "./support.ts";
@@ -153,6 +166,7 @@ linux(
 			return admin.submit(id, "device", s.attempt, await seal(s, value));
 		};
 		const waiting = admin.ask(agent, { argv: ["/bin/sh", "-c", "true"], reason: "Test waiting" }, dataDir, true);
+		await until(() => admin.list().length > 0);
 		const first = admin.list()[0]!.requestId;
 		admin.close();
 		expect(JSON.parse(await waiting).status).toBe("waiting");
@@ -284,11 +298,186 @@ linux("manual terminal waits for run and forwards literal argv once without retu
 	writeFileSync(findSudo(), '#!/bin/sh\nshift 2\nexec "$@"');
 	await admin.ask(agent,{argv,reason:"example"},dataDir,false);
 	const id = admin.list()[0]!.requestId;
-	const {command,cwd} = admin.terminal(id);
-	expect(()=>admin.terminal(id)).toThrow();
+	const {command,cwd} = await admin.terminal(id);
+	await expect(admin.terminal(id)).rejects.toThrow();
 	const run = (input:string) => Bun.spawnSync(command,{cwd,stdin:Buffer.from(input)}).stdout.toString();
 	expect(run("\n")).not.toContain("manual-result:$(false)");
 	expect(run("run\n\n")).toContain("manual-result:"+argv[4]);
 	expect(notices.join()).toContain('"status":"terminal"');
 	expect(notices.join()).not.toContain('"output":');
+});
+
+// Root can read every file, so these cannot be staged when the tests run as root.
+const unprivileged = test.skipIf(process.platform !== "linux" || process.getuid?.() === 0);
+function commands() {
+	const stub = fixture();
+	const options = {
+		dataDir: stub.dataDir,
+		findSudo: stub.findSudo,
+		drain: new ToolCallDrain({ log: () => {} }),
+		changed: () => {},
+		wake: async () => {},
+	};
+	const admin = new AdminCommands(options);
+	afterEach(() => admin.close());
+	const ask = (argv: string[], conversationId = 1) =>
+		admin.ask({ ...agent, conversationId }, { argv, reason: "example" }, stub.dataDir, false);
+	const run = async (id: string) => {
+		const sheet = await admin.begin(id, "device");
+		return admin.submit(id, "device", sheet.attempt, await seal(sheet, stub.marker));
+	};
+	return { ...stub, options, admin, ask, run };
+}
+
+unprivileged(
+	"files only root can read reach the sheet, pinned by identity, size and times",
+	async () => {
+		const { dataDir, admin, ask, run } = commands();
+		const file = join(dataDir, "secret"),
+			program = join(dataDir, "root-program"),
+			closed = join(dataDir, "closed"),
+			link = join(dataDir, "link");
+		writeFileSync(file, "before", { mode: 0o000 });
+		writeFileSync(program, "#!/bin/sh\n", { mode: 0o001 });
+		mkdirSync(closed);
+		symlinkSync(join(closed, "key"), link);
+		chmodSync(closed, 0o000);
+		afterEach(() => existsSync(closed) && chmodSync(closed, 0o700));
+		const argv = ["/bin/sh", "-c", "true", "secret", "closed/key", "link", "restart"];
+		await ask(argv);
+		const first = admin.list()[0]!;
+		expect(first.pins.map((pin) => [pin.path, pin.unchecked])).toEqual([
+			["/bin/sh", undefined],
+			[file, "unreadable"],
+			[join(closed, "key"), "hidden"],
+			[link, "hidden"],
+		]);
+		expect(first.pins[1]).toMatchObject({ sha256: "", size: 6, stamp: expect.any(String) });
+		expect(first.pins[3]!.realPath).toBe(join(closed, "key"));
+		expect((await run(first.requestId)).status).toBe("ran");
+
+		// The same size again: only the times show the rewrite.
+		await ask(argv);
+		chmodSync(file, 0o600);
+		writeFileSync(file, "after!");
+		chmodSync(file, 0o000);
+		expect((await run(admin.list()[0]!.requestId)).status).toBe("file_changed");
+
+		admin.deny((await ask([program])) && admin.list()[0]!.requestId);
+		expect(admin.list()[0]!.pins[0]).toMatchObject({ path: program, unchecked: "unreadable" });
+
+		// Run from inside a closed folder, a flag is still only a flag.
+		chmodSync(closed, 0o400);
+		await admin.ask(agent, { argv: ["ls", "-la", "key"], cwd: closed, reason: "example" }, dataDir, false);
+		expect(admin.list()[0]!.pins.map((pin) => pin.path).slice(1)).toEqual([join(closed, "key")]);
+	},
+	20000,
+);
+
+linux(
+	"large files are read in pieces, and past the limit only identity, size and times are pinned",
+	async () => {
+		const { dataDir, admin, ask, run } = commands();
+		const large = join(dataDir, "large"),
+			huge = join(dataDir, "huge");
+		writeFileSync(large, "");
+		truncateSync(large, hashLimit);
+		writeFileSync(huge, "");
+		truncateSync(huge, hashLimit + 1);
+		let ticks = 0;
+		const timer = setInterval(() => ticks++, 5);
+		await ask(["/bin/sh", "-c", "true", large, huge]);
+		clearInterval(timer);
+		expect(ticks).toBeGreaterThan(5);
+		const r = admin.list()[0]!;
+		expect(r.pins[1]!.sha256).toHaveLength(64);
+		expect(r.pins[2]).toMatchObject({ sha256: "", unchecked: "too_large", size: hashLimit + 1 });
+		truncateSync(huge, hashLimit + 2);
+		expect((await run(r.requestId)).status).toBe("file_changed");
+	},
+	60000,
+);
+
+linux("a file that takes time to read allows no second ask, and a stop withdraws the first", async () => {
+	const { dataDir, admin, ask } = commands();
+	const large = join(dataDir, "large");
+	writeFileSync(large, "");
+	truncateSync(large, 32 * 1024 * 1024);
+	const first = ask(["/bin/sh", "-c", "true", large]);
+	expect(await ask(["/bin/sh", "-c", "true"])).toBe("Already waiting for approval.");
+	admin.withdraw("p", 1);
+	expect(await first).toBe("Administrator commands unavailable.");
+	expect(admin.list()).toEqual([]);
+});
+
+linux("the history keeps the latest finished requests and every unfinished one", async () => {
+	const { dataDir, options, admin, ask } = commands();
+	await ask(["/bin/sh", "-c", "true"], 2);
+	const pending = admin.list()[0]!.requestId;
+	await ask(["/bin/sh", "-c", "true"]);
+	const oldest = admin.list()[0]!.requestId;
+	admin.deny(oldest);
+	for (let i = 0; i < finishedLimit; i++) {
+		await Bun.sleep(1);
+		await ask(["/bin/sh", "-c", "true"]);
+		admin.deny(admin.list()[0]!.requestId);
+	}
+	const ids = admin.list().map((r) => r.requestId);
+	expect(ids).toHaveLength(finishedLimit + 1);
+	expect(ids).toContain(pending);
+	expect(ids).not.toContain(oldest);
+	const reopened = new AdminCommands(options);
+	afterEach(() => reopened.close());
+	expect(reopened.list().map((r) => r.requestId)).toEqual(ids);
+	expect(readdirSync(join(dataDir, "admin"))).toEqual(["requests.json"]);
+});
+
+linux("an empty or damaged history is kept aside, approves nothing and leaves commands off", async () => {
+	for (const damaged of ["", '{"enabled":true,"requ', "{}", '{"enabled":true,"requests":[null]}', "null"]) {
+		const { dataDir, options } = commands();
+		const file = join(dataDir, "admin", "requests.json");
+		mkdirSync(join(dataDir, "admin"), { recursive: true });
+		writeFileSync(file, damaged);
+		const admin = new AdminCommands(options);
+		admin.recover();
+		expect(admin.list()).toEqual([]);
+		expect(admin.enabled).toBe(false);
+		expect(admin.settings()).toMatchObject({ enabled: false, notice: expect.stringContaining("damaged") });
+		const aside = readdirSync(join(dataDir, "admin")).find((name) => name.startsWith("requests.json.damaged-"))!;
+		expect(readFileSync(join(dataDir, "admin", aside), "utf8")).toBe(damaged);
+		await expect(admin.begin("lost", "device")).rejects.toThrow();
+		admin.close();
+		// Still off after a restart, until someone turns it on.
+		const reopened = new AdminCommands(options);
+		expect(reopened.settings()).toMatchObject({ enabled: false, notice: expect.any(String) });
+		expect(reopened.set(true).notice).toBeUndefined();
+		expect(reopened.enabled).toBe(true);
+		reopened.close();
+	}
+});
+
+linux("an empty history file does not stop the backend from starting", async () => {
+	const { findSudo } = fixture();
+	const setup = await authSetup({ findSudo });
+	mkdirSync(join(setup.dataDir, "admin"), { recursive: true });
+	writeFileSync(join(setup.dataDir, "admin", "requests.json"), "");
+	await setup.restart();
+	expect(setup.server.manager.admin!.settings().enabled).toBe(false);
+});
+
+linux("macOS and Linux without glibc say that administrator commands are unavailable", () => {
+	expect(() => systemSudo("darwin")).toThrow("Administrator commands work on Linux only in this release.");
+	expect(() => requireGlibc("libc.so.missing")).toThrow("need a Linux system with glibc");
+	requireGlibc();
+	const { options } = commands();
+	const message = "Administrator commands work on Linux only in this release.";
+	const admin = new AdminCommands({
+		...options,
+		findSudo: () => {
+			throw new AdminUnsupported(message);
+		},
+	});
+	expect(admin.settings()).toMatchObject({ unavailable: message });
+	expect(admin.enabled).toBe(false);
+	admin.close();
 });

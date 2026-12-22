@@ -6,7 +6,7 @@
 	import Shield from '@lucide/svelte/icons/shield-check';
 	import type { AdminRequest } from '@kemiri/protocol';
 	import type { BackendConnection } from '#lib/harness.svelte.js';
-	import { adminRequest, literal, sealPassword, verifyChallenge, type Challenge } from '#lib/admin-commands.js';
+	import { adminRequest, literal, sealPassword, uncheckedReason, verifyChallenge, type Challenge } from '#lib/admin-commands.js';
 	import { Button } from './ui/button/index.js';
 
 	let { backend, request: r }: { backend: BackendConnection; request: AdminRequest } = $props();
@@ -30,6 +30,9 @@
 	});
 	const warning = $derived(r.pins.some((pin) => pin.uid !== 0 || (pin.mode & 0o022) !== 0));
 	const script = $derived(/\/(?:\w*sh|python[\d.]*|perl|ruby|node|bun|env)$/.test(r.argv[0]) || r.pins.length > 1);
+	const unchecked = $derived(r.pins.filter((pin) => pin.unchecked));
+	// Files behind a folder only root can open have nothing to list among the checked ones.
+	const checked = $derived(r.pins.filter((pin) => pin.unchecked !== 'hidden'));
 	let privateOutput = $state(false);
 	let output = $state<HTMLPreElement>();
 	let followOutput = true;
@@ -143,11 +146,19 @@
  <pre dir="ltr">{r.argv.map(literal).join(' ')}</pre>
  <p class="muted">In <code>{literal(r.cwd)}</code> · {r.pins[0]?.uid===0 ? 'Root-owned program' : `Program owner: UID ${r.pins[0]?.uid}`} · No input · {r.timeoutSeconds} s limit</p>
  {#if warning || script}<p class="warn">{warning?'A file may be writable outside root. ':''}{script?'Check scripts and file contents before approving.':''}</p>{/if}
- {#if warning || r.pins.length>1}
-  <details><summary>Files checked before launch · {r.pins.length}</summary>
-   {#each r.pins as pin}
+ {#if unchecked.length}
+  <div class="unchecked" role="note">
+   <p class="warn"><strong>Contents not checked</strong></p>
+   {#each unchecked as pin}
+    <p class="warn"><code>{literal(pin.path)}</code><br/>{uncheckedReason(pin)}</p>
+   {/each}
+  </div>
+ {/if}
+ {#if warning || checked.length>1}
+  <details><summary>Files checked before launch · {checked.length}</summary>
+   {#each checked as pin}
     {@const path=pathInCheckout(pin.path,checkout?.path)}
-    <p class="muted"><code>{literal(pin.path)}</code> · UID {pin.uid} · {(pin.mode & 0o7777).toString(8)}
+    <p class="muted"><code>{literal(pin.path)}</code> · UID {pin.uid} · {(pin.mode & 0o7777).toString(8)}{pin.unchecked ? ' · contents not checked' : ''}
      {#if path && backend.features?.includes('project-files')}<a class="underline" href={`${projectHref(backend.id,r.projectId)}?file=${encodeURIComponent(path)}`} target="_blank" rel="noopener noreferrer">View file</a>{/if}
     </p>
    {/each}
@@ -220,6 +231,8 @@
  .pending span,.show {color:var(--accent-2)} .show {justify-self:end;padding:6px 0}
  .muted,b,.warn {font-size:12.5px;color:var(--chat-fg-muted)} .warn {color:color-mix(in srgb,var(--chat-warning) 68%,var(--chat-fg))}
  pre {white-space:pre-wrap;overflow-wrap:anywhere;font:500 14px/1.5 var(--font-mono);background:var(--chat-bg);padding:11px;border-radius:10px;font-variant-ligatures:none}
+ .unchecked {display:grid;gap:6px;padding:9px 11px;border-radius:10px;background:color-mix(in srgb,var(--chat-warning) 11%,transparent)}
+ .unchecked strong {font-size:12.5px} .unchecked code {color:var(--chat-fg);font-family:var(--font-mono)}
  .output {max-height:17rem;overflow:auto} footer {justify-content:flex-end;margin-top:3px}
  dialog {margin:auto;width:min(460px,calc(100% - 24px));max-height:92dvh;overflow:auto;box-shadow:var(--chat-shadow);pointer-events:auto}
  dialog::backdrop {background:#080b1166;backdrop-filter:blur(3px)} section {padding:20px;gap:12px} section strong {font-size:18px}

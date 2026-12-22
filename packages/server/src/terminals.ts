@@ -92,7 +92,7 @@ export type OpenTerminal = {
 	session?: string;
 	prefix?: string;
 	cwd?: string;
-	manual?: () => { cwd: string; command: string[] };
+	manual?: () => Promise<{ cwd: string; command: string[] }>;
 	cols: number;
 	rows: number;
 };
@@ -348,7 +348,7 @@ export class TerminalHost {
 		let command: string[];
 		let created = false;
 		if (request.manual) {
-			({ cwd, command } = request.manual());
+			({ cwd, command } = await request.manual());
 			session = request.session!;
 			created = true;
 		} else if (this.#multiplexer === "none") {

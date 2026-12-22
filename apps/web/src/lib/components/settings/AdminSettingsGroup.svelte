@@ -36,8 +36,9 @@
   <p>Unavailable. Requires a supported backend with required device sign-in.</p>
  {:else if settings}
   <SettingsRow label="Let agents ask to run commands as administrator" hint="Each command needs a password. Turning this off withdraws pending requests." control="auto" for="allow-admin">
-   <Switch id="allow-admin" checked={settings.enabled} disabled={busy || !!settings.unavailable} onchange={enabled=>void update({enabled})}/>
+   <Switch id="allow-admin" checked={settings.enabled && !settings.unavailable} disabled={busy || !!settings.unavailable} onchange={enabled=>void update({enabled})}/>
   </SettingsRow>
+  {#if settings.notice}<p class="warn" role="alert">{settings.notice}</p>{/if}
   <p>{settings.unavailable ?? `Ready · ${settings.sudo}`}</p>
   <p>Root can change anything on {backend.name}. Agents run as the same computer user as Kemiri. Read every command before approving.</p>
   {#if settings.enabled && !settings.unavailable}
@@ -58,5 +59,5 @@
  {#if error}<button onclick={()=>update()}>{error} Retry</button>{/if}
 </SettingsGroup>
 <style>
- p,details,button{padding:8px 14px;font-size:13px;color:var(--chat-fg-muted)} summary,label{cursor:pointer;color:var(--chat-fg);padding:5px 0} label{display:block;padding:9px} input{margin-right:5px}
+ p,details,button{padding:8px 14px;font-size:13px;color:var(--chat-fg-muted)} summary,label{cursor:pointer;color:var(--chat-fg);padding:5px 0} label{display:block;padding:9px} input{margin-right:5px} .warn{color:color-mix(in srgb,var(--chat-warning) 68%,var(--chat-fg))}
 </style>
