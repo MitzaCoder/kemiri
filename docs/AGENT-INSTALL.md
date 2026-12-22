@@ -2,10 +2,9 @@
 
 Follow these steps in order. Report each check without copying credentials or pairing
 links into chat. Linux is tested; macOS and Windows inside WSL are experimental.
-This source guide describes pilot.10; see its [release notes](releases/v0.1.0-pilot.10.md).
 Before updating an existing installation to pilot.11, read the
 [pilot.11 release notes](releases/v0.1.0-pilot.11.md) with the human.
-The install commands follow the verified public pilot.10 release.
+The install commands follow the verified public pilot.11 release.
 Use the exact tag and reviewed assets as described in those notes.
 Use the published prerelease pinned by `KEMIRI_VERSION` in step 2. Step 3 also
 provides a forced Bun runtime and an exact-tag source-checkout fallback.
@@ -45,7 +44,7 @@ Pilot.3 and earlier users must update through pilot.4 (see step 6).
 
    ```sh
    # Keep this pin in sync with site/install.sh; scripts/site.test.ts checks it.
-   KEMIRI_VERSION=v0.1.0-pilot.10
+   KEMIRI_VERSION=v0.1.0-pilot.11
    KEMIRI_ROOT="$HOME/kemiri-local"
    KEMIRI_PORT=7317
    export KEMIRI_PORT
@@ -246,8 +245,8 @@ Inspector are off until they turn them on. Never approve an administrator reques
    `kemiri service install` and verify `kemiri status`. This manages only
    `aiki-local.service`, never the separate deployment service. No sudo or linger.
    If a user systemd session is unavailable, keep using foreground mode. macOS
-   launch-agent support exists but remains experimental with automated coverage
-   only; ask separately before use.
+   launch-agent support remains experimental. We tested one Apple silicon Mac on macOS 27,
+   but not after a restart. Ask separately before use.
 4. **Optional phone pairing:** ask separately about HTTPS/network setup and the
    [signed Android APK linked in the README](../README.md#try-kemiri)
    (`kemiri-$KEMIRI_VERSION-android-universal.apk` on the selected release).
@@ -279,14 +278,14 @@ If the human used **Update now** from pilot.8, 9 or 10, ask to stop and start Ke
 the shared browser now needs Xvfb; do not install it with sudo yourself. Update the computer before
 the Android app.
 
-**Existing pilot.9:** follow the [pilot.10 update steps](releases/v0.1.0-pilot.10.md#update).
+**Existing pilot.9:** also read the [pilot.10 recovery notes](releases/v0.1.0-pilot.10.md#update).
 On macOS 27, keep backups and check the first start for recovery of failed stores.
 
-**Existing pilot.8:** review the [permissions and one-way database upgrade](releases/v0.1.0-pilot.10.md)
+**Existing pilot.8:** review the [permissions and one-way database upgrade](releases/v0.1.0-pilot.11.md)
 with the human. Get approval for the conversion before proceeding. Allow twice each database’s size
 plus 128 MiB free after earlier copies. Keep upgrade backups. While stopped, run
 `kemiri update --version "$KEMIRI_VERSION"`, then restart the backend.
-Reload all tabs and install the signed pilot.10 APK over the existing one only with separate approval.
+Reload all tabs and install the signed pilot.11 APK over the existing one only with separate approval.
 Wait to edit shared drafts until all clients are current.
 
 **Existing pilot.3 and earlier:** use the old command only to reach the bridge:

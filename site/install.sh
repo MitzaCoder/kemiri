@@ -3,7 +3,7 @@
 # Fetch only an exact GitHub release installer, verify it, then forward arguments.
 set -eu
 umask 077
-version=v0.1.0-pilot.10
+version=v0.1.0-pilot.11
 explicit_version=false
 fail() { printf 'kemiri bootstrap: %s\n' "$*" >&2; exit 1; }
 select_version() {

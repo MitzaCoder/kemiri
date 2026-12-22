@@ -1,8 +1,8 @@
 # Install Kemiri locally
 
-The fresh-install commands below follow the verified public pilot.10 release.
+The fresh-install commands below follow the verified public pilot.11 release.
 **Updating?** Read the [pilot.11 release notes](releases/v0.1.0-pilot.11.md) first, then
-follow [Update](#update). Parts of this guide marked pilot.11 apply once you run pilot.11.
+follow [Update](#update).
 We tried pilot.11 on Linux x64, one Apple silicon Mac running macOS 27, with and without its login service, and an Android 17 emulator.
 We didn’t try Intel Macs, Linux ARM, the login service on Linux, starting after a Mac restart, or pairing a real phone.
 Pilot.4 remains the upgrade bridge. Pilot.3 itself uses `aiki`;
@@ -47,12 +47,12 @@ bridge: pilot.3 and earlier must update through it before moving to a newer pilo
 
 ## Install
 
-Install the published `v0.1.0-pilot.10` prerelease:
+Install the published `v0.1.0-pilot.11` prerelease:
 
 ```sh
-curl -fL https://github.com/MitzaCoder/kemiri/releases/download/v0.1.0-pilot.10/install.sh -o install.sh
+curl -fL https://github.com/MitzaCoder/kemiri/releases/download/v0.1.0-pilot.11/install.sh -o install.sh
 # Read install.sh before running it.
-sh install.sh --version v0.1.0-pilot.10
+sh install.sh --version v0.1.0-pilot.11
 ```
 
 Alternatively, download and review the domain bootstrap before running it:
@@ -60,12 +60,12 @@ Alternatively, download and review the domain bootstrap before running it:
 ```sh
 curl -fL https://kemiri.dev/install.sh -o install.sh
 # Read install.sh before running it.
-sh install.sh --version v0.1.0-pilot.10
+sh install.sh --version v0.1.0-pilot.11
 ```
 
 The [small bootstrap](../site/install.sh) downloads the exact version's `install.sh` and `install.sh.sha256`
 from GitHub Releases, validates the checksum, then runs that installer with the same arguments. No version
-means the pinned `v0.1.0-pilot.10`, not latest. An explicit `--version TAG` selects both the installer and release;
+means the pinned `v0.1.0-pilot.11`, not latest. An explicit `--version TAG` selects both the installer and release;
 `--version latest` is deliberately rejected. All other arguments (including `--no-service`) pass through.
 It requires HTTPS for both downloads and redirects, never executes an unverified installer, and cleans its
 temporary downloads on exit. The verified release installer still checks its own archives and runtimes.
@@ -100,7 +100,7 @@ The default tries to install and start a **user** service. Without a user system
 launchd GUI session (macOS), continue in the foreground instead:
 
 ```sh
-sh install.sh --version v0.1.0-pilot.10 --no-service
+sh install.sh --version v0.1.0-pilot.11 --no-service
 export PATH="$HOME/.local/bin:$PATH"   # if the installer says it is missing
 kemiri start                             # keep this terminal open
 # In another terminal:
@@ -428,14 +428,14 @@ If the pilot.8 supervisor goes back by itself, check `kemiri version`. When pilo
 
 **Pilot.3 and earlier:** stop it and run `aiki update --version v0.1.0-pilot.4`. These releases have no one-click
 update, so this stopped manual upgrade is needed first. For a supported binary install, then run
-`kemiri update --version v0.1.0-pilot.10`; for source/Bun installs use the downloaded pilot.10 installer as
+`kemiri update --version v0.1.0-pilot.11`; for source/Bun installs use the downloaded pilot.11 installer as
 described below. Finally run `kemiri start`. For a user service, use `aiki service remove` before updating and
 `kemiri service install` afterwards. Keep existing folders and data.
 
 **Pilot.1 specifically:** the published exact-version update directly to pilot.4 works; no pilot.2/3 hop is needed.
 Its old updater installs pilot.4 through private Bun, not as a binary. Continue with the reviewed,
-checksum-verified pilot.10 installer:
-`sh install.sh --version v0.1.0-pilot.10 --dir "$ROOT" --runtime bun --no-service`,
+checksum-verified pilot.11 installer:
+`sh install.sh --version v0.1.0-pilot.11 --dir "$ROOT" --runtime bun --no-service`,
 where `ROOT` is the same recorded absolute installation root. Then use `kemiri start` or `kemiri service install`.
 The bridge path was rehearsed with published assets on Linux x64; the pilot.6 source update and rollback were
 rehearsed with the release candidate. Neither certifies other platforms or services. If an old source launcher
@@ -449,7 +449,7 @@ layout. Source activation can retain a harmless pilot.4-written `aiki` launcher 
 installation whose updater predates binary support can rerun the new installer with an explicit reviewed
 `--version TAG` and the same `--dir`. Never bypass checksum verification.
 
-The published pilot.10 APK uses the same owner signing key, versionName `0.1.0-pilot.10`, code 1000010.
+The published pilot.11 APK uses the same owner signing key, versionName `0.1.0-pilot.11`, code 1000011.
 
 ## Development and release testing
 

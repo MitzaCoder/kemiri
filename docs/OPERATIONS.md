@@ -1,11 +1,10 @@
 # Operator and development reference
 
 For first installation and pairing, use the [install guide](INSTALL.md). The verified
-downloads are for pilot.10. The [pilot.10 notes](releases/v0.1.0-pilot.10.md)
-cover macOS 27 recovery, the one-way database conversion from pilot.8, permissions and update steps. Native macOS background-service and
-Android real-network pairing have automated coverage only. The administrator command, Inspector, coordinator
-deletion, web search and page reading sections below describe pilot.11; see its
-[notes](releases/v0.1.0-pilot.11.md). Updating, going back and backups are in the
+downloads are for pilot.11. See the [pilot.11 release notes](releases/v0.1.0-pilot.11.md) for permissions,
+the one-way database conversion from pilot.8 and update steps. We tested the login service on
+one Apple silicon Mac running macOS 27, but not after a restart. We did not pair a real phone.
+Updating, going back and backups are in the
 [install guide](INSTALL.md#updating-rollback-backup-and-removal).
 Commands and source paths below are relative to the repository root. For current
 authentication behavior, see [device sign-in](DESIGN.md#device-sign-in).

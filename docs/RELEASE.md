@@ -1,6 +1,6 @@
 # Release procedure
 
-The bridge is **v0.1.0-pilot.4**. The verified public prerelease is **v0.1.0-pilot.10**.
+The bridge is **v0.1.0-pilot.4**. The verified public prerelease is **v0.1.0-pilot.11**.
 Pilot.5 introduced canonical-only releases. Owner approval is required for publication.
 Never move main, retarget a published tag, or deploy as a release step.
 Past release notes under `releases/` remain historical records.
@@ -58,12 +58,7 @@ verified safe release following [the site procedure](SITE.md).
 
 The [pilot.11 notes](releases/v0.1.0-pilot.11.md) explain the one full restart needed after
 **Update now** from pilot.8, 9 or 10. Their old supervisor runs that first update.
-Before tagging, confirm the test coverage in the notes, install guide and release page.
-Replace “Publication date pending” in the page and release index with the publication date.
-Keep the page off main until publication.
-
-After the public assets verify, follow [the site pin checklist](SITE.md#published-install-pin).
-It also covers the pilot.10 wording and commands left in the README and guides.
+The [site pin checklist](SITE.md#published-install-pin) covers the separate change to the website and guides.
 
 ## Notes for pilot.10
 
@@ -251,8 +246,8 @@ certificate, application ID, increasing version code, commit and APK hash. Test
 same-key emulator `install -r` without clearing data; never use the owner's phone.
 Native macOS service acceptance and real-network Android pairing remain gates.
 Record automated coverage separately; neither cross-compilation nor emulator or
-fixture testing establishes hands-on acceptance. The published notes disclose
-that both currently have automated coverage only.
+fixture testing establishes hands-on acceptance. Pilot.11 was tried with the login service on
+one Apple silicon Mac running macOS 27, but not after a restart or with real-phone pairing.
 
 Only after approval, push the single reviewed annotated tag. The release workflow
 checks root/web, protocol generation and public hygiene, smoke-tests all three
