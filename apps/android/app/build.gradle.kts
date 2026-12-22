@@ -85,7 +85,7 @@ val buildTime = privateBuildProperty("kemiri.buildTime", "KEMIRI_BUILD_TIME", "0
     ?: throw GradleException("kemiri.buildTime must be epoch seconds")
 val releaseTag = providers.gradleProperty("kemiri.version").orElse(providers.environmentVariable("KEMIRI_RELEASE_VERSION")).orNull
     ?: if (providers.environmentVariable("GITHUB_REF_TYPE").orNull == "tag") providers.environmentVariable("GITHUB_REF_NAME").orNull else null
-val releaseVersion = androidReleaseVersion(releaseTag ?: "v0.1.0-pilot.10")
+val releaseVersion = androidReleaseVersion(releaseTag ?: "v0.1.0-pilot.11")
 tasks.register("checkReleaseVersion") {
     val validCases = listOf(
         androidReleaseVersion("v0.1.0-pilot.1") == ("0.1.0-pilot.1" to 1_000_001),
@@ -104,6 +104,8 @@ tasks.register("checkReleaseVersion") {
         androidReleaseVersion("v0.1.0-pilot.9").second > androidReleaseVersion("v0.1.0-pilot.8").second,
         androidReleaseVersion("v0.1.0-pilot.10") == ("0.1.0-pilot.10" to 1_000_010),
         androidReleaseVersion("v0.1.0-pilot.10").second > androidReleaseVersion("v0.1.0-pilot.9").second,
+        androidReleaseVersion("v0.1.0-pilot.11") == ("0.1.0-pilot.11" to 1_000_011),
+        androidReleaseVersion("v0.1.0-pilot.11").second > androidReleaseVersion("v0.1.0-pilot.10").second,
         androidReleaseVersion("v0.1.0").second > androidReleaseVersion("v0.1.0-pilot.9998").second,
         androidReleaseVersion("v0.1.1-pilot.1").second > androidReleaseVersion("v0.1.0").second,
     )

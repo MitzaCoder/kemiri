@@ -56,28 +56,11 @@ verified safe release following [the site procedure](SITE.md).
 
 ## Notes for pilot.11
 
-The [pilot.11 notes](releases/v0.1.0-pilot.11.md) are a draft. They must keep saying what
-pilot.8, 9 and 10 users do by hand: the first update is still run by their old supervisor, so
-they stop and start Kemiri once after **Update now**. In the release-preparation commit:
-
-1. Remove the `<!-- Draft release notes -->` line and the closing release-step comment. Write
-   only what the Linux, Mac and Android rehearsal showed. Check the Android version code
-   (**1000011**).
-2. Make the site page from its draft, `docs/releases/v0.1.0-pilot.11-page.html`, with the
-   publication date. The draft is kept outside `site/` so Pages cannot publish it early.
-
-   ```sh
-   bun -e 'import { addReleasePage } from "./scripts/new-release-page.ts";
-   await addReleasePage({ tag: "v0.1.0-pilot.11", date: "YYYY-MM-DD",
-     headline: "Safer updates, web search and more control from your phone",
-     template: "docs/releases/v0.1.0-pilot.11-page.html" })'
-   ```
-
-3. Replace the TODO in the new index entry with: “Later updates are tested first and undone if
-   they fail. Agents can search the web and ask for administrator commands, and you can delete a
-   coordinator.”
-4. Delete the draft page file and update this section. Check the page as described under
-   [Release notes page](#release-notes-page-on-kemiridev).
+The [pilot.11 notes](releases/v0.1.0-pilot.11.md) explain the one full restart needed after
+**Update now** from pilot.8, 9 or 10. Their old supervisor runs that first update.
+Before tagging, confirm the test coverage in the notes, install guide and release page.
+Replace “Publication date pending” in the page and release index with the publication date.
+Keep the page off main until publication.
 
 After the public assets verify, follow [the site pin checklist](SITE.md#published-install-pin).
 It also covers the pilot.10 wording and commands left in the README and guides.
@@ -154,8 +137,8 @@ service/state names stay in place. Never rename them as part of this release.
 
 Bump the four workspace package versions and bun.lock, SERVER_VERSION in
 packages/protocol/src/common.ts, the Android default release tag and its increasing
-version-code regression, and scripts/release-workflow.test.ts. Pilot.10 is
-`0.1.0-pilot.10` / Android code `1000010`. The release builders embed the approved
+version-code regression, and scripts/release-workflow.test.ts. Pilot.11 is
+`0.1.0-pilot.11` / Android code `1000011`. The release builders embed the approved
 tag and commit; do not manufacture RELEASE.json or signed metadata in source.
 Prepare each future site-pin commit separately, using the checklist in [SITE.md](SITE.md).
 Keep that commit off main until the public assets verify.

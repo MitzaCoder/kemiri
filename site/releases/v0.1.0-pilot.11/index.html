@@ -1,5 +1,4 @@
 <!doctype html>
-<!-- Release page template. Draft of the pilot.11 page. docs/RELEASE.md, "Notes for pilot.11", says how to publish it. -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -48,7 +47,7 @@
 <main id="main" class="rel wrap">
   <nav class="crumbs" aria-label="Breadcrumb"><a href="/releases/">Release notes</a><span aria-hidden="true">/</span><span>v0.1.0-pilot.11</span></nav>
   <div class="rel-head">
-    <p class="rel-meta"><span class="ver">v0.1.0-pilot.11</span><time datetime="{{DATE_ISO}}">{{DATE_LONG}}</time><span>Web, Android and backend</span></p>
+    <p class="rel-meta"><span class="ver">v0.1.0-pilot.11</span><span>Publication date pending</span><span>Web, Android and backend</span></p>
     <h1>Safer updates, web search and more control from your phone</h1>
     <p class="lead">Later updates are tested first and undone if they fail. Agents can now search the web and ask to run administrator commands. You can delete a coordinator, and use the shared browser yourself. Read <a href="#prepare">before updating</a>.</p>
     <div class="actions"><a class="btn" href="#update">How to update</a><a class="btn ghost" href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.11">Downloads on GitHub <span aria-hidden="true">↗</span></a></div>
@@ -79,10 +78,10 @@
         <ul class="changes">
           <li><h3>Back up and check disk space</h3><p>Let work finish, stop Kemiri and <a href="https://github.com/MitzaCoder/kemiri/blob/v0.1.0-pilot.11/docs/INSTALL.md#back-up-and-restore">back up</a> its data and config folders. Upgrading a project database needs twice its size plus 128 MB free. A copy of each database is kept, so leave room for all of them. You can remove the copies after 14 healthy days.</p></li>
           <li><h3>Computer first, then phone</h3><p>With a pilot.10 computer, Delete explains that the computer needs a newer Kemiri. On Android, Take over is unavailable and says why. A newer web page can still offer Take over, but the request fails. Update the phone too: an older app cannot approve administrator commands.</p></li>
-          <li><h3>The first start may be slow</h3><p>Kemiri copies your project databases first. The web app may say “Kemiri is starting”. Then open each project once. If one says there is not enough space, nothing was changed: free some and open it again.</p></li>
+          <li><h3>The first start may be slow</h3><p>Kemiri copies your project databases first. The web app may say “Kemiri is starting”. From pilot.10, you may see “Updated” within seconds while Kemiri is still copying a large project. Give it time to open. Then open each project once. If one says there is not enough space, nothing was changed: free some and open it again.</p></li>
           <li><h3>The shared browser on Linux needs Xvfb <span class="where">Linux</span></h3><p>Pilot.10 could run without this hidden screen. If you use the shared browser, install it (<code>sudo apt install xvfb</code> on Debian or Ubuntu, <a href="https://github.com/MitzaCoder/kemiri/blob/v0.1.0-pilot.11/docs/OPERATIONS.md#shared-browser">other systems</a>). Then turn the browser off and on.</p></li>
           <li><h3>Administrator commands are on by default <span class="where">Linux</span></h3><p>This applies where device sign-in is required. Nothing runs without your password. Turn it off in <b>Settings → This computer → Advanced → Administrator commands</b>.</p></li>
-          <li><h3>From pilot.8 or older the database change is one-way</h3><p>Pilot.8 cannot read an upgraded project. Keep the upgrade backups and do not delete a coordinator while you might go back. Antigravity workers also have wider access than in pilot.8, with automatic permission approval.</p></li>
+          <li><h3>From pilot.8 or older the database change is one-way</h3><p>Pilot.8 cannot read an upgraded project. Keep the upgrade backups and do not delete a coordinator while you might go back. If a chat from pilot.8 used Claude Sonnet 4.5 and says “Model no longer available”, choose another model in that chat. Antigravity workers also have wider access than in pilot.8, with automatic permission approval.</p></li>
         </ul>
       </section>
 
@@ -146,7 +145,7 @@
         <ol class="how">
           <li>
             <h3>Update the computer</h3>
-            <p>In <b>Settings → About</b>, choose <b>Update now</b>, check the versions and confirm. Or stop Kemiri and use a terminal. With a background service, <a href="https://github.com/MitzaCoder/kemiri/blob/v0.1.0-pilot.11/docs/INSTALL.md#update">stop and start the service</a> around the update instead.</p>
+            <p>On web or Android, open <b>Settings → This computer → Overview</b> and choose <b>Update now</b>. In <b>About</b>, <b>Update available</b> takes you to Overview. On the web, you can also choose <b>Update now</b> in the sidebar notice. Check the versions and confirm. Or stop Kemiri and use a terminal. With a background service, <a href="https://github.com/MitzaCoder/kemiri/blob/v0.1.0-pilot.11/docs/INSTALL.md#update">stop and start the service</a> around the update instead.</p>
             <div class="code"><div class="code-bar">Terminal<button class="copy" type="button" data-copy="kemiri update --version v0.1.0-pilot.11&#10;kemiri start">Copy</button></div><pre><code>kemiri update --version v0.1.0-pilot.11
 kemiri start</code></pre></div>
           </li>
@@ -167,7 +166,9 @@ kemiri start</code></pre></div>
       <section id="limits" aria-labelledby="limits-title">
         <p class="kicker">Good to know</p>
         <h2 id="limits-title">Limits and help</h2>
-        <aside class="bounds"><strong>Still an early pilot.</strong> Linux is the tested host; macOS and Windows through WSL are experimental. Nobody has run this release on a real Mac yet. macOS has no administrator commands, and page reading there does not find the normal Chrome app. Web search needs your own Brave key. The Inspector cannot find every secret: cookies passed as command options are not hidden. The Android app needs Android 12 or newer and your backend reachable over HTTPS. There are no phone push notifications yet. Every paired device has full owner access, so keep the backend private.</aside>
+        <aside class="bounds"><strong>Still an early pilot.</strong> We tried pilot.11 on Linux x64, one Apple silicon Mac running macOS 27 and an Android 17 emulator.
+        <!-- Before tagging: update the next line if the Mac service or a phone was tested. -->
+        We didn’t try Intel Macs, Linux ARM, the login service on Linux or macOS, or pairing a real phone. macOS and Windows through WSL are experimental. macOS has no administrator commands, and page reading there does not find the normal Chrome app. Web search needs your own Brave key. The Inspector cannot find every secret: cookies passed as command options are not hidden. The Android app needs Android 12 or newer and your backend reachable over HTTPS. There are no phone push notifications yet. Every paired device has full owner access, so keep the backend private.</aside>
         <p style="margin-top:1.2rem">Something off? Write to <a href="mailto:support@kemiri.dev">support@kemiri.dev</a> with your version and what you saw. Never send credentials, pairing links or private conversations.</p>
       </section>
       <div class="rel-end"><a href="/releases/">←&nbsp;All releases</a><a href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.10">Previous: v0.1.0-pilot.10&nbsp;↗</a></div>

@@ -3,8 +3,9 @@
 The fresh-install commands below follow the verified public pilot.10 release.
 **Updating?** Read the [pilot.11 release notes](releases/v0.1.0-pilot.11.md) first, then
 follow [Update](#update). Parts of this guide marked pilot.11 apply once you run pilot.11.
-Linux is the tested host; the macOS background service and Android real-network pairing
-have automated coverage only, not hands-on acceptance.
+We tried pilot.11 on Linux x64, one Apple silicon Mac running macOS 27 and an Android 17 emulator.
+<!-- Before tagging: update the next line if the Mac service or a phone was tested. -->
+We didn’t try Intel Macs, Linux ARM, the login service on Linux or macOS, or pairing a real phone.
 Pilot.4 remains the upgrade bridge. Pilot.3 itself uses `aiki`;
 stop it and run `aiki update --version v0.1.0-pilot.4`, then use
 `kemiri`. Existing config/data and service names are retained, with no re-pairing.
@@ -253,8 +254,10 @@ df -h ~/.local/share/kemiri                                  # free space
 
 `kemiri doctor` prints your **Data** path if it is different.
 
-**From the app:** open **Settings → About** (or use **Update now** beside the version in the
-navigation), check the from → to versions and confirm. Kemiri downloads and checks the new
+**From the app:** On web or Android, open **Settings → This computer → Overview** and choose
+**Update now**. In **About**, **Update available** takes you to Overview.
+On the web, you can also choose **Update now** in the sidebar notice.
+Check the from → to versions and confirm. Kemiri downloads and checks the new
 version, waits only for commands already running, then restarts. After five minutes of waiting
 you may choose **Restart anyway**, which can stop those commands part-way.
 
@@ -291,6 +294,9 @@ systemctl --user restart aiki-local.service    # Linux background service
 
 On macOS run the two `launchctl` commands above. In a terminal, press Ctrl-C and run
 `kemiri start`. An update from a terminal needs no extra restart.
+
+From pilot.10, you may see “Updated” within seconds while Kemiri is still copying
+a large project. Give it time to open.
 
 Open each project once. If one says there is not enough free disk space, nothing was changed:
 free some space and open it again.
@@ -416,6 +422,8 @@ Source/deploy checkouts do not check unless explicitly enabled in About.
 ### Older releases
 
 **From pilot.8 or older:** the database upgrade is one-way; [keep the upgrade backups](#go-back-to-the-previous-version).
+If a chat from pilot.8 used Claude Sonnet 4.5 and says “Model no longer available”,
+choose another model in that chat.
 If the pilot.8 supervisor goes back by itself, check `kemiri version`. When pilot.8 is already selected,
 **do not roll back again**: that would select the failed release.
 

@@ -2123,10 +2123,10 @@ Only the regular Send action submits text.
 
 ## Pilot release identity and notices
 
-Pilot.10 uses `0.1.0-pilot.10` for the four workspace packages, protocol greeting
-and default Android version name (code 1000010). The installed CLI reads the
+Pilot.11 uses `0.1.0-pilot.11` for the four workspace packages, protocol greeting
+and default Android version name (code 1000011). The installed CLI reads the
 selected installation version. The standalone probe reads the release tag
-embedded by the builder. Both report `Kemiri v0.1.0-pilot.10` for this release.
+embedded by the builder. Both report `Kemiri v0.1.0-pilot.11` for this release.
 The website bootstrap, download links and installation guides pin the verified
 public pilot.10 release separately from the tagged source tree.
 
