@@ -1757,8 +1757,15 @@ failed candidate (`available` is null) and exposes `failedVersions` when non-emp
 damaged entry is dropped without disabling notices. `kemiri update` refuses a failed tag unless `--version <tag> --force`.
 The first record for a tag is kept. Interrupted switches are not quarantined: the cause is unknown.
 
-**Messages and local rescue (T726).** The web projects sidebar and Android drawer use the saved `rolled_back`
-state to name both versions and offer a report. Settings → About lists failed versions per computer. The existing
+**Messages and local rescue (T726).** The web projects sidebar and Android drawer show a card for the saved `rolled_back`
+state and offer a report. The card shows the supervisor's saved message, because only the supervisor knows what happened
+to the data (`returnedMessage`): after an automatic return that the data is safe; after `--restore-backups` that work done
+in upgraded projects no longer shows, and the quarantine folder that holds it; after `--keep-data` that the data was left
+as it was and the old version might not open upgraded projects; for low disk space what to free. Supervisors of pilot.10
+and older wrote "Update failed, rolled back: …" and never put data back, so for that message the card names the two
+versions and says nothing about the data. An old release that is unhealthy too ends as `failed`, not on this card.
+`kemiri status` during a pause prints the recovery page and only the offered `kemiri rollback` choices, never
+`kemiri start` as a remedy. Settings → About lists failed versions per computer. The existing
 `server.updates.set` accepts an exact `allowVersion` (remove that quarantine and matching dismissal, no install)
 or `previewReport` (read-only, no settings write). The server and `kemiri bug-report` build the same Markdown from
 an allow-list: release numbers, platform and numeric OS version, Bun and SQLite, journal phase and versions, and

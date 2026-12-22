@@ -20,6 +20,15 @@ import io.github.mitzacoder.kemiri.data.request
 import io.github.mitzacoder.kemiri.protocol.ReleaseUpdatesSetRequest
 import kotlinx.coroutines.*
 
+/**
+ * The text of the card after a release was undone. The supervisor says what happened to the data, so its message is
+ * shown as it is. Supervisors of pilot.10 and older wrote only the technical failure and never put data back, so their
+ * card makes no claim about it.
+ */
+internal fun rolledBackCardText(message: String, fromVersion: String, toVersion: String): String =
+    if (message.isNotEmpty() && !message.startsWith("Update failed, rolled back")) message
+    else "$toVersion didn’t work. Kemiri returned to $fromVersion, the last working version."
+
 @Composable
 internal fun UpdateSafety(backend: BackendSession, about: Boolean = false) {
     val status by backend.serverStatus.status.collectAsStateWithLifecycle()
@@ -44,10 +53,7 @@ internal fun UpdateSafety(backend: BackendSession, about: Boolean = false) {
             Text("Skipped $tag · ${failure.code}", style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { request(tag) }) { Text("Allow $tag again") }
         } else if (update != null) {
-            // Too little disk space is no fault of the new version; the supervisor's message says what to do.
-            val message = update.message.takeIf { it.startsWith("Not enough free disk space") }
-                ?: "${update.toVersion} didn’t work. Kemiri returned to ${update.fromVersion}, the last working version. Your data is safe."
-            Text(message, style = MaterialTheme.typography.bodySmall)
+            Text(rolledBackCardText(update.message, update.fromVersion, update.toVersion), style = MaterialTheme.typography.bodySmall)
         }
         TextButton(onClick = { request() }) { Text("Create bug report") }
         error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

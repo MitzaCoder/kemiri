@@ -123,7 +123,7 @@ test("a paired owner receives the explicit checkout restriction, not an install 
 test("rollback health failure is not reported as success", async () => {
 	const { service } = fixture(); let last: SelfUpdateState | undefined;
 	await applySelfUpdate({ state: service.state, publish: state => { last = state; }, stop: async () => {}, activate: async () => {}, start: () => {}, health: async () => false, rollback: async () => {} });
-	expect(last?.phase).toBe("failed"); expect(last?.message).toContain("not healthy");
+	expect(last?.phase).toBe("failed"); expect(last?.message).toContain("not healthy"); expect(last?.message).not.toContain("data is safe");
 });
 
 test("shutdown during update stops cleanly without rollback or false failure", async () => {

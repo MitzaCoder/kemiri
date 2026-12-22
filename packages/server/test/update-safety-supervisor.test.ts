@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { applySqliteMigrations, SQLITE_MIGRATIONS } from "@earendil-works/pi-durable/storage/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import type { SelfUpdateState } from "../../protocol/src/server-status.ts";
+import { returnedMessage } from "../../../scripts/installed-supervisor.ts";
 import { readSelfUpdate, writeSelfUpdate } from "../src/self-update.ts";
 import { readFailedVersions } from "../src/update-failures.ts";
 
@@ -160,7 +161,8 @@ test("pilot.9 failure after the switch: a store the new release cannot open retu
 	expect(await setup.link("current")).toBe(setup.baseline);
 	expect(await setup.link("previous")).toBe(setup.older);
 	expect(existsSync(join(setup.root, "self-update-recovery.json"))).toBe(false);
-	expect(readSelfUpdate(setup.root)!.message).toContain("SQLITE_CANTOPEN");
+	// The card reads plainly; the failure code stays in the set-aside record checked below.
+	expect(readSelfUpdate(setup.root)!.message).toBe(returnedMessage.nothingLost({ fromVersion: setup.baseline, toVersion: setup.target }));
 	expect(setup.failures()[setup.target]).toMatchObject({ phase: "checking", code: "SQLITE_CANTOPEN" });
 	const started = await setup.starts();
 	expect(started.at(-1)).toContain(setup.baseline);
@@ -284,6 +286,7 @@ test("zero writes since the upgrade: the converted store is moved aside, the pre
 	await setup.settings("health-v0.1.0-pilot.10.json", { storeOpenFailures: [{ path: second, code: "SQLITE_CANTOPEN", defect: true }] });
 	setup.requestUpdate();
 	await until(() => setup.phase() === "rolled_back");
+	expect(readSelfUpdate(setup.root)!.message).toBe(returnedMessage.nothingLost({ fromVersion: setup.baseline, toVersion: setup.target }));
 	// The store the candidate upgraded is schema 2 again, with its data, and the old release is running on it.
 	expect(schema(store)).toBe(2);
 	expect(taskCount(store)).toBe(1);
@@ -338,6 +341,11 @@ for (const probation of [false, true]) test(`work written since the upgrade ${pr
 	// The owner chooses to restore: the pre-upgrade copy returns and the later work is kept aside.
 	await writeFile(join(setup.root, "self-update-decision.json"), JSON.stringify({ attempt: "attempt-1", choice: "restore_backups" }));
 	await until(() => setup.phase() === "rolled_back");
+	// The card says where the later work went, and does not call the data safe.
+	const card = readSelfUpdate(setup.root)!.message;
+	expect(card).toContain("no longer shows in Kemiri");
+	expect(card.endsWith(`set aside in this folder: ${join(setup.data, "update-quarantine", "attempt-1")}`)).toBe(true);
+	expect(card).not.toContain("data is safe");
 	expect(schema(store)).toBe(2);
 	expect(taskCount(store)).toBe(1);
 	expect(existsSync(join(setup.root, "self-update-recovery-mode.json"))).toBe(false);
@@ -398,6 +406,7 @@ test("keep-data returns to the old release without replacing a store that has ne
 	expect((await fetch(url, { method: "POST" })).status).toBe(404);
 	await setup.settings("self-update-decision.json", { attempt: "attempt-1", choice: "keep_data" });
 	await until(() => setup.phase() === "rolled_back");
+	expect(readSelfUpdate(setup.root)!.message).toBe(returnedMessage.keptData({ fromVersion: setup.baseline, toVersion: setup.target }));
 	expect(await setup.link("current")).toBe(setup.baseline);
 	expect(schema(store)).toBe(3);
 	expect(taskCount(store)).toBe(2);

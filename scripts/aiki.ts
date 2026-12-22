@@ -357,6 +357,24 @@ export function serviceSteps(root: string, platform: string = process.platform):
 	};
 }
 
+/** `kemiri status` while an update is paused: no server runs, and `kemiri start` would not change that. */
+function pausedUpdateStatus(root: string, url: string, supervised: boolean): string[] {
+	let mode: RecoveryModeState | undefined;
+	try { mode = JSON.parse(readFileSync(join(root, RECOVERY_MODE_FILE), "utf8")) as RecoveryModeState; }
+	catch { /* Unreadable: offer no choice. */ }
+	const choices = [
+		...(mode?.options.includes("keep_data") ? ["  kemiri rollback --keep-data        keeps recent work; the older version might not open upgraded projects"] : []),
+		...(mode?.options.includes("restore_backups") ? ["  kemiri rollback --restore-backups  restores the backups; later work is set aside"] : []),
+	];
+	const lines = [mode ? `The update to ${mode.toVersion} failed and is paused. Kemiri could not go back to ${mode.fromVersion} by itself.` : "An update is paused."];
+	// The supervisor serves the recovery page, so there is none to read while it is stopped.
+	if (supervised) lines.push(`Read the recovery page on this computer: ${url}`);
+	if (choices.length === 0) return [...lines, "It needs inspection. Leave Kemiri paused and ask for help; kemiri bug-report previews a report."];
+	lines.push("Then run one of:", ...choices);
+	if (!supervised) lines.push("Kemiri is stopped. After choosing, start it:", ...serviceSteps(root).start);
+	return lines;
+}
+
 /** For a running Kemiri which cannot go back by itself. */
 function stopThenRollback(root: string, reason: string): string {
 	const { stop, start } = serviceSteps(root);
@@ -489,6 +507,11 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 		case "status": {
 			const server = inspectPidFile(join(root, "server.pid"));
 			const supervisor = inspectPidFile(join(root, "supervisor.pid"));
+			if (existsSync(join(root, RECOVERY_MODE_FILE))) {
+				console.log(pausedUpdateStatus(root, url, supervisor.state === "alive").join("\n"));
+				process.exitCode = 1;
+				break;
+			}
 			if (server.state === "alive" && (supervisor.state === "dead" || supervisor.state === "missing")) {
 				console.log(`Server PID ${server.pid} is alive, but the supervisor is not running. Run kemiri start to recover.`);
 				process.exitCode = 1;

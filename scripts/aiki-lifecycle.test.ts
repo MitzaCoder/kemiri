@@ -191,6 +191,34 @@ test("start steps name the user service only while it is installed", async () =>
 	expect(out).not.toMatch(/systemctl|launchctl/);
 });
 
+test("status during a paused update names the recovery page and only the choices offered", async () => {
+	const fixture = await setup();
+	await fixture.release("v0.1.0");
+	const paused = (options: string[]) => writeFile(join(fixture.root, "self-update-recovery-mode.json"),
+		JSON.stringify({ fromVersion: "v0.1.0", toVersion: "v0.2.0", options }));
+	await writeFile(join(fixture.root, "supervisor.pid"), String(process.pid));
+	await paused(["restore_backups", "continue_with_new", "keep_data"]);
+	const waiting = await fixture.run("status");
+	expect(waiting.code).toBe(1);
+	expect(waiting.out).toContain("The update to v0.2.0 failed and is paused.");
+	expect(waiting.out).toContain("recovery page on this computer: http://127.0.0.1:7317");
+	expect(waiting.out).toContain("kemiri rollback --keep-data");
+	expect(waiting.out).toContain("kemiri rollback --restore-backups");
+	expect(waiting.out).not.toMatch(/kemiri start|continue/);
+
+	await paused([]);
+	const inspection = await fixture.run("status");
+	expect(inspection.out).toContain("ask for help");
+	expect(inspection.out).not.toMatch(/kemiri rollback|kemiri start/);
+
+	// Stopped during the pause: no page is served, and the choice only takes effect once Kemiri starts.
+	await rm(join(fixture.root, "supervisor.pid"));
+	await paused(["restore_backups", "keep_data"]);
+	const stopped = await fixture.run("status");
+	expect(stopped.out).not.toContain("recovery page");
+	expect(stopped.out.indexOf("kemiri rollback")).toBeLessThan(stopped.out.indexOf("kemiri start"));
+});
+
 test("installed start ignores inherited backend data/config/env-file paths", async () => {
 	const fixture = await setup(); await fixture.release("v0.1.0");
 	await writeFile(join(fixture.config, "server.env"), "KEMIRI_FUTURE_SETTING=synthetic-private\nKEMIRI_PORT=18475\n");

@@ -48,6 +48,20 @@ export function collectUnusedReleases(root: string): void {
 	}
 }
 
+type ReturnedVersions = Pick<SelfUpdateState, "fromVersion" | "toVersion">;
+/**
+ * What the card on web and Android shows after a return. Only the supervisor knows what happened to the data, so clients
+ * show these as they are. They replace the technical "Update failed, rolled back: …" of older supervisors.
+ */
+export const returnedMessage = {
+	nothingLost: ({ fromVersion, toVersion }: ReturnedVersions) =>
+		`${toVersion} didn’t work. Kemiri returned to ${fromVersion}, the last working version. Your data is safe.`,
+	restoredBackups: ({ fromVersion, toVersion }: ReturnedVersions, quarantine: string) =>
+		`${toVersion} didn’t work. Kemiri returned to ${fromVersion} and restored the backups. Work done in upgraded projects after the update no longer shows in Kemiri. It was set aside in this folder: ${quarantine}`,
+	keptData: ({ fromVersion, toVersion }: ReturnedVersions) =>
+		`${toVersion} didn’t work. Kemiri returned to ${fromVersion} and left your data as it was. ${fromVersion} might not open projects that ${toVersion} upgraded.`,
+};
+
 /** `probation`: the release started and passed its deep checks, and is now being watched. `paused`: waiting for the owner. */
 export type SelfUpdateOutcome = "completed" | "interrupted" | "probation" | "paused";
 /** The supervisor could not put the stores back without losing work, so it started no server and waits for the owner. */
@@ -66,7 +80,7 @@ type Transaction = {
 	probation?: () => string | undefined;
 	/** Why the last health check failed, when it knows more than "it did not answer". */
 	failureReason?: () => string | undefined;
-	/** Replaces "Update failed, rolled back: …" when the release was not at fault. */
+	/** Replaces "Update failed, rolled back: …" with what a person should read. */
 	rolledBackMessage?: () => string | undefined;
 };
 /** Restart boundary is injected so health/activation failures can be tested without touching a service. */
@@ -838,7 +852,7 @@ export async function superviseInstallation(
 		failureReason: () => lastFailure?.summary,
 		rolledBackMessage: () => lastFailure?.code === LOW_DISK_SPACE
 			? `${lastFailure.summary} Kemiri stayed on ${recovery.state.fromVersion} and nothing was changed. Free some space, then update again.`
-			: undefined,
+			: returnedMessage.nothingLost(recovery.state),
 	});
 	const beginProbation = (recovery: RecoveryJournal, transaction: Transaction, endsAt: number): void => {
 		probation = { recovery, transaction, endsAt, startedAt: Date.now(), missed: 0, crashes: 0, httpSeen: false, lastTickAt: 0, countedDeath: undefined };
@@ -939,7 +953,7 @@ export async function superviseInstallation(
 		const { recovery } = mode;
 		if (decision.choice === "keep_data") {
 			selectRetainedRelease({ ...recovery.installation }, recovery.selected, recovery.previous);
-			writeSelfUpdate(root, { ...recovery.state, phase: "rolled_back", message: "Kept current data. Upgraded stores may require a newer release." });
+			writeSelfUpdate(root, { ...recovery.state, phase: "rolled_back", message: returnedMessage.keptData(recovery.state) });
 		} else if (decision.choice === "restore_backups") {
 			const ledger = readLedger(root);
 			try {
@@ -951,7 +965,7 @@ export async function superviseInstallation(
 				log(`Kemiri supervisor: restoring the copies failed; still waiting: ${error instanceof Error ? error.message : String(error)}`);
 				return;
 			}
-			writeSelfUpdate(root, { ...recovery.state, phase: "rolled_back", message: `Returned to ${mode.fromVersion}. The work written after the update is kept in ${mode.quarantine}.` });
+			writeSelfUpdate(root, { ...recovery.state, phase: "rolled_back", message: returnedMessage.restoredBackups(recovery.state, mode.quarantine) });
 		} else {
 			atomicLink(root, "previous", recovery.selected);
 			writeSelfUpdate(root, { ...recovery.state, phase: "succeeded", agents: 0, message: `Staying on ${mode.toVersion}.` });
@@ -1039,7 +1053,7 @@ export async function superviseInstallation(
 					childStarted = true;
 					writeSelfUpdate(root, { ...recovery.state, phase: "failed", message: paused.paused });
 				} else {
-					writeSelfUpdate(root, { ...recovery.state, phase: "rolled_back", message: "Update failed, rolled back: supervisor interrupted during restart" });
+					writeSelfUpdate(root, { ...recovery.state, phase: "rolled_back", message: returnedMessage.nothingLost(recovery.state) });
 					rmSync(recoveryPath, { force: true });
 				}
 				returning = false;
