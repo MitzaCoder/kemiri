@@ -103,7 +103,7 @@ async function sessionInventory(tx: SqliteExecutor, threadId: string) {
 	const jobs = Object.values(roster).filter(t => t.kind !== "coordinator" && t.parentThreadId === threadId);
 	const threads = new Set([threadId, ...jobs.map(job => job.id)]);
 	const chats: Preview["erased"]["chats"]["items"] = [];
-	const directories: { path: string; id: string; checkout: boolean }[] = [];
+	const directories: { path: string; id: string; checkout: boolean; jj: boolean }[] = [];
 	async function addChat(kind: "coordinator" | "job" | "worker", threadId: string, conversationId: number, running: boolean, held: number, workerId?: string) {
 		const counts = await tx.get<{ messageCount: number; queuedCount: number }>(`SELECT
 			(SELECT count(*) FROM entries WHERE conversation_id = ? AND json_array_length(record, '$.model') > 0) AS messageCount,
@@ -114,11 +114,11 @@ async function sessionInventory(tx: SqliteExecutor, threadId: string) {
 	for (const thread of [target, ...jobs]) {
 		const live = await snapshot<{ run?: unknown }>(tx, "pi.live", thread.conversationId);
 		await addChat(thread === target ? "coordinator" : "job", thread.id, thread.conversationId, !!live?.run || (thread !== target && thread.status === "running"), thread.heldInputs?.length ?? 0);
-		directories.push({ path: thread.checkout, id: thread.id, checkout: true });
+		directories.push({ path: thread.checkout, id: thread.id, checkout: true, jj: thread.checkoutKind === "jj" });
 		const workers = await snapshot<WorkersState>(tx, stateKind("workers"), thread.conversationId);
 		for (const worker of Object.values(workers?.workers ?? {})) {
 			await addChat("worker", thread.id, worker.conversationId, worker.status === "running", 0, worker.id);
-			if (worker.isolation === "workspace" && worker.workspacePath) directories.push({ path: worker.workspacePath, id: String(worker.conversationId), checkout: false });
+			if (worker.isolation === "workspace" && worker.workspacePath) directories.push({ path: worker.workspacePath, id: String(worker.conversationId), checkout: false, jj: true });
 		}
 		// Finished workers can fall off the roster. Their durable anchor still identifies the parent,
 		// even after a later worker reuses the name. Never infer ownership from a name alone.
@@ -225,8 +225,12 @@ export async function previewCoordinatorDeletion(projectId: string, threadId: st
 		if (await stores.browsers.proofDirectory(projectId, conversationId)) profiles.push(String(conversationId));
 	}
 	const checkouts: string[] = [], workspaces: string[] = [];
+	// A plain folder moves to `saved-changes` whole. A jj workspace is removed, and jj never holds what git ignores.
+	let ignoredFiles = false;
 	for (const dir of session.directories) {
-		if ((await lstat(dir.path).catch(missing))?.isDirectory()) (dir.checkout ? checkouts : workspaces).push(dir.id);
+		if (!(await lstat(dir.path).catch(missing))?.isDirectory()) continue;
+		(dir.checkout ? checkouts : workspaces).push(dir.id);
+		ignoredFiles ||= dir.jj;
 	}
 	const drafts = await stores.drafts?.storedDrafts(projectId) ?? [];
 	const retained = new Set(drafts.filter(d => !threads.has(d.threadId)).flatMap(d => d.content?.attachments?.map(a => a.id) ?? []));
@@ -250,7 +254,8 @@ export async function previewCoordinatorDeletion(projectId: string, threadId: st
 	return { projectId, threadId,
 		erased: { ...erased, schedules: ids(schedules), attachments: counted(attachments), drafts: ids(ownDrafts.map(d => d.threadId)), draftAttachments,
 			artifacts: ids(artifacts), artifactVersions: ids(versions), checkouts: ids(checkouts), workspaces: ids(workspaces),
-			browserProfiles: ids(profiles), alerts: ids(alerts.map(a => String(a.seq))), adminRequests: ids(stores.admin?.requestIdsFor(projectId, conversations) ?? []) },
+			browserProfiles: ids(profiles), alerts: ids(alerts.map(a => String(a.seq))), adminRequests: ids(stores.admin?.requestIdsFor(projectId, conversations) ?? []),
+			ignoredFiles },
 		changed: { ...changed, artifacts: ids(edited), memoryCommits, requestLogRows: { ids: requestLogRows, count: requestLogRows.length } },
 		kept: { handedAway: session.handedAway, memoryNotes, soleWriterNotes } };
 }

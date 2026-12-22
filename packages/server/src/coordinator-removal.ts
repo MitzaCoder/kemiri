@@ -1,5 +1,6 @@
-import { mkdir, readdir, realpath, rename, rmdir } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rename, rm, rmdir } from "node:fs/promises";
 import { join } from "node:path";
+import { childEnvironment } from "./child-environment.ts";
 import { saveAndRemoveWorkspace } from "./jj.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineDoc, InboxDoc, LiveDoc, type ConversationId, type Cursor, type SubmissionId, type EntryRecord, type Tx } from "@earendil-works/pi-durable";
@@ -253,6 +254,35 @@ export async function commitDeletion(runtime: ProjectRuntime, event: ThreadsDele
 	return result.cleanup;
 }
 
+/** The folder at `parts` below `root`, or the first link or file found where one of its folders belongs. */
+async function findThreadFolder(root: string, parts: readonly string[]) {
+	let path = root;
+	for (const part of parts) {
+		path = join(path, part);
+		const info = await lstat(path).catch(error => { if (error.code !== "ENOENT") throw error; });
+		if (!info) return undefined;
+		if (!info.isDirectory()) return { path, directory: false };
+	}
+	return { path, directory: true };
+}
+
+/** Move a folder, or a link without following it, into the project's private `saved-changes`. */
+async function moveToSavedChanges(projectData: string, path: string) {
+	const saved = join(projectData, "saved-changes");
+	await mkdir(saved, { recursive: true, mode: 0o700 });
+	const target = join(saved, crypto.randomUUID());
+	await rename(path, target).catch(async error => {
+		if (error.code !== "EXDEV") throw error;
+		// The folder is on another disk than the private area: copy it there, then drop what can be dropped.
+		const copy = Bun.spawn(["cp", "-a", "--", path, target], { env: childEnvironment(), stdout: "ignore", stderr: "ignore" });
+		if (await copy.exited !== 0) {
+			await rm(target, { recursive: true, force: true });
+			throw error;
+		}
+		await rm(path, { recursive: true, force: true }).catch(() => undefined);
+	});
+}
+
 /** Derive every removal path from trusted project storage, never from a saved arbitrary path. */
 export async function finishDeletion(manager: ProjectManager, runtime: ProjectRuntime, cleanup: DeletionCleanup) {
 	const projectId = runtime.project.id;
@@ -263,21 +293,24 @@ export async function finishDeletion(manager: ProjectManager, runtime: ProjectRu
 		await manager.files.removeConversation(projectId, cid);
 		await manager.browsers.cleanup(projectId, cid, true);
 	}
-	const root = join(manager.store.projectDir(projectId), "threads");
+	const projectData = manager.store.projectDir(projectId);
+	const root = join(projectData, "threads");
 	for (const { threadId, workerId, jj } of cleanup.workspaces) {
 		if (![threadId, workerId ?? "checkout"].every(part => /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(part))) throw new Error("Invalid workspace identity");
-		const path = workerId ? join(root, threadId, "workers", workerId) : join(root, threadId, "checkout");
-		await runtime.workers.withWorkspaceOperation(path, async () => {
-			const resolved = await realpath(path).catch(error => { if (error.code !== "ENOENT") throw error; });
-			if (!resolved) return;
-			if (resolved !== path) throw new Error("Workspace resolves outside its expected location");
-			if (jj) {
-				await saveAndRemoveWorkspace(runtime.project.path, workerId ? `harness-${threadId}-${workerId}` : `harness-thread-${threadId}`, path);
+		const parts = workerId ? [threadId, "workers", workerId] : [threadId, "checkout"];
+		await runtime.workers.withWorkspaceOperation(join(root, ...parts), async () => {
+			const found = await findThreadFolder(root, parts);
+			if (!found) return;
+			const { path, directory } = found;
+			// Never follow a link: it may lead to the project or to any other folder of the owner.
+			if (!directory) await moveToSavedChanges(projectData, path);
+			else if (jj) {
+				// The data folder itself may be reached through a link.
+				const name = workerId ? `harness-${threadId}-${workerId}` : `harness-thread-${threadId}`;
+				if (!await saveAndRemoveWorkspace(runtime.project.path, name, await realpath(path))) await moveToSavedChanges(projectData, path);
 			} else if ((await readdir(path)).length) {
 				// A plain directory has no revision store. Preserve edits instead of silently deleting them.
-				const saved = join(manager.store.projectDir(projectId), "saved-changes");
-				await mkdir(saved, { recursive: true, mode: 0o700 });
-				await rename(path, join(saved, crypto.randomUUID()));
+				await moveToSavedChanges(projectData, path);
 			} else await rmdir(path);
 		});
 	}

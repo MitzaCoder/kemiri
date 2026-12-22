@@ -344,6 +344,7 @@ export const ThreadsDeletePreviewResponseSchema = Type.Object({
 		artifacts: ids, artifactVersions: ids, schedules: ids, drafts: ids, draftAttachments: ids,
 		attachments: Type.Object({ count: Type.Integer(), items: Type.Array(Type.Object({ conversationId: Type.Integer(), id: Type.String() })) }),
 		workspaces: ids, checkouts: ids, browserProfiles: ids, alerts: ids, adminRequests: ids,
+		ignoredFiles: Type.Optional(Type.Boolean({ description: "Some folders being erased are jj workspaces, so files git ignores in them go too." })),
 	}),
 	changed: Type.Object({
 		handBack: Type.Object({ count: Type.Integer(), items: Type.Array(Type.Object({ taskId: Type.String(), requestId: Type.String(), to: Type.String() })) }),

@@ -29,6 +29,7 @@
 			<dt>Artifacts</dt><dd>{count(erased.artifacts.count, 'file')} in {count(erased.artifactVersions.count, 'version')}</dd>
 			<dt>Schedules</dt><dd>{erased.schedules.count}</dd>
 			<dt>Workspaces</dt><dd>{erased.workspaces.count}</dd>
+			{#if erased.ignoredFiles}<dt>Files</dt><dd class="text-amber-700 dark:text-amber-400">Ignored files in its folders, such as .env, are erased too.</dd>{/if}
 		</dl>
 	</section>
 	<section>

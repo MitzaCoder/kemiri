@@ -4,7 +4,7 @@
  */
 import { childEnvironment } from "./child-environment.ts";
 import { execFile } from "node:child_process";
-import { rm, stat } from "node:fs/promises";
+import { realpath, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { afterQueuedOperation } from "./queued-operation.ts";
 
@@ -195,19 +195,37 @@ export function workspacePath(workspacesDir: string, workerId: string): string {
 	return join(workspacesDir, workerId);
 }
 
-/** Snapshot the registered checkout before forgetting it. Never abandon the saved working-copy change. */
-export async function saveAndRemoveWorkspace(project: string, name: string, path: string) {
+/** Snapshot the checkout into the repository. False when the snapshot leaves out a file that git does not ignore. */
+async function saveWorkingCopy(path: string): Promise<boolean> {
+	// A rewrite from another workspace leaves this one stale. Recovery records its edits first; otherwise it does nothing.
+	await run(["workspace", "update-stale"], path);
+	// Left out: new files over the size limit, and every new file where automatic tracking is off.
+	const status = await run(["status"], path);
+	if (/^Untracked paths:/m.test(status.stdout) || status.stderr.includes("Refused to snapshot")) return false;
+	const empty = async () => (await run(["log", "-r", "@", "--no-graph", "-T", "empty"], path)).stdout.trim() === "true";
+	if (await empty()) return true;
+	await run(["new"], path);
+	return empty();
+}
+
+/**
+ * Remove a deleted thread's checkout, at the real path `path`, once jj holds everything in it that git does not ignore.
+ * False when it cannot: the folder is still there, and the caller moves it aside whole. No failure of jj may leave a
+ * deletion unfinished, and the saved working-copy change is never abandoned.
+ */
+export async function saveAndRemoveWorkspace(project: string, name: string, path: string): Promise<boolean> {
 	const repo = await jjRoot(project);
-	if (!repo) throw new JjError("Cannot verify the workspace repository");
-	await removeJjWorkspace({ repo, name, path, beforeRemove: async () => {
-		const registered = await run(["workspace", "root", "--name", name, "--ignore-working-copy"], repo);
-		if (registered.stdout.trim() !== path) throw new JjError("Workspace registration changed");
-		const current = await run(["log", "-r", "@", "--no-graph", "-T", "empty"], path);
-		if (current.stderr.trim()) throw new JjError("Workspace could not be snapshotted without warnings");
-		if (current.stdout.trim() === "false") {
-			await run(["new"], path);
-			const verify = await run(["log", "-r", "@", "--no-graph", "-T", "empty"], path);
-			if (verify.stdout.trim() !== "true" || verify.stderr.trim()) throw new JjError("Workspace changed while saving edits");
-		} else if (current.stdout.trim() !== "true") throw new JjError("Unknown workspace state");
-	} });
+	if (!repo) return false;
+	return serializeWorkspaceMutation(repo, async () => {
+		// jj records real paths. A registration that points elsewhere, or none at all, is not this folder's to forget.
+		const ours = await run(["workspace", "root", "--name", name, "--ignore-working-copy"], repo)
+			.then(async ({ stdout }) => await realpath(stdout.trim()) === path)
+			.catch(() => false);
+		if (!ours) return false;
+		const saved = await saveWorkingCopy(path).catch(() => false);
+		// The change stays in the repository either way, and a registration left behind is harmless.
+		await run(["workspace", "forget", "--ignore-working-copy", name], repo).catch(() => undefined);
+		// Removal can fail on read-only folders or files of another user. What is left is then moved aside.
+		return saved && rm(path, { recursive: true, force: true }).then(() => true, () => false);
+	});
 }

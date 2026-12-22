@@ -8,6 +8,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.mitzacoder.kemiri.protocol.ThreadSummary
@@ -21,11 +22,11 @@ private fun count(n: Long, singular: String) = "$n $singular" + if (n == 1L) "" 
     Text(title, style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgMuted)
 }
 
-@Composable private fun InventoryRow(label: String, description: String, option: @Composable () -> Unit = {}) {
+@Composable private fun InventoryRow(label: String, description: String, color: Color = Color.Unspecified, option: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(top = 5.dp)) {
         Text(label, Modifier.width(94.dp), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
         Column(Modifier.weight(1f)) {
-            Text(description, style = MaterialTheme.typography.bodySmall)
+            Text(description, style = MaterialTheme.typography.bodySmall, color = color)
             option()
         }
     }
@@ -70,6 +71,7 @@ private fun count(n: Long, singular: String) = "$n $singular" + if (n == 1L) "" 
             InventoryRow("Artifacts", "${count(erased.artifacts.count, "file")} in ${count(erased.artifactVersions.count, "version")}")
             InventoryRow("Schedules", erased.schedules.count.toString())
             InventoryRow("Workspaces", erased.workspaces.count.toString())
+            if (erased.ignoredFiles == true) InventoryRow("Files", "Ignored files in its folders, such as .env, are erased too.", Jarvis.colors.warning)
             GroupLabel("CHANGED")
             val notes = kept.memoryNotes.count
             InventoryRow("Memory", "${count(notes, "note")} ${if (notes == 1L) "stays" else "stay"} by default. Writer details are removed.") {

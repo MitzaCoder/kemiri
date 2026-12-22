@@ -3030,7 +3030,8 @@ data class ThreadsDeletePreviewResponseErased(
     val `checkouts`: ThreadsDeletePreviewResponseErasedRequests,
     val `browserProfiles`: ThreadsDeletePreviewResponseErasedRequests,
     val `alerts`: ThreadsDeletePreviewResponseErasedRequests,
-    val `adminRequests`: ThreadsDeletePreviewResponseErasedRequests
+    val `adminRequests`: ThreadsDeletePreviewResponseErasedRequests,
+    val `ignoredFiles`: Boolean? = null
 )
 
 @Serializable

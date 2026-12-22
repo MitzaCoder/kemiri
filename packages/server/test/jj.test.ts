@@ -165,7 +165,7 @@ it("makes only one update attempt on failure and leaves edits available", async 
 	expect(await readFile(join(ws.path, "precious.txt"), "utf8")).toBe("keep this\n");
 });
 
-it("coordinator deletion saves an uncommitted edit and refuses a different workspace", async () => {
+it("coordinator deletion saves an uncommitted edit and leaves a different folder alone", async () => {
 	const root = await mkdtemp(join(tmpdir(), "kemiri-save-test-"));
 	roots.push(root);
 	const repo = join(root, "repo"), path = join(root, "checkout"), name = "sample";
@@ -173,8 +173,9 @@ it("coordinator deletion saves an uncommitted edit and refuses a different works
 	expect((await jj(repo, "git", "init")).code).toBe(0);
 	await ensureJjWorkspace({ repo, name, path });
 	await writeFile(join(path, "draft.txt"), "Recorded before deletion");
-	await expect(saveAndRemoveWorkspace(repo, name, repo)).rejects.toThrow();
-	await saveAndRemoveWorkspace(repo, name, path);
+	expect(await saveAndRemoveWorkspace(repo, name, repo)).toBe(false);
+	expect((await readdir(repo)).sort()).toEqual([".git", ".jj"]);
+	expect(await saveAndRemoveWorkspace(repo, name, path)).toBe(true);
 	expect(await readdir(root)).toEqual(["repo"]);
 	const saved = await jj(repo, "file", "show", "-r", "latest(files('draft.txt'))", "draft.txt");
 	expect(saved.stdout).toBe("Recorded before deletion");

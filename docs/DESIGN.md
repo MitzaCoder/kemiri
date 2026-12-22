@@ -4561,6 +4561,8 @@ editing existing rows. Transcripts, workspaces, board rows and memory stay in pl
     retained questions and decisions needing attribution removed, affected answers and mixed artifacts,
     peer chats and waiters, landing position (0 holder, positive queue place, -1 absent), request log row IDs
     for anonymization and memory commits. A version follows its writer or deleted task. Mixed roots survive.
+  - `erased.ignoredFiles` is true when a folder being erased is a jj workspace. jj holds nothing git ignores,
+    so those files go with the folder. Plain folders move aside whole and do not set it. Older backends omit it.
   - `kept` lists previously handed-away tasks from recorded ownership facts and current project and global
     memory topics with a matching project and writer in front matter or history. Sole-writer topics require
     positive history and no other or unknown writer. No transcript text, command output or memory text is returned.
@@ -4590,11 +4592,21 @@ editing existing rows. Transcripts, workspaces, board rows and memory stay in pl
     rebuilds the search index while keeping retrieval counts for surviving files.
   - The commit journals file cleanup for retry at project open. `cleanupPending` on the deleted event means a
     cleanup failed. The journal drops completed work. Cleanup filters shared artifact versions and draft blobs,
-    clears schedule owners and event state, lessons, attachments, worker browsers and notifications. It verifies
-    jj workspace registration and snapshots edits as a change before forgetting each checkout. The main workspace
-    is never a cleanup target. Plain nonempty checkouts without a revision store move to private `saved-changes`.
+    clears schedule owners and event state, lessons, attachments, worker browsers and notifications. The main
+    workspace is never a cleanup target.
+  - Each coordinator, job and worker folder is removed only once jj holds everything in it that is not ignored.
+    Real paths are compared, so the data folder may be reached through a link. A stale workspace is recovered
+    with `jj workspace update-stale`, edits are snapshotted as a change, and the workspace is then forgotten.
+    Ignored files are erased, not copied; the confirmation says so on web and Android.
+  - Otherwise the folder moves whole into the project's private `saved-changes`, and the deletion still finishes:
+    jj lists untracked paths (a new file over the size limit, or automatic tracking off), the registration is
+    missing or points elsewhere, any jj command fails, or removal fails (read-only folders, another user's files).
+    Plain nonempty checkouts without a revision store move there too. A link or file where a folder belongs is
+    moved without being followed. Across disks the folder is copied with `cp -a`, then removed.
+  - jj silently skips repositories nested inside a checkout, so their files are erased like ignored ones.
 - **Web deletion.** Manage coordinators offers Delete beside Archive or Restore, never for General.
-  The preview groups counts under Erased, Changed and Stays. Keeping open tasks in General and
+  The preview groups counts under Erased, Changed and Stays. With `ignoredFiles`, Erased ends with one amber
+  sentence about ignored files (the Android sheet does the same). Keeping open tasks in General and
   removing sole-writer notes both start off. The memory checkbox appears only for eligible notes.
   Running work changes the confirmation to Stop and delete. Each backend connection listens before hello,
   so the app can show a deadline-based Undo outside the originating project as well as in the roster.
