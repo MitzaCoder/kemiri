@@ -1578,7 +1578,12 @@ Only a managed release started through the installed CLI's supervisor can self-u
 Source checkouts, `--ref` installs and deploy-watcher backends report a reason instead.
 Any authenticated paired owner can start/cancel an update; the session ID and action
 are logged, never its token. Clients confirm the exact from → to version and link
-release notes. Restart anyway is offered only after the wait cap and requires a separate confirmation.
+release notes. The dialog's text is fixed, because a client is not told which supervisor is running and the server may
+be older than the client. It says that from pilot.11 the new version is tested, watched for five minutes and given up again
+if it fails, and that an older version, or a Kemiri not stopped and started since updating from one, only goes back
+when the new version does not start, so back up first. It does not mention the pause for a choice when going back would
+lose work (see [update safety net](#update-safety-net-t725)). Restart anyway is offered only after the wait cap and
+requires a separate confirmation.
 
 The existing installer gains stage-only mode: identical platform selection,
 checksum verification and private Bun fallback, but no activation, launcher rewrite
@@ -1598,7 +1603,8 @@ No URL, shell argument or service name comes from a client.
 
 `kemiri start` is a persistent supervisor, both in a terminal and as the service's
 main process. It owns its child, stops it before activation, starts the selected
-release and probes the owner-only health socket for up to 30 seconds. Failed
+release and probes the owner-only health socket for up to 30 seconds (longer, and then watched, for a release that
+answers `server.health`; see [update safety net](#update-safety-net-t725)). Failed
 activation/startup/health restores both the selected release and its original
 rollback target from the journal, then starts the selected release again. Only a
 healthy switch advances `previous` and collects older releases. A failed candidate
@@ -1731,10 +1737,14 @@ recording and commit can leave an unverified store, never a silently unrecorded 
 - Work was written, a store cannot be read, a fingerprint is missing or the ledger is unreadable: **safe recovery mode**.
   No server starts. The supervisor writes `self-update-recovery-mode.json` (`awaiting_decision`, attempt, versions,
   failure, reason, per-store verdicts, options, quarantine path and the journal), removes the journal, publishes
-  `failed` ("Nothing was deleted…") and idles. A restarted supervisor, and a second `kemiri start`, stay out. The owner's choice
-  is a file `self-update-decision.json` `{ attempt, choice }`: `restore_backups` restores the copies as above (the later work
-  is kept in quarantine) and starts the old release; `continue_with_new` stays on the new release and promotes it. A
-  decision for another attempt is ignored. An unreadable or mismatched ledger or a failed restore requires inspection instead. `keep_data` returns to the selected old release without replacing stores or deleting work.
+  `failed` ("Nothing was deleted…") and idles. A restarted supervisor, and a second `kemiri start`, stay out.
+  Both choices offered to the owner go back to the old release. `kemiri rollback --keep-data` (`keep_data`) leaves the
+  stores as they are, so no work is removed but the old release might not read an upgraded project.
+  `kemiri rollback --restore-backups` (`restore_backups`) restores the copies as above; the later work is kept in
+  quarantine. The CLI writes the choice to `self-update-decision.json` `{ attempt, choice }`, and a decision for another
+  attempt is ignored. The supervisor also accepts `continue_with_new` (stay on the new release and promote it) from
+  that file, but no command, page or app offers it. An unreadable or mismatched ledger or a failed restore requires
+  inspection instead, and offers no choice.
 
 Every return writes `data/update-reports/<attempt>.json` (failure, ledger, verdicts, action). A supervisor interrupted during
 a switch uses the same return, not a bare link swap. The return starts the old release and publishes `rolled_back`.
@@ -1758,7 +1768,8 @@ The preview allows copy, save and opening a GitHub issue draft. Only opening the
 The supervisor serves a static page at the installed loopback port during crash backoff and while waiting for
 a recovery decision. It releases the port before restarting. No script, forms, project information or HTTP mutations:
 local shell ownership authorizes `kemiri rollback --keep-data` or `--restore-backups` for the pending attempt.
-An inspection-only pause offers neither. Older code might not be able to read current stores. Ordinary live
+An inspection-only pause offers neither. The web and Android apps offer no recovery choice: no server runs during a
+pause, so they cannot connect. After a return they show the `rolled_back` card with Create bug report. Older code might not be able to read current stores. Ordinary live
 `kemiri rollback` writes an atomic request scoped to supervisor PID, current version and a 45-second expiry.
 During probation this follows the normal ledger-based return. Otherwise the supervisor stops its child, checks
 for competing updates, swaps links, quarantines the rejected version and starts the retained release. The CLI
@@ -1770,6 +1781,10 @@ after an update until Kemiri is stopped. A supervisor that reads it writes its P
 claiming `supervisor.pid` (removed on exit and before the reload `execve`). If that file does not name the live
 supervisor, `kemiri rollback` changes nothing and at once prints the steps: stop Kemiri, `kemiri rollback`, start
 it, with the `kemiri` and the systemd or launchd commands (during a running update it says to wait).
+
+The printed start and stop commands (`serviceSteps`) follow this installation's service record. With a service
+definition in place they name `systemctl --user` or `launchctl`, and the terminal. After `kemiri service remove`, or
+when none was installed, they name `kemiri start` and `kemiri service install`, since there is no unit to start.
 
 **Data advice after going back** (`rollbackAdvice` in `scripts/aiki.ts`) depends on the target release and on what each
 store really holds. A release before pilot.9 reads only schema 2: for each schema-3 project with one identifiable
@@ -1789,8 +1804,8 @@ it waits until `server.status` reports no conversations, workers or tool calls, 
 server, so one extra restart follows an update when idle. A reload error is logged and the old supervisor carries on.
 POSIX only; there is no Windows path.
 
-Not in stage 1: the asking UI and banner, a live-capable `kemiri rollback`, `kemiri doctor` and bug-report additions, the
-static rescue page, the CI upgrade fixture and `-rc` canaries.
+Not in stage 1: an asking UI and banner in the web and Android apps (still not built), the CI upgrade fixture and `-rc`
+canaries.
 
 Pilot.3 and older releases lack this supervisor/API and require one manual `kemiri update` while
 stopped before one-click updates are available. Android updates the backend, not

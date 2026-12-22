@@ -125,11 +125,17 @@ function servicePath(platform = process.platform): string {
 		? join(homedir(), "Library/LaunchAgents/io.github.mitzacoder.aiki.local.plist")
 		: join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd/user/aiki-local.service");
 }
+/** Where `kemiri service install` wrote this installation's service definition. */
+function recordedServicePath(root: string): string | undefined {
+	const record = join(root, ".service-path");
+	return existsSync(record) ? readFileSync(record, "utf8") : undefined;
+}
 async function service(installation: Installation, action: string, print: boolean): Promise<void> {
 	if (action !== "install" && action !== "remove") throw new Error("Usage: kemiri service install|remove [--print]");
 	if (print) { console.log(serviceDefinition(installation, process.platform, process.env.PATH || "/usr/bin:/bin")); return; }
-	const path = existsSync(join(installation.root, ".service-path")) ? readFileSync(join(installation.root, ".service-path"), "utf8") : servicePath();
-	const ownFile = existsSync(join(installation.root, ".service-path")) && readFileSync(join(installation.root, ".service-path"), "utf8") === path;
+	const recorded = recordedServicePath(installation.root);
+	const path = recorded ?? servicePath();
+	const ownFile = recorded !== undefined;
 	if (existsSync(path) && !ownFile) throw new Error("Another local Kemiri service exists; refusing to overwrite/remove it");
 	if (action === "remove" && !ownFile) { console.log("No service installed by this installation."); return; }
 	if (action === "install") {
@@ -330,10 +336,20 @@ export function rollbackAdvice(data: string, target: string, now = Date.now()): 
 	return { restore, notes };
 }
 
-/** How to stop and start Kemiri, with the user service (systemd or launchd) or in a terminal. */
-export function serviceSteps(platform: string = process.platform): { stop: string[]; start: string[] } {
+/**
+ * How to stop and start Kemiri. The user service commands work only while this installation's service definition exists:
+ * `kemiri service remove` deletes it, so without one the steps name the terminal and `kemiri service install`.
+ */
+export function serviceSteps(root: string, platform: string = process.platform): { stop: string[]; start: string[] } {
+	const definition = recordedServicePath(root);
+	if (definition === undefined || !existsSync(definition)) {
+		return {
+			stop: ["   Press Ctrl-C in the terminal that runs kemiri start."],
+			start: ["   In this terminal:            kemiri start", "   Or as a background service:  kemiri service install"],
+		};
+	}
 	const manager = platform === "darwin"
-		? { stop: "launchctl bootout gui/$(id -u)/io.github.mitzacoder.aiki.local", start: `launchctl bootstrap gui/$(id -u) ${shellQuote(servicePath(platform))}` }
+		? { stop: "launchctl bootout gui/$(id -u)/io.github.mitzacoder.aiki.local", start: `launchctl bootstrap gui/$(id -u) ${shellQuote(definition)}` }
 		: { stop: "systemctl --user stop aiki-local.service", start: "systemctl --user start aiki-local.service" };
 	return {
 		stop: [`   With the background service:  ${manager.stop}`, "   Without it:                   press Ctrl-C in the terminal that runs kemiri start"],
@@ -342,8 +358,8 @@ export function serviceSteps(platform: string = process.platform): { stop: strin
 }
 
 /** For a running Kemiri which cannot go back by itself. */
-function stopThenRollback(reason: string): string {
-	const { stop, start } = serviceSteps();
+function stopThenRollback(root: string, reason: string): string {
+	const { stop, start } = serviceSteps(root);
 	return [`${reason} Nothing was changed. Do this:`, "", "1. Stop Kemiri.", ...stop,
 		"2. Go back, and read what it prints:", "   kemiri rollback",
 		"3. Start Kemiri again, after anything step 2 asks you to restore.", ...start].join("\n");
@@ -586,14 +602,14 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 				try { takesRequests = readFileSync(join(root, ROLLBACK_SUPERVISOR_FILE), "utf8") === String(supervisor.pid); } catch { /* An older supervisor leaves none. */ }
 				if (!takesRequests) {
 					if (updateInProgress(readSelfUpdate(root)?.phase ?? "idle")) throw new Error("An update is still running. Wait for it to finish, then run kemiri rollback again. Nothing was changed.");
-					throw new Error(stopThenRollback("Kemiri has not been fully restarted since the update, so it cannot go back while it runs."));
+					throw new Error(stopThenRollback(root, "Kemiri has not been fully restarted since the update, so it cannot go back while it runs."));
 				}
 				// While a release is on trial the journal names what it replaced; `previous` still names the one before.
 				let target: string | undefined;
 				try { target = (JSON.parse(readFileSync(journalPath, "utf8")) as { state: { fromVersion: string } }).state.fromVersion; } catch { /* Not on trial. */ }
 				target ??= readFileSync(join(root, "previous/.ready"), "utf8").trim();
 				const advice = rollbackAdvice(installation.data, target);
-				if (advice.restore.length) throw new Error(stopThenRollback(`${target} cannot open the projects a newer release converted. Their older copies must be put back while Kemiri is stopped.`));
+				if (advice.restore.length) throw new Error(stopThenRollback(root, `${target} cannot open the projects a newer release converted. Their older copies must be put back while Kemiri is stopped.`));
 				const until = Date.now() + 45000;
 				atomicText(join(root, "rollback-request.json"), JSON.stringify({ pid: supervisor.pid, version: installation.version, until }));
 				while (Date.now() < until) {
@@ -623,7 +639,7 @@ export async function runInstalledCli(args: string[]): Promise<void> {
 				for (const project of advice.restore) lines.push("", `# ${project.name.replace(/\s+/g, " ")}${project.copiedAt ? ` (copy made ${project.copiedAt})` : ""}`, project.command);
 				lines.push("", ...advice.notes, ...(advice.notes.length ? [""] : []), "Then start Kemiri:");
 			} else lines.push(...advice.notes, "Start Kemiri:");
-			console.log([...lines, ...serviceSteps().start].join("\n"));
+			console.log([...lines, ...serviceSteps(root).start].join("\n"));
 			break;
 		}
 		case "service": await service(installation, rest[0] || "", rest.includes("--print")); break;

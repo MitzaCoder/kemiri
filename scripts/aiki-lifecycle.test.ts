@@ -87,6 +87,14 @@ async function installed(from: string, to: string) {
 	return { ...fixture, project };
 }
 
+/** What `kemiri service install` leaves behind, without calling a service manager. */
+async function installService(fixture: { home: string; root: string }) {
+	const definition = join(fixture.home, "aiki-local.service");
+	await writeFile(definition, "synthetic service definition\n");
+	await writeFile(join(fixture.root, ".service-path"), definition);
+	return definition;
+}
+
 test("going back to pilot.8 prints commands which put each converted project's older copy back", async () => {
 	const fixture = await installed("v0.1.0-pilot.8", "v0.1.0-pilot.11");
 	const converted = await fixture.project("converted");
@@ -101,7 +109,7 @@ test("going back to pilot.8 prints commands which put each converted project's o
 	expect(out).toContain("Do not start Kemiri yet. v0.1.0-pilot.8 cannot open 1 project");
 	expect(out).toContain('cannot open "added notes": there is no older copy');
 	expect(out).not.toContain("untouched notes");
-	expect(out).toContain("systemctl");
+	expect(out).toContain("kemiri service install");
 	const command = out.split("\n").find(line => line.startsWith("cd "))!;
 	expect(await Bun.spawn(["sh", "-c", command]).exited).toBe(0);
 	const schema = (path: string) => {
@@ -138,6 +146,7 @@ test("going back to pilot.10 keeps the converted data and names only the unfinis
 
 test("an older supervisor still running gets stop, rollback and start steps at once", async () => {
 	const fixture = await installed("v0.1.0-pilot.10", "v0.1.0-pilot.11");
+	await installService(fixture);
 	await writeFile(join(fixture.root, "supervisor.pid"), String(process.pid));
 	const started = performance.now();
 	const { code, err } = await fixture.run("rollback");
@@ -152,11 +161,34 @@ test("an older supervisor still running gets stop, rollback and start steps at o
 	expect((await fixture.run("version")).out).toContain("v0.1.0-pilot.11");
 });
 
-test("service steps name launchd on a Mac", () => {
-	const steps = serviceSteps("darwin");
-	expect(steps.stop.join("\n")).toContain("launchctl bootout gui/$(id -u)/io.github.mitzacoder.aiki.local");
-	expect(steps.start.join("\n")).toContain("launchctl bootstrap gui/$(id -u)");
-	expect(steps.start.join("\n")).toContain("io.github.mitzacoder.aiki.local.plist");
+test("start steps name the user service only while it is installed", async () => {
+	const fixture = await setup();
+	await fixture.release("v0.1.0");
+	await fixture.release("v0.2.0");
+	const definition = await installService(fixture);
+	// Stopped or running, an installed service is started by the service manager.
+	const linux = serviceSteps(fixture.root, "linux");
+	expect(linux.stop.join("\n")).toContain("systemctl --user stop aiki-local.service");
+	expect(linux.start.join("\n")).toContain("systemctl --user start aiki-local.service");
+	const mac = serviceSteps(fixture.root, "darwin");
+	expect(mac.stop.join("\n")).toContain("launchctl bootout gui/$(id -u)/io.github.mitzacoder.aiki.local");
+	expect(mac.start.join("\n")).toContain("launchctl bootstrap gui/$(id -u)");
+	expect(mac.start.join("\n")).toContain("aiki-local.service'");
+	// `kemiri service remove` deletes both the definition and the record; a hand-deleted definition counts too.
+	await rm(definition);
+	for (const platform of ["linux", "darwin"]) {
+		const steps = serviceSteps(fixture.root, platform);
+		const printed = [...steps.stop, ...steps.start].join("\n");
+		expect(printed).not.toMatch(/systemctl|launchctl/);
+		expect(steps.start.join("\n")).toContain("kemiri start");
+		expect(steps.start.join("\n")).toContain("kemiri service install");
+	}
+	await rm(join(fixture.root, ".service-path"));
+	const { code, out } = await fixture.run("rollback");
+	expect(code).toBe(0);
+	expect(out).toContain("Start Kemiri:");
+	expect(out).toContain("kemiri service install");
+	expect(out).not.toMatch(/systemctl|launchctl/);
 });
 
 test("installed start ignores inherited backend data/config/env-file paths", async () => {

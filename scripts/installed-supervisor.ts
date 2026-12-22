@@ -162,7 +162,10 @@ export type RecoveryModeState = {
 	failure: UpdateFailure;
 	reason: string;
 	stores: { path: string; backup: string; fromSchema: number | null; verdict: "unchanged" | "written" | "unknown"; detail: string }[];
-	/** `restore_backups` discards the work written since the upgrade (kept under `quarantine`). `continue_with_new` stays on the new release. */
+	/**
+	 * `restore_backups` discards the work written since the upgrade (kept under `quarantine`); `keep_data` goes back without
+	 * touching the stores. `continue_with_new` is accepted from a decision file but nothing offers it.
+	 */
 	options: ("restore_backups" | "continue_with_new" | "keep_data")[];
 	quarantine: string;
 	recovery: RecoveryJournal;

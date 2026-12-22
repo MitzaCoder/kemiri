@@ -71,7 +71,7 @@ fun SelfUpdateControls(backend: BackendSession, compact: Boolean = false) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("${backend.config.name}: $confirmedFromVersion → $confirmedVersion")
                     Text(if (action == "force") "Running commands will be interrupted and may not be safe to retry. Restart anyway?" else "The release will be verified, then Kemiri holds new tool calls and waits only for running commands before restarting. Clients reconnect automatically.")
-                    Text("If the new release is not healthy within 30 seconds, Kemiri restores the old code. This does not undo data migrations. Back up important data first.")
+                    Text("From pilot.11, Kemiri tests the new version, watches it for five minutes and goes back if it fails. On an older version, or if Kemiri was not stopped and started after updating from one, it only goes back when the new version does not start. Back up first.")
                     TextButton(onClick = { uri.openUri(confirmedNotesUrl) }) { Text("Release notes") }
                 }
             },
