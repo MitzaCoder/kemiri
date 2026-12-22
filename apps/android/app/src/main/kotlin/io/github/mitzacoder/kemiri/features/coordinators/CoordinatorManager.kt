@@ -125,7 +125,13 @@ internal class CoordinatorOperations {
     @Composable fun DeleteAction(thread: ThreadSummary) {
         if (thread.main || thread.id == MAIN_THREAD_ID) return
         TextButton(onClick = { mutate {
-            val preview = client.request(ThreadsDeletePreviewRequest(projectId = project, threadId = thread.id))
+            val preview = try {
+                client.request(ThreadsDeletePreviewRequest(projectId = project, threadId = thread.id))
+            } catch (e: ClientException) {
+                if (e.code != "unknown_request") throw e
+                error = "This computer needs a newer Kemiri to delete a coordinator."
+                return@mutate
+            }
             deletion = thread to preview
         } }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Delete…", color = MaterialTheme.colorScheme.error)

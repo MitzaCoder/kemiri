@@ -18,7 +18,7 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import io.github.mitzacoder.kemiri.ui.theme.mix
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import io.github.mitzacoder.kemiri.data.localizedTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.JsonPrimitive
@@ -32,7 +32,7 @@ internal fun literal(argument: String): String = if (safeArgument.matches(argume
     }
 }
 
-private fun String.localDate() = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
+private fun String.localDate() = localizedTimeFormatter(FormatStyle.SHORT)
     .withZone(ZoneId.systemDefault()).format(Instant.parse(this))
 
 internal val AdminRequest.agent get() = workerId ?: if (threadId == "main") "Main chat" else threadId

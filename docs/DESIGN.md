@@ -249,7 +249,7 @@ file initialization, and memoized worker times include the choice in their key.
 
 Chat, workers, task/board timelines and waiting dates, artifact metadata, usage
 resets/cache history, schedules and nightly memory maintenance, notifications,
-devices and deploy details all use these entry points. Date-only labels and
+devices, administrator cards, Inspector and deploy details all use these entry points. Date-only labels and
 elapsed durations are unchanged. Schedule/quiet-hours/editor values remain
 canonical HH:mm; web TimeInput presents a formatted clock button and delegates
 editing to the native browser picker (with a visible input fallback);
@@ -1306,7 +1306,9 @@ Everything reads the backend's pushed state, so a second device sees it change.
 
 #### Android Browser sheet (T721)
 
-While a project has tabs, the globe in its header opens **Browser → Live**. **Sites** shows the backend’s access rules.
+While a project has tabs, the header globe opens **Browser → Live**. Below 400 dp, **Browser** and the tab count
+stay in the header menu to leave the coordinator name readable. When the computer reports no input support,
+**Take over** stays disabled and explains that the computer needs a newer Kemiri. **Sites** shows the backend’s access rules.
 Live watches without resizing. **Take over** uses the web driver lock; **Hand back** and closing the sheet restore the
 agent’s viewport. Input uses kind 18 (tap as mouse down/up, drag as wheel). **Type** opens a masked native field:
 the IME composes locally, **Send** inserts finished text, and **Enter** and backspace send key events. Native prompts,
@@ -4627,7 +4629,8 @@ editing existing rows. Transcripts, workspaces, board rows and memory stay in pl
   workspace without moving tasks back. Lifecycle mutations accept an optional stable `operationId`
   across retries. The response `id` remains a correlation ID and is not a durable operation ID.
 - **Deletion preview.** `threads.deletePreview` takes `projectId` and `threadId` (a coordinator other than
-  General, including archived ones). This is only an inventory. It replays current session documents in a
+  General, including archived ones). There is no separate feature flag for deletion. On `unknown_request` from
+  preview, Android and web explain that the computer needs a newer Kemiri. This is only an inventory. It replays current session documents in a
   read-only transaction without opening a runtime, then reads project files, memory history and backend stores.
   The result is not a lock or authorization. Recompute before acting, as live work and files can change.
   - `erased` counts and identifies coordinator, job and worker chats (model-bearing entries, queued and

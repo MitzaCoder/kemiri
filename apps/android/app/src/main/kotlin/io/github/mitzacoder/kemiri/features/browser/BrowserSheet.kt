@@ -175,6 +175,7 @@ internal fun BrowserSheet(context: ProjectScreenContext, status: BrowserStatus?,
                         Row(Modifier.padding(start = 16.dp, end = 5.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(when {
                                 mine -> "You’re in control"
+                                status?.capabilities?.input == false -> "This computer needs a newer Kemiri."
                                 tab.control != null -> "Held by ${tab.control.label}"
                                 else -> tab.steps.lastOrNull()?.text ?: tab.label
                             }, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)

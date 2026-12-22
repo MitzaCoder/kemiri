@@ -17,12 +17,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.*
+import io.github.mitzacoder.kemiri.features.chat.clockTime
 import io.github.mitzacoder.kemiri.navigation.*
 import io.github.mitzacoder.kemiri.protocol.*
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import kotlinx.coroutines.*
-import java.text.DateFormat
-import java.util.Date
 
 private val colors = listOf(0xff6274af,0xff879fde,0xff9270ba,0xffc486bc,0xff4b95ba,0xffd69744,
     0xff578b73,0xff95b894,0xff49afa6,0xff91cccd,0xffd38869,0xffdcab81).map { Color(it) }
@@ -201,7 +200,7 @@ internal fun color(kind: String) = palette[kind] ?: Color.Gray
 }
 
 internal fun origin(q:Request) = if(q.recordingId==null) "Rebuilt" else "Exact"
-internal fun requestTime(q:Request):String = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(q.at.toLong()))
+internal fun requestTime(q:Request):String = clockTime(q.at.toLong())
 @Composable private fun Metric(name:String,value:String) {
     Column { Note(name); Text(value,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold) }
 }

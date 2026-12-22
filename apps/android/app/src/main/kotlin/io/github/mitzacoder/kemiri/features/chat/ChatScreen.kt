@@ -500,10 +500,10 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         if(commands.isEmpty() && !showWorkingRow && rows.isEmpty() && state.status == WatchStatus.Live && !state.canLoadEarlier && context.route.workerId == null) {
             if (code != null) Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                 Text("No messages yet", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodyMedium)
-            } else if(sameThread(context.route.threadId,null)) ChatEmptyState(projects.firstOrNull { it.id == context.route.projectId }?.name ?: "Ready",
-                "Send a message to start the coordinator. It plans, delegates and reviews.",Modifier.fillMaxSize().padding(16.dp))
-            else ChatEmptyState(activeThread?.title?.takeIf(String::isNotEmpty) ?: "Background job",
-                "A background job of Main chat. It reports to Main chat when it finishes; type here to steer it directly.",Modifier.fillMaxSize().padding(16.dp))
+            } else {
+                val (title, description) = emptyChatText(project?.name, context.route.threadId, coordinator, threads, connection.supports("coordinators"))
+                ChatEmptyState(title, description, Modifier.fillMaxSize().padding(16.dp))
+            }
         } else LazyColumn(
             Modifier.fillMaxSize().layout { measurable, constraints ->
                 // A shrinking viewport (keyboard or composer) otherwise leaves the last row offscreen
@@ -948,4 +948,18 @@ internal fun highlightIndex(rows: List<ChatRow>, target: ChatHighlight): Int = w
 private suspend fun LazyListState.scrollToEnd(last: Int) {
     scrollToItem(last.coerceAtLeast(0))
     scrollBy(100_000f)
+}
+
+internal fun emptyChatText(
+    project: String?, threadId: String?, coordinator: ThreadSummary?, threads: List<ThreadSummary>, supportsCoordinators: Boolean,
+): Pair<String, String> {
+    if (coordinator != null) return coordinator.title to
+        if (coordinator.archived) "This coordinator is archived." else "Send a message to start this chat."
+    if (sameThread(threadId, null)) return (project ?: "Ready") to
+        "Send a message to start the coordinator. It plans, delegates and reviews."
+    val job = threads.find { it.id == threadId }
+    val parent = threads.find { it.id == (job?.parentThreadId ?: MAIN_THREAD_ID) }?.title ?: "General"
+    return (job?.title?.takeIf(String::isNotEmpty) ?: "Background job") to if (supportsCoordinators)
+        "A background job. It reports to $parent when it finishes."
+    else "A background job. It reports to Main chat when it finishes; type here to steer it directly."
 }

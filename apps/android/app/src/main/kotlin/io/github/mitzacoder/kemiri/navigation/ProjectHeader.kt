@@ -319,7 +319,7 @@ fun RowScope.ProjectHeaderActions(context: ProjectScreenContext, panel: Destinat
     val actions = buildList {
         val live = browser?.tabs.orEmpty().filter { it.projectId == route.projectId }
         if (browser?.enabled == true) add(HeaderAction("browser", "Browser", "Browser", Lucide.Globe,
-            live.size.takeIf { it > 0 }?.toString(), primary = live.isNotEmpty(), overflowOnly = live.isEmpty()) { showBrowser = true })
+            live.size.takeIf { it > 0 }?.toString(), primary = live.isNotEmpty() && width >= 400.dp, overflowOnly = live.isEmpty()) { showBrowser = true })
         if (PanelTab.Board in tabs && !worker && !tasksInTabs) add(HeaderAction("board", tasksName + if (questions > 0) " (${if (derivedCounts) "$questions need you" else questionsWaitingLabel(questions)})" else "", tasksName,
             StatusGlyphs.ClipboardList, questionBadgeText(questions), primary = true, pressed = panel?.tab == PanelTab.Board) { toggle(PanelTab.Board) })
         if (PanelTab.Info in tabs) add(HeaderAction("info", if (worker) "This worker's context" else "Conversation info", "Info", Lucide.Info, pressed = panel?.tab == PanelTab.Info) { toggle(PanelTab.Info) })

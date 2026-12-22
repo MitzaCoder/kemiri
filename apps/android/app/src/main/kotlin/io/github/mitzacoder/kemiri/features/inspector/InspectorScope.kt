@@ -10,8 +10,10 @@ import io.github.mitzacoder.kemiri.data.HarnessClient
 import io.github.mitzacoder.kemiri.data.request
 import io.github.mitzacoder.kemiri.protocol.*
 import kotlinx.coroutines.CancellationException
-import java.text.DateFormat
-import java.util.Date
+import io.github.mitzacoder.kemiri.data.localizedTimeFormatter
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.FormatStyle
 
 private val purposes = mapOf(
     "compaction" to "Conversation summary", "memory_extraction" to "Memory extraction",
@@ -98,7 +100,7 @@ internal fun LazyListScope.scopedRequests(client: HarnessClient, target: Inspect
         key(state.scope) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 itemsIndexed(calls) { index, row ->
-                    val date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(row.at.toLong()))
+                    val date = localizedTimeFormatter(FormatStyle.SHORT).format(Instant.ofEpochMilli(row.at.toLong()).atZone(ZoneId.systemDefault()))
                     Choice("${purposes[row.purpose] ?: row.purpose}\n$date", index == state.selected) { state.selected = index }
                 }
             }

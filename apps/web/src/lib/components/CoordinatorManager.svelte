@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ClientError } from '@kemiri/client';
 	import type { Snippet } from 'svelte';
 	import type { BoardTask, ModelInfo, ThreadsDeletePreviewResponse, ThreadSummary } from '@kemiri/protocol';
 	import { Button } from './ui/button/index.js';
@@ -43,7 +44,11 @@
 			preview = await store.previewDeletion(thread.id);
 			editing = thread;
 			screen = 'delete';
-		} catch (cause) { error = cause instanceof Error ? cause.message : String(cause); }
+		} catch (cause) {
+			error = cause instanceof ClientError && cause.code === 'unknown_request'
+				? 'This computer needs a newer Kemiri to delete a coordinator.'
+				: cause instanceof Error ? cause.message : String(cause);
+		}
 		finally { pending = false; }
 	}
 

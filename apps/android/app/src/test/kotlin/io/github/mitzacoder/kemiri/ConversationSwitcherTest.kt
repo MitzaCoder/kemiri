@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri
 
+import io.github.mitzacoder.kemiri.features.chat.emptyChatText
 import io.github.mitzacoder.kemiri.features.chat.isFinishedBackgroundJob
 import io.github.mitzacoder.kemiri.features.coordinators.coordinatorForChat
 import io.github.mitzacoder.kemiri.features.coordinators.otherCoordinatorsNeedingAttention
@@ -73,6 +74,15 @@ class ConversationSwitcherTest {
         assertEquals(peer, coordinatorForChat(route.copy(threadId = peer.id), threads))
         assertNull(coordinatorForChat(route.copy(threadId = "background"), threads))
         assertNull(coordinatorForChat(route.copy(workerId = "worker"), threads))
+    }
+    @Test fun emptyChatsNameTheCoordinatorOrTheJobsParent() {
+        val peer = job("Design", "paused").copy(kind = "coordinator")
+        val task = job("Review", "working").copy(parentThreadId = peer.id)
+        val threads = listOf(peer, task)
+        assertEquals("Design" to "Send a message to start this chat.", emptyChatText("Studio", peer.id, peer, threads, true))
+        assertEquals("Review" to "A background job. It reports to Design when it finishes.", emptyChatText("Studio", task.id, null, threads, true))
+        assertEquals("Studio" to "Send a message to start the coordinator. It plans, delegates and reviews.",
+            emptyChatText("Studio", null, null, threads, false))
     }
     @Test fun titleBadgeCountsOtherCoordinatorsNotTheirItems() {
         val general = job("main", "needs_you").copy(main = true, openQuestions = 3)
