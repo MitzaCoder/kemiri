@@ -22,7 +22,7 @@ import { McpService } from "./mcp.ts";
 import { serverSettings } from "./server-settings.ts";
 import { isIP } from "node:net";
 import { hostname as computerHostname, tmpdir } from "node:os";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import type { ServerWebSocket } from "bun";
 import { DeviceAuth, DeviceAuthError, type AuthOptions, type Identity } from "./device-auth.ts";
 import { authFailure, authJson, handleAuthHttp, bearer } from "./device-auth-http.ts";
@@ -410,7 +410,9 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 
 	if (!options.browsers) void sweepOrphanLaunchers(tmpdir(), log).catch(error => log(`agent-browser orphan sweep: ${error}`));
 	const browsers = options.browsers ?? new WorkerBrowserService({ dataDir, log });
-	const store = new ProjectStore(dataDir);
+	// Resolve the operator-selected root once, not the projects or copies beneath it.
+	// Use the same physical path for open-failure tracking, cleanup review and deletion.
+	const store = new ProjectStore(realpathSync(dataDir));
 	// No runtime, board reader, notification buffer, admin queue or usage writer has opened yet. Only the backend's own
 	// records of a deleted coordinator are removed here; what grows with a store's size waits until the server answers.
 	const installRoot = serverSettings.KEMIRI_INSTALL_DIR;

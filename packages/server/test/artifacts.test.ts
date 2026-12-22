@@ -628,12 +628,14 @@ describe("serving and deleting", () => {
 	}, 30_000);
 
 	it("expires URLs", async () => {
-		const { client, projectId, artifact } = await withArtifact({ artifacts: { urlTtlMs: 1_000 } });
+		// Signed expiry is expressed in whole seconds. A real request can cross the boundary.
+		let now = Math.floor(Date.now() / 1000) * 1000;
+		const { client, projectId, artifact } = await withArtifact({ now: () => now, artifacts: { urlTtlMs: 1_000 } });
 		const url = await urlOf(client, projectId, artifact.id);
 		const response = await fetch(url);
 		expect(response.status).toBe(200);
 		await response.arrayBuffer();
-		await new Promise((resolve) => setTimeout(resolve, 1_100));
+		now += 1_000;
 		expect((await fetch(url)).status).toBe(403);
 	}, 30_000);
 

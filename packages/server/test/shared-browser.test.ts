@@ -8,6 +8,7 @@ import {
 	type BrowserInputEvent, decodeBrowserInput, encodeBrowserInput, decodeBrowserAck, decodeBrowserPicture, decodeTerminalFrame, encodeBrowserAck, encodeBrowserPicture, isBrowserFrame,
 } from "@kemiri/protocol";
 import { inputCalls, InputQueue } from "../src/shared-browser-native.ts";
+import { findBrowserExecutable } from "../src/agent-browser.ts";
 import { SharedBrowser } from "../src/shared-browser.ts";
 import { checkProfile } from "../src/shared-browser-process.ts";
 import { deniedCall } from "../src/shared-browser-proxy.ts";
@@ -239,6 +240,7 @@ test.skipIf(process.platform !== "linux" || !Bun.which("Xvfb"))("a failed hidden
 		await expect(browser.host.connect()).rejects.toThrow("hidden screen");
 		expect(starts).toHaveLength(1);
 		expect(starts[0]).not.toContain("--headless=new");
+		expect((await browser.status()).reason).toContain("sandbox");
 		expect(await browser.status()).toMatchObject({ available: false, running: false, reason: expect.stringContaining("Xvfb") });
 	} finally { await browser.host.disconnect(true); await rm(dataDir, { recursive: true, force: true }); }
 });
@@ -258,10 +260,10 @@ test("a screen choice survives reopening without enabling the browser or grantin
 	} finally { await rm(dataDir, { recursive: true, force: true }); }
 });
 
-test.skipIf(!Bun.which("chromium") || (process.platform === "linux" && !Bun.which("Xvfb")) || process.platform === "win32")(
+test.skipIf(!findBrowserExecutable() || (process.platform === "linux" && !Bun.which("Xvfb")) || process.platform === "win32")(
 	"each hidden screen fits the window and Live page, keeping the tab and session across resizes", async () => {
 	const dataDir = await mkdtemp(join(tmpdir(), "browser-screen-"));
-	const browser = new SharedBrowser({ dataDir, log() {}, agentCommand: async () => null, findChromium: () => Bun.which("chromium") });
+	const browser = new SharedBrowser({ dataDir, log() {}, agentCommand: async () => null });
 	const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("<title>Display</title>Ready", { headers: { "content-type": "text/html" } }) });
 	try {
 		await browser.open();

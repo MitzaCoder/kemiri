@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, realpath, rm, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -41,7 +41,7 @@ async function copies(path: string): Promise<string[]> {
 }
 
 async function fixture(run: (path: string) => Promise<void>) {
-	const root = await mkdtemp(join(tmpdir(), "session-schema-"));
+	const root = await mkdtemp(join(await realpath(tmpdir()), "session-schema-"));
 	try { await run(join(root, "session.sqlite")); } finally { await rm(root, { recursive: true, force: true }); }
 }
 
@@ -362,13 +362,14 @@ test("a failed backup timestamp keeps the copy but does not break Harness open",
 	expect(await Bun.file(preUpgradeBackup(path)).exists()).toBe(true);
 });
 
-test("closed-project maintenance never starts upgrade copy expiry; confirmation needs an actual project Harness open", async () => {
+test.each([false, true])("closed-project maintenance never starts upgrade copy expiry; confirmation needs an actual project Harness open (linked data: %j)", async linkedDataDir => {
 	const { StorageCleanup } = await import("../src/storage-cleanup.ts");
 	const day = 86_400_000;
 	let now = Date.now();
-	const setup = await createSetup({ terminals: false, now: () => now });
+	const setup = await createSetup({ terminals: false, linkedDataDir, now: () => now });
 	try {
 		const { manager } = setup.server;
+		expect(manager.store.dataDir).toBe(await realpath(setup.dataDir));
 		const project = await manager.store.add(setup.projectDir);
 		const path = manager.store.sessionPath(project.id);
 		await pi18Store(path);
@@ -377,6 +378,7 @@ test("closed-project maintenance never starts upgrade copy expiry; confirmation 
 		const backup = preUpgradeBackup(path);
 		const manual = path + ".manual.backup";
 		await copyFile(backup, manual);
+		await symlink(backup, path + ".linked.backup");
 		now += 15 * day;
 		const cleanup = new StorageCleanup({ manager, log: () => {}, signal: AbortSignal.timeout(10_000), now: () => now });
 		expect((await cleanup.review(project.id)).entries).toBeEmpty();

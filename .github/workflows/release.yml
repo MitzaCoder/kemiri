@@ -39,6 +39,27 @@ jobs:
           key: cft-linux64-157.0.8103.50-7bf0d41e424efd1d6281c4162993ab9dc5de92fac213c211614905a71c057d0f
       - name: Install pinned headless shell
         run: bash scripts/setup-test-browser.sh "$RUNNER_TOOL_CACHE/aiki-headless-shell" "$RUNNER_TEMP/aiki-headless-shell"
+      - name: Check the desktop browser with its sandbox and Xvfb
+        run: |
+          command -v Xvfb
+          # Compare the old hard-coded Chromium with the actual production selection.
+          # Keep the error on stderr here, never from a profile containing real pages.
+          probe() (
+            # Match test:release's isolated HOME under /tmp, including on Snap hosts.
+            root=$(mktemp -d /tmp/kemiri-browser.XXXXXXXX)
+            trap 'rm -rf "$root"' EXIT
+            export HOME="$root/home" TMPDIR="$root/t" XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache"
+            mkdir "$HOME" "$TMPDIR" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+            timeout 30 "$1" --headless=new --disable-background-networking --dump-dom \
+              --user-data-dir="$TMPDIR/profile" about:blank > /dev/null
+          )
+          browser=$(bun -e 'import { findBrowserExecutable } from "./packages/server/src/agent-browser.ts"; console.log(findBrowserExecutable() ?? "")')
+          test -x "$browser"
+          if [[ -x /usr/bin/chromium && $browser != /usr/bin/chromium ]]; then
+            if ! probe /usr/bin/chromium; then echo 'The alternate Chromium could not launch.'; fi
+          fi
+          echo "Testing $browser"
+          probe "$browser"
       - name: Report test toolchain
         run: |
           bun --version

@@ -232,7 +232,15 @@ export async function runSelfTest(options: SelfTestOptions = {}): Promise<SelfTe
 					const folder = join(scratch, `clone-${index}`);
 					mkdirSync(folder, { mode: 0o700 });
 					const clone = join(folder, "session.sqlite");
-					const cloned = cloneLiveStore(source, clone, limits);
+					// Without reflinks, VACUUM reads the source before quick_check can inspect a clone.
+					// Only explicit SQLite corruption here is evidence of pre-existing damage.
+					let cloned: ReturnType<typeof cloneLiveStore>;
+					try { cloned = cloneLiveStore(source, clone, limits); }
+					catch (error) {
+						const { code } = classifyStoreFailure(error);
+						if (/^SQLITE_(NOTADB|CORRUPT)(_|$)/.test(code)) return { skipped: "A real store is already damaged; it was not used to judge the release" };
+						throw error;
+					}
 					if ("skipped" in cloned) return cloned;
 					try {
 						// A store that is already damaged says nothing about the release: the running one cannot open it either.

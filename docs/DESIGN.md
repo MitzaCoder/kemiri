@@ -648,7 +648,8 @@ The reader negotiates Markdown first. It pins a checked numeric address on each 
 identity, rejects credentials and HTTPS downgrades and caps wire and decoded bodies at 16 MiB. Private addresses require
 explicit trusted `--allow-private` use. Defuddle runs on linkedom with network extractors disabled; sparse results retry
 with the full body, then fall back to visible text with warnings. Optional Chromium replays only the checked document
-and guarded relative assets through a disposable proxy and profile. Access gates point to authorized shared browsing.
+and guarded relative assets through a disposable proxy and profile. The reader and shared browser use the same
+executable selection, preferring Google Chrome over Chromium on PATH when both are installed. Access gates point to authorized shared browsing.
 Poppler reads PDFs from stdin; without it, a PDF fails with a message naming the
 package to install. JSON and XML are indented. The provenance header keeps page dates separate from HTTP
 Last-Modified and retrieval, names the extraction method and points at the private full text. Untrusted previews default
@@ -1680,7 +1681,8 @@ Then it clones up to three of the newest real project stores (and `auth.sqlite`)
 up to 256 MiB) with a size-and-mtime fence around the clone, retried, then a consistent `VACUUM INTO` snapshot (up to
 64 MiB); anything larger is skipped, not failed. It opens each clone through `openSessionStorage` (so the real upgrade
 runs on a copy) and runs `quick_check`. A store that is already damaged, or too little free space, is skipped and
-never blames the release. The result is one JSON line (`kemiriSelfTest`, `checks`, `sqliteVersion`). Outcomes:
+never blames the release. If a snapshot fails before the copy exists, only explicit SQLite corruption or NOTADB
+is treated as pre-existing damage. Other snapshot errors still propagate. The result is one JSON line (`kemiriSelfTest`, `checks`, `sqliteVersion`). Outcomes:
 `failed` (a check failed, or the candidate cannot run) ends the update as `failed` with "Kemiri stayed on X", releases
 no hold and sets the tag aside (`failedVersions`, phase `self_test`); `inconclusive` (timeout after 120 s) fails the
 update without setting anything aside; `skipped` (a release that predates self-test prints its usage) proceeds.
@@ -2151,7 +2153,9 @@ See `docs/research/pilot-release-ci.md` for runner failure evidence and reproduc
 The same read-only checks job runs for manual dispatches and the temporary release-
 check branch; only successful push-tag events enter the separate write-permission
 release/draft job. CI pins and hashes the dedicated CFT headless shell, not the
-runner's rolling desktop Chromium. Browser tests share bounded process-group
+runner's rolling desktop Chromium. The real shared-window, Jira and page-replay checks instead need a desktop
+browser. CI verifies Xvfb and launches the production browser choice with its sandbox before these tests.
+Browser tests share bounded process-group
 ownership, concurrent output collection and explicit CI sandbox/resource settings;
 real DOMPurify coverage remains required. See that research note for the pin and
 local developer override.
@@ -8735,6 +8739,8 @@ request and cleanup are separate. Workspace IDs match that request, but **finish
   A 30-second budget per walk lets later rows proceed. A five-minute deadline or shutdown kills the process group,
   including Git. Passes never overlap. A failed pass leaves the prior snapshot, and missing measurements mark a
   partial summary. The server publishes only after an atomic private save.
+- Server startup resolves the configured data directory once for project storage. Backup review, failed-open tracking
+  and removal use that physical root even under a linked home. Ownership checks still reject links below it.
 - `totals` covers all projects plus shared storage. Per-project totals cover worker and thread checkouts, session
   stores and sidecars, upgrade copies, indexed artifacts including retained versions (largest 50 per project),
   attachments including drafts, attributable editable artifact copies and other files. Shared costs include current

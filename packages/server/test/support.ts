@@ -8,7 +8,7 @@ import { fauxProvider, type FauxProviderHandle } from "@earendil-works/pi-ai/pro
 import type { ConversationView, ServerMessage } from "@kemiri/protocol";
 import { rmSync } from "node:fs";
 import { afterEach } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileCredentialStore } from "../src/credentials.ts";
@@ -34,6 +34,7 @@ export type TestSetup = {
 };
 
 type TestSetupOptions = {
+	linkedDataDir?: boolean;
 	findSudo?: () => string;
 	reusePortOnRestart?: boolean;
 	createBrowsers?: (dataDir: string) => WorkerBrowserService;
@@ -136,6 +137,10 @@ export async function createSetup(options?: TestSetupOptions): Promise<TestSetup
 
 async function startTestSetup(root: string, options?: TestSetupOptions): Promise<Omit<TestSetup, "cleanup">> {
 	const dataDir = join(root, "data");
+	if (options?.linkedDataDir) {
+		await mkdir(join(root, "storage"));
+		await symlink(join(root, "storage"), dataDir);
+	}
 	const projectDir = join(root, "project");
 	await mkdir(projectDir, { recursive: true });
 	await writeFile(join(projectDir, "README.md"), "# test project\n");

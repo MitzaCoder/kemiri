@@ -2,12 +2,13 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { findBrowserExecutable } from "../src/agent-browser.ts";
 import { SharedBrowser } from "../src/shared-browser.ts";
 import { JiraBrowser } from "../src/jira-browser.ts";
 import { RefDetailsService } from "../src/ref-details.ts";
 import { RefStatusService } from "../src/ref-status.ts";
 
-const chromium = Bun.which("chromium") ?? Bun.which("google-chrome");
+const chromium = findBrowserExecutable();
 test.skipIf(!chromium)("Jira uses only the configured site and a signed-in hidden page, sharing browser pauses", async () => {
 	const dataDir = await mkdtemp(join(tmpdir(), "jira-browser-"));
 	const browser = new SharedBrowser({ dataDir, log() {}, findChromium: () => chromium, agentCommand: async () => null });

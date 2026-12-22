@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -29,7 +29,7 @@ afterEach(() => {
 });
 
 function makeDir(prefix = "sqlite-readonly-"): string {
-	const root = mkdtempSync(join(tmpdir(), prefix));
+	const root = mkdtempSync(join(realpathSync(tmpdir()), prefix));
 	roots.push(root);
 	return root;
 }

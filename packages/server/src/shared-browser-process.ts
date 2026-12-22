@@ -13,6 +13,7 @@ import { BROWSER_SCREENS, type BrowserScreen } from "@kemiri/protocol";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { hasRenderNode, hiddenScreen, screenCommand } from "./shared-browser-display.ts";
+import { linuxBrowserAdvice } from "./agent-browser.ts";
 import { childEnvironment } from "./child-environment.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import { CdpConnection } from "./shared-browser-cdp.ts";
@@ -50,7 +51,7 @@ function readEndpoint(profile: string): { port: number } | undefined {
 	} catch { return undefined; }
 }
 
-export const SCREEN_FAILURE = "The shared browser could not start on its hidden screen. Check that Xvfb is installed and can start, then try again.";
+export const SCREEN_FAILURE = `The shared browser could not start on its hidden screen. Check that Xvfb can start. ${linuxBrowserAdvice}.`;
 /** Linux only. One line per system, for the owner to copy; a list, so that Markdown views keep the lines apart. */
 export const XVFB_MISSING = [
 	"The shared browser needs Xvfb, a hidden screen, on the computer Kemiri runs on. Install it there, then try again.",

@@ -2,12 +2,13 @@ import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { findBrowserExecutable, linuxBrowserAdvice } from "../agent-browser.ts";
 import { childEnvironment } from "../child-environment.ts";
 import { capped, download, limit } from "./download.ts";
 
 const env = childEnvironment();
 const binary = (name: string) => Bun.which(name, { PATH: env.PATH });
-export const chromium = binary("chromium") ?? binary("google-chrome") ?? binary("chromium-browser");
+export const chromium = findBrowserExecutable();
 export const pdfinfo = binary("pdfinfo");
 export const pdftotext = binary("pdftotext");
 
@@ -17,7 +18,10 @@ async function run(command: string[], input?: Buffer) {
 	process.once("exit", stop);
 	try {
 		const output = await capped(proc.stdout);
-		if (await proc.exited) throw Error(`${command[0]} failed`);
+		if (await proc.exited) {
+			if (command[0] === chromium && process.platform === "linux") throw Error(`${command[0]} failed. ${linuxBrowserAdvice}`);
+			throw Error(`${command[0]} failed`);
+		}
 		return output.toString();
 	} finally {
 		process.off("exit", stop);

@@ -84,9 +84,12 @@ test("self-test skips a real store that is already damaged instead of blaming th
 	const data = scratch();
 	mkdirSync(join(data, "projects/broken"), { recursive: true });
 	writeFileSync(join(data, "projects/broken/session.sqlite"), "this is not a database, and is long enough to look like a page".repeat(100));
-	const report = await runSelfTest({ dataDir: data });
-	expect(report.ok).toBe(true);
-	expect(report.checks.find(check => check.name === "real-store-clone-1")).toMatchObject({ ok: true, skipped: true });
+	for (const maxCloneBytes of [undefined, 0]) {
+		const report = await runSelfTest({ dataDir: data, maxCloneBytes });
+		expect(report.checks.filter(check => !check.ok)).toEqual([]);
+		expect(report.ok).toBe(true);
+		expect(report.checks.find(check => check.name === "real-store-clone-1")).toMatchObject({ ok: true, skipped: true, detail: expect.stringContaining("already damaged") });
+	}
 });
 
 test("self-test with no real stores yet still passes and says so", async () => {

@@ -332,7 +332,9 @@ Agents search with Brave Search and read pages with a built-in reader. Neither n
 the computer. Search needs your own Brave Search API key, saved under **Settings → This computer →
 AI accounts → Web search**. Reading needs no key. PDFs need
 Poppler (`sudo apt install poppler-utils`, or `brew install poppler` on macOS). Pages built only by
-JavaScript need `chromium` or `google-chrome` on `PATH`; the normal Chrome app on macOS is not found.
+JavaScript use the same browser search as the shared browser, including the usual Chrome app on macOS,
+but with a separate disposable profile. On Ubuntu, if Chromium cannot start its sandbox, install a supported
+browser package such as Google Chrome. Do not disable sandboxing.
 
 ## Notifications
 
