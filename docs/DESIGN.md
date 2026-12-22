@@ -2347,7 +2347,7 @@ than unlinking the socket. A missing/refused socket allows startup immediately, 
 supported. Shutdown retains the owner socket through all asynchronous writes and releases it last. Tests cover an
 immediate restart, a stale socket and a new start while the old stop is still flushing (150 ms overlap). Systemd
 already waits for the old process to exit before starting its replacement; the extra grace period is below deploy's
-20-second health budget. This is a small second defence, **not an exclusive lifetime lock**: simultaneous first
+health budget (60 seconds by default). This is a small second defence, **not an exclusive lifetime lock**: simultaneous first
 starts and existing servers with owner control disabled are not covered. A full race-proof directory lock is follow-up.
 
 All backend legacy `AIKI_*` inputs are listed below; every row also accepts the same suffix with `KEMIRI_`. Consumers use the private snapshot (explicit process settings beat env

@@ -70,8 +70,8 @@ KEEP=${DEPLOY_KEEP_RELEASES:-5}
 IDLE_TIMEOUT_SECONDS=${DEPLOY_IDLE_TIMEOUT_SECONDS:-600}
 IDLE_POLL_SECONDS=${DEPLOY_IDLE_POLL_SECONDS:-5}
 CGROUP_FILE=${DEPLOY_CGROUP_FILE:-/proc/self/cgroup}
-# The server binds its port within a second or two; this is generous and keeps a broken release's rollback quick.
-HEALTH_TIMEOUT_MS=${DEPLOY_HEALTH_TIMEOUT_MS:-20000}
+# The server binds its port within seconds, but reopening large projects can keep it busy: good restarts have taken 22 s.
+HEALTH_TIMEOUT_MS=${DEPLOY_HEALTH_TIMEOUT_MS:-60000}
 
 if [[ $MODE == user ]]; then
 	SERVICE=${DEPLOY_BACKEND_SERVICE:-aiki.service}

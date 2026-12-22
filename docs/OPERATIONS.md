@@ -611,7 +611,7 @@ restarting (`--record-open-projects`, into `.open-projects` in the deploy root) 
 opens them again. A project that was not open before stays unchecked, so a project with a vanished path cannot block
 deploys. Any failure rolls the backend back as before. On a server without the `server-status` feature the commit check
 is skipped — it prints that it did — and the rest still runs. It retries until `DEPLOY_HEALTH_TIMEOUT_MS`, so a release
-that starts slowly is not rolled back early.
+that starts slowly is not rolled back early. It is 60 seconds by default.
 
 Each attempt ends with `~/.local/share/aiki-deploy/deploy-status.json` on every backend (temporary file, then
 rename): `ok`, `failed` (nothing was published) or `rolled_back`, with the commit, its description, a message and when,
