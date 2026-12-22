@@ -147,7 +147,7 @@ export class BrowserHost {
 		if (tab.steps.at(-1)?.state === "now") this.endStep(tab, block.step);
 		else this.step(tab, block.step);
 		this.options.notifyBlock?.(tab, block, signal);
-	}, () => this.#scheduleSave());
+	}, () => this.#scheduleSave(), () => this.options.timeZone());
 	constructor(readonly options: {
 		configDir?: string;
 		directory: string;
@@ -155,6 +155,7 @@ export class BrowserHost {
 		sites: BrowserSites;
 		log: (message: string) => void;
 		now?: () => string;
+		timeZone: () => string;
 		/** Something changed that a client should hear about; coalesced. */
 		changed: () => void;
 		disconnectAgent?: (tabId: number) => void;

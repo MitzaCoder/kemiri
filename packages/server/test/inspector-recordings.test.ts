@@ -9,6 +9,37 @@ import { RequestLogStore } from '../src/request-log-store.ts';
 import { ConversationRequests } from '../src/request-log.ts';
 
 const scope = { projectId: 'demo', conversationId: 1 };
+
+test('the Wire view, and so its copy, masks cookies and quoted secrets like the parts do', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'recording-mask-'));
+	const store = RequestLogStore.open(join(root, 'requests.sqlite'));
+	const log = new ConversationRequests({
+		...scope,
+		identity: { kind: 'main', threadId: 'main', workerId: null, scheduleId: null, taskId: null },
+	});
+	try {
+		const command = `curl -H "Cookie: a=alpha; b=bravo" -d '{"password": "charlie \\"delta\\" echo"}' https://example.test`;
+		const messages = [{ role: 'user', content: command }];
+		const payload = {
+			messages,
+			input: [
+				{ type: 'function_call', arguments: JSON.stringify({ command }) },
+				{ type: 'tool_use', input: { headers: { 'Set-Cookie': ['c=foxtrot', 'd=golf'] } } },
+			],
+		};
+		const id = store.insert(
+			log.request({ timestamp: 1 }, { wake: 'user', retention: 'long', changes: null, source: 'live' }),
+		);
+		store.recordings.save(id, { messages, payload, http: JSON.stringify(payload, null, 2), retention: 'long' });
+		const wire = await store.recordings.wire(scope, id, new ChatFileStore(root), false);
+		expect(wire.masked).toBe(true);
+		for (const word of ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf']) expect(wire.text).not.toContain(word);
+		expect(wire.text).toContain('https://example.test');
+	} finally {
+		store.close();
+		rmSync(root, { recursive: true, force: true });
+	}
+});
 test('recordings share content, include send-time dates and point to existing image attachments', async () => {
 	const root = mkdtempSync(join(tmpdir(), 'recording-'));
 	const files = new ChatFileStore(root);

@@ -51,6 +51,14 @@ function readEndpoint(profile: string): { port: number } | undefined {
 }
 
 export const SCREEN_FAILURE = "The shared browser could not start on its hidden screen. Check that Xvfb is installed and can start, then try again.";
+/** Linux only. One line per system, for the owner to copy; a list, so that Markdown views keep the lines apart. */
+export const XVFB_MISSING = [
+	"The shared browser needs Xvfb, a hidden screen, on the computer Kemiri runs on. Install it there, then try again.",
+	"- Debian or Ubuntu: sudo apt install xvfb",
+	"- Fedora: sudo dnf install xorg-x11-server-Xvfb",
+	"- Arch: sudo pacman -S xorg-server-xvfb",
+	"- Nix: nix profile install nixpkgs#xvfb",
+].join("\n");
 
 /** Never remove a lock by age or by a failed DevTools probe. Chromium arbitrates
  * stale local locks itself, without a check-then-unlink race with another launch. */
@@ -146,7 +154,7 @@ export class ChromiumProcess {
 			if (handle) return handle;
 			throw new Error(SCREEN_FAILURE);
 		}
-		if (process.platform === "linux") throw new Error(SCREEN_FAILURE);
+		if (process.platform === "linux") throw new Error(XVFB_MISSING);
 		const pid = await this.#launch([executable, "--headless=new", `--screen-info={${width}x${height}}`, ...args]);
 		const handle = await this.#waitForBrowser(port, preset, { pid });
 		if (handle) return handle;

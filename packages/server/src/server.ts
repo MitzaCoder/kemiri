@@ -113,7 +113,7 @@ import { PullReviewService } from "./pull-review.ts";
 import { PullRequestReader } from "./pull-requests.ts";
 import { GithubReviewReader, ScheduleEventPoller, ScheduleEventStore } from "./schedule-events.ts";
 import { type RunCommand } from "./host-commands.ts";
-import { ScheduleScheduler, ScheduleStore } from "./schedules.ts";
+import { resolveTimezone, ScheduleScheduler, ScheduleStore } from "./schedules.ts";
 import { RECOVERY_JOURNAL_FILE, readSelfUpdate, SelfUpdate, selfUpdateDisabledReason } from "./self-update.ts";
 import { runCandidateSelfTest } from "./candidate-self-test.ts";
 import { failedSessionOpens, setSessionUpgradeObserver } from "./session-schema.ts";
@@ -450,6 +450,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	let usageDrain: UsageDrainMonitor | undefined;
 	let drainInvestigation: UsageDrainInvestigation | undefined;
 	let readUsageDrainMode: () => UsageDrainMode = () => DEFAULT_USAGE_DRAIN_MODE;
+	let readReaderTimezone: () => string | undefined = () => undefined;
 	const usagePause = (options.features ?? HARNESS_FEATURES).includes("usage-pause") ? await UsagePauseGate.open({
 		dataDir, log,
 		...(options.now === undefined ? {} : { now: options.now }),
@@ -584,6 +585,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		: new SharedBrowser({
 			configDir: options.configDir ?? resolveConfigDir(), dataDir, log, ...(options.now === undefined ? {} : { now: () => new Date(options.now!()).toISOString() }),
 			agentCommand: async () => { const ready = await browsers.ensureReady(); return typeof ready === "string" ? null : ready.binary; },
+			timeZone: () => readReaderTimezone() ?? options.timezone ?? resolveTimezone(),
 			...(options.sharedBrowser ?? {}),
 		});
 	await sharedBrowser?.open();
@@ -881,6 +883,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	}, () => boundPort);
 	await userSettings.open();
 	readUsageDrainMode = () => userSettings.usageDrainMode;
+	readReaderTimezone = () => userSettings.readerTimezone;
 	usageDrain?.settingsChanged();
 	const tailscale = options.appTailscale ?? new TailscaleServe();
 	const trustedProxies = options.auth?.trustedProxies ?? serverSettings.KEMIRI_TRUSTED_PROXIES?.split(",") ?? [];

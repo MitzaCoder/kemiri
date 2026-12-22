@@ -12,10 +12,11 @@ import {
 import { findBrowserExecutable } from "./agent-browser.ts";
 import { ServerError } from "./errors.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
+import { resolveTimezone } from "./schedules.ts";
 import { AgentBrowserRunner } from "./shared-browser-agent.ts";
 import { BrowserHost, type AgentIdentity, type SiteDecision, type Tab } from "./shared-browser-host.ts";
 import { hiddenScreen } from "./shared-browser-display.ts";
-import { ChromiumProcess, SCREEN_FAILURE } from "./shared-browser-process.ts";
+import { ChromiumProcess, XVFB_MISSING } from "./shared-browser-process.ts";
 import { BrowserSites, siteHost } from "./shared-browser-sites.ts";
 import { createSharedBrowserExtension } from "./shared-browser-tools.ts";
 import type { TabViewer } from "./shared-browser-viewer.ts";
@@ -50,6 +51,8 @@ export type SharedBrowserOptions = {
 	configDir?: string;
 	log: (message: string) => void;
 	now?: () => string;
+	/** The owner's time zone, else the backend's, for the times shown to them and to agents. Default: the backend's. */
+	timeZone?: () => string;
 	/** The agent-browser executable, installed on demand; null when it cannot be had. */
 	agentCommand: () => Promise<string | null>;
 	/** A cheap look at whether agent-browser is installed already (no download). */
@@ -85,7 +88,7 @@ export class SharedBrowser {
 			screen: () => this.#stored.screen, scopePrefix: `kemiri-browser-${hash}`, ...(options.startChromium ? { start: options.startChromium } : {}),
 		});
 		this.host = new BrowserHost({
-			...(options.configDir ? { configDir: options.configDir } : {}), directory: this.directory, process: this.#process, sites: this.sites, log: options.log, ...(options.now ? { now: options.now } : {}),
+			...(options.configDir ? { configDir: options.configDir } : {}), directory: this.directory, process: this.#process, sites: this.sites, log: options.log, timeZone: options.timeZone ?? resolveTimezone, ...(options.now ? { now: options.now } : {}),
 			disconnectAgent: tabId => { void this.runner.closeTab(tabId); },
 			notifyHandBack: (tab, conversationId, threadId) => {
 				const binding = [...this.#bindings].find(candidate => candidate.projectId === tab.projectId);
@@ -223,7 +226,7 @@ export class SharedBrowser {
 		const value = !chromium
 			? { available: false, reason: "No Chromium or Chrome was found on this backend. Install one, or set KEMIRI_BROWSER_EXECUTABLE." }
 			: process.platform === "win32" ? { available: false, reason: "The shared browser needs Linux or macOS." }
-			: process.platform === "linux" && !hiddenScreen() ? { available: false, reason: SCREEN_FAILURE } : { available: true };
+			: process.platform === "linux" && !hiddenScreen() ? { available: false, reason: XVFB_MISSING } : { available: true };
 		this.#availability = { at: Date.now(), value };
 		return value;
 	}

@@ -1040,7 +1040,9 @@ under the system temp directory in `ksb-<uid>-<hash of the data dir>/`, because 
 - **Starting and adopting.** Chromium starts detached, in a user systemd scope when one is available (the probe terminals and
   apps use), so a backend restart or deploy leaves it running; without a user scope it is detached only and the
   plain-process fallback may not survive a service restart. On Linux, use the existing private X display named by
-  `KEMIRI_BROWSER_DISPLAY` (never the desktop's `DISPLAY`), otherwise `Xvfb` on `PATH`. A shell in the same detached
+  `KEMIRI_BROWSER_DISPLAY` (never the desktop's `DISPLAY`), otherwise `Xvfb` on `PATH`. With neither, Linux refuses to
+  start rather than run headless, and the reason (in Settings, the Browser panel and the agent's tool result) gives the
+  install command for Debian or Ubuntu, Fedora, Arch and Nix. macOS needs no X server. A shell in the same detached
   scope starts Xvfb with `-displayfd` for atomic display selection, no TCP listener and a fresh private Xauthority cookie.
   Its screen uses 96 DPI. **Screen size** (`browser.settings.set { screen }`, T745) is a backend setting in
   `browser/settings.json`: Compact 1024 × 768, Laptop 1366 × 768 (default, including existing installations),
@@ -1140,7 +1142,8 @@ solve a check, retry a refusal or look for another route. A plain 403 does not l
 
 For 429 and 503 an explicit `Retry-After` (seconds or HTTP date) sets an in-memory deadline for that hostname across
 all agent tabs on the backend. The host checks both tool authorization and intercepted requests, including redirects.
-It reports the earliest retry time in Europe/Bucharest. Owner control is exempt from this pause, not from Never rules.
+It reports the earliest retry time, with the zone named, in the reader's time zone (the one last reported by the
+owner's apps, as for `local_time`), else the backend's (`KEMIRI_TIMEZONE`, then the computer's clock). Owner control is exempt from this pause, not from Never rules.
 
 Tools: `browser_open`, `browser_sign_in`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_select`, `browser_check`,
 `browser_press`, `browser_scroll`, `browser_text`, `browser_wait`, `browser_back` and `browser_screenshot` (saves a PNG
@@ -3695,6 +3698,11 @@ into a timeline, shows requests and parts in pages and estimates shares by UTF-8
 (or four bytes per token without a total). The cache boundary is approximate; carried cost shares input and cache
 cost by size. Opening a part reads that entry separately. The server masks likely secrets by default, including in
 copies. Reveal requests unmasked text for that part. Pattern detection cannot guarantee that every secret is found.
+One function (`maskSecrets`) masks parts and Wire on the server, so web, Android and their copies show the same text.
+A `Cookie` or `Set-Cookie` header line loses its whole value, attributes included. A value assigned to a secret-like
+name is masked to its closing quote, through escapes, shell joins and quotes escaped inside one or more levels of JSON
+strings; a string cut off before it closes is masked to the end of its line. Cookie options such as `curl -b` are not
+recognised.
 
 **Exact and Wire.** With the switch on, the existing `RequestLog.observeModels` listener captures tagged conversation
 requests for which the provider exposes a JSON body. There is no pi-durable change. Internal requests have a separate view. Keep-warm calls are not conversation recordings. The listener observes the final `onPayload` replacement and the fetch body,

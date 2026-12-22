@@ -10,8 +10,8 @@ export function retryDeadline(value: string, now: number): number | undefined {
 	return until > now && Number.isFinite(new Date(until).getTime()) ? until : undefined;
 }
 
-function retryTime(until: number): string {
-	return new Date(until).toLocaleString("en-GB", { timeZone: "Europe/Bucharest", timeZoneName: "short" });
+function retryTime(until: number, timeZone: string): string {
+	return new Date(until).toLocaleString("en-GB", { timeZone, timeZoneName: "short" });
 }
 
 export function verificationUrl(address: string, child: boolean): boolean {
@@ -24,7 +24,7 @@ export function verificationUrl(address: string, child: boolean): boolean {
 }
 
 /** Reduce response headers immediately. Never keep raw values (even a challenge marker can contain a token). */
-export function documentBlock(host: string, status: number, headers: Record<string, string>, now: number) {
+export function documentBlock(host: string, status: number, headers: Record<string, string>, now: number, timeZone: string) {
 	let verification = false, until: number | undefined;
 	for (const [name, value] of Object.entries(headers)) {
 		switch (name.toLowerCase()) {
@@ -37,7 +37,7 @@ export function documentBlock(host: string, status: number, headers: Record<stri
 	const reason = verification ? "Human verification required" : status === 401 ? "Sign-in required"
 		: status === 403 || status === 451 ? "Site refused access" : status === 429 ? "Too many requests"
 		: status === 503 ? "Site unavailable" : undefined;
-	const step = `${reason} (HTTP ${status})${until ? `. Wait until ${retryTime(until)}` : ""}`;
+	const step = `${reason} (HTTP ${status})${until ? `. Wait until ${retryTime(until, timeZone)}` : ""}`;
 	return { until, block: reason ? { host, step, verification } : undefined };
 }
 
@@ -49,6 +49,8 @@ export class BrowserBlocks {
 	constructor(
 		private readonly notify: (tab: Tab, block: BrowserBlock, signal: AbortSignal) => void,
 		private readonly scheduleSave: () => void,
+		/** The zone wait times are written in, read each time: the owner's can change while the backend runs. */
+		private readonly timeZone: () => string,
 	) {}
 
 	// Only the existing recovery flag survives a restart. Clearing an alert or handing back is not a successful load.
@@ -62,12 +64,12 @@ export class BrowserBlocks {
 		const until = this.#until.get(host);
 		if (!until) return;
 		if (Date.now() >= until) { this.#until.delete(host); return; }
-		return `The site requested a pause until ${retryTime(until)} (Retry-After). Do not retry or use another route.`;
+		return `The site requested a pause until ${retryTime(until, this.timeZone())} (Retry-After). Do not retry or use another route.`;
 	}
 
 	/** Document and background reads share the same per-host deadline. */
 	recordResponse(host: string, status: number, headers: Record<string, string>): BrowserBlock | undefined {
-		const { block, until } = documentBlock(host, status, headers, Date.now());
+		const { block, until } = documentBlock(host, status, headers, Date.now(), this.timeZone());
 		if (until) this.#until.set(host, Math.max(until, this.#until.get(host) ?? 0));
 		return block;
 	}

@@ -88,7 +88,7 @@
 	.switch[aria-checked='true'] .track { background: color-mix(in oklab, var(--accent-2) 35%, var(--chat-surface-2)); }
 	.switch[aria-checked='true'] .thumb { transform: translateX(1rem); background: var(--accent-2); }
 	.note { margin: 6px 0 0; font-size: 0.8125rem; color: var(--chat-fg-muted); }
-	.note.warn { color: var(--chat-warning); }
+	.note.warn { color: var(--chat-warning); white-space: pre-line; }
 	.roles { display: flex; gap: 6px; flex-wrap: wrap; }
 	.roles button { border: 1px solid var(--chat-border); background: var(--chat-surface); color: var(--chat-fg-muted); border-radius: 999px; padding: 4px 12px; font-size: 0.8125rem; cursor: pointer; min-height: 2rem; }
 	.roles button[aria-pressed='true'] { color: var(--chat-fg); border-color: var(--accent-2); background: color-mix(in oklab, var(--accent-2) 14%, transparent); font-weight: 600; }

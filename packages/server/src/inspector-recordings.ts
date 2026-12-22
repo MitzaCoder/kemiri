@@ -383,6 +383,7 @@ export class InspectorRecordings {
 		// Mask string values before JSON escaping, so a quoted assignment inside tool output
 		// cannot leave its value visible. Mask credential fields as well as free text.
 		const safe = (key: string, value: unknown) => {
+			if (/cookie$/i.test(key) && Array.isArray(value)) return '••••';
 			if (typeof value !== 'string') return value;
 			if (/(?:token|secret|password|credential|cookie|authorization|api[_-]?key)$/i.test(key)) return '••••';
 			return maskSecrets(value);
