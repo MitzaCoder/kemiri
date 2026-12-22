@@ -89,21 +89,25 @@ export class BrowserBlocks {
 	}
 
 	frame(tab: Tab, url: string, loader?: string): void {
-		const child = loader === undefined;
-		const pending = this.#pending.get(tab);
-		let block = !child && pending?.loader === loader ? pending.block : undefined;
-		const host = siteHost(child ? tab.url : url);
-		if (host && verificationUrl(url, child)) block = { host, step: "Human verification required", verification: true };
-		if (block) this.#refused(tab, true);
-		else if (!child && pending?.loader === loader && (!tab.block?.verification || tab.control)) this.#refused(tab, false);
-		if (!child) this.#pending.delete(tab);
-		if (tab.control || tab.signIn || tab.stopped || tab.abort.signal.aborted) return;
-		if (!child) {
-			// An automatic refresh is not a hand-back.
-			if (!tab.block?.verification) this.clear(tab);
+		if (loader === undefined) {
+			// A request may be the only event for a cross-process widget. It says nothing about access.
+			if (verificationUrl(url, true)) tab.verificationFrameSeen = true;
+			return;
 		}
-		if (tab.block?.verification || !block) return;
+		tab.verificationFrameSeen = false;
+		const pending = this.#pending.get(tab);
+		this.#pending.delete(tab);
+		const matched = pending?.loader === loader;
+		let block = matched ? pending.block : undefined;
+		const host = siteHost(url);
+		if (host && verificationUrl(url, false)) block = { host, step: "Human verification required", verification: true };
+		if (block) this.#refused(tab, true);
+		else if (matched) this.#refused(tab, false);
+		if (tab.control || tab.signIn || tab.stopped || tab.abort.signal.aborted) return;
+		// An unmatched commit (e.g. a browser error page) is not evidence that the check cleared.
+		if (tab.block?.verification && (!matched || block?.verification)) return;
 		this.clear(tab);
+		if (!block) return;
 		tab.block = block;
 		const alert = new AbortController();
 		this.#alerts.set(tab, alert);

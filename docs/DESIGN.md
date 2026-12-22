@@ -1153,11 +1153,13 @@ query string of the address is not shown in the question.
 
 The host listens for Chromium `Network.responseReceived` on its own session. The main frame's committed loader
 identifies the document across open, click, press and back. HTTP 401, 403, 451, 429 and 503 stop the action. The host
-also recognizes verification by `cf-mitigated`, `x-amzn-waf-action`, `x-datadome`, `x-dd-b`, Google’s `/sorry/` path
-and known verification iframe origins and paths. It does not interpret page text, 202 or 405 alone as a challenge.
+also recognizes verification by `cf-mitigated`, `x-amzn-waf-action`, `x-datadome`, `x-dd-b`, Google’s `/sorry/` path on the main document.
+Known verification frame requests only add a note to snapshots until the next main commit. A widget may
+be unrelated to the task. Agents must never interact with one and request Take over only for an actual obstacle. It does not interpret page text, 202 or 405 alone as a challenge.
 The host reduces headers immediately to a reason and optional deadline. Board alerts use the sign-in question path
 with the host and reason only, never raw headers or page text. They direct the owner to Browser → Live → Take over.
-Only a manual step warrants Take over. A verification pauses agent tools until explicit Hand back. The agent must not
+Only a manual step warrants Take over. A verification pauses agent tools until explicit Hand back
+or a new main commit with a matching response that no longer indicates a check. The agent must not
 solve a check, retry a refusal or look for another route. A plain 403 does not lock the site.
 
 For 429 and 503 an explicit `Retry-After` (seconds or HTTP date) sets an in-memory deadline for that hostname across

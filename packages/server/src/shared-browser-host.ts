@@ -69,6 +69,7 @@ export type Tab = {
 	callQueue?: Promise<void>;
 	needsSnapshot?: boolean;
 	block?: BrowserBlock;
+	verificationFrameSeen?: boolean;
 	deniedNavigation?: string;
 	idleTimer?: ReturnType<typeof setTimeout>;
 	abort: AbortController;
