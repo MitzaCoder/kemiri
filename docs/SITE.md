@@ -99,7 +99,9 @@ are hand-written HTML with no build step.
 
 Start the next page with `bun scripts/new-release-page.ts TAG YYYY-MM-DD "Headline"`,
 which fills `scripts/release-page.template.html` and puts the release first in the
-index. The steps, and when the page may go live, are in [RELEASE.md](RELEASE.md).
+index. A page written before its release waits as a draft in `docs/releases/`, because
+everything under `site/` is published with main; pilot.11 does this. The steps, and when
+the page may go live, are in [RELEASE.md](RELEASE.md).
 `scripts/site.test.ts` checks that every non-RC release with notes in `docs/releases/` is in
 the index, that the latest one has a page with its update command and GitHub link, and
 that no template TODO is published.

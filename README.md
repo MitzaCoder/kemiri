@@ -25,12 +25,18 @@ Kemiri is a personal AI workbench: coordinators delegate to background agents an
 - **Watch agents browse.** An optional, off-by-default shared browser lets you watch or take over on web and Android. Linux requires a hidden screen, typically Xvfb. Agents share the browser's computer user, so read the [setup and limit](docs/OPERATIONS.md#shared-browser) first.
 - **Read public pages.** The built-in `url-to-markdown` skill needs no separate Bun. It opens a live source, reports its final URL and dates, and searches or outlines the text. Poppler adds PDF support. Local Chromium can replay JavaScript pages without a signed-in session.
 - **Review GitHub pull requests.** With the optional GitHub CLI (`gh`), see requests for review, read changes and draft comments. Posting requires separate approval.
+- **Approve administrator commands.** From pilot.11, an agent on Linux can ask to run one command as root. You read it and type your password on the web or Android. It is on by default; [turn it off or set who may ask](docs/OPERATIONS.md#administrator-commands). macOS does not have it.
+- **Delete a coordinator.** From pilot.11, preview what will be erased and kept, with 10 seconds to undo. Ignored files in its folders are [erased too](docs/OPERATIONS.md#deleting-a-coordinator).
 
 On web and Android, enable **Settings → This computer → Advanced → Inspector** and choose **More actions → Inspect conversation** to explore requests. Inspector keeps new request recordings for 90 days and rebuilds older requests from saved messages. Changes compares consecutive requests and shows what a summary replaced. Items sorts parts by size, sends or cost. Findings links repeated output and overlapping instructions to their sources. Internal separates summaries and maintenance from chat requests. Project compares standing text sent to coordinators and workers. For outside agents, Exchange shows only stored inputs and replies. Wire checks the recorded provider body. Token shares are approximate. Secrets are stored as sent and likely secrets are masked by default.
 
 Usage shows subscription limits, forecasts and prompt cache health. Kemiri can warn or pause new requests when a limit drains fast.
 
 ## Upgrading existing installations
+
+**Before updating to pilot.11,** read the [pilot.11 release notes](docs/releases/v0.1.0-pilot.11.md):
+back up, check free disk space, and stop and start Kemiri once after **Update now** from pilot.8,
+9 or 10. The [install guide](docs/INSTALL.md#update) has the update, go-back and backup steps.
 
 **Before updating from pilot.8:** stop and back up each backend. The database conversion
 is one-way. Antigravity workers run without a terminal sandbox and
@@ -79,7 +85,7 @@ Open the private pairing URL in the same browser. Then connect a provider, choos
 
 **Local models.** On web or Android open **Settings → This computer → Local models**. Kemiri checks common localhost ports and loopback OpenAI-compatible servers in `~/.pi/agent/models.json`. For another trusted machine, enter its API address (for example `https://models.example.org/v1`) and choose **Add server**. Use **Refresh** after adding models. Search by model ID in chat, project worker settings or schedules. The backend must reach the server without a key. Selected models receive conversation and tool data, so use a trusted network. Kemiri records local usage at zero cost.
 
-[Download the signed Android APK](https://github.com/MitzaCoder/kemiri/releases/download/v0.1.0-pilot.10/kemiri-v0.1.0-pilot.10-android-universal.apk) (Android 12+, version code 1000009). Your phone needs your backend reachable over HTTPS; the APK is not a tunnel. Real-network Android pairing and macOS background service acceptance have automated coverage only.
+[Download the signed Android APK](https://github.com/MitzaCoder/kemiri/releases/download/v0.1.0-pilot.10/kemiri-v0.1.0-pilot.10-android-universal.apk) (Android 12+, version code 1000010). Your phone needs your backend reachable over HTTPS; the APK is not a tunnel. Real-network Android pairing and macOS background service acceptance have automated coverage only.
 
 ### Install with your coding agent
 

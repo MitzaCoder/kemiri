@@ -54,6 +54,34 @@ or offline override. If the site fails, GitHub selection still works. If the
 site installer pins the broken tag, also replace its pin and links with a
 verified safe release following [the site procedure](SITE.md).
 
+## Notes for pilot.11
+
+The [pilot.11 notes](releases/v0.1.0-pilot.11.md) are a draft. They must keep saying what
+pilot.8, 9 and 10 users do by hand: the first update is still run by their old supervisor, so
+they stop and start Kemiri once after **Update now**. In the release-preparation commit:
+
+1. Remove the `<!-- Draft release notes -->` line and the closing release-step comment. Write
+   only what the Linux, Mac and Android rehearsal showed. Check the Android version code
+   (**1000011**).
+2. Make the site page from its draft, `docs/releases/v0.1.0-pilot.11-page.html`, with the
+   publication date. The draft is kept outside `site/` so Pages cannot publish it early.
+
+   ```sh
+   bun -e 'import { addReleasePage } from "./scripts/new-release-page.ts";
+   await addReleasePage({ tag: "v0.1.0-pilot.11", date: "YYYY-MM-DD",
+     headline: "Safer updates, web search and more control from your phone",
+     template: "docs/releases/v0.1.0-pilot.11-page.html" })'
+   ```
+
+3. Replace the TODO in the new index entry with: “Later updates are tested first and undone if
+   they fail. Agents can search the web and ask for administrator commands, and you can delete a
+   coordinator.”
+4. Delete the draft page file and update this section. Check the page as described under
+   [Release notes page](#release-notes-page-on-kemiridev).
+
+After the public assets verify, follow [the site pin checklist](SITE.md#published-install-pin).
+It also covers the pilot.10 wording and commands left in the README and guides.
+
 ## Notes for pilot.10
 
 Read the [pilot.10 notes](releases/v0.1.0-pilot.10.md) before upgrading. They fix
@@ -262,6 +290,14 @@ Prefer a forward fix. **Restoring a copy discards later work in that store.** Ke
 **Upgrade backups** unticked in **Review and free up** while rollback is possible.
 A healthy project open starts a 14-day wait before a copy can be offered for removal.
 Insufficient space or invalid indexed strings leave schema 2 unchanged, without a new copy.
+From pilot.11, deleting a coordinator removes that project's copies at the next start.
+
+On an installed release, stop Kemiri and run `kemiri rollback`. From pilot.11 it prints one
+command for each project that pilot.8 cannot read. Each sets the newer files aside and puts the
+identified copy back. Run them **before** starting Kemiri. A project with no single identifiable
+copy is named and left alone. While Kemiri runs, such a rollback changes nothing and says to
+stop first. Use the manual steps below on source and deploy installations, from an older
+release's CLI, or when the printed commands cannot be used.
 
 On **every backend** that ran the new code:
 
@@ -288,15 +324,23 @@ available, keep all current files and use the newer release rather than starting
 
 ### Pi 1.11.0 session-store rollback
 
-Drain work and take a stopped backup on each backend before updating. Schema 3
-is unchanged, but pi 1.10.0 cannot resume a live `pi.codemode.deadline` task.
-Do not rely on code rollback alone. Follow the restoration steps below, using
-`session.sqlite.pre-pi-1.11.0.backup` for each store upgraded from pi 1.10.0
-(or directly from pi 1.8.0). Use the copy from the actual upgrade being undone,
-not an earlier release's backup. Set aside stores first created on pi 1.11.0.
-Restoring loses subsequent changes. Space and retention rules below still apply.
+**Going back from pilot.11 to pilot.9 or pilot.10 needs no restore.** Schema 3 is unchanged
+and those releases read the upgraded stores. Do not put an older copy back: that would discard
+work for no reason. `kemiri rollback` says so.
+
+The one exception is a script with a time limit that was still waiting when Kemiri stopped. Pi
+1.10.0 cannot resume its `pi.codemode.deadline` task. `kemiri rollback` names the project; if
+that chat stays busy, press **Stop** there.
+
+Only restore a copy if that exact waiting work matters more than everything done since. Drain
+work, stop the server and follow the steps in the next section, using
+`session.sqlite.pre-pi-1.11.0.backup` for each store upgraded from pi 1.10.0 (or directly from
+pi 1.8.0). Use the copy from the upgrade being undone, not an earlier release's backup. Keep
+stores first created on pi 1.11.0 aside. Space and retention rules below still apply.
 
 ### Pi 1.10.0 session-store rollback
+
+No published pilot used pi 1.8.0. This concerns source and deploy installations only.
 
 In builds with **Review and free up**, keep **Upgrade backups** unticked while a rollback may still be needed.
 The review can offer a verified copy after 14 days without store open errors. Confirming its removal takes away

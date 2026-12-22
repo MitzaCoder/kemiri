@@ -1,0 +1,183 @@
+<!doctype html>
+<!-- Release page template. Draft of the pilot.11 page. docs/RELEASE.md, "Notes for pilot.11", says how to publish it. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Safer updates, web search and more control from your phone">
+  <meta name="color-scheme" content="light dark">
+  <title>Kemiri v0.1.0-pilot.11 — release notes</title>
+  <link rel="canonical" href="https://kemiri.dev/releases/v0.1.0-pilot.11/">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://kemiri.dev/releases/v0.1.0-pilot.11/">
+  <meta property="og:title" content="Kemiri v0.1.0-pilot.11 — release notes">
+  <meta property="og:description" content="Safer updates, web search and more control from your phone">
+  <meta property="og:image" content="https://kemiri.dev/assets/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/assets/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="/assets/favicon-16.png" type="image/png" sizes="16x16">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" sizes="180x180">
+  <link rel="preload" href="/assets/fonts/atkinson-hyperlegible-next-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <script>
+    // Before first paint: the system decides light or dark; the header button switches by hand. Nothing is stored.
+    (function () {
+      var root = document.documentElement, dark = window.matchMedia("(prefers-color-scheme: dark)");
+      root.setAttribute("data-theme", dark.matches ? "dark" : "light");
+      dark.addEventListener("change", function (e) { if (!root.dataset.chosen) root.setAttribute("data-theme", e.matches ? "dark" : "light"); });
+      root.classList.add("js");
+    })();
+  </script>
+</head>
+<body id="top">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top wrap">
+  <a class="brand" href="/" aria-label="Kemiri home"><img src="/assets/logo.svg" width="32" height="40" alt="">Kemiri</a>
+  <nav aria-label="Main">
+    <a class="hide-s" href="/#start">Install</a>
+    <a href="/releases/">Releases</a>
+    <a class="hide-s" href="https://github.com/MitzaCoder/kemiri/blob/main/docs/INSTALL.md">Docs</a>
+    <a href="https://github.com/MitzaCoder/kemiri">GitHub <span aria-hidden="true">&nbsp;↗</span></a>
+    <button class="theme" type="button" aria-label="Switch between light and dark" title="Light / dark">
+      <svg class="only-dark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.5 1.5M17.2 17.2l1.5 1.5M5.3 18.7l1.5-1.5M17.2 6.8l1.5-1.5"/></svg>
+      <svg class="only-light" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
+    </button>
+  </nav>
+</header>
+<main id="main" class="rel wrap">
+  <nav class="crumbs" aria-label="Breadcrumb"><a href="/releases/">Release notes</a><span aria-hidden="true">/</span><span>v0.1.0-pilot.11</span></nav>
+  <div class="rel-head">
+    <p class="rel-meta"><span class="ver">v0.1.0-pilot.11</span><time datetime="{{DATE_ISO}}">{{DATE_LONG}}</time><span>Web, Android and backend</span></p>
+    <h1>Safer updates, web search and more control from your phone</h1>
+    <p class="lead">Later updates are tested first and undone if they fail. Agents can now search the web and ask to run administrator commands. You can delete a coordinator, and use the shared browser yourself. Read <a href="#prepare">before updating</a>.</p>
+    <div class="actions"><a class="btn" href="#update">How to update</a><a class="btn ghost" href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.11">Downloads on GitHub <span aria-hidden="true">↗</span></a></div>
+  </div>
+
+  <ul class="glance" aria-label="Highlights">
+    <li><h2>A bad update is undone</h2><p>After this one, a new version is tested before it takes over, watched for five minutes and rolled back if it fails.</p></li>
+    <li><h2>You approve administrator commands</h2><p>On Linux, an agent can ask to run one command. You read it and type your password, on the web or your phone.</p></li>
+    <li><h2>Agents can search the web</h2><p>Search with your own Brave key. Reading a web page or a PDF needs no key.</p></li>
+  </ul>
+
+  <div class="rel-cols">
+    <nav class="toc" aria-label="On this page">
+      <p>On this page</p>
+      <a href="#prepare">Before updating</a>
+      <a href="#updates">Safer updates</a>
+      <a href="#agents">What agents can do</a>
+      <a href="#delete">Delete a coordinator</a>
+      <a href="#daily">Chat and models</a>
+      <a href="#see">Browser and Inspector</a>
+      <a href="#update">How to update</a>
+      <a href="#limits">Limits and help</a>
+    </nav>
+    <div class="notes">
+      <section id="prepare" aria-labelledby="prepare-title">
+        <p class="kicker">Before updating</p>
+        <h2 id="prepare-title">Read this before you press Update</h2>
+        <ul class="changes">
+          <li><h3>Back up and check disk space</h3><p>Let work finish, stop Kemiri and <a href="https://github.com/MitzaCoder/kemiri/blob/v0.1.0-pilot.11/docs/INSTALL.md#back-up-and-restore">back up</a> its data and config folders. Upgrading a project database needs twice its size plus 128 MB free. A copy of each database is kept, so leave room for all of them. You can remove the copies after 14 healthy days.</p></li>
+          <li><h3>Computer first, then phone</h3><p>A newer phone app with an older computer shows actions that fail. Update the phone too: an older app cannot approve administrator commands.</p></li>
+          <li><h3>The first start may be slow</h3><p>Kemiri copies your project databases first. The web app may say “Kemiri is starting”. Then open each project once. If one says there is not enough space, nothing was changed: free some and open it again.</p></li>
+          <li><h3>The shared browser on Linux needs Xvfb <span class="where">Linux</span></h3><p>Pilot.10 could run without this hidden screen. If you use the shared browser, install it (<code>sudo apt install xvfb</code> on Debian or Ubuntu, <a href="https://github.com/MitzaCoder/kemiri/blob/v0.1.0-pilot.11/docs/OPERATIONS.md#shared-browser">other systems</a>). Then turn the browser off and on.</p></li>
+          <li><h3>Administrator commands are on by default <span class="where">Linux</span></h3><p>This applies where device sign-in is required. Nothing runs without your password. Turn it off in <b>Settings → This computer → Advanced → Administrator commands</b>.</p></li>
+          <li><h3>From pilot.8 or older the database change is one-way</h3><p>Pilot.8 cannot read an upgraded project. Keep the upgrade backups and do not delete a coordinator while you might go back. Antigravity workers also have wider access than in pilot.8, with automatic permission approval.</p></li>
+        </ul>
+      </section>
+
+      <section id="updates" aria-labelledby="updates-title">
+        <p class="kicker">Updates</p>
+        <h2 id="updates-title">Later updates protect your work</h2>
+        <p class="intro">These apply to updates that start from pilot.11. Your update to pilot.11 is still run by your old version.</p>
+        <ul class="changes">
+          <li><h3>Tested before the switch <span class="where">Backend</span></h3><p>The new version checks itself on copies of your newest projects while the old one keeps running.</p></li>
+          <li><h3>Undone if it fails <span class="where">Backend</span></h3><p>Kemiri watches the new version for five minutes and goes back by itself. If that would lose work you did meanwhile, it pauses and asks you. Nothing is deleted.</p></li>
+          <li><h3>A failed version is set aside <span class="where">Web · Android</span></h3><p>It is not offered again until you allow it. You can preview a private bug report. Nothing is sent unless you send it.</p></li>
+          <li><h3>Going back is clearer <span class="where">Backend</span></h3><p><code>kemiri rollback</code> says what your data needs. <code>kemiri update</code> never installs an older version unless you name it.</p></li>
+        </ul>
+      </section>
+
+      <section id="agents" aria-labelledby="agents-title">
+        <p class="kicker">Agents</p>
+        <h2 id="agents-title">More they can do, with your approval</h2>
+        <ul class="changes">
+          <li><h3>Administrator commands <span class="where">Web · Android</span></h3><p>See the exact command, then choose <b>Review and run…</b> or <b>Don’t run</b>. Choose who may ask in each project. The agent sees the output unless you tick <b>Only show me the output</b>.</p></li>
+          <li><h3>Web search <span class="where">Web · Android</span></h3><p>Add your Brave Search API key in <b>Settings → This computer → AI accounts → Web search</b>.</p></li>
+          <li><h3>Page reading <span class="where">Backend</span></h3><p>Agents read a live page or a PDF and check what it says. No key is needed. PDFs need Poppler on the computer.</p></li>
+        </ul>
+      </section>
+
+      <section id="delete" aria-labelledby="delete-title">
+        <p class="kicker">Coordinators</p>
+        <h2 id="delete-title">Delete a coordinator, not only archive it</h2>
+        <p class="intro">Open the conversation list, choose <b>Manage</b>, then <b>Delete…</b>. You see what will be erased and what stays before you decide.</p>
+        <ul class="changes">
+          <li><h3>Ten seconds to undo <span class="where">Web · Android</span></h3><p>After that the deletion is permanent. You can keep its open tasks in General.</p></li>
+          <li><h3>Ignored files go too <span class="where">Backend</span></h3><p>Files that jj ignores, such as <code>.env</code>, are erased with the coordinator’s folders. Commits in your repository stay.</p></li>
+          <li><h3>The disk is cleaned after a restart <span class="where">Backend</span></h3><p>The text is erased after Kemiri next starts. That project may say it is busy for a moment. Its upgrade backups are removed too. Your own backups still hold what you deleted.</p></li>
+        </ul>
+      </section>
+
+      <section id="daily" aria-labelledby="daily-title">
+        <p class="kicker">Every day</p>
+        <h2 id="daily-title">Easier chat and more choice of models</h2>
+        <ul class="changes">
+          <li><h3>Less gets lost <span class="where">Web · Android</span></h3><p>Resend a failed message without it appearing twice. Keep a voice recording that was interrupted, as long as the app stays open.</p></li>
+          <li><h3>Look without leaving the chat <span class="where">Web · Android</span></h3><p>Preview photos, video, audio and PDFs. Peek at a task, pull request or ticket.</p></li>
+          <li><h3>New and local models <span class="where">Web · Android</span></h3><p>Claude Opus 5.6 and Sonnet 5.6 are available. Kemiri also finds model servers on your computer, under <b>Settings → This computer → Local models</b>.</p></li>
+          <li><h3>Workers follow your model order <span class="where">Web · Android</span></h3><p>If a model hits a limit or is down, the worker moves to the next one and says why. The Info tab shows how fast each model is.</p></li>
+        </ul>
+      </section>
+
+      <section id="see" aria-labelledby="see-title">
+        <p class="kicker">Off until you turn them on</p>
+        <h2 id="see-title">Use the shared browser and see what models were sent</h2>
+        <ul class="changes">
+          <li><h3>Take over a browser tab <span class="where">Web · Android</span></h3><p>Sign in by hand, or save a sign-in so an agent can sign in without seeing your password. The agent and browser still run as the same computer user, so set banks to <b>Never</b>.</p></li>
+          <li><h3>Inspector <span class="where">Web · Android</span></h3><p>Turn it on in <b>Settings → This computer → Advanced → Inspector</b>. It shows what each request contained. It keeps new requests for 90 days, with secrets as they were sent.</p></li>
+        </ul>
+      </section>
+
+      <section id="update" aria-labelledby="update-title">
+        <p class="kicker">How to update</p>
+        <h2 id="update-title">Update from pilot.10, pilot.9 or pilot.8</h2>
+        <p class="intro">Your projects, paired devices, credentials and settings stay where they are. Read <a href="#prepare">before updating</a> first.</p>
+        <ol class="how">
+          <li>
+            <h3>Update the computer</h3>
+            <p>In <b>Settings → About</b>, choose <b>Update now</b>, check the versions and confirm. Or stop Kemiri and use a terminal. With a background service, <a href="https://github.com/MitzaCoder/kemiri/blob/v0.1.0-pilot.11/docs/INSTALL.md#update">stop and start the service</a> around the update instead.</p>
+            <div class="code"><div class="code-bar">Terminal<button class="copy" type="button" data-copy="kemiri update --version v0.1.0-pilot.11&#10;kemiri start">Copy</button></div><pre><code>kemiri update --version v0.1.0-pilot.11
+kemiri start</code></pre></div>
+          </li>
+          <li>
+            <h3>Stop and start Kemiri once</h3>
+            <p>Only if you used <b>Update now</b>. This starts the new update protection. With the Linux background service:</p>
+            <div class="code"><div class="code-bar">Terminal<button class="copy" type="button" data-copy="systemctl --user restart aiki-local.service">Copy</button></div><pre><code>systemctl --user restart aiki-local.service</code></pre></div>
+            <p style="margin-top:.8rem">On macOS or in a terminal, follow <a href="https://github.com/MitzaCoder/kemiri/blob/v0.1.0-pilot.11/docs/INSTALL.md#after-your-first-update-to-pilot11">these steps</a>.</p>
+          </li>
+          <li>
+            <h3>Update the Android app</h3>
+            <p>Get the signed APK from the <a href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.11">v0.1.0-pilot.11 release page</a>. Check its hash, certificate and code 1000011 against <code>RELEASE-MANIFEST.json</code>. Install it over the app you have. Do not uninstall first. Reload every browser tab too.</p>
+          </li>
+        </ol>
+        <p style="margin-top:1.2rem">To go back, follow <a href="https://github.com/MitzaCoder/kemiri/blob/v0.1.0-pilot.11/docs/INSTALL.md#go-back-to-the-previous-version">the go-back steps</a>. Still on pilot.3 or earlier? Go through pilot.4 first, as the <a href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.5">pilot.5 notes</a> describe. New here? <a href="/#start">Start with the install steps</a>.</p>
+      </section>
+
+      <section id="limits" aria-labelledby="limits-title">
+        <p class="kicker">Good to know</p>
+        <h2 id="limits-title">Limits and help</h2>
+        <aside class="bounds"><strong>Still an early pilot.</strong> Linux is the tested host; macOS and Windows through WSL are experimental. Nobody has run this release on a real Mac yet. macOS has no administrator commands, and page reading there does not find the normal Chrome app. Web search needs your own Brave key. The Inspector cannot find every secret: cookies passed as command options are not hidden. The Android app needs Android 12 or newer and your backend reachable over HTTPS. There are no phone push notifications yet. Every paired device has full owner access, so keep the backend private.</aside>
+        <p style="margin-top:1.2rem">Something off? Write to <a href="mailto:support@kemiri.dev">support@kemiri.dev</a> with your version and what you saw. Never send credentials, pairing links or private conversations.</p>
+      </section>
+      <div class="rel-end"><a href="/releases/">←&nbsp;All releases</a><a href="https://github.com/MitzaCoder/kemiri/releases/tag/v0.1.0-pilot.10">Previous: v0.1.0-pilot.10&nbsp;↗</a></div>
+    </div>
+  </div>
+</main>
+<footer class="foot-site wrap">
+  <p>Built on <a href="https://github.com/earendil-works/pi/tree/main/packages/durable">pi durable</a>. Open source, <a href="https://github.com/MitzaCoder/kemiri/blob/main/LICENSE">MIT licensed</a>.</p>
+  <nav aria-label="More"><a href="/releases/">Release notes</a><a href="/privacy/">Privacy</a><a href="mailto:support@kemiri.dev">Contact</a></nav>
+</footer>
+<script src="/home.js" defer></script>
+</body>
+</html>

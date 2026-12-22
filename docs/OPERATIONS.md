@@ -3,7 +3,10 @@
 For first installation and pairing, use the [install guide](INSTALL.md). The verified
 downloads are for pilot.10. The [pilot.10 notes](releases/v0.1.0-pilot.10.md)
 cover macOS 27 recovery, the one-way database conversion from pilot.8, permissions and update steps. Native macOS background-service and
-Android real-network pairing have automated coverage only.
+Android real-network pairing have automated coverage only. The administrator command, Inspector, coordinator
+deletion, web search and page reading sections below describe pilot.11; see its
+[notes](releases/v0.1.0-pilot.11.md). Updating, going back and backups are in the
+[install guide](INSTALL.md#updating-rollback-backup-and-removal).
 Commands and source paths below are relative to the repository root. For current
 authentication behavior, see [device sign-in](DESIGN.md#device-sign-in).
 
@@ -248,28 +251,88 @@ control access to those apps; Kemiri device sign-in does not protect their links
 
 ## Shared browser
 
-The shared browser lets you watch an agent browse and take over a tab on web or Android.
-It is **off by default**. The backend needs Chromium: it uses
+The shared browser lets you watch an agent browse and, from pilot.11, take over a tab on web or Android.
+It is **off by default**. The backend needs Chromium or Google Chrome: it uses
 `KEMIRI_BROWSER_EXECUTABLE` if set, otherwise it prefers Google Chrome to Chromium on `PATH`.
-Turn it on in **Settings → Computer → Advanced → Shared browser**, then choose
+Turn it on in **Settings → This computer → Advanced → Shared browser**, then choose
 the projects and roles that get browser tools. `KEMIRI_SHARED_BROWSER=off` removes
 the capability altogether. Chromium keeps one lasting profile under
 `<data>/browser/` and keeps running through a backend restart. Turning the switch
 off closes it.
 
-For a normal browser on a hidden screen, install `Xvfb` on the Linux backend’s `PATH`
-(on NixOS, add `pkgs.xvfb` to `environment.systemPackages`). Alternatively, set
+On Linux, pilot.11 runs a normal browser on a hidden screen and needs `Xvfb` on the backend’s `PATH`.
+Without it the browser does not start, and its message gives these commands:
+
+```sh
+sudo apt install xvfb                      # Debian or Ubuntu
+sudo dnf install xorg-x11-server-Xvfb      # Fedora
+sudo pacman -S xorg-server-xvfb            # Arch
+nix profile install nixpkgs#xvfb           # Nix
+```
+
+On NixOS you can instead add `pkgs.xvfb` to `environment.systemPackages`. Alternatively, set
 `KEMIRI_BROWSER_DISPLAY` to an existing private X display accessible to the backend.
 Do not point it at a personal desktop. Kemiri does not stop an externally supplied display.
-Linux requires a working hidden screen. A launch failure appears in the Browser tab and
-Shared browser settings. On macOS, and for existing headless sessions, both show Headless. After changing the setup, turn the shared browser off and
+A launch failure appears in the Browser tab and Shared browser settings. On macOS the browser runs
+headless, without a screen. After changing the setup, turn the shared browser off and
 back on when no one is using it. Restarting the backend alone preserves the old browser.
 
 **Limit.** By default the agent’s shell and Chromium run as the same operating-system
 user. Kemiri filters what the agent’s tools can see and enforces site rules, but it
 cannot stop an agent that deliberately reads that user’s files or the browser’s
-debugging port. See the [design](DESIGN.md#shared-browser-t716-stage-1-watch-t719).
+debugging port. See the [design](DESIGN.md#shared-browser-t716-watch-t719-take-over-t720-android-t721-and-saved-sign-ins-t722).
 Set banks and similar sites to Never, prefer low-privilege accounts and watch the first runs.
+
+## Administrator commands
+
+Agents can ask to run one command as administrator (root). It is **on by default** on Linux backends
+that require device sign-in and use glibc and a working `sudo`. macOS and Linux without glibc (such
+as Alpine) show it as unavailable. Nothing runs until a paired device reads the exact command and
+types the account’s sudo password. There are no remembered approvals. The output goes to the agent
+unless you tick **Only show me the output**. Requests expire after 24 hours.
+
+Turn it off in **Settings → This computer → Advanced → Administrator commands** with
+**Let agents ask to run commands as administrator**, which also withdraws waiting requests. The same
+group chooses which agents may ask in each project.
+
+Kemiri checks the program and the files named in the command for changes before it runs. The card
+says **Contents not checked** for files only root can read and for very large files. It does not
+check what a script reads by itself. Read every command before you approve it: root can change
+anything on that computer.
+
+## Inspector
+
+The Inspector shows what each model request contained. It is **off by default**: turn it on in
+**Settings → This computer → Advanced → Inspector**, then open a conversation and choose
+**More actions → Inspect conversation**.
+
+While on, it keeps new request recordings on the backend for 90 days. **Secrets are stored as they
+were sent.** Likely secrets are masked on screen until you reveal them, but masking cannot find all
+of them. In particular, cookies passed as command options such as `curl -b` are not masked. Older
+requests are rebuilt from saved messages. Treat the data folder and its backups as secret.
+
+## Deleting a coordinator
+
+**Manage → Delete…** in the conversation list shows what will be erased, changed and kept. General
+cannot be deleted. There are 10 seconds to **Undo**; after that it is permanent.
+
+- Ignored files in the coordinator’s and its workers’ folders, such as `.env`, and repositories
+  nested inside those folders are erased. Commits in the repository stay.
+- A folder Kemiri cannot save whole, for example one with a very large new file, moves to
+  `<data>/projects/<id>/saved-changes` instead.
+- The chats and records are erased from disk after Kemiri next starts. That project may answer that
+  it is busy for a moment. With too little free space, you are told how much is needed and Kemiri
+  tries again at a later start. Nothing is erased while an update is being checked.
+- That project’s upgrade backups are removed too, so it can no longer go back to pilot.8.
+- Backups and filesystem snapshots you made yourself still contain the deleted data.
+
+## Web search and page reading
+
+Agents search with Brave Search and read pages with a built-in reader. Neither needs Bun or Node on
+the computer. Search needs your own Brave Search API key, saved under **Settings → This computer →
+AI accounts → Web search**. Reading needs no key. PDFs need
+Poppler (`sudo apt install poppler-utils`, or `brew install poppler` on macOS). Pages built only by
+JavaScript need `chromium` or `google-chrome` on `PATH`; the normal Chrome app on macOS is not found.
 
 ## Notifications
 

@@ -1,8 +1,8 @@
 # Install Kemiri locally
 
 The fresh-install commands below follow the verified public pilot.10 release.
-Read the [pilot.10 release notes](releases/v0.1.0-pilot.10.md) before updating:
-the database conversion from pilot.8 is one-way and Antigravity permissions are wider.
+**Updating?** Read the [pilot.11 release notes](releases/v0.1.0-pilot.11.md) first, then
+follow [Update](#update). Parts of this guide marked pilot.11 apply once you run pilot.11.
 Linux is the tested host; the macOS background service and Android real-network pairing
 have automated coverage only, not hands-on acceptance.
 Pilot.4 remains the upgrade bridge. Pilot.3 itself uses `aiki`;
@@ -15,6 +15,8 @@ old/new defaults require an explicit path. The installed launcher keeps using
 the [recorded directories](#commands-and-paths).
 
 Kemiri runs your agents and tools as **your user**, with your filesystem access and provider spending authority.
+From pilot.11, agents on Linux can also [ask to run a command as administrator](#optional-features); each one needs
+your password.
 Each person installs their own backend. This experimental installer is for Linux and macOS, x64/arm64; Windows
 users run it inside WSL. There is no Node fallback. Fresh data starts with device sign-in **required**. This installer
 keeps loopback binding. Do not forward the local port or expose it casually.
@@ -114,13 +116,33 @@ choose a project folder, then choose its coordinator model. Providers still conn
 Claude Code and Codex CLIs are not required. Subscription access is subject to provider policy/account eligibility;
 paid API keys are the straightforward alternative. A saved credential is not proof of successful inference.
 
-### Optional features in pilot.10
+### Optional features
 
-- **Antigravity workers have wider access than in pilot.8.** Like other workers,
-  they run commands with the backend account’s filesystem and network access.
-  There is no terminal sandbox. Kemiri automatically accepts native tool
-  permission requests from the active worker and its subagents. A separate
-  workspace does not confine them. Only enable this for trusted projects.
+**Off until you turn them on:**
+
+- **Shared browser:** agents browse in a browser you can watch. From pilot.11 you can also take over a tab.
+  It needs Chrome or Chromium, and on Linux also [Xvfb](OPERATIONS.md#shared-browser). Turn it on in
+  **Settings → This computer → Advanced → Shared browser**, then choose projects and roles.
+- **Inspector (pilot.11):** shows what each model request contained. Turn it on in
+  **Settings → This computer → Advanced → Inspector**. While on, it keeps new requests for 90 days,
+  with secrets [as they were sent](OPERATIONS.md#inspector).
+
+**On by default:**
+
+- **Administrator commands (pilot.11):** on Linux with device sign-in required, agents can ask to run one
+  command as administrator. Nothing runs until you approve it with your password. Turn it off in
+  **Settings → This computer → Advanced → Administrator commands**, switch
+  **Let agents ask to run commands as administrator**. macOS does not have it. See
+  [limits](OPERATIONS.md#administrator-commands).
+- **Local models (pilot.11):** Kemiri lists model servers it finds on this computer. See
+  **Settings → This computer → Local models**.
+
+**Need something from you:**
+
+- **Web search (pilot.11):** add your own Brave Search API key in
+  **Settings → This computer → AI accounts → Web search**. Reading a web page needs no key.
+- **Reading PDFs (pilot.11):** install Poppler on the computer (`sudo apt install poppler-utils` on Debian or
+  Ubuntu, `brew install poppler` on macOS).
 - **GitHub pull requests:** install the [GitHub CLI](https://cli.github.com/) on
   the backend and run `gh auth login` as the account running Kemiri. Check
   `gh auth status` and make sure the service can find `gh` on its PATH.
@@ -136,6 +158,11 @@ paid API keys are the straightforward alternative. A saved credential is not pro
   then choose it under **Dictation → Speech server**. Leave **Tidy dictation**
   off for standalone whisper.cpp. Choosing an account model for cleanup sends
   the transcript to that provider before the message is sent.
+- **Antigravity workers have wider access than in pilot.8.** Like other workers,
+  they run commands with the backend account’s filesystem and network access.
+  There is no terminal sandbox. Kemiri automatically accepts native tool
+  permission requests from the active worker and its subagents. A separate
+  workspace does not confine them. Only enable this for trusted projects.
 
 ## Notion sign-in
 
@@ -169,10 +196,9 @@ before consent; no account is needed to start sign-in and open its authorize pag
 - `kemiri update`: newest release on the saved channel (pilot skips rc and canary builds; stable skips all prereleases; rc includes test builds).
   `--channel pilot|stable|rc` switches channel; `--version TAG` selects an exact tag instead.
   `--runtime bun` forces the source/private-Bun fallback; `--runtime binary` requires a matching executable.
-- `kemiri rollback`: return to the previous release. A running supervisor with live rollback support restarts the server.
-  Check `kemiri status` afterwards. If a failed upgrade has new work, open the local Kemiri address on that computer.
-  `kemiri rollback --keep-data` keeps recent work but older code may not read it. `kemiri rollback --restore-backups`
-  restores upgraded projects from before the update and sets later work aside for manual recovery.
+  From pilot.11 it never installs a release older than the one you run unless `--version` names it.
+- `kemiri rollback`: return to the previous release. See [go back](#go-back-to-the-previous-version).
+  `--keep-data` and `--restore-backups` work only while an update is paused and waiting for your choice.
 - `kemiri bug-report`: preview a scrubbed Markdown report. `--copy` copies it, `--save` creates `kemiri-report.md`,
   and `--issue` prints a GitHub issue draft link. Opening that link sends the text to GitHub.
   Settings → About also offers the report and lets you allow skipped releases again.
@@ -214,95 +240,152 @@ Linux logs use the user journal.
 
 ## Updating, rollback, backup and removal
 
-**From pilot.9:** follow the [pilot.10 update steps](releases/v0.1.0-pilot.10.md#update).
-On macOS 27, keep the backup and watch the first start. Pilot.10 retries failed
-stores and clears the error marker on a healthy open. A store already converted
-by pilot.9 does not need another conversion.
+### Update
 
-**From pilot.8 to pilot.10:** let work finish and back up each
-stopped backend before updating. Allow twice the size of each project database
-plus 128 MiB free before its conversion, after accounting for earlier copies.
-[Follow the pilot.10 update steps](releases/v0.1.0-pilot.10.md). Reverting code
-alone cannot undo this conversion. Keep the upgrade backups. After a one-click
-update, restart the service or foreground launcher once to get the new supervisor.
-Reload all browser tabs and install the matching signed APK before editing drafts.
-If the old supervisor rolls back automatically, check `kemiri version`. When pilot.8 is already
-selected, **do not roll back again**: that would select the failed candidate. After conversion,
-[restore the databases](RELEASE.md#restore-pilot8-session-stores) before starting pilot.8.
+Read the release notes first. Then finish running work and [back up](#back-up-and-restore).
+Check free disk space: before upgrading a project database, Kemiri needs twice its size plus
+128 MiB free. It keeps a copy of each database, so leave room for all of them.
 
-**One-click updates:** on a release with self-update support, use **Update now** beside the navigation version
-or in Settings → About. Review the exact from → to version and release notes, then confirm. Any paired owner
-device can do this; the backend logs its session ID. The backend downloads and verifies the same binary or
-source/private-Bun fallback as `kemiri update`, on the saved channel. When ready, it holds new tool calls and waits only for commands already running,
-not agents or turns. It shows “Waiting for 1 running command (bun test, 3m)…” with Cancel.
-After five minutes, “Restart anyway” appears and requires a second confirmation:
-running commands may be killed and unsafe to retry. Set `KEMIRI_UPDATE_WAIT_TIMEOUT_MS`
-in `server.env` to change this cap. The prompt keeps new calls held until the commands
-finish or you choose. Cancel releases them without changing the running release.
-Conversations and held calls normally resume after restart. Cancel is unavailable during restart.
-Update while idle when possible. Pilot.7 introduced pi 1.6.0's newer format for
-in-progress turns; rolling back as far as pilot.6 preserves finished work but cannot
-resume a turn saved in the newer format.
+```sh
+du -h ~/.local/share/kemiri/data/projects/*/session.sqlite   # your database sizes
+df -h ~/.local/share/kemiri                                  # free space
+```
 
-`kemiri start` keeps a small supervisor alive, whether started in a terminal, systemd --user or launchd. It stops
-its child before switching code, restarts and checks the owner-only health socket for up to 30 seconds. Failure
-restores the retained code and restarts it automatically. Clients reconnect and show “Updated to v…” or
-“Update failed, rolled back: …”. The pilot.10 supervisor keeps the prior manual rollback target on failure, if any, rather
-than offering the failed release. A rollback whose old code is also unhealthy reports that separately.
-Outside updates, the supervisor restarts a live server only after seven consecutive missed checks over at
-least a minute. A dead server restarts without waiting for those checks. Supervisor changes take effect after
-a full stop and start, not when an in-app update replaces only the server.
-No service-manager command is needed during an update. Keep the supervisor running until the outcome appears.
-An interrupted switch is restored on the next `kemiri start`. The supervisor and `server.pid` locks must not be
-removed while their processes are alive. Native macOS launchd acceptance remains a release gate; automated coverage does not establish hands-on operation.
+`kemiri doctor` prints your **Data** path if it is different.
 
-**Manual CLI updates or rollback with older supervisors:** stop Kemiri first (Ctrl-C for foreground; `kemiri service remove` for an installed
-user service), run `kemiri update` or `kemiri rollback`, then `kemiri start` or `kemiri service install`.
-Manual updates require a stopped server. Download/checksum/build failures leave the selected
-release unchanged. An interrupted install can leave `.install-lock`; remove it only after confirming no installer
-is running. `install.sh --stage-only` prepares a release beside the current one without activating it.
-Source/development checkouts and deploy-watcher hosts cannot self-update; About explains why.
+**From the app:** open **Settings → About** (or use **Update now** beside the version in the
+navigation), check the from → to versions and confirm. Kemiri downloads and checks the new
+version, waits only for commands already running, then restarts. After five minutes of waiting
+you may choose **Restart anyway**, which can stop those commands part-way.
 
-**From pilot.7 to pilot.8:** stop and back up the installation, then
-run `kemiri update --version v0.1.0-pilot.8` and restart as above. Or confirm the
-exact target in **Update now**. Use the new verified installer for a pilot.4 Bun/source
-fallback as described in the pilot.8 notes and the bridge examples below. Install the separately signed pilot.8 APK over the existing app
-(versionName `0.1.0-pilot.8`, code 1000008, same signing key). Public Android builds
-have connected in-app alerts but no push. Operator-configured builds are separate.
+**From a terminal:** stop Kemiri, update, start it again.
 
-Settings → About shows available versions and release notes. Installed releases check the public GitHub API and the per-OS stop list at `https://kemiri.dev/releases/status.json`
-about once a day, without credentials; turn this off there for the whole backend. Dismissal hides the bottom-left update notice
-for that version, not the About row. Source/deploy checkouts do not check unless explicitly enabled in About.
-**Pilot.3 and earlier users:** stop it and run `aiki update --version v0.1.0-pilot.4`.
-For a supported binary install, then run `kemiri update --version v0.1.0-pilot.10`;
-for source/Bun installs use the downloaded pilot.10 installer as described below.
-Finally run `kemiri start`. For a user service, use `aiki service remove` before updating
-and `kemiri service install` afterwards. Keep existing folders and data.
-**Pilot.1 specifically:** the published exact-version update directly to pilot.4 works;
-no pilot.2/3 hop is needed. Its old updater installs pilot.4 through private Bun, not
-as a binary. Continue with the reviewed, checksum-verified pilot.10 installer:
-`sh install.sh --version v0.1.0-pilot.10 --dir "$ROOT" --runtime bun --no-service`,
-where `ROOT` is the same recorded absolute installation root. Then use `kemiri start`
-or `kemiri service install`. The bridge path was rehearsed with published assets
-on Linux x64; the pilot.6 source update and rollback were rehearsed with the release
-candidate. Neither certifies other platforms or services.
-If an old source launcher prints help for `--version`, use `aiki version` instead;
-`.aiki-install.json` and `current/.ready` also record the selected version.
-**Pilot.3 and older releases lack the self-update API/supervisor.** This stopped manual
-upgrade acquires it before you can use the button.
-Later binary updates use plain `kemiri update`. For pilot.4 source/Bun fallback upgrades to pilot.10, download and review that release’s installer and run it with the same `--dir`: pilot.4’s embedded installer only accepts the old archive layout. Source activation can retain a harmless pilot.4-written `aiki` launcher pointing at the new release; use `kemiri` from now on. Self-update changes the backend, never Android's APK.
-Install the Android APK over the old app; the published pilot.10 APK uses the same owner signing key,
-versionName `0.1.0-pilot.10`, code 1000010.
-An older installer without channel support needs that first exact-version update to acquire this behavior.
-For an installation whose updater predates binary support, download/review the new installer and rerun it with
-an explicit reviewed `--version TAG` and the same `--dir` to switch directly. An old updater may first install the
-new release through Bun; subsequent updates use its binary-aware installer. Never bypass checksum verification.
+```sh
+systemctl --user stop aiki-local.service    # Linux background service
+kemiri update
+systemctl --user start aiki-local.service
+```
 
-Back up `data/` and your config directory **while stopped**, plus repositories separately. These include provider
-credentials, conversations, artifacts and absolute repository paths: protect backups like secrets. A code rollback
-does **not** undo database migrations, so consult release notes before downgrading. Automatic health rollback
-has the same limitation. No nightly channel or unattended
-scheduled installation is enabled; each update requires an owner's confirmation.
+On macOS, use these to stop and start the background service:
+
+```sh
+launchctl bootout gui/$(id -u)/io.github.mitzacoder.aiki.local
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.mitzacoder.aiki.local.plist
+```
+
+Without a background service, press Ctrl-C in the terminal that runs `kemiri start`, run
+`kemiri update`, then `kemiri start`. Add `--version TAG` to choose an exact release.
+
+Updating the computer does not update the phone. Install the new Android APK over the old app
+afterwards, without uninstalling, and reload your browser tabs.
+
+### After your first update to pilot.11
+
+If you used **Update now** from pilot.8, pilot.9 or pilot.10, the old version's supervisor is
+still running. (The supervisor is the small program that starts, checks and restarts Kemiri.)
+Stop and start Kemiri once to get the new update protection:
+
+```sh
+systemctl --user restart aiki-local.service    # Linux background service
+```
+
+On macOS run the two `launchctl` commands above. In a terminal, press Ctrl-C and run
+`kemiri start`. An update from a terminal needs no extra restart.
+
+Open each project once. If one says there is not enough free disk space, nothing was changed:
+free some space and open it again.
+
+### What happens during an update
+
+This applies to updates that **start** from pilot.11 or later, using **Update now**.
+
+1. The new version tests itself on copies of your newest project databases, while the old one
+   keeps running. If the test fails, you stay on the old version.
+2. Kemiri switches, opens your projects and checks them.
+3. It watches the new version for five minutes. The supervisor reloads itself later, when
+   nothing is running.
+
+If the new version fails, Kemiri goes back by itself. Databases it had upgraded are put back
+from their copies when nothing was written since. If you did work in the meantime, Kemiri does
+**not** choose for you: it stops, keeps everything and shows a recovery page at
+`http://127.0.0.1:7317` on that computer (or your port). Run one of the two commands it shows:
+
+- `kemiri rollback --keep-data` goes back and keeps recent work. The older version might not
+  read upgraded projects.
+- `kemiri rollback --restore-backups` goes back with the projects as they were before the
+  update. Later changes are set aside for manual recovery.
+
+A version that failed is not offered again until you choose **Allow … again** in
+**Settings → About**. If there is too little disk space for the new version, Kemiri stays on
+the old one, says how much it needs, and does not set the version aside.
+
+Updates from pilot.10 or older do not have these checks. They restart, and go back only if the
+new server does not answer.
+
+`kemiri start` keeps the supervisor alive, in a terminal, systemd --user or launchd. Outside
+updates, it restarts a live server only after seven consecutive missed checks over at least a
+minute. Keep it running until the outcome appears. An interrupted switch is recovered on the
+next `kemiri start`. Never remove `supervisor.pid` or `server.pid` while their processes are
+alive. Automatic recovery on macOS has only automated checks.
+
+### Go back to the previous version
+
+1. Stop Kemiri:
+   - Linux background service: `systemctl --user stop aiki-local.service`
+   - macOS background service: `launchctl bootout gui/$(id -u)/io.github.mitzacoder.aiki.local`
+   - in a terminal: press Ctrl-C
+2. Run `kemiri rollback` and read all of what it prints.
+3. If it lists commands under “Do not start Kemiri yet”, run each of them now.
+4. Start Kemiri again:
+   - Linux: `systemctl --user start aiki-local.service`
+   - macOS:
+     `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.mitzacoder.aiki.local.plist`
+   - in a terminal: `kemiri start`
+
+If you stopped with `kemiri service remove`, start with `kemiri service install` instead.
+
+After a full restart on pilot.11, `kemiri rollback` can also go back while Kemiri runs; check
+`kemiri status` afterwards. If it cannot, it changes nothing and prints these steps.
+
+What happens to your data when you go back from pilot.11:
+
+- **To pilot.9 or pilot.10:** nothing needs restoring. Do not put back any older copy. In the
+  rare case that an agent script with a time limit was still waiting, that chat may stay busy:
+  press **Stop** there.
+- **To pilot.8:** it cannot read upgraded projects. `kemiri rollback` prints one command for
+  each, which sets the newer files aside and puts the older copy back. Work added since the
+  copy is not in it. A project made after the update stays closed until you update again, and
+  so does one whose copy is gone. See [restore details](RELEASE.md#restore-pilot8-session-stores).
+- **To pilot.9 or older:** skills you set to Never are listed as Automatic again.
+
+Going back changes the program, not your data. Never start an older version on upgraded
+databases without reading what `kemiri rollback` says.
+
+### Back up and restore
+
+Back up the data and config folders **while Kemiri is stopped**, and your code repositories
+separately. The backup holds passwords, keys, chats and files, so keep it private. `kemiri
+doctor` prints both folders as **Data** and **Config**. With the standard folders:
+
+```sh
+umask 077
+tar -C "$HOME" -czpf "$HOME/kemiri-backup.tar.gz" .local/share/kemiri/data .config/kemiri
+```
+
+If you installed with `--dir`, use `tar -C THAT_FOLDER -czpf … data config`. Older
+installations may use `aiki` instead of `kemiri` in those paths.
+
+To restore, stop Kemiri, move the current folders aside, unpack, then start Kemiri. This
+loses everything done since the backup. Use a version that can read it: the one you backed up
+from, or a newer one.
+
+```sh
+mv "$HOME/.local/share/kemiri/data" "$HOME/.local/share/kemiri/data.replaced"
+mv "$HOME/.config/kemiri" "$HOME/.config/kemiri.replaced"
+tar -C "$HOME" -xzpf "$HOME/kemiri-backup.tar.gz"
+```
+
+### Remove Kemiri
 
 ```sh
 sh install.sh --uninstall               # keeps state/config; removes its launcher/runtime/releases/tools/service
@@ -314,6 +397,52 @@ After an ordinary uninstall, re-run the installer to use the preserved state or 
 again. Purging is permanent. It clears update state and temporary update directories so a fresh install can
 reuse the same empty directory. The owner's separate `deploy/` installation, watcher, units and data are never managed
 by this CLI. The local service refuses to overwrite an unrelated unit/agent at its chosen path.
+
+### Other update details
+
+Manual updates require a stopped Kemiri. Download, checksum and build failures leave the selected release unchanged.
+An interrupted install can leave `.install-lock`; remove it only after confirming no installer is running.
+`install.sh --stage-only` prepares a release beside the current one without activating it. Source and development
+checkouts and deploy-watcher hosts cannot self-update; About explains why. No unattended or scheduled installation
+exists: each update needs your confirmation. Set `KEMIRI_UPDATE_WAIT_TIMEOUT_MS` in `server.env` to change the
+five-minute wait before **Restart anyway**. Rolling back as far as pilot.6 preserves finished work but cannot resume
+a turn saved in the newer format that pilot.7 introduced.
+
+Settings → About shows available versions and release notes. Installed releases check the public GitHub API and the
+per-OS stop list at `https://kemiri.dev/releases/status.json` about once a day, without credentials; turn this off
+there for the whole backend. Dismissal hides the bottom-left update notice for that version, not the About row.
+Source/deploy checkouts do not check unless explicitly enabled in About.
+
+### Older releases
+
+**From pilot.8 or older:** the database upgrade is one-way; [keep the upgrade backups](#go-back-to-the-previous-version).
+If the pilot.8 supervisor goes back by itself, check `kemiri version`. When pilot.8 is already selected,
+**do not roll back again**: that would select the failed release.
+
+**Pilot.3 and earlier:** stop it and run `aiki update --version v0.1.0-pilot.4`. These releases have no one-click
+update, so this stopped manual upgrade is needed first. For a supported binary install, then run
+`kemiri update --version v0.1.0-pilot.10`; for source/Bun installs use the downloaded pilot.10 installer as
+described below. Finally run `kemiri start`. For a user service, use `aiki service remove` before updating and
+`kemiri service install` afterwards. Keep existing folders and data.
+
+**Pilot.1 specifically:** the published exact-version update directly to pilot.4 works; no pilot.2/3 hop is needed.
+Its old updater installs pilot.4 through private Bun, not as a binary. Continue with the reviewed,
+checksum-verified pilot.10 installer:
+`sh install.sh --version v0.1.0-pilot.10 --dir "$ROOT" --runtime bun --no-service`,
+where `ROOT` is the same recorded absolute installation root. Then use `kemiri start` or `kemiri service install`.
+The bridge path was rehearsed with published assets on Linux x64; the pilot.6 source update and rollback were
+rehearsed with the release candidate. Neither certifies other platforms or services. If an old source launcher
+prints help for `--version`, use `aiki version` instead; `.aiki-install.json` and `current/.ready` also record the
+selected version.
+
+**Pilot.4 source/Bun installs** (including Intel Macs and Linux musl): download and review the new release's
+installer and run it with the same `--dir`, because pilot.4's embedded installer only accepts the old archive
+layout. Source activation can retain a harmless pilot.4-written `aiki` launcher pointing at the new release; use
+`kemiri` from now on. An older installer without channel support needs one exact-version update to gain it. An
+installation whose updater predates binary support can rerun the new installer with an explicit reviewed
+`--version TAG` and the same `--dir`. Never bypass checksum verification.
+
+The published pilot.10 APK uses the same owner signing key, versionName `0.1.0-pilot.10`, code 1000010.
 
 ## Development and release testing
 

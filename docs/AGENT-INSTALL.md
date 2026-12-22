@@ -3,6 +3,8 @@
 Follow these steps in order. Report each check without copying credentials or pairing
 links into chat. Linux is tested; macOS and Windows inside WSL are experimental.
 This source guide describes pilot.10; see its [release notes](releases/v0.1.0-pilot.10.md).
+Before updating an existing installation to pilot.11, read the
+[pilot.11 release notes](releases/v0.1.0-pilot.11.md) with the human.
 The install commands follow the verified public pilot.10 release.
 Use the exact tag and reviewed assets as described in those notes.
 Use the published prerelease pinned by `KEMIRI_VERSION` in step 2. Step 3 also
@@ -224,6 +226,11 @@ A first-run screenshot may show Welcome, but must not contain a pairing grant.
 Then **STOP at each of these boundaries**; do not infer consent from permission to
 install:
 
+From pilot.11, also tell the human two things. Agents on Linux may ask to run a command as
+administrator; this is on by default, each command needs their password, and they can turn it off in
+**Settings → This computer → Advanced → Administrator commands**. The shared browser and the
+Inspector are off until they turn them on. Never approve an administrator request for them.
+
 1. **Provider sign-in:** ask the human to open Settings and connect their model
    provider with a supported subscription login or API key. The human enters all
    secrets directly. Kemiri uses pi-ai, not Claude Code/Codex CLI credentials;
@@ -264,6 +271,13 @@ Stop before provider/project setup; service and phone steps are not automatic te
 Stop the foreground process (Ctrl-C), or remove the authorized local service with
 `kemiri service remove`. Back up `$KEMIRI_ROOT/data` and `$KEMIRI_ROOT/config` while stopped,
 and project repositories separately. Protect backups like secrets.
+
+**Updating to pilot.11:** follow its [release notes](releases/v0.1.0-pilot.11.md) and the
+[update steps](INSTALL.md#update). Check free disk space first: each project database needs twice its
+size plus 128 MiB, and a copy of each is kept. After a terminal update no extra restart is needed.
+If the human used **Update now** from pilot.8, 9 or 10, ask to stop and start Kemiri once. On Linux
+the shared browser now needs Xvfb; do not install it with sudo yourself. Update the computer before
+the Android app.
 
 **Existing pilot.9:** follow the [pilot.10 update steps](releases/v0.1.0-pilot.10.md#update).
 On macOS 27, keep backups and check the first start for recovery of failed stores.
@@ -310,12 +324,17 @@ runtime types without changing the saved channel. To move directly from an older
 review/rerun the new installer with the same `--dir` and an explicit tag; an older updater may first install
 that release through Bun.
 Manual CLI updates do not restart the server. `kemiri rollback` selects the
-retained previous code release while stopped, but does not undo database migrations.
+retained previous code release, but does not undo database migrations. Read all of its output:
+going back to pilot.8 prints commands that must run before Kemiri starts. Follow
+[go back](INSTALL.md#go-back-to-the-previous-version). Right after an update from pilot.10 or older,
+it changes nothing while Kemiri runs and says to stop it first.
 Pilot.7 introduced a newer in-progress turn format: finish work before updating,
 because returning as far as pilot.6 cannot resume a turn saved in that format.
 Read the release notes before downgrading. The app's separately confirmed **Update now**
 uses the running supervisor to restart, check health and automatically restore the
-previous code on failure. If pilot.8 recovers automatically, check `kemiri version` and do not roll back again
+previous code on failure. Updates that start from pilot.11 or later are also tested first and watched
+for five minutes; if going back would lose newer work, Kemiri pauses for the human's choice. Do not
+choose between `--keep-data` and `--restore-backups` for them. If pilot.8 recovers automatically, check `kemiri version` and do not roll back again
 if it shows pilot.8. A rollback does not restore data. After conversion, follow the
 [store restore instructions](RELEASE.md#restore-pilot8-session-stores) before restarting pilot.8. See
 [the supervised update procedure](INSTALL.md#updating-rollback-backup-and-removal).
@@ -359,6 +378,8 @@ Do not paste surrounding secret output into a report.
 | `kemiri: No systemctl user service manager. Continue with kemiri start.` | Use foreground mode; do not create a system service. |
 | `kemiri: Another local Kemiri service exists; refusing to overwrite/remove it` | Ask the human to identify the existing service. |
 | `kemiri: No previous release retained` | No code rollback is available; do not downgrade data blindly. |
+| `kemiri: Kemiri has not been fully restarted since the update, so it cannot go back while it runs.` | Pilot.11: nothing changed. With the human’s agreement, stop Kemiri, run `kemiri rollback`, read its output, then start it. |
+| `kemiri: No newer pilot release available: …` | Pilot.11: nothing changed. Only install the older release if the human asks, with the `--version` it prints. |
 
 For Welcome requiring device sign-in, follow step 5. For provider failures, let the
 human check eligibility or try an API key; never request their secret in chat.
