@@ -31,17 +31,40 @@ function pageDates(document: Document) {
 	return [...dates.values()].join(", ") || "unknown";
 }
 
-function detectShell(html: string, title: string, plain: string, scripts: boolean) {
+// Test only the remainder. Never strip prompts or controls from the extraction itself.
+function barrierNotice(html: string, title: string, plain: string, visible: HTMLElement) {
+	const signs = new Set<string>();
+	if (/cf-chl-|challenge-platform|g-recaptcha|h-captcha|cf-turnstile/i.test(html)) signs.add("CAPTCHA or challenge markup");
+	const password = visible.querySelector('input[type="password" i]');
+	if (password) signs.add("a password field");
+	const prompts = [
+		[/subscribe to (?:continue|keep) reading|unlock (?:the|this) (?:full )?article|(?:you(?:'ve| have) )?reached your (?:free )?article limit/gi, "subscription wording"],
+		[/(?:re|h-)?captcha|verify (?:that )?you(?: are|'re) (?:a )?human|checking your browser|just a moment|attention required|enable javascript and cookies/gi, "CAPTCHA or verification wording"],
+		[/access denied/gi, '“access denied”'],
+		[/before you continue|consent required|accept (?:all )?cookies to continue|please (?:accept|enable) cookies/gi, "cookie or consent wording"],
+		[/\b(?:sign|log) ?in (?:to (?:read|continue|view)|required)\b|^(?:sign|log) in$/gi, "sign-in wording"],
+	] as const;
+	const probe = `${title} ${plain}`.trim().replace(/\s+/g, " ");
+	for (const [pattern, description] of prompts) if (probe.search(pattern) >= 0) signs.add(description);
+	if (!signs.size) return;
+
+	for (const control of visible.querySelectorAll("button, select")) control.remove();
+	for (const label of password?.closest("form")?.querySelectorAll("label") ?? []) label.remove();
+	let remainder = visible.innerText.trim().replace(/\s+/g, " ");
+	for (const [pattern] of prompts) remainder = remainder.replace(pattern, " ");
+	if (password) remainder = remainder.replace(/\b(?:password|email|username|(?:sign|log) ?in)\b/gi, " ");
+	const notice = `Page contains ${[...signs].join(", ")}.`;
+	if (!/[\p{L}\p{N}]/u.test(remainder)) throw Error(`${notice} No other readable text. ${browserAdvice}`);
+	return notice;
+}
+
+function detectShell(html: string, title: string, plain: string, scripts: boolean, hasOtherText: boolean) {
 	const probe = `${title} ${plain}`.trim().toLowerCase().replace(/\s+/g, " ");
-	if (/subscribe to (?:continue|keep) reading|unlock (?:the|this) (?:full )?article|reached your (?:free )?article limit/.test(probe)) throw Error(`Suspected paywall. ${browserAdvice}`);
-	if (plain.length < 3000) {
-		if (/captcha|verify (?:that )?you(?: are|.re) (?:a )?human|checking your browser|just a moment|access denied|attention required|enable javascript and cookies/.test(probe)
-			|| /cf-chl-|challenge-platform|g-recaptcha|h-captcha|cf-turnstile/i.test(html)) throw Error(`Bot challenge. ${browserAdvice}`);
-		if (/before you continue|consent required|accept (?:all )?cookies to continue|please (?:accept|enable) cookies/.test(probe)) throw Error(`Consent required. ${browserAdvice}`);
-		if (/(?:sign|log) ?in (?:to (?:read|continue|view)|required)|^(sign|log) in$/.test(probe) || /<input\b[^>]*type=["']?password/i.test(html)) throw Error(`Login required. ${browserAdvice}`);
-	}
-	return !plain || (plain.length < 300 && (/enable javascript|javascript (?:is )?required|^loading\b/.test(probe)
-		|| (scripts && (plain.length < 20 || (plain.length < 120 && !/<(?:article|pre|main)\b/i.test(html)) || /loading\b/.test(probe)))));
+	if (!plain) return true;
+	if (plain.length >= 300) return false;
+	if (/enable javascript|javascript (?:is )?required|^loading\b/.test(probe) || (scripts && /loading\b/.test(probe))) return true;
+	// Short scripted pages can still contain a contact message beside a CAPTCHA.
+	return scripts && !hasOtherText && (plain.length < 20 || (plain.length < 120 && !/<(?:article|pre|main)\b/i.test(html)));
 }
 
 function documentFor(html: string, url: URL) {
@@ -61,12 +84,14 @@ export async function article(html: string, url: URL, mode: string, warnings: st
 	for (const hidden of visible.querySelectorAll("head,title,script,style,template,svg,noscript,[hidden]")) hidden.remove();
 	const plain = visible.innerText.trim();
 	const scripts = /<script\b(?![^>]*json)/i.test(html);
-	const shell = detectShell(html, title, plain, scripts);
+	const notice = barrierNotice(html, title, plain, visible);
+	const shell = detectShell(html, title, plain, scripts, !!notice);
 	if (mode === "always" || (mode === "auto" && shell && scripts)) {
 		warnings.push("local replay: only relative same-origin assets; content may be incomplete");
 		const dom = await replay(url, html).catch(error => { throw Error(`JS rendering failed: ${error.message}. ${browserAdvice}`); });
 		return article(dom, url, "never", warnings, true);
 	}
+	if (notice) warnings.push(notice);
 	if (shell) throw Error(`Empty page or JS shell. ${browserAdvice}`);
 	const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute("href");
 	const metadata = { title, rendered, canonical_url: canonical ? URL.parse(canonical, url)?.href : undefined, page_date: pageDates(document) };

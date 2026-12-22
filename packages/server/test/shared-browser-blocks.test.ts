@@ -6,7 +6,8 @@ const now = Date.UTC(2030, 0, 1);
 
 test("only explicit verification markers change an ordinary document into a challenge", () => {
 	for (const status of [200, 202, 405, 407]) expect(documentBlock("example.test", status, {}, now, "UTC").block).toBeUndefined();
-	for (const [header, value] of [["CF-Mitigated", "challenge"], ["x-amzn-waf-action", "CAPTCHA"], ["x-amzn-waf-action", "challenge"], ["x-dd-b", "secret"], ["X-DataDome", "secret"]] as const) {
+	expect(documentBlock("example.test", 200, { "X-DataDome": "protected" }, now, "UTC").block).toBeUndefined();
+	for (const [header, value] of [["CF-Mitigated", "challenge"], ["x-amzn-waf-action", "CAPTCHA"], ["x-amzn-waf-action", "challenge"], ["x-dd-b", "secret"]] as const) {
 		const { block } = documentBlock("example.test", 403, { [header]: value, "Set-Cookie": "secret" }, now, "UTC");
 		expect(block).toEqual({ host: "example.test", verification: true, step: "Human verification required (HTTP 403)" });
 	}

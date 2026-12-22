@@ -1,3 +1,4 @@
+import { verificationHeader } from "./verification-header.ts";
 import type { Tab } from "./shared-browser-host.ts";
 import { siteCovers, siteHost } from "./shared-browser-sites.ts";
 
@@ -27,12 +28,8 @@ export function verificationUrl(address: string, child: boolean): boolean {
 export function documentBlock(host: string, status: number, headers: Record<string, string>, now: number, timeZone: string) {
 	let verification = false, until: number | undefined;
 	for (const [name, value] of Object.entries(headers)) {
-		switch (name.toLowerCase()) {
-			case "cf-mitigated": verification ||= /^challenge$/i.test(value.trim()); break;
-			case "x-amzn-waf-action": verification ||= /^(challenge|captcha)$/i.test(value.trim()); break;
-			case "x-dd-b": case "x-datadome": verification = true; break;
-			case "retry-after": if (status === 429 || status === 503) until = retryDeadline(value.trim(), now); break;
-		}
+		verification ||= verificationHeader(name, value);
+		if (name.toLowerCase() === "retry-after" && (status === 429 || status === 503)) until = retryDeadline(value.trim(), now);
 	}
 	const reason = verification ? "Human verification required" : status === 401 ? "Sign-in required"
 		: status === 403 || status === 451 ? "Site refused access" : status === 429 ? "Too many requests"

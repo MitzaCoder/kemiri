@@ -649,7 +649,10 @@ identity, rejects credentials and HTTPS downgrades and caps wire and decoded bod
 explicit trusted `--allow-private` use. Defuddle runs on linkedom with network extractors disabled; sparse results retry
 with the full body, then fall back to visible text with warnings. Optional Chromium replays only the checked document
 and guarded relative assets through a disposable proxy and profile. The reader and shared browser use the same
-executable selection, preferring Google Chrome over Chromium on PATH when both are installed. Access gates point to authorized shared browsing.
+executable selection, preferring Google Chrome over Chromium on PATH when both are installed. HTTP refusals and the shared browser’s explicit
+verification headers stop the read. CAPTCHA, login, consent and subscription hints in HTML instead produce one warning
+when visible body text still has a letter or digit apart from recognized prompts and form controls. That text prevents a shell guess
+based on length alone, not explicit loading or JavaScript prompts. Extraction still sees the original source.
 Poppler reads PDFs from stdin; without it, a PDF fails with a message naming the
 package to install. JSON and XML are indented. The provenance header keeps page dates separate from HTTP
 Last-Modified and retrieval, names the extraction method and points at the private full text. Untrusted previews default
@@ -1154,7 +1157,7 @@ query string of the address is not shown in the question.
 
 The host listens for Chromium `Network.responseReceived` on its own session. The main frame's committed loader
 identifies the document across open, click, press and back. HTTP 401, 403, 451, 429 and 503 stop the action. The host
-also recognizes verification by `cf-mitigated`, `x-amzn-waf-action`, `x-datadome`, `x-dd-b`, Google’s `/sorry/` path on the main document.
+also recognizes verification by `cf-mitigated: challenge`, `x-amzn-waf-action: challenge` or `captcha`, `x-dd-b` (not `x-datadome` alone), Google’s `/sorry/` path on the main document.
 Known verification frame requests only add a note to snapshots until the next main commit. A widget may
 be unrelated to the task. Agents must never interact with one and request Take over only for an actual obstacle. It does not interpret page text, 202 or 405 alone as a challenge.
 The host reduces headers immediately to a reason and optional deadline. Board alerts use the sign-in question path

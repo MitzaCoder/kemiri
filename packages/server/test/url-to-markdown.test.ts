@@ -23,6 +23,8 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
 	switch (new URL(request.url).pathname) {
 		case "/redirect": return Response.redirect("/article");
 		case "/credentials": return Response.redirect("https://user@example.org");
+		case "/protected": return new Response(html, { headers: { "X-DataDome": "protected", "Content-Type": "text/html" } });
+		case "/challenge": return new Response(html, { headers: { "cf-mitigated": "challenge" } });
 		case "/blocked": return new Response(null, { status: 403 });
 		case "/gzip": return new Response(gzipSync("x".repeat(1000)), { headers: { "Content-Encoding": "gzip" } });
 		case "/md": if (request.headers.get("accept")?.startsWith("text/markdown,")) {
@@ -89,6 +91,46 @@ test("recognizes charsets, structured data and rejects XML doctypes", async () =
 	expect((await structured('{"key":1234567890123456789}', "application/problem+json")).text).toContain('\n  "key": 1234567890123456789');
 	expect((await structured("<a><b/></a>", "application/rss+xml")).text).toContain("\n  ");
 	await expect(structured("<!DOCTYPE a><a/>", "application/xml")).rejects.toThrow("doctype");
+});
+
+test("reads an ordinary page with DataDome protection", async () => {
+	expect((await read("/protected")).body).toContain("sample paragraph");
+});
+
+test("a CAPTCHA script does not turn a loading shell into evidence", async () => {
+	await expect(article('<p>Loading…</p><script src="g-recaptcha.js"></script>', server.url, "never", [])).rejects.toThrow("JS shell");
+});
+
+test("respects a challenge response even with status 200 and readable text", async () => {
+	await expect(download(base + "/challenge", true)).rejects.toThrow("verification");
+});
+
+for (const [kind, markup, passage, observation] of [
+	["contact form", '<form>Call our office at noon.<div class="g-recaptcha"></div></form><script></script>', "Call our office", "CAPTCHA"],
+	["header login", '<header><form>Password<input type=password></form></header><article>Office hours: noon.</article>', "Office hours", "password field"],
+	["cookie notice", '<p>Office hours: noon.</p><aside>Please accept cookies.</aside>', "Office hours", "cookie"],
+	["subscription prompt", '<article>Office hours: noon.</article><p>Subscribe to continue reading</p>', "Office hours", "subscription"],
+	["quoted error", '<p>Access denied means the key expired.</p>', "key expired", "access denied"],
+	["CAPTCHA guide", '<p>How a CAPTCHA works.</p>', "works", "CAPTCHA"],
+	["mixed notices", '<p>Just a moment ago we opened.</p><input type=password><script src="challenge-platform"></script>', "we opened", "password field"],
+]) test(`keeps text and reports one observation for ${kind}`, async () => {
+	const warnings: string[] = [];
+	const page = await article(markup, server.url, "never", warnings);
+	expect(page.text).toContain(passage);
+	const notices = warnings.filter(line => line.startsWith("Page contains"));
+	expect(notices).toHaveLength(1);
+	expect(notices[0]).toContain(observation);
+});
+
+for (const markup of [
+	'<form>Username: <input> Password: <input type=password><button>Log in</button></form>',
+	'<div class="cf-turnstile"></div><script></script>',
+	'<h1>Just a moment...</h1><p>Verify you are human.</p>',
+	'<form><label>Email<input></label><label>Password<input type=password></label><button>Sign in</button></form>',
+	'<h1>Consent required</h1><p>Accept all cookies to continue.</p><button>Accept</button>',
+	'<p>Unlock this article</p><button>Subscribe</button>',
+]) test(`refuses barrier alone: ${markup}`, async () => {
+	await expect(article(markup, server.url, "never", [])).rejects.toThrow("shared browser");
 });
 
 test("reports gates and navigation shells instead of treating them as evidence", async () => {

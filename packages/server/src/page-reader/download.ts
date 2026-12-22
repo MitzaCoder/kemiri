@@ -1,3 +1,4 @@
+import { verificationHeader } from "../verification-header.ts";
 import { lookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
@@ -5,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 import ipaddr from "ipaddr.js";
 
 export const limit = 16 * 1024 * 1024;
-export const browserAdvice = "Use Kemiri’s shared browser (browser_open, browser_snapshot) if authorized. Never bypass access controls or CAPTCHAs.";
+export const browserAdvice = "Never bypass access controls or CAPTCHAs. Use the shared browser only if authorized and the site permits it, or report what remains unverified.";
 const accept = "text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.8, text/plain;q=0.7, */*;q=0.5";
 
 export function publicAddress(address: string) {
@@ -56,6 +57,9 @@ export async function download(input: string, allowPrivate = false, maximum = li
 		const response = await request(url, allowPrivate, asset);
 		try {
 			const { statusCode, headers } = response;
+			if (Object.entries(headers).some(([name, value]) => typeof value === "string" && verificationHeader(name, value))) {
+				throw Error(`Site requested human verification (HTTP ${statusCode}). ${browserAdvice}`);
+			}
 			if (!asset && [301,302,303,307,308].includes(statusCode!) && headers.location) {
 				previous = url;
 				input = headers.location;
