@@ -3,9 +3,8 @@
 The fresh-install commands below follow the verified public pilot.10 release.
 **Updating?** Read the [pilot.11 release notes](releases/v0.1.0-pilot.11.md) first, then
 follow [Update](#update). Parts of this guide marked pilot.11 apply once you run pilot.11.
-We tried pilot.11 on Linux x64, one Apple silicon Mac running macOS 27 and an Android 17 emulator.
-<!-- Before tagging: update the next line if the Mac service or a phone was tested. -->
-We didn’t try Intel Macs, Linux ARM, the login service on Linux or macOS, or pairing a real phone.
+We tried pilot.11 on Linux x64, one Apple silicon Mac running macOS 27, with and without its login service, and an Android 17 emulator.
+We didn’t try Intel Macs, Linux ARM, the login service on Linux, starting after a Mac restart, or pairing a real phone.
 Pilot.4 remains the upgrade bridge. Pilot.3 itself uses `aiki`;
 stop it and run `aiki update --version v0.1.0-pilot.4`, then use
 `kemiri`. Existing config/data and service names are retained, with no re-pairing.
