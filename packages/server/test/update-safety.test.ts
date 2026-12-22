@@ -461,8 +461,11 @@ test("with a supervisor that checks releases the server opens stores, answers se
 		// Opening this previously empty project created durable root and board records. Never drop them silently.
 		expect(assessLedger(ledger)).toMatchObject({ writesSinceUpgrade: 1, lossless: false });
 		// Clients still wait: the supervisor has not confirmed.
-		const answer = await (await fetch("http://localhost/", { unix: join(dataDir, "auth.sock"), method: "POST", headers: { "content-type": "application/json" },
-			body: JSON.stringify({ args: ["health-check", JSON.stringify({ type: "server.status", id: "origin" })] }) })).json() as { loopbackOrigin: string };
+		const owner = await fetch("http://localhost/", { unix: join(dataDir, "auth.sock"), method: "POST", headers: { "content-type": "application/json" },
+			body: JSON.stringify({ args: ["health-check", JSON.stringify({ type: "server.status", id: "origin" })] }) });
+		// A probe must never reuse a connection the server is about to drop for being idle.
+		expect(owner.headers.get("connection")).toBe("close");
+		const answer = await owner.json() as { loopbackOrigin: string };
 		expect(await probeLoopbackHttp(new URL(answer.loopbackOrigin).port)).toBe(true);
 		expect((await fetch(`${answer.loopbackOrigin}/ws`, { signal: AbortSignal.timeout(2000) })).status).toBe(503);
 		writeSelfUpdate(root, { ...state, phase: "succeeded" });

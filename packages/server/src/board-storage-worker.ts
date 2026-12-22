@@ -15,6 +15,10 @@ export type BoardStorageRequest = { path: string } & (
 	| { type: "request-parts"; taskId: string }
 	| { type: "artifact-tasks"; projectId: string; taskIds: readonly string[]; now: number }
 	| { type: "artifact-trail"; projectId: string; artifact: Artifact; now: number }
+	/** The erase and rewrite of a closed store with a deleted coordinator's data (`store-scrubs.ts`). */
+	| { type: "scrub" }
+	| { type: "scrub-closed-log" }
+	| { type: "copy-log"; copy: string }
 );
 
 export type BoardStorageResults = {
@@ -23,6 +27,9 @@ export type BoardStorageResults = {
 	"request-parts": string[];
 	"artifact-tasks": ArtifactTaskFacts[];
 	"artifact-trail": Omit<ArtifactsTrailResponse, "id" | "type" | "artifact">;
+	scrub: undefined;
+	"scrub-closed-log": undefined;
+	"copy-log": undefined;
 };
 
 async function dispatch(request: BoardStorageRequest): Promise<BoardStorageResults[BoardStorageRequest["type"]]> {
@@ -39,6 +46,9 @@ async function dispatch(request: BoardStorageRequest): Promise<BoardStorageResul
 		case "request-parts": return readRequestPartIds(request.path, request.taskId);
 		case "artifact-tasks": return readArtifactBoardFacts(request.path, request.projectId, request.taskIds, request.now);
 		case "artifact-trail": return readArtifactTrail(request.path, request.projectId, request.artifact, request.now);
+		case "scrub": return void (await import("./coordinator-scrub.ts")).scrubSessionFile(request.path);
+		case "scrub-closed-log": return void (await import("./scrub-backend.ts")).compactClosedLog(request.path);
+		case "copy-log": return void (await import("./scrub-backend.ts")).copyLog(request.path, request.copy);
 	}
 }
 

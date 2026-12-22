@@ -113,6 +113,13 @@ describe("health-check", () => {
 		expect(paged.map((request) => request.fields.projectId)).toEqual(["open-project"]);
 	});
 
+	test("accepts a project that is busy erasing deleted data", async () => {
+		const backend = startBackend({ release: release(COMMIT), projects: [{ id: "open-project", state: "open" }], busyPageFor: ["open-project"] });
+		const result = await healthCheck(backend, ["--deep", `--expect-commit=${COMMIT}`]);
+		expect(result.code).toBe(0);
+		expect(result.stdout).toContain("open-project is being cleaned up");
+	});
+
 	test("fails when the server runs another commit", async () => {
 		const backend = startBackend({ release: release(OTHER_COMMIT) });
 		const result = await healthCheck(backend, ["--deep", `--expect-commit=${COMMIT}`, "--timeout-ms=1000"]);

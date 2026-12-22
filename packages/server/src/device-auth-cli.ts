@@ -30,27 +30,34 @@ export async function startAuthControl(
 	const server = Bun.serve({
 		unix: socket,
 		async fetch(request) {
-			try {
-				if (request.method !== "POST") return authJson({}, 405);
-				const body = await readAuthBody(request);
-				if (!Array.isArray(body.args) || !body.args.every((x) => typeof x === "string"))
-					throw new DeviceAuthError("bad_request", 400);
-				const args = body.args as string[];
-				const run = () => ownerCommand(auth, args, options);
-				if (["hosts", "mode", "pair", "tailscale"].includes(args[0] ?? "")) {
-					if (draining) return authJson({ error: { code: "backend_stopping" } }, 503);
-					const next = pendingOwnerSettings.then(run);
-					pendingOwnerSettings = next.catch(() => undefined);
-					return authJson(await next);
-				}
-				return authJson(await run());
-			} catch (error) {
-				// Setup fixes are local-only; the public auth router still sends codes only.
-				if (error instanceof TailscaleSetupError) return authJson({ error: { code: "tailscale_setup", message: error.message } }, 400);
-				return authFailure(error);
-			}
+			const response = await answer(request);
+			// The supervisor probes every 10 s, which is also how long Bun keeps an idle connection. A probe that reuses one
+			// just as a slowed server drops it fails with ECONNRESET at once, and counts as a missed health check.
+			response.headers.set("connection", "close");
+			return response;
 		},
 	});
+	async function answer(request: Request): Promise<Response> {
+		try {
+			if (request.method !== "POST") return authJson({}, 405);
+			const body = await readAuthBody(request);
+			if (!Array.isArray(body.args) || !body.args.every((x) => typeof x === "string"))
+				throw new DeviceAuthError("bad_request", 400);
+			const args = body.args as string[];
+			const run = () => ownerCommand(auth, args, options);
+			if (["hosts", "mode", "pair", "tailscale"].includes(args[0] ?? "")) {
+				if (draining) return authJson({ error: { code: "backend_stopping" } }, 503);
+				const next = pendingOwnerSettings.then(run);
+				pendingOwnerSettings = next.catch(() => undefined);
+				return authJson(await next);
+			}
+			return authJson(await run());
+		} catch (error) {
+			// Setup fixes are local-only; the public auth router still sends codes only.
+			if (error instanceof TailscaleSetupError) return authJson({ error: { code: "tailscale_setup", message: error.message } }, 400);
+			return authFailure(error);
+		}
+	}
 	chmodSync(socket, 0o600);
 	return {
 		async drainSettings() {

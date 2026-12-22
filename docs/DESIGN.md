@@ -1708,6 +1708,11 @@ defect; five internal failures in a minute, or more than half of at least five r
 supervisor advances `previous`, removes the journal and ledger, collects old releases, and publishes `succeeded`
 without `probationEndsAt`.
 
+The owner socket answers every request with `Connection: close`. Bun drops an idle connection after 10 s, the probe
+interval, so a probe that reused one while a slowed server was dropping it failed at once with `ECONNRESET` and
+counted as a missed read (measured: every third probe of a server running a quarter of the time). The server sends
+the header, so supervisors already installed stop seeing these misses too.
+
 **Return and the ledger.** While checking and watched, the server records each store it upgrades (`session-schema.ts`'
 `setSessionUpgradeObserver`; board worker threads forward theirs) in `self-update-ledger.json` next to the
 journal: store path, rollback copy, schema before, a *fingerprint* of the user's work right after the upgrade, and the
@@ -4630,8 +4635,8 @@ editing existing rows. Transcripts, workspaces, board rows and memory stay in pl
     Parts in surviving requests go back to their request owner. Task numbers and others' free text are preserved.
   - Conversation lookup follows the roster. Immutable peer deliveries are masked by entry ID and context edits,
     not by searching arbitrary text. Physical session rows, backup copies and backend accounting records await
-    the next exclusive startup scrub.
-  - Memory cleanup runs at deletion, before the startup scrub. It keeps project and global topics by default.
+    the next start (see Physical deletion).
+  - Memory cleanup runs at deletion, before the physical erase. It keeps project and global topics by default.
     `removeSoleWriterNotes` (default false) removes a current topic from every tree only with a matching
     current source, positive history and no other or unknown writer. Cleanup snapshots hand edits first and recomputes ownership by project and thread or chat.
     It clears matching front matter in all revisions and replaces the writer's messages and undo quotations
@@ -4663,22 +4668,42 @@ editing existing rows. Transcripts, workspaces, board rows and memory stay in pl
   so the app can show a deadline-based Undo outside the originating project as well as in the roster.
   Only a deleted event removes mounted chats, local and synced draft copies, seen marks, task scope,
   last coordinator and matching alert rows. An open chat shows Go to General instead of navigating silently.
-- **Physical deletion.** At backend start, before any runtime, board reader, usage writer or notification
-  buffer opens, the server checks each session for a committed removal. Pending workspace cleanup must finish
-  first. Sessions run one at a time with SQLite exclusive locking and integrity checks. An error emits only a
-  nameless warning. The journal stays until commit; an empty compaction marker covers a crash after commit.
-  - One transaction removes retired conversations, anchor tasks, entries, engine tasks, submissions, scoped
-    documents and their revisions, retired board histories, ID registrations and the removal document itself.
-    ID counters never rewind. Other chats keep linked entry positions and ordinary input but not structured peer
-    payloads or their context edits. The scrub clears writer notices from the project’s chat history and queue.
-    Shared latest-only documents become single current bases at their last
-    sequence and version. Surviving rewindable agent instructions retain their history.
-  - Before committing, remove matching admin requests and alert history, and anonymize request rows and usage
-    rollups by project. Merge colliding buckets without changing costs or times. Discard matching prompt and
-    warming state and the rollback request-log copy. Each pass is safe to repeat after interruption.
-  - Secure deletion, VACUUM, integrity checks and WAL truncation cover the affected SQLite files. Remove both
-    schema and pre-pi upgrade copies and sidecars. No completion record remains. This does not erase arbitrary
-    free text, filesystem snapshots or copies kept outside the backend.
+- **Physical deletion.** Startup never does work that grows with a store's size: a supervisor or deploy kills a
+  server that stays silent, and a rewrite killed part-way starts again from zero. `StoreScrubs`
+  (`store-scrubs.ts`) splits the erase in two.
+  - Before any runtime, board reader, usage writer or notification buffer opens, each session is read for a
+    committed removal (the journal and the roster only). Pending workspace cleanup must finish first. For each
+    one, remove matching admin requests and alert history, anonymize request rows and usage rollups by project
+    (merging colliding buckets without changing costs or times), discard matching prompt and warming state and
+    the rollback request-log copy, and mark the request log for a rewrite. Each pass is safe to repeat.
+  - Once clients are admitted, a worker thread erases the waiting sessions one at a time under SQLite exclusive
+    locking with secure deletion. One transaction removes retired conversations, anchor tasks, entries, engine
+    tasks, submissions, scoped documents and their revisions, retired board histories, ID registrations and the
+    removal document itself. ID counters never rewind. Other chats keep linked entry positions and ordinary input
+    but not structured peer payloads or their context edits. The scrub clears writer notices from the project’s
+    chat history and queue. Shared latest-only documents become single current bases at their last sequence and
+    version. Surviving rewindable agent instructions retain their history.
+  - The rewrite drops the write-ahead log, writes a compact copy to disk with `VACUUM INTO` (never to memory),
+    checks that copy once and renames it over the store. An empty `session.sqlite.compact` marker, written before
+    the commit, makes a later start finish an interrupted rewrite; a partial copy is deleted when found. Then both
+    schema and pre-pi upgrade copies, sidecars and the leftovers of interrupted copies and restores are removed.
+  - With too little free space for the copy (the pages in use plus 64 MiB), the rows stay erased, the old store
+    and its copies stay, the owner is notified, and the next start tries again. No failure blocks a start, and
+    each start tries a store once.
+  - A project waiting for its erase is erased before it first opens. While an erase runs, opening or reading
+    that project answers `project_busy` after three seconds; schedules, sweeps and notices wait for the end. Deep
+    health checks, the supervisor's and the deploy's, accept `project_busy`.
+  - Clients retry the chat view by themselves, but not a refused board or thread list. So the server closes each
+    socket it told `project_busy` when that erase ends: every client, released ones included, reconnects and reads
+    everything again. Sockets that asked nothing about the project stay open.
+  - While an update is being prepared, checked or watched (a self-update in progress, or the supervisor's
+    recovery journal, ledger or recovery mode), nothing is erased: the return path may need the upgrade copies
+    and compares upgraded stores with their state at the switch. A project opened meanwhile stays as it is until
+    the next start.
+  - The request log stays open. A worker copies it, and the server swaps the copy in only if nothing was written
+    since and no other connection has it open; otherwise it tries again later while idle, and at each start.
+  - No completion record remains. This does not erase arbitrary free text, filesystem snapshots, the blocks a
+    replaced or deleted file occupied, or copies kept outside the backend.
 - **Wire compatibility.** Feature `coordinators` advertises the mutations and optional
   roster metadata: kind, parent, area, paths, color, order, held, attention, reply marks and
   open task count. `thread-model-settings` enables the web composer controls for areas and jobs.

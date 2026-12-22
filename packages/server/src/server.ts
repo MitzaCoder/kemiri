@@ -28,7 +28,7 @@ import { DeviceAuth, DeviceAuthError, type AuthOptions, type Identity } from "./
 import { authFailure, authJson, handleAuthHttp, bearer } from "./device-auth-http.ts";
 import { startAuthControl } from "./device-auth-cli.ts";
 import { speechService } from "./transcription.ts";
-import { scrubSession } from "./coordinator-scrub.ts";
+import { StoreScrubs } from "./store-scrubs.ts";
 import { assertDataDirNotOwned } from "./data-dir-owner.ts";
 import type { CredentialStore, Models, Provider } from "@earendil-works/pi-ai";
 import type { SetTimer } from "@earendil-works/pi-durable";
@@ -114,10 +114,10 @@ import { PullRequestReader } from "./pull-requests.ts";
 import { GithubReviewReader, ScheduleEventPoller, ScheduleEventStore } from "./schedule-events.ts";
 import { type RunCommand } from "./host-commands.ts";
 import { resolveTimezone, ScheduleScheduler, ScheduleStore } from "./schedules.ts";
-import { RECOVERY_JOURNAL_FILE, readSelfUpdate, SelfUpdate, selfUpdateDisabledReason } from "./self-update.ts";
+import { RECOVERY_JOURNAL_FILE, RECOVERY_MODE_FILE, readSelfUpdate, SelfUpdate, selfUpdateDisabledReason, updateInProgress } from "./self-update.ts";
 import { runCandidateSelfTest } from "./candidate-self-test.ts";
 import { failedSessionOpens, setSessionUpgradeObserver } from "./session-schema.ts";
-import { LedgerWriter } from "./update-ledger.ts";
+import { LEDGER_FILE, LedgerWriter } from "./update-ledger.ts";
 import { HealthCounters, type ServerHealth } from "./update-health.ts";
 import { childEnvironment as updateChildEnvironment } from "./child-environment.ts";
 import { resolveDeployStatusFile, resolveReleaseRoot } from "./server-status.ts";
@@ -240,6 +240,8 @@ export type StartServerOptions = {
 	commands?: Pick<CommandMeterOptions, "readProcesses" | "readSystemMemory" | "autoSample" | "now">;
 	/** When `work_finished` goes out; see `ProjectManagerOptions.workFinished`. */
 	workFinished?: { minWorkMs?: number; quietMs?: number };
+	/** How long a client's request waits for a deleted coordinator's erase before it is told the project is busy. */
+	storeScrubClientWaitMs?: number;
 	/** Bounded startup recovery for replayed turns from a killed server. */
 	startupRecovery?: { restartCap?: number; timeoutMs?: number };
 	/** OAuth subscription logins. Defaults: a per-installation device ID in the data directory, 10 minute idle timeout. */
@@ -348,6 +350,8 @@ export type HarnessServer = {
 	readonly features: readonly string[];
 	/** The projects, their Harnesses and their workers in this process. */
 	readonly manager: ProjectManager;
+	/** The erases of deleted coordinators' data this process still owes. */
+	readonly storeScrubs: StoreScrubs;
 	/** Every project's schedules, kept on disk next to `project.json`. */
 	readonly schedules: ScheduleStore;
 	/** The backend's one clock: it opens a project when one of its schedules is due. */
@@ -407,11 +411,16 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	if (!options.browsers) void sweepOrphanLaunchers(tmpdir(), log).catch(error => log(`agent-browser orphan sweep: ${error}`));
 	const browsers = options.browsers ?? new WorkerBrowserService({ dataDir, log });
 	const store = new ProjectStore(dataDir);
-	// No runtime, board reader, notification buffer, admin queue or usage writer has opened yet.
-	for (const project of await store.list()) {
-		try { await scrubSession(store, project.id, options.requestLog ? options.requestLog.file : undefined); }
-		catch { log("Storage cleanup incomplete. Will retry at next startup."); }
-	}
+	// No runtime, board reader, notification buffer, admin queue or usage writer has opened yet. Only the backend's own
+	// records of a deleted coordinator are removed here; what grows with a store's size waits until the server answers.
+	const installRoot = serverSettings.KEMIRI_INSTALL_DIR;
+	let selfUpdate!: SelfUpdate;
+	const storeScrubs = await StoreScrubs.prepare({ store, log,
+		...(options.storeScrubClientWaitMs === undefined ? {} : { clientWaitMs: options.storeScrubClientWaitMs }),
+		...(options.requestLog ? { requestLogFile: options.requestLog.file } : {}),
+		// An update being checked may still put the old copies back, and compares the stores it upgraded with their state then.
+		paused: () => updateInProgress(selfUpdate?.state.phase ?? "idle") || Boolean(installRoot &&
+			[RECOVERY_JOURNAL_FILE, RECOVERY_MODE_FILE, LEDGER_FILE].some(file => existsSync(join(installRoot, file)))) });
 	const credentials = options.credentials ?? new FileCredentialStore(join(dataDir, "credentials.json"));
 	const connections = new Set<ClientConnection>();
 	const sockets = new Set<ServerWebSocket<SocketData>>();
@@ -954,6 +963,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			}));
 		},
 		store,
+		storeScrubs,
 		artifacts,
 		models,
 		...(requestLog === undefined ? {} : { requestLog }),
@@ -1018,7 +1028,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
     } else void notifications.resolveAlerts(alert => alert.tag === tag);
    },
    wake: async (r,message) => {
-    const {runtime}=await manager.open(r.projectId);
+    const {runtime}=await manager.open(r.projectId,{patient:true});
     if(runtime.project.archived)return;
     const id=`admin:${r.requestId}`;
     if(await runtime.threads.deliverAgentNotice(r.threadId,r.conversationId,r.taskId,message,id,"Administrator command").catch(()=>false))return;
@@ -1032,7 +1042,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		ownerAlertsEnabled: () => userSettings.commandMemoryAlerts,
 		wake: async (target) => {
 			try {
-				const { runtime } = await manager.open(target.projectId);
+				const { runtime } = await manager.open(target.projectId, { patient: true });
 				if (runtime.project.archived) return false;
 				if (target.threadId !== "main" && await runtime.threads.deliverAlertMessage(target.threadId, target.facts, target.requestId, "refuse")) return true;
 				return runtime.threads.deliverAlertMessage("main", target.facts, target.requestId, "queue");
@@ -1140,7 +1150,6 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	const possibleDeployFile = options.status?.deployStatusFile ?? resolveDeployStatusFile(options.status?.releaseRoot ?? resolveReleaseRoot());
 	const watcherManaged = Boolean(options.status?.deployStatusFile || serverSettings.KEMIRI_DEPLOY_STATUS_FILE ||
 		(possibleDeployFile && (!serverSettings.KEMIRI_INSTALL_DIR || existsSync(possibleDeployFile))));
-	let selfUpdate!: SelfUpdate;
 	selfUpdate = new SelfUpdate({
 		root: serverSettings.KEMIRI_INSTALL_DIR,
 		disabledReason: selfUpdateDisabledReason(serverSettings, watcherManaged),
@@ -1160,9 +1169,13 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		},
 		// The candidate tests itself against clones of real stores before this release stops. KEMIRI_SELF_TEST=off skips it.
 		...(serverSettings.KEMIRI_SELF_TEST === "off" || !serverSettings.KEMIRI_INSTALL_DIR ? {} : {
-			selfTest: (version: string) => runCandidateSelfTest({
-				root: serverSettings.KEMIRI_INSTALL_DIR!, release: join(serverSettings.KEMIRI_INSTALL_DIR!, "releases", version), dataDir, env: { KEMIRI_SELF_TEST_SIMULATE: serverSettings.KEMIRI_SELF_TEST_SIMULATE },
-			}),
+			selfTest: async (version: string) => {
+				// The candidate clones every store, which an erase holds exclusively.
+				await storeScrubs.settled();
+				return runCandidateSelfTest({
+					root: serverSettings.KEMIRI_INSTALL_DIR!, release: join(serverSettings.KEMIRI_INSTALL_DIR!, "releases", version), dataDir, env: { KEMIRI_SELF_TEST_SIMULATE: serverSettings.KEMIRI_SELF_TEST_SIMULATE },
+				});
+			},
 		}),
 		recordFailure: (version, failure) => releaseUpdates.recordFailure(version, failure),
 		onChange: () => { manager.restartHolding = selfUpdate?.holding ?? false; void serverStatus?.changed(); }, log,
@@ -1229,7 +1242,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	const connectionOptions = {
 		inspector: new Inspector(
 			inspectorFlag,
-			async id => { await store.require(id); return store.sessionPath(id); },
+			async id => { await store.require(id); await storeScrubs.beforeRead(id); return store.sessionPath(id); },
 			(id, conversationId, internal) => requestLog?.store.inspectorRows(id, conversationId, internal) ?? [],
 			manager.files, requestLog?.store.recordings, model => isWorkerOnlyModel(models, model),
 		),
@@ -1682,6 +1695,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			for (const { project } of projects) {
 				try {
 					const answer = await askOwner(JSON.stringify({ type: "conversation.page", id: "health-page", projectId: project.id, limit: 1 }), "conversation.page") as { type?: string; error?: { code?: string; message?: string; data?: { reason?: string; neededBytes: number; freeBytes: number } } } | undefined;
+					// Busy erasing a deleted coordinator: says nothing against this release.
+					if (answer?.error?.code === "project_busy") continue;
 					const shortage = answer?.error?.data?.reason === LOW_DISK_SPACE ? answer.error.data : undefined;
 					if (shortage) failures.push({ projectId: project.id, code: LOW_DISK_SPACE, message: answer!.error!.message!, defect: false, shortage: { neededBytes: shortage.neededBytes, freeBytes: shortage.freeBytes } });
 					else if (answer?.type === "error") failures.push({ projectId: project.id, code: answer.error?.code ?? "internal", message: answer.error?.message ?? "Internal server error", defect: true });
@@ -1711,7 +1726,6 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 				},
 			});
 
-	const installRoot = serverSettings.KEMIRI_INSTALL_DIR;
 	let attentionPrepared = false;
 	if (installRoot) {
 		// No timer can prove success. Even after publishing success, pilot.8 will undo the
@@ -1749,6 +1763,18 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	drainInvestigation?.start();
 	log(`kemiri: schedules run in ${schedules.timezone}`);
 	log(`kemiri: memory maintenance settings ${maintenanceStore.file}`);
+	// Erase what a deletion left, now that the server answers.
+	storeScrubs.start({
+		requestLog: () => requestLog?.store,
+		idle: async () => { const busy = await manager.busy(); return busy.conversations === 0 && busy.workers === 0; },
+		lowSpace: (projectId, neededBytes) => {
+			void store.load(projectId).catch(() => undefined).then(project => notifications.notify({
+				kind: "disk_low", title: `Deleted data not erased yet · ${project?.name ?? projectId}`,
+				body: `Free at least ${Math.ceil(neededBytes / 2 ** 20)} MB of disk space. Kemiri erases it after the next restart.`,
+				tag: `disk_low:scrub:${projectId}`,
+			}));
+		},
+	});
 	// Catch up on runs missed while the process was off, then arm the timer for the next one.
 	await scheduleScheduler.start();
 	const boardMaintenance = manager.maintainClosedBoards().catch(error => log(`board maintenance: ${errorMessage(error)}`));
@@ -1783,6 +1809,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		pruneTimer = setInterval(() => requestLog.prune(), 24 * 60 * 60 * 1000);
 		pruneTimer.unref?.();
 		requestLogBackfill = boardMaintenance
+			// A store being erased is held exclusively, so reading it back would fail.
+			.then(() => storeScrubs.settled())
 			.then(() => store.list())
 			.then((projects) =>
 				backfillProjects({
@@ -1809,6 +1837,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		allowedOrigins,
 		features,
 		manager,
+		storeScrubs,
 		schedules,
 		scheduleScheduler,
 		scheduleEvents,
@@ -1837,6 +1866,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 					for (const connection of [...connections]) connection.close();
 					connections.clear();
 					void Promise.resolve(server.stop(true)).catch(() => undefined);
+
+					await storeScrubs.stop();
 
 					const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
 					const shutdownDeadline = bounded ? startedAt + timeoutMs : undefined;

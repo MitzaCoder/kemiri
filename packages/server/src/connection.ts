@@ -321,6 +321,7 @@ export class ClientConnection {
 	#browserSubscription: (() => void) | undefined;
 	readonly #drafts: DraftStore | undefined;
 	readonly #io: ConnectionIO;
+	#reconnectingAfterErase = false;
 	readonly #log: (message: string) => void;
 	readonly #health: ClientConnectionOptions["health"];
 	readonly #answerSubscriptions = new Set<string>();
@@ -2346,7 +2347,20 @@ export class ClientConnection {
 				return;
 			}
 			this.#fail(request.id, error);
+			if (error instanceof ServerError && error.code === "project_busy") this.#reconnectAfterErase(request);
 		}
+	}
+
+	/**
+	 * A board, thread or other list refused while its project was being erased is not asked for again by the client. Every
+	 * client, released ones included, reads all of them when it reconnects, so close this socket once the erase ends.
+	 */
+	#reconnectAfterErase(request: ClientMessage): void {
+		if (this.#reconnectingAfterErase || !("projectId" in request) || typeof request.projectId !== "string") return;
+		const erase = this.#manager.erasing(request.projectId);
+		if (!erase) return;
+		this.#reconnectingAfterErase = true;
+		void erase.then(() => { if (!this.#closed) this.#io.close(1001, "Project is ready"); });
 	}
 
 	/** The added projects' folders, mapped to their IDs, for marking and protecting them in the folder picker. */

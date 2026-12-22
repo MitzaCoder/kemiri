@@ -43,6 +43,8 @@ export type FakeBackendState = {
 	eventsFile: string | null;
 	/** IDs of projects whose `conversation.page` answers with an error. */
 	failPageFor: string[];
+	/** IDs of projects whose `conversation.page` answers `project_busy`. */
+	busyPageFor?: string[];
 };
 
 export type FakeBackend = {
@@ -181,6 +183,7 @@ export function startFakeBackend(overrides: Partial<FakeBackendState> = {}): Fak
 					case "conversation.page": {
 						const projectId = String(fields.projectId);
 						if (state.failPageFor.includes(projectId)) return fail("harness_failed", `${projectId} cannot be paged`);
+						if (state.busyPageFor?.includes(projectId)) return fail("project_busy", `${projectId} is being cleaned up`);
 						answer({ entries: [] });
 						return;
 					}

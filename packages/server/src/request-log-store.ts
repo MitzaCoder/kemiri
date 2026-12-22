@@ -25,6 +25,7 @@ import { createLimitLedgerTables, createRequestEndIndex, LimitLedger, matchesMod
 import { SubscriptionTerms } from "./subscription-terms.ts";
 import { usageRole } from "./usage-analysis.ts";
 import { tokenCatalogCost, type TokenRates } from "./request-pricing.ts";
+import { publishCopy } from "./scrub-sqlite.ts";
 import { openBunSqliteReadOnly, vacuumCopySqlite } from "./sqlite-readonly.ts";
 
 export type SubscriptionSpender = Pick<ConversationIdentity, "taskId" | "workerId" | "threadId"> & {
@@ -340,7 +341,22 @@ export type TaskUsageGroup = UsageCostGroup & {
 
 export type BackfillRecord = { projectId: string; doneAt: number; rows: number; error: string | null };
 
+/** One handle the log and its helpers keep while the file under it is replaced. */
+function replaceableDatabase(first: Database) {
+	const handle = {
+		current: first,
+		db: new Proxy(first, {
+			get: (_, key) => {
+				const value = Reflect.get(handle.current, key, handle.current);
+				return typeof value === "function" ? value.bind(handle.current) : value;
+			},
+		}),
+	};
+	return handle;
+}
+
 export class RequestLogStore {
+	readonly #handle: ReturnType<typeof replaceableDatabase>;
 	readonly #db: Database;
 	#closed = false;
 	readonly recordings: InspectorRecordings;
@@ -348,7 +364,7 @@ export class RequestLogStore {
 	readonly subscriptionTerms: SubscriptionTerms;
 	readonly #warmListeners = new Set<(projectId?: string, conversationId?: number) => void>();
 	readonly #scopedWarmListeners = new Map<string, Set<(projectId?: string, conversationId?: number) => void>>();
-	readonly #insert: ReturnType<Database["prepare"]>;
+	readonly #insert: string;
 	#globalUsageVersion = 0;
 	readonly #projectUsageVersion = new Map<string, number>();
 	readonly #projectMaxRequestAt = new Map<string, number>();
@@ -366,7 +382,9 @@ export class RequestLogStore {
 		modelRequestsByThread: Array<{ threadId: string | null; errors: number; aborted: number }>;
 	}>();
 
-	private constructor(db: Database, private readonly catalogPricing?: RequestCatalogPricing) {
+	private constructor(opened: Database, private readonly catalogPricing?: RequestCatalogPricing) {
+		this.#handle = replaceableDatabase(opened);
+		const db = this.#handle.db;
 		this.#db = db;
 		this.recordings = new InspectorRecordings(db);
 		this.ledger = new LimitLedger(db);
@@ -374,9 +392,7 @@ export class RequestLogStore {
 		const knownColumns = new Set(db.query<{ name: string }, []>("PRAGMA table_info(requests)").all().map(column => column.name));
 		this.#hasStreamTiming = knownColumns.has("first_token_ms");
 		const columns = COLUMNS.filter(column => knownColumns.has(column));
-		this.#insert = db.prepare(
-			`INSERT INTO requests (${columns.join(", ")}) VALUES (${columns.map((column) => `$${column}`).join(", ")})`,
-		);
+		this.#insert = `INSERT INTO requests (${columns.join(", ")}) VALUES (${columns.map((column) => `$${column}`).join(", ")})`;
 		const maxRow = db.query<{ at: number | null }, []>("SELECT MAX(at) AS at FROM requests").get();
 		if (maxRow?.at !== null && maxRow?.at !== undefined) this.#initialMaxRequestAt = maxRow.at;
 	}
@@ -583,7 +599,7 @@ export class RequestLogStore {
 		if (row.periodId === undefined && (row.billing === "subscription" || row.billing === "plan_key")) {
 			row = { ...row, periodId: this.ledger.bindingPeriodId(row.provider, row.at) };
 		}
-		const result = this.#insert.run(toDb(row) as never);
+		const result = this.#db.query(this.#insert).run(toDb(row) as never);
 		addToUsageRollup(this.#db, row);
 		if (row.billing === "subscription" || row.billing === "plan_key") {
 			this.ledger.requestEnded(row.provider, row.at + (row.durationMs ?? 0));
@@ -1062,8 +1078,36 @@ export class RequestLogStore {
 	close(): void {
 		if (this.#closed) return;
 		this.#closed = true;
-		this.#insert.finalize();
 		this.#db.close();
+	}
+
+	get file(): string { return this.#handle.current.filename; }
+
+	/** Moves with every write to the log, by this connection or any other. */
+	writeStamp(): string {
+		const read = (sql: string) => this.#db.query(sql).values()[0]?.[0];
+		return `${read("SELECT total_changes()")}:${read("PRAGMA data_version")}`;
+	}
+
+	/**
+	 * Put `copy`, a checked copy of the log taken after `stamp`, in the log's place. False, and nothing changes, when the
+	 * log was written to since or another connection has it open.
+	 */
+	replaceFile(copy: string, stamp: string): boolean {
+		const path = this.file;
+		if (this.#closed || this.writeStamp() !== stamp) return false;
+		if (this.#db.query("PRAGMA wal_checkpoint(TRUNCATE)").values()[0]?.[0] !== 0) return false;
+		this.#handle.current.close(true);
+		try {
+			// The last connection to close removes the write-ahead log. One still there belongs to someone else.
+			if (existsSync(`${path}-wal`)) return false;
+			publishCopy(copy, path);
+			return true;
+		} finally {
+			this.#handle.current = new Database(path, { readwrite: true, create: false, strict: true });
+			this.#db.exec("PRAGMA journal_mode = WAL");
+			this.#db.exec("PRAGMA busy_timeout = 5000");
+		}
 	}
 }
 

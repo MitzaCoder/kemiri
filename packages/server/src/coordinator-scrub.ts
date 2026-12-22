@@ -2,13 +2,13 @@ import { apply, type Op } from "@earendil-works/chord/delta";
 import { ROOT_CONVERSATION_ID, type JsonObject } from "@earendil-works/pi-durable";
 import type { Database } from "bun:sqlite";
 import { openBunSqliteReadOnly } from "./sqlite-readonly.ts";
-import { existsSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { namesMemoryWriter, type PendingCoordinatorNote } from "./coordinator-notes.ts";
 import type { RemovalState, ScrubTargets } from "./coordinator-removal.ts";
 import type { ProjectStore } from "./projects.ts";
-import { scrubBackend } from "./scrub-backend.ts";
-import { checkIntegrity, compactDatabase, exclusiveDatabase, removeSqliteCopy } from "./scrub-sqlite.ts";
+import { compactClosedLog, requestLogFiles, scrubBackend } from "./scrub-backend.ts";
+import { exclusiveDatabase, removeSqliteCopy, replaceWithCompactCopy, scrubStage, type FreeBytes } from "./scrub-sqlite.ts";
 import { stateKind } from "./state-identity.ts";
 
 const journalKind = "kemiri.coordinator-removal";
@@ -172,43 +172,73 @@ function eraseRows(db: Database, journal: RemovalState, targets: ScrubTargets, j
 	cleanThreadTools(db, targets.threadIds);
 	compactDocuments(db, targets.threadIds);
 	if (db.query("SELECT 1 FROM sqlite_schema WHERE name='kemiri_upgrade_copies'").get()) db.exec("DELETE FROM kemiri_upgrade_copies");
-	checkIntegrity(db);
 }
 
-function removeUpgradeCopies(path: string) {
+/** Rollback copies, and what an interrupted copy or restore left: each holds the store as it was before the erase. */
+function removeOldCopies(path: string) {
 	const prefix = basename(path);
 	for (const name of readdirSync(dirname(path))) {
 		if (!name.startsWith(prefix)) continue;
-		const suffix = name.slice(prefix.length).replace(/-(wal|shm|journal)$/, "");
-		if (/^\.(?:pre-pi-\d+\.\d+\.\d+|schema-\d+-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-[a-f0-9-]{36})\.backup$/.test(suffix)) {
-			removeSqliteCopy(join(dirname(path), prefix + suffix));
+		const rest = name.slice(prefix.length);
+		const copy = /^\.(?:pre-pi-\d+\.\d+\.\d+|schema-\d+-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-[a-f0-9-]{36})\.backup/.exec(rest)?.[0];
+		if (copy && /^(?:-(?:wal|shm|journal))?$/.test(rest.slice(copy.length))) removeSqliteCopy(join(dirname(path), prefix + copy));
+		else if ((copy && /^\.[a-f0-9-]{36}\.partial$/.test(rest.slice(copy.length))) || /^\.restoring-\d+$/.test(rest)) {
+			rmSync(join(dirname(path), name), { recursive: true, force: true });
 		}
 	}
 }
 
-export async function scrubSession(store: ProjectStore, projectId: string, configuredLog?: string) {
-	const path = store.sessionPath(projectId), retry = `${path}.compact`;
-	if (!existsSync(path)) return;
-	if (!existsSync(retry)) {
-		const probe = openBunSqliteReadOnly(path, { strict: true });
-		try { if (!journalId(probe)) return; } finally { probe.close(); }
-	}
+/** The committed removal of a session still to be erased, read without changing the store. */
+function pendingJournal(db: Database) {
+	const id = journalId(db);
+	if (id === undefined) return;
+	if (db.query("SELECT version FROM durable_schema WHERE singleton=1").values()[0]?.[0] !== 3) throw new Error("Unsupported schema");
+	const journal = materialize(db, id).value as RemovalState;
+	// File cleanup still needs this journal. Let runtime open retry it before a subsequent startup.
+	if (journal.cleanup.length) throw new Error("Pending file cleanup");
+	return { id, journal, targets: targetsFor(db, journal) };
+}
+
+/**
+ * The part of an erase that runs at startup, before any store is in use: removes the backend's own records and says
+ * whether the session still needs `scrubSessionFile`. It reads only the removal journal and the roster, and changes only
+ * the deleted rows, so it does not grow with the size of the session.
+ */
+export async function prepareScrub(store: ProjectStore, projectId: string, configuredLog?: string): Promise<boolean> {
+	const path = store.sessionPath(projectId);
+	if (!existsSync(path)) return false;
+	rmSync(scrubStage(path), { recursive: true, force: true });
+	const db = openBunSqliteReadOnly(path, { strict: true });
+	let targets: ScrubTargets | undefined;
+	try { targets = pendingJournal(db)?.targets; } finally { db.close(); }
+	// A crash after COMMIT needs no identities to finish the physical pass.
+	if (!targets) return existsSync(`${path}.compact`);
+	await scrubBackend(store.dataDir, projectId, targets, configuredLog);
+	return true;
+}
+
+/**
+ * Erase a closed session: first the rows, in one transaction, then every trace of them on disk. It takes as long as the
+ * store is large, so the server runs it on a worker thread. Safe to repeat after an interruption or a full disk.
+ */
+export function scrubSessionFile(path: string, freeBytes?: FreeBytes) {
+	const retry = `${path}.compact`;
 	const db = exclusiveDatabase(path);
 	try {
-		const id = journalId(db);
-		if (id !== undefined) {
-			if (db.query("SELECT version FROM durable_schema WHERE singleton=1").values()[0]?.[0] !== 3) throw new Error("Unsupported schema");
-			const journal = materialize(db, id).value as RemovalState;
-			// File cleanup still needs this journal. Let runtime open retry it before a subsequent startup.
-			if (journal.cleanup.length) throw new Error("Pending file cleanup");
-			const targets = targetsFor(db, journal);
-			await scrubBackend(store.dataDir, projectId, targets, configuredLog);
+		const pending = pendingJournal(db);
+		if (pending) {
 			if (!existsSync(retry)) writeFileSync(retry, "", { flag: "wx", mode: 0o600 });
-			db.transaction(() => eraseRows(db, journal, targets, id)).exclusive();
+			db.transaction(() => eraseRows(db, pending.journal, pending.targets, pending.id)).exclusive();
 		}
-		// A crash after COMMIT needs no identities to finish the physical pass.
-		compactDatabase(db);
-		removeUpgradeCopies(path);
+		replaceWithCompactCopy(db, path, freeBytes);
+		removeOldCopies(path);
 		unlinkSync(retry);
 	} finally { db.close(); }
+}
+
+/** Both halves at once, for a data directory no server is using. */
+export async function scrubSession(store: ProjectStore, projectId: string, configuredLog?: string) {
+	if (!await prepareScrub(store, projectId, configuredLog)) return;
+	scrubSessionFile(store.sessionPath(projectId));
+	for (const file of requestLogFiles(store.dataDir, configuredLog)) compactClosedLog(file);
 }

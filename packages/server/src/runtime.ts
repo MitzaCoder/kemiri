@@ -15,6 +15,7 @@ import { artifactLibrary, artifactTrail } from "./artifact-library.ts";
 import { requestPartIds } from "./request-digest.ts";
 import { artifactBoardFacts } from "./artifact-board-facts.ts";
 import { BoardStorageJobs } from "./board-storage-jobs.ts";
+import type { StoreScrubs } from "./store-scrubs.ts";
 import { DEFAULT_TASK_WATCHER, type TaskWatcherStatus } from "@kemiri/protocol";
 import { watcherStatus } from "./task-watcher-live.ts";
 import { workerCommandIntent } from "./worker-command-intent.ts";
@@ -335,6 +336,8 @@ export type ProjectManagerOptions = {
 	credentials?: CredentialStore;
 	/** The server-wide command meter. Default: none (commands still run at lower priority). */
 	commandMeter?: CommandMeter;
+	/** Erases of deleted coordinators' data that a project must not be opened or read during. */
+	storeScrubs?: StoreScrubs;
 	/** A migration could not start because its rollback copy would not fit. */
 	onSessionUpgradeLowSpace?: (projectId: string, message: string) => void;
 	/** Fills in the link settings of projects whose user has not set them. Default: one over the host's git, jj and acli. */
@@ -454,6 +457,7 @@ export class ProjectManager {
 	readonly #diskWarnings: (() => string[]) | undefined;
 	readonly #credentials: CredentialStore | undefined;
 	readonly #commandMeter: CommandMeter | undefined;
+	readonly #storeScrubs: StoreScrubs | undefined;
 	readonly #onSessionUpgradeLowSpace: ProjectManagerOptions["onSessionUpgradeLowSpace"];
 	readonly #sessionUpgradeWarnings = new Map<string, string>();
 	readonly #requestLog: RequestLog | undefined;
@@ -531,6 +535,7 @@ export class ProjectManager {
 		this.#diskWarnings = () => [...(options.diskWarnings?.() ?? []), ...this.#sessionUpgradeWarnings.values()];
 		this.#credentials = options.credentials;
 		this.#commandMeter = options.commandMeter;
+		this.#storeScrubs = options.storeScrubs;
 		this.#onSessionUpgradeLowSpace = options.onSessionUpgradeLowSpace;
 		this.#requestLog = options.requestLog;
 		this.#usagePauseModels = options.usagePauseModels;
@@ -600,6 +605,11 @@ export class ProjectManager {
 		});
 	}
 
+	/** The erase of a deleted coordinator's data that keeps this project closed for now. */
+	erasing(projectId: string): Promise<void> | undefined {
+		return this.#storeScrubs?.running(projectId);
+	}
+
 	/** Resolves a project ID to its stored record. */
 	async requireProject(projectId: string): Promise<Project> {
 		return this.store.require(projectId);
@@ -646,7 +656,8 @@ export class ProjectManager {
 	async maintainClosedBoards(): Promise<void> {
 		for (const project of await this.store.list()) {
 			if (this.#closing) break;
-			if (this.#runtimes.has(project.id)) continue;
+			// An erase rewrites the whole store, so compacting it first would only be done twice.
+			if (this.#runtimes.has(project.id) || this.#storeScrubs?.pending(project.id)) continue;
 			await this.#maintainBoard(project.id).catch(error => this.#log(`project ${project.id}: board maintenance failed: ${errorMessage(error)}`));
 		}
 	}
@@ -664,13 +675,15 @@ export class ProjectManager {
      if ((await directories(join(threads, thread.name, "workers"))).length) { hasWorkers = true; break; }
     }
     if (!hasWorkers || signal.aborted || this.#closing) continue;
-    const { runtime } = await this.open(project.id);
+    const { runtime } = await this.open(project.id, { patient: true });
     if (!signal.aborted && !this.#closing) await runtime.storage.sweep();
    } catch (error) { this.#log(`project ${project.id}: workspace sweep: ${errorMessage(error)}`); }
   }
  }
 
 	async #maintainBoard(projectId: string): Promise<void> {
+		const erasing = this.#storeScrubs?.running(projectId);
+		if (erasing) await erasing;
 		const result = await this.#boardStorage.maintain(this.store.sessionPath(projectId), this.#coordinatorOverview).catch(error => {
 			if (error instanceof LowDiskSpaceError) {
 				if (!this.#sessionUpgradeWarnings.has(projectId)) this.#onSessionUpgradeLowSpace?.(projectId, error.message);
@@ -793,10 +806,13 @@ export class ProjectManager {
 
 	/**
 	 * The project's Harness and coordinator conversation, opening the Harness on first use. A Harness that failed or
-	 * closed is reopened instead of answering with a dead handle.
+	 * closed is reopened instead of answering with a dead handle. While a deleted coordinator's data is being erased from
+	 * the store, this throws `project_busy` after a few seconds, unless the caller is `patient` and cannot retry.
 	 */
-	async open(projectId: string): Promise<{ project: Project; runtime: ProjectRuntime }> {
+	async open(projectId: string, { patient = false }: { patient?: boolean } = {}): Promise<{ project: Project; runtime: ProjectRuntime }> {
 		const project = await this.store.require(projectId);
+		const erasing = this.#storeScrubs?.beforeOpen(projectId, patient);
+		if (erasing) await erasing;
 		if (this.restartHolding) throw new ServerError("bad_request", "Kemiri is restarting for an update. Try again after reconnecting.");
 		let entry = this.#runtimes.get(projectId);
 		if (entry?.runtime !== undefined && entry.state === "open") return { project, runtime: entry.runtime };
@@ -956,6 +972,7 @@ export class ProjectManager {
 
 	async deletePreview(projectId: string, threadId: string, drafts?: import("./drafts.ts").DraftStore) {
 		await this.store.require(projectId);
+		await this.#storeScrubs?.beforeRead(projectId);
 		return previewCoordinatorDeletion(projectId, threadId, {
 			sessionPath: this.store.sessionPath(projectId), files: this.files, browsers: this.browsers,
 			artifacts: this.artifacts, memory: this.#memory, schedules: this.#schedules, drafts,
@@ -1069,6 +1086,8 @@ export class ProjectManager {
 				const board = await runtime.harness.snapshot(BoardDoc, runtime.conversation.id, BACKGROUND_CONTEXT);
 				return artifactBoardFacts(board, projectId, taskIds, now);
 			}
+			// The library spans projects: one being erased goes without its task titles for a moment.
+			if (this.#storeScrubs?.running(projectId)) return [];
 			return this.#boardStorage.run({ type: "artifact-tasks", path: this.store.sessionPath(projectId),
 				projectId, taskIds: [...taskIds], now });
 		});
@@ -1081,13 +1100,17 @@ export class ProjectManager {
 			const board = await runtime.harness.snapshot(BoardDoc, runtime.conversation.id, BACKGROUND_CONTEXT);
 			return requestPartIds(board?.tasks ?? [], taskId);
 		}
+		await this.#storeScrubs?.beforeRead(projectId);
 		return this.#boardStorage.run({ type: "request-parts", path: this.store.sessionPath(projectId), taskId });
 	}
 
 	artifactTrail(projectId: string, artifactId: string) {
-		return artifactTrail(this.store, this.artifacts, projectId, artifactId, artifact => this.#boardStorage.run({
-			type: "artifact-trail", path: this.store.sessionPath(projectId), projectId, artifact, now: this.#clock(),
-		}));
+		return artifactTrail(this.store, this.artifacts, projectId, artifactId, async artifact => {
+			await this.#storeScrubs?.beforeRead(projectId);
+			return this.#boardStorage.run({
+				type: "artifact-trail", path: this.store.sessionPath(projectId), projectId, artifact, now: this.#clock(),
+			});
+		});
 	}
 
 	/** The project's board; archived tasks only when asked for. */
@@ -1234,7 +1257,7 @@ export class ProjectManager {
 		const stored = schedule.nextRunAt === null ? Number.NaN : Date.parse(schedule.nextRunAt);
 		const due = Number.isFinite(stored) ? stored : this.#clock();
 		try {
-			const { runtime } = await this.open(projectId);
+			const { runtime } = await this.open(projectId, { patient: true });
 			if (this.restartHolding) return;
 			await runtime.schedules.fire(schedule, trigger, due);
 		} catch (error) {
@@ -1278,7 +1301,7 @@ export class ProjectManager {
 	): Promise<ScheduleRun> {
 		const schedule = await this.#schedules.find(projectId, scheduleId);
 		if (schedule === undefined) throw new ServerError("unknown_schedule", `No schedule "${scheduleId}" in this project`, { scheduleId });
-		const { runtime } = await this.open(projectId);
+		const { runtime } = await this.open(projectId, { patient: true });
 		if (this.restartHolding) throw new Error("Kemiri is restarting for an update");
 		return runtime.schedules.fireEvent(schedule, request, options);
 	}

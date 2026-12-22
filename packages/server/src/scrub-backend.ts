@@ -1,16 +1,53 @@
-import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { Database } from "bun:sqlite";
+import { existsSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type { AdminRequest, NotificationRecentEntry } from "@kemiri/protocol";
 import type { ScrubTargets } from "./coordinator-removal.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import type { HeldEvent } from "./notifications.ts";
 import type { NotificationClearQueue } from "./notification-clears.ts";
 import { LEGACY_REQUEST_LOG_FILE, REQUEST_LOG_FILE, RequestLogStore } from "./request-log-store.ts";
-import { compactDatabase, exclusiveDatabase, removeSqliteCopy } from "./scrub-sqlite.ts";
+import { checkIntegrity, exclusiveDatabase, removeSqliteCopy, replaceWithCompactCopy, requireSpaceForCopy, scrubStage } from "./scrub-sqlite.ts";
+import { openBunSqliteReadOnly, vacuumCopySqlite } from "./sqlite-readonly.ts";
 
+/** Present beside a request log whose freed pages have not been rewritten yet. */
+export const logRewriteMarker = (file: string) => `${file}.compact`;
+
+export function requestLogFiles(dataDir: string, configuredLog?: string): string[] {
+	const file = join(dataDir, REQUEST_LOG_FILE);
+	return [...new Set([resolve(file), resolve(configuredLog ?? file)])];
+}
+
+/** Rewrite a marked request log that no server has open. */
+export function compactClosedLog(file: string) {
+	const marker = logRewriteMarker(file);
+	if (!existsSync(marker)) return;
+	rmSync(scrubStage(file), { recursive: true, force: true });
+	if (existsSync(file)) {
+		const db = exclusiveDatabase(file);
+		try { replaceWithCompactCopy(db, file); } finally { db.close(); }
+	}
+	unlinkSync(marker);
+}
+
+/** A checked copy of a request log the server keeps writing to; see `RequestLogStore.replaceFile`. */
+export function copyLog(file: string, copy: string) {
+	const db = openBunSqliteReadOnly(file, { strict: true });
+	try { requireSpaceForCopy(db, file); } finally { db.close(); }
+	// What an interrupted copy left beside the log.
+	for (const name of readdirSync(dirname(copy))) {
+		if (name.startsWith(`${basename(copy)}.`) && name.endsWith(".partial")) rmSync(join(dirname(copy), name), { recursive: true, force: true });
+	}
+	vacuumCopySqlite(file, copy, { engine: "bun" });
+	const built = new Database(copy, { readwrite: true, strict: true });
+	try { checkIntegrity(built); } finally { built.close(); }
+}
+
+/** Changes only the deleted rows. The rewrite that removes their old pages is left to later. */
 function anonymizeUsage(file: string, project: string, targets: ScrubTargets) {
 	const db = exclusiveDatabase(file);
 	try {
+		if (!existsSync(logRewriteMarker(file))) writeFileSync(logRewriteMarker(file), "", { flag: "wx", mode: 0o600 });
 		db.transaction(() => {
 			const chats = JSON.stringify(targets.conversationIds), threads = JSON.stringify(targets.threadIds);
 			for (const table of ["cache_warm_snapshots", "cache_warm_stretches", "prompt_state"]) {
@@ -32,7 +69,6 @@ function anonymizeUsage(file: string, project: string, targets: ScrubTargets) {
 				.run(project, threads);
 			db.query(`DELETE FROM usage_rollup WHERE ${match}`).run(project, threads);
 		}).exclusive();
-		compactDatabase(db);
 	} finally { db.close(); }
 }
 
@@ -40,7 +76,7 @@ export async function scrubBackend(dataDir: string, project: string, targets: Sc
 	const file = join(dataDir, REQUEST_LOG_FILE), legacy = join(dataDir, LEGACY_REQUEST_LOG_FILE);
 	if (configuredLog && resolve(configuredLog) === resolve(legacy)) throw new Error("Active legacy log");
 	if (RequestLogStore.copyLegacy(legacy, file)) RequestLogStore.open(file).close();
-	for (const path of new Set([resolve(file), resolve(configuredLog ?? file)])) if (existsSync(path)) anonymizeUsage(path, project, targets);
+	for (const path of requestLogFiles(dataDir, configuredLog)) if (existsSync(path)) anonymizeUsage(path, project, targets);
 	removeSqliteCopy(legacy);
 
 	const ids = new Set([...targets.threadIds, ...targets.scheduleIds, ...targets.taskIds, ...targets.questionIds, ...targets.answerIds]);

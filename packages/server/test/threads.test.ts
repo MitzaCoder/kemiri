@@ -19,7 +19,8 @@ import type {
 	WorkersListResponse,
 } from "@kemiri/protocol";
 import { ProjectStore } from "../src/projects.ts";
-import { scrubSession } from "../src/coordinator-scrub.ts";
+import { prepareScrub, scrubSession, scrubSessionFile } from "../src/coordinator-scrub.ts";
+import { StoreScrubs } from "../src/store-scrubs.ts";
 import { LEGACY_REQUEST_LOG_FILE, REQUEST_LOG_FILE, RequestLogStore } from "../src/request-log-store.ts";
 import { cp, copyFile, readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -1897,11 +1898,11 @@ threadTest("deletion preview distinguishes retained versions, attachments, draft
 	expect((await test.server.manager.files.get(projectId, conversationId, file.id)).id).toBe(file.id);
 });
 
-async function deletionFixture() {
+async function deletionFixture(options: Parameters<typeof createSetup>[0] = {}) {
 	const clock = fakeClock();
 	const timers = new Set<() => void>();
 	const errors: string[] = [];
-	const test = await setup({ now: clock.now, boardEditDebounceMs: 60_000,
+	const test = await setup({ ...options, now: clock.now, boardEditDebounceMs: 60_000,
 		log: message => { if (/deletion failed|cleanup pending/i.test(message)) errors.push(message); },
 		setTimer: (fn, delay) => {
 			if (delay === 10_000) timers.add(fn);
@@ -1991,7 +1992,7 @@ threadTest("coordinator deletion removes a shared request, returns parts, clears
 	expect(await test.server.artifacts.get(projectId, artifact.id)).toBeUndefined();
 	expect(await Bun.file(file.path).exists()).toBe(false);
 	expect(await stat(checkout).catch(() => undefined)).toBeUndefined();
-	const reopened = await (await test.restart()).manager.open(projectId);
+	const reopened = await (await test.restart()).manager.open(projectId, { patient: true });
 	expect(await reopened.runtime.threads.record(threadId)).toBeUndefined();
 	expect(reopened.runtime.coordinators.hiddenEntries.size).toBe(0);
 	expect(reopened.runtime.coordinators.removedConversations.size).toBe(0);
@@ -2036,7 +2037,7 @@ threadTest("coordinator deletion aborts an active job and its worker only after 
 		expect((await runtime.workers.list()).workers).toHaveLength(0);
 	} finally { gate.release(); }
 	const projectId = request.projectId;
-	await (await test.restart()).manager.open(projectId);
+	await (await test.restart()).manager.open(projectId, { patient: true });
 	await expectScrubbed(test.server.manager.store.sessionPath(projectId), [threadId, started.record.id, "Find boxes", "Packing", THREAD_BRIEF]);
 });
 
@@ -2122,6 +2123,7 @@ for (const remove of [false, true]) threadTest(`coordinator deletion forgets mem
 	finally { before.close(); }
 	const rewritten = await scope.head();
 	const restarted = await test.restart();
+	await restarted.storeScrubs.finished();
 	await expectScrubbed(path, [threadId, "Packing"]);
 	const reopened = restarted.memory.scope(target);
 	expect(await reopened.head()).toBe(rewritten);
@@ -2137,6 +2139,100 @@ async function expectScrubbed(path: string, needles: string[]) {
 		for (const needle of needles) expect(bytes.includes(needle), `Found ${needle} in ${path}${suffix}`).toBe(false);
 	}
 }
+
+/** A stopped server's data with one deleted coordinator still to be erased from its project's session. */
+async function deletedCoordinatorData() {
+	const { test, client, projectId, threadId, conversationId, request, expire } = await deletionFixture();
+	expect(await client.request(request)).toMatchObject({ status: "pending" });
+	await expire();
+	await test.server.stop();
+	const store = new ProjectStore(test.dataDir), path = store.sessionPath(projectId);
+	const backup = `${path}.pre-pi-1.11.0.backup`;
+	await copyFile(path, backup);
+	const journalled = () => {
+		const db = new Database(path, { readonly: true });
+		try { return db.query("SELECT id FROM conversations WHERE id=?").get(conversationId) !== null; } finally { db.close(); }
+	};
+	return { store, path, backup, journalled, projectId, threadId };
+}
+
+threadTest("a project waiting to be erased is erased before it opens, and a client is told it is busy meanwhile", async () => {
+	const { store, path, backup, projectId, threadId } = await deletedCoordinatorData();
+	const scrubs = await StoreScrubs.prepare({ store, log: () => {}, paused: () => false, clientWaitMs: 0 });
+	expect(scrubs.pending(projectId)).toBe(true);
+	await expect(scrubs.beforeOpen(projectId, false)).rejects.toMatchObject({ code: "project_busy" });
+	await scrubs.beforeOpen(projectId, true);
+	expect(scrubs.beforeOpen(projectId, false)).toBeUndefined();
+	await expectScrubbed(path, [threadId, "Packing"]);
+	expect(await Bun.file(backup).exists()).toBe(false);
+});
+
+threadTest("a client told a project is busy erasing is reconnected when it ends, so its lists load again", async () => {
+	const { test, client, projectId, threadId, request, expire } = await deletionFixture({ storeScrubClientWaitMs: 0 });
+	expect(await client.request(request)).toMatchObject({ status: "pending" });
+	await expire();
+	await test.server.stop();
+	const path = test.server.manager.store.sessionPath(projectId);
+	// Holds the erase at the store's lock, so that the requests below arrive while it runs.
+	const held = new Database(path);
+	held.exec("BEGIN IMMEDIATE");
+	let server: TestSetup["server"];
+	let refused: TestClient, other: TestClient;
+	try {
+		server = await test.restart();
+		refused = await connect(server);
+		other = await connect(server);
+		await refused.hello();
+		await other.hello();
+		for (const type of ["board.get", "threads.list"]) {
+			expect(await refused.request({ type, projectId })).toMatchObject({ type: "error", error: { code: "project_busy" } });
+		}
+	} finally { held.exec("ROLLBACK"); held.close(); }
+	await until(() => refused.stopped, 5000);
+	expect(other.stopped).toBe(false);
+	const again = await connect(server);
+	await again.hello();
+	expect(await again.request({ type: "board.get", projectId })).toMatchObject({ type: "board.get" });
+	expect(await again.request({ type: "threads.list", projectId })).toMatchObject({ type: "threads.list" });
+	await expectScrubbed(path, [threadId, "Packing"]);
+});
+
+threadTest("no store or rollback copy is erased while an update is being checked", async () => {
+	const { store, path, backup, journalled, projectId, threadId } = await deletedCoordinatorData();
+	let checking = true;
+	const options = { store, log: () => {}, paused: () => checking, pollMs: 5 };
+	const opened = await StoreScrubs.prepare(options);
+	// Opening during the check keeps the store as it is; the next start erases it.
+	expect(opened.beforeOpen(projectId, false)).toBeUndefined();
+	expect(opened.pending(projectId)).toBe(false);
+	const scrubs = await StoreScrubs.prepare(options);
+	scrubs.start();
+	await Bun.sleep(50);
+	expect(journalled()).toBe(true);
+	expect(await Bun.file(backup).exists()).toBe(true);
+	checking = false;
+	await scrubs.finished();
+	expect(journalled()).toBe(false);
+	expect(await Bun.file(backup).exists()).toBe(false);
+	await expectScrubbed(path, [threadId, "Packing"]);
+});
+
+threadTest("an erase that runs out of disk space or is interrupted finishes at a later start", async () => {
+	const { store, path, backup, journalled, projectId, threadId } = await deletedCoordinatorData();
+	expect(await prepareScrub(store, projectId)).toBe(true);
+	expect(() => scrubSessionFile(path, () => 0)).toThrow("Not enough free disk space");
+	// The rows are already gone for good; the copy kept for going back stays until the store is rewritten.
+	expect(journalled()).toBe(false);
+	expect(await Bun.file(backup).exists()).toBe(true);
+	// What a kill during the rewrite or during a rollback copy leaves behind.
+	await Bun.write(join(`${path}.scrub.partial`, "copy.sqlite"), "partial");
+	await Bun.write(join(`${backup}.${crypto.randomUUID()}.partial`, "copy.sqlite"), threadId);
+	expect(await prepareScrub(store, projectId)).toBe(true);
+	scrubSessionFile(path);
+	expect(await prepareScrub(store, projectId)).toBe(false);
+	await expectScrubbed(path, [threadId, "Packing"]);
+	expect((await readdir(store.projectDir(projectId))).filter(name => /backup|partial|compact/.test(name))).toEqual([]);
+});
 
 threadTest("startup scrub rehearses on a copy, refuses a busy store and preserves usage while removing all copies", async () => {
 	const { test, runtime, client, projectId, threadId, conversationId, request, expire } = await deletionFixture();
@@ -2175,7 +2271,6 @@ threadTest("startup scrub rehearses on a copy, refuses a busy store and preserve
 	try {
 		held.exec("BEGIN IMMEDIATE");
 		await expect(scrubSession(store, projectId)).rejects.toThrow();
-		expect(await Bun.file(legacy).exists()).toBe(true);
 	} finally { held.exec("ROLLBACK"); held.close(); }
 	// Fail after row deletion has begun. The session must still have its conversations and journal for retry.
 	const fault = new Database(path);

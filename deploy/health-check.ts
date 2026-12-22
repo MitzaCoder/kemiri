@@ -519,7 +519,13 @@ async function checkDeep(
 	const projects = Array.isArray(listed) ? (listed as Message[]) : [];
 	const pages = await projectsToPage(projects, recordedFile);
 	for (const projectId of pages) {
-		await session.request("conversation.page", { projectId, limit: 1 });
+		try { await session.request("conversation.page", { projectId, limit: 1 }); }
+		catch (error) {
+			// Erasing a deleted coordinator's data rewrites the whole store, which can outlast any health deadline. The
+			// server answered for the project; rolling the release back would only start the work again.
+			if (!message(error).includes("project_busy")) throw error;
+			notes.push(`${projectId} is being cleaned up`);
+		}
 	}
 	if (recordedFile === null) {
 		notes.push(`${pages.length} open project(s) paged`);
