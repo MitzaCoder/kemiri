@@ -34,7 +34,7 @@ test('live changes move a pin without replacing the catalogue or loading history
 	expect(applyProjectArtifactChange(updated, { ...change, deleted: true }, 'garden')).toEqual([guide]);
 });
 
-test('the project panel is beside Info and advertised separately from Vitrine', () => {
+test('the project panel is beside Info and needs the project-artifacts feature', () => {
 	const features = ['board', 'context', 'project-artifacts', 'memory'];
 	expect(visibleSidebarTabs(feature => features.includes(feature))).toEqual(['board', 'info', 'artifacts', 'memory']);
 	expect(visibleSidebarTabs(feature => feature === 'artifact-library')).toEqual([]);

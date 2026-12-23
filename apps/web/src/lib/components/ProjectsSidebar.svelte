@@ -8,8 +8,6 @@
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import XIcon from '@lucide/svelte/icons/x';
-	import BoxesIcon from '@lucide/svelte/icons/boxes';
-	import { artifactLibrary } from '#lib/artifact-library.svelte.js';
 	import { page } from '$app/state';
 	import { codeViewOpen } from '#lib/code/code-chat.js';
 	const codeOpen = $derived(!!page.params.id && !!page.params.backend && codeViewOpen(page.url, harness.backend(page.params.backend)?.features));
@@ -205,7 +203,6 @@
 		if (backend === undefined) return;
 		await backend.addProject(path);
 	}
-	const artifactCount = $derived(page.route.id === '/artifacts' && !artifactLibrary.loading ? artifactLibrary.entries.length : null);
 </script>
 
 {#snippet projectRowView(backend: BackendConnection, project: ProjectSummary, status: ProjectRow, count: number, summary: ReturnType<typeof sidebarStatus>)}
@@ -313,14 +310,6 @@
 			class:items-center={rail}
 		>
 			{#if !rail}<NeedsYou links={attentionLinks} later={projectLaterLinks(harness.backends)} pullLater={pullLaterLinks(harness.backends)} onnavigate={() => projectsNav.closeDrawer()} />{/if}
-			<a href="/artifacts" aria-current={page.url.pathname === '/artifacts' ? 'page' : undefined}
-				aria-label={rail ? artifactCount === null ? 'Artifacts' : `Artifacts, ${artifactCount} kept` : undefined} title="Artifacts"
-				onclick={() => projectsNav.closeDrawer()}
-				class="artifacts-link my-1 flex items-center gap-2 rounded-lg px-2 py-2 text-sm text-(--chat-fg-muted) hover:bg-(--chat-surface-2) aria-[current=page]:bg-(--chat-surface-2) aria-[current=page]:text-(--accent-2)"
-				class:justify-center={rail} class:size-9={rail}>
-				<BoxesIcon class="size-4 shrink-0" />
-				{#if !rail}<span class="flex-1 font-medium">Artifacts</span><span class="text-xs text-(--chat-fg-subtle)">{artifactCount}</span>{/if}
-			</a>
 			{#if harness.backends.length === 0}
 				{#if !rail}
 					<p class="px-1.5 py-2 text-xs leading-5 text-(--chat-fg-subtle)">
@@ -629,8 +618,7 @@
 	}
 
 	.backend-group { min-width: 0; }
-	.backend-group + .backend-group,
-	.artifacts-link + .backend-group {
+	.backend-group + .backend-group {
 		margin-top: 6px;
 		padding-top: 2px;
 		border-top: 1px solid var(--chat-border);

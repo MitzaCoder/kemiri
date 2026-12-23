@@ -12,13 +12,27 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.*
-import io.github.mitzacoder.kemiri.features.artifacts.*
 import io.github.mitzacoder.kemiri.features.tasks.taskStatusWords
 import io.github.mitzacoder.kemiri.navigation.*
 import io.github.mitzacoder.kemiri.protocol.*
 import io.github.mitzacoder.kemiri.ui.components.*
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
+
+private fun settlementDate(at: String): String = runCatching {
+    DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH).withZone(ZoneId.systemDefault()).format(Instant.parse(at))
+}.getOrDefault(at)
+
+private suspend fun readDiscussionFolder(backend: BackendSession, project: String, id: String): ArtifactTaskFolder? {
+    val board = backend.client.request(BoardGetRequest(projectId = project, includeArchived = true)).board
+    val task = board.tasks.find { it.id == id } ?: return null
+    return ArtifactTaskFolder(project, task.id, task.title, task.status, task.archived, task.settledAt, task.report.summary,
+        board.decisions.filter { it.taskId == id }.map { ArtifactTaskFolderDecisionsItem(it.id, it.text, it.why, it.at) })
+}
 
 internal data class DiscussionDetails(val root: Artifact?, val home: ArtifactTaskFolder?, val comments: Int?)
 
@@ -38,7 +52,7 @@ internal fun rememberDiscussionDetails(context: ProjectScreenContext, reference:
             } else {
                 val root = knownRoot ?: client.request(ArtifactsListRequest(projectId = project, artifactId = reference.artifactId)).artifacts.firstOrNull { it.id == reference.artifactId }
                 val id = if (root != null) root.taskId else taskHint
-                val home = if (id != null && (withFolder || board.tasks.none { it.id == id })) readArtifactBoard(context.backend, project).find { it.id == id } else null
+                val home = if (id != null && (withFolder || board.tasks.none { it.id == id })) readDiscussionFolder(context.backend, project, id) else null
                 details = DiscussionDetails(root, home, null)
             }
         } catch (e: CancellationException) { throw e }
@@ -58,7 +72,7 @@ internal fun DiscussionComposerAttachment(context: ProjectScreenContext, referen
             append("Its task folder: ${home?.title ?: homeId}")
             if (home != null) {
                 append(", ${taskStatusWords(home.status).lowercase()}")
-                home.settledAt?.let { append(" ${libraryDate(it)}") }
+                home.settledAt?.let { append(" ${settlementDate(it)}") }
             }
             append(". It holds the task report")
             home?.decisions?.size?.let { append(", $it ${if (it == 1) "decision" else "decisions"}") }

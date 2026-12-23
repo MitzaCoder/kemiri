@@ -1411,6 +1411,7 @@ export class ClientConnection {
 					});
 					return;
 				}
+				// Pilot.11 and older apps still browse artifacts across projects.
 				case "artifacts.library": {
 					if (!this.#features.includes("artifact-library")) return this.#unknownRequest(request);
 					const page = await this.#manager.artifactLibrary(request);

@@ -213,13 +213,6 @@ private fun ColumnScope.ProjectsNav(repository: HarnessRepository, current: Dest
                 }
             }
         }
-        item(key = "artifacts") {
-            if (rail) {
-                RailFooterItem(Lucide.FileText, "Artifacts", "Artifacts, saved across projects", current == Destination.ArtifactLibrary || current is Destination.ArtifactStudio) { navigate(Destination.ArtifactLibrary) }
-            } else {
-                ArtifactsRow(current == Destination.ArtifactLibrary || current is Destination.ArtifactStudio) { navigate(Destination.ArtifactLibrary) }
-            }
-        }
         sessions.forEach { backend ->
             if (!rail) item(key = backend.config.key + ":divider") {
                 HorizontalDivider(Modifier.padding(top = 6.dp, bottom = 2.dp), color = Jarvis.colors.border)
@@ -574,23 +567,6 @@ private fun PulseDot(color: Color) {
     val transition = rememberInfiniteTransition(label = "reconnecting pulse")
     val alpha by transition.animateFloat(1f, .35f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse alpha")
     Box(Modifier.size(7.dp).graphicsLayer { this.alpha = alpha }.background(color, CircleShape))
-}
-
-@Composable
-private fun ArtifactsRow(selected: Boolean, onClick: () -> Unit) {
-    val colors = Jarvis.colors
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = TouchRowHeight).clip(RowShape)
-            .background(if (selected) colors.surface2 else Color.Transparent)
-            .clickable(role = Role.Button, onClickLabel = "Artifacts", onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = "Artifacts, saved across projects" }
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        LucideGlyph(Lucide.FileText, size = 16.dp, tint = if (selected) colors.accent2 else colors.fgSubtle)
-        Text("Artifacts", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium), color = if (selected) colors.accent2 else colors.fg, maxLines = 1)
-    }
 }
 
 @Composable

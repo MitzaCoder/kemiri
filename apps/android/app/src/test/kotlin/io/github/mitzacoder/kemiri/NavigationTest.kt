@@ -7,6 +7,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NavigationTest {
+    @Test fun removedDestinationsFallBackToProjects() {
+        val library = """{"type":"io.github.mitzacoder.kemiri.navigation.Destination.ArtifactLibrary"}"""
+        val studio = """{"type":"io.github.mitzacoder.kemiri.navigation.Destination.ArtifactStudio","artifactId":"a"}"""
+        val home = wireJson.encodeToString(Destination.serializer(), Destination.Home)
+        for (entries in listOf("$home,$library", "$home,$studio", "$library,$home")) {
+            assertEquals(BackStack(), restoreBackStack("""{"entries":[$entries]}"""))
+        }
+        val active = BackStack().push(Destination.Usage)
+        assertEquals(active, restoreBackStack(wireJson.encodeToString(BackStack.serializer(), active)))
+    }
+
     @Test fun oldPersistedRouteDiscriminatorsRemainByteCompatible() {
         val saved = """{"type":"io.github.mitzacoder.aiki.navigation.Destination.Chat","backendKey":"https://backend.example","projectId":"p"}"""
         val route = Destination.Chat("https://backend.example", "p")

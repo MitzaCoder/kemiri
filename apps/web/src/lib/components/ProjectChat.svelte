@@ -98,7 +98,6 @@
 	import EmptyState from '#lib/components/chat/EmptyState.svelte';
 	import TranscriptColumn from '#lib/components/chat/TranscriptColumn.svelte';
 	import { setContext, tick as afterRender } from 'svelte';
-	import { artifactLibrary } from '#lib/artifact-library.svelte.js';
 	import { claimDiscussionNavigation, discussionNavigation } from '#lib/artifact-discuss.svelte.js';
 	import { settledDiscussionTask } from '#lib/artifact-discuss.js';
 	import { DISCUSSION_CHAT, type DiscussionChat } from '#lib/discussion-chat.js';
@@ -265,7 +264,7 @@
  setContext<() => DiscussionChat | undefined>(DISCUSSION_CHAT, () => isThread ? undefined : {
 		backend, projectId,
 		relevant(taskId, at) {
-			const task = board?.tasks.find(task => task.id === taskId) ?? artifactLibrary.entries.find(entry => entry.backendId === backend.id && entry.project.id === projectId && entry.task?.id === taskId)?.task;
+			const task = board?.tasks.find(task => task.id === taskId);
 			return settledDiscussionTask(task) && (!task?.settledAt || Date.parse(task.settledAt) <= at);
 		}
 	});

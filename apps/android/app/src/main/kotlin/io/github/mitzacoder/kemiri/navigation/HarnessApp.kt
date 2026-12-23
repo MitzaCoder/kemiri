@@ -1,8 +1,5 @@
 package io.github.mitzacoder.kemiri.navigation
 
-import io.github.mitzacoder.kemiri.features.artifacts.ArtifactLibraryScreen
-import io.github.mitzacoder.kemiri.features.artifacts.ArtifactStudioScreen
-import io.github.mitzacoder.kemiri.features.artifacts.LibraryRead
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -91,7 +88,7 @@ private fun HarnessNavigation(
     phoneWidth: Boolean,
 ) {
     var savedBackStack by rememberSaveable { mutableStateOf(wireJson.encodeToString(BackStack.serializer(), BackStack())) }
-    fun readBackStack() = wireJson.decodeFromString(BackStack.serializer(), savedBackStack)
+    fun readBackStack() = restoreBackStack(savedBackStack)
     fun updateBackStack(update: (BackStack) -> BackStack) {
         savedBackStack = wireJson.encodeToString(BackStack.serializer(), update(readBackStack()))
     }
@@ -120,8 +117,6 @@ private fun HarnessNavigation(
         }
     }
     val loaded by repository.loaded.collectAsStateWithLifecycle()
-    val artifactLibraryReads = remember(repository) { mutableStateMapOf<String, LibraryRead>() }
-    LaunchedEffect(sessions) { artifactLibraryReads.keys.retainAll(sessions.map { it.config.key }.toSet()) }
     // Wide screens keep the projects sidebar open beside the chat (web: 64rem and up); its rail state is remembered.
     val navPreferences = LocalContext.current.let { remember(it) { it.getSharedPreferences(PROJECTS_NAV_PREFERENCES, Context.MODE_PRIVATE) } }
     var sidebarCollapsed by remember { mutableStateOf(navPreferences.getBoolean("collapsed", false)) }
@@ -364,7 +359,7 @@ private fun HarnessNavigation(
     LaunchedEffect(wide) { if (wide) drawer.snapTo(DrawerValue.Closed) }
     ModalNavigationDrawer(
         drawerState = drawer,
-        gesturesEnabled = (!phoneTask && current !is Destination.ArtifactStudio && !codeView && !wide) || drawer.isOpen,
+        gesturesEnabled = (!phoneTask && !codeView && !wide) || drawer.isOpen,
         drawerContent = {
             if (!wide) {
                 var drawerWidth by remember { mutableIntStateOf(0) }
@@ -383,7 +378,7 @@ private fun HarnessNavigation(
         },
     ) {
         Row(Modifier.fillMaxSize()) {
-        if (wide && !htmlArtifactViewport && current !is Destination.ArtifactStudio && !codeView) ProjectsSidebar(repository, current, navigate, sidebarCollapsed, toggleCollapsed = {
+        if (wide && !htmlArtifactViewport && !codeView) ProjectsSidebar(repository, current, navigate, sidebarCollapsed, toggleCollapsed = {
             sidebarCollapsed = !sidebarCollapsed
             navPreferences.edit { putBoolean("collapsed", sidebarCollapsed) }
         }, unknownBackend = unknownBackend, dismissUnknownBackend = { unknownBackend = null })
@@ -426,7 +421,7 @@ private fun HarnessNavigation(
                             ProjectHeaderActions(headerContext, panel, chatWidth, ::pop, AnswersProjectTab.Tasks in projectTabs, taskAttention)
                         } else {
                             // The terminal screen draws its own header: Sessions, the connection and the tabs belong to it.
-                            if (terminal == null && !htmlArtifactViewport && current !is Destination.ArtifactStudio && !codeView) TopAppBar(
+                            if (terminal == null && !htmlArtifactViewport && !codeView) TopAppBar(
                                 expandedHeight = (if (projectHeader && context != null) 56.dp else 64.dp) *
                                     (if (context != null) LocalDensity.current.fontScale.coerceAtLeast(1f) else 1f),
                                 title = {
@@ -436,7 +431,6 @@ private fun HarnessNavigation(
                                     else if (headerContext != null) ProjectHeaderTitle(headerContext, chatWidth)
                                     else Text(when (current) {
                                         Destination.Usage, is Destination.ComputerUsage -> "Usage"
-                                        Destination.ArtifactLibrary -> "Artifacts"
                                         else -> "Kemiri"
                                     })
                                 },
@@ -473,7 +467,7 @@ private fun HarnessNavigation(
                         }
                     } },
                 ) { padding ->
-                    val modifier = if (current is Destination.ArtifactStudio) Modifier.fillMaxSize() else Modifier.fillMaxSize().padding(padding)
+                    val modifier = Modifier.fillMaxSize().padding(padding)
                     if (!loaded) Box(modifier) { CircularProgressIndicator() }
                     else if (phoneTasksTab && context != null) panelBody(modifier.consumeWindowInsets(padding))
                     else screenState.SaveableStateProvider(
@@ -486,9 +480,7 @@ private fun HarnessNavigation(
                             Destination.Home -> ProjectsHome(repository, navigate, modifier)
                             Destination.Usage -> UsageScreen(repository, modifier, navigate)
                             is Destination.ComputerUsage -> UsageScreen(repository, modifier, navigate, current.backendKey)
-                            Destination.ArtifactLibrary -> ArtifactLibraryScreen(repository, sessions, artifactLibraryReads, modifier, navigate, onDiscuss = ::discuss)
                             is Destination.Inspector -> if (context != null) io.github.mitzacoder.kemiri.features.inspector.InspectorScreen(context, modifier) else MissingBackend(modifier)
-                            is Destination.ArtifactStudio -> if (context != null) ArtifactStudioScreen(context, current.artifactId, ::pop, modifier, onDiscuss = { discuss(context.route, it) }) else MissingBackend(modifier)
                             is Destination.Settings -> GeneralSettingsScreen(repository, current.page, settingsNavigator, requireNotNull(settingsScopes), navigate, connectPayload, onConnectHandled, modifier)
                             is Destination.ProjectSettings -> if (context != null) ProjectSettingsScreen(context, current.section, current.scheduleId, settingsNavigator, requireNotNull(settingsScopes), modifier, current.unavailableSection, current.advancedGroup) else MissingProjectSettings(settingsNavigator, requireNotNull(settingsScopes), modifier)
                             is Destination.Chat, is Destination.Panel, is Destination.Task -> if (context != null) ChatScreen(visibleContext!!, modifier.revealBarOnTap(readingBar), readingBar) else MissingBackend(modifier)

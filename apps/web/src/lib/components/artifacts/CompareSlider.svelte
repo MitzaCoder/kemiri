@@ -19,19 +19,16 @@
 		before,
 		after,
 		client,
-		near = true,
 		onopen
 	}: {
 		before: Artifact;
 		after: Artifact;
 		client: HarnessClient;
-		/** Whether to load the images yet. */
-		near?: boolean;
 		onopen?: () => void;
 	} = $props();
 
-	const beforeSource = useArtifactSource(() => (near ? { client, projectId: before.projectId, artifactId: before.id } : undefined));
-	const afterSource = useArtifactSource(() => (near ? { client, projectId: after.projectId, artifactId: after.id } : undefined));
+	const beforeSource = useArtifactSource(() => ({ client, projectId: before.projectId, artifactId: before.id }));
+	const afterSource = useArtifactSource(() => ({ client, projectId: after.projectId, artifactId: after.id }));
 	const beforeUrl = $derived(artifactPicture(beforeSource.current?.url, before));
 	const afterUrl = $derived(artifactPicture(afterSource.current?.url, after));
 

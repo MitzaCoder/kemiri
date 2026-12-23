@@ -12,7 +12,6 @@
 	import { taskFromUrl } from '#lib/tasks.js';
 	import { installSettingsNavigation } from '#lib/settings-navigation.svelte.js';
 	import { page } from '$app/state';
-	import { artifactLibrary } from '#lib/artifact-library.svelte.js';
 	import { harness } from '#lib/harness.svelte.js';
 	import { reportInteraction, startInteractionReporting } from '#lib/interaction.js';
 	import { notifications } from '#lib/notifications.svelte.js';
@@ -38,7 +37,6 @@
 	// Read the browser's backend list and sidebar state before children render; connected in onMount.
 	clearPairFragment();
 	harness.load();
-	artifactLibrary.connect(() => page.route.id === '/artifacts');
 	theme.load();
 	projectsNav.load();
 

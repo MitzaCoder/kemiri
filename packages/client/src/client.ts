@@ -14,7 +14,6 @@ import type {
 	ArtifactsDeleteResponse,
 	ArtifactsUpdateResponse,
 	ArtifactsListResponse,
-	ArtifactsLibraryResponse,
 	ArtifactsTrailResponse,
 	ArtifactsUrlResponse,
 	AuthLogin,
@@ -1663,30 +1662,12 @@ export class HarnessClient {
 		return (await this.readArtifactList(projectId, filter)).artifacts;
 	}
 
-	/** One page of artifacts across this backend, including archived projects. */
-	readArtifactLibrary(
-		before?: string,
-		options: { projectIds?: readonly string[]; limit?: number } = {},
-	): Promise<ArtifactsLibraryResponse> {
-		return this.#call<ArtifactsLibraryResponse>({
-			type: "artifacts.library",
-			...(before === undefined ? {} : { before }),
-			...(options.projectIds === undefined ? {} : { projectIds: [...options.projectIds] }),
-			...(options.limit === undefined ? {} : { limit: options.limit }),
-		});
-	}
-
 	readArtifactTrail(projectId: string, artifactId: string): Promise<ArtifactsTrailResponse> {
 		return this.#call<ArtifactsTrailResponse>({ type: "artifacts.trail", projectId, artifactId });
 	}
 
 	async setArtifactPinned(projectId: string, artifactId: string, pinned: boolean): Promise<Artifact> {
 		const response = await this.#call<ArtifactsUpdateResponse>({ type: "artifacts.update", projectId, artifactId, pinned });
-		return response.artifact;
-	}
-
-	async setArtifactLiving(projectId: string, artifactId: string, living: boolean): Promise<Artifact> {
-		const response = await this.#call<ArtifactsUpdateResponse>({ type: "artifacts.update", projectId, artifactId, living });
 		return response.artifact;
 	}
 

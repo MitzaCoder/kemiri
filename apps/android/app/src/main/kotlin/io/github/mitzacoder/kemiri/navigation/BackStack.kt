@@ -1,12 +1,21 @@
 package io.github.mitzacoder.kemiri.navigation
 
 import io.github.mitzacoder.kemiri.data.ProjectLocation
+import io.github.mitzacoder.kemiri.data.wireJson
 import io.github.mitzacoder.kemiri.features.settings.ComputerSection
 import io.github.mitzacoder.kemiri.features.settings.computerPage
 import io.github.mitzacoder.kemiri.features.settings.GeneralPage
 import io.github.mitzacoder.kemiri.features.settings.GeneralSection
 import io.github.mitzacoder.kemiri.features.settings.ProjectSection
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+
+/** A removed destination anywhere in the saved visit invalidates its stack and settings indices. */
+internal fun restoreBackStack(saved: String): BackStack = try {
+    wireJson.decodeFromString(BackStack.serializer(), saved)
+} catch (_: SerializationException) {
+    BackStack()
+}
 
 /** A visit includes cross-tree settings detours, but never stores form fields or credentials. */
 @Serializable

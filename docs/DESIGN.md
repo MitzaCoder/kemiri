@@ -1396,7 +1396,7 @@ stream numbers above. Both need a Chromium and (the demo) the pinned CLI, and ne
 
 Identity is the stable artifact ID within a project. Without `artifactId`, a save looks up the case-sensitive
 sanitized basename and scope: the home task, or the original conversation (thread ID + worker ID) for a taskless
-artifact. Later tasks may also match; see the artifact library below. Titles and source directories are not lookup keys.
+artifact. Later tasks may also match; see artifact trails below. Titles and source directories are not lookup keys.
 Re-saving appends a snapshot of bytes and metadata, including saver thread/worker and saved time (`createdAt`),
 and replaces the card under its stable artifact ID.
 `artifacts.list` includes retained version metadata; optional `artifactId` finds one outside the recent-list window.
@@ -1420,7 +1420,7 @@ include the version so a new card thumbnail cannot reuse old pixels.
 
 The viewer uses the existing artifact URL request and tool-card bodies without a dedicated server capability. There are
 no new requests or write paths. Compare versions lives with the artifact viewer’s version controls and requires the
-existing `artifact-versions` feature and two retained text versions. The library’s before/after image slider is unchanged.
+existing `artifact-versions` feature and two retained text versions.
 The browser loads CodeMirror only when showing source, opening a full tool-card view, or comparing retained text versions. The production build checks static
 imports for editor modules, including shared chunks. Language support is a fixed set of first-party and legacy modes,
 plus Svelte and Nix. Shiki stays on chat blocks and small edit-card diffs; jsdiff adds bounded word-level marks.
@@ -1447,9 +1447,9 @@ Changed Latte syntax colours (original → adjusted):
 
 Re-saving answers `Saved version 3 of report.html`.
 
-## Artifact library and living artifacts (T371)
+## Artifact trails and retention (T371)
 
-The `artifact-library` hello feature adds a backend-wide library and a trail for each artifact. `artifact_save`
+The `artifact-library` hello feature provides a trail for each artifact. `artifact_save`
 with `artifactId` and exactly one file appends to that project-local identity from any task or chat, even if the
 filename changes. The home `taskId` stays fixed (including null). A save for a different task records
 `madeForTaskId` on its version, and the artifact keeps all such `laterTaskIds` in first-use order, even after
@@ -1457,14 +1457,11 @@ pruning. An implicit save from a later task matches the latest basename; a home-
 include both home and later tasks. Task live activity credits the task that saved the file. When continuing by ID,
 omitted title, note and tags carry forward, and the version name always comes from the new file.
 
-The owner can set `living` and/or replace `tags` with `artifacts.update`. The living mark keeps its first `since`
+`artifacts.update` accepts `living` and/or `tags`. The living mark keeps its first `since`
 while on, raises retention from 20 to 60, and is not copied onto snapshots. Turning it off trims history on the next
 save, not on update. An empty update is `bad_request`. Updates push `artifacts.changed` without moving the save time.
 
-`artifacts.library` returns the latest artifact rows plus retained version metadata across this backend, including
-archived projects. It includes project names and archive state and facts for home and later tasks that still exist
-(status, archive state, settlement time and report summary). Rows sort by latest save, newest first; filter with
-`projectIds` and page with a strict `before` timestamp (default 300 rows, with ties kept together at the boundary).
+For Pilot.11 and older clients, `artifacts.library` pages through all projects, including archived ones.
 `artifacts.trail` ignores a version suffix and returns the root row, home and later task folders with their decisions,
 and feedback from any task mentioning the artifact. Comments run oldest first and retain their referenced version,
 state and note. Neither request starts project agents. Catalogue pages use the current Harness snapshot for an
@@ -1481,7 +1478,7 @@ project, not to a coordinator, job or worker. It lists pinned HTML first, then o
 Other files start folded and can be filtered by kind. Search covers titles, filenames, notes, tags and home tasks.
 The row shows the home task, total saves and last save time. The cached board supplies task titles when available;
 if a task is no longer in that cache, the row still names its ID. Opening a row uses the existing versioned viewer
-and its Continue in chat action. The global Vitrine remains a separate way to browse across projects.
+and its Continue in chat action. Old `/artifacts` bookmarks redirect to `/`.
 
 The `project-artifacts` capability adds `catalogue: true` to `artifacts.list`: one project's latest rows, including
 older pins, without embedded snapshots. The panel requests it on open and reconnect. `artifacts.changed` applies
@@ -1489,41 +1486,16 @@ one upsert or deletion live, including changes that arrive during a read. Board 
 cached board, not the catalogue. The viewer reads the history for its one artifact only.
 
 `artifacts.update { pinned }` pins the stable HTML identity in the project's artifact index. The tab, viewer and chat
-save card can all change that one flag, and other clients see it in `artifacts.changed`. Pinning neither changes the
-save time nor sets Keep alive. Keep alive remains a separate 60-version option for any kind. A pin marks an HTML
+save card can all change that one flag, and other clients see it in `artifacts.changed`. Pinning does not change the
+save time or the living mark. A pin marks an HTML
 page the owner intends to return to and protects every retained and subsequent version from automatic pruning.
-There is no need to remember a second switch while iterating. Unpinning leaves the living mark and the existing
-versions alone. On the next save, normal retention applies again. A pin cannot restore versions already pruned,
+Unpinning leaves the living mark and the existing versions alone.
+On the next save, normal retention applies again. A pin cannot restore versions already pruned,
 and it does not block explicit deletion. A pinned page must be unpinned before it can be replaced by a non-page.
 
-### Web library and Studio
+### Discuss (T374 / D122)
 
-`/artifacts` merges all connected backends (D121). Keys include backend and project so an artifact or task ID on
-one backend never collides with another. The sidebar only shows a catalogue count while Artifacts is open. A backend
-without `artifact-library` contributes up to 500 files per project and task facts from any readable board, including
-archived work. Entering Artifacts or reconnecting there loads the catalogue. Artifact pushes (`artifacts.changed`) apply incrementally
-without re-paging the full catalogue; missing task or archived-project metadata is hydrated on demand with a single
-targeted `artifacts.trail` or single-project `artifacts.library` (`limit: 1`) read (or one project's board on legacy
-backends). Pushes arriving while initial pagination is in flight are replayed onto the loaded snapshot without restarting
-pagination. Board pushes do not reload it. At most one full load is in flight per backend; leaving Artifacts cancels
-queued refreshes and stops pagination when the current response returns. The old backend still has a Studio, without Keep
-alive or the server comment trail.
-
-Vitrine's task, kind, time, before-and-after and living lenses share project, tag and search filters. A done task
-keeps its shelf. Matched before pictures come before their after pictures. The compare lens uses the task gallery's
-image matching and wipe control, and titles pairs by their subject. Shelves look like objects
-rather than file rows, and rearrange with FLIP unless motion is reduced. On narrow screens shelves scroll sideways.
-HTML thumbnails use the same stored WebP snapshots as project and task lists.
-
-Studio keeps the shelves mounted so closing it preserves the browsing position and filters. The existing artifact
-viewers still offer review on text and pages. An immutable version filmstrip marks the boundary at task settlement
-and labels versions made for a later task. The trail shows comment text without its artifact reference line or review
-header. The owner can
-switch Keep alive on or off in the header.
-
-#### Discuss (T374 / D122)
-
-Discuss opens the artifact's project main chat from shelves and viewers. Dragging an artifact card to the composer
+Discuss opens the artifact's project main chat from viewers. Dragging an artifact card to the composer
 uses the same path. The chat says when it switches projects. Discuss extends the existing review draft append event and
 sync: the draft's plain text starts with `Discuss "<title>"` and `(artifact <id>~<version>, <file>)`, followed by the
 message. The composer hides those two lines behind a version chip. Old clients can still edit and send the draft as text.
@@ -1535,20 +1507,7 @@ attaches it to the instruction to continue there. Only answer sends its instruct
 coordinator follow-up created after the message, if it exists. Status writes use the board's current revisions and the
 same owner moves as Tasks. The server's existing artifact-reference prompt and feedback indexing need no change.
 
-### Android library and Studio
-
-Artifacts in the projects drawer opens the library across saved backends. It pages `artifacts.library` where
-available, or reads the artifact list and board for each project on older backends. Artifact changes and reconnects
-refresh the library. Projects, tasks and versions remain scoped to their backend. Project and tag filters and search
-apply to every lens. Task shelves stay after completion. Horizontal shelves move visible objects on lens changes,
-use the capped page thumbnails, and keep the living ring still when Android animations are off.
-
-Studio opens on the same back stack. Back and its toolbar arrow return to the library with its filters and scroll
-position. The existing artifact viewers and review controls sit above the filmstrip, task context and history.
-Version markers show saves before and after task completion. The trail supplies task decisions and addressed notes.
-The owner can switch Keep alive on or off on supported backends.
-
-Android Discuss opens the project’s main chat from a shelf’s actions menu, Studio, or an artifact viewer. Its
+Android Discuss opens the project’s main chat from an artifact viewer. Its
 version chip hides the pinned header without changing the synced review-draft format. Removing the chip keeps the
 text and clears its task. Bring its task folder uses the trail to show the task, decision count and earlier comment count.
 Sent messages about settled work offer the same two confirmed actions as web. Android rereads the board before the
@@ -12330,11 +12289,8 @@ client leaves `Ready`.
   signature or container width changed, short-circuits `prefetchEarlier()` before DOM reads when paging cannot run or
   the pinned view is already past the prefetch threshold, and precomputes `codeAnchorsBefore` once per item list with a
   shared empty array.
-- **Targeted refreshes and guarded draft reads (`apps/web/src/lib/artifact-library.svelte.ts`,
-  `apps/web/src/lib/board.svelte.ts`, `apps/web/src/lib/drafts.ts`)**:
-  `BackendArtifactLibrary` applies `artifacts.changed` incrementally, replays events that race with initial pagination,
-  and only issues a single targeted `artifacts.trail` or single-project `artifacts.library` (`limit: 1`) read when a
-  push names an unknown task or archived project. `ProjectBoard` only refreshes archived tasks on toggle-on, reconnect,
+- **Targeted refreshes and guarded draft reads (`apps/web/src/lib/board.svelte.ts`, `apps/web/src/lib/drafts.ts`)**:
+  `ProjectBoard` only refreshes archived tasks on toggle-on, reconnect,
   or board pushes where archived rows could have changed (a previously-live task leaving `board.tasks`, an unknown or
   changed `archivedLinks` entry, or an `updatedAt` change with identical live rows), pruning reopened tasks from
   `archived` in memory and discarding stale in-flight archived reads if `showArchived` is turned off. `drafts.ts` guards
