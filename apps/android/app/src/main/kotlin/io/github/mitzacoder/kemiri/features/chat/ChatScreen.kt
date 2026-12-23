@@ -111,15 +111,12 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val failedReplies = remember(state.entries, state.view?.docs?.get("pi.live")) {
         failedReplies(state.entries, state.view?.docs?.get("pi.live").obj())
     }
-    val (requestRows, unplacedRequests) = remember(transcriptRows, conversationRequests, context.route) {
+    val (originalRows, unplacedRequests) = remember(transcriptRows, conversationRequests, context.route) {
         placeAdminRequests(transcriptRows, conversationRequests) { request ->
             request.workerId == context.route.workerId && (request.workerId != null || sameThread(request.threadId, context.route.threadId))
         }
     }
-    val originalRows = if (resends.withdrawn.isEmpty()) requestRows else requestRows + resends.withdrawn.map { (id, item) ->
-        val text = item.text.ifEmpty { "${item.images ?: 1} image(s)" }
-        ChatRow(id, listOf(ChatPart(id, "user", text, codeAnchors = item.resend?.codeAnchors.orEmpty())))
-    }
+    val queueSupported = connection.supports("queued-inputs") && context.route.workerId == null
     val scope = chat.scope
     val android = LocalContext.current
     val chatDraft = chat.draft
@@ -333,7 +330,27 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val titlesBefore = remember(originalRows,workers) { workerTitlesBeforeSend(originalRows,workers) }
     val lineRows = remember(rows) { rows.map(::isTaskLineRow) }
     val rowAnchors = remember(rows) { replyCodeAnchors(rows) }
-    val rowKeys = remember(rows) { rows.map { it.key } }
+    val failedSend = remember(pending, submitting, files, images, retryMatches, resends.lastAttempt.value) {
+        pending?.takeUnless { submitting }?.let { admission ->
+            resends.lastAttempt.value?.takeIf { it.admission.requestId == admission.requestId }
+                ?: LocalSend(admission, files.filter { it.id in admission.fileIds }, if (retryMatches) images else emptyList(), emptyList())
+        }
+    }
+    val waiting = if (!queueSupported) emptyList() else remember(chat, state.view?.queued, state.entries, failedSend,
+        resends.local.toMap(), resends.withdrawn.toMap(), resends.dismissed.toMap()) {
+        waitingMessages(state.view?.queued, state.entries, resends.local.values.toList(),
+            resends.withdrawn.values.toList(), failedSend, resends.dismissed.keys)
+    }
+    // Only change LazyColumn identity, not entry anchors, disclosure keys or unread accounting.
+    val messageKeys = remember(chat, state.entries) {
+        state.entries.filter { it.kind == "pi.user" }.associate { it.id to resends.entryKey(it) }
+    }
+    fun lazyKey(row: ChatRow): String {
+        val first = row.parts.firstOrNull()
+        val entry = first?.sourceEntryId ?: return row.key
+        return if (first.key == "entry-$entry-0" || first.key == "entry-$entry-0-image-0") messageKeys[entry] ?: row.key else row.key
+    }
+    val rowKeys = remember(rows, messageKeys) { rows.map(::lazyKey) }
     // The run is on but no reply streams yet: the transcript ends in "Working…".
     val working = isWorking(state.view?.docs?.get("pi.live"),worker = context.route.workerId != null)
     val wideReplies = showsTurnOrbs()
@@ -353,8 +370,8 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val reducedMotion = rememberReducedMotion()
     val live = state.status == WatchStatus.Live
     val shown = chat.shownRows
-    val arrived = remember(shown,rows,live) { if(live) arrivedRows(shown.keys,realRows.map { it.key }) else emptySet() }
-    SideEffect { if(live && chatVisible && (code == null || !imeTargetVisible)) shown.keys = rowKeys }
+    val arrived = remember(shown,rows,rowKeys,live) { if(live) arrivedRows(shown.keys,realRows.map(::lazyKey)) else emptySet() }
+    SideEffect { if(live && chatVisible && (code == null || !imeTargetVisible)) shown.keys = rowKeys + waiting.map { it.key } }
     val projects by context.backend.projects.collectAsStateWithLifecycle()
     val list = chat.list
     val viewportAnchor = remember(list) { TranscriptViewportAnchor() }
@@ -410,10 +427,10 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val commands = commandsByNextTurn[null].orEmpty()
     val firstPageLoaded = state.view != null
     val highlighting by rememberUpdatedState(transcriptHighlight != null && !highlightDone)
-    LaunchedEffect(watch,firstPageLoaded,realRows,commands,showWorkingRow,chatVisible,imeTargetVisible,sheetHeight) {
-        if (!chatVisible || (code != null && imeTargetVisible) || highlighting || state.loadingEarlier || rows.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(watch,firstPageLoaded,realRows,waiting,commands,showWorkingRow,chatVisible,imeTargetVisible,sheetHeight) {
+        if (!chatVisible || (code != null && imeTargetVisible) || highlighting || state.loadingEarlier || (rows.isEmpty() && waiting.isEmpty())) return@LaunchedEffect
         if (code != null) withFrameNanos { }
-        val lastIndex = rows.lastIndex + commands.size + (if (earlierRow) 1 else 0) + (if (showWorkingRow) 1 else 0)
+        val lastIndex = rows.lastIndex + waiting.size + commands.size + (if (earlierRow) 1 else 0) + (if (showWorkingRow) 1 else 0)
         scroll.latestAnchorIndex(firstPageLoaded, lastIndex)?.let { list.scrollToEnd(it) }
     }
     LaunchedEffect(list, bar) {
@@ -482,6 +499,63 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
             if(activeWorker?.status == "failed") activeWorker.failure?.let { failure -> ToneBanner(BannerTone.Error) { Text(failure,style = MaterialTheme.typography.bodySmall) } }
             error?.let { ToneBanner(BannerTone.Error) { Text(it,style = MaterialTheme.typography.bodySmall) } }
         }
+        fun resend(retry: Resend) {
+            if (retry.id !in resends.sending && retry.id !in resends.accepted) {
+                resends.sending[retry.id] = true
+                error = null
+                scope.launch {
+                    try {
+                        context.backend.client.request(retry.request(projectId, context.route.threadId))
+                        resends.admit(retry.id)
+                        follow = true
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { error = e.message ?: "Could not resend message" }
+                    finally { resends.sending.remove(retry.id) }
+                }
+            }
+        }
+        fun takeBack(message: WaitingMessage, previews: List<TranscriptImage>, edit: Boolean) {
+            val input = message.input ?: return
+            if (input.id in resends.withdrawing) return
+            val originalFiles = savedFiles
+            resends.withdrawing[input.id] = true
+            scope.launch {
+                try {
+                    error = null
+                    val restored = if (edit) {
+                        message.restoreProblem(chat, files)?.let { error = it; return@launch }
+                        message.editImages(context, DraftCache.of(android), previews)
+                    } else emptyList()
+                    if (message.delivery == Delivery.Waiting) {
+                        val response = context.backend.client.request(ConversationWithdrawRequest(projectId = projectId,
+                            threadId = context.route.threadId, submissionId = input.id))
+                        if (response.outcome != "withdrawn") {
+                            error = if (response.outcome == "already_placed") "The agent already took this message." else "This message is no longer waiting."
+                            return@launch
+                        }
+                    }
+                    if (edit) {
+                        val problem = message.restoreProblem(chat, files)
+                        if (problem != null || savedFiles != originalFiles) {
+                            resends.withdrawn[message.retryId] = input
+                            error = problem ?: "The draft changed. Try Edit again."
+                            return@launch
+                        }
+                        setDraft(message.restoredText(chatDraft.wireText))
+                        taskId = message.task ?: taskId
+                        chatDraft.images = (restored + chatDraft.images).distinctBy { it.ref.id }
+                        codeAnchors = (message.anchors + codeAnchors).distinct()
+                        setFiles((message.files + files).distinctBy { it.id })
+                        chatDraft.onContent(chatDraft.content())
+                        chatDraft.sync?.flush()
+                        chatDraft.reviewFocus = true
+                    }
+                    resends.forget(input)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { error = e.message ?: "Could not take back message" }
+                finally { resends.withdrawing.remove(input.id) }
+            }
+        }
         @Composable fun ColumnScope.ChatTranscript() {
         // A worker's banners under the header; its facts are in More actions (web `WorkerTranscript`).
         if(context.route.workerId != null) ChatBanners()
@@ -497,7 +571,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         // Only the transcript owns the overlay: banners and composer stay outside it.
         Box(Modifier.weight(1f).fillMaxWidth()) {
         CompositionLocalProvider(LocalQuoteHandler provides onQuote, LocalKeepTranscriptPosition provides keepDisclosurePosition) {
-        if(commands.isEmpty() && !showWorkingRow && rows.isEmpty() && state.status == WatchStatus.Live && !state.canLoadEarlier && context.route.workerId == null) {
+        if(commands.isEmpty() && !showWorkingRow && waiting.isEmpty() && rows.isEmpty() && state.status == WatchStatus.Live && !state.canLoadEarlier && context.route.workerId == null) {
             if (code != null) Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                 Text("No messages yet", color = Jarvis.colors.fgMuted, style = MaterialTheme.typography.bodyMedium)
             } else {
@@ -531,8 +605,8 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                     }
                 }
             }
-            if (commands.isEmpty() && !showWorkingRow && rows.isEmpty()) item { Text(if (state.status == WatchStatus.Live) "Nothing here yet." else "Connecting…",color = Jarvis.colors.fgMuted) }
-            itemsIndexed(rows, key = { _,row -> "${context.route.threadId}:${context.route.workerId}:${row.key}" }) { index,row ->
+            if (commands.isEmpty() && !showWorkingRow && waiting.isEmpty() && rows.isEmpty()) item { Text(if (state.status == WatchStatus.Live) "Nothing here yet." else "Connecting…",color = Jarvis.colors.fgMuted) }
+            itemsIndexed(rows, key = { i,_ -> "${context.route.threadId}:${context.route.workerId}:${rowKeys[i]}" }) { index,row ->
                 commandsByNextTurn[row.key]?.forEach { request ->
                     AdminCard(context.backend, request, Modifier.padding(top = 12.dp))
                 }
@@ -548,7 +622,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 }
                 val flash by animateColorAsState(if(flashKey == row.key) Jarvis.colors.accent2.copy(alpha = .14f) else Color.Transparent,tween(if(reducedMotion) 0 else 400),label = "highlight")
                 // Decided when the row first shows, so it rises once and not again when scrolled back into view.
-                val rises = remember(row.key) { row.key in arrived }
+                val rises = remember(rowKeys[index]) { rowKeys[index] in arrived }
                 val border = Jarvis.colors.border
                 val indent = if (depth == 0) Modifier else Modifier.drawBehind {
                     repeat(depth) {
@@ -568,29 +642,11 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                             })
                     }
                     val part = row.parts.firstOrNull()
-                    val lost = resends.withdrawn[row.key]
-                    val retry = lost?.resend?.let { Resend(row.key, it) }
-                        ?: part?.sourceEntryId?.takeIf { part.kind == "user" || part.kind == "image" }?.let(failedReplies::get)
+                    val retry = part?.sourceEntryId?.takeIf { part.kind == "user" || part.kind == "image" }?.let(failedReplies::get)
                     if (retry != null && retry.id !in resends.accepted && context.route.workerId == null) {
                         val sending = retry.id in resends.sending
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                            if (lost != null) Text("Not sent · removed from queue", Modifier.weight(1f, fill = false), color = Jarvis.colors.warning, style = MaterialTheme.typography.labelSmall)
-                            TextButton(enabled = ready && chatAllowed && !sending, onClick = {
-                                if (retry.id !in resends.sending && retry.id !in resends.accepted) {
-                                    resends.sending[retry.id] = true
-                                    error = null
-                                    scope.launch {
-                                        try {
-                                            context.backend.client.request(retry.request(projectId, context.route.threadId))
-                                            resends.admit(retry.id)
-                                            follow = true
-                                        } catch (e: CancellationException) { throw e }
-                                        catch (e: Exception) { error = e.message ?: "Could not resend message" }
-                                        finally { resends.sending.remove(retry.id) }
-                                    }
-                                }
-                            }) { Text(if (sending) "Resending…" else "Resend") }
-                            if (lost != null) TextButton(enabled = !sending, onClick = { resends.withdrawn.remove(retry.id) }) { Text("Dismiss") }
+                        TextButton(modifier = Modifier.align(Alignment.End), enabled = ready && chatAllowed && !sending, onClick = { resend(retry) }) {
+                            Text(if (sending) "Resending…" else "Resend")
                         }
                     }
                 }
@@ -599,6 +655,13 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 AdminCard(context.backend, request, Modifier.padding(top = 12.dp))
             }
             if(showWorkingRow) item(key = "working") { WorkingRow(Modifier.padding(top = if(rows.isEmpty()) 0.dp else 16.dp),progress = projection?.working,motion = if(completed) AgentMotion.Done else AgentMotion.Working) }
+            itemsIndexed(waiting, key = { _, message -> "${context.route.threadId}:${context.route.workerId}:${message.key}" }) { _, message ->
+                val previews = message.previews(projectId, state.view?.conversation?.id)
+                WaitingBubble(message, transcriptScope, previews, ready && chatAllowed && live,
+                    message.input?.id in resends.withdrawing || message.retryId in resends.sending,
+                    takeBack = { edit -> takeBack(message, previews, edit) },
+                    resend = { message.input?.resend?.let { resend(Resend(message.retryId, it)) } })
+            }
         }
         }
         if (context.route.workerId == null) ChapterNavigation(
@@ -607,7 +670,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
             pause = { follow = false; disclosureTopInset = 0 }, flash = { flashKey = it },
         )
         androidx.compose.animation.AnimatedVisibility(
-            visible = !follow && rows.isNotEmpty() && list.canScrollForward,
+            visible = !follow && (rows.isNotEmpty() || waiting.isNotEmpty()) && list.canScrollForward,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
             enter = if(reducedMotion) EnterTransition.None else fadeIn(tween(140)) + scaleIn(tween(140),initialScale = .85f),
             exit = if(reducedMotion) ExitTransition.None else fadeOut(tween(120)) + scaleOut(tween(120),targetScale = .85f),
@@ -816,8 +879,23 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                             val (admission, content) = prepared
                             pendingSaved = admission.save()
                             val requestId = admission.requestId
-                            context.backend.client.request(ConversationSubmitRequest(projectId = context.route.projectId, threadId = context.route.threadId,
+                            val attempt = if (queueSupported) LocalSend(admission, files, sentImages, contentImages(content)) else null
+                            resends.lastAttempt.value = attempt
+                            if (attempt != null && busy) {
+                                resends.local[requestId] = attempt
+                                follow = true
+                            }
+                            val reply = context.backend.client.request(ConversationSubmitRequest(projectId = context.route.projectId, threadId = context.route.threadId,
                                 requestId = requestId, content = content, whenBusy = "steer",workerModel = admission.workerDefaults.model,workerThinkingLevel = admission.workerDefaults.thinkingLevel,taskId = admission.taskId,fileIds = admission.fileIds,codeAnchors = admission.codeAnchors.takeIf { it.isNotEmpty() },skills = sentSkills.takeIf { it.isNotEmpty() }))
+                            resends.lastAttempt.value = null
+                            if (attempt != null && reply.status == "queued") {
+                                val held = resends.local[requestId] ?: attempt
+                                resends.local[requestId] = held.copy(submissionId = reply.submissionId)
+                                scope.launch {
+                                    delay(4000)
+                                    if (resends.local[requestId]?.listed == false) resends.local.remove(requestId)
+                                }
+                            } else resends.local.remove(requestId)
                             if (chatDraft.wireText == message) setDraft("")
                             setFiles(files.filter { it.id !in admission.fileIds })
                             if(chatDraft.images === sentImages) chatDraft.clearImages()
@@ -829,7 +907,10 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                             chatDraft.sent()
                             follow = true
                         } catch(e: CancellationException) { throw e }
-                        catch (failure: Exception) { error = "${failure.message}\nSend again to retry this admission safely." }
+                        catch (failure: Exception) {
+                            PendingAdmission.restore(pendingSaved)?.let { resends.local.remove(it.requestId) }
+                            error = "${failure.message}\nSend again to retry this admission safely."
+                        }
                         finally { submitting = false }
                     }
                 },
@@ -905,7 +986,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     }
     if(discardPending) AlertDialog(onDismissRequest = { discardPending = false },title = { Text("Start a new admission?") },text = {
         Text("The previous message may already have been accepted. Sending again with a new ID can duplicate it. Check the transcript first.")
-    },confirmButton = { TextButton(onClick = { pendingSaved = null; discardPending = false }) { Text("Use a new ID") } },dismissButton = {
+    },confirmButton = { TextButton(onClick = { pendingSaved = null; resends.lastAttempt.value = null; discardPending = false }) { Text("Use a new ID") } },dismissButton = {
         TextButton(onClick = { discardPending = false }) { Text("Keep safe retry") }
     })
 }

@@ -3224,6 +3224,16 @@ nowhere until then. Feature `queued-inputs` shows it (design decisions in order)
   continues the run; after a failed run `afterFailedRun: "continue"` (`runtime.ts`) starts the next run with it. Tests:
   `packages/server/test/queued-inputs.test.ts` (steer, withdraw, follow-up left over, duplicate request ID).
 
+Android (`features/chat/WaitingMessages.kt`, `WaitingBubble.kt`, `ChatScreen.kt`) appends the typed queue after the
+working indicator in both chat views. It counts toward bottom follow, not turn grouping, history or unread entries.
+Sending, waiting and placed rows share a lazy-list key by request or submission. The watch wins over optimistic sends;
+a queued reply can bridge four seconds until the watch lists it. Reattaching starts a fresh comparison for withdrawals.
+Local sends retain previews. Elsewhere the watch supplies file metadata in the text and image IDs in `resend` for
+conversation-scoped downloads. Edit loads images before withdrawal, then prepends to the latest compatible draft.
+If the draft becomes incompatible during withdrawal, the removed bubble remains recoverable. Cancel just withdraws.
+Ambiguous failures keep Android's saved admission and composer retry controls. Workers remain read-only; the server
+has no send-now operation. Without `queued-inputs` the composer works as before.
+
 Web (`lib/waiting.ts` pure, `lib/waiting.svelte.ts` state, `UserMessage.svelte`, wired in `ProjectChat.svelte`; threads use
 the same code through `threadId`):
 

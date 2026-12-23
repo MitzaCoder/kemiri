@@ -1,6 +1,7 @@
 package io.github.mitzacoder.kemiri.features.chat
 
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import io.github.mitzacoder.kemiri.data.WatchState
 import io.github.mitzacoder.kemiri.data.WatchStatus
 import io.github.mitzacoder.kemiri.protocol.*
@@ -70,6 +71,14 @@ private fun List<JsonElement>.lastAssistant() = lastOrNull { it.obj()?.s("role")
 /** Compare consecutive live views only: a fresh watch cannot identify placements during disconnection. */
 internal class ChatResends {
     private var previous = emptyList<QueuedInput>()
+    private var seen = 0L
+    // A placed entry may have only its submission tag. Remember the identity shown while waiting.
+    private val inputKeys = mutableMapOf<Long, String>()
+    fun entryKey(entry: EntryRecord) = inputKeys[entry.submissionId] ?: messageKey(entry.requestId, entry.submissionId)
+    val local = mutableStateMapOf<String, LocalSend>()
+    val lastAttempt = mutableStateOf<LocalSend?>(null)
+    val withdrawing = mutableStateMapOf<Long, Boolean>()
+    val dismissed = mutableStateMapOf<Long, Boolean>()
     val withdrawn = mutableStateMapOf<String, QueuedInput>()
     val sending = mutableStateMapOf<String, Boolean>()
     val accepted = mutableStateMapOf<String, Boolean>()
@@ -78,19 +87,34 @@ internal class ChatResends {
             previous = emptyList()
             return
         }
-        val queue = state.view.queued.orEmpty()
-        for (item in previous) {
-            if (queue.any { it.id == item.id } || item.resend == null) continue
-            if (state.entries.any { it.submissionId == item.id || item.requestId != null && it.requestId == item.requestId }) continue
-            withdrawn["resend-queue-${item.id}"] = item
+        val queue = typedQueue(state.view.queued)
+        if (previous.isNotEmpty()) for (item in withdrawnInputs(previous, queue, state.entries, seen)) {
+            val retry = "resend-queue-${item.id}"
+            if (item.id !in dismissed && retry !in accepted) withdrawn[retry] = item
+        }
+        for (input in queue) {
+            val request = input.requestId ?: local.values.find { it.submissionId == input.id }?.admission?.requestId
+            inputKeys[input.id] = checkNotNull(messageKey(request, input.id))
         }
         previous = queue
+        seen = state.entries.lastOrNull()?.id ?: 0L
+        for ((request, send) in local.toMap()) {
+            val listed = queue.find { it.requestId == request || it.id == send.submissionId }
+            if (listed != null) local[request] = send.copy(submissionId = listed.id, listed = true)
+            else if (state.entries.any { it.requestId == request || send.submissionId != null && it.submissionId == send.submissionId } ||
+                send.listed && withdrawn.values.none { it.id == send.submissionId }) local.remove(request)
+        }
         for (id in queue.mapNotNull { it.requestId } + state.entries.mapNotNull { it.requestId }) {
             if (id.startsWith("resend-")) admit(id)
         }
     }
     fun admit(id: String) {
         accepted[id] = true
-        withdrawn.remove(id)
+        withdrawn[id]?.let { forget(it) }
+    }
+    fun forget(item: QueuedInput) {
+        dismissed[item.id] = true
+        withdrawn.remove("resend-queue-${item.id}")
+        local.toMap().forEach { (key, send) -> if (send.submissionId == item.id || key == item.requestId) local.remove(key) }
     }
 }

@@ -353,7 +353,7 @@ private fun stepIcon(part: ChatPart): LucideIcon = when {
  * A message from the user: the task it is about as a pill above the bubble, the quotes it starts with as small quotes
  * at the top of the bubble, the text, then copy and time.
  */
-@Composable private fun UserMessage(part: ChatPart, context: ProjectScreenContext?, artifacts: List<Artifact>) {
+@Composable internal fun UserMessage(part: ChatPart, context: ProjectScreenContext?, artifacts: List<Artifact>, waiting: Boolean = false) {
     val attachment = remember(part.text) { splitFileMessage(part.text) }
     var downloadError by remember { mutableStateOf<String?>(null) }
     val download = context?.let { rememberFileDownload(it.backend.client) { message -> downloadError = message } }
@@ -393,7 +393,7 @@ private fun stepIcon(part: ChatPart): LucideIcon = when {
         if (main != null && discussion != null && sentAt != null && home.isNotEmpty()) {
             DiscussionOverrule(main, discussion, details, home, part.key.substringBeforeLast('-'), sentAt)
         }
-        Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (!waiting) Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             if(reference.text.isNotEmpty()) CopyTextButton(part.text,"Copy message")
             part.timestamp?.let { Text(clockTime(it),style = MaterialTheme.typography.labelSmall,color = Jarvis.colors.fgSubtle) }
             part.resentAt?.let { Text(" · Resent ${clockTime(it)}", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle) }
