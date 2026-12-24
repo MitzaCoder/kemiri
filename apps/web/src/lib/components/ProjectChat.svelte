@@ -28,6 +28,7 @@
 	import { projectsNav } from '#lib/projects-nav.svelte.js';
 	import { getCoordinatorCreation } from '#lib/coordinator-creation.js';
 	import { beforeNavigate, goto } from '$app/navigation';
+	import { builderLabel, saveChatWork } from '#lib/chat-work.js';
 	import CoordinatorMark from './CoordinatorMark.svelte';
 	import type { ProjectThreadMessages } from '#lib/thread-messages.svelte.js';
 	import { threadMessageHref, threadMessageAnchor, type ThreadMessageLinks } from '#lib/thread-messages.js';
@@ -363,12 +364,7 @@
 		id: chatCoordinator.id,
 		title: chatCoordinator.title,
 		direct: chatCoordinator.work === 'direct',
-		async choose(direct: boolean) {
-			const store = threads;
-			if (!store || !await store.updateCoordinator(this.id, { work: direct ? 'direct' : 'delegated' })) {
-				return store?.actionError?.message ?? 'Could not change who does the work.';
-			}
-		}
+		choose(direct: boolean) { return saveChatWork(threads, this.id, direct); }
 	} : undefined);
 	const showBackToProject = $derived(isThread && !coordinatorChat);
 	/** A background job's chat: the main chat's bar, with its state under the title and its own actions in More. */
@@ -1453,7 +1449,7 @@
 						</Button>
 					{/if}
 					{#if supportsThreads}
-						<ConversationSwitcher {shown} roster={supportsCoordinators ? roster : undefined} overviewRows={supportsOverview ? overview?.read(null)?.coordinators : undefined} onrosteropen={open => rosterOpen = open} {seen} archivedCoordinator={archivedCoordinator ? thread : undefined}
+						<ConversationSwitcher {shown} workLabel={backend.supports('chat-work') ? row => builderLabel(row, firstWorkerModel, backend.models) : undefined} roster={supportsCoordinators ? roster : undefined} overviewRows={supportsOverview ? overview?.read(null)?.coordinators : undefined} onrosteropen={open => rosterOpen = open} {seen} archivedCoordinator={archivedCoordinator ? thread : undefined}
 							onprefetch={prefetchCoordinator} onsavearea={async (coordinator, area) => (await threads?.updateCoordinator(coordinator.id, { area })) === true} onnew={openCoordinatorCreation} onalltasks={showAllTasks} onmanage={() => manager = 'manage'} projectName={project?.name ?? 'Project'} backendId={backend.id} {projectId} {threadId} jobLine={jobState && supportsCoordinators ? jobLineSnippet : undefined} threads={threadList} questions={board?.board?.questions ?? []} {now} counts={jobCounts} onshowall={() => selectSidebar('background')} />
 					{:else}
 						<h1 class="min-w-0 flex-1 truncate px-1.5 text-[0.9375rem] font-semibold">{isThread ? thread?.title || threadId : project?.name ?? 'Project'}</h1>
@@ -2030,7 +2026,7 @@
 
 {#if shown && manager && threads && supportsCoordinators}
 	{#key manager}
-		<CoordinatorManager supportsSchedules={backend.supports('coordinator-schedules')} messages={peerLog ? peerFeed : undefined} mode={manager} store={threads} {roster} tasks={board?.tasks ?? []} models={backend.models.filter(model => !model.workerOnly && model.configured)}
+		<CoordinatorManager supportsWork={backend.supports('chat-work')} supportsSchedules={backend.supports('coordinator-schedules')} messages={peerLog ? peerFeed : undefined} mode={manager} store={threads} {roster} tasks={board?.tasks ?? []} models={backend.models.filter(model => !model.workerOnly && model.configured)}
 			onclose={() => manager = undefined} oncreated={id => { manager = undefined; switchCoordinator(id); }}
 			onarchived={id => { const key = coordinatorStorageKey(backend.id, projectId, 'last'); if (readCoordinatorPreference(key) === id) projectsNav.rememberCoordinator(key, 'main'); if (threadId === id) { manager = undefined; switchCoordinator('main'); } }} />
 	{/key}

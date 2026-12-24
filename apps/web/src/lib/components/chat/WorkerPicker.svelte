@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import PencilIcon from '@lucide/svelte/icons/pencil';
+	import { WORK_QUESTION, BUILDS_ITSELF, workOption } from '#lib/chat-work.js';
+	import HammerIcon from '@lucide/svelte/icons/hammer';
 	import BotIcon from '@lucide/svelte/icons/bot';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -109,12 +110,12 @@
 	<Popover.Trigger
 		class="chip {direct ? 'shrink-0 !text-(--accent-2)' : ''} min-w-0 max-w-[min(13rem,100%)] max-sm:min-w-7 max-sm:gap-1 max-sm:px-1.5"
 		{disabled}
-		title={direct ? 'Builds itself' : `${description}\n${defaultSummary}`}
-		aria-label={workChoice ? `Who does the work: ${direct ? 'Builds itself' : description}` : description}
+		title={direct ? BUILDS_ITSELF : `${description}\n${defaultSummary}`}
+		aria-label={workChoice ? `${WORK_QUESTION}: ${direct ? BUILDS_ITSELF : description}` : description}
 	>
 		{#if direct}
-			<PencilIcon class="size-3.5 shrink-0" aria-hidden="true" />
-			<span class="whitespace-nowrap">Builds itself</span>
+			<HammerIcon class="size-3.5 shrink-0" aria-hidden="true" />
+			<span class="whitespace-nowrap">{BUILDS_ITSELF}</span>
 		{:else}
 		<BotIcon class="size-3.5 shrink-0 text-(--accent-2)" aria-hidden="true" />
 		<span class="worker-model-name min-w-0 truncate">{shortLabel}</span>
@@ -124,17 +125,16 @@
 
 	<Popover.Content side="top" align="start" class="w-[26rem] max-w-[calc(100vw-1.5rem)] gap-0 p-0 {workChoice ? 'max-h-[min(85dvh,var(--bits-popover-content-available-height))] overflow-y-auto rounded-2xl' : ''}">
 		{#if workChoice && !choosingModel}
-			<div class="space-y-1 p-2" role="group" aria-label="Who does the work">
-				<h3 class="px-3 py-2 font-semibold">Who does the work</h3>
+			<div class="space-y-1 p-2" role="group" aria-label={WORK_QUESTION}>
+				<h3 class="px-3 py-2 font-semibold">{WORK_QUESTION}</h3>
 				{#each [true, false] as buildHere}
+					{@const option = workOption(workChoice.title, buildHere)}
 					<button type="button" class="choice" aria-pressed={direct === buildHere} aria-disabled={saving}
 						onclick={() => chooseWork(buildHere)}>
-						{#if buildHere}<PencilIcon aria-hidden="true" />{:else}<BotIcon aria-hidden="true" />{/if}
+						{#if buildHere}<HammerIcon aria-hidden="true" />{:else}<BotIcon aria-hidden="true" />{/if}
 						<span class="min-w-0 flex-1 wrap-anywhere">
-							<span class="block font-medium">{buildHere ? `${workChoice.title} itself` : 'Workers'}</span>
-							<span class="mt-0.5 block text-xs text-(--chat-fg-muted)">{buildHere
-								? 'Reads, edits and runs commands in this chat. No workers, no background jobs.'
-								: `${workChoice.title} plans and reviews. Workers build in chats of their own.`}</span>
+							<span class="block font-medium">{option.label}</span>
+							<span class="mt-0.5 block text-xs text-(--chat-fg-muted)">{option.description}</span>
 						</span>
 						<CheckIcon class={direct === buildHere ? '' : 'invisible'} aria-hidden="true" />
 					</button>
@@ -158,7 +158,7 @@
 				<p class="px-3 py-1 text-xs text-(--chat-fg-subtle)">Applies from the next message.</p>
 			</div>
 		{:else}
-		{#if workChoice}<button class="choice" type="button" onclick={backToWork}>‹ Who does the work</button>{/if}
+		{#if workChoice}<button class="choice" type="button" onclick={backToWork}>‹ {WORK_QUESTION}</button>{/if}
 		<ModelSearchList
 			{models}
 			{providers}

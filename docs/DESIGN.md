@@ -4532,7 +4532,17 @@ cannot have this setting. Agent creation tools do not forward it. On web the
 second composer chip opens **Who does the work**; choose the named chat itself
 (**Builds itself**) or **Workers**. **Worker models** opens the existing picker
 without changing either choice. The old picker is unchanged on older backends
-and jobs. Creation UI, list marks, project settings and Android UI are separate.
+and jobs. Android UI is separate.
+
+**Web chat creation and settings (T830).** With `chat-work`, New coordinator
+starts on Workers. The other label follows the trimmed name, using “This chat
+itself” until named. The create request carries the choice even when moving
+tasks immediately starts a turn. Manage coordinators → Edit saves only changes
+to the work choice alongside the other fields. Promotion of a job is separate.
+Settings → This project → Main chat watches General's live record and saves a
+selection immediately. The confirmed choice stays selected on refusal, with the
+server reason beside it. Both forms share `ChatWorkChoice` and use the same
+labels and descriptions as the composer. Older backends see no new fields or controls.
 
 A switch checks the live run, every unreleased worker (including idle and failed
 ones) and every owned unarchived job in the commit that changes the record,
@@ -4808,7 +4818,10 @@ retry of the same mutation; no keep-warm control is exposed here.
 **Calm list coordinator switcher (T691).** The web title menu and the Android sheet draw one quiet row per
 coordinator, from the chosen "Calm list" design. A row is a colour avatar, the name, one muted line and at most one
 amber count. The line starts with "N open": open requests where the backend reports them (the overview's `counts.open`),
-otherwise `ThreadSummary.openTasks`. The current activity follows only while the coordinator works, "Paused" while it
+otherwise `ThreadSummary.openTasks`. On web with `chat-work`, a nonzero review count takes priority
+(“1 to review”); the line adds “Builds itself” or the chat's worker override or first project worker model
+followed by “builds” (“Workers” if none). A hammer in the sidebar and phone drawer marks a direct chat;
+the link's accessible name and tooltip include “Builds itself”. The current activity follows only while the coordinator works, "Paused" while it
 is held, "Failed" after a failed turn and "Archived" for the archived open row. Idle shows nothing. State is drawn,
 not written: a slow orbiting ring on the avatar while it works, a pause icon while held, and one amber "waits on you"
 count that is the badge's own source (the `attention` sum, as the Tasks count). The overview's "N wait on you" line

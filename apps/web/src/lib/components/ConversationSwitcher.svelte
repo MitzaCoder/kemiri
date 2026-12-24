@@ -19,9 +19,10 @@
 	import CoordinatorMark from './CoordinatorMark.svelte';
 	import { coordinatorBadges, coordinatorColor, coordinatorHref, coordinatorMark } from '#lib/coordinators.js';
 	import type { BoardQuestion, Overview, ThreadSummary } from '@kemiri/protocol';
-	let { shown = true, projectName, backendId, projectId, threadId, threads, questions, now, counts, onshowall, roster, seen, onnew, onalltasks, onmanage, onsavearea, onprefetch, archivedCoordinator, overviewRows, onrosteropen, jobLine }: {
+	let { shown = true, projectName, backendId, projectId, threadId, threads, questions, now, counts, onshowall, roster, seen, onnew, onalltasks, onmanage, onsavearea, onprefetch, archivedCoordinator, overviewRows, onrosteropen, jobLine, workLabel }: {
 		/** A job's state, drawn under its title on a phone and beside it elsewhere. Replaces the project name and the job counts. */
 		jobLine?: Snippet<[placement: 'sub' | 'inline']>;
+		workLabel?: (row: ThreadSummary) => string;
 		shown?: boolean; projectName: string; backendId: string; projectId: string; threadId?: string;
 		threads: readonly ThreadSummary[]; questions: readonly BoardQuestion[]; now: number;
 		counts: { needsYou: number; working: number }; onshowall: () => void;
@@ -175,7 +176,7 @@
 				{@const own = jobsOf(row.id)}
 				{@const live = own.filter(job => !job.settled)}
 				{@const done = own.filter(job => job.settled)}
-				{@const quiet = coordinatorQuietLine(row, overviewRows?.find(entry => entry.coordinatorId === row.id)?.counts.open)}
+				{@const quiet = coordinatorQuietLine(row, overviewRows?.find(entry => entry.coordinatorId === row.id)?.counts.open, workLabel?.(row))}
 				<div class="sw-grp" class:here style:--c={coordinatorColor(row)} style:--n={index}>
 					<div class="sw-card">
 						<a role="menuitem" href={coordinatorHref(backendId, projectId, row.id)} onclick={event => choose(event, here)}
@@ -184,7 +185,7 @@
 							<span class="sw-av" class:working={badges.working && !badges.paused && !row.archived} aria-hidden="true">{coordinatorMark(row.title)}</span>
 							<span class="sw-tx">
 								<span class="sw-nm"><b>{row.title}</b>{#if badges.unread}<i class="sw-unread" title="Unread reply" role="img" aria-label="Unread reply"></i>{/if}{#if index < 9}<span class="sw-key" aria-hidden="true">Alt {index + 1}</span>{/if}</span>
-								{#if quiet}<span class="sw-sub">{quiet}</span>{/if}
+								{#if quiet}<span class="sw-sub" class:wrap={!!workLabel}>{quiet}</span>{/if}
 							</span>
 							<span class="sw-tok">
 								{#if badges.paused}<span title="Paused"><PauseIcon class="size-3.5" aria-hidden="true" /></span>{/if}

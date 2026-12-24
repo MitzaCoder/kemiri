@@ -1,4 +1,7 @@
 <script lang="ts">
+	import ChatWorkChoice from '../ChatWorkChoice.svelte';
+	import { WORK_QUESTION, saveChatWork, workOption } from '#lib/chat-work.js';
+	import type { ProjectThreads } from '#lib/threads.svelte.js';
 	import BrainIcon from '@lucide/svelte/icons/brain';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import { onMount } from 'svelte';
@@ -31,6 +34,24 @@
 	let pendingModel = $state<string | undefined>(undefined);
 	let pendingThinking = $state<string | undefined>(undefined);
 	const modelSave = new SaveState();
+	const workSave = new SaveState();
+	let threads = $state.raw<ProjectThreads>();
+	const main = $derived(threads?.threads.find(row => row.main));
+	$effect(() => {
+		if (!backend.supports('chat-work')) return;
+		const store = backend.watchThreads(projectId);
+		threads = store;
+		return () => { store.stop(); threads = undefined; workSave.reset(); };
+	});
+
+	function chooseWork(direct: boolean) {
+		if (!main || workSave.status === 'saving') return;
+		if (direct === (main.work === 'direct')) { workSave.reset(); return; }
+		void workSave.run(async () => {
+			const reason = await saveChatWork(threads, 'main', direct);
+			if (reason) throw new Error(reason);
+		});
+	}
 	const thinkingSave = new SaveState();
 
 	const modelValue = $derived(pendingModel ?? storedModel);
@@ -143,6 +164,12 @@
 				disabled={info === undefined}
 			/>
 		</SettingsRow>
+		{#if main && backend.supports('chat-work')}
+			{@const direct = main.work === 'direct'}
+			<SettingsRow label={WORK_QUESTION} hint={workOption(main.title, direct).description} status={workSave}>
+				<ChatWorkChoice compact title={main.title} {direct} disabled={workSave.status === 'saving'} onchange={chooseWork} />
+			</SettingsRow>
+		{/if}
 	</SettingsGroup>
 
 </SettingsSection>

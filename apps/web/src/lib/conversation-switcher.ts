@@ -29,13 +29,15 @@ export const FAILURE_LINE_FALLBACK = 'It stopped because of an error. Message it
 
 /**
  * A coordinator's one quiet line. It starts with "N open": open requests where the backend reports them, else open
- * tasks. The activity follows only while the coordinator works, and a pause or a failure says so.
+ * tasks. On chat-work backends the review count takes priority, followed by who builds. Activity follows only while the coordinator works, and a pause or a failure says so.
  */
-export function coordinatorQuietLine(thread: ThreadSummary, openRequests?: number): string {
+export function coordinatorQuietLine(thread: ThreadSummary, openRequests?: number, workLabel?: string): string {
 	const badges = coordinatorBadges(thread);
 	const open = openRequests ?? thread.openTasks;
 	const doing = thread.archived ? 'Archived' : thread.status === 'failed' ? 'Failed' : badges.paused ? 'Paused' : badges.working ? thread.current?.trim() || 'Working' : '';
-	return [open ? `${open} open` : open === 0 && !doing ? 'All clear' : '', doing].filter(Boolean).join(' · ');
+	const review = workLabel && thread.attention?.review;
+	const count = review ? `${review} to review` : open ? `${open} open` : open === 0 && !doing ? 'All clear' : '';
+	return [count, workLabel, doing].filter(Boolean).join(' · ');
 }
 
 /** The glyph a job row leads with. */

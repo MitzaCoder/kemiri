@@ -2403,3 +2403,34 @@ threadTest("chat work: a racing turn gets a consistent set, and unreleased worke
 	await expect(update("direct")).rejects.toThrow("1 worker still belongs");
 	expect((await context(client, projectId, {})).tools.map(t => t.name)).toContain("worker_spawn");
 });
+
+threadTest("chat work: the first message after creation uses the chosen rules and tools", async () => {
+	const test = await setup();
+	const { projectId } = await openProject(test);
+	const client = await workClient(test);
+	const { runtime } = await test.server.manager.open(projectId);
+	const first = new Map<string, { prompt: string; tools: string[] }>();
+	script(test, async turn => {
+		const id = turn.threadId;
+		if (id && !first.has(id)) {
+			const agent = await (await runtime.threads.conversation(id)).agent(BACKGROUND_CONTEXT);
+			first.set(id, { prompt: systemOf(turn.request), tools: agent.tools.map(tool => tool.name) });
+		}
+		return fauxAssistantMessage("Ready.");
+	});
+	for (const work of ["direct", "delegated"] as const) {
+		// Moving a task at creation sends the first message before the owner can type one.
+		const task = await runtime.board.saveTask({ task: syntheticTask(`Pack ${work} order`) }, "user");
+		const result = await client.request({ type: "threads.create", projectId, title: `Desk ${work}`,
+			area: "Packing", taskIds: [task.id], work });
+		if (result.type !== "threads.create") throw errorOf(result);
+		expect(result.thread.work).toBe(work);
+		await until(async () => first.has(result.thread.id));
+		const { prompt, tools } = first.get(result.thread.id)!;
+		expect(prompt.includes("You do the work yourself")).toBe(work === "direct");
+		expect(prompt.includes("plan, delegate, review, merge")).toBe(work === "delegated");
+		expect(tools.includes("worker_spawn")).toBe(work === "delegated");
+		expect(tools).toContain("board");
+		expect(tools).toContain("bash");
+	}
+});

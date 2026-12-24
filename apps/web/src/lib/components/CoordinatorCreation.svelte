@@ -48,5 +48,5 @@
 {#if project && threads}
 	<CoordinatorManager mode="new" store={threads} roster={coordinatorRoster(threads.threads)} tasks={board?.tasks ?? []}
 		models={project.backend.models.filter(model => !model.workerOnly && model.configured)}
-		supportsSchedules={project.backend.supports('coordinator-schedules')} onclose={close} oncreated={created} />
+		supportsWork={project.backend.supports('chat-work')} supportsSchedules={project.backend.supports('coordinator-schedules')} onclose={close} oncreated={created} />
 {/if}

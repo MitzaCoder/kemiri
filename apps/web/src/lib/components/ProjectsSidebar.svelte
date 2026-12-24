@@ -25,6 +25,8 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { coordinatorBadges, coordinatorHref, coordinatorRoster, coordinatorStorageKey, projectEntryHref } from '#lib/coordinators.js';
 	import DeletionCountdown from './DeletionCountdown.svelte';
+	import Hammer from '@lucide/svelte/icons/hammer';
+	import { sidebarWorkMark } from '#lib/chat-work.js';
 	import CoordinatorMark from './CoordinatorMark.svelte';
 	import { connectionDotClass, connectionStatusLabel, connectionView } from '#lib/connection.js';
 	import { harness, type BackendConnection } from '#lib/harness.svelte.js';
@@ -417,6 +419,7 @@
 									<div class="roster-wrap" transition:slide={{ duration: motionDuration }}>
 										<div class="roster" role="group" aria-label="Project coordinators" transition:fade={{ duration: motionDuration }}>
 											{#each currentRoster as coordinator (coordinator.id)}
+												{@const workMark = sidebarWorkMark(backend.supports('chat-work'), coordinator)}
 												{@const here = coordinator.id === (page.params.threadId ?? 'main')}
 												{@const badges = coordinatorBadges(coordinator, projectsNav.coordinatorSeen(coordinatorStorageKey(backend.id, project.id, `seen:${coordinator.id}`)))}
 												{@const deletion = backend.deletions.active.find(row => row.projectId === project.id && row.threadId === coordinator.id)}
@@ -429,13 +432,14 @@
 													<a
 														href={coordinatorHref(backend.id, project.id, coordinator.id)}
 														aria-current={here ? 'page' : undefined}
-														aria-label={`${coordinator.title}${badges.needsYou ? `, ${badges.needsYou} need attention` : ''}${badges.working ? ', working' : ''}${badges.unread ? ', unread reply' : ''}${badges.paused ? ', paused' : ''}`}
-														title={`${coordinator.title} — ${badges.state}`}
+														aria-label={`${coordinator.title}${workMark ? `, ${workMark}` : ''}${badges.needsYou ? `, ${badges.needsYou} need attention` : ''}${badges.working ? ', working' : ''}${badges.unread ? ', unread reply' : ''}${badges.paused ? ', paused' : ''}`}
+														title={`${coordinator.title} — ${badges.state}${workMark ? ` · ${workMark}` : ''}`}
 														onclick={() => projectsNav.closeDrawer()}
 														class="row-link"
 													>
 														<CoordinatorMark thread={coordinator} />
 														<span class="row-name">{coordinator.title}</span>
+														{#if workMark}<Hammer class="size-3.5 shrink-0 text-(--accent-2)" aria-hidden="true" />{/if}
 													</a>
 													{#if deletion}
 														<DeletionCountdown {backend} event={deletion} compact />

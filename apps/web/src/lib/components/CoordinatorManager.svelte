@@ -5,6 +5,8 @@
 	import { Button } from './ui/button/index.js';
 	import * as Dialog from './ui/dialog/index.js';
 	import CoordinatorDeletePreview from './CoordinatorDeletePreview.svelte';
+	import ChatWorkChoice from './ChatWorkChoice.svelte';
+	import { WORK_QUESTION, workFields } from '#lib/chat-work.js';
 	import CoordinatorMark from './CoordinatorMark.svelte';
 	import { COORDINATOR_COLORS, coordinatorBadges, coordinatorColor } from '#lib/coordinators.js';
 	import { modelKey } from '#lib/models.js';
@@ -12,16 +14,17 @@
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 
-	let { mode, store, roster, tasks, models, onclose, oncreated, onarchived, messages, supportsSchedules }: {
+	let { mode, store, roster, tasks, models, onclose, oncreated, onarchived, messages, supportsSchedules, supportsWork = false }: {
 		mode: 'new' | 'manage' | ThreadSummary; store: ProjectThreads; roster: readonly ThreadSummary[];
 		tasks: readonly BoardTask[]; models: readonly ModelInfo[]; onclose: () => void;
-		messages?: Snippet; supportsSchedules: boolean;
+		messages?: Snippet; supportsSchedules: boolean; supportsWork?: boolean;
 		oncreated: (id: string) => void; onarchived?: (id: string) => void;
 	} = $props();
 
 	let screen = $state<'new' | 'manage' | 'edit' | 'archive' | 'delete' | 'promote'>('manage');
 	let editing = $state<ThreadSummary>();
 	let title = $state('');
+	let direct = $state(false);
 	let area = $state('');
 	let paths = $state('');
 	let color = $state<string>(COORDINATOR_COLORS.Blue);
@@ -54,6 +57,7 @@
 
 	function edit(thread: ThreadSummary) {
 		editing = thread;
+		direct = thread.work === 'direct';
 		title = thread.title; area = thread.area ?? ''; paths = thread.paths?.join('\n') ?? '';
 		color = coordinatorColor(thread); model = thread.model ? modelKey(thread.model) : '';
 		error = ''; screen = supportsSchedules && thread.kind !== 'coordinator' && !thread.main ? 'promote' : 'edit';
@@ -88,6 +92,7 @@
 		if (!title.trim() || !area.trim()) return;
 		const chosen = models.find(entry => modelKey(entry) === model);
 		const fields = { title: title.trim(), area: area.trim(), color,
+			...workFields(supportsWork, direct, editing),
 			...(!editing?.main ? { paths: paths.split('\n').map(path => path.trim()).filter(Boolean), ...(chosen ? { model: { provider: chosen.provider, modelId: chosen.modelId } } : {}) } : {}) };
 		if (screen === 'promote' && editing) {
 			const id = editing.id;
@@ -190,6 +195,12 @@
 					{#if !editing?.main && screen !== 'promote'}
 						<label>Paths <span class="font-normal text-(--chat-fg-muted)">· optional, one per line</span><textarea bind:value={paths} placeholder="apps/shop/**" rows="2"></textarea></label>
 						<label>Model<select bind:value={model}><option value="">{editing ? 'Keep current model' : 'Project default'}</option>{#each models as entry (modelKey(entry))}<option value={modelKey(entry)}>{entry.name}</option>{/each}</select></label>
+					{/if}
+					{#if supportsWork && screen !== 'promote'}
+						<div class="grid min-w-0 gap-1.5">
+							<span class="text-[.8125rem] font-semibold">{WORK_QUESTION}</span>
+							<ChatWorkChoice {title} {direct} onchange={value => { direct = value; error = ''; }} />
+						</div>
 					{/if}
 					{#if screen === 'new'}
 						<label>Move tasks here <span class="font-normal text-(--chat-fg-muted)">· optional{taskIds.length ? ` · ${taskIds.length} selected` : ''}</span><input type="search" bind:value={query} placeholder="Search open tasks" /></label>
