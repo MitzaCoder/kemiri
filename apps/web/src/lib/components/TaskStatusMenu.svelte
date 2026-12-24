@@ -7,23 +7,23 @@
  import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
  import { taskDisplayWords, taskDisplayToneClass, taskStatusToneClass, taskStatusWords } from '#lib/tasks.js';
  import { TASK_STATUS_CHOICES } from '#lib/task-waiting.js';
- let {task, status, supportsWaiting, label, compact=false, disabled=false, onpick}: {task?:BoardTask; status:BoardTaskStatus; supportsWaiting:boolean; label?:string; compact?:boolean; disabled?:boolean; onpick:(status:BoardTaskStatus)=>void}=$props();
+ let {task, status, supportsWaiting, label, disabled=false, onpick}: {task?:BoardTask; status:BoardTaskStatus; supportsWaiting:boolean; label?:string; disabled?:boolean; onpick:(status:BoardTaskStatus)=>void}=$props();
  const statusTone = $derived(task ? taskDisplayToneClass(task) : taskStatusToneClass(status));
  const statusLabel = $derived(label ?? (task ? taskDisplayWords(task) : taskStatusWords(status)));
 </script>
 {#snippet statusGlyph()}
- <TaskStateMascot kind={taskMascotKind(task)} identity={`header:${task?.id ?? ''}`} stamp={task?.state?.since} size={32} decorative>
+ <TaskStateMascot kind={taskMascotKind(task)} identity={`header:${task?.id ?? ''}`} stamp={task?.state?.since} size={24} decorative>
   {#snippet fallback()}<span class="task-status-dot shrink-0 {statusTone}" aria-hidden="true"></span>{/snippet}
  </TaskStateMascot>
 {/snippet}
 {#if disabled}
- {#if label || task?.state}<span class="inline-flex items-center gap-2 text-xs {statusTone}">{@render statusGlyph()}{statusLabel}</span>{:else}<TaskStatusBadge {status}/>{/if}
+ {#if label || task?.state}<span class="task-status-pill {statusTone}" title={statusLabel}>{@render statusGlyph()}<span class="truncate">{statusLabel}</span></span>{:else}<TaskStatusBadge {status}/>{/if}
 {:else}
 <DropdownMenu.Root>
- <DropdownMenu.Trigger class="group inline-flex cursor-pointer items-center {compact ? 'task-status-touch max-w-full! rounded-full' : 'gap-2 rounded-lg border border-(--chat-border-strong) bg-(--chat-surface) px-2.5 py-1.5 text-xs font-medium text-(--chat-fg) outline-none hover:bg-(--chat-surface-2) active:bg-(--chat-border) data-[state=open]:bg-(--chat-surface-2) focus-visible:ring-2 focus-visible:ring-(--accent-2) focus-visible:ring-offset-2 focus-visible:ring-offset-(--chat-surface)'} {label && !compact ? 'min-h-11' : ''}" aria-label="Change task status: {statusLabel}" title="Change status" data-status-trigger>
-  <span class={compact ? 'task-status-pill' : 'contents'}>
+ <DropdownMenu.Trigger class="group task-status-touch cursor-pointer rounded-full" aria-label="Change task status: {statusLabel}" title="Change task status: {statusLabel}" data-status-trigger>
+  <span class="task-status-pill">
    {@render statusGlyph()}
-   <span class:truncate={compact}>{statusLabel}</span>
+   <span class="truncate">{statusLabel}</span>
    <ChevronDownIcon class="size-3.5 shrink-0 text-(--chat-fg-muted) transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none" aria-hidden="true"/>
   </span>
  </DropdownMenu.Trigger>

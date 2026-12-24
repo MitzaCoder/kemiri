@@ -73,7 +73,8 @@ internal fun ClassicTaskView(sheet: TaskSheetState) {
     val coordinator = threads.find { it.id == task.coordinator }
     val roster = coordinatorRoster(threads)
     var movingTask by rememberSaveable { mutableStateOf(false) }
-    val moveTask: (() -> Unit)? = if (sheet.coordinatorTitle != null && !task.archived && roster.size > 1) { { movingTask = true } } else null
+    val coordinatorTitle = sheet.coordinatorTitle.takeIf { roster.size > 1 }
+    val moveTask: (() -> Unit)? = if (coordinatorTitle != null && !task.archived) { { movingTask = true } } else null
     if (movingTask && moveTask != null) {
         val board by context.board.view.collectAsStateWithLifecycle()
         TaskCoordinatorMoveDialog(context, task, board.tasks, roster) { movingTask = false }
@@ -128,7 +129,10 @@ internal fun ClassicTaskView(sheet: TaskSheetState) {
                                     TaskSheetTitle(task.title, titleModifier.weight(1f))
                                 }
                             }
-                            TaskSheetMetadata(task.refs, sheet.coordinatorTitle, coordinator, moveTask)
+                            val review: (() -> Unit)? = if (connection.supportsTaskReview() && delivery != null) {
+                                { context.navigate(Destination.Changes(context.route, task.id, task.title, requestId = partPage?.requestId ?: task.requestId)) }
+                            } else null
+                            TaskSheetMetadata(task.refs, coordinatorTitle, coordinator, moveTask, review)
                             (partPage?.requestId ?: previousTaskId)?.let { id ->
                                 val title = if (partPage != null) sheet.tasks.find { it.id == id }?.title ?: sheet.archivedLinks.find { it.id == id }?.title else sheet.previousTaskTitle
                                 TextButton(onClick = { if (id == previousTaskId) onDismiss() else context.openTask(id) }) {
@@ -142,7 +146,6 @@ internal fun ClassicTaskView(sheet: TaskSheetState) {
                                     style = TaskType.xs, color = if (closure != null) colors.success else colors.fgMuted)
                             }
                             fields.goal?.let { Text(it, style = TextStyles.task, color = colors.fgMuted) }
-                            if (connection.supportsTaskReview()) OutlinedButton({ context.navigate(Destination.Changes(context.route, task.id, task.title, requestId = partPage?.requestId ?: task.requestId)) }) { Text("Review code") }
                             CopyToAnswers(context, task)
                             if (status.waitingForm) TaskWaitingForm(task.waiting, status.saving, status.workDayStart, { note, until -> status.onSet("waiting", note, until) }, status.onCancelWaiting)
                             else if (status.confirmDrop) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

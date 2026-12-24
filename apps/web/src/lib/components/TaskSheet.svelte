@@ -59,6 +59,11 @@
 		showCloseButton={false}
 		data-task-sheet
 		onclick={model.openLinkedTask}
+		onOpenAutoFocus={(event) => {
+			// The first control may be a request link that opens a preview on focus.
+			event.preventDefault();
+			(sheet?.querySelector<HTMLElement>('.task-title') ?? sheet)?.focus({ preventScroll: true });
+		}}
 		onCloseAutoFocus={(event) => {
 			if (pendingQuote === undefined) return;
 			event.preventDefault();

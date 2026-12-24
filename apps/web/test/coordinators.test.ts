@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { taskCoordinatorInAllView, type CoordinatorTaskView } from '../src/lib/coordinator-task-view.js';
+import { hasMultipleTaskCoordinators, taskCoordinatorInAllView, type CoordinatorTaskView } from '../src/lib/coordinator-task-view.js';
 import { landingTurnPresentation, otherLandingTurnWaiters } from "../src/lib/landing-turn.js";
 import type { BoardQuestion, BoardTask, ThreadSummary } from '@kemiri/protocol';
 import { coordinatorBadges, coordinatorOfThread, coordinatorRoster, coordinatorShortcut, externalParts, projectEntryHref, scopedQuestions, scopedTasks } from '../src/lib/coordinators.js';
@@ -25,6 +25,8 @@ describe('coordinator presentation', () => {
 		const roster = [general, shop, kitchen, archived];
 		const all: CoordinatorTaskView = { roster, threads: [...roster, job], hidden: new Set() };
 		const generalOnly = { ...all, roster: [general, archived] };
+		expect(hasMultipleTaskCoordinators(generalOnly)).toBe(false);
+		expect(hasMultipleTaskCoordinators({ ...all, coordinatorId: general.id })).toBe(true);
 		expect(taskCoordinatorInAllView(task('T1'), generalOnly)).toBeUndefined();
 		expect(taskCoordinatorInAllView(task('T1'), { ...all, coordinatorId: general.id })).toBeUndefined();
 		expect(taskCoordinatorInAllView(task('T1'), undefined)).toBeUndefined();

@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,7 +88,7 @@ internal fun TaskSheetBar(sheet: TaskSheetState, titleInBar: Boolean, onMoveToCo
 
 @Composable
 private fun TaskBarTitle(title: String, modifier: Modifier = Modifier) {
-    Text(title, modifier, color = Jarvis.colors.fg,
+    Text(title, modifier.clearAndSetSemantics {}, color = Jarvis.colors.fg,
         style = TextStyles.sm.copy(fontWeight = FontWeight.SemiBold, lineHeight = 20.sp),
         maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

@@ -5463,6 +5463,14 @@ Missing or unrecognized IDs, including the retired `route` ID, resolve to Classi
 open sheet without reloading, and other tabs on the same origin follow the stored choice. The backend does
 not store either client's task view preference.
 
+Classic keeps a 52 px action bar above the scrolling task body (48 px at sheet widths up to 40 rem).
+The single dialog heading starts the body, up to 24 px high in type and 60 rem wide. Opening focuses it without
+scrolling or activating a request preview. Tab starts at the bar. Once the bottom of the heading scrolls past
+that bar, an aria-hidden, single-line copy appears there. The goal, waiting and dependency details, references,
+additional running work and prompts scroll with the task. The coordinator picker needs multiple active coordinators.
+Review code needs review support and a nonempty `delivery.commits` from the existing timeline read. At phone
+width the picker and review action become chips beneath the heading and Edit moves into More.
+
 Add a web design component and register its ID, label, description, component and optional `sheetClass` in
 `apps/web/src/lib/task-view/designs.ts`. The shell is full-window unless the design docks or narrows it with
 `sheetClass`. It owns the dialog, loading and missing states, the editor snippet and selection quoting.
@@ -5619,7 +5627,7 @@ for oversized files. Alt+[ / Alt+] move between files; Alt+Up / Alt+Down move be
 
 On backends with `task-change-sets`, `task-code-review` and `task-review-files`, the web Changes tab opens
 `?changes=tasks`: attributed requests and parts, with unreviewed requests in review first and a separate entry to
-Uncommitted changes. Task and part pages have a **Review code** action; the Files and Changes tabs preserve the
+Uncommitted changes. Task and part pages with attributed commits have a **Review code** action; the Files and Changes tabs preserve the
 underlying task and selected checkout. The legacy commit/working viewers and task viewer remain available when
 a backend lacks any of these capabilities. The new task review groups the file rail by contributing part (shared
 paths appear once), allows a whole request or individual part scope and shows the change state and versions.
@@ -6907,7 +6915,7 @@ If an older release loses the marker, a previously upgraded part is already done
   It is the header's only status display. Web has hover/pressed surfaces, a keyboard focus ring and “Change status”
   tooltip; Android uses an outlined button with native pressed feedback and an accent focus border. Disabled/read-only
   states show a plain chip without a chevron. With `task-state`, the button names/colours the derived kind
-  (Paused, Answer needed, Blocked by T7); the menu still writes stored statuses. The menu stays unchanged: To do, In progress, Blocked, Ready for review,
+  (Paused, Answer needed, Blocked by T7; web puts blocker links below the short Blocked label); the menu still writes stored statuses. The menu stays unchanged: To do, In progress, Blocked, Ready for review,
   Waiting, Done, Dropped, with colour dots and short hints. Waiting opens a required note and optional date form,
   quick date picks and Save/Cancel.
   Saves use the existing revision-checked user path. Web is keyboard accessible; Android uses a native menu.
@@ -10736,8 +10744,8 @@ in that conversation. This is a display rule, not the outside-model approval cou
 ### Task sheet — Read the task in one pass (D103 / T289)
 
 - **Task return trail (T219 / D83).** Opening any linked task from a task sheet pushes one history entry. Its
-  header shows `← T12 · Parent title` (one line, truncated), naming the task actually opened from, not an inferred
-  parent relation. Repeated drill-downs retain the trail. The control and browser/system Back pop the same entry;
+  Back arrow names the previous task in its accessible label and tooltip. On a wide part page the request
+  link occupies that space instead. Repeated drill-downs retain the trail. The control and browser/system Back pop the same entry;
   Forward can revisit the child. Fresh openings from lists, chat references and external links have no task Back.
 - **Reading position (T585).** Web attention links (`#task-steps`, `#task-needs-you`, `#task-question-…`)
   reveal their target when the requested task and sheet are available. The scroll effect depends on the task ID,
@@ -10745,7 +10753,7 @@ in that conversation. This is a display rule, not the outside-model approval cou
   therefore do not replay the navigation while the reader is farther down the same task. The existing scroll
   container and its folded sections remain mounted; no scroll capture or restoration is needed for these updates.
 - **Frame and header.** The sheet still opens at the right, up to 74rem wide, and fills a phone. State in words is
-  the status menu label; the title, edit pencil and refs stay in the header. A non-empty goal appears under the
+  the status menu label. The title and refs scroll below the action bar. A non-empty goal appears under the
   title as quiet prose on `task-fields` backends. The title and refs wrap. There is no section navigation. The
   reading column is at most 42rem; at 58rem of sheet width, About this task sits alongside it. On narrower sheets
   About follows the record. Headings are small, body prose uses one size, and only Needs you has a tinted section
@@ -10829,7 +10837,7 @@ in that conversation. This is a display rule, not the outside-model approval cou
 - **Compact refs and keyboard space (T113).** In the wide web sheet, header refs start closed per opened task.
   Counts include links without live state, and failing/running PR checks take precedence over open/closed totals.
   Historical checks on merged/closed PRs do not demand attention. The expanded wide refs list stays in a bounded
-  scroll viewport (at most 15rem and a quarter of the available height), and the wide header keeps its height cap.
+  scroll viewport (at most 15rem and a quarter of the available height).
   Web follows the visual viewport above mobile keyboards and caps the draft field to 20% of that height.
   Android uses the single-scroll layout below.
 - **Narrow web task page (T477).** At sheet widths up to 40rem, the 48px bar holds the task ID,
@@ -10888,7 +10896,9 @@ lines; a stale one offers the existing update action. There is no section naviga
   Edit and Move to coordinator are in Task actions. The title scrolls with the goal, metadata and report in
   one list. When the title leaves the list viewport, the bar shows it on one line. The side sheet still starts
   at 600dp, is at most 1184dp wide and leaves a 48dp outside gutter. The reading column is capped at 672dp.
-- The coordinator chip opens the same move dialog as Task actions. One or two refs show as individual chips
+- The metadata row wraps at narrow widths. The coordinator chip appears only with multiple active coordinators
+  and opens the same move dialog as Task actions. Review code follows it when review is supported and the
+  timeline includes linked commits. One or two refs show as individual chips
   with their live state, or “Link” without one. More than two refs use a count chip that expands all rows in
   the reading list. Only failing checks on open or draft PRs use the danger tone.
 - The summary is 16sp medium with a 24sp line height. Inline proof fills the reading column and fits its

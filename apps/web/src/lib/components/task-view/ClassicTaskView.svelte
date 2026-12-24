@@ -38,7 +38,7 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import GitCompareArrowsIcon from '@lucide/svelte/icons/git-compare-arrows';
-	import { openFeedbackCount } from '#lib/task-relations.js';
+	import { linkTarget, openFeedbackCount } from '#lib/task-relations.js';
 	import { taskDisplayWords } from '#lib/tasks.js';
 	import { acceptanceMarkdown, taskDetailState, taskNextPlacement } from '#lib/task-details.js';
 	import { waitingSummary } from '#lib/task-waiting.js';
@@ -52,6 +52,7 @@
 	import { isSettled, taskRefs } from '#lib/tasks.js';
 
 	import TaskViewDesignMenu from './TaskViewDesignMenu.svelte';
+	import { showTaskReview, titleAboveBody } from '#lib/task-view/header.js';
 	import type { TaskViewDesignProps } from '#lib/task-view/designs.js';
 
 	let { model, editor, compact, coordinatorMessages }: TaskViewDesignProps = $props();
@@ -79,19 +80,36 @@
 	let coordinatorRow = $state<ReturnType<typeof TaskCoordinatorRow>>();
 	let taskBody = $state<HTMLElement | null>(null);
 	let taskTitle = $state<HTMLElement | null>(null);
+	const reviewVisible = $derived(showTaskReview(model.reviewCodeEnabled, delivery));
+	let bar = $state<HTMLElement>();
 	let titleScrolledAway = $state(false);
 	$effect(() => {
 		titleScrolledAway = false;
-		if (!compact || !taskTitle || !taskBody) return;
+		if (!taskTitle || !taskBody) return;
+		const title = taskTitle;
+		title.focus({ preventScroll: true });
+		// Start keyboard navigation at the bar, not halfway through the page.
+		function startAtBar(event: KeyboardEvent) {
+			if (event.target !== title || event.key !== 'Tab' || event.shiftKey) return;
+			const first = bar?.querySelector<HTMLElement>('a[href], button:enabled');
+			if (first) {
+				event.preventDefault();
+				first.focus();
+			}
+		}
+		title.addEventListener('keydown', startAtBar);
 		const observer = new IntersectionObserver(([entry]) => {
-			titleScrolledAway = !!entry?.rootBounds && entry.boundingClientRect.bottom <= entry.rootBounds.top;
+			titleScrolledAway = !!entry && titleAboveBody(entry);
 		}, { root: taskBody });
 		observer.observe(taskTitle);
-		return () => observer.disconnect();
+		return () => {
+			title.removeEventListener('keydown', startAtBar);
+			observer.disconnect();
+		};
 	});
 	$effect(() => {
-		// Reveal the editor or status prompt even when the phone bar action was taken far down the page.
-		if (compact && (editing || waitingForm || confirmDrop || problem) && taskBody) taskBody.scrollTop = 0;
+		// Reveal the editor or status prompt even when the bar action was taken far down the page.
+		if ((editing || waitingForm || confirmDrop || problem) && taskBody) taskBody.scrollTop = 0;
 	});
 	let reply = $state<{ focus(): void }>();
 	$effect(() => reply && model.registerReply(reply));
@@ -105,13 +123,22 @@
 
 {#snippet parentRequest()}
 	{#if partPage}
-		<a class="self-start rounded-md py-1 text-sm font-medium text-(--accent-2) hover:underline" href={model.taskHref(partPage.requestId)}>‹ {partPage.requestTitle ?? partPage.requestId}</a>
+		<a title={partPage.requestTitle ?? partPage.requestId} class="task-request-link min-w-0 max-w-full truncate rounded-md py-1 text-sm font-medium text-(--accent-2) hover:underline" href={model.taskHref(partPage.requestId)}>‹ {partPage.requestTitle ?? partPage.requestId}</a>
 	{/if}
 {/snippet}
 
 {#if task}
+	{#snippet reviewCode()}
+		{#if reviewVisible}
+			<button class="task-review" aria-label="Review code changes" title="Review code changes" onclick={model.openCodeReview}>
+				<span class="task-meta-chip"><GitCompareArrowsIcon size={15}/><span>Review code</span></span>
+			</button>
+		{/if}
+	{/snippet}
+
 	{#snippet introduction()}
-		<Dialog.Title bind:ref={taskTitle} class="task-title text-lg leading-snug font-semibold break-words"
+		{#if compact}{@render parentRequest()}{/if}
+		<Dialog.Title bind:ref={taskTitle} tabindex={-1} class="task-title text-lg leading-snug font-semibold break-words"
 			>{#each splitRefMentions(task.title, model.refLinks) as piece, index (index)}{#if piece.href}<a
 						href={piece.href}
 						target="_blank"
@@ -119,19 +146,41 @@
 						class="underline decoration-(--chat-border-strong) underline-offset-2 hover:decoration-current">{piece.text}</a
 					>{:else}<TaskText text={piece.text} />{/if}{/each}</Dialog.Title
 		>
-		{#if !compact && fields?.goal}<p class="task-goal">{fields.goal}</p>{/if}
-		<div class:task-metadata={compact} class:contents={!compact}>
-			{#if compact}{@render coordinator()}{/if}
+		{#if fields?.goal}<p class="task-goal">{fields.goal}</p>{/if}
+		{#if task.status === 'waiting' && task.waiting}
+			<p class="task-goal">{waitingSummary(task)}</p>
+		{:else if task.state?.kind === 'waiting_outside' && task.state.sentence}
+			<p class="task-goal">{task.state.sentence.text}</p>
+		{/if}
+		{#if task.state?.kind === 'blocked_by_task' && !needsYou?.blocked}
+			<p class="task-goal">Waits for
+				{#each task.state.refs as id, i (id)}{i ? ', ' : ''}<a class="task-fact-link" href={model.taskHref(id)}>{linkTarget(id, tasks, archivedLinks).title || id}</a>{/each}
+			</p>
+		{/if}
+		<div class="task-metadata">
+			{#if compact}{@render coordinator()}{@render reviewCode()}{/if}
 			{#key task.id}
 				{#if taskRefs(task).length > 0}<TaskRefs refs={taskRefs(task)} {compact} />{/if}
 			{/key}
+			{#if task.related?.length}
+				<span class="text-xs text-(--chat-fg-muted)">Related:</span>
+				{#each task.related as id (id)}
+					<a class="task-meta-chip" href={model.taskHref(id)} title={linkTarget(id, tasks, archivedLinks).title}>{id}</a>
+				{/each}
+			{/if}
+			{#if task.state?.runningWork && task.state.kind !== 'working'}
+				{@const work = task.state.runningWork}
+				<span class="task-status-working inline-flex w-fit max-w-full items-center gap-2 rounded-lg border border-(--chat-border) bg-(--chat-surface-2) px-2 py-1 text-xs font-medium" data-running-work-chip>
+					<span class="task-status-dot" aria-hidden="true"></span>{work.actor ? `${work.actor.name} is working` : 'Work is running'}
+				</span>
+			{/if}
+			{#if reviewVisible && task.codeReview}
+				<span class="text-xs {task.codeReview.verdict==='approve'?'text-(--chat-success)':'text-(--chat-fg-muted)'}">{task.codeReview.verdict==='approve'?'Code approved at reviewed versions':'Code changes requested'}</span>
+			{/if}
 		</div>
-		{#if compact && fields?.goal}<p class="task-goal">{fields.goal}</p>{/if}
-		{#if model.reviewCodeEnabled}<div class="flex flex-wrap items-center gap-2"><Button variant="outline" size="sm" aria-label="Review code changes" onclick={model.openCodeReview}><GitCompareArrowsIcon size={15}/>Review code</Button>{#if task.codeReview}<span class="text-xs {task.codeReview.verdict==='approve'?'text-(--chat-success)':'text-(--chat-fg-muted)'}">{task.codeReview.verdict==='approve'?'Code approved at reviewed versions':'Code changes requested'}</span>{/if}</div>{/if}
 		{#if !editing}
 			{#key task.id}<CopyToAnswers {task} supported={answersWorkAndTasksSupported(backend.features)} copy={id => answerRequests(backend.client, projectId).copyFromTask(id)} />{/key}
 		{/if}
-		{#if compact}{@render parentRequest()}{/if}
 		{#if waitingForm}
 			<TaskWaitingForm waiting={task.waiting} busy={closing} onsave={(note, until)=>model.setStatus('waiting',note,until)} oncancel={model.cancelWaiting}/>
 		{:else if confirmDrop}
@@ -142,32 +191,23 @@
 		{/if}
 	{/snippet}
 
-	{#if !compact}{@render coordinator()}{/if}
-	<header class={compact ? 'task-bar' : 'task-header flex max-h-[35%] shrink-0 flex-col overflow-y-auto overscroll-contain gap-2 border-b border-(--chat-border) px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3'}>
-		{#if partPage && !compact}
-			{@render parentRequest()}
-		{:else if previousTask && !compact}
-			<Button variant="ghost" class="min-h-11 max-w-full justify-start" title={`Back to ${previousTask.id}`} onclick={model.goBack}>
-				<span class="truncate">← {previousTask.id} · <TaskDetailText text={previousTask.title} focusable={false} /></span>
-			</Button>
-		{/if}
+	{@const status = task.state?.group !== 'later' && task.state?.kind === 'waiting_outside' ? 'Waiting'
+		: task.state?.group !== 'later' && task.state?.kind === 'blocked_by_task' ? 'Blocked'
+		: task.state ? taskDisplayWords(task) : taskDetailState(task.status, needsYou!)}
+	<header bind:this={bar} class="task-bar" class:scrolled={titleScrolledAway}>
 		<div class="task-actions flex items-center gap-2">
-			{#if compact && previousTask}
-				<Button variant="ghost" size="icon-sm" class="size-11" aria-label={`Back to ${previousTask.id}`} onclick={model.goBack}><ArrowLeftIcon /></Button>
+			{#if partPage && !compact}
+				{@render parentRequest()}
+			{:else if previousTask}
+				<Button variant="ghost" size="icon-sm" class="size-11 shrink-0" aria-label={`Back to ${previousTask.id}`} title={`Back to ${previousTask.id} · ${previousTask.title}`} onclick={model.goBack}><ArrowLeftIcon /></Button>
 			{/if}
 			<span class="shrink-0 whitespace-nowrap text-xs text-(--chat-fg-subtle)" class:font-mono={!partPage}>{partPage?.position ?? task.id}</span>
-			<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-				<TaskStatusMenu status={task.status} {task} {compact} label={partClosureLabel ?? (task.state ? taskDisplayWords(task) : taskDetailState(task.status, needsYou!))} disabled={closing || !model.canClose} supportsWaiting={model.supportsWaiting} onpick={model.pickStatus} />
-				{#if task.state?.runningWork && task.state.kind !== 'working'}
-					{@const work = task.state.runningWork}
-					<span class="task-status-working inline-flex w-fit max-w-full items-center gap-2 rounded-lg border border-(--chat-border) bg-(--chat-surface-2) px-2 py-1 text-xs font-medium" data-running-work-chip>
-						<span class="task-status-dot" aria-hidden="true"></span>{work.actor ? `${work.actor.name} is working` : 'Work is running'}
-					</span>
-				{/if}
-			</div>
-			{#if compact}<span class="task-bar-title" aria-hidden="true">{titleScrolledAway ? task.title : ''}</span>{/if}
-			<div class="ml-auto flex shrink-0 items-center sm:gap-2">
-				{#if board && laterTarget && !laterTarget.later}<LaterMenu target={laterTarget} save={board.setLater} compact={compact} />{/if}
+			<TaskStatusMenu status={task.status} {task} label={partClosureLabel ?? status} disabled={closing || !model.canClose} supportsWaiting={model.supportsWaiting} onpick={model.pickStatus} />
+			{#if !compact}{@render coordinator()}{/if}
+			<span class="task-bar-title" aria-hidden="true" title={task.title}>{titleScrolledAway ? task.title : ''}</span>
+			<div class="ml-auto flex shrink-0 items-center">
+				{#if !compact}{@render reviewCode()}{/if}
+				{#if board && laterTarget && !laterTarget.later}<LaterMenu target={laterTarget} save={board.setLater} compact />{/if}
 				{#if !compact && !editing}
 					<Button variant="ghost" size="icon-sm" class="size-11" onclick={model.showEditor} aria-label="Edit {task.id}" title="Edit the task"><PencilIcon /></Button>
 				{/if}
@@ -176,8 +216,6 @@
 				<Button variant="ghost" size="icon-sm" class="size-11" onclick={model.close} aria-label="Close the task page" title="Close the task page"><XIcon /></Button>
 			</div>
 		</div>
-
-		{#if !compact}{@render introduction()}{/if}
 	</header>
 
 	<div class="task-body-viewport relative flex min-h-0 flex-1 flex-col">
@@ -185,7 +223,7 @@
 			class="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-task-body>
 			{#key model.viewTaskKey}
 				<AdminCards {backend} {projectId} taskId={task.id}/>
-				{#if compact}<div class="task-introduction">{@render introduction()}</div>{/if}
+				<div class="task-introduction">{@render introduction()}</div>
 				{#if editing}
 					{@render editor()}
 				{:else}
@@ -382,7 +420,6 @@
 							{#if delivery}{#key task.id}<TaskDelivery {delivery} partTitle={model.partTitle} taskHref={model.taskHref} {projectId} taskId={task.id} changesClient={model.changesClient} />{/key}{/if}
 							<dl class="task-facts">
 								{#if owner}<div><dt>Owner thread</dt><dd>{#if owner.threadId}<a class="task-fact-link underline" href={model.threadHref(owner.threadId)}>{owner.label}</a>{:else}{owner.label}{/if}</dd></div>{/if}
-								{#if task.status === 'waiting' && task.waiting}<div><dt>Waiting details</dt><dd><TaskDetailText text={waitingSummary(task)} /></dd></div>{/if}
 								{#if task.archived}<div><dt>Status</dt><dd>Archived</dd></div>{/if}
 							</dl>
 							<TaskRelations {task} {tasks} {archivedLinks} hrefOf={model.taskHref}
