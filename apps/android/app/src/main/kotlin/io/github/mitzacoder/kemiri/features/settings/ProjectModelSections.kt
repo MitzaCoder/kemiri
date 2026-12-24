@@ -12,6 +12,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.mitzacoder.kemiri.features.coordinators.*
 import io.github.mitzacoder.kemiri.data.*
 import io.github.mitzacoder.kemiri.features.status.BannerTone
 import io.github.mitzacoder.kemiri.features.status.ToneBanner
@@ -44,6 +45,8 @@ internal fun CoordinatorSection(context: ProjectScreenContext, project: ProjectS
     val models by backend.models.collectAsStateWithLifecycle()
     val catalog by backend.modelCatalog.collectAsStateWithLifecycle()
     val providers = catalog?.providers.orEmpty()
+    val connection by backend.client.state.collectAsStateWithLifecycle()
+    val main = projectThreads(context, connection.supports(HarnessFeature.CHAT_WORK))?.value?.threads?.find { it.main }
     val storedModel = project.coordinator.model?.let(::modelKey).orEmpty()
     val storedThinking = project.coordinator.thinkingLevel
     // The value on screen is the one being saved until the backend answers, so the control never jumps back.
@@ -118,6 +121,11 @@ internal fun CoordinatorSection(context: ProjectScreenContext, project: ProjectS
                 learn = { Text("“Model default” leaves the level to the model. A higher level reasons longer: better on hard work, slower and dearer. The composer's picker changes this same setting for the whole project.") },
             ) {
                 ThinkingSelect(info?.thinkingLevels.orEmpty(), thinkingValue, ::pickThinking, enabled = info != null)
+            }
+            connection.chatWork(main)?.let { thread ->
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StoredChatWork(context, thread)
+                }
             }
         }
     }

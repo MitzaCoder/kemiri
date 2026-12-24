@@ -31,8 +31,18 @@ internal class CoordinatorOperations {
     }
 }
 
+/** Leave id empty for CoordinatorOperations. A retry gets a fresh request id but keeps its operation id. */
+internal fun createCoordinatorRequest(project: String, name: String, area: String, paths: List<String>, color: String,
+    model: ModelRef?, supportsWork: Boolean, direct: Boolean) = ThreadsCreateRequest(
+    id = "", projectId = project, title = name, area = area, paths = paths, color = color, model = model,
+    work = workField(supportsWork, direct),
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun CoordinatorEditor(context: ProjectScreenContext, thread: ThreadSummary?, dismiss: () -> Unit, areaOnly: Boolean = false, promote: Boolean = false) {
+    val connection by context.backend.client.state.collectAsStateWithLifecycle()
+    val supportsWork = !areaOnly && !promote && connection.supports(HarnessFeature.CHAT_WORK)
+    var direct by rememberSaveable(thread?.id) { mutableStateOf(thread?.work == "direct") }
     var title by rememberSaveable(thread?.id) { mutableStateOf(thread?.title.orEmpty()) }
     var area by rememberSaveable(thread?.id) { mutableStateOf(thread?.area.orEmpty()) }
     var paths by rememberSaveable(thread?.id) { mutableStateOf(thread?.paths.orEmpty().joinToString("\n")) }
@@ -65,22 +75,27 @@ internal class CoordinatorOperations {
                     } }
                 }
             }
+            if (supportsWork) ChatWorkOptions(title, direct, busy, editor = true) { direct = it; error = null }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(enabled = !busy && title.isNotBlank() && area.isNotBlank(), modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp), onClick = {
                 val pathPatterns = paths.lineSequence().map(String::trim).filter(String::isNotEmpty).distinct().toList()
                 val name = title.trim()
                 val coverage = area.trim()
+                if (client.state.value.status != ConnectionStatus.Ready) {
+                    error = WORK_OFFLINE
+                    return@Button
+                }
                 busy = true
                 error = null
                 scope.launch {
                     try {
                         if (thread == null) {
-                            val request = ThreadsCreateRequest(id = "", projectId = project, title = name, area = coverage, paths = pathPatterns, color = color, model = model)
+                            val request = createCoordinatorRequest(project, name, coverage, pathPatterns, color, model, supportsWork, direct)
                             val created = operations.run(request) { client.request(request.copy(id = UUID.randomUUID().toString(), operationId = it)) }.thread
                             dismiss()
                             context.navigate(coordinatorRoute(context.route, created.id))
                         } else {
-                            val request = ThreadsUpdateRequest(id = "", projectId = project, threadId = thread.id, title = name.takeUnless { areaOnly }, area = coverage,
+                            val request = ThreadsUpdateRequest(id = "", projectId = project, threadId = thread.id, title = name.takeUnless { areaOnly }, area = coverage, work = workField(supportsWork, direct, thread),
                                 promote = true.takeIf { promote }, paths = pathPatterns.takeUnless { areaOnly || promote || thread.main }, color = color.takeUnless { areaOnly }, model = model.takeUnless { areaOnly || thread.main }?.takeUnless { it == thread.model })
                             operations.run(request) { client.request(request.copy(id = UUID.randomUUID().toString(), operationId = it)) }
                             dismiss()

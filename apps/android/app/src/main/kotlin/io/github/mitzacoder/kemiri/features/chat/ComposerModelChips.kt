@@ -23,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import io.github.mitzacoder.kemiri.features.coordinators.*
+import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
 import io.github.mitzacoder.kemiri.features.settings.OFFICIAL_AGENT_LABEL
 import io.github.mitzacoder.kemiri.features.settings.isWorkerOnly
@@ -95,9 +97,13 @@ private fun ComposerModelChoice.label(worker: Boolean, projectWorkerDefault: Boo
     composerModelLabel(model, models.find { it.provider == model?.provider && it.modelId == model.modelId }?.name,
         if (worker && projectWorkerDefault) "No worker model" else if (worker) "Worker default" else "Choose a model")
 
-@Composable internal fun ComposerModelControls(coordinator: ComposerModelChoice, worker: ComposerModelChoice?, catalog: List<ModelInfo>, projectWorkerDefault: Boolean, onPicker: (Boolean) -> Unit) {
+@Composable internal fun ComposerModelControls(coordinator: ComposerModelChoice, worker: ComposerModelChoice?, catalog: List<ModelInfo>, projectWorkerDefault: Boolean, work: ThreadSummary?, onPicker: (Boolean) -> Unit) {
     val coordinatorLabel = coordinator.label(false, projectWorkerDefault)
-    val workerLabel = worker?.label(true, projectWorkerDefault)
+    val workerLabel = when {
+        work?.work == "direct" -> BUILDS_ITSELF
+        work?.main == false && worker?.model == null -> "Project default"
+        else -> worker?.label(true, projectWorkerDefault)
+    }
     val coordinatorName = coordinator.model?.let { shortModelName(coordinatorLabel, it.provider, catalog) } ?: coordinatorLabel
     val workerName = worker?.model?.let { shortModelName(workerLabel.orEmpty(), it.provider, catalog) } ?: workerLabel.orEmpty()
     val effort = coordinator.model?.let { thinkingLabel(coordinator.thinking).replaceFirstChar(Char::uppercase) }
@@ -111,22 +117,30 @@ private fun ComposerModelChoice.label(worker: Boolean, projectWorkerDefault: Boo
         val layout = composerControlLayout(maxWidth.value, coordinatorWidth, workerWidth)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val visibleEffort = effort.takeIf { layout.coordinator >= coordinatorWidth - 16f }
-            QuietModelChip(coordinator, coordinatorLabel, coordinatorName, visibleEffort, false, layout.coordinator < 72f, Modifier.width(layout.coordinator.dp)) { onPicker(false) }
-            if (worker != null) QuietModelChip(worker, workerLabel.orEmpty(), workerName, null, true, !layout.workerShowsLabel, Modifier.width(layout.worker.dp)) { onPicker(true) }
+            QuietModelChip(coordinator, coordinatorLabel, coordinatorName, visibleEffort, false, layout.coordinator < 72f, Modifier.width(layout.coordinator.dp), added = work?.main == false) { onPicker(false) }
+            if (worker != null) QuietModelChip(worker, workerLabel.orEmpty(), workerName, null, true, !layout.workerShowsLabel, Modifier.width(layout.worker.dp), work) { onPicker(true) }
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun QuietModelChip(choice: ComposerModelChoice, fullName: String, shortName: String, effort: String?, worker: Boolean, iconOnly: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val description = composerControlDescription(fullName, choice.model?.provider, choice.model?.modelId, worker, choice.thinking)
-    val tooltip = "${if (worker) "Worker model" else "Main chat model"}: $fullName · ${thinkingLabel(choice.thinking).replaceFirstChar(Char::uppercase)}"
+@Composable private fun QuietModelChip(choice: ComposerModelChoice, fullName: String, shortName: String, effort: String?, worker: Boolean, iconOnly: Boolean, modifier: Modifier, work: ThreadSummary? = null, added: Boolean = false, onClick: () -> Unit) {
+    val enabled = choice.enabled || work != null
+    val direct = work?.work == "direct"
+    val modelDescription = composerControlDescription(fullName, choice.model?.provider, choice.model?.modelId, worker, choice.thinking)
+    val description = when {
+        direct -> "$WORK_QUESTION: $BUILDS_ITSELF"
+        work != null -> "$WORK_QUESTION: $modelDescription"
+        added -> modelDescription.replaceFirst("Main chat model", "Coordinator model")
+        else -> modelDescription
+    }
+    val tooltip = if (added || work != null) description else "${if (worker) "Worker model" else "Main chat model"}: $fullName · ${thinkingLabel(choice.thinking).replaceFirstChar(Char::uppercase)}"
     TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip { Text(tooltip) } }, state = rememberTooltipState(), modifier = modifier) {
         Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(50))
-            .clickable(enabled = choice.enabled, role = Role.Button, onClick = onClick)
-            .clearAndSetSemantics { contentDescription = description; role = Role.Button; if (!choice.enabled) disabled() else this.onClick { onClick(); true } }, contentAlignment = Alignment.Center) {
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clearAndSetSemantics { contentDescription = description; role = Role.Button; if (!enabled) disabled() else this.onClick { onClick(); true } }, contentAlignment = Alignment.Center) {
             Row(Modifier.heightIn(min = 32.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                LucideGlyph(if (worker) ChatIcons.Bot else ChipGlyphs.Cpu, size = 14.dp,
+                LucideGlyph(if (direct) ChatIcons.Hammer else if (worker) ChatIcons.Bot else ChipGlyphs.Cpu, size = 14.dp,
                     tint = if (!worker && choice.model == null) Jarvis.colors.warning else Jarvis.colors.accent2)
                 if (!iconOnly) {
                     val effortColor = Jarvis.colors.fgSubtle
@@ -145,8 +159,36 @@ private fun ComposerModelChoice.label(worker: Boolean, projectWorkerDefault: Boo
  * swipe, a tap outside or Back. A pick equal to the current choice sends nothing.
  */
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun ComposerModelPicker(settings: ComposerSettingsState, worker: Boolean, onDismiss: () -> Unit) {
+@Composable internal fun ComposerModelPicker(context: ProjectScreenContext, settings: ComposerSettingsState, worker: Boolean, onDismiss: () -> Unit) {
     val choice = (if (worker) settings.worker else settings.coordinator) ?: return
+    val work = settings.work?.takeIf { worker }
+    var choosingModel by rememberSaveable { mutableStateOf(false) }
+    if (work != null && !choosingModel) {
+        ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Jarvis.colors.bg) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StoredChatWork(context, work, onDismiss)
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { choosingModel = true }.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Worker models", style = MaterialTheme.typography.titleSmall)
+                        val rows = projectWorkerModelRows(settings.projectWorkerModels, choice.models, null)
+                        val summary = when {
+                            !work.main && choice.model != null -> "${choice.label(true, false)} · This chat"
+                            rows.isEmpty() -> "None set"
+                            else -> rows.joinToString("\n") { "${it.order}. ${it.name} · ${it.role}" }
+                        }
+                        Text(summary, style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
+                    }
+                    LucideGlyph(Lucide.ChevronRight, size = 18.dp)
+                }
+                Text("Applies from the next message.", style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgSubtle)
+            }
+        }
+        return
+    }
+    val added = settings.work?.main == false
     var query by rememberSaveable { mutableStateOf("") }
     var model by remember { mutableStateOf(choice.model) }
     var thinking by remember { mutableStateOf(choice.thinking) }
@@ -155,7 +197,7 @@ private fun ComposerModelChoice.label(worker: Boolean, projectWorkerDefault: Boo
     val stored by rememberUpdatedState(choice)
     // The stored choice moved (our save arrived, or another device saved): show it unless a save of ours is in flight.
     LaunchedEffect(choice.model, choice.thinking) { if (saves == 0) { model = choice.model; thinking = choice.thinking } }
-    val canPick = choice.enabled && (model != null || worker && !settings.projectWorkerDefault)
+    val canPick = choice.enabled && (model != null || worker && !added && !settings.projectWorkerDefault)
     fun save(nextModel: ModelRef?, nextThinking: String?) {
         if (!choice.enabled || nextModel == model && nextThinking == thinking) return
         if (nextModel == null && !(worker && !settings.projectWorkerDefault)) return
@@ -168,18 +210,20 @@ private fun ComposerModelChoice.label(worker: Boolean, projectWorkerDefault: Boo
     val current = choice.models.find { it.provider == model?.provider && it.modelId == model?.modelId }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Jarvis.colors.bg) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-            Text(if (worker) "Worker model" else "Main chat model", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 12.dp))
+            if (work != null) TextButton(onClick = { choosingModel = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("‹ $WORK_QUESTION") }
+            Text(if (worker) "Worker model" else if (added) "Coordinator model" else "Main chat model", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 12.dp))
             if (worker && settings.projectWorkerDefault) Text("Changes this project's default worker model.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp))
+            if (worker && added) Text("A model picked here applies only to this chat’s new workers.", style = MaterialTheme.typography.bodySmall)
             OutlinedTextField(query, { query = it }, placeholder = { Text("Search models…") }, singleLine = true,
                 leadingIcon = { LucideGlyph(Lucide.Search, size = 16.dp) }, modifier = Modifier.fillMaxWidth())
             Column(Modifier.weight(1f,fill = false).verticalScroll(rememberScrollState()).padding(top = 6.dp)) {
                 if (worker) ProjectWorkerModels(settings.projectWorkerModels, choice.models,
-                    legacyThinkingOverride = choice.thinking.takeUnless { settings.projectWorkerDefault },
+                    legacyThinkingOverride = choice.thinking.takeUnless { settings.projectWorkerDefault || added },
                     legacyModelOverride = choice.model.takeUnless { settings.projectWorkerDefault }) { onDismiss(); settings.onWorkerSettings() }
                 if (worker && !settings.projectWorkerDefault) PickerRow(chosen = model == null, enabled = choice.enabled, onClick = { save(null, null) }) {
                     Column(Modifier.weight(1f)) {
-                        Text("Worker default", style = MaterialTheme.typography.bodyMedium, color = Jarvis.colors.fg)
-                        Text("Whatever the coordinator names, else the project's worker models", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle)
+                        Text(if (added) "Project default" else "Worker default", style = MaterialTheme.typography.bodyMedium, color = Jarvis.colors.fg)
+                        Text(if (added) "Use the project worker models in order" else "Whatever the coordinator names, else the project's worker models", style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.fgSubtle)
                     }
                 }
                 val groups = groupModels(choice.models, settings.providers, query)

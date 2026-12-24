@@ -754,9 +754,9 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
             }
             val userEdits = remember { InputTransformation { onUserEdit(this) } }
             val hasMessageContent = draft.isNotBlank() || images.isNotEmpty() || quotes.isNotEmpty() || files.isNotEmpty()
-            val composerSettings = rememberComposerSettings(context, activeThread?.model?.let { "Runs on ${modelLabel(it, models)}" }) { workerDefaults = it }
+            val composerSettings = rememberComposerSettings(context, coordinator, activeThread?.model?.let { "Runs on ${modelLabel(it, models)}" }) { workerDefaults = it }
             var workerPicker by rememberSaveable(context.target.toString()) { mutableStateOf<Boolean?>(null) }
-            workerPicker?.let { ComposerModelPicker(composerSettings, it) { workerPicker = null } }
+            workerPicker?.let { ComposerModelPicker(context, composerSettings, it) { workerPicker = null } }
             MessageComposer(
                 speechDraft = "chat:${context.target}",
                 client = context.backend.client,

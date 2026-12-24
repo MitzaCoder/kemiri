@@ -128,6 +128,8 @@ private fun CoordinatorSwitcher(context: ProjectScreenContext, threads: List<Thr
     val overview = rememberProjectOverview(context, connection.supports(HarnessFeature.COORDINATOR_OVERVIEW), null, OverviewReader.Roster).value
     val overviewCounts = remember(overview) { overview?.coordinators.orEmpty().associate { it.coordinatorId to it.counts } }
     val projects by context.backend.projects.collectAsStateWithLifecycle()
+    val models by context.backend.models.collectAsStateWithLifecycle()
+    val defaultWorker = projects.find { it.id == context.route.projectId }?.workerModels?.firstOrNull()
     val settings = LocalContext.current
     val openId = context.route.threadId ?: MAIN_THREAD_ID
     val expandedFinished = rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -184,7 +186,8 @@ private fun CoordinatorSwitcher(context: ProjectScreenContext, threads: List<Thr
                             val event = deletion?.takeIf { it.threadId == coordinator.id }
                             val seconds = event?.let { rememberDeletionSeconds(it) }
                             val quiet = when {
-                                seconds == null -> coordinatorQuietLine(coordinator, overviewCounts[coordinator.id]?.open)
+                                seconds == null -> coordinatorQuietLine(coordinator, overviewCounts[coordinator.id]?.open,
+                                    if (connection.supports(HarnessFeature.CHAT_WORK)) builderLabel(coordinator, defaultWorker, models) else null)
                                 seconds > 0 -> "Paused · deleting in $seconds s"
                                 else -> "Deleting…"
                             }
@@ -273,7 +276,7 @@ private fun CalmCoordinatorRow(color: Color, isOpen: Boolean, title: String, qui
                 Text(title, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (unread) Box(Modifier.size(6.dp).background(colors.accent2, CircleShape).semantics { contentDescription = "Unread reply" })
             }
-            if (quiet.isNotEmpty()) Text(quiet, fontSize = 13.sp, lineHeight = 18.sp, color = colors.fgMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (quiet.isNotEmpty()) Text(quiet, fontSize = 13.sp, lineHeight = 18.sp, color = colors.fgMuted)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), content = tokens)
     }

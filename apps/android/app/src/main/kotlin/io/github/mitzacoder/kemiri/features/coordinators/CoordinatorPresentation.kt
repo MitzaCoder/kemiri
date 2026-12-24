@@ -59,9 +59,9 @@ internal fun coordinatorBadges(thread: ThreadSummary, seen: Long = 0): Coordinat
 
 /**
  * A coordinator's one quiet line. It starts with "N open": open requests where the backend reports them, else open
- * tasks. The activity follows only while the coordinator works, and a pause or a failure says so.
+ * tasks. With a builder, reviews take priority. Activity follows only while working.
  */
-internal fun coordinatorQuietLine(thread: ThreadSummary, openRequests: Long? = null): String {
+internal fun coordinatorQuietLine(thread: ThreadSummary, openRequests: Long? = null, builder: String? = null): String {
     val badges = coordinatorBadges(thread)
     val open = openRequests ?: thread.openTasks
     val doing = when {
@@ -71,8 +71,14 @@ internal fun coordinatorQuietLine(thread: ThreadSummary, openRequests: Long? = n
         badges.working -> thread.current?.trim().orEmpty().ifEmpty { "Working" }
         else -> ""
     }
-    val count = when { open != null && open > 0 -> "$open open"; open == 0L && doing.isEmpty() -> "All clear"; else -> "" }
-    return listOf(count, doing).filter(String::isNotEmpty).joinToString(" · ")
+    val review = thread.attention?.review ?: 0L
+    val count = when {
+        builder != null && review > 0 -> "$review to review"
+        open != null && open > 0 -> "$open open"
+        open == 0L && doing.isEmpty() -> "All clear"
+        else -> ""
+    }
+    return listOfNotNull(count, builder, doing).filter(String::isNotEmpty).joinToString(" · ")
 }
 
 internal fun coordinatorRoute(chat: Destination.Chat, id: String, highlight: ChatHighlight? = null) =

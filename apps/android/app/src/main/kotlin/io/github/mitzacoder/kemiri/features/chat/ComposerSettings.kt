@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.mitzacoder.kemiri.features.coordinators.*
 import io.github.mitzacoder.kemiri.data.*
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.features.settings.nonWorkerModels
@@ -32,6 +33,7 @@ internal data class ComposerModelChoice(
 )
 
 internal data class ComposerSettingsState(
+    val work: ThreadSummary?,
     val coordinator: ComposerModelChoice?,
     val worker: ComposerModelChoice?,
     val catalog: List<ModelInfo>,
@@ -44,7 +46,7 @@ internal data class ComposerSettingsState(
     val retry: (() -> Unit)?,
 )
 
-@Composable internal fun rememberComposerSettings(context: ProjectScreenContext, threadModelNote: String?, onWorkerDefaults: (WorkerDefaults) -> Unit): ComposerSettingsState {
+@Composable internal fun rememberComposerSettings(context: ProjectScreenContext, coordinator: ThreadSummary?, threadModelNote: String?, onWorkerDefaults: (WorkerDefaults) -> Unit): ComposerSettingsState {
     val models by context.backend.models.collectAsStateWithLifecycle()
     val projects by context.backend.projects.collectAsStateWithLifecycle()
     val connection by context.backend.client.state.collectAsStateWithLifecycle()
@@ -127,12 +129,34 @@ internal data class ComposerSettingsState(
         }
     }
     val providers = context.backend.modelCatalog.collectAsStateWithLifecycle().value?.providers.orEmpty()
+    val work = connection.chatWork(coordinator)
+    // Added coordinators keep both model choices on their thread, never on the project.
+    fun threadChoice(thread: ThreadSummary, worker: Boolean): ComposerModelChoice {
+        val workerOverride = thread.workerModel
+        val model = if (worker) workerOverride?.let { ModelRef(it.provider, it.modelId) } else thread.model
+        val thinking = if (worker) workerOverride?.thinkingLevel else thread.thinkingLevel
+        return ComposerModelChoice(if (worker) models else nonWorkerModels(models), model, thinking, ready) { next, level, result ->
+            val request = ThreadsUpdateRequest(projectId = context.route.projectId, threadId = thread.id)
+            scope.launch {
+                saveQueue.withLock {
+                    result(saveWork(context.backend.client.state.value.status) {
+                        if (worker) context.backend.client.request(request.copy(workerModel = next?.let { WorkerModel(it.provider, it.modelId, level) }),
+                            explicitNulls = setOfNotNull("workerModel".takeIf { next == null }))
+                        else context.backend.client.request(request.copy(model = next, thinkingLevel = level),
+                            explicitNulls = setOfNotNull("thinkingLevel".takeIf { level == null }))
+                    })
+                }
+            }
+        }
+    }
+    val added = work?.takeUnless { it.main }
     return ComposerSettingsState(
-        coordinator = if (onMain) ComposerModelChoice(nonWorkerModels(models), project?.coordinator?.model, project?.coordinator?.thinkingLevel,
+        work = work,
+        coordinator = if (added != null) threadChoice(added, false) else if (onMain) ComposerModelChoice(nonWorkerModels(models), project?.coordinator?.model, project?.coordinator?.thinkingLevel,
             ready && project != null, ::changeCoordinator) else null,
-        worker = if (onMain && ready && connection.supports("workers")) ComposerModelChoice(models, shownWorkers.model, shownWorkers.thinkingLevel,
+        worker = if (added != null) threadChoice(added, true) else if (onMain && (work != null || ready && connection.supports("workers"))) ComposerModelChoice(models, shownWorkers.model, shownWorkers.thinkingLevel,
             workerEnabled, { model, effort, onResult -> saveWorker(WorkerDefaults(model, effort), onResult) }) else null,
-        catalog = models, providers = providers, projectWorkerModels = project?.workerModels.orEmpty(), projectWorkerDefault = projectWorkerDefault,
+        catalog = models, providers = providers, projectWorkerModels = project?.workerModels.orEmpty(), projectWorkerDefault = projectWorkerDefault && onMain,
         onWorkerSettings = { context.navigate(io.github.mitzacoder.kemiri.navigation.Destination.ProjectSettings(context.route,io.github.mitzacoder.kemiri.features.settings.ProjectSection.Workers)) },
         threadModelNote = threadModelNote, error = error,
         retry = if (onMain && !projectWorkerDefault && !workersLoaded && ready && error != null) ({ refresh++ }) else null,
@@ -147,7 +171,7 @@ internal data class ComposerSettingsState(
             settings.threadModelNote?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = io.github.mitzacoder.kemiri.ui.theme.Jarvis.colors.fgSubtle,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
         } else {
-            ComposerModelControls(coordinator, settings.worker, settings.catalog, settings.projectWorkerDefault, onPicker)
+            ComposerModelControls(coordinator, settings.worker, settings.catalog, settings.projectWorkerDefault, settings.work, onPicker)
         }
     }
 }

@@ -129,6 +129,7 @@ fun ProjectHeaderTitle(context: ProjectScreenContext, width: Dp, openProjects: (
     val worker = route.workerId?.let { id -> workers.firstOrNull { it.id == id && threadOf(it.threadId) == threadOf(route.threadId) } }
     val threadSummary = if (thread) threads.firstOrNull { it.id == route.threadId } else null
     val coordinator = if (connection.supports("coordinators")) coordinatorForChat(route, threads) else null
+    val direct = connection.chatWork(coordinator)?.work == "direct"
     val otherAttention = coordinator?.let { otherCoordinatorsNeedingAttention(threads, it.id) } ?: 0
     val title = when {
         coordinator != null -> coordinator.title
@@ -198,7 +199,8 @@ fun ProjectHeaderTitle(context: ProjectScreenContext, width: Dp, openProjects: (
                         LucideGlyph(Lucide.ChevronDown, Modifier.rotate(turn), size = 14.dp)
                         if (!showProject) questionBadgeText(otherAttention)?.let { HeaderBadge(it, attention = true) }
                     }
-                    if (showProject) Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (direct) Text(BUILDS_ITSELF, style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.accent2)
+                    else if (showProject) Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(project?.name ?: "Project", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelSmall,
                             lineHeight = 14.sp, color = Jarvis.colors.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         questionBadgeText(otherAttention)?.let { HeaderBadge(it, attention = true) }
@@ -219,6 +221,7 @@ fun ProjectHeaderTitle(context: ProjectScreenContext, width: Dp, openProjects: (
                 if (canSwitch) LucideGlyph(Lucide.ChevronDown, size = 16.dp)
                 questionBadgeText(otherAttention)?.let { HeaderBadge(it, attention = true) }
             }
+            if (direct) Text(BUILDS_ITSELF, style = MaterialTheme.typography.labelSmall, color = Jarvis.colors.accent2)
             // A job's one state line replaces the project-wide counts, which the conversation list shows.
             if (canSwitch && coordinator == null && jobState != null) io.github.mitzacoder.kemiri.features.chat.JobStateText(jobState)
             else if (canSwitch && coordinator == null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

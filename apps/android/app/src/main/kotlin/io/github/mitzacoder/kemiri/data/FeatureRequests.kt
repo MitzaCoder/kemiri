@@ -19,6 +19,7 @@ object HarnessFeature {
     const val PROJECT_REPOSITORY = "project-repository"
     const val MEMORY_MAINTENANCE_ENABLED = "memory-maintenance-enabled"
     const val OUTSIDE_MODEL_LIMIT = "outside-model-limit"
+    const val CHAT_WORK = "chat-work"
     const val WORKER_PICKER_PROJECT_DEFAULT = "worker-picker-project-default"
     const val STORAGE = "storage"
     const val STORAGE_CLEANUP = "storage-cleanup"

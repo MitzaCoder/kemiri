@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.*
 import io.github.mitzacoder.kemiri.features.coordinators.*
+import io.github.mitzacoder.kemiri.features.chat.ChatIcons
 import io.github.mitzacoder.kemiri.features.settings.GeneralPage
 import io.github.mitzacoder.kemiri.features.settings.GeneralSection
 import io.github.mitzacoder.kemiri.features.settings.ProjectDirectoryBrowser
@@ -370,7 +371,7 @@ private fun ProjectEntry(
                             val badges = coordinatorBadges(coordinator, seen)
                             val canCoordinatorLater = connection.status == ConnectionStatus.Ready && connection.supports(HarnessFeature.ATTENTION_LATER) && badges.needsYou > 0
                             val longPress: (() -> Unit)? = if (canCoordinatorLater) ({ laterState.open(SidebarLaterRequest(backend, project.id, coordinatorId = coordinator.id, threads = threads)) }) else null
-                            CoordinatorRowView(coordinator, badges, here, onOpen = { navigate(coordinatorRoute(chat, coordinator.id)) }, onLongPress = longPress)
+                            CoordinatorRowView(coordinator, badges, here, connection.chatWork(coordinator)?.work == "direct", onOpen = { navigate(coordinatorRoute(chat, coordinator.id)) }, onLongPress = longPress)
                         }
                         NewCoordinatorRow { onNewCoordinator(backend, project.id) }
                     }
@@ -473,17 +474,17 @@ private fun ProjectRowView(
 
 @Composable
 private fun CoordinatorRowView(
-    coordinator: ThreadSummary, badges: CoordinatorBadges, here: Boolean, onOpen: () -> Unit, onLongPress: (() -> Unit)?,
+    coordinator: ThreadSummary, badges: CoordinatorBadges, here: Boolean, direct: Boolean, onOpen: () -> Unit, onLongPress: (() -> Unit)?,
 ) {
     val colors = Jarvis.colors
     val shape = RoundedCornerShape(7.dp)
-    val description = "${coordinator.title}, ${badges.description()}"
+    val description = listOfNotNull(coordinator.title, BUILDS_ITSELF.takeIf { direct }, badges.description()).joinToString(", ")
     val interaction = if (onLongPress != null) Modifier.combinedClickable(
         role = Role.Button, onClickLabel = "Open ${coordinator.title}", onLongClickLabel = "Later",
         onLongClick = onLongPress, onClick = onOpen,
     ) else Modifier.clickable(role = Role.Button, onClickLabel = "Open ${coordinator.title}", onClick = onOpen)
     Box(
-        Modifier.fillMaxWidth().heightIn(min = TouchRowHeight).clip(shape)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
             .then(if (here) Modifier.background(colors.bg).border(1.dp, colors.border.mix(colors.bg, 70f), shape) else Modifier)
             .then(interaction)
             .semantics(mergeDescendants = true) { contentDescription = description }
@@ -498,6 +499,7 @@ private fun CoordinatorRowView(
                 color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (direct) LucideGlyph(ChatIcons.Hammer, size = 16.dp, tint = colors.accent2)
                 if (badges.unread) UnreadDot()
                 if (badges.paused) LucideGlyph(StatusGlyphs.Pause, size = 12.dp, tint = colors.fgMuted)
                 if (badges.working) WorkingSpinner()
@@ -511,7 +513,7 @@ private fun CoordinatorRowView(
 private fun NewCoordinatorRow(onNew: () -> Unit) {
     val colors = Jarvis.colors
     Row(
-        Modifier.fillMaxWidth().heightIn(min = TouchRowHeight).clip(RoundedCornerShape(7.dp))
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(7.dp))
             .clickable(role = Role.Button, onClickLabel = "New coordinator", onClick = onNew)
             .semantics(mergeDescendants = true) { contentDescription = "New coordinator" }
             .padding(horizontal = 8.dp),

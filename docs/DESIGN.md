@@ -4532,7 +4532,23 @@ cannot have this setting. Agent creation tools do not forward it. On web the
 second composer chip opens **Who does the work**; choose the named chat itself
 (**Builds itself**) or **Workers**. **Worker models** opens the existing picker
 without changing either choice. The old picker is unchanged on older backends
-and jobs. Android UI is separate.
+and jobs.
+
+**Android chat work (T831).** Android advertises `chat-work` and reads the
+negotiated capability from the latest hello. The second composer chip opens
+“Who does the work” for General and added coordinators. A hammer and “Builds
+itself” under the phone title identify a direct chat. Worker models opens the
+model picker one tap deeper. General changes project defaults; an added chat
+saves its own model, thinking level and worker override through `threads.update`.
+Without the feature, General keeps its worker picker and other chats their
+model note. Jobs and worker transcripts never offer the choice.
+
+New coordinator sends the choice with `threads.create` (Workers by default).
+Edit omits an unchanged choice. Project settings → Main chat and the composer
+use the live roster, keep the confirmed answer on refusal and show the reason
+beside the other answer. Offline or reconnecting taps fail without queuing a
+write. Choices are labelled radio buttons with at least 48 dp targets. The
+sheet scrolls and descriptions wrap at larger font sizes.
 
 **Web chat creation and settings (T830).** With `chat-work`, New coordinator
 starts on Workers. The other label follows the trimmed name, using “This chat
@@ -4818,10 +4834,10 @@ retry of the same mutation; no keep-warm control is exposed here.
 **Calm list coordinator switcher (T691).** The web title menu and the Android sheet draw one quiet row per
 coordinator, from the chosen "Calm list" design. A row is a colour avatar, the name, one muted line and at most one
 amber count. The line starts with "N open": open requests where the backend reports them (the overview's `counts.open`),
-otherwise `ThreadSummary.openTasks`. On web with `chat-work`, a nonzero review count takes priority
+otherwise `ThreadSummary.openTasks`. On web and Android with `chat-work`, a nonzero review count takes priority
 (“1 to review”); the line adds “Builds itself” or the chat's worker override or first project worker model
 followed by “builds” (“Workers” if none). A hammer in the sidebar and phone drawer marks a direct chat;
-the link's accessible name and tooltip include “Builds itself”. The current activity follows only while the coordinator works, "Paused" while it
+the accessible name and web tooltip include “Builds itself”. The current activity follows only while the coordinator works, "Paused" while it
 is held, "Failed" after a failed turn and "Archived" for the archived open row. Idle shows nothing. State is drawn,
 not written: a slow orbiting ring on the avatar while it works, a pause icon while held, and one amber "waits on you"
 count that is the badge's own source (the `attention` sum, as the Tasks count). The overview's "N wait on you" line
@@ -11264,7 +11280,7 @@ Reset reading choices restores those defaults without changing the font or indiv
 Notifications uses native time pickers that save each valid change, and folds away FCM registration status,
 test notifications and relay setup under Delivery details. Notification presets match the protocol kind sets.
 Automatic memory cleanup uses a switch on computers that advertise `memory-maintenance-enabled`;
-turning it off retains the chosen model. The composer reads the project's first worker model on computers
+turning it off retains the chosen model. The Main chat composer reads the project's first worker model on computers
 with `worker-picker-project-default`, and the picker shows each listed model's own thinking level.
 Only older computers show the legacy composer override and its explanation.
 Android shows Conversation cache (Prompt cache) in Advanced, after Page privacy and before Proof of screen
