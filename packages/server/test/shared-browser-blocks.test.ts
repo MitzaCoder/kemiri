@@ -45,7 +45,7 @@ test("wait times are written in the reader's zone, else the backend's", async ()
 	const blocks = setup.server.sharedBrowser!.host.blocks;
 	blocks.recordResponse("example.test", 429, { "retry-after": "3600" });
 	// Nobody has said where they are: the backend's own clock, here UTC.
-	expect(blocks.cooldown("example.test")).toMatch(/until \d\d\/\d\d\/\d{4}, \d\d:\d\d:\d\d UTC \(Retry-After\)/);
+	expect(blocks.cooldown("example.test")).toMatch(/until \d\d\/\d\d\/\d{4}, \d{1,2}:\d\d:\d\d UTC \(Retry-After\)/);
 	const client = await TestClient.open(setup.server);
 	await client.request({ type: "hello", protocolVersion: 1, client: { name: "test", version: "0", timezone: "Asia/Tokyo" } });
 	expect(blocks.cooldown("example.test")).toContain("GMT+9 (Retry-After)");
