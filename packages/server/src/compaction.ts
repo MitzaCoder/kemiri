@@ -53,7 +53,7 @@ import {
 	type CoordinatorCompaction,
 	type ModelRef,
 } from "@kemiri/protocol";
-import type { Coordinators } from "./coordinators.ts";
+import { isBuilder, type Coordinators } from "./coordinators.ts";
 import { errorMessage } from "./errors.ts";
 import { type BoardState, BoardDoc, summaryBoardView } from "./board.ts";
 
@@ -125,13 +125,16 @@ Use this EXACT format:
 Keep each section concise. Preserve exact file paths, function names, and error messages.`;
 
 /** What the harness adds to pi-durable's prompt: the things a continuation cannot work without. */
-const SUMMARY_ADDITIONS = `This conversation is one the user runs through a harness that delegates work to workers. The summary is all the coordinator keeps of it, so besides the format above:
+function summaryAdditions(builder: boolean) {
+	const role = builder ? "This chat does the work itself. Keep the edits, checks, task and remaining work so the builder can continue." : "This conversation is one the user runs through a harness that delegates work to workers.";
+	return `${role} The summary is all the ${builder ? "builder" : "coordinator"} keeps of it, so besides the format above:
 
 - Keep the user's intent: what they asked for, in their terms, including anything they rejected.
 - Keep every decision that was made and the reason for it, so it is not quietly reversed later.
 - List anything promised but not done: a task announced, a follow-up the user asked for, a check not yet run.
 
 Do not invent progress. If something is uncertain or unfinished, say so.`;
+}
 
 /** The `pi.compaction` entry kind, so a count reads only summaries. */
 const COMPACTION_ENTRY = "pi.compaction";
@@ -340,9 +343,9 @@ export function serializeTranscript(messages: readonly Message[]): string {
 }
 
 /** The summarizer's one user message: the serialized conversation, the prompt, and any manual instructions. */
-export function summaryRequest(messages: readonly Message[], instructions: string | undefined): string {
+export function summaryRequest(messages: readonly Message[], instructions: string | undefined, builder = false): string {
 	const focus = instructions === undefined ? "" : `\n\nAdditional focus: ${instructions}`;
-	return `<conversation>\n${serializeTranscript(messages)}\n</conversation>\n\n${SUMMARY_PROMPT}\n\n${SUMMARY_ADDITIONS}${focus}`;
+	return `<conversation>\n${serializeTranscript(messages)}\n</conversation>\n\n${SUMMARY_PROMPT}\n\n${summaryAdditions(builder)}${focus}`;
 }
 
 export type CompactionServiceOptions = {
@@ -441,7 +444,7 @@ export class CompactionService {
 			{ role: "system", content: SUMMARY_SYSTEM_PROMPT, timestamp: now },
 			{
 				role: "user",
-				content: [{ type: "text", text: summaryRequest(compaction.messages, compaction.instructions) }],
+				content: [{ type: "text", text: summaryRequest(compaction.messages, compaction.instructions, isBuilder(agent)) }],
 				timestamp: now,
 			},
 		];

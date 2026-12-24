@@ -359,6 +359,17 @@
 	const coordinatorChat = $derived(supportsCoordinators && (!isThread || thread?.kind === 'coordinator'));
 	const archivedCoordinator = $derived(coordinatorChat && thread?.archived === true);
 	const chatCoordinator = $derived(coordinatorChat ? (archivedCoordinator ? thread : viewingCoordinator) : undefined);
+	const workChoice = $derived(backend.supports('chat-work') && chatCoordinator && !archivedCoordinator ? {
+		id: chatCoordinator.id,
+		title: chatCoordinator.title,
+		direct: chatCoordinator.work === 'direct',
+		async choose(direct: boolean) {
+			const store = threads;
+			if (!store || !await store.updateCoordinator(this.id, { work: direct ? 'direct' : 'delegated' })) {
+				return store?.actionError?.message ?? 'Could not change who does the work.';
+			}
+		}
+	} : undefined);
 	const showBackToProject = $derived(isThread && !coordinatorChat);
 	/** A background job's chat: the main chat's bar, with its state under the title and its own actions in More. */
 	const jobChat = $derived(showBackToProject && thread !== undefined ? thread : undefined);
@@ -1707,6 +1718,7 @@
 							providers={backend.providers}
 							model={chatModel}
 							thinkingLevel={chatThinkingLevel}
+							{workChoice}
 							workerModels={backend.models}
 							workerProviders={backend.providers}
 							projectWorkerModels={project?.workerModels ?? []}

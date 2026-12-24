@@ -4523,6 +4523,37 @@ waiting for the owner, a finished job, a low data disk and replies that start wi
 
 ## Threads
 
+**Who does the work (T829).** General and each area coordinator have one optional
+`work` field on their existing `ThreadsDoc` record and `ThreadSummary`. Missing
+means `delegated`. With `chat-work` negotiated in both directions, the owner can
+set `direct` or `delegated` in `threads.create` or `threads.update`; an omitted
+update preserves the choice. Older clients receive no field. Jobs and workers
+cannot have this setting. Agent creation tools do not forward it. On web the
+second composer chip opens **Who does the work**; choose the named chat itself
+(**Builds itself**) or **Workers**. **Worker models** opens the existing picker
+without changing either choice. The old picker is unchanged on older backends
+and jobs. Creation UI, list marks, project settings and Android UI are separate.
+
+A switch checks the live run, every unreleased worker (including idle and failed
+ones) and every owned unarchived job in the commit that changes the record,
+instructions and extension selection. If a turn already started, finish it first;
+otherwise the next turn sees the new role. A refusal leaves the picker open with
+the reason. Opening the project restores the same selection before resuming.
+A builder keeps its transcript, checkout, files, shell, board, apps, artifacts,
+memory, history and coordinator messages, but loses the command cap and the
+worker, thread-start and schedule extensions, including codemode discovery and
+calls. It cannot message or hand tasks to jobs. `thread_list` identifies builders.
+The resolved extensions select builder rules, memory guidance and summary wording.
+No worker check-ins are sent. The builder files and reports real work, moves a
+ready request to review and names the pieces if work is too big, without a size gate.
+
+App schedules remain independent of agent tools. A scheduled worker or job still
+reports to its owner. Review wakes the chat; record writes the report into its
+history for the next turn. Shared schedule workers retire on report. A builder
+also retires scheduled workspace workers on report without removing the checkout
+or its path: there is no worker tool to release them later. Delegated chats still
+release those workers explicitly. Scheduled jobs retain their archive rules.
+
 D89 / T222 (legacy clients): user-facing names are **Main chat** and **background job**;
 code, tools and stored records keep `thread`. Web phase 1 shares one pure
 presentation helper for Needs you (amber, the open question), Failed (danger, retry),
@@ -5010,14 +5041,12 @@ Backend (`packages/server/src/threads.ts`, `coordinators.ts`), as built on 2026-
 - **Shape.** A background thread is a child conversation of main's, owned by a background anchor task like a worker;
   a kickoff task delivers its brief once (request ID from the starting call or schedule slot). The list is a durable
   document on main (`aiki.threads`). `Coordinators` registers main and every thread (inside the creating commit,
-  and on open before anything resumes), so the worker, board, memory, history and compaction tools answer any
+  and on open before anything resumes), so board, memory, history and compaction tools answer any
   coordinator and refuse workers.
-- **Extensions.** Threads keep every coordinator extension except `thread-start-tools` (`thread_start`,
-  `thread_stop`, `thread_archive`, main's "threads" prompt section) and the schedule tools, which stay main's; main
-  removes `thread-finish-tools` (`thread_finish`); workers remove all thread tools. `thread_list`, `thread_peek`
-  and `thread_send` are for every coordinator. A thread's coordinator section is its own variant
-  (`threadCoordinatorSection`); its identity and workspace are its instructions; main's section stays byte-identical
-  and the threads paragraph is a separate static section.
+- **Extensions.** General and area coordinators share the delegated tool set unless they build directly
+  (see **Who does the work**). Only General may use `coordinator_start`. Jobs remove `thread-start-tools`
+  and the schedule tools and use `threadCoordinatorSection`; only jobs get `thread_finish`. Workers remove all
+  thread tools. `thread_list`, `thread_peek` and `thread_send` are available to coordinators and jobs.
 - **Workers per thread.** Each coordinator's worker list lives on its own conversation, and reports go back to it; the
   board stays shared. An area or job can save its own worker model and thinking level in `aiki.threads`.
   An off-list pick remains an owner default for unscheduled workers unless the coordinator names a model.

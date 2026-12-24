@@ -497,6 +497,7 @@ export const HARNESS_FEATURES = [
 	"coordinator-messages",
 	"landing-turn",
 	"coordinator-schedules",
+	"chat-work",
 	"apps",
 	"admin-commands",
 	"shared-browser",
@@ -510,7 +511,7 @@ export type HarnessFeature = (typeof HARNESS_FEATURES)[number];
 /** The original capabilities assumed when a legacy server omits hello.features. */
 export const LEGACY_HARNESS_FEATURES = HARNESS_FEATURES.filter(
 	(feature) => feature !== "brave-search" && feature !== "code-chips" && feature !== "pull-review-notes" && feature !== "pull-review-submit" && feature !== "pull-diffs" && feature !== "pull-requests" && feature !== "filesystem-search" && feature !== "coordinator-overview" && feature !== "answers-work-and-tasks" && feature !== "answers-bulk-read" && feature !== "answers" && feature !== "outside-model-limit" && feature !== "notification-timed-mutes" && feature !== "in-app-alerts" && feature !== "notification-resolved-push" && feature !== "notification-needs-you-badge" && feature !== "task-step-alerts" && feature !== "question-clarify" && feature !== "thread-state" && feature !== "user-settings" && feature !== "coordinator-compaction-settings" && feature !== "skills-marketplace" && feature !== "project-skills" && feature !== "skill-modes" && feature !== "artifact-versions" && feature !== "mcp-servers" && feature !== "chat-files-v1" && feature !== "task-timeline-groups" && feature !== "task-live-watcher" && feature !== "task-live" && feature !== "task-deploys" && feature !== "task-activity" && feature !== "task-state" && feature !== "task-status-details" && feature !== "board-delta" && feature !== "task-part-states" && feature !== "request-attention" && feature !== "attention-later" && feature !== "request-digest" && feature !== "report-audit" && feature !== "task-freshness" && feature !== "task-changes" && feature !== "project-changes" && feature !== "project-changes-working" && feature !== "task-change-sets" && feature !== "task-code-review" && feature !== "task-review-files" && feature !== "project-files" && feature !== "files-quick-open" && feature !== "code-sources" && feature !== "code-sources-facts" && feature !== "code-source-distance" && feature !== "tour-reanchor" && feature !== "project-files-write" && feature !== "fcm-relay-v1" && feature !== "device-auth-v1" && feature !== "device-pairing-v1" && feature !== "device-management-v1" && feature !== "task-steps" && feature !== "task-fields" && feature !== "task-delivery" && feature !== "subscription-value" && feature !== "task-usage" &&
-		feature !== "worker-model-fallback" && feature !== "worker-picker-project-default" && feature !== "memory-maintenance-enabled" && feature !== "project-repository" && feature !== "task-report-blocks" && feature !== "task-report-section-views" && feature !== "coordinators" && feature !== "thread-model-settings" && feature !== "task-coordinator" && feature !== "chat-chapters" && feature !== "memory-notes" && feature !== "coordinator-messages" && feature !== "landing-turn" && feature !== "coordinator-schedules" && feature !== "recorded-usage" && feature !== "cache-health" && feature !== "apps" && feature !== "admin-commands" && feature !== "shared-browser" && feature !== "project-artifacts" && feature !== "artifact-thumbnails" && feature !== "usage-pause" && feature !== "usage-drain" && feature !== "command-memory-alerts" && feature !== "storage-cleanup" && feature !== "storage-summary" && feature !== "phone-updates" && feature !== "context-stats",
+		feature !== "worker-model-fallback" && feature !== "worker-picker-project-default" && feature !== "memory-maintenance-enabled" && feature !== "project-repository" && feature !== "task-report-blocks" && feature !== "task-report-section-views" && feature !== "coordinators" && feature !== "thread-model-settings" && feature !== "task-coordinator" && feature !== "chat-chapters" && feature !== "memory-notes" && feature !== "coordinator-messages" && feature !== "landing-turn" && feature !== "chat-work" && feature !== "coordinator-schedules" && feature !== "recorded-usage" && feature !== "cache-health" && feature !== "apps" && feature !== "admin-commands" && feature !== "shared-browser" && feature !== "project-artifacts" && feature !== "artifact-thumbnails" && feature !== "usage-pause" && feature !== "usage-drain" && feature !== "command-memory-alerts" && feature !== "storage-cleanup" && feature !== "storage-summary" && feature !== "phone-updates" && feature !== "context-stats",
 );
 
 export const HarnessFeatureSchema = Type.Union([
@@ -642,6 +643,7 @@ export const HarnessFeatureSchema = Type.Union([
 	Type.Literal("coordinator-messages"),
 	Type.Literal("landing-turn"),
 	Type.Literal("coordinator-schedules"),
+	Type.Literal("chat-work"),
 	Type.Literal("apps"),
 	Type.Literal("admin-commands"),
 	Type.Literal("shared-browser"),

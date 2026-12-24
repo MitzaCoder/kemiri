@@ -713,18 +713,18 @@ export function renderSkills(skills: readonly LoadedSkill[]): string | undefined
 }
 
 /** What an agent is told when the owner picks skills for one message: where each file is, and to hand the path on. */
-export function formatSkillUse(skills: readonly Pick<LoadedSkill, "name" | "path">[]): string {
+export function formatSkillUse(skills: readonly Pick<LoadedSkill, "name" | "path">[], builder = false): string {
 	return [
 		"[skills] The owner picked these skills for this message. Read each file before you start and follow it.",
-		"When you give part of the work to a worker, put the path in the worker's task so the worker reads the skill too.",
+		...(builder ? [] : ["When you give part of the work to a worker, put the path in the worker's task so the worker reads the skill too."]),
 		...skills.map((skill) => `- ${skill.name}: ${skill.path}`),
 	].join("\n");
 }
 
 /** The message with the skill block after the owner's own words; the words stay first and unchanged. */
-export function withSkillUse<B extends { type: string }>(content: string | readonly B[], skills: readonly Pick<LoadedSkill, "name" | "path">[]): string | (B | { type: "text"; text: string })[] {
+export function withSkillUse<B extends { type: string }>(content: string | readonly B[], skills: readonly Pick<LoadedSkill, "name" | "path">[], builder = false): string | (B | { type: "text"; text: string })[] {
 	if (skills.length === 0) return typeof content === "string" ? content : [...content];
-	const block = formatSkillUse(skills);
+	const block = formatSkillUse(skills, builder);
 	if (typeof content === "string") return content.trim().length === 0 ? block : `${content}\n\n${block}`;
 	return [...content, { type: "text" as const, text: `\n\n${block}` }];
 }

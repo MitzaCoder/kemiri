@@ -9,8 +9,14 @@
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
-import type { Conversation, ConversationId, Harness, Tx, UserInput, InputSubmissionDraft } from "@earendil-works/pi-durable";
+import type { Agent, Conversation, ConversationId, Harness, Tx, UserInput, InputSubmissionDraft } from "@earendil-works/pi-durable";
 import { MAIN_THREAD_ID, type ModelRef, type ThreadKind, type WorkerModel } from "@kemiri/protocol";
+
+/** Use the request's resolved role, never a roster cache that can lag a switch. */
+export function isBuilder(agent: Pick<Agent, "extensions">): boolean {
+	return agent.extensions?.some(ext => ext.name === "thread-tools") === true &&
+		!agent.extensions.some(ext => ext.name === "worker-tools");
+}
 
 /** Where one coordinator's workers run. */
 export type CoordinatorPlace = {

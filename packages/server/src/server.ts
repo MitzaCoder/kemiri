@@ -1046,8 +1046,9 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			try {
 				const { runtime } = await manager.open(target.projectId, { patient: true });
 				if (runtime.project.archived) return false;
-				if (target.threadId !== "main" && await runtime.threads.deliverAlertMessage(target.threadId, target.facts, target.requestId, "refuse")) return true;
-				return runtime.threads.deliverAlertMessage("main", target.facts, target.requestId, "queue");
+				const facts = async (id: string) => await runtime.threads.buildsItself(id) ? target.builderFacts : target.facts;
+				if (target.threadId !== "main" && await runtime.threads.deliverAlertMessage(target.threadId, await facts(target.threadId), target.requestId, "refuse")) return true;
+				return runtime.threads.deliverAlertMessage("main", await facts("main"), target.requestId, "queue");
 			} catch (error) {
 				log(`command memory alert: could not wake coordinator: ${errorMessage(error)}`);
 				return false;

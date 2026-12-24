@@ -242,7 +242,8 @@ describe("schedule times", () => {
 });
 
 describe("schedules", () => {
-	scheduledTest("runs a schedule as a worker of the coordinator and reviews its report", async () => {
+	for (const work of ["delegated", "direct"] as const) {
+	scheduledTest(`runs an app schedule and reviews its report (${work})`, async () => {
 		const clock = fakeClock();
 		const test = await setup({ now: clock.now, setTimer: clock.setTimer });
 		const client = await connect(test.server);
@@ -251,6 +252,7 @@ describe("schedules", () => {
 		await greet(second);
 		const projectId = await addProject(client, test.projectDir);
 		await configure(client, projectId);
+		await (await test.server.manager.open(projectId)).runtime.threads.update("main", { work });
 		await listSchedules(second, projectId);
 		test.faux.setResponses(Array.from({ length: 40 }, () => script()));
 
@@ -308,13 +310,14 @@ describe("schedules", () => {
 		expect(after.schedules[0]?.nextRunAt).toBe(saved.nextRunAt);
 	});
 
-	scheduledTest("records a report without starting a turn, and the next message carries it", async () => {
+	scheduledTest(`records a report without starting a turn, and the next message carries it (${work})`, async () => {
 		const clock = fakeClock();
 		const test = await setup({ now: clock.now, setTimer: clock.setTimer });
 		const client = await connect(test.server);
 		await greet(client);
 		const projectId = await addProject(client, test.projectDir);
 		await configure(client, projectId);
+		await (await test.server.manager.open(projectId)).runtime.threads.update("main", { work });
 		const seen: string[] = [];
 		let carried: string[] = [];
 		test.faux.setResponses(
@@ -355,6 +358,8 @@ describe("schedules", () => {
 		);
 		expect(carried.some((text) => text.includes(`[worker ${run.workerId} reported]`))).toBe(true);
 	});
+
+	}
 
 	scheduledTest("records a report that arrives during a coordinator turn without starting another turn", async () => {
 		const clock = fakeClock();
@@ -711,7 +716,7 @@ describe("the schedule clock", () => {
 		expect(new Set(workerIds).size).toBe(2);
 	});
 
-	scheduledTest("keeps a workspace run until the coordinator forgets it", async () => {
+	for (const work of ["delegated", "direct"] as const) scheduledTest(`keeps a scheduled workspace for review (${work})`, async () => {
 		const clock = fakeClock();
 		const test = await setup({ now: clock.now, setTimer: clock.setTimer });
 		const client = await connect(test.server);
@@ -726,6 +731,8 @@ describe("the schedule clock", () => {
 
 		const projectId = await addProject(client, repo);
 		await configure(client, projectId);
+		const { runtime } = await test.server.manager.open(projectId);
+		await runtime.threads.update("main", { work });
 		test.faux.setResponses(Array.from({ length: 40 }, () => script()));
 
 		const saved = await saveSchedule(client, projectId, {
@@ -740,7 +747,8 @@ describe("the schedule clock", () => {
 		// Unlike a shared run, a workspace run stays: its edits wait for the coordinator to merge them.
 		await until(async () => (await listWorkers(client, projectId)).workers[0]?.lastReport !== null);
 		const worker = (await listWorkers(client, projectId)).workers[0]!;
-		expect(worker.status).toBe("idle");
+		expect(worker.status).toBe(work === "direct" ? "done" : "idle");
+		if (work === "direct") await runtime.threads.update("main", { work: "delegated" });
 		expect(worker.workspacePath).not.toBeNull();
 		expect(await readdir(worker.workspacePath!)).toContain("README.md");
 		// Its report is in the transcript without a coordinator turn, as `record` asks.

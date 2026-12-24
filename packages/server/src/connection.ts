@@ -335,6 +335,7 @@ export class ClientConnection {
 	#terminalSequence = 0;
 	#ready = false;
 	#clientSupportsThreadMessages = false;
+	#clientSupportsChatWork = false;
 	#clientSupportsTaskSteps = false;
 	#clientSupportsRequestAttention = false;
  #clientSupportsAttentionLater = false;
@@ -1533,6 +1534,7 @@ export class ClientConnection {
 					return;
 				}
 				case "threads.create": {
+					if (request.work !== undefined && !this.#clientSupportsChatWork) return this.#unknownRequest(request);
 					if (!this.#features.includes("coordinators")) return this.#unknownRequest(request);
 					const { runtime } = await this.#manager.open(request.projectId);
 					const thread = await runtime.threads.create(request, `owner:${request.operationId ?? crypto.randomUUID()}`);
@@ -1540,6 +1542,7 @@ export class ClientConnection {
 					return;
 				}
 				case "threads.update": {
+					if (request.work !== undefined && !this.#clientSupportsChatWork) return this.#unknownRequest(request);
 					if (!this.#features.includes("coordinators") || (request.promote && !this.#features.includes("coordinator-schedules")) ||
 						(request.workerModel !== undefined && !this.#features.includes("thread-model-settings"))) return this.#unknownRequest(request);
 					const { runtime } = await this.#manager.open(request.projectId);
@@ -2015,7 +2018,8 @@ export class ClientConnection {
 									requestId: request.requestId,
 								});
 					const feedback = recorded?.feedback;
-					const pinned = withSkillUse(withCodeContext(content, codeAnchors), pickedSkills);
+					const pinned = withSkillUse(withCodeContext(content, codeAnchors), pickedSkills,
+						pickedSkills.length > 0 && await runtime.threads.buildsItself(threadId ?? "main"));
 					const referenced = taskId === undefined ? pinned : withTaskReference(pinned, taskId, feedback?.id);
 					const questionChecks = recorded?.questionChecks ?? [];
 					const coordinatorContent = questionChecks.length ? [
@@ -2422,6 +2426,7 @@ export class ClientConnection {
 			return;
 		}
   this.#clientSupportsTaskWatcher = this.#features.includes("task-live") && this.#features.includes("task-live-watcher") && request.client?.features?.includes("task-live-watcher") === true;
+		this.#clientSupportsChatWork = this.#features.includes("chat-work") && request.client?.features?.includes("chat-work") === true;
 		this.#clientSupportsThreadMessages = this.#features.includes("coordinator-messages") && request.client?.features?.includes("coordinator-messages") === true;
 		this.#clientSupportsAttentionLater = this.#features.includes("attention-later") && request.client?.features?.includes("attention-later") === true;
   this.#clientSupportsRequestAttention = this.#features.includes("request-attention") && request.client?.features?.includes("request-attention") === true;
@@ -3004,6 +3009,10 @@ export class ClientConnection {
 	}
 
  #threadForClient(projectId: string, thread: ThreadSummary): ThreadSummary {
+  if (thread.work !== undefined && !this.#clientSupportsChatWork) {
+   thread = { ...thread };
+   delete thread.work;
+  }
   return this.#clientSupportsAttentionLater ? thread : this.#manager.legacyLaterThread(projectId, thread);
  }
 

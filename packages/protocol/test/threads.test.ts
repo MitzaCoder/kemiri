@@ -1,3 +1,5 @@
+import { Value } from "typebox/value";
+import { ThreadsCreateRequestSchema, ThreadsUpdateRequestSchema, ThreadSummarySchema } from "../src/threads.ts";
 import { describe, expect, it } from "bun:test";
 import { backgroundJobCounts, HARNESS_FEATURES, LEGACY_HARNESS_FEATURES, threadState, type ThreadSummary, type ThreadStatus } from "../src/index.ts";
 
@@ -44,4 +46,15 @@ it("prefers emitted state to the old-status fallback", () => {
 it("advertises thread-state, never as a legacy assumption", () => {
  expect(HARNESS_FEATURES).toContain("thread-state");
  expect(LEGACY_HARNESS_FEATURES).not.toContain("thread-state");
+});
+
+it("chat work is opt-in and old thread payloads remain valid", () => {
+	expect(HARNESS_FEATURES).toContain("chat-work");
+	expect(LEGACY_HARNESS_FEATURES).not.toContain("chat-work");
+	for (const work of [undefined, "delegated", "direct", "invalid"]) {
+		const request = { id: "one", projectId: "sample", ...(work && { work }) };
+		expect(Value.Check(ThreadsCreateRequestSchema, { ...request, type: "threads.create", title: "Sample", area: "Boxes" })).toBe(work !== "invalid");
+		expect(Value.Check(ThreadsUpdateRequestSchema, { ...request, type: "threads.update", threadId: "main" })).toBe(work !== "invalid");
+		expect(Value.Check(ThreadSummarySchema, { ...summary("idle"), ...(work && { work }) })).toBe(work !== "invalid");
+	}
 });

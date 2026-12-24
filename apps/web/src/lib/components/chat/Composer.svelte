@@ -54,6 +54,7 @@
 		providers = [],
 		model,
 		thinkingLevel,
+		workChoice,
 		workerModels = [],
 		workerProviders = [],
 		projectWorkerModels = [],
@@ -92,6 +93,7 @@
 		model: ModelRef | null;
 		thinkingLevel: ThinkingLevel | null;
 		/** The catalog for the worker picker; empty when the backend has no models. */
+		workChoice?: import('svelte').ComponentProps<typeof WorkerPicker>['workChoice'];
 		workerModels?: readonly ModelInfo[];
 		workerProviders?: readonly ProviderInfo[];
 		projectWorkerModels?: readonly WorkerModel[];
@@ -717,14 +719,16 @@
 	{#if !compact}
 		<!-- Wrap only if even the two model icons would crowd the actions. -->
 		<div class="flex flex-wrap items-center gap-1 px-2 pb-2">
-			<div class="composer-settings flex min-w-0 flex-1 max-sm:min-w-21 items-center gap-1 sm:flex-wrap">
+			<div class:builder={workChoice?.direct} class="composer-settings flex min-w-0 flex-1 max-sm:min-w-21 items-center gap-1 sm:flex-wrap">
 				{#if showModelPicker}
 					<ModelPicker {models} {providers} value={model} {thinkingLevel} onchange={onModelSettingsChange} disabled={modelPickersDisabled} />
 				{:else if modelNote}
 					<span class="truncate px-2 text-xs text-(--chat-fg-subtle)">{modelNote}</span>
 				{/if}
 				{#if showWorkerPicker}
+					{#key workChoice?.id}
 					<WorkerPicker
+						{workChoice}
 						models={workerModels}
 						providers={workerProviders}
 						{projectWorkerModels}
@@ -737,6 +741,7 @@
 						onThinkingChange={(level) => onWorkerThinkingChange?.(level)}
 						disabled={workerPickerDisabled}
 					/>
+					{/key}
 				{/if}
 			</div>
 
@@ -846,6 +851,10 @@
 
 <style>
 	.composer-settings { container: composer-settings / inline-size; }
+	.composer-settings.builder { min-width: 10rem; }
+	@container composer-settings (width < 16rem) {
+		.builder :global(.model-thinking) { display: none; }
+	}
 	@media (width < 40rem) {
 		.composer-settings :global(.chip) { min-width: 2.5rem; height: 2.5rem; justify-content: center; }
 	}

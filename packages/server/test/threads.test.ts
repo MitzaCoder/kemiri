@@ -1,3 +1,4 @@
+import { summaryRequest } from "../src/compaction.ts";
 import { childEnvironment } from "../src/child-environment.ts";
 import { renderCommitMessage, scopeKey } from "../src/memory.ts";
 import { coordinatorSection, countRunningModelOverrides } from "../src/workers.ts";
@@ -2300,4 +2301,105 @@ threadTest("startup scrub rehearses on a copy, refuses a busy store and preserve
 		expect(usage.query("SELECT count(*),sum(cost),min(at),max(at) FROM requests WHERE conversation_id=0 AND worker_id IS NULL AND thread_id IS NULL AND provider='fixture'").values()).toEqual([[2, 0.5, at, at]]);
 		expect(usage.query("SELECT requests,cost FROM usage_rollup WHERE provider='fixture' AND thread_id IS NULL AND worker_id IS NULL").values()).toEqual([[2, 0.5]]);
 	} finally { session.close(); usage.close(); }
+});
+
+async function workClient(test: TestSetup) {
+	const client = await connect(test.server);
+	expect((await client.request({ type: "hello", protocolVersion: 1, client: { name: "test", version: "1", features: ["chat-work"] } })).type).toBe("hello");
+	return client;
+}
+
+threadTest("chat work: direct on General and a new chat survives restart without changing delegated rules", async () => {
+	const test = await setup({ toolCallCapMs: 30 });
+	const { client: legacy, projectId } = await openProject(test);
+	const { runtime } = await test.server.manager.open(projectId);
+	let client = await workClient(test);
+	const before = await context(client, projectId, {});
+	expect(summaryRequest([], undefined, true)).toContain("This chat does the work itself");
+	expect(summaryRequest([], undefined)).toContain("delegates work to workers");
+	const baseline = coordinatorSection({ ...runtime.threads.project, checkIns: { ...DEFAULT_CHECK_INS, enabled: false }, uiProof: "screenshots-and-videos" }, true, true);
+	expect(new Bun.CryptoHasher("sha256").update(baseline).digest("hex")).toBe("e64078aff1ade440b60623bc1427dcd4b21c80f7f20e73333c224657019d50e7");
+	const change = { type: "threads.update", projectId, threadId: "main", work: "direct" };
+	expect((await legacy.request(change)).type).toBe("error");
+	expect(await client.request(change)).toMatchObject({ type: "threads.update", thread: { work: "direct" } });
+	expect((await threads(legacy, projectId))[0]?.work).toBeUndefined();
+	const created = await client.request({ type: "threads.create", projectId, title: "Packing", area: "Boxes", work: "direct" });
+	if (created.type !== "threads.create") throw errorOf(created);
+	const ids = ["main", created.thread.id];
+	const edit = { type: "threads.update", projectId, threadId: created.thread.id };
+	expect(await client.request({ ...edit, work: "delegated" })).toMatchObject({ thread: { work: "delegated" } });
+	expect((await context(client, projectId, { threadId: created.thread.id })).tools).toEqual(before.tools);
+	expect(await client.request({ ...edit, work: "direct" })).toMatchObject({ thread: { work: "direct" } });
+	expect(await legacy.request({ ...edit, title: "Packing desk" })).toMatchObject({ thread: { title: "Packing desk" } });
+	for (const restart of [false, true]) {
+		if (restart) { await test.restart(); client = await workClient(test); }
+		for (const threadId of ids) {
+			expect((await thread(client, projectId, threadId))?.work).toBe("direct");
+			const direct = await context(client, projectId, { threadId });
+			expect(direct.systemPrompt).toContain("You do the work yourself");
+			expect(direct.systemPrompt).not.toMatch(/worker_spawn|worker_send|coordinator_start|schedule_save|Give each worker|have its worker|worker-brief|spawn "shared"|^- (workers|schedules):/m);
+			expect(direct.tools.map(t => t.name)).toEqual(before.tools.map(t => t.name).filter(name => !/^(worker_|schedule_|thread_(start|stop|archive)|coordinator_start)/.test(name)));
+			expect(JSON.stringify(direct.tools)).not.toContain("Give each worker");
+		}
+	}
+	const results: string[] = [];
+	script(test, turn => {
+		if (turn.text === "Inspect scripts") return call("codemode", { code: 'return ["worker_list", "schedule_list", "thread_start", "read"].map(name => { try { return typeof tools[name] } catch { return "absent" } }).join("/")' });
+		if (turn.text === "Run command") return call("bash", { command: "sleep 0.15; echo completed" });
+		if (turn.text === "Find peers") return call("thread_list", {});
+		if (turn.text === "Try creating a builder") return call("coordinator_start", { title: "Wrong", area: "Boxes", work: "direct" });
+		if (turn.toolName) results.push(turn.text);
+	});
+	const reopened = (await test.server.manager.open(projectId)).runtime;
+	async function run(text: string) {
+		await submit(client, projectId, text);
+		await reopened.conversation.waitForIdle(BACKGROUND_CONTEXT);
+		return results.at(-1);
+	}
+	expect(await run("Inspect scripts")).toContain("absent/absent/absent/function");
+	expect(await run("Run command")).toContain("completed");
+	expect(await client.request({ ...change, work: "delegated" })).toMatchObject({ type: "threads.update" });
+	const after = await context(client, projectId, {});
+	expect(after.tools).toEqual(before.tools);
+	expect(after.systemPrompt).toBe(before.systemPrompt);
+	expect(await run("Run command")).not.toContain("completed");
+	expect(await run("Find peers")).toContain("Builds itself");
+	await run("Try creating a builder");
+	expect((await threads(client, projectId)).filter(t => t.work === "direct").map(t => t.id)).toEqual([created.thread.id]);
+});
+
+threadTest("chat work: a racing turn gets a consistent set, and unreleased workers and unarchived jobs block switching", async () => {
+	const test = await setup();
+	const { client, projectId } = await openProject(test);
+	const { runtime } = await test.server.manager.open(projectId);
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	let builder = false, canDelegate = false;
+	script(test, async turn => {
+		if (turn.text === "Race") {
+			builder = systemOf(turn.request).includes("You do the work yourself");
+			canDelegate = (await runtime.conversation.agent(BACKGROUND_CONTEXT)).tools.some(t => t.name === "worker_spawn");
+			entered.resolve(); await release.promise;
+		}
+		if (turn.text === "Hire") return call("worker_spawn", { id: "reader", task: WORKER_BRIEF });
+	});
+	const update = (work: "direct" | "delegated") => runtime.threads.update("main", { work });
+	const [changed] = await Promise.all([update("direct").then(() => true, () => false), submit(client, projectId, "Race")]);
+	await entered.promise;
+	try {
+		expect(builder).toBe(changed);
+		expect(canDelegate).toBe(!builder);
+		await expect(update(changed ? "delegated" : "direct")).rejects.toThrow("finish this turn");
+	} finally { release.resolve(); }
+	await runtime.conversation.waitForIdle(BACKGROUND_CONTEXT);
+	await update("delegated");
+	await submit(client, projectId, "Start the thread.");
+	const job = await waitForJobId(client, projectId);
+	await until(async () => (await runtime.threads.record(job))?.status === "done");
+	await expect(runtime.threads.update(job, { work: "direct" })).rejects.toThrow("Only a coordinator");
+	await expect(update("direct")).rejects.toThrow("1 background job");
+	await submit(client, projectId, "Hire");
+	await until(async () => (await workers(client, projectId)).workers.some(w => w.status === "idle"));
+	await expect(update("direct")).rejects.toThrow("1 worker still belongs");
+	expect((await context(client, projectId, {})).tools.map(t => t.name)).toContain("worker_spawn");
 });

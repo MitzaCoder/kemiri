@@ -1920,6 +1920,7 @@ export class ProjectManager {
 
 		const drainTool = this.#drainInvestigation && usagePauseTool(this.#drainInvestigation, project.id, id => coordinators.isCoordinator(id));
 		const workers = new WorkerService({
+			isDirectIn: (tx, id) => threads.isDirectIn(tx, id),
 			modelHealth: ref => this.#usagePauseModels?.atLimit(ref.provider) ? "hit its usage limit"
 				: this.#providerOutages?.unavailable(ref, this.#clock()),
 			board,
@@ -1995,7 +1996,9 @@ export class ProjectManager {
 			workers,
 			board,
 			threadsDir,
-			removedExtensions: kind => [workers.taskExtension, workerCommandIntent, ...(kind === "job" ? [schedules.extension] : [])],
+			removedExtensions: (kind, direct) => [workers.taskExtension, workerCommandIntent,
+				...(kind === "job" || direct ? [schedules.extension] : []),
+				...(direct ? [workers.extension, toolCaps] : [])],
 			archiveSchedules: (threadId, action) => this.#schedules.archiveOwner(project.id, threadId, action),
 			mainActivity: () => mainActivity?.current ?? DEFAULT_ACTIVITY,
 			...(this.#notifications === undefined ? {} : { notifications: this.#notifications }),
@@ -2263,15 +2266,16 @@ export class ProjectManager {
 		// Install drain last so its wraps see every tool and it holds only calls no other hook blocked.
 		registry.install(this.drain.extension(registry.snapshot().tools().map(({ tool }) => tool.name)));
 		try {
+			const roster = await threads.state();
 			// Applied on every open: project.json is the source of truth, including a cleared model.
 			await conversation.configure(
 				{
 					model: project.coordinator.model,
 					thinkingLevel: project.coordinator.thinkingLevel,
 					cwd: project.path,
-					instructions: mainThreadInstructions(project, (await threads.state()).main),
+					instructions: mainThreadInstructions(project, roster.main),
 					// Main never finishes: `thread_finish` is for its background threads. `task_progress` is a worker's.
-					extensions: { add: [mcpRoleExtension("coordinator")], remove: [threads.finishExtension, workers.taskExtension, workerCommandIntent, mcpRoleExtension("workers"), mcpRoleExtension("background")] },
+					extensions: threads.extensionsFor("coordinator", roster.main.work),
 				},
 				BACKGROUND_CONTEXT,
 			);
@@ -2291,7 +2295,7 @@ export class ProjectManager {
    for (const place of coordinators.places()) {
     if (!coordinators.isMain(place.conversationId)) {
      const thread = await coordinators.conversation(place.conversationId);
-     if (thread) await thread.configure({ extensions: threads.extensionsFor(place.kind ?? "job") }, BACKGROUND_CONTEXT);
+     if (thread) await thread.configure({ extensions: threads.extensionsFor(place.kind ?? "job", roster.threads[place.threadId]?.work) }, BACKGROUND_CONTEXT);
     }
     for (const worker of Object.values((await workers.state(BACKGROUND_CONTEXT, place.conversationId)).workers)) {
      const child = await harness.conversation(worker.conversationId as import("@earendil-works/pi-durable").ConversationId, BACKGROUND_CONTEXT);

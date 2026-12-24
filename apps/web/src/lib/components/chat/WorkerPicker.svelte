@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { tick } from 'svelte';
+	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import BotIcon from '@lucide/svelte/icons/bot';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -27,6 +29,7 @@
 	 * `null` means "let the coordinator or the project decide".
 	 */
 	let {
+		workChoice,
 		models,
 		providers = [],
 		projectWorkerModels = [],
@@ -39,6 +42,7 @@
 		onThinkingChange,
 		disabled = false
 	}: {
+		workChoice?: { id: string; title: string; direct: boolean; choose(direct: boolean): Promise<string | undefined> };
 		models: readonly ModelInfo[];
 		providers?: readonly ProviderInfo[];
 		projectWorkerModels?: readonly WorkerModel[];
@@ -53,6 +57,30 @@
 	} = $props();
 
 	let open = $state(false);
+	let choosingModel = $state(false);
+	let modelButton = $state<HTMLButtonElement>();
+	async function backToWork() {
+		choosingModel = false;
+		await tick();
+		modelButton?.focus();
+	}
+	let saving = $state(false);
+	let refusal = $state<string>();
+	const direct = $derived(workChoice?.direct === true);
+
+	async function chooseWork(buildHere: boolean) {
+		if (!workChoice || saving) return;
+		refusal = undefined;
+		if (direct !== buildHere) {
+			saving = true;
+			try {
+				refusal = await workChoice.choose(buildHere);
+			} finally {
+				saving = false;
+			}
+		}
+		if (!refusal) open = false;
+	}
 
 	const current = $derived(
 		model === null
@@ -75,19 +103,62 @@
 	}
 </script>
 
-<Popover.Root bind:open>
+<Popover.Root bind:open onOpenChange={(value) => {
+	if (value) { choosingModel = false; refusal = undefined; }
+}}>
 	<Popover.Trigger
-		class="chip min-w-0 max-w-[min(13rem,100%)] max-sm:min-w-7 max-sm:gap-1 max-sm:px-1.5"
+		class="chip {direct ? 'shrink-0 !text-(--accent-2)' : ''} min-w-0 max-w-[min(13rem,100%)] max-sm:min-w-7 max-sm:gap-1 max-sm:px-1.5"
 		{disabled}
-		title={`${description}\n${defaultSummary}`}
-		aria-label={description}
+		title={direct ? 'Builds itself' : `${description}\n${defaultSummary}`}
+		aria-label={workChoice ? `Who does the work: ${direct ? 'Builds itself' : description}` : description}
 	>
+		{#if direct}
+			<PencilIcon class="size-3.5 shrink-0" aria-hidden="true" />
+			<span class="whitespace-nowrap">Builds itself</span>
+		{:else}
 		<BotIcon class="size-3.5 shrink-0 text-(--accent-2)" aria-hidden="true" />
 		<span class="worker-model-name min-w-0 truncate">{shortLabel}</span>
+		{/if}
 		<span class="worker-model-name max-sm:hidden"><ChevronDownIcon class="size-3 shrink-0 opacity-60" aria-hidden="true" /></span>
 	</Popover.Trigger>
 
-	<Popover.Content side="top" align="start" class="w-[26rem] max-w-[calc(100vw-1.5rem)] gap-0 p-0">
+	<Popover.Content side="top" align="start" class="w-[26rem] max-w-[calc(100vw-1.5rem)] gap-0 p-0 {workChoice ? 'max-h-[min(85dvh,var(--bits-popover-content-available-height))] overflow-y-auto rounded-2xl' : ''}">
+		{#if workChoice && !choosingModel}
+			<div class="space-y-1 p-2" role="group" aria-label="Who does the work">
+				<h3 class="px-3 py-2 font-semibold">Who does the work</h3>
+				{#each [true, false] as buildHere}
+					<button type="button" class="choice" aria-pressed={direct === buildHere} aria-disabled={saving}
+						onclick={() => chooseWork(buildHere)}>
+						{#if buildHere}<PencilIcon aria-hidden="true" />{:else}<BotIcon aria-hidden="true" />{/if}
+						<span class="min-w-0 flex-1 wrap-anywhere">
+							<span class="block font-medium">{buildHere ? `${workChoice.title} itself` : 'Workers'}</span>
+							<span class="mt-0.5 block text-xs text-(--chat-fg-muted)">{buildHere
+								? 'Reads, edits and runs commands in this chat. No workers, no background jobs.'
+								: `${workChoice.title} plans and reviews. Workers build in chats of their own.`}</span>
+						</span>
+						<CheckIcon class={direct === buildHere ? '' : 'invisible'} aria-hidden="true" />
+					</button>
+					{#if refusal && buildHere !== direct}
+						<p role="alert" class="px-3 py-1 text-xs wrap-anywhere text-(--chat-danger)">{refusal}</p>
+					{/if}
+				{/each}
+				<button type="button" bind:this={modelButton} class="choice border-t border-(--chat-border)" disabled={saving} onclick={() => choosingModel = true}>
+					<span class="min-w-0 flex-1 space-y-1 text-xs">
+						<span class="block font-semibold">Worker models</span>
+						{#if !usesProjectWorkerDefault && model}
+							<span class="block truncate">{label} · This chat</span>
+						{:else}
+							{#each projectRows as row (row.key)}
+								<span class="flex gap-2 text-(--chat-fg-muted)"><span class="flex-1 truncate">{row.order}. {row.name}</span>{row.role}</span>
+							{:else}None set{/each}
+						{/if}
+					</span>
+					<ChevronDownIcon class="-rotate-90" aria-hidden="true" />
+				</button>
+				<p class="px-3 py-1 text-xs text-(--chat-fg-subtle)">Applies from the next message.</p>
+			</div>
+		{:else}
+		{#if workChoice}<button class="choice" type="button" onclick={backToWork}>‹ Who does the work</button>{/if}
 		<ModelSearchList
 			{models}
 			{providers}
@@ -175,10 +246,25 @@
 				{/if}
 			{/snippet}
 		</ModelSearchList>
+		{/if}
 	</Popover.Content>
 </Popover.Root>
 
 <style>
+	.choice {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.75rem;
+		width: 100%;
+		padding: 0.75rem;
+		border-radius: 0.75rem;
+		text-align: left;
+	}
+	.choice :global(svg) { width: 1rem; height: 1rem; margin-top: 0.125rem; color: var(--chat-fg-subtle); }
+	.choice:hover { background: var(--chat-surface-2); }
+	.choice[aria-pressed='true'] { background: color-mix(in srgb, var(--accent-2) 10%, transparent); }
+	.choice[aria-pressed='true'] :global(svg) { color: var(--accent-2); }
+	.choice:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
 	/* Preserve the main model and thinking word when only the worker glyph fits. */
 	@container composer-settings (width < 16rem) {
 		.worker-model-name { display: none; }

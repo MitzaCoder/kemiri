@@ -17,6 +17,7 @@ export type CommandMemoryAlertTarget = {
 	/** The responsible coordinator's thread ID: "main" or a background thread. */
 	threadId: string;
 	facts: string;
+	builderFacts: string;
 	/** Durable request ID so a retry never delivers the same episode twice. */
 	requestId: string;
 };
@@ -81,7 +82,7 @@ function commandKind(kind: EpisodeCommand["kind"]): string {
 }
 
 /** The facts the responsible coordinator receives once per episode. */
-export function commandMemoryFacts(episode: MemoryDistressEpisode, primary: EpisodeCommand): string {
+export function commandMemoryFacts(episode: MemoryDistressEpisode, primary: EpisodeCommand, builder = false): string {
 	const level = episode.peakLevel === "critical"
 		? (episode.criticalMs > 0 ? `critical for ${formatMeterDuration(episode.criticalMs)}` : "critical")
 		: episode.distressMs > 0 ? `warning for ${formatMeterDuration(episode.distressMs)}` : "warning";
@@ -112,7 +113,8 @@ export function commandMemoryFacts(episode: MemoryDistressEpisode, primary: Epis
 		`Largest agent command: ${rolePhrase(primary)}, a ${commandKind(primary.kind)}${identity}, running for ${formatMeterDuration(primary.durationMs)} with ${primary.processes} process${primary.processes === 1 ? "" : "es"}, ${formatBytes(primary.memoryBytes)} memory, about ${primary.cpuCores.toFixed(1)} cores.`,
 		`Kemiri commands hold ${shareText}.`,
 		primary.agent?.role === "worker"
-			? "Decide whether this size is intended. If not, stop the worker with worker_stop and brief it again. Tell the owner on the task what happened."
+			? builder ? "Tell the owner which command is using memory and whether to stop it."
+			: "Decide whether this size is intended. If not, stop the worker with worker_stop and brief it again. Tell the owner on the task what happened."
 			: "Decide whether this size is intended. If not, stop or narrow it and tell the owner on the task what happened.",
 	];
 	return lines.join("\n");
@@ -171,6 +173,7 @@ export class CommandMemoryAlerts {
 			projectId: agent.projectId,
 			threadId: coordinatorThreadForCommand(primary),
 			facts: commandMemoryFacts(episode, primary),
+			builderFacts: commandMemoryFacts(episode, primary, true),
 			requestId: `command-memory:${episode.id}`,
 		};
 		void this.#options.wake(target).catch((error: unknown) => {

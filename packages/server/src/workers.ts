@@ -101,6 +101,7 @@ import {
  taskIdsNamedInRun,
 	openBoard,
 	openTaskHistory,
+	BUILDER_PHASE_RULE,
 	PHASE_TASK_RULE,
 	recordScheduledReport,
 	recordScheduleProblem,
@@ -548,7 +549,6 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 				const body = text === null ? failureReport(workerId, failure) : reportText(workerId, text);
 				const workerReport = body === null ? null : body + (reporter.state.checkpoint.proofSuffix ?? "");
 				const scheduledRecord = schedule?.onReport === "record";
-				const forget = schedule?.isolation === "shared";
 				let notify = false;
 				let browserWarning: BoardQuestion | undefined;
 				let notificationTaskId: string | null = null;
@@ -568,8 +568,11 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 					if (text !== null && worker?.lastReport !== text) {
 						lessonReport = { taskId: worker?.conversationId === conversationId ? worker.taskId ?? null : null, at: new Date().toISOString() };
 					}
-					// A legacy scheduled shared worker may already have been retired in the report phase.
 					const decisionPending = reporter.state.checkpoint.decisionPending === true;
+					// A builder cannot release an isolated schedule worker by hand. Retire the
+					// conversation on report but keep its checkout and path available for review.
+					const forget = schedule !== undefined && (schedule.isolation === "shared" || await service.isDirectIn(tx, owner.id));
+					// A legacy shared worker may already have retired in the report phase.
 					const retiredBySchedule = !decisionPending && forget && reporter.state.checkpoint.notify;
 					const forgotten = worker === undefined || worker.conversationId !== conversationId || (worker.status === "done" && !retiredBySchedule);
 					const quiet = forgotten || (decisionPending
@@ -642,7 +645,7 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 						if (text !== null) worker.lastReport = text;
 						if (forget) {
 							worker.status = "done";
-							worker.workspacePath = null;
+							if (schedule?.isolation === "shared") worker.workspacePath = null;
 							pruneDone(state);
 						}
 					}
@@ -819,7 +822,8 @@ Leave the record to the page: no commit hashes, change IDs, check counts, file p
 const RESULTS_BLOCK_RULE = "Title each finding and say what held or didn't. Use setup for conditions and proof to say what a saved file shows.";
 
 /** How main and background coordinators write reports and move tasks; byte-stable. */
-const REPORT_RULES = `Each task has a report the owner reads instead of the chat. Now is automatic; holding a task alone is not activity. Keep Results and Next current with \`board.write_report\`. Prefer \`blocks\` for new reports. Start with Summary in one or two sentences, then Results. Replace only the named sections; \`[]\` clears blocks. Plain sections still work for a short Next or a long numbered procedure. Save a short \`milestone\` only for meaningful changes. Nothing made up.
+function reportRules(builder = false) {
+	return `Each task has a report the owner reads instead of the chat. Now is automatic; holding a task alone is not activity. Keep Results and Next current with \`board.write_report\`. Prefer \`blocks\` for new reports. Start with Summary in one or two sentences, then Results. Replace only the named sections; \`[]\` clears blocks. Plain sections still work for a short Next or a long numbered procedure. Save a short \`milestone\` only for meaningful changes. Nothing made up.
 
 ${WRITING_RULE}
 
@@ -836,18 +840,21 @@ A message starting with "[task T12, feedback F3] " is feedback F3 on that task. 
 
 A message starting with "[reports]" names stale sections or detail that is only in chat. Read the task with show_task. Rewrite only stale sections; file missing detail using the routes above, not in another chat reply. When you read a task earlier and write later, pass the eventSeq show_task gave you as coveredEventSeq, so anything that happened since stays marked.
 
-Only the owner closes a request, a task with no parent. You close its parts: set a part done when you have checked it. Never send a part to review. Put any manual checks in \`steps\` on the request. When a task's work is done but it waits on something outside the owner's control that the owner named (a review, a release, a reply), move it to waiting with that waitingFor note. A worker's report does not move its task: check the work, then move the task yourself. When you keep screenshots or videos for a task with artifact_save, pass its taskId and tag them by platform and state, for example \`web, phone, dark\` (a before/after pair differs only in \`before\` and \`after\`).`;
+Only the owner closes a request, a task with no parent. You close its parts: set a part done when you have checked it. Never send a part to review. Put any manual checks in \`steps\` on the request. When a task's work is done but it waits on something outside the owner's control that the owner named (a review, a release, a reply), move it to waiting with that waitingFor note.${builder ? "" : " A worker's report does not move its task: check the work, then move the task yourself."} When you keep screenshots or videos for a task with artifact_save, pass its taskId and tag them by platform and state, for example \`web, phone, dark\` (a before/after pair differs only in \`before\` and \`after\`).`;
+}
+const REPORT_RULES = reportRules();
 
 /**
  * The "Show UI changes" rule (`project.uiProof`), as the paragraph plus its blank line, or "" when the setting is off.
  * Byte-stable: it depends only on the setting. The coordinator also puts it in worker briefs and keeps the demo recipe;
  * a worker only follows it.
  */
-export function uiProofParagraph(project: Project, role: "coordinator" | "worker"): string {
+export function uiProofParagraph(project: Project, role: "coordinator" | "worker" | "builder"): string {
 	if (project.uiProof === "off") return "";
 	const videos = project.uiProof === "screenshots-and-videos";
-	const coordinator = role === "coordinator";
+	const coordinator = role !== "worker";
 	const proof = `Any change a user can see in a UI (a web page, an app screen) is proven before ${coordinator ? "it goes to review" : "you report"}. For a bug, show it before and after: reproduce it first, then show it fixed. Use before/after screenshots${videos ? ", plus a short screen recording of the interaction" : ""}. Drive the real UI headless (a browser, or an emulator or device for an app). Save the proof with artifact_save and taskId, tagged by platform and state. Say what it shows in \`results\`, without listing the files. A change with nothing visible needs no proof, and backends and terminals are never recorded. An HTML artifact saved with artifact_save is its own proof: the owner opens it directly, so don't screenshot or record it.`;
+	if (role === "builder") return `${proof} Use the demo recipe in project memory or record one for next time.\n\n`;
 	return `${
 		coordinator
 			? `${proof} Put this rule in every worker brief. The first time the project needs a demo, work out the recipe (how to start the app, test data, how to drive the UI, where artifacts may live) and keep it in project memory, so later workers reuse it.`
@@ -873,9 +880,12 @@ const WORKER_MESSAGE_RULES = "To add to a running worker's current task, use wor
 const REQUEST_PARTS_RULE = `Work needed to finish the request gets a required part with \`parent\` only, even if unplanned. Separate work discovered along the way gets \`foundWhile\`; a see-also gets \`related\`. Move the request to review once, when every part is done, dropped or waiting and the whole outcome is ready. Write its summary for the whole request. If the owner sends a request back, fix it on that request, not as a new task.`;
 
 const TASK_EVERY_SUBJECT = "Every subject the user raises is a task on the project's board, kept with the `board` tool. Before you reply, find its task or add one with add_task.";
-const FILE_QUICK_ANSWERS = "Not every message needs a task. When the owner asks a question, wants a status, or asks for a small errand whose result is one answer, reply and file it with the board action answer: a short title, the full answer and any related tasks. Add a task when something is to be built, changed or looked into with a result to review, or when it needs a worker for more than a few minutes. If an answer turns into work, add the task with fromAnswer. A question about a task still goes on that task.";
+const QUICK_ANSWERS = "Not every message needs a task. When the owner asks a question, wants a status, or asks for a small errand whose result is one answer, reply and file it with the board action answer: a short title, the full answer and any related tasks. Add a task when something is to be built, changed or looked into with a result to review";
+const ANSWER_TO_TASK = ". If an answer turns into work, add the task with fromAnswer. A question about a task still goes on that task.";
+const FILE_QUICK_ANSWERS = QUICK_ANSWERS + ", or when it needs a worker for more than a few minutes" + ANSWER_TO_TASK;
 const WORKING_ANSWER_RULE = "For a short errand that uses a worker, file answer with state working and workerId, then file the reply with the same answerId.";
-const BOARD_TASK_RULES = `Title a task with a short, plain outcome, such as "Complete the example change"; its tickets and pull requests go in its refs as full links (look up the link with gh or acli when you only know the key or number), never in the title. ${REQUEST_PARTS_RULE} Wait for another task with status todo and blockedBy (freed when it closes); blocked is for failure or being stuck and requires blockedReason. Pass taskId to worker_spawn for board work, including review fixes and work restarting from waiting. A linked spawn moves the task to in_progress and a linked failure moves it to blocked. The harness can infer a single task from this turn's task-scoped owner messages or a background thread's assigned task, but it does not guess from general chat or the worker brief. Use taskId: null only for work with no board task. Pass taskId to thread_start for board work too. The harness writes Now automatically.`;
+const TASK_DETAILS = `Title a task with a short, plain outcome, such as "Complete the example change"; its tickets and pull requests go in its refs as full links (look up the link with gh or acli when you only know the key or number), never in the title. ${REQUEST_PARTS_RULE} Wait for another task with status todo and blockedBy (freed when it closes); blocked is for failure or being stuck and requires blockedReason.`;
+const BOARD_TASK_RULES = `${TASK_DETAILS} Pass taskId to worker_spawn for board work, including review fixes and work restarting from waiting. A linked spawn moves the task to in_progress and a linked failure moves it to blocked. The harness can infer a single task from this turn's task-scoped owner messages or a background thread's assigned task, but it does not guess from general chat or the worker brief. Use taskId: null only for work with no board task. Pass taskId to thread_start for board work too. The harness writes Now automatically.`;
 
 const GO_LIVE_RULE = `When the project's rules ask the owner before going live, ask once per request, on the request, when its outcome is ready to show. Land its parts on the request's line of work without asking for each one. Offer the choice "Deploy, and do not ask again for this request"; when the owner picks it, record it with \`decide\` on the request and land its later parts once their checks pass.`;
 
@@ -884,7 +894,33 @@ const VERIFICATION_AND_QUESTION_RULES = `Verification has diminishing returns: v
 const BOARD_INPUT_RULES = `Messages starting with "[board]" bring the user's edits and answers, and the tasks whose blockers are all done. The user moves tasks on the board, and each move is an instruction: a task moved to in_progress means start it now; a task moved from review back to in_progress comes with what the user says still needs doing, so act on it; done and dropped on a request mean the owner closed it. The order of the todo tasks is the user's priority, highest first: start them in that order.`;
 
 /** General and area coordinators talk to the owner directly and follow the same working rules. */
-function directCoordinatorSection(project: Project, answers: boolean, answersWorkAndTasks: boolean): string {
+export function builderSection(project: Project, answers: boolean): string {
+	return `You do the work yourself in this chat. Read the project, plan, edit, run commands and check the result here. You cannot start workers, background jobs, coordinators or schedules. Do not ask another chat to do your work.
+
+Before a long step, say in one line what you will do. You can wait for a build or test to finish. Use a timeout and never sleep or poll just to pass time. The owner's messages reach you between steps.
+
+If the work is too big for one chat, say so and name the pieces. Explain what you can do in sequence here and what a chat with workers could do in parallel. Keep making progress unless the owner needs to decide something.
+
+${answers ? QUICK_ANSWERS + ANSWER_TO_TASK : TASK_EVERY_SUBJECT}
+For real work, find or add the task with \`board\` before starting. Claim it if unowned. Never work on a task held by another coordinator. Move it to in_progress, keep its report current and check the result against the request. Follow the project rules for commits and include a \`Kemiri-Task: T…\` trailer. Move the request to review when ready. Say what changed, what you checked and what remains.
+${TASK_DETAILS}
+${BUILDER_PHASE_RULE}
+
+${CODE_LINK_GUIDANCE}
+${artifactReviewRules(true)}
+
+${reportRules(true)}
+
+${COMMAND_CARE_RULE}
+
+${VERIFICATION_AND_QUESTION_RULES} ${GO_LIVE_RULE}
+${BOARD_INPUT_RULES}
+If a schedule sends a report, check the outcome before relying on it. When a harness input needs no answer, reply with exactly [quiet] and nothing else. Never do this for a message from the owner, a warning or a question.
+
+${uiProofParagraph(project, "builder")}${CODEMODE_GUIDANCE}`;
+}
+
+function delegatedCoordinatorSection(project: Project, answers: boolean, answersWorkAndTasks: boolean): string {
 	return `You do the thinking: plan, delegate, review, merge. Write code only for small, local fixes; hand real work to workers. Claim a task before starting if it does not already belong to you; do not work on a task another coordinator holds.
 
 Stay responsive: the owner is waiting on the other end of every turn, so answer quickly and never block a turn on a wait or a poll — not a sleep, not a loop of status checks, nothing that keeps you "working" while nothing changes. Delegate anything long (a CI watch, a long build or test run, any kind of wait) to a worker with worker_spawn, or to a schedule with schedule_save when it should recur, then end your turn. Use thread_start for a background job with one task and a complete brief. Review your jobs' summaries and failures like worker reports. You get the report when it arrives, including from the owner's next message if you are already answering them.
@@ -922,7 +958,7 @@ Every worker ends with a report: outcome, files changed, workspace and change ID
 
 /** General keeps the project checkout and can schedule recurring work. */
 export function coordinatorSection(project: Project, answers = false, answersWorkAndTasks = false): string {
-	return directCoordinatorSection(project, answers, answersWorkAndTasks);
+	return delegatedCoordinatorSection(project, answers, answersWorkAndTasks);
 }
 
 const CODE_LINK_GUIDANCE = `Cite code in chat, answers or reports as \`path:start-end\` (optional @commit for a pinned Git version). Always cite full paths from the project root, never from a subfolder. Add @commit when reading a commit instead of the checkout. Take line numbers this turn from the cited source, never saved copies. Unpinned answers and reports open the coordinator checkout; pin commits from other sources. Broken links are refused.`;
@@ -930,8 +966,11 @@ const CODE_LINK_GUIDANCE = `Cite code in chat, answers or reports as \`path:star
 /** Shared by every coordinator and worker so commands do not hide their outcome or their cost. */
 export const COMMAND_CARE_RULE = `Do not cut command output with \`head\`, because Kemiri already keeps the end of the output and saves the full log. When a command is meant to be narrow, confirm that it really is narrow if that is cheap. If a command slowed the machine or left processes behind, say so in your report.`;
 
-const ARTIFACT_REVIEW_RULES = `A message starting Comments on "…" with an (artifact <id>~<n>, <file>) line reviews that artifact version (possibly after a task feedback prefix). Clarify: answer it; if it came as task feedback, put the answer in the feedback note. Change / Show differently / Cut: artifact_read that version, edit the copy, then artifact_save with artifactId to publish the next version. Keep: leave that part unchanged in a rewrite. If it came as task feedback, settle any questions sent back by the note, then mark it handling when you act and addressed when done. Name the new version if you made one.
-If an (artifact <id>~<n>, <file>) message is about a done task, answer plain questions in chat without a task. For a change, add a small follow-up with foundWhile pointing to the old task, have its worker save with artifact_save artifactId and the follow-up taskId, and say in chat what you did. If the owner asks to reopen the old task or only answer, follow that.`;
+function artifactReviewRules(builder: boolean) {
+	return `A message starting Comments on "…" with an (artifact <id>~<n>, <file>) line reviews that artifact version (possibly after a task feedback prefix). Clarify: answer it; if it came as task feedback, put the answer in the feedback note. Change / Show differently / Cut: artifact_read that version, edit the copy, then artifact_save with artifactId to publish the next version. Keep: leave that part unchanged in a rewrite. If it came as task feedback, settle any questions sent back by the note, then mark it handling when you act and addressed when done. Name the new version if you made one.
+If an (artifact <id>~<n>, <file>) message is about a done task, answer plain questions in chat without a task. For a change, add a small follow-up with foundWhile pointing to the old task, ${builder ? "save" : "have its worker save"} with artifact_save artifactId and the follow-up taskId, and say in chat what you did. If the owner asks to reopen the old task or only answer, follow that.`;
+}
+const ARTIFACT_REVIEW_RULES = artifactReviewRules(false);
 
 /**
  * What a background thread is told in place of main's coordinator section: the same way of working, but in its own
@@ -1291,6 +1330,7 @@ function createCheckInTask(service: WorkerService): Task<null, CheckInState, nul
 					if (coordinator) {
 						const requestId = `worker-checkin:${task.id}:${task.state.checkpoint.due}`;
 						await service.harness.commit(async tx => {
+							if (await service.isDirectIn(tx, coordinator.id)) return;
 							const entry = harnessEntry("checkin");
 							if (!await service.coordinators.queueWhileHeld?.(tx, coordinator.id, text, requestId, entry)) {
 								await coordinator.admit(tx, { type: "input", entry, content: text, whenBusy: "followUp", requestId });
@@ -1344,6 +1384,7 @@ export type WorkerServiceOptions = {
  taskArtifactSaves?: () => Promise<readonly TaskArtifactSave[]>;
 	invalidateRequestIdentity?: (conversationId: number) => void;
 	requestLogStore?: Pick<RequestLogStore, "workerRequestTotals">;
+	isDirectIn?: (tx: Tx, conversationId: number) => Promise<boolean>;
 	runningJobModelOverrides?: (context: Context) => Promise<readonly ModelRef[]>;
 	taskChanges?: Pick<TaskChangeObserver, "rememberWorkspace" | "recordWorkspace" | "forgetWorkspace">;
 	/**
@@ -2358,9 +2399,13 @@ export class WorkerService {
 		return task === undefined || task.state.status === "terminal";
 	}
 
+	isDirectIn(tx: Tx, conversationId: number) {
+		return this.#options.isDirectIn?.(tx, conversationId) ?? false;
+	}
+
 	/** Create the check-in timer in the spawn or send commit, unless a concurrent one already recorded itself. */
 	async startCheckIn(tx: Tx, doc: WorkersState, conversationId: number, needed: boolean): Promise<void> {
-		if (!needed || doc.checkInTaskId !== null) return;
+		if (!needed || doc.checkInTaskId !== null || await this.isDirectIn(tx, conversationId)) return;
 		doc.checkInTaskId = await tx.createTask(this.checkInTask, null, {
 			ownership: { kind: "conversation" },
 			conversationId: conversationId as ConversationId,
@@ -2379,6 +2424,7 @@ export class WorkerService {
 		const { projectBrief } = input;
 		// A transaction may not read tables after its first write, so the document comes first. The board is main's.
 		if (this.coordinators.deleting.has(this.coordinators.threadIdOf(coordinatorId) ?? "") || this.coordinators.removedConversations.has(coordinatorId)) throw new ServerError("bad_request", "Coordinator unavailable.");
+		if (!input.scheduleId && await this.isDirectIn(tx, coordinatorId)) throw new ServerError("bad_request", "This chat builds itself.");
 		const doc = await tx.doc(WorkersDoc, coordinatorId as ConversationId);
 		const board = input.taskId === null ? undefined : await openBoard(tx, this.mainId as ConversationId);
 		if (board !== undefined && !board.tasks.some((task) => task.id === input.taskId)) {
@@ -3156,6 +3202,9 @@ function createWorkerExtension(service: WorkerService, models: Models): Extensio
 
 	return defineExtension({
 		name: "worker-tools",
+		wraps: [{ kind: "tool", tool: "board", wrap: tool => ({
+			...tool, description: tool.description.replace(BUILDER_PHASE_RULE, PHASE_TASK_RULE),
+		}) }],
 		namespace: { name: "workers", description: "List and inspect the project's workers." },
 		tasks: [WorkerAnchor, service.reporterTask, service.checkInTask],
 		tools: [spawnTool, sendTool, stopTool, peekTool, listTool, forgetTool] as ToolRegistration[],

@@ -88,6 +88,8 @@ export class UsageDrainProjects {
 		if (!place || biggestRun === JSON.stringify([projectId, place.conversationId])) return undefined;
 		const record = threads.get(projectId)?.[threadId];
 		if (threadId !== "main" && (!record || record.archived || record.held)) return undefined;
+		// A builder cannot stop and restart workers. Let the owner handle the pause.
+		if (await runtime.threads.buildsItself(threadId)) return undefined;
 		const localSpend = incident.spenders.filter(row => row.projectId === projectId).slice(0, 10);
 		const lines = await Promise.all(localSpend.map(async row => {
 			const run = await this.#run(runtime, row);
@@ -103,6 +105,7 @@ export class UsageDrainProjects {
 	async investigatorAvailable(investigator: Investigator): Promise<boolean> {
 		const runtime = await this.#open(investigator.projectId);
 		if (runtime.project.archived || runtime.coordinators.placeOfThread(investigator.threadId)?.conversationId !== investigator.conversationId) return false;
+		if (await runtime.threads.buildsItself(investigator.threadId)) return false;
 		if (investigator.threadId === "main") return true;
 		const record = await runtime.threads.record(investigator.threadId);
 		return record !== undefined && !record.archived && !record.held;
@@ -110,6 +113,7 @@ export class UsageDrainProjects {
 
 	async deliverFacts(incident: DrainIncident, investigator: Investigator): Promise<boolean> {
 		const runtime = await this.#open(investigator.projectId);
+		if (await runtime.threads.buildsItself(investigator.threadId)) return false;
 		return runtime.threads.deliverUsageMessage(investigator.threadId, investigator.facts, `usage-drain-facts:${incident.id}`, "refuse");
 	}
 
@@ -177,7 +181,8 @@ export class UsageDrainProjects {
 				if ("kind" in record) await runtime.threads.stopThread(record.id);
 				else await runtime.workers.stopForUsageDrain(target.ownerThreadId, record.id, record.conversationId);
 			} else if (record.status !== "stopped") continue;
-			const content = `[usage] The owner chose to stop ${"kind" in record ? "job" : "worker"} ${JSON.stringify(target.name)} on ${target.run.model} after a fast subscription drain. Restart it on a project worker model with the same brief. Do not restart it if it already finished.`;
+			const next = await runtime.threads.buildsItself(target.ownerThreadId) ? "Check the outcome and tell the owner what remains." : "Restart it on a project worker model with the same brief. Do not restart it if it already finished.";
+			const content = `[usage] The owner chose to stop ${"kind" in record ? "job" : "worker"} ${JSON.stringify(target.name)} on ${target.run.model} after a fast subscription drain. ${next}`;
 			await runtime.threads.deliverUsageMessage(target.ownerThreadId, content, `usage-drain-stop:${incident.id}:${target.run.conversationId}`, "queue");
 		}
 	}

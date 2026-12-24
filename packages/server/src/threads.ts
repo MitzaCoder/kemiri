@@ -97,7 +97,7 @@ import {
 	taskForSchedule,
 	taskTime,
 } from "./board.ts";
-import type { CoordinatorPlace, Coordinators } from "./coordinators.ts";
+import { isBuilder, type CoordinatorPlace, type Coordinators } from "./coordinators.ts";
 import { ServerError, errorMessage } from "./errors.ts";
 import { failureLine } from "./failure-line.ts";
 import { JjError, ensureJjWorkspace, jjRoot } from "./jj.ts";
@@ -109,6 +109,7 @@ import {
 	DELEGATED_THINKING_DESCRIPTION,
 	type WorkerService,
 	WorkersDoc,
+	builderSection,
 	entryLines,
 	excerpt,
 	formatDuration,
@@ -128,7 +129,8 @@ const THREAD_CHECK_IN_ENTRIES = 4;
 const THREAD_CHECK_IN_LINE_CHARS = 110;
 
 const GENERAL = { title: "General", area: "Everything without a home.", color: null };
-type MainThreadRecord = { title: string; area: string; color: string | null; lifecycleOperations?: string[] };
+type ChatWork = ThreadSummary["work"];
+type MainThreadRecord = { work?: ChatWork; title: string; area: string; color: string | null; lifecycleOperations?: string[] };
 type HeldInput = { entry?: InputSubmissionDraft["entry"]; content: import("@earendil-works/chord/json").JsonRepresentation<UserInput>; requestId: string };
 
 export type ThreadRecord = ModelRoute & {
@@ -162,6 +164,7 @@ export type ThreadRecord = ModelRoute & {
 	model: ModelRef;
 	thinkingLevel: ThinkingLevel | null;
 	workerModel?: WorkerModel;
+	work?: ChatWork;
 	onFinish: "review" | "record";
 	status: ThreadStatus;
 	summary: string | null;
@@ -280,16 +283,19 @@ const ThreadKickoff = defineTask<KickoffInput, { phase: "deliver" }, null>({
 /**
  * Main's paragraph on threads, in its system prompt. Static text, so the prompt stays byte-stable from turn to turn.
  */
-export const PEER_THREADS_SECTION = `Work inside your area. Use thread_list to find the other coordinators and their areas; paths are hints, not locks. When the owner raises work that belongs to another area, add the task, hand it to that coordinator and say where it went. When ownership is unclear, keep it and ask. General takes work without a home.
+function peerRules(builder: boolean) {
+	return `Work inside your area. Use thread_list to find the other coordinators and their areas; paths are hints, not locks. When the owner raises work that belongs to another area, add the task, hand it to that coordinator and say where it went. When ownership is unclear, keep it and ask. General takes work without a home.
 
-Use the board to pass work (handoff), memory for facts that last, and a message only when another coordinator must do or answer something. Say what is needed and by when. Do not thank or acknowledge. In thread_send, use awaitReply when you end your turn waiting for an answer. Answer such a request with kind "reply" and copy its taskId if present. When the owner moves a task away, stop work on it, let running workers finish or stop them, and send the new coordinator what it needs to carry on. 
+Use the board to pass work (handoff), memory for facts that last, and a message only when another coordinator must do or answer something. Say what is needed and by when. Do not thank or acknowledge. In thread_send, use awaitReply when you end your turn waiting for an answer. Answer such a request with kind "reply" and copy its taskId if present. When the owner moves a task away, stop work on it,${builder ? "" : " let running workers finish or stop them,"} and send the new coordinator what it needs to carry on. 
 
 Before landing changes on the project's integration ref, or doing anything else the project's rules say needs the landing turn, take it with project_turn. If queued, end your turn and wait for the [turn] grant. Follow the project's own rules while holding it and release it right after. Never hold the landing turn while waiting for approval or anything else.`;
+}
+export const PEER_THREADS_SECTION = peerRules(false);
 
 export const MAIN_THREADS_SECTION = `You are the default coordinator and keep the project checkout. Use coordinator_start when the owner asks for an enduring area of work. Other coordinators cannot call it.`;
 
-export function mainThreadInstructions(project: Project, { title, area }: { title: string; area: string }): string {
-	return `${MAIN_THREADS_SECTION}
+export function mainThreadInstructions(project: Project, { title, area, work }: { title: string; area: string; work?: ChatWork }): string {
+	return `${work === "direct" ? "You are the default coordinator and keep the project checkout." : MAIN_THREADS_SECTION}
 
 You coordinate the project ${JSON.stringify(project.name)} at ${project.path}. Your name is ${JSON.stringify(title)} (thread main). Your area: ${JSON.stringify(area)}`;
 }
@@ -302,6 +308,7 @@ export function threadInstructions(options: {
 	checkout: string;
 	checkoutKind: "jj" | "directory";
 	startedBy: ThreadStartedBy;
+	work?: ChatWork;
 	area?: string;
 	parentThreadId?: string;
 	/** The board task it was started for. */
@@ -314,8 +321,8 @@ export function threadInstructions(options: {
 			: `\n\nYou were started for the board task ${options.taskId} and hold it. The user reads that task, not this conversation: keep Results and Next current with \`board.write_report\`, giving each result its own block. Now is automatic. If it is a request, move it to review once its whole outcome is ready; if it is a part, mark it done once you have checked it.`;
 	const workspace =
 		checkoutKind === "jj"
-			? `Your workspace is ${checkout}, a jj workspace of the project's repository, started from main's working copy. Do your work and merge your workers' changes there, and commit it; name the change IDs in your summary. Add an \`Kemiri-Task: T…\` trailer to commit descriptions.`
-			: `Your workspace is ${checkout}, a directory of your own. The project at ${project.path} is not a jj repository, so make your checkouts here: a git worktree (\`git -C ${project.path} worktree add ${checkout}/<name> -b <branch>\`) or a clone. Workers with isolation "workspace" need jj and are not available; spawn "shared" workers and name the worktree they work in.`;
+			? `Your workspace is ${checkout}, a jj workspace of the project's repository, started from main's working copy. Do your work${options.work === "direct" ? "" : " and merge your workers' changes"} there, and commit it; name the change IDs in your summary. Add an \`Kemiri-Task: T…\` trailer to commit descriptions.`
+			: `Your workspace is ${checkout}, a directory of your own. The project at ${project.path} is not a jj repository, so make your checkouts here: a git worktree (\`git -C ${project.path} worktree add ${checkout}/<name> -b <branch>\`) or a clone.${options.work === "direct" ? "" : ' Workers with isolation "workspace" need jj and are not available; spawn "shared" workers and name the worktree they work in.'}`;
 	if (options.area !== undefined) return `You are the coordinator ${JSON.stringify(title)} (thread ${id}) of ${JSON.stringify(project.name)}. The owner talks to you directly.
 
 Your area: ${JSON.stringify(options.area)}
@@ -427,7 +434,7 @@ export type ThreadServiceOptions = {
 	 * Extensions a background thread removes besides the thread-start tools: the schedule tools, which stay main's. A
 	 * function, since some are built after this service; read at each start.
 	 */
-	removedExtensions: (kind: ThreadKind) => readonly Extension[];
+	removedExtensions: (kind: ThreadKind, direct: boolean) => readonly Extension[];
 	archiveSchedules?: (threadId: string, action: "move" | "disable") => Promise<void>;
 	/** Main's activity: its status in the list. */
 	mainActivity: () => ProjectActivity;
@@ -441,7 +448,7 @@ export type ThreadServiceOptions = {
 };
 
 /** What starts a thread: main's `thread_start`, or a schedule. */
-type CoordinatorCreate = Pick<ThreadsCreateRequest, "title" | "area" | "paths" | "color" | "model" | "thinkingLevel" | "taskIds">;
+type CoordinatorCreate = Pick<ThreadsCreateRequest, "title" | "area" | "paths" | "color" | "model" | "thinkingLevel" | "taskIds" | "work">;
 
 export type ThreadStartInput = {
 	coordinator?: CoordinatorCreate;
@@ -582,6 +589,10 @@ export class ThreadService {
 
 	get project(): Project {
 		return this.#options.project();
+	}
+
+	get builderRules() {
+		return builderSection(this.project, this.#options.workers.answersEnabled);
 	}
 
 	get coordinators(): Coordinators {
@@ -808,6 +819,7 @@ export class ThreadService {
 			title: record.title,
 			...this.#summaryFields(record.id, record.kind, this.#activities.get(record.id)),
 			...(record.parentThreadId === undefined ? {} : { parentThreadId: record.parentThreadId }),
+			...(record.work && { work: record.work }),
 			...(record.area === undefined ? {} : { area: record.area }),
 			...(record.paths === undefined ? {} : { paths: record.paths }),
 			...(record.color === undefined ? {} : { color: record.color }),
@@ -848,6 +860,7 @@ export class ThreadService {
 		return {
 			id: MAIN_THREAD_ID,
 			title: state.main.title,
+			...(state.main.work && { work: state.main.work }),
 			...this.#summaryFields(MAIN_THREAD_ID, "coordinator", activity),
 			area: state.main.area,
 			color: state.main.color,
@@ -1383,6 +1396,9 @@ export class ThreadService {
 			if (existing) return { record: normalizeThreadRecord(JSON.parse(JSON.stringify(existing)) as StoredThreadRecord), notices: [], existed: true };
 			if (doc.threads[id]) throw new ServerError("bad_request", `Thread ID ${id} is already in use. Try again.`);
 			const currentParent = doc.threads[parentThreadId];
+			if (!input.scheduleId && !input.coordinator && (parentThreadId === MAIN_THREAD_ID ? doc.main : currentParent)?.work === "direct") {
+				throw new ServerError("bad_request", "This chat builds itself.");
+			}
 			if (parentThreadId !== MAIN_THREAD_ID && (currentParent?.kind !== "coordinator" || currentParent.archived || currentParent.held)) {
 				throw new ServerError("bad_request", "The parent must be an unpaused, unarchived coordinator.");
 			}
@@ -1413,7 +1429,7 @@ export class ThreadService {
 				model: threadModel,
 				thinkingLevel,
 				cwd: place.checkout,
-				extensions: this.extensionsFor(input.coordinator ? "coordinator" : "job"),
+				extensions: this.extensionsFor(input.coordinator ? "coordinator" : "job", input.coordinator?.work),
 				instructions: threadInstructions({
 					id,
 					title,
@@ -1423,14 +1439,14 @@ export class ThreadService {
 					startedBy: input.startedBy,
 					parentThreadId,
 					taskId,
-					...(input.coordinator ? { area: input.coordinator.area } : {}),
+					...(input.coordinator ? { area: input.coordinator.area, work: input.coordinator.work } : {}),
 				}),
 			});
 			const created: ThreadRecord = {
 				id,
 				kind: input.coordinator ? "coordinator" : "job",
 				parentThreadId,
-				...(input.coordinator ? { area: input.coordinator.area, paths: input.coordinator.paths ?? [], color: input.coordinator.color ?? null,
+				...(input.coordinator ? { ...(input.coordinator.work && { work: input.coordinator.work }), area: input.coordinator.area, paths: input.coordinator.paths ?? [], color: input.coordinator.color ?? null,
 					order: Math.max(0, ...Object.values(doc.threads).map(record => record.order ?? 0)) + 1, held: false, heldAt: null } : {}),
 				title,
 				brief: input.brief,
@@ -1509,6 +1525,32 @@ export class ThreadService {
 			line: `${noteField(title)} (${noteField(threadId)}) ${action}${area === undefined ? "" : ` — ${noteField(area, 240).replace(/[.!?]+$/, "")}`}.` }], conversationId);
 	}
 
+	async buildsItself(id: string) {
+		const roster = await this.state();
+		return (id === MAIN_THREAD_ID ? roster.main : roster.threads[id])?.work === "direct";
+	}
+
+	async isDirectIn(tx: Tx, conversationId: number) {
+		const roster = await tx.doc(ThreadsDoc, this.#mainId);
+		const id = this.threadIdOf(conversationId);
+		return (id === MAIN_THREAD_ID ? roster.main : id ? roster.threads[id] : undefined)?.work === "direct";
+	}
+
+	/** Read ownership and the live run inside the same commit that changes instructions and tools. */
+	async #checkSwitch(tx: Tx, doc: StoredThreadsState, id: string, conversationId: ConversationId, title: string) {
+		const workers = await tx.doc(WorkersDoc, conversationId);
+		const count = Object.values(workers.workers).filter(worker => worker.status !== "done").length;
+		const jobs = Object.values(doc.threads).filter(job => job.kind !== "coordinator" &&
+			(job.parentThreadId ?? MAIN_THREAD_ID) === id && !isThreadArchived(job, this.now())).length;
+		if (count || jobs) {
+			const reasons = [];
+			if (count) reasons.push(`${count} worker${count === 1 ? " still belongs" : "s still belong"} to ${title}. It can switch when ${count === 1 ? "it is" : "they are"} finished and released.`);
+			if (jobs) reasons.push(`${jobs} background job${jobs === 1 ? " still belongs" : "s still belong"} to ${title}. Finish and archive ${jobs === 1 ? "it" : "them"} first.`);
+			throw new ServerError("bad_request", reasons.join(" "));
+		}
+		if ((await tx.doc(LiveDoc, conversationId)).run) throw new ServerError("bad_request", `Wait for ${title} to finish this turn before switching.`);
+	}
+
 	async update(threadId: string, input: Omit<ThreadsUpdateRequest, "type" | "id" | "projectId" | "threadId">): Promise<ThreadSummary> {
 		if (this.coordinators.deleting.has(threadId)) throw new ServerError("bad_request", "Coordinator deletion is pending.");
 		const title = input.title === undefined ? undefined : requiredText(input.title, "Title");
@@ -1526,9 +1568,14 @@ export class ThreadService {
 			if (threadId === MAIN_THREAD_ID) {
 				if (input.promote) throw new ServerError("bad_request", "General is already a coordinator.");
 				if (changesModelSettings || paths !== undefined || order !== undefined) throw new ServerError("bad_request", "Only title, area and color can be edited for General here.");
-				if (title === undefined && area === undefined && color === undefined) return;
+				if (title === undefined && area === undefined && color === undefined && input.work === undefined) return;
 				doc.main ??= { ...GENERAL };
 				if (!applyLifecycleOperation(doc.main, "update", input.operationId)) return;
+				const switching = input.work !== undefined && input.work !== (doc.main.work ?? "delegated");
+				if (switching) {
+					await this.#checkSwitch(tx, doc, threadId, this.#mainId, doc.main.title);
+					doc.main.work = input.work;
+				}
 				if (title !== undefined && title !== doc.main.title) {
 					doc.main.title = title;
 					await this.#rosterNote(tx, threadId, this.#mainId, title, "renamed");
@@ -1538,7 +1585,10 @@ export class ThreadService {
 					await this.#rosterNote(tx, threadId, this.#mainId, doc.main.title, "re-scoped", area);
 				}
 				if (color !== undefined) doc.main.color = color;
-				if (title !== undefined || area !== undefined) await configure(tx, this.#mainId, { instructions: mainThreadInstructions(this.project, doc.main) });
+				if (switching || title !== undefined || area !== undefined) await configure(tx, this.#mainId, {
+					instructions: mainThreadInstructions(this.project, doc.main),
+					...(switching && { extensions: this.extensionsFor("coordinator", doc.main.work) }),
+				});
 				return;
 			}
 			const record = doc.threads[threadId];
@@ -1547,6 +1597,9 @@ export class ThreadService {
 			if (changesModelSettings && isThreadArchived(normalizeThreadRecord(record), this.now())) {
 				throw new ServerError("bad_request", "Restore this thread before changing its model settings.");
 			}
+			if (input.work !== undefined && record.kind !== "coordinator") throw new ServerError("bad_request", "Only a coordinator can choose who does the work.");
+			const switching = input.work !== undefined && input.work !== (record.work ?? "delegated");
+			if (switching) await this.#checkSwitch(tx, doc, threadId, record.conversationId as ConversationId, record.title);
 			const promoting = input.promote === true && record.kind !== "coordinator";
 			if (promoting) {
 				if (area === undefined || isThreadArchived(normalizeThreadRecord(record), this.now())) throw new ServerError("bad_request", "Choose an area and restore the job before keeping it as a coordinator.");
@@ -1564,6 +1617,7 @@ export class ThreadService {
 			const before = JSON.stringify(record);
 			const renamed = title !== undefined && title !== record.title;
 			const rescoped = (area !== undefined && area !== record.area) || (paths !== undefined && JSON.stringify(paths) !== JSON.stringify(record.paths));
+			if (switching) record.work = input.work;
 			if (title !== undefined) record.title = title;
 			if (area !== undefined) record.area = area;
 			if (color !== undefined) record.color = color;
@@ -1582,10 +1636,10 @@ export class ThreadService {
 			if (promoting) await this.#rosterNote(tx, threadId, record.conversationId, record.title, "kept as a coordinator", area);
 			else if (renamed) await this.#rosterNote(tx, threadId, record.conversationId, record.title, "renamed");
 			if (rescoped && !promoting) await this.#rosterNote(tx, threadId, record.conversationId, record.title, "re-scoped", record.area);
-			if (promoting || title !== undefined || area !== undefined || model !== undefined || thinkingLevel !== undefined) {
+			if (switching || promoting || title !== undefined || area !== undefined || model !== undefined || thinkingLevel !== undefined) {
 				await configure(tx, record.conversationId as ConversationId, {
 					model: record.model, thinkingLevel: record.thinkingLevel,
-					...(promoting ? { extensions: this.extensionsFor("coordinator") } : {}),
+					...(promoting || switching ? { extensions: this.extensionsFor("coordinator", record.work) } : {}),
 					instructions: threadInstructions({ ...record, project: this.project }),
 				});
 			}
@@ -1843,10 +1897,12 @@ export class ThreadService {
 		return this.summaryOf((await this.record(threadId)) ?? current);
 	}
 
-	extensionsFor(kind: ThreadKind) {
+	extensionsFor(kind: ThreadKind, work?: ChatWork) {
+		const direct = kind === "coordinator" && work === "direct";
 		return {
 			add: [mcpRoleExtension(kind === "coordinator" ? "coordinator" : "background")],
-			remove: [mcpRoleExtension("workers"), ...this.#options.removedExtensions(kind),
+			remove: [mcpRoleExtension("workers"), ...this.#options.removedExtensions(kind, direct),
+				...(direct ? [this.startExtension] : []),
 				...(kind === "coordinator" ? [mcpRoleExtension("background"), this.finishExtension] : [mcpRoleExtension("coordinator"), this.startExtension])],
 		};
 	}
@@ -2100,6 +2156,10 @@ export class ThreadService {
 			const doc = await tx.doc(ThreadMessagesDoc, this.#mainId);
 			const roster = await tx.doc(ThreadsDoc, this.#mainId);
 			const receiver = roster.threads[input.receiver];
+			const sender = input.sender === MAIN_THREAD_ID ? roster.main : roster.threads[input.sender];
+			if (sender?.work === "direct" && input.receiver !== MAIN_THREAD_ID && receiver?.kind !== "coordinator") {
+				throw new ServerError("bad_request", "This chat can message other coordinators only.");
+			}
 			if (input.receiver !== MAIN_THREAD_ID && (!receiver || receiver.deletePause || this.coordinators.deleting.has(input.receiver))) throw new ServerError("bad_request", "The receiving thread is unavailable.");
 			if (doc.messages.some(message => message.id === id) || await tx.submissionByRequest(conversation.id, id)
 				|| receiver?.heldInputReceipts?.includes(id)) return undefined;
@@ -2168,6 +2228,7 @@ export class ThreadService {
 			kind: "coordinator",
 			parentThreadId: MAIN_THREAD_ID,
 			title: state.main.title,
+			...(state.main.work && { work: state.main.work }),
 			brief: "",
 			conversationId: this.#mainId as number,
 			anchorTaskId: 0,
@@ -2282,6 +2343,7 @@ const thinkingLevelSchema = Type.Union(THINKING_LEVELS.map((level) => Type.Liter
 
 function describeRecordLine(summary: ThreadSummary): string {
 	const parts = [`${summary.id} — ${summary.title} (${summary.kind ?? "job"})`, `  status: ${summary.status}${summary.current === null ? "" : `; ${summary.current}`}`];
+	if (summary.work === "direct") parts.push("  Builds itself");
 	if (summary.kind === "coordinator") parts.push(`  area: ${summary.area ?? ""}; paths: ${summary.paths?.join(", ") || "none"}; held: ${summary.held ?? false}`);
 	if (summary.kind === "job") {
 		parts.push(
@@ -2311,7 +2373,8 @@ function createThreadStartExtension(service: ThreadService, models: Models): Ext
 			try {
 				const selection = model === undefined ? undefined : await resolveAgentModel(models, model, "thread");
 				if (selection?.ok === false) return toolText(selection.message, { isError: true });
-				const thread = await service.create({ ...args, ...(selection ? { model: selection.model } : {}) }, `tool:${api.callId}`, change => api.commit(change, context));
+				if ("work" in args) return toolText("Only the owner can choose who does the work.", { isError: true });
+				const thread = await service.create({ title: args.title, area: args.area, paths: args.paths, thinkingLevel: args.thinkingLevel, ...(selection ? { model: selection.model } : {}) }, `tool:${api.callId}`, change => api.commit(change, context));
 				const modelLabel = thread.model ? ` on ${modelRefText(thread.model)}` : "";
 				return toolText(`Coordinator ${thread.title} (${thread.id}) is ready${modelLabel}. It waits for a message or a task.`, { details: { threadId: thread.id, conversationId: thread.conversationId } });
 			} catch (error) { return toolText(errorMessage(error), { isError: true }); }
@@ -2581,7 +2644,11 @@ function createThreadExtension(service: ThreadService): Extension {
 	return defineExtension({
 		name: "thread-tools",
 		tools: [listTool, peekTool, sendTool, turnTool] as ToolRegistration[],
-		sections: [section("coordinator-peers", input => service.coordinators.isCoordinator(input.conversationId) ? PEER_THREADS_SECTION : undefined)],
+		sections: [section("coordinator-peers", input => {
+			if (!service.coordinators.isCoordinator(input.conversationId)) return undefined;
+			return !isBuilder(input.agent)
+				? PEER_THREADS_SECTION : `${service.builderRules}\n\n${peerRules(true)}`;
+		})],
 	});
 }
 

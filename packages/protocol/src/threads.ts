@@ -62,6 +62,10 @@ export const AttentionFailureSchema = Type.Object({
 });
 export type AttentionFailure = Static<typeof AttentionFailureSchema>;
 
+const chatWork = Type.Optional(Type.Union([Type.Literal("delegated"), Type.Literal("direct")], {
+	description: "Coordinator only. Missing on a chat means delegated; omitted updates leave the choice unchanged.",
+}));
+
 export const ThreadSummarySchema = Type.Object({
 	id: Type.String({ minLength: 1, description: 'Unique in the project; "main" is the main thread.' }),
 	title: Type.String(),
@@ -85,6 +89,7 @@ export const ThreadSummarySchema = Type.Object({
 	conversationId: Type.Integer({ minimum: 1 }),
 	model: Type.Union([ModelRefSchema, Type.Null()]),
 	thinkingLevel: Type.Union([ThinkingLevelSchema, Type.Null()]),
+	work: chatWork,
 	workerModel: Type.Optional(WorkerModelSchema),
 	onFinish: Type.Union([Type.Literal("review"), Type.Literal("record")], {
 		description: "What its summary does in main: wake it to review, or just record it.",
@@ -158,6 +163,7 @@ export type ThreadsArchiveRequest = Static<typeof ThreadsArchiveRequestSchema>;
 const title = Type.String({ minLength: 1, maxLength: 120 });
 const area = Type.String({ minLength: 1, maxLength: 2000 });
 const coordinatorSettings = {
+	work: chatWork,
 	paths: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { maxItems: 100 })),
 	color: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: 40 }), Type.Null()])),
 	model: Type.Optional(ModelRefSchema),
