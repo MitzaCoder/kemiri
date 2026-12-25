@@ -155,6 +155,13 @@ internal fun cleanTranscript(
         val row = rows[index++]
         val part = row.parts.first()
         if (part.kind == "cacheWarm" || part.kind == "coordinatorNote") continue
+        // The card stands between the rows of its time. It is not something the chat's own agent did.
+        if (part.kind == ADMIN_BY_TIME) {
+            fold = null
+            flushWork()
+            add(CleanRow.Original(row))
+            continue
+        }
         current = row
         val legacyCheck = afterLegacyCheck
         val kind = activityKind(part)

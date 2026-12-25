@@ -94,6 +94,68 @@ internal fun placeAdminRequests(rows: List<ChatRow>, requests: List<AdminRequest
     return placed to remaining
 }
 
+/** The kind of a card placed by its finish time. Unlike an "admin" part it stands between replies, not inside one. */
+internal const val ADMIN_BY_TIME = "adminByTime"
+
+/**
+ * When each row began. A reply spans several rows here, so only the first carries its time and nothing is placed inside
+ * a reply. A message to another chat splits the reply around it, as on the web.
+ */
+private fun rowTimes(rows: List<ChatRow>, messages: Map<String, ThreadsMessagesResponseMessagesItem>): List<Long?> {
+    var inTurn = false
+    var inReply = false
+    return rows.mapIndexed { index, row ->
+        val part = row.parts.first()
+        val time = if (isReplyRow(row)) {
+            val rest = rows.subList(index, rows.size).asSequence()
+            val began = when {
+                inReply -> null
+                inTurn -> rest.takeWhile(::isReplyRow).flatMap { it.parts }.firstNotNullOfOrNull { it.timestamp }
+                else -> rest.firstNotNullOfOrNull { it.turn }?.timestamp
+            }
+            inTurn = true
+            inReply = true
+            began
+        } else {
+            inReply = false
+            if (part.kind != "peerMessage") inTurn = false
+            messages[part.peerMessageId]?.let { runCatching { java.time.Instant.parse(it.at).toEpochMilli() }.getOrNull() } ?: part.timestamp
+        }
+        if (row.turn != null) { inTurn = false; inReply = false }
+        time
+    }
+}
+
+/**
+ * Place the requests whose call is not in the loaded rows (web `placeByFinishTime`). A finished one becomes a row of its
+ * own, before the first row that began after it finished. The second list belongs below the last row: unfinished
+ * requests, and finished ones while nothing newer exists. A request that finished before the oldest loaded row is left
+ * out, also when the whole history is loaded. [live] is false until the chat's first page has arrived.
+ */
+internal fun placeByFinishTime(rows: List<ChatRow>, requests: List<AdminRequest>, live: Boolean = true,
+    messages: Map<String, ThreadsMessagesResponseMessagesItem> = emptyMap(),
+): Pair<List<ChatRow>, List<AdminRequest>> {
+    if (requests.isEmpty()) return rows to requests
+    val times = rowTimes(rows, messages)
+    val oldest = times.firstNotNullOfOrNull { it }
+    val atEnd = mutableListOf<AdminRequest>()
+    val beforeRow = mutableMapOf<Int, MutableList<Pair<Long, AdminRequest>>>()
+    for (request in requests) {
+        val finished = request.finishedAt?.let { java.time.Instant.parse(it).toEpochMilli() }
+        if (finished == null) { atEnd += request; continue }
+        if (if (oldest == null) !live else finished < oldest) continue
+        val next = times.indexOfFirst { it != null && it > finished }
+        if (next < 0) atEnd += request else beforeRow.getOrPut(next) { mutableListOf() } += finished to request
+    }
+    if (beforeRow.isEmpty()) return rows to atEnd
+    return rows.flatMapIndexed { index, row ->
+        beforeRow[index].orEmpty().sortedBy { it.first }.map { (_, request) ->
+            val key = "admin:${request.requestId}"
+            ChatRow(key, listOf(ChatPart(key, ADMIN_BY_TIME)), adminRequest = request)
+        } + row
+    } to atEnd
+}
+
 private val standaloneTools = setOf("thread_start", "app_publish")
 private val coding = setOf("read","write","edit","bash")
 fun groupParts(parts: List<ChatPart>): List<ChatRow> {
@@ -293,7 +355,7 @@ fun transcript(entries: List<EntryRecord>, liveValue: JsonElement?, keepWarm: Li
         }
         warmByAnchor[e.id].orEmpty().forEach { stretch ->
             flush()
-            parts += ChatPart("cache-warm-${stretch.id}", "cacheWarm", cacheWarmLabel(stretch), detail = cacheWarmDetail(stretch))
+            parts += ChatPart("cache-warm-${stretch.id}", "cacheWarm", cacheWarmLabel(stretch), detail = cacheWarmDetail(stretch), timestamp = stretch.startedAt.toLong())
             stretch.lastReadAt?.let { cache.touch(it.toLong()) }
         }
     }

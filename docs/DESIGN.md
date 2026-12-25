@@ -942,8 +942,13 @@ new submissions. Switching off withdraws pending requests. Revocation invalidate
 - `admin.requests.list` returns `requests` newest first and subscribes the socket to `admin.changed {request}`.
   Repeat on reconnect. Merge by `requestId`. Each tool request stores its `callId`. Web and Android insert
   the card immediately after the matching sudo call (or enclosing code mode call) before collapsing steps.
-  Older sudo results carry `requestId` in their JSON output. If no call is loaded, open requests stay at
-  the live edge and completed cards use the next user message as a fallback.
+  Older sudo results carry `requestId` in their JSON output. When the call is not in the loaded rows,
+  `placeByFinishTime` (web `chat/admin-transcript.ts`, Android `Transcript.kt`) decides. An unfinished
+  request stays below the last row. A finished one becomes a row of its own before the first row, of any
+  kind, that began after it finished, and stays below the last row only while nothing newer exists. It is
+  inserted before the clean view folds rows, so it splits a fold instead of hiding in it. A request that
+  finished before the oldest loaded row is not drawn: loading earlier messages brings it back at its call.
+  One older than the whole chat (another chat's request in main) stays only in the settings history.
   The TS client exposes `onAdminChanged` and `request`; Android
   uses the generated Admin DTOs. `admin.deny {requestId,note?}` returns the finished `request`.
 - `admin.begin {requestId}` opens an exclusive sheet for at most two minutes. Response: `computer`, `user`,

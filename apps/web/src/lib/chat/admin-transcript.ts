@@ -31,3 +31,45 @@ export function placeAdminRequests(items: readonly TranscriptItem[], requests: r
 	});
 	return { items: placed, remaining };
 }
+
+/** When a row began, in milliseconds; undefined for the few kinds that carry no time. */
+function rowTime(item: TranscriptItem): number | undefined {
+	if (item.kind === 'threadMessage') return Date.parse(item.message.at);
+	if (item.kind === 'cacheWarm') return item.stretch.startedAt;
+	return 'timestamp' in item ? item.timestamp : undefined;
+}
+
+/**
+ * Place the requests whose call is not in the loaded rows. A finished one becomes a row of its own, before the first
+ * row that began after it finished. `atEnd` holds what belongs below the last row: unfinished requests, and finished
+ * ones while nothing newer exists. A request that finished before the oldest loaded row is left out, also when the
+ * whole history is loaded. `live` is false until the chat's first page has arrived.
+ */
+export function placeByFinishTime(items: readonly TranscriptItem[], requests: Iterable<AdminRequest>, live = true) {
+	const atEnd: AdminRequest[] = [];
+	const beforeRow = new Map<number, { request: AdminRequest; finished: number }[]>();
+	const times = items.map(rowTime);
+	// A message still waiting to be placed has this device's time and is not part of the loaded history.
+	const oldest = times.find((time, index) => {
+		const item = items[index]!;
+		return time !== undefined && !(item.kind === 'user' && item.waiting);
+	});
+	for (const request of requests) {
+		if (!request.finishedAt) {
+			atEnd.push(request);
+			continue;
+		}
+		const finished = Date.parse(request.finishedAt);
+		if (oldest === undefined ? !live : finished < oldest) continue;
+		const next = times.findIndex(time => time !== undefined && time > finished);
+		if (next < 0) atEnd.push(request);
+		else beforeRow.set(next, [...(beforeRow.get(next) ?? []), { request, finished }]);
+	}
+	if (!beforeRow.size) return { items, atEnd };
+	const placed = items.flatMap((item, index): TranscriptItem[] => [
+		...(beforeRow.get(index) ?? []).sort((a, b) => a.finished - b.finished)
+			.map(({ request }) => ({ kind: 'admin' as const, key: `admin:${request.requestId}`, request })),
+		item,
+	]);
+	return { items: placed, atEnd };
+}

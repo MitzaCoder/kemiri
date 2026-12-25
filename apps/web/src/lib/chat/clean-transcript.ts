@@ -141,6 +141,13 @@ export function cleanTranscript(items: readonly TranscriptItem[], viewing = 'mai
 	}
 	for (const item of items) {
 		if (item.kind === 'cacheWarm' || item.kind === 'coordinatorNote') continue;
+		// The card stands between the rows of its time. It is not something the chat's own agent did.
+		if (item.kind === 'admin') {
+			fold = undefined;
+			flushWork();
+			rows.push(item);
+			continue;
+		}
 		if (running && !(item.kind === 'user' && item.waiting)) {
 			current = item;
 			if (item.kind === 'turn') activeSteps = stepCount(before) + stepCount([item]);

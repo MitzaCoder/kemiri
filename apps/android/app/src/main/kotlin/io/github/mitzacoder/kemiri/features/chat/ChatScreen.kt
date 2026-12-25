@@ -111,10 +111,13 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val failedReplies = remember(state.entries, state.view?.docs?.get("pi.live")) {
         failedReplies(state.entries, state.view?.docs?.get("pi.live").obj())
     }
-    val (originalRows, unplacedRequests) = remember(transcriptRows, conversationRequests, context.route) {
-        placeAdminRequests(transcriptRows, conversationRequests) { request ->
+    val firstPageLoaded = state.view != null
+    // `commands` stay below the last row; every other administrator card is one of the rows.
+    val (originalRows, commands) = remember(transcriptRows, conversationRequests, context.route, firstPageLoaded, messages) {
+        val (atCalls, remaining) = placeAdminRequests(transcriptRows, conversationRequests) { request ->
             request.workerId == context.route.workerId && (request.workerId != null || sameThread(request.threadId, context.route.threadId))
         }
+        placeByFinishTime(atCalls, remaining, firstPageLoaded, messages)
     }
     val queueSupported = connection.supports("queued-inputs") && context.route.workerId == null
     val scope = chat.scope
@@ -412,20 +415,6 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     }
     val showWorkingRow = if (clean) projection?.working != null else showsAgentActivityRow(waitingForUser,working,completed) &&
         ((working && (!wideReplies || !hasLiveAgentReply)) || (completed && lastAvatar < 0))
-    // Fallback for calls outside loaded history or surfaced here from a different conversation.
-    val commandsByNextTurn = remember(rows, unplacedRequests) {
-        val turns = rows.mapNotNull { row ->
-            row.parts.firstOrNull { it.kind == "user" }?.timestamp?.let { row.key to it }
-        }
-        unplacedRequests.groupBy { request ->
-            request.finishedAt?.let { at ->
-                val finished = java.time.Instant.parse(at).toEpochMilli()
-                turns.firstOrNull { it.second > finished }?.first
-            }
-        }.minus(turns.firstOrNull()?.first ?: "")
-    }
-    val commands = commandsByNextTurn[null].orEmpty()
-    val firstPageLoaded = state.view != null
     val highlighting by rememberUpdatedState(transcriptHighlight != null && !highlightDone)
     LaunchedEffect(watch,firstPageLoaded,realRows,waiting,commands,showWorkingRow,chatVisible,imeTargetVisible,sheetHeight) {
         if (!chatVisible || (code != null && imeTargetVisible) || highlighting || state.loadingEarlier || (rows.isEmpty() && waiting.isEmpty())) return@LaunchedEffect
@@ -607,9 +596,6 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
             }
             if (commands.isEmpty() && !showWorkingRow && waiting.isEmpty() && rows.isEmpty()) item { Text(if (state.status == WatchStatus.Live) "Nothing here yet." else "Connecting…",color = Jarvis.colors.fgMuted) }
             itemsIndexed(rows, key = { i,_ -> "${context.route.threadId}:${context.route.workerId}:${rowKeys[i]}" }) { index,row ->
-                commandsByNextTurn[row.key]?.forEach { request ->
-                    AdminCard(context.backend, request, Modifier.padding(top = 12.dp))
-                }
                 // Task lines that follow each other sit close together; everything else keeps the chat's rhythm.
                 val header = projection?.headers?.get(row.key)
                 val footer = projection?.footers?.get(row.key)
@@ -622,7 +608,8 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 }
                 val flash by animateColorAsState(if(flashKey == row.key) Jarvis.colors.accent2.copy(alpha = .14f) else Color.Transparent,tween(if(reducedMotion) 0 else 400),label = "highlight")
                 // Decided when the row first shows, so it rises once and not again when scrolled back into view.
-                val rises = remember(rowKeys[index]) { rowKeys[index] in arrived }
+                // An administrator card that moves up from below the last row was already on screen.
+                val rises = remember(rowKeys[index]) { rowKeys[index] in arrived && row.parts.first().kind != ADMIN_BY_TIME }
                 val border = Jarvis.colors.border
                 val indent = if (depth == 0) Modifier else Modifier.drawBehind {
                     repeat(depth) {
@@ -651,8 +638,9 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                     }
                 }
             }
-            itemsIndexed(commands, key = { _, request -> "admin:${request.requestId}" }) { _, request ->
-                AdminCard(context.backend, request, Modifier.padding(top = 12.dp))
+            // The same key and gap as a row, so a card keeps its place when it becomes one.
+            itemsIndexed(commands, key = { _, request -> "${context.route.threadId}:${context.route.workerId}:admin:${request.requestId}" }) { _, request ->
+                AdminCard(context.backend, request, Modifier.padding(top = 16.dp))
             }
             if(showWorkingRow) item(key = "working") { WorkingRow(Modifier.padding(top = if(rows.isEmpty()) 0.dp else 16.dp),progress = projection?.working,motion = if(completed) AgentMotion.Done else AgentMotion.Working) }
             itemsIndexed(waiting, key = { _, message -> "${context.route.threadId}:${context.route.workerId}:${message.key}" }) { _, message ->

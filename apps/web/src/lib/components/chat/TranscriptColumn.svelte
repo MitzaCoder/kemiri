@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { placeAdminRequests } from '#lib/chat/admin-transcript.js';
+	import { placeAdminRequests, placeByFinishTime } from '#lib/chat/admin-transcript.js';
 	import AdminCard from '../AdminCard.svelte';
 	import type { BackendConnection } from '#lib/harness.svelte.js';
 	import type { AdminRequest } from '@kemiri/protocol';
@@ -124,27 +124,10 @@
 	const placed = $derived.by(() => {
 		const commands = admin?.backend.adminRequests.filter(r => r.projectId === admin.projectId &&
 			(admin.workerId ? admin.workerId === r.workerId : admin.threadId === 'main' || admin.threadId === r.threadId));
-		return placeAdminRequests(items, commands?.reverse() ?? [], admin?.threadId, admin?.workerId);
+		const atCalls = placeAdminRequests(items, commands?.reverse() ?? [], admin?.threadId, admin?.workerId);
+		return placeByFinishTime(atCalls.items, atCalls.remaining, connected);
 	});
 	const rows: readonly CleanRow[] = $derived(clean ? cleanTranscript(placed.items, viewingThread, running, waitingForUser) : placed.items);
-	// Fallback for calls outside loaded history or surfaced here from a different conversation.
-	const approvals = $derived.by(() => {
-		const groups = new Map<string, AdminRequest[]>();
-		if (!placed.remaining.size) return groups;
-		const turns = rows.filter(row => row.kind === 'user' && !row.waiting && row.timestamp);
-		for (const request of placed.remaining) {
-			let key = '';
-			if (request.finishedAt) {
-				const finished = Date.parse(request.finishedAt);
-				const next = turns.find(row => row.kind === 'user' && row.timestamp! > finished);
-				if (next && next === turns[0]) continue;
-				key = next?.key ?? '';
-			}
-			if (!groups.has(key)) groups.set(key, []);
-			groups.get(key)!.push(request);
-		}
-		return groups;
-	});
 	const lastTurn = $derived(items.filter(item => item.kind === 'turn').at(-1));
 	const liveTurn = $derived(items.some(item => item.kind === 'turn' && agentTurnWorking(item, running)));
 	const failed = $derived(runFailed || (lastTurn?.parts.some(part => part.type === 'error' || part.type === 'stopped') ?? false));
@@ -340,7 +323,7 @@
 			if (!element || stick) return;
 			const edge = element.getBoundingClientRect().top;
 			const anchor = [...element.querySelectorAll<HTMLElement>('[data-transcript-key]')]
-				.find(row => row.getBoundingClientRect().bottom > edge && (!viewChanged || rows.some(item => item.key === row.dataset.transcriptKey)));
+				.find(row => row.getBoundingClientRect().bottom > edge && rows.some(item => item.key === row.dataset.transcriptKey));
 			if (!anchor) return;
 			const offset = anchor.getBoundingClientRect().top;
 			void tick().then(() => {
@@ -356,12 +339,10 @@
 {#snippet adminCard(request: AdminRequest)}
 	{#if admin}<AdminCard backend={admin.backend} {request}/>{/if}
 {/snippet}
-{#snippet adminCards(key:string)}
-	{#if admin}
-		{#each approvals.get(key) ?? [] as request (request.requestId)}
-			<div class="mb-3"><AdminCard backend={admin.backend} {request}/></div>
-		{/each}
-	{/if}
+{#snippet cardsAtEnd()}
+	{#each placed.atEnd as request (request.requestId)}
+		<div>{@render adminCard(request)}</div>
+	{/each}
 {/snippet}
 
 <div class="relative min-h-0 flex-1" class:fade-top={fadeTop}>
@@ -375,6 +356,7 @@
 		<div bind:this={content} class="mx-auto flex min-h-full w-full {CHAT_COLUMN_CLASS} flex-col px-4 sm:px-6">
 			{#if items.length === 0 && empty}
 				{@render empty()}
+				{#if placed.atEnd.length}<div class="flex flex-col gap-6 pb-8">{@render cardsAtEnd()}</div>{/if}
 			{:else}
 				<div class="flex flex-col gap-6 pb-8" class:pt-2={!needsChapterInset} class:pt-16={needsChapterInset}>
 					{#if onLoadEarlier && (canLoadEarlier || loadingEarlier || earlierPage.loading)}
@@ -388,7 +370,6 @@
 					{/if}
 
 					{#each rows as item, index (item.key)}
-						{@render adminCards(item.key)}
 						<div data-transcript-key={item.key} data-chapter={item.kind === 'user' && !item.waiting ? item.entryId ?? item.key.slice(6) : undefined} class={LINE_KINDS.has(item.kind) && LINE_KINDS.has(rows[index - 1]?.kind ?? '') ? '-mt-[1.1rem]' : undefined}>
 							{#if item.kind === 'fold'}
 								<ActivityFold fold={item} {workers} {messageLinks} {messageAnchor} renderItems={originals} />
@@ -426,7 +407,9 @@
 						{/each}
 					{/snippet}
 					{#snippet transcriptItem(item: TranscriptItem, before?: TranscriptItem[])}
-						{#if item.kind === 'user'}
+						{#if item.kind === 'admin'}
+							{@render adminCard(item.request)}
+						{:else if item.kind === 'user'}
 							<UserMessage
 								text={item.text}
                                 codeAnchors={item.codeAnchors}
@@ -516,10 +499,10 @@
 							<span class="font-medium" class:shimmer-text={!completed}>{completed ? 'Done.' : 'Working…'}</span>
 						</div>
 					{/if}
+					{@render cardsAtEnd()}
 				</div>
 			{/if}
 			{#if admin?.backend.adminError}<button onclick={()=>admin?.backend.refreshAdminRequests()}>{admin.backend.adminError} Retry</button>{/if}
-			{@render adminCards('')}
 		</div>
 	</div>
 

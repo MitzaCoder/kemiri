@@ -425,6 +425,8 @@ export type WaitingInfo = {
 const coordinatorNoteLabels = { memory: "Memory changed elsewhere", coordinators: "Coordinator roster changed", repository: "Repository changed", turn: "Landing turn" } as const;
 
 export type TranscriptItem =
+	/** An administrator request shown at the time it finished, because its call is not in the loaded rows. */
+	| { kind: "admin"; key: string; request: AdminRequest }
 	| { kind: "threadMessage"; key: string; message: ThreadMessage; entryAnchor?: number }
 	| { kind: "coordinatorNote"; key: string; label: string; summary: string }
 	| { kind: "cacheWarm"; key: string; stretch: CacheWarmStretch }
