@@ -658,6 +658,10 @@ package to install. JSON and XML are indented. The provenance header keeps page 
 Last-Modified and retrieval, names the extraction method and points at the private full text. Untrusted previews default
 to 20,000 Unicode characters, with literal search, heading outline and offsets in the selected view.
 
+The root `package.json` overrides `domutils` to 4.x: linkedom 0.18 needs htmlparser2 10, whose `domutils` 3 has advisories
+for slow or stack-hungry tree walks. The reader never calls them: linkedom takes only htmlparser2's `Parser` and passes
+css-select its own adapter. Drop the override once linkedom uses htmlparser2 11 or later.
+
 The bundled `internet-search` skill runs `kemiri-web-search`, with no checkout or package install. Without a Brave key
 it says where the owner sets one and sends nothing. The CLI validates filters, queries only Brave's web endpoint without
 redirects, and presents dated, unverified leads with a quoted absolute path to the sibling `url-to-markdown` script.

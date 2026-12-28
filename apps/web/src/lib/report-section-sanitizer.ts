@@ -79,7 +79,7 @@ export function sanitizeReportSectionView(source: string, window: Parameters<typ
 		ALLOW_ARIA_ATTR: false, ALLOW_DATA_ATTR: false,
 		ADD_FORBID_CONTENTS: ['form', 'noscript'],
 	});
-	if (sanitized.nodeType !== 1) throw new Error('Invalid section view');
+	if (sanitized?.nodeType !== 1) throw new Error('Invalid section view');
 	const root = sanitized as Element;
 	const head = root.querySelector('head');
 	const body = root.querySelector('body');
