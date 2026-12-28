@@ -1,7 +1,7 @@
 diff --git a/dist/harness/compaction.d.ts b/dist/harness/compaction.d.ts
 --- a/dist/harness/compaction.d.ts
 +++ b/dist/harness/compaction.d.ts
-@@ -21,6 +21,7 @@
+@@ -20,6 +20,7 @@
      phase: "select";
  } | ({
      phase: "summarize";
@@ -21,7 +21,7 @@ diff --git a/dist/harness/compaction.js b/dist/harness/compaction.js
  import { admitSubmission } from "./submissions.js";
  import { recordUsage } from "./usage.js";
  /** Longest tool result text a serialized summary source keeps. */
-@@ -101,9 +101,9 @@
+@@ -100,9 +100,9 @@
              await runtime.commit(() => ({ status: "running", checkpoint: { phase: "summarize", ...request } }), context);
          },
          summarize: async (task, runtime, context) => {
@@ -30,12 +30,12 @@ diff --git a/dist/harness/compaction.js b/dist/harness/compaction.js
 +            if (admission === undefined && cutOffTooOften(task, runtime))
                  return failCutOff(runtime, task, context);
 -            const { phase: _, ...request } = task.state.checkpoint;
-             const { model: ref, thinkingLevel, streamOptions, maxTokens, tail, firstKept, attempt } = request;
+             const { model: ref, thinkingLevel, streamOptions, tail, firstKept, attempt } = request;
              const model = runtime.models.getModel(ref.provider, ref.modelId);
              if (model === undefined)
 @@ -126,6 +126,7 @@
+                 ...forwarded,
                  cacheRetention: "none",
-                 maxTokens,
                  signal: runtime.signal,
 +                [modelRequestAdmission]: requestAdmission(runtime, context, admission),
                  telemetry: context.telemetry,

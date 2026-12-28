@@ -2,6 +2,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { ShellExecOptions, ShellOutputInfo } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { CredentialStore } from "@earendil-works/pi-ai";
+import { open, rm } from "node:fs/promises";
 import { childEnvironment, isolatedSearchEnvironment } from "./child-environment.ts";
 import {
 	type CommandAgentSource,
@@ -20,6 +21,25 @@ export type AgentExecutionEnvOptions = ConstructorParameters<typeof NodeExecutio
 	/** Lower CPU priority for this command and its children. Default: the `KEMIRI_COMMAND_PRIORITY` switch. */
 	lowerPriority?: boolean;
 };
+
+/** Overwrite every `secret` in the file with a mask of the same length, so a large file needs no copy. */
+export async function maskSecretInFile(path: string, secret: string, chunkBytes = 1024 * 1024): Promise<void> {
+	const needle = Buffer.from(secret);
+	const mask = Buffer.from("[redacted]".slice(0, needle.length).padEnd(needle.length, "*"));
+	const file = await open(path, "r+");
+	try {
+		// Chunks overlap by one byte less than the secret, so one split between two is still found.
+		const buffer = Buffer.alloc(chunkBytes + needle.length - 1);
+		for (let offset = 0; ; offset += chunkBytes) {
+			const { bytesRead } = await file.read(buffer, 0, buffer.length, offset);
+			const chunk = buffer.subarray(0, bytesRead);
+			for (let at = chunk.indexOf(needle); at !== -1; at = chunk.indexOf(needle, at + needle.length)) {
+				await file.write(mask, 0, mask.length, offset + at);
+			}
+			if (bytesRead < buffer.length) return;
+		}
+	} finally { await file.close(); }
+}
 
 /** Shared by coordinators, workers, threads and schedules, including nested codemode tool calls. */
 export class AgentExecutionEnv extends NodeExecutionEnv {
@@ -59,8 +79,11 @@ export class AgentExecutionEnv extends NodeExecutionEnv {
 			// A diagnostic can split a printed environment value across two callbacks.
 			let pending = "";
 			let pendingStream: ShellOutputInfo["stream"] = "stdout";
+			let printedKey = output === undefined;
 			const redact: ShellExecOptions["onOutput"] = (text, ctx, info) => {
-				const filtered = (pending + text).replaceAll(key, "[redacted]");
+				const joined = pending + text;
+				const filtered = joined.replaceAll(key, "[redacted]");
+				if (filtered !== joined) printedKey = true;
 				pending = "";
 				for (let size = Math.min(filtered.length, key.length - 1); size > 0; size--) {
 					if (filtered.endsWith(key.slice(0, size))) {
@@ -78,6 +101,18 @@ export class AgentExecutionEnv extends NodeExecutionEnv {
 				inheritEnv: false,
 			}, context);
 			if (pending) output?.(pending, context, { stream: pendingStream });
+			// The full output's file is written below `onOutput`, and pi gives its text to scripts.
+			const spilled = result.ok ? result.value : result.error;
+			if (key && printedKey && spilled.spillPath !== undefined) {
+				const path = spilled.spillPath;
+				try {
+					await maskSecretInFile(path, key);
+				} catch {
+					// Without the file, a script gets the filtered end of the output that the model sees.
+					delete spilled.spillPath;
+					await rm(path, { force: true }).catch(() => undefined);
+				}
+			}
 		} catch (error) {
 			await handle?.end().catch(() => undefined);
 			throw error;

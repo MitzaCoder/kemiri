@@ -9,7 +9,7 @@ import type { FauxResponseFactory } from "@earendil-works/pi-ai/providers/faux";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { ConversationView, ModelRef } from "@kemiri/protocol";
-import { readFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createSetup, entryText, TestClient, ViewClient, type TestSetup } from "./support.ts";
 
@@ -142,6 +142,38 @@ describe("code mode under Bun", () => {
 		expect(text).toContain("Script completed");
 		expect(text).toContain("hi-from-bash");
 		expect(text).toContain("exitCode");
+	});
+
+	it("gives a script the whole of a large output, never the search key in it, and stores neither in the chat", async () => {
+		const test = await setup();
+		const key = "synthetic-".repeat(3);
+		await test.credentials.modify("brave-search", async () => ({ type: "api_key", key }));
+		const client = await connect(test.server);
+		await greet(client);
+		const projectId = await addProject(client, test.projectDir);
+		await configure(client, projectId);
+		// The key is printed first, far before the 50 KB the model sees, so only the full output's file still has it.
+		await writeFile(join(test.projectDir, "print.sh"), 'printf "%s\\n" "$BRAVE_SEARCH_API_KEY"\nyes only-in-the-full-output | head -c 900000\n');
+		const code = [
+			'const ran = await tools.bash({ command: "bash print.sh" });',
+			'return { size: ran.output.length, truncated: ran.truncated, start: ran.output.slice(0, 30), path: ran.fullOutputPath };',
+		].join("\n");
+		const script: FauxResponseFactory = (request) => lastMessage(request).role === "toolResult"
+			? fauxAssistantMessage("Done.")
+			: fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" });
+		test.faux.setResponses(Array.from({ length: 10 }, () => script));
+		const view = new ViewClient(client);
+		await view.start(projectId);
+		await client.request({ type: "conversation.submit", projectId, requestId: "r1", content: "Run the script." });
+		const withResult = await view.waitForView((value) => toolResultsNamed(value, "codemode").length > 0);
+		const text = entryText(toolResultsNamed(withResult, "codemode")[0]!);
+		const path = /"path":"([^"]+)"/.exec(text)![1]!;
+		cleanups.push(() => rm(path, { force: true }));
+		expect(text).toContain('"truncated":false');
+		expect(Number(/"size":(\d+)/.exec(text)![1])).toBeGreaterThan(900_000);
+		expect(text).toContain('"start":"[redacted]');
+		expect(await readFile(path, "utf8")).not.toContain(key);
+		expect(JSON.stringify(withResult)).not.toContain("only-in-the-full-output");
 	});
 
 	it("tells the model when a script only wrapped one call, and only then", async () => {

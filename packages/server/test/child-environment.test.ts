@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall, type FauxResponseFactory } from "@earendil-works/pi-ai/providers/faux";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AgentExecutionEnv } from "../src/agent-execution-env.ts";
+import { AgentExecutionEnv, maskSecretInFile } from "../src/agent-execution-env.ts";
 import { childEnvironment, isolatedSearchEnvironment } from "../src/child-environment.ts";
 import { runHostCommand } from "../src/host-commands.ts";
 import { TerminalHost } from "../src/terminals.ts";
@@ -266,4 +266,28 @@ for (const tool of ["bash", "codemode"] as const) test(`${tool} runs a real scru
 	await client.request({ type: "conversation.submit", projectId, requestId: `check-${tool}`, content: "Check command environment." });
 	await view.waitForView((value) => value.entries.some((entry) => entry.kind === "pi.assistant" && entryText(entry).includes("environment checked")));
 	expectChild(JSON.parse(await readFile(output, "utf8")));
+});
+
+test("the full output's file never keeps the search key, wherever it falls and however the command ends", async () => {
+	const s = await setup();
+	const key = "synthetic-".repeat(2);
+	const file = join(s.root, "output.log");
+	const text = `${key}..${key}${"x".repeat(50)}${key}é${key}`;
+	for (let chunk = 1; chunk <= 64; chunk++) {
+		await writeFile(file, text);
+		await maskSecretInFile(file, key, chunk);
+		expect(await readFile(file, "utf8")).toBe(text.replaceAll(key, "[redacted]**********"));
+	}
+	const env = new AgentExecutionEnv({ cwd: s.projectDir });
+	const spill = { afterBytes: 100, afterLines: 10 };
+	const command = 'printf "%s\\n" "$BRAVE_SEARCH_API_KEY"; printf "%0200d\\n" 0;';
+	for (const [end, code] of [["exit 3", undefined], ["sleep 20", "timeout"]] as const) {
+		const result = await env.exec(`${command} ${end}`, { env: { BRAVE_SEARCH_API_KEY: key }, timeout: 1, spill, onOutput: () => {} }, BACKGROUND_CONTEXT);
+		if (!result.ok) expect(result.error.code).toBe(code!);
+		const path = (result.ok ? result.value : result.error).spillPath!;
+		const spilled = await readFile(path, "utf8");
+		await rm(path);
+		expect(spilled).toStartWith("[redacted]");
+		expect(spilled).not.toContain(key);
+	}
 });
