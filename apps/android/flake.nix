@@ -30,7 +30,7 @@
         pkgs:
         let
           # Keep in step with compileSdk and buildToolsVersion in
-          # app/build.gradle.kts. AGP 9.4 wants build-tools 36.0.0 or newer.
+          # app/build.gradle.kts. AGP 9.5 wants build-tools 36.0.0 or newer.
           android = pkgs.androidenv.composeAndroidPackages {
             platformVersions = [ "37.0" ];
             buildToolsVersions = [ "37.0.0" ];

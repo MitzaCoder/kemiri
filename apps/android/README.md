@@ -107,7 +107,7 @@ apps/android/scripts/build.sh :app:testDebugUnitTest :app:assembleDebug :app:lin
 # To include BOTH live transport and fixture opt-ins, see verification/README.md.
 ```
 
-Pinned: JDK 21, Android SDK 37 with build-tools 37.0.0, AGP9.4.1 built-in Kotlin2.4.20,
+Pinned: JDK 21, Android SDK 37 with build-tools 37.0.0, AGP9.5.3 built-in Kotlin2.5.0,
 Compose BOM2026.09.00.
 
 ### Building from source
