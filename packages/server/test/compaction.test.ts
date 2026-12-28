@@ -595,7 +595,10 @@ describe("coordinator summary", () => {
 		);
 	});
 
-	it("leaves the compaction to pi-durable when the summary request fails", async () => {
+	it.each([
+		["fails", { text: "", stopReason: "error", errorMessage: "provider is down" }],
+		["is cut off by the token limit", { text: "## Goal\nOnly the sta", stopReason: "length" }],
+	] as const)("leaves the compaction to pi-durable when the summary request %s", async (_name, { text: partial, ...ending }) => {
 		const test = await setup();
 		const client = await connect(test.server);
 		await client.hello();
@@ -603,14 +606,13 @@ describe("coordinator summary", () => {
 		const LONG = "Still going. ".repeat(6_000);
 		let summariseCalls = 0;
 		test.faux.setResponses(
-			Array.from({ length: 60 }, () => (request: TranscriptContext) => {
+			Array.from({ length: 60 }, () => (request: TranscriptContext, options?: { maxTokens?: number }) => {
 				const { text } = lastMessage(request);
 				if (text.includes("conversation to summarize")) {
 					summariseCalls += 1;
-					// The hook's own request fails, so it returns nothing and pi-durable asks in its own words.
-					if (summariseCalls === 1) {
-						return fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider is down" });
-					}
+					expect(options?.maxTokens).toBeUndefined();
+					// The hook's own request gives no whole summary, so it returns nothing and pi-durable asks in its own words.
+					if (summariseCalls === 1) return fauxAssistantMessage(partial, ending);
 					return fauxAssistantMessage("## Goal\npi-durable's own summary.");
 				}
 				if (text.includes("Say something long.")) return fauxAssistantMessage(LONG);

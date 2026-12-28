@@ -10187,7 +10187,9 @@ summaries, placing them at turn boundaries, retry on context overflow). A
 
 1. The model's narrative summary of the compacted part (pi durable's
    prompt, plus: keep the user's intent, decisions and their reasons, and
-   anything promised but not done).
+   anything promised but not done). The request sets no output cap, since
+   thinking counts towards it. A summary cut off by the model's own limit is
+   dropped and pi durable summarizes instead.
 2. The user's own messages from the compacted part, verbatim, newest first,
    within a token budget. They are short and carry the most signal. The
    harness's own inputs (worker reports, check-ins) are not the user's.

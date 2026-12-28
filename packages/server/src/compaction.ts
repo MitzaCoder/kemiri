@@ -21,7 +21,7 @@ import { OWNER_CHAT_ENTRY } from "./wire.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
 import { contentText } from "@earendil-works/pi-ai";
-import type { AssistantMessage, Message, Model, Models } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message, Models } from "@earendil-works/pi-ai";
 import { estimateContextTokens, estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import {
 	CompactionTask,
@@ -72,8 +72,6 @@ const KEEP_RECENT_MAX = 20_000;
 
 /** What the user's own messages may take of a summary, in tokens. They are short and carry the most signal. */
 export const SUMMARY_USER_MESSAGE_TOKENS = 3_000;
-/** The longest narrative summary a compaction asks of the model. */
-export const SUMMARY_MAX_TOKENS = 4_000;
 /** Longest tool result the summarizer reads of one call, as pi-durable's own summarizer truncates them. */
 const SUMMARY_TOOL_RESULT_CHARS = 2_000;
 
@@ -454,7 +452,7 @@ export class CompactionService {
 				// A summary is asked once: it is not worth warming a provider cache with it.
 				sessionId,
 				cacheRetention: "none",
-				maxTokens: summaryMaxTokens(model),
+				// No maxTokens, as in pi-durable: thinking counts towards it and can leave no room for the summary.
 				...(agent.thinkingLevel === "off" ? {} : { reasoning: agent.thinkingLevel }),
 				...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }),
 			}));
@@ -466,6 +464,10 @@ export class CompactionService {
 			this.#log(`compaction summary failed (${answer.errorMessage ?? answer.stopReason}); using pi-durable's own`);
 			return undefined;
 		}
+		if (answer.stopReason === "length") {
+			this.#log("compaction summary hit the token limit; using pi-durable's own");
+			return undefined;
+		}
 		const text = contentText(answer.content).trim();
 		if (text.length === 0) {
 			this.#log("compaction summary was empty; using pi-durable's own");
@@ -473,10 +475,6 @@ export class CompactionService {
 		}
 		return text;
 	}
-}
-
-function summaryMaxTokens(model: Model<string>): number {
-	return model.maxTokens > 0 ? Math.min(SUMMARY_MAX_TOKENS, model.maxTokens) : SUMMARY_MAX_TOKENS;
 }
 
 type CompactionCount = {

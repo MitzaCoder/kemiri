@@ -68,7 +68,6 @@ export {
 	COORDINATOR_KEEP_RECENT_FRACTION,
 	CompactionService,
 	ContextUsageReader,
-	SUMMARY_MAX_TOKENS,
 	SUMMARY_USER_MESSAGE_TOKENS,
 	compactionModelKey,
 	compactionThresholds,
