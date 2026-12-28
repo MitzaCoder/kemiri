@@ -18,9 +18,9 @@ fetch() {
   curl --fail --location --retry 2 --max-time 120 --silent --show-error "$url" -o "$stage/upstream/$name"
   (cd "$stage/upstream" && printf '%s  %s\n' "$digest" "$name" | sha256sum -c -)
 }
-fetch https://github.com/Rosemoe/sora-editor/archive/87055c459e346cac6c619b3350f0bfba076228cc.tar.gz sora-editor-source.tar.gz 32b556cfd0585cbbe897a9e6cc84285af1b840b8ce90c6541941232690bb5c8d
-fetch https://repo.maven.apache.org/maven2/io/github/rosemoe/editor/0.24.6/editor-0.24.6-sources.jar editor-0.24.6-sources.jar f448dad1e0f99806cd5895575863e800b20b0683f50a9362445af07e7f31aed4
-fetch https://repo.maven.apache.org/maven2/io/github/rosemoe/language-textmate/0.24.6/language-textmate-0.24.6-sources.jar language-textmate-0.24.6-sources.jar c179e730f76d1756fe8f9762e06e298ffe6933ed168b3d56348b1545697d0b46
+fetch https://github.com/Rosemoe/sora-editor/archive/ab9f2cb23aeb30ae42f0ad9e32b281c6bdbcbfc9.tar.gz sora-editor-source.tar.gz cb56d7e664ef2bdc68137c6db2ab8410ec47370c981a91e23b501c54b54e1e91
+fetch https://repo.maven.apache.org/maven2/io/github/rosemoe/editor/0.24.7/editor-0.24.7-sources.jar editor-0.24.7-sources.jar bed28a8d9bb171fb0f2bdea97e4ab2308628d01a56f8e65f4a0f014619d280a1
+fetch https://repo.maven.apache.org/maven2/io/github/rosemoe/language-textmate/0.24.7/language-textmate-0.24.7-sources.jar language-textmate-0.24.7-sources.jar 14a9644e32f4ba6d75dd95348c233e2d3e4696ea5121cc17daee8def62c62e93
 # Archive a commit snapshot, not working-copy/untracked files or private ancestors.
 git -C "$root" archive --format=tar --prefix=aiki-source/ "$commit" | tar -xf - -C "$stage"
 printf '%s\n' "$commit" > "$stage/AIKI-SOURCE-COMMIT.txt"

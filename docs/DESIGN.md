@@ -2146,7 +2146,7 @@ prefixes stable across upgrades. Local owner signing, backup and manual APK atta
 are the pilot path; no deployment or main move is part of releasing.
 
 Android Settings has an offline About and licences section. Explicit LGPL-2.1 Sora
-0.24.6 notices/source/relinking instructions and bundled font/Termux notices supplement
+0.24.7 notices/source/relinking instructions and bundled font/Termux notices supplement
 the Google OSS plugin's generated release dependency catalogue. A separate notices-and-
 source asset includes pinned upstream source and the matching Aiki commit snapshot.
 Java/AAR inputs become combined DEX; an already signed APK cannot simply load a replaced
@@ -9262,7 +9262,7 @@ same read rather than opening a new subscription for each screen.
 ## Android chat code and diffs
 
 Android highlights fenced code and language-tagged tool output natively in Compose with the tm4e engine
-already shipped in Sora `language-textmate` 0.24.6. The APK bundles 33 fence languages and seven embedded
+already shipped in Sora `language-textmate` 0.24.7. The APK bundles 33 fence languages and seven embedded
 TextMate grammars from `tm-grammars` 1.32.22 (the upstream source used by Shiki). An asset index maps fence
 aliases and embedded scopes to pinned grammars. Grammars are opened on demand on a background dispatcher,
 with a separate cached registry for each theme. There is no backend feature negotiation or download.

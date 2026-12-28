@@ -1,18 +1,18 @@
-Sora editor and language-textmate 0.24.6
+Sora editor and language-textmate 0.24.7
 
-This application uses io.github.rosemoe:editor:0.24.6 and
-io.github.rosemoe:language-textmate:0.24.6. Their published POMs declare the
+This application uses io.github.rosemoe:editor:0.24.7 and
+io.github.rosemoe:language-textmate:0.24.7. Their published POMs declare the
 GNU Lesser General Public License, version 2.1 (LGPL-2.1). The full license
 is included as LGPL-2.1-Sora.txt. Copyright notices remain in upstream source.
 No changes to these libraries are carried by Kemiri.
 
 Exact upstream source for both pinned libraries:
-https://github.com/Rosemoe/sora-editor/tree/87055c459e346cac6c619b3350f0bfba076228cc
-This is upstream tag 0.24.6. Complete source archive:
-https://github.com/Rosemoe/sora-editor/archive/87055c459e346cac6c619b3350f0bfba076228cc.tar.gz
+https://github.com/Rosemoe/sora-editor/tree/ab9f2cb23aeb30ae42f0ad9e32b281c6bdbcbfc9
+This is upstream tag 0.24.7. Complete source archive:
+https://github.com/Rosemoe/sora-editor/archive/ab9f2cb23aeb30ae42f0ad9e32b281c6bdbcbfc9.tar.gz
 Published module source archives:
-https://repo.maven.apache.org/maven2/io/github/rosemoe/editor/0.24.6/editor-0.24.6-sources.jar
-https://repo.maven.apache.org/maven2/io/github/rosemoe/language-textmate/0.24.6/language-textmate-0.24.6-sources.jar
+https://repo.maven.apache.org/maven2/io/github/rosemoe/editor/0.24.7/editor-0.24.7-sources.jar
+https://repo.maven.apache.org/maven2/io/github/rosemoe/language-textmate/0.24.7/language-textmate-0.24.7-sources.jar
 
 Replacement / relinking
 

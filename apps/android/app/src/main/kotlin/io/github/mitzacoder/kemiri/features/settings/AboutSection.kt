@@ -46,7 +46,7 @@ internal fun AboutSection(repository: HarnessRepository, navigator: SettingsNavi
             } }
         }
         SettingsGroup(title = "Open-source licences") {
-            GroupNote("Sora editor and language-textmate 0.24.6 use LGPL-2.1. Library source and replacement instructions are included with this release.")
+            GroupNote("Sora editor and language-textmate 0.24.7 use LGPL-2.1. Library source and replacement instructions are included with this release.")
             TextButton(onClick = { document = "Sora-NOTICE.txt" }) { Text("Sora notice and source") }
             TextButton(onClick = { document = "LGPL-2.1-Sora.txt" }) { Text("GNU LGPL 2.1") }
             TextButton(onClick = { document = "RELINKING.md" }) { Text("Rebuild with modified libraries") }

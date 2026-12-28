@@ -2,7 +2,7 @@
 
 Use the exact Kemiri tag/commit recorded in the release manifest, not a newer main.
 The notices-and-source release bundle includes that source tree (without local
-config or credentials), the complete Sora 0.24.6 upstream source and its two
+config or credentials), the complete Sora 0.24.7 upstream source and its two
 published module source archives. Sora's upstream build files and source retain
 its own notices. `Sora-NOTICE.txt` pins the upstream commit and download locations.
 
@@ -14,7 +14,7 @@ its own notices. `Sora-NOTICE.txt` pins the upstream commit and download locatio
    and documented toolchain. The published `*-sources.jar` files are additional
    module-level reference source, not substitutes for the complete build tree.
 3. In Kemiri's `apps/android/app/build.gradle.kts`, replace the two matching
-   `implementation("io.github.rosemoe:...:0.24.6")` declarations with
+   `implementation("io.github.rosemoe:...:0.24.7")` declarations with
    `implementation(files("/path/to/replacement/editor.aar"))` and
    `implementation(files("/path/to/replacement/language-textmate.aar"))`.
    Keep the upstream modules' required transitive dependencies in the dependency
