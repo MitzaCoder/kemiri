@@ -662,6 +662,11 @@ The root `package.json` overrides `domutils` to 4.x: linkedom 0.18 needs htmlpar
 for slow or stack-hungry tree walks. The reader never calls them: linkedom takes only htmlparser2's `Parser` and passes
 css-select its own adapter. Drop the override once linkedom uses htmlparser2 11 or later.
 
+Some ranges hold a package back on purpose. `svelte` stays on 5.57 because 5.63 once logged a crash in its rewritten keyed
+list code, which could not be repeated. `jsdom` stays on 31.0 because later versions need an undici interceptor missing
+from Bun 1.4. `@types/bun` follows the pinned Bun. marked keeps a fence's final newline only when the fence ends in blank
+lines, so read code through `codeBlockText` (`packages/protocol/src/markdown.ts`), never `token.text`.
+
 The bundled `internet-search` skill runs `kemiri-web-search`, with no checkout or package install. Without a Brave key
 it says where the owner sets one and sends nothing. The CLI validates filters, queries only Brave's web endpoint without
 redirects, and presents dated, unverified leads with a quoted absolute path to the sibling `url-to-markdown` script.

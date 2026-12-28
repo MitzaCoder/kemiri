@@ -1,4 +1,4 @@
-import { parseCodeHref, REPORT_BLOCK_SECTIONS, ReportBlocksInputSchema, ResultBlockSchema, type BoardTaskReport, type ReportBlock, type ReportBlocks, type ReportBlockSection, type ResultBlock } from "@kemiri/protocol";
+import { codeBlockText, parseCodeHref, REPORT_BLOCK_SECTIONS, ReportBlocksInputSchema, ResultBlockSchema, type BoardTaskReport, type ReportBlock, type ReportBlocks, type ReportBlockSection, type ResultBlock } from "@kemiri/protocol";
 import { Lexer, Marked, type Token, type Tokens } from "marked";
 import { Type } from "typebox";
 import { Check } from "typebox/value";
@@ -137,7 +137,7 @@ function markdownFacts(text: string): string[] {
 				case "space": case "hr": case "def": return [];
 				case "list": return (token as Tokens.List).items.flatMap(item => facts(item.tokens));
 				case "blockquote": return facts(block.tokens ?? []);
-				case "code": return [`code:${block.text}`];
+				case "code": return [`code:${codeBlockText(token as Tokens.Code)}`];
 				case "paragraph": case "heading": case "text": {
 					const tokens = block.tokens as Token[] | undefined;
 					// A marked label can contain colons. Keep its boundary instead of flattening it into the body.

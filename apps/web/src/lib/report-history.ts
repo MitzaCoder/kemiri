@@ -1,4 +1,4 @@
-import { markdownText, type ReportBlock } from '@kemiri/protocol';
+import { codeBlockText, markdownText, type ReportBlock } from '@kemiri/protocol';
 import { Marked, type Tokens } from 'marked';
 
 const markdown = new Marked({ gfm: true });
@@ -7,7 +7,8 @@ const markdown = new Marked({ gfm: true });
 export function markdownReportFacts(source: string): string {
 	const code: string[] = [];
 	markdown.walkTokens(markdown.lexer(source), token => {
-		if (token.type === 'code' || token.type === 'codespan') code.push((token as Tokens.Code | Tokens.Codespan).text);
+		if (token.type === 'code') code.push(codeBlockText(token as Tokens.Code));
+		else if (token.type === 'codespan') code.push((token as Tokens.Codespan).text);
 	});
 	return JSON.stringify([markdownText(source), code]);
 }

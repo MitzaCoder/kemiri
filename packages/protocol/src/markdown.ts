@@ -1,12 +1,18 @@
 import { Lexer, type Token, type Tokens } from "marked";
 
+/** A code block's content without its final newline. marked keeps that newline only when a fence ends in blank lines. */
+export function codeBlockText(token: Pick<Tokens.Code, "text">): string {
+	return token.text.replace(/\n$/, "");
+}
+
 /** Plain labels and previews, parsed before callers truncate. Never returns HTML or link destinations. */
 export function markdownText(source: string, preserveLineBreaks = false): string {
 	function text(token: Token): string {
 		switch (token.type) {
 			case "html": return "";
 			case "space": case "br": case "hr": return "\n";
-			case "code": case "codespan": return token.text;
+			case "code": return codeBlockText(token as Tokens.Code);
+			case "codespan": return token.text;
 			case "list": return `\n${token.items.map(text).join("\n")}\n`;
 			case "table": {
 				const table = token as Tokens.Table;

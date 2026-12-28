@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { LEGACY_HARNESS_FEATURES, type ReportBlocksInput, type ResultBlock } from "@kemiri/protocol";
+import { codeBlockText, LEGACY_HARNESS_FEATURES, type ReportBlocksInput, type ResultBlock } from "@kemiri/protocol";
 import { Lexer, type Tokens } from "marked";
 import { BoardTaskReportSchema } from "../../protocol/src/board.ts";
 import { Type } from "typebox";
@@ -82,7 +82,10 @@ test("mirrors preserve exact commands, ordered steps and escaped facts for an ol
 	expect(Check(Type.Omit(BoardTaskReportSchema, ["blocks"]), JSON.parse(JSON.stringify(saved.report)))).toBe(true);
 	const list = Lexer.lex(saved.report.steps!)[0] as Tokens.List;
 	expect(list).toMatchObject({ type: "list", ordered: true, start: 1 });
-	expect(list.items[0]!.tokens.find(token => token.type === "code")).toMatchObject({ text: copyText, lang: "sh" });
+	const code = list.items[0]!.tokens.find(token => token.type === "code") as Tokens.Code;
+	expect(code.lang).toBe("sh");
+	expect(codeBlockText(code)).toBe(copyText);
+	expect(diffReportSections({ steps: saved.report.steps! } as Parameters<typeof diffReportSections>[0], saved.report).find(change => change.section === "steps")?.factsChanged).not.toBe(true);
 	expect(list.items[1]!.raw).toStartWith("2. Post the sign.");
 	expect(saved.report.results).toContain("**Queue \\*label\\***: \\[intake\\]");
 });

@@ -8,7 +8,7 @@
  * DOMPurify runs over every rendered token: model output is untrusted.
  */
 import DOMPurify from "dompurify";
-import { parseCodeHref, type ProjectLinks } from "@kemiri/protocol";
+import { codeBlockText, parseCodeHref, type ProjectLinks } from "@kemiri/protocol";
 import { Marked, Parser, Renderer, type Token, type Tokens } from "marked";
 import remend from "remend";
 import { linkRefMentions } from '../refs.js';
@@ -127,7 +127,7 @@ function codeContent(token: Tokens.Code, streaming: boolean): CodeContent {
 	const closing = /\n {0,3}(`{3,}|~{3,})[ \t\n]*$/.exec(token.raw)?.[1];
 	return {
 		lang: token.lang ?? "",
-		code: token.text,
+		code: codeBlockText(token),
 		closed: !streaming || !opening || (closing !== undefined && closing[0] === opening[0] && closing.length >= opening.length),
 	};
 }
