@@ -1415,6 +1415,9 @@ the hidden-screen or headless mode (or the reason Chromium is unavailable), and 
 While enabled, each project has Coordinator, Workers and Jobs choices. Clearing the last role turns access off for that project.
 Everything reads the backend's pushed state, so a second device sees it change.
 
+When a fitted viewport shrinks for the keyboard, the host scrolls the focused editable into view
+in its isolated frame context after applying the new dimensions. It does not read the field value.
+
 #### Android Browser sheet (T721)
 
 While a project has tabs, the header globe opens **Browser → Live**. Below 400 dp, **Browser** and the tab count

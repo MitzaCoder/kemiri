@@ -90,13 +90,17 @@ export class TaskPage {
 		}
 	}
 
-	async focus(cdp: CdpConnection): Promise<Pick<BrowserPageEvent, "focus" | "sensitive">> {
+	async focus(cdp: CdpConnection, reveal = false): Promise<Pick<BrowserPageEvent, "focus" | "sensitive">> {
 		const fields = await Promise.all([...this.contexts.values()].map(({ sessionId, contextId }) =>
 			cdp.send("Runtime.evaluate", { contextId, returnByValue: true, expression: `(() => {
 				if (!document.hasFocus()) return;
 				let e = document.activeElement;
 				while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
 				if (!e || e.disabled || e.readOnly) return;
+				if (${reveal} && (e.isContentEditable || e.tagName === 'TEXTAREA' ||
+					(e.tagName === 'INPUT' && ['text','email','tel','url','number','search','password'].includes(e.type)))) {
+					e.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+				}
 				if (e.isContentEditable || e.tagName === 'TEXTAREA') return {focus:'text', sensitive:false};
 				if (e.tagName !== 'INPUT' || !['text','email','tel','url','number','search','password'].includes(e.type)) return;
 				return {focus:e.type, sensitive:e.type === 'password' || /password|one-time-code|cc-/.test(e.autocomplete)};

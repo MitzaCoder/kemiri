@@ -1267,9 +1267,18 @@ export class BrowserHost {
 		let resize: Promise<unknown> | undefined;
 		const size = layout === "phone" ? { width, height } : { width: 1024, height: Math.min(2560, Math.round(height * 1024 / width)) };
 		if (tab.viewport?.width !== size.width || tab.viewport.height !== size.height) {
+			const shrinking = request.fit && tab.viewport && size.height < tab.viewport.height;
 			tab.viewport = size;
-			(tab.popup?.page ?? tab.root).state.revision++;
-			resize = this.#resize(cdp, tab, session, size);
+			const page = tab.popup?.page ?? tab.root;
+			const revision = ++page.state.revision;
+			resize = this.#resize(cdp, tab, session, size).then(async () => {
+				// The phone IME occupies real viewport space. Chromium does not scroll
+				// the focused editor on an emulated resize (including inside frames).
+				if (shrinking && page.state.revision === revision && tab.viewport === size &&
+					tab.control?.holder === request.holder && this.#front(tab)?.sessionId === session) {
+					await page.focus(cdp, true);
+				}
+			});
 			this.#transition(tab);
 		}
 		const saved = !request.fit && request.layout && host ? sites.setLayout(host, request.layout) : undefined;
