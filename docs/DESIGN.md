@@ -7122,6 +7122,12 @@ persisted worker records and durable transcript run control reconcile sources: i
 finished transcripts cannot claim working. Missing transcripts become unknown. Legacy Now
 is never a phase; existing historical snapshots keep their original prose.
 
+Opening the board attaches to every coordinator, and a commit or `BoardService.state()` walks or copies the whole
+board. So attaching first looks at the stored board in place (`#storedBoard()`, never changed) and commits only when a
+worker run is missing, a coordinator's run must start or end, or a notice is due. Otherwise the open costs coordinators
+× board size on the main thread: 41 coordinators on a 9 MB board (648 tasks) held a server for 15 seconds, and the
+deploy's deep health check opens the project within its 60 seconds.
+
 Worker title is the initial work description. Optional `task_progress.now` remains compatible
 but is a short phase, whitespace-normalized/bounded to 160 characters, changed only when the
 phase really changes. It expires with that run, including queued/resumed runs. Generation

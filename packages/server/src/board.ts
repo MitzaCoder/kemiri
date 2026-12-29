@@ -18,7 +18,7 @@ import { appendLiveFact, foldedLiveEntries, liveRunFacts, mergeLiveLines, record
 import { RunTimes } from "./run-time-split.ts";
 import { buildTimelineGroups, recordTimelineRun, timelineId, timelineRunStart, upsertTimelineFact } from "./task-timeline.ts";
 import { deploySummary, type TaskDeployFact } from "./task-deploys.ts";
-import { activityTracking, taskActivity, endActivitySource, type TaskActivityTracking, DELIVERY_ACTIVITY_MS, taskState, taskQuietSince, TASK_PAUSED_MS, openTaskBlockers, pauseEpisode } from "./task-activity.ts";
+import { activityTracking, taskActivity, endActivitySource, type TaskActivitySource, type TaskActivityTracking, DELIVERY_ACTIVITY_MS, taskState, taskQuietSince, TASK_PAUSED_MS, openTaskBlockers, pauseEpisode } from "./task-activity.ts";
 import type { Models } from "@earendil-works/pi-ai";
 import { DEFAULT_REPORT_AUDIT } from "@kemiri/protocol";
 import { ReportAuditService, type ReportAuditRecord } from "./report-audit.ts";
@@ -3510,7 +3510,8 @@ export class BoardService {
 	async #deliverTaskStepsNotices(conversationId?: number): Promise<void> {
 		const notifications = this.#options.notifications;
 		if (!notifications) return;
-		const state = await this.state();
+		// Runs for every coordinator when a project opens: look at the two indexes in place, never copy the whole board.
+		const state = (await this.#storedBoard()) ?? emptyBoardState();
 		if (!Object.values(state.taskStepsNotices ?? {}).some(notice => notice.turn?.conversationId === conversationId) &&
 			!Object.values(state.taskReviewNoticeTurns ?? {}).some(turn => turn.conversationId === conversationId)) return;
 		// Read run control and the queue in the same transaction: a new turn can start before its watch callback runs.
@@ -4101,6 +4102,11 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
 		} catch { /* The review notice should still go out without optional evidence. */ }
 	}
 
+	/** The board as stored, to look at in place: not a copy, not normalized, never to be changed. Large boards make `state()` slow. */
+	#storedBoard(): Promise<Readonly<BoardState> | undefined> {
+		return this.#options.harness.snapshot(BoardDoc, this.#mainId, BACKGROUND_CONTEXT);
+	}
+
 	/** Tell the user's devices once that someone but the user moved a task to review. */
 	noticeReview(change: TaskChange, sender = change.after.ownerThreadId): void {
 		if (change.after.parent != null || change.after.status !== "review" || change.before?.status === "review") return;
@@ -4164,6 +4170,24 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
   const runId = run ? String(run.first ?? run.taskId) : undefined;
   const conversation = run?.first === undefined ? undefined : await this.#options.harness.conversation(conversationId as ConversationId, BACKGROUND_CONTEXT);
   const taskIds = await taskIdsNamedInRun(conversation, run?.first, BACKGROUND_CONTEXT);
+  const id = `${threadId}:${conversationId}:${runId}`;
+  const changeOf = (taskId: string, source: TaskActivitySource, focused: ReadonlySet<string>): "fail" | "end" | undefined => {
+   if (source.actor.kind === "worker" || source.actor.threadId !== threadId) return;
+   if (runId && source.actor.runId === runId && source.state === "running") return;
+   const failure = live?.runFailure;
+   if (!live?.run && failure && failure.reason !== "aborted" && failure.reason !== "reset" && failure.reason !== "nothing_to_answer" && String(failure.first) === source.actor.runId) return source.state === "failed" ? undefined : "fail";
+   if (source.state === "ended") return;
+   return source.state !== "failed" || (run && focused.has(taskId)) ? "end" : undefined;
+  };
+  // Opening a project comes here once per coordinator, nearly always with nothing to change, and a commit walks the whole board.
+  const stored = await this.#storedBoard();
+  if (!stored?.taskActivityEnabled) return;
+  const focused = new Set(taskIds);
+  if (stored.taskFocus?.[threadId]) focused.add(stored.taskFocus[threadId]);
+  if (!stored.tasks.some(task => {
+   const sources = stored.taskActivity?.[task.id]?.sources ?? {};
+   return (runId && focused.has(task.id) && sources[id]?.state !== "running") || Object.values(sources).some(source => changeOf(task.id, source, focused));
+  })) return;
   await this.#options.harness.commit(async tx => {
    const state = await openBoard(tx, this.#mainId);
    if (!state.taskActivityEnabled) return;
@@ -4175,17 +4199,17 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
     const tracking = state.taskActivity?.[task.id];
     if (!tracking) continue;
     for (const source of Object.values(tracking.sources)) {
-     if (source.actor.kind === "worker" || source.actor.threadId !== threadId) continue;
-     if (runId && source.actor.runId === runId && source.state === "running") continue;
-     const failure = live?.runFailure;
-     if (!live?.run && failure && failure.reason !== "aborted" && failure.reason !== "reset" && failure.reason !== "nothing_to_answer" && String(failure.first) === source.actor.runId) {
-      if (source.state !== "failed") { source.state = "failed"; source.failure = failure.detail ?? failure.reason; source.since = at; delete source.phase; tracking.lastEndedAt = at; }
-     } else if (run && taskIds.has(task.id) && source.state === "failed") source.state = "ended";
-     else endActivitySource(tracking, source.actor.id, at);
+     const change = changeOf(task.id, source, taskIds);
+     if (change === "fail") {
+      const failure = live!.runFailure!;
+      source.state = "failed"; source.failure = failure.detail ?? failure.reason; source.since = at; delete source.phase; tracking.lastEndedAt = at;
+     } else if (change === "end") {
+      if (source.state === "failed") source.state = "ended";
+      else endActivitySource(tracking, source.actor.id, at);
+     }
     }
    }
    if (!runId) { await this.#syncThreadTimeline(tx, state, threadRunsBefore); return; }
-   const id = `${threadId}:${conversationId}:${runId}`;
    for (const task of state.tasks.filter(task => taskIds.has(task.id))) {
     const tracking = activityTracking(state, task.id);
     if (tracking.sources[id]?.state === "running") continue;
@@ -4223,7 +4247,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
   const { WorkersDoc } = await import("./workers.ts");
   const doc = await this.#options.harness.snapshot(WorkersDoc, conversationId as ConversationId, BACKGROUND_CONTEXT);
   if (!doc) return;
-  const sources: { taskId: string; source: import("./task-activity.ts").TaskActivitySource }[] = [];
+  const sources: { taskId: string; source: TaskActivitySource }[] = [];
   for (const record of Object.values(doc.workers)) {
    if (!record.taskId) continue;
    const runId = record.activityRunId ?? record.spawnedByCallId ?? record.createdAt;
@@ -4235,7 +4259,15 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
    }
    sources.push({ taskId: record.taskId, source: { actor: { id, kind: "worker", name: record.id, threadId, conversationId: record.conversationId, runId }, state: status, since: record.updatedAt, title: record.title, ...(status === "failed" ? { failure: record.failure ?? "no reason given" } : {}) } });
   }
-  if (!sources.length) return;
+  const stored = await this.#storedBoard();
+  if (!stored?.taskActivityEnabled) return;
+  const known = new Set(stored.tasks.map(task => task.id));
+  // After the first start nearly every record is on the board already; a commit walks the whole board.
+  if (!sources.some(({ taskId, source }) => {
+   const tracking = stored.taskActivity?.[taskId];
+   return known.has(taskId) && (!tracking?.sources[source.actor.id] ||
+    ((source.state === "ended" || source.state === "failed") && (!tracking.lastEndedAt || tracking.lastEndedAt < source.since)));
+  })) return;
   await this.#options.harness.commit(async tx => {
    const state = await openBoard(tx, this.#mainId);
    if (!state.taskActivityEnabled) return;

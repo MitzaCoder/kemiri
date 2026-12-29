@@ -299,6 +299,38 @@ it("a thread's own task and touched tasks work this turn, not every task it hold
  expect((await runtime.board.get()).tasks.map(task => task.activity!.kind)).toEqual(["idle", "idle", "idle"]);
 }, 15_000);
 
+it("opening a board with many coordinators does not rewrite it once per coordinator", async () => {
+ const { setup, runtime } = await integration();
+ setup.faux.setResponses(Array.from({ length: 6 }, () => fauxAssistantMessage("Done.")));
+ for (let index = 0; index < 6; index++) {
+  await runtime.board.saveTask({ task: { ...fixture().tasks[0]!, title: `Card ${index}` } }, "coordinator");
+  const started = await runtime.threads.start({ id: `thread-${index}`, title: "Card view", brief: "Check the task", model: { provider: "faux", modelId: "faux-1" }, thinkingLevel: null, onFinish: "record", startedBy: "main", scheduleId: null, taskId: `T${index + 2}`, key: `many-${index}` });
+  if (!started.ok) throw new Error(started.message);
+  const conversation = await runtime.harness.conversation(started.record.conversationId as typeof runtime.conversation.id, BACKGROUND_CONTEXT);
+  await conversation!.waitForIdle(BACKGROUND_CONTEXT);
+ }
+ const worker: WorkerRecord = { id: "fern", title: "Card view", conversationId: 10, activityRunId: "run-1", isolation: "shared", workspacePath: null, model: { provider: "faux", modelId: "faux-1" }, thinkingLevel: null, status: "idle", taskId: "T1", spawnedByCallId: null, createdAt: at(), updatedAt: at(), lastReport: null, failure: null, anchorTaskId: 1 };
+ await runtime.harness.commit(async tx => { (await tx.doc(WorkersDoc, runtime.conversation.id)).workers.fern = worker; }, BACKGROUND_CONTEXT);
+ const sources = async () => Object.values((await runtime.board.state()).taskActivity!.T1!.sources);
+ // The first attach records the missing worker run; the next one finds everything in place.
+ await (await runtime.board.watch(() => undefined))();
+ expect((await sources()).find(source => source.actor.name === "fern")?.state).toBe("ended");
+ const commit = spyOn(runtime.harness, "commit"), copies = spyOn(runtime.board, "state");
+ try {
+  const stop = await runtime.board.watch(() => undefined);
+  expect(commit).not.toHaveBeenCalled();
+  expect(copies.mock.calls.length).toBeLessThan(6);
+  await stop();
+ } finally { commit.mockRestore(); copies.mockRestore(); }
+ // A run left open by a coordinator that is idle now is still closed.
+ await runtime.harness.commit(async tx => {
+  const left = source("Card view", at(2), "thread-3", 12);
+  add(await tx.doc(BoardDoc, runtime.conversation.id) as BoardState, { ...left, actor: { ...left.actor, kind: "thread" } });
+ }, BACKGROUND_CONTEXT);
+ await (await runtime.board.watch(() => undefined))();
+ expect((await sources()).every(source => source.state !== "running")).toBe(true);
+}, 15_000);
+
 it("worker requests in the same run take the read-only fast path", async () => {
  const { runtime } = await integration();
  await runtime.harness.commit(async tx => {
