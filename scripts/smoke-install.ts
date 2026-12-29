@@ -16,7 +16,7 @@ const repository = resolve(import.meta.dir, "..");
 const root = await mkdtemp("/tmp/aiki-installed-smoke-");
 console.log(`Installer smoke root: ${root}`);
 const path = join(root, "path"); await mkdir(path);
-for (const tool of ["sh", "env", "setsid", "curl", "tar", "gzip", "unzip", "awk", "head", "grep", "mkdir", "mktemp", "cp", "mv", "chmod", "rm", "rmdir", "ls", "uname", "ldd", "sha256sum", "git"]) {
+for (const tool of ["sh", "env", "setsid", "curl", "tar", "gzip", "unzip", "awk", "head", "grep", "mkdir", "mktemp", "cp", "mv", "chmod", "rm", "rmdir", "ls", "uname", "ldd", "sha256sum", "git", "sed"]) {
 	const executable = Bun.which(tool);
 	if (!executable) throw new Error(`Smoke requires ${tool}`);
 	await symlink(executable, join(path, tool));
