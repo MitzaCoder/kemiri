@@ -344,6 +344,8 @@ test('Pages only publishes main, with immutable actions and separated permission
 	expect(workflow.jobs.deploy.if).toBe("github.ref == 'refs/heads/main'");
 	expect(workflow.jobs.deploy.needs).toBe('build');
 	expect(workflow.jobs.deploy.environment?.name).toBe('github-pages');
+	const upload = workflow.jobs.build.steps.find(step => step.uses?.startsWith('actions/upload-pages-artifact@'))!;
+	expect(upload.with).toEqual({ path: 'site', 'include-hidden-files': true });
 	for (const job of Object.values(workflow.jobs)) {
 		for (const step of job.steps) if (step.uses) {
 			expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
