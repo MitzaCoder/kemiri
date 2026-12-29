@@ -282,6 +282,25 @@ cannot stop an agent that deliberately reads that user’s files or the browser�
 debugging port. See the [design](DESIGN.md#shared-browser-t716-watch-t719-take-over-t720-android-t721-and-saved-sign-ins-t722).
 Set banks and similar sites to Never, prefer low-privilege accounts and watch the first runs.
 
+## Graphics card for browsers
+
+On Linux, Kemiri's browsers (the shared browser and the workers' test browsers) draw 3D on the processor
+unless you choose a graphics card. **This is a change for the shared browser:** it used to take
+whichever card the driver preferred. If this computer has a card you want it to use, name it.
+
+1. Find the card's address with `lspci -D | grep -Ei 'vga|3d|display'`, for example `0000:01:00.0`.
+2. Put `KEMIRI_BROWSER_GRAPHICS_CARD=0000:01:00.0` in the backend's `server.env`.
+3. Restart the backend. A running shared browser restarts once when its setting changed; its tabs and sign-ins stay.
+
+Both browsers then use that card and cannot open any other. This needs `unshare` (util-linux) and a
+system that allows unprivileged user namespaces; some, such as recent Ubuntu versions, restrict them. If the card is
+missing or does not draw, the browsers use the processor. The backend log says why, and so does
+**Settings → This computer → Advanced → Shared browser** while the shared browser runs.
+A worker keeps what it started with, so its before and after pictures stay comparable.
+
+The setting has been tested with AMD cards; NVIDIA cards are untested. It is not used together with
+`KEMIRI_BROWSER_DISPLAY`. macOS ignores the setting.
+
 ## Administrator commands
 
 Agents can ask to run one command as administrator (root). It is **on by default** on Linux backends

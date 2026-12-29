@@ -12,7 +12,8 @@ import { mkdir, readlink, rm } from "node:fs/promises";
 import { BROWSER_SCREENS, type BrowserScreen } from "@kemiri/protocol";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { hasRenderNode, hiddenScreen, screenCommand } from "./shared-browser-display.ts";
+import { type BrowserGraphics, browserGraphics, chosenGraphicsCard, graphicsFlags, onlyWithCard } from "./browser-graphics.ts";
+import { hiddenScreen, screenCommand } from "./shared-browser-display.ts";
 import { linuxBrowserAdvice } from "./agent-browser.ts";
 import { childEnvironment } from "./child-environment.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
@@ -20,8 +21,10 @@ import { CdpConnection } from "./shared-browser-cdp.ts";
 import { runUserScopeCommand } from "./managed-app-process.ts";
 import { scopeCommand, UserScopeProbe, userScopeEnvironment } from "./user-scopes.ts";
 
-export type ChromiumHandle = { displayDir?: string; screen?: BrowserScreen; port: number; wsUrl: string; version: string; pid: number | undefined; headed: boolean; adopted: boolean };
-type ChromiumRecord = { displayDir?: string; screen?: BrowserScreen; pid: number | undefined; port: number; startedAt: string; wsUrl?: string; headed?: boolean };
+export type ChromiumHandle = { displayDir?: string; screen?: BrowserScreen; port: number; wsUrl: string; version: string; pid: number | undefined; headed: boolean; adopted: boolean; graphics?: BrowserGraphics; chosenCard?: string };
+type ChromiumRecord = { displayDir?: string; screen?: BrowserScreen; pid: number | undefined; port: number; startedAt: string; wsUrl?: string; headed?: boolean;
+	/** What it draws on, and the setting it was started with (empty for none). */
+	graphics?: BrowserGraphics; chosenCard?: string };
 
 export const CHROMIUM_FLAGS = [
 	"--no-first-run",
@@ -114,7 +117,7 @@ export class ChromiumProcess {
 		const version = await chromiumVersionOf(endpoint.port);
 		if (!version || (record?.wsUrl && record.wsUrl !== version.webSocketDebuggerUrl)) return undefined;
 		return this.#known = { displayDir: record?.displayDir, screen: record?.screen, port: endpoint.port, wsUrl: version.webSocketDebuggerUrl, version: version.browser,
-			pid: record?.port === endpoint.port ? record.pid : undefined, headed: record?.headed === true, adopted: true };
+			pid: record?.port === endpoint.port ? record.pid : undefined, headed: record?.headed === true, adopted: true, graphics: record?.graphics, chosenCard: record?.chosenCard };
 	}
 
 	/** Adopt a running Chromium or start one. Concurrent callers share one start. */
@@ -126,8 +129,9 @@ export class ChromiumProcess {
 	async #ensure(): Promise<ChromiumHandle> {
 		const existing = await this.adopt();
 		const preset = this.options.screen();
-		if (existing?.screen === preset) return existing;
-		// A detached pre-preset browser, or a backend stopped between saving and restarting.
+		// Compare the setting, not the result: a card that failed at the last start does not restart a running browser.
+		if (existing?.screen === preset && (process.platform !== "linux" || existing.chosenCard === chosenGraphicsCard())) return existing;
+		// A detached pre-preset browser, a backend stopped between saving and restarting, or another graphics card setting.
 		if (existing) await this.close();
 		const { width, height } = BROWSER_SCREENS[preset];
 		const executable = this.options.executable();
@@ -147,11 +151,16 @@ export class ChromiumProcess {
 			"--restore-last-session", "--no-startup-window"];
 		const screen = hiddenScreen();
 		if (screen) {
+			const chosenCard = chosenGraphicsCard();
+			// Nothing here controls a screen the owner runs: its X server can hand Chromium its own graphics card.
+			const graphics: BrowserGraphics = chosenCard && screen.display
+				? { problem: "A browser on the screen named by KEMIRI_BROWSER_DISPLAY cannot be kept on one graphics card. It draws on the processor instead." }
+				: await browserGraphics(executable, this.options.log, true);
+			if (chosenCard && screen.display) this.options.log(`browser graphics: ${graphics.problem}`);
 			const launch = await screenCommand(this.options.directory, screen, `${width}x${height}x24`,
-				[executable, "--ozone-platform=x11",
-					...(hasRenderNode() ? ["--use-gl=angle", "--use-angle=gl-egl"] : []), ...args]);
-			await this.#launch(launch.command);
-			const handle = await this.#waitForBrowser(port, preset, { dir: launch.dir });
+				[executable, "--ozone-platform=x11", ...args, ...graphicsFlags(graphics)]);
+			await this.#launch(graphics.card ? onlyWithCard(graphics.card, launch.command) : launch.command);
+			const handle = await this.#waitForBrowser(port, preset, { dir: launch.dir, graphics, chosenCard });
 			if (handle) return handle;
 			throw new Error(SCREEN_FAILURE);
 		}
@@ -162,7 +171,7 @@ export class ChromiumProcess {
 		throw new Error("Chromium did not start");
 	}
 
-	async #waitForBrowser(port: number, screen: BrowserScreen, start: { dir: string } | { pid: number | undefined }) {
+	async #waitForBrowser(port: number, screen: BrowserScreen, start: { dir: string; graphics: BrowserGraphics; chosenCard: string } | { pid: number | undefined }) {
 		const headed = "dir" in start;
 		const browserPid = () => headed ? Number(readFileSync(join(start.dir, "pid"), "utf8")) : start.pid;
 		try {
@@ -177,7 +186,7 @@ export class ChromiumProcess {
 					const { processInfo } = await cdp.send<{ processInfo: { type: string; id: number }[] }>("SystemInfo.getProcessInfo", {});
 					if (!processInfo.some(p => p.type === "browser" && p.id === pid)) throw new Error("Unexpected Chromium on the debugging port");
 				} finally { cdp.close(); }
-				const record = { ...("dir" in start && existsSync(join(start.dir, "auth")) ? { displayDir: start.dir } : {}), screen, pid, port, wsUrl, headed, startedAt: new Date().toISOString() } satisfies ChromiumRecord;
+				const record = { ...("dir" in start && existsSync(join(start.dir, "auth")) ? { displayDir: start.dir } : {}), screen, pid, port, wsUrl, headed, ...("dir" in start ? { graphics: start.graphics, chosenCard: start.chosenCard } : {}), startedAt: new Date().toISOString() } satisfies ChromiumRecord;
 				await writeJsonFile(this.#recordPath, record, 0o600);
 				return this.#known = { ...record, version: version.browser, adopted: false };
 			}

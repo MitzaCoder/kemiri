@@ -1,4 +1,3 @@
-import { accessSync, constants, readdirSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -11,18 +10,6 @@ export function hiddenScreen() {
 	if (display) return { display, xvfb: "" };
 	const xvfb = Bun.which("Xvfb");
 	return xvfb ? { display: "", xvfb } : undefined;
-}
-
-/** Use native EGL only where the backend can actually open a render node.
- * Otherwise keep Chromium's normal graphics selection and sandbox. */
-export function hasRenderNode() {
-	try {
-		return readdirSync("/dev/dri").some(name => {
-			if (!/^renderD\d+$/.test(name)) return false;
-			try { accessSync(join("/dev/dri", name), constants.R_OK | constants.W_OK); return true; }
-			catch { return false; }
-		});
-	} catch { return false; }
 }
 
 // Xauthority: FamilyWild, empty address and display number (Xvfb picks the number

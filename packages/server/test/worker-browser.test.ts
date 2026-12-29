@@ -94,7 +94,7 @@ test("private launcher carries environment across shell calls; proof is an allow
 		expect(Buffer.byteLength(join(browser.socket, `${browser.session}.sock`))).toBeLessThan(104);
 		const environment = await run(browser, "env");
 		for (const value of [`HOME=${browser.directory}/home`, `TMPDIR=${browser.directory}/tmp`, `AGENT_BROWSER_SESSION=${browser.session}`,
-			`AGENT_BROWSER_SOCKET_DIR=${browser.socket}`, "AGENT_BROWSER_EXECUTABLE_PATH=/opt/fixture/chromium", "AGENT_BROWSER_NO_VERSION_CHECK=1",
+			`AGENT_BROWSER_SOCKET_DIR=${browser.socket}`, `AGENT_BROWSER_EXECUTABLE_PATH=${process.platform === "linux" ? join(browser.directory, "chromium") : "/opt/fixture/chromium"}`, "AGENT_BROWSER_NO_VERSION_CHECK=1",
 			"AGENT_BROWSER_ALLOWED_DOMAINS=localhost,127.0.0.1,[::1],::1", `BROWSER_PROOF_DIR=${browser.proof}`]) expect(environment).toContain(value);
 		const instructions = workerBrowserInstructions(browser);
 		expect(instructions).toContain(`use ${browser.launcher} as ab`);

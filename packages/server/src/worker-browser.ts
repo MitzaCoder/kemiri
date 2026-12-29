@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, dirname, basename, relative, isAbsolute } from "node:path";
 import { AgentBrowserInstaller } from "./agent-browser-install.ts";
 import { findBrowserExecutable } from "./agent-browser.ts";
+import { type BrowserGraphics, browserGraphics, graphicsFlags, onlyWithCard } from "./browser-graphics.ts";
 import { childEnvironment } from "./child-environment.ts";
 import { writeFileAtomic, writeJsonFile } from "./fs-json.ts";
 import { serverSettings } from "./server-settings.ts";
@@ -16,18 +17,37 @@ export function unsavedProofList(proof: UnsavedProof): string {
 }
 
 export type WorkerBrowserAvailability = { binary: string; chromium: string } | string;
-export type WorkerBrowser = { directory: string; launcher: string; session: string; proof: string; socket: string; allowedDomains: string };
+/** `card`: the graphics card this worker's browser draws on for its whole life; absent means the processor. */
+export type WorkerBrowser = { directory: string; launcher: string; session: string; proof: string; socket: string; allowedDomains: string; card?: string };
 const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
 const siteGuidance = "For public sites use browser_* tools if available, or url-to-markdown for reading. Report sites you need but cannot reach; do not start another browser.";
+function drawsOn(browser: WorkerBrowser): string {
+	if (process.platform !== "linux") return "";
+	return `It draws 3D on ${browser.card ? `the graphics card ${browser.card}` : "the processor"}; take before and after pictures of a task on the same one, and retake a picture made on the other. `;
+}
 export function workerBrowserInstructions(browser: WorkerBrowser | string): string {
 	if (typeof browser === "string") return `Browser unavailable: ${browser}`;
-	return `Local browser: use ${browser.launcher} as ab for UI checks and proof on pages you serve here. Session: ${browser.session}. Proof folder: ${browser.proof}. Local by design: ${browser.allowedDomains}. ${siteGuidance} Never use a real profile or auto-connect. The harness closes this browser when the worker ends; proof stays until forget.`;
+	return `Local browser: use ${browser.launcher} as ab for UI checks and proof on pages you serve here. Session: ${browser.session}. Proof folder: ${browser.proof}. Local by design: ${browser.allowedDomains}. ${drawsOn(browser)}${siteGuidance} Never use a real profile or auto-connect. The harness closes this browser when the worker ends; proof stays until forget.`;
 }
-export function workerBrowserLauncher(binary: string, chromium: string, browser: WorkerBrowser): string {
+/** On Linux a small script in the worker's own folder, so that an agent's browser flags cannot choose a graphics card. */
+function workerBrowserExecutable(chromium: string, browser: WorkerBrowser): string {
+	return process.platform === "linux" ? join(browser.directory, "chromium") : chromium;
+}
+function chromiumOnGraphics(chromium: string, browser: WorkerBrowser): string {
+	const command = browser.card ? onlyWithCard(browser.card, [chromium]) : [chromium];
+	// The desktop's own screen would hand the browser an open handle to the desktop's graphics card.
+	const desktop = childEnvironment().DISPLAY;
+	return `#!/bin/sh\nunset WAYLAND_DISPLAY\n${desktop ? `if [ "$DISPLAY" = ${quote(desktop)} ]; then unset DISPLAY; fi\n` : ""}exec ${command.map(quote).join(" ")} "$@" ${graphicsFlags(browser).join(" ")}\n`;
+}
+async function writeLauncher(binary: string, chromium: string, browser: WorkerBrowser, notice?: string): Promise<void> {
+	if (process.platform === "linux") await writeFileAtomic(workerBrowserExecutable(chromium, browser), chromiumOnGraphics(chromium, browser), 0o700);
+	await writeFileAtomic(browser.launcher, workerBrowserLauncher(binary, chromium, browser, notice), 0o700);
+}
+export function workerBrowserLauncher(binary: string, chromium: string, browser: WorkerBrowser, notice?: string): string {
 	return `#!/bin/sh\n# Local UI checks and proof only. Domain not allowed? Wrong browser for that site.\n# ${siteGuidance}\n${Object.entries({ HOME: join(browser.directory, "home"), AGENT_BROWSER_SESSION: browser.session,
-		AGENT_BROWSER_SOCKET_DIR: browser.socket, AGENT_BROWSER_EXECUTABLE_PATH: chromium,
+		AGENT_BROWSER_SOCKET_DIR: browser.socket, AGENT_BROWSER_EXECUTABLE_PATH: workerBrowserExecutable(chromium, browser),
 		AGENT_BROWSER_NO_VERSION_CHECK: "1", AGENT_BROWSER_ALLOWED_DOMAINS: browser.allowedDomains,
-		TMPDIR: join(browser.directory, "tmp"), BROWSER_PROOF_DIR: browser.proof }).map(([key, value]) => `export ${key}=${quote(value)}`).join("\n")}\nexec ${quote(binary)} "$@"\n`;
+		TMPDIR: join(browser.directory, "tmp"), BROWSER_PROOF_DIR: browser.proof }).map(([key, value]) => `export ${key}=${quote(value)}`).join("\n")}\n${notice ? `printf '%s\\n' ${quote(notice)} >&2\n` : ""}exec ${quote(binary)} "$@"\n`;
 }
 
 type OwnedProcess = { pid: number; parent: number; identity: string; command: string; environment: string };
@@ -123,6 +143,7 @@ export class WorkerBrowserService {
 	readonly #resumed = new Map<string, Promise<void>>();
 	readonly #root: string;
 	#verified: Exclude<WorkerBrowserAvailability, string> | undefined;
+	#graphics: BrowserGraphics | undefined;
 	#ensuring: Promise<WorkerBrowserAvailability> | undefined;
 	readonly #preparing = new Map<string, Promise<{ browser: WorkerBrowser | string; key: string }>>();
 	readonly #creationKeys = new Map<string, string>();
@@ -176,8 +197,12 @@ export class WorkerBrowserService {
 	}
 	/** Call outside durable commits. Success is verified once per backend process; later spawns retry failures. */
 	ensureReady(): Promise<WorkerBrowserAvailability> {
-		if (this.#verified) return Promise.resolve(this.#verified);
-		if (!this.#ensuring) this.#ensuring = this.#ensureReady().finally(() => { this.#ensuring = undefined; });
+		if (this.#verified && this.#graphics) return Promise.resolve(this.#verified);
+		if (!this.#ensuring) this.#ensuring = this.#ensureReady().then(async ready => {
+			// Not part of startup discovery: a chosen card is tried by drawing on it, which takes a few seconds.
+			if (typeof ready !== "string") this.#graphics = await browserGraphics(ready.chromium, this.options.log);
+			return ready;
+		}).finally(() => { this.#ensuring = undefined; });
 		return this.#ensuring;
 	}
 	async #ensureReady(): Promise<WorkerBrowserAvailability> {
@@ -231,11 +256,12 @@ export class WorkerBrowserService {
 			const directory = await mkdtemp(join(tmpdir(), "kab-"));
 			const browser: WorkerBrowser = { directory, launcher: join(directory, "agent-browser"), session: `w-${key.slice(0, 16)}`,
 				socket: join(directory, "s"), proof: join(directory, "proof"),
-				allowedDomains: this.options.allowedDomains ?? (serverSettings.KEMIRI_BROWSER_ALLOWED_DOMAINS?.trim() || "localhost,127.0.0.1,[::1],::1") };
+				allowedDomains: this.options.allowedDomains ?? (serverSettings.KEMIRI_BROWSER_ALLOWED_DOMAINS?.trim() || "localhost,127.0.0.1,[::1],::1"),
+				...(this.#graphics?.card ? { card: this.#graphics.card } : {}) };
 			try {
 				await this.#recordOwner(directory);
 				for (const name of ["home", "s", "proof", "tmp"]) await mkdir(join(directory, name), { mode: 0o700 });
-				await writeFileAtomic(browser.launcher, workerBrowserLauncher(binary, chromium, browser), 0o700);
+				await writeLauncher(binary, chromium, browser);
 				await writeJsonFile(join(this.#root, `${key}.json`), browser, 0o600);
 			} catch (error) { await rm(directory, { recursive: true, force: true }); throw error; }
 			this.#resumed.set(key, Promise.resolve());
@@ -264,7 +290,16 @@ export class WorkerBrowserService {
 			// Fail closed rather than running the preceding release's pin. Retry at a later spawn/restart, not each prompt.
 			await writeFileAtomic(browser.launcher, `#!/bin/sh\nprintf '%s\\n' ${quote(reason)} >&2\nexit 1\n`, 0o700).catch(() => undefined);
 		} else {
-			await writeFileAtomic(browser.launcher, workerBrowserLauncher(availability.binary, availability.chromium, browser), 0o700)
+			// A worker keeps what it started with, so its pictures stay comparable. Only a card that is no longer chosen or
+			// no longer draws moves it to the processor, for good, and its launcher says so.
+			let notice: string | undefined;
+			if (browser.card && browser.card !== this.#graphics?.card) {
+				notice = `This browser drew 3D on the graphics card ${browser.card} before. It now draws on the processor. Take earlier pictures again before you compare.`;
+				this.options.log(`agent-browser resume: ${browser.session} no longer has the graphics card ${browser.card} and draws on the processor`);
+				delete browser.card;
+				await writeJsonFile(join(this.#root, `${key}.json`), browser, 0o600).catch(error => this.options.log(`agent-browser resume: ${error}`));
+			}
+			await writeLauncher(availability.binary, availability.chromium, browser, notice)
 				.catch(error => this.options.log(`agent-browser resume: ${error}`));
 		}
 	}
@@ -272,7 +307,7 @@ export class WorkerBrowserService {
 		if (!/agent-browser|AGENT_BROWSER_|BROWSER_PROOF_DIR|--(?:allowed-domains|session|profile|executable-path|auto-connect|cdp)/.test(command)
 			&& !(this.#verified && command.includes(this.#verified.binary))) return [];
 		const browser = await this.#read(this.#key(projectId, conversationId));
-		return browser ? browserOverrides(command, browser, this.#verified) : [];
+		return browser ? browserOverrides(command, browser, this.#verified && { ...this.#verified, chromium: workerBrowserExecutable(this.#verified.chromium, browser) }) : [];
 	}
 	/** A scoped artifact root, not the rest of the browser's private directory. */
 	async proofDirectory(projectId: string, conversationId: number): Promise<string | undefined> {

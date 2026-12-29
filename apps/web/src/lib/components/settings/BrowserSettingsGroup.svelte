@@ -50,6 +50,11 @@
 				{/if}
 			{/if}
 			{#if status?.enabled && status.running && status.chromium}<p class="note">Running: {status.chromium}</p>{/if}
+			{#if status?.enabled && status.running && status.graphics}
+				{#if status.graphics.card}<p class="note">Draws 3D on the graphics card: {status.graphics.name ?? 'chosen card'} ({status.graphics.card})</p>
+				{:else if status.graphics.problem}<p class="note warn">{status.graphics.problem}</p>
+				{:else}<p class="note">Draws 3D on the processor</p>{/if}
+			{/if}
 			<p class="note">{SAME_USER_LIMIT}</p>
 			{#if error}<p role="alert" class="note warn">{error}</p>{/if}
 		{/snippet}

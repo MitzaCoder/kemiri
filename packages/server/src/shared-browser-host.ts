@@ -175,6 +175,7 @@ export class BrowserHost {
 	#now(): string { return (this.options.now ?? (() => new Date().toISOString()))(); }
 	get connected(): boolean { return this.#cdp !== undefined && !this.#cdp.closed; }
 	get headed() { return this.#handle?.headed; }
+	get graphics() { return this.#handle?.graphics; }
 	get version(): string | undefined { return this.#handle?.version; }
 	get port(): number | undefined { return this.#handle?.port; }
 	get pid(): number | undefined { return this.#handle?.pid; }

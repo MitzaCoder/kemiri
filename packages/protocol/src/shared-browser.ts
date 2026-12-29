@@ -333,6 +333,11 @@ export const BrowserStatusSchema = Type.Object({
 	screen: Type.Optional(BrowserScreenSchema),
 	headed: Type.Optional(Type.Boolean({ description: "Uses a hidden display, or will on next launch if not running." })),
 	chromium: Type.Optional(Type.String({ description: "Chromium's version." })),
+	graphics: Type.Optional(Type.Object({
+		card: Type.Optional(Type.String({ description: "PCI address of the graphics card that draws 3D. Absent means the processor." })),
+		name: Type.Optional(Type.String()),
+		problem: Type.Optional(Type.String({ description: "Why the card the owner chose is not used, in a sentence for the owner." })),
+	}, { description: "What the running browser draws 3D on. Absent when the backend does not choose it (macOS)." })),
 	projects: Type.Array(BrowserProjectSettingSchema),
 	tabs: Type.Array(BrowserTabSchema),
 	sites: Type.Array(BrowserSiteSchema),

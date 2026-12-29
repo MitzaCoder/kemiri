@@ -3440,11 +3440,19 @@ data class BrowserStatus(
     val `screen`: String? = null,
     val `headed`: Boolean? = null,
     val `chromium`: String? = null,
+    val `graphics`: BrowserStatusGraphics? = null,
     val `projects`: List<BrowserProjectSetting>,
     val `tabs`: List<BrowserTab>,
     val `sites`: List<BrowserSite>,
     val `capabilities`: BrowserStatusCapabilities,
     val `limits`: BrowserStatusLimits
+)
+
+@Serializable
+data class BrowserStatusGraphics(
+    val `card`: String? = null,
+    val `name`: String? = null,
+    val `problem`: String? = null
 )
 
 @Serializable

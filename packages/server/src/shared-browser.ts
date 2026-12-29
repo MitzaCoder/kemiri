@@ -279,6 +279,7 @@ export class SharedBrowser {
 			enabled, screen: this.#stored.screen, ...(this.host.connected ? { available: true } : this.host.startError ? { available: false, reason: this.host.startError } : availability),
 			headed: this.host.connected ? this.host.headed : Boolean(hiddenScreen()),
 			running: this.host.connected, ...(this.host.version ? { chromium: this.host.version } : {}),
+			...(this.host.connected && this.host.graphics ? { graphics: this.host.graphics } : {}),
 			projects: Object.entries(this.#stored.projects).map(([projectId, value]) => ({ projectId, enabled: value.enabled, roles: value.roles })),
 			tabs: enabled ? this.host.list() : [], sites: this.sites.list(),
 			capabilities: { input: true, phone: true }, limits: { pictureWindow: BROWSER_PICTURE_WINDOW, windowBytes: BROWSER_WINDOW_BYTES },

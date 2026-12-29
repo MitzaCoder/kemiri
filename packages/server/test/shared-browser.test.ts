@@ -298,3 +298,34 @@ test.skipIf(!findBrowserExecutable() || (process.platform === "linux" && !Bun.wh
 		await rm(dataDir, { recursive: true, force: true });
 	}
 }, 60_000);
+
+test.skipIf(process.platform !== "linux" || !findBrowserExecutable() || !Bun.which("Xvfb"))(
+	"a restarted backend keeps a running browser, but replaces one started with another graphics card setting", async () => {
+	const dataDir = await mkdtemp(join(tmpdir(), "browser-card-"));
+	const original = process.env.KEMIRI_BROWSER_GRAPHICS_CARD;
+	delete process.env.KEMIRI_BROWSER_GRAPHICS_CARD;
+	const logs: string[] = [];
+	const options = { dataDir, log: (message: string) => { logs.push(message); }, agentCommand: async () => null };
+	let browser = new SharedBrowser(options);
+	const reopen = async () => { await browser.close(); browser = new SharedBrowser(options); await browser.open(); return browser.host.pid; };
+	try {
+		await browser.open();
+		await browser.setEnabled(true);
+		await browser.host.connect();
+		const first = browser.host.pid;
+		expect((await browser.status()).graphics).toEqual({});
+		expect(await reopen()).toBe(first);
+		// A made-up address: the replacement draws on the processor and says why.
+		process.env.KEMIRI_BROWSER_GRAPHICS_CARD = "0000:ff:1f.7";
+		const second = await reopen();
+		expect(second).toBeNumber();
+		expect(second).not.toBe(first);
+		expect((await browser.status()).graphics?.problem).toContain("There is no graphics card at 0000:ff:1f.7");
+		// The card still fails, but the setting did not change.
+		expect(await reopen()).toBe(second);
+	} finally {
+		if (original === undefined) delete process.env.KEMIRI_BROWSER_GRAPHICS_CARD; else process.env.KEMIRI_BROWSER_GRAPHICS_CARD = original;
+		await browser.host.disconnect(true);
+		await rm(dataDir, { recursive: true, force: true });
+	}
+}, 60_000);

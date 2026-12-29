@@ -835,6 +835,8 @@ worker instructions say `Browser unavailable: no Chromium or Chrome found; insta
 but keeps worker isolation, browser discovery and restrictions. `KEMIRI_BROWSER_ALLOWED_DOMAINS` can widen the default
 `localhost,127.0.0.1,[::1],::1`; an empty setting uses the default. These are private server settings, scrubbed from
 normal tool environments with the other KEMIRI/AIKI settings. They are not project/browser-profile settings.
+`KEMIRI_BROWSER_GRAPHICS_CARD` chooses what worker browsers and the shared browser draw 3D on; see
+[What the browsers draw on](#what-the-browsers-draw-on-browser-graphicsts).
 
 Every worker creation (main, background thread or schedule; shared or jj-isolated) gets a distinct mode-0700
 `<tmp>/kab-<random>/` with `home/`, `s/` sockets, `tmp/` Chromium scratch profiles, `proof/` and a mode-0700
@@ -1092,8 +1094,8 @@ under the system temp directory in `ksb-<uid>-<hash of the data dir>/`, because 
   cookie and X11 ConfigureWindow to resize that window as a window manager would. A supplied display stays
   operator-managed. DevTools measures the page left after browser chrome; the Live frame and input mapping
   follow that size rather than a fixed aspect ratio. Android's temporary Phone and Desktop layouts still resize
-  the page independently during Take over. Where a GPU render node is accessible, Chromium uses
-  ANGLE with EGL for hardware WebGL. Otherwise it chooses its normal graphics backend. The shell waits for Chromium, then stops only the X server
+  the page independently during Take over. 3D is drawn on the processor unless the owner chose a card
+  (see [What the browsers draw on](#what-the-browsers-draw-on-browser-graphicsts)). The shell waits for Chromium, then stops only the X server
   it started and removes the private files. A backend adopting Chromium also inherits this display lifetime.
   Headed Chromium uses X11 at unit scale. The host brings each
   attached tab to the front once so Chromium initializes its window dimensions before it goes into the background.
@@ -1102,6 +1104,8 @@ under the system temp directory in `ksb-<uid>-<hash of the data dir>/`, because 
   user-agent, navigator or automation override. The launcher verifies Chromium's PID via DevTools and records the
   browser WebSocket URL for adoption, rejecting a different browser on a reused port. The record also tracks the preset. A running
   browser with a different or missing preset is restarted once rather than adopted at the wrong size.
+  It records the graphics card setting too: a running browser started with another setting, or before the setting existed,
+  is replaced the same way, so it never keeps a card nobody chose.
   Linux requires the hidden display. A missing or failed display prevents launch instead of changing the lasting
   profile to headless. Browser and Settings show the failure or label a headless session (including adoption).
   On Linux the launcher checks the 108-byte Unix socket limit including the terminator. It refuses live, foreign
@@ -1143,6 +1147,42 @@ under the system temp directory in `ksb-<uid>-<hash of the data dir>/`, because 
   destination in the existing tab under Fetch. For Take over it attaches the controls and Fetch before resuming the popup.
   Neither mode patches `window.open` or changes link targets. HTTP basic auth is not answered.
   The CLI selects options by ref.
+
+#### What the browsers draw on (`browser-graphics.ts`)
+
+`KEMIRI_BROWSER_GRAPHICS_CARD` is a private server setting with the PCI address of one graphics card, such as
+`0000:01:00.0`. It applies to the shared browser and to worker browsers on Linux (T842). Without it both draw 3D on the processor
+(`--use-gl=angle --use-angle=swiftshader`). Before T842 the shared browser took whichever card the driver preferred, so a
+backend with a card and no setting now draws on the processor. macOS ignores the setting and Chromium keeps its own choice.
+
+**Only that card is reachable.** Driver settings such as `DRI_PRIME` choose a card, but Mesa, the Vulkan loader and
+NVIDIA's libraries may open others while they enumerate. So a browser with a card runs in a user and mount namespace
+(`unshare` from util-linux, no extra rights) with a private `/dev`: the chosen card's render node (and for NVIDIA's own
+driver its `nvidia<minor>` and the shared control devices), the basic character devices, `shm` and `pts`. No other card's node
+exists there. Sound, video capture and input devices are absent too. A second user namespace returns to the real user without the rights to change
+those mounts; Chromium's own sandbox works inside it. The render node is found through sysfs at each start, because
+`renderD` numbers can change. NVIDIA cards follow the same path but have not been tested.
+
+**Vulkan, not EGL.** ANGLE uses Vulkan because Mesa's EGL needs DRI3 for hardware, which Xvfb lacks. For the same reason
+the card cannot present the X11 window, so `--disable-gpu-compositing` puts pages together on the processor; WebGL itself is
+drawn on the card. `--disable-software-rasterizer` makes WebGL fail if the card is lost while a browser runs. It never
+moves to the processor unnoticed.
+
+**Trying the card.** The first worker spawn, and every start of the shared browser, draws one page headless with the same
+flags and isolation and reads the renderer name. An address that is wrong or missing, a computer that refuses user
+namespaces, or a software renderer all mean the processor, with one line in the backend log. The shared browser's status
+carries `graphics { card, name, problem }`, shown in its settings group on the web while it runs.
+
+**Workers.** On Linux `AGENT_BROWSER_EXECUTABLE_PATH` is a small script in the worker's private folder that adds the isolation
+and puts the graphics flags last, so flags an agent passes cannot choose another card. It ignores the backend's own `DISPLAY` and
+`WAYLAND_DISPLAY`, because a desktop's screen server can hand over an open handle to its card. The launcher, allowed domains,
+session and cleanup are unchanged. The card is saved with the worker's browser: a worker resumed after a restart keeps
+what it started with (workers from before T842 keep the processor). If its card is no longer chosen or does not draw, it moves to the processor for good and the
+launcher prints that earlier pictures must be taken again. The worker's instructions name what it draws on and ask
+for before and after pictures on the same one.
+
+**Limit.** On a screen supplied through `KEMIRI_BROWSER_DISPLAY` the shared browser always draws on the processor. Its X server may
+still hand Chromium the card that server runs on; Xvfb has no card to give.
 
 #### Site rules (`shared-browser-sites.ts`, enforced in the host)
 
