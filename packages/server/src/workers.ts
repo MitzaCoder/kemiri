@@ -127,6 +127,8 @@ import { formatRunStamp } from "./schedules.ts";
 import type { MemoryStore } from "./memory.ts";
 import type { RequestLogStore } from "./request-log-store.ts";
 import { readWorkerBrief } from "./worker-brief.ts";
+import type { RunningCommand } from "./command-meter.ts";
+import { sendWaitNote, unreadWorkerMessages, workerWaitLine } from "./worker-waits.ts";
 
 /** How many forgotten workers stay in the list as history. */
 export const KEPT_DONE_WORKERS = 20;
@@ -137,6 +139,8 @@ export const NO_NEW_WORKER_REPORT = "Nothing new.";
 export type WorkerRecord = ModelRoute & {
 	pendingBrowserOverrides?: string[];
  activityRunId?: string;
+	/** The newest message handed to the worker: an older message's stopped run must not undo the restart it caused. */
+	lastMessageCallId?: string;
 	/** Retire the prior official-agent grant when assigning a new job, not when correcting a live link. */
 	bridgeGeneration?: string;
 	id: string;
@@ -410,6 +414,7 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 							noteTaskFact(board, worker.taskId, { actor: "coordinator", kind: "worker_resume", reason: "worker resumed", at: new Date().toISOString() });
 						}
 						if (worker.status !== "running") worker.activityRunId = callId;
+						worker.lastMessageCallId = callId;
 						worker.status = "running";
 						worker.updatedAt = new Date().toISOString();
 						await syncWorkerActivity(tx, service, worker, runtime.conversationId);
@@ -533,7 +538,10 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 				const { workerId, callId, schedule, conversationId } = reporter.input;
 				const { text, status, failure } = reporter.state.checkpoint;
 				// Bounded cleanup never delays the durable report or notifications.
-				if (status !== "idle" || schedule?.isolation === "shared") {
+				// After a stop, a newer message may already have restarted the worker; its browser and agent process are in use.
+				const newest = (await service.workerOf(conversationId, context))?.record.lastMessageCallId;
+				const restarted = status === "stopped" && newest !== undefined && newest !== callId;
+				if ((status !== "idle" && !restarted) || schedule?.isolation === "shared") {
 					void service.cleanupBrowser(conversationId, schedule?.isolation === "shared");
 					void service.closeOfficialAgent(conversationId);
 				}
@@ -639,7 +647,9 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 							}
 						}
 						// A stop that arrived while the answer was in flight wins over the answer.
-						if (worker.status !== "stopped") worker.status = status;
+						// And a message sent after the stop wins over the stopped run.
+						const superseded = status === "stopped" && worker.lastMessageCallId !== undefined && worker.lastMessageCallId !== callId;
+						if (worker.status !== "stopped" && !superseded) worker.status = status;
 						worker.updatedAt = now;
 						worker.failure = failure;
 						if (text !== null) worker.lastReport = text;
@@ -867,7 +877,7 @@ function checkInsParagraph(project: Project): string {
 	const cadence = project.checkIns.enabled
 		? `While at least one worker runs, the harness wakes you every ${project.checkIns.intervalMinutes} minute${
 				project.checkIns.intervalMinutes === 1 ? "" : "s"
-			} with a message starting with "${CHECK_IN_PREFIX}" that carries this digest for every running worker. Treat it as a prompt to judge: steer a worker that is stuck or on a wrong path with worker_send (interrupt: true), stop one that is wasting time with worker_stop.`
+			} with a message starting with "${CHECK_IN_PREFIX}" that carries this digest for every running worker. Treat it as a prompt to judge: steer a worker on a wrong path, stop one that is wasting time.`
 		: "Periodic check-ins are turned off in this project's settings; use worker_peek yourself if you want to look in on a worker.";
 	return `${cadence} When any harness input (including board notes, approvals, check-ins and worker reports) needs no answer, reply with exactly [quiet] and nothing else. Never use it for any message from the owner, a warning or a question.`;
 }
@@ -875,7 +885,7 @@ function checkInsParagraph(project: Project): string {
 /** Shared by main and background coordinators. */
 const DELEGATED_MODEL_RULE = "Leave model unset: work starts on the project's first worker model and Kemiri moves down the list only on a usage limit, outage or overload. When the owner names a model for work in chat, on the task or in an answer, pass it as model for that work. If unsure which model they meant or whether it still applies, ask the owner. Do not choose a model yourself.";
 
-const WORKER_MESSAGE_RULES = "To add to a running worker's current task, use worker_send with interrupt: true so it lands in the same run and report. Queue only a separate next task. To link or move a running worker now, send id and taskId alone. For a different job, wait for its report and send taskId, title and message.";
+const WORKER_MESSAGE_RULES = "To add to a running worker's current task, use worker_send with interrupt: true so it lands in the same run and report. The worker reads it only when its running command ends: if that command hangs or its result is no longer needed, call worker_stop, then worker_send with what to do next. Queue only a separate next task. To link or move a running worker now, send id and taskId alone. For a different job, wait for its report and send taskId, title and message.";
 
 const REQUEST_PARTS_RULE = `Work needed to finish the request gets a required part with \`parent\` only, even if unplanned. Separate work discovered along the way gets \`foundWhile\`; a see-also gets \`related\`. Move the request to review once, when every part is done, dropped or waiting and the whole outcome is ready. Write its summary for the whole request. If the owner sends a request back, fix it on that request, not as a new task.`;
 
@@ -1066,7 +1076,7 @@ The coordinator sent you one brief. Do it, then answer with a report. Verificati
 
 Read files with the read tool, not a bash \`cat\` chain: a \`&&\` chain whose last command fails turns the whole call red even though the useful output already printed. When an AGENTS.md or CLAUDE.md names another path, resolve it against that file's own folder, not the project root. \`grep\`/\`rg\` exit 1 when nothing matches and 2 when a path is missing, so never end an inspection chain with a command that can fail, and never add \`|| true\` to quiet one.
 
-${COMMAND_CARE_RULE}
+${COMMAND_CARE_RULE} Give every wait a limit, and let it also end when the job behind it fails.
 
 ${options.officialAgent ? "Use your own agent tools. The Kemiri MCP server lets you retain selected files from your workspace with artifact_save. It files them on your assigned task automatically, if you have one." : uiProofParagraph(project, "worker") + CODEMODE_GUIDANCE}
 
@@ -1230,6 +1240,7 @@ export function describeWorkerActivity(options: {
 	lineChars: number;
 	maxChars: number;
 	modelUsageLine?: string;
+	waitLine?: string;
 }): string {
 	const { record, entries, live, now, lines, lineChars, maxChars, modelUsageLine } = options;
 	const running = live?.run !== undefined;
@@ -1249,6 +1260,7 @@ export function describeWorkerActivity(options: {
 	const place = record.isolation === "workspace" ? `workspace ${record.workspacePath ?? "(removed)"}` : "shared checkout";
 
 	const body = [header, `status: ${state}; last activity ${since}`];
+	if (options.waitLine !== undefined) body.push(options.waitLine);
 	if (modelUsageLine !== undefined) body.push(modelUsageLine, `isolation: ${place}`);
 	if (recent.length > 0) {
 		body.push("activity:");
@@ -2267,8 +2279,11 @@ export class WorkerService {
 			undefined,
 			context,
 		);
+		// A check-in puts these lines before every digest, like the usage lines.
+		const waitLine = budget.includeModelUsage === false ? undefined : (await this.#waitLines([record], now, context)).get(record.id);
 		return describeWorkerActivity({
 			record,
+			...(waitLine === undefined ? {} : { waitLine }),
 			entries: page?.items ?? [],
 			live,
 			now,
@@ -2322,12 +2337,29 @@ export class WorkerService {
 			CHECK_IN_PREFIX,
 			`${count} still running. Decide whether any is stuck or on a wrong path: steer it with worker_send (interrupt: true), stop it with worker_stop, or reply exactly [quiet] if no answer is needed.`,
 		];
-		return checkInText(header, this.#checkInBody(running, digests), [question, ...this.#commandLines(), ...this.#diskLines(conversationId)]);
+		return checkInText(header, await this.#checkInBody(running, digests, now, context), [question, ...this.#commandLines(), ...this.#diskLines(conversationId)]);
 	}
 
-	/** Show model and usage for all workers before the activity tails that may be cut for space. */
-	#checkInBody(running: readonly WorkerRecord[], digests: readonly string[]): string {
-		const usage = running.map((record) => `${record.id}: ${this.#workerModelUsageLine(record)}`);
+	/** Running commands of one worker's conversation, when the backend runs them itself; set by the server. */
+	runningCommands: ((conversationId: number) => RunningCommand[]) | undefined;
+
+	/** Per worker ID, a silent or long command and unread messages; nothing for a worker without either. */
+	async #waitLines(running: readonly WorkerRecord[], now: number, context: Context): Promise<Map<string, string>> {
+		const unread = unreadWorkerMessages(await this.harness.inspect(context), this.reporterTask.definition.name);
+		return new Map(running.flatMap((record) => {
+			const line = record.status !== "running" ? undefined
+				: workerWaitLine(this.runningCommands?.(record.conversationId) ?? [], unread.get(record.conversationId) ?? [], now);
+			return line === undefined ? [] : [[record.id, line] as const];
+		}));
+	}
+
+	/** Show model, usage and waits for all workers before the activity tails that may be cut for space. */
+	async #checkInBody(running: readonly WorkerRecord[], digests: readonly string[], now: number, context: Context): Promise<string> {
+		const waits = running.length === 0 ? undefined : await this.#waitLines(running, now, context);
+		const usage = running.map((record) => {
+			const wait = waits?.get(record.id);
+			return `${record.id}: ${this.#workerModelUsageLine(record)}${wait === undefined ? "" : `\n${record.id}: ${wait}`}`;
+		});
 		return [...(usage.length > 0 ? [usage.join("\n")] : []), ...digests].join("\n\n");
 	}
 
@@ -2384,7 +2416,7 @@ export class WorkerService {
 			CHECK_IN_PREFIX,
 			`${workers}${threads} ${verb} still running. Decide whether any is stuck or on a wrong path: steer a worker with worker_send (interrupt: true) or stop it with worker_stop; steer a thread with thread_send or stop it with thread_stop; reply exactly [quiet] if no answer is needed.`,
 		];
-		const body = this.#checkInBody(running, [...digests, ...threadDigests.map((digest) => `thread ${digest}`)]);
+		const body = await this.#checkInBody(running, [...digests, ...threadDigests.map((digest) => `thread ${digest}`)], now, context);
 		return checkInText(header, body, [question, ...this.#commandLines(), ...this.#diskLines(conversationId)]);
 	}
 
@@ -2986,6 +3018,7 @@ function createWorkerExtension(service: WorkerService, models: Models): Extensio
 					}
 					if (worker.status !== "running") worker.activityRunId = api.callId;
      worker.status = "running";
+					if (args.message !== undefined) worker.lastMessageCallId = api.callId;
 					if (args.title !== undefined) {
 						if (worker.title !== args.title.slice(0, 120)) worker.workspaceReused = true;
 						worker.title = args.title.slice(0, 120);
@@ -3015,7 +3048,7 @@ function createWorkerExtension(service: WorkerService, models: Models): Extensio
 				return toolText(errorMessage(error), { isError: true });
 			}
 			await api.details({ workerId: args.id, conversationId: record.conversationId }, context);
-			return toolText(args.message === undefined ? `Linked worker "${args.id}" to ${args.taskId}.` : `Sent to worker "${args.id}". Its report arrives as a message.`, {
+			return toolText(args.message === undefined ? `Linked worker "${args.id}" to ${args.taskId}.` : `Sent to worker "${args.id}". Its report arrives as a message.${record.status === "running" ? sendWaitNote(service.runningCommands?.(record.conversationId) ?? [], args.interrupt === true ? "interrupt" : "queued", api.now()) : ""}`, {
 				details: { workerId: args.id, conversationId: record.conversationId },
 			});
 		},
@@ -3025,6 +3058,8 @@ function createWorkerExtension(service: WorkerService, models: Models): Extensio
 		name: "worker_stop",
 		// Stops a worker; a script may only read them (worker_list, worker_peek), never start, message, stop or forget one.
 		callers: ["model"],
+		// In one turn with worker_send the calls run in order; at once, the stop would withdraw the new message.
+		executionMode: "sequential",
 		description:
 			"Stop what a worker is doing: its running answer and tools are aborted and its queued messages withdrawn. " +
 			"The worker stays usable with worker_send unless it was already released. This also stops any remaining work on a released worker.",

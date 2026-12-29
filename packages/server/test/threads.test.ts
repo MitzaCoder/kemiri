@@ -2318,7 +2318,7 @@ threadTest("chat work: direct on General and a new chat survives restart without
 	expect(summaryRequest([], undefined, true)).toContain("This chat does the work itself");
 	expect(summaryRequest([], undefined)).toContain("delegates work to workers");
 	const baseline = coordinatorSection({ ...runtime.threads.project, checkIns: { ...DEFAULT_CHECK_INS, enabled: false }, uiProof: "screenshots-and-videos" }, true, true);
-	expect(new Bun.CryptoHasher("sha256").update(baseline).digest("hex")).toBe("e64078aff1ade440b60623bc1427dcd4b21c80f7f20e73333c224657019d50e7");
+	expect(new Bun.CryptoHasher("sha256").update(baseline).digest("hex")).toBe("d3d93477045e9c73a5a5f3e919b6ecc055e156094379f5bb0405c0ac5d323843");
 	const change = { type: "threads.update", projectId, threadId: "main", work: "direct" };
 	expect((await legacy.request(change)).type).toBe("error");
 	expect(await client.request(change)).toMatchObject({ type: "threads.update", thread: { work: "direct" } });

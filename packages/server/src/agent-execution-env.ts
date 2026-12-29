@@ -62,6 +62,7 @@ export class AgentExecutionEnv extends NodeExecutionEnv {
 		const kind = typeof command === "string" ? "shell" : "argv";
 		const handle = this.#meter?.begin({
 			kind,
+			reportsOutput: options?.onOutput !== undefined,
 			...(this.#agent === undefined ? {} : { agent: this.#agent }),
 		});
 		const wrapped = wrapCommand(command, {
@@ -75,7 +76,11 @@ export class AgentExecutionEnv extends NodeExecutionEnv {
 			const env = childEnvironment({ ...(options?.inheritEnv === false ? {} : process.env), ...options?.env });
 			if (this.#credentials && options?.inheritEnv !== false) Object.assign(env, await isolatedSearchEnvironment(env, this.#credentials));
 			const key = env.BRAVE_SEARCH_API_KEY;
-			const output = options?.onOutput;
+			const onOutput = options?.onOutput;
+			const output: ShellExecOptions["onOutput"] = onOutput && ((text, ctx, info) => {
+				handle?.output();
+				onOutput(text, ctx, info);
+			});
 			// A diagnostic can split a printed environment value across two callbacks.
 			let pending = "";
 			let pendingStream: ShellOutputInfo["stream"] = "stdout";
@@ -96,7 +101,7 @@ export class AgentExecutionEnv extends NodeExecutionEnv {
 			};
 			result = await super.exec(wrapped, {
 				...options,
-				...(key && output ? { onOutput: redact } : {}),
+				...(output ? { onOutput: key ? redact : output } : {}),
 				env,
 				inheritEnv: false,
 			}, context);

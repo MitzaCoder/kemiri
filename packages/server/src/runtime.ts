@@ -2066,6 +2066,7 @@ export class ProjectManager {
 		}));
 		workers.attachThreadCheckIns(threads.checkIns);
 		workers.diskWarnings = this.#diskWarnings;
+		workers.runningCommands = conversationId => this.#commandMeter?.running(project.id, conversationId) ?? [];
 		workers.commandLoad = () => {
 			const line = this.#commandMeter?.loadLine();
 			return line === undefined ? [] : [line];

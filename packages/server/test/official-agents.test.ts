@@ -469,6 +469,20 @@ test("worker stop sends ACP cancel and rejects permission requests during teardo
 	} finally { grants.mockRestore(); await s.cleanup(); }
 }, 30_000);
 
+test("a peek at an official worker reports an unread message, without guessing about its command", async () => {
+	const s = await workerSetup("HOLD_TURN");
+	try {
+		await s.submit();
+		await watchHeld(s);
+		await s.submit("Follow up: Skip the build.");
+		await s.view.waitForView(v => v.entries.some(entry => entry.kind === "pi.tool-result" && JSON.stringify(entry).includes("Sent to worker")));
+		const { runtime } = await s.setup.server.manager.open(s.projectId);
+		const text = (await runtime.workers.peek("official", Date.now() + 5 * 60_000))!.text;
+		expect(text).toMatch(/\nYour message queued 5m \ds ago is unread until this run ends\.\n/);
+		expect(text).not.toMatch(/has run for|printed/);
+	} finally { await s.cleanup(); }
+}, 30_000);
+
 test("a backend restart reloads the session and sends a continuation, not the original brief", async () => {
 	const s = await workerSetup("HOLD_TURN");
 	try {

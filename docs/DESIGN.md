@@ -4041,10 +4041,22 @@ Status: backend, protocol, client and web UI done (milestone 2).
   its recent tools and text, its model and thinking level, and its logged requests and API value. The usage read is
   scoped by project and worker conversation, so reusing a name or changing tasks does not mix totals. It covers
   retained request-log rows, not an in-flight request. API value is an estimate, not a bill.
+- Waits (`worker-waits.ts`): `worker_peek` and check-ins add one line for a running worker when a command has been
+  silent for 2 minutes or has run for 10, or when a coordinator's message has been unread for 1. It gives the run time,
+  the time since the last output and the age of the messages. It is a fact, not an alarm: a long quiet build is normal,
+  nothing is stopped and there is no limit. With several commands it names the quietest. An interrupt is read only
+  when the running tool calls end, a queued message only when the run ends. When a message waits behind a silent
+  command, the line and the `worker_send` result also say that `worker_stop` ends the command and drops unread
+  messages. Command times come from the command meter in memory (`CommandMeter.running`), unread messages from the
+  live reporter tasks and queued submissions. Vendor programs run their own commands, so their workers get only the
+  unread part; a command whose output is not streamed gets no silence time.
+- A message after `worker_stop` starts the worker again. `WorkerRecord.lastMessageCallId` names the newest message, so
+  the stopped run's late reporter neither marks the restarted worker as stopped nor closes its browser and vendor
+  process. `worker_stop` is a sequential tool: called in one turn with `worker_send`, the calls run in order.
 - Check-ins: while at least one worker runs, the harness wakes the coordinator every `checkIns.intervalMinutes` minutes
   (default 10, on by default; per project, in `project.json` and the project summary) with an input starting with
   `[check-in]` that asks it to judge whether a worker is stuck or on a wrong path. One model, thinking and usage line
-  per running worker comes before the recent activity, so the 4,000-character budget cuts activity first. The
+  per running worker, and its wait line if any, comes before the recent activity, so the 4,000-character budget cuts activity first. The
   input is submitted as a follow-up, so it never interrupts a run: the coordinator handles it at its next turn
   boundary. Nothing is sent while no worker runs, and at most one check-in waits in the inbox at a time. The wait is a
   durable sleep in a background task (`aiki.worker-checkin`), and the input's request ID derives from the task and the

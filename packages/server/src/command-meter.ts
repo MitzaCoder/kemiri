@@ -144,7 +144,18 @@ export type CommandSummary = {
 	machineShort: boolean;
 };
 
+/** A command that has not ended, as `running()` reports it. */
+export type RunningCommand = {
+	startedAt: number;
+	/** Whether the caller streams the output; without it nothing is known about silence. */
+	reportsOutput: boolean;
+	/** When it last printed; undefined before its first output. */
+	lastOutputAt?: number;
+};
+
 type ActiveCommand = {
+	reportsOutput: boolean;
+	lastOutputAt?: number;
 	id: string;
 	kind: "shell" | "argv";
 	pid?: number;
@@ -209,6 +220,8 @@ export type CommandMeterOptions = {
 export type CommandHandle = {
 	readonly id: string;
 	readonly pidFile?: string;
+	/** The command printed something. */
+	output(): void;
 	end(): Promise<CommandSummary>;
 };
 
@@ -700,13 +713,14 @@ export class CommandMeter {
 		return this.#episodes.map((episode) => structuredClone(episode));
 	}
 
-	begin(input: { kind: "shell" | "argv"; agent?: CommandAgentSource; pid?: number; startedAt?: number }): CommandHandle {
+	begin(input: { kind: "shell" | "argv"; agent?: CommandAgentSource; pid?: number; startedAt?: number; reportsOutput?: boolean }): CommandHandle {
 		const id = `cmd-${process.pid}-${++this.#sequence}`;
 		let pidFile: string | undefined;
 		if (input.pid === undefined && !this.#stopped) {
 			pidFile = join(this.#pidDir, `${id}-${randomUUID().slice(0, 8)}.pid`);
 		}
 		const record: ActiveCommand = {
+			reportsOutput: input.reportsOutput === true,
 			id,
 			kind: input.kind,
 			...(input.pid === undefined ? {} : { pid: input.pid }),
@@ -740,11 +754,19 @@ export class CommandMeter {
 		return {
 			id,
 			...(pidFile === undefined ? {} : { pidFile }),
+			output: () => { record.lastOutputAt = this.#now(); },
 			end: () => {
 				ending ??= this.#enqueue(() => this.#finish(record));
 				return ending;
 			},
 		};
+	}
+
+	/** The commands one conversation runs now. */
+	running(projectId: string, conversationId: number): RunningCommand[] {
+		return [...this.#active.values()]
+			.filter(record => record.agent?.projectId === projectId && record.agent.conversationId === conversationId)
+			.map(({ startedAt, reportsOutput, lastOutputAt }) => ({ startedAt, reportsOutput, ...(lastOutputAt === undefined ? {} : { lastOutputAt }) }));
 	}
 
 	/** One line about the load of running commands for check-ins, or undefined when none run. */

@@ -135,6 +135,7 @@ describe("workerInstructions", () => {
 		for (const text of [coordinatorSection(project()), threadCoordinatorSection(project())]) {
 			expect(text).toContain("To add to a running worker's current task, use worker_send with interrupt: true so it lands in the same run and report.");
 			expect(text).toContain("Queue only a separate next task.");
+			expect(text).toContain("if that command hangs or its result is no longer needed, call worker_stop, then worker_send with what to do next.");
 			expect(text).toContain("To link or move a running worker now, send id and taskId alone.");
 			expect(text).toContain("When any harness input (including board notes, approvals, check-ins and worker reports) needs no answer, reply with exactly [quiet] and nothing else.");
 			expect(text).toContain("Never use it for any message from the owner");
@@ -184,6 +185,7 @@ describe("workerInstructions", () => {
 		expect(text).toContain("resolve it against that file's own folder");
 		expect(text).toContain("exit 1 when nothing matches and 2 when a path is missing");
 		expect(text).toContain("never add `|| true`");
+		expect(text).toContain("Give every wait a limit, and let it also end when the job behind it fails.");
 	});
 
 	it("gives only isolated workers generic workspace facts, with the resolved starting revision", () => {
