@@ -616,7 +616,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			(feature !== "usage-drain" || usageDrain !== undefined) &&
 			(feature !== "terminal" || terminals !== undefined) &&
 			(feature !== "admin-commands" || auth.mode === "required") &&
-			(feature !== "shared-browser" || sharedBrowser !== undefined) &&
+			(feature !== "browser-navigation" && feature !== "shared-browser" || sharedBrowser !== undefined) &&
 			(feature !== "project-files" || projectFiles !== undefined) &&
 			(feature !== "pull-review-notes" || ["pull-diffs", "pull-requests"].every(required => (options.features ?? HARNESS_FEATURES).includes(required as typeof HARNESS_FEATURES[number]))) &&
 			(feature !== "pull-review-submit" || (options.features ?? HARNESS_FEATURES).includes("pull-diffs")) &&

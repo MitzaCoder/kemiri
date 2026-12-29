@@ -315,8 +315,10 @@ export class ClientConnection {
 	readonly #terminalHost: TerminalHost | undefined;
 	readonly #sharedBrowser: SharedBrowser | undefined;
 	/** The tabs this connection is watching, by the tab number its binary frames use. */
-	readonly #browserWatches = new Map<number, { stop: () => void; ack: (seq: number) => void }>();
+	readonly #browserSequences = new Map<number, { last: number }>();
+	readonly #browserWatches = new Map<number, { ready: () => boolean; stop: () => void; ack: (seq: number) => void }>();
 	/** The tabs this connection holds (taken over), by tab number, with the holder name the client gave. */
+	#browserNavigation = false;
 	readonly #browserHeld = new Map<number, string>();
 	#browserSubscription: (() => void) | undefined;
 	readonly #drafts: DraftStore | undefined;
@@ -2254,6 +2256,8 @@ export class ClientConnection {
 				case "browser.stop":
 				case "browser.close":
 				case "browser.site.set":
+				case "browser.navigate":
+				case "browser.context":
 				case "browser.layout":
 				case "browser.sharp":
 				case "browser.takeover":
@@ -2438,6 +2442,7 @@ export class ClientConnection {
 		this.#clientSupportsTaskSteps = this.#features.includes("task-steps") && request.client?.features?.includes("task-steps") === true;
 		this.#clientSupportsApps = this.#features.includes("apps") && request.client?.features?.includes("apps") === true;
 		await this.#rememberClientTimezone(request);
+		this.#browserNavigation = this.#features.includes("browser-navigation") && request.client?.features?.includes("browser-navigation") === true;
 		this.#clientSupportsInAppAlerts = this.#features.includes("in-app-alerts") && request.client?.features?.includes("in-app-alerts") === true;
 		this.#clientSupportsRelayRecovery = request.client?.features?.includes("relay-recovery") === true;
 		this.#clientSupportsModelCatalogDrift = request.client?.features?.includes("model-catalog-drift") === true;
@@ -2816,15 +2821,16 @@ export class ClientConnection {
 		if ("holder" in request && request.type !== "browser.takeover" && browser.host.tab(request.tabId)?.controlConnection !== this) {
 			throw new ServerError("permission_denied", "This connection does not hold the tab");
 		}
+		const personalized = (status: Awaited<ReturnType<SharedBrowser["status"]>>) => ({ ...status, tabs: status.enabled ? browser.host.list(this) : [] });
 		switch (request.type) {
 			case "browser.status": {
 				if (request.subscribe === true && this.#browserSubscription === undefined) {
-					this.#browserSubscription = browser.subscribe(status => this.#respond({ type: "browser.changed", status }));
+					this.#browserSubscription = browser.subscribe(status => this.#respond({ type: "browser.changed", status: personalized(status) }));
 				} else if (request.subscribe === false) {
 					this.#browserSubscription?.();
 					this.#browserSubscription = undefined;
 				}
-				this.#respond({ type: "browser.status", id: request.id, status: await browser.status() });
+				this.#respond({ type: "browser.status", id: request.id, status: personalized(await browser.status()) });
 				return;
 			}
 			case "browser.settings.set": {
@@ -2832,7 +2838,7 @@ export class ClientConnection {
 				if (request.screen !== undefined) status = await browser.setScreen(request.screen);
 				if (request.project !== undefined) status = await browser.setProject(request.project);
 				if (request.enabled !== undefined) status = await browser.setEnabled(request.enabled);
-				this.#respond({ type: "browser.settings.set", id: request.id, status });
+				this.#respond({ type: "browser.settings.set", id: request.id, status: personalized(status) });
 				return;
 			}
 			case "browser.watch": {
@@ -2841,16 +2847,22 @@ export class ClientConnection {
 				// The client installs its picture handler on the watch reply. Sending the initial still first
 				// loses that ack forever and the pacer mistakes even a local link for a congested one.
 				let active: Awaited<ReturnType<SharedBrowser["watch"]>> | undefined;
-				const pending: Uint8Array[] = [];
-				const watch = { stop: () => active?.stop(), ack: (seq: number) => active?.viewer.ack(seq) };
+				const pending: (() => void)[] = [];
+				const sequence = this.#browserSequences.get(tabId) ?? { last: 0 };
+				this.#browserSequences.set(tabId, sequence);
+				const watch = { ready: () => active?.ready() ?? false, stop: () => active?.stop(), ack: (seq: number) => active?.viewer.ack(seq) };
 				this.#browserWatches.set(tabId, watch);
 				const current = () => this.#browserWatches.get(tabId) === watch;
 				try {
 					active = await browser.watch(tabId, {
-						maxWidth: request.maxWidth ?? 1280,
+						maxWidth: request.maxWidth ?? 1280, connection: this, sequence,
+						state: event => {
+							if (!this.#browserNavigation || !current()) return;
+							if (active) this.#respond(event); else pending.push(() => this.#respond(event));
+						},
 						send: frame => {
 							if (!current()) return false;
-							if (!active) pending.push(frame);
+							if (!active) pending.push(() => this.#io.sendBinary(frame));
 							else try { this.#io.sendBinary(frame); } catch { return false; }
 							return !this.#closed;
 						},
@@ -2862,7 +2874,7 @@ export class ClientConnection {
 					});
 					if (!current()) throw new ServerError("not_ready", "This watch ended before the picture arrived");
 					this.#respond({ type: "browser.watch", id: request.id, tabId, width: active.width, height: active.height });
-					for (const frame of pending) this.#io.sendBinary(frame);
+					for (const send of pending) send();
 				} catch (error) {
 					active?.stop();
 					if (current()) this.#browserWatches.delete(tabId);
@@ -2889,6 +2901,22 @@ export class ClientConnection {
 				this.#respond({ type: "browser.site.set", id: request.id, sites: await browser.setSite(request.host, request.rule) });
 				return;
 			}
+			case "browser.navigate":
+			case "browser.context": {
+				if (!this.#browserNavigation) return this.#unknownRequest(request);
+				try {
+					if (request.type === "browser.navigate") this.#respond({ type: request.type, id: request.id, ...await browser.host.navigate(request) });
+					else {
+						const result = await browser.host.context(request);
+						if (browser.host.tab(request.tabId)?.controlConnection !== this) throw new ServerError("permission_denied", "Control ended");
+						this.#respond({ type: request.type, id: request.id, ...result });
+					}
+				} catch (error) {
+					if (error instanceof ServerError) throw error;
+					throw new ServerError("not_ready", "Page unavailable");
+				}
+				return;
+			}
 			case "browser.layout": {
 				const result = await browser.host.layout(request);
 				this.#respond({ type: request.type, id: request.id, ...result });
@@ -2901,7 +2929,10 @@ export class ClientConnection {
 				return;
 			}
 			case "browser.takeover": {
-				const { granted, tab } = await browser.takeOver(request.tabId, { holder: request.holder, label: request.label, steal: request.steal === true, connection: this });
+				const { granted, tab } = await browser.takeOver(request.tabId, { holder: request.holder, label: request.label, steal: request.steal === true, connection: this,
+					publishPage: this.#browserNavigation ? event => {
+						if (!this.#closed && browser.host.tab(request.tabId)?.controlConnection === this) this.#respond(event);
+					} : undefined });
 				if (granted && this.#closed) browser.connectionLost(request.holder, this);
 				else if (granted) this.#browserHeld.set(request.tabId, request.holder);
 				this.#respond({ type: "browser.takeover", id: request.id, granted, tab });
@@ -2962,7 +2993,7 @@ export class ClientConnection {
 			// Input is never logged, not even its size. A frame for a tab this connection does not hold is dropped.
 			const input = decodeBrowserInput(raw);
 			const holder = input === undefined ? undefined : this.#browserHeld.get(input.tabId);
-			if (input !== undefined && holder !== undefined && this.#sharedBrowser?.host.tab(input.tabId)?.controlConnection === this) this.#sharedBrowser.input(input.tabId, holder, input.event);
+			if (input !== undefined && holder !== undefined && (!this.#browserNavigation || this.#browserWatches.get(input.tabId)?.ready()) && this.#sharedBrowser?.host.tab(input.tabId)?.controlConnection === this) this.#sharedBrowser.input(input.tabId, holder, input.event);
 			return;
 		}
 		if (raw[0] !== BROWSER_FRAME.ack) return;

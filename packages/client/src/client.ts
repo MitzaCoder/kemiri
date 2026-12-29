@@ -175,7 +175,7 @@ import type {
 } from "@kemiri/protocol";
 import type { UsagePause } from "@kemiri/protocol";
 import { LEGACY_HARNESS_FEATURES, PROTOCOL_VERSION, TERMINAL_FRAME, decodeTerminalFrame, encodeTerminalAck, encodeTerminalFrame, decodeBrowserPicture, encodeBrowserAck, encodeBrowserInput, isBrowserFrame } from "@kemiri/protocol";
-import type { BrowserInputEvent, BrowserProjectSetting, BrowserSite, BrowserSiteRule, BrowserStatus, BrowserTab } from "@kemiri/protocol";
+import type { BrowserPageEvent, BrowserLayoutRequest, BrowserNavigateRequest, BrowserContextRequest, BrowserInputEvent, BrowserProjectSetting, BrowserSite, BrowserSiteRule, BrowserStatus, BrowserTab } from "@kemiri/protocol";
 import { backoffDelay, canRetry, type BackoffOptions } from "./backoff.ts";
 import { ClientError, errorFromResponse, errorMessage } from "./errors.ts";
 import { memoryChangedIsFor, type MemoryTarget } from "./memory.ts";
@@ -215,7 +215,7 @@ export type ClientState = {
  * What every browser build of this client reads. A backend leaves out what a client does not name: stored images come
  * inline, and a memory shortage raises no alert. Older clients name neither.
  */
-const BUILT_IN_CLIENT_FEATURES = ["in-app-alerts", "transcript-image-refs", "command-memory-alerts"] as const;
+const BUILT_IN_CLIENT_FEATURES = ["browser-navigation", "in-app-alerts", "transcript-image-refs", "command-memory-alerts"] as const;
 
 export type HarnessClientOptions = {
 	/** WebSocket URL, including the `/ws` path. */
@@ -408,6 +408,7 @@ export class HarnessClient {
 	/** The shared-browser tabs this client watches, by tab number. */
 	readonly #browserWatches = new Map<number, BrowserWatch>();
 	readonly #adminListeners = new Set<(request: import("@kemiri/protocol").AdminRequest) => void>();
+	readonly #pageListeners = new Set<(event: BrowserPageEvent) => void>();
 	readonly #browserListeners = new Set<(status: BrowserStatus) => void>();
 
 	#socket: HarnessWebSocket | undefined;
@@ -746,6 +747,11 @@ export class HarnessClient {
 	async request<T extends Response = Response>(message: ClientRequest, timeoutMs = this.#requestTimeoutMs): Promise<T | ErrorResponse> {
 		if (this.#closedByUser || this.#fatal || this.#state.status === "closed") {
 			throw new ClientError("closed", this.#state.error ?? "Connection closed");
+		}
+		// A browser command is for the page and control lease on this socket only.
+		if (message.type.startsWith("browser.") && message.type !== "browser.status") {
+			if (!this.#socket || this.#state.status !== "ready") throw new ClientError("disconnected", "Not connected");
+			return (await this.#sendOn(this.#socket, message, timeoutMs)) as T | ErrorResponse;
 		}
 		this.connect();
 		await this.whenReady(timeoutMs);
@@ -2023,7 +2029,25 @@ export class HarnessClient {
 
 	// --- the shared browser (feature `shared-browser`) -------------------------------------------------------------
 
-	/** The shared browser's state: whether it is on, its tabs and its site rules. Needs `shared-browser`. */
+	/** Volatile holder-only events. Register before takeover and discard on lease or connection loss. */
+	onBrowserPage(listener: (event: BrowserPageEvent) => void): () => void {
+		this.#pageListeners.add(listener);
+		return () => this.#pageListeners.delete(listener);
+	}
+
+	navigateBrowser(request: Omit<BrowserNavigateRequest, "type" | "id" | "holder">) {
+		return this.#call<Extract<Response, { type: "browser.navigate" }>>({ ...request, type: "browser.navigate", holder: this.browserHolder });
+	}
+
+	browserContext(request: Omit<BrowserContextRequest, "type" | "id" | "holder">) {
+		return this.#call<Extract<Response, { type: "browser.context" }>>({ ...request, type: "browser.context", holder: this.browserHolder });
+	}
+
+	layoutBrowser(request: Omit<BrowserLayoutRequest, "type" | "id" | "holder">) {
+		return this.#call<Extract<Response, { type: "browser.layout" }>>({ ...request, type: "browser.layout", holder: this.browserHolder });
+	}
+
+	/** The shared browser state and subscription. */
 	async getBrowserStatus(): Promise<BrowserStatus> {
 		return (await this.#call<Extract<Response, { type: "browser.status" }>>({ type: "browser.status", subscribe: true })).status;
 	}
@@ -2563,8 +2587,16 @@ export class HarnessClient {
 				for (const listener of this.#adminListeners) { try { listener(message.request); } catch { /* Isolate listeners. */ } }
 				return;
 			}
+			case "browser.page": {
+				for (const listener of this.#pageListeners) { try { listener(message); } catch { /* Isolate listeners. */ } }
+				return;
+			}
 			case "browser.changed": {
 				for (const listener of this.#browserListeners) { try { listener(message.status); } catch { /* Isolate listeners. */ } }
+				return;
+			}
+			case "browser.watch.state": {
+				this.#browserWatches.get(message.tabId)?.receiveState(message);
 				return;
 			}
 			case "browser.watch.ended": {

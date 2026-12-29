@@ -3,13 +3,14 @@
  * connection, or a Chromium restart on the backend, it watches the same tab again by itself. The consumer draws each
  * picture and returns (or resolves) when it has drawn it; that is the ack the server paces on.
  */
-import { type BrowserPicture, type BrowserWatchEndedEvent } from "@kemiri/protocol";
+import { type BrowserWatchStateEvent, type BrowserPicture, type BrowserWatchEndedEvent } from "@kemiri/protocol";
 import { ClientError, errorMessage } from "./errors.ts";
 
 export type BrowserWatchStatus = "attaching" | "watching" | "reconnecting" | "ended" | "failed" | "stopped";
 
 export type BrowserWatchState = {
 	status: BrowserWatchStatus;
+	stream?: BrowserWatchStateEvent;
 	/** The page's size in CSS pixels, once known. */
 	width?: number;
 	height?: number;
@@ -39,6 +40,9 @@ const RETRY_MS = [500, 1_000, 2_000, 4_000, 8_000];
 
 export class BrowserWatch {
 	readonly #host: BrowserWatchHostApi;
+	// Sequences start over on a new socket. Even a high sequence from a previous
+	// connection is invalid by the time its async decode completes.
+	#received = new WeakSet<BrowserPicture>();
 	readonly #listeners = new Set<(state: BrowserWatchState) => void>();
 	#state: BrowserWatchState = { status: "attaching" };
 	#unsubscribe: (() => void) | undefined;
@@ -84,7 +88,7 @@ export class BrowserWatch {
 			if (this.#stopped) return;
 			this.#watching = true;
 			this.#retry = 0;
-			this.#set({ status: "watching", width: response.width, height: response.height });
+			this.#set({ stream: this.#state.stream, status: "watching", width: response.width, height: response.height });
 		} catch (error) {
 			if (this.#stopped) return;
 			const code = error instanceof ClientError ? error.code : undefined;
@@ -99,9 +103,23 @@ export class BrowserWatch {
 	}
 
 	/** @internal */
-	receive(picture: BrowserPicture): void {
+	receiveState(stream: BrowserWatchStateEvent): void {
 		if (this.#stopped) return;
-		const drawn = (): void => { this.#host.sendAck(picture.tabId, picture.seq); };
+		this.#set({ ...this.#state, stream });
+	}
+
+	/** Recheck just before painting, including after an asynchronous decode. */
+	isCurrent(picture: BrowserPicture): boolean {
+		const { stream, status } = this.#state;
+		return this.#received.has(picture) && !this.#stopped && status !== "reconnecting" && picture.tabId === this.tabId && (!stream ||
+			stream.state !== "private" && picture.seq >= stream.firstSeq);
+	}
+
+	/** @internal */
+	receive(picture: BrowserPicture): void {
+		this.#received.add(picture);
+		if (!this.isCurrent(picture)) return;
+		const drawn = (): void => { if (this.isCurrent(picture)) this.#host.sendAck(picture.tabId, picture.seq); };
 		try {
 			const result = this.options.onPicture(picture);
 			if (result && typeof (result as Promise<void>).then === "function") void (result as Promise<void>).then(drawn, drawn); else drawn();
@@ -133,6 +151,7 @@ export class BrowserWatch {
 	#finish(): void { this.#stopped = true; this.#clear(); this.#unsubscribe?.(); this.#host.release(this); }
 	#clear(): void { if (this.#timer !== undefined) clearTimeout(this.#timer); this.#timer = undefined; }
 	#set(state: BrowserWatchState): void {
+		if (state.status === "reconnecting") { this.#received = new WeakSet(); delete state.stream; }
 		this.#state = state;
 		for (const listener of this.#listeners) { try { listener(state); } catch { /* A consumer's listener must not break the stream. */ } }
 	}

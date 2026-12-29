@@ -3298,6 +3298,19 @@ data class BrowserSite(
 )
 
 @Serializable
+data class BrowserPage(
+    val `pageId`: Long,
+    val `revision`: Long,
+    val `origin`: String,
+    val `security`: String,
+    val `canBack`: Boolean,
+    val `canForward`: Boolean,
+    val `load`: String,
+    val `pendingHost`: String? = null,
+    val `error`: String? = null
+)
+
+@Serializable
 data class BrowserTab(
     val `tabId`: Long,
     val `projectId`: String,
@@ -3307,6 +3320,11 @@ data class BrowserTab(
     val `host`: String,
     val `title`: String,
     val `driver`: String,
+    val `stopped`: Boolean? = null,
+    val `rootPageId`: Long? = null,
+    val `page`: BrowserPage? = null,
+    val `children`: List<BrowserTabChildrenItem>? = null,
+    val `obstacle`: BrowserTabObstacle? = null,
     val `steps`: List<BrowserTabStepsItem>,
     val `ask`: BrowserTabAsk? = null,
     val `loaded`: Boolean,
@@ -3318,6 +3336,19 @@ data class BrowserTab(
     val `popup`: BrowserTabPopup? = null,
     val `createdAt`: String,
     val `updatedAt`: String
+)
+
+@Serializable
+data class BrowserTabChildrenItem(
+    val `pageId`: Long,
+    val `origin`: String,
+    val `kind`: String
+)
+
+@Serializable
+data class BrowserTabObstacle(
+    val `host`: String,
+    val `kind`: String
 )
 
 @Serializable
@@ -3361,6 +3392,7 @@ object BrowserStandInSerializer : UnionSerializer<BrowserStandIn>("BrowserStandI
 @Serializable
 data class BrowserStandInDialog(
     @kotlinx.serialization.EncodeDefault override val `kind`: String = "dialog",
+    val `origin`: String? = null,
     val `id`: Long,
     val `dialogType`: String,
     val `message`: String,
@@ -3370,6 +3402,7 @@ data class BrowserStandInDialog(
 @Serializable
 data class BrowserStandInFile(
     @kotlinx.serialization.EncodeDefault override val `kind`: String = "file",
+    val `origin`: String? = null,
     val `id`: Long,
     val `multiple`: Boolean
 ) : BrowserStandIn
@@ -3377,6 +3410,7 @@ data class BrowserStandInFile(
 @Serializable
 data class BrowserStandInSelect(
     @kotlinx.serialization.EncodeDefault override val `kind`: String = "select",
+    val `origin`: String? = null,
     val `id`: Long,
     val `label`: String? = null,
     val `selected`: String,
@@ -3394,6 +3428,7 @@ data class BrowserStandInSelectOptionsItem(
 @Serializable
 data class BrowserStandInPicker(
     @kotlinx.serialization.EncodeDefault override val `kind`: String = "picker",
+    val `origin`: String? = null,
     val `id`: Long,
     val `input`: String,
     val `value`: String,
@@ -3406,6 +3441,7 @@ data class BrowserStandInPicker(
 @Serializable
 data class BrowserStandInDatalist(
     @kotlinx.serialization.EncodeDefault override val `kind`: String = "datalist",
+    val `origin`: String? = null,
     val `id`: Long,
     val `options`: List<BrowserStandInDatalistOptionsItem>
 ) : BrowserStandIn
@@ -3457,6 +3493,7 @@ data class BrowserStatusGraphics(
 
 @Serializable
 data class BrowserStatusCapabilities(
+    val `navigation`: Boolean? = null,
     val `phone`: Boolean? = null,
     val `input`: Boolean
 )
@@ -3698,6 +3735,32 @@ data class BrowserSiteSetRequest(
 )
 
 @Serializable
+data class BrowserNavigateRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.navigate",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `tabId`: Long,
+    val `holder`: String,
+    val `pageId`: Long,
+    val `revision`: Long,
+    val `action`: String,
+    val `url`: String? = null,
+    val `targetPageId`: Long? = null
+)
+
+@Serializable
+data class BrowserContextRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.context",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `tabId`: Long,
+    val `holder`: String,
+    val `pageId`: Long,
+    val `revision`: Long,
+    val `action`: String,
+    val `x`: Double? = null,
+    val `y`: Double? = null
+)
+
+@Serializable
 data class BrowserLayoutRequest(
     @kotlinx.serialization.EncodeDefault val `type`: String = "browser.layout",
     val `id`: String = java.util.UUID.randomUUID().toString(),
@@ -3706,6 +3769,7 @@ data class BrowserLayoutRequest(
     val `host`: String,
     val `width`: Long,
     val `height`: Long,
+    val `fit`: Boolean? = null,
     val `layout`: String? = null
 )
 
@@ -3841,6 +3905,7 @@ data class BrowserDownload(
     val `id`: String,
     val `name`: String,
     val `state`: String,
+    val `reason`: String? = null,
     val `received`: Long,
     val `total`: Long? = null
 )
@@ -3901,6 +3966,25 @@ data class BrowserSiteSetResponse(
     @kotlinx.serialization.EncodeDefault val `type`: String = "browser.site.set",
     val `id`: String,
     val `sites`: List<BrowserSite>
+)
+
+@Serializable
+data class BrowserNavigateResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.navigate",
+    val `id`: String,
+    val `pageId`: Long,
+    val `revision`: Long
+)
+
+@Serializable
+data class BrowserContextResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.context",
+    val `id`: String,
+    val `handled`: Boolean,
+    val `selection`: Boolean,
+    val `link`: Boolean,
+    val `editable`: Boolean,
+    val `text`: String? = null
 )
 
 @Serializable
@@ -4014,6 +4098,27 @@ data class BrowserPopupCloseResponse(
 data class BrowserChangedEvent(
     @kotlinx.serialization.EncodeDefault val `type`: String = "browser.changed",
     val `status`: BrowserStatus
+) : ProtocolEvent
+
+@Serializable
+data class BrowserPageEvent(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.page",
+    val `tabId`: Long,
+    val `pageId`: Long,
+    val `revision`: Long,
+    val `url`: String,
+    val `focus`: String,
+    val `sensitive`: Boolean
+) : ProtocolEvent
+
+@Serializable
+data class BrowserWatchStateEvent(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "browser.watch.state",
+    val `tabId`: Long,
+    val `pageId`: Long,
+    val `revision`: Long,
+    val `firstSeq`: Long,
+    val `state`: String
 ) : ProtocolEvent
 
 @Serializable
@@ -8635,6 +8740,8 @@ fun decodeProtocolEvent(raw: JsonObject, json: Json): ProtocolEvent = when(raw["
     "terminal.resync" -> json.decodeFromJsonElement(TerminalResyncEvent.serializer(), raw)
     "admin.changed" -> json.decodeFromJsonElement(AdminChangedEvent.serializer(), raw)
     "browser.changed" -> json.decodeFromJsonElement(BrowserChangedEvent.serializer(), raw)
+    "browser.page" -> json.decodeFromJsonElement(BrowserPageEvent.serializer(), raw)
+    "browser.watch.state" -> json.decodeFromJsonElement(BrowserWatchStateEvent.serializer(), raw)
     "browser.watch.ended" -> json.decodeFromJsonElement(BrowserWatchEndedEvent.serializer(), raw)
     "drafts.changed" -> json.decodeFromJsonElement(DraftsChangedEvent.serializer(), raw)
     "threads.state" -> json.decodeFromJsonElement(ThreadsStateEvent.serializer(), raw)

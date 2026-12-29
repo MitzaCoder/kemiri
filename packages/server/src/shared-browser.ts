@@ -19,7 +19,6 @@ import { hiddenScreen } from "./shared-browser-display.ts";
 import { ChromiumProcess, XVFB_MISSING } from "./shared-browser-process.ts";
 import { BrowserSites, siteHost } from "./shared-browser-sites.ts";
 import { createSharedBrowserExtension } from "./shared-browser-tools.ts";
-import type { TabViewer } from "./shared-browser-viewer.ts";
 import { defineExtension, type Registry } from "@earendil-works/pi-durable";
 
 export const SHARED_BROWSER_EXTENSION = "shared-browser";
@@ -282,7 +281,7 @@ export class SharedBrowser {
 			...(this.host.connected && this.host.graphics ? { graphics: this.host.graphics } : {}),
 			projects: Object.entries(this.#stored.projects).map(([projectId, value]) => ({ projectId, enabled: value.enabled, roles: value.roles })),
 			tabs: enabled ? this.host.list() : [], sites: this.sites.list(),
-			capabilities: { input: true, phone: true }, limits: { pictureWindow: BROWSER_PICTURE_WINDOW, windowBytes: BROWSER_WINDOW_BYTES },
+			capabilities: { navigation: true, input: true, phone: true }, limits: { pictureWindow: BROWSER_PICTURE_WINDOW, windowBytes: BROWSER_WINDOW_BYTES },
 		};
 	}
 
@@ -307,7 +306,7 @@ export class SharedBrowser {
 	}
 
 	/** Start sending a tab's pictures. The caller keeps the handle and calls `stop` when its connection closes. */
-	async watch(tabId: number, options: { maxWidth: number; send: (frame: Uint8Array) => boolean; ended: (reason: "closed" | "restarted" | "disabled") => void }): Promise<{ viewer: TabViewer; width: number; height: number; stop: () => void }> {
+	async watch(tabId: number, options: Parameters<BrowserHost["watch"]>[1]) {
 		if (!this.#stored.enabled) throw new ServerError("bad_request", "The shared browser is turned off");
 		if (!this.host.tab(tabId)) throw new ServerError("not_found", "There is no such browser tab");
 		try { return await this.host.watch(tabId, options); }
@@ -318,10 +317,10 @@ export class SharedBrowser {
 
 	#on(): void { if (!this.#stored.enabled) throw new ServerError("bad_request", "The shared browser is turned off"); }
 
-	async takeOver(tabId: number, request: { holder: string; label: string; steal: boolean; connection?: object }): Promise<{ granted: boolean; tab: BrowserTab }> {
+	async takeOver(tabId: number, request: { holder: string; label: string; steal: boolean; connection?: object; publishPage?: Tab["publishPage"] }): Promise<{ granted: boolean; tab: BrowserTab }> {
 		this.#on();
 		const { granted, tab } = await this.host.takeOver(tabId, request);
-		return { granted, tab: this.host.view(tab) };
+		return { granted, tab: this.host.view(tab, request.connection) };
 	}
 
 	async handBack(tabId: number, holder: string): Promise<BrowserTab> { this.#on(); return this.host.view(await this.host.handBack(tabId, holder)); }

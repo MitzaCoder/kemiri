@@ -80,7 +80,7 @@ function demoSite() {
 	return { server, state, origin: `http://127.0.0.1:${server.port}` };
 }
 
-async function fixture(options: { log?: (message: string) => void } = {}) {
+async function fixture(options: { navigation?: boolean; log?: (message: string) => void } = {}) {
 	const logs: string[] = [];
 	const setup = await createSetup({
 		terminals: false, log: message => { logs.push(message); options.log?.(message); },
@@ -88,7 +88,7 @@ async function fixture(options: { log?: (message: string) => void } = {}) {
 	});
 	const client = await TestClient.open(setup.server);
 	cleanup.push(() => client.close());
-	const hello = await client.request({ type: "hello", protocolVersion: 1, client: { name: "browser-test", features: [] } });
+	const hello = await client.request({ type: "hello", protocolVersion: 1, client: { name: "browser-test", features: options.navigation ? ["browser-navigation"] : [] } });
 	if (hello.type !== "hello") throw errorOf(hello);
 	const added = await client.request({ type: "projects.add", path: setup.projectDir });
 	if (added.type !== "projects.add") throw errorOf(added);
@@ -823,3 +823,165 @@ stack("an expanded watch gets one high density still, without changing input coo
 	expect(widths.filter(width => width === 2310)).toHaveLength(1);
 	expect(new Set(css)).toEqual(new Set([1366]));
 }, 45_000);
+
+const navigationTest = chromium ? test : test.skip;
+
+async function controls() {
+	const f = await fixture({ navigation: true });
+	const site = demoSite();
+	const tab = await f.browser.host.tabFor({ key: "page", projectId: f.projectId, kind: "thread", conversationId: 1, threadId: "main", label: "Page" });
+	const { tabId } = tab;
+	const me = owner(f, tabId);
+	const page = () => f.browser.host.view(tab).page!;
+	const fields = () => ({ tabId, holder: me.holder, pageId: page().pageId, revision: page().revision });
+	const navigate = async (action: string, url?: string, targetPageId?: number) => {
+		const reply = await f.client.request({ type: "browser.navigate", ...fields(), action, url, targetPageId });
+		if (reply.type !== "browser.navigate") throw errorOf(reply);
+		return reply;
+	};
+	const context = async (action: string, point?: { x: number; y: number }) => {
+		const reply = await f.client.request({ type: "browser.context", ...fields(), action, ...point });
+		if (reply.type !== "browser.context") throw errorOf(reply);
+		return reply;
+	};
+	const loaded = (path: string) => until(async () => page().load === "ready" && await me.page("location.pathname") === path, path, 5000);
+	const watch = async (client: TestClient) => {
+		client.onBinary(frame => {
+			const picture = decodeBrowserPicture(frame);
+			if (picture) client.sendBinary(encodeBrowserAck(tabId, picture.seq));
+		});
+		await client.request({ type: "browser.watch", tabId });
+	};
+	return { ...f, ...me, site, tabId, page, fields, navigate, context, loaded, watch, me, root: tab };
+}
+
+navigationTest("page controls keep addresses, titles, prompts and pictures private and fence streams across child history", async () => {
+	const { setup, client, me, page, navigate, loaded, watch, site, tabId, fields, browser, logs } = await controls();
+	const other = await TestClient.open(setup.server);
+	cleanup.push(() => other.close());
+	await other.request({ type: "hello", protocolVersion: 1, client: { name: "observer", features: ["browser-navigation"] } });
+	await other.request({ type: "browser.status", subscribe: true });
+	await Promise.all([watch(client), watch(other)]);
+	await until(() => other.binaryFrames.length > 0, "observer picture");
+	const width = await me.page("innerWidth");
+	expect(await me.takeOver()).toMatchObject({ granted: true });
+	await until(() => other.messages.some(m => m.type === "browser.watch.state" && m.state === "private"), "private stream");
+	const count = other.binaryFrames.length;
+	await navigate("go", `${site.origin}/native?${CANARY}`);
+	await loaded("/native");
+	await until(() => client.messages.some(m => m.type === "browser.page" && m.url.endsWith(CANARY)), "private address");
+	await me.page(`document.title = '${CANARY}'`);
+	expect(page()).toMatchObject({ security: "insecure", origin: site.origin });
+	const layout = { type: "browser.layout", host: "127.0.0.1", tabId, holder: me.holder, width: 437, height: 612, fit: true };
+	await client.request(layout);
+	expect(await me.page("[innerWidth,innerHeight]")).toEqual([437,612]);
+	const stale = fields();
+	await navigate("new", site.origin + "/popup");
+	await loaded("/popup");
+	expect(await client.request({ ...stale, type: "browser.navigate", action: "reload" })).toMatchObject({ type: "error" });
+	expect(await me.page("innerWidth")).toBe(437);
+	await navigate("go", site.origin + "/native");
+	await loaded("/native");
+	await until(() => page().canBack, "child history");
+	await navigate("back"); await loaded("/popup");
+	await until(() => page().canForward, "child forward history");
+	await navigate("forward"); await loaded("/native");
+	await me.page(`history.pushState({}, '', '#same')`);
+	await until(() => client.messages.some(m => m.type === "browser.page" && m.url.endsWith("#same")), "same-document address");
+	await until(() => client.messages.some(m => m.type === "browser.watch.state" && m.pageId === page().pageId && m.revision === page().revision && m.state === "live"), "live child");
+	const seq = client.binaryFrames.map(frame => decodeBrowserPicture(frame)!.seq);
+	expect(seq.every((n, i) => !i || n > seq[i-1]!)).toBe(true);
+	await navigate("select", undefined, stale.pageId);
+	await me.page(`setTimeout(() => prompt('${CANARY}'), 0); true`);
+	await me.standIn("dialog");
+	await browser.host.save();
+	expect(JSON.stringify([await status(other), other.messages, logs, await readFile(join(browser.directory, "tabs.json"), "utf8")])).not.toContain(CANARY);
+	expect(other.binaryFrames.length).toBe(count);
+	await client.request({ type: "browser.stop", tabId });
+	await me.handBack();
+	expect(await me.tab()).toMatchObject({ stopped: true, driver: "stopped", children: [] });
+	expect(await me.page("innerWidth")).toBe(width);
+	await until(() => other.binaryFrames.length > count, "observer resumes");
+}, 40_000);
+
+navigationTest("page controls adopt modified links, blank targets and windows and close back to the opener", async () => {
+	const { me, page, navigate, loaded, watch, site, client } = await controls();
+	await watch(client);
+	await me.takeOver();
+	await navigate("go", site.origin + "/native");
+	await loaded("/native");
+	const root = page().pageId;
+	for (const kind of ["ctrl", "middle", "blank", "noopener", "open"]) {
+		await until(() => client.messages.some(m => m.type === "browser.watch.state" && m.pageId === root && m.revision === page().revision && m.state === "live"), "fresh frame", 4000);
+		await me.page(`document.body.innerHTML = '<a id="link" href="/popup">Visit</a>';
+			if ('${kind}' === 'open') link.onclick = () => { window.open('/popup'); return false; };
+			if (['blank','noopener'].includes('${kind}')) link.target = '_blank';
+			if ('${kind}' === 'noopener') link.rel = 'noopener'`);
+		const point = await me.center("#link");
+		const middle = kind === "middle";
+		for (const action of ["down", "up"] as const) me.input({ type: "mouse", action, ...point, button: middle ? 2 : 1,
+			buttons: action === "up" ? 0 : middle ? 4 : 1, modifiers: kind === "ctrl" ? 2 : 0, clickCount: 1 });
+		await until(() => page().pageId !== root, kind, 4000);
+		await loaded("/popup");
+		await navigate("close", undefined, page().pageId);
+		expect(page().pageId).toBe(root);
+	}
+	expect(site.state.hits.filter(hit => hit === "GET /popup")).toHaveLength(5);
+}, 40_000);
+
+navigationTest("page controls copy from focused fields and other sites but not passwords", async () => {
+	const { me, navigate, loaded, context, site, browser, client } = await controls();
+	await browser.sites.set("localhost", "always");
+	await me.takeOver();
+	await navigate("go", site.origin + "/native");
+	await loaded("/native");
+	await me.page(`fruit.value = 'first selection'; fruit.select()`);
+	expect(await context("copy")).toMatchObject({ text: "first selection" });
+	await me.page(`fruit.type = 'password'; fruit.select(); fruit.blur(); fruit.focus()`);
+	await until(() => client.messages.some(m => m.type === "browser.page" && m.focus === "password" && m.sensitive), "password focus", 3000);
+	expect((await context("copy")).text).toBeUndefined();
+	const point = await me.center("#secret");
+	expect(await context("copyLink", point)).toMatchObject({ text: site.origin + "/secret" });
+	await me.page(`secret.oncontextmenu = e => e.preventDefault(); true`);
+	expect((await context("menu", point)).handled).toBe(true);
+	await me.page(`document.body.innerHTML = '<iframe src="${site.origin.replace("127.0.0.1", "localhost")}/native"></iframe>'`);
+	const cdp = browser.host.connection!;
+	const frame = await until(async () => (await cdp.send("Target.getTargets")).targetInfos.find((t: { type: string }) => t.type === "iframe"), "isolated child", 5000);
+	const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: frame.targetId, flatten: true });
+	await until(() => [...browser.host.tabs.values()].some(t => [...t.root.contexts.values()].some(c => c.frameId === frame.targetId)), "isolated world", 3000);
+	await until(async () => (await cdp.send("Runtime.evaluate", { expression: `fruit.value='second selection';fruit.select();true` }, sessionId)).result.value, "frame selection", 3000);
+	expect(await context("copy")).toMatchObject({ text: "second selection" });
+	const rect = await me.page("document.querySelector('iframe').getBoundingClientRect().toJSON()");
+	expect(await context("copy", { x: rect.x + 45, y: rect.y + 32 })).toMatchObject({ text: "second selection" });
+}, 25_000);
+
+navigationTest("page controls distinguish pending, cancel, failed TLS and a redirect blocked by Never", async () => {
+	const { me, navigate, page, site, browser } = await controls();
+	const slow = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
+		if (new URL(request.url).pathname === "/slow") { await Bun.sleep(2000); return new Response("Slow"); }
+		return Response.redirect(site.origin.replace("127.0.0.1", "never.localhost") + "/blocked");
+	} });
+	cleanup.push(() => slow.stop(true));
+	await browser.sites.set("never.localhost", "never");
+	await me.takeOver();
+	await navigate("go", `${slow.url}slow`);
+	await until(() => page().load === "loading" && page().pendingHost, "pending host", 3000);
+	await navigate("cancel");
+	await navigate("go", site.origin.replace("http:", "https:"));
+	await until(() => page().load === "failed", "failed TLS", 5000);
+	expect(page().security).not.toBe("secure");
+	await navigate("new", String(slow.url));
+	await until(async () => (await me.tab()).obstacle?.kind === "never", "Never", 5000);
+	expect(site.state.hits).not.toContain("GET /blocked");
+}, 25_000);
+
+navigationTest("page controls reject an oversized download during progress and never expose it as ready", async () => {
+	const { me, navigate, site, loaded, client, tabId } = await controls();
+	await me.takeOver();
+	await navigate("go", site.origin + "/native");
+	await loaded("/native");
+	await me.page(`dl.href = URL.createObjectURL(new Blob([new Uint8Array(17*1024*1024)])); dl.click()`);
+	const transfer = await until(async () => (await me.tab()).downloads?.find(file => file.state !== "downloading"), "file limit", 5000);
+	expect(transfer).toMatchObject({ state: "failed", reason: "tooLarge" });
+	expect((await client.request({ type: "browser.download", tabId, holder: me.holder, downloadId: transfer.id })).type).toBe("error");
+}, 15_000);

@@ -150,6 +150,11 @@ export function pageScript(binding: string): string {
 	const targets = new Map();
 	let next = 1;
 	const report = payload => { try { const send = globalThis[${JSON.stringify(binding)}]; if (typeof send === "function") send(JSON.stringify(payload)); } catch {} };
+	// Only this isolated world sees the event reference or the binding.
+	window.addEventListener("contextmenu", event => { if (owner() && event.isTrusted) globalThis.contextClick = event; }, true);
+	for (const name of ["focusin", "focusout"]) document.addEventListener(name, () => {
+		if (owner()) globalThis[${JSON.stringify(binding)}]?.("focus");
+	}, true);
 	const idOf = element => {
 		for (const [id, value] of targets) if (value === element) return id;
 		const id = next++;

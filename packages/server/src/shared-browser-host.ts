@@ -12,6 +12,8 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BROWSER_FRAME, encodeBrowserPicture, type BrowserLayoutRequest, type BrowserSharpRequest, BROWSER_FILE_BYTES, type BrowserAsk, type BrowserDownload, type BrowserDriver, type BrowserInputEvent, type BrowserStandIn, type BrowserStep, type BrowserTab } from "@kemiri/protocol";
+import type { BrowserContextRequest, BrowserNavigateRequest, BrowserPageEvent, BrowserWatchStateEvent } from "@kemiri/protocol";
+import { TaskPage, webAddress } from "./shared-browser-page.ts";
 import { ServerError } from "./errors.ts";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
 import { existsSync } from "node:fs";
@@ -52,10 +54,17 @@ export type SiteDecision = "once" | "always" | "never" | "none";
 
 type StoredTab = {
 	tabId: number; key: string; projectId: string; taskId?: string; label: string; conversationId: number; threadId: string; kind: AgentIdentity["kind"];
-	url: string; title: string; createdAt: string; updatedAt: string; allowed: string[]; stopped: boolean; refused?: boolean; targetId?: string;
+	url: string; title: string; createdAt: string; updatedAt: string; allowed: string[]; privateNavigation?: boolean; stopped: boolean; refused?: boolean; targetId?: string;
 };
 
+type ChildPage = { targetId: string; sessionId: string; mainFrameId?: string; url: string; page: TaskPage; opener: number; kind: "tab" | "window" };
+
 export type Tab = {
+	root: TaskPage;
+	children: Map<string, ChildPage>;
+	frames: Map<string, { page: TaskPage; scriptId?: string }>;
+	publishPage?: (event: BrowserPageEvent) => void;
+	focusQuery?: number;
 	tabId: number; key: string; projectId: string; taskId?: string; label: string; conversationId: number; threadId: string; kind: AgentIdentity["kind"];
 	url: string; title: string; createdAt: string; updatedAt: string;
 	viewport?: { width: number; height: number };
@@ -64,7 +73,7 @@ export type Tab = {
 	/** Sites the owner allowed this time for this tab. Kept with the tab so a reopened tab does not ask again. */
 	allowed: Set<string>;
 	captureQueue?: Promise<void>;
-	viewers: Set<{ viewer: TabViewer; ended: (reason: "closed" | "restarted" | "disabled") => void }>;
+	viewers: Set<{ viewer: TabViewer; restart: () => void; ended: (reason: "closed" | "restarted" | "disabled") => void }>;
 	calls: number;
 	callQueue?: Promise<void>;
 	needsSnapshot?: boolean;
@@ -93,7 +102,7 @@ export type Tab = {
 	pending: { contextId?: number; standInId?: number; sessionId?: string; auth?: { requestId: string; sessionId: string }; file?: { backendNodeId: number; sessionId: string } };
 	downloads: Map<string, { download: BrowserDownload; path?: string }>;
 	/** A window the page opened while the owner holds the tab. The picture and the input follow it until it closes. */
-	popup?: { targetId: string; sessionId: string; mainFrameId?: string; url: string; title: string };
+	popup?: ChildPage;
 	input?: InputQueue;
 	ownerScriptId?: string;
 	/** Files the owner handed to a file chooser; removed on hand back. */
@@ -127,6 +136,7 @@ export class BrowserHost {
 	readonly #process: ChromiumProcess;
 	readonly #path: string;
 	#nextTabId = 1;
+	#nextPageId = 1;
 	#generation = 0;
 	#cdp: CdpConnection | undefined;
 	#handle: ChromiumHandle | undefined;
@@ -208,8 +218,9 @@ export class BrowserHost {
 			...(identity.taskId === undefined ? {} : { taskId: identity.taskId }), label: identity.label, conversationId: identity.conversationId, threadId: identity.threadId, kind: identity.kind,
 			url: stored?.url ?? "about:blank", title: stored?.title ?? "", createdAt: stored?.createdAt ?? now, updatedAt: stored?.updatedAt ?? now,
 			steps: [], driver: stored?.stopped ? "stopped" : "idle", stopped: stored?.stopped ?? false, refused: stored?.refused,
-			allowed: new Set(stored?.allowed ?? []), ...(stored?.targetId ? { targetId: stored.targetId } : {}),
+			privateNavigation: stored?.privateNavigation, allowed: new Set(stored?.allowed ?? []), ...(stored?.targetId ? { targetId: stored.targetId } : {}),
 			viewers: new Set(), calls: 0, abort: new AbortController(), pendingAsks: new Map(), blockedNotes: new Set(),
+			root: new TaskPage(this.#nextPageId++), children: new Map(), frames: new Map(),
 			held: new Map(), pending: {}, downloads: new Map(),
 		};
 	}
@@ -223,7 +234,7 @@ export class BrowserHost {
 		const tabs: StoredTab[] = [...this.tabs.values()].map(tab => ({
 			tabId: tab.tabId, key: tab.key, projectId: tab.projectId, ...(tab.taskId === undefined ? {} : { taskId: tab.taskId }), label: tab.label,
 			conversationId: tab.conversationId, threadId: tab.threadId, kind: tab.kind, url: tab.privateNavigation || tab.refused ? originOnly(tab.url) : tab.url, title: tab.privateNavigation || tab.refused ? "" : tab.title, createdAt: tab.createdAt, updatedAt: tab.updatedAt,
-			allowed: [...tab.allowed], stopped: tab.stopped, refused: tab.refused, ...(tab.targetId ? { targetId: tab.targetId } : {}),
+			allowed: [...tab.allowed], privateNavigation: tab.privateNavigation, stopped: tab.stopped, refused: tab.refused, ...(tab.targetId ? { targetId: tab.targetId } : {}),
 		}));
 		await writeJsonFile(this.#path, { version: 1, nextTabId: this.#nextTabId, tabs }, 0o600).catch(error => this.options.log(`shared browser: could not save tabs: ${error}`));
 	}
@@ -336,7 +347,7 @@ export class BrowserHost {
 		for (const tab of this.tabs.values()) {
 			tab.sessionId = undefined;
 			// What the page was waiting on went with it; the owner keeps the tab and gets the page again once it is reopened.
-			tab.popup = undefined; tab.standIn = undefined; tab.pending = {}; tab.ownerScriptId = undefined;
+			tab.children.clear(); tab.frames.clear(); tab.popup = undefined; tab.standIn = undefined; tab.pending = {}; tab.ownerScriptId = undefined;
 			for (const entry of [...tab.viewers]) { tab.viewers.delete(entry); entry.viewer.close(); entry.ended("restarted"); }
 		}
 		this.options.log("shared browser: Chromium connection closed");
@@ -375,7 +386,7 @@ export class BrowserHost {
 			for (const entry of [...tab.viewers]) { tab.viewers.delete(entry); entry.viewer.close(); entry.ended(closeBrowser && !restarting ? "disabled" : "restarted"); }
 			if (tab.control && !tab.changingControl) await this.handBack(tab.tabId, undefined, "closed");
 			else await this.#cleanTransfers(tab);
-			tab.control = undefined; tab.controlConnection = undefined; tab.driver = this.#restingDriver(tab);
+			tab.control = undefined; tab.controlConnection = undefined; tab.publishPage = undefined; tab.driver = this.#restingDriver(tab);
 		}
 		if (closeBrowser) await this.#process.close(cdp);
 		cdp?.close();
@@ -412,6 +423,7 @@ export class BrowserHost {
 		const targetId = tab.targetId!;
 		const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
 		tab.sessionId = sessionId;
+		tab.root = new TaskPage(this.#nextPageId++);
 		this.#sessions.set(sessionId, tab);
 		const send = (method: string, params: object = {}) => cdp.send(method, params, sessionId);
 		await send("Page.enable");
@@ -437,12 +449,15 @@ export class BrowserHost {
 		if (tab.viewport || !this.headed) await send("Emulation.setDeviceMetricsOverride", this.#metrics(tab.viewport));
 		await send("Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => undefined);
 		await send("Network.enable");
+		await this.#watchFrames(cdp, sessionId);
 		// handleAuthRequests: a site's sign-in prompt comes to the host, which answers it (the owner) or cancels it (an agent).
 		await send("Fetch.enable", { patterns: [{ urlPattern: "*" }], handleAuthRequests: true });
 		const tree = await send("Page.getFrameTree").catch(() => undefined) as { frameTree?: { frame?: { id: string; url: string } } } | undefined;
 		if (tree?.frameTree?.frame) { tab.mainFrameId = tree.frameTree.frame.id; if (tree.frameTree.frame.url) tab.url = tree.frameTree.frame.url; }
+		tab.root.commit(tab.url);
+		this.#history(tab, tab.root, sessionId);
 		// A tab the owner holds when Chromium comes back is still the owner's.
-		if (tab.control) await this.#enterOwnerMode(cdp, tab).catch(() => undefined);
+		if (tab.control) { await this.#enterOwnerMode(cdp, tab).catch(() => undefined); this.#privatePage(tab); }
 	}
 
 	readonly #opening = new Map<string, Promise<Tab>>();
@@ -486,21 +501,28 @@ export class BrowserHost {
 
 	tab(tabId: number): Tab | undefined { return this.tabs.get(tabId); }
 
-	list(): BrowserTab[] {
-		return [...this.tabs.values()].map(tab => this.view(tab)).sort((a, b) => a.tabId - b.tabId);
+	list(connection?: object): BrowserTab[] {
+		return [...this.tabs.values()].map(tab => this.view(tab, connection)).sort((a, b) => a.tabId - b.tabId);
 	}
 
-	view(tab: Tab): BrowserTab {
+	view(tab: Tab, connection?: object): BrowserTab {
+		const privateView = !!tab.control && !!connection && connection === tab.controlConnection;
+		const page = tab.popup?.page ?? tab.root;
+		const block = tab.block;
+		const obstacle: BrowserTab["obstacle"] = page.blockedHost ? { host: page.blockedHost, kind: "never" } :
+			!tab.popup && block ? { host: block.host, kind: block.verification ? "verification" : block.step.includes("HTTP 429") ? "rateLimit" : "refused" } : undefined;
 		let host = "";
 		try { host = new URL(tab.url).hostname; } catch { /* A blank page has no host. */ }
 		return {
 			tabId: tab.tabId, projectId: tab.projectId, ...(tab.taskId === undefined ? {} : { taskId: tab.taskId }), label: tab.label,
 			...(tab.signIn ? { signIn: tab.signIn.prompt } : tab.remember && !tab.control ? { signIn: { origin: tab.remember.origin, token: tab.remember.token, phase: "remember" as const } } : {}),
-			url: tab.signIn ? originOnly(tab.url) : tab.url, host, title: tab.signIn ? "" : tab.title, driver: tab.signIn ? (tab.signIn.prompt.phase === "private" ? "host" : "waiting") : tab.driver, steps: tab.steps, ...(tab.ask ? { ask: tab.ask } : {}),
+			stopped: tab.stopped, rootPageId: tab.root.state.pageId, obstacle,
+			page: { ...page.state }, children: [...tab.children.values()].map(({ page, kind }) => ({ pageId: page.state.pageId, origin: page.state.origin, kind })),
+			url: tab.privateNavigation || tab.signIn ? originOnly(tab.url) : tab.url, host, title: tab.privateNavigation || tab.signIn ? "" : tab.title, driver: tab.signIn ? (tab.signIn.prompt.phase === "private" ? "host" : "waiting") : tab.driver, steps: tab.steps, ...(tab.ask ? { ask: tab.ask } : {}),
 			loaded: tab.sessionId !== undefined, createdAt: tab.createdAt, updatedAt: tab.updatedAt,
-			...(tab.control ? { control: { holder: tab.control.holder, label: tab.control.label, since: tab.control.since } } : {}), ...(tab.held.size > 0 ? { held: true } : {}), ...(tab.standIn ? { standIn: tab.standIn } : {}),
-			...(tab.downloads.size > 0 ? { downloads: [...tab.downloads.values()].map(entry => entry.download) } : {}),
-			...(tab.popup ? { popup: { host: popupHost(tab.popup.url), title: tab.popup.title } } : {}),
+			...(tab.control ? { control: { holder: tab.control.holder, label: tab.control.label, since: tab.control.since } } : {}), ...(tab.held.size > 0 ? { held: true } : {}), ...(privateView && tab.standIn ? { standIn: tab.standIn } : {}),
+			...(privateView && tab.downloads.size > 0 ? { downloads: [...tab.downloads.values()].map(entry => entry.download) } : {}),
+			...(tab.popup ? { popup: { host: popupHost(tab.popup.url), title: "" } } : {}),
 		};
 	}
 
@@ -514,10 +536,7 @@ export class BrowserHost {
 		for (const wake of [...tab.held.keys()]) wake();
 		for (const entry of [...tab.viewers]) { tab.viewers.delete(entry); entry.viewer.close(); entry.ended("closed"); }
 		await this.#cleanTransfers(tab);
-		if (tab.popup) {
-			this.#sessions.delete(tab.popup.sessionId);
-			await this.#cdp?.send("Target.closeTarget", { targetId: tab.popup.targetId }).catch(() => undefined);
-		}
+		await this.#closeChildren(tab);
 		this.tabs.delete(tabId);
 		if (tab.sessionId) this.#sessions.delete(tab.sessionId);
 		if (tab.targetId && this.#cdp && !this.#cdp.closed) await this.#cdp.send("Target.closeTarget", { targetId: tab.targetId }).catch(() => undefined);
@@ -611,7 +630,11 @@ export class BrowserHost {
 		const cooldown = this.blocks.cooldown(host);
 		if (cooldown) return { ok: false, reason: cooldown };
 		const { rule } = this.options.sites.ruleFor(host);
-		if (rule === "never") return { ok: false, reason: `The owner does not allow agents on ${host}.` };
+		if (rule === "never") {
+			tab.root.blockedHost = host;
+			this.#changed();
+			return { ok: false, reason: `The owner does not allow agents on ${host}.` };
+		}
 		if (rule === "always" || tab.allowed.has(host)) return { ok: true };
 		let pending = tab.pendingAsks.get(host);
 		if (!pending) {
@@ -648,14 +671,55 @@ export class BrowserHost {
 	// --- events from Chromium ------------------------------------------------------------------------------------
 
 	/** The page a session belongs to: the tab's own, or the window it opened while the owner holds it. */
-	#pageOf(tab: Tab, sessionId: string): { sessionId: string; mainFrameId: string | undefined; popup: boolean } {
-		if (tab.popup && tab.popup.sessionId === sessionId) return { sessionId, mainFrameId: tab.popup.mainFrameId, popup: true };
-		return { sessionId, mainFrameId: tab.mainFrameId, popup: false };
+	#pageOf(tab: Tab, sessionId: string) {
+		const frame = tab.frames.get(sessionId);
+		const child = [...tab.children.values()].find(c => c.sessionId === sessionId || c.page === frame?.page);
+		return { sessionId, mainFrameId: frame ? undefined : child ? child.mainFrameId : tab.mainFrameId,
+			popup: !!child, child, document: child?.page ?? tab.root };
+	}
+
+	#history(tab: Tab, page: TaskPage, session: string) {
+		if (this.#cdp) void page.history(this.#cdp, session).then(() => this.#changed()).catch(() => undefined);
+	}
+
+	#privatePage(tab: Tab) {
+		const publish = tab.publishPage, page = tab.popup?.page ?? tab.root;
+		if (!this.#cdp || !publish || !tab.control || tab.controlLost) return;
+		const { pageId, revision } = page.state;
+		const query = tab.focusQuery = (tab.focusQuery ?? 0) + 1;
+		void page.focus(this.#cdp).then(focus => {
+			if (tab.publishPage === publish && tab.focusQuery === query && page === (tab.popup?.page ?? tab.root) && page.state.revision === revision) {
+				publish({ type: "browser.page", tabId: tab.tabId, pageId, revision, url: page.url, ...focus });
+			}
+		}).catch(() => undefined);
+	}
+
+	#watchFrames(cdp: CdpConnection, sessionId: string) {
+		return cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true,
+			filter: [{ type: "iframe" }, { exclude: true }] }, sessionId);
+	}
+
+	async #frameControls(cdp: CdpConnection, sessionId: string, frame: { scriptId?: string }) {
+		await cdp.send("Runtime.enable", {}, sessionId);
+		await cdp.send("Runtime.addBinding", { name: this.#binding, executionContextName: this.#binding }, sessionId);
+		frame.scriptId = (await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: this.#ownerScript, worldName: this.#binding, runImmediately: true }, sessionId)).identifier;
+	}
+
+	async #attachFrame(cdp: CdpConnection, tab: Tab, page: TaskPage, sessionId: string) {
+		const frame = { page, scriptId: undefined };
+		tab.frames.set(sessionId, frame);
+		this.#sessions.set(sessionId, tab);
+		await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*" }], handleAuthRequests: true }, sessionId);
+		await cdp.send("Runtime.runIfWaitingForDebugger", {}, sessionId);
+		await this.#watchFrames(cdp, sessionId);
+		await cdp.send("Page.enable", {}, sessionId);
+		await cdp.send("Page.setInterceptFileChooserDialog", { enabled: true }, sessionId);
+		if (tab.input) await this.#frameControls(cdp, sessionId, frame);
 	}
 
 	#event(cdp: CdpConnection, event: CdpEvent): void {
 		if (event.method === "Browser.downloadWillBegin") {
-			const tab = [...this.tabs.values()].find(candidate => event.params.frameId && (candidate.mainFrameId === event.params.frameId || candidate.popup?.mainFrameId === event.params.frameId));
+			const tab = [...this.tabs.values()].find(candidate => event.params.frameId && (candidate.mainFrameId === event.params.frameId || [...candidate.children.values()].some(child => child.mainFrameId === event.params.frameId)));
 			if (tab?.control && tab.input) this.#downloadBegan(tab, event.params);
 			else void this.#cancelDownload(event.params.guid);
 			return;
@@ -668,7 +732,25 @@ export class BrowserHost {
 			const tab = this.#sessions.get(event.sessionId);
 			if (!tab) return;
 			const page = this.#pageOf(tab, event.sessionId);
+			const document = page.document;
+			const front = document === (tab.popup?.page ?? tab.root);
+			document.trackContext(event, this.#binding);
+			if (document.observe(event, page.mainFrameId)) {
+				if (event.method === "Page.frameStoppedLoading") this.#history(tab, document, event.sessionId);
+				if (event.method === "Page.navigatedWithinDocument") {
+					if (page.child) page.child.url = document.url; else tab.url = document.url;
+					document.state.revision++;
+					if (front) this.#transition(tab);
+					this.#history(tab, document, event.sessionId);
+				}
+				this.#changed();
+			}
 			switch (event.method) {
+				case "Target.attachedToTarget":
+					void this.#attachFrame(cdp, tab, document, event.params.sessionId).catch(() => undefined);
+					return;
+				case "Target.detachedFromTarget":
+					tab.frames.delete(event.params.sessionId); this.#sessions.delete(event.params.sessionId); return;
 				case "Network.responseReceived": if (!page.popup) this.blocks.response(tab, event.params); return;
 				case "Page.windowOpen":
 					if (!tab.control) this.#windowUrls.set(tab, String(event.params.url ?? ""));
@@ -680,20 +762,25 @@ export class BrowserHost {
 				case "Page.fileChooserOpened": this.#fileChooser(tab, page, event.params); return;
 				case "Runtime.bindingCalled":
 					if (tab.rememberBinding && event.params.name === tab.rememberBinding && !page.popup) this.#submitted(tab, event.params.payload);
-					if (event.params.name === this.#binding) this.#reported(tab, page, event.params);
+					if (front && event.params.name === this.#binding) {
+						if (event.params.payload === "focus") this.#privatePage(tab);
+						else this.#reported(tab, page, event.params);
+					}
 					return;
 				case "Page.frameNavigated": {
 					const frame = event.params.frame;
 					if (!page.popup) this.blocks.frame(tab, frame.url, frame.parentId ? undefined : frame.loaderId);
-					if (frame.parentId) return;
-					if (page.popup || !tab.popup) {
-						tab.input?.clear();
-						for (const { viewer } of tab.viewers) viewer.navigated();
+					if (frame.parentId || tab.frames.has(event.sessionId)) return;
+					document.commit(frame.unreachableUrl || frame.url + (frame.urlFragment ?? ""), frame.loaderId, !!frame.unreachableUrl);
+					if (event.params.type === "BackForwardCacheRestore") document.finish();
+					this.#history(tab, document, event.sessionId);
+					if (front) {
+						this.#transition(tab);
+						if (!this.headed || tab.viewport || page.popup) void this.#resize(cdp, tab, event.sessionId, tab.viewport).catch(() => undefined);
 					}
-					if (!this.headed || tab.viewport || page.popup) void this.#resize(cdp, tab, event.sessionId, page.popup ? undefined : tab.viewport).catch(() => undefined);
-					if (page.popup && tab.popup) { tab.popup.url = String(event.params.frame.url ?? tab.popup.url); tab.popup.mainFrameId = event.params.frame.id; this.#changed(); return; }
-					if (!tab.control && !tab.signIn) tab.privateNavigation = false;
-					tab.url = String(event.params.frame.url ?? tab.url); tab.mainFrameId = event.params.frame.id; tab.updatedAt = this.#now();
+					if (page.child) { page.child.url = document.url; page.child.mainFrameId = frame.id; this.#changed(); return; }
+					if (!tab.control && !tab.signIn && !frame.unreachableUrl) tab.privateNavigation = false;
+					tab.url = document.url || "about:blank"; tab.mainFrameId = event.params.frame.id; tab.updatedAt = this.#now();
 					// A new page closes the stand-ins of the old one (a drop-down on a page that is gone).
 					if (tab.standIn && (tab.standIn.kind === "select" || tab.standIn.kind === "picker" || tab.standIn.kind === "datalist")) tab.standIn = undefined;
 					this.#scheduleSave(); this.#changed();
@@ -706,21 +793,18 @@ export class BrowserHost {
 			const info = event.params.targetInfo as { targetId: string; url: string; title: string; type: string };
 			const tab = [...this.tabs.values()].find(candidate => candidate.targetId === info.targetId);
 			if (tab) {
-				if (info.url && info.url !== tab.url) tab.url = info.url;
-				tab.title = info.title === tab.url ? "" : String(info.title ?? "").slice(0, 200);
+				if (info.url && !tab.control && !tab.privateNavigation) tab.url = webAddress(info.url) || "about:blank";
+				tab.title = tab.privateNavigation || info.title === tab.url ? "" : String(info.title ?? "").slice(0, 200);
 				tab.updatedAt = this.#now(); this.#scheduleSave(); this.#changed();
 				return;
 			}
-			const owner = [...this.tabs.values()].find(candidate => candidate.popup?.targetId === info.targetId);
-			if (owner?.popup) { owner.popup.title = info.title === info.url ? "" : String(info.title ?? "").slice(0, 200); this.#changed(); }
 		} else if (event.method === "Target.targetCreated") {
 			const info = event.params.targetInfo as { targetId: string; type: string; openerId?: string };
 			const known = [...this.tabs.values()].some(tab => tab.targetId === info.targetId);
-			const opener = info.openerId ? [...this.tabs.values()].find(tab => tab.targetId === info.openerId || tab.popup?.targetId === info.openerId) : undefined;
+			const opener = info.openerId ? [...this.tabs.values()].find(tab => tab.targetId === info.openerId || tab.children.has(info.openerId!)) : undefined;
 			if (info.type !== "page" || !opener || known) return;
-			if (opener.control && !opener.popup) {
-				opener.input?.clear();
-				opener.popup = { targetId: info.targetId, sessionId: "", url: "", title: "" };
+			if (opener.control && opener.input) {
+				this.#child(opener, info.targetId, opener.children.get(info.openerId!)?.page ?? opener.root, "window");
 			} else {
 				const url = this.#windowUrls.get(opener);
 				this.#windowUrls.delete(opener);
@@ -731,9 +815,9 @@ export class BrowserHost {
 		} else if (event.method === "Target.attachedToTarget") {
 			if (!event.params.waitingForDebugger) return;
 			const { targetInfo, sessionId } = event.params;
-			const owner = [...this.tabs.values()].find(tab => tab.popup?.targetId === targetInfo.targetId);
-			if (owner?.popup && owner.control) {
-				void this.#adoptPopup(cdp, owner, owner.popup, sessionId);
+			const owner = [...this.tabs.values()].find(tab => tab.children.has(targetInfo.targetId));
+			if (owner?.control && owner.input) {
+				void this.#adoptPopup(cdp, owner, owner.children.get(targetInfo.targetId)!, sessionId);
 				return;
 			}
 			if (targetInfo.openerId) {
@@ -744,8 +828,8 @@ export class BrowserHost {
 		} else if (event.method === "Target.targetDestroyed" || event.method === "Target.targetCrashed") {
 			const targetId = event.params.targetId as string;
 			this.#blanks.delete(targetId);
-			const popupOwner = [...this.tabs.values()].find(candidate => candidate.popup?.targetId === targetId);
-			if (popupOwner) { this.#dropPopup(popupOwner); return; }
+			const popupOwner = [...this.tabs.values()].find(candidate => candidate.children.has(targetId));
+			if (popupOwner) { this.#dropPopup(popupOwner, popupOwner.children.get(targetId)!); return; }
 			const tab = [...this.tabs.values()].find(candidate => candidate.targetId === targetId);
 			if (tab && event.method === "Target.targetDestroyed") {
 				if (tab.sessionId) this.#sessions.delete(tab.sessionId);
@@ -762,21 +846,23 @@ export class BrowserHost {
 			// The owner answers. The page is stuck until then and input would hang, so what is queued is dropped.
 			tab.input?.clear();
 			tab.pending.sessionId = page.sessionId;
-			tab.standIn = { kind: "dialog", id: this.#standInSeq++, dialogType: type, message: String(params.message ?? "").slice(0, 2_000), ...(type === "prompt" ? { defaultPrompt: String(params.defaultPrompt ?? "").slice(0, 1_000) } : {}) };
+			tab.standIn = { kind: "dialog", origin: URL.parse(params.url)?.origin, id: this.#standInSeq++, dialogType: type, message: String(params.message ?? "").slice(0, 2_000), ...(type === "prompt" ? { defaultPrompt: String(params.defaultPrompt ?? "").slice(0, 1_000) } : {}) };
 			this.#changed();
 			return;
 		}
 		// An agent is driving: a page dialog stops its script and blocks input until answered. Alerts and "leave this page" are
 		// accepted, questions are declined, and what the page said is a step.
 		const accept = type === "alert" || type === "beforeunload";
-		this.step(tab, `A page ${type} said “${String(params.message ?? "").slice(0, 60)}”`, "done");
+		if (!tab.privateNavigation) this.step(tab, `A page ${type} said “${String(params.message ?? "").slice(0, 60)}”`, "done");
 		await cdp.send("Page.handleJavaScriptDialog", { accept }, page.sessionId).catch(() => undefined);
 	}
 
 	#fileChooser(tab: Tab, page: { sessionId: string }, params: Record<string, any>): void {
 		if (!tab.control || typeof params.backendNodeId !== "number") { this.step(tab, "A file chooser was blocked", "done"); return; }
 		tab.pending.file = { backendNodeId: params.backendNodeId, sessionId: page.sessionId };
-		tab.standIn = { kind: "file", id: this.#standInSeq++, multiple: params.mode === "selectMultiple" };
+		const document = this.#pageOf(tab, page.sessionId).document;
+		const origin = [...document.contexts.values()].find(c => c.frameId === params.frameId)?.origin;
+		tab.standIn = { kind: "file", origin, id: this.#standInSeq++, multiple: params.mode === "selectMultiple" };
 		this.#changed();
 	}
 
@@ -806,21 +892,22 @@ export class BrowserHost {
 		if (tab.standIn && (tab.standIn.kind === "dialog" || tab.standIn.kind === "auth" || tab.standIn.kind === "file")) return;
 		tab.pending.contextId = typeof params.executionContextId === "number" ? params.executionContextId : undefined;
 		tab.pending.sessionId = page.sessionId;
+		const origin = this.#pageOf(tab, page.sessionId).document.contexts.get(`${page.sessionId}:${params.executionContextId}`)?.origin;
 		const text = (value: unknown, max: number) => typeof value === "string" ? value.slice(0, max) : "";
 		if (report.kind === "select" && Array.isArray(report.options)) {
 			tab.standIn = {
-				kind: "select", id: this.#standInSeq++, ...(report.label ? { label: text(report.label, 80) } : {}), selected: text(report.selected, 10),
+				kind: "select", origin, id: this.#standInSeq++, ...(report.label ? { label: text(report.label, 80) } : {}), selected: text(report.selected, 10),
 				options: report.options.slice(0, 500).map(option => ({ value: text(option.value, 10), label: text(option.label, 200), ...(option.disabled ? { disabled: true } : {}), ...(option.group ? { group: text(option.group, 100) } : {}) })),
 			};
 			tab.pending.standInId = report.id;
 		} else if (report.kind === "picker") {
 			tab.standIn = {
-				kind: "picker", id: this.#standInSeq++, input: report.input, value: text(report.value, 64), ...(report.label ? { label: text(report.label, 80) } : {}),
+				kind: "picker", origin, id: this.#standInSeq++, input: report.input, value: text(report.value, 64), ...(report.label ? { label: text(report.label, 80) } : {}),
 				...(report.min ? { min: text(report.min, 40) } : {}), ...(report.max ? { max: text(report.max, 40) } : {}), ...(report.step ? { step: text(report.step, 20) } : {}),
 			};
 			tab.pending.standInId = report.id;
 		} else if (report.kind === "datalist" && Array.isArray(report.options)) {
-			tab.standIn = { kind: "datalist", id: this.#standInSeq++, options: report.options.slice(0, 50).map(option => ({ value: text(option.value, 200), ...(option.label ? { label: text(option.label, 120) } : {}) })) };
+			tab.standIn = { kind: "datalist", origin, id: this.#standInSeq++, options: report.options.slice(0, 50).map(option => ({ value: text(option.value, 200), ...(option.label ? { label: text(option.label, 120) } : {}) })) };
 			tab.pending.standInId = report.id;
 		} else if (report.kind === "datalist-close") {
 			if (tab.standIn?.kind !== "datalist") return;
@@ -841,7 +928,11 @@ export class BrowserHost {
 			if (tab.signIn && (params.resourceType === "Document" || params.request?.method === "POST") && url.origin !== tab.signIn.origin) return false;
 			const decided = this.options.sites.ruleFor(host);
 			if (decided.rule === "never") {
-				if (!tab.blockedNotes.has(host)) { tab.blockedNotes.add(host); this.step(tab, `Blocked ${host}`, "done"); }
+				if (params.resourceType === "Document" && params.frameId === page.mainFrameId) {
+					const document = this.#pageOf(tab, page.sessionId).document;
+					document.blockedHost = host; document.fail(); this.#changed();
+				}
+				if (!tab.control && !tab.blockedNotes.has(host)) { tab.blockedNotes.add(host); this.step(tab, `Blocked ${host}`, "done"); }
 				return false;
 			}
 			const isNavigation = params.resourceType === "Document" && params.frameId === page.mainFrameId;
@@ -897,7 +988,7 @@ export class BrowserHost {
 	 * Hold a tab. One client at a time: another's hold needs `steal`. The agent's calls in flight are cancelled (they could
 	 * read what the owner is about to type) and its next ones wait. Nothing the owner does is written down.
 	 */
-	async takeOver(tabId: number, request: { holder: string; label: string; steal: boolean; connection?: object }): Promise<{ granted: boolean; tab: Tab }> {
+	async takeOver(tabId: number, request: { holder: string; label: string; steal: boolean; connection?: object; publishPage?: Tab["publishPage"] }): Promise<{ granted: boolean; tab: Tab }> {
 		const tab = this.tabs.get(tabId);
 		if (!tab) throw new ServerError("not_found", "There is no such browser tab");
 		const cdp = this.#cdp;
@@ -908,11 +999,13 @@ export class BrowserHost {
 		if (tab.control && !request.steal && (tab.control.holder !== request.holder || (!tab.controlLost && tab.controlConnection !== request.connection))) return { granted: false, tab };
 		clearTimeout(tab.controlLost); tab.controlLost = undefined;
 		tab.controlConnection = request.connection;
+		tab.publishPage = request.publishPage;
 		if (tab.control) {
 			// The same client again (it reconnected) or another that took it: hold on, only the name may change.
 			tab.input?.clear();
 			if (tab.control.holder !== request.holder) void this.#resetViewport(tab);
 			tab.control = { ...tab.control, holder: request.holder, label: request.label };
+			this.#transition(tab);
 			this.#changed();
 			return { granted: true, tab };
 		}
@@ -920,6 +1013,9 @@ export class BrowserHost {
 		tab.control = { holder: request.holder, label: request.label, since: this.#now(), conversationId: tab.conversationId, threadId: tab.threadId };
 		tab.driver = "owner";
 		tab.privateNavigation = true;
+		tab.title = "";
+		this.#scheduleSave();
+		this.#transition(tab);
 		// Calls in flight end now, with a note that says why; the ones that follow wait for the hand back.
 		tab.changingControl = true;
 		tab.abort.abort("takeover");
@@ -931,6 +1027,8 @@ export class BrowserHost {
 			const connection = this.#cdp;
 			if (!front || !connection || connection.closed) return Promise.resolve();
 			const send = (method: string, params = {}) => connection.send(method, params, front.sessionId, 5_000);
+			if (call.method === "openLink") return this.context({ type: "browser.context", action: "openLink", id: "link", tabId, holder: tab.control!.holder,
+				...this.#identity(tab), x: Number(call.params.x), y: Number(call.params.y) });
 			if (call.method === "history") return send("Page.getNavigationHistory").then(({ entries, currentIndex }) => {
 				const entry = entries[currentIndex + Number(call.params.delta)];
 				if (entry && current()) return send("Page.navigateToHistoryEntry", { entryId: entry.id });
@@ -940,11 +1038,13 @@ export class BrowserHost {
 		try { await this.#enterOwnerMode(cdp, tab); }
 		catch {
 			tab.control = undefined; tab.controlConnection = undefined; tab.input.close(); tab.input = undefined;
+			tab.publishPage = undefined; this.#transition(tab);
 			tab.driver = this.#restingDriver(tab);
 			for (const wake of [...tab.held.keys()]) wake();
 			this.#changed();
 			throw new ServerError("bad_request", "Could not take the tab over");
 		} finally { tab.changingControl = false; }
+		this.#privatePage(tab);
 		this.step(tab, "You took over", "done");
 		this.#changed();
 		return { granted: true, tab };
@@ -964,6 +1064,7 @@ export class BrowserHost {
 			worldName: binding, source: rememberScript(binding), runImmediately: true,
 		}) as { identifier: string }).identifier;
 		tab.ownerScriptId = (await send("Page.addScriptToEvaluateOnNewDocument", { source: this.#ownerScript, worldName: this.#binding, runImmediately: true }) as { identifier: string }).identifier;
+		for (const [id, frame] of tab.frames) await this.#frameControls(cdp, id, frame).catch(() => undefined);
 		// Chromium's download policy is profile-wide. Use the DevTools GUID, never guess from a suggested filename.
 		await cdp.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: join(this.options.directory, "transfer"), eventsEnabled: true });
 	}
@@ -974,6 +1075,10 @@ export class BrowserHost {
 			if (scriptId) await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: scriptId });
 			const reset = await send("Page.addScriptToEvaluateOnNewDocument", { worldName: this.#binding, runImmediately: true,
 				source: `globalThis[Symbol.for(${JSON.stringify(NATIVE_OWNER_FLAG)})] = false;
+				globalThis.contextClick = null;
+				document.getSelection()?.removeAllRanges();
+				const active = document.activeElement;
+				if (active?.selectionStart != null) active.setSelectionRange(active.selectionEnd, active.selectionEnd);
 				for (const field of document.querySelectorAll('input[type="password"],input[autocomplete="one-time-code"]')) field.value = "";` }) as { identifier: string } | undefined;
 			if (reset) await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: reset.identifier });
 			await send("Runtime.removeBinding", { name: this.#binding });
@@ -1014,8 +1119,9 @@ export class BrowserHost {
 		if (tab.standIn?.kind === "dialog" && cdp && !cdp.closed) await cdp.send("Page.handleJavaScriptDialog", { accept: tab.standIn.dialogType === "alert" || tab.standIn.dialogType === "beforeunload" }, sessionId).catch(() => undefined);
 		if (tab.pending.auth && cdp && !cdp.closed) await cdp.send("Fetch.continueWithAuth", { requestId: tab.pending.auth.requestId, authChallengeResponse: { response: "CancelAuth" } }, tab.pending.auth.sessionId).catch(() => undefined);
 		tab.standIn = undefined; tab.pending = {};
-		const popup = tab.popup;
-		if (popup) { this.#dropPopup(tab); if (cdp && !cdp.closed) await cdp.send("Target.closeTarget", { targetId: popup.targetId }).catch(() => undefined); }
+		tab.publishPage = undefined;
+		await this.#closeChildren(tab);
+		await Promise.all([...tab.frames].map(([id, frame]) => this.#leaveOwnerMode(cdp, id, frame.scriptId)));
 		const scriptId = tab.ownerScriptId; tab.ownerScriptId = undefined;
 		if (tab.rememberBinding && tab.sessionId && cdp) {
 			await cdp.send("Runtime.removeBinding", { name: tab.rememberBinding }, tab.sessionId).catch(() => undefined);
@@ -1028,6 +1134,7 @@ export class BrowserHost {
 		await this.#cleanTransfers(tab);
 		tab.control = undefined;
 		tab.controlConnection = undefined; tab.changingControl = false;
+		this.#transition(tab);
 		tab.lastSpan = { from, to: this.#now() };
 		tab.needsSnapshot = true;
 		if (reason === "owner") {
@@ -1056,6 +1163,7 @@ export class BrowserHost {
 		for (const tab of this.tabs.values()) {
 			if (tab.control?.holder !== holder || tab.controlLost || (connection !== undefined && tab.controlConnection !== connection)) continue;
 			tab.input?.clear();
+			tab.publishPage = undefined;
 			tab.controlLost = setTimeout(() => {
 				// Leave the lost marker set so the same device can reclaim a verification even after the grace period.
 				if (tab.block?.verification) return;
@@ -1140,27 +1248,36 @@ export class BrowserHost {
 		if (!tab.viewport) return;
 		tab.viewport = undefined;
 		if (tab.sessionId && this.#cdp) await this.#resize(this.#cdp, tab, tab.sessionId).catch(() => undefined);
+		if (tab.popup && this.#cdp) await this.#resize(this.#cdp, tab, tab.popup.sessionId).catch(() => undefined);
 	}
 
 	async layout(request: BrowserLayoutRequest) {
 		const tab = this.#holding(request.tabId, request.holder);
 		const { host, width, height } = request;
+		const session = this.#front(tab)?.sessionId;
 		const cdp = this.#cdp;
-		if (!cdp || tab.changingControl || !tab.sessionId || tab.popup || this.view(tab).host !== host) {
+		if (!cdp || tab.changingControl || !session || popupHost((tab.popup?.page ?? tab.root).url) !== host) {
 			throw new ServerError("not_ready", "The page changed. Try again.");
 		}
 		const sites = this.options.sites;
-		const choice = request.layout ?? sites.layouts.get(host);
+		const choice = request.fit ? "phone" : request.layout ?? sites.layouts.get(host);
 		const layout = choice ?? "phone";
 		// Keep 1 CSS pixel per input unit even without a viewport meta tag. Mobile emulation
 		// would apply Chrome's implicit 980px layout and invalidate the input transform.
-		tab.viewport = layout === "phone" ? { width, height } : { width: 1024, height: Math.min(2560, Math.round(height * 1024 / width)) };
-		const saved = request.layout && host ? sites.setLayout(host, request.layout) : undefined;
+		let resize: Promise<unknown> | undefined;
+		const size = layout === "phone" ? { width, height } : { width: 1024, height: Math.min(2560, Math.round(height * 1024 / width)) };
+		if (tab.viewport?.width !== size.width || tab.viewport.height !== size.height) {
+			tab.viewport = size;
+			(tab.popup?.page ?? tab.root).state.revision++;
+			resize = this.#resize(cdp, tab, session, size);
+			this.#transition(tab);
+		}
+		const saved = !request.fit && request.layout && host ? sites.setLayout(host, request.layout) : undefined;
 		const [viewport] = await Promise.all([
 			choice ? undefined : cdp.send<{ result: { value?: boolean } }>("Runtime.evaluate", {
 				expression: `!!document.querySelector('meta[name="viewport" i]')`, returnByValue: true,
-			}, tab.sessionId, 2000).catch(() => undefined),
-			this.#resize(cdp, tab, tab.sessionId, tab.viewport), saved,
+			}, session, 2000).catch(() => undefined),
+			resize, saved,
 		]);
 		return { layout, suggestDesktop: viewport?.result.value === false };
 	}
@@ -1169,17 +1286,20 @@ export class BrowserHost {
 		const { tabId, holder, token, x, y, width, height, scale } = request;
 		const tab = this.#holding(tabId, holder);
 		const size = tab.viewport;
-		const cdp = this.#cdp, session = tab.sessionId;
-		if (!cdp || !session || tab.changingControl || tab.popup || !size || x + width > size.width || y + height > size.height || width * height * scale ** 2 > 12_000_000) {
+		const cdp = this.#cdp, session = this.#front(tab)?.sessionId;
+		const { revision } = this.#identity(tab);
+		if (!cdp || !session || tab.changingControl || !size || x + width > size.width || y + height > size.height || width * height * scale ** 2 > 12_000_000) {
 			throw new ServerError("bad_request", "Invalid visible region");
 		}
 		// captureScreenshot clips in document space, not screen space.
-		const { cssVisualViewport: view } = await cdp.send<{ cssVisualViewport: { pageX: number; pageY: number } }>("Page.getLayoutMetrics", {}, session);
-		const { data } = await this.#withPausedViews(tab, () => cdp.send<{ data: string }>("Page.captureScreenshot", {
-			format: "jpeg", quality: 92, captureBeyondViewport: true,
-			clip: { x: view.pageX + x, y: view.pageY + y, width, height, scale },
-		}, session, 5000));
-		if (this.#holding(tabId, holder).viewport !== size) throw new ServerError("not_ready", "The page changed");
+		const { data } = await this.#withPausedViews(tab, async () => {
+			const { cssVisualViewport: view } = await cdp.send<{ cssVisualViewport: { pageX: number; pageY: number } }>("Page.getLayoutMetrics", {}, session);
+			return cdp.send<{ data: string }>("Page.captureScreenshot", {
+				format: "jpeg", quality: 92, captureBeyondViewport: true,
+				clip: { x: view.pageX + x, y: view.pageY + y, width, height, scale },
+			}, session, 5000);
+		});
+		if (this.#holding(tabId, holder).viewport !== size || this.#front(tab)?.sessionId !== session || this.#identity(tab).revision !== revision) throw new ServerError("not_ready", "The page changed");
 		const frame = encodeBrowserPicture({ tabId, seq: token, width, height, capturedAt: Date.now(), jpeg: Buffer.from(data, "base64") });
 		frame[0] = BROWSER_FRAME.sharp;
 		return frame;
@@ -1189,8 +1309,12 @@ export class BrowserHost {
 	input(tabId: number, holder: string, event: BrowserInputEvent): void {
 		const tab = this.tabs.get(tabId);
 		if (!tab?.control || tab.control.holder !== holder || !tab.input) return;
-		if (tab.standIn?.kind === "dialog") return;
+		if (tab.changingControl || tab.standIn?.kind === "dialog") return;
 		for (const { viewer } of tab.viewers) viewer.activity();
+		if (event.type === "mouse" && (event.button === 2 || event.button === 1 && (event.modifiers & 6))) {
+			if (event.action === "up") tab.input.push([{ method: "openLink", params: { x: event.x, y: event.y } }]);
+			return;
+		}
 		tab.input.push(inputCalls(event));
 	}
 
@@ -1276,7 +1400,11 @@ export class BrowserHost {
 		if (!entry) return;
 		entry.download.received = Number(params.receivedBytes) || 0;
 		if (typeof params.totalBytes === "number" && params.totalBytes > 0) entry.download.total = params.totalBytes;
-		if (params.state === "canceled") entry.download.state = "failed";
+		if (entry.download.reason === "tooLarge") return;
+		if (Math.max(entry.download.received, entry.download.total ?? 0) > BROWSER_FILE_BYTES) {
+			entry.download.state = "failed"; entry.download.reason = "tooLarge";
+			void this.#cancelDownload(entry.download.id);
+		} else if (params.state === "canceled") { entry.download.state = "failed"; entry.download.reason = "failed"; }
 		else if (params.state === "completed") {
 			entry.path = join(this.options.directory, "transfer", entry.download.id);
 			entry.download.state = "ready";
@@ -1325,52 +1453,173 @@ export class BrowserHost {
 			// A cross-site popup can stall Page.enable until the debugger resumes.
 			// Fetch must be active before that first navigation is allowed to run.
 			await send("Fetch.enable", { patterns: [{ urlPattern: "*" }], handleAuthRequests: true });
+			const network = send("Network.enable").catch(() => undefined);
 			await send("Runtime.runIfWaitingForDebugger");
+			await network;
+			await this.#watchFrames(cdp, sessionId);
 			await send("Page.enable");
 			await send("Emulation.setFocusEmulationEnabled", { enabled: true });
-			await send("Emulation.setDeviceMetricsOverride", this.#metrics());
+			await send("Emulation.setDeviceMetricsOverride", this.#metrics(tab.viewport));
 			await send("Runtime.enable");
 			await send("Runtime.addBinding", { name: this.#binding, executionContextName: this.#binding });
 			await send("Page.addScriptToEvaluateOnNewDocument", { worldName: this.#binding, runImmediately: true,
 				source: this.#ownerScript });
 			await send("Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => undefined);
-			const tree = await send("Page.getFrameTree").catch(() => undefined) as { frameTree?: { frame?: { id: string; url: string } } } | undefined;
-			if (tree?.frameTree?.frame) { popup.mainFrameId = tree.frameTree.frame.id; popup.url = tree.frameTree.frame.url; }
-		} catch (error) {
-			this.options.log(`shared browser: could not adopt a window: ${error instanceof Error ? error.message : String(error)}`);
-			if (tab.popup === popup) this.#dropPopup(tab);
-			await cdp.send("Target.closeTarget", { targetId }).catch(() => undefined);
+			const { frameTree } = await cdp.send("Page.getFrameTree", {}, sessionId);
+			const frame = frameTree.frame;
+			popup.mainFrameId = frame.id;
+			// A fast target can commit between resuming it and Page.enable. Reconcile
+			// both the URL and completion, including missed frameStoppedLoading events.
+			if (!popup.page.url && frame.url !== "about:blank") {
+				popup.page.commit(frame.unreachableUrl || frame.url + (frame.urlFragment ?? ""), frame.loaderId, !!frame.unreachableUrl);
+			}
+			popup.url = popup.page.url;
+			this.#history(tab, popup.page, sessionId);
+		} catch {
+			if (tab.children.has(targetId)) await this.#closeChild(tab, popup);
 			return;
 		}
-		if (tab.popup !== popup || !tab.control) { await cdp.send("Target.closeTarget", { targetId }).catch(() => undefined); return; }
-		this.step(tab, "A page opened a new window", "done");
-		this.#endViewers(tab, "restarted");
-		this.#changed();
+		if (tab.children.has(targetId) && tab.input && tab.control) this.#select(tab, popup);
+		if (popup.page.url && popup.page.state.load === "loading") {
+			const revision = popup.page.state.revision;
+			void cdp.send("Runtime.evaluate", { expression: "document.readyState", returnByValue: true }, sessionId, 2000).then(({ result }) => {
+				if (revision === popup.page.state.revision && result.value === "complete" && !popup.page.state.pendingHost) {
+					popup.page.finish(); this.#changed();
+				}
+			}).catch(() => undefined);
+		}
 	}
 
-	#dropPopup(tab: Tab, notify = true): void {
-		const popup = tab.popup;
-		if (!popup) return;
+	#identity(tab: Tab) {
+		const { pageId, revision } = (tab.popup?.page ?? tab.root).state;
+		return { pageId, revision };
+	}
+
+	#transition(tab: Tab) {
 		tab.input?.clear();
-		tab.popup = undefined;
-		if (popup.sessionId) this.#sessions.delete(popup.sessionId);
-		if (tab.pending.sessionId === popup.sessionId) { tab.standIn = undefined; tab.pending = {}; }
-		if (!notify) return;
-		this.#endViewers(tab, "restarted");
+		this.#privatePage(tab);
+		for (const entry of tab.viewers) entry.restart();
 		this.#changed();
 	}
 
-	#endViewers(tab: Tab, reason: "closed" | "restarted" | "disabled"): void {
-		for (const entry of [...tab.viewers]) { tab.viewers.delete(entry); entry.viewer.close(); entry.ended(reason); }
+	#child(tab: Tab, targetId: string, opener: TaskPage, kind: ChildPage["kind"]) {
+		const child: ChildPage = { targetId, sessionId: "", mainFrameId: targetId, url: "", page: new TaskPage(this.#nextPageId++), opener: opener.state.pageId, kind };
+		tab.children.set(targetId, child);
+		return child;
 	}
 
-	/** The owner closes the window the page opened; the tab's own page is in front again. */
+	#select(tab: Tab, child?: ChildPage) {
+		tab.popup = child;
+		(child?.page ?? tab.root).state.revision++;
+		const session = this.#front(tab)?.sessionId;
+		if (this.#cdp && session) {
+			void this.#cdp.send("Page.bringToFront", {}, session).catch(() => undefined);
+			if (child || tab.viewport) void this.#resize(this.#cdp, tab, session, tab.viewport).catch(() => undefined);
+		}
+		this.#transition(tab);
+	}
+
+	#dropPopup(tab: Tab, child: ChildPage) {
+		tab.children.delete(child.targetId);
+		this.#sessions.delete(child.sessionId);
+		if (tab.pending.sessionId === child.sessionId || tab.frames.get(tab.pending.sessionId ?? "")?.page === child.page) {
+			tab.standIn = undefined; tab.pending = {};
+		}
+		for (const [id, frame] of tab.frames) if (frame.page === child.page) { tab.frames.delete(id); this.#sessions.delete(id); }
+		if (tab.popup === child) this.#select(tab, [...tab.children.values()].find(c => c.page.state.pageId === child.opener));
+		this.#changed();
+	}
+
+	async #closeChildren(tab: Tab) {
+		tab.popup = undefined;
+		await Promise.all([...tab.children.values()].map(child => this.#closeChild(tab, child)));
+	}
+
+	async #closeChild(tab: Tab, child: ChildPage) {
+		this.#dropPopup(tab, child);
+		await this.#cdp?.send("Target.closeTarget", { targetId: child.targetId }).catch(() => undefined);
+	}
+
 	async closePopup(tabId: number, holder: string): Promise<void> {
 		const tab = this.#holding(tabId, holder);
-		const popup = tab.popup;
-		if (!popup) return;
-		this.#dropPopup(tab);
-		await this.#cdp?.send("Target.closeTarget", { targetId: popup.targetId }).catch(() => undefined);
+		if (tab.popup) await this.#closeChild(tab, tab.popup);
+	}
+
+	#checkPage(request: BrowserNavigateRequest | BrowserContextRequest) {
+		const tab = this.#holding(request.tabId, request.holder);
+		const { pageId, revision } = this.#identity(tab);
+		if (request.pageId !== pageId || request.revision !== revision || tab.changingControl || !this.#front(tab) || !this.#cdp) {
+			throw new ServerError("not_ready", "The page changed. Try again.");
+		}
+		return tab;
+	}
+
+	async navigate(request: BrowserNavigateRequest) {
+		const tab = this.#checkPage(request), cdp = this.#cdp!;
+		const { action, targetPageId } = request;
+		const lease = tab.control;
+		const page = tab.popup?.page ?? tab.root;
+		const target = [...tab.children.values()].find(c => c.page.state.pageId === targetPageId && c.sessionId);
+		const session = this.#front(tab)!.sessionId;
+		const url = webAddress(request.url ?? "");
+		if (action === "go" && !url || action === "new" && request.url && !url) throw new ServerError("bad_request", "Enter an HTTP or HTTPS address");
+		if (action === "select" || action === "close") {
+			if (action === "select" && (target || targetPageId === tab.root.state.pageId)) this.#select(tab, target);
+			else if (action === "close" && target) await this.#closeChild(tab, target);
+			else throw new ServerError("not_found", "No such child page");
+		} else if (action === "new") {
+			const { targetId } = await this.#createBlank(cdp);
+			try {
+				const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+				this.#checkPage(request);
+				const child = this.#child(tab, targetId, page, "tab");
+				await this.#adoptPopup(cdp, tab, child, sessionId);
+				if (tab.popup !== child || lease !== tab.control || !tab.input) throw new ServerError("not_ready", "Could not open a new tab");
+				if (url) this.#go(cdp, child.page, sessionId, url);
+			} catch (error) {
+				await cdp.send("Target.closeTarget", { targetId }).catch(() => undefined);
+				throw error;
+			}
+		} else if (action === "go") this.#go(cdp, page, session, url);
+		else if (action === "reload") await cdp.send("Page.reload", {}, session);
+		else if (action === "cancel") { await cdp.send("Page.stopLoading", {}, session); page.finish(); this.#changed(); }
+		else {
+			const { entries, currentIndex } = await page.history(cdp, session);
+			this.#checkPage(request);
+			const entry = entries[currentIndex + (action === "back" ? -1 : 1)];
+			if (entry) await cdp.send("Page.navigateToHistoryEntry", { entryId: entry.id }, session);
+		}
+		return this.#identity(tab);
+	}
+
+	#go(cdp: CdpConnection, page: TaskPage, session: string, url: string) {
+		// Do not hold the request open across a slow response, dialog or auth challenge.
+		const revision = page.state.revision;
+		void cdp.send("Page.navigate", { url }, session).then(({ errorText }) => {
+			if (errorText && errorText !== "net::ERR_ABORTED" && page.state.revision === revision) { page.fail(); this.#changed(); }
+		}).catch(() => undefined);
+	}
+
+	async context(request: BrowserContextRequest) {
+		const tab = this.#checkPage(request), cdp = this.#cdp!;
+		const session = this.#front(tab)!.sessionId;
+		const { action, x, y } = request;
+		if (action !== "copy" && (x === undefined || y === undefined)) throw new ServerError("bad_request", "Missing page position");
+		const page = tab.popup?.page ?? tab.root;
+		const { selection, href, editable, text, frame } = await page.inspect(cdp, session, request);
+		this.#checkPage(request);
+		let handled = false;
+		if (action === "openLink" && href) await this.navigate({ ...request, type: "browser.navigate", action: "new", url: href });
+		if (action === "menu") {
+			const evaluate = (expression: string) => cdp.send("Runtime.evaluate", { expression, contextId: frame.contextId, returnByValue: true }, frame.sessionId);
+			await evaluate("globalThis.contextClick = null");
+			this.#checkPage(request);
+			for (const type of ["mousePressed", "mouseReleased"]) await cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1 }, session);
+			handled = (await evaluate("globalThis.contextClick?.defaultPrevented ?? true")).result.value;
+		}
+		if (action !== "openLink") this.#checkPage(request);
+		const copy = action === "copy" ? text : action === "copyLink" ? href : undefined;
+		return { selection, link: !!href, editable, handled, ...(copy ? { text: copy } : {}) };
 	}
 
 	// --- sign-ins kept in the profile ----------------------------------------------------------------------------
@@ -1498,39 +1747,69 @@ export class BrowserHost {
 	/** The target id the agent's proxy exposes, or undefined while the tab is not open. */
 	targetOf(tab: Tab): string | undefined { return tab.sessionId ? tab.targetId : undefined; }
 
-	async watch(tabId: number, options: { maxWidth: number; send: (frame: Uint8Array) => boolean; ended: (reason: "closed" | "restarted" | "disabled") => void }): Promise<{ viewer: TabViewer; width: number; height: number; stop: () => void }> {
+	async watch(tabId: number, options: { maxWidth: number; connection?: object; sequence?: { last: number }; state?: (event: BrowserWatchStateEvent) => void; send: (frame: Uint8Array) => boolean; ended: (reason: "closed" | "restarted" | "disabled") => void }): Promise<{ viewer: TabViewer; width: number; height: number; stop: () => void; ready: () => boolean }> {
 		const tab = this.tabs.get(tabId);
 		if (!tab) throw new ServerError("not_found", "There is no such browser tab");
 		const cdp = this.#cdp;
-		const front = this.#front(tab);
-		if (!cdp || cdp.closed || !front) throw new ServerError("not_ready", "This tab is not open in the browser right now");
-		const entry = { viewer: undefined as unknown as TabViewer, ended: options.ended };
-		const viewer = new TabViewer({
-			tabId, cdp, targetId: front.targetId, maxWidth: options.maxWidth, pageSize: () => tab.popup ? this.#pageSize : tab.viewport ?? this.#pageSize, send: options.send,
-			onEnded: () => { tab.viewers.delete(entry); },
-			captureStill: (scale, current) => this.#withPausedViews(tab, async () => {
-				const valid = () => current() && this.#front(tab)?.sessionId === front.sessionId && !tab.standIn;
-				if (!valid()) return;
-				const { width, height } = tab.popup ? this.#pageSize : tab.viewport ?? this.#pageSize;
-				const { cssVisualViewport } = await cdp.send<{ cssVisualViewport: { pageX: number; pageY: number } }>("Page.getLayoutMetrics", {}, front.sessionId);
-				if (!valid()) return;
-				const { data } = await cdp.send<{ data: string }>("Page.captureScreenshot", {
-					format: "jpeg", quality: 92, captureBeyondViewport: false,
-					clip: { x: cssVisualViewport.pageX, y: cssVisualViewport.pageY, width, height, scale },
-				}, front.sessionId, 5000);
-				if (valid()) return Buffer.from(data, "base64");
-			}),
-			onWrongSize: async (width, height) => {
-				if (this.#front(tab)?.sessionId !== front.sessionId) return;
-				const size = tab.popup ? this.#pageSize : tab.viewport ?? this.#pageSize;
-				this.options.log(`shared browser: tab ${tabId} has ${width}x${height} frames, restoring ${size.width}x${size.height}`);
-				await this.#resize(cdp, tab, front.sessionId, size).catch(() => undefined);
-			},
-		});
-		entry.viewer = viewer;
+		if (!cdp || cdp.closed || !this.#front(tab)) throw new ServerError("not_ready", "This tab is not open in the browser right now");
+		const sequence = options.sequence ?? { last: 0 };
+		const size = tab.viewport ?? this.#pageSize;
+		let live = false;
+		const entry = {
+			...size, ended: options.ended, viewer: undefined as unknown as TabViewer,
+			stop: () => { tab.viewers.delete(entry); entry.viewer.close(); },
+			ready: () => live,
+			restart: () => { void attach(); },
+		};
+		// Close synchronously, including any queued frame or still. A new DevTools session
+		// cannot receive late screencast events or spend acks from the previous page.
+		const attach = async () => {
+			entry.viewer?.close();
+			live = false;
+			const front = this.#front(tab);
+			if (!front) return;
+			const identity = this.#identity(tab);
+			const firstSeq = sequence.last + 1;
+			const state = (state: BrowserWatchStateEvent["state"]) => {
+				if (tab.viewers.has(entry) && entry.viewer === viewer) options.state?.({ type: "browser.watch.state", tabId, ...identity, firstSeq, state });
+			};
+			const visible = () => !tab.control || tab.controlConnection === options.connection;
+			const viewer = new TabViewer({
+				tabId, cdp, targetId: front.targetId, maxWidth: options.maxWidth, pageSize: () => tab.viewport ?? this.#pageSize,
+				sequence, send: frame => visible() && options.send(frame),
+				onDrawn: () => { if (!live) { live = true; state("live"); } },
+				onStale: () => { live = false; state("stale"); },
+				onEnded: () => { tab.viewers.delete(entry); },
+				captureStill: (scale, current) => this.#withPausedViews(tab, async () => {
+					const valid = () => current() && this.#front(tab)?.sessionId === front.sessionId && !tab.standIn;
+					if (!valid()) return;
+					const { width, height } = tab.viewport ?? this.#pageSize;
+					const { cssVisualViewport } = await cdp.send<{ cssVisualViewport: { pageX: number; pageY: number } }>("Page.getLayoutMetrics", {}, front.sessionId);
+					if (!valid()) return;
+					const { data } = await cdp.send<{ data: string }>("Page.captureScreenshot", {
+						format: "jpeg", quality: 92, captureBeyondViewport: false,
+						clip: { x: cssVisualViewport.pageX, y: cssVisualViewport.pageY, width, height, scale },
+					}, front.sessionId, 5000);
+					if (valid()) return Buffer.from(data, "base64");
+				}),
+				onWrongSize: async (width, height) => {
+					if (entry.viewer !== viewer || this.#front(tab)?.sessionId !== front.sessionId) return;
+					const size = tab.viewport ?? this.#pageSize;
+					this.options.log(`shared browser: tab ${tabId} has ${width}x${height} frames, restoring ${size.width}x${size.height}`);
+					await this.#resize(cdp, tab, front.sessionId, size).catch(() => undefined);
+				},
+			});
+			entry.viewer = viewer;
+			if (!visible()) { state("private"); return; }
+			state("starting");
+			try {
+				await this.#withViewport(tab, async () => {
+					if (entry.viewer === viewer && tab.viewers.has(entry)) await viewer.start();
+				});
+			} catch { state("stale"); viewer.close(); }
+		};
 		tab.viewers.add(entry);
-		try { await this.#withViewport(tab, () => viewer.start()); }
-		catch (error) { tab.viewers.delete(entry); viewer.close(); throw error; }
-		return { viewer, ...(tab.popup ? this.#pageSize : tab.viewport ?? this.#pageSize), stop: () => { tab.viewers.delete(entry); viewer.close(); } };
+		await attach();
+		return entry;
 	}
 }

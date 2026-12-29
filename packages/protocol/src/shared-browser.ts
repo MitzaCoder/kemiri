@@ -246,21 +246,21 @@ export type BrowserAsk = Static<typeof BrowserAskSchema>;
  */
 export const BrowserStandInSchema = Type.Union([
 	Type.Object({
-		kind: Type.Literal("dialog"), id: Type.Integer(),
+		kind: Type.Literal("dialog"), origin: Type.Optional(Type.String()), id: Type.Integer(),
 		dialogType: Type.Union([Type.Literal("alert"), Type.Literal("confirm"), Type.Literal("prompt"), Type.Literal("beforeunload")]),
 		message: Type.String(), defaultPrompt: Type.Optional(Type.String()),
 	}),
-	Type.Object({ kind: Type.Literal("file"), id: Type.Integer(), multiple: Type.Boolean() }),
+	Type.Object({ kind: Type.Literal("file"), origin: Type.Optional(Type.String()), id: Type.Integer(), multiple: Type.Boolean() }),
 	Type.Object({
-		kind: Type.Literal("select"), id: Type.Integer(), label: Type.Optional(Type.String()), selected: Type.String(),
+		kind: Type.Literal("select"), origin: Type.Optional(Type.String()), id: Type.Integer(), label: Type.Optional(Type.String()), selected: Type.String(),
 		options: Type.Array(Type.Object({ value: Type.String(), label: Type.String(), disabled: Type.Optional(Type.Boolean()), group: Type.Optional(Type.String()) })),
 	}),
 	Type.Object({
-		kind: Type.Literal("picker"), id: Type.Integer(),
+		kind: Type.Literal("picker"), origin: Type.Optional(Type.String()), id: Type.Integer(),
 		input: Type.Union([Type.Literal("date"), Type.Literal("time"), Type.Literal("datetime-local"), Type.Literal("month"), Type.Literal("week"), Type.Literal("color")]),
 		value: Type.String(), label: Type.Optional(Type.String()), min: Type.Optional(Type.String()), max: Type.Optional(Type.String()), step: Type.Optional(Type.String()),
 	}),
-	Type.Object({ kind: Type.Literal("datalist"), id: Type.Integer(), options: Type.Array(Type.Object({ value: Type.String(), label: Type.Optional(Type.String()) })) }),
+	Type.Object({ kind: Type.Literal("datalist"), origin: Type.Optional(Type.String()), id: Type.Integer(), options: Type.Array(Type.Object({ value: Type.String(), label: Type.Optional(Type.String()) })) }),
 	Type.Object({
 		kind: Type.Literal("auth"), id: Type.Integer(), origin: Type.String(), realm: Type.Optional(Type.String()),
 		proxy: Type.Boolean({ description: "The prompt comes from a proxy, not from the site." }),
@@ -270,7 +270,7 @@ export type BrowserStandIn = Static<typeof BrowserStandInSchema>;
 
 export const BrowserDownloadSchema = Type.Object({
 	id: Type.String(), name: Type.String(), state: Type.Union([Type.Literal("downloading"), Type.Literal("ready"), Type.Literal("failed")]),
-	received: Type.Integer(), total: Type.Optional(Type.Integer()),
+	reason: Type.Optional(Type.Union([Type.Literal("tooLarge"), Type.Literal("failed")])), received: Type.Integer(), total: Type.Optional(Type.Integer()),
 });
 export type BrowserDownload = Static<typeof BrowserDownloadSchema>;
 
@@ -281,6 +281,14 @@ export const BrowserControlSchema = Type.Object({
 });
 export type BrowserControl = Static<typeof BrowserControlSchema>;
 
+const PageIdentity = { pageId: TabIdSchema, revision: TabIdSchema };
+export const BrowserPageSchema = Type.Object({
+	...PageIdentity, origin: Type.String(), security: Type.Union([Type.Literal("secure"), Type.Literal("insecure"), Type.Literal("unknown")]),
+	canBack: Type.Boolean(), canForward: Type.Boolean(), load: Type.Union([Type.Literal("blank"), Type.Literal("loading"), Type.Literal("ready"), Type.Literal("failed")]),
+	pendingHost: Type.Optional(Type.String()), error: Type.Optional(Type.String()),
+});
+export type BrowserPage = Static<typeof BrowserPageSchema>;
+
 export const BrowserTabSchema = Type.Object({
 	tabId: TabIdSchema,
 	projectId: Type.String(),
@@ -290,6 +298,9 @@ export const BrowserTabSchema = Type.Object({
 	host: Type.String({ description: "The page's host, empty for a blank page." }),
 	title: Type.String(),
 	driver: BrowserDriverSchema,
+	stopped: Type.Optional(Type.Boolean()), rootPageId: Type.Optional(TabIdSchema), page: Type.Optional(BrowserPageSchema),
+	children: Type.Optional(Type.Array(Type.Object({ pageId: TabIdSchema, origin: Type.String(), kind: Type.Union([Type.Literal("tab"), Type.Literal("window")]) }))),
+	obstacle: Type.Optional(Type.Object({ host: Type.String(), kind: Type.Union([Type.Literal("verification"), Type.Literal("never"), Type.Literal("rateLimit"), Type.Literal("refused")]) })),
 	steps: Type.Array(BrowserStepSchema, { description: "The last few steps, oldest first." }),
 	ask: Type.Optional(BrowserAskSchema),
 	loaded: Type.Boolean({ description: "The tab is open in Chromium now. False for a tab remembered across a Chromium restart until it is reopened." }),
@@ -342,7 +353,7 @@ export const BrowserStatusSchema = Type.Object({
 	tabs: Type.Array(BrowserTabSchema),
 	sites: Type.Array(BrowserSiteSchema),
 	capabilities: Type.Object({
-		phone: Type.Optional(Type.Boolean()),
+		navigation: Type.Optional(Type.Boolean()), phone: Type.Optional(Type.Boolean()),
 		input: Type.Boolean({ description: "A client may take a tab over and send it input." }),
 	}),
 	limits: Type.Object({
@@ -431,8 +442,8 @@ const PhoneFields = { id: RequestIdSchema, tabId: TabIdSchema, holder: HolderSch
 /** With no layout, apply the saved choice (default phone). Dimensions are in device-independent pixels. */
 export const BrowserLayoutRequestSchema = Type.Object({
 	type: Type.Literal("browser.layout"), ...PhoneFields, host: Type.String({ maxLength: 253 }),
-	width: Type.Integer({ minimum: 160, maximum: 2048 }), height: Type.Integer({ minimum: 160, maximum: 2048 }),
-	layout: Type.Optional(LayoutSchema),
+	width: Type.Integer({ minimum: 160, maximum: 4096 }), height: Type.Integer({ minimum: 160, maximum: 4096 }),
+	fit: Type.Optional(Type.Boolean()), layout: Type.Optional(LayoutSchema),
 });
 export type BrowserLayoutRequest = Static<typeof BrowserLayoutRequestSchema>;
 export const BrowserLayoutResponseSchema = Type.Object({
@@ -548,3 +559,31 @@ export const BrowserWatchEndedEventSchema = Type.Object({
 	reason: Type.Union([Type.Literal("closed"), Type.Literal("restarted"), Type.Literal("disabled")]),
 });
 export type BrowserWatchEndedEvent = Static<typeof BrowserWatchEndedEventSchema>;
+
+export const BrowserNavigateRequestSchema = Type.Object({
+	type: Type.Literal("browser.navigate"), ...PhoneFields, ...PageIdentity,
+	action: Type.Union([Type.Literal("go"), Type.Literal("back"), Type.Literal("forward"), Type.Literal("reload"), Type.Literal("cancel"), Type.Literal("new"), Type.Literal("select"), Type.Literal("close")]), url: Type.Optional(Type.String({ maxLength: 32768 })), targetPageId: Type.Optional(TabIdSchema),
+});
+export type BrowserNavigateRequest = Static<typeof BrowserNavigateRequestSchema>;
+export const BrowserNavigateResponseSchema = Type.Object({ type: Type.Literal("browser.navigate"), id: RequestIdSchema, ...PageIdentity });
+
+export const BrowserContextRequestSchema = Type.Object({
+	type: Type.Literal("browser.context"), ...PhoneFields, ...PageIdentity,
+	action: Type.Union([Type.Literal("menu"), Type.Literal("copy"), Type.Literal("copyLink"), Type.Literal("openLink")]), x: Type.Optional(Type.Number()), y: Type.Optional(Type.Number()),
+});
+export type BrowserContextRequest = Static<typeof BrowserContextRequestSchema>;
+export const BrowserContextResponseSchema = Type.Object({
+	type: Type.Literal("browser.context"), id: RequestIdSchema, handled: Type.Boolean(), selection: Type.Boolean(),
+	link: Type.Boolean(), editable: Type.Boolean(), text: Type.Optional(Type.String()),
+});
+
+export const BrowserPageEventSchema = Type.Object({
+	type: Type.Literal("browser.page"), tabId: TabIdSchema, ...PageIdentity, url: Type.String(),
+	focus: Type.Union([Type.Literal("none"), Type.Literal("text"), Type.Literal("email"), Type.Literal("tel"), Type.Literal("url"), Type.Literal("number"), Type.Literal("search"), Type.Literal("password")]), sensitive: Type.Boolean(),
+});
+export type BrowserPageEvent = Static<typeof BrowserPageEventSchema>;
+export const BrowserWatchStateEventSchema = Type.Object({
+	type: Type.Literal("browser.watch.state"), tabId: TabIdSchema, ...PageIdentity, firstSeq: TabIdSchema,
+	state: Type.Union([Type.Literal("starting"), Type.Literal("live"), Type.Literal("stale"), Type.Literal("private")]),
+});
+export type BrowserWatchStateEvent = Static<typeof BrowserWatchStateEventSchema>;

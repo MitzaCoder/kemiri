@@ -1,6 +1,6 @@
 /** A small Chrome DevTools Protocol client over one browser-level WebSocket, with flat sessions. */
 export type CdpEvent = { method: string; params: Record<string, any>; sessionId?: string };
-type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; method: string; timer: ReturnType<typeof setTimeout> };
+type Pending = { sessionId?: string; resolve: (value: any) => void; reject: (error: Error) => void; method: string; timer: ReturnType<typeof setTimeout> };
 
 export class CdpError extends Error {
 	constructor(readonly method: string, message: string, readonly code?: number) { super(`${method}: ${message}`); }
@@ -49,6 +49,15 @@ export class CdpConnection {
 			return;
 		}
 		if (typeof message.method !== "string") return;
+		// Chromium can silently discard commands such as Page.enable on detach. Do not
+		// hold the tab's viewport queue until timeout after a viewer has been replaced.
+		if (message.method === "Target.detachedFromTarget" && message.params?.sessionId) {
+			for (const [id, pending] of this.#pending) if (pending.sessionId === message.params.sessionId) {
+				clearTimeout(pending.timer);
+				this.#pending.delete(id);
+				pending.reject(new CdpError(pending.method, "session detached"));
+			}
+		}
 		for (const listener of this.#listeners) { try { listener(message); } catch { /* A listener must not break the others. */ } }
 	}
 
@@ -57,7 +66,7 @@ export class CdpConnection {
 		const id = this.#next++;
 		return new Promise<T>((resolve, reject) => {
 			const timer = setTimeout(() => { this.#pending.delete(id); reject(new CdpError(method, "the browser did not answer in time")); }, timeoutMs);
-			this.#pending.set(id, { resolve, reject, method, timer });
+			this.#pending.set(id, { resolve, reject, method, timer, sessionId });
 			try { this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })); }
 			catch (error) { clearTimeout(timer); this.#pending.delete(id); reject(new CdpError(method, error instanceof Error ? error.message : "send failed")); }
 		});

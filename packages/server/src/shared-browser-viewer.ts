@@ -11,7 +11,7 @@ type Waiting = { jpeg: Uint8Array; width: number; height: number; capturedAt: nu
 
 export class TabViewer {
 	readonly pacer: FramePacer;
-	#seq = 0;
+	readonly #sequence: { last: number };
 	#lastCast?: { hash: bigint; width: number; height: number };
 	#sessionId: string | undefined;
 	#waiting: Waiting | undefined;
@@ -37,10 +37,14 @@ export class TabViewer {
 		/** Send one binary frame; false when the socket is gone. */
 		send: (frame: Uint8Array) => boolean;
 		pacer?: FramePacer;
+		sequence?: { last: number };
+		onDrawn?: () => void;
+		onStale?: () => void;
 		onEnded?: () => void;
 		captureStill?: (scale: number, current: () => boolean) => Promise<Uint8Array | undefined>;
 		onWrongSize?: (width: number, height: number) => Promise<void>;
 	}) {
+		this.#sequence = options.sequence ?? { last: 0 };
 		this.pacer = options.pacer ?? new FramePacer();
 		this.#maxWidth = options.maxWidth;
 	}
@@ -50,13 +54,14 @@ export class TabViewer {
 	async start(): Promise<void> {
 		const { cdp, targetId } = this.options;
 		const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
+		if (this.#closed) { await cdp.send("Target.detachFromTarget", { sessionId }).catch(() => undefined); return; }
 		this.#sessionId = sessionId;
 		this.#off = cdp.on(event => this.#event(event));
 		await cdp.send("Page.enable", {}, sessionId);
 		// A tab that is not in front draws nothing; the host already keeps agent tabs live, and this session joins that.
 		await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId).catch(() => undefined);
 		await this.#startScreencast();
-		this.#evaluate = setInterval(() => this.#judge(), 500);
+		if (!this.#closed) this.#evaluate = setInterval(() => this.#judge(), 500);
 	}
 
 	async pauseCapture(): Promise<void> {
@@ -75,7 +80,7 @@ export class TabViewer {
 		if (this.#closed || this.#paused || !this.#sessionId) return;
 		const tier = this.pacer.tier;
 		const maxWidth = Math.min(this.#maxWidth, tier.maxWidth);
-		await this.options.cdp.send("Page.startScreencast", { format: "jpeg", quality: tier.quality, maxWidth, maxHeight: 4000, everyNthFrame: 1 }, this.#sessionId).catch(() => undefined);
+		await this.options.cdp.send("Page.startScreencast", { format: "jpeg", quality: tier.quality, maxWidth, maxHeight: 4000, everyNthFrame: 1 }, this.#sessionId).catch(() => this.options.onStale?.());
 	}
 
 	async #retune(_tier: StreamTier): Promise<void> {
@@ -90,7 +95,9 @@ export class TabViewer {
 	}
 
 	#event(event: CdpEvent): void {
-		if (this.#closed || event.sessionId !== this.#sessionId || event.method !== "Page.screencastFrame") return;
+		if (this.#closed) return;
+		if (event.method === "Target.detachedFromTarget" && event.params.sessionId === this.#sessionId) { this.options.onStale?.(); return; }
+		if (event.sessionId !== this.#sessionId || event.method !== "Page.screencastFrame") return;
 		const { data, sessionId: ackId } = event.params as { data: string; sessionId: number };
 		// captureScreenshot temporarily changes the compositor to the clip size, then emits
 		// the original frame again. Neither is a page change. Relaying them would replace
@@ -107,6 +114,7 @@ export class TabViewer {
 			if (this.#wrongSize) {
 				this.#lastCast = undefined;
 				await this.#retune(this.pacer.tier);
+				if (this.#wrongSize && !this.#closed) this.#wrongSize = setTimeout(() => this.options.onStale?.(), 1000);
 			}
 		}, 500);
 		const hash = Bun.hash(data);
@@ -179,7 +187,7 @@ export class TabViewer {
 			return;
 		}
 		this.#waiting = undefined;
-		const seq = ++this.#seq;
+		const seq = ++this.#sequence.last;
 		const frame = encodeBrowserPicture({ tabId: this.options.tabId, seq, capturedAt: picture.capturedAt, width: picture.width, height: picture.height, jpeg: picture.jpeg });
 		if (picture.width > 0) this.#size = { width: picture.width, height: picture.height };
 		if (!this.options.send(frame)) { this.close(); this.options.onEnded?.(); return; }
@@ -189,7 +197,7 @@ export class TabViewer {
 
 	/** The client drew picture `seq`. */
 	ack(seq: number): void {
-		if (this.pacer.acked(seq) !== undefined) this.#flush();
+		if (!this.#closed && this.pacer.acked(seq) !== undefined) { this.options.onDrawn?.(); this.#flush(); }
 	}
 
 	stats(): PacerStats { return this.pacer.stats(); }

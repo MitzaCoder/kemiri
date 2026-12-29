@@ -1319,13 +1319,39 @@ New binary frame kinds beside the terminal's 1 to 3, told apart by the first byt
 #### Protocol (`packages/protocol/src/shared-browser.ts`)
 
 Requests: `browser.status { subscribe? }` (state, with tabs and sites, and pushes `browser.changed` while subscribed;
-steps are coalesced to about 8 a second), `browser.settings.set`, `browser.watch { tabId, mode?: "watch", maxWidth? }` (the response
+steps are coalesced to about 8 a second), `browser.settings.set`, `browser.watch { tabId, maxWidth? }` (the response
 is sent before the first picture), `browser.unwatch`, `browser.stop { tabId, resume? }`, `browser.close { tabId }` and
 `browser.site.set { host, rule | null }`. Events: `browser.changed` and `browser.watch.ended { tabId, reason }` (`closed`,
 `restarted`, `disabled`). A tab that is not open yet answers `not_ready` and the client tries again; no new error code was
 added. Tabs carry `driver` (`agent`, `idle`, `waiting`, `stopped`, `owner`, `host`), the last steps, the ask
 and `loaded`. `capabilities.input` is true. The server buffers the first pictures until the watch response is sent:
 the client installs the handler on that response. Otherwise a lost first ack makes the pacer lower even a fast link to 6 fps.
+
+#### Task pages and private control (`browser-navigation`)
+
+- The server advertises `browser-navigation` and `capabilities.navigation`. A client opts into the two events, new commands
+  and picture-ack input gate through `hello.client.features`. Older clients still get the old binary formats, popup summary
+  and `browser.popup.close`. New tab/status fields are optional when reading an older server.
+- `stopped` survives a change of driver. `obstacle` distinguishes Never, verification, rate limiting and refusal. `rootPageId`,
+  `children` and `page` describe one task, not additional agent tabs. Each page has an ephemeral number and a revision,
+  committed origin, transport security, load state, pending host or generic failure, and Chromium's history availability.
+  Only a secure HTTPS response with security details for the committed loader earns `secure`. Unknown is not secure.
+  `browser.page` carries the credential-free address and focused input kind/sensitivity only to the controlling socket.
+  There is no field value or title. Address and focus are volatile, not part of the task record or subscriptions.
+- `browser.navigate` and `browser.context` check the socket, holder, tab, front page and revision. Navigation uses
+  Chromium's own history. New pages, Ctrl/Meta and middle link clicks create temporary tabs. Native blank targets and
+  script windows use the paused popup path; nested children remember their opener. Select/close changes the front page
+  under the same lease. Every child closes on release. The agent still gets only its original tab.
+- Context actions resolve a hit or the focused selection in isolated worlds, including other-site iframe sessions.
+  Menu dispatches the secondary click once and checks cancellation there. Only explicit copy requests return plain text
+  (at most 32,768 code units), not password selections. There is no clipboard listener or new site-world binding.
+- `browser.layout` with `fit:true` uses the requested CSS dimensions for the front page, without writing a site preference.
+  Hand-back restores the root desktop size. Layout, stills, region captures and agent screenshots use the same viewport queue.
+  A document, size, front page or driver change clears queued input and replaces the DevTools cast, not the client watch.
+  `browser.watch.state` gives `pageId`, `revision` and `firstSeq` before the first matching picture. Sequences increase per
+  socket and tab across replacements. `starting` becomes `live` on a valid draw ack, not on a timer. `private` suspends
+  other sockets and `stale` reports a failed cast, lost session or failed size repair. The client can recheck
+  `BrowserWatch.isCurrent` after asynchronous decode. A still page is not a lost stream.
 
 #### Taking over on web
 
@@ -1346,7 +1372,7 @@ the client installs the handler on that response. Otherwise a lost first ack mak
   wait without capturing anything for the agent, until release, stop, cancellation or a 30-minute timeout. A held call gets
   a note about the interruption. The CLI starts a new session, so old refs are not reusable. Visiting a site by hand does
   not grant the agent access: its next call checks the site again. The owner can visit Ask sites; Never still blocks requests.
-- Pictures still go to paired viewers, not to the model. Input, dialog replies and credentials never go into the tool
+- During control only the holder receives pictures, prompts and transfers. Input, dialog replies and credentials never go into the tool
   transcript, model request log or artifacts. While driving, the tab record keeps only the origin, not the page title or path.
   The profile itself is persistent. Hand-back clears top-page password and one-time-code inputs; page content visible
   after hand-back is again available to the agent. Sign in fully before handing back. This cannot protect against a site
@@ -1364,8 +1390,8 @@ the client installs the handler on that response. Otherwise a lost first ack mak
   in the named isolated world on the page and popup. `browser.auth` answers Fetch authentication challenges.
 - `browser.upload` gives a file chooser private temporary files. `browser.download` saves or drops a download. The limit
   is 16 MiB per transfer. Chromium's policy is profile-wide, so downloads use GUIDs and the host cancels downloads outside
-  a controlled main frame or popup. Transfer files are removed on release and startup. One popup at a time follows
-  `window.open`; the stream and input switch back when it closes or on `browser.popup.close`.
+  a controlled main frame or child. Progress above the limit cancels the download (`reason: tooLarge`, versus `failed`
+  for another failure). Transfer files are removed on release and startup.
 - **Browser → Sites → Sign out and clear**: `browser.signedin` lists cookie hosts and counts, not values. Cookies do not
   prove a login. `browser.site.clear` deletes matching cookies (including shared parent domains), clears HTTP and HTTPS
   storage for the host and matching open origins, and reloads matching tabs. This clears browser state, not server sessions.
