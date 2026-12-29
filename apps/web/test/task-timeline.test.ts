@@ -1,3 +1,4 @@
+import { createServer } from 'vite';
 import { expect, test } from 'bun:test';
 import type { BoardTimelineEntry } from '@kemiri/protocol';
 import { loadTimelineOrder, orderedTimeline, saveTimelineOrder, timelineDay, timelineDetail, timelineStatus, timelineTone, TIMELINE_ORDER_STORAGE_KEY } from '../src/lib/task-timeline.js';
@@ -48,3 +49,18 @@ test('the merged Activity lives in The record after Your notes', async () => {
 	expect(record).not.toContain('<TaskHistory');
 	expect(source.indexOf('aria-label="Your notes"')).toBeLessThan(source.indexOf('aria-label="The record"'));
 });
+
+test('a finished run shows its time line in the activity row, and older runs do not', async () => {
+	const vite = await createServer({ root: import.meta.dir + '/..', server: { middlewareMode: true }, logLevel: 'error' });
+	try {
+		const { default: TaskActivity } = await vite.ssrLoadModule('/src/lib/components/TaskActivity.svelte');
+		const { render } = await vite.ssrLoadModule('svelte/server');
+		const line = '68 min: 50% browser, 22% checks, 19% model, 9% other';
+		const fact = { id: 'run', at: '2026-05-14T09:00:00Z', endAt: '2026-05-14T10:08:00Z', kind: 'worker', group: 'work', source: 'worker', outcome: 'reported', label: 'fern worked 68 minutes', revision: 1, factCount: 1, live: { lines: [] } };
+		const show = (entry: object) => render(TaskActivity, { props: { board: undefined, task: { id: 'T1', snapshots: 0 }, loading: false, error: undefined, writerName: () => '', workerHref: () => undefined, taskHref: () => '#',
+			sources: { groups: [{ entries: [entry] }], questions: [], decisions: [], feedback: [], workers: [], deliveryShown: false, taskLiveEnabled: true } } }).body as string;
+		expect(show({ ...fact, timeSplit: { line, ms: { model: 1 } } })).toContain(line);
+		expect(show(fact)).toContain('fern worked 68 minutes');
+		expect(show(fact)).not.toContain('data-run-time');
+	} finally { await vite.close(); }
+}, 30_000);

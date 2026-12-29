@@ -57,7 +57,7 @@ export function createSharedBrowserExtension(service: SharedBrowser, binding: Br
 	const refLabel = (tab: Tab, ref: string) => labels.get(tab.tabId)?.get(ref.replace(/^@/, "")) ?? ref.replace(/^@/, "");
 
 	/** Shared shape of every tool: who is asking, may they, the tab, a call that counts as the agent driving. */
-	type Details = { tabId: number; step?: string; host?: string };
+	type Details = { tabId?: number; step?: string; host?: string; ownerWaitMs?: number };
 	type Access = "action" | "read" | "snapshot";
 	type TabCall = (tab: Tab, agent: AgentIdentity) => Promise<ReturnType<typeof text>>;
 	async function withTab(conversationId: number, run: TabCall, access: Access = "action"): Promise<ReturnType<typeof text> & { details?: Details }> {
@@ -82,7 +82,11 @@ export function createSharedBrowserExtension(service: SharedBrowser, binding: Br
 			const held = await waiting;
 			if (!service.permitted(binding.projectId, await binding.role(conversationId))) return text("This project or role no longer has shared browser access.", true);
 			if (tab.block && tab.block !== priorBlock) return blocked(tab);
-			return await runQueued(tab, agent, run, access, signal, stale, held);
+			const askedMs = tab.ownerAskedMs ?? 0;
+			const result = await runQueued(tab, agent, run, access, signal, stale, held);
+			// The time split of a run leaves out waiting for the owner.
+			const ownerWaitMs = (held.held ? held.ms : 0) + (tab.ownerAskedMs ?? 0) - askedMs;
+			return ownerWaitMs ? { ...result, details: { ...("details" in result ? result.details : {}), ownerWaitMs } } : result;
 		}
 		finally { resolve(); }
 	}

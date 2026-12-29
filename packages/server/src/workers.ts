@@ -17,7 +17,7 @@ import { isWorkerOnlyModel, type OfficialAgentSessions } from "./official-agents
 import { type WorkerBrowserAvailability, type WorkerBrowserService, type UnsavedProof, workerBrowserInstructions, unsavedProofList } from "./worker-browser.ts";
 import { mcpRoleExtension } from "./mcp.ts";
 import { agentModelNameSchema, MODEL_NAME_DESCRIPTION, modelRefText, modelSignInProblem, resolveAgentModel, splitModelThinking } from "./model-selection.ts";
-import { recordTimelineRun } from "./task-timeline.ts";
+import { recordTimelineRun, workerTimeLine } from "./task-timeline.ts";
 import { activityTracking, endActivitySource } from "./task-activity.ts";
 import { noteTaskFact } from "./task-freshness.ts";
 import { workerTaskProgress, workerTaskProgressTool } from "./worker-task-progress.ts";
@@ -659,14 +659,17 @@ function createWorkerReporter(service: WorkerService): Task<ReporterInput, Repor
 							pruneDone(state);
 						}
 					}
+					let timeLine: string | undefined;
 					if (worker !== undefined && !forgotten) {
       const live = await tx.doc(LiveDoc, worker.conversationId as ConversationId);
       await syncWorkerActivity(tx, service, live.run && !live.run.afterRun && worker.status !== "stopped" && worker.status !== "done" ? { ...worker, status: "running", failure: null } : worker, runtime.conversationId);
+      if (worker.taskId) timeLine = workerTimeLine(await openTaskHistory(tx, service.mainId as ConversationId, worker.taskId), conversationId);
      }
      // Admission, the timeline and task completion share one commit. A restart cannot replay one
 					// without the others, and a second reporter for this answer finds the existing submission.
 					const entry = harnessEntry(text === null ? "failure" : "report", workerId);
-					const report = browserWarning ? `${workerReport ?? ""}\n\n[Harness] Already warned the owner: ${browserWarning.text}` : workerReport;
+					const timed = workerReport === null || timeLine === undefined ? workerReport : `${workerReport}\n\n[Harness] Time: ${timeLine}`;
+					const report = browserWarning ? `${timed ?? ""}\n\n[Harness] Already warned the owner: ${browserWarning.text}` : timed;
 					if (report !== null && !await service.coordinators.queueWhileHeld?.(tx, owner.id, report, requestId, entry)) {
 						await owner.admit(tx, recorded ? {
 							type: "write", entry: { ...entry, model: [{ role: "user", content: report, timestamp: runtime.now() }] }, requestId,

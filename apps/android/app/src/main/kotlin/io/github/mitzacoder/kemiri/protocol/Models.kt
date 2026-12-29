@@ -6714,6 +6714,23 @@ data class BoardTaskBrief(
 )
 
 @Serializable
+data class BoardRunTimeSplit(
+    val `line`: String,
+    val `ms`: BoardRunTimeSplitMs,
+    val `ownerWaitMs`: Long? = null
+)
+
+@Serializable
+data class BoardRunTimeSplitMs(
+    val `model`: Long? = null,
+    val `browser`: Long? = null,
+    val `checks`: Long? = null,
+    val `waiting`: Long? = null,
+    val `commands`: Long? = null,
+    val `other`: Long? = null
+)
+
+@Serializable
 data class BoardTimelineFact(
     val `live`: BoardTaskLive? = null,
     val `at`: String,
@@ -6731,7 +6748,8 @@ data class BoardTimelineFact(
     val `outcome`: String,
     val `factCount`: Long,
     val `source`: String? = null,
-    val `actor`: BoardActivityActor? = null
+    val `actor`: BoardActivityActor? = null,
+    val `timeSplit`: BoardRunTimeSplit? = null
 )
 
 @Serializable

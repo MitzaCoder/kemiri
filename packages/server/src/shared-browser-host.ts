@@ -74,6 +74,8 @@ export type Tab = {
 	idleTimer?: ReturnType<typeof setTimeout>;
 	abort: AbortController;
 	pendingAsks: Map<string, Promise<boolean>>;
+	/** How long calls on this tab have waited for the owner to allow a site, in all. */
+	ownerAskedMs?: number;
 	blockedNotes: Set<string>;
 	/** Who holds the tab, when a person does. While set, `driver` is `owner`. */
 	control?: { holder: string; label: string; since: string; conversationId: number; threadId: string };
@@ -613,7 +615,10 @@ export class BrowserHost {
 			})();
 			tab.pendingAsks.set(host, pending);
 		}
-		return await pending ? { ok: true } : { ok: false, reason: `${host} was not allowed. Do not try to reach it another way; tell the owner what you needed.` };
+		const askedAt = Date.now();
+		const allowed = await pending;
+		tab.ownerAskedMs = (tab.ownerAskedMs ?? 0) + Date.now() - askedAt;
+		return allowed ? { ok: true } : { ok: false, reason: `${host} was not allowed. Do not try to reach it another way; tell the owner what you needed.` };
 	}
 
 	/** Record that the tab shows a question for the owner. */

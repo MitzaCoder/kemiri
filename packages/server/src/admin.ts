@@ -157,6 +157,8 @@ export class AdminCommands {
 	readonly #running = new Map<AdminRequest, Sheet>();
 	readonly #authenticating = new Map<AdminRequest, Sheet>();
 	readonly #waiters = new Map<AdminRequest, () => void>();
+	/** When the owner approved the command that a call still waits for. */
+	readonly #approvedAt = new Map<string, number>();
 	readonly #bindings = new Set<() => void>();
 	/** Asks whose files are still being read, by conversation. */
 	readonly #inspecting = new Map<string, { withdrawn: boolean }>();
@@ -402,6 +404,7 @@ read -r answer`;
 						return this.#finish(r, { status: this.enabled && this.#allowed(r) ? "expired" : "unavailable" });
 					this.#authenticating.delete(r);
 					r.status = "running";
+					if (r.callId && this.#waiters.has(r)) this.#approvedAt.set(r.callId, this.#now());
 					r.used = frame.used;
 					this.#state.failures = 0;
 					this.#save(r);
@@ -515,16 +518,14 @@ read -r answer`;
 			),
 			execute: async (input, api, context) => {
 				const target = await identify(api.conversationId);
-				return {
-					output: [
-						{
-							type: "text" as const,
-							text: target
-								? await this.ask(target.agent, input, folder(), target.wait, context.abortSignal, api.callId)
-								: "Unavailable.",
-						},
-					],
-				};
+				const askedAt = this.#now();
+				const text = target
+					? await this.ask(target.agent, input, folder(), target.wait, context.abortSignal, api.callId)
+					: "Unavailable.";
+				const ownerWaitMs = (this.#approvedAt.get(api.callId) ?? this.#now()) - askedAt;
+				this.#approvedAt.delete(api.callId);
+				// The time split of a run leaves out waiting for the owner.
+				return { output: [{ type: "text" as const, text }], details: { ownerWaitMs: Math.max(0, ownerWaitMs) } };
 			},
 		});
 		const install = () =>

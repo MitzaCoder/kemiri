@@ -1,4 +1,5 @@
 import { expect, test, afterEach } from "bun:test";
+import type { Message } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { createHash } from "node:crypto";
 import {
@@ -124,6 +125,13 @@ linux(
 		});
 		expect(await client.request(submit)).toMatchObject({ type: "error" });
 		await until(() => requests.some((text) => text.includes("approved-output")), 10000);
+		// The call's own record tells the owner's part of its time from the command's.
+		const messages = view.view!.entries.flatMap((entry) => (entry.model ?? []) as Message[]);
+		const message = messages.find((message) => message.role === "toolResult" && message.toolName === "sudo");
+		if (message?.role !== "toolResult") throw Error("No sudo result");
+		const { ownerWaitMs } = message.details as { ownerWaitMs: number };
+		expect(ownerWaitMs).toBeGreaterThan(0);
+		expect(ownerWaitMs).toBeLessThanOrEqual(message.durationMs!);
 		for (const token of [marker, sealed])
 			expect(JSON.stringify([client.messages, requests, log]).includes(token)).toBe(false);
 		scan(s.root, [marker, sealed]);

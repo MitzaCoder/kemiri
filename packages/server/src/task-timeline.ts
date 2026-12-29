@@ -1,7 +1,7 @@
 import { recordOverviewFact } from "./overview-records.ts";
 import { liveCounterLabels, livePlanProgress } from "@kemiri/protocol";
 import { createHash } from "node:crypto";
-import type { BoardTaskLive, BoardTask, BoardTimelineEntry, BoardTimelineFact, BoardTimelineGroup, BoardTimelineGroupKind, BoardTimelineKind } from "@kemiri/protocol";
+import type { BoardActivityActor, BoardRunTimeSplit, BoardTaskLive, BoardTask, BoardTimelineEntry, BoardTimelineFact, BoardTimelineGroup, BoardTimelineGroupKind, BoardTimelineKind } from "@kemiri/protocol";
 import type { BoardState, TaskHistoryState } from "./board.ts";
 
 /** Hash source keys, not labels/timestamps that change as work advances. */
@@ -145,14 +145,31 @@ function liveRunLabel(actorName: string, start: string, end: string, live: Board
  return `${actorName} worked ${duration}${counts ? `: ${counts}` : ""}${outcome === "failed" || outcome === "stopped" ? ` · ${outcome}` : ""}`;
 }
 
-/** Lifecycle-only projection; phase/check-in/report rewrites never call this reducer. */
-export function recordTimelineRun(history: TaskHistoryState, task: BoardTask, actor: import("@kemiri/protocol").BoardActivityActor, outcome: string, at: string, detail: string, trail?: BoardTaskLive, startedAt?: string): void {
- if (actor.kind === "coordinator" && !trail) return;
- const previous = [...(history.timelineEntries ?? [])].reverse().find(entry => entry.source === actor.kind && entry.actor?.conversationId === actor.conversationId && entry.actor.threadId === actor.threadId);
+/** The row a run belongs to. A resumed run stays in the running row until its trail is folded. */
+function runEntry(history: TaskHistoryState, actor: BoardActivityActor, folding: boolean, running: boolean): BoardTimelineFact | undefined {
  const exact = history.timelineEntries?.find(entry => entry.actor?.id === actor.id);
+ if (actor.kind !== "worker" || exact?.live) return exact;
+ const previous = history.timelineEntries?.findLast(entry => entry.source === actor.kind && entry.actor?.conversationId === actor.conversationId && entry.actor.threadId === actor.threadId);
+ return previous && !previous.live && (previous.outcome === "running" || (!folding && !running)) ? previous : exact;
+}
+
+/** When the run that is about to be folded started, as its row says. */
+export function timelineRunStart(history: TaskHistoryState, actor: BoardActivityActor): string | undefined {
+ return runEntry(history, actor, true, false)?.at;
+}
+
+/** Where the newest run of a worker spent its time, for the coordinator's copy of the report. */
+export function workerTimeLine(history: Pick<TaskHistoryState, "timelineEntries">, conversationId: number): string | undefined {
+ return history.timelineEntries?.findLast(entry => entry.source === "worker" && entry.actor?.conversationId === conversationId)?.timeSplit?.line;
+}
+
+/** Lifecycle-only projection; phase/check-in/report rewrites never call this reducer. */
+export function recordTimelineRun(history: TaskHistoryState, task: BoardTask, actor: BoardActivityActor, outcome: string, at: string, detail: string, trail?: BoardTaskLive, startedAt?: string, timeSplit?: BoardRunTimeSplit): void {
+ if (actor.kind === "coordinator" && !trail) return;
+ const exact = runEntry(history, actor, !!trail, outcome === "running");
  const claim = actor.kind === "thread" && outcome === "running" && !exact ? [...(history.timelineEntries ?? [])].reverse().find(entry => entry.source === "ownership" && entry.label === `Claimed by ${actor.name}`) : undefined;
- const continuing = previous && !previous.live && (previous.outcome === "running" || (!trail && outcome !== "running"));
- const entry = actor.kind === "worker" ? (exact?.live ? exact : continuing ? previous : exact) : exact ?? claim;
+ const entry = exact ?? claim;
+ const split = timeSplit ?? entry?.timeSplit;
  const live = trail ?? entry?.live;
  // An afterRun fold is final; the report may add terminal detail, but not reopen or extend the run's duration.
  if (entry?.live && outcome === "running") return;
@@ -163,6 +180,6 @@ export function recordTimelineRun(history: TaskHistoryState, task: BoardTask, ac
  if (legacyStart) upsertTimelineFact(history, task, { ...legacyStart, id, endAt: legacyStart.at, group: "work", source: "worker", outcome: "running", actor });
  upsertTimelineFact(history, task, { id, at: entry?.at ?? legacyStart?.at ?? startedAt ?? at, endAt: at, kind: "worker", group: "work", source: actor.kind, outcome,
   label: live ? liveRunLabel(actor.name, entry?.at ?? legacyStart?.at ?? startedAt ?? at, entry?.live?.lines ? entry.endAtForLive ?? entry.endAt : at, live, outcome) : `${actor.kind === "worker" ? "Worker" : "Thread"} ${actor.name} ${outcome}`,
-  detail, ref: actor.name, actor: live ? actor : entry?.actor ?? actor, ...(live ? { live, endAtForLive: entry?.endAtForLive ?? at } : {}),
+  detail, ref: actor.name, actor: live ? actor : entry?.actor ?? actor, ...(live ? { live, endAtForLive: entry?.endAtForLive ?? at } : {}), ...(split ? { timeSplit: split } : {}),
   by: { author: "harness", threadId: actor.threadId === "main" ? null : actor.threadId, workerId: actor.kind === "worker" ? actor.name : null } });
 }

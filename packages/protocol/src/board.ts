@@ -625,6 +625,15 @@ export type BoardTimelineEntry = Static<typeof BoardTimelineEntrySchema>;
 /** task-timeline-groups: entries stay in their UTC starting hour, even when endAt advances. */
 export const BoardTimelineGroupKindSchema = Type.Union([Type.Literal("work"), Type.Literal("decisions"), Type.Literal("delivery")]);
 export type BoardTimelineGroupKind = Static<typeof BoardTimelineGroupKindSchema>;
+const RunTimePart = Type.Optional(Type.Integer({ minimum: 0 }));
+/** run-time-split: where the clock of one finished worker run went. Every moment is in one part only. */
+export const BoardRunTimeSplitSchema = Type.Object({
+ line: Type.String({ description: 'Ready to show, e.g. "68 min: 50% browser, 22% checks, 19% model, 9% other".' }),
+ ms: Type.Object({ model: RunTimePart, browser: RunTimePart, checks: RunTimePart, waiting: RunTimePart, commands: RunTimePart, other: RunTimePart },
+  { description: "Unrounded parts. They add up to the run without ownerWaitMs. waiting is sleeping and polling." }),
+ ownerWaitMs: Type.Optional(Type.Integer({ minimum: 0, description: "Waiting for the owner's answer. Not work, so not in ms." })),
+});
+export type BoardRunTimeSplit = Static<typeof BoardRunTimeSplitSchema>;
 export const BoardTimelineFactSchema = Type.Object({
  ...BoardTimelineEntrySchema.properties,
  id: Type.String(),
@@ -636,6 +645,7 @@ export const BoardTimelineFactSchema = Type.Object({
  factCount: Type.Integer({ minimum: 1, description: "Meaningful lifecycle facts, not phase/progress updates." }),
  source: Type.Optional(Type.String({ description: "Source category: worker, thread, check, change, deploy, ownership." })),
  actor: Type.Optional(BoardActivityActorSchema),
+ timeSplit: Type.Optional(Type.Union([BoardRunTimeSplitSchema], { description: "Feature run-time-split. Absent on older, very short and untimed runs." })),
 });
 export type BoardTimelineFact = Static<typeof BoardTimelineFactSchema>;
 export const BoardTimelineGroupSchema = Type.Object({

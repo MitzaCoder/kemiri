@@ -15,7 +15,8 @@ import { TaskLiveRun } from "./task-live-run.ts";
 import { TaskLiveWatch } from "./task-live-watch.ts";
 import type { TaskArtifactSave } from "./artifacts.ts";
 import { appendLiveFact, foldedLiveEntries, liveRunFacts, mergeLiveLines, recordLiveReport, runningLiveSources, takeLiveTrail, taskLive } from "./task-live.ts";
-import { buildTimelineGroups, recordTimelineRun, timelineId, upsertTimelineFact } from "./task-timeline.ts";
+import { RunTimes } from "./run-time-split.ts";
+import { buildTimelineGroups, recordTimelineRun, timelineId, timelineRunStart, upsertTimelineFact } from "./task-timeline.ts";
 import { deploySummary, type TaskDeployFact } from "./task-deploys.ts";
 import { activityTracking, taskActivity, endActivitySource, type TaskActivityTracking, DELIVERY_ACTIVITY_MS, taskState, taskQuietSince, TASK_PAUSED_MS, openTaskBlockers, pauseEpisode } from "./task-activity.ts";
 import type { Models } from "@earendil-works/pi-ai";
@@ -752,7 +753,7 @@ export async function writeReportIn(
 	return snapshotMilestone(tx, mainId, state, { taskId: input.taskId, label, by: input.by, at, key });
 }
 
-/** Fold only as part of a run's existing lifecycle commit. No history document is opened for an empty trail. */
+/** Fold only as part of a run's existing lifecycle commit. A timed worker run is folded even without a trail. */
 export async function foldTaskLiveIn(tx: Tx, mainId: ConversationId, state: BoardState, taskId: string, sourceId: string, outcome: string, at: string, detail = "", saves: readonly TaskArtifactSave[] = []): Promise<boolean> {
  if (!state.taskLiveEnabled) return false;
  const tracking = state.taskActivity?.[taskId];
@@ -765,6 +766,7 @@ export async function foldTaskLiveIn(tx: Tx, mainId: ConversationId, state: Boar
  const watcher = source.actor.kind === "worker" && watcherCanPublish(state, taskId, endingAt) ? new TaskWatcherRun() : undefined;
  if (source.actor.kind !== "worker" && !watcher && !tracking.liveLines?.some(line => line.actor.id === sourceId) && !source.livePlan && !runSaves.length) return false;
  const run = new TaskLiveRun();
+ const times = source.actor.kind === "worker" ? new RunTimes() : undefined;
  const first = Number(source.actor.runId);
  if (Number.isSafeInteger(first) && first > 0) {
   const conversationId = source.actor.conversationId as ConversationId;
@@ -775,7 +777,7 @@ export async function foldTaskLiveIn(tx: Tx, mainId: ConversationId, state: Boar
    let cursor: Parameters<Tx["scanEntries"]>[2];
    do {
     const page = await tx.scanEntries({ conversationId, minEntryId: first as EntryId, order: "ascending", ...(maxEntryId === undefined ? {} : { maxEntryId }) }, 200, cursor);
-    for (const entry of page.items) { run.add(entry); watcher?.add(entry); }
+    for (const entry of page.items) { run.add(entry); times?.add(entry); watcher?.add(entry); }
     cursor = page.next;
    } while (cursor !== undefined);
   }
@@ -784,13 +786,16 @@ export async function foldTaskLiveIn(tx: Tx, mainId: ConversationId, state: Boar
  const trail = takeLiveTrail(tracking, source);
  const pending = Object.values(state.taskWatcherJobs ?? {}).some(job => job.taskId === taskId && job.source.id === sourceId);
  const { lines, counters } = liveRunFacts(taskId, source, run, runSaves);
- if (!trail && !lines.length && !queued && !pending) return false;
+ const history = times || trail || lines.length || queued || pending ? await openTaskHistory(tx, mainId, taskId) : undefined;
+ const startedAt = history && (timelineRunStart(history, source.actor) ?? source.liveStartedAt);
+ const timeSplit = startedAt === undefined ? undefined : times?.split(startedAt, at);
+ if (!history || (!trail && !lines.length && !queued && !pending && !timeSplit)) return false;
  const live = { ...trail, lines: mergeLiveLines(trail?.lines ?? [], lines), ...(counters ? { counters } : {}) };
  delete source.liveChecks;
  delete source.liveCheckWrites;
  delete source.liveCommits;
  source.liveFolded = true;
- recordTimelineRun(await openTaskHistory(tx, mainId, taskId), task, source.actor, outcome, at, detail, live, source.liveStartedAt);
+ recordTimelineRun(history, task, source.actor, outcome, at, detail, live, source.liveStartedAt, timeSplit);
  return true;
 }
 

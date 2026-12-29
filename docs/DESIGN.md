@@ -7162,7 +7162,8 @@ model requests. Checks and explicit milestones keep their separate existing beha
 
 When a source ends, fails, stops or is forgotten, its retained lines leave the Live block
 and become optional `live` details on one existing or new Work timeline fact. Flat Activity
-projects that same run row in place of its legacy worker events; runs without lines are unchanged.
+projects that same run row in place of its legacy worker events. Runs without lines are unchanged, except timed
+worker runs (see "Where a finished run spent its time").
 `worker_send({id, taskId})` links or moves the caller’s running, non-scheduled worker immediately.
 No message, new answer or second reporter is needed. With a message the link still changes immediately;
 `interrupt` controls only message delivery. To give a linked worker a different job, wait for the answer
@@ -8649,6 +8650,52 @@ its own list, and a timeline; the description stays the original ask and the rep
   repeated when the task's `timelineRevision`, feedback counts, status or report move; the timeline section is folded by default.
 - **Compatibility.** Every new field is optional on the wire; boards written before links and feedback load as having
   none. A backend without `task-links` shows none of the above in the app. Android follows the same feature gate and presentation.
+
+### Where a finished run spent its time (T844)
+
+A finished worker run on a task shows one quiet line under its Activity row, such as
+`68 min: 50% browser, 22% checks, 19% model, 9% other`. Web and Android show the server's text as it is. The
+coordinator gets the same text as the last line of the worker's report message, after `[Harness] Time:`.
+
+- **Where it is kept.** `foldTaskLiveIn` already reads the run's transcript once, in the commit that ends the run.
+  `RunTimes` (`run-time-split.ts`) reads the same entries, and `recordTimelineRun` stores the result as the optional
+  `timeSplit` on the run's own timeline fact: the ready `line`, the unrounded `ms` per part, and `ownerWaitMs`. There is
+  no second store and no backfill. A timed worker run is now folded even when it wrote no progress line.
+- **Sources.** A model request runs from the answer's `timestamp` for `durationMs`, the number that the request log
+  saves as `duration_ms`. A tool call runs for the result's `durationMs` and ends at its `timestamp`. Generation task
+  records are not used, because they include their tools.
+- **One clock.** Every moment between the run's start and end goes to one part: the model first, then the longest of
+  the tools that ran together, otherwise `other`. So the parts add up to the run. Work that a command left in the
+  background counts only while a call waits for it.
+- **Parts.** `model`; `browser`; `checks` (tests, linters, type checks, builds); `waiting` (sleeping and polling);
+  `commands`, shown as "other commands"; and `other`: file edits, Kemiri's own tools, compaction, retries, pauses for a
+  provider, and gaps.
+- **Commands** (`command-time-group.ts`) are sorted by program, task and script names only. No project is named.
+  1. Fixed sleeps that fill half of the call or more are waiting.
+  2. A call that runs a browser program counts as browser. A call that runs a known check program, or a task or script
+     whose name has a word such as `test`, `check`, `lint`, `typecheck` or `build`, counts as checks. Other programs
+     beside them do not change this. A loop that waits for work started in the same call counts as that work.
+  3. A call with both a browser and a check is other commands.
+  4. With neither, a call that sleeps in a loop or waits is waiting. Everything else is other commands.
+  Shell functions, variables, `sh -c` and `$(…)` are followed. Scripts that the run wrote itself, with `write` or a
+  here-document, are read too, so `bash film.sh` counts as browser when the run wrote `film.sh` around a browser.
+  `browser_*` tools are browser. A codemode script goes to one part when that part has 80% of its nested calls' time,
+  otherwise to other commands.
+- **How sure it is.** The total, the model and the owner's wait are measured. The division between browser, checks,
+  waiting and other commands is an estimate from names. Script files from the repository or an earlier run are not
+  opened, formatters are not checks, and a poll for work that an earlier call started is waiting, not that work. Browser
+  time is therefore a lower bound. On 61 real runs of a browser-heavy project it found 24% browser and 16% waiting, where
+  a study with that project's own file names counted 52% browser. Model time was the same in both.
+- **Waiting for the owner is not work.** `sudo` and `browser_*` results record `details.ownerWaitMs`: the time to an
+  approval, a site decision or a hand-back. It is left out of the total and added at the end, as in
+  `· plus 6 min waiting for an answer`. The private sign-in form (two minutes at most) and browser waits inside a
+  codemode script are not recorded, so they stay in browser.
+- **Rounding.** Named parts under 5% go into `other`. The rest are rounded down, and the points left over go to the largest
+  remainders, so the shown numbers add up to 100. `ms` keeps every part.
+- **No line** for runs under two minutes, for runs with a completed request or tool of unknown length, for approvals
+  inside a codemode script, and for official vendor programs, whose one long request hides their tools. Older runs have none.
+- **Compatibility.** Feature `run-time-split`. The field is optional: an older app ignores it, and a newer app shows
+  nothing with an older server.
 
 ### Hourly task timeline groups (T123, stage 3 of T120)
 

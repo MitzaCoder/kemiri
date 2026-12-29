@@ -49,7 +49,7 @@
 
 {#snippet activityLine(row: ActivityRow)}
 	{#if row.at}<time class="activity-time" datetime={row.at} title={exactTime(row.at)}>{timelineClock(row.at)}</time>{:else}<span class="activity-time" aria-hidden="true">—</span>{/if}
-	<span class="min-w-0 {row.live ? '[overflow-wrap:anywhere]' : 'truncate'}" title={activityText(row.label)}>{#if row.now}<span class="font-semibold">Now · </span>{/if}{activityText(row.label)}</span>
+	<span class="min-w-0 {row.fact?.timeSplit ? 'py-1.5' : ''} {row.live ? '[overflow-wrap:anywhere]' : 'truncate'}" title={activityText(row.label)}>{#if row.now}<span class="font-semibold">Now · </span>{/if}{activityText(row.label)}{#if row.fact?.timeSplit}<span class="block text-xs text-(--chat-fg-muted)" data-run-time>{row.fact.timeSplit.line}</span>{/if}</span>
 {/snippet}
 
 <div class="flex flex-col gap-2" data-task-activity>

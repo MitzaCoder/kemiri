@@ -80,8 +80,11 @@ private fun RecordActivityRow(row: ActivityRow, task: BoardTask, before: BoardTa
     val canExpand = row.live != null || row.snapshot != null || row.detail != null || (row.fact != null && row.fact.at != row.fact.endAt) || label.length > 42
     val heading: @Composable RowScope.() -> Unit = {
         Text(clock, style = TaskType.meta, color = colors.fgMuted)
-        TaskDetailText((if (row.now) "Now · " else "") + label, Modifier.weight(1f), style = TaskType.sectionTitle,
-            color = colors.fg, maxLines = if (row.live != null) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f)) {
+            TaskDetailText((if (row.now) "Now · " else "") + label, style = TaskType.sectionTitle,
+                color = colors.fg, maxLines = if (row.live != null) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
+            row.fact?.timeSplit?.let { Text(it.line, style = TaskType.meta, color = colors.fgMuted) }
+        }
     }
     if (canExpand) {
         var expanded by rememberSaveable { mutableStateOf(false) }
