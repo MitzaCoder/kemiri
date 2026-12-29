@@ -4335,7 +4335,7 @@ Worker instructions now name the `kemiri` server explicitly and ask for a report
 does not depend on a call to it. Since 1.5.26, [Google documents lazy MCP discovery](https://antigravity.google/docs/mcp/):
 the agent lists tool names and loads their schemas on demand. The fake ACP worker discovers `kemiri` only during the
 prompt and calls task progress and artifact retention. The task-bound grant remains available throughout the session;
-no shared-profile MCP config or eager override is needed for this tested path. A signed-in 1.5.29 model invocation
+no shared-profile MCP config or eager override is needed for this tested path. A signed-in 1.6.4 model invocation
 has not been verified.
 
 **Native approvals and questions (T615, T623):** Antigravity uses the worker workspace as its cwd and runs terminal
@@ -4410,10 +4410,12 @@ audits and memory jobs refuse it. Cache keep-warm already admits only native Ant
 Disable pi-durable compaction for these workers: the ACP agent manages its own context and must never receive a
 Kemiri summary prompt. Ungated calls, including internal model jobs without a worker generation tag, are rejected.
 
-**Install and sign-in:** install Antigravity 1.5.29 on first use (quota refresh, worker start or sign-in) from the
+**Install and sign-in:** install Antigravity 1.6.4 on first use (quota refresh, worker start or sign-in) from the
 Google platform pin. Check SHA-512 before extracting just the regular executable and require the candidate to
 report the pinned version in a disposable HOME before publishing the staging directory by atomic rename.
-Previous version directories stay in place. Concurrent callers share the installation; quota publishes an
+Previous version directories stay in place, so agents already running keep their executable; the next process
+uses the new pin. Google ships Linux glibc and macOS builds only. Its musl builds are gone, so on musl the install
+says that no pinned build exists. Concurrent callers share the installation; quota publishes an
 installing status while it waits, and workers show installation progress in their turn. The verified
 Antigravity tar has a 384 MiB unpacked limit. The Linux x64 tar for 1.5.12 exceeded the shared extractor's 256 MiB
 agent-browser limit and failed before agy could print a link (T332). Use
@@ -4475,7 +4477,7 @@ quota visibility, not a model inference endpoint. See [source and policy evidenc
 **Web presentation:** `apps/web/src/lib/official-agents.ts` holds the pure rules, tested in `official-agents.test.ts`.
 Accounts and API keys marks a provider with `officialAgent` with an "Official agent" chip (also in Add a provider) and
 drops the backend's "(official agent)" name suffix. Its panel shows the login in use from `authType` ("Google
-subscription", "Gemini API key" or "Not signed in"), the agent version ("agy 1.5.29", or "Installs agy 1.5.29 on first
+subscription", "Gemini API key" or "Not signed in"), the agent version ("agy 1.6.4", or "Installs agy 1.6.4 on first
 use" while `installedVersion` is null). The sign-in flow itself is the generic one. Every picker that chooses a model for
 Kemiri's own loop hides `workerOnly` models: the composer's coordinator model, Coordinator settings, memory
 maintenance, report audit and a background-job schedule (a schedule that runs a worker still lists them). The worker
@@ -4493,13 +4495,15 @@ sandbox. If agy rejects the ACP entry, the fallback is to write the same stdio d
 agent profile at launch and remove it at teardown, without putting the bearer in the shared sign-in profile. This
 fallback is not enabled speculatively; it needs the trial to confirm the native config and sandbox behavior.
 
-**Signed-out Linux x64 probe (1.5.29):** the archive verified against Google’s manifest and negotiated ACP 1
-with agent version 1.5.29, `loadSession: true`, `auth.logout: {}` and `mcpCapabilities.http: true`. No login or
-model request was made.
+**Signed-out Linux x64 probe (1.6.4):** all four archives verified against Google's manifests. The Linux x64 build
+negotiated ACP 1 with `loadSession: true`, `auth.logout: {}` and `mcpCapabilities.http: true`, the same as 1.5.29.
+Signed out, `session/new` returned `-32000`, logout succeeded and `--login` printed a link that Kemiri accepts. With a
+synthetic API key, `session/new` and `session/load` listed the bridge's tools, the model and thinking choices could be
+set, and 1.6.4 loaded a session created by 1.5.29. No Google account was used and no model answered.
 
 **Android (T310):** Accounts and API keys marks an official agent in Ready to use and Add a provider. Its panel names the
-login in use (Google subscription, Gemini API key, Not signed in) and the agent version ("agy 1.5.29", or "Installs agy
-1.5.29 on first use"). The sign-in flow is unchanged.
+login in use (Google subscription, Gemini API key, Not signed in) and the agent version ("agy 1.6.4", or "Installs agy
+1.6.4 on first use"). The sign-in flow is unchanged.
 `ModelInfo.workerOnly` models are left out of every non-worker picker: the composer's Main chat model chip, Project →
 Coordinator, memory maintenance, the report-audit model and a schedule that starts a background job. Worker pickers (the
 composer's worker chip, Project → Workers, a worker schedule) keep them with an "Official agent" hint. Pure logic and

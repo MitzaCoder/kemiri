@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 
-const platforms = ["linux_amd64", "linux_arm64", "linux_amd64_musl", "linux_arm64_musl", "darwin_amd64", "darwin_arm64"];
+const platforms = ["linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"];
 const manifestOrigin = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app";
 
 if (import.meta.main) {
