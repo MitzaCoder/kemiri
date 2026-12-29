@@ -1295,9 +1295,8 @@ New binary frame kinds beside the terminal's 1 to 3, told apart by the first byt
   the viewer's screencast with the new numbers, and the rate cap is kept by holding the newest picture. At the top rung three consecutive acks
   under 45 ms raise the cap to 60 with 3 ms of scheduling tolerance; two at or above 60 ms restore 30. A rate-only
   change keeps the screencast running. The web watch asks for the window width in device pixels so that chat cards and
-  the expanded panel can share a still. Title and URL changes do not replace the watch. After drawing a picture
-  less than 30 ms old the web view stops animating the hidden ring. Slower watches keep the prior paint cadence because
-  dropping it delayed taps on the phone link.
+  the expanded panel can share a still. Title and URL changes do not replace the watch. The web panel draws a thin, static
+  line outside the working or waiting picture. There is no hidden animation or frame-age threshold.
 - **Measured** with `scripts/shared-browser-bench.ts` on one machine (a real Chromium on a long synthetic page, scrolled 60 times a second;
   a modelled link with a rate and fixed one-way delay each way, no loss, so a real mobile link is worse at the tail; viewer
   asks for 1024 px, a full frame of about 130 KiB at the top rung):
@@ -1377,8 +1376,8 @@ the client installs the handler on that response. Otherwise a lost first ack mak
   The profile itself is persistent. Hand-back clears top-page password and one-time-code inputs; page content visible
   after hand-back is again available to the agent. Sign in fully before handing back. This cannot protect against a site
   that echoes a secret, another paired device or the same-computer-user limit below.
-- The canvas maps pointer positions to CSS pixels of the fixed desktop viewport, independent of JPEG resolution. A focused
-  textarea forwards keys, paste, committed text and IME updates. A per-tab queue merges adjacent moves and wheel turns.
+- The canvas maps pointer positions to CSS pixels of the actual viewport, independent of JPEG resolution, accounting for
+  local zoom and pan. A focused input forwards keys, plain text paste, committed text and IME updates. A per-tab queue merges adjacent moves and wheel turns.
   Up to eight motion commands can await replies together in DevTools wire order. Other commands wait for all
   earlier replies and run alone. Disconnects, document and popup changes, dialogs and hand-back clear unsent work.
   The web view counts successive presses locally and releases a captured drag even outside the image or on blur.
@@ -1392,19 +1391,31 @@ the client installs the handler on that response. Otherwise a lost first ack mak
   is 16 MiB per transfer. Chromium's policy is profile-wide, so downloads use GUIDs and the host cancels downloads outside
   a controlled main frame or child. Progress above the limit cancels the download (`reason: tooLarge`, versus `failed`
   for another failure). Transfer files are removed on release and startup.
-- **Browser → Sites → Sign out and clear**: `browser.signedin` lists cookie hosts and counts, not values. Cookies do not
+- **Browser → More → Sites → Sign out and clear**: `browser.signedin` lists cookie hosts and counts, not values. Cookies do not
   prove a login. `browser.site.clear` deletes matching cookies (including shared parent domains), clears HTTP and HTTPS
   storage for the host and matching open origins, and reloads matching tabs. This clears browser state, not server sessions.
 
 #### The app (web)
 
-The **Browser tab** in the project's side panel (and on a phone, the same view in the sheet, from the panel menu) is offered once the
-owner has the browser on for the computer: this project's tabs along the top, **Live** and **Sites**, the address of the page,
-the picture with its **ring** (a moving ring while an agent drives, amber when it needs the owner, none otherwise) and one **pill**:
-*Agent is working · what it is doing* with **Stop**, *Agent is idle*, *You stopped the agent* with **Let it carry on**, or the
-ask with the three answers. **Take over** switches the pill to **Hand back**. A globe in the project header with a small dot opens the tab while an
-agent works in this project. While this client holds a tab the same globe says **In control** and opens it for hand-back.
-The feed follows the client rather than each hello, reclaiming held tabs across reconnects even with the panel closed.
+When enabled for the computer, the project header globe counts open pages and marks attention. It opens the **Browser**
+section on a waiting task or the remembered project selection. The panel has its own 560 px default and remembered drag
+width. Below 72rem the full-screen sheet combines the task and close controls. A short sheet moves secondary actions to
+**More**. With both `browser-navigation` and `capabilities.navigation`, **Take over** expands the panel on grant and
+fits the browser to the free rectangle after 120 ms of quiet. Hand-back restores the previous size. Watching keeps the
+agent layout and uses spare room for **Recent steps**. Older servers retain the Live/Sites view and control pill.
+
+**All tabs** shows full task names and temporary pages. The address and history follow the front page. Only verified
+transport gets a lock. The holder's URL and focus metadata are volatile and matched by tab, page and revision. The
+bottom row holds Stop/Resume independently of Take over/Hand back. Questions, file transfers and edit actions sit above
+it, not on the picture. Native questions clip the full-width page around the tapped field and restore the pan on dismissal.
+Right-click uses the site menu first. Copy requests text explicitly, with a manual fallback if
+the device denies clipboard access. Touch uses a local keyboard proxy, kinetic wheel scrolling and two-finger local zoom.
+Phone Back consumes a shallow history entry before leaving the project.
+
+The feed follows the client rather than each hello. Explicit exit or task change returns control, even if a chat card
+keeps watching. Rotation does not. After a disconnect, only a still-requested hold is reclaimed. Other holds belonging
+to this client are returned. The last picture dims offline; only a matching live stream and a confirmed grant allow input.
+Stream replacement clears the cached picture, asynchronous draws recheck the sequence, and cards hide private sessions.
 The panel and chat cards share one watch per client and tab at the maximum web width, drawing locally as views resize.
 A new view can draw the latest picture immediately. Only the last view leaving stops the watch.
 In the chat, `browser_open` is the **card** of a run: a live thumbnail (watched only while it is on

@@ -75,3 +75,18 @@ export class BrowserClicks {
 		return count;
 	}
 }
+
+/** Keep browser and window commands out of the remote page, including their key-up. */
+export function browserShortcut(event: KeyLike) {
+	const key = event.key.toLowerCase();
+	if (event.isComposing || event.keyCode === 229) return;
+	if (key === 'f5' || key === 'browserrefresh') return 'reload';
+	if (key === 'browserback' || (event.altKey && key === 'arrowleft')) return 'back';
+	if (key === 'browserforward' || (event.altKey && key === 'arrowright')) return 'forward';
+	if (key === 'f11' || key === 'f12' || event.altKey && key === 'f4') return 'local';
+	if ((!event.ctrlKey && !event.metaKey) || event.altKey) return;
+	if (key === 'l') return 'address';
+	if (key === 'r') return 'reload';
+	if (key === 'c' && !event.shiftKey) return 'copy';
+	if (key === 'v' || key === 'tab' || key.length === 1 && !'axzy'.includes(key)) return 'local';
+}

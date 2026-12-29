@@ -21,7 +21,7 @@ export class BrowserPictures {
 				}
 			});
 			stream = { watch, views };
-			watch.onState(state => { if (state.status !== 'watching') delete stream!.latest; });
+			watch.onState(state => { if (state.status !== 'watching' || state.stream?.state === 'starting' || state.stream?.state === 'private') delete stream!.latest; });
 			this.#streams.set(tabId, stream);
 		}
 		const shared = stream;

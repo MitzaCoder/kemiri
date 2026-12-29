@@ -106,3 +106,42 @@ test('chat and panel share a picture, including a still frame, until the last vi
 	first.leave();
 	expect(stops).toBe(1);
 });
+
+import { webAddress } from '../src/lib/browser-navigation.js';
+import { browserShortcut } from '../src/lib/browser-input.js';
+
+test('address entry has no search fallback, credentials or non-web schemes', () => {
+	expect(webAddress('  studio.example:443/a?b ')?.href).toBe('https://studio.example/a?b');
+	expect(webAddress('http://studio.example:8080/')?.host).toBe('studio.example:8080');
+	expect(webAddress('https://例.example')?.hostname).toStartWith('xn--');
+	for (const text of ['javascript:alert(0)', 'file:///a', 'https://a@b.example', 'not an address', '']) expect(webAddress(text)).toBeUndefined();
+});
+
+test('page shortcuts are distinct from editing, composition and window accelerators', () => {
+	const ctrl = { key:'r', code:'KeyR', keyCode:82, ctrlKey:true, metaKey:false, altKey:false, shiftKey:false, isComposing:false };
+	expect(browserShortcut(ctrl)).toBe('reload');
+	expect(browserShortcut({...ctrl,key:'L'})).toBe('address');
+	expect(browserShortcut({...ctrl,key:'w'})).toBe('local');
+	expect(browserShortcut({...ctrl,key:'z'})).toBeUndefined();
+	expect(browserShortcut({...ctrl,key:'ă',altKey:true})).toBeUndefined();
+	expect(browserShortcut({...ctrl,isComposing:true})).toBeUndefined();
+});
+
+test('a joining view never reuses a picture across target and privacy changes', async () => {
+	let send!: BrowserWatchOptions['onPicture'];
+	let state!: Parameters<BrowserWatch['onState']>[0];
+	const pictures = new BrowserPictures({ watchBrowserTab(_, options) {
+		send = options.onPicture;
+		return { onState(listener:typeof state) { state = listener; }, stop() {} } as unknown as BrowserWatch;
+	} });
+	const first = pictures.join(1, () => {});
+	for (const phase of ['starting','private'] as const) {
+		await send({ tabId:1, seq:1, width:10, height:10, capturedAt:0, jpeg:new Uint8Array() });
+		state({status:'watching',stream:{ type:'browser.watch.state', tabId:1, pageId:2, revision:1, firstSeq:2, state:phase }});
+		let shown = false;
+		const second = pictures.join(1, () => { shown = true; });
+		expect(shown).toBe(false);
+		second.leave();
+	}
+	first.leave();
+});

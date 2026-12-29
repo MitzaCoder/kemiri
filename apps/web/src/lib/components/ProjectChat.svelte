@@ -12,9 +12,10 @@
 	import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
 	import PanelsTopLeftIcon from '@lucide/svelte/icons/panels-top-left';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
+	import LegacyBrowserPanel from '#lib/components/browser/LegacyBrowserPanel.svelte';
 	import BrowserPanel from '#lib/components/browser/BrowserPanel.svelte';
 	import { provideBrowserOpener, provideSharedBrowser, useSharedBrowser } from '#lib/shared-browser.svelte.js';
-	import { browserTabOffered, heldBy, liveTabs, tabsOfProject } from '#lib/shared-browser.js';
+	import { browserTabOffered, heldBy, tabsOfProject } from '#lib/shared-browser.js';
 	import GitCompareArrowsIcon from '@lucide/svelte/icons/git-compare-arrows';
 	import ProjectMuteMenu from '#lib/components/alerts/ProjectMuteMenu.svelte';
 	import PanelRightIcon from '@lucide/svelte/icons/panel-right';
@@ -220,8 +221,11 @@
 	/** The Browser tab is offered once the owner turned the shared browser on for this computer. */
 	const browserOffered = $derived(browserTabOffered(sharedBrowser.current?.status));
 	const browserTabs = $derived(tabsOfProject(sharedBrowser.current?.status, projectId));
-	const browserLive = $derived(liveTabs(browserTabs));
+	const modernBrowser = $derived(!!sharedBrowser.current?.navigation && sharedBrowser.current.status?.capabilities.navigation === true);
+	const browserAttention = $derived(browserTabs.find(t => t.driver === 'waiting' || t.signIn) ?? browserTabs.find(t => t.obstacle?.kind === 'verification'));
+	const browserCount = $derived(browserTabs.reduce((n, t) => n + 1 + (t.children?.length ?? 0), 0));
 	const heldTab = $derived(browserTabs.find(tab => heldBy(tab, backend.client.browserHolder)));
+	let browserPanelRef = $state<BrowserPanel>();
 	let browserTabId = $state<number>();
 	let browserView = $state<'live' | 'sites'>('live');
 	provideBrowserOpener(tabId => { browserTabId = tabId; browserView = 'live'; sidebarTab = 'browser'; sidebarOpen = true; });
@@ -290,6 +294,25 @@
 	let sidebarToggle = $state<HTMLElement | null>(null);
 	let panelTabs = $state<ReturnType<typeof ProjectPanelTabs>>();
 	let sidebarExpanded = $state(false);
+	const inCode = $derived(shown && codeViewOpen(page.url, backend.features));
+	const browserShowing = $derived(shown && sidebarOpen && sidebarTab === 'browser' && !inCode && modernBrowser);
+	const browserSelectionKey = $derived(`browser-tab:${backend.id}:${projectId}`);
+	$effect(() => {
+		const key = browserSelectionKey;
+		try { browserTabId = Number(localStorage.getItem(key)) || undefined; } catch { /* storage disabled */ }
+	});
+	// The sheet and dock remount on rotation. Only an actual exit ends the lease.
+	$effect(() => {
+		const feed = sharedBrowser.current;
+		const id = browserTabId;
+		if (!browserShowing || !feed || id === undefined) return;
+		try { localStorage.setItem(browserSelectionKey, String(id)); } catch { /* storage disabled */ }
+		return () => feed.leave(id);
+	});
+	const autoExpand = $derived(browserShowing && sharedBrowser.current?.granted !== undefined);
+	let collapsedWhileDriving = $state(false);
+	$effect(() => { if (!autoExpand) collapsedWhileDriving = false; });
+	const panelExpanded = $derived(sidebarExpanded || (autoExpand && !collapsedWhileDriving));
 	const supportsAnswers = $derived(answersSupported(backend.features));
 	const answerId = $derived(shown && supportsAnswers && !page.url.searchParams.has('notice') ? answerFromUrl(page.url) : undefined);
 	const answerReplies = $derived(answers && supportsAnswers ? answersByReply(answers.answers, threadId ?? 'main') : undefined);
@@ -620,7 +643,6 @@
 	);
 
 	// One chat column stays mounted. Code changes its layout, never its draft or subscriptions.
-	const inCode = $derived(shown && codeViewOpen(page.url, backend.features));
 	$effect(() => { if (inCode) { const url=new URL(page.url.href); untrack(()=>{codeResume?.recordRoute(url,codeTabs?.limit); codeTabs?.syncRail(url);}); } });
 	const codeTask = $derived(inCode ? codeTaskId(page.url) : undefined);
 	const codeTaskOwnedHere = $derived(!!codeTask && board?.tasks.some(task => task.id === codeTask && taskCoordinator(task) === (threadId ?? 'main')) === true);
@@ -832,10 +854,9 @@
 		if (runningAppCounts.active && (phoneHeader.current ? headerWidth >= 400 : headerHasRoomForApps(headerWidth, headerFixedWidth))) actions.push({
 			id: 'running-apps', kind: 'apps', name: `Running apps: ${appCountLabel(runningAppCounts)}`, icon: PanelsTopLeftIcon, placement: 'persistent'
 		});
-		// A globe with a dot while an agent works in a tab of this project; it opens the Browser tab.
-		if (heldTab || (browserLive > 0 && browserOffered && (phoneHeader.current ? headerWidth >= 400 : headerHasRoomForApps(headerWidth, headerFixedWidth + 36)))) actions.push({
-			id: 'browser', kind: 'browser', name: heldTab ? 'Browser: in control. Open to hand back' : `Browser: ${browserLive === 1 ? 'an agent is working in a tab' : `${browserLive} tabs are in use`}`, icon: GlobeIcon, placement: 'persistent',
-			onclick: () => { headerMenuOpen = false; if (heldTab) { browserTabId = heldTab.tabId; browserView = 'live'; } selectSidebar('browser'); }
+		if (browserOffered) actions.push({
+			id: 'browser', kind: 'browser', name: `Browser, ${browserCount} ${browserCount === 1 ? 'tab' : 'tabs'}${browserAttention ? ', action needed' : ''}${heldTab && !sharedBrowser.current?.online ? ', control unknown' : ''}`, icon: GlobeIcon, placement: 'persistent',
+			onclick: () => { headerMenuOpen = false; browserTabId = heldTab?.tabId ?? browserAttention?.tabId ?? browserTabId; browserView = 'live'; selectSidebar('browser'); }
 		});
 		if (project && (backend.supports('models') || backend.supports('credentials') || backend.supports('logins'))) actions.push({
 			id: 'settings', kind: 'navigation', name: 'Project settings', icon: SettingsIcon, placement: 'more',
@@ -1082,7 +1103,8 @@
 			sidebarTab = 'pull-requests'; sidebarOpen = true;
 		}
 	});
-	function selectSidebar(target: SidebarTab): void {
+	function selectSidebar(target: SidebarTab, confirmed = false): void {
+		if (target !== 'browser' && !confirmed && browserShowing && browserPanelRef?.warnBeforeExit(() => selectSidebar(target, true))) return;
 		if (sidebarOpen && sidebarTab === target) return;
 		if (target !== 'answers' && answerId) returnToAnswersList();
 		// Keep an expanded panel expanded when switching tabs. Tasks also expand for Board and Graph.
@@ -1099,7 +1121,8 @@
 		void goto(page.url.pathname, { reset: false, replace: true });
 	}
 
-	function setSidebarOpen(open: boolean): void {
+	function setSidebarOpen(open: boolean, confirmed = false): void {
+		if (!open && !confirmed && browserShowing && browserPanelRef?.warnBeforeExit(() => setSidebarOpen(false, true))) return;
 		sidebarOpen = open;
 		if (!open) {
 			sidebarExpanded = false;
@@ -1341,11 +1364,11 @@
 			{/if}
 		</Button>
 	{:else if action.kind === 'browser'}
-		<Button variant="ghost" size={heldTab ? 'sm' : 'icon-sm'} class="relative text-(--chat-fg-muted)" aria-label={action.name}
+		<Button variant="ghost" size="icon-sm" class="relative text-(--chat-fg-muted)" aria-label={action.name}
 			title={action.name} onclick={action.onclick}>
 			<action.icon class="size-4" />
-			{#if heldTab}In control{/if}
-			<span class="browser-dot" aria-hidden="true"></span>
+			{#if browserCount}<small class="browser-count" aria-hidden="true">{browserCount}</small>{/if}
+			{#if browserAttention || (heldTab && !sharedBrowser.current?.online)}<span class="browser-dot" aria-hidden="true"></span>{/if}
 		</Button>
 	{:else if action.kind === 'apps'}
 		<Button variant="ghost" size="icon-sm" class="relative text-(--chat-fg-muted)" aria-label={action.name}
@@ -1415,7 +1438,7 @@
 				onkeydown={event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); resizeDock(chatDockWidth + (event.key === 'ArrowLeft' ? 16 : -16)); } }}></div>
 		{/if}
 	{/if}
-	<div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" class:code-chat-column={inCode} class:code-chat-collapsed={inCode && !dockOpen} bind:this={chatColumn} inert={inCode ? !dockOpen : sidebarOpen && sidebarExpanded && dockedSidebar.current}>
+	<div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" class:code-chat-column={inCode} class:code-chat-collapsed={inCode && !dockOpen} bind:this={chatColumn} inert={inCode ? !dockOpen : sidebarOpen && panelExpanded && dockedSidebar.current}>
 		{#if inCode}
 			<header class="code-chat-header">
 				<button class="code-chat-handle" onclick={tapSheet} onpointerdown={event => { swipeStart = event.clientY; swiped = false; event.currentTarget.setPointerCapture(event.pointerId); }} onpointerup={swipeEnd} onpointercancel={() => swipeStart = undefined} aria-label={phoneDock.current && sheetHeight === 'half' ? 'Expand chat' : 'Collapse chat'}><MessageSquareIcon size={16}/> <span class="truncate">{dockTab === 'chat' ? `Chat · ${dockRecipient}` : dockTab === 'review' ? 'Review' : 'Timeline'}</span>{#if phoneDock.current && sheetHeight === 'half'}<ChevronUpIcon size={16}/>{:else}<ChevronDownIcon size={16}/>{/if}</button>
@@ -1766,7 +1789,11 @@
 					panelTabs={sidebarPanelTabs}
 					restoreFocus={focusSidebarToggle}
 					bind:tab={sidebarTab}
-					bind:expanded={sidebarExpanded}
+					{modernBrowser}
+					bind:expanded={() => panelExpanded, value => {
+						if (autoExpand) collapsedWhileDriving = !value;
+						if (!autoExpand || !value) sidebarExpanded = value;
+					}}
 					tabs={sidebarTabs}
 					labels={sidebarLabels}
 					label="Project sidebar"
@@ -1839,7 +1866,11 @@
 					{#snippet browserPanel()}
 						{#if sharedBrowser.current}
 							{#key `${backend.id}:${projectId}`}
-								<BrowserPanel feed={sharedBrowser.current} {board} {projectId} backendId={backend.id} bind:selectedTabId={browserTabId} bind:view={browserView} />
+								{#if modernBrowser}
+									<BrowserPanel bind:this={browserPanelRef} feed={sharedBrowser.current} {board} {projectId} name={backend.userName} bind:selectedTabId={browserTabId} sheet={!dockedSidebar.current} close={() => setSidebarOpen(false, true)} />
+								{:else}
+								<LegacyBrowserPanel feed={sharedBrowser.current} {board} {projectId} backendId={backend.id} bind:selectedTabId={browserTabId} bind:view={browserView} />
+								{/if}
 							{/key}
 						{/if}
 					{/snippet}
@@ -1975,9 +2006,8 @@
 		text-align: center;
 	}
 	.apps-count.pending { color: var(--chat-warning); }
-	.browser-dot { position: absolute; right: 5px; top: 5px; width: 7px; height: 7px; border-radius: 50%; background: #22d3ee; box-shadow: 0 0 0 2px var(--chat-bg); animation: browser-dot 2.4s ease-in-out infinite; }
-	@keyframes browser-dot { 50% { opacity: 0.45; transform: scale(0.82); } }
-	@media (prefers-reduced-motion: reduce) { .browser-dot { animation: none; } }
+	.browser-count { position:absolute; bottom:0; right:1px; border-radius:8px; background:var(--chat-bg); font-size:10px; padding:0 2px; }
+	.browser-dot { position:absolute; right:4px; top:4px; width:7px; height:7px; border-radius:50%; background:var(--tone-warning); }
 	:global(.header-panel-action) {
 		color: var(--chat-fg-muted);
 		border-radius: 999px;

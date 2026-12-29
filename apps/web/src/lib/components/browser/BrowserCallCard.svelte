@@ -42,7 +42,7 @@
 				<ul class="steps">
 					{#each tab.steps.slice(-4) as step (step.at + step.text)}<li class={step.state}>{step.text}</li>{/each}
 				</ul>
-				{#if openPanel}<button class="open" onclick={() => openPanel(tab.tabId)}>Open in the browser tab</button>{/if}
+				{#if openPanel}<button class="open" onclick={() => openPanel(tab.tabId)}>Open browser</button>{/if}
 			{:else}
 				<span class="muted">{details.step ?? 'The tab is closed.'}</span>
 			{/if}

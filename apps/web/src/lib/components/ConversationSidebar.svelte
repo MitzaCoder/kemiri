@@ -52,6 +52,7 @@
 		boardPanel,
 		backgroundPanel,
 		browserPanel,
+		modernBrowser = false,
 		memoryPanel
 	}: {
 		open?: boolean;
@@ -77,6 +78,7 @@
 		backgroundPanel?: Snippet;
 		/** The shared browser: the live page of an agent's tab and the site rules. */
 		browserPanel?: Snippet;
+		modernBrowser?: boolean;
 		infoPanel?: Snippet;
 		skillsPanel?: Snippet;
 		artifactsPanel?: Snippet;
@@ -90,6 +92,13 @@
 	const wide = new MediaQuery(SIDEBAR_DOCKED_QUERY);
 	/** The width the user chose, kept as chosen so a narrow window does not overwrite it. */
 	let width = $state(DEFAULT_SIDEBAR_WIDTH);
+	const browsing = $derived(tab === 'browser' && modernBrowser);
+	let browserWidth = $state(560);
+	function resize(next: number) {
+		if (!browsing) { width = next; return; }
+		browserWidth = Math.max(360, next);
+		try { localStorage.setItem('browser-panel-width', String(browserWidth)); } catch { /* storage disabled */ }
+	}
 	let viewportWidth = $state(0);
 	let dragging = $state(false);
 	let hydrating = $state(true);
@@ -97,13 +106,14 @@
 	let desktopOpen = $state(false);
 	const maxWidth = $derived(viewportWidth > 0 ? maxSidebarWidth(viewportWidth) : DEFAULT_SIDEBAR_WIDTH * 2);
 	/** What is drawn: the chosen width, kept inside this window's bounds. */
-	const drawnWidth = $derived(clampSidebarWidth(width, viewportWidth > 0 ? viewportWidth : maxWidth));
+	const drawnWidth = $derived(clampSidebarWidth(browsing ? browserWidth : width, viewportWidth > 0 ? viewportWidth : maxWidth));
 	const body = $derived(
 		tab === 'pull-requests' ? pullRequestsPanel : tab === 'answers' ? answersPanel : tab === 'background' ? backgroundPanel : tab === 'browser' ? browserPanel : tab === 'info' ? infoPanel : tab === 'skills' ? skillsPanel : tab === 'artifacts' ? artifactsPanel : memoryPanel
 	);
 
 	onMount(() => {
 		viewportWidth = window.innerWidth;
+		try { browserWidth = Math.max(360, Number(localStorage.getItem('browser-panel-width')) || 560); } catch { /* storage disabled */ }
 		const stored = loadSidebarState();
 		width = clampSidebarWidth(stored.width, window.innerWidth);
 		const resolved = resolveSidebarTab(preferredTab ?? stored.tab, tabs);
@@ -180,21 +190,21 @@
 
 	function resizeTo(event: PointerEvent): void {
 		if (!dragging) return;
-		width = sidebarWidthFromPointer(event.clientX, window.innerWidth);
+		resize(sidebarWidthFromPointer(event.clientX, window.innerWidth));
 	}
 
 	function resizeByKey(event: KeyboardEvent): void {
 		if (expanded) return;
-		const next = sidebarWidthAfterKey(width, event.key, window.innerWidth, {
+		const next = sidebarWidthAfterKey(browsing ? drawnWidth : width, event.key, window.innerWidth, {
 			step: event.shiftKey ? 64 : undefined
 		});
 		if (next === undefined) return;
 		event.preventDefault();
-		width = next;
+		resize(next);
 	}
 
 	function resetWidth(): void {
-		width = DEFAULT_SIDEBAR_WIDTH;
+		resize(browsing ? 560 : DEFAULT_SIDEBAR_WIDTH);
 	}
 </script>
 
@@ -214,7 +224,9 @@
 {#snippet panel(sheet: boolean)}
 	<div class="flex min-h-0 flex-1 flex-col">
 		{#if panelTabs}
-			<header class="project-topbar project-panel-nav" aria-label={label}>
+			<header class="project-topbar project-panel-nav" aria-label={label}
+				style:display={browsing && sheet ? 'none' : undefined}
+				style:height={browsing ? '44px' : undefined}>
 				{@render panelTabs(sheet, panelId)}
 				<div class="flex shrink-0 items-center gap-1 border-l border-(--chat-border) pl-1">
 					{@render panelControls(sheet)}
@@ -297,6 +309,7 @@
 	<Dialog.Root bind:open>
 		<Dialog.Content
 			showCloseButton={false}
+			onEscapeKeydown={event => { if (browsing) event.preventDefault(); }}
 			onCloseAutoFocus={restoreFocus ? event => { event.preventDefault(); restoreFocus?.(); } : undefined}
 			class="inset-0 top-0 left-0 flex h-dvh max-h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none p-0 pb-[env(safe-area-inset-bottom)] sm:max-w-none {panelTabs ? '' : 'pt-[env(safe-area-inset-top)]'}"
 		>
