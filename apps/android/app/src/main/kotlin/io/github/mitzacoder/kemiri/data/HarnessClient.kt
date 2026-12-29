@@ -161,6 +161,19 @@ class HarnessClient(
     val events: SharedFlow<ProtocolEvent> = mutableEvents.asSharedFlow()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
     private val incoming = Channel<Incoming>(incomingCapacity)
+    // Deliver stream boundaries synchronously, in socket order with the JPEGs.
+    @Volatile internal var browserEvent: ((ProtocolEvent) -> Unit)? = null
+
+    /** An explicit exit outlives the sheet, including a reconnect during the grace period. */
+    internal fun leaveBrowser(tab: Long, holder: String) {
+        scope.launch {
+            withTimeoutOrNull(30_000) {
+                state.first { it.status == ConnectionStatus.Ready }
+                runCatching { request(BrowserHandbackRequest(tabId = tab, holder = holder)) }
+            }
+        }
+    }
+
     /** Only the foreground Browser sheet watches a tab. */
     @Volatile internal var browserPicture: ((ByteArray) -> Unit)? = null
 
@@ -233,6 +246,7 @@ class HarnessClient(
                             source.close(4403, "auth_revoked")
                         }
                         when (val event = decodeProtocolEvent(raw, wireJson)) {
+                            is BrowserPageEvent, is BrowserWatchStateEvent, is BrowserWatchEndedEvent -> browserEvent?.invoke(event)
                             is AdminChangedEvent -> {
                                 acceptAdmin(source, listOf(event.request), false)
                                 mutableEvents.tryEmit(event)
@@ -306,7 +320,7 @@ class HarnessClient(
                     transportTimeout("WebSocket upgrade") { opened.await() }
                     val helloRequest = HelloRequest(
                         protocolVersion = 1,
-                        client = HelloRequestClient(name = "harness-android", version = "0.1.0", features = listOf("worker-model-fallback", "worker-coordinator-model", "pull-review-notes", "pull-review-submit", "pull-diffs", "pull-requests", HarnessFeature.CHAT_WORK, HarnessFeature.APPS, HarnessFeature.ANSWERS, HarnessFeature.ANSWERS_BULK_READ, HarnessFeature.ANSWERS_WORK_AND_TASKS, HarnessFeature.TASK_STEPS, HarnessFeature.TASK_STATUS_DETAILS, HarnessFeature.BOARD_DELTA, HarnessFeature.TASK_LIVE_WATCHER, "coordinator-messages", io.github.mitzacoder.kemiri.features.notifications.IN_APP_ALERTS_FEATURE, HarnessFeature.USAGE_PAUSE, HarnessFeature.REQUEST_ATTENTION, HarnessFeature.REQUEST_DIGEST, HarnessFeature.ATTENTION_LATER, "model-catalog-drift", "relay-recovery", "transcript-image-refs", "command-memory-alerts"), timezone = ZoneId.systemDefault().id),
+                        client = HelloRequestClient(name = "harness-android", version = "0.1.0", features = listOf("worker-model-fallback", "worker-coordinator-model", "pull-review-notes", "pull-review-submit", "pull-diffs", "pull-requests", HarnessFeature.CHAT_WORK, HarnessFeature.APPS, HarnessFeature.ANSWERS, HarnessFeature.ANSWERS_BULK_READ, HarnessFeature.ANSWERS_WORK_AND_TASKS, HarnessFeature.TASK_STEPS, HarnessFeature.TASK_STATUS_DETAILS, HarnessFeature.BOARD_DELTA, HarnessFeature.TASK_LIVE_WATCHER, "coordinator-messages", io.github.mitzacoder.kemiri.features.notifications.IN_APP_ALERTS_FEATURE, HarnessFeature.USAGE_PAUSE, HarnessFeature.REQUEST_ATTENTION, HarnessFeature.REQUEST_DIGEST, HarnessFeature.ATTENTION_LATER, "model-catalog-drift", "relay-recovery", "transcript-image-refs", "command-memory-alerts", "shared-browser", "browser-navigation"), timezone = ZoneId.systemDefault().id),
                         auth = accessToken?.let { HelloRequestAuth(accessToken = it) },
                     )
                     val hello = exchange(helloRequest.id, wireJson.encodeToJsonElement(HelloRequest.serializer(), helloRequest).jsonObject, HelloResponse.serializer(), allowBeforeReady = true)

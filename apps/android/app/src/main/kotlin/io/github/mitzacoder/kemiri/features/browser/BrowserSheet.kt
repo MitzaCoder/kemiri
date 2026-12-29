@@ -10,6 +10,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -50,6 +53,27 @@ internal fun rememberBrowserState(client: HarnessClient, supported: Boolean, gen
     return status
 }
 
+/** Dialog chrome belongs to this window only, not the underlying activity. */
+@Composable
+internal fun BrowserSystemBars() {
+    val view = LocalView.current
+    val dark = Jarvis.colors.dark
+    DisposableEffect(view, dark) {
+        val window = (view.parent as? DialogWindowProvider)?.window
+        val bars = window?.let { WindowCompat.getInsetsController(it, view) }
+        val status = bars?.isAppearanceLightStatusBars
+        val navigation = bars?.isAppearanceLightNavigationBars
+        bars?.isAppearanceLightStatusBars = !dark
+        bars?.isAppearanceLightNavigationBars = !dark
+        onDispose {
+            if (bars != null) {
+                bars.isAppearanceLightStatusBars = status == true
+                bars.isAppearanceLightNavigationBars = navigation == true
+            }
+        }
+    }
+}
+
 @Composable
 internal fun BrowserSheet(context: ProjectScreenContext, status: BrowserStatus?, close: () -> Unit) {
     val client = context.backend.client
@@ -81,6 +105,7 @@ internal fun BrowserSheet(context: ProjectScreenContext, status: BrowserStatus?,
         }
     }
     Dialog(onDismissRequest = { release(true) }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        BrowserSystemBars()
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

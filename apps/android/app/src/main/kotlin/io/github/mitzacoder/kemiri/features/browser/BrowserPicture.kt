@@ -25,12 +25,16 @@ import kotlin.math.*
 
 internal class BrowserInput(val tab: Long, val send: (ByteArray) -> Boolean) {
     private fun packet(kind: Byte, size: Int) = ByteBuffer.allocate(size).put(18).putInt(tab.toInt()).put(kind)
-    fun tap(p: Offset) {
+    fun tap(p: Offset, count: Int = 1) {
         for (down in listOf(true, false)) send(packet(1, 19).put(if (down) 1 else 2).put(1)
-            .put(if (down) 1 else 0).put(0).put(1).putFloat(p.x).putFloat(p.y).array())
+            .put(if (down) 1 else 0).put(0).put(count.toByte()).putFloat(p.x).putFloat(p.y).array())
     }
     fun scroll(p: Offset, delta: Offset) {
         send(packet(2, 23).put(0).putFloat(p.x).putFloat(p.y).putFloat(delta.x).putFloat(delta.y).array())
+    }
+    fun compose(text: String) {
+        val bytes = text.toByteArray()
+        if (bytes.size <= 1024) send(packet(5, bytes.size + 10).putShort(text.length.toShort()).putShort(text.length.toShort()).put(bytes).array())
     }
     fun text(text: String) {
         // Bound each paste by the wire limit without splitting a surrogate pair.

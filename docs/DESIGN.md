@@ -1429,10 +1429,31 @@ Everything reads the backend's pushed state, so a second device sees it change.
 When a fitted viewport shrinks for the keyboard, the host scrolls the focused editable into view
 in its isolated frame context after applying the new dimensions. It does not read the field value.
 
-#### Android Browser sheet (T721)
+#### Android Browser sheet (T721, T851)
 
-While a project has tabs, the header globe opens **Browser → Live**. Below 400 dp, **Browser** and the tab count
-stay in the header menu to leave the coordinator name readable. When the computer reports no input support,
+The project globe stays in the header even on narrow screens. The project, not the adaptive header, owns the
+sheet and selected task. With `browser-navigation` on both hellos and the status capability, the sheet has task
+and address rows (one row in landscape or with the IME), a full-width page and a pinned driver row. **Stop** and
+**Resume** are independent of **Take over** and **Hand back**. **All tabs** groups temporary pages under their
+task. Switching tasks or closing the sheet explicitly hands back. System Back leaves a subview, question or
+keyboard before going back through history, closing a child and leaving. **More** includes Sites and Downloads.
+
+The sheet subscribes once per selected task/socket. The socket reader delivers private focus and watch boundaries
+directly, in order with JPEGs. Only a matching page, revision and sequence can draw, including after an asynchronous
+decode. A draw ack precedes live input. Offline, the last frame dims and input is disabled. A new connection
+reclaims only the same holder on a still open sheet. The address shows the committed origin and uses the server’s
+security verdict, not a scheme heuristic. Full private addresses and local editor contents are never saved.
+
+Taking over fits the CSS viewport to measured dp after 120 ms of quiet. Lists and questions take space above the
+dock without resizing Chromium. The page keeps its width, clips vertically and pans to keep the last tap visible.
+The dialog sets system icon contrast for its own theme and restores the previous appearance on disposal.
+A native editor supplies the Android
+input connection without displaying a second field. Its composing spans and local edits become kind 18 composition,
+text and key events. Password and sensitive fields disable suggestions and personalized learning. Long press selects
+and opens explicit copy/paste actions. A platform fling scrolls after a swipe. Pinch scales locally up to 4× and
+pans before scrolling the page. A settled zoom uses sharp crops, while the ordinary stream supplies the fitted still.
+
+**Legacy servers** without negotiated navigation retain **Browser → Live**. When the computer reports no input support,
 **Take over** stays disabled and explains that the computer needs a newer Kemiri. **Sites** shows the backend’s access rules.
 Live watches without resizing. **Take over** uses the web driver lock; **Hand back** and closing the sheet restore the
 agent’s viewport. Input uses kind 18 (tap as mouse down/up, drag as wheel). **Type** opens a masked native field:
