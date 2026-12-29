@@ -2133,7 +2133,7 @@ export class HarnessClient {
 			},
 			watch: async (id: number, maxWidth: number | undefined) => {
 				const response = await this.#call<Extract<Response, { type: "browser.watch" }>>({ type: "browser.watch", tabId: id, ...(maxWidth === undefined ? {} : { maxWidth }) });
-				this.#browserWatches.set(id, watch);
+				if (watch.state.status !== "stopped") this.#browserWatches.set(id, watch);
 				return { width: response.width, height: response.height };
 			},
 			unwatch: async (id: number) => { await this.#call<Extract<Response, { type: "browser.unwatch" }>>({ type: "browser.unwatch", tabId: id }); },

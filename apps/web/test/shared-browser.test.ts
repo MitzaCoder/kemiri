@@ -75,3 +75,34 @@ test('the picture age meter drops ages that clock differences make meaningless',
 	expect(meter.summary()).toEqual({ count: 4, median: 40, p95: 50 });
 	expect(new AgeMeter().summary()).toEqual({ count: 0 });
 });
+
+import { BrowserClicks } from '../src/lib/browser-input.js';
+import { BrowserPictures } from '../src/lib/browser-pictures.js';
+import type { BrowserWatch, BrowserWatchOptions } from '@kemiri/client';
+
+test('pointer presses count to three and reset on distance, button or time', () => {
+	const clicks = new BrowserClicks();
+	const press = (timeStamp: number, clientX = 0, button = 0) => clicks.press({ clientX, clientY: 0, button, timeStamp });
+	expect([press(1), press(50, 1), press(150), press(200)]).toEqual([1, 2, 3, 1]);
+	expect([press(900), press(950, 10), press(990, 10, 2)]).toEqual([1, 1, 1]);
+});
+
+test('chat and panel share a picture, including a still frame, until the last view leaves', async () => {
+	let starts = 0, stops = 0, panel = 0, card = 0;
+	let send!: BrowserWatchOptions['onPicture'];
+	const pictures = new BrowserPictures({ watchBrowserTab(_, options) {
+		starts++;
+		send = options.onPicture;
+		return { onState() {}, stop() { stops++; } } as unknown as BrowserWatch;
+	} });
+	const frame = { tabId: 1, seq: 1, width: 10, height: 10, jpeg: new Uint8Array(), capturedAt: 0 };
+	const first = pictures.join(1, () => { panel++; });
+	await send(frame);
+	const second = pictures.join(1, () => { card++; });
+	await send(frame);
+	second.leave();
+	await send(frame);
+	expect([starts, stops, panel, card]).toEqual([1, 0, 3, 2]);
+	first.leave();
+	expect(stops).toBe(1);
+});

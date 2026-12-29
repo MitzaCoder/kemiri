@@ -3,7 +3,7 @@
 	import type { BrowserTab } from '@kemiri/protocol';
 	import type { ProjectBoard } from '#lib/board.svelte.js';
 	import type { SharedBrowserFeed } from '#lib/shared-browser.svelte.js';
-	import { buttonsMask, keyInput, modifiersOf, mouseButton, pagePoint, textChunks } from '#lib/browser-input.js';
+	import { BrowserClicks, buttonsMask, keyInput, modifiersOf, mouseButton, pagePoint, textChunks } from '#lib/browser-input.js';
 	import { heldBy, pictureAge, pillFor, ringFor } from '#lib/shared-browser.js';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
 	import BrowserStandIn from './BrowserStandIn.svelte';
@@ -14,12 +14,10 @@
 	 * text go to the page, the agent waits, and what the page asks natively (dialogs, drop-downs, files) is answered in
 	 * stand-ins drawn here. Hand back gives the tab to the agent again.
 	 */
-	let { feed, tab, board, maxWidth, compact = false, active = true }: {
+	let { feed, tab, board, compact = false, active = true }: {
 		feed: SharedBrowserFeed;
 		tab: BrowserTab;
 		board?: ProjectBoard;
-		/** The widest picture to ask for; by default the view's own width in device pixels, up to the stream limit of 1024. */
-		maxWidth?: number;
 		/** A small picture for a chat card: no pill, no ring. */
 		compact?: boolean;
 		/** Watch only while true (a card scrolled out of view lets go of its stream). */
@@ -28,12 +26,6 @@
 
 	let canvas = $state<HTMLCanvasElement>();
 	let width = $state(0);
-	/**
-	 * Ask for what the view can show, so a narrow panel or a phone is not sent more than it draws, and ask again when the
-	 * view grows into a wider step (the panel expanded), so the picture is sharp and not stretched.
-	 */
-	const STEPS = [320, 480, 640, 800, 1024];
-	const wanted = $derived(maxWidth ?? (STEPS.find(step => step >= (width || 640) * Math.min(globalThis.devicePixelRatio || 1, 2)) ?? 1024));
 	let watch = $state<BrowserWatchState>({ status: 'attaching' });
 	let drawn = $state(false);
 	let answering = $state(false);
@@ -67,27 +59,27 @@
 	$effect(() => {
 		const element = canvas;
 		const tabId = tab.tabId;
-		const askFor = wanted;
+		drawn = false;
 		if (!element || !active || !tab.loaded) return;
 		const context = element.getContext('2d');
 		if (!context) return;
-		const session = feed.client.watchBrowserTab(tabId, {
-			maxWidth: askFor,
-			onPicture: async picture => {
-				const bitmap = await createImageBitmap(new Blob([picture.jpeg as BlobPart], { type: 'image/jpeg' }));
-				if (element.width !== bitmap.width || element.height !== bitmap.height) { element.width = bitmap.width; element.height = bitmap.height; }
-				context.drawImage(bitmap, 0, 0);
-				bitmap.close();
-				drawn = true;
-				if (picture.width > 0 && picture.height > 0 && (picture.width !== pageSize.width || picture.height !== pageSize.height)) pageSize = { width: picture.width, height: picture.height };
-				const now = Date.now();
-				feed.meter.add(pictureAge(picture.capturedAt, now));
-				feed.taps.drawn(picture.capturedAt, now);
-			}
+		let generation = 0;
+		const { watch: session, leave } = feed.pictures.join(tabId, async picture => {
+			const frame = ++generation;
+			const bitmap = await createImageBitmap(new Blob([picture.jpeg as BlobPart], { type: 'image/jpeg' }));
+			if (frame !== generation) { bitmap.close(); return; }
+			if (element.width !== bitmap.width || element.height !== bitmap.height) { element.width = bitmap.width; element.height = bitmap.height; }
+			context.drawImage(bitmap, 0, 0);
+			bitmap.close();
+			drawn = true;
+			if (picture.width > 0 && picture.height > 0 && (picture.width !== pageSize.width || picture.height !== pageSize.height)) pageSize = { width: picture.width, height: picture.height };
+			const now = Date.now();
+			feed.meter.add(pictureAge(picture.capturedAt, now));
+			feed.taps.drawn(picture.capturedAt, now);
 		});
 		watch = session.state;
-		const off = session.onState(state => { watch = state; });
-		return () => { off(); void session.stop(); };
+		const off = session.onState(state => { watch = state; if (state.status !== 'watching') { generation++; drawn = false; } });
+		return () => { generation++; off(); leave(); };
 	});
 
 	async function answer(option: string): Promise<void> {
@@ -114,21 +106,12 @@
 		try { await feed.client.handBackBrowserTab(tab.tabId); } catch (error) { answerError = error instanceof Error ? error.message : String(error); } finally { busy = false; }
 	}
 
-	// A dropped connection that comes back takes its tab back (the server keeps it for half a minute).
-	$effect(() => {
-		if (!mine) return;
-		let wasReady = feed.client.connected;
-		const off = feed.client.subscribe(state => {
-			const ready = state.status === 'ready';
-			if (ready && !wasReady) void feed.client.takeOverBrowserTab(tab.tabId, 'this browser').catch(() => undefined);
-			wasReady = ready;
-		});
-		return off;
-	});
 	// After a pop-up is answered the keyboard goes back to the page.
 	$effect(() => { if (mine && standIn === undefined) queueMicrotask(() => keys?.focus({ preventScroll: true })); });
 
 	// --- input -------------------------------------------------------------------------------------------------
+	const clicks = new BrowserClicks();
+	let pressed: { button: ReturnType<typeof mouseButton>; clickCount: number; x: number; y: number } | undefined;
 	let moveFrame = 0;
 	let lastMove: { x: number; y: number; buttons: number; modifiers: number } | undefined;
 	let touch: { y: number; x: number; moved: boolean; at: { x: number; y: number } } | undefined;
@@ -148,7 +131,8 @@
 		if (event.pointerType === 'touch') { touch = { y: event.clientY, x: event.clientX, moved: false, at: point ?? { x: 0, y: 0 } }; return; }
 		if (!point) return;
 		event.preventDefault();
-		send({ type: 'mouse', action: 'down', button: mouseButton(event.button), buttons: buttonsMask(event.buttons), modifiers: modifiersOf(event), clickCount: Math.max(1, event.detail), ...point }, true);
+		pressed = { button: mouseButton(event.button), clickCount: clicks.press(event), ...point };
+		send({ type: 'mouse', action: 'down', ...pressed, buttons: buttonsMask(event.buttons), modifiers: modifiersOf(event) }, true);
 	}
 	function pointerUp(event: PointerEvent): void {
 		if (!mine) return;
@@ -165,8 +149,14 @@
 			}
 			return;
 		}
-		if (!point) return;
-		send({ type: 'mouse', action: 'up', button: mouseButton(event.button), buttons: buttonsMask(event.buttons), modifiers: modifiersOf(event), clickCount: Math.max(1, event.detail), ...point });
+		releasePointer(event, point);
+	}
+	function releasePointer(event?: PointerEvent, point?: { x: number; y: number }) {
+		touch = undefined;
+		if (!pressed) return;
+		lastMove = undefined;
+		if (mine) send({ type: 'mouse', action: 'up', ...pressed, ...point, buttons: 0, modifiers: event ? modifiersOf(event) : 0 });
+		pressed = undefined;
 	}
 	function pointerMove(event: PointerEvent): void {
 		if (!mine) return;
@@ -183,6 +173,7 @@
 		}
 		const point = pointOf(event);
 		if (!point) return;
+		if (pressed) Object.assign(pressed, point);
 		lastMove = { ...point, buttons: buttonsMask(event.buttons), modifiers: modifiersOf(event) };
 		moveFrame ||= requestAnimationFrame(() => {
 			moveFrame = 0;
@@ -268,6 +259,7 @@
 	);
 </script>
 
+<svelte:window onblur={() => releasePointer()} />
 <div class="wrap">
 <div class="view" style:aspect-ratio={`${pageSize.width} / ${pageSize.height}`} bind:clientWidth={width} class:compact class:mine data-ring={compact ? 'none' : ring} data-testid="browser-view" data-tab={tab.tabId}>
 	<canvas
@@ -277,7 +269,8 @@
 		aria-label={`Live view of ${tab.host || 'a blank page'}`}
 		onpointerdown={pointerDown}
 		onpointerup={pointerUp}
-		onpointercancel={() => (touch = undefined)}
+		onpointercancel={() => releasePointer()}
+		onlostpointercapture={() => releasePointer()}
 		onpointermove={pointerMove}
 		oncontextmenu={event => { if (mine) event.preventDefault(); }}
 	></canvas>

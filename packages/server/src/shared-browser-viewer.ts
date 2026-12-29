@@ -18,6 +18,7 @@ export class TabViewer {
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#evaluate: ReturnType<typeof setInterval> | undefined;
 	#closed = false;
+	#wrongSize?: ReturnType<typeof setTimeout>;
 	#off: (() => void) | undefined;
 	#maxWidth: number;
 	#size = { width: 0, height: 0 };
@@ -33,8 +34,7 @@ export class TabViewer {
 		send: (frame: Uint8Array) => boolean;
 		pacer?: FramePacer;
 		onEnded?: () => void;
-		/** Every picture the viewer is offered, newest last, for the host to keep as the tab's last picture. */
-		onPicture?: (picture: { jpeg: Uint8Array; width: number; height: number; capturedAt: number }) => void;
+		onWrongSize?: (width: number, height: number) => Promise<void>;
 	}) {
 		this.pacer = options.pacer ?? new FramePacer();
 		this.#maxWidth = options.maxWidth;
@@ -42,7 +42,7 @@ export class TabViewer {
 
 	get size(): { width: number; height: number } { return this.#size; }
 
-	async start(initial?: Waiting): Promise<void> {
+	async start(): Promise<void> {
 		const { cdp, targetId } = this.options;
 		const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
 		this.#sessionId = sessionId;
@@ -50,7 +50,6 @@ export class TabViewer {
 		await cdp.send("Page.enable", {}, sessionId);
 		// A tab that is not in front draws nothing; the host already keeps agent tabs live, and this session joins that.
 		await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId).catch(() => undefined);
-		if (initial) this.#offer(initial);
 		await this.#startScreencast();
 		this.#evaluate = setInterval(() => this.#judge(), 500);
 	}
@@ -81,6 +80,18 @@ export class TabViewer {
 		// the sharp overlay and make the phone ask for another screenshot forever.
 		const { width, height } = this.options.pageSize();
 		const { deviceWidth, deviceHeight } = event.params.metadata;
+		// Wait out transient clips. A still page may send only one bad frame.
+		if (deviceWidth === width && deviceHeight === height) {
+			clearTimeout(this.#wrongSize);
+			this.#wrongSize = undefined;
+		} else this.#wrongSize ??= setTimeout(async () => {
+			await this.options.onWrongSize?.(deviceWidth, deviceHeight);
+			// The restored viewport may be still. Restart the cast to request its first frame again.
+			if (this.#wrongSize) {
+				this.#lastCast = undefined;
+				await this.#retune(this.pacer.tier);
+			}
+		}, 500);
 		const hash = Bun.hash(data);
 		if (deviceWidth !== width || deviceHeight !== height ||
 			(this.#lastCast?.hash === hash && this.#lastCast.width === width && this.#lastCast.height === height)) {
@@ -97,7 +108,6 @@ export class TabViewer {
 
 	/** A picture is ready. Send it now when the window and the rate cap allow, otherwise keep only the newest. */
 	#offer(picture: Waiting): void {
-		this.options.onPicture?.(picture);
 		// A picture arrives while the window is full: the viewer, not the page, is the limit.
 		if (!this.pacer.canSend()) this.pacer.held();
 		if (this.#waiting) this.#ackChromium(this.#waiting); // Replaced: Chromium is acknowledged so it keeps coalescing.
@@ -141,6 +151,7 @@ export class TabViewer {
 		this.#closed = true;
 		clearTimeout(this.#timer);
 		clearInterval(this.#evaluate);
+		clearTimeout(this.#wrongSize);
 		this.#off?.();
 		const sessionId = this.#sessionId;
 		if (sessionId && !this.options.cdp.closed) {

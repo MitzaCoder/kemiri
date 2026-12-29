@@ -1,7 +1,8 @@
 import type { HarnessClient } from '@kemiri/client';
 import type { BrowserScreen, BrowserStatus, BrowserSiteRule } from '@kemiri/protocol';
 import { getContext, setContext } from 'svelte';
-import { AgeMeter, TapTracker } from './shared-browser.js';
+import { BrowserPictures } from './browser-pictures.js';
+import { AgeMeter, TapTracker, heldBy } from './shared-browser.js';
 
 /** One backend's shared browser as the app sees it: whether it is on, its tabs, its site rules. Pushed by the backend. */
 export class SharedBrowserFeed {
@@ -16,15 +17,24 @@ export class SharedBrowserFeed {
 	#offChanges: () => void;
 	#offState: () => void;
 	readonly client: HarnessClient;
+	readonly pictures: BrowserPictures;
 
 	constructor(client: HarnessClient) {
 		this.client = client;
+		this.pictures = new BrowserPictures(client);
 		// The built-in meter, for anyone who wants the numbers: `__kemiriBrowserMeter()` in the page's console.
 		if (typeof window !== 'undefined') (window as unknown as { __kemiriBrowserMeter?: () => unknown }).__kemiriBrowserMeter = () => ({ ...this.meter.summary(), taps: this.taps.meter.summary() });
 		this.#offChanges = client.onBrowserChanged(status => { this.status = status; this.loaded = true; this.error = undefined; });
+		let connected = client.connected;
 		this.#offState = client.subscribe(state => {
-			if (state.status === 'ready') void this.load();
-			else this.#sequence++;
+			if (state.status !== 'ready') { connected = false; this.#sequence++; return; }
+			if (connected) return;
+			connected = true;
+			// Reclaim even when the panel is closed. Never steal another device's hold.
+			for (const tab of this.status?.tabs ?? []) {
+				if (heldBy(tab, client.browserHolder)) void client.takeOverBrowserTab(tab.tabId, 'this browser').catch(() => undefined);
+			}
+			void this.load();
 		});
 		if (client.connected) void this.load();
 	}
@@ -65,18 +75,20 @@ const feeds = new WeakMap<HarnessClient, { feed: SharedBrowserFeed; users: numbe
 /** The backend's feed while the component lives; shared by every component of that backend. Nothing is asked of a backend without the feature. */
 export function useSharedBrowser(scope: () => { client: HarnessClient } | undefined) {
 	let feed = $state<SharedBrowserFeed>();
+	// A new hello replaces the feature list, not the client or its live tabs.
+	const client = $derived(scope()?.client);
 	$effect(() => {
-		const target = scope();
+		const target = client;
 		if (!target) { feed = undefined; return; }
-		let entry = feeds.get(target.client);
-		if (!entry) feeds.set(target.client, entry = { feed: new SharedBrowserFeed(target.client), users: 0 });
+		let entry = feeds.get(target);
+		if (!entry) feeds.set(target, entry = { feed: new SharedBrowserFeed(target), users: 0 });
 		entry.users++;
 		const held = entry;
 		feed = held.feed;
 		return () => {
 			if (--held.users > 0) return;
 			held.feed.dispose();
-			feeds.delete(target.client);
+			feeds.delete(target);
 		};
 	});
 	return { get current() { return feed; } };

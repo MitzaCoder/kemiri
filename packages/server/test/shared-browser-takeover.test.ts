@@ -172,7 +172,7 @@ function owner(fixture: Fixture, tabId: number, holder = "web-test-holder") {
 
 async function openSite(fixture: Fixture, path: string, origin: string): Promise<number> {
 	const opened = await callTool(fixture.runtime, "browser_open", { url: `${origin}${path}` });
-	expect(opened.isError).toBe(false);
+	expect(opened.isError, opened.text).toBe(false);
 	return (await status(fixture.client)).tabs[0]!.tabId;
 }
 
@@ -373,7 +373,10 @@ stack("native UI the picture does not show is answered by the owner: dialogs, dr
 	// Suggestions for a datalist: typing narrows them; choosing one fills the field.
 	await me.click("#fruit");
 	me.type("pe");
-	const list = await me.standIn("datalist") as Extract<BrowserTab["standIn"], { kind: "datalist" }>;
+	const list = await until(async () => {
+		const suggestions = (await me.tab()).standIn;
+		return suggestions?.kind === "datalist" && suggestions.options.length === 2 && suggestions;
+	}, "suggestions after typing");
 	expect(list.options.map(option => option.value)).toEqual(["pear", "peach"]);
 	await request({ type: "browser.standin", standIn: list.id, value: "peach" });
 	await until(async () => (await me.page("document.getElementById('fruit').value")) === "peach", "the suggestion");
@@ -661,7 +664,8 @@ stack("phone layout is controller-only, remembers Desktop and sends a separate s
 		if (picture) f.client.sendBinary(encodeBrowserAck(tabId, picture.seq));
 	});
 	await f.client.request({ type: "browser.watch", tabId });
-	await until(() => f.client.binaryFrames.length >= 2, "first still and screencast");
+	await until(() => f.client.binaryFrames.length >= 1, "first screencast frame");
+	await Bun.sleep(350); // Let the preceding layout changes finish painting before measuring the sharp request.
 	const before = f.client.binaryFrames.length;
 	const sharp = { type: "browser.sharp", tabId, holder: me.holder, x: 200, y: 80, width: 300, height: 480, scale: 3, token: 42 } as const;
 	expect((await f.client.request(sharp)).type).toBe("browser.sharp");
@@ -704,3 +708,87 @@ stack("browser hand-back waits a second, cancels on takeover and does not duplic
 	expect(notices[0]).toContain("127.0.0.1");
 	expect(notices[0]).toContain("fresh browser_snapshot");
 }, 40_000);
+
+stack("owner links and windows respect Never, including links without an opener", async () => {
+	const f = await fixture();
+	const site = demoSite();
+	const tabId = await openSite(f, "/native", site.origin);
+	const me = owner(f, tabId);
+	await me.takeOver();
+	await f.client.request({ type: "browser.site.set", host: "never.localhost", rule: "never" });
+	const checked = new Set<string>();
+	const cdp = f.browser.host.connection!;
+	cdp.on(event => {
+		if (event.method === "Fetch.requestPaused") checked.add(event.params.request.url);
+	});
+	const forbidden = site.origin.replace("127.0.0.1", "never.localhost");
+	for (const kind of ["ctrl", "middle", "blank", "noopener", "open"]) {
+		await cdp.send("Page.navigate", { url: `${site.origin}/native?${kind}` }, f.browser.host.tab(tabId)!.sessionId);
+		await until(async () => await me.page("location.search + document.readyState") === `?${kind}complete`, "fixture page");
+		const url = `${forbidden}/${kind}`;
+		await me.page(`document.body.innerHTML = '<a id="link" href="${url}">Visit</a>';
+			if ('${kind}' === 'open') link.onclick = () => { window.open('${url}'); return false; };
+			if (['blank','noopener'].includes('${kind}')) link.target = '_blank';
+			if ('${kind}' === 'noopener') link.rel = 'noopener'`);
+		await me.page("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+		const point = await me.center("#link");
+		me.input({ type: "mouse", action: "move", button: 0, buttons: 0, clickCount: 0, modifiers: 0, ...point });
+		const middle = kind === "middle";
+		for (const action of ["down", "up"] as const) me.input({ type: "mouse", action, ...point, button: middle ? 2 : 1,
+			buttons: action === "up" ? 0 : middle ? 4 : 1, modifiers: kind === "ctrl" ? 2 : 0, clickCount: 1 });
+		await until(() => checked.has(url), `site check for ${kind}`, 3000);
+		await Bun.sleep(200); // Let the denied navigation settle before closing the window.
+		if (f.browser.host.tab(tabId)?.popup) await f.client.request({ type: "browser.popup.close", tabId, holder: me.holder });
+	}
+	expect(site.state.hits.filter(hit => /^GET \/(ctrl|middle|blank|noopener|open)$/.test(hit))).toEqual([]);
+}, 45_000);
+
+stack("browser shortcuts stay on the controlled page and page shortcuts still fire", async () => {
+	const f = await fixture();
+	const site = demoSite();
+	const tabId = await openSite(f, "/native", site.origin);
+	const me = owner(f, tabId);
+	const other = await f.browser.host.tabFor({ key: "other", projectId: f.projectId, kind: "worker", label: "Other", conversationId: 2, threadId: "main" });
+	const cdp = f.browser.host.connection!;
+	await cdp.send("Page.navigate", { url: `${site.origin}/popup` }, other.sessionId);
+	await until(async () => await owner(f, other.tabId).page("document.title") === "Popup", "other page");
+	await me.takeOver();
+	const key = (key: string, keyCode: number, modifiers = 0) => {
+		for (const action of ["down", "up"] as const) me.input({ type: "key", action, key, keyCode, modifiers, code: key, text: "" });
+	};
+	site.state.hits.length = 0;
+	for (const reload of [() => key("F5", 116), () => key("r", 82, 2)]) {
+		await me.page("document.title = 'before reload'");
+		reload();
+		await until(async () => await me.page("document.title !== 'before reload' && document.readyState === 'complete'") === true, "reloaded page", 5000);
+	}
+	expect(site.state.hits.filter(hit => hit === "GET /native")).toHaveLength(2);
+	await me.page(`history.pushState({}, '', '#next'); document.onkeydown = e => { if (e.ctrlKey && e.key === 'k') document.title = 'shortcut' }`);
+	key("ArrowLeft", 37, 1);
+	await until(async () => await me.page("location.hash") === "", "back");
+	key("ArrowRight", 39, 1);
+	await until(async () => await me.page("location.hash") === "#next", "forward");
+	key("Tab", 9, 2);
+	for (const k of "wtjhk") key(k, k.toUpperCase().charCodeAt(0), 2);
+	await until(async () => await me.page("document.title") === "shortcut", "page shortcut", 3000);
+	expect(site.state.hits).not.toContain("GET /popup");
+	expect(await owner(f, other.tabId).page("document.title")).toBe("Popup");
+}, 45_000);
+
+stack("simultaneous viewer widths keep the page size and a stuck compositor recovers", async () => {
+	const f = await fixture();
+	const tabId = await openSite(f, "/native", demoSite().origin);
+	const host = f.browser.host;
+	const watch = (maxWidth: number) => host.watch(tabId, { maxWidth, send: () => true, ended: () => {} });
+	const shots = callTool(f.runtime, "browser_screenshot", {});
+	const views = await Promise.all([480, 640, 800].map(watch));
+	await until(() => views.every(view => view.viewer.size.width === view.width), "pictures for all views", 5000);
+	for (const view of views) view.stop();
+	expect((await shots).isError).not.toBe(true);
+	const tab = host.tab(tabId)!;
+	await host.connection!.send("Emulation.setDeviceMetricsOverride", { width: 480, height: 239, deviceScaleFactor: 1, mobile: false }, tab.sessionId);
+	const repaired = await watch(800);
+	await until(() => repaired.viewer.size.width === repaired.width, "the restored picture", 5000);
+	expect(f.logs.filter(line => line.includes("restoring") && line.includes("480x239"))).toHaveLength(1);
+	repaired.stop();
+}, 45_000);

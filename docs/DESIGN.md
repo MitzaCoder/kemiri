@@ -1144,8 +1144,11 @@ under the system temp directory in `ksb-<uid>-<hash of the data dir>/`, because 
   prompting permissions such as location, camera and microphone across the headed browser, including during Take over.
   Notifications retain Chromium's default. Headless keeps its built-in handling. New pages pause at creation via `Target.setAutoAttach`.
   For an agent the host pairs `Page.windowOpen` with `Target.targetCreated`, closes the popup and opens the HTTP(S)
-  destination in the existing tab under Fetch. For Take over it attaches the controls and Fetch before resuming the popup.
-  Neither mode patches `window.open` or changes link targets. HTTP basic auth is not answered.
+  destination in the existing tab under Fetch. For Take over it enables Fetch before resuming the popup, then attaches
+  the controls (`Page.enable` itself can wait on a paused cross-site window). A page without an opener is not trusted:
+  the host matches the exact IDs returned by its own blank-page requests and intercepts and closes unclaimed windows.
+  Middle clicks and modified primary clicks use a primary click so ordinary links stay in the tab. Neither mode patches
+  `window.open` or changes link targets. HTTP basic auth is not answered.
   The CLI selects options by ref.
 
 #### What the browsers draw on (`browser-graphics.ts`)
@@ -1270,8 +1273,10 @@ New binary frame kinds beside the terminal's 1 to 3, told apart by the first byt
 | 19 sharp | server to controller | picture header with request token instead of seq, CSS clip dimensions and a JPEG of the requested region |
 
 - **Each watcher has its own DevTools session** on the tab, with its own `Page.startScreencast` (width, quality, rate), so
-  watchers do not affect each other or the agent. The first picture is a fresh capture (a still page produces no screencast
-  frames), so opening the panel shows the page at once; **a still page then sends nothing**.
+  watchers do not affect each other or the agent. The screencast supplies its own first picture; **a still page then sends
+  nothing**. The host serializes sharp clips, agent screenshots (routed through the host by the proxy) and viewport changes
+  per tab. Concurrent scaled captures could leave Chromium stuck at a clip size. A viewer ignores transient clip frames;
+  if the size is still wrong after half a second the host logs the dimensions and reapplies the expected viewport.
 - **Window.** Up to 3 pictures unacknowledged and up to 512 KiB in flight, with one always allowed so a large page cannot
   stall; a picture arriving while the window is full replaces the one waiting, and Chromium is acknowledged for it so it keeps
   coalescing instead of the host queueing. The trial showed one picture per round trip caps scrolling near 8 a second on a 100 ms link;
@@ -1337,6 +1342,9 @@ the client installs the handler on that response. Otherwise a lost first ack mak
   that echoes a secret, another paired device or the same-computer-user limit below.
 - The canvas maps pointer positions to CSS pixels of the fixed desktop viewport, independent of JPEG resolution. A focused
   textarea forwards keys, paste, committed text and IME updates. A per-tab queue merges adjacent moves and wheel turns.
+  The web view counts successive presses locally and releases a captured drag even outside the image or on blur.
+  Reload and history keys become commands on the controlled page. Other window shortcuts keep DOM key and code but
+  not Chromium's window accelerator number, so they cannot operate the foreground tab in the hidden window.
   `browser.dialog` bypasses the queue: Chromium may block input until alert, prompt, confirm or beforeunload is answered.
   `browser.standin` answers page-script reports of select, date/time, colour and datalist controls. The host checks the
   stand-in ID and applies the answer in its originating isolated context. Listeners, binding and owner flag live only
@@ -1356,7 +1364,11 @@ owner has the browser on for the computer: this project's tabs along the top, **
 the picture with its **ring** (a moving ring while an agent drives, amber when it needs the owner, none otherwise) and one **pill**:
 *Agent is working · what it is doing* with **Stop**, *Agent is idle*, *You stopped the agent* with **Let it carry on**, or the
 ask with the three answers. **Take over** switches the pill to **Hand back**. A globe in the project header with a small dot opens the tab while an
-agent works in this project. In the chat, `browser_open` is the **card** of a run: a live thumbnail (watched only while it is on
+agent works in this project. While this client holds a tab the same globe says **In control** and opens it for hand-back.
+The feed follows the client rather than each hello, reclaiming held tabs across reconnects even with the panel closed.
+The panel and chat cards share one watch per client and tab at the maximum web width, drawing locally as views resize.
+A new view can draw the latest picture immediately. Only the last view leaving stops the watch.
+In the chat, `browser_open` is the **card** of a run: a live thumbnail (watched only while it is on
 screen), the state and the last steps in plain words, and a link that opens the tab on it; every other `browser_*` call is
 a one-line step. The **Sites** view lists each site's rule with the three choices, an Add field and the limit below.
 On web and Android, Settings → This computer → Advanced → **Shared browser** shows the switch, the same-user warning,

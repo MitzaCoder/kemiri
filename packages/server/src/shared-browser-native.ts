@@ -9,6 +9,17 @@ import type { BrowserInputEvent } from "@kemiri/protocol";
 
 export type CdpCall = { method: string; params: Record<string, unknown> };
 
+/** Keep DOM key and code for page shortcuts. Chromium uses the virtual key for
+ * window accelerators, which would act on the foreground tab instead. */
+export function pageVirtualKey(key: string, modifiers: number, virtualKey: number): number {
+	if (/^f\d+$|^browser/i.test(key) || virtualKey >= 112 && virtualKey <= 135) return 0;
+	const shortcut = modifiers & 7;
+	if (!shortcut) return virtualKey;
+	if (shortcut === 2 && /^(arrow(left|right|up|down)|home|end|backspace|z)$/i.test(key)) return virtualKey;
+	if (modifiers === 2 && /^(a|c|x|y|delete)$/i.test(key)) return virtualKey;
+	return 0;
+}
+
 const MOUSE_TYPES = { move: "mouseMoved", down: "mousePressed", up: "mouseReleased" } as const;
 const BUTTON_NAMES = ["none", "left", "middle", "right"] as const;
 
@@ -18,24 +29,38 @@ const COMMANDS: Record<string, string> = { selectAll: "selectAll", cut: "cut", c
 /** The DevTools calls for one input event, in order. Text typed by the owner is passed on and kept nowhere. */
 export function inputCalls(event: BrowserInputEvent): CdpCall[] {
 	switch (event.type) {
-		case "mouse":
+		case "mouse": {
+			// Chromium opens modified links in an unowned background target. Use a
+			// primary click instead, keeping ordinary links on the inspected page.
+			const primary = event.button === 2 || event.button === 1;
 			return [{
 				method: "Input.dispatchMouseEvent",
 				params: {
-					type: MOUSE_TYPES[event.action], x: event.x, y: event.y, button: BUTTON_NAMES[event.action === "move" && event.buttons === 0 ? 0 : event.button] ?? "none",
-					buttons: event.buttons, clickCount: event.action === "move" ? 0 : event.clickCount, modifiers: event.modifiers,
+					type: MOUSE_TYPES[event.action], x: event.x, y: event.y, button: BUTTON_NAMES[event.action === "move" && event.buttons === 0 ? 0 : primary ? 1 : event.button] ?? "none",
+					buttons: event.buttons & 4 ? (event.buttons & ~4) | 1 : event.buttons,
+					clickCount: event.action === "move" ? 0 : event.clickCount, modifiers: primary ? event.modifiers & ~14 : event.modifiers,
 				},
 			}];
+		}
 		case "wheel":
 			return [{ method: "Input.dispatchMouseEvent", params: { type: "mouseWheel", x: event.x, y: event.y, deltaX: event.deltaX, deltaY: event.deltaY, modifiers: event.modifiers } }];
 		case "key": {
+			const key = event.key.toLowerCase();
+			const shortcut = event.modifiers & 7;
+			if (key === "f5" || (shortcut === 2 || shortcut === 4) && key === "r" || key === "browserrefresh") {
+				return event.action === "up" ? [] : [{ method: "Page.reload", params: { ignoreCache: !!(event.modifiers & 8) } }];
+			}
+			if (shortcut === 1 && (key === "arrowleft" || key === "arrowright") || key === "browserback" || key === "browserforward") {
+				return event.action === "up" ? [] : [{ method: "history", params: { delta: key === "arrowleft" || key === "browserback" ? -1 : 1 } }];
+			}
+			const virtualKey = pageVirtualKey(key, event.modifiers, event.keyCode);
 			const command = event.command ? COMMANDS[event.command] : undefined;
 			const printable = event.text.length > 0 && !(event.modifiers & 6); // Ctrl or Meta make a shortcut, not text.
 			return [{
 				method: "Input.dispatchKeyEvent",
 				params: {
 					type: event.action === "up" ? "keyUp" : printable ? "keyDown" : "rawKeyDown",
-					modifiers: event.modifiers, key: event.key, code: event.code, windowsVirtualKeyCode: event.keyCode, nativeVirtualKeyCode: event.keyCode,
+					modifiers: event.modifiers, key: event.key, code: event.code, windowsVirtualKeyCode: virtualKey, nativeVirtualKeyCode: virtualKey,
 					...(printable && event.action === "down" ? { text: event.text, unmodifiedText: event.text } : {}),
 					...(command && event.action === "down" ? { commands: [command] } : {}),
 				},

@@ -25,7 +25,7 @@
 	<div class="bcard" data-testid="browser-card" use:inView={() => (visible = true)}>
 		<span class="thumb">
 			{#if tab && feed}
-				<BrowserView {feed} {tab} compact maxWidth={360} active={visible} />
+				<BrowserView {feed} {tab} compact active={visible} />
 			{:else}
 				<span class="gone"><GlobeIcon class="size-4" /></span>
 			{/if}

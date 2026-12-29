@@ -47,6 +47,7 @@ export class AgentBrowserRunner {
 			const proxy = TabProxy.start({
 				upstreamPort: () => host.port, browserVersion: () => host.version ?? "",
 				tab: () => { const current = host.tab(tab.tabId); return { targetId: current ? host.targetOf(current) : undefined, url: current?.url ?? "", title: current?.title ?? "" }; },
+				capture: params => host.agentScreenshot(tab, params),
 				locked: () => !!(tab.control || tab.signIn),
 				...(this.options.onCall ? { onCall: this.options.onCall } : {}), log: this.options.log,
 			});

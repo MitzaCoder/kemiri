@@ -11,6 +11,7 @@
  * never lets a client touch. This is least privilege for the tools Kemiri offers, not a wall against a same-user
  * program that talks to Chromium directly; see "The same-computer-user limit" in docs/DESIGN.md.
  */
+import { pageVirtualKey } from "./shared-browser-native.ts";
 import { randomBytes } from "node:crypto";
 
 const DENIED_DOMAINS = new Set([
@@ -64,6 +65,7 @@ export type TabProxyOptions = {
 		browserVersion: () => string;
 		/** The owner holds the tab: every call is refused and nothing a page does is passed on. */
 		locked?: () => boolean;
+		capture?: (params: object) => Promise<unknown>;
 		/** The tab this proxy shows. */
 		tab: () => { targetId: string | undefined; url: string; title: string };
 		/** Called for every method a client sent (allowed or not), for diagnostics and tests. */
@@ -170,6 +172,20 @@ export class TabProxy {
 		if (!refused && message.sessionId !== undefined && !state.page && !state.sessions.has(message.sessionId)) refused = "Unknown session";
 		this.options.onCall?.(message.method, refused);
 		if (refused) { this.#reply(state, { id: message.id, ...(message.sessionId ? { sessionId: message.sessionId } : {}), error: { code: -32601, message: `Kemiri: ${refused}` } }); return; }
+		if (message.method === "Input.dispatchKeyEvent" && message.params) {
+			const params = message.params;
+			if (!pageVirtualKey(params.key ?? "", params.modifiers ?? 0, params.windowsVirtualKeyCode ?? 0)) {
+				params.windowsVirtualKeyCode = params.nativeVirtualKeyCode = 0;
+			}
+		}
+		if (message.method === "Page.captureScreenshot" && this.options.capture) {
+			const { id, sessionId } = message;
+			void this.options.capture(message.params ?? {}).then(
+				result => this.#reply(state, { id, sessionId, result }),
+				() => this.#reply(state, { id, sessionId, error: { code: -32000, message: "Screenshot unavailable" } }),
+			);
+			return;
+		}
 		if (message.method === "Target.getTargets") state.tracked.set(message.id, "targets");
 		else if (message.method === "Target.attachToTarget") state.tracked.set(message.id, "attach");
 		const out = JSON.stringify(message);

@@ -64,8 +64,8 @@ export class BrowserWatch {
 	start(): void {
 		this.#unsubscribe = this.#host.subscribe(ready => {
 			if (this.#stopped) return;
-			if (ready) { this.#clear(); this.#retry = 0; void this.#attach(); }
-			else if (this.#watching || this.#attaching) { this.#watching = false; this.#set({ ...this.#state, status: "reconnecting" }); }
+			if (ready && !this.#watching) { this.#clear(); this.#retry = 0; void this.#attach(); }
+			else if (!ready && (this.#watching || this.#attaching)) { this.#watching = false; this.#set({ ...this.#state, status: "reconnecting" }); }
 		});
 	}
 
@@ -81,7 +81,7 @@ export class BrowserWatch {
 		this.#attaching = true;
 		try {
 			const response = await this.#host.watch(this.tabId, this.options.maxWidth);
-			if (this.#stopped) { void this.#host.unwatch(this.tabId).catch(() => undefined); return; }
+			if (this.#stopped) return;
 			this.#watching = true;
 			this.#retry = 0;
 			this.#set({ status: "watching", width: response.width, height: response.height });
@@ -125,7 +125,8 @@ export class BrowserWatch {
 		this.#unsubscribe?.();
 		this.#set({ ...this.#state, status: "stopped" });
 		this.#host.release(this);
-		if (this.#watching) await this.#host.unwatch(this.tabId).catch(() => undefined);
+		// Send before a replacement watch can start. A late unwatch would stop the replacement.
+		if (this.#watching || this.#attaching) await this.#host.unwatch(this.tabId).catch(() => undefined);
 		this.#watching = false;
 	}
 

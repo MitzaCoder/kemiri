@@ -64,3 +64,14 @@ const BUTTONS: Record<number, 0 | 1 | 2 | 3> = { 0: 1, 1: 2, 2: 3 };
 export function mouseButton(button: number): 0 | 1 | 2 | 3 { return BUTTONS[button] ?? 0; }
 /** The `buttons` mask of a pointer event: left 1, right 2, middle 4, as DevTools numbers it. */
 export function buttonsMask(buttons: number): number { return buttons & 7; }
+
+/** PointerEvent.detail is always zero. Compare in local CSS pixels, not scaled page coordinates. */
+export class BrowserClicks {
+	#last?: { x: number; y: number; button: number; time: number; count: number };
+	press({ clientX: x, clientY: y, timeStamp: time, button }: Pick<PointerEvent, 'clientX' | 'clientY' | 'timeStamp' | 'button'>) {
+		const last = this.#last;
+		const count = last && last.button === button && time - last.time <= 500 && Math.hypot(x - last.x, y - last.y) <= 4 && last.count < 3 ? last.count + 1 : 1;
+		this.#last = { x, y, button, time, count };
+		return count;
+	}
+}

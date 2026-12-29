@@ -14,7 +14,7 @@
 	import GlobeIcon from '@lucide/svelte/icons/globe';
 	import BrowserPanel from '#lib/components/browser/BrowserPanel.svelte';
 	import { provideBrowserOpener, provideSharedBrowser, useSharedBrowser } from '#lib/shared-browser.svelte.js';
-	import { browserTabOffered, liveTabs, tabsOfProject } from '#lib/shared-browser.js';
+	import { browserTabOffered, heldBy, liveTabs, tabsOfProject } from '#lib/shared-browser.js';
 	import GitCompareArrowsIcon from '@lucide/svelte/icons/git-compare-arrows';
 	import ProjectMuteMenu from '#lib/components/alerts/ProjectMuteMenu.svelte';
 	import PanelRightIcon from '@lucide/svelte/icons/panel-right';
@@ -219,7 +219,9 @@
 	provideSharedBrowser(sharedBrowser);
 	/** The Browser tab is offered once the owner turned the shared browser on for this computer. */
 	const browserOffered = $derived(browserTabOffered(sharedBrowser.current?.status));
-	const browserLive = $derived(liveTabs(tabsOfProject(sharedBrowser.current?.status, projectId)));
+	const browserTabs = $derived(tabsOfProject(sharedBrowser.current?.status, projectId));
+	const browserLive = $derived(liveTabs(browserTabs));
+	const heldTab = $derived(browserTabs.find(tab => heldBy(tab, backend.client.browserHolder)));
 	let browserTabId = $state<number>();
 	let browserView = $state<'live' | 'sites'>('live');
 	provideBrowserOpener(tabId => { browserTabId = tabId; browserView = 'live'; sidebarTab = 'browser'; sidebarOpen = true; });
@@ -801,7 +803,7 @@
 	const phoneHeader = new MediaQuery('(width < 40rem)');
 	let phoneBarHeight = $state(48);
 	const inlinePhoneTab = $derived(phoneHeader.current && !inCode && sidebarOpen && (sidebarTab === 'board' || sidebarTab === 'answers'));
-	const canHideBar = $derived(phoneHeader.current && shown && !inCode && !sidebarOpen && !connectionProblem &&
+	const canHideBar = $derived(phoneHeader.current && shown && !inCode && !sidebarOpen && !connectionProblem && !heldTab &&
 		!waitingForUser && !questionsWaiting && !otherAttention && !headerMenuOpen && !rosterOpen);
 	const wideProjectsSidebar = new MediaQuery(PROJECTS_NAV_WIDE_QUERY);
 	// Projects and Inbox take 32px + 44px, with two gaps. The status chip reserves only what it uses.
@@ -831,9 +833,9 @@
 			id: 'running-apps', kind: 'apps', name: `Running apps: ${appCountLabel(runningAppCounts)}`, icon: PanelsTopLeftIcon, placement: 'persistent'
 		});
 		// A globe with a dot while an agent works in a tab of this project; it opens the Browser tab.
-		if (browserLive > 0 && browserOffered && (phoneHeader.current ? headerWidth >= 400 : headerHasRoomForApps(headerWidth, headerFixedWidth + 36))) actions.push({
-			id: 'browser', kind: 'browser', name: `Browser: ${browserLive === 1 ? 'an agent is working in a tab' : `${browserLive} tabs are in use`}`, icon: GlobeIcon, placement: 'persistent',
-			onclick: () => { headerMenuOpen = false; selectSidebar('browser'); }
+		if (heldTab || (browserLive > 0 && browserOffered && (phoneHeader.current ? headerWidth >= 400 : headerHasRoomForApps(headerWidth, headerFixedWidth + 36)))) actions.push({
+			id: 'browser', kind: 'browser', name: heldTab ? 'Browser: in control. Open to hand back' : `Browser: ${browserLive === 1 ? 'an agent is working in a tab' : `${browserLive} tabs are in use`}`, icon: GlobeIcon, placement: 'persistent',
+			onclick: () => { headerMenuOpen = false; if (heldTab) { browserTabId = heldTab.tabId; browserView = 'live'; } selectSidebar('browser'); }
 		});
 		if (project && (backend.supports('models') || backend.supports('credentials') || backend.supports('logins'))) actions.push({
 			id: 'settings', kind: 'navigation', name: 'Project settings', icon: SettingsIcon, placement: 'more',
@@ -1339,9 +1341,10 @@
 			{/if}
 		</Button>
 	{:else if action.kind === 'browser'}
-		<Button variant="ghost" size="icon-sm" class="relative text-(--chat-fg-muted)" aria-label={action.name}
+		<Button variant="ghost" size={heldTab ? 'sm' : 'icon-sm'} class="relative text-(--chat-fg-muted)" aria-label={action.name}
 			title={action.name} onclick={action.onclick}>
 			<action.icon class="size-4" />
+			{#if heldTab}In control{/if}
 			<span class="browser-dot" aria-hidden="true"></span>
 		</Button>
 	{:else if action.kind === 'apps'}

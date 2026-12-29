@@ -63,7 +63,7 @@ export type Tab = {
 	targetId?: string; sessionId?: string; mainFrameId?: string;
 	/** Sites the owner allowed this time for this tab. Kept with the tab so a reopened tab does not ask again. */
 	allowed: Set<string>;
-	last?: { jpeg: Uint8Array; width: number; height: number; capturedAt: number };
+	captureQueue?: Promise<void>;
 	viewers: Set<{ viewer: TabViewer; ended: (reason: "closed" | "restarted" | "disabled") => void }>;
 	calls: number;
 	callQueue?: Promise<void>;
@@ -302,7 +302,7 @@ export class BrowserHost {
 			try {
 				const reopen = !tab.targetId;
 				const lastUrl = tab.url;
-				if (reopen) tab.targetId = (await cdp.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" })).targetId;
+				if (reopen) tab.targetId = (await this.#createBlank(cdp)).targetId;
 				claimed.add(tab.targetId!);
 				await this.#attach(cdp, tab);
 				if (reopen && !tab.stopped && !tab.refused && /^https?:\/\//i.test(lastUrl)) {
@@ -334,7 +334,7 @@ export class BrowserHost {
 		for (const off of this.#unsubscribe.splice(0)) off();
 		this.#sessions.clear();
 		for (const tab of this.tabs.values()) {
-			tab.sessionId = undefined; tab.last = undefined;
+			tab.sessionId = undefined;
 			// What the page was waiting on went with it; the owner keeps the tab and gets the page again once it is reopened.
 			tab.popup = undefined; tab.standIn = undefined; tab.pending = {}; tab.ownerScriptId = undefined;
 			for (const entry of [...tab.viewers]) { tab.viewers.delete(entry); entry.viewer.close(); entry.ended("restarted"); }
@@ -386,6 +386,27 @@ export class BrowserHost {
 	}
 
 	// --- tabs ----------------------------------------------------------------------------------------------------
+
+	// Auto-attach can arrive before the reply to createTarget. Only resume a
+	// blank target we requested, never an arbitrary page without an opener.
+	readonly #creating = new Set<Promise<string>>();
+	readonly #blanks = new Set<string>();
+	async #createBlank(cdp: CdpConnection) {
+		const pending = cdp.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" }).then(({ targetId }) => targetId);
+		this.#creating.add(pending);
+		try {
+			const targetId = await pending;
+			this.#blanks.add(targetId);
+			return { targetId };
+		} finally { this.#creating.delete(pending); }
+	}
+
+	async #checkBlank(cdp: CdpConnection, targetId: string, sessionId: string) {
+		await Promise.allSettled(this.#creating);
+		if (!this.#blanks.delete(targetId)) return this.#closeAgentWindow(cdp, targetId, sessionId);
+		await cdp.send("Runtime.runIfWaitingForDebugger", {}, sessionId);
+		await cdp.send("Target.detachFromTarget", { sessionId });
+	}
 
 	async #attach(cdp: CdpConnection, tab: Tab): Promise<void> {
 		const targetId = tab.targetId!;
@@ -448,7 +469,7 @@ export class BrowserHost {
 		}
 		if (!tab.sessionId || !(await this.#targetExists(cdp, tab))) {
 			if (!tab.targetId || !(await this.#targetExists(cdp, tab))) {
-				const created = await cdp.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
+				const created = await this.#createBlank(cdp);
 				tab.targetId = created.targetId;
 			}
 			await this.#attach(cdp, tab);
@@ -665,7 +686,7 @@ export class BrowserHost {
 					const frame = event.params.frame;
 					if (!page.popup) this.blocks.frame(tab, frame.url, frame.parentId ? undefined : frame.loaderId);
 					if (frame.parentId) return;
-					if (!this.headed || tab.viewport || page.popup) void cdp.send("Emulation.setDeviceMetricsOverride", this.#metrics(page.popup ? undefined : tab.viewport), event.sessionId).catch(() => undefined);
+					if (!this.headed || tab.viewport || page.popup) void this.#resize(cdp, tab, event.sessionId, page.popup ? undefined : tab.viewport).catch(() => undefined);
 					if (page.popup && tab.popup) { tab.popup.url = String(event.params.frame.url ?? tab.popup.url); tab.popup.mainFrameId = event.params.frame.id; this.#changed(); return; }
 					if (!tab.control && !tab.signIn) tab.privateNavigation = false;
 					tab.url = String(event.params.frame.url ?? tab.url); tab.mainFrameId = event.params.frame.id; tab.updatedAt = this.#now();
@@ -714,10 +735,10 @@ export class BrowserHost {
 				void this.#closeAgentWindow(cdp, targetInfo.targetId, sessionId);
 				return;
 			}
-			void cdp.send("Runtime.runIfWaitingForDebugger", {}, sessionId)
-				.then(() => cdp.send("Target.detachFromTarget", { sessionId })).catch(() => undefined);
+			void this.#checkBlank(cdp, targetInfo.targetId, sessionId).catch(() => undefined);
 		} else if (event.method === "Target.targetDestroyed" || event.method === "Target.targetCrashed") {
 			const targetId = event.params.targetId as string;
+			this.#blanks.delete(targetId);
 			const popupOwner = [...this.tabs.values()].find(candidate => candidate.popup?.targetId === targetId);
 			if (popupOwner) { this.#dropPopup(popupOwner); return; }
 			const tab = [...this.tabs.values()].find(candidate => candidate.targetId === targetId);
@@ -902,7 +923,14 @@ export class BrowserHost {
 		tab.abort = new AbortController();
 		tab.input = new InputQueue(call => {
 			const front = this.#front(tab);
-			return front && this.#cdp && !this.#cdp.closed ? this.#cdp.send(call.method, call.params, front.sessionId, 5_000) : Promise.resolve();
+			const connection = this.#cdp;
+			if (!front || !connection || connection.closed) return Promise.resolve();
+			const send = (method: string, params = {}) => connection.send(method, params, front.sessionId, 5_000);
+			if (call.method === "history") return send("Page.getNavigationHistory").then(({ entries, currentIndex }) => {
+				const entry = entries[currentIndex + Number(call.params.delta)];
+				if (entry) return send("Page.navigateToHistoryEntry", { entryId: entry.id });
+			});
+			return send(call.method, call.params);
 		}, () => this.options.log("shared browser: input failed"));
 		try { await this.#enterOwnerMode(cdp, tab); }
 		catch {
@@ -995,7 +1023,6 @@ export class BrowserHost {
 		await this.#cleanTransfers(tab);
 		tab.control = undefined;
 		tab.controlConnection = undefined; tab.changingControl = false;
-		tab.last = undefined;
 		tab.lastSpan = { from, to: this.#now() };
 		tab.needsSnapshot = true;
 		if (reason === "owner") {
@@ -1066,10 +1093,32 @@ export class BrowserHost {
 		return { ...size, deviceScaleFactor: 1, mobile: false, ...(this.headed ? {} : { screenWidth: width, screenHeight: height }) };
 	}
 
+	// A scaled capture temporarily changes the compositor size. Never let a second
+	// capture or a viewport change save that temporary size as the original.
+	#withViewport<T>(tab: Tab, run: () => Promise<T>): Promise<T> {
+		const result = (tab.captureQueue ?? Promise.resolve()).then(run);
+		tab.captureQueue = result.then(() => undefined, () => undefined);
+		return result;
+	}
+
+	#resize(cdp: CdpConnection, tab: Tab, session: string, size?: Tab["viewport"]) {
+		return this.#withViewport(tab, () => cdp.send("Emulation.setDeviceMetricsOverride", this.#metrics(size), session));
+	}
+
+	agentScreenshot(tab: Tab, params: object) {
+		const session = tab.sessionId, cdp = this.#cdp, signal = tab.abort.signal;
+		return this.#withViewport(tab, async () => {
+			if (!cdp || !session || tab.sessionId !== session || signal.aborted || tab.control || tab.signIn) throw new Error("Tab unavailable");
+			const shot = await cdp.send("Page.captureScreenshot", params, session);
+			if (signal.aborted || tab.control || tab.signIn) throw new Error("Tab unavailable");
+			return shot;
+		});
+	}
+
 	async #resetViewport(tab: Tab) {
 		if (!tab.viewport) return;
 		tab.viewport = undefined;
-		if (tab.sessionId) await this.#cdp?.send("Emulation.setDeviceMetricsOverride", this.#metrics(), tab.sessionId).catch(() => undefined);
+		if (tab.sessionId && this.#cdp) await this.#resize(this.#cdp, tab, tab.sessionId).catch(() => undefined);
 	}
 
 	async layout(request: BrowserLayoutRequest) {
@@ -1090,7 +1139,7 @@ export class BrowserHost {
 			choice ? undefined : cdp.send<{ result: { value?: boolean } }>("Runtime.evaluate", {
 				expression: `!!document.querySelector('meta[name="viewport" i]')`, returnByValue: true,
 			}, tab.sessionId, 2000).catch(() => undefined),
-			cdp.send("Emulation.setDeviceMetricsOverride", this.#metrics(tab.viewport), tab.sessionId), saved,
+			this.#resize(cdp, tab, tab.sessionId, tab.viewport), saved,
 		]);
 		return { layout, suggestDesktop: viewport?.result.value === false };
 	}
@@ -1105,10 +1154,10 @@ export class BrowserHost {
 		}
 		// captureScreenshot clips in document space, not screen space.
 		const { cssVisualViewport: view } = await cdp.send<{ cssVisualViewport: { pageX: number; pageY: number } }>("Page.getLayoutMetrics", {}, session);
-		const { data } = await cdp.send<{ data: string }>("Page.captureScreenshot", {
+		const { data } = await this.#withViewport(tab, () => cdp.send<{ data: string }>("Page.captureScreenshot", {
 			format: "jpeg", quality: 92, captureBeyondViewport: true,
 			clip: { x: view.pageX + x, y: view.pageY + y, width, height, scale },
-		}, session, 5000);
+		}, session, 5000));
 		if (this.#holding(tabId, holder).viewport !== size) throw new ServerError("not_ready", "The page changed");
 		const frame = encodeBrowserPicture({ tabId, seq: token, width, height, capturedAt: Date.now(), jpeg: Buffer.from(data, "base64") });
 		frame[0] = BROWSER_FRAME.sharp;
@@ -1251,6 +1300,10 @@ export class BrowserHost {
 			popup.sessionId = sessionId;
 			this.#sessions.set(sessionId, tab);
 			const send = (method: string, params: object = {}) => cdp.send(method, params, sessionId);
+			// A cross-site popup can stall Page.enable until the debugger resumes.
+			// Fetch must be active before that first navigation is allowed to run.
+			await send("Fetch.enable", { patterns: [{ urlPattern: "*" }], handleAuthRequests: true });
+			await send("Runtime.runIfWaitingForDebugger");
 			await send("Page.enable");
 			await send("Emulation.setFocusEmulationEnabled", { enabled: true });
 			await send("Emulation.setDeviceMetricsOverride", this.#metrics());
@@ -1259,10 +1312,8 @@ export class BrowserHost {
 			await send("Page.addScriptToEvaluateOnNewDocument", { worldName: this.#binding, runImmediately: true,
 				source: this.#ownerScript });
 			await send("Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => undefined);
-			await send("Fetch.enable", { patterns: [{ urlPattern: "*" }], handleAuthRequests: true });
 			const tree = await send("Page.getFrameTree").catch(() => undefined) as { frameTree?: { frame?: { id: string; url: string } } } | undefined;
 			if (tree?.frameTree?.frame) { popup.mainFrameId = tree.frameTree.frame.id; popup.url = tree.frameTree.frame.url; }
-			await send("Runtime.runIfWaitingForDebugger");
 		} catch (error) {
 			this.options.log(`shared browser: could not adopt a window: ${error instanceof Error ? error.message : String(error)}`);
 			if (tab.popup === popup) this.#dropPopup(tab);
@@ -1324,7 +1375,6 @@ export class BrowserHost {
 			this.#changed();
 		});
 		tab.signIn = attempt;
-		tab.last = undefined;
 		tab.privateNavigation = true;
 		this.options.disconnectAgent?.(tab.tabId);
 		this.#changed();
@@ -1342,7 +1392,6 @@ export class BrowserHost {
 			clearTimeout(timeout);
 			if (completed || !attempt.submitted || !this.tabs.has(tab.tabId)) await rm(marker, { force: true }).catch(() => undefined);
 			tab.signIn = undefined;
-			tab.last = undefined;
 			if (attempt.submitted) {
 				try { this.vault.record(origin, completed, tab.taskId); } catch { this.options.log("shared browser: could not record sign-in"); }
 			}
@@ -1407,7 +1456,7 @@ export class BrowserHost {
 		let sessionId = open.find(tab => tab.sessionId)?.sessionId;
 		let temporary: string | undefined;
 		if (!sessionId) {
-			temporary = (await cdp.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" })).targetId;
+			temporary = (await this.#createBlank(cdp)).targetId;
 			sessionId = (await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId: temporary, flatten: true })).sessionId;
 		}
 		try {
@@ -1436,25 +1485,17 @@ export class BrowserHost {
 		const viewer = new TabViewer({
 			tabId, cdp, targetId: front.targetId, maxWidth: options.maxWidth, pageSize: () => tab.popup ? this.#pageSize : tab.viewport ?? this.#pageSize, send: options.send,
 			onEnded: () => { tab.viewers.delete(entry); },
-			// While the owner holds the tab the last picture is not kept: it would show the owner's page to the next viewer.
-			onPicture: picture => { if (!tab.control && !tab.signIn) tab.last = picture; },
+			onWrongSize: async (width, height) => {
+				if (this.#front(tab)?.sessionId !== front.sessionId) return;
+				const size = tab.popup ? this.#pageSize : tab.viewport ?? this.#pageSize;
+				this.options.log(`shared browser: tab ${tabId} has ${width}x${height} frames, restoring ${size.width}x${size.height}`);
+				await this.#resize(cdp, tab, front.sessionId, size).catch(() => undefined);
+			},
 		});
 		entry.viewer = viewer;
 		tab.viewers.add(entry);
-		const initial = await this.#firstPicture(cdp, tab, front.sessionId, options.maxWidth);
-		await viewer.start(initial);
+		try { await viewer.start(); }
+		catch (error) { tab.viewers.delete(entry); viewer.close(); throw error; }
 		return { viewer, ...(tab.popup ? this.#pageSize : tab.viewport ?? this.#pageSize), stop: () => { tab.viewers.delete(entry); viewer.close(); } };
-	}
-
-	/** The picture a viewer sees first: a fresh capture, since a still page produces no screencast frames. */
-	async #firstPicture(cdp: CdpConnection, tab: Tab, sessionId: string, maxWidth: number): Promise<{ jpeg: Uint8Array; width: number; height: number; capturedAt: number } | undefined> {
-		try {
-			const size = tab.popup ? this.#pageSize : tab.viewport ?? this.#pageSize;
-			const scale = Math.min(1, maxWidth / size.width);
-			const shot = await cdp.send<{ data: string }>("Page.captureScreenshot", {
-				format: "jpeg", quality: 70, clip: { x: 0, y: 0, ...size, scale },
-			}, sessionId, 5_000);
-			return { jpeg: Uint8Array.from(Buffer.from(shot.data, "base64")), ...size, capturedAt: Date.now() };
-		} catch { return tab.control || tab.signIn ? undefined : tab.last; }
 	}
 }

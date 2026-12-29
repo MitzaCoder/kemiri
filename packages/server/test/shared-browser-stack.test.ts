@@ -34,7 +34,8 @@ function demoSite() {
 				state.language = request.headers.get("accept-language") ?? "";
 				return page("Locale", `<script>document.title = "Language: " + navigator.language</script>`);
 			}
-			if (url.pathname === "/links") return page("Links", '<a autofocus href="/denied">Open</a>');
+			// Autofocus can run after browser_press. Focus the test link before the page finishes loading.
+			if (url.pathname === "/links") return page("Links", '<a href="/denied">Open</a><script>document.links[0].focus()</script>');
 			if (url.pathname === "/verify") return new Response("Verification", { headers: { "cf-mitigated": "challenge", "content-type": "text/html" } });
 			if (url.pathname === "/slow") return new Response("Wait", { status: 429, headers: { "Retry-After": "120", "content-type": "text/html" } });
 			if (url.pathname === "/denied") {
