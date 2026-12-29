@@ -1859,7 +1859,7 @@ text, so old clients and workers can read it too. Small UTF-8 text-like files
 remain path-only; archives stay zipped. PDF native input is capability-gated by
 both pi-ai's content types/provider adapters and model modalities, not by model
 name. Where the installed pi-ai cannot represent documents, PDFs use bounded text
-extraction rather than invented provider blocks. `unpdf` 2.1.0 (MIT; bundled PDF.js
+extraction rather than invented provider blocks. `unpdf` 3.1.0 (MIT; bundled PDF.js
 Apache-2.0) is pure JS with no required native dependencies. It is lazy-loaded on
 first PDF use and remains embedded in Bun-compiled executables. Extraction walks
 at most 200 pages and inlines at most 100 KiB UTF-8, with page count, truncation
