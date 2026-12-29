@@ -58,6 +58,9 @@ export class FramePacer {
 	readonly #inFlight = new Map<number, { bytes: number; sentAt: number }>();
 	#bytesInFlight = 0;
 	#tier = 0;
+	#fast = false;
+	#quickAcks = 0;
+	#slowAcks = 0;
 	#lastSentAt = -Infinity;
 	#windowStart: number;
 	#windowHeld = 0;
@@ -85,7 +88,10 @@ export class FramePacer {
 		this.#lastEventAt = this.#windowStart;
 	}
 
-	get tier(): StreamTier { return STREAM_TIERS[this.#tier]!; }
+	get tier(): StreamTier {
+		const tier = STREAM_TIERS[this.#tier]!;
+		return this.#fast && this.#tier === 0 ? { ...tier, maxFps: 60 } : tier;
+	}
 	get tierIndex(): number { return this.#tier; }
 	get inFlight(): number { return this.#inFlight.size; }
 
@@ -97,7 +103,10 @@ export class FramePacer {
 
 	/** Milliseconds to wait before the frame-rate cap allows the next picture. */
 	waitMs(): number {
-		return Math.max(0, this.#lastSentAt + 1000 / this.tier.maxFps - this.#now());
+		// Do not defer a 60 Hz frame another tick just because it arrived a little early.
+		const fps = this.tier.maxFps;
+		const delay = this.#lastSentAt + 1000 / fps - this.#now();
+		return fps === 60 && delay <= 3 ? 0 : Math.max(0, delay);
 	}
 
 	/** A picture was ready but could not be sent (window full or rate cap): the viewer is the bottleneck. */
@@ -130,6 +139,12 @@ export class FramePacer {
 		this.#inFlight.delete(seq);
 		this.#bytesInFlight -= entry.bytes;
 		const roundTrip = now - entry.sentAt;
+		// Three pictures cover 50 ms at 60 Hz. Start conservatively and leave
+		// headroom for jitter. A mobile round trip cannot fill that rate.
+		this.#quickAcks = roundTrip < 45 ? this.#quickAcks + 1 : 0;
+		this.#slowAcks = roundTrip >= 60 ? this.#slowAcks + 1 : 0;
+		if (this.#quickAcks >= 3) this.#fast = true;
+		if (this.#slowAcks >= 2) this.#fast = false;
 		this.#windowAckedBytes += entry.bytes;
 		this.#windowRoundTrips.push(roundTrip);
 		this.#roundTrips.push(roundTrip);
@@ -140,7 +155,7 @@ export class FramePacer {
 	}
 
 	/** Forget everything in flight, for example after a reconnect. */
-	reset(): void { this.#inFlight.clear(); this.#bytesInFlight = 0; }
+	reset(): void { this.#fast = false; this.#quickAcks = this.#slowAcks = 0; this.#inFlight.clear(); this.#bytesInFlight = 0; }
 
 	/**
 	 * Judge the last second. Returns the new tier when it changed. Call about once a second; calls closer together do

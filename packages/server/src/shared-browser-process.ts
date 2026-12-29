@@ -157,8 +157,9 @@ export class ChromiumProcess {
 				? { problem: "A browser on the screen named by KEMIRI_BROWSER_DISPLAY cannot be kept on one graphics card. It draws on the processor instead." }
 				: await browserGraphics(executable, this.options.log, true);
 			if (chosenCard && screen.display) this.options.log(`browser graphics: ${graphics.problem}`);
+			// Keep SwiftShader for 3D only. Simulating GPU composition is much slower on Xvfb.
 			const launch = await screenCommand(this.options.directory, screen, `${width}x${height}x24`,
-				[executable, "--ozone-platform=x11", ...args, ...graphicsFlags(graphics)]);
+				[executable, "--ozone-platform=x11", ...args, ...graphicsFlags(graphics), ...(graphics.card ? [] : ["--disable-gpu-compositing"])]);
 			await this.#launch(graphics.card ? onlyWithCard(graphics.card, launch.command) : launch.command);
 			const handle = await this.#waitForBrowser(port, preset, { dir: launch.dir, graphics, chosenCard });
 			if (handle) return handle;

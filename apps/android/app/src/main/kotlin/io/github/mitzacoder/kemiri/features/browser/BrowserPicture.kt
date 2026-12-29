@@ -90,8 +90,9 @@ internal fun BrowserPicture(client: HarnessClient, input: BrowserInput, holder: 
     val zoom = transform.scale / fit
     // A tall desktop page at full width misses the tap budget on mobile data. When
     // magnified, stream a lighter preview and let the sharp crop supply the detail.
-    val streamWidth = if (desktop && zoom > 1.01f) 512L else 1024L
+    val streamWidth = if (desktop && zoom > 1.01f) 512L else view.width.toLong().coerceIn(160, 3840)
     LaunchedEffect(client, tab, streamWidth) {
+        if (view.width == 0) return@LaunchedEffect
         // The socket reader never waits for JPEG decode. The server bounds live pictures in flight.
         val frames = Channel<ByteArray>(Channel.UNLIMITED)
         val receive: (ByteArray) -> Unit = { if (it.size > 21 && ByteBuffer.wrap(it).getInt(1).toUInt().toLong() == tab) frames.trySend(it) }

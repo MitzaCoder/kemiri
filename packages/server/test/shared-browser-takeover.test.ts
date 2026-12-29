@@ -663,7 +663,7 @@ stack("phone layout is controller-only, remembers Desktop and sends a separate s
 		const picture = decodeBrowserPicture(frame);
 		if (picture) f.client.sendBinary(encodeBrowserAck(tabId, picture.seq));
 	});
-	await f.client.request({ type: "browser.watch", tabId });
+	await f.client.request({ type: "browser.watch", tabId, maxWidth: 512 });
 	await until(() => f.client.binaryFrames.length >= 1, "first screencast frame");
 	await Bun.sleep(350); // Let the preceding layout changes finish painting before measuring the sharp request.
 	const before = f.client.binaryFrames.length;
@@ -791,4 +791,35 @@ stack("simultaneous viewer widths keep the page size and a stuck compositor reco
 	await until(() => repaired.viewer.size.width === repaired.width, "the restored picture", 5000);
 	expect(f.logs.filter(line => line.includes("restoring") && line.includes("480x239"))).toHaveLength(1);
 	repaired.stop();
+}, 45_000);
+
+stack("an expanded watch gets one high density still, without changing input coordinates or refreshing forever", async () => {
+	const f = await fixture();
+	const tabId = await openSite(f, "/native", demoSite().origin);
+	const cdp = f.browser.host.connection!;
+	const send = cdp.send.bind(cdp);
+	const captureOrder: string[] = [];
+	cdp.send = <T>(method: string, params?: object, session?: string, timeout?: number) => {
+		if (["Page.startScreencast", "Page.stopScreencast", "Page.captureScreenshot"].includes(method)) captureOrder.push(method);
+		return send<T>(method, params, session, timeout);
+	};
+	const widths: number[] = [];
+	const css: number[] = [];
+	f.client.onBinary(frame => {
+		const picture = decodeBrowserPicture(frame);
+		if (!picture) return;
+		css.push(picture.width);
+		// Chromium sends baseline JPEG. The start-of-frame segment carries the encoded width.
+		const bytes = Buffer.from(picture.jpeg);
+		const start = bytes.indexOf(Buffer.from([0xff, 0xc0]));
+		if (start >= 0) widths.push(bytes.readUInt16BE(start + 7));
+		f.client.sendBinary(encodeBrowserAck(tabId, picture.seq));
+	});
+	await f.client.request({ type: "browser.watch", tabId, maxWidth: 2310 });
+	await until(() => widths.includes(2310), "density-aware still", 6000);
+	await Bun.sleep(1250);
+	expect(captureOrder).toEqual(["Page.startScreencast", "Page.stopScreencast", "Page.captureScreenshot", "Page.startScreencast"]);
+	expect(widths[0]).toBe(1024);
+	expect(widths.filter(width => width === 2310)).toHaveLength(1);
+	expect(new Set(css)).toEqual(new Set([1366]));
 }, 45_000);

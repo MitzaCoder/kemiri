@@ -1155,7 +1155,9 @@ under the system temp directory in `ksb-<uid>-<hash of the data dir>/`, because 
 
 `KEMIRI_BROWSER_GRAPHICS_CARD` is a private server setting with the PCI address of one graphics card, such as
 `0000:01:00.0`. It applies to the shared browser and to worker browsers on Linux (T842). Without it both draw 3D on the processor
-(`--use-gl=angle --use-angle=swiftshader`). Before T842 the shared browser took whichever card the driver preferred, so a
+(`--use-gl=angle --use-angle=swiftshader`). The shared browser also uses `--disable-gpu-compositing` on Xvfb:
+Chromium puts the page together directly instead of emulating GPU compositing in SwiftShader, which still draws WebGL.
+Before T842 the shared browser took whichever card the driver preferred, so a
 backend with a card and no setting now draws on the processor. macOS ignores the setting and Chromium keeps its own choice.
 
 **Only that card is reachable.** Driver settings such as `DRI_PRIME` choose a card, but Mesa, the Vulkan loader and
@@ -1273,9 +1275,14 @@ New binary frame kinds beside the terminal's 1 to 3, told apart by the first byt
 | 19 sharp | server to controller | picture header with request token instead of seq, CSS clip dimensions and a JPEG of the requested region |
 
 - **Each watcher has its own DevTools session** on the tab, with its own `Page.startScreencast` (width, quality, rate), so
-  watchers do not affect each other or the agent. The screencast supplies its own first picture; **a still page then sends
-  nothing**. The host serializes sharp clips, agent screenshots (routed through the host by the proxy) and viewport changes
-  per tab. Concurrent scaled captures could leave Chromium stuck at a clip size. A viewer ignores transient clip frames;
+  a slow viewer cannot block the others. The screencast supplies its own first picture. After 550 ms without input or a changed frame,
+  a viewer that can show more pixels gets one quality-92 JPEG in the normal sequence and ack window. The host captures
+  the visible page at the requested width, capped at three times the CSS width and 12 megapixels. It skips a busy link
+  and discards a capture overtaken by input, a new frame, a resize or the end of the watch. A still page then sends nothing.
+  The host serializes sharp clips, agent screenshots (routed through the host by the proxy), watch starts and viewport
+  changes per tab. Before taking a scaled still or zoom clip it stops every screencast on that tab, then resumes them
+  even if the capture failed. Capturing while a screencast is running reduces Chromium's subsequent frame rate;
+  restarting only after the capture does not recover it. Concurrent scaled captures could leave Chromium stuck at a clip size. A viewer ignores transient clip frames;
   if the size is still wrong after half a second the host logs the dimensions and reapplies the expected viewport.
 - **Window.** Up to 3 pictures unacknowledged and up to 512 KiB in flight, with one always allowed so a large page cannot
   stall; a picture arriving while the window is full replaces the one waiting, and Chromium is acknowledged for it so it keeps
@@ -1284,9 +1291,13 @@ New binary frame kinds beside the terminal's 1 to 3, told apart by the first byt
 - **Adaptation.** The pacer measures delivered bytes per second from acks over the time pictures were in flight and how long
   the bytes in flight wait (bytes in flight divided by that rate). Above 250 ms for two seconds running it steps down a rung
   (two when the link carries fewer than a quarter of the cap's pictures); below 100 ms for six seconds it steps up. The rungs
-  are quality 70 / 30 pictures a second / 1024 px wide, then 55 / 24 / 1024, 45 / 16 / 896, 35 / 10 / 768 and 25 / 6 / 640. A step restarts
-  the viewer's screencast with the new numbers, and the rate cap is kept by holding the newest picture. The viewer also asks
-  for no more width than it shows (its width in device pixels, 320 to 1024, asked again when the view grows into a wider step).
+  start at quality 70 / 30 pictures a second / 1024 px wide, then 55 / 24 / 1024, 45 / 16 / 896, 35 / 10 / 768 and 25 / 6 / 640. A step restarts
+  the viewer's screencast with the new numbers, and the rate cap is kept by holding the newest picture. At the top rung three consecutive acks
+  under 45 ms raise the cap to 60 with 3 ms of scheduling tolerance; two at or above 60 ms restore 30. A rate-only
+  change keeps the screencast running. The web watch asks for the window width in device pixels so that chat cards and
+  the expanded panel can share a still. Title and URL changes do not replace the watch. After drawing a picture
+  less than 30 ms old the web view stops animating the hidden ring. Slower watches keep the prior paint cadence because
+  dropping it delayed taps on the phone link.
 - **Measured** with `scripts/shared-browser-bench.ts` on one machine (a real Chromium on a long synthetic page, scrolled 60 times a second;
   a modelled link with a rate and fixed one-way delay each way, no loss, so a real mobile link is worse at the tail; viewer
   asks for 1024 px, a full frame of about 130 KiB at the top rung):
@@ -1342,6 +1353,8 @@ the client installs the handler on that response. Otherwise a lost first ack mak
   that echoes a secret, another paired device or the same-computer-user limit below.
 - The canvas maps pointer positions to CSS pixels of the fixed desktop viewport, independent of JPEG resolution. A focused
   textarea forwards keys, paste, committed text and IME updates. A per-tab queue merges adjacent moves and wheel turns.
+  Up to eight motion commands can await replies together in DevTools wire order. Other commands wait for all
+  earlier replies and run alone. Disconnects, document and popup changes, dialogs and hand-back clear unsent work.
   The web view counts successive presses locally and releases a captured drag even outside the image or on blur.
   Reload and history keys become commands on the controlled page. Other window shortcuts keep DOM key and code but
   not Chromium's window accelerator number, so they cannot operate the foreground tab in the hidden window.
@@ -1403,9 +1416,8 @@ Secret drafts are composition-local, not saved across recreation. No credentials
   scroll. The binary reply (kind 19, picture header with request token instead of sequence) is independent of the
   live ack window. A new picture or transform invalidates the overlay and any outstanding request. Zoomed views
   stream a 512px preview for faster tap feedback. The viewer drops temporary clip-sized screencasts and exact repeats
-  of the last live frame, or the capture itself would immediately invalidate the sharp overlay. Zoomed views
-  stream a 512px preview for faster tap feedback. The viewer drops temporary clip-sized screencasts and exact repeats
-  of the last live frame, or the capture itself would immediately invalidate the sharp overlay.
+  of the last live frame, or the capture itself would immediately invalidate the sharp overlay. At fit, both layouts
+  request the physical canvas width for the full-page still, including when watching without control.
 
 #### Saved sign-ins on web
 

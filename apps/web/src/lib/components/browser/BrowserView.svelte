@@ -56,14 +56,18 @@
 	const ring = $derived(ringFor(tab));
 	const question = $derived(tab.ask ? board?.board?.questions.find(row => row.id === tab.ask!.questionId && row.status === 'open') : undefined);
 
+	// Titles, locations and control change without replacing the watched tab.
+	const tabId = $derived(tab.tabId);
+	const loaded = $derived(tab.loaded);
+	let quickWatch = $state(false);
 	$effect(() => {
 		const element = canvas;
-		const tabId = tab.tabId;
 		drawn = false;
-		if (!element || !active || !tab.loaded) return;
+		if (!element || !active || !loaded) return;
 		const context = element.getContext('2d');
 		if (!context) return;
 		let generation = 0;
+		quickWatch = false;
 		const { watch: session, leave } = feed.pictures.join(tabId, async picture => {
 			const frame = ++generation;
 			const bitmap = await createImageBitmap(new Blob([picture.jpeg as BlobPart], { type: 'image/jpeg' }));
@@ -74,11 +78,17 @@
 			drawn = true;
 			if (picture.width > 0 && picture.height > 0 && (picture.width !== pageSize.width || picture.height !== pageSize.height)) pageSize = { width: picture.width, height: picture.height };
 			const now = Date.now();
+			// Removing the hidden ring loses a paint tick on slower links. Only
+			// opt in after seeing a live frame less than two display ticks old.
+			if (now >= picture.capturedAt && now - picture.capturedAt < 30) quickWatch = true;
 			feed.meter.add(pictureAge(picture.capturedAt, now));
 			feed.taps.drawn(picture.capturedAt, now);
 		});
 		watch = session.state;
-		const off = session.onState(state => { watch = state; if (state.status !== 'watching') { generation++; drawn = false; } });
+		const off = session.onState(state => {
+			watch = state;
+			if (state.status !== 'watching') { generation++; drawn = false; quickWatch = false; }
+		});
 		return () => { generation++; off(); leave(); };
 	});
 
@@ -261,7 +271,7 @@
 
 <svelte:window onblur={() => releasePointer()} />
 <div class="wrap">
-<div class="view" style:aspect-ratio={`${pageSize.width} / ${pageSize.height}`} bind:clientWidth={width} class:compact class:mine data-ring={compact ? 'none' : ring} data-testid="browser-view" data-tab={tab.tabId}>
+<div class="view" style:aspect-ratio={`${pageSize.width} / ${pageSize.height}`} bind:clientWidth={width} class:compact class:mine class:quickWatch data-ring={compact ? 'none' : ring} data-testid="browser-view" data-tab={tab.tabId}>
 	<canvas
 		bind:this={canvas}
 		class="picture"
@@ -410,7 +420,8 @@
 	.chip span { min-width: 0; overflow-wrap: anywhere; }
 	.waiting { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 12px; text-align: center; color: var(--chat-fg-muted); font-size: 11.5px; }
 	@property --a { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
-	.view::before { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 2px; z-index: 5; pointer-events: none; opacity: 0; transition: opacity 0.5s; background: conic-gradient(from var(--a), #22d3ee, #6366f1, #d946ef, #fb923c, #22d3ee); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask-composite: exclude; animation: turn 9s linear infinite; }
+	.view::before { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 2px; z-index: 5; pointer-events: none; opacity: 0; transition: opacity 0.5s; background: conic-gradient(from var(--a), #22d3ee, #6366f1, #d946ef, #fb923c, #22d3ee); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask-composite: exclude; }
+	.view:not(.quickWatch)::before, .view[data-ring='agent']::before { animation: turn 9s linear infinite; }
 	@keyframes turn { to { --a: 360deg; } }
 	.view[data-ring='agent'] { box-shadow: 0 0 0 1px transparent, 0 0 34px -8px rgb(99 102 241 / 0.5); }
 	.view[data-ring='agent']::before { opacity: 0.95; }

@@ -686,6 +686,10 @@ export class BrowserHost {
 					const frame = event.params.frame;
 					if (!page.popup) this.blocks.frame(tab, frame.url, frame.parentId ? undefined : frame.loaderId);
 					if (frame.parentId) return;
+					if (page.popup || !tab.popup) {
+						tab.input?.clear();
+						for (const { viewer } of tab.viewers) viewer.navigated();
+					}
 					if (!this.headed || tab.viewport || page.popup) void this.#resize(cdp, tab, event.sessionId, page.popup ? undefined : tab.viewport).catch(() => undefined);
 					if (page.popup && tab.popup) { tab.popup.url = String(event.params.frame.url ?? tab.popup.url); tab.popup.mainFrameId = event.params.frame.id; this.#changed(); return; }
 					if (!tab.control && !tab.signIn) tab.privateNavigation = false;
@@ -715,6 +719,7 @@ export class BrowserHost {
 			const opener = info.openerId ? [...this.tabs.values()].find(tab => tab.targetId === info.openerId || tab.popup?.targetId === info.openerId) : undefined;
 			if (info.type !== "page" || !opener || known) return;
 			if (opener.control && !opener.popup) {
+				opener.input?.clear();
 				opener.popup = { targetId: info.targetId, sessionId: "", url: "", title: "" };
 			} else {
 				const url = this.#windowUrls.get(opener);
@@ -921,14 +926,14 @@ export class BrowserHost {
 		// Detach the CLI daemon too: it subscribes to page events even between calls.
 		this.options.disconnectAgent?.(tabId);
 		tab.abort = new AbortController();
-		tab.input = new InputQueue(call => {
+		tab.input = new InputQueue((call, current) => {
 			const front = this.#front(tab);
 			const connection = this.#cdp;
 			if (!front || !connection || connection.closed) return Promise.resolve();
 			const send = (method: string, params = {}) => connection.send(method, params, front.sessionId, 5_000);
 			if (call.method === "history") return send("Page.getNavigationHistory").then(({ entries, currentIndex }) => {
 				const entry = entries[currentIndex + Number(call.params.delta)];
-				if (entry) return send("Page.navigateToHistoryEntry", { entryId: entry.id });
+				if (entry && current()) return send("Page.navigateToHistoryEntry", { entryId: entry.id });
 			});
 			return send(call.method, call.params);
 		}, () => this.options.log("shared browser: input failed"));
@@ -1050,6 +1055,7 @@ export class BrowserHost {
 	connectionLost(holder: string, connection?: object): void {
 		for (const tab of this.tabs.values()) {
 			if (tab.control?.holder !== holder || tab.controlLost || (connection !== undefined && tab.controlConnection !== connection)) continue;
+			tab.input?.clear();
 			tab.controlLost = setTimeout(() => {
 				// Leave the lost marker set so the same device can reclaim a verification even after the grace period.
 				if (tab.block?.verification) return;
@@ -1099,6 +1105,21 @@ export class BrowserHost {
 		const result = (tab.captureQueue ?? Promise.resolve()).then(run);
 		tab.captureQueue = result.then(() => undefined, () => undefined);
 		return result;
+	}
+
+	// Running a scaled screenshot alongside a screencast leaves Chromium producing
+	// fewer frames even after the clip is gone. Stop *before* capturing, not after.
+	// The viewport queue excludes other captures, resizes and new screencasts.
+	#withPausedViews<T>(tab: Tab, capture: () => Promise<T>): Promise<T> {
+		return this.#withViewport(tab, async () => {
+			const viewers = [...tab.viewers].map(entry => entry.viewer);
+			try {
+				await Promise.all(viewers.map(viewer => viewer.pauseCapture()));
+				return await capture();
+			} finally {
+				await Promise.all(viewers.map(viewer => viewer.resumeCapture()));
+			}
+		});
 	}
 
 	#resize(cdp: CdpConnection, tab: Tab, session: string, size?: Tab["viewport"]) {
@@ -1154,7 +1175,7 @@ export class BrowserHost {
 		}
 		// captureScreenshot clips in document space, not screen space.
 		const { cssVisualViewport: view } = await cdp.send<{ cssVisualViewport: { pageX: number; pageY: number } }>("Page.getLayoutMetrics", {}, session);
-		const { data } = await this.#withViewport(tab, () => cdp.send<{ data: string }>("Page.captureScreenshot", {
+		const { data } = await this.#withPausedViews(tab, () => cdp.send<{ data: string }>("Page.captureScreenshot", {
 			format: "jpeg", quality: 92, captureBeyondViewport: true,
 			clip: { x: view.pageX + x, y: view.pageY + y, width, height, scale },
 		}, session, 5000));
@@ -1169,6 +1190,7 @@ export class BrowserHost {
 		const tab = this.tabs.get(tabId);
 		if (!tab?.control || tab.control.holder !== holder || !tab.input) return;
 		if (tab.standIn?.kind === "dialog") return;
+		for (const { viewer } of tab.viewers) viewer.activity();
 		tab.input.push(inputCalls(event));
 	}
 
@@ -1329,6 +1351,7 @@ export class BrowserHost {
 	#dropPopup(tab: Tab, notify = true): void {
 		const popup = tab.popup;
 		if (!popup) return;
+		tab.input?.clear();
 		tab.popup = undefined;
 		if (popup.sessionId) this.#sessions.delete(popup.sessionId);
 		if (tab.pending.sessionId === popup.sessionId) { tab.standIn = undefined; tab.pending = {}; }
@@ -1485,6 +1508,18 @@ export class BrowserHost {
 		const viewer = new TabViewer({
 			tabId, cdp, targetId: front.targetId, maxWidth: options.maxWidth, pageSize: () => tab.popup ? this.#pageSize : tab.viewport ?? this.#pageSize, send: options.send,
 			onEnded: () => { tab.viewers.delete(entry); },
+			captureStill: (scale, current) => this.#withPausedViews(tab, async () => {
+				const valid = () => current() && this.#front(tab)?.sessionId === front.sessionId && !tab.standIn;
+				if (!valid()) return;
+				const { width, height } = tab.popup ? this.#pageSize : tab.viewport ?? this.#pageSize;
+				const { cssVisualViewport } = await cdp.send<{ cssVisualViewport: { pageX: number; pageY: number } }>("Page.getLayoutMetrics", {}, front.sessionId);
+				if (!valid()) return;
+				const { data } = await cdp.send<{ data: string }>("Page.captureScreenshot", {
+					format: "jpeg", quality: 92, captureBeyondViewport: false,
+					clip: { x: cssVisualViewport.pageX, y: cssVisualViewport.pageY, width, height, scale },
+				}, front.sessionId, 5000);
+				if (valid()) return Buffer.from(data, "base64");
+			}),
 			onWrongSize: async (width, height) => {
 				if (this.#front(tab)?.sessionId !== front.sessionId) return;
 				const size = tab.popup ? this.#pageSize : tab.viewport ?? this.#pageSize;
@@ -1494,7 +1529,7 @@ export class BrowserHost {
 		});
 		entry.viewer = viewer;
 		tab.viewers.add(entry);
-		try { await viewer.start(); }
+		try { await this.#withViewport(tab, () => viewer.start()); }
 		catch (error) { tab.viewers.delete(entry); viewer.close(); throw error; }
 		return { viewer, ...(tab.popup ? this.#pageSize : tab.viewport ?? this.#pageSize), stop: () => { tab.viewers.delete(entry); viewer.close(); } };
 	}

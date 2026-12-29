@@ -74,16 +74,18 @@ export function inputCalls(event: BrowserInputEvent): CdpCall[] {
 }
 
 /**
- * Input for one tab, one event at a time and in order. A burst of pointer moves keeps only the newest, and wheel turns at one
+ * Input for one tab, in wire order. Only moves and wheel turns may overlap. A burst of pointer moves keeps only the newest, and wheel turns at one
  * spot add up, so a slow page never builds a queue of stale moves. A page stuck in a dialog is the host's to handle: it clears
  * the queue and drops input until the dialog is answered.
  */
 export class InputQueue {
 	readonly #queue: CdpCall[] = [];
-	#running = false;
+	#pending = 0;
+	#exclusive = false;
+	#generation = 0;
 	#closed = false;
 
-	constructor(readonly send: (call: CdpCall) => Promise<unknown>, readonly onError: (error: unknown) => void = () => undefined) {}
+	constructor(readonly send: (call: CdpCall, current: () => boolean) => Promise<unknown>, readonly onError: (error: unknown) => void = () => undefined) {}
 
 	push(calls: CdpCall[]): void {
 		if (this.#closed) return;
@@ -98,21 +100,31 @@ export class InputQueue {
 			}
 			this.#queue.push({ method: call.method, params: { ...call.params } });
 		}
-		if (!this.#running) void this.#run();
+		this.#flush();
 	}
 
 	/** Drop what has not been sent (a dialog opened and the page cannot take input). */
-	clear(): void { this.#queue.length = 0; }
+	clear(): void { this.#generation++; this.#queue.length = 0; }
 	close(): void { this.#closed = true; this.clear(); }
 	get size(): number { return this.#queue.length; }
 
-	async #run(): Promise<void> {
-		this.#running = true;
-		try {
-			for (let call = this.#queue.shift(); call && !this.#closed; call = this.#queue.shift()) {
-				try { await this.send(call); } catch (error) { this.onError(error); }
-			}
-		} finally { this.#running = false; }
+	#flush(): void {
+		while (!this.#exclusive && this.#pending < 8 && this.#queue.length) {
+			const call = this.#queue[0]!;
+			const motion = call.method === "Input.dispatchMouseEvent" && (call.params.type === "mouseMoved" || call.params.type === "mouseWheel");
+			// A click, release, key or history command is a barrier in both directions.
+			if (!motion && this.#pending) return;
+			this.#queue.shift();
+			this.#pending++;
+			this.#exclusive = !motion;
+			void this.#dispatch(call, this.#generation);
+		}
+	}
+
+	async #dispatch(call: CdpCall, generation: number): Promise<void> {
+		try { await this.send(call, () => generation === this.#generation); }
+		catch (error) { this.onError(error); }
+		finally { this.#pending--; this.#exclusive = false; this.#flush(); }
 	}
 }
 

@@ -14,7 +14,7 @@ export class BrowserPictures {
 			const views = new Set<Draw>();
 			const watch = this.client.watchBrowserTab(tabId, {
 				// Use the panel's maximum even when a card opens first. Resizing is local.
-				maxWidth: 1024,
+				maxWidth: typeof window === 'undefined' ? 1024 : Math.min(3840, Math.max(160, Math.ceil(window.innerWidth * window.devicePixelRatio))),
 				onPicture: async picture => {
 					stream!.latest = picture;
 					await Promise.allSettled([...views].map(async view => view(picture)));

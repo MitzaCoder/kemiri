@@ -18,6 +18,10 @@ export class TabViewer {
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#evaluate: ReturnType<typeof setInterval> | undefined;
 	#closed = false;
+	#paused = false;
+	#stillTimer?: ReturnType<typeof setTimeout>;
+	#revision = 0;
+	#needsStill = false;
 	#wrongSize?: ReturnType<typeof setTimeout>;
 	#off: (() => void) | undefined;
 	#maxWidth: number;
@@ -34,6 +38,7 @@ export class TabViewer {
 		send: (frame: Uint8Array) => boolean;
 		pacer?: FramePacer;
 		onEnded?: () => void;
+		captureStill?: (scale: number, current: () => boolean) => Promise<Uint8Array | undefined>;
 		onWrongSize?: (width: number, height: number) => Promise<void>;
 	}) {
 		this.pacer = options.pacer ?? new FramePacer();
@@ -54,8 +59,20 @@ export class TabViewer {
 		this.#evaluate = setInterval(() => this.#judge(), 500);
 	}
 
-	async #startScreencast(): Promise<void> {
+	async pauseCapture(): Promise<void> {
 		if (this.#closed || !this.#sessionId) return;
+		this.#paused = true;
+		await this.options.cdp.send("Page.stopScreencast", {}, this.#sessionId).catch(() => undefined);
+	}
+
+	async resumeCapture(): Promise<void> {
+		if (!this.#paused) return;
+		this.#paused = false;
+		await this.#startScreencast();
+	}
+
+	async #startScreencast(): Promise<void> {
+		if (this.#closed || this.#paused || !this.#sessionId) return;
 		const tier = this.pacer.tier;
 		const maxWidth = Math.min(this.#maxWidth, tier.maxWidth);
 		await this.options.cdp.send("Page.startScreencast", { format: "jpeg", quality: tier.quality, maxWidth, maxHeight: 4000, everyNthFrame: 1 }, this.#sessionId).catch(() => undefined);
@@ -99,11 +116,42 @@ export class TabViewer {
 			return;
 		}
 		this.#lastCast = { hash, width, height };
+		this.#needsStill = true;
+		this.activity();
 		this.#offer({
 			jpeg: Uint8Array.from(Buffer.from(data, "base64")),
 			width, height,
 			capturedAt: Date.now(), chromiumAck: ackId,
 		});
+	}
+
+	navigated(): void {
+		clearTimeout(this.#stillTimer);
+		this.#revision++;
+		this.#needsStill = false;
+		this.#lastCast = undefined;
+	}
+
+	/** Only a quiet page gets a second, high-density picture. A live frame always wins. */
+	activity(): void {
+		clearTimeout(this.#stillTimer);
+		const revision = ++this.#revision;
+		const cast = this.#lastCast;
+		const capture = this.options.captureStill;
+		if (this.#closed || !this.#needsStill || !capture || !cast) return;
+		const { width, height } = cast;
+		const scale = Math.min(this.#maxWidth / width, 3, Math.sqrt(12_000_000 / (width * height)));
+		if (scale * width <= Math.min(width, this.pacer.tier.maxWidth)) return;
+		const current = () => !this.#closed && this.#revision === revision && this.options.pageSize().width === width && this.options.pageSize().height === height;
+		this.#stillTimer = setTimeout(async () => {
+			if (!current() || this.#waiting || this.pacer.inFlight) return;
+			const capturedAt = Date.now();
+			const jpeg = await capture(scale, current).catch(() => undefined);
+			if (jpeg && current()) {
+				this.#needsStill = false;
+				this.#offer({ jpeg, width, height, capturedAt });
+			}
+		}, 550);
 	}
 
 	/** A picture is ready. Send it now when the window and the rate cap allow, otherwise keep only the newest. */
@@ -150,6 +198,7 @@ export class TabViewer {
 		if (this.#closed) return;
 		this.#closed = true;
 		clearTimeout(this.#timer);
+		clearTimeout(this.#stillTimer);
 		clearInterval(this.#evaluate);
 		clearTimeout(this.#wrongSize);
 		this.#off?.();

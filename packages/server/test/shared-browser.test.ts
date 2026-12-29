@@ -329,3 +329,31 @@ test.skipIf(process.platform !== "linux" || !findBrowserExecutable() || !Bun.whi
 		await rm(dataDir, { recursive: true, force: true });
 	}
 }, 60_000);
+
+test("wheel bursts overlap up to eight, coalesce the tail and never pass a key", async () => {
+	const wait = Promise.withResolvers<void>();
+	const sent: unknown[] = [];
+	const queue = new InputQueue(async call => { sent.push(call.params.deltaY ?? call.params.text); await wait.promise; });
+	const wheel = () => queue.push(inputCalls({ type: "wheel", modifiers: 0, x: 10, y: 30, deltaX: 0, deltaY: 1 }));
+	for (let i = 0; i < 12; i++) wheel();
+	queue.push(inputCalls({ type: "text", text: "key" }));
+	wheel();
+	expect(sent).toHaveLength(8);
+	expect(queue.size).toBe(3);
+	wait.resolve();
+	await Bun.sleep(0);
+	expect(sent).toEqual([...Array(8).fill(1), 4, "key", 1]);
+});
+
+test("only quick picture acknowledgements earn 60 Hz and a slower link loses it", () => {
+	let now = 0;
+	const pacer = new FramePacer({ now: () => now });
+	const sample = (ms: number) => { pacer.sent(1, 1000); now += ms; pacer.acked(1); };
+	for (let i = 0; i < 10; i++) sample(85);
+	expect(pacer.tier.maxFps).toBe(30);
+	for (let i = 0; i < 3; i++) sample(15);
+	expect(pacer.tier.maxFps).toBe(60);
+	expect(pacer.waitMs()).toBe(0);
+	sample(85); sample(90);
+	expect(pacer.tier.maxFps).toBe(30);
+});
