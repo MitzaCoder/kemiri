@@ -137,6 +137,7 @@ import { RefStatusService } from "./ref-status.ts";
 import type { BusyState } from "./server-status.ts";
 import { CompactionService, ContextUsageReader, coordinatorCompactionSettings } from "./compaction.ts";
 import { BoardDoc, BoardService, openQuestionCount } from "./board.ts";
+import type { WorkerRecordFacts } from "./task-workers.ts";
 import { HistoryService } from "./history.ts";
 import { type ScheduleStore, SchedulesService, nextRunAfter } from "./schedules.ts";
 import { mainThreadInstructions, ThreadService } from "./threads.ts";
@@ -283,7 +284,7 @@ export type ProjectManagerOptions = {
 	/** Called whenever a project's board changes (without archived tasks), so connections can push `board.state`. */
 	coordinatorOverview?: boolean;
 	onOverviewBoardChange?: (projectId: string) => void;
-	onBoardState?: (projectId: string, board: Board, legacyBoard: Board, beforeLater: Board, liveOnly?: boolean) => void;
+	onBoardState?: (projectId: string, board: Board, legacyBoard: Board, beforeLater: Board, liveOnly?: boolean, workersOnly?: boolean) => void;
 	answersWorkAndTasks?: boolean;
 	onAnswersChanged?: (projectId: string, answerId: string, deleted?: true) => void;
 	/** Called whenever a project's threads change (without archived ones), so connections can push `threads.state`. */
@@ -301,6 +302,9 @@ export type ProjectManagerOptions = {
  requestAttention?: boolean;
  requestDigest?: boolean;
  taskLive?: boolean;
+ taskWorkers?: boolean;
+ /** Whether a client follows this project's board. */
+ boardWatched?: (projectId: string) => boolean;
 	reportAudit?: boolean;
  taskWatcher?: boolean;
 	workerPickerProjectDefault?: boolean;
@@ -425,6 +429,8 @@ export class ProjectManager {
  readonly #onAnswersChanged: ProjectManagerOptions["onAnswersChanged"];
  readonly #requestDigest: boolean;
  readonly #taskLive: boolean;
+ readonly #taskWorkers: boolean;
+ readonly #boardWatched: ((projectId: string) => boolean) | undefined;
 	readonly #reportAudit: boolean;
  readonly #taskWatcher: boolean;
 	/** Shared across project summaries; pending auth checks are coalesced too. */
@@ -527,6 +533,8 @@ export class ProjectManager {
   this.#onAnswersChanged = options.onAnswersChanged;
   this.#requestDigest = options.requestDigest !== false;
   this.#taskLive = options.taskLive !== false;
+  this.#taskWorkers = this.#taskLive && options.taskWorkers !== false;
+  this.#boardWatched = options.boardWatched;
 		this.#reportAudit = options.reportAudit !== false;
   this.#taskWatcher = this.#taskLive && options.taskWatcher !== false;
 		this.#now = options.now;
@@ -1856,6 +1864,8 @@ export class ProjectManager {
 		});
 		const history = new HistoryService({ conversation, coordinators });
 		await this.#providerOutages?.restore(harness);
+		const workerRecords = new Map<number, WorkerRecordFacts & { officialAgent: boolean }>();
+		let workerRecordsShown = "";
 		const board: BoardService = new BoardService({
 			providerOutage: () => this.#providerOutages?.checkProject(harness),
 			...(this.#onAnswersChanged ? { answers: {
@@ -1879,6 +1889,12 @@ export class ProjectManager {
    requestAttention: this.#requestAttention,
    requestDigest: this.#requestDigest,
    taskLive: this.#taskLive,
+   watched: () => this.#boardWatched?.(project.id) ?? true,
+   ...(this.#taskWorkers ? { workerFacts: {
+    recordOf: id => workerRecords.get(id),
+    runningCommands: id => this.#commandMeter?.running(project.id, id) ?? [],
+    waitOf: id => this.admin?.waitOf(project.id, id) ?? this.#usagePauseModels?.waitOf(project.id, id) ?? this.#providerOutages?.waitOf(harness, id),
+   } } : {}),
    ...(this.#taskWatcher ? {
     watcherModels: this.#requestLog?.observeInternalModels(this.models, project.id, "task_watcher") ?? this.models,
     watcherStatusChanged: async status => {
@@ -2301,6 +2317,7 @@ export class ProjectManager {
 		if (drainTool) registry.install(drainTool);
 		if (this.#usagePauseModels) registry.install(this.#usagePauseModels.extension(project.id));
 		// After hooks that replace the request context: tag the exact message sent to Models.
+		this.#providerOutages?.onWaitChange(harness, id => board.workerWaitChanged(id));
 		if (this.#providerOutages) registry.install(this.#providerOutages.extension(harness, (id, context) =>
 			coordinators.placeOf(id) ? threads.fallbackFor(id, context) : workers.fallbackFor(id, context)));
 		// Install drain last so its wraps see every tool and it holds only calls no other hook blocked.
@@ -2517,6 +2534,15 @@ export class ProjectManager {
     const finished = JSON.stringify(list.filter(worker => worker.workspacePath && worker.status !== "running").map(worker => [worker.workspacePath, worker.status, worker.taskId]).sort());
     if (finished !== finishedWorkers) { finishedWorkers = finished; void projectStorage.sweep(); }
 				void reconcileApps();
+				const records = JSON.stringify(list.map(({ conversationId, model, thinkingLevel, status, taskId }) => [conversationId, model, thinkingLevel, status, taskId]));
+				if (records !== workerRecordsShown) {
+					workerRecordsShown = records;
+					workerRecords.clear();
+					for (const { conversationId, model, thinkingLevel, status, taskId } of list) {
+						workerRecords.set(conversationId, { model, thinkingLevel, status, taskId: taskId ?? null, officialAgent: workers.isOfficialAgent(model) });
+					}
+					board.workerRecordsChanged();
+				}
 				this.#emitWorkers(project.id, list, defaults);
 				// The project's activity counts main's running workers; each thread counts its own in the thread list.
 				activity.setRunningWorkers(
@@ -2530,15 +2556,15 @@ export class ProjectManager {
 				return async () => undefined;
 			});
 		entry.stopBoardWatch = await board
-			.watch((view, openQuestions, legacyBoard, beforeLater, pendingLaterAt, liveOnly) => {
+			.watch((view, openQuestions, legacyBoard, beforeLater, pendingLaterAt, liveOnly, workersOnly) => {
 				if (liveOnly) {
-					this.#emitBoard(project.id, view, legacyBoard, beforeLater, true);
+					this.#emitBoard(project.id, view, legacyBoard, beforeLater, true, workersOnly);
 					return;
 				}
     const closed = JSON.stringify(beforeLater.tasks.filter(task => task.status === "done" || task.status === "dropped").map(task => task.id).sort());
     if (closed !== closedTasks) { closedTasks = closed; void projectStorage.sweep(); }
 				void reconcileApps();
-				this.#emitBoard(project.id, view, legacyBoard, beforeLater, false);
+				this.#emitBoard(project.id, view, legacyBoard, beforeLater, false, workersOnly);
 				activity.setOpenQuestions(openQuestions);
 				updateAttention(boardAttention(view, true), boardAttention(beforeLater, false), pendingLaterAt);
 				threads.boardChanged(view, legacyBoard, beforeLater);
@@ -2733,10 +2759,15 @@ export class ProjectManager {
 		}
 	}
 
-	#emitBoard(projectId: string, board: Board, legacyBoard: Board, beforeLater: Board, liveOnly = false): void {
+	/** What a worker waits for outside its transcript began or ended. A closed project has nobody to tell. */
+	workerWaitChanged(projectId: string, conversationId: number): void {
+		this.#runtimes.get(projectId)?.runtime?.board.workerWaitChanged(conversationId);
+	}
+
+	#emitBoard(projectId: string, board: Board, legacyBoard: Board, beforeLater: Board, liveOnly = false, workersOnly = false): void {
 		if (this.#onBoardState === undefined) return;
 		try {
-			this.#onBoardState(projectId, board, legacyBoard, beforeLater, liveOnly);
+			this.#onBoardState(projectId, board, legacyBoard, beforeLater, liveOnly, workersOnly);
 		} catch (error) {
 			this.#log(`project ${projectId}: board state listener failed: ${errorMessage(error)}`);
 		}

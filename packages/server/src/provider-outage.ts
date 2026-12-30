@@ -1,4 +1,4 @@
-import type { ModelRef } from "@kemiri/protocol";
+import type { BoardWorkerWait, ModelRef } from "@kemiri/protocol";
 import type { Context } from "@earendil-works/chord/context";
 import type { ModelMove } from "./worker-fallback.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -76,6 +76,26 @@ export class ProviderOutageModels {
 
 	constructor(readonly setTimer: SetTimer = defaultTimer) {}
 
+	/** The parked request of each conversation, for what a worker waits for. The stored outage stays the truth. */
+	readonly #parked = new WeakMap<Harness, Map<number, ProviderOutage>>();
+	readonly #waitListeners = new WeakMap<Harness, (conversationId: number) => void>();
+	/** Called when a conversation of this project starts or stops waiting for its provider. */
+	onWaitChange(harness: Harness, listener: (conversationId: number) => void): void { this.#waitListeners.set(harness, listener); }
+
+	#setParked(harness: Harness, conversationId: number, outage: ProviderOutage | undefined): void {
+		let parked = this.#parked.get(harness);
+		if (!parked) this.#parked.set(harness, parked = new Map());
+		if (outage?.retryAt === undefined) { if (!parked.delete(conversationId)) return; }
+		else parked.set(conversationId, outage);
+		this.#waitListeners.get(harness)?.(conversationId);
+	}
+
+	waitOf(harness: Harness, conversationId: number): BoardWorkerWait | undefined {
+		const outage = this.#parked.get(harness)?.get(conversationId);
+		return outage?.retryAt === undefined ? undefined
+			: { kind: "provider", text: `${outage.label} to answer again`, since: new Date(outage.startedAt).toISOString(), until: new Date(outage.retryAt).toISOString() };
+	}
+
 	async restore(harness: Harness): Promise<void> {
 		if (await projectHasProviderOutage(harness)) this.#projectsWithOutages.add(harness);
 	}
@@ -100,10 +120,12 @@ export class ProviderOutageModels {
 				if (!last) return;
 				const { conversationId, taskId } = api;
 				const previous = (await api.snapshot(ProviderOutageDoc, conversationId, context))?.outage;
+				this.#setParked(harness, conversationId, previous?.taskId === taskId ? previous : undefined);
 				this.#generationRequests.set(last, {
 					taskId, move: await fallback?.(conversationId, context), now: () => api.now(), ...(previous?.taskId === taskId ? { previous } : {}),
 					save: outage => {
 						if (outage?.retryAt !== undefined) this.#projectsWithOutages.add(harness);
+						this.#setParked(harness, conversationId, outage);
 						return harness.commit(async tx => {
 							// Ignore a late response when Stop or a replacement run has taken ownership.
 							const task = await tx.task(taskId);

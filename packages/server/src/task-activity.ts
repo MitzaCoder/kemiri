@@ -6,6 +6,10 @@ export type TaskActivitySource = {
  actor: BoardActivityActor;
  state: "running" | "failed" | "ended" | "unknown";
  since: string;
+ /** Start of the run, kept when `since` moves to a phase or to the end. */
+ startedAt?: string;
+ /** The task this running worker was moved to; it did not finish here. */
+ movedTo?: string;
  phase?: string;
  liveStartedAt?: string;
  liveFolded?: boolean;
@@ -84,10 +88,21 @@ export function activityTracking(state: { taskActivity?: Record<string, TaskActi
  return state.taskActivity[taskId]!;
 }
 
+/** Undefined for a run that ended before its start was kept. */
+export function activityRunStart(source: TaskActivitySource): string | undefined {
+ return source.startedAt ?? source.liveStartedAt ?? (source.state === "running" ? source.since : undefined);
+}
+
+function keepRunStart(source: TaskActivitySource): void {
+ const start = activityRunStart(source);
+ if (start && !source.startedAt) source.startedAt = start;
+}
+
 /** Clear just this run. Failure persists until its source retries or is acknowledged. */
 export function endActivitySource(tracking: TaskActivityTracking, id: string, at: string): void {
  const source = tracking.sources[id];
  if (!source || source.state === "ended" || source.state === "failed") return;
+ keepRunStart(source);
  source.state = "ended";
  delete source.phase;
  source.since = at;
@@ -98,6 +113,7 @@ export function setActivityPhase(tracking: TaskActivityTracking, id: string, pha
  const source = tracking.sources[id];
  const short = phase.replace(/\s+/g, " ").trim().slice(0, 160);
  if (!source || source.state !== "running" || (source.phase ?? "") === short) return;
+ keepRunStart(source);
  if (short) source.phase = short;
  else delete source.phase;
  source.since = at;

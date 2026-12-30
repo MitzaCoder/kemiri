@@ -30,6 +30,8 @@ export {
 export type { WorkerDefaultsSupport } from "./workers.ts";
 export {
 	BOARD_CONFLICT_CODE,
+	activeWorkersText,
+	workerReasonText,
 	boardConflict,
 	boardStateIsFor,
 	parseTaskReference,

@@ -4,6 +4,9 @@ import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { JsonObject, SetTimer } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { sendWaitNote, workerWaitLine } from "../src/worker-waits.ts";
 import { WorkersDoc } from "../src/workers.ts";
 import { createSetup, entryText, TestClient, ViewClient } from "./support.ts";
@@ -22,7 +25,7 @@ const until = async (check: () => unknown) => {
 };
 
 /** A worker "builder" runs `command` with the real shell; "tools: [...]" from the owner makes the coordinator call them. */
-async function commandWorker(command: string) {
+async function commandWorker(command: string, onTask = false) {
 	let now = Date.UTC(2026, 11, 29, 9, 0, 0);
 	const test = await createSetup({ now: () => now, setTimer: (() => () => undefined) as SetTimer, commands: { autoSample: false } });
 	cleanups.push(test.cleanup);
@@ -42,7 +45,7 @@ async function commandWorker(command: string) {
 			: (message?.content as { text?: string }[] | undefined ?? []).map(part => part.text ?? "").join("");
 		const messages = request.messages.filter(message => message.role !== "system");
 		const last = messages.at(-1);
-		if (text(messages[0]) === "Run the command.") {
+		if (/^(?:\[task T1\] )?Run the command\.$/.test(text(messages[0]))) {
 			workerRequests.push(messages.filter(message => message.role === "user").map(text));
 			if (workerRequests.length === 1) return fauxAssistantMessage([fauxToolCall("bash", { command })], { stopReason: "toolUse" });
 			await new Promise<void>(resolve => { options?.signal?.addEventListener("abort", () => resolve(), { once: true }); void answer.promise.then(resolve); });
@@ -65,7 +68,8 @@ async function commandWorker(command: string) {
 		return results().slice(before);
 	};
 	const checkIns = () => view.view?.entries.filter(entry => entry.kind === "pi.user" && entryText(entry).startsWith("[check-in]")).map(entryText) ?? [];
-	await call(["worker_spawn", { id: "builder", title: "Build it", task: "Run the command.", isolation: "shared" }]);
+	if (onTask) await call(["board", { action: "add_task", title: "Build the shop" }]);
+	await call(["worker_spawn", { id: "builder", title: "Build it", task: "Run the command.", isolation: "shared", ...(onTask ? { taskId: "T1" } : {}) }]);
 	const record = async () => (await runtime.harness.snapshot(WorkersDoc, runtime.conversation.id, BACKGROUND_CONTEXT))!.workers["builder"]!;
 	const conversationId = (await record()).conversationId;
 	return {
@@ -180,4 +184,57 @@ describe("the wait line", () => {
 			.toBe("2 of your messages queued 5m 0s ago are unread until this run ends.");
 		expect(sendWaitNote([command(3)], "queued", now)).toContain("The message is not read until this run ends.");
 	});
+});
+
+describe("a silent command on the task page", () => {
+	it("shows the worker as quiet until it prints again, and sends older apps nothing for it", async () => {
+		const go = join(await mkdtemp(join(tmpdir(), "worker-facts-")), "go");
+		cleanups.push(() => rm(dirname(go), { recursive: true, force: true }));
+		const s = await commandWorker(`echo started; while [ ! -e ${go} ]; do sleep 0.05; done; echo again; sleep 60`, true);
+		const connect = async (features: string[]) => {
+			const client = await TestClient.open(s.test.server);
+			cleanups.push(async () => client.close());
+			await client.request({ type: "hello", protocolVersion: 1, client: { name: "test", version: "1", features } });
+			return client;
+		};
+		const [modern, older, oldest] = [await connect(["board-delta", "task-workers"]), await connect(["board-delta"]), await connect([])];
+		const boardOf = async (client: TestClient) => {
+			const read = await client.request({ type: "board.get", projectId: s.projectId });
+			if (read.type !== "board.get") throw new Error(JSON.stringify(read));
+			return read.board.tasks.find(task => task.id === "T1")!;
+		};
+		const boardPushes = (client: TestClient) => client.messages.filter(message => message.type === "board.state" || message.type === "board.delta");
+		const workerPush = (state: string, after = modern.messages.length) => modern.waitFor(message => modern.messages.indexOf(message) >= after && message.type === "board.delta" && message.taskWorkers?.some(change => change.workers?.upsert?.some(worker => worker.state === state)) === true, 10_000);
+		await until(() => running(s)[0]?.lastOutputAt !== undefined);
+		await until(async () => (await boardOf(modern)).workers?.[0]?.pulse?.tool === "bash");
+		const worker = (await boardOf(modern)).workers![0]!;
+		expect(worker).toMatchObject({ name: "builder", title: "Build it", state: "working", model: FAUX, conversationId: s.conversationId });
+		expect((await boardOf(modern)).workerCounts).toMatchObject({ working: 1, active: 1, total: 1 });
+		for (const client of [older, oldest]) {
+			const task = await boardOf(client);
+			expect(task.live).toBeDefined();
+			expect("workers" in task || "workerCounts" in task).toBe(false);
+		}
+		await Bun.sleep(2_500);
+		s.advance(30_000);
+		expect((await boardOf(modern)).workers?.[0]?.state).toBe("working");
+
+		const before = [older, oldest].map(client => boardPushes(client).length);
+		s.advance(3 * MINUTE);
+		const silent = workerPush("quiet");
+		s.runtime.board.workerWaitChanged(s.conversationId); // The clock of this test is not the one of the timer.
+		await silent;
+		const quiet = (await boardOf(modern)).workers![0]!;
+		expect(quiet).toMatchObject({ state: "quiet", quiet: { kind: "command", text: "Its command has printed nothing" }, runStartedAt: worker.runStartedAt! });
+		const printed = workerPush("working");
+		await Bun.write(go, "");
+		await printed;
+		expect((await boardOf(modern)).workers?.[0]).not.toHaveProperty("quiet");
+		await Bun.sleep(100);
+		expect([older, oldest].map(client => boardPushes(client).length)).toEqual(before);
+
+		await s.call(["worker_stop", { id: "builder" }]);
+		await until(async () => (await boardOf(modern)).workers?.[0]?.state === "stopped");
+		expect((await boardOf(modern)).workerCounts).toMatchObject({ active: 0, stopped: 1, total: 1 });
+	}, 60_000);
 });

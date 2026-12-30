@@ -2,7 +2,7 @@
  * Helpers on top of the protocol's board types: which project a pushed board belongs to, how a refused change reads, and
  * which transcript inputs are the harness's `[board]` notes, and how long a task has been in progress.
  */
-import { BOARD_PREFIX, TASK_REFERENCE_PREFIX, type Board, type BoardStateEvent, type BoardTask } from "@kemiri/protocol";
+import { BOARD_PREFIX, TASK_REFERENCE_PREFIX, type Board, type BoardStateEvent, type BoardTask, type BoardTaskWorker, type BoardWorkerCounts } from "@kemiri/protocol";
 
 /** A project's board as `board.get` and `board.state` carry it. */
 export type BoardSnapshot = { board: Board };
@@ -71,4 +71,19 @@ export function formatMinutes(minutes: number): string {
 export function inProgressText(task: Pick<BoardTask, "inProgressMinutes">): string | undefined {
 	if (task.inProgressMinutes === undefined) return undefined;
 	return `In progress ${formatMinutes(task.inProgressMinutes)}`;
+}
+
+/** "2 working · 1 quiet · 1 waiting" for the workers that are not done. Undefined when nobody works, or on an older server. */
+export function activeWorkersText(counts: BoardWorkerCounts | undefined): string | undefined {
+	if (!counts?.active) return undefined;
+	return ([[counts.working, "working"], [counts.quiet, "quiet"], [counts.waiting, "waiting"]] as const)
+		.flatMap(([count, state]) => count > 0 ? [`${count} ${state}`] : []).join(" · ");
+}
+
+/** Why a worker is quiet, waits or failed, as one sentence. `clock` writes an ISO time as the reader's local time. */
+export function workerReasonText(worker: Pick<BoardTaskWorker, "state" | "quiet" | "waiting" | "failure">, clock: (iso: string) => string): string | undefined {
+	if (worker.state === "quiet" && worker.quiet) return `${worker.quiet.text} since ${clock(worker.quiet.since)}.`;
+	if (worker.state === "waiting" && worker.waiting) return `Waiting for ${worker.waiting.text}${worker.waiting.until ? `, until ${clock(worker.waiting.until)}` : ""}.`;
+	if (worker.state === "failed") return worker.failure ? `Failed: ${worker.failure}` : "Failed.";
+	return undefined;
 }

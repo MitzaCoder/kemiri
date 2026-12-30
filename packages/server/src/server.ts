@@ -583,6 +583,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	const usagePauseModels = usagePause && new UsagePauseModels({
 		gate: usagePause, isSubscriptionLogin, label: login => subscriptionUsage.label(login),
 		...(options.now === undefined ? {} : { now: options.now }),
+		onWaitChange: (projectId, conversationId) => manager.workerWaitChanged(projectId, conversationId),
 	});
 	const providerOutages = new ProviderOutageModels(options.setTimer);
 	const models = providerOutages.wrap(usagePauseModels?.wrap(observedModels) ?? observedModels);
@@ -640,6 +641,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			(feature !== "task-code-review" || (options.features ?? HARNESS_FEATURES).includes("task-links")) &&
 			(feature !== "task-review-files" || ["task-change-sets", "task-code-review", "task-links", "project-changes"].every(required => (options.features ?? HARNESS_FEATURES).includes(required))) &&
 			(feature !== "project-changes-working" || (projectFiles !== undefined && (options.features ?? HARNESS_FEATURES).includes("project-changes"))) &&
+   (feature !== "task-workers" || (options.features ?? HARNESS_FEATURES).includes("task-live")) &&
    (feature !== "task-live-watcher" || (options.features ?? HARNESS_FEATURES).includes("task-live")) &&
 			(feature !== "fcm-relay-v1" || (relayEndpoint !== undefined &&
 				(options.features ?? HARNESS_FEATURES).includes("device-auth-v1"))),
@@ -961,6 +963,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
   requestAttention: features.includes("request-attention"),
   requestDigest: features.includes("request-digest"),
   taskLive: features.includes("task-live"),
+  taskWorkers: features.includes("task-workers"),
+  boardWatched: projectId => [...connections].some(connection => connection.watchesBoard(projectId)),
   taskWatcher: features.includes("task-live-watcher"),
 		reportAudit: features.includes("report-audit"),
 		workerPickerProjectDefault: features.includes("worker-picker-project-default"),
@@ -1009,8 +1013,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		onOverviewBoardChange: (projectId) => {
 			for (const connection of connections) connection.notifyOverview(projectId);
 		},
-		onBoardState: (projectId, board, legacyBoard, beforeLater, liveOnly = false) => {
-			for (const connection of connections) connection.notifyBoard(projectId, board, legacyBoard, beforeLater, liveOnly);
+		onBoardState: (projectId, board, legacyBoard, beforeLater, liveOnly = false, workersOnly = false) => {
+			for (const connection of connections) connection.notifyBoard(projectId, board, legacyBoard, beforeLater, liveOnly, workersOnly);
 			if (!liveOnly) manager.pullRequests?.boardChanged(projectId, board);
 		},
 		onThreadsMessage: event => {
@@ -1032,6 +1036,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	if (features.includes("admin-commands")) {
   manager.admin = new AdminCommands({ dataDir, ...(options.findSudo ? {findSudo:options.findSudo} : {}), drain: manager.drain, required: () => auth.mode === "required",
    changed: request => {
+    manager.workerWaitChanged(request.projectId, request.conversationId);
     for (const connection of connections) connection.notifyAdmin(request);
     const tag = `admin:${request.requestId}`;
     if (request.status === "waiting") {

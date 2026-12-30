@@ -7519,6 +7519,48 @@ requests. The one optional bash field changes the tool schema and invalidates pr
 caches once. Coordinators do not get plan tools. No new flag is needed: stage A/B
 clients ignore the optional plan and already render the pulse label as plain text.
 
+#### Facts of every worker (T867, stage 3 of T864)
+
+`task-workers` requires `task-live` and a client that lists it at hello. It adds two optional task fields. `task.live`
+keeps describing one main worker and stays as it was.
+
+- `workers`: one row per worker of this task, while the task is open. A row has an identity that survives a stop and a
+  restart, the job's title, model, start of the newest run, plan, pulse, phase and one state: `working`, `quiet`,
+  `waiting`, `failed`, `finished` or `stopped`. Active workers come first by run start, then failed ones, then the five
+  that ended last. Coordinators and background threads are not workers and stay in `live`.
+- `workerCounts`: the number of workers in each state over the task **and all its parts at any depth**. The server
+  counts (`task-workers.ts`), so no client adds up parts. A worker counts once, also when it worked on several parts:
+  a run that goes on speaks for it, then the newest one. Dropped parts do not count for the request. `active` is
+  working, quiet and waiting together. On a done or dropped task a failed worker counts as finished.
+
+A run moved to another task (`TaskActivitySource.movedTo`) is left out of the old task: it did not finish there.
+`startedAt` on a source keeps the start of a run, because `since` moves to the phase and to the end. Sources that ended
+before it existed may have no `runStartedAt`. Model and status come from the worker records in memory; a worker
+that is no longer on record has no model. A run whose transcript cannot be read after a restart is not listed.
+
+**Quiet** is a fact, never a verdict, and nothing acts on it. `workerQuiet` (`worker-waits.ts`) decides:
+
+- Its running commands printed nothing for 2 minutes. All of them must be silent: one that prints, such as a long build,
+  or whose output is not streamed, is enough to stay `working`. The check-in line instead names the quietest command.
+- Its model sent nothing for 5 minutes, thinking and text alike. A model can think for minutes. For an official agent
+  the words are "its agent program has reported nothing", and a step that program runs itself is never called quiet,
+  because its output is not visible here.
+- Any other running tool, a script between its calls and a compaction are not judged.
+
+`since` is the last sign of life: printed output or any change of the run's live state. After a backend restart it
+cannot be earlier than the start of the backend. **Waiting** covers an administrator command that needs approval while
+the call still waits for it, a paused login or usage limit, an unreachable provider, and a retry pause of at least
+10 seconds. A held browser is not included. Reason kinds are open strings, and their `text` always reads on its own.
+
+Cost: `TaskLiveWatch` keeps one timer for the board, at the first moment a worker could be quiet, and looks again only
+then. Output ends a shown quiet through the conversation watch, in the same two-second batch as a pulse. A live tick
+reuses the built board rows, at most a minute old, and adds only `patches()` for tasks with live work or workers. When no
+connection follows the board, a tick builds and sends nothing; reads compute the current facts. Runs are indexed once
+per stored board version. `board.delta.taskWorkers` upserts only changed workers and replaces the task's counts. A tick
+that changes worker facts only is not sent to clients without the feature, so older ones do not get a whole board for
+it. Measured with 4 workers, 860 other tasks and 48 steps a minute: 23 pushes and 39 KB a minute (12 pushes and 6 KB
+without the facts), 0.9 KB when one worker goes quiet, and 0.1 ms per tick instead of 9.5 ms.
+
 On Android (T318), `task-live` shows Plan and its done count above So far, even for a
 working run with only a plan. Unknown step statuses are skipped before counting.
 Done steps have a tick, the doing step is emphasized and to-do steps are muted. On

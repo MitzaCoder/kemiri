@@ -13,7 +13,7 @@ import { DEFAULT_TASK_WATCHER, type TaskWatcherSettings, type TaskWatcherStatus 
 import { evaluateWatcherRun, markWatcherLineWrong, publishWatcherAnswer, TaskWatcherLiveService, TaskWatcherRun, watcherCanPublish, type WatcherJob, type WatcherPublication } from "./task-watcher-live.ts";
 import { describeLivePlan, type LivePlanUpdate } from "./task-live-plan.ts";
 import { TaskLiveRun } from "./task-live-run.ts";
-import { TaskLiveWatch } from "./task-live-watch.ts";
+import { patchTasks, TaskLiveWatch, type WorkerFactSources } from "./task-live-watch.ts";
 import type { TaskArtifactSave } from "./artifacts.ts";
 import { appendLiveFact, foldedLiveEntries, liveRunFacts, mergeLiveLines, recordLiveReport, runningLiveSources, takeLiveTrail, taskLive } from "./task-live.ts";
 import { RunTimes } from "./run-time-split.ts";
@@ -2835,6 +2835,10 @@ export type BoardServiceOptions = {
  requestAttention?: boolean;
  requestDigest?: boolean;
  taskLive?: boolean;
+ /** task-workers: what is known about workers outside the board. Absent turns their facts off. */
+ workerFacts?: Omit<WorkerFactSources, "now">;
+ /** Whether a client follows this board. Default: yes. */
+ watched?: () => boolean;
  watcherModels?: Models;
  watcherStatusChanged?: (status: TaskWatcherStatus) => Promise<void>;
  reportArtifacts?: ReportArtifactScope["store"];
@@ -2858,6 +2862,8 @@ export type BoardServiceOptions = {
 
 /** A task the user changed since the last `[board]` input: where it started, where it is now, and what they said about it. */
 type PendingEdit = { before: BoardTask | null; after: BoardTask; notes: string[] };
+
+const LIVE_VIEWS_MAX_AGE_MS = 60_000;
 
 export class BoardService {
  onUsageDrainAnswer: ((incidentId: string) => void) | undefined;
@@ -3393,8 +3399,8 @@ export class BoardService {
    this.#options.harness.snapshot(OverviewRecordsDoc, this.#mainId, BACKGROUND_CONTEXT),
   ]);
   const state = stored ?? emptyBoardState();
-  const board = boardView(state, now, true, owner => this.coordinatorId(owner), true, true, withLater);
-  this.#liveWatch?.project(board, state);
+  const view = boardView(state, now, true, owner => this.coordinatorId(owner), true, true, withLater);
+  const board = this.#liveWatch?.project(view, state) ?? view;
   return { board, state, ...(records ? { records } : {}) };
  }
 
@@ -4158,6 +4164,11 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
   return new Map(state.tasks.flatMap(task => Object.values(state.taskActivity?.[task.id]?.sources ?? {}).map(source => [`${task.id}:${source.actor.id}`, source.state])));
  }
 
+ /** What this worker waits for changed. */
+ workerWaitChanged(conversationId: number): void { this.#liveWatch?.workerChanged(conversationId); }
+ /** The model or status of some worker changed. */
+ workerRecordsChanged(): void { this.#liveWatch?.recordsChanged(); }
+
  async taskArtifactSaves(): Promise<readonly TaskArtifactSave[]> {
   return this.#options.taskLive === false ? [] : await this.#options.taskArtifactSaves?.read().catch(error => {
    this.#options.log(`task live saves: ${errorMessage(error)}`);
@@ -4323,7 +4334,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
  }
 
 	/** Push the board without archived tasks whenever the document changes. Resolves to a stop function. */
-	async watch(onChange: (board: Board, openQuestions: number, legacyBoard: Board, beforeLater: Board, pendingLaterAt: string | null, liveOnly: boolean) => void, onHiddenChange?: () => void): Promise<() => Promise<void>> {
+	async watch(onChange: (board: Board, openQuestions: number, legacyBoard: Board, beforeLater: Board, pendingLaterAt: string | null, liveOnly: boolean, workersOnly: boolean) => void, onHiddenChange?: () => void): Promise<() => Promise<void>> {
 		const watch = await this.#options.harness.watchDoc(BoardDoc, this.coordinator.id, BACKGROUND_CONTEXT);
 		if (watch === undefined) return async () => undefined;
 		const stops: (() => Promise<void>)[] = [];
@@ -4365,26 +4376,42 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
   unlisten = this.#options.coordinators?.onAdded(place => { void attach(place.conversationId, place.threadId).catch(error => this.#options.log(`board activity: ${errorMessage(error)}`)); });
   let current = "";
   let legacyCurrent = "";
+  let currentLive = "";
+  let currentWorkers = "";
   let watcherStatus = "";
 		let boardState = watch.value;
   let previouslyPublishedState: Readonly<BoardState> | null = boardState;
-  const publish = (value: BoardState | Readonly<BoardState> | null, liveOnly = false): void => {
-			const state = (value ?? emptyBoardState()) as BoardState;
+  // Building and comparing every row again for one worker's step would hold every project of the server.
+  const buildViews = (state: BoardState) => {
 			const { board: beforeLater, legacyBoard } = boardViews(state, this.#options.now(), false, owner => this.coordinatorId(owner), this.#options.requestAttention !== false, this.#options.requestDigest !== false);
    const board = !state.taskStateEnabled && (state.tasks.some(task => task.later) || state.questions.some(question => question.later))
     ? boardView(state, this.#options.now(), false, owner => this.coordinatorId(owner), this.#options.requestAttention !== false, this.#options.requestDigest !== false, true)
     : projectLaterBoard(beforeLater, legacyBoard, state, this.#options.now());
-   if (state.taskLiveEnabled && this.#liveWatch) {
-    if (!liveOnly) this.#liveWatch.sync(state);
-    this.#liveWatch.project(board, state);
-   }
 			const pendingLaterAt = state.laterReturns?.length ? state.laterReturns[0]?.at ?? state.updatedAt : null;
    const encoded = JSON.stringify([board, pendingLaterAt]);
 			const legacyEncoded = legacyBoard === board ? encoded : JSON.stringify(legacyBoard);
-			if (encoded !== current || legacyEncoded !== legacyCurrent) {
+   return { board, legacyBoard, beforeLater, pendingLaterAt, encoded, legacyEncoded, builtAt: this.#options.now() };
+  };
+  let views: ReturnType<typeof buildViews> | undefined;
+  const publish = (value: BoardState | Readonly<BoardState> | null, liveOnly = false): void => {
+			const state = (value ?? emptyBoardState()) as BoardState;
+   // Minutes in progress come from the clock, so a live tick refreshes the rows once a minute.
+   if (!liveOnly || !views || this.#options.now() - views.builtAt >= LIVE_VIEWS_MAX_AGE_MS) views = buildViews(state);
+   const { board, legacyBoard, beforeLater, pendingLaterAt, encoded, legacyEncoded } = views;
+   if (!liveOnly && state.taskLiveEnabled) this.#liveWatch?.sync(state);
+   const patches = (state.taskLiveEnabled ? this.#liveWatch?.patches(board, state) : undefined) ?? new Map<string, Pick<BoardTask, "live" | "workers" | "workerCounts">>();
+   const liveEncoded = JSON.stringify([...patches].flatMap(([id, { live }]) => live ? [[id, live]] : []));
+   const workersEncoded = JSON.stringify([...patches].map(([id, { workers, workerCounts }]) => [id, workers, workerCounts]));
+   const sameWithoutWorkers = encoded === current && legacyEncoded === legacyCurrent && liveEncoded === currentLive;
+			if (!sameWithoutWorkers || workersEncoded !== currentWorkers) {
     current = encoded;
     legacyCurrent = legacyEncoded;
-    onChange(board, openQuestionCount(state, true), legacyBoard, beforeLater, pendingLaterAt ?? null, liveOnly);
+    currentLive = liveEncoded;
+    currentWorkers = workersEncoded;
+    const shown = patchTasks(board, patches);
+    const shownBeforeLater = beforeLater === board ? shown : patchTasks(beforeLater, patches);
+    const shownLegacy = legacyBoard === board ? shown : legacyBoard === beforeLater ? shownBeforeLater : patchTasks(legacyBoard, patches);
+    onChange(shown, openQuestionCount(state, true), shownLegacy, shownBeforeLater, pendingLaterAt ?? null, liveOnly, sameWithoutWorkers);
    } else if (!liveOnly && value !== previouslyPublishedState) onHiddenChange?.();
    previouslyPublishedState = value;
    if (liveOnly) return;
@@ -4448,7 +4475,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
       if (tracking && source?.state === "running" && state.tasks.some(task => task.id === taskId && task.status === "in_progress")) evaluateWatcherRun(state, taskId, tracking, source, run, at);
      }
     }, BACKGROUND_CONTEXT);
-   } : undefined);
+   } : undefined, this.#options.workerFacts && { ...this.#options.workerFacts, now: () => this.#options.now() }, this.#options.watched);
   this.#liveWatch = liveWatch;
   unwatchSaves = liveWatch && this.#options.taskArtifactSaves?.watch(() => liveWatch?.savesChanged());
 		void watch.closed.then(() => stopAll(false));

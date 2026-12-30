@@ -26,7 +26,7 @@
  */
 import { type Static, type TSchema, Type } from "typebox";
 import { BoardTaskStateKindSchema } from "./board-task-state.ts";
-import { ProjectIdSchema, RequestIdSchema } from "./common.ts";
+import { ModelRefSchema, ProjectIdSchema, RequestIdSchema, ThinkingLevelSchema } from "./common.ts";
 import { MAX_TASK_VIEWED_MARKS, TaskCodeReviewSchema, TaskCodeReviewStateSchema, TaskCodeReviewDraftSchema, TaskCodeReviewDraftStateSchema, TaskCodeReviewScopeSchema, TaskCodeViewedMarkSchema } from "./task-code-review.ts";
 
 /** How the harness marks the board changes it posts to the coordinator: `[board]` followed by what changed. */
@@ -378,6 +378,54 @@ export function liveCounterLabels(counters: BoardLiveCounters | undefined): stri
 }
 export type BoardTaskLive = Static<typeof BoardTaskLiveSchema>;
 
+/** task-workers: what a worker does now. Quiet is a fact about output, never a verdict; more reasons may be added. */
+export const BoardTaskWorkerStateSchema = Type.Union([
+ Type.Literal("working"), Type.Literal("quiet"), Type.Literal("waiting"), Type.Literal("failed"), Type.Literal("finished"), Type.Literal("stopped"),
+]);
+export type BoardTaskWorkerState = Static<typeof BoardTaskWorkerStateSchema>;
+export const BoardWorkerQuietSchema = Type.Object({
+ kind: Type.String({ description: "command, model or agent. More kinds may be added; text always reads on its own." }),
+ text: Type.String({ description: 'What gave no output, without a time: "Its command has printed nothing". Append "since" and the local time.' }),
+ since: Type.String({ description: "ISO time of its last sign of life. Tick the age locally." }),
+});
+export type BoardWorkerQuiet = Static<typeof BoardWorkerQuietSchema>;
+export const BoardWorkerWaitSchema = Type.Object({
+ kind: Type.String({ description: "approval, usage_limit or provider. More kinds may be added; text always reads on its own." }),
+ text: Type.String({ description: 'Reads after "Waiting for".' }),
+ since: Type.String(),
+ until: Type.Optional(Type.String({ description: "ISO time it goes on by itself, when known." })),
+});
+export type BoardWorkerWait = Static<typeof BoardWorkerWaitSchema>;
+
+/** One worker of a task, whatever its state. Its own runs on this task only; the newest one speaks for it. */
+export const BoardTaskWorkerSchema = Type.Object({
+ id: Type.String({ description: "The worker's identity in the project. It survives a stop and a restart, unlike an activity actor's." }),
+ name: Type.String({ description: "The worker's ID, to find its transcript. Show the title instead." }),
+ threadId: Type.String(),
+ conversationId: Type.Integer(),
+ title: Type.String({ description: "The plain title of its job on this task." }),
+ model: Type.Optional(ModelRefSchema),
+ thinkingLevel: Type.Optional(ThinkingLevelSchema),
+ runStartedAt: Type.Optional(Type.String({ description: "ISO start of its newest run on this task. Absent on some runs that ended before task-workers." })),
+ endedAt: Type.Optional(Type.String({ description: "Only when failed, finished or stopped." })),
+ state: BoardTaskWorkerStateSchema,
+ quiet: Type.Optional(BoardWorkerQuietSchema),
+ waiting: Type.Optional(BoardWorkerWaitSchema),
+ failure: Type.Optional(Type.String()),
+ phase: Type.Optional(Type.String({ description: "The worker's own short word on its current phase." })),
+ pulse: Type.Optional(BoardLivePulseSchema),
+ plan: BoardTaskLiveSchema.properties.plan,
+});
+export type BoardTaskWorker = Static<typeof BoardTaskWorkerSchema>;
+
+const WorkerCount = Type.Integer({ minimum: 0 });
+export const BoardWorkerCountsSchema = Type.Object({
+ working: WorkerCount, quiet: WorkerCount, waiting: WorkerCount, failed: WorkerCount, finished: WorkerCount, stopped: WorkerCount,
+ active: Type.Integer({ minimum: 0, description: "Working, quiet and waiting together." }),
+ total: Type.Integer({ minimum: 0, description: "All states together." }),
+}, { description: "Workers of the task and all its parts at any depth, without dropped parts. A worker counts once, also when it worked on several parts." });
+export type BoardWorkerCounts = Static<typeof BoardWorkerCountsSchema>;
+
 const DigestCount = Type.Integer({ minimum: 0 });
 
 const PartDigestSchema = Type.Object({
@@ -411,6 +459,8 @@ export const BoardTaskSchema = Type.Object({
  })),
  requestId: Type.Optional(Type.String({ description: "request-attention: the root request of a part." })),
  live: Type.Optional(BoardTaskLiveSchema),
+ workers: Type.Optional(Type.Array(BoardTaskWorkerSchema, { description: "task-workers: this task's own workers while it is open, active ones first. Never those of its parts." })),
+ workerCounts: Type.Optional(BoardWorkerCountsSchema),
  state: Type.Optional(BoardTaskStateSchema),
  activity: Type.Optional(BoardTaskActivitySchema),
 	eventSeq: Type.Optional(Type.Integer({ minimum: 0, description: "Persisted per-task sequence of meaningful facts. Pass the value read by show_task as coveredEventSeq when rewriting; never use a newer unread value." })),
@@ -943,6 +993,14 @@ export const BoardTaskLiveDeltaSchema = Type.Object({
 	lines: Type.Optional(BoardLiveLinesDeltaSchema),
 });
 
+export const BoardWorkersDeltaSchema = boardRowsDelta(BoardTaskWorkerSchema);
+/** Patch a task's workers by ID and replace its counts (omission clears them). */
+export const BoardTaskWorkersDeltaSchema = Type.Object({
+	taskId: Type.String(),
+	workers: Type.Optional(BoardWorkersDeltaSchema),
+	workerCounts: Type.Optional(BoardWorkerCountsSchema),
+});
+
 /** Applies only to the specified live snapshot on the same connection. On a gap, read board.get again. */
 export const BoardDeltaEventSchema = Type.Object({
 	type: Type.Literal("board.delta"),
@@ -954,6 +1012,7 @@ export const BoardDeltaEventSchema = Type.Object({
 	decisions: Type.Optional(BoardDecisionsDeltaSchema),
 	archivedLinks: Type.Optional(BoardArchivedLinksDeltaSchema),
 	taskLive: Type.Optional(Type.Array(BoardTaskLiveDeltaSchema)),
+	taskWorkers: Type.Optional(Type.Array(BoardTaskWorkersDeltaSchema)),
 	updatedAt: BoardSchema.properties.updatedAt,
 });
 export type BoardDeltaEvent = Static<typeof BoardDeltaEventSchema>;

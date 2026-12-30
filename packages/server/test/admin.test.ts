@@ -176,6 +176,7 @@ linux(
 		const waiting = admin.ask(agent, { argv: ["/bin/sh", "-c", "true"], reason: "Test waiting" }, dataDir, true);
 		await until(() => admin.list().length > 0);
 		const first = admin.list()[0]!.requestId;
+		expect(admin.waitOf(agent.projectId, agent.conversationId)).toMatchObject({ kind: "approval", text: "your approval of an administrator command" });
 		admin.close();
 		expect(JSON.parse(await waiting).status).toBe("waiting");
 		admin = new AdminCommands(options);

@@ -2553,7 +2553,7 @@ export class HarnessClient {
 					return;
 				}
 				this.#boardStreams.set(projectId, { board, sequence });
-				const liveOnly = !!message.taskLive && !message.tasks && !message.questions && !message.decisions &&
+				const liveOnly = !!(message.taskLive || message.taskWorkers) && !message.tasks && !message.questions && !message.decisions &&
 					!message.archivedLinks && board.updatedAt === before?.board.updatedAt;
 				this.#publishBoard({ projectId, board, ...(liveOnly ? { liveOnly } : {}) });
 				return;

@@ -6347,6 +6347,8 @@ data class BoardTask(
     val `derivedNotDone`: List<BoardTaskDerivedNotDoneItem>? = null,
     val `requestId`: String? = null,
     val `live`: BoardTaskLive? = null,
+    val `workers`: List<BoardTaskWorker>? = null,
+    val `workerCounts`: BoardWorkerCounts? = null,
     val `state`: BoardTaskState? = null,
     val `activity`: BoardTaskActivity? = null,
     val `eventSeq`: Long? = null,
@@ -6685,6 +6687,53 @@ data class BoardTaskLivePlanProgress(
 )
 
 @Serializable
+data class BoardTaskWorker(
+    val `id`: String,
+    val `name`: String,
+    val `threadId`: String,
+    val `conversationId`: Long,
+    val `title`: String,
+    val `model`: ModelRef? = null,
+    val `thinkingLevel`: String? = null,
+    val `runStartedAt`: String? = null,
+    val `endedAt`: String? = null,
+    val `state`: String,
+    val `quiet`: BoardWorkerQuiet? = null,
+    val `waiting`: BoardWorkerWait? = null,
+    val `failure`: String? = null,
+    val `phase`: String? = null,
+    val `pulse`: BoardTaskLivePulse? = null,
+    val `plan`: List<BoardLivePlanStep>? = null
+)
+
+@Serializable
+data class BoardWorkerQuiet(
+    val `kind`: String,
+    val `text`: String,
+    val `since`: String
+)
+
+@Serializable
+data class BoardWorkerWait(
+    val `kind`: String,
+    val `text`: String,
+    val `since`: String,
+    val `until`: String? = null
+)
+
+@Serializable
+data class BoardWorkerCounts(
+    val `working`: Long,
+    val `quiet`: Long,
+    val `waiting`: Long,
+    val `failed`: Long,
+    val `finished`: Long,
+    val `stopped`: Long,
+    val `active`: Long,
+    val `total`: Long
+)
+
+@Serializable
 data class BoardDeltaEvent(
     @kotlinx.serialization.EncodeDefault val `type`: String = "board.delta",
     val `projectId`: String,
@@ -6695,6 +6744,7 @@ data class BoardDeltaEvent(
     val `decisions`: BoardDecisionsDelta? = null,
     val `archivedLinks`: BoardArchivedLinksDelta? = null,
     val `taskLive`: List<BoardTaskLiveDelta>? = null,
+    val `taskWorkers`: List<BoardTaskWorkersDelta>? = null,
     val `updatedAt`: String?
 ) : ProtocolEvent
 
@@ -6741,6 +6791,20 @@ data class BoardTaskLiveDelta(
     val `plan`: List<BoardLivePlanStep>? = null,
     val `planProgress`: BoardTaskLivePlanProgress? = null,
     val `lines`: BoardLiveLinesDelta? = null
+)
+
+@Serializable
+data class BoardWorkersDelta(
+    val `upsert`: List<BoardTaskWorker>? = null,
+    val `remove`: List<String>? = null,
+    val `order`: List<String>? = null
+)
+
+@Serializable
+data class BoardTaskWorkersDelta(
+    val `taskId`: String,
+    val `workers`: BoardWorkersDelta? = null,
+    val `workerCounts`: BoardWorkerCounts? = null
 )
 
 @Serializable

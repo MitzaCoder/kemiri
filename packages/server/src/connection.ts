@@ -219,12 +219,16 @@ function withoutStatusDetails<T extends { state?: unknown }>(task: T): Omit<T, "
 	return legacy;
 }
 
-function withBoardTaskCapabilities(message: ServerMessage, withTaskSteps: boolean, withRequestDigest: boolean, withStatusDetails: boolean): ServerMessage {
-	if (withTaskSteps && withRequestDigest && withStatusDetails) return message;
+function withBoardTaskCapabilities(message: ServerMessage, withTaskSteps: boolean, withRequestDigest: boolean, withStatusDetails: boolean, withTaskWorkers: boolean): ServerMessage {
+	if (withTaskSteps && withRequestDigest && withStatusDetails && withTaskWorkers) return message;
 	const projectQuestion = (question: import("@kemiri/protocol").BoardQuestion) => !withStatusDetails && question.exchanges?.some(exchange => exchange.feedbackId)
 		? { ...question, exchanges: question.exchanges.map(({ feedbackId: _id, ...exchange }) => exchange) } : question;
 	const projectTask = (task: BoardTask) => {
 		if (!withTaskSteps) task = withLegacyTaskKinds(task);
+		if (!withTaskWorkers && (task.workers || task.workerCounts)) {
+			const { workers: _workers, workerCounts: _counts, ...withoutWorkers } = task;
+			task = withoutWorkers;
+		}
 		if (!withStatusDetails && task.state && (task.state.runningWork || task.state.checkingFeedbackId)) {
 			const { runningWork: _work, checkingFeedbackId: _feedback, ...state } = task.state;
 			task = { ...task, state };
@@ -345,6 +349,7 @@ export class ClientConnection {
 	#clientSupportsRequestDigest = false;
 	#clientSupportsStatusDetails = false;
 	#clientSupportsBoardDelta = false;
+	#clientSupportsTaskWorkers = false;
 	readonly #boardStreams = new Map<string, { board: Board; sequence: number }>();
 	#clientSupportsAnswersWorkAndTasks = false;
 	#clientSupportsAnswersBulkRead = false;
@@ -455,9 +460,12 @@ export class ClientConnection {
 		if (this.#answerSubscriptions.has(projectId)) this.#respond({ type: "answers.changed", projectId, answerId, ...(deleted ? { deleted } : {}) });
 	}
 
+	watchesBoard(projectId: string): boolean { return !this.#closed && this.#boardProjects.has(projectId); }
+
 	/** Push a project's board (without archived tasks) when it changes, only to connections watching that project's board. */
-	notifyBoard(projectId: string, board: Board, legacyBoard: Board, beforeLater = board, liveOnly = false): void {
-		if (this.#boardProjects.has(projectId)) {
+	notifyBoard(projectId: string, board: Board, legacyBoard: Board, beforeLater = board, liveOnly = false, workersOnly = false): void {
+		// To a client that cannot read worker facts nothing changed; an old one would get the whole board again.
+		if (this.#boardProjects.has(projectId) && (!workersOnly || this.#clientSupportsTaskWorkers)) {
 			this.#respond({ type: "board.state", projectId, board: this.#clientSupportsAttentionLater ? board : this.#clientSupportsRequestAttention ? beforeLater : legacyBoard });
 		}
 		if (!liveOnly) this.notifyOverview(projectId);
@@ -2481,6 +2489,7 @@ export class ClientConnection {
 		this.#clientSupportsAnswersBulkRead = this.#features.includes("answers-bulk-read") && request.client?.features?.includes("answers-bulk-read") === true;
 		this.#clientSupportsRequestDigest = this.#features.includes("request-digest") && request.client?.features?.includes("request-digest") === true;
 		this.#clientSupportsBoardDelta = this.#features.includes("board-delta") && request.client?.features?.includes("board-delta") === true;
+		this.#clientSupportsTaskWorkers = this.#features.includes("task-workers") && request.client?.features?.includes("task-workers") === true;
 		this.#clientSupportsStatusDetails = this.#features.includes("task-status-details") && request.client?.features?.includes("task-status-details") === true;
 		this.#clientSupportsTaskSteps = this.#features.includes("task-steps") && request.client?.features?.includes("task-steps") === true;
 		this.#clientSupportsApps = this.#features.includes("apps") && request.client?.features?.includes("apps") === true;
@@ -3160,7 +3169,7 @@ export class ClientConnection {
 				const { requestId: _, ...question } = message.question;
 				message = { ...message, question };
 			}
-			message = withBoardTaskCapabilities(message, this.#clientSupportsTaskSteps, this.#clientSupportsRequestDigest, this.#clientSupportsStatusDetails);
+			message = withBoardTaskCapabilities(message, this.#clientSupportsTaskSteps, this.#clientSupportsRequestDigest, this.#clientSupportsStatusDetails, this.#clientSupportsTaskWorkers);
 			if (message.type === "board.state" && this.#clientSupportsBoardDelta) {
 				const { projectId, board } = message;
 				const before = this.#boardStreams.get(projectId);

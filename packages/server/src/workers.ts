@@ -18,7 +18,7 @@ import { type WorkerBrowserAvailability, type WorkerBrowserService, type Unsaved
 import { mcpRoleExtension } from "./mcp.ts";
 import { agentModelNameSchema, MODEL_NAME_DESCRIPTION, modelRefText, modelSignInProblem, resolveAgentModel, splitModelThinking } from "./model-selection.ts";
 import { recordTimelineRun, workerTimeLine } from "./task-timeline.ts";
-import { activityTracking, endActivitySource } from "./task-activity.ts";
+import { activityRunStart, activityTracking, endActivitySource } from "./task-activity.ts";
 import { noteTaskFact } from "./task-freshness.ts";
 import { workerTaskProgress, workerTaskProgressTool } from "./worker-task-progress.ts";
 import { stateKind } from "./state-identity.ts";
@@ -223,7 +223,8 @@ export async function syncWorkerActivity(tx: Tx, service: WorkerService, worker:
   const source = tracking.sources[id];
   if (source) appendLiveFact(board, worker.taskId, source, worker.updatedAt, "failure", `${worker.id} failed`);
   await foldTaskLiveIn(tx, service.mainId as ConversationId, board, worker.taskId, id, "failed", worker.updatedAt, worker.failure ?? "no reason given", await service.taskArtifactSaves());
-  tracking.sources[id] = { ...tracking.sources[id], actor: { id, kind: "worker", name: worker.id, threadId, conversationId: worker.conversationId, runId }, state: "failed", title: worker.title, since: worker.updatedAt, failure: worker.failure ?? "no reason given" };
+  const startedAt = source && activityRunStart(source);
+  tracking.sources[id] = { ...source, ...(startedAt ? { startedAt } : {}), actor: { id, kind: "worker", name: worker.id, threadId, conversationId: worker.conversationId, runId }, state: "failed", title: worker.title, since: worker.updatedAt, failure: worker.failure ?? "no reason given" };
   tracking.lastEndedAt = worker.updatedAt;
  } else {
   endActivitySource(tracking, id, worker.updatedAt);
@@ -2998,6 +2999,7 @@ function createWorkerExtension(service: WorkerService, models: Models): Extensio
 						for (const source of runningLiveSources(tracking)) {
 							if (source.actor.kind !== "worker" || source.actor.conversationId !== worker.conversationId || source.actor.threadId !== threadId) continue;
 							endActivitySource(tracking, source.actor.id, now);
+							source.movedTo = task.id;
 							const detail = `Moved to ${task.id}`;
 							if (!await foldTaskLiveIn(tx, mainId, board, previous.id, source.actor.id, "moved", now, detail, await service.taskArtifactSaves())) {
 								recordTimelineRun(await openTaskHistory(tx, mainId, previous.id), previous, source.actor, "moved", now, detail);

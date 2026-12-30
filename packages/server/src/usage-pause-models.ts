@@ -3,6 +3,7 @@ import {
 	type Context, type Model, type Models, type ModelsSimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import { defineExtension, GenerationTask, hook, modelRequestAdmission, type ModelRequestAdmission } from "@earendil-works/pi-durable";
+import type { BoardWorkerWait } from "@kemiri/protocol";
 import type { UsagePauseGate } from "./usage-pause.ts";
 
 export function usagePauseConversation(projectId: string, conversationId: number): string {
@@ -14,6 +15,8 @@ type UsagePauseModelsOptions = {
 	isSubscriptionLogin: (login: string) => Promise<boolean>;
 	label: (login: string) => string;
 	now?: () => number;
+	/** A conversation starts or stops waiting for a login to be free again. */
+	onWaitChange?: (projectId: string, conversationId: number) => void;
 };
 type StreamRequest = (model: Model<string>, context: Context, options?: ModelsSimpleStreamOptions) => AssistantMessageEventStream;
 type AdmissionOptions = ModelsSimpleStreamOptions & { [modelRequestAdmission]?: ModelRequestAdmission };
@@ -23,7 +26,36 @@ export class UsagePauseModels {
 	readonly #options: UsagePauseModelsOptions;
 	readonly #conversations = new WeakMap<object, string>();
 
+	readonly #waiting = new Map<string, { login: string; since: number }>();
+
 	constructor(options: UsagePauseModelsOptions) { this.#options = options; }
+
+	/** What holds this conversation's next request, or undefined. */
+	waitOf(projectId: string, conversationId: number): BoardWorkerWait | undefined {
+		const waiting = this.#waiting.get(usagePauseConversation(projectId, conversationId));
+		if (!waiting) return undefined;
+		const pause = this.#options.gate.state().find(item => item.providerLogin === waiting.login);
+		return {
+			kind: "usage_limit", since: new Date(waiting.since).toISOString(),
+			text: `${pause?.pausedBy === "limit-reached" ? "the usage limit" : "the usage pause"} of ${this.#options.label(waiting.login)} to end`,
+			...(pause?.until ? { until: pause.until } : {}),
+		};
+	}
+
+	async #waitForLogin(login: string, signal: AbortSignal | undefined, conversation: string | undefined): Promise<void> {
+		if (conversation === undefined) return this.#options.gate.wait(login, signal);
+		const changed = () => {
+			const [projectId, conversationId] = JSON.parse(conversation) as [string, number];
+			this.#options.onWaitChange?.(projectId, conversationId);
+		};
+		const waiting = { login, since: (this.#options.now ?? Date.now)() };
+		this.#waiting.set(conversation, waiting);
+		changed();
+		try { await this.#options.gate.wait(login, signal, conversation); } finally {
+			if (this.#waiting.get(conversation) === waiting) this.#waiting.delete(conversation);
+			changed();
+		}
+	}
 
 	atLimit(login: string): boolean {
 		return this.#options.gate.atLimit(login);
@@ -70,7 +102,7 @@ export class UsagePauseModels {
 				if (!gate.canSend(login, conversation)) {
 					if (gate.atLimit(login) && admission?.skipLimit?.()) throw new Error("Usage limit reached");
 					await admission?.set(retryAfterLimit ? "retry-after-limit" : "before-send");
-					await gate.wait(login, signal, conversation);
+					await this.#waitForLogin(login, signal, conversation);
 					continue;
 				}
 				if (admission?.waiting !== undefined) {

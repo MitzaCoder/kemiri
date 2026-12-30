@@ -96,8 +96,10 @@ test("keeps a worker running during the outage and accepts Stop without failing 
 	const client = await TestClient.open(setup.server);
 	try {
 		const projectId = await project(client, setup.projectDir);
+		expect((await client.request({ type: "board.task.save", projectId: projectId, task: { title: "Review the kite", description: "", acceptance: null, status: "todo",
+			blockedBy: [], blockedReason: null, writeScopes: [] } })).type).toBe("board.task.save");
 		setup.faux.setResponses([
-			fauxAssistantMessage(fauxToolCall("worker_spawn", { id: "waiting-worker", task: "Review the kite design" }), { stopReason: "toolUse" }),
+			fauxAssistantMessage(fauxToolCall("worker_spawn", { id: "waiting-worker", task: "Review the kite design", taskId: "T1" }), { stopReason: "toolUse" }),
 			fauxAssistantMessage("Worker started."),
 		]);
 		upstream.setResponses([outageResponse()]);
@@ -112,6 +114,8 @@ test("keeps a worker running during the outage and accepts Stop without failing 
 		await worker.waitForView(view => live(view)?.providerOutage?.tries === 1);
 		const { runtime } = await setup.server.manager.open(projectId);
 		expect(await projectHasProviderOutage(runtime.harness)).toBe(true);
+		expect((await runtime.board.get()).tasks[0]?.workers).toEqual([expect.objectContaining({ name: "waiting-worker", state: "waiting",
+			waiting: { kind: "provider", text: "demo-provider to answer again", since: new Date(clock.now()).toISOString(), until: new Date(clock.now() + 5_000).toISOString() } })]);
 		setup.faux.setResponses([
 			fauxAssistantMessage(fauxToolCall("worker_stop", { id: "waiting-worker" }), { stopReason: "toolUse" }),
 			fauxAssistantMessage("Worker stopped."),

@@ -23,6 +23,18 @@ export function applyBoardDelta(before: Board, delta: BoardDeltaEvent): Board | 
 		});
 		if (liveByTask.size) return undefined;
 	}
+	if (delta.taskWorkers) {
+		const workersByTask = new Map(delta.taskWorkers.map(change => [change.taskId, change]));
+		tasks = tasks.map(task => {
+			const change = workersByTask.get(task.id);
+			if (!change) return task;
+			workersByTask.delete(task.id);
+			const { workers: beforeWorkers = [], workerCounts: _counts, ...rest } = task;
+			const workers = applyRowsDelta(beforeWorkers, change.workers);
+			return { ...rest, ...(workers.length ? { workers } : {}), ...(change.workerCounts ? { workerCounts: change.workerCounts } : {}) };
+		});
+		if (workersByTask.size) return undefined;
+	}
 	const archivedLinks = applyRowsDelta(before.archivedLinks ?? [], delta.archivedLinks);
 	return {
 		tasks,

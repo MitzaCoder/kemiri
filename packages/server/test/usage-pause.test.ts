@@ -234,12 +234,18 @@ it("holds a coordinator across server restart, lets another project send, and ac
 		expect(limitAlert).toMatchObject({ type: "notifications.alert", alert: { level: "important" } });
 		const otherView = new ViewClient(client);
 		await otherView.start(otherId);
+		expect((await client.request({ type: "board.task.save", projectId: otherId, task: { title: "Read the notebook", description: "", acceptance: null, status: "todo",
+			blockedBy: [], blockedReason: null, writeScopes: [] } })).type).toBe("board.task.save");
 		setup.faux.setResponses([
-			fauxAssistantMessage(fauxToolCall("worker_spawn", { id: "waiting-worker", task: "Read the notebook" }), { stopReason: "toolUse" }),
+			fauxAssistantMessage(fauxToolCall("worker_spawn", { id: "waiting-worker", task: "Read the notebook", taskId: "T1" }), { stopReason: "toolUse" }),
 			fauxAssistantMessage("Worker started"),
 		]);
 		await submit(otherId, "start worker");
 		await otherView.waitForView(value => value.entries.some(entry => entryText(entry).includes("Worker started")), 3_000);
+		const { board } = (await setup.server.manager.open(otherId)).runtime;
+		await waitFor(async () => (await board.get()).tasks[0]?.workers?.[0]?.state === "waiting");
+		expect((await board.get()).tasks[0]?.workers?.[0]?.waiting).toMatchObject({ kind: "usage_limit", text: expect.stringMatching(/^the usage limit of .+ to end$/),
+			until: iso(Date.parse(endpointReset) + USAGE_RESET_MARGIN_MS) });
 		setup.faux.setResponses([
 			fauxAssistantMessage(fauxToolCall("worker_stop", { id: "waiting-worker" }), { stopReason: "toolUse" }),
 			fauxAssistantMessage("Worker stopped"),

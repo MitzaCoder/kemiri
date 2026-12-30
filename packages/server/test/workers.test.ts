@@ -2087,9 +2087,13 @@ workerTest("link and move a running worker without a second answer or misdirecte
 	expect(tasks[0]!.activity?.actor?.name).not.toBe("reader");
 	expect(tasks[1]).toMatchObject({ status: "in_progress", workerIds: ["reader"], activity: { actor: { name: "reader" } } });
 	expect(tasks[1]!.live).toBeTruthy();
+	// It moved, so it did not finish anything on the first task.
+	expect(tasks[0]!.workers).toBeUndefined();
+	expect(tasks[1]!.workers).toMatchObject([{ name: "reader", state: "working" }]);
 	move.release();
 	await until(async () => (await runtime.workers.state()).workers.reader?.status === "idle");
 	expect(requests).toBe(4);
+	expect((await runtime.board.get()).tasks.map(task => task.workers?.map(worker => worker.state))).toEqual([undefined, ["finished"], undefined]);
 	expect((await runtime.board.get()).tasks.map(task => task.report.results)).toEqual(["- First result.", "- Second result.", ""]);
 	for (const id of ["T1", "T2"]) {
 		const { entries } = await runtime.board.timeline(id);

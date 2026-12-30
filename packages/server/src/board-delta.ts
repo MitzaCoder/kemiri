@@ -25,25 +25,34 @@ function rowsDelta<Row extends { id: string }>(
 
 export function boardChanges(before: Board, after: Board): BoardChanges | undefined {
 	const taskLive: NonNullable<BoardDeltaEvent["taskLive"]> = [];
+	const taskWorkers: NonNullable<BoardDeltaEvent["taskWorkers"]> = [];
 	const tasks = rowsDelta(before.tasks, after.tasks, (old: BoardTask, row: BoardTask) => {
-		if (Bun.deepEquals(old, row)) return false;
-		const { live: oldLive, ...oldTask } = old;
-		const { live, ...task } = row;
-		if (!oldLive || !live || !Bun.deepEquals(oldTask, task)) return true;
-		const { lines, ...metadata } = live;
-		const lineChanges = rowsDelta(oldLive.lines, lines);
-		taskLive.push({ taskId: row.id, ...metadata, ...(lineChanges ? { lines: lineChanges } : {}) });
+		if (old === row || Bun.deepEquals(old, row)) return false;
+		const { live: oldLive, workers: oldWorkers = [], workerCounts: oldCounts, ...oldTask } = old;
+		const { live, workers = [], workerCounts, ...task } = row;
+		if (!Bun.deepEquals(oldTask, task)) return true;
+		if (!Bun.deepEquals(oldLive, live)) {
+			if (!oldLive || !live) return true;
+			const { lines, ...metadata } = live;
+			const lineChanges = rowsDelta(oldLive.lines, lines);
+			taskLive.push({ taskId: row.id, ...metadata, ...(lineChanges ? { lines: lineChanges } : {}) });
+		}
+		const workerChanges = rowsDelta(oldWorkers, workers);
+		if (workerChanges || !Bun.deepEquals(oldCounts, workerCounts)) {
+			taskWorkers.push({ taskId: row.id, ...(workerChanges ? { workers: workerChanges } : {}), ...(workerCounts ? { workerCounts } : {}) });
+		}
 		return false;
 	});
 	const questions = rowsDelta(before.questions, after.questions);
 	const decisions = rowsDelta(before.decisions, after.decisions);
 	const archivedLinks = rowsDelta(before.archivedLinks ?? [], after.archivedLinks ?? []);
-	if (!tasks && !questions && !decisions && !archivedLinks && !taskLive.length && before.updatedAt === after.updatedAt) return undefined;
+	if (!tasks && !questions && !decisions && !archivedLinks && !taskLive.length && !taskWorkers.length && before.updatedAt === after.updatedAt) return undefined;
 	return {
 		...(tasks ? { tasks } : {}),
 		...(questions ? { questions } : {}),
 		...(decisions ? { decisions } : {}),
 		...(archivedLinks ? { archivedLinks } : {}),
 		...(taskLive.length ? { taskLive } : {}),
+		...(taskWorkers.length ? { taskWorkers } : {}),
 	};
 }

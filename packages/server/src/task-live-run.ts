@@ -63,6 +63,8 @@ export class TaskLiveRun {
  commitsWithoutId = 0;
  #pulseKey: string | undefined;
  pulse: BoardLivePulse | undefined;
+ /** A step of a vendor's own program runs; its output is not visible here. */
+ get runsVendorStep(): boolean { return this.#acpRunning.size > 0; }
  get steps(): number { return this.#calls.size + this.#nestedSteps + this.#acpCalls.size; }
 
  #changedPath(name: string, args: Record<string, unknown>): string | undefined {

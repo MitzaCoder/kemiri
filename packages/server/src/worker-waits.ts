@@ -1,5 +1,6 @@
 /** What a worker waits on: a running command and the coordinator's messages it has not read. Facts, not alarms. */
 import type { HarnessInspection } from "@earendil-works/pi-durable";
+import type { BoardWorkerQuiet } from "@kemiri/protocol";
 import { formatMeterDuration, type RunningCommand } from "./command-meter.ts";
 
 /** A quiet build is normal, so a command is only mentioned once it was silent, or ran, this long. */
@@ -88,4 +89,38 @@ export function unreadWorkerMessages(inspection: HarnessInspection, reporterKind
 		unread.set(input.conversationId, messages);
 	}
 	return unread;
+}
+
+/** A model can think for minutes without sending a word, so it counts as quiet later than a command. */
+export const MODEL_SILENT_MS = 5 * 60_000;
+
+/** The part of a run that can go quiet. Undefined when a step runs whose output nobody sees: then silence says nothing. */
+export type WorkerOutput =
+	| { kind: "command"; commands: readonly RunningCommand[] }
+	| { kind: "model" | "agent" };
+export type QuietAfter = { command: number; model: number };
+export const QUIET_AFTER: QuietAfter = { command: COMMAND_SILENT_MS, model: MODEL_SILENT_MS };
+
+const QUIET_TEXT = {
+	command: "Its command has printed nothing",
+	commands: "Its commands have printed nothing",
+	model: "Its model has sent nothing",
+	agent: "Its agent program has reported nothing",
+};
+
+/**
+ * Whether a worker gave no sign of life for long, and otherwise when to look again. One command that prints, or whose
+ * output is not streamed, is enough not to call it quiet: unlike `quietest`, this speaks for the whole worker.
+ */
+export function workerQuiet(output: WorkerOutput | undefined, lastChangeAt: number, now: number, quietAfter = QUIET_AFTER): { quiet?: BoardWorkerQuiet; checkAt?: number } {
+	if (output === undefined) return {};
+	let since = lastChangeAt;
+	let text = QUIET_TEXT[output.kind];
+	if (output.kind === "command") {
+		if (output.commands.length === 0 || output.commands.some(command => !command.reportsOutput)) return {};
+		since = Math.max(since, ...output.commands.map(silentSince));
+		if (output.commands.length > 1) text = QUIET_TEXT.commands;
+	}
+	const checkAt = since + (output.kind === "command" ? quietAfter.command : quietAfter.model);
+	return now < checkAt ? { checkAt } : { quiet: { kind: output.kind, text, since: new Date(since).toISOString() } };
 }

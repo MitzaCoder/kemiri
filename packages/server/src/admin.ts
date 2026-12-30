@@ -1,6 +1,6 @@
 import { dlopen, ptr } from "bun:ffi";
 import { defineExtension, defineTool, type Registry, type ToolRegistration } from "@earendil-works/pi-durable";
-import type { AdminRequest, SkillRole } from "@kemiri/protocol";
+import type { AdminRequest, BoardWorkerWait, SkillRole } from "@kemiri/protocol";
 import { Type } from "typebox";
 import {
 	closeSync,
@@ -253,6 +253,11 @@ export class AdminCommands {
 		this.#state.requests = this.#state.requests.filter(r => r.projectId !== projectId);
 		if (this.#state.projects) this.#state.projects = this.#state.projects.filter(p => p.projectId !== projectId);
 		this.#save();
+	}
+	/** The approval a running call of this conversation waits for. After ten minutes the call goes on without it. */
+	waitOf(projectId: string, conversationId: number): BoardWorkerWait | undefined {
+		const waiting = [...this.#waiters.keys()].find(r => r.projectId === projectId && r.conversationId === conversationId && r.status === "waiting");
+		return waiting && { kind: "approval", text: "your approval of an administrator command", since: waiting.createdAt };
 	}
 	/** Unlike list(), do not expire pending requests while inspecting ownership. */
 	requestIdsFor(projectId: string, conversations: ReadonlySet<number>) {

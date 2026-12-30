@@ -12,6 +12,8 @@ import {
 	boardStateIsFor,
 	formatMinutes,
 	inProgressText,
+	activeWorkersText,
+	workerReasonText,
 	isBoardMessage,
 	parseTaskReference,
 	type HarnessWebSocket,
@@ -397,5 +399,22 @@ describe("the task timeline and feedback", () => {
 		expect(parseTaskReference("[task T12] fix it")).toEqual({ taskId: "T12", feedbackId: null, text: "fix it" });
 		expect(parseTaskReference("[task T 1] odd")).toEqual({ taskId: null, feedbackId: null, text: "[task T 1] odd" });
 		expect(parseTaskReference("plain")).toEqual({ taskId: null, feedbackId: null, text: "plain" });
+	});
+});
+
+describe("worker facts", () => {
+	const clock = (iso: string) => iso.slice(11, 16);
+	it("counts active workers, and says nothing when nobody works or the server is older", () => {
+		const none = { working: 0, quiet: 0, waiting: 0, failed: 1, finished: 2, stopped: 0, active: 0, total: 3 };
+		expect(activeWorkersText({ ...none, working: 2, quiet: 1, active: 3 })).toBe("2 working · 1 quiet");
+		expect(activeWorkersText(none)).toBeUndefined();
+		expect(activeWorkersText(undefined)).toBeUndefined();
+	});
+	it("gives the reason as a fact with a local time", () => {
+		const since = "2026-06-01T14:06:00.000Z";
+		expect(workerReasonText({ state: "quiet", quiet: { kind: "command", text: "Its command has printed nothing", since } }, clock)).toBe("Its command has printed nothing since 14:06.");
+		expect(workerReasonText({ state: "waiting", waiting: { kind: "provider", text: "Demo Provider to answer again", since, until: "2026-06-01T14:08:00.000Z" } }, clock)).toBe("Waiting for Demo Provider to answer again, until 14:08.");
+		expect(workerReasonText({ state: "failed", failure: "The model did not answer" }, clock)).toBe("Failed: The model did not answer");
+		expect(workerReasonText({ state: "working" }, clock)).toBeUndefined();
 	});
 });
