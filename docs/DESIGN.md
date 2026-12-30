@@ -12570,6 +12570,10 @@ client leaves `Ready`.
   `conversation`, `entries`, `before`, `keepWarm`, `queued`, and outage overlays are unchanged, and preserves
   field identity on the fallback `diffRevisions` path so unchanged subtrees short-circuit. `ProjectManager.watchContext`
   likewise skips `JSON.stringify(docs["pi.agent"])` when `entries`, `docs["pi.agent"]`, and compaction count are unchanged.
+- **Compressed socket messages (`packages/server/src/server.ts`, T853)**: the server accepts WebSocket
+  `permessage-deflate`, which browsers and OkHttp offer by themselves. Only messages of 1,024 characters or more are
+  compressed, so streamed tokens stay cheap. Boards, worker lists and transcripts shrink three to four times. Binary
+  terminal and browser frames are never compressed, and a client that does not offer the extension gets plain text.
 - **Project-scoped state pushes and bounded worker summaries (`packages/server/src/connection.ts`, `server.ts`, `workers.ts`, `packages/client/src/client.ts`)**:
   `project.state` continues to broadcast to every connected client so sidebar badges stay live across all projects.
   Per-project streams (`board.state`/`board.delta`, `workers.state`, `threads.state`/`threads.message`, and

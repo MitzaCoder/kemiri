@@ -157,6 +157,9 @@ export class ShutdownTimeoutError extends Error {
 	}
 }
 
+/** Shorter messages, such as streamed tokens, cost more to compress than they save. */
+const COMPRESSED_MESSAGE_MIN = 1024;
+
 export type StartServerOptions = {
 	/** Maximum time `stop()` waits for in-flight shutdown cleanup after closing the HTTP listener. Default 10 s. */
 	shutdownTimeoutMs?: number;
@@ -1297,7 +1300,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			artifactUrls: { signer: artifactSigner, origin: ws.data.origin },
 			io: {
 				send: (message) => {
-					ws.send(JSON.stringify(message));
+					const text = JSON.stringify(message);
+					ws.send(text, text.length >= COMPRESSED_MESSAGE_MIN);
 				},
 				sendBinary: (bytes) => {
 					ws.sendBinary(bytes);
@@ -1600,6 +1604,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			},
 			// Image inputs arrive as base64 inside a submit request.
 			maxPayloadLength: 32 * 1024 * 1024,
+			// Lists and transcripts shrink three to four times, which is most of the wait on a phone (T853).
+			perMessageDeflate: true,
 		},
 		error(error) {
 			log("http error: request failed");
