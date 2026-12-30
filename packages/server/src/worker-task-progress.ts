@@ -13,7 +13,7 @@ export const workerTaskProgressTool = (taskLive: boolean) => ({
 	name: "task_progress",
 	description:
 		"Keep the report of your assigned board task current; the board report is the record of your work. " +
-		"Now is written automatically. Optional `now` is a few-word phase, only when it really changes; prefer `addResultBlocks` for finished Results, one fact per block. " +
+		"Now is written automatically. Optional `now` is a few-word phase, only when it really changes; `addResultBlocks` adds finished Results. " +
 		"`checks` updates checks by name; `milestone` saves a snapshot of the task. Questions and warnings go in your final report, not here. " +
 		(taskLive ? "Write `plan` once unless steps change. As each step finishes, send {\"tick\":[1]} (use its number). Do not wait until the end. " : "") +
 		"With no update fields, reads the task and its eventSeq. You can pass that as coveredEventSeq when writing later, so anything that happened since stays marked.",
@@ -86,7 +86,7 @@ export async function workerTaskProgress(args: WorkerTaskProgressArgs, options: 
 		await validateAgentCodeLinks(options.codeLinkSource, reportCodeLinkTexts(report));
 		const task = await commit((tx) => writeReportIn(tx, mainId, report, key, at, options.artifactScope));
 		const milestone = args.milestone === undefined ? "" : `; milestone "${args.milestone.trim()}" saved`;
-		const warnings = reportTextWarnings({ results: args.addResult }, { results: args.addResultBlocks });
+		const warnings = reportTextWarnings({ results: args.addResult }, { results: args.addResultBlocks }, args.addResultBlocks && task.report.blocks?.results);
 		const plan = planUpdate ? " Run plan updated." : "";
 		return progressText(`Updated the report of ${task.id} (report r${task.report.revision}${milestone}).${plan}${warnings}`, task.id);
 	} catch (error) {

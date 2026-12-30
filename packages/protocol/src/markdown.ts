@@ -36,3 +36,9 @@ export function markdownText(source: string, preserveLineBreaks = false): string
 		? plain.replace(/[^\S\n]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n")
 		: plain.replace(/\s+/g, " ")).trim();
 }
+
+/** The first line that says something, for one-line previews. A heading or a table does only when there is nothing else. */
+export function firstReportLine(markdown: string | undefined): string {
+	const lines = (markdown ?? "").split(/[\r\n\u2028\u2029]+/).map(line => line.trim()).filter(Boolean);
+	return lines.find(line => !/^(?:#{1,6}\s|\|)/.test(line)) ?? lines[0]?.replace(/^#{1,6}\s+/, "") ?? "";
+}

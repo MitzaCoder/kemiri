@@ -1,5 +1,5 @@
 import { ReportBlocksSchema, type Artifact, type BoardTaskReport, type ReportBlock, type ReportBlockSection } from '@kemiri/protocol';
-import { Marked, type Tokens } from 'marked';
+import { Lexer, Marked, type Token, type Tokens } from 'marked';
 import { Check } from 'typebox/value';
 import { artifactVersions } from './artifact-versions.js';
 
@@ -12,7 +12,13 @@ const signedArtifactUrl = /(?:\/|%2f)artifacts(?:\/|%2f)[^\s]*?(?:\?|%3f)[^\s]*?
 
 function isInlineProse(text: string): boolean {
 	const tokens = markdown.lexer(text.trim());
-	if (tokens.length !== 1 || tokens[0]?.type !== 'paragraph') return false;
+	return tokens.length === 1 && tokens[0]?.type === 'paragraph' && isSafeInline(tokens);
+}
+
+/** List items and cells are only read inline, so "-" or "1." is just text there. */
+const isInlineLine = (text: string) => isSafeInline(Lexer.lexInline(text.trim()));
+
+function isSafeInline(tokens: Token[]): boolean {
 	let safe = true;
 	markdown.walkTokens(tokens, token => {
 		if (['html', 'image', 'del'].includes(token.type)) safe = false;
@@ -29,6 +35,9 @@ function isRenderable(block: ReportBlock): boolean {
 			(block.context === undefined || isInlineProse(block.context));
 	}
 	if ('title' in block && rawHtml.test(block.title)) return false;
+	if (block.kind === 'heading') return !rawHtml.test(block.text);
+	if (block.kind === 'list') return block.items.every(isInlineLine);
+	if (block.kind === 'table') return block.rows.every(row => row.length === block.columns.length) && [block.columns, ...block.rows].flat().every(isInlineLine);
 	if (block.kind === 'setup') return block.facts.every(({ label, value }) => !rawHtml.test(label) && !rawHtml.test(value));
 	return isInlineProse(block.text);
 }
@@ -70,4 +79,12 @@ export function reportBlockGroups(blocks: readonly ReportBlock[]) {
 		else groups.push({ kind: block.kind, blocks: [block] });
 	}
 	return groups;
+}
+
+/** Which columns hold only numbers, amounts or times: those line up on the right. */
+export function numericColumns({ columns, rows }: Extract<ReportBlock, { kind: 'table' }>): boolean[] {
+	return columns.map((_column, index) => {
+		const cells = rows.map(row => row[index]!.trim()).filter(cell => cell && !/^[-–—]$/.test(cell));
+		return index > 0 && cells.length > 0 && cells.every(cell => /^[+\-−~<>≤≥$€£]?\s?\d[\d\s.,:%]*(?:\s?[\p{L}/%€$£]{1,5})?$/u.test(cell));
+	});
 }

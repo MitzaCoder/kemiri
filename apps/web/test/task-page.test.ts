@@ -245,6 +245,18 @@ describe('reports', () => {
 		expect(reportHeading(report({ results: '**Cause:** no flour. # not a heading' }), 'underWay')).toBe('So far');
 		expect(page(task('T1', { status: 'done', report: own }))).toContain('aria-label="Report"');
 	});
+	test('headings, text, lists and a table are drawn as written', () => {
+		const blocks = { results: [
+			{ kind: 'heading' as const, text: 'What customers see' }, { kind: 'text' as const, text: 'They choose a **time**.' }, { kind: 'list' as const, items: ['Bread', 'Rolls'] },
+			{ kind: 'table' as const, columns: ['Day', 'Orders', 'Note'], rows: [['Friday', '120', 'Rain'], ['Saturday', '-', '']] },
+		] };
+		const html = page(task('T1', { status: 'done', report: report({ results: '### What customers see', blocks }) }));
+		expect(html).toMatch(/<h3[^>]*>What customers see<\/h3>/);
+		expect(words(html)).toContain('What customers see They choose a time . Bread Rolls Day Orders Note Friday 120 Rain Saturday -');
+		expect(html).toMatch(/<th scope="col" class="[^"]*\bnumeric/);
+		expect(html.match(/<th scope="row"/g)).toHaveLength(2);
+		expect(html).toContain('aria-label="Report"');
+	});
 	test('the summary replaces the goal once finished, and stands beside it before', () => {
 		const shown = { goal: 'Fresh bread at seven.', report: report({ summary: 'Bread is on the shelf.' }) };
 		expect(words(page(task('T1', { status: 'done', ...shown })))).not.toContain('Fresh bread at seven.');

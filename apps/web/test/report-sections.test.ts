@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { Artifact, ReportBlock, ReportBlocks } from '@kemiri/protocol';
-import { readReportSection, reportBlockGroups, reportProofArtifact, type TaskReportSections } from '../src/lib/report-sections.js';
+import { numericColumns, readReportSection, reportBlockGroups, reportProofArtifact, type TaskReportSections } from '../src/lib/report-sections.js';
 import { taskChanges } from '../src/lib/tasks.js';
 
 const outcome = { kind: 'outcome', text: 'The desk is ready.' } as const;
@@ -10,6 +10,7 @@ const wireBlocks = (results: unknown): ReportBlocks => ({ results, next: [{ kind
 test.each([
 	[{ kind: 'future' }], [{ kind: 'finding', title: 'No observation' }], [{ kind: 'step', text: 'Wrong section.' }],
 	[{ kind: 'setup', title: 'Invalid facts', facts: [{ label: 'Port', value: 80 }] }], [{ kind: 'metric', label: 'Wait', value: Infinity }],
+	[{ kind: 'table', columns: ['Day'], rows: [['Friday', '120']] }], [{ kind: 'list', items: [] }], [{ kind: 'heading', text: '<b>Day</b>' }],
 	[{ kind: 'outcome', text: 'An ![image](https://example.test/image.png).' }], [null],
 ])('rejects the entire section when a block is unsupported or malformed (%j)', bad => {
 	const mixed = { ...report, blocks: wireBlocks([outcome, bad]) };
@@ -75,4 +76,18 @@ test('history reports reorder alongside added and removed blocks without calling
 		structure: { added: 1, removed: 1, reordered: true },
 		lines: [{ kind: 'removed', text: proof.text }, { kind: 'added', text: 'Cleaned up: The desk cleared its book.' }],
 	});
+});
+
+test('history compares what lists and tables say', () => {
+	const table = { kind: 'table', columns: ['Day', 'Orders'], rows: [['Friday', '120']] } as const;
+	const before = snapshot('Before', results({ kind: 'list', items: ['Bread', 'Rolls'] }, { ...table, columns: [...table.columns], rows: [['Friday', '120']] }));
+	const after = snapshot('After', results({ kind: 'list', items: ['Bread'] }, { ...table, columns: [...table.columns], rows: [['Friday', '130']] }));
+	expect(taskChanges(before, after).sections[0]?.lines).toEqual([
+		{ kind: 'removed', text: 'Rolls' }, { kind: 'removed', text: 'Day: Friday, Orders: 120' }, { kind: 'added', text: 'Day: Friday, Orders: 130' },
+	]);
+});
+
+test('only columns of numbers, amounts and times line up on the right', () => {
+	const rows = [['2', '120', '0.4 s', '8:30', '12 of 14 rows'], ['3', '-', '1,200 ms', '', '9']];
+	expect(numericColumns({ kind: 'table', columns: ['Oven', 'Orders', 'Wait', 'At', 'Note'], rows })).toEqual([false, true, true, true, false]);
 });

@@ -6,6 +6,8 @@ import { APP_LIST_TOOL, APP_PUBLISH_TOOL, APP_START_TOOL, APP_STOP_TOOL, APP_UNP
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId, Harness, Tx } from "@earendil-works/pi-durable";
 import type { Tool } from "@earendil-works/pi-mcp";
+import type { JsonObject } from "@earendil-works/pi-ai";
+import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import { realpath } from "node:fs/promises";
 import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
@@ -70,8 +72,13 @@ export async function officialAgentWorkerTools(options: {
 			const taskId = options.currentTaskId ? await options.currentTaskId() : options.taskId;
 			if (name === taskProgress.name) {
 				if (!taskId) return bridgeToolError("No board task is assigned. Include progress in the final report.");
-				if (!Check(progressParameters, args) || Object.keys(args).some(key => !Object.hasOwn(progressParameters.properties, key))) return bridgeToolError("Invalid task_progress arguments.");
-				const result = await workerTaskProgress(args as Static<typeof progressParameters>, {
+				const unknown = Object.keys(args ?? {}).find(key => !Object.hasOwn(progressParameters.properties, key));
+				if (unknown !== undefined) return bridgeToolError(`task_progress has no field "${unknown}".`);
+				let update: Static<typeof progressParameters>;
+				// The same reading as for native tools: it names the field to repair.
+				try { update = validateToolArguments({ name: progressName, description, parameters: progressParameters }, { type: "toolCall", id: key, name: progressName, arguments: args as JsonObject }); }
+				catch (error) { return bridgeToolError(errorMessage(error)); }
+				const result = await workerTaskProgress(update, {
 					harness, mainId, context: BACKGROUND_CONTEXT, scope: { taskId, workerId, threadId }, taskLive, key, assignedTaskOnly: true, artifactScope: { store: artifacts, projectId }, codeLinkSource: options.codeLinkSource,
 					commit: change => harness.commit(async tx => {
 						if (!await isCurrent(tx) || signal.aborted) throw new Error("This worker's bridge is no longer active.");

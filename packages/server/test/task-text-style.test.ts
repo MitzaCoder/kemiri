@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import type { ResultBlock } from "@kemiri/protocol";
 import { reportTextWarnings, taskTextWarnings } from "../src/task-text-style.ts";
 import { crowdedResults, crowdedResultsWarnings } from "./fixtures/report-block-warnings.ts";
 import { resultsParagraphWarning, wrappedReportParagraph } from "./fixtures/report-paragraph.ts";
@@ -26,7 +27,7 @@ describe("task text warnings", () => {
 		expect(report(singleLine)).toBe(warning);
 		expect(report(wrapped)).toBe(warning);
 		expect(prose(wrapped)).toBe("");
-		expect(report(`${fortyWords}\n${fortyWords}`)).toBe("\nResults, “This line has fifteen words…”: Split this 80-word paragraph: Give each fact its own block: a finding, setup, proof or other Results block.");
+		expect(report(`${fortyWords}\n${fortyWords}`)).toBe("\nResults, “This line has fifteen words…”: Split this 80-word paragraph: Use a short text block for each thought, or a list block for things that are a list.");
 	});
 
 	it("counts only prose and starts a new passage at a blank line", () => {
@@ -158,7 +159,31 @@ describe("typed report warnings", () => {
 	});
 
 	it("caps style warnings at three without losing the separate chat pointer warning", () => {
-		const warnings = reportTextWarnings({}, { results: [...crowdedResults, ...crowdedResults], steps: [{ kind: "step", text: "See chat for the commands." }] });
+		const warnings = reportTextWarnings({}, { results: [...crowdedResults, { kind: "outcome", text: "The desk closed." }, ...crowdedResults], steps: [{ kind: "step", text: "See chat for the commands." }] });
 		expect(warnings.trim().split("\n")).toEqual([expect.stringContaining("This points at the chat."), ...crowdedResultsWarnings, crowdedResultsWarnings[0]]);
+	});
+
+	it("lets a paragraph hold a few short sentences and still flags a long sentence, paragraph or list item", () => {
+		const warn = (block: ResultBlock) => reportTextWarnings({}, { results: [block] });
+		expect(warn({ kind: "text", text: "After the basket they choose a time from a grid. A full time is grey and names the next free one. They can change it until 18:00 the day before." })).toBe("");
+		expect(warn({ kind: "text", text: `The desk opened. ${"word ".repeat(31)}ended.` })).toContain("Split the sentence that has over 30 words.");
+		expect(warn({ kind: "text", text: "The desk opened at nine today. ".repeat(11) })).toContain("Split this 66-word block: Use a short text block for each thought");
+		expect(warn({ kind: "list", items: ["Bread", "word ".repeat(31)] })).toContain("Shorten this item");
+		expect(warn({ kind: "table", columns: ["Day"], rows: [["Seen in a1b2c3d"]] })).toContain(revisionWarning);
+	});
+
+	it("says once, with an example, that four titled findings in a row read like a form", () => {
+		const finding = { kind: "finding", title: "Bread", text: "It is on the shelf." } as const;
+		const heading = { kind: "heading", text: "What customers see" } as const;
+		const run = (count: number) => Array<ResultBlock>(count).fill(finding);
+		const warn = (submitted: ResultBlock[], saved?: ResultBlock[]) => reportTextWarnings({}, { results: submitted }, saved);
+		expect(warn(run(3))).toBe("");
+		expect(warn([...run(3), heading, ...run(3)])).toBe("");
+		expect(warn(run(5))).toStartWith('\nResults: 5 titled findings in a row read like a form. Better: a heading or two');
+		expect(warn([...run(4), heading])).toContain("Results: 4 titled findings");
+		expect(warn(run(1), run(3))).toBe("");
+		expect(warn(run(1), run(4))).toContain("Results: 4 titled findings");
+		expect(warn(run(1), run(5))).toBe("");
+		expect(warn([heading], run(5))).toBe("");
 	});
 });

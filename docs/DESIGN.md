@@ -4456,8 +4456,8 @@ reloads its native session with a fresh bearer for the new task.
 The scoped tools are `task_progress` (requires a current assignment), `artifact_save` and the app tools
 when enabled. Progress uses the native worker schema and report writer, including the same activity trail and,
 with `task-live`, `plan` and `tick`. Antigravity compiles advertised regex patterns with Go's RE2 at startup.
-The shared report block schema uses patterns that work in both RE2 and JavaScript, retaining nonblank,
-single-line validation without a bridge-only rewrite. The stdio bridge test walks patterns in every advertised
+The offered report schema uses only patterns that work in both RE2 and JavaScript; the server checks for blank
+and multi-line text itself. The stdio bridge test walks patterns in every advertised
 input schema and checks for incompatible syntax such as lookarounds, backreferences and `\u` escapes.
 Saves infer the task from the capability (or keep conversation scope when unassigned), reuse native tags and versioning, and only copy regular files whose
 resolved paths stay within the worker's workspace or its own proof folder. No IDs for selecting another scope and
@@ -5646,8 +5646,7 @@ is where they talk.
   status checks and small errands with `board answer`. Work with a result to review or that needs a worker for more
   than a few minutes gets a task. Questions about a task still go on that task. Without the feature, every subject
   still gets a task.
-- **A report per task, rewritten in place.** Now is automatic. Prefer typed blocks for new reports, with one fact
-  per block. A short Next or a long numbered procedure can still be plain Markdown. Lead with what changed for
+- **A report per task, rewritten in place.** Now is automatic. Prefer typed blocks for new reports. A short Next or a long numbered procedure can still be plain Markdown. Lead with what changed for
   the reader. Write whole sentences with verbs and small words, about 20 words per prose line, without semicolon
   chains. Use names instead of bare IDs. Don't repeat status, decisions, questions or files. Leave hashes, change
   IDs, check counts, paths and worker names to the record: tie commits to the task with `Kemiri-Task` trailers
@@ -5655,8 +5654,8 @@ is where they talk.
 - **Typed report blocks (T356).** `hello.features` includes `task-report-blocks`; the legacy feature set does
   not assume it. `board.write_report.blocks` replaces each named section's ordered list; omission preserves it
   and `[]` clears it. A string write removes blocks from just that section. Sending both forms for one section
-  fails. Summary takes up to two outcomes; Results takes outcomes, findings, setup, proof, cleanup, risks and
-  metrics; Not done takes risks; Next takes next actions; Your steps takes steps with optional exact copy text.
+  fails. Summary takes up to two outcomes; Results takes headings, text, lists, tables, outcomes, findings, setup,
+  proof, cleanup, risks and metrics; Not done takes risks; Next takes next actions; Your steps takes steps with optional exact copy text.
   Each section holds up to 64 blocks, each write submits at most 32 KiB of typed data, and setup has at most eight
   label/value pairs. Proof stores only a saved artifact ID and optional retained version for this project and task.
   The same transaction writes deterministic Markdown mirrors for older readers and history.
@@ -5664,8 +5663,26 @@ is where they talk.
   Android keeps blocks as opaque JSON on the wire and decodes them at the presentation boundary, so an unknown kind
   or malformed section cannot break board/history decoding.
   `show_task` and worker reads use the readable mirrors without fetching artifact bytes. The compact list is unchanged.
+- **Reports in the agent's own shape (T868, `task-report-prose`).** Results adds `heading` (plain text), `text` (one
+  paragraph), `list` (`items`, optional `ordered`) and `table` (`columns` and `rows`, up to 8 columns). The feature is
+  advertised in `hello.features` and is not in the legacy set. Clients do not opt in: a reader that does not know a
+  block shows that section's Markdown copy, as for any unknown kind. Android does so until it draws them. The older
+  kinds stay valid, so old reports and running agents need no migration.
+  - The guidance (`RESULTS_BLOCK_RULE` in `workers.ts`, shared by coordinators and workers) asks for zero to four
+    headings that name the content, with a short example for a bug, a study, a feature and work still going on. The
+    examples name content on purpose, because generic headings would be copied as a new form. What each kind is for is
+    said once, in `RESULT_BLOCKS_HINT` in both report tools.
+  - The offered schemas (`ReportBlocksInputSchema`, `ResultBlockInputSchema`) carry no line patterns; the stored ones
+    stay strict. `readReportBlocks` folds wrapped lines, `## ` before a heading, several paragraphs in one text block and
+    short table rows. What it cannot save it refuses whole, naming the block and the repair, for example “text holds a list;
+    send its lines as the items of a list block”. The official-agent bridge names the wrong field too.
+  - Four or more findings in a row are saved with a hint and an example, once per run, also when a worker adds them one
+    at a time. A text block may hold a few short sentences: its limits are 30 words per sentence and 60 in all.
+  - One-line previews (`firstReportLine`: parts digest, task rows, brief) skip headings and tables. The mirror escapes only
+    Markdown marks in headings, so search finds their words. History compares list items and table rows as facts.
+  - Web draws numeric columns on the right and lets a wide table scroll sideways inside the page.
 - **Request rollup (T458).** The coordinator writes the request report for the whole result. The board reads
-  each part's first Summary line (or first Results line), named check counts and Not done item count for the
+  each part's first Summary line (or first Results line that is not a heading or table), named check counts and Not done item count for the
   checklist. The request's `derivedNotDone` entries name dropped parts and their reasons alongside, not inside,
   the authored report. Older drops may have no recorded reason. `show_task` prints these Not done lines and a
   compact Parts digest from the live board, without reading any part history or proof files.
@@ -5701,7 +5718,7 @@ is where they talk.
   Needs you already counts steps separately from reviews. The `task-step-alerts` capability keeps this push
   preference out of requests to servers that do not understand it.
 - **Who writes.** Workers use `task_progress` on their current task. They can set a Now phase, add
-  Results and record checks. `task_progress.addResultBlocks` appends one to eight Results blocks instead of
+  Results and record checks. `task_progress.addResultBlocks` appends up to 24 Results blocks instead of
   `addResult`; native, code-mode and the scoped official-agent MCP bridge share one schema and writer.
   The first typed append preserves existing Markdown as a server-owned segment. A legacy append to typed
   Results becomes an outcome for a simple bullet or a preserved Markdown segment otherwise. Durable tool
@@ -5750,8 +5767,8 @@ is where they talk.
   in `ask` on the request: open with the question a choice can answer, then give at most three short lines needed to choose.
   Put the answer in each choice's label and what happens in its effect. Mark at most one choice as recommended
   and say why in the question context.
-  Title each finding in Results and say what held or didn't. Put conditions in setup, caption proof with what
-  it shows, and put gaps in Not done. Save a table or diagram as a task file, but keep the conclusions in the
+  Give Results the shape the work needs, with headings that name the content, and say what held or didn't. Put
+  test conditions in setup, caption proof with what it shows, and put gaps in Not done. Save a big table or diagram as a task file, but keep the conclusions in the
   report. Put complete answers in the feedback note: short status answers stay there, longer answers also update
   the report. Keep steps and answers complete. The chat reply can briefly point to the task.
 - **Across tasks.** With `task-state`, list groups are Needs you (Failed, Answer needed, Ready for review),
@@ -8847,7 +8864,7 @@ its own list, and a timeline; the description stays the original ask and the rep
     or list choices in the question text. Legacy report paragraphs and list passages over 60 prose words get a
     hint to use blocks instead, even when softly wrapped. Headings, tables, code and URLs don't count toward that
     limit. Typed reports are checked on their submitted titles, text and metric context, not JSON or Markdown
-    mirrors. A body over 50 prose words or with an apparent list of facts gets a split hint. Inline code and URLs
+    mirrors. A body over 50 prose words or with an apparent list of facts gets a split hint (text blocks: see T868). Inline code and URLs
     are masked; exact copy text, setup values and metric values aren't prose. `write_report` and native, code-mode
     and official-agent MCP `task_progress` use the same report warnings. Each passage gets one style diagnostic
     with any revision-ID hint included, up to three per reply. Warnings never change or reject a save.
@@ -11289,7 +11306,7 @@ in that conversation. This is a display rule, not the outside-model approval cou
   - `finished` (review, waiting for you, done, dropped): Files, the report as "Result", Not done, Next, the parts, details.
     Live work wins over a stored review status, but not over a closed one.
   A task blocked by another shows that task's title, state and workers in an untinted block; it is tinted only when the
-  owner must act. The report gets the page's own heading only when it has no headings itself.
+  owner must act. The report gets the page's own heading only when it has no headings itself, as heading blocks or in Markdown.
 - **Workers and parts first (T865, web).** `TaskWorkSection` is one list. The heading says how many workers are active on
   how many parts, the line below it how many are working, quiet, waiting and failed. Numbers come from the server's
   `workerCounts`. On servers without `task-workers`, `workOnTask` builds the same worker shape from `task.live`, the

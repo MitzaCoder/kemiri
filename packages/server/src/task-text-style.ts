@@ -1,7 +1,7 @@
 import { REPORT_BLOCK_SECTIONS, type ReportBlocksInput, type ReportBlockSection } from "@kemiri/protocol";
 import { CHAT_POINTER_WARNING, pointsAtChat } from "./task-chat-pointer.ts";
 
-type TaskTextField = { name: string; text?: string | null; question?: boolean; paragraphs?: boolean; blockProse?: "title" | "body" };
+type TaskTextField = { name: string; text?: string | null; question?: boolean; paragraphs?: boolean; blockProse?: "title" | "body" | "paragraph" | "item" };
 type ProseLine = { text: string; quoteDepth: number; listContentIndent?: number; indent: number };
 
 const LINE_WORD_LIMIT = 30;
@@ -9,6 +9,8 @@ const PARAGRAPH_WORD_LIMIT = 60;
 // Two short sentences plus a little context still fit; a block should be tighter than a legacy paragraph.
 const BLOCK_WORD_LIMIT = 50;
 const WARNING_LIMIT = 3;
+const TITLED_RUN_LIMIT = 4;
+const sentenceEnd = /[.!?]["'”’)*_\]~]*\s+(?=["'“‘(*_]*\p{Lu})/u;
 const listMarker = /^\s*(?:[-+*]|\d+[.)])\s+/;
 const skippedLine: ProseLine = { text: "", quoteDepth: 0, indent: 0 };
 
@@ -120,8 +122,15 @@ function blockSplitHint(section: string): string {
 		case "Not done": return "Use one risk block per gap.";
 		case "Next": return "Use one nextAction block per action.";
 		case "Your steps": return "Use one step block per action and keep exact values in copyText.";
-		default: return "Give each fact its own block: a finding, setup, proof or other Results block.";
+		default: return "Use a short text block for each thought, or a list block for things that are a list.";
 	}
+}
+
+/** A paragraph may hold a few short sentences: each sentence keeps the line limit, the whole keeps the paragraph limit. */
+function paragraphHint(text: string): string | undefined {
+	const words = proseWordCount(text);
+	if (words > PARAGRAPH_WORD_LIMIT) return `Split this ${words}-word block: ${blockSplitHint("Results")}`;
+	return text.split(sentenceEnd).some(sentence => lineWordCount(sentence) > LINE_WORD_LIMIT) ? "Split the sentence that has over 30 words." : undefined;
 }
 
 function blockBodyHint(text: string, section: string): string | undefined {
@@ -132,7 +141,7 @@ function blockBodyHint(text: string, section: string): string | undefined {
 	if (words > BLOCK_WORD_LIMIT) return `Split this ${words}-word block: ${blockSplitHint(section)}`;
 	const bullets = [...text.matchAll(/(?:^|\s)(?:[-+*•]|\d+[.)])\s+(?=\S)/g)].length;
 	// Three substantive sentences can be separate findings. Short fragments and dotted values on their own aren't.
-	const sentences = text.split(/[.!?]["'”’)*_\]~]*\s+(?=["'“‘(*_]*\p{Lu})/u).filter(sentence => proseWordCount(sentence) >= 4).length;
+	const sentences = text.split(sentenceEnd).filter(sentence => proseWordCount(sentence) >= 4).length;
 	if (bullets >= 2 || sentences >= 3) return `Split this list of facts: ${blockSplitHint(section)}`;
 	return undefined;
 }
@@ -184,8 +193,8 @@ export function taskTextWarnings(...fields: TaskTextField[]): string {
 		if (field.blockProse) {
 			const text = field.text.trim();
 			const masked = maskNonProse(text);
-			const split = field.blockProse === "body" ? blockBodyHint(masked, field.name) : undefined;
-			const shorten = lineWordCount(masked) > LINE_WORD_LIMIT
+			const split = field.blockProse === "body" ? blockBodyHint(masked, field.name) : field.blockProse === "paragraph" ? paragraphHint(masked) : undefined;
+			const shorten = field.blockProse !== "paragraph" && lineWordCount(masked) > LINE_WORD_LIMIT
 				? `Shorten this ${field.blockProse}; it has over 30 words.` : undefined;
 			const fix = proseFix(split ?? shorten, masked);
 			if (fix) warn(text, fix);
@@ -232,18 +241,32 @@ const reportSectionNames: Record<ReportBlockSection, string> = {
 	summary: "Summary", results: "Results", notDone: "Not done", next: "Next", steps: "Your steps",
 };
 
-/** Inspect only what this call submitted, never the report's mirrors or older blocks. */
-export function reportTextWarnings(sections: Partial<Record<ReportBlockSection, string | undefined>>, blocks?: ReportBlocksInput): string {
+type BlockKinds = readonly { kind: string }[];
+const endingTitledRun = (blocks: BlockKinds) => blocks.length - 1 - blocks.findLastIndex(block => block.kind !== "finding");
+
+/** A run of titled one-liners reads like a form. Say so once per run, also when a worker adds them one at a time. */
+function titledRunWarning(submitted: BlockKinds = [], saved = submitted): string {
+	let count = Math.max(0, ...submitted.map((_block, index) => endingTitledRun(submitted.slice(0, index + 1))));
+	const added = endingTitledRun(submitted), ending = endingTitledRun(saved);
+	if (added && ending - added < TITLED_RUN_LIMIT) count = Math.max(count, ending);
+	if (count < TITLED_RUN_LIMIT) return "";
+	return `\nResults: ${count} titled findings in a row read like a form. Better: a heading or two that name the content, with plain text under them, such as {"kind":"heading","text":"What customers see"}, {"kind":"text","text":"They choose a time from a grid. A full time is grey."}.`;
+}
+
+/** Inspect only what this call submitted, never the report's mirrors. `savedResults` only shows a run it continues. */
+export function reportTextWarnings(sections: Partial<Record<ReportBlockSection, string | undefined>>, blocks?: ReportBlocksInput, savedResults?: BlockKinds): string {
 	const fields: TaskTextField[] = [];
 	for (const section of REPORT_BLOCK_SECTIONS) {
 		const name = reportSectionNames[section];
 		fields.push({ name, text: sections[section], paragraphs: true });
 		for (const block of blocks?.[section] ?? []) {
 			if ("title" in block) fields.push({ name, text: block.title, blockProse: "title" });
-			if ("text" in block) fields.push({ name, text: block.text, blockProse: "body" });
+			if ("text" in block) fields.push({ name, text: block.text, blockProse: block.kind === "heading" ? "title" : block.kind === "text" ? "paragraph" : "body" });
+			if (block.kind === "list") for (const text of block.items) fields.push({ name, text, blockProse: "item" });
+			if (block.kind === "table") for (const text of block.rows.flat()) fields.push({ name, text, blockProse: "item" });
 			if (block.kind === "metric") fields.push({ name, text: block.context, blockProse: "body" });
 		}
 	}
 	const chat = fields.some(({ text, blockProse }) => pointsAtChat(blockProse && text ? maskNonProse(text) : text ?? undefined));
-	return (chat ? CHAT_POINTER_WARNING : "") + taskTextWarnings(...fields);
+	return (chat ? CHAT_POINTER_WARNING : "") + titledRunWarning(blocks?.results, savedResults) + taskTextWarnings(...fields);
 }

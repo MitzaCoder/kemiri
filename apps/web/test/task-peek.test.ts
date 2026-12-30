@@ -34,6 +34,7 @@ describe('task preview content', () => {
 		expect(taskPeekResults('')).toEqual([]);
 		expect(taskPeekResults('- **First** [evidence](https://example.test)\n  continued\n- Second\n- Third\n- Fourth')).toEqual(['First evidence continued', 'Second', 'Third']);
 		expect(taskPeekResults('1. First\r\n2) Second\r\n3. Third\r\n4. Fourth')).toEqual(['First', 'Second', 'Third']);
+		expect(taskPeekResults('### Oven\n\nIt is hot.\n\n| Day |\n| --- |\n\n- Bread')).toEqual(['It is hot.', 'Bread']);
 		expect(taskPeekResults('A plain report\ncontinued here.\n\nAnother paragraph.')).toEqual(['A plain report continued here.', 'Another paragraph.']);
 	});
 

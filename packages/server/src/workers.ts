@@ -830,10 +830,15 @@ export function resolveWorkerModel(options: {
 const CODEMODE_GUIDANCE = `A codemode script calls your tools as \`await tools.<name>(args)\` and only what it returns or prints reaches you. Write one to run independent calls together (\`Promise.allSettled\`), to keep only part of a large output (filter, count, extract), to repeat an operation over many items, or for a chain whose later steps follow mechanically from earlier ones. For a single call whose whole output you need, call the tool directly: a script that only wraps one call costs more and clutters the chat. Return only what you need, never raw dumps, e.g. \`const [a, b] = await Promise.allSettled([tools.read({ path: "a.ts" }), tools.bash({ command: "rg -c TODO src" })]); return { a: a.status, todos: b.value?.output };\`. \`tools.bash\` resolves with \`{ output, exitCode, ... }\` even on a non-zero exit, so check \`exitCode\` instead of expecting it to throw.`;
 
 /** How to write task prose, for every coordinator and task worker; byte-stable. */
-const WRITING_RULE = `Write task text for a person. Start with what is different for the reader, not what you did. Give each fact its own block or prose line. Use plain words and whole sentences with verbs and small words, about 20 words per line, no semicolon chains. The limit is on a line, not the number of lines. Keep steps and answers complete. Say what is not done as plainly as what is. Use names, not bare IDs. Don't repeat status, questions, decisions or files.
+const WRITING_RULE = `Write task text for a person. Start with what is different for the reader, not what you did. Give each fact its own sentence or line. Use plain words and whole sentences with verbs and small words, about 20 words per line, no semicolon chains. The limit is on a line, not the number of lines. Keep steps and answers complete. Say what is not done as plainly as what is. Use names, not bare IDs. Don't repeat status, questions, decisions or files.
 Leave the record to the page: no commit hashes, change IDs, check counts, file paths or worker names in prose. Use the \`Kemiri-Task: T…\` trailer, save files with \`artifact_save\` and \`taskId\`, and put checks in \`checks\` (name, result, count if known).`;
 
-const RESULTS_BLOCK_RULE = "Title each finding and say what held or didn't. Use setup for conditions and proof to say what a saved file shows.";
+/** Examples name content on purpose: generic headings such as "Cause" would only be a new fixed form. */
+const RESULTS_BLOCK_RULE = `Write Results in the shape the work needs, not as a form: short \`text\` paragraphs, a \`list\` for what is a list, a \`table\` only to compare. Add zero to four \`heading\` blocks of your own that name what stands under them. Don't repeat Summary. Say what held and what didn't. Use proof to say what a saved file shows and setup for test conditions. For example:
+- A bug: "Why the list jumped", then "Your place now stays".
+- A study: what to do now in a paragraph, then "Why one oven is enough".
+- A new feature: "What customers see", then "What the counter gets".
+- Work still going on: a paragraph or two on what works so far, no headings.`;
 
 /** How main and background coordinators write reports and move tasks; byte-stable. */
 function reportRules(builder = false) {
@@ -841,12 +846,14 @@ function reportRules(builder = false) {
 
 ${WRITING_RULE}
 
+${RESULTS_BLOCK_RULE}
+
 Would the owner need this again? Put it on the task first:
-- Summary takes one or two outcomes. Results holds the findings in full, once. ${RESULTS_BLOCK_RULE} Put each gap or leftover in Not done as a risk.
+- Summary takes one or two outcomes. Put each gap or leftover in Not done as a risk.
 - Your steps is for manual actions: one numbered step block per action, starting with a verb. Keep exact values and commands in \`copyText\`. Clear Your steps when done; rewriting Next leaves it alone. Next is for one or two actions agents will take.
 - A choice → \`ask\`. Ask the owner on the request. The first sentence is the question, and a choice can answer it. Give only what is needed to choose, in at most three short lines after the question; don't retell the task. Use \`choices\` with a short \`label\` and an \`effect\` saying what happens if picked. Set \`recommended\` on at most one choice and say why in a line. Use \`ask\` for other questions too, and kind \`warning\` for warnings.
-- Detail longer than a screen, a table or a diagram → a file on the task (\`artifact_save\` with \`taskId\`). Keep the conclusions in the report.
-- Attach a \`sectionViews\` view only for a real table, diagram or visual comparison, after the conclusions are in blocks. Never put required facts only in the view.
+- Detail longer than a screen, a big table or a diagram → a file on the task (\`artifact_save\` with \`taskId\`). Keep the conclusions in the report.
+- Attach a \`sectionViews\` view only for a big table, diagram or visual comparison, after the conclusions are in blocks. Never put required facts only in the view.
 - An answer to a task message → the full answer in the feedback note. Short status answers stay in the note only; longer answers also update the report.
 A chat reply is a line or two naming the task; it may repeat what is on the task. Never leave required facts only in chat or a file.
 
@@ -1056,7 +1063,7 @@ export function workerInstructions(options: {
 	const task =
 		options.taskId === undefined || options.taskId === null
 			? ""
-			: `\n\nYour first board task is ${options.taskId}. If reassigned, use the board task named in the new brief. The owner reads that task, not this conversation. Keep its report current with ${options.officialAgent ? "the `task_progress` tool from the `kemiri` MCP server. Record meaningful results as they happen. If it is unavailable, mention that in the final report." : "task_progress."} Now is written automatically; use \`now\` only when the phase changes. Append finished Results with \`addResultBlocks\`, or \`addResult\` for one plain bullet. ${RESULTS_BLOCK_RULE} \`checks\` updates checks by name; save a short \`milestone\` only for meaningful changes.${planInstructions} Nothing made up. Give the coordinator any questions, warnings, complete steps or full answers in your final report so they can put those on the board.\n\n${options.officialAgent ? WRITING_RULE.replace(" and `taskId`", " (the task is assigned automatically)") : WRITING_RULE}`;
+			: `\n\nYour first board task is ${options.taskId}. If reassigned, use the board task named in the new brief. The owner reads that task, not this conversation. Keep its report current with ${options.officialAgent ? "the `task_progress` tool from the `kemiri` MCP server. Record meaningful results as they happen. If it is unavailable, mention that in the final report." : "task_progress."} Now is written automatically; use \`now\` only when the phase changes. Append finished Results with \`addResultBlocks\`, or \`addResult\` for one plain bullet. \`checks\` updates checks by name; save a short \`milestone\` only for meaningful changes.${planInstructions} Nothing made up. Give the coordinator any questions, warnings, complete steps or full answers in your final report so they can put those on the board.\n\n${options.officialAgent ? WRITING_RULE.replace(" and `taskId`", " (the task is assigned automatically)") : WRITING_RULE}\n\n${RESULTS_BLOCK_RULE}`;
 	const thread = options.threadId === undefined || options.threadId === "main" ? undefined : options.threadId;
 	const shared =
 		thread === undefined

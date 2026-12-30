@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { formatMinutes } from '@kemiri/client';
-	import { liveCounterLabels, livePlanProgress, type BoardTask } from '@kemiri/protocol';
+	import { firstReportLine, liveCounterLabels, livePlanProgress, type BoardTask } from '@kemiri/protocol';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import CircleX from '@lucide/svelte/icons/circle-x';
 	import Images from '@lucide/svelte/icons/images';
@@ -29,7 +29,7 @@
 	const failed = $derived(checks.filter(c => c.result === 'failed').length);
 	const proofs = $derived(report.blocks?.results?.filter(b => b.kind === 'proof').length ?? 0);
 	const notDone = $derived((report.blocks?.notDone?.length ?? report.notDone?.split('\n').filter(line => line.trim()).length ?? 0) + (task.derivedNotDone?.length ?? 0));
-	const summary = $derived(firstLine(report.summary || report.results || task.goal || task.description, 360));
+	const summary = $derived(firstLine(report.summary || firstReportLine(report.results) || task.goal || task.description, 360));
 	const note = $derived(working && live ? 'Live' : report.updatedAt ? `Report written ${relativeTime(report.updatedAt, $activityMinute)}` : undefined);
 </script>
 

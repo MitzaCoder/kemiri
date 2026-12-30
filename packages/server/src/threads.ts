@@ -321,7 +321,7 @@ export function threadInstructions(options: {
 	const task =
 		options.taskId === undefined || options.taskId === null
 			? ""
-			: `\n\nYou were started for the board task ${options.taskId} and hold it. The user reads that task, not this conversation: keep Results and Next current with \`board.write_report\`, giving each result its own block. Now is automatic. If it is a request, move it to review once its whole outcome is ready; if it is a part, mark it done once you have checked it.`;
+			: `\n\nYou were started for the board task ${options.taskId} and hold it. The user reads that task, not this conversation: keep Results and Next current with \`board.write_report\`. Now is automatic. If it is a request, move it to review once its whole outcome is ready; if it is a part, mark it done once you have checked it.`;
 	const workspace =
 		checkoutKind === "jj"
 			? `Your workspace is ${checkout}, a jj workspace of the project's repository, started from main's working copy. Do your work${options.work === "direct" ? "" : " and merge your workers' changes"} there, and commit it; name the change IDs in your summary. Add an \`Kemiri-Task: T…\` trailer to commit descriptions.`

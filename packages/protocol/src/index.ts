@@ -220,7 +220,7 @@ import {
  */
 import { type Static, type TSchema, Type } from "typebox";
 
-export { REPORT_BLOCK_SECTIONS, ReportBlockSchema, ReportBlocksSchema, ReportBlocksInputSchema, ResultBlockSchema, type ReportBlock, type ReportBlocks, type ReportBlocksInput, type ReportBlockSection, type ResultBlock } from "./board.ts";
+export { REPORT_BLOCK_SECTIONS, ReportBlockSchema, ReportBlocksSchema, ReportBlocksInputSchema, ResultBlockSchema, ResultBlockInputSchema, type ReportBlock, type ReportBlocks, type ReportBlocksInput, type ReportBlockSection, type ResultBlock } from "./board.ts";
 export { REPORT_SECTION_VIEW_SECTIONS, ReportSectionViewSchema, ReportSectionViewsSchema, type ReportSectionView, type ReportSectionViews, type ReportSectionViewSection } from "./board.ts";
 export * from "./cache-misses.ts";
 export * from "./inspector.ts";
@@ -2816,7 +2816,7 @@ export { MAIN_THREAD_ID, THREAD_FINISHED_PREFIX, THREAD_MESSAGE_PREFIX } from ".
 export { CacheWarmStretchSchema } from "./conversation.ts";
 export type { CacheWarmStretch } from "./conversation.ts";
 
-export { codeBlockText, markdownText } from "./markdown.ts";
+export { codeBlockText, firstReportLine, markdownText } from "./markdown.ts";
 
 export * from "./mcp-import.ts";
 

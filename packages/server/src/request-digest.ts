@@ -1,4 +1,4 @@
-import type { BoardAuthor, BoardTask, BoardTaskState, PartsDigest } from "@kemiri/protocol";
+import { firstReportLine, type BoardAuthor, type BoardTask, type BoardTaskState, type PartsDigest } from "@kemiri/protocol";
 
 type PartLink = Pick<BoardTask, "id" | "parent" | "order">;
 type PartState = BoardTaskState["kind"];
@@ -44,7 +44,6 @@ export function partProgress(states: readonly PartState[]): Omit<PartsDigest, "p
 	return { total, done, working, needsOwner };
 }
 
-const firstLine = (text: string | undefined) => text?.trim().split(/[\r\n\u2028\u2029]/, 1)[0]?.trim() ?? "";
 const dropLineText = (text: string) => text.replace(/\s+/g, " ").trim();
 
 export function digestPart(task: BoardTask, state: PartState, closedBy: BoardAuthor | undefined, dropReason: string | undefined): PartsDigest["parts"][number] {
@@ -53,7 +52,7 @@ export function digestPart(task: BoardTask, state: PartState, closedBy: BoardAut
 	const passed = checks.filter(check => check.result === "passed").length;
 	return {
 		id: task.id, parentId: task.parent!, title: task.title, state,
-		summary: firstLine(report?.summary) || firstLine(report?.results).replace(/^(?:[-*+] |\d+[.)] )/, "").trim(),
+		summary: firstReportLine(report?.summary) || firstReportLine(report?.results).replace(/^(?:[-*+] |\d+[.)] )/, "").trim(),
 		checks: { passed, failed: checks.length - passed, total: checks.length },
 		notDoneCount: report?.blocks?.notDone?.length ?? (report?.notDone?.split(/[\r\n\u2028\u2029]+/).filter(line => line.trim()).length ?? 0),
 		...(task.settledAt ? { closedAt: task.settledAt } : {}),

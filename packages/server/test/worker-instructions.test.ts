@@ -52,8 +52,7 @@ describe("workerInstructions", () => {
 			expect(text).toContain("Summary takes one or two outcomes.");
 			expect(text).toContain("Put each gap or leftover in Not done as a risk.");
 			expect(text).not.toContain("Ship now: goes live tonight");
-			expect(text).toContain("Results holds the findings in full, once. Title each finding and say what held or didn't.");
-			expect(text).toContain("a table or a diagram → a file on the task");
+			expect(text).toContain("a big table or a diagram → a file on the task");
 			expect(text).toContain("the full answer in the feedback note. Short status answers stay in the note only; longer answers also update the report.");
 			expect(text).toContain("Keep steps and answers complete.");
 			expect(text).toContain("A chat reply is a line or two naming the task; it may repeat what is on the task. Never leave required facts only in chat or a file.");
@@ -70,7 +69,7 @@ describe("workerInstructions", () => {
 			expect(text).toContain("Start with what is different for the reader, not what you did.");
 			expect(text).toContain("about 20 words per line, no semicolon chains.");
 			expect(text).toContain("whole sentences with verbs and small words");
-			expect(text).toContain("Give each fact its own block or prose line.");
+			expect(text).toContain("Give each fact its own sentence or line.");
 			expect(text).toContain('Use names, not bare IDs.');
 			expect(text).toContain("Say what is not done as plainly as what is.");
 			expect(text).toContain("Don't repeat status, questions, decisions or files.");
@@ -78,10 +77,14 @@ describe("workerInstructions", () => {
 			expect(text).toContain("Use the `Kemiri-Task: T…` trailer, save files with `artifact_save`");
 			expect(text).toContain("put checks in `checks` (name, result, count if known).");
 			expect(text).not.toContain("evidence (commit, artifact, test run)");
+			expect(text.split("Write Results in the shape the work needs, not as a form")).toHaveLength(2);
+			expect(text).toContain("Add zero to four `heading` blocks of your own that name what stands under them. Don't repeat Summary. Say what held and what didn't.");
+			for (const example of ["- A bug:", "- A study:", "- A new feature:", "- Work still going on:"]) expect(text).toContain(example);
+			expect(text).not.toContain("Title each finding");
 		}
 		for (const prompt of [worker, official]) {
 			expect(prompt).toContain("Append finished Results with `addResultBlocks`, or `addResult` for one plain bullet.");
-			expect(prompt).toContain("Use setup for conditions and proof to say what a saved file shows.");
+			expect(prompt).toContain("Use proof to say what a saved file shows and setup for test conditions.");
 			expect(prompt).toContain("`checks` updates checks by name");
 		}
 		expect(worker).toContain("`artifact_save` and `taskId`");
@@ -151,7 +154,7 @@ describe("workerInstructions", () => {
 			const stale = text.indexOf('A message starting with "[reports]" names stale sections or detail that is only in chat.');
 			expect(report).toBeGreaterThanOrEqual(0);
 			expect(stale).toBeGreaterThan(report);
-			expect(text).toContain("Attach a `sectionViews` view only for a real table, diagram or visual comparison, after the conclusions are in blocks. Never put required facts only in the view.");
+			expect(text).toContain("Attach a `sectionViews` view only for a big table, diagram or visual comparison, after the conclusions are in blocks. Never put required facts only in the view.");
 			expect(stale).toBeLessThan(text.indexOf("Only the owner closes a request, a task with no parent."));
 			expect(text).toContain("Rewrite only stale sections; file missing detail using the routes above, not in another chat reply.");
 			expect(text).toContain("pass the eventSeq show_task gave you as coveredEventSeq, so anything that happened since stays marked");

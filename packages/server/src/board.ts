@@ -8,7 +8,7 @@ import { DRAIN_CHOICES } from "./usage-drain-investigation.ts";
 import { MAX_BOARD_DELTAS } from "./board-checkpoint-policy.ts";
 import { REPORT_BLOCK_SECTIONS, REPORT_SECTION_VIEW_SECTIONS, ReportBlocksInputSchema, type ReportBlocksInput, type ReportSectionViews, type ResultBlock } from "@kemiri/protocol";
 import { describeReportSectionViews, diffReportSectionViews, ReportSectionViewsInputSchema, sameSectionView, validateSectionViewArtifacts, validateSectionViewsInput, type ReportSectionViewsInput } from "./report-section-views.ts";
-import { diffReportSections, legacyBullet, legacyResultBlock, reportAppendHasCapacity, reportBlockStructure, reportMarkdown, renderedReportText, sameAppendedBlocks, submittedBlockText, validateReportBlocks, validateReportProofs, type ReportArtifactScope } from "./report-blocks.ts";
+import { diffReportSections, legacyBullet, legacyResultBlock, reportAppendHasCapacity, reportBlockStructure, reportMarkdown, renderedReportText, sameAppendedBlocks, RESULT_BLOCKS_HINT, readReportBlocks, submittedBlockText, validateReportProofs, type ReportArtifactScope } from "./report-blocks.ts";
 import { DEFAULT_TASK_WATCHER, type TaskWatcherSettings, type TaskWatcherStatus } from "@kemiri/protocol";
 import { evaluateWatcherRun, markWatcherLineWrong, publishWatcherAnswer, TaskWatcherLiveService, TaskWatcherRun, watcherCanPublish, type WatcherJob, type WatcherPublication } from "./task-watcher-live.ts";
 import { describeLivePlan, type LivePlanUpdate } from "./task-live-plan.ts";
@@ -537,8 +537,8 @@ type ReportContent = Pick<BoardTaskReport, (typeof REPORT_BLOCK_SECTIONS)[number
 
 /** Compute the write once, before snapshots, freshness or activity are mutated. */
 function prepareReportContent(report: BoardTaskReport, input: ReportWrite) {
-	const { sections, blocks, sectionViews, addResult, addResultBlocks } = input;
-	validateReportBlocks(blocks, addResultBlocks);
+	const { sections, sectionViews, addResult } = input;
+	const { blocks, append: addResultBlocks } = readReportBlocks(input.blocks, input.addResultBlocks);
 	validateSectionViewsInput(sectionViews, input.by.author);
 	if ((addResult !== undefined || addResultBlocks !== undefined) && (sections.results !== undefined || blocks?.results !== undefined)) {
 		throw new ServerError("bad_request", "A Results append cannot also replace Results.");
@@ -571,8 +571,8 @@ function prepareReportContent(report: BoardTaskReport, input: ReportWrite) {
 	const liveResults: string[] = [];
 	if (addResultBlocks && !sameAppendedBlocks(typed.results, addResultBlocks)) {
 		typed.results = [...(typed.results ?? (content.results ? [{ kind: "markdown" as const, text: content.results }] : [])), ...addResultBlocks];
-		for (const block of addResultBlocks) if (block.kind === "outcome" || block.kind === "finding") {
-			const line = renderedReportText(block.text);
+		for (const text of addResultBlocks.flatMap(block => block.kind === "outcome" || block.kind === "finding" || block.kind === "text" ? [block.text] : block.kind === "list" ? block.items : [])) {
+			const line = renderedReportText(text);
 			liveResults.push(line.length > 160 ? `${line.slice(0, 159)}…` : line);
 		}
 	} else if (addResult !== undefined) {
@@ -5029,7 +5029,7 @@ const boardToolParameters = (answers: boolean, workingAnswers: boolean) => Type.
 	coveredEventSeq: Type.Optional(Type.Integer({ minimum: 0, description: "write_report: optional eventSeq from when you read the task, so anything that happened since stays marked. If omitted, a changed section covers events up to this write." })),
 	waitsOn: Type.Optional(Type.Array(Type.String(), { description: "write_report Next: explicit IDs of Q/task/change/deploy dependencies. Omitted means any task answer can invalidate Next." })),
 	now: Type.Optional(Type.String({ description: "Compatibility only: optional short phase for this task-focused turn; Now is automatic. Prefer results and next." })),
-	blocks: Type.Optional({ ...ReportBlocksInputSchema, description: "write_report: prefer typed blocks for new reports, one fact per block. Use findings for observations, setup for conditions and proof for what a saved file shows. Replace each named section in order. Omit to preserve; [] clears. Do not also send a string for the same section. Up to 32 KiB per write." }),
+	blocks: Type.Optional({ ...ReportBlocksInputSchema, description: `write_report: preferred for new reports. Replaces each named section in order; omit to preserve, [] clears. Do not also send a string for the same section. Up to 32 KiB. In results, ${RESULT_BLOCKS_HINT}` }),
 	sectionViews: Type.Optional(ReportSectionViewsInputSchema),
 	summary: Type.Optional(Type.String({ description: "write_report: start with what came out in one or two whole sentences. Shown above Results; empty clears it." })),
 	results: Type.Optional(Type.String({ description: "write_report: what changed, rewritten whole. Use one plain, whole sentence per fact. Put check outcomes in checks, not prose. Link commits with a Kemiri-Task trailer and save files with taskId instead of repeating the record." })),

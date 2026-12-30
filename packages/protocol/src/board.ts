@@ -95,52 +95,75 @@ export type ReportBlockSection = (typeof REPORT_BLOCK_SECTIONS)[number];
 const lineBreaks = "\\r\\n\u2028\u2029";
 const singleLineWhitespace = "\\t\\v\\f \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff";
 const singleLine = (description: string) => Type.String({ pattern: `^[${singleLineWhitespace}]*[^${singleLineWhitespace}${lineBreaks}][^${lineBreaks}]*$`, description });
-const reportProse = singleLine("Short prose with optional inline emphasis, code or safe links.");
-const reportTitle = singleLine("A short plain-text heading.");
+/** Table cells may be empty. */
+const cellLine = (description: string) => Type.String({ pattern: `^[^${lineBreaks}]*$`, description });
+/** What agents are offered: no patterns, because the server folds line breaks and says in words what it cannot save. */
+const authoredLine = (_description: string) => Type.String();
+const PROSE = "Short prose with optional inline emphasis, code or safe links.";
+const TITLE = "A short plain-text heading.";
 const reportBlock = <K extends string, P extends Record<string, import("typebox").TSchema>>(kind: K, fields: P) =>
 	Type.Object({ kind: Type.Literal(kind), ...fields }, { additionalProperties: false });
 
-const outcomeBlock = reportBlock("outcome", { text: reportProse });
-const riskBlock = reportBlock("risk", { title: reportTitle, text: reportProse });
-const nextActionBlock = reportBlock("nextAction", { text: reportProse });
-const stepBlock = reportBlock("step", {
-	text: reportProse,
-	copyText: Type.Optional(Type.String({ pattern: "\\S", description: "Exact copyable value or command, possibly multiline." })),
-	language: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9_+.#-]+$", description: "Optional code language for display only." })),
+/** The stored blocks are strict. The offered ones have the same shape, so one type covers both. */
+function reportBlockSchemas(line: typeof singleLine, cell: typeof cellLine) {
+	const outcome = reportBlock("outcome", { text: line(PROSE) });
+	const risk = reportBlock("risk", { title: line(TITLE), text: line(PROSE) });
+	return {
+		results: [
+			reportBlock("heading", { text: line("Plain text of the author's own, naming what stands under it.") }),
+			reportBlock("text", { text: line("One short paragraph with optional inline emphasis, code or safe links.") }),
+			reportBlock("list", { items: Type.Array(line(PROSE), { minItems: 1, maxItems: 64 }), ordered: Type.Optional(Type.Boolean()) }),
+			reportBlock("table", {
+				columns: Type.Array(cell("Column heading."), { minItems: 1, maxItems: 8 }),
+				rows: Type.Array(Type.Array(cell("Inline prose or a value; may be empty."), { minItems: 1, maxItems: 8 }), { minItems: 1, maxItems: 64 }),
+			}),
+			outcome,
+			reportBlock("finding", { title: line(TITLE), text: line(PROSE) }),
+			reportBlock("setup", { title: line(TITLE), facts: Type.Array(Type.Object({ label: line("Plain-text name."), value: line("Plain-text value.") }, { additionalProperties: false }), { minItems: 1, maxItems: 8 }) }),
+			reportBlock("proof", {
+				text: line(PROSE),
+				artifactRef: Type.Object({ artifactId: Type.String({ pattern: "^[A-Za-z0-9_-]+$", description: "Saved artifact ID on this task, without a version suffix." }), version: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER, description: "An optional retained version." })) }, { additionalProperties: false }),
+			}),
+			reportBlock("cleanup", { text: line(PROSE) }),
+			risk,
+			reportBlock("metric", { label: line("Plain-text measurement name."), value: Type.Number(), unit: Type.Optional(line("Plain-text unit.")), context: Type.Optional(line(PROSE)) }),
+		] as const,
+		nextAction: reportBlock("nextAction", { text: line(PROSE) }),
+		step: reportBlock("step", {
+			text: line(PROSE),
+			copyText: Type.Optional(Type.String({ pattern: "\\S", description: "Exact copyable value or command, possibly multiline." })),
+			language: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9_+.#-]+$", description: "Optional code language for display only." })),
+		}),
+		outcome,
+		risk,
+	};
+}
+type ReportBlockSchemas = ReturnType<typeof reportBlockSchemas>;
+const reportBlockSections = ({ outcome, risk, nextAction, step }: ReportBlockSchemas) => ({
+	summary: Type.Optional(Type.Array(outcome, { maxItems: 2 })),
+	notDone: Type.Optional(Type.Array(risk, { maxItems: 64 })),
+	next: Type.Optional(Type.Array(nextAction, { maxItems: 64 })),
+	steps: Type.Optional(Type.Array(step, { maxItems: 64 })),
 });
+
+const storedBlocks = reportBlockSchemas(singleLine, cellLine);
+const authoredBlocks = reportBlockSchemas(authoredLine, authoredLine);
 const markdownBlock = reportBlock("markdown", { text: Type.String({ pattern: "\\S", description: "Server-preserved legacy Markdown; not authorable." }) });
-const resultBlocks = [
-	outcomeBlock,
-	reportBlock("finding", { title: reportTitle, text: reportProse }),
-	reportBlock("setup", { title: reportTitle, facts: Type.Array(Type.Object({ label: singleLine("Plain-text name."), value: singleLine("Plain-text value.") }, { additionalProperties: false }), { minItems: 1, maxItems: 8 }) }),
-	reportBlock("proof", {
-		text: reportProse,
-		artifactRef: Type.Object({ artifactId: Type.String({ pattern: "^[A-Za-z0-9_-]+$", description: "Saved artifact ID on this task, without a version suffix." }), version: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER, description: "An optional retained version." })) }, { additionalProperties: false }),
-	}),
-	reportBlock("cleanup", { text: reportProse }),
-	riskBlock,
-	reportBlock("metric", { label: singleLine("Plain-text measurement name."), value: Type.Number(), unit: Type.Optional(singleLine("Plain-text unit.")), context: Type.Optional(reportProse) }),
-] as const;
-export const ResultBlockSchema = Type.Union([...resultBlocks]);
+export const ResultBlockSchema = Type.Union([...storedBlocks.results]);
 export type ResultBlock = Static<typeof ResultBlockSchema>;
-export const ReportBlockSchema = Type.Union([...resultBlocks, markdownBlock, nextActionBlock, stepBlock]);
+export const ResultBlockInputSchema = Type.Union([...authoredBlocks.results]);
+export const ReportBlockSchema = Type.Union([...storedBlocks.results, markdownBlock, storedBlocks.nextAction, storedBlocks.step]);
 export type ReportBlock = Static<typeof ReportBlockSchema>;
 
-const reportBlockSections = {
-	summary: Type.Optional(Type.Array(outcomeBlock, { maxItems: 2 })),
-	notDone: Type.Optional(Type.Array(riskBlock, { maxItems: 64 })),
-	next: Type.Optional(Type.Array(nextActionBlock, { maxItems: 64 })),
-	steps: Type.Optional(Type.Array(stepBlock, { maxItems: 64 })),
-};
 export const ReportBlocksInputSchema = Type.Object({
-	...reportBlockSections,
-	results: Type.Optional(Type.Array(ResultBlockSchema, { maxItems: 64 })),
+	...reportBlockSections(authoredBlocks),
+	results: Type.Optional(Type.Array(ResultBlockInputSchema, { maxItems: 64 })),
 }, { additionalProperties: false, description: "Replace each named section in order. Omit to preserve; [] clears. Do not also send Markdown for the same section. Up to 32 KiB per write." });
 export type ReportBlocksInput = Static<typeof ReportBlocksInputSchema>;
 export const ReportBlocksSchema = Type.Object({
-	...reportBlockSections,
-	results: Type.Optional(Type.Array(Type.Union([...resultBlocks, markdownBlock]), { maxItems: 64 })),
-}, { description: "Authoritative typed sections, with Markdown mirrors in the sibling string fields." });
+	...reportBlockSections(storedBlocks),
+	results: Type.Optional(Type.Array(Type.Union([...storedBlocks.results, markdownBlock]), { maxItems: 64 })),
+}, { description: "Authoritative typed sections, with Markdown mirrors in the sibling string fields. task-report-prose adds heading, text, list and table to results; a reader that does not know a block shows the section's mirror." });
 export type ReportBlocks = Static<typeof ReportBlocksSchema>;
 
 export const REPORT_SECTION_VIEW_SECTIONS = ["results", "notDone"] as const;

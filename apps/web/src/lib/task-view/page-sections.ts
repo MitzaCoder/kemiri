@@ -34,6 +34,7 @@ export const taskPageSections = (stage: TaskPageStage): readonly TaskPageSection
 /** A report with headings of its own needs none from the page. */
 export function hasOwnHeadings(report: Partial<TaskReportSections>, section: ReportBlockSection = 'results'): boolean {
 	const content = readReportSection(report, section);
+	if (content.kind === 'blocks' && content.blocks.some(block => block.kind === 'heading')) return true;
 	const sources = content.kind === 'mirror' ? [content.markdown] : content.blocks.flatMap(block => block.kind === 'markdown' ? [block.text] : []);
 	return sources.some(source => Lexer.lex(source, { gfm: true }).some(token => token.type === 'heading'));
 }

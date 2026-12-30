@@ -1,6 +1,6 @@
 import { questionNeedsAnswer } from "./question-clarify.js";
 import { compareTaskStates, taskStateLabel, taskStateStatus } from "./task-state.js";
-import { markdownText } from "@kemiri/protocol";
+import { firstReportLine, markdownText } from "@kemiri/protocol";
 import { readReportSection, type TaskReportSections } from "./report-sections.js";
 import { markdownReportFacts, reportBlockFacts, reportStructureChanges, unmatchedReportFacts, type ReportStructureChanges } from "./report-history.js";
 /**
@@ -331,7 +331,7 @@ export function rowGist(row: TaskRow, activityEnabled = false): string {
 					? [report.now, report.results, task.description]
 					: [task.description, report.next];
 	for (const text of candidates) {
-		const line = firstLine(text);
+		const line = firstLine(text === report.results ? firstReportLine(text) : text);
 		if (line.length > 0) return line;
 	}
 	return "";

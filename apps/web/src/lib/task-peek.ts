@@ -24,7 +24,8 @@ export function taskPeekResults(source: string): string[] {
 	for (const line of source.split(/\r?\n/)) {
 		const bullet = /^\s*(?:[-*+] |\d+[.)] )\s*(.*)$/.exec(line);
 		if (bullet) { flush(); paragraph = bullet[1]!; }
-		else if (!line.trim()) flush();
+		// A heading or a table row says little on its own in three short lines.
+		else if (!line.trim() || /^\s*(?:#{1,6}\s|\|)/.test(line)) flush();
 		else paragraph += `${paragraph ? ' ' : ''}${line.trim()}`;
 	}
 	flush();

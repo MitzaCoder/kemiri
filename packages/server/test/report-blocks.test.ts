@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { codeBlockText, LEGACY_HARNESS_FEATURES, type ReportBlocksInput, type ResultBlock } from "@kemiri/protocol";
+import { codeBlockText, HARNESS_FEATURES, LEGACY_HARNESS_FEATURES, type ReportBlocksInput, type ResultBlock } from "@kemiri/protocol";
 import { Lexer, type Tokens } from "marked";
 import { BoardTaskReportSchema } from "../../protocol/src/board.ts";
 import { Type } from "typebox";
@@ -8,6 +8,7 @@ import { Check } from "typebox/value";
 import { coordinatorWriter, describeBoard, describeTaskInFull, emptyBoardState, saveTask, workerWriter, writeReport, writeReportIn } from "../src/board.ts";
 import { officialAgentWorkerTools } from "../src/official-agents/mcp-worker-tools.ts";
 import { diffReportSections, reportMarkdown } from "../src/report-blocks.ts";
+import { digestPart } from "../src/request-digest.ts";
 import { noteTaskFact } from "../src/task-freshness.ts";
 import { crowdedResults, crowdedResultsWarnings } from "./fixtures/report-block-warnings.ts";
 import { createSetup } from "./support.ts";
@@ -58,7 +59,7 @@ test("rejects invalid shapes, forbidden markup, conflicting formats and transpor
 	const before = structuredClone(state);
 	const invalid = [
 		{ summary: [finding] }, { summary: [outcome, outcome, outcome] }, { results: [{ kind: "markdown", text: legacy }] },
-		{ results: [{ kind: "outcome", text: "   " }] }, { results: [{ kind: "outcome", text: "line\nline" }] },
+		{ results: [{ kind: "outcome", text: "   " }] }, { results: [{ kind: "outcome", text: "One paragraph.\n\nAnother." }] },
 		{ results: [{ kind: "outcome", text: "<b>Tag</b>" }] }, { results: [{ kind: "outcome", text: "[link](javascript:example)" }] },
 		{ results: [{ kind: "outcome", text: "[link](https://example.org/artifacts/demo/proof?token=temporary)" }] },
 		{ results: [{ kind: "outcome", text: "é".repeat(17_000) }] }, { results: Array(65).fill(outcome) },
@@ -68,10 +69,62 @@ test("rejects invalid shapes, forbidden markup, conflicting formats and transpor
 	for (const blocks of invalid) expect(() => write({ blocks: blocks as ReportBlocksInput, sections: { next: "Do not save this." } })).toThrow();
 	expect(() => write({ blocks: { results: [] }, sections: { results: "Do not save this." } })).toThrow("either Markdown or blocks");
 	expect(() => write({ addResult: "Both formats", addResultBlocks: [outcome] })).toThrow("not both");
-	for (const blocks of [[], Array(9).fill(outcome)]) expect(() => write({ addResultBlocks: blocks })).toThrow("1–8");
+	for (const blocks of [[], Array(25).fill(outcome)]) expect(() => write({ addResultBlocks: blocks })).toThrow("1–24");
 	expect(state).toEqual(before);
 	write({ blocks: { results: Array(64).fill(outcome) } });
 	expect(() => write({ addResultBlocks: [finding] })).toThrow("at most 64");
+});
+
+const prose: ResultBlock[] = [
+	{ kind: "heading", text: "What customers see: a grid" },
+	{ kind: "text", text: "They choose a time. A full time is **grey**." },
+	{ kind: "list", items: ["Bread", "1. is a plain start here"] },
+	{ kind: "list", items: ["Pay", "Collect"], ordered: true },
+	{ kind: "table", columns: ["Day", "Orders | paid"], rows: [["Friday", "120"], ["Saturday", "-"]] },
+];
+
+test("headings, text, lists and tables are saved with a Markdown copy that older readers can show", () => {
+	expect(HARNESS_FEATURES).toContain("task-report-prose");
+	expect(LEGACY_HARNESS_FEATURES).not.toContain("task-report-prose");
+	const { write } = reducer();
+	const saved = write({ blocks: { results: prose } });
+	expect(saved.report.blocks!.results).toEqual(prose);
+	expect(saved.report.results).toBe([
+		"### What customers see: a grid", "They choose a time. A full time is **grey**.", "- Bread\n- 1. is a plain start here", "1. Pay\n2. Collect",
+		"| Day | Orders \\| paid |\n| --- | --- |\n| Friday | 120 |\n| Saturday | - |",
+	].join("\n\n"));
+	expect(Lexer.lex(saved.report.results).filter(token => token.type !== "space").map(token => token.type)).toEqual(["heading", "paragraph", "list", "list", "table"]);
+	expect(write({ addResultBlocks: prose }).report.blocks).toEqual(saved.report.blocks);
+	const shown = digestPart({ ...saved, parent: "T9" }, "done", undefined, undefined);
+	expect(shown.summary).toBe("They choose a time. A full time is **grey**.");
+});
+
+test("harmless differences are folded instead of refused", () => {
+	const { write } = reducer();
+	const saved = write({ blocks: { results: [
+		{ kind: "heading", text: "## **What changed**\n" }, { kind: "text", text: "First\nparagraph.\n\nSecond paragraph." }, { kind: "outcome", text: "A wrapped\n  line." },
+		{ kind: "table", columns: ["Day", "Orders", "Note"], rows: [["Friday"]] },
+	], notDone: [{ kind: "risk", title: "A wrapped\ntitle", text: "It rained." }] } });
+	expect(saved.report.blocks).toEqual({ results: [
+		{ kind: "heading", text: "What changed" }, { kind: "text", text: "First paragraph." }, { kind: "text", text: "Second paragraph." }, { kind: "outcome", text: "A wrapped line." },
+		{ kind: "table", columns: ["Day", "Orders", "Note"], rows: [["Friday", "", ""]] },
+	], notDone: [{ kind: "risk", title: "A wrapped title", text: "It rained." }] });
+});
+
+test("a refusal names the block and says how to repair it", () => {
+	const { write, state } = reducer();
+	const before = structuredClone(state);
+	const refusals: [unknown, string][] = [
+		[{ kind: "text", text: "Three things:\n- one\n- two" }, "Results block 2 (text): text holds a list; send its lines as the items of a list block. Nothing was saved."],
+		[{ kind: "text", text: "Cause\n===" }, "send it as a heading block"],
+		[{ kind: "text", text: "Open <Menu> first." }, "put it in backticks"],
+		[{ kind: "heading", text: " " }, "Results block 2 (heading): text is empty"],
+		[{ kind: "list", items: ["Fine", "![photo](https://example.org/a.png)"] }, "item 2 holds a picture; save it with artifact_save"],
+		[{ kind: "table", columns: ["Day"], rows: [["Friday"], ["Saturday", "120"]] }, "row 2 has 2 cells for 1 columns"],
+		[{ kind: "outcome", text: "See [this](file:///tmp/a)." }, "a link that is not https://"],
+	];
+	for (const [block, message] of refusals) expect(() => write({ blocks: { results: [outcome, block] as ResultBlock[] } })).toThrow(message);
+	expect(state).toEqual(before);
 });
 
 test("mirrors preserve exact commands, ordered steps and escaped facts for an old report reader", () => {
@@ -163,6 +216,7 @@ test("the official bridge shares the writer, honors scope and refuses stale runs
 	const addResultBlocks: ResultBlock[] = crowdedResults;
 	expect(await call({ taskId: "T2", addResultBlocks }, "spoof")).toMatchObject({ isError: true });
 	expect(await call({ addResultBlocks, addResult: "Mixed formats." }, "mixed")).toMatchObject({ isError: true });
+	expect(JSON.stringify(await call({ addResultBlocks: [{ kind: "list" }] }, "repair"))).toContain("addResultBlocks.0.items: missing");
 	const reply = await call({ addResultBlocks }, "bridge-write");
 	expect(reply).not.toHaveProperty("isError");
 	expect(reply.content).toEqual([{ type: "text", text: `Updated the report of T1 (report r1).\n${crowdedResultsWarnings.join("\n")}` }]);

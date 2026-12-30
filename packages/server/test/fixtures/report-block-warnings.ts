@@ -7,6 +7,6 @@ export const crowdedResults = [
 ] satisfies ResultBlock[];
 
 export const crowdedResultsWarnings = [
-	"Results, “The morning team checked the…”: Split this 70-word block: Give each fact its own block: a finding, setup, proof or other Results block.",
+	"Results, “The morning team checked the…”: Split this 70-word block: Use a short text block for each thought, or a list block for things that are a list.",
 	"Results, “Site: Linden Hall; Session: Morning;…”: Move conditions to a setup block and give other facts their own blocks.",
 ];

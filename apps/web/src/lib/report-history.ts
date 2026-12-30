@@ -50,6 +50,9 @@ export function reportBlockFacts(block: ReportBlock): string[] {
 		case 'metric': return [`${block.label}: ${block.value}${block.unit ? ` ${block.unit}` : ''}${block.context ? ` — ${markdownText(block.context)}` : ''}`];
 		case 'step': return [markdownText(block.text), ...(block.copyText === undefined ? [] : [block.copyText])];
 		case 'finding': case 'risk': return [`${block.title}: ${markdownText(block.text)}`];
+		case 'list': return block.items.map(item => markdownText(item));
+		case 'table': return block.rows.map(row => row.map((cell, index) => `${markdownText(block.columns[index] ?? '')}: ${markdownText(cell)}`).join(', '));
+		case 'heading': return [block.text];
 		case 'cleanup': return [`Cleaned up: ${markdownText(block.text)}`];
 		default: return [markdownText(block.text)];
 	}

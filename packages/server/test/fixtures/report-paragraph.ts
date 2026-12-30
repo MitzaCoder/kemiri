@@ -8,4 +8,4 @@ export const wrappedReportParagraph = [
 	"The crew removed the signs after the last guest left.",
 ].join("\n");
 
-export const resultsParagraphWarning = "Results, “The morning team checked the…”: Split this 70-word paragraph: Give each fact its own block: a finding, setup, proof or other Results block.";
+export const resultsParagraphWarning = "Results, “The morning team checked the…”: Split this 70-word paragraph: Use a short text block for each thought, or a list block for things that are a list.";
