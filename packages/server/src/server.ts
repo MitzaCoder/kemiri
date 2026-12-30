@@ -857,6 +857,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		log,
 		onChange: (event) => {
 			for (const connection of connections) connection.notifyArtifact(event);
+			manager.chatPages.artifactsChanged(event.projectId);
 		},
 	});
 	const drafts = new DraftStore({
@@ -1010,6 +1011,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		},
 		onThreadsState: (projectId, threads, landingTurn) => {
 			for (const connection of connections) connection.notifyThreads(projectId, threads, landingTurn);
+			manager.chatPages.threadsChanged(projectId, threads);
 		},
 		...(options.boardEditDebounceMs === undefined ? {} : { boardEditDebounceMs: options.boardEditDebounceMs }),
   answersWorkAndTasks: features.includes("answers-work-and-tasks"),

@@ -29,3 +29,10 @@ test("project catalogue and root pins are additive by capability", () => {
  expect(HARNESS_FEATURES).toContain("project-artifacts");
  expect(LEGACY_HARNESS_FEATURES).not.toContain("project-artifacts");
 });
+
+test("the sign for the chat is optional, and older servers are not taken to know chat pages", () => {
+ expect(Value.Check(ArtifactSchema, { ...legacy, showInChat: false })).toBe(true);
+ expect(Value.Check(ArtifactSchema, { ...legacy, showInChat: "no" })).toBe(false);
+ expect(HARNESS_FEATURES).toContain("chat-pages");
+ expect(LEGACY_HARNESS_FEATURES).not.toContain("chat-pages");
+});

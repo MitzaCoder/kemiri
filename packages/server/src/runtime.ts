@@ -98,6 +98,7 @@ import {
 	idleActivity,
 	sameActivity,
 } from "./activity.ts";
+import { ChatPages } from "./chat-pages.ts";
 import { createArtifactExtension } from "./artifact-tools.ts";
 import { ArtifactStore } from "./artifacts.ts";
 import { cacheRetentionFor, type PromptCacheRetention } from "./cache-retention.ts";
@@ -400,6 +401,8 @@ export class ProjectManager {
 	readonly localServers: ProjectManagerOptions["localServers"];
 	/** Every project's artifacts: `artifact_save` writes them, the `artifacts.*` requests read and delete them. */
 	readonly artifacts: ArtifactStore;
+	/** The pages each chat shows as cards. */
+	readonly chatPages: ChatPages;
 	readonly #log: (message: string) => void;
 	readonly #workerPickerProjectDefault: boolean;
 	readonly #outsideModelLimit: boolean;
@@ -492,6 +495,15 @@ export class ProjectManager {
 		this.#log = options.log ?? ((message) => console.log(message));
 		this.browsers = options.browsers ?? new WorkerBrowserService({ dataDir: options.store.dataDir, log: this.#log });
 		this.artifacts = options.artifacts ?? new ArtifactStore({ dataDir: options.store.dataDir, log: this.#log, ...(projectFilesEnabled() ? { validateTour: async (projectId, input) => validateProjectTour(input, (await options.store.require(projectId)).path) } : {}) });
+		this.chatPages = new ChatPages({
+			artifacts: this.artifacts, log: this.#log,
+			finishedJobs: async projectId => (await this.open(projectId)).runtime.threads.finishedJobs(),
+			taskTitles: async (projectId, taskIds) => {
+				const { runtime } = await this.open(projectId);
+				const board = await runtime.harness.snapshot(BoardDoc, runtime.conversation.id, BACKGROUND_CONTEXT);
+				return new Map((board?.tasks ?? []).flatMap(({ id, title }) => taskIds.has(id) ? [[id, title]] : []));
+			},
+		});
 		this.#workerPickerProjectDefault = options.workerPickerProjectDefault !== false;
 		this.#outsideModelLimit = options.outsideModelLimit !== false;
 		this.#projectRepository = options.projectRepository !== false;

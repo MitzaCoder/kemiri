@@ -100,7 +100,7 @@ async function callMcp(exercise: boolean) {
 		await call("outside", "artifact_save", { path: outside });
 		await call("symlink", "artifact_save", { path: "escape.txt" });
 		await call("spoof-artifact", "artifact_save", { path, taskId: "T2" });
-		await call("artifact", "artifact_save", { path: "allowed-link.txt", tags: ["phone"] });
+		await call("artifact", "artifact_save", { path: "allowed-link.txt", tags: ["phone"], showInChat: true });
 		writeFileSync(path, "Second proof");
 		await call("revision", "artifact_save", { path, tags: ["phone"] });
 	} catch {

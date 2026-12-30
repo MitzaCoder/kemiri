@@ -45,6 +45,11 @@ export const ArtifactVersionSchema = Type.Object({
 	 * on servers older than the `artifact-tags` feature, which reads as none. Normalised by the server (`normalizeTags`).
 	 */
 	tags: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { description: "Normalised: lowercase, unique, in order." })),
+	/**
+	 * What the agent said about the chat (feature `chat-pages`): true shows a file that is not a page, false holds a page
+	 * back. Absent when it said nothing. A new version keeps the sign; false on the latest version holds all of them back.
+	 */
+	showInChat: Type.Optional(Type.Boolean()),
 	createdAt: Type.String(),
 	version: Type.Optional(Type.Integer({ minimum: 1 })),
 	versionCount: Type.Optional(Type.Integer({ minimum: 1, description: "Total saves, including pruned versions." })),

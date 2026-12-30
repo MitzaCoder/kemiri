@@ -40,6 +40,11 @@ export const ARTIFACT_TAG_GUIDANCE =
 
 export const ARTIFACT_CONTINUATION_GUIDANCE = "Pass artifactId with one file to continue an existing artifact.";
 
+/** Without a sign the server decides: pages show, other files do not. */
+export const CHAT_SIGN_GUIDANCE =
+	"HTML pages show in the chat by themselves, other files do not. false holds back a page that only feeds another page or is a template; " +
+	"true shows another file the owner should open. Kept for later versions.";
+
 export const artifactSaveFields = {
 	artifactId: Type.Optional(Type.String({ minLength: 1, description: "Stable ID of the artifact to continue." })),
 	path: Type.Optional(Type.String({ minLength: 1, description: "One file to keep; omit when giving paths." })),
@@ -56,6 +61,7 @@ export const artifactSaveFields = {
 			description: "Short lowercase words: platform, form factor, theme, before/after. E.g. [\"web\", \"phone\", \"dark\"].",
 		}),
 	),
+	showInChat: Type.Optional(Type.Boolean({ description: CHAT_SIGN_GUIDANCE })),
 };
 
 export type ArtifactToolsOptions = {
@@ -191,7 +197,7 @@ export function createArtifactExtension(options: ArtifactToolsOptions): Extensio
 			"Give exactly one of `path` or `paths` (1–50 files); list only the files you mean to keep, never whole frame folders. " +
 			"Sources stay in place; copies go into the project's artifact store on this backend. " +
 			"Paths are absolute or relative to the working directory, under it, the project or temp directory. " +
-			"`taskId`, `note` and `tags` apply to every file; `title` only to a single file (otherwise untitled). " +
+			"`taskId`, `note`, `tags` and `showInChat` apply to every file; `title` only to a single file (otherwise untitled). " +
 			"Give `taskId` for board evidence. Same filename and taskId (else conversation) saves a new version. " +
 			"Failures are reported per file; other files still save. " +
 			ARTIFACT_CONTINUATION_GUIDANCE + " " + ARTIFACT_TAG_GUIDANCE + " " + TOUR_SAVE_GUIDANCE,
@@ -234,6 +240,7 @@ export function createArtifactExtension(options: ArtifactToolsOptions): Extensio
 						workerId: await options.workerIdOf(api.conversationId),
 						taskId: args.taskId ?? null,
 						...artifactSaveTags(args, source.path),
+						...(args.showInChat === undefined ? {} : { showInChat: args.showInChat }),
 						...(args.artifactId === undefined ? {} : { continueArtifactId: args.artifactId }),
 						artifactId,
 						...(liveRun ? { liveRun } : {}),

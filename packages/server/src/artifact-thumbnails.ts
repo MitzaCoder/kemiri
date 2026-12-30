@@ -51,6 +51,11 @@ export class ArtifactThumbnails {
 		return await job ? preview : undefined;
 	}
 
+	/** Whether a request for the picture would now answer "none", so an app need not ask. Never draws. */
+	async unavailable(source: string, bytes: number): Promise<boolean> {
+		return bytes > MAX_HTML_BYTES || (!await Bun.file(join(dirname(source), FILES.large)).exists() && await this.#recentlyUseless(source));
+	}
+
 	async #recentlyUseless(source: string): Promise<boolean> {
 		if ((this.#failed.get(source) ?? 0) > this.#now()) return true;
 		const blank = await stat(join(dirname(source), BLANK_FILE)).catch(() => undefined);

@@ -2,7 +2,7 @@
  * Helpers on top of the protocol's artifact types: which lists a pushed change belongs to, how a list takes it in, and
  * when a signed URL should be asked for again.
  */
-import type { Artifact, ArtifactsChangedEvent } from "@kemiri/protocol";
+import type { Artifact, ArtifactsChangedEvent, ChatPage } from "@kemiri/protocol";
 
 /** The filters `artifacts.list` takes besides the project; together they narrow the list. */
 export type ArtifactFilter = { artifactId?: string; threadId?: string; workerId?: string; taskId?: string };
@@ -76,4 +76,55 @@ export function artifactUrlRefreshIn(expiresAt: string, now: number, margin = AR
 export function artifactUrlUsable(url: ArtifactUrl, now: number): boolean {
 	const expires = Date.parse(url.expiresAt);
 	return Number.isFinite(expires) && expires - now > 60_000;
+}
+
+// --- pages of a chat (feature `chat-pages`) ------------------------------------------------------------------------
+
+/**
+ * Rows of one chat with a pushed change taken in, oldest first. `since` is the start of the loaded range: an older page
+ * belongs to history that is not loaded, and comes with it. Also merges an answer, as `{ pages, removed: [] }`. A push
+ * that arrives while an answer is awaited is newer than that answer: apply it again afterwards.
+ */
+export function applyChatPagesChange(pages: readonly ChatPage[], change: { pages: readonly ChatPage[]; removed: readonly string[] }, since?: string): ChatPage[] {
+	const next = new Map(pages.map(page => [page.id, page]));
+	for (const id of change.removed) next.delete(id);
+	for (const page of change.pages) {
+		if (since === undefined || Date.parse(page.at) >= Date.parse(since)) next.set(page.id, page);
+		else next.delete(page.id);
+	}
+	return [...next.values()].sort((left, right) => Date.parse(left.at) - Date.parse(right.at)
+		|| Date.parse(left.savedAt) - Date.parse(right.savedAt) || (left.id < right.id ? -1 : 1));
+}
+
+/** A message that stands between cards: one of the owner's, or a reply of the coordinator that the chat shows. */
+export type ChatPageMessage = { at: string; owner: boolean };
+/** One card in the chat. `at` is where it stands and never moves while pages join it. */
+export type ChatPageCard<Page = ChatPage> = { key: string; at: string; pages: Page[]; folded: boolean };
+
+/**
+ * The cards for the loaded pages. Android has the same function; `fixtures/chat-pages.json` keeps the two equal.
+ *
+ * Pages of one group share a card while no message stands between them. Of one artifact, a card keeps only the newest
+ * version. A card starts folded once the owner has written after it, or when newer versions replaced all of its pages.
+ */
+export function chatPageCards<Page extends Pick<ChatPage, "id" | "artifactId" | "version" | "latestVersion" | "at" | "group">>(
+	pages: readonly Page[], messages: readonly ChatPageMessage[],
+): ChatPageCard<Page>[] {
+	const times = messages.map(message => ({ at: Date.parse(message.at), owner: message.owner }));
+	const cards: (ChatPageCard<Page> & { last: number })[] = [];
+	const newest = new Map<string, (typeof cards)[number]>();
+	for (const page of [...pages].sort((left, right) => Date.parse(left.at) - Date.parse(right.at))) {
+		const at = Date.parse(page.at);
+		let card = newest.get(page.group);
+		if (!card || times.some(message => message.at > card!.last && message.at <= at)) {
+			card = { key: `pages:${page.id}`, at: page.at, pages: [], folded: false, last: at };
+			newest.set(page.group, card);
+			cards.push(card);
+		}
+		card.pages = [page, ...card.pages.filter(other => other.artifactId !== page.artifactId)];
+		card.last = at;
+	}
+	return cards.map(({ last, ...card }) => ({ ...card,
+		folded: times.some(message => message.owner && message.at > last) || card.pages.every(page => page.latestVersion > page.version),
+	}));
 }

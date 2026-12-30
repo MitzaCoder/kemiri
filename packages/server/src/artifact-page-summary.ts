@@ -51,9 +51,12 @@ export async function readPageSummary(source: string, note?: string | null): Pro
 			finally { await rm(partial, { force: true }).catch(() => {}); }
 		}
 	}
-	const sentence = page?.description || page?.paragraph || firstSentence(withoutMarkdown(note ?? ""));
+	const sentence = page?.description || page?.paragraph || noteSentence(note);
 	return { ...(sentence ? { sentence } : {}), headings: page?.headings ?? [] };
 }
+
+/** For a file that is not a page, the note is all there is. */
+export function noteSentence(note?: string | null): string { return firstSentence(withoutMarkdown(note ?? "")); }
 
 export function pageText(html: string): PageText {
 	let description = "";

@@ -332,6 +332,10 @@ suspend fun HarnessClient.request(value: ArtifactsTrailRequest, explicitNulls: S
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(ArtifactsTrailRequest.serializer(), value).jsonObject, explicitNulls), ArtifactsTrailResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: ArtifactsChatPagesRequest, explicitNulls: Set<String> = emptySet()): ArtifactsChatPagesResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(ArtifactsChatPagesRequest.serializer(), value).jsonObject, explicitNulls), ArtifactsChatPagesResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: ThreadsListRequest, explicitNulls: Set<String> = emptySet()): ThreadsListResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(ThreadsListRequest.serializer(), value).jsonObject, explicitNulls), ThreadsListResponse.serializer()
 )

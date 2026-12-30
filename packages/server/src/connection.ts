@@ -1,3 +1,4 @@
+import type { ArtifactsChatPagesChangedEvent } from "@kemiri/protocol";
 import type { Inspector } from "./inspector.ts";
 import { messageChapter } from "./message-chapters.ts";
 import { StorageCleanup } from "./storage-cleanup.ts";
@@ -545,6 +546,9 @@ export class ClientConnection {
 		this.#respond({ type: "memory.changed", scope, projectId });
 	}
 
+	/** Heard only for chats whose pages this connection asked for. */
+	readonly #chatPagesChanged = (event: ArtifactsChatPagesChangedEvent): void => { this.#respond(event); };
+
 	/** Push that one artifact was saved or deleted. */
 	notifyArtifact(event: ArtifactsChangedEvent): void {
 		this.#respond(event);
@@ -610,6 +614,7 @@ export class ClientConnection {
 		if (this.#closed) return;
 		this.#closed = true;
 		this.#closeAbort.abort();
+		this.#manager.chatPages.forget(this.#chatPagesChanged);
 		this.#queuedSubmissions.clear();
 		this.#folderSearchAbort?.abort();
 		this.#fileSearchAbort?.abort();
@@ -1427,6 +1432,14 @@ export class ClientConnection {
 					const trail = await this.#manager.artifactTrail(request.projectId, request.artifactId);
 					if (!this.#authorized()) return;
 					this.#respond({ type: "artifacts.trail", id: request.id, ...trail });
+					return;
+				}
+				case "artifacts.chatPages": {
+					if (!this.#features.includes("chat-pages")) return this.#unknownRequest(request);
+					const answer = await this.#manager.chatPages.list(request, this.#chatPagesChanged);
+					if (this.#closed) this.#manager.chatPages.forget(this.#chatPagesChanged);
+					if (!this.#authorized()) return;
+					this.#respond({ type: "artifacts.chatPages", id: request.id, ...answer });
 					return;
 				}
 				case "artifacts.update": {

@@ -1,4 +1,5 @@
 import { modelMove, type ModelRoute } from "./worker-fallback.ts";
+import type { FinishedJob } from "./chat-pages.ts";
 import { laterUntilText, questionLater } from "./attention-later.ts";
 import { LANDING_TURN_GRANT_ENTRY, LANDING_TURN_NUDGE_KEY, LANDING_TURN_NUDGE_MS, LandingTurnDoc, type LandingTurnRequest } from "./landing-turn.ts";
 import { THREAD_MESSAGE_ENTRY, THREAD_MESSAGE_LIMIT, ThreadMessagesDoc } from "./thread-messages.ts";
@@ -173,6 +174,8 @@ export type ThreadRecord = ModelRoute & {
 	createdAt: string;
 	updatedAt: string;
 	finishedAt: string | null;
+	/** Every time a job reported to its parent chat, oldest first. Absent before `chat-pages`: then only `finishedAt` is known. */
+	finishes?: string[];
 	archived: boolean;
 	/** Whether it archives itself 7 days after finishing: schedule-started ones until the user brings one back. */
 	autoArchive: boolean;
@@ -624,6 +627,14 @@ export class ThreadService {
 	async state(context: Context = BACKGROUND_CONTEXT): Promise<ThreadsState> {
 		const state = await this.#options.harness.snapshot(ThreadsDoc, this.#mainId, context);
 		return normalizeThreadsState(state);
+	}
+
+	/** Jobs that reported to their parent chat, archived ones included. */
+	async finishedJobs(): Promise<FinishedJob[]> {
+		return Object.values((await this.state()).threads).flatMap(({ id, kind, title, parentThreadId, finishes, finishedAt }) => {
+			const times = finishes ?? (finishedAt ? [finishedAt] : []);
+			return kind === "job" && parentThreadId && times.length ? [{ threadId: id, title, parentThreadId, finishes: times }] : [];
+		});
 	}
 
 	async fallbackFor(conversationId: number, context: Context) {
@@ -2116,6 +2127,7 @@ export class ThreadService {
 			current.status = "done";
 			current.summary = summary;
 			current.failure = null;
+			current.finishes = [...(current.finishes ?? (current.finishedAt ? [current.finishedAt] : [])), now];
 			current.finishedAt = now;
 		});
 		this.#options.onFinished?.(record.conversationId);

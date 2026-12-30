@@ -386,7 +386,7 @@ test("official workers lazily discover tools and can update only their own task 
 		expect(checkpoint?.by).toMatchObject({ author: "worker", threadId: "main", workerId: "official" });
 		const artifacts = await s.setup.server.artifacts.list(s.projectId);
 		expect(artifacts).toHaveLength(1);
-		expect(artifacts[0]).toMatchObject({ taskId: "T1", threadId: "main", workerId: "official", tags: ["phone", "web", "after"], version: 2 });
+		expect(artifacts[0]).toMatchObject({ taskId: "T1", threadId: "main", workerId: "official", tags: ["phone", "web", "after"], version: 2, showInChat: true });
 		expect(await readFile(s.setup.server.artifacts.filePath(artifacts[0]!), "utf8")).toBe("Second proof");
 		const grant = grants.mock.results[0]?.value as OfficialAgentMcpGrant | undefined;
 		expect(await bridgeStatus(grant, true)).toBe(403);

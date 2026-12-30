@@ -11,6 +11,9 @@ import type { CoordinatorCompaction, UsageDrainMode, UserSettings, UserSettingsG
 import type {
 	Artifact,
 	ArtifactsChangedEvent,
+	ArtifactsChatPagesChangedEvent,
+	ArtifactsChatPagesResponse,
+	ChatPage,
 	ArtifactsDeleteResponse,
 	ArtifactsUpdateResponse,
 	ArtifactsListResponse,
@@ -215,7 +218,7 @@ export type ClientState = {
  * What every browser build of this client reads. A backend leaves out what a client does not name: stored images come
  * inline, and a memory shortage raises no alert. Older clients name neither.
  */
-const BUILT_IN_CLIENT_FEATURES = ["browser-navigation", "in-app-alerts", "transcript-image-refs", "command-memory-alerts"] as const;
+const BUILT_IN_CLIENT_FEATURES = ["chat-pages", "browser-navigation", "in-app-alerts", "transcript-image-refs", "command-memory-alerts"] as const;
 
 export type HarnessClientOptions = {
 	/** WebSocket URL, including the `/ws` path. */
@@ -394,6 +397,7 @@ export class HarnessClient {
 	readonly #subscriptionUsageListeners = new Set<(subscriptions: SubscriptionUsage[]) => void>();
 	readonly #appsListeners = new Set<(projectId: string) => void>();
 	readonly #appSettingsListeners = new Set<(settings: AppSettings) => void>();
+	readonly #chatPageListeners = new Set<(event: ArtifactsChatPagesChangedEvent) => void>();
 	readonly #artifactListeners = new Set<(event: ArtifactsChangedEvent) => void>();
 	readonly #draftListeners = new Set<(event: DraftsChangedEvent) => void>();
 	readonly #loginListeners = new Set<(login: AuthLogin) => void>();
@@ -594,6 +598,15 @@ export class HarnessClient {
 	onSubscriptionsUsageChanged(listener: (subscriptions: SubscriptionUsage[]) => void): () => void {
 		this.#subscriptionUsageListeners.add(listener);
 		return () => this.#subscriptionUsageListeners.delete(listener);
+	}
+
+	/**
+	 * Pages of a chat were added, changed or removed (feature `chat-pages`). Only for chats this connection asked for with
+	 * `listChatPages`, so ask again after a reconnect. Take it in with `applyChatPagesChange`.
+	 */
+	onChatPagesChanged(listener: (event: ArtifactsChatPagesChangedEvent) => void): () => void {
+		this.#chatPageListeners.add(listener);
+		return () => this.#chatPageListeners.delete(listener);
 	}
 
 	/**
@@ -1668,6 +1681,25 @@ export class HarnessClient {
 		return (await this.readArtifactList(projectId, filter)).artifacts;
 	}
 
+	/**
+	 * The pages one chat shows as cards, newest first, and changes to them from now on (feature `chat-pages`). `since` and
+	 * `before` are the times of the loaded rows. Answers every page of that range, over as many requests as it takes.
+	 */
+	async listChatPages(projectId: string, threadId: string, range: { since?: string; before?: string } = {}): Promise<ChatPage[]> {
+		const pages: ChatPage[] = [];
+		let before = range.before;
+		for (;;) {
+			const answer: ArtifactsChatPagesResponse = await this.#call<ArtifactsChatPagesResponse>({
+				type: "artifacts.chatPages", projectId, threadId,
+				...(range.since === undefined ? {} : { since: range.since }),
+				...(before === undefined ? {} : { before }),
+			});
+			pages.push(...answer.pages);
+			if (answer.nextBefore === null) return pages;
+			before = answer.nextBefore;
+		}
+	}
+
 	readArtifactTrail(projectId: string, artifactId: string): Promise<ArtifactsTrailResponse> {
 		return this.#call<ArtifactsTrailResponse>({ type: "artifacts.trail", projectId, artifactId });
 	}
@@ -2524,6 +2556,9 @@ export class HarnessClient {
 				return;
 			case "apps.settings.changed":
 				for (const listener of this.#appSettingsListeners) { try { listener(message.settings); } catch { /* Isolate listeners. */ } }
+				return;
+			case "artifacts.chatPages.changed":
+				for (const listener of this.#chatPageListeners) { try { listener(message); } catch { /* Isolate listeners. */ } }
 				return;
 			case "artifacts.changed": {
 				for (const listener of this.#artifactListeners) {

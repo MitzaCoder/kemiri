@@ -2252,6 +2252,7 @@ data class Artifact(
     val `madeForTaskId`: String? = null,
     val `sourcePath`: String,
     val `tags`: List<String>? = null,
+    val `showInChat`: Boolean? = null,
     val `createdAt`: String,
     val `version`: Long? = null,
     val `versionCount`: Long? = null,
@@ -2279,6 +2280,7 @@ data class ArtifactVersion(
     val `madeForTaskId`: String? = null,
     val `sourcePath`: String,
     val `tags`: List<String>? = null,
+    val `showInChat`: Boolean? = null,
     val `createdAt`: String,
     val `version`: Long? = null,
     val `versionCount`: Long? = null
@@ -2703,6 +2705,71 @@ data class ArtifactsTrailResponse(
     val `tasks`: List<ArtifactTaskFolder>,
     val `comments`: List<ArtifactComment>
 )
+
+@Serializable
+data class ChatPage(
+    val `id`: String,
+    val `artifactId`: String,
+    val `version`: Long,
+    val `at`: String,
+    val `savedAt`: String,
+    val `title`: String,
+    val `sentence`: String?,
+    val `headings`: List<String>,
+    val `name`: String,
+    val `kind`: String,
+    val `mimeType`: String,
+    val `size`: Long,
+    val `durationSeconds`: Double?,
+    val `picture`: ChatPagePicture?,
+    val `workerId`: String?,
+    val `taskId`: String?,
+    val `taskTitle`: String?,
+    val `group`: String,
+    val `latestVersion`: Long,
+    val `pinned`: Boolean,
+    val `job`: ChatPageJob?
+)
+
+@Serializable
+data class ChatPagePicture(
+    val `width`: Long,
+    val `height`: Long
+)
+
+@Serializable
+data class ChatPageJob(
+    val `threadId`: String,
+    val `title`: String
+)
+
+@Serializable
+data class ArtifactsChatPagesRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "artifacts.chatPages",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `threadId`: String,
+    val `since`: String? = null,
+    val `before`: String? = null,
+    val `limit`: Long? = null
+)
+
+@Serializable
+data class ArtifactsChatPagesResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "artifacts.chatPages",
+    val `id`: String,
+    val `pages`: List<ChatPage>,
+    val `nextBefore`: String?
+)
+
+@Serializable
+data class ArtifactsChatPagesChangedEvent(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "artifacts.chatPages.changed",
+    val `projectId`: String,
+    val `threadId`: String,
+    val `pages`: List<ChatPage>,
+    val `removed`: List<String>
+) : ProtocolEvent
 
 @Serializable
 data class ThreadSummary(
@@ -8736,6 +8803,7 @@ fun decodeProtocolEvent(raw: JsonObject, json: Json): ProtocolEvent = when(raw["
     "apps.changed" -> json.decodeFromJsonElement(AppsChangedEvent.serializer(), raw)
     "apps.settings.changed" -> json.decodeFromJsonElement(AppsSettingsChangedEvent.serializer(), raw)
     "artifacts.changed" -> json.decodeFromJsonElement(ArtifactsChangedEvent.serializer(), raw)
+    "artifacts.chatPages.changed" -> json.decodeFromJsonElement(ArtifactsChatPagesChangedEvent.serializer(), raw)
     "terminal.closed" -> json.decodeFromJsonElement(TerminalClosedEvent.serializer(), raw)
     "terminal.resync" -> json.decodeFromJsonElement(TerminalResyncEvent.serializer(), raw)
     "admin.changed" -> json.decodeFromJsonElement(AdminChangedEvent.serializer(), raw)

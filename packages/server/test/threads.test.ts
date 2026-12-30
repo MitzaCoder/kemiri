@@ -596,7 +596,7 @@ describe("background threads", () => {
 			if (turn.who === "thread" && turn.toolName === "worker_spawn") return fauxAssistantMessage("Waiting for the maker.");
 			if (turn.who === "thread" && turn.text.startsWith("[worker maker reported]")) return call("thread_finish", { summary: SUMMARY });
 			if (turn.who === "worker" && turn.text === WORKER_BRIEF) return call("bash", { command: "printf clip > clip.txt" });
-			if (turn.who === "worker" && turn.toolName === "bash") return call("artifact_save", { path: "clip.txt", title: "Clip" });
+			if (turn.who === "worker" && turn.toolName === "bash") return call("artifact_save", { path: "clip.txt", title: "Clip", showInChat: true });
 			return undefined;
 		});
 		const { client, projectId, view } = await openProject(test);
@@ -607,6 +607,17 @@ describe("background threads", () => {
 		const response = await client.request({ type: "artifacts.list", projectId, threadId: jobId });
 		if (response.type !== "artifacts.list") throw new Error(JSON.stringify(response));
 		expect(response.artifacts.map((artifact) => [artifact.title, artifact.threadId, artifact.workerId])).toEqual([["Clip", jobId, "maker"]]);
+
+		// The parent chat gets the job's page with its finished notice, the job's own chat when it was saved.
+		const pages = async (threadId: string) => {
+			const answer = await client.request({ type: "artifacts.chatPages", projectId, threadId });
+			if (answer.type !== "artifacts.chatPages") throw new Error(JSON.stringify(answer));
+			return answer.pages;
+		};
+		const finishedAt = (await thread(client, projectId, jobId))!.finishedAt!;
+		const [saved] = await pages(jobId);
+		expect(saved).toMatchObject({ title: "Clip", job: null, at: response.artifacts[0]!.createdAt });
+		expect(await pages("main")).toEqual([{ ...saved!, at: finishedAt, group: `job:${jobId}:${finishedAt}`, job: { threadId: jobId, title: expect.any(String) } }]);
 	});
 
 	threadTest("refuses thread_finish while the thread's own question is open", async () => {
@@ -2318,7 +2329,7 @@ threadTest("chat work: direct on General and a new chat survives restart without
 	expect(summaryRequest([], undefined, true)).toContain("This chat does the work itself");
 	expect(summaryRequest([], undefined)).toContain("delegates work to workers");
 	const baseline = coordinatorSection({ ...runtime.threads.project, checkIns: { ...DEFAULT_CHECK_INS, enabled: false }, uiProof: "screenshots-and-videos" }, true, true);
-	expect(new Bun.CryptoHasher("sha256").update(baseline).digest("hex")).toBe("d3d93477045e9c73a5a5f3e919b6ecc055e156094379f5bb0405c0ac5d323843");
+	expect(new Bun.CryptoHasher("sha256").update(baseline).digest("hex")).toBe("db695d9c49b31fb633019b3b11641ff92b64c7820754a64c15f57b99ffe3e8ee");
 	const change = { type: "threads.update", projectId, threadId: "main", work: "direct" };
 	expect((await legacy.request(change)).type).toBe("error");
 	expect(await client.request(change)).toMatchObject({ type: "threads.update", thread: { work: "direct" } });

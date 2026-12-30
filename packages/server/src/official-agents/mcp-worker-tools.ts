@@ -132,6 +132,7 @@ export async function officialAgentWorkerTools(options: {
 						...(paths.length === 1 && input.title !== undefined ? { title: input.title } : {}),
 						...(input.note === undefined ? {} : { note: input.note }),
 						...artifactSaveTags(input, source.path),
+						...(input.showInChat === undefined ? {} : { showInChat: input.showInChat }),
 						...(input.artifactId === undefined ? {} : { continueArtifactId: input.artifactId }),
 					});
 					await options.onSavedProof?.(source.path).catch(() => undefined);

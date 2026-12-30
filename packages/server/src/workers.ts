@@ -866,7 +866,7 @@ export function uiProofParagraph(project: Project, role: "coordinator" | "worker
 	if (project.uiProof === "off") return "";
 	const videos = project.uiProof === "screenshots-and-videos";
 	const coordinator = role !== "worker";
-	const proof = `Any change a user can see in a UI (a web page, an app screen) is proven before ${coordinator ? "it goes to review" : "you report"}. For a bug, show it before and after: reproduce it first, then show it fixed. Use before/after screenshots${videos ? ", plus a short screen recording of the interaction" : ""}. Drive the real UI headless (a browser, or an emulator or device for an app). Save the proof with artifact_save and taskId, tagged by platform and state. Say what it shows in \`results\`, without listing the files. A change with nothing visible needs no proof, and backends and terminals are never recorded. An HTML artifact saved with artifact_save is its own proof: the owner opens it directly, so don't screenshot or record it.`;
+	const proof = `Any change a user can see in a UI (a web page, an app screen) is proven before ${coordinator ? "it goes to review" : "you report"}. For a bug, show it before and after: reproduce it first, then show it fixed. Use before/after screenshots${videos ? ", plus a short screen recording of the interaction" : ""}. Drive the real UI headless (a browser, or an emulator or device for an app). Save the proof with artifact_save and taskId, tagged by platform and state. Say what it shows in \`results\`, without listing the files. A change with nothing visible needs no proof, and backends and terminals are never recorded. An HTML artifact saved with artifact_save is its own proof: the owner opens it directly, so don't screenshot or record it. It shows in the chat by itself: save it with \`showInChat: false\` if it only feeds another page or is a template.`;
 	if (role === "builder") return `${proof} Use the demo recipe in project memory or record one for next time.\n\n`;
 	return `${
 		coordinator
@@ -1081,7 +1081,7 @@ Read files with the read tool, not a bash \`cat\` chain: a \`&&\` chain whose la
 
 ${COMMAND_CARE_RULE} Give every wait a limit, and let it also end when the job behind it fails.
 
-${options.officialAgent ? "Use your own agent tools. The Kemiri MCP server lets you retain selected files from your workspace with artifact_save. It files them on your assigned task automatically, if you have one." : uiProofParagraph(project, "worker") + CODEMODE_GUIDANCE}
+${options.officialAgent ? "Use your own agent tools. The Kemiri MCP server lets you retain selected files from your workspace with artifact_save. It files them on your assigned task automatically, if you have one. HTML pages show in the chat by themselves: use showInChat false for a page that only feeds another page or is a template." : uiProofParagraph(project, "worker") + CODEMODE_GUIDANCE}
 
 Write your final report in plain words for the coordinator. Keep its paths and revision IDs there, not in the task prose.${options.projectBrief ? `\n\n${options.projectBrief}` : ""}
 

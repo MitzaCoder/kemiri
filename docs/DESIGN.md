@@ -5408,8 +5408,8 @@ later from this section.
   artifact's title. Signed URLs stay out of saved state, and no iframe or WebView is started by a listing.
   The `artifact-thumbnails` capability adds `preview=1` to signed immutable artifact URLs for 480×270 WebPs (about
   13 KB), which is enough for the list cards on a phone. `preview=large` gives the same picture at 1200×675 (about 34 KB)
-  for one large card. No client asks for it yet, and an older backend answers it with the page's own bytes, so a client
-  must check a newer capability first. The original token authorizes only the bytes or previews of the same artifact
+  for one large card. An older backend answers it with the page's own bytes, so a client asks for it only with the
+  `chat-pages` capability. The original token authorizes only the bytes or previews of the same artifact
   version. The first visible request renders and backfills a missing snapshot, including versions saved before previews
   existed. Concurrent requests deduplicate and use a bounded, single-render queue. No board update or catalogue read
   triggers rendering. Both images are made from one drawing and live alongside their version
@@ -5440,7 +5440,28 @@ later from this section.
   most 200 characters and up to three section headings of at most 80. The sentence comes from the description tag, else
   the first paragraph of 25 characters or more below the title, else the artifact's note. The page is parsed, never run.
   The result is kept in `.kemiri-page-summary-v1.json` next to the version, can be deleted at any time, and never
-  contains the note, which can change. It is not in the artifact index, and no protocol message carries it yet.
+  contains the note, which can change. It is not in the artifact index. `chat-pages` carries it.
+  **The pages of a chat (T856, `chat-pages`).** The server decides what a chat shows as cards. HTML artifacts count by
+  default and other files do not. `artifact_save` takes `showInChat`, also through the official-agent bridge: true lifts
+  a file, false holds a page back. The sign is stored on the version. A new version without one keeps the previous sign,
+  because an agent that revises a template would otherwise push it into the chat. Every version follows its own sign,
+  except that false on the latest version withdraws them all, which is how an agent takes a page back. Files saved
+  before the sign existed follow the default, without a migration.
+  `artifacts.chatPages {projectId, threadId, since?, before?, limit?}` answers `ChatPage` rows newest first. Each
+  retained version is a row of the chat in its own `threadId`, at its save time. A background job's rows also stand in
+  its parent chat, at the first `thread_finish` after the save. `ThreadRecord.finishes` keeps those times, so a job that
+  works again does not move its earlier pages. A row has the title, sentence, headings, task title, `latestVersion`,
+  the picture's size (null when it cannot be drawn) and a `group`. Pages of one instant are never split over two
+  answers. `artifacts.chatPages.changed` brings different and removed rows, only to connections that asked for that
+  chat. It covers saves, new versions, pins, pruning, deletion and a job that finishes. A renamed task or a picture that
+  turns out blank does not push.
+  `ArtifactStore.chatPageRows` derives the few rows from the index and keeps them in memory with the index file's
+  inode, time and size. A request costs one `stat`, the page's small summary files and the board's task titles. The
+  index is parsed once per project after a start, and by this store's own writes. Clients ask after the transcript has
+  arrived, for the range of its loaded rows.
+  `chatPageCards` in `packages/client` turns rows and the chat's visible messages into cards. Messages between pages,
+  and whether the owner wrote since, are the only part left to the apps, because only they know which rows the chat view
+  shows. `fixtures/chat-pages.json` is the shared contract for web and Android.
   The full viewer still renders pages under its own policy.
 - **The Files section of a task** shows pages first, **Media** (images, videos, audio and PDFs) as a carousel, and **other files**
   (text, audio, anything else) as the simple row list under it, opening `ArtifactDialog` as before. Media

@@ -52,12 +52,15 @@ export {
 	ARTIFACT_URL_MIN_REFRESH_MS,
 	ARTIFACT_URL_REFRESH_MARGIN_MS,
 	applyArtifactChange,
+	applyChatPagesChange,
+	chatPageCards,
 	artifactMatches,
 	artifactsChangedIsFor,
 	artifactUrlRefreshIn,
 	artifactUrlUsable,
 	compareArtifactsNewestFirst,
 } from "./artifacts.ts";
+export type { ChatPageCard, ChatPageMessage } from "./artifacts.ts";
 export type { ArtifactFilter, ArtifactUrl } from "./artifacts.ts";
 export { latestScheduleRun, runHasWorker, schedulesStateIsFor } from "./schedules.ts";
 export type { SchedulesSnapshot } from "./schedules.ts";

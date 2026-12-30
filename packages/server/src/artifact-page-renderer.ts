@@ -14,6 +14,7 @@ import { findBrowserExecutable } from "./agent-browser.ts";
 import { childEnvironment } from "./child-environment.ts";
 
 export const PAGE_PICTURE_WIDTH = 1200;
+export const PAGE_PICTURE_HEIGHT = 675;
 /** Launch, drawing and capture together. A page that never stops working is killed here. */
 const SCRIPTED_DEADLINE_MS = 9000;
 const STATIC_DEADLINE_MS = 8000;
@@ -164,7 +165,7 @@ export async function renderArtifactPage(html: string, scripts: boolean,
 		];
 		await Promise.all(guard(sessionId));
 		if (!scripts) await send("Emulation.setScriptExecutionDisabled", { value: true }, sessionId);
-		await send("Emulation.setDeviceMetricsOverride", { width: 800, height: 450, mobile: false, deviceScaleFactor: PAGE_PICTURE_WIDTH / 800 }, sessionId);
+		await send("Emulation.setDeviceMetricsOverride", { width: 800, height: PAGE_PICTURE_HEIGHT * 800 / PAGE_PICTURE_WIDTH, mobile: false, deviceScaleFactor: PAGE_PICTURE_WIDTH / 800 }, sessionId);
 		const { frameTree } = await send("Page.getFrameTree", {}, sessionId);
 		const outer = frameTree.frame.id;
 		// Chromium gives the sandboxed frame its own process, which paints after the outer page has loaded. Its own

@@ -12,6 +12,7 @@
  * The token is the only authorization, so nothing is served without one that verifies (compared in constant time) and
  * has not expired. Responses honor one byte range (206), so a `<video>` seeks.
  */
+import { type ChatPageRow, chatPageRows } from "./chat-page-rows.ts";
 import { mediaPreview, removePreviews } from "./media-previews.ts";
 import { type ArtifactPageSummary, readPageSummary, removePageSummary } from "./artifact-page-summary.ts";
 import { ArtifactThumbnails, removePagePictures } from "./artifact-thumbnails.ts";
@@ -229,6 +230,8 @@ export type ArtifactSaveInput = {
 	taskId: string | null;
 	/** Free-form tags; normalised on save (`normalizeTags`). */
 	tags?: readonly string[];
+	/** The agent's sign for the chat. A new version without one keeps the previous sign. */
+	showInChat?: boolean;
 	/** Memoized save-operation ID: a durable replay finds its snapshot instead of appending another version. */
 	artifactId?: string;
 	/** Stable ID to continue, separate from the durable save receipt. */
@@ -285,6 +288,8 @@ export class ArtifactStore {
 	/** The tail of each project's write queue. */
 	readonly thumbnails = new ArtifactThumbnails();
 	readonly #writes = new Map<string, Promise<unknown>>();
+	/** The few rows of each index that chats show, valid for exactly one index file. */
+	readonly #chatPageRows = new Map<string, { file: string; rows: Promise<ChatPageRow[]> }>();
 
 	constructor(options: ArtifactStoreOptions) {
 		this.dataDir = options.dataDir;
@@ -358,6 +363,7 @@ export class ArtifactStore {
 			const madeForTaskId = input.taskId !== null && input.taskId !== homeTaskId ? input.taskId : undefined;
 			const priorMetadata = input.continueArtifactId === undefined ? undefined : previous;
 			const tags = normalizeTags(input.tags ?? priorMetadata?.tags);
+			const showInChat = input.showInChat ?? previous?.showInChat;
 			const rootId = previous?.id ?? id;
 			const version = (previous?.versionCount ?? previous?.version ?? (previous === undefined ? 0 : 1)) + 1;
 			const dir = this.dir(input.projectId);
@@ -410,6 +416,7 @@ export class ArtifactStore {
 					...(madeForTaskId === undefined ? {} : { madeForTaskId }),
 					sourcePath: input.sourcePath,
 					...(tags.length === 0 ? {} : { tags }),
+					...(showInChat === undefined ? {} : { showInChat }),
 					createdAt: new Date(this.#now()).toISOString(),
 				};
 				await mkdir(join(final, ".."), { recursive: true, mode: 0o700 });
@@ -503,6 +510,26 @@ export class ArtifactStore {
 		const limit = filter.limit ?? (filter.taskId === undefined && !filter.catalogue ? DEFAULT_ARTIFACT_LIST_LIMIT : undefined);
 		const artifacts = matching.reverse().slice(0, limit).map(filter.catalogue ? ({ versions: _versions, ...latest }) => latest : withVersions);
 		return { artifacts, ...(proofByPart.size ? { partProof: [...proofByPart.values()] } : {}) };
+	}
+
+	/**
+	 * The versions chats show, oldest save first. The index is read once and again only when its file is another one, so
+	 * a request costs one `stat`. A write through this store hands over the rows without reading the file back.
+	 */
+	async chatPageRows(projectId: string): Promise<readonly ChatPageRow[]> {
+		const file = await this.#indexFile(projectId);
+		const known = this.#chatPageRows.get(projectId);
+		if (known?.file === file) return known.rows;
+		const rows = this.#read(projectId).then(({ artifacts }) => chatPageRows(artifacts));
+		this.#chatPageRows.set(projectId, { file, rows });
+		rows.catch(() => { if (this.#chatPageRows.get(projectId)?.rows === rows) this.#chatPageRows.delete(projectId); });
+		return rows;
+	}
+
+	/** Every write replaces the index with a new file, so these tell two states apart. */
+	async #indexFile(projectId: string): Promise<string> {
+		const info = await stat(join(this.dir(projectId), ARTIFACTS_INDEX_FILE), { bigint: true }).catch(() => undefined);
+		return info === undefined ? "none" : `${info.ino}:${info.mtimeNs}:${info.size}`;
 	}
 
 	/** Uncapped latest rows for cross-project paging. Only hydrate version metadata on the page. */
@@ -637,6 +664,9 @@ export class ArtifactStore {
 				const index = await this.#read(projectId);
 				const result = await change(index);
 				await writeJsonFile(join(this.dir(projectId), ARTIFACTS_INDEX_FILE), index);
+				if (this.#chatPageRows.has(projectId)) {
+					this.#chatPageRows.set(projectId, { file: await this.#indexFile(projectId), rows: Promise.resolve(chatPageRows(index.artifacts)) });
+				}
 				return result;
 			});
 		this.#writes.set(projectId, next);
