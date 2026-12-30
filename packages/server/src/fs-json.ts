@@ -113,7 +113,8 @@ export async function readJsonFile(path: string): Promise<unknown | undefined> {
 	try {
 		text = await readFile(path, "utf8");
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		// ENOTDIR: a deleted project's folder, whose place an empty file holds.
+		if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return undefined;
 		throw error;
 	}
 	return JSON.parse(text) as unknown;

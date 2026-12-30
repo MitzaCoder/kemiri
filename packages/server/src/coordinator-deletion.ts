@@ -55,6 +55,7 @@ export class CoordinatorDeletions {
 				return this.#emit(pending, "cancelled");
 			} finally { this.#release(pending); }
 		}
+		if (this.manager.projectDeletions?.isPending(projectId)) throw new ServerError("bad_request", "This project is being deleted.");
 		if (request.type === "threads.undoDelete") throw new ServerError("bad_request", "No pending deletion.");
 		const { runtime } = await this.manager.open(projectId);
 		const preview = await this.manager.deletePreview(projectId, threadId, this.options.drafts);

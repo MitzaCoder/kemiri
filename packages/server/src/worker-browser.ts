@@ -368,6 +368,16 @@ export class WorkerBrowserService {
 	cleanup(projectId: string, conversationId: number, forget = false): Promise<void> {
 		return this.#cleanup(this.#key(projectId, conversationId), forget);
 	}
+	/** The index holds hashes of project and conversation, so find this project's by trying its conversation numbers. */
+	async forgetProject(projectId: string, lastConversationId: number): Promise<void> {
+		await this.ready;
+		const keys = new Set((await readdir(this.#root).catch(() => [])).flatMap(name => /^[a-f0-9]{64}\.json$/.test(name) ? [name.slice(0, -5)] : []));
+		for (let id = 0; id <= lastConversationId && keys.size; id++) {
+			if (id % 1_000 === 999) await Bun.sleep(1);
+			const key = this.#key(projectId, id);
+			if (keys.delete(key)) await this.#cleanup(key, true);
+		}
+	}
 	#cleanup(key: string, forget: boolean, sweep = false): Promise<void> {
 		const pending = this.#closing.get(key) ?? Promise.resolve();
 		const cleanup = pending.then(async () => {

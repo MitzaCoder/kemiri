@@ -381,6 +381,13 @@ export class MarketplaceRegistry {
    return this.list(projectId);
   });
  }
+ /** Registrations and their reviewed snapshots belong to the backend and stay for other projects. */
+ forgetProject(projectId: string): Promise<void> {
+  return this.#serialized(async () => {
+   if (!this.#registrations.some(entry => entry.projects.includes(projectId))) return;
+   await this.#save(this.#registrations.map(entry => ({ ...entry, projects: entry.projects.filter(id => id !== projectId) })));
+  });
+ }
  async list(projectId: string): Promise<MarketplaceRegistration[]> {
   return Promise.all(this.#registrations.map(async registration => {
    const { approved, candidate } = registration;

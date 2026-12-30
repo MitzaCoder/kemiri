@@ -28,6 +28,7 @@ import { DeviceAuth, DeviceAuthError, type AuthOptions, type Identity } from "./
 import { authFailure, authJson, handleAuthHttp, bearer } from "./device-auth-http.ts";
 import { startAuthControl } from "./device-auth-cli.ts";
 import { speechService } from "./transcription.ts";
+import { ProjectDeletions } from "./project-deletion.ts";
 import { StoreScrubs } from "./store-scrubs.ts";
 import { assertDataDirNotOwned } from "./data-dir-owner.ts";
 import type { CredentialStore, Models, Provider } from "@earendil-works/pi-ai";
@@ -245,6 +246,8 @@ export type StartServerOptions = {
 	workFinished?: { minWorkMs?: number; quietMs?: number };
 	/** How long a client's request waits for a deleted coordinator's erase before it is told the project is busy. */
 	storeScrubClientWaitMs?: number;
+	/** How long an erase of a deleted project waits before it tries a step that failed again. */
+	projectDeletionRetryMs?: number;
 	/** Bounded startup recovery for replayed turns from a killed server. */
 	startupRecovery?: { restartCap?: number; timeoutMs?: number };
 	/** OAuth subscription logins. Defaults: a per-installation device ID in the data directory, 10 minute idle timeout. */
@@ -355,6 +358,8 @@ export type HarnessServer = {
 	readonly manager: ProjectManager;
 	/** The erases of deleted coordinators' data this process still owes. */
 	readonly storeScrubs: StoreScrubs;
+	/** Whole projects being deleted, and the erases this process still owes. */
+	readonly projectDeletions: ProjectDeletions;
 	/** Every project's schedules, kept on disk next to `project.json`. */
 	readonly schedules: ScheduleStore;
 	/** The backend's one clock: it opens a project when one of its schedules is due. */
@@ -420,12 +425,14 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	// records of a deleted coordinator are removed here; what grows with a store's size waits until the server answers.
 	const installRoot = serverSettings.KEMIRI_INSTALL_DIR;
 	let selfUpdate!: SelfUpdate;
+	const updateMayGoBack = () => updateInProgress(selfUpdate?.state.phase ?? "idle") || Boolean(installRoot &&
+		[RECOVERY_JOURNAL_FILE, RECOVERY_MODE_FILE, LEDGER_FILE].some(file => existsSync(join(installRoot, file))));
+	const projectDeletions = await ProjectDeletions.prepare({ store, log, now: options.now ?? Date.now, setTimer: options.setTimer, retryMs: options.projectDeletionRetryMs });
 	const storeScrubs = await StoreScrubs.prepare({ store, log,
 		...(options.storeScrubClientWaitMs === undefined ? {} : { clientWaitMs: options.storeScrubClientWaitMs }),
 		...(options.requestLog ? { requestLogFile: options.requestLog.file } : {}),
 		// An update being checked may still put the old copies back, and compares the stores it upgraded with their state then.
-		paused: () => updateInProgress(selfUpdate?.state.phase ?? "idle") || Boolean(installRoot &&
-			[RECOVERY_JOURNAL_FILE, RECOVERY_MODE_FILE, LEDGER_FILE].some(file => existsSync(join(installRoot, file)))) });
+		paused: updateMayGoBack });
 	const credentials = options.credentials ?? new FileCredentialStore(join(dataDir, "credentials.json"));
 	const connections = new Set<ClientConnection>();
 	const sockets = new Set<ServerWebSocket<SocketData>>();
@@ -709,7 +716,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			: { requestTimeoutMs: options.notifications.requestTimeoutMs }),
 		...(options.notifications?.ttlSeconds === undefined ? {} : { ttlSeconds: options.notifications.ttlSeconds }),
 		...(fcm === undefined ? {} : { fcm }),
-		isArchived: async (projectId) => (await store.load(projectId).catch(() => undefined))?.archived === true,
+		isArchived: async (projectId) => store.isGone(projectId) || (await store.load(projectId).catch(() => undefined))?.archived === true,
 		...(options.notifications?.now === undefined && options.now === undefined
 			? {}
 			: { now: options.notifications?.now ?? options.now }),
@@ -1154,6 +1161,30 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		...options.updates,
 		onChange: () => { void serverStatus.changed(); },
 	});
+	manager.projectDeletions = projectDeletions;
+	projectDeletions.connect({
+		store, artifacts, schedules, memory, browsers, drafts, maintenance: memoryMaintenance, notifications, terminals, apps, sharedBrowser,
+		admin: manager.admin, mcp, skills, officialAgents, commandMeter, drainInvestigation, requestLog,
+		get storageMonitor() { return storageMonitor; },
+		blocked: projectId => updateMayGoBack() ? "Kemiri is updating. Delete the project when the update is finished."
+			: manager.deletions.events().some(event => event.projectId === projectId) ? "A coordinator of this project is being deleted. Wait until that is finished." : undefined,
+		paused: updateMayGoBack,
+		isOpen: projectId => manager.isOpen(projectId),
+		closeProject: projectId => manager.closeDeletedProject(projectId),
+		repositories: async projectId => (await manager.links(projectId)).githubRepos,
+		pullRequests: () => manager.pullRequests,
+		forgetReviews: repos => manager.pullReview?.forget(repos),
+		rewriteRequestLog: () => storeScrubs.rewriteLogs(),
+		onHidden: () => {
+			manager.pullRequests?.invalidate();
+			void scheduleScheduler.wake();
+			void scheduleEvents.wake();
+			void diskMonitor?.check();
+		},
+		onKept: projectId => { void store.load(projectId).then(project => project && manager.summary(project)).then(summary => {
+			if (summary) for (const connection of connections) connection.notifyProject(summary);
+		}).catch(() => undefined); },
+	}, event => { for (const connection of connections) connection.notifyProjectDeletion(event); });
 	let serverStatus!: ServerStatusService;
 	const possibleDeployFile = options.status?.deployStatusFile ?? resolveDeployStatusFile(options.status?.releaseRoot ?? resolveReleaseRoot());
 	const watcherManaged = Boolean(options.status?.deployStatusFile || serverSettings.KEMIRI_DEPLOY_STATUS_FILE ||
@@ -1331,6 +1362,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 				return new Response("Kemiri is starting", { status: 503 });
 			}
 			healthCounters.request();
+			if (url.pathname.split("/").some(part => store.isGone(part))) return new Response("This project was deleted.", { status: 410 });
 			const peer = bunServer.requestIP(request)?.address ?? "unknown";
 			const tailnetOrigin = backendTailscale.forwardedOrigin(peer, request.headers);
 			const trusted = trustedProxies.includes(peer) || Boolean(tailnetOrigin &&
@@ -1777,6 +1809,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 	log(`kemiri: schedules run in ${schedules.timezone}`);
 	log(`kemiri: memory maintenance settings ${maintenanceStore.file}`);
 	// Erase what a deletion left, now that the server answers.
+	projectDeletions.start();
 	storeScrubs.start({
 		requestLog: () => requestLog?.store,
 		idle: async () => { const busy = await manager.busy(); return busy.conversations === 0 && busy.workers === 0; },
@@ -1851,6 +1884,7 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 		features,
 		manager,
 		storeScrubs,
+		projectDeletions,
 		schedules,
 		scheduleScheduler,
 		scheduleEvents,

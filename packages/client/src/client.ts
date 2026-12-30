@@ -154,6 +154,7 @@ import type {
 	ThinkingLevel,
 	ThreadSummary,
 	ThreadsDeletePreviewResponse, ThreadsDeletionEvent, ThreadsDeleteResponse, ThreadsUndoDeleteResponse,
+	ProjectsDeletePreviewResponse, ProjectsDeletionEvent, ProjectsDeleteResponse, ProjectsUndoDeleteResponse,
 	ThreadsArchiveResponse,
 	ThreadsCreateRequest,
 	ThreadsCreateResponse,
@@ -391,6 +392,7 @@ export class HarnessClient {
 	readonly #requestedBoards = new Set<string>();
 	readonly #boardRecoveries = new Map<string, Promise<ServerMessage>>();
 	readonly #deletionListeners = new Set<(event: ThreadsDeletionEvent) => void>();
+	readonly #projectDeletionListeners = new Set<(event: ProjectsDeletionEvent) => void>();
 	readonly #threadMessageListeners = new Set<(event: ThreadsMessageEvent) => void>();
 	readonly #threadListeners = new Set<(state: ThreadsSnapshot & { projectId: string }) => void>();
 	readonly #usagePauseListeners = new Set<(pauses: UsagePause[]) => void>();
@@ -1542,6 +1544,26 @@ export class HarnessClient {
 		return this.#call<ThreadsDeletePreviewResponse>({ type: "threads.deletePreview", projectId, threadId });
 	}
 
+	/** What deleting the whole project erases, stops and keeps. Reads only; measuring a large project takes a few seconds. */
+	async previewProjectDeletion(projectId: string): Promise<ProjectsDeletePreviewResponse> {
+		return this.#call<ProjectsDeletePreviewResponse>({ type: "projects.deletePreview", projectId }, 60_000);
+	}
+
+	/** Start the ten seconds of Undo. Repeating it with the same `operationId` answers with the current state. */
+	async deleteProject(projectId: string, operationId: string) {
+		return this.#call<ProjectsDeleteResponse>({ type: "projects.delete", projectId, operationId });
+	}
+
+	async undoProjectDeletion(projectId: string, operationId: string) {
+		return this.#call<ProjectsUndoDeleteResponse>({ type: "projects.undoDelete", projectId, operationId });
+	}
+
+	/** Deletions this backend counts down, commits or still erases are also sent after every connect. */
+	onProjectDeletion(listener: (event: ProjectsDeletionEvent) => void) {
+		this.#projectDeletionListeners.add(listener);
+		return () => this.#projectDeletionListeners.delete(listener);
+	}
+
 	/** Archive a background thread, or bring it back with `archived: false`. */
 	async archiveThread(projectId: string, threadId: string, archived = true, options: { moveTasksTo?: string; schedules?: "move" | "disable"; operationId?: string } = {}): Promise<ThreadSummary> {
 		const response = await this.#call<ThreadsArchiveResponse>({
@@ -2478,6 +2500,11 @@ export class HarnessClient {
 			}
 			case "threads.deletion": {
 				for (const listener of this.#deletionListeners) { try { listener(message); } catch { /* Isolate listeners. */ } }
+				return;
+			}
+			case "projects.deletion": {
+				if (message.status === "deleted") this.#boardStreams.delete(message.projectId);
+				for (const listener of this.#projectDeletionListeners) { try { listener(message); } catch { /* Isolate listeners. */ } }
 				return;
 			}
 			case "threads.message": {

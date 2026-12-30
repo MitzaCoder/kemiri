@@ -1943,6 +1943,13 @@ export class MemoryStore {
 		return store;
 	}
 
+	/** Close a deleted project's scope: its watcher, its index and any git still running in it. */
+	forgetProject(projectId: string): void {
+		const key = `project:${projectId}`;
+		this.#scopes.get(key)?.forceClose();
+		this.#scopes.delete(key);
+	}
+
 	/** Create the global repository and watch it, so hand edits are indexed before any request asks. */
 	async start(): Promise<void> {
 		await this.scope({ scope: "global" }).ensure();

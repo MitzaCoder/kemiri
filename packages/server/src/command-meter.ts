@@ -762,6 +762,19 @@ export class CommandMeter {
 		};
 	}
 
+	/** Episodes keep what a command used, not which agent of a deleted project ran it. */
+	forgetProject(projectId: string): Promise<void> {
+		return this.#enqueue(async () => {
+			let changed = false;
+			for (const episode of this.#episodes) for (const command of episode.commands) if (command.agent?.projectId === projectId) {
+				delete command.agent;
+				changed = true;
+			}
+			if (this.#openEpisode) for (const record of this.#active.values()) if (record.agent?.projectId === projectId) delete record.agent;
+			if (changed) await this.#persist();
+		});
+	}
+
 	/** The commands one conversation runs now. */
 	running(projectId: string, conversationId: number): RunningCommand[] {
 		return [...this.#active.values()]

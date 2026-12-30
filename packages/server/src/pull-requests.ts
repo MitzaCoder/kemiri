@@ -139,6 +139,11 @@ export class PullRequestReader {
 		});
 	}
 	needsYouCount(): number { return this.#catalogue.rows.filter(row => row.projectIds.length && pullNeedsAttention(row) && !row.later && !row.taskLinks?.some(link => link.covered)).length; }
+	get account(): string | null { return this.#catalogue.account; }
+	forgetProject(projectId: string): void {
+		this.#taskLinks.delete(projectId);
+		this.invalidate();
+	}
 	boardChanged(projectId: string, board: Board): void {
 		this.#taskLinks.set(projectId, linkedPullTasks(projectId, board));
 		this.#publish({ ...this.#catalogue, rows: this.#projectRows(this.#catalogue.account, this.#rawRows) });

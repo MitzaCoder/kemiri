@@ -85,6 +85,7 @@ type TestSetupOptions = {
 	workFinished?: StartServerOptions["workFinished"];
 	/** How long a client waits for an erase before it is told the project is busy. */
 	storeScrubClientWaitMs?: StartServerOptions["storeScrubClientWaitMs"];
+	projectDeletionRetryMs?: StartServerOptions["projectDeletionRetryMs"];
 	/** Bounded startup recovery for replayed turns from a killed server. */
 	startupRecovery?: StartServerOptions["startupRecovery"];
 	/** Subscription usage reads: a fake HTTP server's URLs and short intervals. */
@@ -194,6 +195,7 @@ async function startTestSetup(root: string, options?: TestSetupOptions): Promise
 			...(options?.workFinished === undefined ? {} : { workFinished: options.workFinished }),
 			...(options?.startupRecovery === undefined ? {} : { startupRecovery: options.startupRecovery }),
 			...(options?.storeScrubClientWaitMs === undefined ? {} : { storeScrubClientWaitMs: options.storeScrubClientWaitMs }),
+			...(options?.projectDeletionRetryMs === undefined ? {} : { projectDeletionRetryMs: options.projectDeletionRetryMs }),
 			...(options?.disks === undefined ? {} : { disks: options.disks }),
 			...(options?.commandMeter === undefined ? {} : { commandMeter: options.commandMeter }),
 			...(options?.commands === undefined ? {} : { commands: options.commands }),

@@ -8,6 +8,8 @@ export type ForgottenWriter = {
 	threads: Set<string>;
 	conversations: Set<number>;
 	removeSoleWriterNotes: boolean;
+	/** The project itself was deleted: every conversation of it. */
+	wholeProject?: true;
 };
 
 type Git = (args: string[], input?: Buffer, binary?: boolean) => Promise<string>;
@@ -36,7 +38,7 @@ async function readObjects(git: Git) {
 export async function rewriteMemoryHistory(dir: string, writer: ForgottenWriter,
 	remap: (ids: Map<string, string>) => Promise<void>, git: Git, snapshot: () => Promise<void>) {
 	const owns = (source: MemorySource | null) => source?.projectId === writer.projectId &&
-		(writer.threads.has(source.coordinatorId ?? "") || writer.conversations.has(source.conversationId ?? -1));
+		(writer.wholeProject === true || writer.threads.has(source.coordinatorId ?? "") || writer.conversations.has(source.conversationId ?? -1));
 	function anonymize(file: string, text: string) {
 		if (!owns(parseMemoryFile(file, text, "").source)) return text;
 		return text.replace(/^source\s*:[^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*/m, "source: none");

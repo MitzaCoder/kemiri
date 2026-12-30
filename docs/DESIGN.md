@@ -9355,11 +9355,60 @@ demo video". The mechanism does not review anything itself.
   rule and a repositories field.
 - **Not done.** Other events (CI failed, issue assigned); webhooks.
 
+## Deleting projects
+
+A whole project, General included, can be deleted for good (feature `project-delete`, `packages/protocol/src/project-deletion.ts`).
+**The project's code folder is never deleted or changed**, except that the jj workspaces and git worktrees Kemiri added
+to its repository are taken off the repository's list. Commits, branches and other workspaces stay.
+
+- **Requests.** `projects.deletePreview` counts and writes nothing. `projects.delete` starts ten seconds of Undo,
+  `projects.undoDelete` ends them, and the event `projects.deletion` tells every device: `pending`, `deleting`, then
+  `cancelled`, `failed` (nothing was deleted) or `deleted` with `erasing: true`, and a last `deleted` with `false`. Events
+  under way are sent again after each hello. No agent tool exists. The rights are those of coordinator deletion.
+- **The preview is a picture, not permission.** Everything that can refuse is read again when the request comes and when
+  Undo ends. Refused: an update that may still go back, a coordinator deletion under way, data reached through a link, a
+  code folder inside the data to be erased or holding it, and another project's code folder inside that data.
+- **Point of no return.** `deleted-projects/<id>/record.json`, synced to disk, outside the project's folder. A stop before it
+  cancels. After it `ProjectStore.hide` makes every path of the project throw, the runtime is closed, the folder is renamed
+  to `deleted-projects/<id>/files`, and an empty file takes its place so no late write can make the folder again. If the
+  rename fails, files are erased in place. The next start removes the empty file. If the record cannot be written (a full
+  disk), nothing was deleted and the event says so.
+- **Restart.** `ProjectDeletions.prepare` runs before anything lists projects: it hides recorded projects and moves their
+  folders. Erasing starts once clients are admitted, in small batches. Every step can be repeated; a failed one is tried
+  again after a minute, then less often, and shown as `problem`. Erasing waits while an update may go back.
+- **New IDs.** A project's ID is its folder's slug and a random part, not a hash of the path. The same folder added again is a
+  new, empty project, and a device that missed the deletion cannot show old data in it. Existing IDs do not change.
+- **Unlanded work.** Commits stay in the repository without a workspace. Uncommitted and git-ignored files in Kemiri's
+  workspaces, and saved changes kept by earlier coordinator deletions, are erased. The preview names each workspace.
+
+What happens to each place:
+
+| Place | On deletion |
+| --- | --- |
+| `projects/<id>`: store and its copies, board, answers, artifacts, memory with its git history, workspaces, attachments, drafts, schedules, activity, attention, lessons | Erased |
+| Kemiri's jj workspaces and git worktrees in the repository's list | Taken off the list; commits stay |
+| Global memory notes and history | Stay, without the project as writer |
+| Memory maintenance record, skill choices, marketplace attachment, MCP choices and approvals, administrator requests and roles, browser access | Erased |
+| MCP servers and sign-ins, marketplaces, browser sites, profile and sign-ins | Stay: they belong to the backend |
+| Notification mutes, held and recent alerts, pushed cards | Erased; cards are cleared on devices |
+| Request log and usage | Costs and times stay under `deleted-projects` ("Deleted projects"), without chat, worker, task or schedule IDs; Inspector recordings, prompt state and an early release's log are erased; the file is rewritten |
+| Command episodes, usage pauses | Stay, without the project |
+| Agent browser profiles, official agents' journals and sessions, terminal sessions, managed apps and their links | Stopped and erased. A terminal whose name another project would also claim stays |
+| Port reservations | Stay: they are the backend's range |
+| Private pull request copies, drafts and marks | Erased when no other project uses the repository; otherwise only this project's own marks and name |
+| Storage summary, low-disk notes, temporary copies of artifacts | Erased |
+| Anything on GitHub, deploy targets and files agents wrote elsewhere | Stays |
+
+Links from other projects to its chats or artifacts stop working, pinned artifacts included: `/artifacts/<id>/…` answers 410.
+Snapshots of the file system and backups made outside Kemiri are not touched. `project-deletion.test.ts` lists the data
+directory before and after, so a new kind of leftover fails there. `packages/server/scripts/project-deletion-demo.ts` serves
+every state with synthetic data.
+
 ## Archiving projects
 
 Decided with the user on 2026-11-08. A project that is finished with can be **archived** and **unarchived** later.
 Archiving is only hiding and pausing: the data, memory, conversations, board and artifacts stay exactly as they are.
-Nothing is deleted, and there is no delete feature.
+Nothing is deleted. Deleting for good is a separate action, below.
 
 - **Contract** (`packages/protocol/src/projects.ts`, feature `project-archive`). `ProjectSummary.archived` (optional;
   absent means not archived, so a summary from an older server reads right) and `projects.configure { archived: boolean }`.

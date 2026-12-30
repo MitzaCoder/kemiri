@@ -19,6 +19,7 @@ export type BoardStorageRequest = { path: string } & (
 	| { type: "scrub" }
 	| { type: "scrub-closed-log" }
 	| { type: "copy-log"; copy: string }
+	| { type: "project-inventory" }
 );
 
 export type BoardStorageResults = {
@@ -30,6 +31,7 @@ export type BoardStorageResults = {
 	scrub: undefined;
 	"scrub-closed-log": undefined;
 	"copy-log": undefined;
+	"project-inventory": import("./project-inventory.ts").ProjectInventory;
 };
 
 async function dispatch(request: BoardStorageRequest): Promise<BoardStorageResults[BoardStorageRequest["type"]]> {
@@ -48,6 +50,7 @@ async function dispatch(request: BoardStorageRequest): Promise<BoardStorageResul
 		case "artifact-trail": return readArtifactTrail(request.path, request.projectId, request.artifact, request.now);
 		case "scrub": return void (await import("./coordinator-scrub.ts")).scrubSessionFile(request.path);
 		case "scrub-closed-log": return void (await import("./scrub-backend.ts")).compactClosedLog(request.path);
+		case "project-inventory": return (await import("./project-inventory.ts")).readProjectInventory(request.path);
 		case "copy-log": return void (await import("./scrub-backend.ts")).copyLog(request.path, request.copy);
 	}
 }

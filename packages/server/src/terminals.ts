@@ -458,6 +458,33 @@ export class TerminalHost {
 		}
 	}
 
+	/**
+	 * Ends the sessions the apps open for a deleted project: `<project>-<n>` and `<project>-<worker>-<n>`. A session's
+	 * name is all that ties it to a project, so one that another project would also claim is left alone.
+	 */
+	async endProjectSessions(name: string, workerIds: readonly string[], otherNames: readonly string[]): Promise<number> {
+		if (this.#multiplexer === "none") return 0;
+		const base = terminalPrefix(name);
+		if (base === "term" || otherNames.some(other => terminalPrefix(other) === base)) return 0;
+		const prefixes = new Set([base, ...workerIds.map(id => terminalPrefix(`${base}-${id}`))]);
+		let ended = 0;
+		for (const session of await this.listSessions()) {
+			const prefix = /^(.+)-\d+$/.exec(session.name)?.[1];
+			if (prefix === undefined || !prefixes.has(prefix)) continue;
+			await this.kill(session.name);
+			ended++;
+		}
+		return ended;
+	}
+
+	/** Which sessions `endProjectSessions` would end. */
+	async projectSessions(name: string, workerIds: readonly string[], otherNames: readonly string[]): Promise<number> {
+		const base = terminalPrefix(name);
+		if (this.#multiplexer === "none" || base === "term" || otherNames.some(other => terminalPrefix(other) === base)) return 0;
+		const prefixes = new Set([base, ...workerIds.map(id => terminalPrefix(`${base}-${id}`))]);
+		return (await this.listSessions()).filter(({ name, exited }) => !exited && prefixes.has(/^(.+)-\d+$/.exec(name)?.[1] ?? "")).length;
+	}
+
 	/** Detach everything (the server is stopping). Sessions keep running. */
 	async stop(options?: { graceMs?: number }): Promise<void> {
 		this.#stopped = true;

@@ -3,17 +3,18 @@
  * of conversation, model, wake and day, with the costliest conversations and misses, and what a one-hour cache would
  * have saved and cost. Pure over the rows plus pi-ai's prices.
  */
-import type {
-	CacheConversation,
-	CacheDay,
-	CacheGroup,
-	CacheHealth,
-	CacheMissDetail,
-	CacheStats,
-	CacheTotals,
-	CacheWake,
-	LongCacheWhatIf,
-	WakeReason,
+import {
+	DELETED_PROJECTS_ID,
+	type CacheConversation,
+	type CacheDay,
+	type CacheGroup,
+	type CacheHealth,
+	type CacheMissDetail,
+	type CacheStats,
+	type CacheTotals,
+	type CacheWake,
+	type LongCacheWhatIf,
+	type WakeReason,
 } from "@kemiri/protocol";
 import { calculateCost, type Model, type Models, type Usage } from "@earendil-works/pi-ai";
 import { usageAnalysis } from "./usage-analysis.ts";
@@ -195,7 +196,7 @@ export function cacheStats(input: CacheStatsInput): CacheStats {
     const refreshes = input.rows.filter(row => row.source === "keepWarm");
     const keepWarm = { refreshes: refreshes.length, cachedTokens: 0, cost: 0, failedWriteCost: 0 };
     for (const row of refreshes) { keepWarm.cachedTokens += row.cacheRead; keepWarm.cost += row.cost; keepWarm.failedWriteCost += row.costCacheWrite; }
-	const nameOf = (projectId: string): string => input.projectNames.get(projectId) ?? projectId;
+	const nameOf = (projectId: string): string => input.projectNames.get(projectId) ?? (projectId === DELETED_PROJECTS_ID ? "Deleted projects" : projectId);
 	const totals: CacheTotals = {
 		requests: 0,
 		inputTokens: 0,

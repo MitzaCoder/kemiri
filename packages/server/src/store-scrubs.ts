@@ -3,7 +3,7 @@
  * backend's own records; the session erase and every rewrite, which grow with the store, run here on a worker thread, one
  * at a time. A project is never open while its store is rewritten: opening one that is waiting erases it first.
  */
-import { existsSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { BoardStorageJobs } from "./board-storage-jobs.ts";
@@ -75,6 +75,13 @@ export class StoreScrubs {
 
 	/** Every erase queued or running now. */
 	async settled(): Promise<void> { await this.#tail; }
+
+	/** Rewrite the request log once more: rows of a deleted project were just removed from it. */
+	rewriteLogs(): void {
+		const files = requestLogFiles(this.#options.store.dataDir, this.#options.requestLogFile).filter(file => existsSync(file));
+		for (const file of files) if (!existsSync(logRewriteMarker(file))) writeFileSync(logRewriteMarker(file), "", { mode: 0o600 });
+		this.#background = this.#background.then(async () => { for (const file of files) await this.#rewriteLog(file); }).catch(() => undefined);
+	}
 
 	/** The background pass, for tests. */
 	async finished(): Promise<void> { await this.#background; await this.#tail; }
@@ -148,6 +155,7 @@ export class StoreScrubs {
 
 	async #drain() {
 		while (!this.#stopping.signal.aborted) {
+			for (const id of this.#pending) if (this.#options.store.isGone(id)) this.#pending.delete(id);
 			const next = this.#pending.values().next().value;
 			if (this.#options.paused()) await this.#pause();
 			else if (next !== undefined) await this.#enqueue(next);

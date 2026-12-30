@@ -92,6 +92,27 @@ async function hasLocalFiles(path: string, repo: string, parent: string, project
  return listed.some(entry => !generated.has(entry));
 }
 
+/** How much of a workspace is only there, for a person to read. Undefined parts could not be told. Reads only. */
+export async function workspaceWorkCounts(projectPath: string, path: string, signal: AbortSignal, integrationRef?: string | null): Promise<{ files?: number; commits?: number }> {
+ const counts: { files?: number; commits?: number } = {};
+ try {
+  const repo = await gitRepository(path, true, signal);
+  if (!repo) return counts;
+  const parent = (await runVcsCommand("jj", ["--ignore-working-copy", "log", "--no-graph", "-r", "@-", "--limit", "1", "-T", "commit_id"], path, undefined, false, { signal })).stdout.toString().trim();
+  if (!gitHashPattern.test(parent)) return counts;
+  counts.files = await withScratchIndex(path, repo, parent, async git => {
+   const [tracked, untracked] = await Promise.all([
+    git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", parent, "--"]),
+    git(["ls-files", "--others", "--exclude-standard", "-z", "--", ".", ":(exclude).jj"]),
+   ]);
+   return [tracked, untracked].reduce((sum, { stdout }) => sum + stdout.toString().split("\0").filter(Boolean).length, 0);
+  }, signal);
+  const main = integrationRef === null ? undefined : await integrationCommit(projectPath, integrationRef, signal);
+  if (main && gitHashPattern.test(main)) counts.commits = (await runVcsCommand("jj", ["--ignore-working-copy", "log", "--no-graph", "-r", `(${main}..@-) ~ empty()`, "-T", `"x"`], path, undefined, false, { signal })).stdout.toString().trim().length;
+ } catch { /* What was counted so far. */ }
+ return counts;
+}
+
 /** Read-only proof for the actual workspace and its latest registered revision. Never snapshots or updates stale copies. */
 export async function workspaceWorkReason(projectPath: string, path: string, directory: string, name: string, signal: AbortSignal,
  /** The project's `integrationRef`: `auto` (or unset), `null` for none, or a full ref. */

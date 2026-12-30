@@ -181,6 +181,11 @@ export class DiskMonitor {
 		this.#disks = disks;
 
 		let crossings = false;
+		// The folder of a project that is gone, or that now shares a disk another place answers for.
+		for (const path of Object.keys(this.#low)) if (!places.some(place => place.path === path)) {
+			delete this.#low[path];
+			crossings = true;
+		}
 		const now = new Date(this.#options.now()).toISOString();
 		for (const disk of disks) {
 			if (disk.low && this.#low[disk.path] === undefined) {

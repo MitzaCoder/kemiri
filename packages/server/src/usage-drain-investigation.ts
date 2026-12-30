@@ -107,6 +107,26 @@ export class UsageDrainInvestigation {
 		this.#armTimer();
 	}
 
+	/** A pause outlives a deleted project; who spent there, and who was asked there, does not. */
+	forgetProject(projectId: string): void {
+		let changed = false;
+		for (const incident of this.#incidents.values()) {
+			const before = JSON.stringify(incident);
+			incident.spenders = incident.spenders.filter(row => row.projectId !== projectId);
+			if (incident.stopTargets) incident.stopTargets = incident.stopTargets.filter(row => row.projectId !== projectId);
+			if (incident.question?.projectId === projectId) delete incident.question;
+			if (incident.investigator?.projectId === projectId) {
+				delete incident.investigator;
+				// Nobody is left to look into it: ask the owner now.
+				if (incident.phase === "looking") incident.deadline = this.#now();
+			}
+			changed ||= before !== JSON.stringify(incident);
+		}
+		if (!changed) return;
+		this.#save();
+		this.#armTimer();
+	}
+
 	drainState(pause: UsagePause): UsagePause["drain"] {
 		const incident = this.#incidents.get(pause.providerLogin);
 		if (pause.pausedBy !== "drain-monitor" || incident?.since !== pause.since) return undefined;

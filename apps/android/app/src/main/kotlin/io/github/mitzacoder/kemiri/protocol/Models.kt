@@ -10,7 +10,7 @@ import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.*
 
 /** Same absent-hello-features fallback as packages/client. An explicit empty list stays empty. */
-val DEFAULT_HARNESS_FEATURES: Set<String> = setOf("projects", "filesystem", "models", "credentials", "logins", "conversation", "workers", "context", "server-status", "release-updates", "memory", "schedules", "memory-maintenance", "notifications", "board", "subscription-usage", "threads", "artifacts", "storage", "drain", "task-reports", "inspector", "cache-stats", "usage-breakdown", "subscription-resets", "ref-status", "board-moves", "ref-details", "fcm-push", "schedule-events", "project-archive", "filesystem-complete", "filesystem-edit", "artifact-tags", "artifact-library", "terminal", "queued-inputs", "chat-drafts", "notification-hold", "ui-proof", "task-links", "task-waiting", "sidebar-attention", "cache-keep-warm")
+val DEFAULT_HARNESS_FEATURES: Set<String> = setOf("projects", "filesystem", "models", "credentials", "logins", "conversation", "workers", "context", "server-status", "release-updates", "memory", "schedules", "memory-maintenance", "notifications", "board", "subscription-usage", "threads", "artifacts", "storage", "drain", "task-reports", "inspector", "cache-stats", "usage-breakdown", "subscription-resets", "ref-status", "board-moves", "ref-details", "fcm-push", "schedule-events", "project-archive", "project-delete", "filesystem-complete", "filesystem-edit", "artifact-tags", "artifact-library", "terminal", "queued-inputs", "chat-drafts", "notification-hold", "ui-proof", "task-links", "task-waiting", "sidebar-attention", "cache-keep-warm")
 
 /** Default coordinator summary points, as percentages of the model's context window. */
 val DEFAULT_COORDINATOR_COMPACTION = CoordinatorCompaction(
@@ -4325,6 +4325,131 @@ data class ThreadsDeletionEvent(
     val `conversationIds`: List<Long>,
     val `cleanupPending`: Boolean? = null
 ) : ProtocolEvent
+
+@Serializable
+data class ProjectsDeletePreviewRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "projects.deletePreview",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String
+)
+
+@Serializable
+data class ProjectsDeleteRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "projects.delete",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `operationId`: String
+)
+
+@Serializable
+data class ProjectsUndoDeleteRequest(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "projects.undoDelete",
+    val `id`: String = java.util.UUID.randomUUID().toString(),
+    val `projectId`: String,
+    val `operationId`: String
+)
+
+@Serializable
+data class ProjectsDeletePreviewResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "projects.deletePreview",
+    val `id`: String,
+    val `projectId`: String,
+    val `name`: String,
+    val `blocked`: String? = null,
+    val `storeReadable`: Boolean,
+    val `erased`: ProjectsDeletePreviewResponseErased,
+    val `running`: ProjectsDeletePreviewResponseRunning,
+    val `workspaces`: List<ProjectDeletionWorkspace>,
+    val `kept`: ProjectsDeletePreviewResponseKept
+)
+
+@Serializable
+data class ProjectsDeletePreviewResponseErased(
+    val `coordinators`: Long,
+    val `jobs`: Long,
+    val `workers`: Long,
+    val `messages`: Long,
+    val `requests`: Long,
+    val `parts`: Long,
+    val `openTasks`: Long,
+    val `answers`: Long,
+    val `questions`: Long,
+    val `artifacts`: Long,
+    val `artifactVersions`: Long,
+    val `memoryNotes`: Long,
+    val `schedules`: Long,
+    val `drafts`: Long,
+    val `savedChanges`: Long,
+    val `bytes`: Long,
+    val `files`: Long,
+    val `sizePartial`: Boolean
+)
+
+@Serializable
+data class ProjectsDeletePreviewResponseRunning(
+    val `coordinators`: Long,
+    val `jobs`: Long,
+    val `workers`: Long,
+    val `apps`: Long,
+    val `terminals`: Long,
+    val `browserTabs`: Long
+)
+
+@Serializable
+data class ProjectsDeletePreviewResponseKept(
+    val `codeFolder`: String,
+    val `codeFolderExists`: Boolean,
+    val `sameFolderProjects`: List<String>,
+    val `globalNotes`: Long
+)
+
+@Serializable
+data class ProjectsDeleteResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "projects.delete",
+    val `id`: String,
+    val `projectId`: String,
+    val `operationId`: String,
+    val `name`: String,
+    val `deadline`: String,
+    val `status`: String,
+    val `erasing`: Boolean? = null,
+    val `problem`: String? = null
+)
+
+@Serializable
+data class ProjectsUndoDeleteResponse(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "projects.undoDelete",
+    val `id`: String,
+    val `projectId`: String,
+    val `operationId`: String,
+    val `name`: String,
+    val `deadline`: String,
+    val `status`: String,
+    val `erasing`: Boolean? = null,
+    val `problem`: String? = null
+)
+
+@Serializable
+data class ProjectsDeletionEvent(
+    @kotlinx.serialization.EncodeDefault val `type`: String = "projects.deletion",
+    val `projectId`: String,
+    val `operationId`: String,
+    val `name`: String,
+    val `deadline`: String,
+    val `status`: String,
+    val `erasing`: Boolean? = null,
+    val `problem`: String? = null
+) : ProtocolEvent
+
+@Serializable
+data class ProjectDeletionWorkspace(
+    val `kind`: String,
+    val `label`: String,
+    val `path`: String,
+    val `state`: String,
+    val `uncommittedFiles`: Long? = null,
+    val `unlandedCommits`: Long? = null
+)
 
 @Serializable
 data class ThreadsMessageEvent(
@@ -8814,6 +8939,7 @@ fun decodeProtocolEvent(raw: JsonObject, json: Json): ProtocolEvent = when(raw["
     "drafts.changed" -> json.decodeFromJsonElement(DraftsChangedEvent.serializer(), raw)
     "threads.state" -> json.decodeFromJsonElement(ThreadsStateEvent.serializer(), raw)
     "threads.deletion" -> json.decodeFromJsonElement(ThreadsDeletionEvent.serializer(), raw)
+    "projects.deletion" -> json.decodeFromJsonElement(ProjectsDeletionEvent.serializer(), raw)
     "threads.message" -> json.decodeFromJsonElement(ThreadsMessageEvent.serializer(), raw)
     "subscriptions.usage.changed" -> json.decodeFromJsonElement(SubscriptionsUsageEvent.serializer(), raw)
     "usage-pause.changed" -> json.decodeFromJsonElement(UsagePauseEvent.serializer(), raw)

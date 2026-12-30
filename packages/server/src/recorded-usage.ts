@@ -1,4 +1,4 @@
-import type { RecordedUsage, RecordedUsageGroup, UsageDetailRequest, UsageSelection } from "@kemiri/protocol";
+import { DELETED_PROJECTS_ID, type RecordedUsage, type RecordedUsageGroup, type UsageDetailRequest, type UsageSelection } from "@kemiri/protocol";
 import type { RecordedUsageRow, RequestLogStore } from "./request-log-store.ts";
 import { type TaskLink, valueMonth } from "./subscription-value.ts";
 import { usageRoleLabel } from "./usage-analysis.ts";
@@ -45,7 +45,7 @@ export async function readRecordedUsage(
 	boardTasks?: (projectId: string) => Promise<readonly TaskLink[]>,
 ): Promise<RecordedUsage> {
 	const { rows, approximate } = store.recordedUsage(query);
-	const nameOf = (id: string) => id === "backend-maintenance" ? "Backend maintenance" : (projectNames.get(id) ?? id);
+	const nameOf = (id: string) => id === "backend-maintenance" ? "Backend maintenance" : id === DELETED_PROJECTS_ID ? "Deleted projects" : (projectNames.get(id) ?? id);
 	const taskTitles = new Map<string, string>();
 	if (boardTasks) {
 		const projectIds = new Set(rows.filter(row => row.taskId !== null && projectNames.has(row.projectId)).map(row => row.projectId));

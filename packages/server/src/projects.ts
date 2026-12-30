@@ -3,7 +3,7 @@ import { DEFAULT_TASK_WATCHER, type TaskWatcherSettings } from "@kemiri/protocol
  * Project records on disk: one directory per project under `<data>/projects/<id>/`, holding `project.json` and the
  * project's `session.sqlite` (see `sessionPath`).
  */
-import { createHash } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { mkdir, readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { ReportAuditSettings, LongPromptCache, ModelRef, ProjectCheckIns, ProjectLinks, ThinkingLevel, UiProof, WorkerModel } from "@kemiri/protocol";
@@ -103,10 +103,12 @@ function slugify(value: string): string {
 	return slug.length > 0 ? slug : "project";
 }
 
-/** Stable per directory: re-adding the same path after a restart finds the same project. */
-function projectIdFor(path: string): string {
-	const digest = createHash("sha256").update(path).digest("hex").slice(0, 10);
-	return `${slugify(basename(path))}-${digest}`;
+/**
+ * Never derived from the path alone: the same folder added after its project was deleted is a new project, and a device
+ * that missed the deletion must not show it what it still holds of the old one. `add` finds an existing project by path.
+ */
+function newProjectId(path: string): string {
+	return `${slugify(basename(path))}-${randomBytes(5).toString("hex")}`;
 }
 
 function defaultProject(id: string, name: string, path: string): Project {
@@ -289,6 +291,9 @@ export async function isRepositoryPath(path: string): Promise<boolean> {
 export class ProjectStore {
 	readonly dataDir: string;
 
+	/** Deleted projects (`project-deletion.ts`). They are gone for every reader and writer from the moment they are listed here. */
+	readonly #gone = new Set<string>();
+
 	/** Serializes writes, so two concurrent `projects.*` requests cannot lose each other's change. */
 	#writes: Promise<unknown> = Promise.resolve();
 
@@ -300,7 +305,13 @@ export class ProjectStore {
 		return join(this.dataDir, "projects");
 	}
 
+	hide(id: string): void { this.#gone.add(id); }
+	/** Only when a deletion failed before anything was removed. */
+	unhide(id: string): void { this.#gone.delete(id); }
+	isGone(id: string): boolean { return this.#gone.has(id); }
+
 	projectDir(id: string): string {
+		if (this.#gone.has(id)) throw new ServerError("unknown_project", "This project was deleted.");
 		if (!ID_PATTERN.test(id)) throw new ServerError("unknown_project", `No project with ID "${id}"`);
 		return join(this.projectsDir, id);
 	}
@@ -329,9 +340,13 @@ export class ProjectStore {
 		}
 		const projects: Project[] = [];
 		for (const entry of entries) {
-			if (!entry.isDirectory() || !ID_PATTERN.test(entry.name)) continue;
-			const project = await this.load(entry.name);
-			if (project !== undefined) projects.push(project);
+			if (!entry.isDirectory() || !ID_PATTERN.test(entry.name) || this.#gone.has(entry.name)) continue;
+			const project = await this.load(entry.name).catch(error => {
+				// Deleted since the folder was listed.
+				if (this.#gone.has(entry.name)) return undefined;
+				throw error;
+			});
+			if (project !== undefined && !this.#gone.has(project.id)) projects.push(project);
 		}
 		projects.sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
 		return projects;
@@ -362,7 +377,7 @@ export class ProjectStore {
 			const existing = (await this.list()).find((project) => project.path === absolute);
 			if (existing !== undefined) return existing;
 
-			const id = projectIdFor(absolute);
+			const id = newProjectId(absolute);
 			const project = defaultProject(id, basename(absolute), absolute);
 			await mkdir(this.projectDir(id), { recursive: true, mode: 0o700 });
 			await writeJsonFile(this.projectFile(id), project, 0o600);

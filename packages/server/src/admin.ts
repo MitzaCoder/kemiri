@@ -162,6 +162,8 @@ export class AdminCommands {
 	readonly #bindings = new Set<() => void>();
 	/** Asks whose files are still being read, by conversation. */
 	readonly #inspecting = new Map<string, { withdrawn: boolean }>();
+	/** Requests of deleted projects whose command was still ending. */
+	readonly #forgotten = new WeakSet<AdminRequest>();
 	#closed = false;
 	readonly #timer: ReturnType<typeof setInterval>;
 	readonly #now: () => number;
@@ -238,6 +240,20 @@ export class AdminCommands {
 		this.refresh();
 		return this.settings();
 	}
+	/** Ends a running command and removes every request of the project. Nobody is woken. */
+	forgetProject(projectId: string) {
+		const ours = this.#state.requests.filter(r => r.projectId === projectId);
+		for (const r of ours) {
+			for (const sheet of [this.#authenticating.get(r), this.#running.get(r)]) sheet?.child.kill("SIGKILL");
+			this.#cancel(r);
+			this.#forgotten.add(r);
+			this.#waiters.get(r)?.();
+		}
+		if (!ours.length && !this.#state.projects?.some(p => p.projectId === projectId)) return;
+		this.#state.requests = this.#state.requests.filter(r => r.projectId !== projectId);
+		if (this.#state.projects) this.#state.projects = this.#state.projects.filter(p => p.projectId !== projectId);
+		this.#save();
+	}
 	/** Unlike list(), do not expire pending requests while inspecting ownership. */
 	requestIdsFor(projectId: string, conversations: ReadonlySet<number>) {
 		return this.#state.requests.filter(r => r.projectId === projectId && conversations.has(r.conversationId)).map(r => r.requestId);
@@ -264,6 +280,7 @@ export class AdminCommands {
 		if (r) this.options.changed(r);
 	}
 	#finish(r: AdminRequest, res: Result, wake = true) {
+		if (this.#forgotten.has(r)) return r;
 		this.#cancel(r);
 		Object.assign(r, res, { finishedAt: new Date(this.#now()).toISOString() });
 		this.#save(r);

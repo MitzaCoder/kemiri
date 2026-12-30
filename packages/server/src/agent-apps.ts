@@ -530,6 +530,22 @@ export class AgentApps {
 		});
 	}
 
+	/** Ends every app of a deleted project from the rows its record kept; the registry itself went with the project. */
+	async forgetProject(projectId: string, records: readonly AppRecord[]): Promise<void> {
+		const own = new Set(records.map(app => app.appId));
+		await Promise.allSettled([...this.#starts].flatMap(([appId, start]) => own.has(appId) ? [start] : []));
+		await this.serializeServeChange(async () => {
+			for (const app of records) if (app.managedProcess) {
+				await this.#stopProcess(app);
+				await this.#processes.remove(app.appId);
+			}
+			this.#forwarders.keep(projectId, []);
+		});
+		this.#observed.delete(projectId);
+		this.#linkedWorkspaces.delete(projectId);
+		if (records.some(app => app.serveMapping)) await this.#releaseOrphans();
+	}
+
 	/** Re-read lifecycle state inside the serialized write to avoid cleaning up a newer publication from a stale watch. */
 	async reconcile(projectId: string, active: () => Promise<ActiveAppCheck>): Promise<void> {
 		await this.#change(projectId, async document => {

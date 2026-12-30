@@ -494,6 +494,20 @@ export class ClientConnection {
 		this.#respond({ type: "threads.state", projectId, threads: threads.map(thread => this.#threadForClient(projectId, thread)), ...(this.#features.includes("landing-turn") ? { landingTurn } : {}) });
 	}
 
+	/** Once a project is deleted, this connection holds nothing of it any more. */
+	notifyProjectDeletion(event: import("@kemiri/protocol").ProjectsDeletionEvent): void {
+		if (!this.#ready || this.#closed || !this.#authorized() || !this.#features.includes("project-delete")) return;
+		const { projectId } = event;
+		if (event.status === "deleted") {
+			for (const [id, watch] of this.#watches) if (watch.projectId === projectId) {
+				this.#watches.delete(id);
+				void this.#disposeWatch(watch, true);
+			}
+			for (const projects of [this.#overviewSubscriptions, this.#answerSubscriptions, this.#boardProjects, this.#workerProjects, this.#threadProjects, this.#scheduleProjects, this.#boardStreams]) projects.delete(projectId);
+		}
+		this.#respond(event);
+	}
+
 	notifyDeletion(event: import("@kemiri/protocol").ThreadsDeletionEvent): void {
 		if (!this.#ready || this.#closed || !this.#authorized()) return;
 		if (event.status === "deleted") for (const [id, watch] of this.#watches) {
@@ -688,6 +702,9 @@ export class ClientConnection {
 		const undoInterest = this.#trackProjectInterest(request);
 		try {
 			if (this.#updateHolding?.() && !request.type.startsWith("auth.") && request.type !== "server.status" && request.type !== "server.drain" && !/\.(list|get|watch|page)$/.test(request.type)) throw new Error("Kemiri is restarting for an update. Try again after reconnecting.");
+			if ("projectId" in request && typeof request.projectId === "string" && this.#manager.store.isGone(request.projectId)) {
+				throw new ServerError("unknown_project", "This project was deleted.");
+			}
 			if (
 				request.type.startsWith("notifications.") &&
 				"deviceId" in request &&
@@ -766,6 +783,19 @@ export class ClientConnection {
 				case "projects.add": {
 					const project = await this.#manager.add(request.path);
 					this.#respond({ type: "projects.add", id: request.id, project });
+					return;
+				}
+				case "projects.deletePreview": {
+					const deletions = this.#manager.projectDeletions;
+					if (!deletions || !this.#features.includes("project-delete")) return this.#unknownRequest(request);
+					this.#respond({ type: request.type, id: request.id, ...await deletions.preview(request.projectId) });
+					return;
+				}
+				case "projects.delete":
+				case "projects.undoDelete": {
+					const deletions = this.#manager.projectDeletions;
+					if (!deletions || !this.#features.includes("project-delete")) return this.#unknownRequest(request);
+					this.#respond({ ...await deletions.request(request), type: request.type, id: request.id });
 					return;
 				}
 				case "projects.configure": {
@@ -2489,6 +2519,7 @@ export class ClientConnection {
 				: {}),
 		});
 		for (const event of this.#manager.deletions.events()) this.notifyDeletion(event);
+		for (const event of this.#manager.projectDeletions?.events() ?? []) this.notifyProjectDeletion(event);
 	}
 
 	async #setCredential(id: string, providerId: string, apiKey: string): Promise<void> {
@@ -3069,6 +3100,11 @@ export class ClientConnection {
 			}
 		}
 		if (this.#closed) return;
+		// Something of a deleted project was still on its way: no device should hear of it again.
+		if (!("id" in message) && message.type !== "projects.deletion") {
+			const projectId = "projectId" in message ? message.projectId : message.type === "project.state" ? message.project.id : undefined;
+			if (typeof projectId === "string" && this.#manager.store.isGone(projectId)) return;
+		}
 		try {
 			if (!this.#clientSupportsCoordinatorModel && (message.type === "workers.list" || message.type === "workers.state")) {
 				message = { ...message, workers: message.workers.map(({ coordinatorModel, ...worker }) => worker) };

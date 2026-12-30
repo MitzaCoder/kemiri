@@ -190,6 +190,11 @@ export async function removeJjWorkspace(options: { repo: string; name: string; p
 	}, signal);
 }
 
+/** Take one workspace off the repository's list. Its commits stay, and its folder is not touched. */
+export async function forgetJjWorkspace(repo: string, name: string): Promise<void> {
+	await serializeWorkspaceMutation(repo, () => run(["workspace", "forget", "--ignore-working-copy", name], repo));
+}
+
 /** The default directory of a project's worker workspaces, kept out of the repository. */
 export function workspacePath(workspacesDir: string, workerId: string): string {
 	return join(workspacesDir, workerId);

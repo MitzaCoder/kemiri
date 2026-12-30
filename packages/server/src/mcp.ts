@@ -296,6 +296,16 @@ export class McpService {
 		});
 		return this.project(id);
 	}
+	/** Server sign-ins are the backend's and stay; the project's choices and its approvals go. */
+	async forgetProject(projectId: string): Promise<void> {
+		await this.#mutate((markDirty) => {
+			const before = this.#state.approvals.length;
+			this.#state.approvals = this.#state.approvals.filter((approval) => approval.projectId !== projectId);
+			const known = Object.hasOwn(this.#state.projects, projectId);
+			delete this.#state.projects[projectId];
+			if (known || this.#state.approvals.length !== before) markDirty();
+		}, false);
+	}
 	#enabled(projectId: string, role: McpRole, id: string): boolean {
 		return (
 			this.#state.projects[projectId]?.some(

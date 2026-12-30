@@ -105,6 +105,10 @@ export class PullReviewService {
 		if (!repo || !/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo) || [".", ".."].includes(repo.split("/")[1]!) || !links.githubRepos.some(name => name.toLowerCase() === repo.toLowerCase())) throw new ServerError("bad_request", "This pull request belongs to a repository without this project; open it on GitHub");
 		return { repo, number: resolved.number, key: `${repo.toLowerCase()}#${resolved.number}` };
 	}
+	/** The copies of these repositories were erased. */
+	forget(repos: readonly string[]): void {
+		for (const key of this.#cache.keys()) if (repos.some(repo => key.startsWith(`${repo.toLowerCase()}#`))) this.#cache.delete(key);
+	}
 	#serial<T>(repoDir: string, work: () => Promise<T>): Promise<T> {
 		const previous = this.#queues.get(repoDir) ?? Promise.resolve();
 		const job = previous.catch(() => undefined).then(work);

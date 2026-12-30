@@ -335,6 +335,14 @@ export function publicDevice(device: StoredDevice): NotificationDevice {
 	return { ...rest, transport: transportOf(device) };
 }
 
+/** The same preferences object when the project was not muted. */
+function withoutProjectMutes(preferences: NotificationPreferences, projectId: string): NotificationPreferences {
+	if (!preferences.mutedProjects.includes(projectId) && !preferences.projectMutes?.some(mute => mute.projectId === projectId)) return preferences;
+	const { projectMutes, ...rest } = preferences;
+	const mutes = projectMutes?.filter(mute => mute.projectId !== projectId);
+	return { ...rest, mutedProjects: preferences.mutedProjects.filter(id => id !== projectId), ...(mutes?.length ? { projectMutes: mutes } : {}) };
+}
+
 /** The devices registered with this backend, in `<data>/notifications/devices.json` (mode 0600). */
 export class NotificationStore {
 	readonly #file: string;
@@ -382,6 +390,17 @@ export class NotificationStore {
 
 	get(deviceId: string): StoredDevice | undefined {
 		return this.#devices.get(deviceId);
+	}
+
+	async forgetProject(projectId: string): Promise<void> {
+		let changed = false;
+		for (const [id, device] of this.#devices) {
+			const preferences = withoutProjectMutes(device.preferences, projectId);
+			if (preferences === device.preferences) continue;
+			this.#devices.set(id, { ...device, preferences });
+			changed = true;
+		}
+		if (changed) await this.#persist();
 	}
 
 	/** Expiry is lazy: remove entries during normal device access, without scheduling timers. */
@@ -557,6 +576,13 @@ export class NotificationStateStore {
 		for (const id of ids) if (this.held.delete(id)) released += 1;
 		if (released > 0) void this.#persist();
 		return released;
+	}
+
+	/** Keys name the project they came from. */
+	async forgetProject(projectId: string): Promise<void> {
+		let changed = false;
+		for (const key of this.keys) if (key.includes(projectId)) changed = this.keys.delete(key) || changed;
+		if (changed) await this.#persist();
 	}
 
 	/** Whether this event key was already notified; records it when it was not. */
@@ -1538,6 +1564,9 @@ export class Notifier {
 	#registrations: Promise<unknown> = Promise.resolve();
 	#alertBroadcasts = Promise.resolve();
 
+	/** Deleted while this process runs: a late event of theirs goes nowhere, and a device cannot bring back a mute. */
+	readonly #deletedProjects = new Set<string>();
+
 	constructor(options: NotifierOptions) {
 		this.#sessionActive = options.sessionActive;
 		this.#store = options.store;
@@ -1588,7 +1617,9 @@ export class Notifier {
 
 	/** Register/update a direct transport; serialize against relay activation. */
 	async register(input: Parameters<Notifier["registerDirect"]>[0]): Promise<NotificationDevice> {
-		return await this.#registration(() => this.registerDirect(input));
+		let { preferences } = input;
+		for (const projectId of this.#deletedProjects) preferences = withoutProjectMutes(preferences, projectId);
+		return await this.#registration(() => this.registerDirect({ ...input, preferences }));
 	}
 
 	/** Internal direct registration under the shared transport-selection transaction queue. */
@@ -1724,6 +1755,7 @@ export class Notifier {
 	}
 
 	async #admit(event: NotificationEvent): Promise<NotifyResult | { event: NotificationEvent; at: string }> {
+		if (event.projectId && this.#deletedProjects.has(event.projectId)) return { skipped: "filtered", deliveries: [] };
 		if (event.key !== undefined && !this.#state.claim(event.key)) return { skipped: "duplicate", deliveries: [] };
 		// An archived project is silent. The key was claimed above, so nothing replays when it comes back.
 		if (
@@ -1849,6 +1881,23 @@ export class Notifier {
 			cleanup.taskIds.includes(card.taskId ?? "") || cleanup.answerIds.includes(card.answerId ?? "") || cleanup.questionIds.includes(card.questionId ?? ""));
 		await this.resolveAlerts(matches);
 		await this.#inAppAlerts?.store.removeStored(alert => matches(alert) || (alert.projectId === projectId && cleanup.alerts.includes(alert.seq)));
+	}
+
+	/** Clears the project's cards on every device, then forgets what this backend kept about it. */
+	async forgetProject(projectId: string): Promise<void> {
+		this.#deletedProjects.add(projectId);
+		await this.resolveAlerts(card => card.projectId === projectId || card.tag.includes(projectId));
+		this.#dropHeld([...this.#state.held.values()].filter(({ event }) => event.projectId === projectId).map(({ id }) => id));
+		await this.#inAppAlerts?.store.forgetProject(projectId);
+		await this.#state.forgetProject(projectId);
+		await this.#store.forgetProject(projectId);
+		const relayStore = this.relay?.store;
+		if (relayStore?.snapshot().routes.some(({ device }) => withoutProjectMutes(device.preferences, projectId) !== device.preferences)) {
+			await relayStore.transaction(draft => {
+				for (const { device } of draft.routes) device.preferences = withoutProjectMutes(device.preferences, projectId);
+			});
+		}
+		await this.#state.flush();
 	}
 
 	storedAlerts() {

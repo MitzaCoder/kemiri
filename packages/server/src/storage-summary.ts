@@ -2,7 +2,7 @@
 import { StorageSummarySchema, type StorageSummary } from "@kemiri/protocol";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { realpath, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { Check } from "typebox/value";
 import { childEnvironment } from "./child-environment.ts";
@@ -104,6 +104,18 @@ export class StorageMonitor {
 		await this.#running;
 		for (const path of workspaces) this.#changedWorkspaces.add(path);
 		await this.refresh();
+	}
+
+	/** Drop a deleted project from the saved figures and the cache of measured trees. The next pass measures the rest. */
+	async forgetProject(projectId: string) {
+		await this.#running;
+		const saved = this.#summary ?? await readJsonFile(this.#file).catch(() => undefined);
+		if (Check(StorageSummarySchema, saved) && saved.projects.some(project => project.projectId === projectId)) {
+			this.#summary = { ...saved, projects: saved.projects.filter(project => project.projectId !== projectId) };
+			await writeJsonFile(this.#file, this.#summary);
+			this.options.onChange(this.#summary);
+		}
+		await rm(join(this.options.dataDir, "storage-trees.zst"), { force: true });
 	}
 
 	refresh(): Promise<void> {

@@ -367,6 +367,17 @@ export class SharedBrowser {
 		await this.runner.closeTab(tabId);
 	}
 
+	/** Sites and their sign-ins are shared by every project and stay. */
+	async forgetProject(projectId: string): Promise<void> {
+		await this.reconcile(projectId, () => false);
+		await this.#serialize(async () => {
+			if (!Object.hasOwn(this.#stored.projects, projectId)) return;
+			delete this.#stored.projects[projectId];
+			await this.#save();
+		});
+		this.#publish();
+	}
+
 	hasTabs(projectId: string): boolean { return [...this.host.tabs.values()].some(tab => tab.projectId === projectId); }
 
 	/** Close the tabs of agents whose task closed or whose worker was forgotten. */

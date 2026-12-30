@@ -1,5 +1,5 @@
 /** Decision-oriented totals from recorded requests, including internal calls and cache maintenance. */
-import type { UsageAnalysis, UsageGroup } from "@kemiri/protocol";
+import { DELETED_PROJECTS_ID, type UsageAnalysis, type UsageGroup } from "@kemiri/protocol";
 import type { RequestRow } from "./request-log-store.ts";
 
 export function usageRole(row: RequestRow): string {
@@ -66,7 +66,7 @@ export function usageAnalysis(
 	projectNames: ReadonlyMap<string, string>,
 	internalSince: number | null,
 ): UsageAnalysis {
-	const name = (id: string) => (id === "backend-maintenance" ? "Backend maintenance" : (projectNames.get(id) ?? id));
+	const name = (id: string) => (id === "backend-maintenance" ? "Backend maintenance" : id === DELETED_PROJECTS_ID ? "Deleted projects" : (projectNames.get(id) ?? id));
 	return {
 		totals: total(rows, "all", "All recorded requests"),
 		byRole: groups(rows, (r) => {

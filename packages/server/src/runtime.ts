@@ -479,6 +479,8 @@ export class ProjectManager {
 	#imagesPromise: Promise<ImageProcessor | null> | undefined;
 
 	readonly deletions: CoordinatorDeletions;
+	/** Whole projects; set by the server, which prepares it before anything opens a project. */
+	projectDeletions: import("./project-deletion.ts").ProjectDeletions | undefined;
 	readonly #scheduleEvents: ProjectManagerOptions["scheduleEvents"];
 	constructor(options: ProjectManagerOptions) {
 		this.#officialAgents = options.officialAgents;
@@ -834,6 +836,7 @@ export class ProjectManager {
 			return { project: entry.project, runtime };
 		}
 
+		if (this.store.isGone(projectId)) throw new ServerError("unknown_project", "This project was deleted.");
 		entry = { project, state: "opening" };
 		const opening = this.#openRuntime(entry);
 		entry.opening = opening;
@@ -1616,41 +1619,13 @@ export class ProjectManager {
 	}
 
 	async closeAll(): Promise<void> {
-		await this.deletions.shutdown();
+		await Promise.all([this.deletions.shutdown(), this.projectDeletions?.shutdown()]);
 		this.#closing = true;
 		for (const timer of this.#attentionTimers.values()) clearTimeout(timer);
 		this.#attentionTimers.clear();
 		const entries = [...this.#runtimes.values()];
 		this.#runtimes.clear();
-		await Promise.allSettled(entries.map(async (entry) => {
-			if (entry.opening !== undefined) await entry.opening.catch(() => undefined);
-			const runtime = entry.runtime;
-			if (runtime === undefined) return;
-			this.#requestLog?.warming.unregister(entry.project.id, true);
-			await entry.stopExtraction?.().catch(() => undefined);
-			entry.stopStartupRecovery?.();
-			await entry.stopWorkFinished?.().catch(() => undefined);
-			entry.stopMcp?.();
-			entry.stopAdmin?.();
-			entry.stopSharedBrowser?.();
-			await entry.stopWorkersWatch?.().catch(() => undefined);
-			await entry.stopBoardWatch?.().catch(() => undefined);
-			await entry.stopThreads?.().catch(() => undefined);
-			await runtime.storage.stop().catch(() => undefined);
-			await runtime.workers.stopWorkspaceCleanups().catch(() => undefined);
-			await entry.stopTaskChanges?.().catch(() => undefined);
-			await runtime.board.stop().catch(() => undefined);
-			await runtime.activity.stop().catch(() => undefined);
-			// Nothing runs once this process is done: the next process must not read a stale `working`.
-			const closed = idleActivity(this.#activities.get(entry.project.id) ?? DEFAULT_ACTIVITY);
-			this.#activities.set(entry.project.id, closed);
-			await this.#activityStore.write(entry.project.id, closed).catch((error: unknown) => {
-				this.#log(`project ${entry.project.id}: could not save activity: ${errorMessage(error)}`);
-			});
-			await runtime.harness.close(BACKGROUND_CONTEXT).catch((error: unknown) => {
-				this.#log(`project ${entry.project.id}: close failed: ${errorMessage(error)}`);
-			});
-		}));
+		await Promise.allSettled(entries.map(entry => this.#closeEntry(entry)));
 		await Promise.allSettled([
 			this.#boardStorage.close(),
 			this.browsers.sweep(),
@@ -1661,6 +1636,57 @@ export class ProjectManager {
 				this.#log(`codemode sandbox: close failed: ${errorMessage(error)}`);
 			}),
 		]);
+	}
+
+	isOpen(projectId: string): boolean { return this.#runtimes.has(projectId); }
+
+	/** Close one project whose deletion is final, and drop what this process remembers of it. */
+	async closeDeletedProject(projectId: string): Promise<void> {
+		const entry = this.#runtimes.get(projectId);
+		this.#runtimes.delete(projectId);
+		clearTimeout(this.#attentionTimers.get(projectId));
+		this.#attentionTimers.delete(projectId);
+		if (entry) {
+			// Turns first, so no agent starts another tool or worker while the services stop.
+			await entry.opening?.catch(() => undefined);
+			await entry.runtime?.harness.close(BACKGROUND_CONTEXT).catch(() => undefined);
+			await this.#closeEntry(entry);
+			for (const cache of [this.#activities, this.#sessionUpgradeWarnings]) cache.delete(projectId);
+			if (!(await this.store.list()).some(project => project.path === entry.project.path)) {
+				this.#repositoryByPath.delete(entry.project.path);
+				this.linkDetector.forget(entry.project.path);
+			}
+		}
+	}
+
+	async #closeEntry(entry: RuntimeEntry): Promise<void> {
+		if (entry.opening !== undefined) await entry.opening.catch(() => undefined);
+		const runtime = entry.runtime;
+		if (runtime === undefined) return;
+		this.#requestLog?.warming.unregister(entry.project.id, true);
+		await entry.stopExtraction?.().catch(() => undefined);
+		entry.stopStartupRecovery?.();
+		await entry.stopWorkFinished?.().catch(() => undefined);
+		entry.stopMcp?.();
+		entry.stopAdmin?.();
+		entry.stopSharedBrowser?.();
+		await entry.stopWorkersWatch?.().catch(() => undefined);
+		await entry.stopBoardWatch?.().catch(() => undefined);
+		await entry.stopThreads?.().catch(() => undefined);
+		await runtime.storage.stop().catch(() => undefined);
+		await runtime.workers.stopWorkspaceCleanups().catch(() => undefined);
+		await entry.stopTaskChanges?.().catch(() => undefined);
+		await runtime.board.stop().catch(() => undefined);
+		await runtime.activity.stop().catch(() => undefined);
+		// Nothing runs once this process is done: the next process must not read a stale `working`.
+		const closed = idleActivity(this.#activities.get(entry.project.id) ?? DEFAULT_ACTIVITY);
+		this.#activities.set(entry.project.id, closed);
+		await this.#activityStore.write(entry.project.id, closed).catch((error: unknown) => {
+			this.#log(`project ${entry.project.id}: could not save activity: ${errorMessage(error)}`);
+		});
+		await runtime.harness.close(BACKGROUND_CONTEXT).catch((error: unknown) => {
+			this.#log(`project ${entry.project.id}: close failed: ${errorMessage(error)}`);
+		});
 	}
 
 	/** Force-terminate background storage workers and free the codemode sandbox if graceful close timed out. */

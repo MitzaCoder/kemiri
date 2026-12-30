@@ -11,6 +11,7 @@ import type { CacheWarmStretch, ContextActivity } from "@kemiri/protocol";
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import {
+	DELETED_PROJECTS_ID,
 	type ApiKeySpendRate,
 	type CacheMissReason,
 	type ConversationKind,
@@ -382,6 +383,9 @@ export class RequestLogStore {
 		modelRequestsByThread: Array<{ threadId: string | null; errors: number; aborted: number }>;
 	}>();
 
+	/** Projects deleted while this process runs. A request of theirs can still end after everything else is gone. */
+	readonly #deletedProjects = new Set<string>();
+
 	private constructor(opened: Database, private readonly catalogPricing?: RequestCatalogPricing) {
 		this.#handle = replaceableDatabase(opened);
 		const db = this.#handle.db;
@@ -595,6 +599,9 @@ export class RequestLogStore {
 	}
 
 	#insertRequest(row: RequestRow): number {
+		// A request that ended after its project was deleted still costs money. Nothing else about it is kept.
+		if (this.#deletedProjects.has(row.projectId)) row = { ...row, projectId: DELETED_PROJECTS_ID, conversationId: 0, threadId: null,
+			workerId: null, taskId: null, scheduleId: null, changes: null, wake: null };
 		row = this.#withCatalogCost(row);
 		if (row.periodId === undefined && (row.billing === "subscription" || row.billing === "plan_key")) {
 			row = { ...row, periodId: this.ledger.bindingPeriodId(row.provider, row.at) };
@@ -614,6 +621,47 @@ export class RequestLogStore {
 		if (row.at > prevMax) this.#projectMaxRequestAt.set(row.projectId, row.at);
 		return Number(result.lastInsertRowid);
 	}
+
+	/**
+	 * A deleted project keeps its costs and times, without its name or anything that tells its chats and tasks apart.
+	 * In small transactions, so a long log does not hold up the server. Safe to repeat after an interruption.
+	 */
+	async forgetProject(projectId: string, between: () => Promise<void> = () => Bun.sleep(1)): Promise<void> {
+		this.#deletedProjects.add(projectId);
+		const db = this.#db;
+		for (;;) {
+			const rows = db.query<{ id: number }, [string]>("SELECT id FROM requests WHERE project_id = ? LIMIT 50").all(projectId).map(row => row.id);
+			if (!rows.length) break;
+			db.transaction(() => {
+				this.recordings.forgetRequests(rows);
+				db.query(`UPDATE requests SET project_id = ?, conversation_id = 0, thread_id = NULL, worker_id = NULL, task_id = NULL,
+					schedule_id = NULL, changes = NULL, wake = NULL WHERE id IN (SELECT value FROM json_each(?))`).run(DELETED_PROJECTS_ID, JSON.stringify(rows));
+			}).immediate();
+			await between();
+		}
+		// The index starts with the day, so one day at a time is a short read.
+		for (const { day } of db.query<{ day: string }, [string]>("SELECT DISTINCT day FROM usage_rollup WHERE project_id = ?").all(projectId)) {
+			db.transaction(() => {
+				db.query(`INSERT INTO usage_rollup (day, minute, project_id, role, provider, model, billing, period_id,
+					requests, input, cache_read, cache_write, output, cost, unpriced_requests)
+					SELECT day, minute, ?, role, provider, model, billing, period_id,
+					requests, input, cache_read, cache_write, output, cost, unpriced_requests FROM usage_rollup WHERE day = ? AND project_id = ?
+					ON CONFLICT DO UPDATE SET requests=requests+excluded.requests, input=input+excluded.input,
+					cache_read=cache_read+excluded.cache_read, cache_write=cache_write+excluded.cache_write,
+					output=output+excluded.output, cost=cost+excluded.cost, unpriced_requests=unpriced_requests+excluded.unpriced_requests`)
+					.run(DELETED_PROJECTS_ID, day, projectId);
+				db.query("DELETE FROM usage_rollup WHERE day = ? AND project_id = ?").run(day, projectId);
+			}).immediate();
+			await between();
+		}
+		for (const table of ["cache_warm_snapshots", "cache_warm_stretches", "prompt_state", "backfills"]) {
+			db.query(`DELETE FROM ${table} WHERE project_id = ?`).run(projectId);
+			await between();
+		}
+		for (const cache of [this.#speedCache, this.#projectUsageVersion, this.#projectMaxRequestAt, this.#overviewUsageCache]) cache.delete(projectId);
+	}
+
+	isDeletedProject(projectId: string): boolean { return this.#deletedProjects.has(projectId); }
 
 	insertMany(rows: readonly RequestRow[]): void {
 		this.#db.transaction(() => {
@@ -677,6 +725,7 @@ export class RequestLogStore {
 	}
 
 	savePromptState(projectId: string, conversationId: number, fingerprint: PromptFingerprint, at: number): void {
+		if (this.#deletedProjects.has(projectId)) return;
 		this.#db
 			.query(
 				"INSERT INTO prompt_state (project_id, conversation_id, updated_at, fingerprint) VALUES (?, ?, ?, ?) ON CONFLICT (project_id, conversation_id) DO UPDATE SET updated_at = excluded.updated_at, fingerprint = excluded.fingerprint",
@@ -698,6 +747,7 @@ export class RequestLogStore {
 		this.#db.transaction(() => {
 			if (this.backfill(projectId) !== undefined) return;
 			for (const row of rows) this.#insertRequest(row);
+			if (this.#deletedProjects.has(projectId)) return;
 			this.#db
 				.query("INSERT OR REPLACE INTO backfills (project_id, done_at, rows, error) VALUES (?, ?, ?, ?)")
 				.run(projectId, at, rows.length, error);
@@ -1013,6 +1063,7 @@ export class RequestLogStore {
         this.#db.exec("BEGIN IMMEDIATE; ROLLBACK;");
     }
     saveWarmSnapshot(projectId: string, conversationId: number, snapshot: unknown): void {
+        if (this.#deletedProjects.has(projectId)) return;
         this.#db.query("INSERT OR REPLACE INTO cache_warm_snapshots VALUES (?, ?, ?)").run(projectId, conversationId, JSON.stringify(snapshot));
     }
     warmSnapshots(projectId: string): unknown[] {
@@ -1058,6 +1109,7 @@ export class RequestLogStore {
         return () => { this.#warmListeners.delete(listener); };
     }
     saveWarmStretch(projectId: string, conversationId: number, summary: CacheWarmStretch): void {
+        if (this.#deletedProjects.has(projectId)) return;
         this.#db.query("INSERT OR REPLACE INTO cache_warm_stretches VALUES (?, ?, ?, ?, ?)")
             .run(projectId, conversationId, summary.id, summary.lastAt, JSON.stringify(summary));
         this.#notifyWarm(projectId, conversationId);

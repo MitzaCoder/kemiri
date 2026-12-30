@@ -536,7 +536,7 @@ export class RequestLog {
 						const retention = options?.cacheRetention ?? "none";
 						const row = requests.request(answer, { wake: null, retention, changes: null, source: "live" });
 						const requestId = await this.#writeLiveRow({ ...row, purpose, priced: hasCatalogPrice(model) });
-						if (capture && this.#inspectorEnabled()) {
+						if (capture && this.#inspectorEnabled() && !this.store.isDeletedProject(projectId)) {
 							try {
 								this.store.recordings.save(requestId, { messages, payload, retention, internal: true });
 							} catch {
@@ -556,6 +556,17 @@ export class RequestLog {
 				return typeof value === "function" ? value.bind(target) : value;
 			},
 		});
+	}
+
+	/** Everything about a deleted project but its costs and times; see `RequestLogStore.forgetProject`. */
+	async forgetProject(projectId: string): Promise<void> {
+		this.warming.unregister(projectId);
+		await this.store.forgetProject(projectId);
+		await this.flush();
+		await this.store.forgetProject(projectId);
+		for (const map of [this.#identities, this.#conversations]) for (const key of map.keys()) if (key.startsWith(`${projectId}:`)) map.delete(key);
+		this.#identify.delete(projectId);
+		this.#backfills.delete(projectId);
 	}
 
 	warmStretches(projectId: string, conversationId: number) {
@@ -684,7 +695,7 @@ export class RequestLog {
 			source: "live",
 		});
 		const requestId = await this.#writeLiveRow({ ...row, ...request.streamTiming, priced: request.message.usage?.tokenCountsReported !== false && hasCatalogPrice(request.warm.model) }, request.recorded);
-		if (request.captureInspector && this.#inspectorEnabled() && isRecord(request.payload)) {
+		if (request.captureInspector && this.#inspectorEnabled() && isRecord(request.payload) && !this.store.isDeletedProject(projectId)) {
 			try { this.store.recordings.save(requestId, request); }
 			catch { this.#log("Inspector could not record a provider body. Usage was saved."); }
 		}

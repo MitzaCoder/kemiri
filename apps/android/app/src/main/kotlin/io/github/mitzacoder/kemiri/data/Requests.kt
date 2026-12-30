@@ -528,6 +528,18 @@ suspend fun HarnessClient.request(value: DraftsAttachmentGetRequest, explicitNul
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(DraftsAttachmentGetRequest.serializer(), value).jsonObject, explicitNulls), DraftsAttachmentGetResponse.serializer()
 )
 
+suspend fun HarnessClient.request(value: ProjectsDeletePreviewRequest, explicitNulls: Set<String> = emptySet()): ProjectsDeletePreviewResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(ProjectsDeletePreviewRequest.serializer(), value).jsonObject, explicitNulls), ProjectsDeletePreviewResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: ProjectsDeleteRequest, explicitNulls: Set<String> = emptySet()): ProjectsDeleteResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(ProjectsDeleteRequest.serializer(), value).jsonObject, explicitNulls), ProjectsDeleteResponse.serializer()
+)
+
+suspend fun HarnessClient.request(value: ProjectsUndoDeleteRequest, explicitNulls: Set<String> = emptySet()): ProjectsUndoDeleteResponse = exchange(
+    value.id, withExplicitNulls(wireJson.encodeToJsonElement(ProjectsUndoDeleteRequest.serializer(), value).jsonObject, explicitNulls), ProjectsUndoDeleteResponse.serializer()
+)
+
 suspend fun HarnessClient.request(value: SubscriptionsResetRequest, explicitNulls: Set<String> = emptySet()): SubscriptionsResetResponse = exchange(
     value.id, withExplicitNulls(wireJson.encodeToJsonElement(SubscriptionsResetRequest.serializer(), value).jsonObject, explicitNulls), SubscriptionsResetResponse.serializer()
 )

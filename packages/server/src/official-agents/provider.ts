@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createAssistantMessageEventStream, getCurrentSystemPrompt, type AssistantMessage, type CredentialStore, type Models, type Provider, type StreamOptions, type TranscriptContext, type Model, type Usage } from "@earendil-works/pi-ai";
 import type { ProviderInfo, ThinkingLevel } from "@kemiri/protocol";
@@ -18,7 +18,7 @@ import { tokenCatalogCost } from "../request-pricing.ts";
 export type OfficialAgentRequest = { projectId: string; conversationId: number; cwd: string; turnId: string; thinkingLevel?: ThinkingLevel | null; askOwner?: (question: AcpOwnerQuestion, signal: AbortSignal, preserveOnAbort: () => boolean) => Promise<string | null>; finishQuestions?: () => Promise<void>; recordActivity?: (update: AcpActivityUpdate) => Promise<boolean>; mcpScope?: { generation: string | undefined; create: () => Promise<OfficialAgentMcpScope> } };
 type OfficialAgentUsage = Usage & { tokenCountsReported?: boolean };
 type Turn = { state: "sent" } | { state: "done"; text: string; usage: OfficialAgentUsage } | { state: "failed"; error: string };
-type SessionJournal = { sessionId: string; cwd: string; modelId: string; loginMode: OfficialAgentLogin["mode"]; loginIdentity?: string; turns: Record<string, Turn> };
+type SessionJournal = { projectId?: string; sessionId: string; cwd: string; modelId: string; loginMode: OfficialAgentLogin["mode"]; loginIdentity?: string; turns: Record<string, Turn> };
 type AgentSession = {
 	providerId: string;
 	turnFinished?: Promise<void>;
@@ -84,6 +84,43 @@ export class OfficialAgentSessions {
 	async stopWorker(projectId: string, conversationId: number): Promise<void> {
 		await Promise.all([...this.#sessions].filter(([, session]) => session.request.projectId === projectId && session.request.conversationId === conversationId)
 			.map(([key, session]) => this.#close(key, session)));
+	}
+
+	/**
+	 * Ends a deleted project's agent sessions and removes what each left: Kemiri's journal of it, and the files the agent
+	 * named after the session in its own profile. A journal from before it named its project is known by its folder.
+	 */
+	async forgetProject(projectId: string, ownsFolder: (cwd: string) => boolean): Promise<void> {
+		await Promise.all([...this.#sessions].flatMap(([key, session]) => session.request.projectId === projectId
+			? [this.#close(key, session).then(async () => {
+				// A stopped turn writes its journal once more.
+				await Promise.race([session.turnFinished, Bun.sleep(5_000)]);
+				this.#sessions.delete(key);
+			})] : []));
+		const root = join(this.dataDir, "official-agents");
+		const folders = async (path: string) => (await readdir(path, { withFileTypes: true }).catch(() => [])).filter(entry => entry.isDirectory());
+		for (const agent of await folders(root)) {
+			const directory = join(root, agent.name);
+			const sessions = new Set<string>(), journals: string[] = [];
+			for (const name of await readdir(directory)) {
+				if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
+				const journal = await readJsonFile(join(directory, name)).catch(() => undefined) as SessionJournal | undefined;
+				if (!journal || (journal.projectId === undefined ? !ownsFolder(journal.cwd) : journal.projectId !== projectId)) continue;
+				if (/^[\w-]{16,}$/.test(journal.sessionId)) sessions.add(journal.sessionId);
+				journals.push(join(directory, name));
+			}
+			if (sessions.size) for (const profile of await folders(directory)) for (const store of await folders(join(directory, profile.name))) {
+				// The agent's history is at most two folders into its profile: `<store>/<kind>/<session>[.ext]`.
+				for (const kind of [{ name: "." }, ...await folders(join(directory, profile.name, store.name))]) {
+					const path = join(directory, profile.name, store.name, kind.name);
+					for (const name of await readdir(path).catch(() => [])) {
+						if (sessions.has(name.split(".")[0]!)) await rm(join(path, name), { recursive: true, force: true });
+					}
+				}
+			}
+			// Last, so an interruption can still find the rest.
+			for (const journal of journals) await rm(journal, { force: true });
+		}
 	}
 
 	beginShutdown(deadlineMs?: number): void {
@@ -309,7 +346,7 @@ export class OfficialAgentSessions {
 						const opened = await client.open(request.cwd, sameLogin ? journal.sessionId : undefined, login.mode === "api-key" ? definition.apiKeyMethod : undefined, running.mcp ? [running.mcp.server] : []);
 						if (typeof opened.version === "string" && /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(opened.version)) advertisedVersion = opened.version;
 						await client.selectModel(opened.session, model.id, request.thinkingLevel ?? null, publish);
-						running.journal = sameLogin ? journal : { sessionId: opened.sessionId, cwd: request.cwd, modelId: model.id, loginMode: login.mode, loginIdentity: identity, turns: journal?.turns ?? {} };
+						running.journal = sameLogin ? { ...journal!, projectId: request.projectId } : { projectId: request.projectId, sessionId: opened.sessionId, cwd: request.cwd, modelId: model.id, loginMode: login.mode, loginIdentity: identity, turns: journal?.turns ?? {} };
 					}
 					const sessionJournal = running.journal!;
 					const resumed = previous?.state === "sent";

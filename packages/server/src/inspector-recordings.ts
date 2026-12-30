@@ -175,21 +175,24 @@ export class InspectorRecordings {
 			JSON.stringify(conversations),
 		]);
 	}
+	forgetRequests(ids: readonly number[]) {
+		this.remove('r.id IN (SELECT value FROM json_each(?))', [JSON.stringify(ids)]);
+	}
 	private remove(where: string, args: (number | string)[]) {
 		this.db.transaction(() => {
 			const rows = this.db.query<{ request_id: number; manifest: Uint8Array }, (number | string)[]>(
 				`SELECT i.* FROM inspector_records i JOIN requests r ON r.id=i.request_id WHERE ${where}`,
 			);
-			let changed = false;
+			const released = new Set<number>();
 			for (const row of rows.all(...args)) {
 				const refs = ids(unpack(row.manifest));
 				this.db
 					.query('UPDATE inspector_parts SET uses=uses-1 WHERE id IN (SELECT value FROM json_each(?))')
 					.run(JSON.stringify([...refs]));
 				this.db.query('DELETE FROM inspector_records WHERE request_id=?').run(row.request_id);
-				changed = true;
+				for (const id of refs) released.add(id);
 			}
-			if (changed) this.db.exec('DELETE FROM inspector_parts WHERE uses=0');
+			if (released.size) this.db.query('DELETE FROM inspector_parts WHERE uses=0 AND id IN (SELECT value FROM json_each(?))').run(JSON.stringify([...released]));
 		})();
 	}
 	internal(rows: { recordingId?: number; purpose?: string | null; at: number; model: string }[], scope: Scope) {

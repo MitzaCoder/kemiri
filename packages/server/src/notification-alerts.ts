@@ -131,6 +131,18 @@ export class NotificationRecentStore {
 		return this.flush();
 	}
 
+	/** Alerts of a deleted project, and the tags that name it in the resolutions kept for devices that were away. */
+	forgetProject(projectId: string): Promise<void> {
+		const before = JSON.stringify(this.#events);
+		this.#events = this.#events.flatMap((entry): NotificationRecentEntry[] => {
+			if (entry.type === "alert") return entry.alert.projectId === projectId || entry.alert.tag.includes(projectId) ? [] : [entry];
+			const tags = entry.tags.filter(tag => !tag.includes(projectId));
+			return tags.length ? [{ ...entry, tags }] : [];
+		});
+		if (JSON.stringify(this.#events) !== before) this.#persist();
+		return this.flush();
+	}
+
 	storedAlerts() {
 		return this.#events.flatMap(event => event.type === "alert" ? [event.alert] : []);
 	}

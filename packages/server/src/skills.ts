@@ -142,6 +142,23 @@ export class ProjectSkillStore {
 	pickable(projectId: string, skills: readonly LoadedSkill[]): LoadedSkill[] {
 		return skills.filter(skill => !skill.marketplace?.removed && ["command", "automatic"].includes((this.#choice(projectId, skill) ?? DEFAULT_CHOICE).mode));
 	}
+	async forgetProject(projectId: string): Promise<void> {
+		const run = this.#chain.then(async () => {
+			if (Object.hasOwn(this.#choices, projectId)) {
+				const next = Object.assign(Object.create(null), this.#choices) as Choices;
+				delete next[projectId];
+				await writeJsonFile(this.path, next, 0o600);
+				this.#choices = next;
+			}
+			if (Object.hasOwn(this.#seen, projectId)) {
+				delete this.#seen[projectId];
+				await writeJsonFile(this.seenPath, this.#seen, 0o600);
+			}
+		});
+		this.#chain = run.catch(() => undefined);
+		await run;
+		await this.marketplaces.forgetProject(projectId);
+	}
 	async set(projectId: string, changes: SkillsProjectSetRequest["changes"]): Promise<void> {
 		const run = this.#chain.then(async () => {
 			const entries = Object.assign(Object.create(null), this.#choices[projectId]) as Record<string, Choice | null>;

@@ -1,5 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { rename } from "node:fs/promises";
 import { join } from "node:path";
+import { agentReadsPrefix } from "./project-forget-reviews.ts";
 import type { Models } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
@@ -36,7 +39,11 @@ export class PullReviewNotesService {
   const review = await this.options.reviews.get(input.projectId, input.source.ref);
   if (review.account !== input.account) throw new ServerError("bad_request", "The GitHub account changed. Reopen the review.");
   const key = digest(JSON.stringify([input.projectId, review.repo.toLowerCase(), review.number, review.account.toLowerCase()]));
-  const path = join(this.options.dataDir, "pull-agent-reads", `${key}.json`);
+  const path = join(this.options.dataDir, "pull-agent-reads", `${agentReadsPrefix(input.projectId)}${key}.json`);
+  if (!existsSync(path)) for (const suffix of ["", ".follow-up.json"]) {
+   // Reads from before their name told the project they belong to.
+   await rename(join(this.options.dataDir, "pull-agent-reads", `${key}.json${suffix}`), `${path}${suffix}`).catch(() => undefined);
+  }
   const queueKey = input.action === "ask" || input.action === "follow-up" ? `${key}:help` : key;
   const previous = this.#queues.get(queueKey) ?? Promise.resolve();
   const request = previous.catch(() => undefined).then(() => this.#request(input, review, key, path));

@@ -130,6 +130,7 @@ export class MemoryMaintenanceStore {
 	readonly #log: (message: string) => void;
 	readonly #enabledSetting: boolean;
 	#file: MaintenanceFile | undefined;
+	readonly #forgotten = new Set<string>();
 	#queue: Promise<unknown> = Promise.resolve();
 
 	constructor(options: MemoryMaintenanceStoreOptions) {
@@ -207,10 +208,23 @@ export class MemoryMaintenanceStore {
 			const file = await this.#load();
 			const next: MemoryScopeRecord = { ...(await this.scopeRecord(key)), ...change };
 			next.recentRuns = next.recentRuns.slice(0, 10);
+			if (this.#forgotten.has(key)) return next;
 			const updated: MaintenanceFile = { ...file, scopes: { ...file.scopes, [key]: next } };
 			await writeJsonFile(this.file, updated);
 			this.#file = updated;
 			return next;
+		});
+	}
+
+	/** A scope of a deleted project: its record goes, and a run that still ends does not bring it back. */
+	async forgetScope(key: string): Promise<void> {
+		this.#forgotten.add(key);
+		await this.#enqueue(async () => {
+			const file = await this.#load();
+			if (!Object.hasOwn(file.scopes, key)) return;
+			const { [key]: _, ...scopes } = file.scopes;
+			await writeJsonFile(this.file, { ...file, scopes });
+			this.#file = { ...file, scopes };
 		});
 	}
 

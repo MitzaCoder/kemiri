@@ -41,7 +41,7 @@ function missing(error: unknown) {
 
 // Opening a runtime can resume agents and sweep files. Replay current documents in one
 // read-only transaction instead, including documents of archived threads and paused jobs.
-async function snapshot<T>(tx: SqliteExecutor, kind: string, owner: number = ROOT_CONVERSATION_ID, key = ""): Promise<T | undefined> {
+export async function snapshot<T>(tx: SqliteExecutor, kind: string, owner: number = ROOT_CONVERSATION_ID, key = ""): Promise<T | undefined> {
 	const doc = await tx.get<{ id: number }>(`SELECT id FROM documents WHERE kind = ? AND scope_kind = 'conversation'
 		AND owner_id = ? AND key_value = ? AND retired_at IS NULL`, kind, owner, key);
 	if (!doc) return undefined;
