@@ -54,7 +54,7 @@ internal fun transcriptBanner(status: WatchStatus, error: String?, worker: Boole
     val what = if (worker) "the worker's transcript" else "the transcript"
     val detail = error?.takeIf(String::isNotBlank)?.let { " $it" }.orEmpty()
     return when (status) {
-        WatchStatus.Live -> null
+        WatchStatus.Live, WatchStatus.Resuming -> null
         WatchStatus.Connecting -> "Connecting to $what…"
         WatchStatus.Reconnecting -> "Reconnecting to $what…$detail"
         WatchStatus.Ended -> "${what.replaceFirstChar(Char::uppercase)} view stopped.$detail"

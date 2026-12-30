@@ -11,7 +11,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 
 data class ConversationTarget(val projectId: String, val threadId: String? = null, val workerId: String? = null)
-enum class WatchStatus { Connecting, Live, Reconnecting, Ended, Stopped }
+/** Resuming: a parked chat is back on screen with its kept transcript while the newer entries are on their way. */
+enum class WatchStatus { Connecting, Live, Resuming, Reconnecting, Ended, Stopped }
 data class WatchState(
     val status: WatchStatus = WatchStatus.Connecting,
     val view: ConversationView? = null,
@@ -51,6 +52,8 @@ class ConversationWatch(
     private var generation = 0
     private var attachedGeneration = -1
     private var stopped = false
+    @Volatile private var wanted = true
+    private var paused = false
     private var retryAttempt = 0
     private var retry: Job? = null
 
@@ -60,6 +63,7 @@ class ConversationWatch(
             client.state.collect { connection ->
                 mutex.withLock {
                     if (stopped) return@withLock
+                    if (paused) return@withLock
                     if (connection.status == ConnectionStatus.Ready) {
                         if (attachedGeneration != connection.generation) {
                             // Even if Reconnecting conflated away between Ready(gen) and Ready(gen+1), re-attach cleanly.
@@ -68,8 +72,35 @@ class ConversationWatch(
                         }
                     } else {
                         resetAttachment(clearRetry = true)
-                        if (state.value.status == WatchStatus.Live) mutableState.value = state.value.copy(status = WatchStatus.Reconnecting)
+                        if (state.value.status == WatchStatus.Live || state.value.status == WatchStatus.Resuming) mutableState.value = state.value.copy(status = WatchStatus.Reconnecting)
                     }
+                }
+            }
+        }
+    }
+
+    /** Releases the server's watch but keeps the transcript, so a hidden project costs no traffic. [resume] continues it. */
+    fun pause() { wanted = false; applyWanted() }
+
+    /** Shows the kept transcript at once and asks the server only for what came after it. */
+    fun resume() { wanted = true; applyWanted() }
+
+    // Launched calls may overtake each other; each one applies the latest wish.
+    private fun applyWanted() {
+        scope.launch {
+            mutex.withLock {
+                if (stopped || paused != wanted) return@withLock
+                paused = !wanted
+                if (paused) {
+                    val release = releaseWatch
+                    resetAttachment(clearRetry = true)
+                    release?.invoke()
+                    rawView = null
+                } else if (state.value.status != WatchStatus.Ended) {
+                    val connection = client.state.value
+                    val ready = connection.status == ConnectionStatus.Ready
+                    if (state.value.view != null) mutableState.value = state.value.copy(status = if (ready) WatchStatus.Resuming else WatchStatus.Reconnecting, error = null)
+                    if (ready) attach(connection.generation)
                 }
             }
         }
@@ -100,7 +131,7 @@ class ConversationWatch(
         attachedGeneration = socketGeneration
         val token = generation
         val from = state.value.view?.entries?.lastOrNull()?.id // NOT oldest merged/page entry, not a revision.
-        mutableState.value = state.value.copy(status = if (from == null) WatchStatus.Connecting else WatchStatus.Reconnecting)
+        if (state.value.status != WatchStatus.Resuming) mutableState.value = state.value.copy(status = if (from == null) WatchStatus.Connecting else WatchStatus.Reconnecting)
         val events = Channel<ProtocolEvent>(watchBufferCapacity)
         val sink = object : WatchSink {
             override fun onEvent(event: ProtocolEvent) {
@@ -130,9 +161,14 @@ class ConversationWatch(
                     watchEvents = events
                     releaseWatch = { events.close(); attached.release() }
                     rawView = attached.rawView
+                    // After a long absence the server answers with its newest entries instead of everything since `from`.
+                    // Joining those to the kept ones would hide the entries between them, so start again from the new window.
+                    val gap = from != null && response.view.entries.firstOrNull()?.let { it.id > from } == true
+                    if (gap) initializedEarlier = false
+                    val kept = if (gap) emptyList() else state.value.entries
                     if (!initializedEarlier) { initializedEarlier = true; hasMore = response.view.before != null }
                     cursor = null
-                    mutableState.value = state.value.copy(status = WatchStatus.Live, view = response.view, entries = mergeEntries(state.value.entries, response.view.entries), canLoadEarlier = hasMore, error = null)
+                    mutableState.value = state.value.copy(status = WatchStatus.Live, view = response.view, entries = mergeEntries(kept, response.view.entries), canLoadEarlier = hasMore, error = null)
                     attaching = false
                     retryAttempt = 0
                     retry?.cancel(); retry = null

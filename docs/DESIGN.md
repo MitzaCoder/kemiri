@@ -5064,9 +5064,20 @@ shortcuts, dialogs and seen marks.
 Android keeps one project chat screen and up to four coordinator states. Each slot
 holds a live watch, cached transcript rows, draft and LazyList position and follow
 mode. The board remains project-wide. Hidden chats keep receiving updates on both
-clients. A first visit or return after eviction still opens a normal watch, which
-handles reconnects using the existing protocol. Use `coordinators-demo.ts` for
+clients. A first visit still opens a normal watch, which
+handles reconnects using the existing protocol.
+
+On Android, chats that leave the screen because the project changed, or because a fifth
+coordinator was opened, are parked in `BackendSession.parkedChats` (T853), at most six per
+backend. A parked chat releases its server watch, so hidden projects cost no traffic, and
+keeps its entries, reading place and unsent-message states. Returning shows them at once
+(`WatchStatus.Resuming`, no banner) and asks with `from` only for newer entries. If the
+server answers with a window that starts after `from`, the chat was away for more than the
+window holds: the kept entries are dropped, because joining both would hide the ones between.
+Worker chats and deleted coordinators are closed, not parked. The web still opens a new
+watch when the project changes. Use `coordinators-demo.ts` for
 isolated web and emulator comparisons.
+`project-switch-demo.ts` seeds two projects with long chats for comparing project changes.
 `chat-header-demo.ts` seeds a smaller fixture for chat-header proof: three coordinators
 with areas, four waiting questions, one published app, a terminal with
 `DEMO_TERMINALS=1` and a turn that stays working with `DEMO_WORKING=1`.

@@ -105,6 +105,8 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient,
     internal fun workers(projectId: String) = projectWorkers.computeIfAbsent(projectId) { ProjectWorkers(client, it, scope) }
     private val answerCatalogues = java.util.concurrent.ConcurrentHashMap<String, ProjectAnswers>()
     fun answers(projectId: String): ProjectAnswers = answerCatalogues.computeIfAbsent(projectId) { ProjectAnswers(client, it, scope) }
+    /** Chats of projects that are not on screen, so returning to one does not download its transcript again. */
+    internal val parkedChats = io.github.mitzacoder.kemiri.features.chat.ParkedChats()
     private var terminalDeck: io.github.mitzacoder.kemiri.features.terminal.TerminalDeck? = null
     private var terminalScope: CoroutineScope? = null
     /** This backend's terminals: tabs and their live sessions, shared by every visit to the terminal screen. */
@@ -140,6 +142,7 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient,
                 if (event is ThreadsDeletionEvent) {
                     mutableDeletions.update { it.apply(event) }
                     if (event.status == "deleted") {
+                        parkedChats.forget(event.projectId, event.threadIds)
                         projectThreads[event.projectId]?.refresh() // Archived rows aren't in thread pushes.
                         for (id in event.threadIds) skillPicks.set(io.github.mitzacoder.kemiri.features.skills.skillPickKey(event.projectId, id), emptyList())
                         launch(Dispatchers.IO) {
@@ -200,7 +203,7 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient,
         mutableProjectsLoaded.value = true
         mutableError.value = null
     }
-    @Synchronized override fun close() { terminalDeck?.close(); terminalScope?.cancel(); scope.cancel(); client.close() }
+    @Synchronized override fun close() { parkedChats.close(); terminalDeck?.close(); terminalScope?.cancel(); scope.cancel(); client.close() }
 }
 
 /** Application-scoped. Settings mutations are durable before the UI/list of sockets changes. */
