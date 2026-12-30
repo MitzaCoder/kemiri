@@ -31,7 +31,7 @@ class ProjectLocalDataTest {
         val keys: Map<String, (String, String) -> String> = mapOf(
             DISCUSSION_PREFERENCES to { backend, project -> "$backend|$project|message-1" },
             ARTIFACT_REVIEW_PREFERENCES to { backend, project -> artifactReviewKey(backend, project, "page", 2) },
-            LIVE_SEEN_PREFERENCES to { backend, project -> liveSeenKey(backend, project, "T1") },
+            LIVE_SEEN_PREFERENCES to { backend, project -> liveSeenKey(backend, project, "T1", 1) },
             TASK_SEARCH_PREFERENCES to { backend, project -> "$backend/$project" },
         )
         assertEquals("A new file needs its key here", keys.keys, projectKeyedPreferences.keys)

@@ -29,7 +29,9 @@ class RequestPartsTest {
         assertEquals("T1", family.row.task.id)
         assertFalse(family.canToggle)
         assertEquals(TaskFamilyRole.Task, family.role)
-        assertEquals(RequestAttention("T2", "Q2", "Paper boxes or tins? · asked while building “Choose the sample boxes”"), requestAttention(request, questions))
+        val attention = requestAttention(request, questions)!!
+        assertEquals(RequestAttention("T2", "Q2", "Paper boxes or tins?", "Choose the sample boxes"), attention)
+        assertEquals("Paper boxes or tins? · asked while building “Choose the sample boxes”", attention.text)
         assertEquals("Q2", taskNeedsYou(part, questions, false, true, attentionQuestionId = "Q2").ownerQuestions.first().id)
         assertEquals(listOf("T4"), sections.getValue(TaskSectionId.Closed).rows.map { it.task.id })
         assertEquals(listOf(request, followUp), requestRows(tasks, requestAttention = true))
@@ -65,16 +67,6 @@ class RequestPartsTest {
         val family = taskFamilies(section, mapOf("T1" to true), emptyMap()).single()
         assertEquals("T3", family.doneParts.single().id)
         assertEquals("Lay out the menu", family.doneParts.single().title)
-    }
-
-    @Test fun checklistUsesDigestOrderAndJoinsChecksAndProofByPartId() {
-        val parts = listOf(part("T3", "Lay out the menu", "done", "A single page.\nMore detail."), part("T2", "Write the menu", "working"))
-        val rows = partsChecklist(PartsDigest(parts, 1, 2, 1, 0), listOf(ArtifactsListResponsePartProofItem("T3", 2, 1, 0, 0)))
-        assertEquals(listOf("T3", "T2"), rows.map { it.part.id })
-        assertEquals("A single page.", rows.first().summary)
-        assertEquals("2 checks · 1 failed · 2 images · 1 video", rows.first().counts)
-        assertEquals("2 checks · 1 failed", rows.last().counts)
-        assertEquals("Working", partStateLabel(rows.last().part.state))
     }
 
     @Test fun partPageShowsPositionAndClosureWithReopenAndCommentButNoClose() {

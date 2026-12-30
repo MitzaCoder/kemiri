@@ -5,7 +5,10 @@ import io.github.mitzacoder.kemiri.protocol.*
 internal fun requestRows(tasks: List<BoardTask>, requestAttention: Boolean): List<BoardTask> =
     if (requestAttention) tasks.filter { it.parent == null } else tasks
 
-internal data class RequestAttention(val taskId: String, val questionId: String?, val text: String)
+internal data class RequestAttention(val taskId: String, val questionId: String?, val ask: String, val partTitle: String?) {
+    /** The ask with the part it comes from, for one line in a list. */
+    val text: String get() = if (partTitle == null) ask else "$ask · asked while building “$partTitle”"
+}
 
 internal fun requestAttention(task: BoardTask, questions: List<BoardQuestion>): RequestAttention? {
     val state = task.state?.takeIf { it.group == "needs_you" } ?: return null
@@ -13,43 +16,12 @@ internal fun requestAttention(task: BoardTask, questions: List<BoardQuestion>): 
     val questionRefs = state.refs.takeIf { state.kind == "answer_needed" }.orEmpty()
     val question = questionRefs.firstNotNullOfOrNull { ref -> questions.find { it.id == ref && it.taskId == taskId && it.postponed != true } }
     val text = question?.let { firstLine(it.text, 160) } ?: state.sentence?.text ?: taskStateLabel(task)
-    val part = state.fromPartTitle ?: state.fromPartId
-    return RequestAttention(taskId, question?.id ?: questionRefs.firstOrNull(),
-        if (part == null) text else "$text · asked while building “$part”")
+    return RequestAttention(taskId, question?.id ?: questionRefs.firstOrNull(), text, state.fromPartTitle ?: state.fromPartId)
 }
 
 internal fun requestPartRows(rows: List<TaskRow>): List<TaskRow> = rows.filter { it.task.status != "done" }
     .sortedWith(compareBy<TaskRow> { partTone(it.task.state?.kind.takeUnless { _ -> it.task.state?.group == "later" }) !in setOf(PartTone.Working, PartTone.NeedsYou) }
         .thenBy { it.task.order }.thenComparing({ it.task.id }, taskIdOrder))
-
-internal fun partStateLabel(state: String): String = when (state) {
-    "answer_needed" -> "Answer needed"
-    "steps_needed" -> "Your steps"
-    "review" -> "In review"
-    "blocked_by_task" -> "Blocked"
-    "waiting_outside" -> "Waiting"
-    else -> taskStatusWords(state)
-}
-
-internal data class PartsChecklistRow(val part: PartsDigestPartsItem, val summary: String, val counts: String)
-
-internal const val PARTS_CHECKLIST_PREVIEW = 5
-
-internal fun partsChecklist(digest: PartsDigest, proof: List<ArtifactsListResponsePartProofItem>): List<PartsChecklistRow> {
-    val proofByPart = proof.associateBy { it.partId }
-    fun countLabel(count: Long, noun: String) = "$count $noun${if (count == 1L) "" else "s"}"
-    return digest.parts.map { part ->
-        val counts = buildList {
-            add(countLabel(part.checks.total, "check"))
-            if (part.checks.failed > 0) add("${part.checks.failed} failed")
-            proofByPart[part.id]?.let { counts ->
-                listOf(counts.images to "image", counts.videos to "video", counts.html to "page", counts.files to "file")
-                    .filter { it.first > 0 }.forEach { (count, noun) -> add(countLabel(count, noun)) }
-            }
-        }
-        PartsChecklistRow(part, firstLine(part.summary, 200), counts.joinToString(" · "))
-    }
-}
 
 internal data class RequestPartPage(val requestId: String, val position: String, val closure: String?, val closedAt: String?)
 

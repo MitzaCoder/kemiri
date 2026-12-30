@@ -34,27 +34,12 @@ import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 
 @Composable
-internal fun TaskSheetMetadata(
-    refs: List<String>,
-    coordinatorTitle: String?,
-    coordinator: ThreadSummary?,
-    onMove: (() -> Unit)?,
-    onReviewCode: (() -> Unit)?,
-) {
-    if (refs.isEmpty() && coordinatorTitle == null && onReviewCode == null) return
+internal fun TaskSheetRefs(refs: List<String>) {
+    if (refs.isEmpty()) return
     val colors = Jarvis.colors
     val links = LocalRefLinks.current
     var expanded by rememberSaveable { mutableStateOf(false) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-        if (coordinatorTitle != null) TaskMetadataChip(onClick = onMove, onClickLabel = "Move to coordinator") {
-            CoordinatorMark(coordinator, coordinatorTitle)
-            Text(coordinatorTitle, style = TaskType.xsMedium, color = colors.fg,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (onReviewCode != null) TaskMetadataChip(onClick = onReviewCode, onClickLabel = "Review code") {
-            LucideGlyph(Lucide.Code, size = 14.dp, tint = colors.fgMuted)
-            Text("Review code", style = TaskType.xsMedium, color = colors.fg)
-        }
         if (refs.size > 2) {
             val summary = taskRefSummary(refs.map { links?.status(it) })
             TaskMetadataChip(Modifier.semantics {

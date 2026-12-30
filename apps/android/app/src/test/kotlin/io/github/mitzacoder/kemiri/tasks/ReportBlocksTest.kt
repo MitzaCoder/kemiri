@@ -1,7 +1,6 @@
 package io.github.mitzacoder.kemiri.tasks
 
 import io.github.mitzacoder.kemiri.features.tasks.*
-import io.github.mitzacoder.kemiri.features.tasks.media.automaticReportProof
 import io.github.mitzacoder.kemiri.features.tasks.media.reportProofArtifact
 import io.github.mitzacoder.kemiri.protocol.Artifact
 import io.github.mitzacoder.kemiri.protocol.ArtifactVersion
@@ -109,14 +108,29 @@ class ReportBlocksTest {
         "main", null, "task", sourcePath = "replay.png", createdAt = "2026-01-01T00:00:00Z", version = version,
     )
 
-    @Test fun proofDedupRunsBeforeTheCapAndOnlyForRenderableResults() {
-        val proof = """{"kind":"proof","text":"The replay shows the handoff.","artifactRef":{"artifactId":"a","version":1}}"""
-        val artifacts = listOf(artifact("a", version = 2L).copy(createdAt = "2026-01-02T00:00:00Z"), artifact("b"), artifact("c", "video"), artifact("d"), artifact("e", "file"))
-        val rendered = readReportSection(report("""{"results":[$proof]}"""), ReportSectionKind.Results)
-        assertEquals(listOf("d", "c", "b"), automaticReportProof(rendered, artifacts).map { it.id })
-        val fallback = readReportSection(report("""{"results":[$proof,{"kind":"unknown"}]}"""), ReportSectionKind.Results)
-        assertEquals(listOf("a", "d", "c"), automaticReportProof(fallback, artifacts).map { it.id })
-        assertEquals(5, artifacts.size)
+    @Test fun headingsParagraphsListsAndTablesAreReadAsWritten() {
+        val report = report("""{"results":[
+            {"kind":"heading","text":"What customers see"},{"kind":"text","text":"They choose a **time**."},
+            {"kind":"list","items":["Bread","1. Rolls"]},{"kind":"list","items":["Mix","Bake"],"ordered":true},
+            {"kind":"table","columns":["Day","Orders","Note"],"rows":[["Friday","120","Rain | wind"],["Saturday","-",""]]}
+        ]}""")
+        val table = ReportBlock.Table(listOf("Day", "Orders", "Note"), listOf(listOf("Friday", "120", "Rain | wind"), listOf("Saturday", "-", "")))
+        assertEquals(listOf(ReportBlock.Heading("What customers see"), ReportBlock.Paragraph("They choose a **time**."),
+            ReportBlock.Bullets(listOf("Bread", "1. Rolls"), false), ReportBlock.Bullets(listOf("Mix", "Bake"), true), table), blocks(report, ReportSectionKind.Results))
+        assertEquals(listOf(false, true, false), numericColumns(table))
+        assertEquals("| Day | Orders | Note |\n| --- | ---: | --- |\n| Friday | 120 | Rain \\| wind |\n| Saturday | - |  |", tableMarkdown(table))
+        for (invalid in listOf(
+            """{"kind":"list","items":[]}""", """{"kind":"list","items":["<b>Bread</b>"]}""", """{"kind":"list","items":["Bread"],"ordered":"yes"}""",
+            """{"kind":"table","columns":["Day"],"rows":[["Friday","120"]]}""", """{"kind":"table","columns":["Day"],"rows":[["![Map](https://example.test/map.png)"]]}""",
+            """{"kind":"heading","text":"Two\nlines"}""")) {
+            assertEquals(invalid, ReportSectionContent.Mirror(mirrors.results), readReportSection(report("""{"results":[$invalid]}"""), ReportSectionKind.Results))
+        }
+    }
+
+    @Test fun anOldFindingStartsItsParagraphLikeASentence() {
+        assertEquals("Your place is kept.", boldStart(" Your place is kept "))
+        assertEquals("Really?", boldStart("Really?"))
+        assertEquals("2 \\* 3 \\_ is \\<six\\>.", boldTitleMarkdown(boldStart("2 * 3 _ is <six>")))
     }
 
     @Test fun proofOpensThePinnedVersionRatherThanLatest() {

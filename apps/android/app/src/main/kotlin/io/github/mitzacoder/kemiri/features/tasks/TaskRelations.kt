@@ -58,5 +58,3 @@ fun applyTaskFilter(tasks: List<BoardTask>, focus: String?): List<BoardTask> {
     val keep = focus?.let { linkedIds(it, tasks) }
     return tasks.filter { keep == null || it.id in keep }
 }
-val TIMELINE_KINDS = listOf("feedback" to "Feedback", "status" to "Status", "worker" to "Workers", "question" to "Questions", "decision" to "Decisions", "milestone" to "Milestones", "link" to "Links")
-fun visibleTimeline(entries: List<BoardTimelineEntry>, hidden: Set<String>): List<BoardTimelineEntry> = entries.filterNot { it.kind in hidden }

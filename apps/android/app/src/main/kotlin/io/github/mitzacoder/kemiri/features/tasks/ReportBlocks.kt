@@ -22,6 +22,11 @@ internal enum class ReportSectionKind(val wireKey: String) {
 
 internal sealed interface ReportBlock {
     data class Outcome(val text: String) : ReportBlock
+    /** `task-report-prose`: the four kinds agents write reports of their own shape with. */
+    data class Heading(val text: String) : ReportBlock
+    data class Paragraph(val text: String) : ReportBlock
+    data class Bullets(val items: List<String>, val ordered: Boolean) : ReportBlock
+    data class Table(val columns: List<String>, val rows: List<List<String>>) : ReportBlock
     data class Finding(val title: String, val text: String) : ReportBlock
     data class Setup(val title: String, val facts: List<Fact>) : ReportBlock {
         data class Fact(val label: String, val value: String)
@@ -113,23 +118,38 @@ private fun JsonObject.number(key: String): Double? =
 
 private fun isInlineReportProse(text: String): Boolean {
     val paragraph = reportMarkdownParser.parse(text.trim()).firstChild as? Paragraph ?: return false
-    if (paragraph.next != null) return false
-    fun isSafe(node: Node): Boolean {
-        when (node) {
-            is Link -> if (!safeLink.containsMatchIn(node.destination)) return false
-            is Paragraph, is Text, is Code, is Emphasis, is StrongEmphasis -> Unit
-            else -> return false
-        }
-        return generateSequence(node.firstChild) { it.next }.all(::isSafe)
+    return paragraph.next == null && isSafeInline(paragraph)
+}
+
+private val inlineLineParser: Parser = Parser.builder().enabledBlockTypes(emptySet()).build()
+
+/** List items and cells are only read inline, so "-" or "1." is just text there. */
+private fun isInlineReportLine(text: String): Boolean = generateSequence(inlineLineParser.parse(text.trim()).firstChild) { it.next }.all(::isSafeInline)
+
+private fun isSafeInline(node: Node): Boolean {
+    when (node) {
+        is Link -> if (!safeLink.containsMatchIn(node.destination)) return false
+        is Paragraph, is Text, is Code, is Emphasis, is StrongEmphasis -> Unit
+        else -> return false
     }
-    return isSafe(paragraph)
+    return generateSequence(node.firstChild) { it.next }.all(::isSafeInline)
+}
+
+/** The strings of an array of single lines; null when one of them cannot be read. Table cells may be empty. */
+private fun JsonElement?.inlineLines(size: IntRange, allowEmpty: Boolean): List<String>? {
+    val lines = (this as? JsonArray)?.takeIf { it.size in size } ?: return null
+    return lines.map { line ->
+        val text = (line as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+        if (lineBreak.containsMatchIn(text) || (!allowEmpty && text.isBlank()) || !isInlineReportLine(text)) return null
+        text
+    }
 }
 
 private fun decodeReportBlock(block: JsonObject, section: ReportSectionKind): ReportBlock? = with(block) {
     val kind = string("kind") ?: return null
     val allowed = when (section) {
         ReportSectionKind.Summary -> kind == "outcome"
-        ReportSectionKind.Results -> kind in setOf("outcome", "finding", "setup", "proof", "cleanup", "risk", "metric", "markdown")
+        ReportSectionKind.Results -> kind in setOf("outcome", "heading", "text", "list", "table", "finding", "setup", "proof", "cleanup", "risk", "metric", "markdown")
         ReportSectionKind.NotDone -> kind == "risk"
         ReportSectionKind.Next -> kind == "nextAction"
         ReportSectionKind.Steps -> kind == "step"
@@ -137,6 +157,19 @@ private fun decodeReportBlock(block: JsonObject, section: ReportSectionKind): Re
     if (!allowed || kind != "markdown" && signedArtifactUrl.containsMatchIn(toString())) return null
     when (kind) {
         "outcome" -> if (blockFields("text")) ReportBlock.Outcome(prose("text") ?: return null) else null
+        "heading" -> if (blockFields("text")) ReportBlock.Heading(literal("text") ?: return null) else null
+        "text" -> if (blockFields("text")) ReportBlock.Paragraph(prose("text") ?: return null) else null
+        "list" -> {
+            if (!blockFields("items", "ordered")) return null
+            val ordered = if ("ordered" in this) (get("ordered") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: return null else false
+            ReportBlock.Bullets(get("items").inlineLines(1..64, allowEmpty = false) ?: return null, ordered)
+        }
+        "table" -> {
+            if (!blockFields("columns", "rows")) return null
+            val columns = get("columns").inlineLines(1..8, allowEmpty = true) ?: return null
+            val rows = (get("rows") as? JsonArray)?.takeIf { it.size in 1..64 } ?: return null
+            ReportBlock.Table(columns, rows.map { it.inlineLines(columns.size..columns.size, allowEmpty = true) ?: return null })
+        }
         "finding" -> if (blockFields("title", "text")) ReportBlock.Finding(literal("title") ?: return null, prose("text") ?: return null) else null
         "setup" -> {
             if (!blockFields("title", "facts")) return null
@@ -180,3 +213,22 @@ private fun decodeReportBlock(block: JsonObject, section: ReportSectionKind): Re
         else -> null
     }
 }
+
+private val numericCell = Regex("""^[+\-−~<>≤≥$€£]?\s?\d[\d\s.,:%]*(?:\s?[\p{L}/%€$£]{1,5})?$""")
+private val emptyMark = Regex("^[-–—]$")
+
+/** Which columns hold only numbers, amounts or times: those line up on the right. As the web's `numericColumns`. */
+internal fun numericColumns(table: ReportBlock.Table): List<Boolean> = table.columns.indices.map { index ->
+    val cells = table.rows.map { it[index].trim() }.filter { it.isNotEmpty() && !emptyMark.matches(it) }
+    index > 0 && cells.isNotEmpty() && cells.all(numericCell::matches)
+}
+
+/** A typed table in the Markdown form the app already draws, so both kinds of report share one table. */
+internal fun tableMarkdown(table: ReportBlock.Table): String {
+    fun row(cells: List<String>) = cells.joinToString(" | ", "| ", " |") { it.replace("|", "\\|") }
+    val alignment = numericColumns(table).joinToString(" | ", "| ", " |") { if (it) "---:" else "---" }
+    return (listOf(row(table.columns), alignment) + table.rows.map(::row)).joinToString("\n")
+}
+
+/** A title reads as the start of its paragraph, so it ends like a sentence. */
+internal fun boldStart(title: String): String = title.trim().let { if (it.last() in ".!?:…") it else "$it." }

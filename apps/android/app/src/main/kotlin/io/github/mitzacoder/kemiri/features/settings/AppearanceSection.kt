@@ -32,7 +32,6 @@ import io.github.mitzacoder.kemiri.data.TimeFormat
 import io.github.mitzacoder.kemiri.data.displayWallTime
 import io.github.mitzacoder.kemiri.data.ThemeMode
 import io.github.mitzacoder.kemiri.data.ThemePalette
-import io.github.mitzacoder.kemiri.features.tasks.TaskViewDesigns
 import io.github.mitzacoder.kemiri.ui.components.Lucide
 import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
@@ -59,7 +58,6 @@ internal fun AppearanceSection(repository: HarnessRepository) {
     val timeFormat by repository.collectSettings { it.timeFormat }
     val workDayStart by repository.collectSettings { it.workDayStart }
     val taskMascots by repository.collectSettings { it.taskMascots }
-    val taskViewDesignId by repository.collectSettings { it.taskViewDesignId }
     val codeWrap by repository.collectSettings { it.codeWrap }
     val codeViewWrap by repository.collectSettings { it.codeViewWrap }
     val timelineNewestFirst by repository.collectSettings { it.timelineNewestFirst }
@@ -154,17 +152,6 @@ internal fun AppearanceSection(repository: HarnessRepository) {
                     scope.launch { repository.setFontSize(FontSizeKind.Terminal, it) }
                 }
             }
-            if (TaskViewDesigns.entries.size > 1) {
-                val taskViewDesign = TaskViewDesigns.resolve(taskViewDesignId)
-                SettingsRow("Task view", hint = "${taskViewDesign.description} Saved on this device.", control = RowControl.Wide) {
-                    Row(Modifier.selectableGroup().fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TaskViewDesigns.entries.forEach { design ->
-                            FilterChip(taskViewDesign.id == design.id, { scope.launch { repository.setTaskViewDesign(design.id) } },
-                                label = { Text(design.label) }, modifier = Modifier.heightIn(min = 44.dp))
-                        }
-                    }
-                }
-            }
             SettingsRow("Wrap chat code", hint = when (codeWrap) {
                 "wrap" -> "Wrap lines"
                 "scroll" -> "Scroll sideways"
@@ -173,7 +160,7 @@ internal fun AppearanceSection(repository: HarnessRepository) {
             SettingsRow("Wrap source and diffs", hint = if (codeViewWrap) "Wrap lines" else "Scroll sideways")
             SettingsRow("Timeline order", hint = if (timelineNewestFirst) "Newest first" else "Oldest first")
             SettingsRow("Before and after images", hint = if (mediaSeparate) "Show separately" else "Compare side by side")
-            SettingsRow("Task record folds", hint = if (taskRecordFolds.isEmpty()) "Use each row's default" else "Remember your open and closed rows")
+            SettingsRow("Task details rows", hint = if (taskRecordFolds.isEmpty()) "All closed at first" else "Remember your open and closed rows")
             GroupRow {
                 OutlinedButton(onClick = { scope.launch { repository.resetReadingChoices() } }) { Text("Reset reading choices") }
             }

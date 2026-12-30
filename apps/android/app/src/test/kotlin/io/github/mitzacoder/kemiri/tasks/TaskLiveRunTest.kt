@@ -1,10 +1,8 @@
 package io.github.mitzacoder.kemiri.tasks
 
 import io.github.mitzacoder.kemiri.features.tasks.liveCounterLabels
-import io.github.mitzacoder.kemiri.features.tasks.livePulseDescription
 import io.github.mitzacoder.kemiri.features.tasks.pulseElapsed
 import io.github.mitzacoder.kemiri.protocol.BoardTaskLiveCounters
-import io.github.mitzacoder.kemiri.protocol.BoardTaskLivePulse
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.Instant
@@ -20,12 +18,6 @@ class TaskLiveRunTest {
         assertEquals("1 min", pulseElapsed(started.toString(), started.plusSeconds(60)))
         assertEquals("2 min", pulseElapsed(started.toString(), started.plusSeconds(121)))
         assertNull(pulseElapsed("not a date", started))
-    }
-
-    @Test fun pulseDescriptionUsesTheServerLabelAndOmitsMissingDetails() {
-        val pulse = BoardTaskLivePulse(label = "Verify gift card payments", tool = "bash", since = started.toString())
-        assertEquals("Run pulse: Verify gift card payments, bash, 2 s", livePulseDescription(pulse, "2 s"))
-        assertEquals("Run pulse: Running a command", livePulseDescription(pulse.copy(label = "Running a command", tool = null), null))
     }
 
     @Test fun countersOmitZeroAndKeepTheWebOrderAndPlurals() {

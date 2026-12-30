@@ -14,8 +14,9 @@ import io.github.mitzacoder.kemiri.protocol.BoardFeedback
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 
 @Composable
-internal fun TaskFeedback(entries: List<BoardFeedback>, busy: Boolean, now: Long, threadName: (String) -> String, onSetState: (BoardFeedback, String) -> Unit) {
+internal fun TaskFeedback(entries: List<BoardFeedback>, busy: Boolean, threadName: (String) -> String, onSetState: (BoardFeedback, String) -> Unit) {
     val colors = Jarvis.colors
+    val now = rememberTaskMinuteNow()
     Column {
         sortedFeedback(entries).forEach { entry -> key(entry.id) {
             val settled = entry.state == "addressed" || entry.state == "dismissed"

@@ -37,57 +37,7 @@ import io.github.mitzacoder.kemiri.ui.theme.TaskStatusTone
 import io.github.mitzacoder.kemiri.ui.theme.Text as TextStyles
 import kotlinx.coroutines.CancellationException
 
-/**
- * A task's snapshots, one at a time (web `TaskHistory.svelte`): step with the arrows, then read what changed in that
- * snapshot (against the one before it, or against the task as it is now) or the task as it was. Read when it opens, and
- * again when a new snapshot is saved while it is open.
- */
-@Composable
-internal fun TaskHistory(context: ProjectScreenContext, task: BoardTask, writerName: (BoardWriter) -> String) {
-    val colors = Jarvis.colors
-    var snapshots by remember(task.id) { mutableStateOf<List<BoardTaskSnapshot>?>(null) }
-    var error by remember(task.id) { mutableStateOf<String?>(null) }
-    var selectedSeq by rememberSaveable(task.id) { mutableStateOf<Long?>(null) }
-    LaunchedEffect(task.id, task.snapshots) {
-        try {
-            snapshots = context.board.history(task.id)
-            error = null
-        } catch (cause: CancellationException) { throw cause }
-        catch (cause: Exception) { error = cause.message ?: "Could not read the history" }
-    }
-    val list = snapshots.orEmpty()
-    val found = list.indexOfFirst { it.seq == selectedSeq }
-    val index = if (found == -1) list.lastIndex else found
-    val snapshot = list.getOrNull(index)
-    val before = if (index > 0) list[index - 1] else null
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        when {
-            error != null -> Text(error.orEmpty(), style = TaskType.xs, color = colors.danger)
-            snapshots == null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.fillMaxWidth().height(28.dp).background(colors.surface2, RoundedCornerShape(6.dp)))
-                Box(Modifier.fillMaxWidth(.66f).height(12.dp).background(colors.surface2, RoundedCornerShape(4.dp)))
-                Box(Modifier.fillMaxWidth().height(80.dp).background(colors.surface2, RoundedCornerShape(6.dp)))
-            }
-            snapshot == null -> Text("Nothing saved yet. A snapshot is saved at each milestone and each status change.", style = TaskType.xs, color = colors.fgSubtle)
-            else -> {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { selectedSeq = list[index - 1].seq }, enabled = index > 0) {
-                        LucideGlyph(TaskIcons.ChevronLeft, size = 18.dp, contentDescription = "Earlier snapshot")
-                    }
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        ReportMarkdown(snapshot.label)
-                        Text("${index + 1} of ${list.size} · ${relativeTime(snapshot.at)} · ${writerName(snapshot.by)}", style = TaskType.meta, color = colors.fgSubtle, textAlign = TextAlign.Center)
-                    }
-                    IconButton(onClick = { selectedSeq = list[index + 1].seq }, enabled = index < list.lastIndex) {
-                        LucideGlyph(Lucide.ChevronRight, size = 18.dp, contentDescription = "Later snapshot")
-                    }
-                }
-                TaskSnapshotDetail(task, snapshot, before)
-            }
-        }
-    }
-}
-
+/** One snapshot of a task (web `TaskSnapshotDetail.svelte`): what changed in it, or the task as it was. */
 @Composable
 internal fun TaskSnapshotDetail(task: BoardTask, snapshot: BoardTaskSnapshot, before: BoardTaskSnapshot?) {
     val colors = Jarvis.colors

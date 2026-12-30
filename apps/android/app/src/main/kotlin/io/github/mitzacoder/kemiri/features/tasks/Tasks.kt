@@ -119,6 +119,15 @@ fun firstLine(markdown: String, length: Int = 140): String {
     return ""
 }
 
+private val reportLineBreak = Regex("[\\r\\n\\u2028\\u2029]+")
+private val headingOrTableRow = Regex("^(?:#{1,6}\\s|\\|)")
+
+/** The first line that says something, for one-line previews. A heading or a table does only when there is nothing else (protocol `firstReportLine`). */
+fun firstReportLine(markdown: String): String {
+    val lines = markdown.split(reportLineBreak).map(String::trim).filter(String::isNotEmpty)
+    return lines.firstOrNull { !headingOrTableRow.containsMatchIn(it) } ?: lines.firstOrNull().orEmpty()
+}
+
 // --- the Tasks view ----------------------------------------------------------------------------------------------
 
 enum class TaskSectionId(val label: String) {
@@ -216,11 +225,12 @@ fun rowGist(row: TaskRow, activityEnabled: Boolean = false): String {
     taskActivity(task, activityEnabled)?.let { return it.text }
     if (task.status == "waiting") return task.waiting?.note.orEmpty()
     val report = task.report
+    val results = firstReportLine(report.results)
     if (row.section == TaskSectionId.NeedsYou) return markdownText(row.waiting.firstOrNull()?.text.orEmpty())
     val candidates = when (row.section) {
-        TaskSectionId.Review, TaskSectionId.Closed -> listOf(report.results, report.now, task.description)
-        TaskSectionId.Blocked -> listOf(task.blockedReason.orEmpty(), report.now, report.results)
-        TaskSectionId.Working -> listOf(report.now, report.results, task.description)
+        TaskSectionId.Review, TaskSectionId.Closed -> listOf(results, report.now, task.description)
+        TaskSectionId.Blocked -> listOf(task.blockedReason.orEmpty(), report.now, results)
+        TaskSectionId.Working -> listOf(report.now, results, task.description)
         else -> listOf(task.description, report.next)
     }
     return candidates.map { firstLine(it) }.firstOrNull { it.isNotEmpty() }.orEmpty()

@@ -5,7 +5,8 @@ import io.github.mitzacoder.kemiri.protocol.BoardTaskState
 import io.github.mitzacoder.kemiri.protocol.BoardTaskActivity
 import io.github.mitzacoder.kemiri.protocol.BoardQuestionChoice
 import io.github.mitzacoder.kemiri.protocol.BoardReportCheck
-import java.io.File
+import io.github.mitzacoder.kemiri.data.DeviceSettings
+import io.github.mitzacoder.kemiri.data.wireJson
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -136,29 +137,19 @@ class TaskDetailsTest {
         assertEquals(QuestionAnswers.Options(emptyList()), questionAnswers(structured.copy(kind = "warning"), true))
     }
 
-    @Test fun filesShowsTheFullTaskFeedWithoutADisclosureAfterResults() {
-        val tasks = File("src/main/kotlin/io/github/mitzacoder/kemiri/features/tasks")
-        val classic = tasks.resolve("ClassicTaskView.kt").readText()
-        val sectionsAfterResults = classic.substringAfter("item(key = \"results\")").substringBefore("item(key = \"record\")")
-        assertTrue(Regex("""TaskReadingSection\("Files"\) \{\s*TaskFiles\(context, artifacts, onUpdateTags""").containsMatchIn(sectionsAfterResults))
-        assertTrue(tasks.resolve("TaskSheetState.kt").readText().contains("ArtifactsListRequest(projectId = project, taskId = taskId)"))
-        assertFalse(tasks.resolve("TaskAbout.kt").readText().contains("TaskFiles("))
+    @Test fun detailsRowsStartClosedAndRememberTheirChoicesIndependently() {
+        val empty = emptyMap<String, Boolean>()
+        assertTrue(DetailsTopic.entries.none { readDetailsFold(it, empty) })
+        // The old page opened the request at first; its choices do not count here.
+        assertFalse(readDetailsFold(DetailsTopic.Request, mapOf("request" to true)))
+        val saved = saveDetailsFold(DetailsTopic.Checks, true, saveDetailsFold(DetailsTopic.Activity, true, empty))
+        assertEquals(listOf(DetailsTopic.Checks, DetailsTopic.Activity), DetailsTopic.entries.filter { readDetailsFold(it, saved) })
+        assertFalse(readDetailsFold(DetailsTopic.Checks, saveDetailsFold(DetailsTopic.Checks, false, saved)))
     }
 
-    @Test fun requestStartsOpenAndRowsRememberTheirChoicesIndependently() {
-        val empty = emptyMap<String, Boolean>()
-        assertEquals(listOf(TaskRecordRow.Request, TaskRecordRow.Checks, TaskRecordRow.Decided, TaskRecordRow.CoordinatorMessages, TaskRecordRow.Activity), TaskRecordRow.entries)
-        assertTrue(readTaskRecordFold(TaskRecordRow.Request, empty))
-        assertFalse(readTaskRecordFold(TaskRecordRow.Decided, empty))
-        assertFalse(readTaskRecordFold(TaskRecordRow.Activity, empty))
-        assertFalse(readTaskRecordFold(TaskRecordRow.Checks, empty))
-        assertFalse(readTaskRecordFold(TaskRecordRow.CoordinatorMessages, empty))
-        val basicFolds = saveTaskRecordFold(TaskRecordRow.Activity, true, saveTaskRecordFold(TaskRecordRow.Request, false, empty))
-        val saved = saveTaskRecordFold(TaskRecordRow.Checks, true, basicFolds)
-        assertTrue(readTaskRecordFold(TaskRecordRow.Checks, saved))
-        assertFalse(readTaskRecordFold(TaskRecordRow.Request, saved))
-        assertFalse(readTaskRecordFold(TaskRecordRow.Decided, saved))
-        assertTrue(readTaskRecordFold(TaskRecordRow.Activity, saved))
+    @Test fun aSavedChoiceOfTheOldTaskViewDoesNotDisturbTheSettings() {
+        val settings = wireJson.decodeFromString(DeviceSettings.serializer(), """{"timeFormat":"Hour24","taskViewDesignId":"classic","timelineNewestFirst":false}""")
+        assertFalse(settings.timelineNewestFirst)
     }
 
     @Test fun doneWhenMakesAListOutOfSeparatedCriteriaButNotASingleSentence() {

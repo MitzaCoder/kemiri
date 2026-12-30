@@ -122,6 +122,12 @@ class TasksTest {
         assertEquals("Question Q1", rowGist(row("in_progress", listOf(question("Q1", "T1")))))
     }
 
+    @Test fun aHeadingOrATableSaysLittleOnItsOwnInOneLine() {
+        val report = task("T1").report.copy(results = "### What customers see\n\n| Day | Orders |\n| --- | --- |\n\nThey choose a **time**.")
+        assertEquals("They choose a time.", rowGist(TaskRow(task("T1", "review", report = report), emptyList(), TaskSectionId.Review)))
+        assertEquals("### Only this", firstReportLine("### Only this\n"))
+    }
+
     @Test fun keepsTheCommonLinesAndMarksTheRest() {
         assertEquals(
             listOf(DiffLine(DiffLine.Kind.Same, "a"), DiffLine(DiffLine.Kind.Removed, "b"), DiffLine(DiffLine.Kind.Same, "c"), DiffLine(DiffLine.Kind.Added, "d")),

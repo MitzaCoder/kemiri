@@ -24,6 +24,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.features.chat.ComposerQuotes
 import io.github.mitzacoder.kemiri.features.chat.LocalQuoteHandler
+import io.github.mitzacoder.kemiri.features.tasks.page.*
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
 import io.github.mitzacoder.kemiri.data.BoardView
@@ -31,20 +32,19 @@ import io.github.mitzacoder.kemiri.ui.components.*
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import io.github.mitzacoder.kemiri.ui.theme.Text as TextStyles
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 /**
  * A task opened from chat or Tasks ([io.github.mitzacoder.kemiri.navigation.Destination.Task]; web
- * `TaskSheet.svelte`): an in-window route on a phone, a capped reading column in a side sheet on a tablet.
- * Actions for the reader come first, ahead of results, plans, notes, the record and task facts.
+ * `TaskSheet.svelte`): an in-window route on a phone, a side sheet on a tablet. [OnePageTaskView] draws the page.
  * The fixed reply box sends to Main chat with the task ID even when opened from a thread.
  */
 @Composable
 fun TaskSheet(context: ProjectScreenContext, taskId: String, onDismiss: () -> Unit, bodyState: LazyListState, previousTaskId: String? = null, inWindow: Boolean = false, overlay: @Composable () -> Unit = {}) {
     val deviceSettings by context.repository.collectSettings {
-        TaskSheetPreferences(it.taskViewDesignId, it.timelineNewestFirst, it.taskRecordFolds, it.workDayStart)
+        TaskSheetPreferences(it.timelineNewestFirst, it.taskRecordFolds, it.workDayStart)
     }
-    val design = TaskViewDesigns.resolve(deviceSettings.taskViewDesignId)
+    // Above the choice of window, so that turning the phone keeps what was open.
+    val workSection = rememberWorkSectionState(taskId)
     val latestDismiss by rememberUpdatedState(onDismiss)
     val quoteToChat: (String) -> Unit = remember(context.route) {
         { text -> ComposerQuotes.send(context.route, text); latestDismiss() }
@@ -53,8 +53,7 @@ fun TaskSheet(context: ProjectScreenContext, taskId: String, onDismiss: () -> Un
     val content: @Composable () -> Unit = {
         CompositionLocalProvider(LocalQuoteHandler provides quote, LocalOpenTaskId provides taskId) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                // Classic keeps its side sheet; full-window designs use the whole available width.
-                val sideSheet = !inWindow && maxWidth >= 600.dp && !design.fillsWindow
+                val sideSheet = !inWindow && maxWidth >= 600.dp
                 if (sideSheet) Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() },
                     indication = null, onClickLabel = "Close the task", onClick = onDismiss))
                 Surface(
@@ -67,7 +66,7 @@ fun TaskSheet(context: ProjectScreenContext, taskId: String, onDismiss: () -> Un
                     // Safe drawing already includes the IME. Keep it at the sheet root so the reply and
                     // reading area share the same available height and consume the bottom inset once.
                     Box(Modifier.fillMaxSize().windowInsetsPadding(taskSheetInsets(sideSheet))) {
-                        key(taskId) { TaskSheetContent(context, taskId, onDismiss, previousTaskId, bodyState, deviceSettings, design) }
+                        key(taskId) { TaskSheetContent(context, taskId, onDismiss, previousTaskId, bodyState, workSection, deviceSettings) }
                     }
                 }
                 overlay()
@@ -90,8 +89,7 @@ fun TaskSheet(context: ProjectScreenContext, taskId: String, onDismiss: () -> Un
     }
 }
 
-internal data class TaskSheetPreferences(val taskViewDesignId: String, val timelineNewestFirst: Boolean,
-    val taskRecordFolds: Map<String, Boolean>, val workDayStart: String)
+internal data class TaskSheetPreferences(val timelineNewestFirst: Boolean, val taskRecordFolds: Map<String, Boolean>, val workDayStart: String)
 
 internal data class TaskSheetBoard(
     val relatedTasks: List<BoardTask>, val archivedLinks: List<BoardTaskBrief>,
@@ -99,8 +97,11 @@ internal data class TaskSheetBoard(
 )
 
 internal fun BoardView.forTaskSheet(task: BoardTask, previousTaskId: String?): TaskSheetBoard {
+    val partIds = task.partsDigest?.parts.orEmpty().map { it.id }
+    // A part's row names what it waits for, which may be a task outside the request.
+    val partBlockers = partIds.mapNotNull { id -> this.task(id) }.flatMap { part -> part.blockedBy + part.state?.takeIf { it.kind == "blocked_by_task" }?.refs.orEmpty() }
     val relatedIds = linkGroups(task, emptyList()).flatMap { group -> group.items.map { it.id } }.toSet() +
-        listOfNotNull(task.requestId) + task.partsDigest?.parts.orEmpty().map { it.id }
+        listOfNotNull(task.requestId) + partIds + partBlockers
     return TaskSheetBoard(
         relatedIds.mapNotNull { id -> this.task(id) }, board?.archivedLinks.orEmpty().filter { it.id in relatedIds },
         questions.filter { it.taskId == task.id || it.taskId != null && it.taskId == task.state?.fromPartId },
@@ -110,7 +111,7 @@ internal fun BoardView.forTaskSheet(task: BoardTask, previousTaskId: String?): T
 
 @Composable
 private fun TaskSheetContent(context: ProjectScreenContext, taskId: String, onDismiss: () -> Unit, previousTaskId: String?, bodyState: LazyListState,
-    deviceSettings: TaskSheetPreferences, design: TaskViewDesign,
+    workSection: WorkSectionState, deviceSettings: TaskSheetPreferences,
 ) {
     val board = context.board
     val loaded by remember(board) { board.select { it.loaded } }
@@ -126,14 +127,11 @@ private fun TaskSheetContent(context: ProjectScreenContext, taskId: String, onDi
         lookedUp = true
     }
     val task = liveTask ?: archivedTask
-    val scope = rememberCoroutineScope()
-    val selectDesign: (String) -> Unit = { id -> scope.launch { context.repository.setTaskViewDesign(id) } }
     if (task == null) {
         val colors = Jarvis.colors
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(taskId, Modifier.weight(1f), style = TextStyles.base.copy(fontWeight = FontWeight.SemiBold), color = colors.fg)
-                TaskViewMenu(design.id, selectDesign)
                 IconButton(onClick = onDismiss) { LucideGlyph(Lucide.X, size = 18.dp, contentDescription = "Close the task") }
             }
             HorizontalDivider(color = colors.border)
@@ -149,9 +147,9 @@ private fun TaskSheetContent(context: ProjectScreenContext, taskId: String, onDi
 
     val relatedBoard by remember(board, task, previousTaskId) { board.select { it.forTaskSheet(task, previousTaskId) } }
         .collectAsStateWithLifecycle(remember(board, task, previousTaskId) { board.view.value.forTaskSheet(task, previousTaskId) })
-    val sheet = rememberTaskSheetState(context, task, relatedBoard, deviceSettings, previousTaskId, bodyState,
-        onDismiss, design.id, selectDesign, onTaskSaved = { if (archivedTask?.id == task.id) archivedTask = it })
-    key(design.id) { LaterActionHost(context, Modifier.fillMaxSize()) { design.content(sheet) } }
+    val sheet = rememberTaskSheetState(context, task, relatedBoard, deviceSettings, previousTaskId, bodyState, workSection,
+        onDismiss, onTaskSaved = { if (archivedTask?.id == task.id) archivedTask = it })
+    LaterActionHost(context, Modifier.fillMaxSize()) { OnePageTaskView(sheet) }
 }
 
 @Composable

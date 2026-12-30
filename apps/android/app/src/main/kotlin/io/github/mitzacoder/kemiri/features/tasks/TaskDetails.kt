@@ -13,13 +13,12 @@ internal data class TaskNeedsYou(
     val review: Boolean,
     val blocked: Boolean,
     val showSteps: Boolean = false,
-    val failed: Boolean = false,
     val working: Boolean = false,
 ) {
-    val show: Boolean get() = ownerQuestions.isNotEmpty() || review || blocked || showSteps || failed
+    val show: Boolean get() = ownerQuestions.isNotEmpty() || review || blocked || showSteps
 }
 
-internal fun taskNeedsYou(task: BoardTask, questions: List<BoardQuestion>, hasBlockers: Boolean, stepsSupported: Boolean, attentionQuestionId: String? = null, failed: Boolean = false, steps: ReportSectionContent? = null): TaskNeedsYou {
+internal fun taskNeedsYou(task: BoardTask, questions: List<BoardQuestion>, hasBlockers: Boolean, stepsSupported: Boolean, attentionQuestionId: String? = null, steps: ReportSectionContent? = null): TaskNeedsYou {
     val (warnings, ordinary) = questions.filter { it.status == "open" && it.postponed != true && it.taskId == task.id }.partition(::isWarning)
     val (ownerQuestions, questionsForAgent) = (warnings + ordinary).partition { it.waitingOn != "agent" }
     val working = task.state?.liveWorkSince != null
@@ -27,7 +26,7 @@ internal fun taskNeedsYou(task: BoardTask, questions: List<BoardQuestion>, hasBl
     val stepsEnabled = !later && !working && stepsSupported && !isSettled(task.status)
     val showSteps = stepsEnabled && (steps ?: readReportSection(task.report, ReportSectionKind.Steps)).hasContent
     return TaskNeedsYou(ownerQuestions.sortedBy { it.id != attentionQuestionId }, questionsForAgent, !later && !working && task.status == "review",
-        task.state?.group != "later" && task.status == "blocked" && (!task.blockedReason.isNullOrBlank() || hasBlockers), showSteps, failed, working)
+        task.state?.group != "later" && task.status == "blocked" && (!task.blockedReason.isNullOrBlank() || hasBlockers), showSteps, working)
 }
 
 internal fun taskDetailState(status: String, needsYou: TaskNeedsYou, kind: String? = null): String = when {
@@ -46,6 +45,15 @@ internal fun taskDetailState(status: String, needsYou: TaskNeedsYou, kind: Strin
 
 internal fun taskPageStatusLabel(task: BoardTask, needsYou: TaskNeedsYou, statusDetails: Boolean): String =
     if (statusDetails && task.state != null) taskStateLabel(task) else taskDetailState(task.status, needsYou, task.state?.kind)
+
+/** One word for the bar; the page itself says what the task waits for. */
+internal fun shortStatusWords(task: BoardTask): String? = task.state?.takeIf { it.group != "later" }?.let {
+    when (it.kind) {
+        "waiting_outside" -> "Waiting"
+        "blocked_by_task" -> "Blocked"
+        else -> null
+    }
+}
 
 internal fun showTaskNow(task: BoardTask, activity: BoardTaskActivity?): Boolean = (task.status == "in_progress" || task.state?.liveWorkSince != null) &&
     if (activity == null) task.report.now.isNotBlank() else activity.kind in setOf("working", "deploy", "idle", "unknown")
@@ -87,19 +95,19 @@ internal fun questionAnswers(question: BoardQuestion, taskFieldsEnabled: Boolean
     return QuestionAnswers.Options(question.options)
 }
 
-internal enum class TaskRecordRow(val storageKey: String, val title: String, val openByDefault: Boolean = false) {
-    Request("request", "The request", true),
-    Checks("checks", "Checks"),
-    Decided("decided", "Decided"),
-    CoordinatorMessages("coordinator-messages", "Coordinator messages"),
-    Activity("activity", "Activity"),
+/** The details rows of the task page. */
+internal enum class DetailsTopic(val title: String) {
+    Request("The request"), Checks("Checks"), Delivery("Code and delivery"), Decided("Decided"),
+    Notes("Your notes"), Links("Linked tasks"), Activity("Activity"), Usage("Time and usage");
+
+    /** Not the bare topic: the old page opened the request at first, so its saved choices do not fit rows that all start closed. */
+    val storageKey: String get() = "details.${name.lowercase()}"
 }
 
-internal fun readTaskRecordFold(row: TaskRecordRow, saved: Map<String, Boolean>): Boolean =
-    saved[row.storageKey] ?: row.openByDefault
+internal fun readDetailsFold(topic: DetailsTopic, saved: Map<String, Boolean>): Boolean = saved[topic.storageKey] == true
 
-internal fun saveTaskRecordFold(row: TaskRecordRow, expanded: Boolean, saved: Map<String, Boolean>): Map<String, Boolean> =
-    saved + (row.storageKey to expanded)
+internal fun saveDetailsFold(topic: DetailsTopic, open: Boolean, saved: Map<String, Boolean>): Map<String, Boolean> =
+    saved + (topic.storageKey to open)
 
 private val markdownBlock = Regex("""\n[ \t]*\n|^(?:\s*(?:[-+*]|\d+[.)])\s|\s*(?:#{1,6}\s|>|```|~~~|\||<)| {4}|\t)""", RegexOption.MULTILINE)
 private val acceptanceToken = Regex("""(`+)[^\n]*?\1|\[[^\]\n]*\]\([^\n)]*\)|https?://[^\s]+?(?=;\s|\s|$)|\\.|&(?:#\d+|#x[\da-f]+|[a-z]+);|[;\n]""", RegexOption.IGNORE_CASE)

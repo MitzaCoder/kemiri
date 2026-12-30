@@ -162,9 +162,6 @@ class TaskDerivedStateTest {
         assertEquals("Working", taskPageStatusLabel(task, needs, statusDetails = false))
         assertSame(main, taskRowActivity(task, enabled = true))
         assertSame(work, state.additionalRunningWork())
-        assertSame(work, taskLiveNow(task, featureEnabled = true, activity = main))
-        assertNull(taskLiveNow(task, featureEnabled = false, activity = main))
-        assertNull(taskLiveNow(task.copy(state = state.copy(runningWork = null)), featureEnabled = true, activity = main))
         assertNull(state.copy(kind = "working").additionalRunningWork())
     }
 

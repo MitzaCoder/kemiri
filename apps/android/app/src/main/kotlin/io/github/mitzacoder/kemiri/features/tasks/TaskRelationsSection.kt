@@ -16,25 +16,21 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import io.github.mitzacoder.kemiri.ui.theme.TaskStatusTone
 
 @Composable
-internal fun TaskRelations(task: BoardTask, tasks: List<BoardTask>, archived: List<BoardTaskBrief>, blockersInNeedsYou: Set<String>, statusDetails: Boolean, onOpen: (String) -> Unit, onShowLinked: () -> Unit) {
-    val groups = linkGroups(task, tasks, archived)
-    if (groups.isEmpty()) return
+internal fun TaskRelations(task: BoardTask, groups: List<TaskLinkGroup>, tasks: List<BoardTask>, statusDetails: Boolean, onOpen: (String) -> Unit) {
     groups.forEach { group ->
-        val shown = if (group.kind == "blockedBy") group.items.filterNot { it.id in blockersInNeedsYou } else group.items
-        if (shown.isNotEmpty()) Column {
+        Column {
             TaskHeading(group.label)
             if (group.kind == "subtasks") subtaskProgressText(task)?.let { text ->
                 Text(text, Modifier.padding(vertical = 4.dp), style = TaskType.xs, color = Jarvis.colors.fgMuted)
                 LinearProgressIndicator(progress = { subtaskFraction(task) ?: 0f }, modifier = Modifier.fillMaxWidth(), color = Jarvis.colors.accent2, trackColor = Jarvis.colors.surface2)
             }
-            shown.forEach { target ->
+            group.items.forEach { target ->
                 val relatedTask = tasks.firstOrNull { statusDetails && !target.archived && it.id == target.id && it.state != null }
                 val label = if (target.archived) "Archived" else relatedTask?.let { taskStateLabel(it) } ?: target.status?.let(::taskStatusWords)
                 TaskFactLink(target.id, target.title, onOpen, label, relatedTask?.let(::taskStateTone))
             }
         }
     }
-    TextButton(onClick = onShowLinked, modifier = Modifier.heightIn(min = 48.dp)) { Text("Show with linked") }
 }
 
 @Composable

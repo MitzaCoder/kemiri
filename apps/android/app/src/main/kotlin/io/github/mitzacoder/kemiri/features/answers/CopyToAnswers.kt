@@ -12,14 +12,19 @@ import io.github.mitzacoder.kemiri.protocol.BoardTask
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+/** "Copy to Answers" for the task page's menu. The copy opens in Answers; [error] says why it could not be made. */
+@Stable
+internal class CopyToAnswers(val ready: Boolean, val copying: Boolean, val error: String?, val start: () -> Unit)
+
+/** Null when this task cannot be copied. */
 @Composable
-internal fun CopyToAnswers(context: ProjectScreenContext, task: BoardTask) {
+internal fun rememberCopyToAnswers(context: ProjectScreenContext, task: BoardTask): CopyToAnswers? {
     val connection by context.backend.client.state.collectAsStateWithLifecycle()
-    if (!canCopyToAnswers(connection.supportsAnswersWorkAndTasks(), task.parent, task.status)) return
     val scope = rememberCoroutineScope()
-    var copying by remember { mutableStateOf(false) }
-    var copyError by remember { mutableStateOf<String?>(null) }
-    OutlinedButton(enabled = !copying && connection.status == ConnectionStatus.Ready, onClick = {
+    var copying by remember(task.id) { mutableStateOf(false) }
+    var copyError by remember(task.id) { mutableStateOf<String?>(null) }
+    if (!canCopyToAnswers(connection.supportsAnswersWorkAndTasks(), task.parent, task.status)) return null
+    return CopyToAnswers(ready = !copying && connection.status == ConnectionStatus.Ready, copying, copyError) {
         if (!copying) {
             copying = true
             copyError = null
@@ -30,12 +35,11 @@ internal fun CopyToAnswers(context: ProjectScreenContext, task: BoardTask) {
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    copyError = "Could not copy: ${answerError(error)}"
+                    copyError = "Could not copy to Answers: ${answerError(error)}"
                 } finally {
                     copying = false
                 }
             }
         }
-    }) { Text(if (copying) "Copying…" else "Copy to Answers") }
-    copyError?.let { AnswerHint(it, isError = true) }
+    }
 }

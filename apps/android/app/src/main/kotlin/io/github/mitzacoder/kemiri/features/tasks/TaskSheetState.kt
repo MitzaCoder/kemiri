@@ -10,12 +10,13 @@ import io.github.mitzacoder.kemiri.data.*
 import io.github.mitzacoder.kemiri.features.coordinators.coordinator
 import io.github.mitzacoder.kemiri.features.panels.panelData
 import io.github.mitzacoder.kemiri.features.tasks.media.ARTIFACT_TAGS_FEATURE
+import io.github.mitzacoder.kemiri.features.tasks.page.*
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** Data and actions for the open task, kept above the chosen design's composition. */
+/** Data and actions for the open task. Nothing in it changes with the clock: what shows an age reads the time itself. */
 internal data class TaskSheetState(
     val context: ProjectScreenContext, // Used by shared controls that handle their own navigation or requests.
     val task: BoardTask,
@@ -24,8 +25,7 @@ internal data class TaskSheetState(
     val previousTaskId: String?,
     val previousTaskTitle: String?,
     val bodyState: LazyListState,
-    val designId: String,
-    val onSelectDesign: (String) -> Unit,
+    val workSection: WorkSectionState,
     val onDismiss: () -> Unit,
     val threads: List<ThreadSummary>,
     val coordinatorTitle: String?,
@@ -41,19 +41,17 @@ internal data class TaskSheetState(
     val onRetryArtifacts: () -> Unit,
     val onUpdateArtifactTags: (suspend (Artifact, List<String>) -> Artifact?)?,
     val owner: TaskOwner,
-    val now: Long,
     val fields: TaskDetailFields,
     val report: ParsedTaskReport,
     val needsYou: TaskNeedsYou,
     val blockers: List<Blocker>,
-    val decisions: List<BoardDecision>,
     val questions: List<BoardQuestion>,
-    val activity: BoardTaskActivity?,
-    val liveNow: BoardTaskActivity?,
-    val liveNews: LiveNewsActions?,
+    /** Who works on the task and its parts. */
+    val work: TaskWork,
+    val stage: TaskPageStage,
+    val activeWorkersOn: (BoardTask) -> Int,
     val liveEnabled: Boolean,
     val staleReport: Boolean,
-    val showNow: Boolean,
     val nextPlacement: ReportNextPlacement?,
     val usage: UsageTaskResponse?,
     val record: TaskSheetRecordState,
@@ -62,7 +60,10 @@ internal data class TaskSheetState(
     val onEditChange: (Boolean) -> Unit,
     val reply: TaskReplyState?,
     val onFocusReply: () -> Unit,
-)
+) {
+    /** Parts that were dropped, as lines of Not done. */
+    val derivedNotDone: List<BoardTaskDerivedNotDoneItem> get() = task.derivedNotDone.takeIf { requestDigest }.orEmpty()
+}
 
 internal data class TaskSheetStatus(
     val title: String,
@@ -86,20 +87,18 @@ internal data class TaskSheetStatus(
 internal data class TaskSheetRecordState(
     val linksEnabled: Boolean,
     val timelineGroupsEnabled: Boolean,
-    val deliveryEnabled: Boolean,
     val delivery: BoardTaskTimelineResponseDelivery?,
-    val decided: List<DecidedRow>?,
+    val decided: List<DecidedRow>,
     val now: ActivityNow?,
     val timeline: BoardTaskTimelineResponse?,
     val problem: String?,
     val feedbackBusy: Boolean,
     val onSetFeedback: (BoardFeedback, String) -> Unit,
     val onRetryTimeline: () -> Unit,
-    val onTimelineKindsChanged: (List<String>?) -> Unit,
     val timelineNewestFirst: Boolean,
     val onToggleTimelineOrder: () -> Unit,
     val folds: Map<String, Boolean>,
-    val onFoldChange: (TaskRecordRow, Boolean) -> Unit,
+    val onFoldChange: (DetailsTopic, Boolean) -> Unit,
     val writerName: (BoardWriter) -> String,
 )
 
@@ -111,9 +110,8 @@ internal fun rememberTaskSheetState(
     deviceSettings: TaskSheetPreferences,
     previousTaskId: String?,
     bodyState: LazyListState,
+    workSection: WorkSectionState,
     onDismiss: () -> Unit,
-    designId: String,
-    onSelectDesign: (String) -> Unit,
     onTaskSaved: (BoardTask) -> Unit,
 ): TaskSheetState {
     val connection by context.backend.client.state.collectAsStateWithLifecycle()
@@ -133,7 +131,6 @@ internal fun rememberTaskSheetState(
     }) {
         context.backend.client.request(ArtifactsListRequest(projectId = project, taskId = taskId))
     } else null
-    val now = rememberTaskMinuteNow()
 
     var editing by rememberSaveable { mutableStateOf(false) }
     var confirmDrop by remember { mutableStateOf(false) }
@@ -146,27 +143,17 @@ internal fun rememberTaskSheetState(
     val timelineGroupsEnabled = connection.supports(HarnessFeature.TASK_TIMELINE_GROUPS)
     val deliveryEnabled = connection.supports(HarnessFeature.TASK_DELIVERY)
     val activity = taskActivity(task, connection.supports("task-activity"))
-    // The Live block replaces the Now lines when the backend supplies live work.
     val statusDetails = connection.supports(HarnessFeature.TASK_STATUS_DETAILS)
     val liveEnabled = connection.supports(HarnessFeature.TASK_LIVE)
-    val news = if (liveEnabled && connection.supports(HarnessFeature.TASK_LIVE_WATCHER)) LiveNewsActions(
-        openWorkLog = { line, entryId -> liveWorkLogRoute(context.route, workers, line, entryId)?.let { route -> { context.navigate(route) } } },
-        markWrong = { lineId -> context.backend.client.markLiveLineWrong(project, task.id, lineId) },
-    ) else null
-    val liveNow = taskLiveNow(task, liveEnabled, activity, watcher = news != null)
-    var timelineKinds by rememberSaveable(taskId) { mutableStateOf<List<String>?>(null) }
     var timeline by remember(taskId) { mutableStateOf<BoardTaskTimelineResponse?>(null) }
     var timelineProblem by remember(taskId) { mutableStateOf<String?>(null) }
     var feedbackBusy by remember(taskId) { mutableStateOf(false) }
     var timelineRefresh by remember(taskId) { mutableIntStateOf(0) }
-    LaunchedEffect(linksEnabled, timelineGroupsEnabled, timelineKinds, connection.status, connection.generation, task.timelineRevision, task.feedback,
+    LaunchedEffect(linksEnabled, timelineGroupsEnabled, connection.status, connection.generation, task.timelineRevision, task.feedback,
         task.status, task.report.revision, timelineRefresh, deliveryEnabled, digestSupported, task.partsDigest, activity?.kind.takeIf { deliveryEnabled }) {
         if (!linksEnabled) return@LaunchedEffect
         try {
-            val kinds = timelineKinds.takeUnless { deliveryEnabled }
-            val response = context.backend.client.readTaskTimeline(project, taskId, kinds, grouped = timelineGroupsEnabled, delivery = deliveryEnabled)
-            // Empty legacy wire kinds means no server filter; all chips off means no matching groups in the UI.
-            timeline = if (timelineGroupsEnabled && kinds?.isEmpty() == true && response.groups != null) response.copy(groups = emptyList()) else response
+            timeline = context.backend.client.readTaskTimeline(project, taskId, null, grouped = timelineGroupsEnabled, delivery = deliveryEnabled)
             timelineProblem = null
         } catch (cause: CancellationException) { throw cause }
         catch (cause: Exception) { timelineProblem = cause.message ?: "Could not read timeline" }
@@ -184,17 +171,21 @@ internal fun rememberTaskSheetState(
             finally { feedbackBusy = false }
         }
     }
-    val decisions = view.decisions
     val blockers = blockersOf(task, view.relatedTasks).filterNot { it.settled }
     val report = rememberParsedTaskReport(task.report)
     val needsYou = taskNeedsYou(task, view.questions, blockers.isNotEmpty(), connection.supports(HarnessFeature.TASK_STEPS),
-        attentionQuestionId = context.attentionQuestionId, failed = attentionSupported && task.state?.group == "needs_you" && task.state.kind == "failed" && task.state.fromPartId == null, steps = report.steps)
+        attentionQuestionId = context.attentionQuestionId, steps = report.steps)
         .let { if (actions.canClose) it else it.copy(review = false) }
     val delivery = timeline?.delivery?.takeIf { deliveryEnabled && it.commits.isNotEmpty() }
     val taskQuestions = view.questions.filter { it.taskId == task.id }
-    val decided = if (deliveryEnabled) taskDecided(task.id, decisions, taskQuestions) else null
-    val recordNow = if (deliveryEnabled && liveNow == null) taskRecordNow(task, activity, taskQuestions, delivery != null) else null
-    val showNow = !deliveryEnabled && liveNow == null && showTaskNow(task, activity)
+    val decided = remember(task.id, view.decisions, taskQuestions) { taskDecided(task.id, view.decisions, taskQuestions) }
+    val partProof = artifactFeed?.value?.partProof.orEmpty()
+    val serverSendsWorkers = connection.supports(HarnessFeature.TASK_WORKERS)
+    val work = remember(task, view.relatedTasks, partProof, workers, serverSendsWorkers, digestSupported) {
+        workOnTask(task, task.partsDigest.takeIf { digestSupported }, view.relatedTasks, partProof, workers, serverSendsWorkers)
+    }
+    val stage = taskPageStage(task, work.parts.isNotEmpty(), work.counts.active.toInt(), report.summary.hasContent || report.results.hasContent || report.notDone.hasContent)
+    val recordNow = if (work.counts.active == 0L) taskRecordNow(task, activity, taskQuestions, delivery != null) else null
     val nextPlacement = reportNextPlacement(task.report, needsYou.review, report.next)
     val fields = taskDetailFields(task, connection.supports(HarnessFeature.TASK_FIELDS), report)
 
@@ -222,7 +213,7 @@ internal fun rememberTaskSheetState(
         }
     }
 
-    val taskUsage = rememberTaskUsage(context, taskId)
+    val taskUsage = rememberTaskUsage(context, taskId, enabled = readDetailsFold(DetailsTopic.Usage, deviceSettings.taskRecordFolds))
 
     val assigned = task.coordinator.takeIf { connection.supports("task-coordinator") }
     val coordinatorTitle = assigned?.let { id -> threads.find { it.id == id }?.title ?: if (id == MAIN_THREAD_ID) "General" else id }
@@ -230,28 +221,29 @@ internal fun rememberTaskSheetState(
     return TaskSheetState(
         context = context, task = task, tasks = view.relatedTasks, archivedLinks = view.archivedLinks,
         previousTaskId = previousTaskId, previousTaskTitle = view.previousTaskTitle,
-        bodyState = bodyState, designId = designId, onSelectDesign = onSelectDesign, onDismiss = onDismiss,
+        bodyState = bodyState, workSection = workSection, onDismiss = onDismiss,
         threads = threads, coordinatorTitle = coordinatorTitle, coordinatorMessagesEnabled = connection.supports("coordinator-messages"),
         workers = workers, artifacts = artifactFeed?.value?.artifacts.orEmpty(),
-        requestDigest = digestSupported, partPage = partPage, partProof = artifactFeed?.value?.partProof.orEmpty(),
+        requestDigest = digestSupported, partPage = partPage, partProof = partProof,
         raisedAttention = if (attentionSupported && task.state?.fromPartId != null) requestAttention(task, view.questions) else null,
         sectionViewsSupported = connection.supports("task-report-section-views"),
         artifactsProblem = artifactFeed?.error, onRetryArtifacts = { artifactFeed?.refresh?.trySend(Unit) },
         onUpdateArtifactTags = if (connection.supports(ARTIFACT_TAGS_FEATURE)) { artifact, tags ->
             context.backend.client.request(ArtifactsUpdateRequest(projectId = project, artifactId = artifact.id, tags = tags)).artifact
         } else null,
-        owner = owner, now = now, fields = fields, report = report, needsYou = needsYou, blockers = blockers, decisions = decisions,
-        questions = taskQuestions, activity = activity, liveNow = liveNow, liveNews = news, liveEnabled = liveEnabled,
-        staleReport = staleReport, showNow = showNow, nextPlacement = nextPlacement, usage = taskUsage,
+        owner = owner, fields = fields, report = report, needsYou = needsYou, blockers = blockers,
+        questions = taskQuestions, work = work, stage = stage,
+        activeWorkersOn = { row -> workersOnTask(row, workers, serverSendsWorkers).count { it.active } }, liveEnabled = liveEnabled,
+        staleReport = staleReport, nextPlacement = nextPlacement, usage = taskUsage,
         record = TaskSheetRecordState(
-            linksEnabled, timelineGroupsEnabled, deliveryEnabled, delivery, decided, recordNow, timeline, timelineProblem,
-            feedbackBusy, ::setFeedback, { timelineRefresh++ }, { timelineKinds = it }, deviceSettings.timelineNewestFirst,
+            linksEnabled, timelineGroupsEnabled, delivery, decided, recordNow, timeline, timelineProblem,
+            feedbackBusy, ::setFeedback, { timelineRefresh++ }, deviceSettings.timelineNewestFirst,
             { scope.launch { context.repository.setTimelineNewestFirst(!deviceSettings.timelineNewestFirst) } },
-            deviceSettings.taskRecordFolds, { row, expanded -> scope.launch { context.repository.setTaskRecordFold(row, expanded) } },
+            deviceSettings.taskRecordFolds, { topic, open -> scope.launch { context.repository.setDetailsFold(topic, open) } },
             ::writerName,
         ),
         status = TaskSheetStatus(
-            title = taskPageStatusLabel(task, needsYou, statusDetails), detailsSupported = statusDetails,
+            title = shortStatusWords(task) ?: taskPageStatusLabel(task, needsYou, statusDetails), detailsSupported = statusDetails,
             waitingEnabled = connection.supports("task-waiting"),
             workDayStart = deviceSettings.workDayStart, saving = closing, confirmDrop = confirmDrop, waitingForm = waitingForm,
             problem = problem,

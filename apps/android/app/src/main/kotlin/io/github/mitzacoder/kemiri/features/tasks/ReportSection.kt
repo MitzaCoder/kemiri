@@ -34,6 +34,7 @@ import io.github.mitzacoder.kemiri.features.chat.RichMarkdown
 import io.github.mitzacoder.kemiri.features.chat.artifactTitle
 import io.github.mitzacoder.kemiri.features.tasks.media.isMedia
 import io.github.mitzacoder.kemiri.features.tasks.media.reportProofArtifact
+import io.github.mitzacoder.kemiri.features.tasks.page.TaskPageType
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.Artifact
@@ -47,7 +48,7 @@ import kotlinx.coroutines.launch
 /**
  * Render one report body in source order. The host owns headings, placement, feature gates and scroll state.
  * Pass the task's artifact feed and project context to enable proof links. Captions need neither.
- * Use [reportNextPlacement] to place Next; use the same Results content with `automaticReportProof` for thumbnails.
+ * Use [reportNextPlacement] to place Next.
  */
 @Composable
 internal fun ReportSection(
@@ -61,11 +62,16 @@ internal fun ReportSection(
     when (content) {
         is ReportSectionContent.Mirror -> ReportSectionBody(section, content.markdown)
         is ReportSectionContent.Blocks -> ReportProseStyle(section) {
-            QuotableSelection(Modifier.widthIn(max = 560.dp)) {
+            QuotableSelection(Modifier.widthIn(max = 672.dp)) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     for ((index, block) in content.blocks.withIndex()) when (block) {
                         is ReportBlock.Outcome -> ReportProse(block.text)
-                        is ReportBlock.Finding -> ReportTitledProse(block.title, block.text)
+                        is ReportBlock.Heading -> Text(block.text, Modifier.padding(top = if (index == 0) 0.dp else 8.dp).semantics { heading() },
+                            style = TaskPageType.reportHeading, color = Jarvis.colors.fg)
+                        is ReportBlock.Paragraph -> ReportProse(block.text)
+                        is ReportBlock.Bullets -> ReportItems(block.items, block.ordered)
+                        is ReportBlock.Table -> MarkdownContent(remember(block) { tableMarkdown(block) })
+                        is ReportBlock.Finding -> ReportTitledProse(block.title, block.text, bullet = section == ReportSectionKind.NotDone)
                         is ReportBlock.Setup -> ReportSetup(block)
                         is ReportBlock.Proof -> {
                             val artifact = remember(task.id, context?.route?.projectId, block.artifactRef, artifacts) {
@@ -76,8 +82,7 @@ internal fun ReportSection(
                             ReportProofBlock(block, context, artifact)
                         }
                         is ReportBlock.Cleanup -> ReportProse("**Cleaned up:** ${block.text}")
-                        is ReportBlock.Risk -> ReportTitledProse(block.title, block.text,
-                            label = if (section == ReportSectionKind.Results) "Caveat" else null)
+                        is ReportBlock.Risk -> ReportTitledProse(block.title, block.text, bullet = section == ReportSectionKind.NotDone)
                         is ReportBlock.Metric -> ReportMetric(block)
                         is ReportBlock.Step -> ReportStep(index + 1, block)
                         is ReportBlock.NextAction -> ReportProse(block.text)
@@ -111,7 +116,7 @@ private fun ReportViewUnavailable() {
 
 @Composable
 private fun ReportProseStyle(section: ReportSectionKind, content: @Composable () -> Unit) {
-    val style = if (section == ReportSectionKind.Summary) TextStyles.task.copy(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium)
+    val style = if (section == ReportSectionKind.Summary) TextStyles.base
         else TextStyles.task
     ProvideTextStyle(style, content)
 }
@@ -129,12 +134,30 @@ private fun ReportLabel(label: String) {
     Text(label, color = Jarvis.colors.fgMuted, style = TaskType.xs, fontWeight = FontWeight.SemiBold)
 }
 
+/** An old finding or risk: a paragraph with a bold start, in Not done a bullet. */
 @Composable
-private fun ReportTitledProse(title: String, text: String, label: String? = null) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (label != null) ReportLabel(label)
-        ReportBlockTitle(title)
-        ReportProse(text)
+private fun ReportTitledProse(title: String, text: String, bullet: Boolean) {
+    val source = "**${boldTitleMarkdown(boldStart(title))}** $text"
+    if (bullet) ReportItem("•") { ReportProse(source) } else ReportProse(source)
+}
+
+private val markdownMark = Regex("""[\\`*_\[\]<>~&]""")
+
+/** A title is plain text; its characters must not turn into Markdown. */
+internal fun boldTitleMarkdown(title: String): String = title.replace(markdownMark) { "\\" + it.value }
+
+@Composable
+private fun ReportItems(items: List<String>, ordered: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items.forEachIndexed { index, item -> ReportItem(if (ordered) "${index + 1}." else "•") { ReportProse(item) } }
+    }
+}
+
+@Composable
+private fun ReportItem(mark: String, content: @Composable () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(mark, Modifier.widthIn(min = 10.dp), color = Jarvis.colors.fgMuted)
+        Box(Modifier.weight(1f)) { content() }
     }
 }
 
@@ -255,10 +278,7 @@ internal fun ReportSectionBody(section: ReportSectionKind, markdown: String) {
                 for (segment in segments) when (segment) {
                     is LegacyReportSegment.Markdown -> MarkdownContent(segment.source)
                     is LegacyReportSegment.Rows -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (item in segment.items) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("•", color = colors.fgSubtle, lineHeight = 25.sp)
-                            Box(Modifier.weight(1f)) { MarkdownContent(item, inlineOnly = true) }
-                        }
+                        for (item in segment.items) ReportItem("•") { MarkdownContent(item, inlineOnly = true) }
                     }
                     is LegacyReportSegment.Labeled -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         for ((label, value) in segment.rows) Column {

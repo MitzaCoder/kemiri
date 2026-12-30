@@ -46,6 +46,10 @@ internal fun reuseBoardTasks(previous: List<BoardTask>, incoming: List<BoardTask
     return incoming.map { task -> byId[task.id]?.takeIf { it == task } ?: task }
 }
 
+/** The answer to a save leaves the workers out; the next board update brings them. */
+internal fun BoardTask.withWorkersOf(shown: BoardTask?): BoardTask =
+    if (shown == null) this else copy(workers = workers ?: shown.workers, workerCounts = workerCounts ?: shown.workerCounts)
+
 sealed interface SaveOutcome {
     data object Cancelled : SaveOutcome
     data class Saved(val task: BoardTask) : SaveOutcome
@@ -236,8 +240,9 @@ class ProjectBoard(private val client: HarnessClient, val projectId: String, pri
 
     private fun supportedBoard(board: Board) = board.copy(tasks = board.tasks.map { taskWithSupportedState(it, client.supports("task-state"), client.supports("task-part-states")) })
 
-    private fun upsertTask(task: BoardTask) = mutableView.update { current ->
+    private fun upsertTask(saved: BoardTask) = mutableView.update { current ->
         val board = current.board ?: return@update current
+        val task = saved.withWorkersOf(current.task(saved.id))
         val tasks = if (board.tasks.any { it.id == task.id }) board.tasks.map { if (it.id == task.id && it != task) task else it } else board.tasks + task
         current.copy(board = board.copy(tasks = tasks.sortedBy { it.order }))
     }

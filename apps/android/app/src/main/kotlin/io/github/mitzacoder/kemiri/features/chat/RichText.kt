@@ -33,6 +33,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
@@ -48,6 +50,8 @@ import org.commonmark.parser.Parser
 import org.commonmark.ext.gfm.tables.*
 import coil3.compose.AsyncImage
 
+/** One size for every heading, where the page around the text sets the scale; null uses the heading's own level. */
+internal val LocalMarkdownHeadingSize = compositionLocalOf<TextUnit?> { null }
 private val parser = Parser.builder().extensions(listOf(TablesExtension.create())).build()
 private val inlineParser = Parser.builder().enabledBlockTypes(emptySet()).build()
 private fun children(node: Node): List<Node> = buildList { var n = node.firstChild; while(n != null) { add(n); n = n.next } }
@@ -153,7 +157,7 @@ private val LocalCompactMarkdown = compositionLocalOf { false }
     when(node) {
         is FencedCodeBlock -> MarkdownCodeBlock(node.literal, node.info, streaming)
         is IndentedCodeBlock -> MarkdownCodeBlock(node.literal, "", streaming)
-        is Heading -> MarkdownText(renderedInline(node),fontSize = (if(compact) 15 else if(userMessage) maxOf(16, 19 - node.level) else 26 - node.level * 2).sp,fontWeight = FontWeight.SemiBold)
+        is Heading -> MarkdownText(renderedInline(node), modifier = Modifier.padding(top = if (LocalMarkdownHeadingSize.current != null && node.previous != null) 14.dp else 0.dp).semantics { heading() }, fontSize = LocalMarkdownHeadingSize.current ?: (if(compact) 15 else if(userMessage) maxOf(16, 19 - node.level) else 26 - node.level * 2).sp,fontWeight = FontWeight.SemiBold)
         is ThematicBreak -> HorizontalDivider()
         is TableBlock -> MarkdownTable(node) { renderedInline(it) }
         is org.commonmark.node.Paragraph -> if(children(node).any { it is org.commonmark.node.Image }) {

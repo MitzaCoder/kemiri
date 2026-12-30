@@ -58,7 +58,7 @@ internal fun TaskDelivery(
     val colors = Jarvis.colors
     val steps = deliverySteps(delivery)
     if (steps.isEmpty()) return
-    TaskReadingSection("Delivery") {
+    TaskReadingSection(null) {
         steps.forEach { step ->
             Row(Modifier.semantics(mergeDescendants = true) { stateDescription = if (step.complete) "Complete" else "Not complete" },
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {

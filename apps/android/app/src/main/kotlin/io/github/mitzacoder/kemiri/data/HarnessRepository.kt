@@ -396,7 +396,6 @@ class HarnessRepository internal constructor(private val store: DeviceStore, pri
     suspend fun setWorkDayStart(start: String) = update { it.copy(workDayStart = normalizeWorkDayStart(start)) }
     suspend fun setTimeFormat(format: TimeFormat) = update { it.copy(timeFormat = format) }
     suspend fun setTaskMascots(on: Boolean) = update { it.copy(taskMascots = on) }
-    internal suspend fun setTaskViewDesign(id: String) = update { it.copy(taskViewDesignId = id) }
     suspend fun setCleanChat(clean: Boolean) = update { it.copy(cleanChat = clean) }
     suspend fun setTheme(palette: ThemePalette, mode: ThemeMode) = update { it.copy(palette = palette, mode = mode) }
     suspend fun resetReadingChoices() = update {
@@ -413,8 +412,8 @@ class HarnessRepository internal constructor(private val store: DeviceStore, pri
     suspend fun setCodeWrap(stored: String) = update { it.copy(codeWrap = stored) }
     suspend fun setCodeViewWrap(wrap: Boolean) = update { it.copy(codeViewWrap = wrap) }
     suspend fun setTimelineNewestFirst(newestFirst: Boolean) = update { it.copy(timelineNewestFirst = newestFirst) }
-    internal suspend fun setTaskRecordFold(row: io.github.mitzacoder.kemiri.features.tasks.TaskRecordRow, expanded: Boolean) = update {
-        it.copy(taskRecordFolds = io.github.mitzacoder.kemiri.features.tasks.saveTaskRecordFold(row, expanded, it.taskRecordFolds))
+    internal suspend fun setDetailsFold(topic: io.github.mitzacoder.kemiri.features.tasks.DetailsTopic, open: Boolean) = update {
+        it.copy(taskRecordFolds = io.github.mitzacoder.kemiri.features.tasks.saveDetailsFold(topic, open, it.taskRecordFolds))
     }
     suspend fun setTasksView(stored: String) = update { it.copy(tasksView = stored) }
     suspend fun setProjectTasksView(backend: String, project: String, stored: String) = update {

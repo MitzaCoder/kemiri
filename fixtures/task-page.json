@@ -1,0 +1,668 @@
+{
+	"about": "What the task page of the web and the Android app must agree on: apps/web/test/task-page.test.ts and TaskPageTest.kt read it.",
+	"stages": [
+		{
+			"name": "live work wins over a stored review",
+			"task": {
+				"status": "review",
+				"kind": "working",
+				"live": true
+			},
+			"stage": "underWay"
+		},
+		{
+			"name": "a closed task stays finished",
+			"task": {
+				"status": "done",
+				"kind": "working",
+				"live": true,
+				"activeWorkers": 2
+			},
+			"stage": "finished"
+		},
+		{
+			"name": "waiting for something outside",
+			"task": {
+				"status": "waiting"
+			},
+			"stage": "finished"
+		},
+		{
+			"name": "in review",
+			"task": {
+				"status": "review",
+				"kind": "review"
+			},
+			"stage": "finished"
+		},
+		{
+			"name": "to do with a report",
+			"task": {
+				"status": "todo",
+				"results": "Written."
+			},
+			"stage": "underWay"
+		},
+		{
+			"name": "to do",
+			"task": {
+				"status": "todo"
+			},
+			"stage": "notStarted"
+		},
+		{
+			"name": "to do with a worker",
+			"task": {
+				"status": "todo",
+				"activeWorkers": 1
+			},
+			"stage": "underWay"
+		},
+		{
+			"name": "blocked with a report",
+			"task": {
+				"status": "todo",
+				"kind": "blocked_by_task",
+				"results": "Written."
+			},
+			"stage": "blocked"
+		},
+		{
+			"name": "blocked without one",
+			"task": {
+				"status": "todo",
+				"kind": "blocked_by_task"
+			},
+			"stage": "notStarted"
+		},
+		{
+			"name": "blocked with parts",
+			"task": {
+				"status": "blocked",
+				"hasParts": true
+			},
+			"stage": "underWay"
+		},
+		{
+			"name": "failed with a report",
+			"task": {
+				"status": "in_progress",
+				"kind": "failed",
+				"results": "Written."
+			},
+			"stage": "blocked"
+		},
+		{
+			"name": "in progress and idle",
+			"task": {
+				"status": "in_progress",
+				"kind": "paused"
+			},
+			"stage": "underWay"
+		}
+	],
+	"sections": {
+		"notStarted": [
+			"request",
+			"work",
+			"apps",
+			"files",
+			"report",
+			"notDone",
+			"next",
+			"details"
+		],
+		"underWay": [
+			"work",
+			"apps",
+			"files",
+			"report",
+			"notDone",
+			"next",
+			"details"
+		],
+		"blocked": [
+			"apps",
+			"files",
+			"report",
+			"notDone",
+			"next",
+			"work",
+			"details"
+		],
+		"finished": [
+			"apps",
+			"files",
+			"report",
+			"notDone",
+			"next",
+			"work",
+			"details"
+		]
+	},
+	"workersHeading": [
+		[
+			0,
+			6,
+			"No worker right now"
+		],
+		[
+			1,
+			0,
+			"One worker"
+		],
+		[
+			3,
+			6,
+			"Three workers on 6 parts"
+		],
+		[
+			14,
+			1,
+			"14 workers on 1 part"
+		]
+	],
+	"finishedPartsHeading": [
+		[
+			6,
+			6,
+			0,
+			"Six parts, all done"
+		],
+		[
+			1,
+			1,
+			0,
+			"One part, done"
+		],
+		[
+			4,
+			5,
+			2,
+			"Five parts, 4 done, 2 dropped"
+		],
+		[
+			0,
+			0,
+			3,
+			"No parts left, 3 dropped"
+		]
+	],
+	"minutesWords": [
+		[
+			0,
+			"under a minute"
+		],
+		[
+			59,
+			"59 min"
+		],
+		[
+			60,
+			"1 h"
+		],
+		[
+			72,
+			"1 h 12 min"
+		],
+		[
+			1440,
+			"1 d"
+		],
+		[
+			1500,
+			"1 d 1 h"
+		]
+	],
+	"workerCountWords": [
+		{
+			"counts": {
+				"working": 2,
+				"quiet": 1,
+				"waiting": 1,
+				"failed": 1
+			},
+			"quietSince": "2026-06-01T12:16:00.000Z",
+			"now": "2026-06-01T12:30:00.000Z",
+			"words": [
+				"2 working",
+				"1 quiet for 14 min",
+				"1 waiting",
+				"1 failed"
+			]
+		},
+		{
+			"counts": {
+				"quiet": 2
+			},
+			"quietSince": "2026-06-01T12:16:00.000Z",
+			"now": "2026-06-01T12:30:00.000Z",
+			"words": [
+				"2 quiet"
+			]
+		},
+		{
+			"counts": {
+				"finished": 3
+			},
+			"now": "2026-06-01T12:30:00.000Z",
+			"words": []
+		}
+	],
+	"workerReasons": [
+		{
+			"worker": {
+				"state": "working"
+			},
+			"reason": null
+		},
+		{
+			"worker": {
+				"state": "quiet",
+				"quiet": {
+					"kind": "command",
+					"text": "Its command has printed nothing",
+					"since": "2026-06-01T12:16:00.000Z"
+				}
+			},
+			"reason": "Its command has printed nothing since <2026-06-01T12:16:00.000Z>."
+		},
+		{
+			"worker": {
+				"state": "waiting",
+				"waiting": {
+					"kind": "approval",
+					"text": "your approval of an administrator command",
+					"since": "2026-06-01T12:03:00.000Z"
+				}
+			},
+			"reason": "Waiting for your approval of an administrator command."
+		},
+		{
+			"worker": {
+				"state": "waiting",
+				"waiting": {
+					"kind": "timer",
+					"text": "its next try",
+					"since": "2026-06-01T12:03:00.000Z",
+					"until": "2026-06-01T12:40:00.000Z"
+				}
+			},
+			"reason": "Waiting for its next try, until <2026-06-01T12:40:00.000Z>."
+		},
+		{
+			"worker": {
+				"state": "failed",
+				"failure": "No flour left"
+			},
+			"reason": "Failed: No flour left"
+		},
+		{
+			"worker": {
+				"state": "failed"
+			},
+			"reason": "Failed."
+		}
+	],
+	"parts": [
+		{
+			"id": "T2",
+			"state": "done",
+			"summary": "**Result 1**\nMore",
+			"standing": "done",
+			"note": "Result 1"
+		},
+		{
+			"id": "T3",
+			"state": "working",
+			"worker": "working",
+			"standing": "active",
+			"note": null
+		},
+		{
+			"id": "T4",
+			"state": "working",
+			"worker": "quiet",
+			"standing": "active",
+			"note": null
+		},
+		{
+			"id": "T5",
+			"state": "blocked_by_task",
+			"blockedBy": [
+				"T3"
+			],
+			"standing": "waiting",
+			"note": "Waits for “Part T3”"
+		},
+		{
+			"id": "T6",
+			"state": "todo",
+			"standing": "waiting",
+			"note": "Not started"
+		},
+		{
+			"id": "T7",
+			"state": "failed",
+			"worker": "failed",
+			"standing": "failed",
+			"note": "Failed: No flour left"
+		},
+		{
+			"id": "T8",
+			"state": "working",
+			"standing": "idle",
+			"note": "No worker right now"
+		},
+		{
+			"id": "T9",
+			"state": "review",
+			"standing": "needs_you",
+			"note": "Ready for you to check"
+		},
+		{
+			"id": "T10",
+			"state": "answer_needed",
+			"standing": "needs_you",
+			"note": "Waits for your answer"
+		},
+		{
+			"id": "T11",
+			"state": "dropped",
+			"dropReason": "The shop closed",
+			"standing": "dropped",
+			"note": "Dropped: The shop closed"
+		},
+		{
+			"id": "T12",
+			"state": "blocked_by_task",
+			"blockedBy": [
+				"T3",
+				"T4",
+				"T5",
+				"T6",
+				"T7",
+				"T8",
+				"T9",
+				"T10",
+				"T13"
+			],
+			"standing": "waiting",
+			"note": "Starts when the other parts are done"
+		},
+		{
+			"id": "T13",
+			"state": "blocked_by_task",
+			"blockedBy": [
+				"T6",
+				"T8"
+			],
+			"standing": "waiting",
+			"note": "Waits for “Part T6” and 1 more"
+		}
+	],
+	"partOrder": [
+		"T3",
+		"T4",
+		"T7",
+		"T9",
+		"T10",
+		"T8",
+		"T5",
+		"T6",
+		"T12",
+		"T13",
+		"T2",
+		"T11"
+	],
+	"nextAsOneLine": [
+		[
+			"Taste the bread.",
+			"Taste the bread."
+		],
+		[
+			"- Taste it",
+			null
+		],
+		[
+			"Taste it.\n\nThen sell it.",
+			null
+		],
+		[
+			"1. Taste it",
+			null
+		]
+	],
+	"reportHeading": [
+		{
+			"results": "A line.\n\n### What the counter gets\n\nA list.",
+			"heading": null
+		},
+		{
+			"results": "**Cause:** no flour. # not a heading",
+			"heading": "So far"
+		}
+	],
+	"checksFact": [
+		{
+			"checks": [
+				[
+					"passed",
+					6
+				],
+				[
+					"passed",
+					null
+				]
+			],
+			"text": "7 passed",
+			"failed": false
+		},
+		{
+			"checks": [
+				[
+					"passed",
+					6
+				],
+				[
+					"failed",
+					3
+				]
+			],
+			"text": "1 failed, 6 passed",
+			"failed": true
+		}
+	],
+	"deliveryFact": [
+		{
+			"commits": 2,
+			"deployment": "live",
+			"verdict": "approve",
+			"text": "Live, code approved"
+		},
+		{
+			"commits": 2,
+			"deployment": "failed",
+			"text": "Deploy failed"
+		},
+		{
+			"commits": 2,
+			"landed": 1,
+			"text": "1 of 2 commits merged"
+		},
+		{
+			"commits": 2,
+			"landed": 2,
+			"text": "Merged"
+		},
+		{
+			"commits": 2,
+			"landed": 0,
+			"text": "2 commits, not merged"
+		},
+		{
+			"commits": 1,
+			"text": "1 commit"
+		},
+		{
+			"commits": 0,
+			"verdict": "request-changes",
+			"text": "Code changes requested"
+		}
+	],
+	"notesFact": [
+		{
+			"counts": {
+				"open": 1,
+				"handling": 1,
+				"addressed": 3,
+				"dismissed": 0
+			},
+			"entries": 5,
+			"text": "2 notes waiting for an answer"
+		},
+		{
+			"counts": {
+				"open": 0,
+				"handling": 0,
+				"addressed": 3,
+				"dismissed": 0
+			},
+			"entries": 3,
+			"text": "3 answered"
+		},
+		{
+			"counts": null,
+			"entries": 1,
+			"text": "1 note"
+		}
+	],
+	"linkedTasksFact": [
+		{
+			"groups": {
+				"ledTo": 1,
+				"blocks": 2,
+				"related": 1
+			},
+			"text": "Blocks 2, 1 found on the way"
+		},
+		{
+			"groups": {
+				"parent": 1
+			},
+			"text": "Part of a request"
+		},
+		{
+			"groups": {
+				"foundWhile": 1
+			},
+			"text": "Found during another task"
+		},
+		{
+			"groups": {
+				"subtasks": 2,
+				"blockedBy": 1
+			},
+			"text": "Waits for 1, 2 parts"
+		}
+	],
+	"timeFact": [
+		[
+			36,
+			1,
+			true,
+			"36 min, 1 worker"
+		],
+		[
+			null,
+			0,
+			false,
+			"Nothing used yet"
+		],
+		[
+			null,
+			0,
+			true,
+			"No time recorded"
+		],
+		[
+			72,
+			3,
+			true,
+			"1 h 12 min, 3 workers"
+		]
+	],
+	"readingBlock": {
+		"blocks": [
+			[
+				"work",
+				-200,
+				400
+			],
+			[
+				"row:T2",
+				-200,
+				-100
+			],
+			[
+				"row:T3",
+				-100,
+				60
+			],
+			[
+				"row:T4",
+				60,
+				160
+			],
+			[
+				"files",
+				400,
+				900
+			]
+		],
+		"held": [
+			{
+				"top": 50,
+				"block": "row:T3"
+			},
+			{
+				"top": 50,
+				"moved": [
+					"row:T3"
+				],
+				"block": "row:T4"
+			},
+			{
+				"top": 500,
+				"block": "files"
+			},
+			{
+				"top": 1000,
+				"block": null
+			},
+			{
+				"top": 50,
+				"focused": "row:T4",
+				"block": "row:T4"
+			},
+			{
+				"top": 50,
+				"moved": [
+					"row:T4"
+				],
+				"focused": "row:T4",
+				"block": "row:T3"
+			},
+			{
+				"top": 50,
+				"focused": "row:T2",
+				"block": "row:T3"
+			},
+			{
+				"top": 50,
+				"focused": "files",
+				"block": "row:T3"
+			}
+		]
+	}
+}

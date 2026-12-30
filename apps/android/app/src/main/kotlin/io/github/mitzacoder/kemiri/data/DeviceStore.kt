@@ -18,7 +18,6 @@ import kotlinx.serialization.SerialName
 enum class ThemePalette { Jarvis, Neutral }
 enum class ThemeMode { System, Light, Dark }
 
-internal const val DEFAULT_TASK_VIEW_DESIGN_ID = "classic"
 
 @Serializable
 data class ProjectLocation(val backendKey: String, val projectId: String)
@@ -65,7 +64,6 @@ data class DeviceSettings(
     /** One independent open/closed preference per record row, across tasks on this device. */
     val taskRecordFolds: Map<String, Boolean> = emptyMap(),
     /** Task detail design for every project on this device. */
-    val taskViewDesignId: String = DEFAULT_TASK_VIEW_DESIGN_ID,
     /** Show state mascots in task lists and project navigation on this device. */
     val taskMascots: Boolean = true,
     val lastOpenedProject: ProjectLocation? = null,

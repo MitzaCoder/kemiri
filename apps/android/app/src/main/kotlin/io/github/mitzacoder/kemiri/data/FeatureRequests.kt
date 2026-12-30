@@ -30,6 +30,10 @@ object HarnessFeature {
     const val TASK_STATUS_DETAILS = "task-status-details"
     const val TASK_LIVE = "task-live"
     const val TASK_LIVE_WATCHER = "task-live-watcher"
+    /** The state of every worker on a task, and how many there are over all its parts. */
+    const val TASK_WORKERS = "task-workers"
+    /** Reports with headings, paragraphs, lists and tables of the agent's own. */
+    const val TASK_REPORT_PROSE = "task-report-prose"
     const val TASK_FIELDS = "task-fields"
     const val TASK_STEPS = "task-steps"
     const val TASK_USAGE = "task-usage"
@@ -167,9 +171,3 @@ suspend fun HarnessClient.configureProject(projectId: String, setting: ProjectSe
     return request(request, explicitNulls = setOfNotNull(cleared)).project
 }
 
-/** Mark a watcher line wrong without changing the task's report. The board push supplies the stored mark. */
-suspend fun HarnessClient.markLiveLineWrong(projectId: String, taskId: String, lineId: String) {
-    requireFeature(HarnessFeature.TASK_LIVE)
-    requireFeature(HarnessFeature.TASK_LIVE_WATCHER)
-    request(BoardLiveMarkWrongRequest(projectId = projectId, taskId = taskId, lineId = lineId))
-}

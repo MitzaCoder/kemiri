@@ -1,7 +1,6 @@
 package io.github.mitzacoder.kemiri.features.tasks
 
 import io.github.mitzacoder.kemiri.protocol.BoardTaskLiveCounters
-import io.github.mitzacoder.kemiri.protocol.BoardTaskLivePulse
 import java.time.Duration
 import java.time.Instant
 import java.time.format.DateTimeParseException
@@ -12,9 +11,6 @@ internal fun pulseElapsed(since: String, now: Instant): String? {
     val seconds = Duration.between(started, now).seconds.coerceAtLeast(0)
     return if (seconds < 60) "$seconds s" else "${seconds / 60} min"
 }
-
-internal fun livePulseDescription(pulse: BoardTaskLivePulse, elapsed: String?): String =
-    "Run pulse: " + listOfNotNull(pulse.label, pulse.tool, elapsed).joinToString(", ")
 
 /** Match protocol's liveCounterLabels, including order and omission of zero counts. */
 internal fun liveCounterLabels(counters: BoardTaskLiveCounters?): List<String> = buildList {

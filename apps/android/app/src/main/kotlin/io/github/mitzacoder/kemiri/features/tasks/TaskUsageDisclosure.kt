@@ -20,16 +20,16 @@ import io.github.mitzacoder.kemiri.protocol.UsageTaskResponse
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import kotlinx.coroutines.CancellationException
 
-/** Lives with the sheet, not its lazy report item, so fetching starts even when the report is offscreen. */
+/** Lives with the sheet, so scrolling the row away does not read it again. Read only once its row is open. */
 @Composable
-internal fun rememberTaskUsage(context: ProjectScreenContext, taskId: String): UsageTaskResponse? {
+internal fun rememberTaskUsage(context: ProjectScreenContext, taskId: String, enabled: Boolean): UsageTaskResponse? {
     val client = context.backend.client
     val projectId = context.route.projectId
     val connection by client.state.collectAsStateWithLifecycle()
     if (!connection.supports(HarnessFeature.TASK_USAGE)) return null
     var usage by remember(client, projectId, taskId) { mutableStateOf<UsageTaskResponse?>(null) }
-    LaunchedEffect(client, projectId, taskId, connection.status, connection.generation) {
-        if (connection.status == ConnectionStatus.Ready) {
+    LaunchedEffect(client, projectId, taskId, enabled, connection.status, connection.generation) {
+        if (enabled && connection.status == ConnectionStatus.Ready) {
             try { usage = client.request(UsageTaskRequest(projectId = projectId, taskId = taskId)) }
             catch (cause: CancellationException) { throw cause }
             catch (_: Exception) { /* The report is optional, just as on web. */ }

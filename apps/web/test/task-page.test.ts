@@ -8,6 +8,9 @@ import { partRows, workOnTask } from '../src/lib/task-part-rows.js';
 import { checksFact, deliveryFact, linkedTasksFact, nextAsOneLine, notesFact, reportHeading, taskPageStage, timeFact } from '../src/lib/task-view/page-sections.js';
 import { readingBlock } from '../src/lib/task-view/reading-place.js';
 import { countWorkers, durationWords, finishedPartsHeading, minutesWords, workerCountWords, workersHeading, workersOnTask } from '../src/lib/task-workers.js';
+import { workerReasonText } from '@kemiri/client';
+import { taskPageSections } from '../src/lib/task-view/page-sections.js';
+import shared from '../../../fixtures/task-page.json';
 
 const at = (minutes: number) => new Date(Date.UTC(2026, 5, 1, 12, minutes)).toISOString();
 const now = Date.parse(at(30));
@@ -198,13 +201,7 @@ describe('workers and parts', () => {
 		expect(work.partWorkers.map(({ name, plan, runStartedAt }) => [name, plan?.length, runStartedAt])).toEqual([['tester', undefined, undefined], ['web', 3, at(2)]]);
 		expect(work.counts).toMatchObject({ working: 2, quiet: 0, active: 2 });
 	});
-	test('words for counts and times', () => {
-		expect([workersHeading(0, 6), workersHeading(1), workersHeading(3, 6), workersHeading(14, 1)]).toEqual(['No worker right now', 'One worker', 'Three workers on 6 parts', '14 workers on 1 part']);
-		expect([finishedPartsHeading(6, 6, 0), finishedPartsHeading(1, 1, 0), finishedPartsHeading(4, 5, 2)]).toEqual(['Six parts, all done', 'One part, done', 'Five parts, 4 done, 2 dropped']);
-		const quiet = worker(1, { state: 'quiet', quiet: { kind: 'command', text: 'Its command has printed nothing', since: at(16) } });
-		expect(workerCountWords(counts({ working: 2, quiet: 1, waiting: 1, failed: 1 }), [quiet], now).map(count => count.text)).toEqual(['2 working', '1 quiet for 14 min', '1 waiting', '1 failed']);
-		expect(workerCountWords(counts({ quiet: 2 }), [quiet, quiet], now).map(count => count.text)).toEqual(['2 quiet']);
-		expect([minutesWords(0), minutesWords(59), minutesWords(60), minutesWords(72), minutesWords(60 * 25)]).toEqual(['under a minute', '59 min', '1 h', '1 h 12 min', '1 d 1 h']);
+	test('a time that cannot be read says nothing', () => {
 		expect(durationWords('not a time', now)).toBeUndefined();
 	});
 });
@@ -262,32 +259,61 @@ describe('reports', () => {
 		expect(words(page(task('T1', { status: 'done', ...shown })))).not.toContain('Fresh bread at seven.');
 		expect(words(page(task('T1', shown)))).toContain('Fresh bread at seven. Bread is on the shelf.');
 	});
-	test('only a short Next fits in one line', () => {
-		expect(nextAsOneLine(report({ next: 'Taste the bread.' }))).toBe('Taste the bread.');
-		expect(nextAsOneLine(report({ next: '- Taste it' }))).toBeUndefined();
-		expect(nextAsOneLine(report({ next: 'Taste it.\n\nThen sell it.' }))).toBeUndefined();
+});
+
+/** fixtures/task-page.json pins the rules this page shares with the Android app; TaskPageTest.kt reads the same file. */
+describe('rules shared with the Android app', () => {
+	test('stages and the order of their sections', () => {
+		for (const { name, task: given, stage } of shared.stages) {
+			const { status, kind, live, activeWorkers = 0, hasParts = false, results = '' } = given as { status: BoardTask['status']; kind?: PartState; live?: boolean; activeWorkers?: number; hasParts?: boolean; results?: string };
+			const shown = task('T1', { status, report: report({ results }), ...(kind ? { state: state(kind, live ? { liveWorkSince: at(0) } : {}) } : {}) });
+			expect([name, taskPageStage(shown, hasParts, activeWorkers)]).toEqual([name, stage as never]);
+		}
+		for (const [stage, order] of Object.entries(shared.sections)) expect(taskPageSections(stage as never)).toEqual(order as never);
 	});
-});
-
-test('each details row carries a fact', () => {
-	const check = { name: 'Taste', result: 'passed' as const, at: at(0) };
-	expect(checksFact([{ ...check, count: 6 }, check])).toEqual({ text: '7 passed', failed: false });
-	expect(checksFact([{ ...check, count: 6 }, { ...check, result: 'failed', count: 3 }])).toEqual({ text: '1 failed, 6 passed', failed: true });
-	const commits = ['a', 'b'];
-	expect(deliveryFact({ commits, deployment: 'live' }, 'approve')).toBe('Live, code approved');
-	expect(deliveryFact({ commits, integration: { ref: 'main', landed: 1 } }, undefined)).toBe('1 of 2 commits merged');
-	expect(deliveryFact({ commits, integration: { ref: 'main', landed: 0 } }, undefined)).toBe('2 commits, not merged');
-	expect(deliveryFact(undefined, 'request-changes')).toBe('Code changes requested');
-	expect(notesFact({ open: 1, handling: 1, addressed: 3, dismissed: 0 }, 5)).toBe('2 notes waiting for an answer');
-	expect(notesFact({ open: 0, handling: 0, addressed: 3, dismissed: 0 }, 3)).toBe('3 answered');
-	expect(linkedTasksFact([{ kind: 'ledTo', items: [1] }, { kind: 'blocks', items: [1, 2] }, { kind: 'related', items: [1] }])).toBe('Blocks 2, 1 found on the way');
-	expect([timeFact(36, 1, true), timeFact(undefined, 0, false), timeFact(undefined, 0, true)]).toEqual(['36 min, 1 worker', 'Nothing used yet', 'No time recorded']);
-});
-
-test('the reading place holds on to the focused block in view, otherwise to the innermost first one that did not move itself', () => {
-	const blocks = [{ id: 'work', top: -200, bottom: 400 }, { id: 'row:T2', top: -200, bottom: -100 }, { id: 'row:T3', top: -100, bottom: 60 }, { id: 'row:T4', top: 60, bottom: 160 }, { id: 'files', top: 400, bottom: 900 }];
-	const held = (top: number, moved: string[] = [], focused?: string) => readingBlock(blocks, { top, bottom: top + 300 }, new Set(moved), focused)?.id;
-	expect([held(50), held(50, ['row:T3']), held(500), held(1000)]).toEqual(['row:T3', 'row:T4', 'files', undefined]);
-	// Focus counts only on a block that is in view and stayed.
-	expect([held(50, [], 'row:T4'), held(50, ['row:T4'], 'row:T4'), held(50, [], 'row:T2'), held(50, [], 'files')]).toEqual(['row:T4', 'row:T3', 'row:T3', 'row:T3']);
+	test('worker counts, times and reasons', () => {
+		for (const [active, parts, words] of shared.workersHeading) expect(workersHeading(active as number, parts as number)).toBe(words as string);
+		for (const [done, total, dropped, words] of shared.finishedPartsHeading) expect(finishedPartsHeading(done as number, total as number, dropped as number)).toBe(words as string);
+		for (const [minutes, words] of shared.minutesWords) expect(minutesWords(minutes as number)).toBe(words as string);
+		for (const { counts: given, quietSince, now: at, words } of shared.workerCountWords) {
+			const quiet = quietSince ? [worker(1, { state: 'quiet', quiet: { kind: 'command', text: '', since: quietSince } })] : [];
+			expect(workerCountWords(counts(given as Partial<BoardWorkerCounts>), quiet, Date.parse(at)).map(count => count.text)).toEqual(words);
+		}
+		for (const { worker: given, reason } of shared.workerReasons) expect(workerReasonText(given as BoardTaskWorker, iso => `<${iso}>`) ?? null).toBe(reason);
+	});
+	test('standing, note and order of the parts', () => {
+		const tasks = shared.parts.map(({ id, state: kind, blockedBy, worker: workerState }) => task(id, {
+			title: `Part ${id}`, state: state(kind as PartState, { refs: blockedBy ?? [] }), blockedBy: blockedBy ?? [],
+			workers: workerState ? [worker(Number(id.slice(1)), { state: workerState as BoardTaskWorker['state'], ...(workerState === 'failed' ? { failure: 'No flour left', endedAt: at(20) } : {}) })] : [],
+		}));
+		const parts = shared.parts.map(({ id, state: kind, summary = '', dropReason }) => ({ id, parentId: 'T1', title: `Part ${id}`, state: kind as PartState, summary, ...(dropReason ? { dropReason } : {}), checks: { total: 0, passed: 0, failed: 0 }, notDoneCount: 0 }));
+		const rows = partRows({ digest: { ...digest([]), parts }, tasks, partProof: [], workersOf: row => row.workers ?? [] });
+		expect(rows.map(row => row.id)).toEqual(shared.partOrder);
+		for (const { id, standing, note } of shared.parts) expect(rows.find(row => row.id === id)).toMatchObject({ standing, note: note ?? undefined });
+	});
+	test('report heading and the one-line Next', () => {
+		for (const { results, heading } of shared.reportHeading) expect(reportHeading(report({ results }), 'underWay') ?? null).toBe(heading);
+		for (const [next, line] of shared.nextAsOneLine) expect(nextAsOneLine(report({ next: next! })) ?? null).toBe(line!);
+	});
+	test('the fact on each details row', () => {
+		for (const { checks, text, failed } of shared.checksFact) {
+			expect(checksFact(checks.map(([result, count]) => ({ name: 'Taste', at: at(0), result: result as 'passed', ...(count === null ? {} : { count: count as number }) })))).toEqual({ text, failed });
+		}
+		for (const given of shared.deliveryFact) {
+			const { commits, deployment, landed, verdict, text } = given as { commits: number; deployment?: 'live'; landed?: number; verdict?: 'approve'; text: string };
+			const delivery = commits ? { commits: Array.from({ length: commits }, (_, index) => String(index)), ...(deployment ? { deployment } : {}), ...(landed === undefined ? {} : { integration: { ref: 'main', landed } }) } : undefined;
+			expect(deliveryFact(delivery, verdict)).toBe(text);
+		}
+		for (const { counts, entries, text } of shared.notesFact) expect(notesFact(counts ?? undefined, entries)).toBe(text);
+		for (const { groups, text } of shared.linkedTasksFact) {
+			expect(linkedTasksFact(Object.entries(groups).map(([kind, count]) => ({ kind: kind as 'blocks', items: Array.from({ length: count as number }) })))).toBe(text);
+		}
+		for (const [minutes, workers, started, text] of shared.timeFact) expect(timeFact((minutes ?? undefined) as number | undefined, workers as number, started as boolean)).toBe(text as string);
+	});
+	test('the reading place holds the focused block in view, otherwise the innermost first one that did not move itself', () => {
+		const blocks = shared.readingBlock.blocks.map(([id, top, bottom]) => ({ id: id as string, top: top as number, bottom: bottom as number }));
+		for (const { top, moved, focused, block } of shared.readingBlock.held) {
+			expect(readingBlock(blocks, { top, bottom: top + 300 }, new Set(moved ?? []), focused)?.id ?? null).toBe(block);
+		}
+	});
 });

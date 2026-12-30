@@ -7441,30 +7441,11 @@ including work before the link. All workers have `task_progress`, but unassigned
 there are no earlier report writes to replay. New progress and the original reporter use the current link.
 A progress write racing a move fails rather than updating the wrong report.
 
-On web, the task page has no Live block and shows no automatic trail lines (T865, "Workers and parts first" under Task
-sheet). They stay in the worker's transcript. An opened worker shows the results it reported itself, newest first,
-with the new ones marked. A device-local checkpoint per backend, project, task and worker advances only while that list
-is open and the document is visible; new arrivals highlight once unless reduced motion is set. The completed Activity
-row still opens to all lines of its run.
-
-On Android (T314), `TaskLive.kt` and `TaskLiveTrail.kt` (the testable logic) draw a Live block in the task sheet
-between Needs you and What you get. It shows only when the connection lists `task-live`, the task is `working` and
-`live` has lines; its Now is the state sentence (or the automatic activity), and it replaces the older Now lines and the
-Activity "Now" row. Lines of unknown kinds are skipped. Newest first: the newest three under "So far", the rest under a
-folded "Earlier · N" (with "· M new" when some are unseen). A newest phase line whose text equals Now's phase
-(Now is "<name> is <phase>", with any "· +N workers" removed) is left out, and so is its place among the unseen. The
-checkpoint (last seen line id and time) lives in SharedPreferences `aiki.task-live-seen.v1` per device, backend, project
-and task, and advances only while the app is started; the divider is frozen at where the visit started and reads
-"↑ New since you looked" (TalkBack: "New since you looked: lines above"). A new line gets one 1.4 s soft highlight,
-none when the system animator scale is 0. Ages tick on the shared minute clock; each line and Now carry content
-descriptions with kind, actor, age and text. Colours come only from the theme. The completed Work row opens to its
-lines in Activity, oldest first, like the web. Without the flag the Android sheet is unchanged.
-
-On Android, the worker name in Live’s Now sentence and the Transcript link in its header
-open the existing worker chat in that worker’s owning thread. Now links only when the actor’s
-name, thread and conversation match a known worker. The header has a separate named link for
-each running worker on the task, even before that worker writes a trail line. The task’s Workers
-section also links the transcripts of finished workers that are still available on the backend.
+The task pages have no Live block and show no automatic trail lines (T865 on web, T869 on Android; "Workers and parts
+first" under Task sheet). They stay in the worker's transcript. An opened worker shows the results it reported itself,
+newest first, with the new ones marked. A device-local checkpoint per backend, project, task and worker advances only while
+that list is open and the page is visible (on Android: the app is started, in SharedPreferences `aiki.task-live-seen.v1`);
+new arrivals highlight once unless reduced motion is set. The completed Activity row still opens to all lines of its run.
 
 #### Harness facts in the Live block (T315, stage B of T305)
 
@@ -7510,15 +7491,8 @@ The existing run-end fold keeps the facts and nonzero counters with the Activity
 row, never a pulse. A counters-only run leaves its legacy Activity unchanged.
 Web marks facts as Recorded in the completed trail and hides zero counters.
 
-On Android (T316), a working task with `task-live` can show Live as soon as it has a
-supported line, a pulse, or a nonzero counter. Below Now, the pulse shows the server's
-label (explicit intent when supplied), muted tool name and elapsed time. The pulse
-clock ticks locally each second while the sheet is shown. The quiet counter row
-wraps on narrow screens and omits zero counts. Both rows have TalkBack descriptions.
-Recorded facts have a dashed theme-coloured rail and normal text, distinct from
-muted phases and stronger results. They join the same trail and seen checkpoint.
-Activity uses the server's counter summary in the finished Work row heading, and
-its expanded trail uses the same Recorded styling. It never shows the live pulse.
+Android's finished Work row in Activity uses the server's counter summary in its heading, and its expanded trail marks
+facts as Recorded. The pulse and its clock show only in an opened worker's row (T869).
 
 #### Worker plans and command intent (T317, stage C of T305)
 
@@ -7608,15 +7582,9 @@ that changes worker facts only is not sent to clients without the feature, so ol
 it. Measured with 4 workers, 860 other tasks and 48 steps a minute: 23 pushes and 39 KB a minute (12 pushes and 6 KB
 without the facts), 0.9 KB when one worker goes quiet, and 0.1 ms per tick instead of 9.5 ms.
 
-On Android (T318), `task-live` shows Plan and its done count above So far, even for a
-working run with only a plan. Unknown step statuses are skipped before counting.
-Done steps have a tick, the doing step is emphasized and to-do steps are muted. On
-phones (up to 480 dp wide), lists of more than three supported steps default to the
-count and the doing step (or first to-do step), with Show steps and Hide steps to
-toggle the full list. A completed checklist has no current step. TalkBack reads
-“Plan, 3 of 5 done” and each visible step with its state. An expanded Work row in
-Activity shows the full saved plan, including for runs without trail lines. The
-pulse still renders the server's label, including any intent, as plain text.
+On Android an opened worker shows its plan (T869): done steps with a tick, the doing step emphasized, to-do steps
+muted, and steps of unknown status skipped. TalkBack reads each step with its state. An expanded Work row in Activity
+shows the full saved plan, including for runs without trail lines.
 
 ### Report freshness (T121, stage 1 of T120)
 
@@ -7870,8 +7838,8 @@ what the extra call drops, not what the generator might have written with differ
 
 ### Task watcher, live on web and Android (T319/T320, D107/D109)
 
-`task-live-watcher` requires `task-live`. Web and Android advertise it at hello (web only for the
-project setting; its task page draws no watcher lines); without it the server
+`task-live-watcher` requires `task-live`. Web and Android advertise it at hello, only for the
+project setting: neither task page draws watcher lines. Without it the server
 omits watcher project settings and rejects watcher requests. Existing clients skip the unrecognized
 `auto` kind. The watcher observes the same committed entries as the Live counters for task worker runs. Roughly 12 new tool entries or 120 seconds of activity can admit a
 pass; gaps longer than two minutes and idle clocks do not earn work. The three-minute floor applies
@@ -7899,11 +7867,11 @@ owner for local connections) and time once. The line stays visible but struck th
 still readable. These writes do not modify reports, Needs you, freshness, check-ins, nudges,
 notifications, timeline row count or snapshots, and never message the coordinator.
 
-Android shows auto lines in So far, Earlier and folded runs only with both features in hello. A quiet
+Android shows auto lines only in the folded runs of Activity, with both features in hello. A quiet
 `auto` mark and a TalkBack-labeled disclosure lead to Recorded steps. Android groups consecutive
 matching descriptions and opens the first entry in the matching worker conversation when it still
-has a route. This is wrong sends `board.live.mark_wrong`; the server's mark drives the strike-through
-and leaves the evidence readable. Project model settings put Live news lines beside Report check,
+has a route. Since T869 no app sends `board.live.mark_wrong`; a mark made earlier still strikes the line through.
+Project model settings put Live news lines beside Report check,
 with Automatic, Off and Choose a model, a daily budget for model mode, and the current status or reason.
 
 ### Tasks board
@@ -11333,18 +11301,19 @@ in that conversation. This is a display rule, not the outside-model approval cou
 - **Frame and header.** The web sheet opens at the right, up to 74rem wide, and fills a phone. State in words is
   the status menu label. The title and refs scroll below the action bar and wrap. All colours come from the app's theme
   tokens.
-- **One page on the web (T865, stage 1 of T864).** `OnePageTaskView` is one column at every width, at most 52rem and
+- **One page (T865 on web, T869 on Android; stage 1 of T864).** `OnePageTaskView` is one column at every width, at most 52rem and
   centred, with prose at most 42rem. There is no About column and no "What you get". Under the title stands one
   sentence: the summary once finished, before that the goal in quiet text (and the summary, if both exist).
   Needs you always follows directly and is the only tinted block. The order after it depends on the stage
-  (`taskPageStage` in `task-view/page-sections.ts`):
+  (`taskPageStage` in `task-view/page-sections.ts` and
+  `tasks/page/PageSections.kt`, both pinned by `fixtures/task-page.json`):
   - `notStarted` (to do, no parts, workers or report): the whole request with Done when, then the details.
   - `underWay`: workers and parts, Files, the report as "So far", Not done, Next, details.
   - `finished` (review, waiting for you, done, dropped): Files, the report as "Result", Not done, Next, the parts, details.
     Live work wins over a stored review status, but not over a closed one.
   A task blocked by another shows that task's title, state and workers in an untinted block; it is tinted only when the
   owner must act. The report gets the page's own heading only when it has no headings itself, as heading blocks or in Markdown.
-- **Workers and parts first (T865, web).** `TaskWorkSection` is one list. The heading says how many workers are active on
+- **Workers and parts first (T865, T869).** `TaskWorkSection` is one list. The heading says how many workers are active on
   how many parts, the line below it how many are working, quiet, waiting and failed. Numbers come from the server's
   `workerCounts`. On servers without `task-workers`, `workOnTask` builds the same worker shape from `task.live`, the
   parts' live runs and the project's workers; it then knows no quiet or waiting ones. Each row shows the title, why the worker
@@ -11354,13 +11323,13 @@ in that conversation. This is a display rule, not the outside-model approval cou
   worker names, tool names, step counts or zero checks. Finished parts beyond six fold.
   - Rows are ordered by each part's standing (active, failed, needs you, no worker, waiting, done, dropped) and then the
     server's order. A plan tick or a new minute never moves a row.
-  - `rememberReadingPlace` measures `data-reading-block` elements before a row moves and restores the focused block
+  - The page measures its reading blocks before a row moves (`rememberReadingPlace` on web, `KeepReadingPlace` on Android) and restores the focused block
     in view, such as a row the reader opened, or else the innermost first visible one. A block that moved itself does not
     count. The focus stays too. It does nothing while the page stands at its top.
   - A part that finishes lights up once and is announced politely; reduced motion leaves out the light.
-- **Details rows (T865, web).** Everything else is one closed row per topic with a fact beside its name: The request,
+- **Details rows (T865, T869).** Everything else is one closed row per topic with a fact beside its name: The request,
   Checks, Code and delivery, Decided, Your notes, Linked tasks, Activity (with the messages to the coordinator), Time and
-  usage. Rows with nothing in them are not shown. Each row's open choice is kept per browser in `aiki.task-record.v2:<topic>`; Your notes starts
+  usage. Rows with nothing in them are not shown. Each row's open choice is kept per browser in `aiki.task-record.v2:<topic>`, on Android per device; Your notes starts
   open while a note waits. Linked tasks leaves out the parts and, for a part, the request that the
   header names. Copy to Answers, Move to coordinator and Show with linked tasks are in the header's More menu.
 - **Needs you.** Open questions and warnings that wait for the reader keep the shared `BoardQuestionCard`
@@ -11388,25 +11357,23 @@ in that conversation. This is a display rule, not the outside-model approval cou
 - **Report, Not done and Next.** On `task-fields` backends, a non-empty Summary leads the report (on web it stands under
   the title) and failed checks are named there. A non-empty Not done section follows. On web and Android, the standalone
   `ReportSection` owns the bodies of Summary, Results, Not done, Next and Your steps. Hosts own the section
-  headings, placement and scroll state. Typed sections show findings with headings on Android and as paragraphs with a bold start on web,
+  headings, placement and scroll state. Typed sections show headings, paragraphs, lists and tables as written, findings as paragraphs with a bold start,
   setup pairs that stack on narrow screens, wrapping metrics, captioned proof and quiet cleanup rows.
   Adjacent risks use the same spacing as findings. Results labels each risk “Caveat”; Not done needs no row label.
-  On Android a cited artifact replaces its automatic image/video thumbnail, including when a pinned version is
-  unavailable, and at most three uncited automatic thumbnails show. Web shows no automatic thumbnails, because Files
-  stands beside the report. The caption remains readable and Files stays the full inventory.
+  Neither app shows automatic thumbnails, because Files stands beside the report. The caption remains readable and Files stays the full inventory.
   On web, cited proof takes the full reading-column width at 16:9, without cropping
   the image, video or HTML preview. Prose keeps its own line-length limit.
   The Markdown fallback shapes flat bullets, plain Not done lines and short, unambiguous `Label: value` runs on
   read. It keeps paragraphs, nested lists, numbered steps and other structured Markdown intact. Report prose is
   limited to about 70 characters across. Android uses the same legacy shaping fixtures and the existing native
-  Markdown renderer for unshaped text. Native typed sections stack setup pairs and announce finding titles as
+  Markdown renderer for unshaped text. Native typed sections stack setup pairs and announce report headings as
   headings. A metric reads its value before its label and stacks them at large type sizes. Captioned proof opens
   the existing artifact viewer, using the exact retained version when pinned. Typed Next is for agents and stays
   outside the review check, even when it falls back to its mirror. Legacy Next
   appears once, inside the review check during review and under Next otherwise. A working task's automatic Now
-  appears once here; delivery activity can appear in About instead. Current reports have no freshness lines; a
+  appears once here. Current reports have no freshness lines; a
   stale report gets one line with the existing request-update action.
-- **Task usage (D108 / T328).** On web, the task sheet reads lifetime usage on open, not on board pushes. When the
+- **Task usage (D108 / T328).** The task sheet reads lifetime usage on open (Android: when the row is open), not on board pushes. When the
   task or its subtasks have requests, a line in the Time and usage row summarizes the API-priced value, the main available
   limit estimate and worker, thread and subtask counts. Opening it shows own and subtask costs, the subtask tree,
   subscription shares, separate API-key payments, worker and thread costs by model, and estimation notes. Old
@@ -11415,11 +11382,11 @@ in that conversation. This is a display rule, not the outside-model approval cou
   On web the board's note count can reveal the section, but only a pending timeline read shows Loading notes.
   An empty read shows No notes to show; a failed read shows its error. Addressed and dismissed entries start
   folded and can be reopened; active entries can be dismissed.
-- **Files.** On Android the section stands directly after What you get, on web where the stage puts it (see above).
+- **Files.** The section stands where the stage puts it (see above).
   What it shows and in which order: "The files of a task" above. Files of the parts belong to the request.
   The task feed requests all files linked to that task, without a date or
   type filter. The default project feed and explicit list limits still cap their results.
-- **The record.** On Android the request comes first and starts open (D104); web uses the details rows above. “Done when” renders flat semicolon- or
+- **The record.** Both apps use the details rows above. “Done when” renders flat semicolon- or
   newline-separated criteria as a list and retains existing Markdown lists. Checks follows when available on
   `task-fields` backends. Each check shows its pass/fail mark, name, and optional count and note. On web,
   Coordinator messages shows a count and links into the original chats. Checks, Decided, Coordinator messages,
@@ -11431,10 +11398,8 @@ in that conversation. This is a display rule, not the outside-model approval cou
   calls out block changes and view attachments, replacements and detachments separately from facts. The timeline keeps its
   kind filters, bounded event viewport, keyboard scrolling, local day separators and sort control. The web reading-direction choice remains in
   `aiki.timeline-order.v1`.
-- **About this task (Android; on web these facts are in the details rows).** Shows available delivery and status facts, owner thread, titled task links with small IDs,
-  parts progress, full files (including the existing media viewer and tag controls), workers and task times.
-  Header refs retain their existing status and link controls without a second refs list. Unresolved blockers shown
-  in Needs you aren't repeated here. Task-reference previews and T273's green “this task” chip stay available,
+- **References.** Header refs keep their status and link controls without a second refs list. Unresolved blockers shown
+  in Needs you aren't repeated in Linked tasks. Task-reference previews and T273's green “this task” chip stay available,
   as does quoting selected text from the page into chat.
 - **Compact refs and keyboard space (T113).** In the wide web sheet, header refs start closed per opened task.
   Counts include links without live state, and failing/running PR checks take precedence over open/closed totals.
@@ -11476,7 +11441,7 @@ A snapshot's row opens its diff or saved report. Worker rows retain links when t
 Questions and decisions shown in the page's other folds and notes already shown under Your notes do not
 repeat in Activity. An older backend can still show its delivery milestones in Activity.
 
-Delivery in About this task uses `board.task.timeline` with optional request `delivery: true` (feature
+Code and delivery uses `board.task.timeline` with optional request `delivery: true` (feature
 `task-delivery`). The optional response `delivery` is absent without ledger-attributed commits. It contains
 `{ commits: string[], integration?: { ref: string, landed: number }, deployment?:
 "live" | "pending" | "failed" | "unknown" }`. Built counts distinct current ledger commits. Merged reads
@@ -11486,71 +11451,34 @@ attempt, not a guarantee that subsequent commits are serving. A disabled feed, m
 and incomplete or unavailable deployment observations never imply success. Only the folded Changes
 list displays the projected commit IDs.
 
-**Android (T290, T297).** The sheet follows the same reading order and uses the same task fields. On
-`task-fields` backends, the goal sits under the title, the summary leads What you get, and Not done follows it.
-Failed check names appear in What you get; the Checks row shows all checks and remembers its fold choice.
-Shared question cards show the effect and recommendation (also announced to screen readers), while sending
-only the chosen label. Missing fields or capability retain the existing Markdown and answer chips.
-The status menu uses the page's state in words. Needs you uses the same primary tint as web and the shared question
-controls without separate card backgrounds. Android advertises `task-steps`; on supporting backends, open tasks
-show non-empty Your steps as numbered Markdown before any review check. The list, board and graph give manual
-steps a checklist glyph and the review tone. Review uses the existing close flow or focuses the fixed reply.
-Next omits the review check, and a working task shows its Now text only once. A current report has no freshness
-lines; a stale one offers the existing update action. There is no section navigation, scroll-spy or heading badge.
+**Android page (T869).** The sheet draws the page above in one scrolling column, at most 832dp wide with prose at most
+672dp, on phones, tablets and in wide windows. What is native to it:
 
-- Classic keeps a 48dp bar with the ID, a 30dp status pill with a 48dp target, Task actions and Close.
-  Edit and Move to coordinator are in Task actions. The title scrolls with the goal, metadata and report in
-  one list. When the title leaves the list viewport, the bar shows it on one line. The side sheet still starts
-  at 600dp, is at most 1184dp wide and leaves a 48dp outside gutter. The reading column is capped at 672dp.
-- The metadata row wraps at narrow widths. The coordinator chip appears only with multiple active coordinators
-  and opens the same move dialog as Task actions. Review code follows it when review is supported and the
-  timeline includes linked commits. One or two refs show as individual chips
-  with their live state, or “Link” without one. More than two refs use a count chip that expands all rows in
-  the reading list. Only failing checks on open or draft PRs use the danger tone.
-- The summary is 16sp medium with a 24sp line height. Inline proof fills the reading column and fits its
-  image, video frame or HTML thumbnail in a 16:9 frame without cropping. Files uses the same HTML thumbnail.
-- Results shows up to three photos or videos, which open the existing artifact reader. About retains the full
-  Files gallery, tag controls and Show with linked. Related tasks show by title with small IDs; blockers already
-  in Needs you do not repeat. The green “this task” chip is unchanged.
-- Your notes folds addressed and dismissed entries and shows each stored reply under its note. The request
-  starts open; Decided, Checks, Coordinator messages and Activity start closed. Fold choices are saved
-  independently on the device. The Coordinator messages fold shows the loaded count and hides when there
-  are no messages. Activity keeps timeline filtering and sort, snapshot history and worker links.
-- With `task-usage`, Android reads the task's usage projection when the sheet opens. Below the report, tasks with
-  recorded requests get a fold showing their API value, estimated limit share and worker, thread and subtask counts.
-  The fold separates the task's own work from its nested subtasks, subscription coverage from API-key spend, and lists
-  costs by worker or thread. Board cards and the live block do not change.
+- A 48dp bar keeps the ID, a 30dp status pill with a 48dp target, Task actions and Close. Edit, Move to coordinator, Copy to
+  Answers and Show with linked are in Task actions. When the title leaves the viewport, the bar shows it on one line.
+  The side sheet still starts at 600dp, is at most 1184dp wide and leaves a 48dp outside gutter.
+- One or two refs show as chips with their live state, more use a count chip that expands them inline. Only failing checks
+  on open or draft PRs use the danger tone. Review code is in the bar during review, and in Code and delivery.
+- Every row of workers and parts is its own item of the page's list, with a stable key. Rows take immutable values, so a
+  pulse redraws only the row it belongs to. Clocks tick only in what shows a time.
+- Opened rows, unfolded finished parts and reported results are saved with the task destination, as is the scroll position
+  (verified for board updates and reconnects in T585).
+- `task-workers` is in hello. `BoardStreams.kt` applies `delta.taskWorkers`, and `withWorkersOf` keeps the workers when a save
+  answers with a task that has none. Without the feature, `workOnTask` counts for itself as on web.
+- `task-report-prose` is in hello. A table keeps its columns and scrolls sideways when it is wider than the page.
+- A fold choice of the old page does not carry over. The Task view choice is gone; an older saved one is ignored.
 - The sheet root applies safe drawing insets, including the IME, once. The fixed reply sits directly above
   the keyboard and starts as a 48dp row with attach, “Message {coordinator}…” and send. It grows up to five
-  lines within the inset-reduced viewport. Text and image state, paste and send rules are unchanged; there
-  is no web-style task draft sync.
+  lines within the inset-reduced viewport. There is no web-style task draft sync.
 
-**Android request and part sheets (T460).** Android advertises `request-digest` in hello. The request's
-Parts section uses the digest order, state glyphs, summaries and check counts. The artifact response
-adds proof counts and labels the request's gallery by part. The checklist shows five parts before a
-fold; each row opens the part. Dropped-part lines appear in Not done, and Delivery groups commits under
-the part titles without repeating them under the request. The part sheet links back to the request,
-shows its position and closure attribution, and has no close or review action. Settled parts can be
-reopened with a note; Comment focuses the task reply. Closing a request asks only about unfinished direct
-parts. Without the new capabilities, Android keeps the old families, counts and task actions.
+A part's page links back to the request, shows who closed it, and has no close or review action.
+Settled parts can be reopened with a note; Comment focuses the task reply. Closing a request asks only about unfinished
+direct parts. Missing capabilities keep the Markdown, answer chips and flat activity that older servers support.
 
-**Android task view designs.** Classic (`classic`) is the default and only registered design.
-Task view in Task actions and in Settings → This device → Appearance appears only with multiple designs.
-The choice is saved on this device for all projects and applies to an open task without reopening it.
-Missing or unrecognized choices, including the retired `route` ID, display Classic. Each entry in
-`TaskViewDesigns` supplies a stable ID, label, description and composable. Designs share `TaskSheetState`
-for the open task, including its queries, actions and reply; each design decides how to lay it out.
-The Classic list state belongs to the task destination's saveable registry outside the dialog, and its sections have
-stable item keys. A same-task board update or reconnect does not recreate the list state (verified in T585).
-
-**Android record (T299).** With `task-delivery`, Android requests the delivery projection and uses the same
-explicit-citation and day-grouping rules as web. Decided expands to show the question, answer and attribution.
-Activity combines Now, timeline events, worker runs and expandable snapshots. Built, Merged and Live appear
-in About only for attributed commits; commit IDs are folded under Changes. Older backends keep the previous
-record, Now and delivery presentation.
-
-Android code: `TaskSheet.kt`, `TaskDetails.kt`, `TaskNeedsYouSection.kt`, `TaskRecord.kt`, `TaskFeedback.kt`,
-`TaskAbout.kt` and `media/TaskProof.kt`. `tasks/TaskDetailsTest.kt` mirrors the web's state, fold and acceptance tests.
+Android code: `features/tasks/page/` (`OnePageTaskView.kt`, `TaskWorkSection.kt`, `WorkRow.kt`, `WorkerDetails.kt`,
+`DetailsRows.kt`, `Attention.kt`, and the rules in `PageSections.kt`, `TaskWorkers.kt`, `TaskPartRows.kt`, `ReadingPlace.kt`),
+with `TaskSheet.kt`, `TaskSheetState.kt`, `ReportSection.kt`, `TaskRecord.kt` and `TaskFeedback.kt`.
+`tasks/TaskPageTest.kt` reads the same `fixtures/task-page.json` as the web's `task-page.test.ts`.
 
 ### Themes
 

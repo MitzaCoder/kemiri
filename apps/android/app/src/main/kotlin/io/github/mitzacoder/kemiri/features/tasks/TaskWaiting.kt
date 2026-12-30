@@ -50,7 +50,7 @@ internal fun waitingSummary(task: BoardTask, now: Long = System.currentTimeMilli
 }.orEmpty()
 
 @Composable
-internal fun TaskStatusMenu(label: String, tone: TaskStatusTone, supportsWaiting: Boolean, enabled: Boolean, onPick: (String) -> Unit, maxWidth: Dp = 138.dp) {
+internal fun TaskStatusMenu(label: String, tone: TaskStatusTone, supportsWaiting: Boolean, enabled: Boolean, onPick: (String) -> Unit, maxWidth: Dp = 138.dp, mascot: (@Composable () -> Unit)? = null) {
     var expanded by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
@@ -68,7 +68,7 @@ internal fun TaskStatusMenu(label: String, tone: TaskStatusTone, supportsWaiting
                 .border(if (focused) 2.dp else 1.dp, if (focused) Jarvis.colors.accent2 else Jarvis.colors.borderStrong, shape)
                 .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                TaskStatusDot(tone)
+                if (mascot != null) mascot() else TaskStatusDot(tone)
                 Text(label, Modifier.weight(1f, fill = false), style = TaskType.xs, color = Jarvis.colors.fg,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 LucideGlyph(Lucide.ChevronDown, modifier = Modifier.rotate(chevronRotation), size = 12.dp, tint = Jarvis.colors.fgMuted)

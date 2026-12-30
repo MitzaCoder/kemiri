@@ -15,7 +15,7 @@ internal class BoardStreams {
         val before = snapshots.remove(delta.projectId) ?: return null
         if (before.sequence != delta.baseSequence || delta.sequence != delta.baseSequence + 1) return null
         val board = applyBoardDelta(before.board, delta) ?: return null
-        val liveOnly = delta.taskLive != null && delta.tasks == null && delta.questions == null &&
+        val liveOnly = (delta.taskLive != null || delta.taskWorkers != null) && delta.tasks == null && delta.questions == null &&
             delta.decisions == null && delta.archivedLinks == null && board.updatedAt == before.board.updatedAt
         return BoardStateEvent(projectId = delta.projectId, board = board, sequence = delta.sequence, liveOnly = true.takeIf { liveOnly })
             .also(::accept)
@@ -31,7 +31,7 @@ private fun <Row> List<Row>.applyRowsDelta(
     return order?.map { byId.getValue(it) } ?: byId.values.toList()
 }
 
-private fun applyBoardDelta(before: Board, delta: BoardDeltaEvent): Board? {
+internal fun applyBoardDelta(before: Board, delta: BoardDeltaEvent): Board? {
     var tasks = delta.tasks?.let { before.tasks.applyRowsDelta(it.upsert, it.remove, it.order, BoardTask::id) } ?: before.tasks
     if (delta.taskLive != null) {
         val liveByTask = delta.taskLive.associateByTo(mutableMapOf(), BoardTaskLiveDelta::taskId)
@@ -44,6 +44,15 @@ private fun applyBoardDelta(before: Board, delta: BoardDeltaEvent): Board? {
             ))
         }
         if (liveByTask.isNotEmpty()) return null
+    }
+    if (delta.taskWorkers != null) {
+        val workersByTask = delta.taskWorkers.associateByTo(mutableMapOf(), BoardTaskWorkersDelta::taskId)
+        tasks = tasks.map { task ->
+            val changes = workersByTask.remove(task.id) ?: return@map task
+            val workers = changes.workers?.let { task.workers.orEmpty().applyRowsDelta(it.upsert, it.remove, it.order, BoardTaskWorker::id) } ?: task.workers
+            task.copy(workers = workers?.takeIf(List<BoardTaskWorker>::isNotEmpty), workerCounts = changes.workerCounts)
+        }
+        if (workersByTask.isNotEmpty()) return null
     }
     return before.copy(
         tasks = tasks,
