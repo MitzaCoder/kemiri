@@ -48,7 +48,7 @@ import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import io.github.mitzacoder.kemiri.ui.theme.Text as TextStyles
 import java.time.Instant
 
-private const val LIVE_SEEN_PREFERENCES = "aiki.task-live-seen.v1"
+internal const val LIVE_SEEN_PREFERENCES = "aiki.task-live-seen.v1"
 
 private class PreferencesLiveSeenStore(context: Context) : LiveSeenStore {
     private val preferences = context.applicationContext.getSharedPreferences(LIVE_SEEN_PREFERENCES, Context.MODE_PRIVATE)

@@ -10,34 +10,46 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.BackendSession
 import io.github.mitzacoder.kemiri.data.HarnessRepository
+import io.github.mitzacoder.kemiri.features.projects.ProjectDeletionNotices
 import io.github.mitzacoder.kemiri.protocol.ThreadsDeletionEvent
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import java.time.Instant
 import kotlinx.coroutines.delay
 
-internal fun deletionSeconds(event: ThreadsDeletionEvent, now: Long): Long {
-    if (event.status != "pending") return 0
-    val deadline = runCatching { Instant.parse(event.deadline).toEpochMilli() }.getOrNull() ?: return 0
-    return ((deadline - now + 999) / 1000).coerceIn(0, 10)
+internal fun deletionSeconds(event: ThreadsDeletionEvent, now: Long): Long =
+    if (event.status == "pending") secondsUntil(event.deadline, now) else 0
+
+/** Seconds left to undo, never more than the ten there are. */
+internal fun secondsUntil(deadline: String, now: Long): Long {
+    val end = runCatching { Instant.parse(deadline).toEpochMilli() }.getOrNull() ?: return 0
+    return ((end - now + 999) / 1000).coerceIn(0, 10)
 }
 
-@Composable internal fun rememberDeletionSeconds(event: ThreadsDeletionEvent): Long {
-    val seconds by produceState(deletionSeconds(event, System.currentTimeMillis()), event) {
+@Composable internal fun rememberDeletionSeconds(event: ThreadsDeletionEvent): Long =
+    rememberSecondsUntil(event.deadline.takeIf { event.status == "pending" })
+
+@Composable internal fun rememberSecondsUntil(deadline: String?): Long {
+    fun left() = deadline?.let { secondsUntil(it, System.currentTimeMillis()) } ?: 0
+    val seconds by produceState(left(), deadline) {
         do {
-            value = deletionSeconds(event, System.currentTimeMillis())
+            value = left()
             if (value > 0) delay(200)
         } while (value > 0)
     }
     return seconds
 }
 
-/** Lives above navigation, not just in the chat or session that requested deletion. */
-@Composable internal fun CoordinatorDeletionNotices(repository: HarnessRepository, modifier: Modifier) {
+/**
+ * Coordinators and projects being deleted. Lives above navigation, not just in the chat or session that requested
+ * deletion. A full-screen dialog has a window of its own and draws these again.
+ */
+@Composable internal fun DeletionNotices(repository: HarnessRepository, modifier: Modifier) {
     val sessions by repository.sessions.collectAsStateWithLifecycle()
     Column(modifier.navigationBarsPadding().imePadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (session in sessions) key(session) {
             val state by session.deletions.collectAsStateWithLifecycle()
             for (event in state.active.values) key(event.operationId) { Countdown(session, event) }
+            ProjectDeletionNotices(session)
             state.notice?.let { notice ->
                 Snackbar(action = { TextButton(onClick = session::dismissDeletionNotice) { Text("Dismiss") } }) { Text(notice) }
             }

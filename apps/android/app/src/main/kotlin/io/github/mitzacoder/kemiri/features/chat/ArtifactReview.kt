@@ -54,8 +54,11 @@ internal fun formatArtifactReview(artifact: ReviewArtifact, review: ArtifactRevi
     val overall = reviewText(review.overall, 4000)
     return (listOf(header) + comments + if (overall.isEmpty()) emptyList() else listOf("Overall: $overall")).joinToString("\n\n")
 }
+private const val ARTIFACT_REVIEW_KEY = "kemiri.artifact-review.v1:"
+internal fun isReviewOfGoneProject(key: String, gone: io.github.mitzacoder.kemiri.data.GoneProjects) =
+    key.startsWith(ARTIFACT_REVIEW_KEY) && gone.matchesJsonKey(key.removePrefix(ARTIFACT_REVIEW_KEY))
 internal fun artifactReviewKey(backend: String, project: String, id: String, version: Long) =
-    "kemiri.artifact-review.v1:" + JsonArray(listOf(JsonPrimitive(backend), JsonPrimitive(project), JsonPrimitive(id.replace(Regex("~\\d+$"), "")), JsonPrimitive(version))).toString()
+    ARTIFACT_REVIEW_KEY + JsonArray(listOf(JsonPrimitive(backend), JsonPrimitive(project), JsonPrimitive(id.replace(Regex("~\\d+$"), "")), JsonPrimitive(version))).toString()
 internal interface ReviewStorage { fun get(key: String): String?; fun set(key: String, text: String); fun remove(key: String) }
 internal fun loadArtifactReview(storage: ReviewStorage, key: String): ArtifactReview = runCatching {
     val saved = Json.parseToJsonElement(storage.get(key) ?: return ArtifactReview()).jsonObject

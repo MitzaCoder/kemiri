@@ -13,7 +13,8 @@ import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 
 /** A backend owns the socket and catalog; screens must reuse it, never create another client. */
-class BackendSession(val config: BackendConfig, val client: HarnessClient,
+class BackendSession internal constructor(val config: BackendConfig, val client: HarnessClient,
+    private val onProjectsGone: suspend (GoneProjects) -> Unit = {},
     onDeleted: suspend (String, ThreadsDeletionEvent) -> Unit = { _, _ -> },
 ) : Closeable {
     private val mutableDeletions = MutableStateFlow(CoordinatorDeletions())
@@ -28,6 +29,21 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient,
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val projectsLock = Any()
+    /** Counts list reads, so an answer can be compared with what was pushed or deleted while it was on its way. */
+    private var projectsClock = 0L
+    private var latestList = 0L
+    private val pushedAt = HashMap<String, Long>()
+    private val removedAt = HashMap<String, Long>()
+    /** The list the device's stored data was last compared with. */
+    private var storedDataChecked: Set<String>? = null
+    internal val projectDeletion = ProjectDeletionStore(client, scope, ::refreshProjects)
+    internal fun projectRemoved(projectId: String) = projectId in projectDeletion.deletions.value.removed
+    private val projectScopes = java.util.concurrent.ConcurrentHashMap<String, CoroutineScope>()
+    /** What one project's stores run in. It ends with the project, and stays ended for a screen that is still closing. */
+    private fun projectScope(projectId: String): CoroutineScope = projectScopes.computeIfAbsent(projectId) {
+        CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+    }
     private val inspectorSetting = MutableStateFlow<Boolean?>(null)
     val inspectorEnabled = inspectorSetting.asStateFlow()
     private val inspectorLock = Mutex()
@@ -96,17 +112,17 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient,
     private val boards = java.util.concurrent.ConcurrentHashMap<String, ProjectBoard>()
     /** One live board per project for the session's lifetime, shared by every screen that shows tasks or questions. */
     fun existingBoard(projectId: String): ProjectBoard? = boards[projectId]
-    fun board(projectId: String): ProjectBoard = boards.computeIfAbsent(projectId) { ProjectBoard(client, it, scope) }
+    fun board(projectId: String): ProjectBoard = boards.computeIfAbsent(projectId) { ProjectBoard(client, it, projectScope(it)) }
     private val projectOverviews = java.util.concurrent.ConcurrentHashMap<String, ProjectOverview>()
-    internal fun overview(projectId: String) = projectOverviews.computeIfAbsent(projectId) { ProjectOverview(client, it, scope) }
+    internal fun overview(projectId: String) = projectOverviews.computeIfAbsent(projectId) { ProjectOverview(client, it, projectScope(it)) }
     private val projectThreads = java.util.concurrent.ConcurrentHashMap<String, ProjectListStore<ProjectThreadList>>()
-    internal fun threads(projectId: String) = projectThreads.computeIfAbsent(projectId) { ProjectThreads(client, it, scope) }
+    internal fun threads(projectId: String) = projectThreads.computeIfAbsent(projectId) { ProjectThreads(client, it, projectScope(it)) }
     /** The pages each chat shows as cards, for every chat that asked. */
     internal val chatPages = ChatPagesStore(client, scope)
     private val projectWorkers = java.util.concurrent.ConcurrentHashMap<String, ProjectListStore<ProjectWorkerList>>()
-    internal fun workers(projectId: String) = projectWorkers.computeIfAbsent(projectId) { ProjectWorkers(client, it, scope) }
+    internal fun workers(projectId: String) = projectWorkers.computeIfAbsent(projectId) { ProjectWorkers(client, it, projectScope(it)) }
     private val answerCatalogues = java.util.concurrent.ConcurrentHashMap<String, ProjectAnswers>()
-    fun answers(projectId: String): ProjectAnswers = answerCatalogues.computeIfAbsent(projectId) { ProjectAnswers(client, it, scope) }
+    fun answers(projectId: String): ProjectAnswers = answerCatalogues.computeIfAbsent(projectId) { ProjectAnswers(client, it, projectScope(it)) }
     /** Chats of projects that are not on screen, so returning to one does not download its transcript again. */
     internal val parkedChats = io.github.mitzacoder.kemiri.features.chat.ParkedChats()
     private var terminalDeck: io.github.mitzacoder.kemiri.features.terminal.TerminalDeck? = null
@@ -130,7 +146,7 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient,
     val skillPicks = io.github.mitzacoder.kemiri.features.skills.SkillPicks()
     private val skills = java.util.concurrent.ConcurrentHashMap<String, io.github.mitzacoder.kemiri.features.skills.ProjectSkillsChoices>()
     fun projectSkills(projectId: String) = skills.computeIfAbsent(projectId) {
-        io.github.mitzacoder.kemiri.features.skills.ProjectSkillsChoices(scope,
+        io.github.mitzacoder.kemiri.features.skills.ProjectSkillsChoices(projectScope(projectId),
             read = { client.request(SkillsProjectGetRequest(projectId = projectId)).skills },
             save = { changes -> client.request(SkillsProjectSetRequest(projectId = projectId, changes = changes)).skills },
             modes = { client.state.value.supports("skill-modes") })
@@ -154,11 +170,18 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient,
                         }
                     }
                 }
+                if (event is ProjectsDeletionEvent) {
+                    projectDeletion.accept(event)
+                    if (event.status == "deleted") projectDeleted(event.projectId)
+                }
                 if (event is StorageSummaryEvent) mutableStorage.value = event.summary
                 if (event is PullRequestsChangedEvent) mutablePullRequests.value = event.catalogue
                 if (event is UserSettingsChangedEvent) applyUserSettings(event.settings)
-                if (event is ProjectStateEvent) {
-                    mutableProjects.update { list -> (list.filterNot { it.id == event.project.id } + event.project).sortedBy { it.name } }
+                if (event is ProjectStateEvent) synchronized(projectsLock) {
+                    if (!projectRemoved(event.project.id)) {
+                        pushedAt[event.project.id] = projectsClock
+                        mutableProjects.update { list -> (list.filterNot { it.id == event.project.id } + event.project).sortedBy { it.name } }
+                    }
                 }
                 if (event is CredentialsLoginEvent && event.login.status == "succeeded") {
                     launch {
@@ -173,6 +196,7 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient,
             client.state.map { (it.status == ConnectionStatus.Ready) to it.generation }.distinctUntilChanged().collectLatest { (ready, _) ->
                 if (!ready) {
                     mutableDeletions.update { it.copy(active = emptyMap()) }
+                    projectDeletion.disconnected()
                     mutableProjectsLoaded.value = false
                     inspectorSetting.value = null
                 } else {
@@ -201,17 +225,92 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient,
         }
     }
     suspend fun refreshProjects() {
-        mutableProjects.value = client.request(ProjectsListRequest()).projects
+        val started = synchronized(projectsLock) { ++projectsClock }
+        val answer = client.request(ProjectsListRequest()).projects
+        synchronized(projectsLock) {
+            if (started < latestList) return@synchronized // A newer read answered first.
+            latestList = started
+            val back = answer.map { it.id }.filter { id -> removedAt[id]?.let { it < started } == true }.toSet()
+            if (back.isNotEmpty()) {
+                back.forEach { removedAt.remove(it); projectScopes.remove(it) }
+                projectDeletion.markListed(back)
+            }
+            val answered = answer.filterNot { it.id in removedAt }
+            val ids = answered.mapTo(HashSet()) { it.id }
+            val added = mutableProjects.value.filter { it.id !in ids && (pushedAt[it.id] ?: 0) >= started }
+            val listed = if (added.isEmpty()) answered else (answered + added).sortedBy { it.name }
+            val missing = mutableProjects.value.map { it.id }.toSet() - listed.map { it.id }.toSet()
+            mutableProjects.value = listed
+            if (client.supports(PROJECT_DELETE_FEATURE)) {
+                if (missing.isNotEmpty()) forgetProjects(missing)
+                clearStoredDataOfMissing(missing)
+            }
+        }
         mutableProjectsLoaded.value = true
         mutableError.value = null
+    }
+
+    /** Asks the computer again before a project that is not in the list counts as deleted: it may have just been added. */
+    internal suspend fun confirmProjectGone(projectId: String): Boolean {
+        if (projectRemoved(projectId)) return true
+        if (!client.supports(PROJECT_DELETE_FEATURE)) return false
+        refreshProjects()
+        synchronized(projectsLock) {
+            if (mutableProjects.value.any { it.id == projectId }) return false
+            if (!projectRemoved(projectId)) forgetProjects(setOf(projectId))
+        }
+        clearStoredData(GoneProjects(config.key, setOf(projectId)) { it == projectId })
+        return true
+    }
+
+    private fun projectDeleted(projectId: String) {
+        synchronized(projectsLock) {
+            mutableProjects.update { list -> list.filterNot { it.id == projectId } }
+            forgetProjects(setOf(projectId))
+        }
+        val gone = GoneProjects(config.key, setOf(projectId)) { it == projectId }
+        clearStoredData(gone)
+        // Once more for what a closing screen still wrote and for terminals that have ended by then.
+        scope.launch { delay(2_000); clearStoredData(gone) }
+    }
+
+    /** What this connection holds in memory. */
+    private fun forgetProjects(projectIds: Set<String>) {
+        projectDeletion.markRemoved(projectIds)
+        for (id in projectIds) {
+            removedAt[id] = projectsClock
+            projectScope(id).cancel()
+            boards.remove(id); projectOverviews.remove(id); projectThreads.remove(id); projectWorkers.remove(id)
+            answerCatalogues.remove(id); skills.remove(id)
+            skillPicks.forgetProject(id)
+            chatPages.forgetProject(id)
+            parkedChats.forgetProject(id)
+        }
+    }
+
+    /** For deletions this device was not there for: whatever is stored for a project the computer no longer lists. */
+    private fun clearStoredDataOfMissing(missing: Set<String>) {
+        val listed = mutableProjects.value.map { it.id }.toSet()
+        if (listed == storedDataChecked) return
+        storedDataChecked = listed
+        clearStoredData(GoneProjects(config.key, missing) { id -> id !in listed && mutableProjects.value.none { it.id == id } })
+    }
+
+    private fun clearStoredData(gone: GoneProjects) {
+        scope.launch(Dispatchers.IO) {
+            try { onProjectsGone(gone) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { synchronized(projectsLock) { storedDataChecked = null } } // The next list tries again.
+        }
     }
     @Synchronized override fun close() { parkedChats.close(); terminalDeck?.close(); terminalScope?.cancel(); scope.cancel(); client.close() }
 }
 
 /** Application-scoped. Settings mutations are durable before the UI/list of sockets changes. */
-class HarnessRepository(private val store: DeviceStore, private val authStore: DeviceAuthStorage? = null,
+class HarnessRepository internal constructor(private val store: DeviceStore, private val authStore: DeviceAuthStorage? = null,
     private val sharedDeviceAuth: ((String) -> DeviceAuth)? = null,
     private val onDeleted: suspend (String, ThreadsDeletionEvent) -> Unit = { _, _ -> },
+    private val onProjectsGone: suspend (GoneProjects) -> Unit = {},
 ) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
@@ -247,6 +346,7 @@ class HarnessRepository(private val store: DeviceStore, private val authStore: D
     internal fun resumeCode(chat: io.github.mitzacoder.kemiri.navigation.Destination.Chat, changesOnly: Boolean = false) =
         codeResumeDestination(codeResumes.value,chat,changesOnly)
     internal fun updateCodeResume(chat: io.github.mitzacoder.kemiri.navigation.Destination.Chat, transform: (CodeResumeState) -> CodeResumeState) {
+        if (session(chat.backendKey)?.projectRemoved(chat.projectId) == true) return
         if (chat.threadId in session(chat.backendKey)?.deletions?.value?.removed?.get(chat.projectId).orEmpty()) return
         val key = codeResumeScope(chat)
         codeResumes.update { old ->
@@ -349,12 +449,26 @@ class HarnessRepository(private val store: DeviceStore, private val authStore: D
         codeResumeWrites.trySend(Unit)
         onDeleted(backend, event)
     }
+    private val projectCleanup = Mutex()
+    private suspend fun forgetProjects(gone: GoneProjects) = projectCleanup.withLock {
+        codeResumes.update { scopes -> scopes.filterNot { gone.matchesJsonKey(it.key) } }
+        codeResumeWrites.trySend(Unit)
+        store.forgetProjects(gone)
+        val before = settings.value
+        // Two computers can hold the same project ID. Data without a computer in its key goes only when no other has it.
+        val elsewhere = before.backends.filter { it.key != gone.backendKey }.flatMapTo(HashSet()) { other ->
+            before.projectsOf(other.key) + session(other.key)?.projects?.value.orEmpty().map { it.id }
+        }
+        val ids = gone.ids + before.projectsOf(gone.backendKey).filter(gone.matches)
+        if (before.without(gone) != before) update { it.without(gone) }
+        onProjectsGone(GoneProjects(gone.backendKey, ids - elsewhere, gone.matches))
+    }
     private fun reconcile(configs: List<BackendConfig>) {
         val old = sessions.value.associateBy { it.config.key }.toMutableMap()
         mutableSessions.value = configs.map { config ->
             old.remove(config.key)?.let { previous ->
-                if (previous.config == config) previous else { previous.close(); BackendSession(config, client(config), ::forgetChats) }
-            } ?: BackendSession(config, client(config), ::forgetChats)
+                if (previous.config == config) previous else { previous.close(); BackendSession(config, client(config), ::forgetProjects, ::forgetChats) }
+            } ?: BackendSession(config, client(config), ::forgetProjects, ::forgetChats)
         }
         old.values.forEach { it.close() }
     }

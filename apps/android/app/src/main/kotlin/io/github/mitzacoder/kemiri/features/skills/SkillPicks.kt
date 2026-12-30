@@ -16,6 +16,7 @@ class SkillPicks {
     fun add(key: String, name: String) = flow(key).update { if (name in it) it else it + name }
     fun remove(key: String, name: String) = flow(key).update { list -> list.filter { it != name } }
     fun set(key: String, names: List<String>) { flow(key).value = names }
+    fun forgetProject(projectId: String) { picks.filterKeys { it.startsWith("$projectId/") }.forEach { (key, names) -> names.value = emptyList(); picks.remove(key) } }
     private fun MutableStateFlow<List<String>>.update(change: (List<String>) -> List<String>) { value = change(value) }
 }
 

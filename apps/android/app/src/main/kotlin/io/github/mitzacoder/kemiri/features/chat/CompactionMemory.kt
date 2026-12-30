@@ -24,6 +24,7 @@ import io.github.mitzacoder.kemiri.ui.components.*
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * A memory file a chat card asked the Memory panel to open: the panel takes it when it shows for that project, once.
@@ -37,6 +38,8 @@ object MemoryFileLinks {
         pending.value = Request(context.backend.config.key, context.route.projectId, scope, fileId)
         context.navigate(Destination.Panel(context.route, PanelTab.Memory))
     }
+
+    internal fun forgetProjects(gone: io.github.mitzacoder.kemiri.data.GoneProjects) { pending.update { it?.takeUnless { request -> gone.matches(request.backendKey, request.projectId) } } }
 
     /** The request for this project, taken so it opens once; null when there is none. */
     fun take(backendKey: String, projectId: String): Request? {

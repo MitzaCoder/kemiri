@@ -79,6 +79,8 @@ internal class ChatPagesStore(private val client: HarnessClient, scope: Coroutin
         }
     }
 
+    fun forgetProject(projectId: String) { chats.keys.removeAll { it.first == projectId } }
+
     fun chat(projectId: String, threadId: String): ChatPages = chats.computeIfAbsent(projectId to threadId) {
         ChatPages { since, before -> client.request(ArtifactsChatPagesRequest(projectId = projectId, threadId = threadId, since = since, before = before, limit = 200)) }
     }

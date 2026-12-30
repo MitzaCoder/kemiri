@@ -9400,6 +9400,26 @@ On the web:
 - **Not attributed to a project, so kept until they age out:** folded page cards (page IDs, 200 at most), seen tab news (seven
   days) and videos of a project that went while the device was away (100 at most). Folder picker history is about folders.
 
+On Android:
+
+- **Where and what.** The same places, words and order as on the web: `ProjectDeleteSheet` and `ProjectDeletePresentation`
+  mirror the web's sheet and `project-delete.ts`, so change both. When there is little height (a phone on its side, very large
+  text) the code folder sentence and the buttons scroll with the rest.
+- **State.** `ProjectDeletionStore` in each `BackendSession` holds the open question and the deletions, so both survive rotation.
+  Nothing about a deletion is saved on the phone: after an app restart the server's events bring the countdown back.
+  `DeletionNotices` draws coordinator and project deletions on every screen and inside dialogs. Undo stays while the event is
+  `pending`, whatever the phone's clock says. Notices that only inform go away by themselves.
+- **Leaving.** Every entry of the project leaves the back stack. The phone that asked returns to the screen before it. A phone
+  that had the project open shows `DeletedProject`. A link or notification to a deleted project opens the project list with a message.
+- **Forgetting.** `BackendSession` closes the project's scope, so its chat and page feeds end first. Then
+  `HarnessApplication.forgetGoneProjects` clears alerts, cards, queued notification actions, launcher conversations, drafts with
+  pictures, `DeviceStore`, preferences files and memory, and again two seconds later. A project counts as gone after `deleted`, or
+  when a freshly answered list from a computer with `project-delete` lacks it. An offline or unloaded computer clears nothing.
+- **Keys without a computer** (videos, some chat state) are cleared by project ID only when no other computer has that ID.
+  Picture caches without a project are emptied and load again. `ProjectLocalData.kt` lists the files that name no project and stay.
+  `quiet-push-clears` keeps receipts for a day, so a late push does not bring a card back. A new stored key with a project in it
+  belongs in that cleanup and in `ProjectLocalDataTest`.
+
 What happens to each place:
 
 | Place | On deletion |

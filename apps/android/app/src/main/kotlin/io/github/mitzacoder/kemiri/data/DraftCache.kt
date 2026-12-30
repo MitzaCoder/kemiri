@@ -58,6 +58,8 @@ internal class DraftCacheState(initial: Map<String, StoredDraft> = emptyMap()) {
         return unused
     }
 
+    fun keys(): List<String> = entries.keys.toList()
+
     /** Puts a stored entry back (at start-up) unless this process already changed that chat. */
     fun restore(key: String, stored: StoredDraft) { if (key !in entries) entries[key] = stored }
 }
@@ -118,8 +120,16 @@ class DraftCache private constructor(private val appContext: Context) {
         }
     }
 
+    private val forgottenProjects = mutableListOf<GoneProjects>()
+    internal suspend fun forgetProjects(gone: GoneProjects) {
+        // Only by ID: a list that was right then must not stop the drafts of a project added later.
+        if (gone.ids.isNotEmpty()) synchronized(lock) { forgottenProjects += GoneProjects(gone.backendKey, gone.ids) { it in gone.ids } }
+        awaitLoaded()
+        synchronized(lock) { state.keys().filter { gone.matchesKey(it) } }.forEach(::forget)
+    }
+
     fun save(key: String, draft: DraftContent?, synced: SyncedDraft, now: Long = System.currentTimeMillis()) {
-        synchronized(lock) { if (key !in forgotten) persist(key, state.save(key, draft, synced, now)) }
+        synchronized(lock) { if (key !in forgotten && forgottenProjects.none { it.matchesKey(key) }) persist(key, state.save(key, draft, synced, now)) }
     }
 
     private fun persist(key: String, stored: StoredDraft?) {

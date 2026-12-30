@@ -39,12 +39,16 @@ internal class TaskSearchState(initial: String, val save: (String) -> Unit) {
     val feedback = mutableStateMapOf<String, Pair<Long, String>>()
     fun change(text: String) { query = text; save(text) }
 }
+/** Keys are `<computer>/<project>`. */
+internal const val TASK_SEARCH_PREFERENCES = "aiki.task-search.v1"
 private val projectSearches = mutableMapOf<String, TaskSearchState>()
+/** Call on the main thread, like the screens that use them. */
+internal fun forgetProjectSearches(gone: io.github.mitzacoder.kemiri.data.GoneProjects) { projectSearches.keys.removeAll { gone.matchesKey(it, '/') } }
 
 @Composable
 internal fun taskSearchState(context: ProjectScreenContext): TaskSearchState {
     val key = "${context.backend.config.key}/${context.route.projectId}"
-    val preferences = LocalContext.current.applicationContext.getSharedPreferences("aiki.task-search.v1", Context.MODE_PRIVATE)
+    val preferences = LocalContext.current.applicationContext.getSharedPreferences(TASK_SEARCH_PREFERENCES, Context.MODE_PRIVATE)
     return remember(key) { projectSearches.getOrPut(key) { TaskSearchState(preferences.getString(key, "").orEmpty()) { preferences.edit().putString(key, it).apply() } } }
 }
 

@@ -77,6 +77,9 @@ data class VideoPosition(val time: Double, val at: Long)
 @Serializable
 data class VideoMemory(val rate: Double = 1.0, val positions: Map<String, VideoPosition> = emptyMap())
 
+/** The keys name no computer, so only exact IDs are dropped. The speed stays. */
+internal fun VideoMemory.withoutProjects(projectIds: Set<String>) = copy(positions = positions.filterKeys { it.substringBefore('/') !in projectIds })
+
 fun videoKey(projectId: String, artifactId: String) = "$projectId/$artifactId"
 
 private val memoryJson = Json { ignoreUnknownKeys = true }

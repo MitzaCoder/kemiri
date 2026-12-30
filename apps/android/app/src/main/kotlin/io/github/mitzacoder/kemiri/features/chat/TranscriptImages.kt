@@ -26,9 +26,11 @@ import kotlinx.coroutines.withContext
 
 private const val IMAGE_CACHE_MAX_BYTES = 24 * 1024 * 1024
 
-private object TranscriptImageCache {
+internal object TranscriptImageCache {
     private val entries = LinkedHashMap<String, ByteArray>(32, 0.75f, true)
     private var totalBytes = 0
+
+    @Synchronized fun clear() { entries.clear(); totalBytes = 0 }
 
     @Synchronized fun get(key: String): ByteArray? = entries[key]
 

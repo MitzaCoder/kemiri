@@ -80,6 +80,9 @@ internal object VideoPosters {
     }
     private val decoders = Semaphore(2)
 
+    fun forgetProjects(gone: io.github.mitzacoder.kemiri.data.GoneProjects) =
+        frames.snapshot().keys.filter { gone.matches(it.backend, it.project) }.forEach { frames.remove(it) }
+
     fun cached(backend: String, project: String, id: String): Bitmap? = frames.get(Key(backend, project, id))
 
     /** The frame at 0.1 s (the web's `#t=0.1`), scaled to fit 640×360; null when the video cannot be read. */

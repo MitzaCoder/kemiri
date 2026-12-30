@@ -17,6 +17,10 @@ object ChatArtifactMetadata {
     }
     @Synchronized fun find(backend: String, project: String, id: String): Artifact? = items[Key(backend,project,id)]
     @Synchronized fun isDeleted(backend: String, project: String, id: String): Boolean = Key(backend,project,id) in deleted
+    @Synchronized internal fun forgetProjects(gone: io.github.mitzacoder.kemiri.data.GoneProjects) {
+        items.keys.removeAll { gone.matches(it.backend, it.project) }
+        deleted.removeAll { gone.matches(it.backend, it.project) }
+    }
     @Synchronized fun remove(backend: String, project: String, id: String) {
         val key = Key(backend,project,id)
         items.remove(key); deleted.add(key)

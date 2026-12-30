@@ -16,6 +16,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.*
+import io.github.mitzacoder.kemiri.features.projects.DeleteProjectButton
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.ProjectSummary
@@ -52,6 +53,7 @@ internal fun ArchivedSection(repository: HarnessRepository, navigate: (Destinati
         else lists.forEach { (backend, projects) -> if (projects.isNotEmpty()) SettingsGroup(title = backend.config.name) {
             projects.forEach { project -> key(project.id) {
                 val save = rememberSaveState(backend.config.key, project.id)
+                val connection by backend.client.state.collectAsStateWithLifecycle()
                 GroupRow {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f).clickable { navigate(Destination.Chat(backend.config.key, project.id)) }.heightIn(min = 44.dp), verticalArrangement = Arrangement.Center) {
@@ -64,6 +66,7 @@ internal fun ArchivedSection(repository: HarnessRepository, navigate: (Destinati
                             Spacer(Modifier.width(6.dp)); Text("Unarchive")
                         }
                     }
+                    if (connection.supports(PROJECT_DELETE_FEATURE)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { DeleteProjectButton(backend, project) }
                     if (save.status == SaveStatus.Failed) SaveStatusLine(save, reserve = false)
                 }
             } }
@@ -125,6 +128,11 @@ internal fun ProjectGeneralSection(context: ProjectScreenContext, project: Proje
                     if (archived) OutlinedButton(enabled = archiveSave.status != SaveStatus.Saving, modifier = Modifier.heightIn(min = 44.dp), onClick = { archiveSave.launch { context.backend.setArchived(project.id, false) } }) { Text("Unarchive") }
                     else OutlinedButton(modifier = Modifier.heightIn(min = 44.dp), onClick = { archiveSave.reset(); confirming = true }) { Text("Archive") }
                 }
+            }
+        }
+        if (connection.supports(PROJECT_DELETE_FEATURE)) SettingsGroup(title = "Delete") {
+            SettingsRow("Delete this project", hint = "Remove its chats, tasks and files from ${context.backend.config.name} for good. Your code stays.", control = RowControl.Auto) {
+                DeleteProjectButton(context.backend, project)
             }
         }
     }

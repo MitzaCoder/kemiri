@@ -115,6 +115,24 @@ data class BackStack(
         else copy(entries = entries.dropLast(1) + current.settingsFallback())
     }
 
+    /** Takes every screen of a deleted project out, whether it was open or further back. */
+    fun withoutProject(project: ProjectLocation): BackStack {
+        val kept = mutableListOf<Destination>()
+        var origin: Int? = null
+        entries.forEachIndexed { index, entry ->
+            if (entry.projectLocation() == project) return@forEachIndexed
+            // Two visits to one screen with the project between them become one.
+            if (kept.lastOrNull() != entry) kept += entry
+            if (index == settingsVisit?.originIndex) origin = kept.lastIndex
+        }
+        if (kept.size == entries.size && settingsVisit?.projectContext != project && settingsVisit?.fallback?.projectLocation() != project) return this
+        if (kept.isEmpty()) return BackStack()
+        val visit = settingsVisit?.takeIf { kept.last().isSettings() }?.let {
+            SettingsVisit(origin, it.fallback.takeUnless { route -> route.projectLocation() == project } ?: Destination.Home, it.projectContext?.takeUnless { context -> context == project })
+        }
+        return BackStack(kept, visit)
+    }
+
     private fun withFileFolder(history: List<Destination>, destination: Destination): List<Destination> {
         if (destination !is Destination.Files || destination.path == null || destination.tourId != null) return history
         val folder = destination.folderForFile()
@@ -133,6 +151,10 @@ data class BackStack(
         return BackStack(next.takeLast(30), visit?.copy(originIndex = visit.originIndex?.minus(removed)?.takeIf { it >= 0 }))
     }
 }
+
+/** The project a screen belongs to; null for the device's and a computer's own screens. */
+internal fun Destination.projectLocation(): ProjectLocation? = chatRoute()?.location()
+    ?: (this as? Destination.Terminal)?.let { terminal -> terminal.projectId?.let { ProjectLocation(terminal.backendKey, it) } }
 
 private fun Destination.Chat.location() = ProjectLocation(backendKey, projectId)
 private fun Destination.settingsProject() = (this as? Destination.ProjectSettings)?.chat?.location()

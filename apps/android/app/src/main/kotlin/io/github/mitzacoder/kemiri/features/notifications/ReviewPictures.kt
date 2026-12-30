@@ -54,6 +54,9 @@ internal object ReviewPictures {
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .callTimeout(reviewPictureTimeoutMs, TimeUnit.MILLISECONDS).build()
 
+    fun forgetProjects(gone: io.github.mitzacoder.kemiri.data.GoneProjects) =
+        cache.snapshot().keys.filter { gone.matches(it.origin, it.projectId) }.forEach { cache.remove(it) }
+
     suspend fun load(app: HarnessApplication, backend: BackendConfig, payload: NotificationPayload): Bitmap? {
         val projectId = payload.projectId ?: return null
         val artifactId = payload.proofArtifactId?.takeIf(proofImageId::matches) ?: return null

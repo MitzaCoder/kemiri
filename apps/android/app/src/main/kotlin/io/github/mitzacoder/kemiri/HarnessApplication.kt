@@ -13,7 +13,13 @@ import io.github.mitzacoder.kemiri.features.notifications.NotificationCenter
 import io.github.mitzacoder.kemiri.features.notifications.ensureNotificationChannels
 import io.github.mitzacoder.kemiri.features.notifications.PendingPushActions
 import io.github.mitzacoder.kemiri.features.notifications.cancelPushCards
+import io.github.mitzacoder.kemiri.features.notifications.removeProjectConversations
 import io.github.mitzacoder.kemiri.features.notifications.removePushConversation
+import io.github.mitzacoder.kemiri.features.projects.clearProjectMemory
+import io.github.mitzacoder.kemiri.features.projects.clearProjectPreferences
+import io.github.mitzacoder.kemiri.data.GoneProjects
+import io.github.mitzacoder.kemiri.data.HarnessFeature
+import io.github.mitzacoder.kemiri.data.supports
 import io.github.mitzacoder.kemiri.features.coordinators.forgetCoordinatorPreferences
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.protocol.ThreadsDeletionEvent
@@ -24,7 +30,7 @@ import io.github.mitzacoder.kemiri.features.notifications.PushActionBinding
 class HarnessApplication : Application() {
     private val authStore by lazy { DeviceAuthStore(this) }
     private val authControllers = java.util.concurrent.ConcurrentHashMap<String, DeviceAuth>()
-    private val repositoryDelegate = lazy { HarnessRepository(DeviceStore(this), authStore, ::deviceAuthFor, ::forgetDeletedCoordinator) }
+    private val repositoryDelegate = lazy { HarnessRepository(DeviceStore(this), authStore, ::deviceAuthFor, ::forgetDeletedCoordinator, ::forgetGoneProjects) }
     val repository by repositoryDelegate
 
     private suspend fun forgetDeletedCoordinator(backend: String, event: ThreadsDeletionEvent) {
@@ -38,6 +44,18 @@ class HarnessApplication : Application() {
         cancelPushCards(this) { card, _ -> matches(card) }
         pendingPushActions.forgetMatching(::matches)
         removePushConversation(this, backend, event.projectId, event.threadId)
+    }
+
+    private suspend fun forgetGoneProjects(gone: GoneProjects) {
+        // First what can still be seen or tapped.
+        notificationsIfStarted?.forgetProjectAlerts(gone)
+        cancelPushCards(this) { card, _ -> gone.matches(card.backendKey, card.projectId) }
+        pendingPushActions.forgetMatching { gone.matches(it.backendKey, it.projectId) }
+        removeProjectConversations(this, gone)
+        DraftCache.of(this).forgetProjects(gone)
+        clearProjectPreferences(this, gone)
+        clearProjectMemory(this, gone)
+        repository.session(gone.backendKey)?.takeIf { it.client.supports(HarnessFeature.TERMINAL) }?.terminals(this)?.forgetEndedSessions()
     }
 
     internal fun deviceAuthFor(origin: String): DeviceAuth = authControllers.computeIfAbsent(origin) {

@@ -30,8 +30,10 @@ import io.github.mitzacoder.kemiri.features.chat.*
 import io.github.mitzacoder.kemiri.features.answers.*
 import io.github.mitzacoder.kemiri.features.panels.PanelsScreen
 import io.github.mitzacoder.kemiri.features.coordinators.coordinatorForChat
-import io.github.mitzacoder.kemiri.features.coordinators.CoordinatorDeletionNotices
+import io.github.mitzacoder.kemiri.features.coordinators.DeletionNotices
 import io.github.mitzacoder.kemiri.features.coordinators.DeletedCoordinator
+import io.github.mitzacoder.kemiri.features.projects.DeletedProject
+import io.github.mitzacoder.kemiri.features.projects.ProjectDeleteSheets
 import io.github.mitzacoder.kemiri.features.settings.*
 import io.github.mitzacoder.kemiri.features.notifications.HandleAppLink
 import io.github.mitzacoder.kemiri.features.notifications.PendingAppLink
@@ -71,7 +73,8 @@ fun HarnessApp(
         // has at least SETTINGS_SPLIT_WIDTH. Read width when opening, never from an effect.
         HarnessNavigation(repository, connectPayload, onConnectHandled, pendingLink, onLinkHandled,
             splitSettings = maxWidth >= SETTINGS_SPLIT_WIDTH, wide = maxWidth >= 1024.dp, phoneWidth = maxWidth < 600.dp)
-        CoordinatorDeletionNotices(repository, Modifier.align(Alignment.BottomCenter))
+        DeletionNotices(repository, Modifier.align(Alignment.BottomCenter))
+        ProjectDeleteSheets(repository)
     } }
 }
 
@@ -124,17 +127,52 @@ private fun HarnessNavigation(
     // closes, the user dismisses it or goes somewhere.
     var unknownBackend by remember { mutableStateOf<String?>(null) }
     var expandedPanels by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    // A project that was deleted while it was on screen, until the reader goes on to the projects.
+    var showDeletedProject by rememberSaveable { mutableStateOf(false) }
+    var projectsNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    // The project a link opened before its computer had sent the list of projects.
+    var uncheckedLink by rememberSaveable { mutableStateOf<String?>(null) }
+    fun openProjects(notice: String? = null) {
+        showDeletedProject = false
+        uncheckedLink = null
+        projectsNotice = notice
+        updateBackStack { BackStack() }
+    }
     fun pop() {
         (readBackStack().current as? Destination.Panel)?.let { panel -> expandedPanels = expandedPanels - panel.screenStateKey() }
         updateBackStack { it.back() }
     }
     fun closeDrawer() { scope.launch { drawer.close() } }
     fun resolvedBack(): (() -> Unit)? = resolveBackTarget(
-        if (drawer.isOpen) ::closeDrawer else null,
+        if (showDeletedProject) ({ openProjects() }) else if (drawer.isOpen) ::closeDrawer else null,
         nestedBackTargets,
         if (readBackStack().canGoBack) ::pop else null,
     )
+    val sharedFiles = LocalSharedFiles.current
+    fun leaveProject(project: ProjectLocation, deletedHere: Boolean) {
+        val before = readBackStack()
+        for (entry in before.entries.filter { it.projectLocation() == project }) {
+            screenState.removeState(entry.screenStateKey())
+            panelState.removeState(entry.screenStateKey())
+            entry.chatRoute()?.let { panelState.removeState(it.screenStateKey()) }
+        }
+        screenState.removeState("chats:${Destination.Chat(project.backendKey, project.projectId).screenStateKey()}")
+        fun ofProject(key: String) = runCatching { wireJson.decodeFromString(Destination.serializer(), key).projectLocation() }.getOrNull() == project
+        chatAdmissions.keys.filter { ofProject(it.substringAfter(':')) }.forEach(chatAdmissions::remove)
+        expandedPanels = expandedPanels.filterNot(::ofProject)
+        if (sharedFiles?.target?.projectLocation() == project) sharedFiles.target = null
+        val onScreen = before.current.projectLocation() == project
+        if (onScreen && uncheckedLink == project.toString()) openProjects("This project was deleted.")
+        else {
+            updateBackStack { it.withoutProject(project) }
+            // Here the notice above the screen already says that it is gone.
+            if (onScreen && !deletedHere) showDeletedProject = true
+        }
+    }
+    for (session in sessions) key(session) { LeaveDeletedProjects(session, backStack, ::leaveProject) { uncheckedLink = null } }
     val navigate: (Destination) -> Unit = { next ->
+        showDeletedProject = false
+        projectsNotice = null
         updateBackStack { previous ->
             if (previous.current is Destination.Panel && next is Destination.Panel) previous.replaceSibling(next)
             else if (next != previous.current && previous.current.isCodeTab() && next.isCodeTab() &&
@@ -194,13 +232,33 @@ private fun HarnessNavigation(
         }
         unknownBackend = id
         if (wide) sidebarCollapsed = false else scope.launch { drawer.open() }
-    }, onLinkHandled)
+    }, onLinkHandled, openDeletedProject = open@{ destinations ->
+        val project = destinations.lastOrNull()?.projectLocation() ?: return@open false
+        val session = repository.session(project.backendKey) ?: return@open false
+        uncheckedLink = null
+        if (!session.projectsLoaded.value && !session.projectRemoved(project.projectId)) {
+            uncheckedLink = project.toString()
+            return@open false
+        }
+        if (session.projects.value.any { it.id == project.projectId }) return@open false
+        // An unreachable computer cannot say that the project is gone, so the link opens as usual.
+        val gone = kotlinx.coroutines.withTimeoutOrNull(5_000) {
+            try { session.confirmProjectGone(project.projectId) } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+        } == true
+        if (gone) openProjects("This project was deleted.")
+        gone
+    })
     LaunchedEffect(drawer.targetValue) { if (drawer.targetValue == DrawerValue.Closed && !wide) unknownBackend = null }
-    PredictiveBackHandler(enabled = drawer.isOpen || nestedBackTargets.isNotEmpty() || backStack.canGoBack) { progress ->
+    PredictiveBackHandler(enabled = showDeletedProject || drawer.isOpen || nestedBackTargets.isNotEmpty() || backStack.canGoBack) { progress ->
         // Resolve once at gesture start; the app bar uses the same resolver.
         commitCompletedBack(resolvedBack()) { progress.collect { } }
     }
 
+    if (showDeletedProject) {
+        ReportScreenPresence(null, null, null, null)
+        DeletedProject { openProjects() }
+        return
+    }
     val chat = current.chatRoute()
     val backend = sessions.firstOrNull { it.config.key == chat?.backendKey }
     val deletions = backend?.deletions?.collectAsStateWithLifecycle()?.value
@@ -479,7 +537,7 @@ private fun HarnessNavigation(
                         else current.screenStateKey()
                     ) {
                         when (current) {
-                            Destination.Home -> ProjectsHome(repository, navigate, modifier)
+                            Destination.Home -> ProjectsHome(repository, navigate, modifier, projectsNotice) { projectsNotice = null }
                             Destination.Usage -> UsageScreen(repository, modifier, navigate)
                             is Destination.ComputerUsage -> UsageScreen(repository, modifier, navigate, current.backendKey)
                             is Destination.Inspector -> if (context != null) io.github.mitzacoder.kemiri.features.inspector.InspectorScreen(context, modifier) else MissingBackend(modifier)
@@ -530,7 +588,10 @@ private fun HarnessNavigation(
                     }
                     Box(Modifier.fillMaxSize()) {
                         panelBody(Modifier.fillMaxSize())
-                        if (current !is Destination.Task) InAppBannerHost(repository, openAlert, openAlertNeedsYou)
+                        if (current !is Destination.Task) {
+                            InAppBannerHost(repository, openAlert, openAlertNeedsYou)
+                            DeletionNotices(repository, Modifier.align(Alignment.BottomCenter))
+                        }
                     }
                 }
             }
@@ -539,7 +600,11 @@ private fun HarnessNavigation(
                 val previousTask = (stack.getOrNull(stack.lastIndex - 1) as? Destination.Task)?.takeIf { it.chat == current.chat && it.taskId == current.fromTaskId }
                 screenState.SaveableStateProvider("task-sheet:" + current.screenStateKey() + ":" + current.taskId) {
                     // Dialog recreates its registry on return; keep the reading position outside it.
-                    TaskSheet(context, current.taskId, onDismiss = ::pop, inWindow = phoneTask, bodyState = androidx.compose.foundation.lazy.rememberLazyListState(), previousTaskId = previousTask?.taskId, overlay = { InAppBannerHost(repository, openAlert, openAlertNeedsYou) })
+                    TaskSheet(context, current.taskId, onDismiss = ::pop, inWindow = phoneTask, bodyState = androidx.compose.foundation.lazy.rememberLazyListState(), previousTaskId = previousTask?.taskId, overlay = {
+                        InAppBannerHost(repository, openAlert, openAlertNeedsYou)
+                        // On a phone the task is in the app's own window, under the notices that are already there.
+                        if (!phoneTask) Box(Modifier.fillMaxSize()) { DeletionNotices(repository, Modifier.align(Alignment.BottomCenter)) }
+                    })
                 }
             }
             if (context != null) io.github.mitzacoder.kemiri.features.tasks.CloseTaskPartsDialog(context.board)
@@ -552,6 +617,27 @@ private fun HarnessNavigation(
         }
     }
     }
+}
+
+/**
+ * Leaves projects that are gone, wherever they are in the back stack. A project that is only missing from the list is asked
+ * for again first. [listed] says that the computer has answered and still has the project on screen.
+ */
+@Composable
+private fun LeaveDeletedProjects(session: BackendSession, backStack: BackStack, leave: (ProjectLocation, Boolean) -> Unit, listed: () -> Unit) {
+    val deletions by session.projectDeletion.deletions.collectAsStateWithLifecycle()
+    val projects by session.projects.collectAsStateWithLifecycle()
+    val loaded by session.projectsLoaded.collectAsStateWithLifecycle()
+    val open = (backStack.entries.mapNotNull { it.projectLocation() } + listOfNotNull(backStack.settingsVisit?.projectContext))
+        .filter { it.backendKey == session.config.key }.toSet()
+    val gone = open.filter { it.projectId in deletions.removed }
+    val missing = if (loaded) open.map { it.projectId }.filter { id -> id !in deletions.removed && projects.none { it.id == id } } else emptyList()
+    LaunchedEffect(gone) { gone.forEach { leave(it, deletions.startedHere(it.projectId)) } }
+    LaunchedEffect(missing) { missing.forEach { id ->
+        try { session.confirmProjectGone(id) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+    } }
+    val here = backStack.current.projectLocation()?.projectId
+    LaunchedEffect(loaded, here) { if (loaded && projects.any { it.id == here }) listed() }
 }
 
 /** SharedPreferences holding the projects sidebar's rail state (web `aiki.projects-nav.v1`). */

@@ -73,8 +73,11 @@ class ParkedChatsTest {
             chats.forget("p", listOf("b"))
             stopped("b")
             assertNotEquals(WatchStatus.Stopped, kept.getValue("c").watch.state.value.status)
-            chats.close()
+            chats.forgetProject("another")
+            assertNotEquals(WatchStatus.Stopped, kept.getValue("c").watch.state.value.status)
+            chats.forgetProject("p")
             stopped("c")
+            chats.close()
         }
     }
 

@@ -69,8 +69,11 @@ internal class ParkedChats(private val limit: Int = 6) : Closeable {
         while (chats.size > limit) chats.remove(chats.keys.first())?.watch?.close()
     }
 
-    @Synchronized fun forget(projectId: String, threadIds: Collection<String>) {
-        for (target in chats.keys.filter { it.projectId == projectId && it.threadId in threadIds }) chats.remove(target)?.watch?.close()
+    fun forget(projectId: String, threadIds: Collection<String>) = forget { it.projectId == projectId && it.threadId in threadIds }
+    fun forgetProject(projectId: String) = forget { it.projectId == projectId }
+
+    @Synchronized private fun forget(matches: (ConversationTarget) -> Boolean) {
+        for (target in chats.keys.filter(matches)) chats.remove(target)?.watch?.close()
     }
 
     @Synchronized override fun close() {
@@ -87,7 +90,7 @@ private class ChatOnScreen(private val backend: BackendSession, private val targ
     override fun onAbandoned() = leave()
     override fun onForgotten() = leave()
     private fun leave() {
-        val deleted = target.threadId in backend.deletions.value.removed[target.projectId].orEmpty()
+        val deleted = backend.projectRemoved(target.projectId) || target.threadId in backend.deletions.value.removed[target.projectId].orEmpty()
         if (target.workerId != null || deleted) chat.watch.close() else backend.parkedChats.park(target, chat)
     }
 }

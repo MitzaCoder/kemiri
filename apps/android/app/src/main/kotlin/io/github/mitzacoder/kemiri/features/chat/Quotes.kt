@@ -269,6 +269,8 @@ object ComposerQuotes {
         pending.update { it + (key to (it[key].orEmpty() + text)) }
     }
 
+    internal fun forgetProjects(gone: io.github.mitzacoder.kemiri.data.GoneProjects) = pending.update { queued -> queued.filterKeys { !gone.matches(it.backendKey, it.projectId) } }
+
     suspend fun collect(route: Destination.Chat, receive: (String) -> Unit) {
         val key = route.copy(highlight = null)
         pending.collect { queued ->

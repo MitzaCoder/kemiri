@@ -213,6 +213,24 @@ class TerminalDeck(
         refreshListing()
     }
 
+    /** Drops tabs whose session the backend no longer has, such as a deleted project's, without waiting for the next visit. */
+    fun forgetEndedSessions() { scope.launch {
+        if (parseTabs(preferences.getString(KEY, null))[backendKey]?.tabs.isNullOrEmpty() && mutableState.value.tabs.isEmpty()) return@launch
+        val listing = try { client.request(TerminalListRequest()) } catch (error: CancellationException) { throw error } catch (_: Exception) { return@launch }
+        if (!listing.available) return@launch
+        val names = listing.sessions.mapTo(HashSet()) { it.name }
+        fun ended(tab: TerminalTab) = tab.session != null && tab.session !in names
+        val stored = parseTabs(preferences.getString(KEY, null))
+        stored[backendKey]?.takeIf { it.tabs.any(::ended) }?.let { tabs ->
+            preferences.edit { putString(KEY, storeTabs(stored, backendKey, reconcileTabs(tabs, listing.sessions))) }
+        }
+        mutableState.value.tabs.filter(::ended).forEach { dropLive(it.id) }
+        mutableState.update { state ->
+            val tabs = state.tabs.filterNot(::ended)
+            state.copy(listing = listing, tabs = tabs, activeId = state.activeId?.takeIf { id -> tabs.any { it.id == id } } ?: tabs.firstOrNull()?.id)
+        }
+    } }
+
     private fun remember() {
         val current = mutableState.value
         val all = parseTabs(preferences.getString(KEY, null))

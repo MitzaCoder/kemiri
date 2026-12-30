@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.*
+import io.github.mitzacoder.kemiri.data.GoneProjects
 import io.github.mitzacoder.kemiri.data.wireJson
 import io.github.mitzacoder.kemiri.features.tasks.LocalTaskLinks
 import io.github.mitzacoder.kemiri.features.tasks.rememberReducedMotion
@@ -69,6 +70,13 @@ internal class ChatPageFolds private constructor(context: Context) {
     fun choose(context: ProjectScreenContext, card: ChatPageCard, folded: Boolean) {
         choices = rememberFold(choices, key(context, card), folded, card.folded)
         preferences.edit().putString("folds-v1", wireJson.encodeToString(serializer, choices)).apply()
+    }
+
+    fun forgetProjects(gone: GoneProjects) {
+        val left = choices.filterKeys { !gone.matchesKey(it) }
+        if (left.size == choices.size) return
+        choices = left
+        preferences.edit().putString("folds-v1", wireJson.encodeToString(serializer, left)).apply()
     }
 
     companion object {

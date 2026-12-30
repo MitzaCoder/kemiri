@@ -113,9 +113,17 @@ class DeviceStore(context: Context) {
     internal suspend fun setFileShowHidden(backend: String, project: String, show: Boolean) {
         data.edit { it[filePreferenceKey("files-show-hidden-v1", backend, project)] = show.toString() }
     }
+    internal suspend fun forgetProjects(gone: GoneProjects) {
+        data.edit { preferences -> preferences.asMap().keys.filter { storedForGoneProject(it.name, gone) }.forEach { preferences.remove(it) } }
+    }
     suspend fun save(settings: DeviceSettings) {
         data.edit { it[key] = wireJson.encodeToString(DeviceSettings.serializer(), settings) }
     }
 }
+
+private val projectKeyPrefixes = listOf("recent-files-v1", "files-show-hidden-v1")
+/** Of the device's own store, only the file history and the hidden files switch are written per project under their own key. */
+internal fun storedForGoneProject(key: String, gone: GoneProjects): Boolean =
+    projectKeyPrefixes.any { key.startsWith(it) && gone.matchesJsonKey(key.removePrefix(it)) }
 
 internal fun newestRecentFiles(previous: List<String>, path: String): List<String> = (listOf(path) + previous).distinct().take(50)

@@ -9,6 +9,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.content.LocusIdCompat
 import androidx.core.graphics.drawable.IconCompat
+import io.github.mitzacoder.kemiri.data.GoneProjects
 import io.github.mitzacoder.kemiri.protocol.MAIN_THREAD_ID
 import io.github.mitzacoder.kemiri.protocol.NotificationPayload
 import java.security.MessageDigest
@@ -40,6 +41,18 @@ private fun shortcutId(backend: String, projectId: String, coordinatorId: String
 
 internal fun removePushConversation(context: Context, backend: String, projectId: String, coordinatorId: String) {
     context.getSystemService(ShortcutManager::class.java)?.removeLongLivedShortcuts(listOf(shortcutId(backend, projectId, coordinatorId)))
+}
+
+/** Chat shortcuts of projects that are gone. The launcher keeps a pinned one, but it no longer opens anything. */
+internal fun removeProjectConversations(context: Context, gone: GoneProjects) {
+    val manager = context.getSystemService(ShortcutManager::class.java) ?: return
+    val ids = manager.getShortcuts(ShortcutManager.FLAG_MATCH_DYNAMIC or ShortcutManager.FLAG_MATCH_CACHED or ShortcutManager.FLAG_MATCH_PINNED)
+        .filter { shortcut -> shortcut.id.startsWith(CHAT_SHORTCUT_PREFIX) &&
+            parseNotificationPayload(shortcut.intent?.getStringExtra(EXTRA_NOTIFICATION_PAYLOAD))?.let { gone.matches(it.backendKey, it.projectId) } == true }
+        .map { it.id }.distinct()
+    if (ids.isEmpty()) return
+    manager.disableShortcuts(ids, "This project was deleted.")
+    manager.removeLongLivedShortcuts(ids)
 }
 
 /** The same shortcut/person identifies a chat across notifications, title changes and process restarts. */

@@ -17,7 +17,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 
-internal class PreferenceReviewStorage(context: Context, name: String = "kemiri-artifact-reviews") : ReviewStorage {
+internal const val ARTIFACT_REVIEW_PREFERENCES = "kemiri-artifact-reviews"
+internal class PreferenceReviewStorage(context: Context, name: String = ARTIFACT_REVIEW_PREFERENCES) : ReviewStorage {
     private val preferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
     override fun get(key: String) = preferences.getString(key, null)
     override fun set(key: String, text: String) { check(preferences.edit().putString(key, text).commit()) }

@@ -57,6 +57,10 @@ internal fun forgetCoordinatorPreferences(android: Context, chat: Destination.Ch
     android.coordinatorPreferences().edit().remove(chat.preferenceKey("reply:$id")).remove(chat.tasksScopePreferenceKey()).apply()
 }
 
+/** Every key ends in `|<computer>|<project>`. */
+internal fun forgetProjectVisits(preferences: SharedPreferences, gone: GoneProjects) = preferences.removeKeys { gone.matchesKey(it.substringAfter('|')) }
+internal fun forgetProjectVisits(android: Context, gone: GoneProjects) = forgetProjectVisits(android.coordinatorPreferences(), gone)
+
 internal class CoordinatorMessages {
     var messages by mutableStateOf(emptyMap<String, ThreadsMessagesResponseMessagesItem>())
         private set

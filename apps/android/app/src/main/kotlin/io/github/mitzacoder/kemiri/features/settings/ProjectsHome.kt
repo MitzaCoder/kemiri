@@ -12,6 +12,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -37,7 +40,7 @@ import kotlinx.coroutines.launch
  * there, the first-run form. Managing backends moved to Settings → Backends.
  */
 @Composable
-fun ProjectsHome(repository: HarnessRepository, navigate: (Destination) -> Unit, modifier: Modifier = Modifier) {
+fun ProjectsHome(repository: HarnessRepository, navigate: (Destination) -> Unit, modifier: Modifier = Modifier, notice: String? = null, dismissNotice: () -> Unit = {}) {
     val android = LocalContext.current
     val sessions by repository.sessions.collectAsStateWithLifecycle()
     var adding by remember { mutableStateOf<BackendSession?>(null) }
@@ -51,6 +54,12 @@ fun ProjectsHome(repository: HarnessRepository, navigate: (Destination) -> Unit,
                 Text("Every backend's projects.", style = MaterialTheme.typography.bodyMedium, color = Jarvis.colors.fgMuted)
             }
             OutlinedButton(onClick = { navigate(Destination.Settings()) }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Settings") }
+        }
+        if (notice != null) ToneBanner(null) {
+            Row(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
+                Text(notice, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = dismissNotice, modifier = Modifier.heightIn(min = 48.dp)) { Text("Dismiss") }
+            }
         }
         if (sessions.isEmpty()) FirstBackendForm(repository, navigate)
         sessions.forEach { backend -> key(backend.config.key) {

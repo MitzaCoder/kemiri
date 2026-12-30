@@ -20,6 +20,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 
+/** What was chosen for a discussion, by computer, project and message. */
+internal const val DISCUSSION_PREFERENCES = "discussion-actions"
+
 private enum class DiscussionChoice(val label: String, val question: String) {
     Reopen("Reopen the old task instead", "Reopen the old task and drop its follow-up, if there is one?"),
     Answer("Only answer here", "Ask for an answer here and drop the follow-up, if there is one?"),
@@ -28,7 +31,7 @@ private enum class DiscussionChoice(val label: String, val question: String) {
 @Composable
 internal fun DiscussionOverrule(context: ProjectScreenContext, reference: DiscussionReference, details: DiscussionDetails?, homeId: String, messageKey: String, sentAt: Long) {
     val android = LocalContext.current
-    val prefs = remember(android) { android.getSharedPreferences("discussion-actions", Context.MODE_PRIVATE) }
+    val prefs = remember(android) { android.getSharedPreferences(DISCUSSION_PREFERENCES, Context.MODE_PRIVATE) }
     val project = context.route.projectId
     val scope = rememberCoroutineScope()
     val client = context.backend.client
