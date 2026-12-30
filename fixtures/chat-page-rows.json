@@ -1,0 +1,519 @@
+[
+	{
+		"name": "a page stands before the first row that began after it",
+		"items": [
+			{
+				"kind": "user",
+				"key": "user-1",
+				"text": "Go on.",
+				"images": [],
+				"timestamp": 1767261660000
+			},
+			{
+				"kind": "turn",
+				"key": "reply-2",
+				"timestamp": 1767261720000,
+				"parts": [
+					{
+						"type": "text",
+						"key": "p0",
+						"text": "Here is the plan."
+					}
+				]
+			},
+			{
+				"kind": "user",
+				"key": "user-8",
+				"text": "Go on.",
+				"images": [],
+				"timestamp": 1767262080000
+			},
+			{
+				"kind": "turn",
+				"key": "reply-9",
+				"timestamp": 1767262140000,
+				"parts": [
+					{
+						"type": "text",
+						"key": "p0",
+						"text": "Here is the plan."
+					}
+				]
+			}
+		],
+		"pages": [
+			{
+				"id": "a~1",
+				"artifactId": "a",
+				"version": 1,
+				"latestVersion": 1,
+				"at": "2026-01-01T10:05:00.000Z",
+				"savedAt": "2026-01-01T10:05:00.000Z",
+				"group": "task:T1",
+				"workerId": "bed",
+				"job": null
+			}
+		],
+		"clean": [
+			"user-1",
+			"reply-2",
+			"pages:a~1",
+			"user-8",
+			"reply-9"
+		]
+	},
+	{
+		"name": "a page after every row stands last",
+		"items": [
+			{
+				"kind": "user",
+				"key": "user-1",
+				"text": "Go on.",
+				"images": [],
+				"timestamp": 1767261660000
+			},
+			{
+				"kind": "turn",
+				"key": "reply-2",
+				"timestamp": 1767261720000,
+				"parts": [
+					{
+						"type": "text",
+						"key": "p0",
+						"text": "Here is the plan."
+					}
+				]
+			}
+		],
+		"pages": [
+			{
+				"id": "a~1",
+				"artifactId": "a",
+				"version": 1,
+				"latestVersion": 1,
+				"at": "2026-01-01T10:05:00.000Z",
+				"savedAt": "2026-01-01T10:05:00.000Z",
+				"group": "task:T1",
+				"workerId": "bed",
+				"job": null
+			}
+		],
+		"clean": [
+			"user-1",
+			"reply-2",
+			"pages:a~1"
+		]
+	},
+	{
+		"name": "a page does not split the fold and stands below it",
+		"items": [
+			{
+				"kind": "user",
+				"key": "user-1",
+				"text": "Go on.",
+				"images": [],
+				"timestamp": 1767261660000
+			},
+			{
+				"kind": "report",
+				"key": "report-4",
+				"workerId": "bed",
+				"ok": true,
+				"body": "Ready.",
+				"timestamp": 1767261840000
+			},
+			{
+				"kind": "report",
+				"key": "report-6",
+				"workerId": "bed",
+				"ok": true,
+				"body": "Ready.",
+				"timestamp": 1767261960000
+			},
+			{
+				"kind": "turn",
+				"key": "reply-9",
+				"timestamp": 1767262140000,
+				"parts": [
+					{
+						"type": "text",
+						"key": "p0",
+						"text": "Here is the plan."
+					}
+				]
+			}
+		],
+		"pages": [
+			{
+				"id": "a~1",
+				"artifactId": "a",
+				"version": 1,
+				"latestVersion": 1,
+				"at": "2026-01-01T10:05:00.000Z",
+				"savedAt": "2026-01-01T10:05:00.000Z",
+				"group": "task:T1",
+				"workerId": "bed",
+				"job": null
+			}
+		],
+		"clean": [
+			"user-1",
+			"fold",
+			"pages:a~1",
+			"reply-9"
+		],
+		"full": [
+			"user-1",
+			"report-4",
+			"pages:a~1",
+			"report-6",
+			"reply-9"
+		]
+	},
+	{
+		"name": "a job's page stands directly after its finished notice",
+		"items": [
+			{
+				"kind": "user",
+				"key": "user-1",
+				"text": "Go on.",
+				"images": [],
+				"timestamp": 1767261660000
+			},
+			{
+				"kind": "thread",
+				"key": "notice-3",
+				"threadId": "other",
+				"name": "Seed swap",
+				"notice": {
+					"kind": "finished",
+					"summary": "Ready."
+				},
+				"body": "Ready.",
+				"timestamp": 1767261780000
+			},
+			{
+				"kind": "thread",
+				"key": "notice-5",
+				"threadId": "job",
+				"name": "Seed swap",
+				"notice": {
+					"kind": "finished",
+					"summary": "Ready."
+				},
+				"body": "Ready.",
+				"timestamp": 1767261900000
+			},
+			{
+				"kind": "turn",
+				"key": "reply-9",
+				"timestamp": 1767262140000,
+				"parts": [
+					{
+						"type": "text",
+						"key": "p0",
+						"text": "Here is the plan."
+					}
+				]
+			}
+		],
+		"pages": [
+			{
+				"id": "a~1",
+				"artifactId": "a",
+				"version": 1,
+				"latestVersion": 1,
+				"at": "2026-01-01T10:04:00.000Z",
+				"savedAt": "2026-01-01T10:04:00.000Z",
+				"group": "task:T1",
+				"workerId": "bed",
+				"job": {
+					"threadId": "job",
+					"title": "Seed swap"
+				}
+			}
+		],
+		"clean": [
+			"user-1",
+			"notice-3",
+			"notice-5",
+			"pages:a~1",
+			"reply-9"
+		]
+	},
+	{
+		"name": "a job's page whose notice is not loaded follows the normal rule",
+		"items": [
+			{
+				"kind": "user",
+				"key": "user-1",
+				"text": "Go on.",
+				"images": [],
+				"timestamp": 1767261660000
+			},
+			{
+				"kind": "turn",
+				"key": "reply-9",
+				"timestamp": 1767262140000,
+				"parts": [
+					{
+						"type": "text",
+						"key": "p0",
+						"text": "Here is the plan."
+					}
+				]
+			}
+		],
+		"pages": [
+			{
+				"id": "a~1",
+				"artifactId": "a",
+				"version": 1,
+				"latestVersion": 1,
+				"at": "2026-01-01T10:04:00.000Z",
+				"savedAt": "2026-01-01T10:04:00.000Z",
+				"group": "task:T1",
+				"workerId": "bed",
+				"job": {
+					"threadId": "job",
+					"title": "Seed swap"
+				}
+			}
+		],
+		"clean": [
+			"user-1",
+			"pages:a~1",
+			"reply-9"
+		]
+	},
+	{
+		"name": "the full view leaves out what the chat's own coordinator saved",
+		"items": [
+			{
+				"kind": "user",
+				"key": "user-1",
+				"text": "Go on.",
+				"images": [],
+				"timestamp": 1767261660000
+			},
+			{
+				"kind": "turn",
+				"key": "reply-9",
+				"timestamp": 1767262140000,
+				"parts": [
+					{
+						"type": "text",
+						"key": "p0",
+						"text": "Here is the plan."
+					}
+				]
+			}
+		],
+		"pages": [
+			{
+				"id": "a~1",
+				"artifactId": "a",
+				"version": 1,
+				"latestVersion": 1,
+				"at": "2026-01-01T10:04:00.000Z",
+				"savedAt": "2026-01-01T10:04:00.000Z",
+				"group": "task:T1",
+				"workerId": null,
+				"job": null
+			},
+			{
+				"id": "b~1",
+				"artifactId": "b",
+				"version": 1,
+				"latestVersion": 1,
+				"at": "2026-01-01T10:05:00.000Z",
+				"savedAt": "2026-01-01T10:05:00.000Z",
+				"group": "job:job",
+				"workerId": null,
+				"job": {
+					"threadId": "job",
+					"title": "Seed swap"
+				}
+			}
+		],
+		"clean": [
+			"user-1",
+			"pages:a~1",
+			"pages:b~1",
+			"reply-9"
+		],
+		"full": [
+			"user-1",
+			"pages:b~1",
+			"reply-9"
+		]
+	},
+	{
+		"name": "a page older than the loaded rows does not show",
+		"items": [
+			{
+				"kind": "user",
+				"key": "user-3",
+				"text": "Go on.",
+				"images": [],
+				"timestamp": 1767261780000
+			},
+			{
+				"kind": "turn",
+				"key": "reply-9",
+				"timestamp": 1767262140000,
+				"parts": [
+					{
+						"type": "text",
+						"key": "p0",
+						"text": "Here is the plan."
+					}
+				]
+			}
+		],
+		"pages": [
+			{
+				"id": "a~1",
+				"artifactId": "a",
+				"version": 1,
+				"latestVersion": 1,
+				"at": "2026-01-01T10:02:00.000Z",
+				"savedAt": "2026-01-01T10:02:00.000Z",
+				"group": "task:T1",
+				"workerId": "bed",
+				"job": null
+			}
+		],
+		"clean": [
+			"user-3",
+			"reply-9"
+		]
+	},
+	{
+		"name": "a quiet reply between two pages does not part them",
+		"items": [
+			{
+				"kind": "user",
+				"key": "user-1",
+				"text": "Go on.",
+				"images": [],
+				"timestamp": 1767261660000
+			},
+			{
+				"kind": "turn",
+				"key": "reply-4",
+				"timestamp": 1767261840000,
+				"parts": [
+					{
+						"type": "text",
+						"key": "p0",
+						"text": "[quiet] Noted."
+					}
+				]
+			},
+			{
+				"kind": "turn",
+				"key": "reply-9",
+				"timestamp": 1767262140000,
+				"parts": [
+					{
+						"type": "text",
+						"key": "p0",
+						"text": "Here is the plan."
+					}
+				]
+			}
+		],
+		"pages": [
+			{
+				"id": "a~1",
+				"artifactId": "a",
+				"version": 1,
+				"latestVersion": 1,
+				"at": "2026-01-01T10:03:00.000Z",
+				"savedAt": "2026-01-01T10:03:00.000Z",
+				"group": "task:T1",
+				"workerId": "bed",
+				"job": null
+			},
+			{
+				"id": "b~1",
+				"artifactId": "b",
+				"version": 1,
+				"latestVersion": 1,
+				"at": "2026-01-01T10:05:00.000Z",
+				"savedAt": "2026-01-01T10:05:00.000Z",
+				"group": "task:T1",
+				"workerId": "bed",
+				"job": null
+			}
+		],
+		"clean": [
+			"user-1",
+			"pages:a~1",
+			"reply-9"
+		]
+	},
+	{
+		"name": "a new version after a reply stands in its own card",
+		"items": [
+			{
+				"kind": "user",
+				"key": "user-1",
+				"text": "Go on.",
+				"images": [],
+				"timestamp": 1767261660000
+			},
+			{
+				"kind": "turn",
+				"key": "reply-4",
+				"timestamp": 1767261840000,
+				"parts": [
+					{
+						"type": "text",
+						"key": "p0",
+						"text": "Here is the plan."
+					}
+				]
+			},
+			{
+				"kind": "user",
+				"key": "user-9",
+				"text": "Go on.",
+				"images": [],
+				"timestamp": 1767262140000
+			}
+		],
+		"pages": [
+			{
+				"id": "a~1",
+				"artifactId": "a",
+				"version": 1,
+				"latestVersion": 2,
+				"at": "2026-01-01T10:03:00.000Z",
+				"savedAt": "2026-01-01T10:03:00.000Z",
+				"group": "task:T1",
+				"workerId": "bed",
+				"job": null
+			},
+			{
+				"id": "a~2",
+				"artifactId": "a",
+				"version": 2,
+				"latestVersion": 2,
+				"at": "2026-01-01T10:05:00.000Z",
+				"savedAt": "2026-01-01T10:05:00.000Z",
+				"group": "task:T1",
+				"workerId": "bed",
+				"job": null
+			}
+		],
+		"clean": [
+			"user-1",
+			"pages:a~1",
+			"reply-4",
+			"pages:a~2",
+			"user-9"
+		]
+	}
+]

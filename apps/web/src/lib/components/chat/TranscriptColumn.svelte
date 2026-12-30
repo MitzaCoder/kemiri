@@ -1,8 +1,12 @@
 <script lang="ts">
 	import { placeAdminRequests, placeByFinishTime } from '#lib/chat/admin-transcript.js';
+	import { oldestRowTime, pageArtifact, placePageCards, type ChatRow } from '#lib/chat/page-cards.js';
+	import type { ChatPageFeed } from '#lib/chat/page-feed.svelte.js';
+	import PageCard from './PageCard.svelte';
+	import ArtifactDialog from '../artifacts/ArtifactDialog.svelte';
 	import AdminCard from '../AdminCard.svelte';
 	import type { BackendConnection } from '#lib/harness.svelte.js';
-	import type { AdminRequest } from '@kemiri/protocol';
+	import type { AdminRequest, ChatPage } from '@kemiri/protocol';
 	import ChapterNavigation from './ChapterNavigation.svelte';
 	import type { ChapterSource } from '#lib/chat/chapters.js';
 	import { cleanTranscript, disclosureTarget, stepCount, type CleanRow } from '#lib/chat/clean-transcript.js';
@@ -67,7 +71,7 @@
 		onquote,
 		resendLabels,
 		onwaiting,
-		admin,
+		admin, pages,
 		waitingTarget = 'coordinator',
 		answerHref, messageLinks, viewingThread = 'main', messageAnchor
 	}: {
@@ -108,6 +112,8 @@
 		/** What to show when there is nothing to read yet. */
 		empty?: Snippet;
 		admin?: {backend:BackendConnection; projectId:string; threadId?:string; workerId?:string};
+		/** The pages this chat shows as cards; undefined where there are none to show. */
+		pages?: { feed: ChatPageFeed; projectId: string; threadId: string; discussIn?: string; shown: boolean };
 		/** Text selected in the transcript can be quoted into the message; undefined where there is nothing to write. */
 		onquote?: (quote: string) => void;
 		/** Status under a message whose reply failed. */
@@ -127,7 +133,39 @@
 		const atCalls = placeAdminRequests(items, commands?.reverse() ?? [], admin?.threadId, admin?.workerId);
 		return placeByFinishTime(atCalls.items, atCalls.remaining, connected);
 	});
-	const rows: readonly CleanRow[] = $derived(clean ? cleanTranscript(placed.items, viewingThread, running, waitingForUser) : placed.items);
+	const pageRows = $derived(pages?.feed.pages.length ? pages.feed.pages : undefined);
+	const cleanRows = $derived(clean || pageRows ? cleanTranscript(placed.items, viewingThread, running, waitingForUser) : []);
+	const rows: readonly ChatRow[] = $derived.by(() => {
+		const own: readonly CleanRow[] = clean ? cleanRows : placed.items;
+		return pageRows ? placePageCards(own, cleanRows, pageRows, !clean) : own;
+	});
+	// The pages come after the messages are on the screen, and again for older history. A kept chat asks when it is shown.
+	const oldestLoaded = $derived(oldestRowTime(items));
+	$effect(() => {
+		const oldest = oldestLoaded;
+		const feed = pages?.feed;
+		if (!feed || !pages?.shown || !connected || oldest === undefined) return;
+		const timer = setTimeout(() => feed.cover(oldest));
+		return () => clearTimeout(timer);
+	});
+
+	let viewing = $state.raw<ChatPage>();
+	let viewerOpen = $state(false);
+	// A page deleted while it is open takes its viewer with it.
+	$effect(() => { if (viewerOpen && viewing && !pageRows?.some(page => page.artifactId === viewing!.artifactId)) viewerOpen = false; });
+	function viewPage(page: ChatPage) { viewing = page; viewerOpen = true; }
+	const newestRow = (page: ChatPage) => rows.find(row => row.kind === 'pages' && row.card.pages.some(entry => entry.artifactId === page.artifactId && entry.version === page.latestVersion));
+	function goToNewest(page: ChatPage) {
+		const row = newestRow(page);
+		const target = row && [...scroller?.querySelectorAll<HTMLElement>('[data-transcript-key]') ?? []].find(element => element.dataset.transcriptKey === row.key);
+		if (!scroller || !target) { viewPage({ ...page, id: `${page.artifactId}~${page.latestVersion}`, version: page.latestVersion }); return; }
+		stick = false;
+		const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		scroller.scrollBy({ top: target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 64, behavior: calm ? 'instant' : 'smooth' });
+		const card = target.querySelector<HTMLElement>('[data-page-card]');
+		card?.querySelector<HTMLElement>('[aria-expanded]')?.focus({ preventScroll: true });
+		card?.animate([{ boxShadow: '0 0 0 2px var(--accent-2)' }, { boxShadow: '0 0 0 2px var(--accent-2)', offset: 0.4 }, { boxShadow: '0 0 0 2px transparent' }], { duration: 1500, easing: 'ease-out' });
+	}
 	const lastTurn = $derived(items.filter(item => item.kind === 'turn').at(-1));
 	const liveTurn = $derived(items.some(item => item.kind === 'turn' && agentTurnWorking(item, running)));
 	const failed = $derived(runFailed || (lastTurn?.parts.some(part => part.type === 'error' || part.type === 'stopped') ?? false));
@@ -179,7 +217,7 @@
 		const element = scroller;
 		if (!element) return;
 		const restore = (event: Event) => { stick = (event as CustomEvent<{ follow: boolean }>).detail.follow; };
-		const preservePosition = () => { stick = false; };
+		const preservePosition = (event: Event) => { stick = false; holdPressed(event); };
 		element.addEventListener('conversation-scroll-restore', restore);
 		element.addEventListener('preserve-transcript-position', preservePosition);
 		return () => {
@@ -198,6 +236,55 @@
 		scrollToBottom();
 	}
 
+	// Away from the bottom, whatever changes above the reader must not move what they read: a card that folds, a late
+	// line above it, a picture. Browser anchoring is off here, so follow one element. After a press that is the row of
+	// the pressed control, because what it opens may push the next row away on purpose.
+	let held: { element: Element; offset: number; pressed: boolean } | undefined;
+	const offsetOf = (element: Element) => element.getBoundingClientRect().top - scroller!.getBoundingClientRect().top;
+	function holdFirstRow(): void {
+		held = undefined;
+		if (!scroller || stick) return;
+		const elements = scroller.querySelectorAll('[data-transcript-key]');
+		let low = 0;
+		let high = elements.length;
+		while (low < high) {
+			const middle = (low + high) >> 1;
+			if (offsetOf(elements[middle]!) < 0) low = middle + 1; else high = middle;
+		}
+		let element = elements[low];
+		// Only a row that begins on the screen shows where it stands. A row taller than the screen is held by its own top.
+		if (!element || offsetOf(element) >= scroller.clientHeight) element = elements[low - 1];
+		if (element) held = { element, offset: offsetOf(element), pressed: false };
+	}
+	function holdPressed(event: Event): void {
+		const control = event.target instanceof Element ? event.target.closest('button, a, summary, [role="button"]') : null;
+		if (!control || !scroller) return;
+		const row = control.closest('[data-transcript-key]');
+		if (row) held = { element: row, offset: offsetOf(row), pressed: true };
+		else holdFirstRow();
+	}
+	/** The held element moved with the reader's own scroll, whose event may come after a change of size. */
+	function heldMovedBy(element: HTMLElement): void {
+		const scrolled = element.scrollTop - lastScrollTop;
+		// Content that got shorter also moves the scroll, down to its new end. That is not the reader.
+		if (scrolled < 0 && element.scrollTop + element.clientHeight >= element.scrollHeight - 1) return;
+		if (held) held.offset -= scrolled;
+		lastScrollTop = element.scrollTop;
+	}
+	function keepPlace(): void {
+		const element = scroller;
+		if (!element || stick) return;
+		heldMovedBy(element);
+		if (!held?.element.isConnected) { holdFirstRow(); return; }
+		const moved = offsetOf(held.element) - held.offset;
+		if (Math.abs(moved) < 1) return;
+		element.scrollTop += moved;
+		lastScrollTop = element.scrollTop;
+		// At either end the browser cannot scroll that far. Less than a pixel is rounding, and must not add up.
+		const now = offsetOf(held.element);
+		if (Math.abs(now - held.offset) >= 1) held.offset = now;
+	}
+
 	let lastScrollTop = 0;
 	function onscroll(): void {
 		const element = scroller;
@@ -206,7 +293,11 @@
 		// Growth that lands between our own scroll and its event is not the reader leaving the bottom: only moving up is.
 		if (nearBottom) stick = true;
 		else if (element.scrollTop < lastScrollTop) stick = false;
+		const scrolled = element.scrollTop !== lastScrollTop;
+		heldMovedBy(element);
 		lastScrollTop = element.scrollTop;
+		if (stick) held = undefined;
+		else if (scrolled && (!held || held.pressed || held.offset < 0 || held.offset > element.clientHeight)) holdFirstRow();
 		prefetchEarlier();
 	}
 
@@ -261,7 +352,7 @@
 			if (stick && !onlyWarmChanged && sizeChanged && scrollEl) {
 				// `content` is `scroller`'s only child; writing its observed block size pins to the bottom without forcing a layout read.
 				scrollEl.scrollTop = Math.ceil(height);
-			}
+			} else if (!stick) keepPlace();
 			if (canLoadEarlier && !loadingEarlier && !earlierPage.loading && !earlierPage.failed) {
 				const pinnedPastPrefetch =
 					stick && !onlyWarmChanged && height > 0 && scrollerHeight > 0 && height - scrollerHeight > scrollerHeight * 1.5;
@@ -349,7 +440,7 @@
 	<div
 		bind:this={scroller}
 		data-navigation-scroll="transcript"
-		{onscroll}
+		{onscroll} onpointerdowncapture={holdPressed} onkeydowncapture={holdPressed}
 		class="absolute inset-0 overflow-x-hidden overflow-y-auto overscroll-contain"
 		style="overflow-anchor: none"
 	>
@@ -371,7 +462,14 @@
 
 					{#each rows as item, index (item.key)}
 						<div data-transcript-key={item.key} data-chapter={item.kind === 'user' && !item.waiting ? item.entryId ?? item.key.slice(6) : undefined} class={LINE_KINDS.has(item.kind) && LINE_KINDS.has(rows[index - 1]?.kind ?? '') ? '-mt-[1.1rem]' : undefined}>
-							{#if item.kind === 'fold'}
+							{#if item.kind === 'pages'}
+								{#if pages && admin}
+									<div class="-mt-1.5 sm:ml-[2.65rem]">
+										<PageCard card={item.card} feed={pages.feed} client={admin.backend.client} projectId={pages.projectId} threadId={pages.threadId} discussIn={pages.discussIn} shown={pages.shown}
+											newerBelow={page => newestRow(page) !== undefined} onview={viewPage} onnewer={goToNewest} />
+									</div>
+								{/if}
+							{:else if item.kind === 'fold'}
 								<ActivityFold fold={item} {workers} {messageLinks} {messageAnchor} renderItems={originals} />
 							{:else if item.kind === 'reply'}
 								{@render transcriptItem(item.turn, item.before)}
@@ -523,6 +621,10 @@
 		</button>
 	{/if}
 </div>
+
+{#if viewing && pages && admin}
+	<ArtifactDialog artifact={pageArtifact(viewing, pages.projectId, pages.threadId)} version={viewing.version} client={admin.backend.client} bind:open={viewerOpen} />
+{/if}
 
 {#if onquote}
 	<SelectionQuote scope={scroller} {onquote} />

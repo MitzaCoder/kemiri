@@ -47,6 +47,7 @@
 		artifact: suppliedArtifact,
 		client,
 		open = $bindable(false),
+		version,
 		autoplay = true,
 		ondeleted,
 		ondiscuss
@@ -54,6 +55,8 @@
 		artifact: Artifact | undefined;
 		client: HarnessClient;
 		open?: boolean;
+		/** The version to open at; the newest when it is not given. */
+		version?: number;
 		autoplay?: boolean;
 		/** After the backend deleted it. */
 		ondeleted?: (artifactId: string) => void;
@@ -111,6 +114,7 @@
 	let video = $state<ArtifactVideo | null>(null);
 	let scroller = $state<HTMLElement>();
 
+	$effect.pre(() => { if (open) selectedVersion = version; });
 	$effect(() => {
 		if (!open) {
 			selectedVersion = undefined;

@@ -33,7 +33,7 @@ export function placeAdminRequests(items: readonly TranscriptItem[], requests: r
 }
 
 /** When a row began, in milliseconds; undefined for the few kinds that carry no time. */
-function rowTime(item: TranscriptItem): number | undefined {
+export function rowTime(item: TranscriptItem): number | undefined {
 	if (item.kind === 'threadMessage') return Date.parse(item.message.at);
 	if (item.kind === 'cacheWarm') return item.stretch.startedAt;
 	return 'timestamp' in item ? item.timestamp : undefined;

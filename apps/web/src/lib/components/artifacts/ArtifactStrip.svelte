@@ -19,6 +19,7 @@
 		filters = {},
 		items,
 		savedUntil,
+		exclude,
 		max = 5,
 		class: className = ''
 	}: {
@@ -29,6 +30,8 @@
 		items?: readonly Artifact[];
 		/** Only what was saved by then (epoch ms): a thread's earlier finish does not show what it saved later. */
 		savedUntil?: number;
+		/** What another card shows already. */
+		exclude?: (artifact: Artifact) => boolean;
 		/** How many thumbnails before "+N". */
 		max?: number;
 		class?: string;
@@ -52,7 +55,7 @@
 	);
 	const all = $derived(
 		(items ?? feed.current?.artifacts ?? []).filter(
-			(artifact) => savedUntil === undefined || Date.parse(artifact.createdAt) <= savedUntil
+			(artifact) => (savedUntil === undefined || Date.parse(artifact.createdAt) <= savedUntil) && !exclude?.(artifact)
 		)
 	);
 	let expanded = $state(false);

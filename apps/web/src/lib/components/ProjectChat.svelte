@@ -98,6 +98,7 @@
 	import { draftKey } from '#lib/drafts.js';
 	import { draftChannel } from '#lib/draft-channel.js';
 	import EmptyState from '#lib/components/chat/EmptyState.svelte';
+	import { ChatPageFeed } from '#lib/chat/page-feed.svelte.js';
 	import TranscriptColumn from '#lib/components/chat/TranscriptColumn.svelte';
 	import { setContext, tick as afterRender } from 'svelte';
 	import { claimDiscussionNavigation, discussionNavigation } from '#lib/artifact-discuss.svelte.js';
@@ -155,7 +156,7 @@
 	import { withWaiting } from '#lib/waiting.js';
 	import { threadActivityLine, type ThreadCards } from '#lib/threads.js';
 	import type { ProjectThreads } from '#lib/threads.svelte.js';
-	import { backgroundJobCounts, threadState } from '@kemiri/protocol';
+	import { backgroundJobCounts, isHtmlArtifact, threadState, type Artifact } from '@kemiri/protocol';
 	import { isMainThread, shouldSendWorkerDefaults, threadFromAnchor } from '@kemiri/client';
 	import type { MemoryScope, ModelInfo, ModelRef, ThinkingLevel } from '@kemiri/protocol';
 
@@ -268,7 +269,7 @@
   setDockOpen(true); void afterRender().then(() => composer?.focus());
  } });
  function alertsMessage(message: string) { sendError = message; setDockOpen(true); }
- setContext<() => DiscussionChat | undefined>(DISCUSSION_CHAT, () => isThread ? undefined : {
+ setContext<() => DiscussionChat | undefined>(DISCUSSION_CHAT, () => isThread && !coordinatorChat ? undefined : {
 		backend, projectId,
 		relevant(taskId, at) {
 			const task = board?.tasks.find(task => task.id === taskId);
@@ -277,7 +278,7 @@
 	});
 	let discussionNotice = $state<string>();
 	$effect(() => {
-		if (!shown || discussionNavigation.path !== page.url.pathname || isThread || !claimDiscussionNavigation(discussionNavigation.sequence)) return;
+		if (!shown || discussionNavigation.path !== page.url.pathname || (isThread && !coordinatorChat) || !claimDiscussionNavigation(discussionNavigation.sequence)) return;
 		const name = discussionNavigation.projectName;
 		discussionNotice = name ? `Opened main chat in ${name}.` : undefined;
 		sidebarOpen = false;
@@ -911,6 +912,19 @@
 		};
 	});
 
+	let pageFeed = $state.raw<ChatPageFeed>();
+	$effect(() => {
+		if (!backend.supports('chat-pages')) { pageFeed = undefined; return; }
+		const feed = new ChatPageFeed(backend.client, projectId, threadId ?? 'main');
+		pageFeed = feed;
+		return () => feed.stop();
+	});
+	/** A job's notice does not repeat the pages its card shows. Until the pages are known, it leaves out every page. */
+	function hasPageCard(artifact: Artifact): boolean {
+		if (!pageFeed) return false;
+		return pageFeed.loaded ? pageFeed.pages.some(page => page.artifactId === artifact.id) : isHtmlArtifact(artifact);
+	}
+
 	// What the run placed and what left the queue unplaced, from each new view.
 	$effect(() => {
 		const current = session;
@@ -1347,7 +1361,7 @@
 
 {#snippet threadArtifacts(id: string, finishedAt: number | undefined)}
 	{#if backend.supports('artifacts')}
-		<ArtifactStrip {backend} {projectId} filters={{ threadId: id }} savedUntil={finishedAt} class="mt-2" />
+		<ArtifactStrip {backend} {projectId} filters={{ threadId: id }} savedUntil={finishedAt} exclude={hasPageCard} class="mt-2" />
 	{/if}
 {/snippet}
 
@@ -1617,6 +1631,7 @@
 		<div inert={inlinePhoneTab} class="chat-transcript flex min-h-0 flex-1 flex-col overflow-hidden" class:hidden={inCode && (dockTab !== 'chat' || readerSelected)}>
 				{#key session}
 				<TranscriptColumn admin={{backend, projectId, threadId:threadId ?? 'main'}}
+					pages={pageFeed && { feed: pageFeed, projectId, threadId: threadId ?? 'main', ...(coordinatorChat && threadId ? { discussIn: threadId } : {}), shown }}
 					chapterSource={{ active: shown, first: session?.entries[0]?.id,
 						page: backend.supports('chat-chapters') ? (before) => backend.client.page(projectId, { chaptersOnly: true, ...(threadId ? {threadId} : {}), ...(before ? {before} : {}) }) : undefined }}
 					onReadingHistory={reading => { if (session) session.watch.retainHistory = reading; }}

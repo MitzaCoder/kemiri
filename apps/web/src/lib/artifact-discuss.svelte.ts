@@ -4,7 +4,7 @@ import type { HarnessClient } from '@kemiri/client';
 import type { Artifact } from '@kemiri/protocol';
 import { discussHeader } from './artifact-discuss.js';
 import { moveReviewToDraft } from './artifact-review-draft.js';
-import { projectHref } from './backends.js';
+import { projectHref, threadHref } from './backends.js';
 import { draftKey } from './drafts.js';
 import { harness } from './harness.svelte.js';
 
@@ -34,12 +34,12 @@ export function takeArtifactDrag(event: DragEvent) {
 	return drag;
 }
 
-export async function discussArtifact(client: HarnessClient, artifact: Artifact, close?: () => void) {
+export async function discussArtifact(client: HarnessClient, artifact: Artifact, close?: () => void, threadId?: string) {
 	const backend = harness.backends.find(backend => backend.client === client);
 	if (!backend) throw new Error('The artifact’s backend is unavailable.');
-	const path = projectHref(backend.id, artifact.projectId);
+	const path = threadId && threadId !== 'main' ? threadHref(backend.id, artifact.projectId, threadId) : projectHref(backend.id, artifact.projectId);
 	const projectName = page.url.pathname !== path ? backend.projects.find(project => project.id === artifact.projectId)?.name ?? 'the artifact’s project' : undefined;
-	moveReviewToDraft(localStorage, window, draftKey(backend.id, artifact.projectId), discussHeader(artifact), artifact.taskId ?? undefined, true);
+	moveReviewToDraft(localStorage, window, draftKey(backend.id, artifact.projectId, threadId), discussHeader(artifact), artifact.taskId ?? undefined, true);
 	close?.();
 	if (page.url.pathname !== path || page.url.search || page.url.hash) await goto(path);
 	Object.assign(discussionNavigation, { path, projectName, sequence: discussionNavigation.sequence + 1 });

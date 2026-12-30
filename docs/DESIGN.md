@@ -5462,6 +5462,18 @@ later from this section.
   `chatPageCards` in `packages/client` turns rows and the chat's visible messages into cards. Messages between pages,
   and whether the owner wrote since, are the only part left to the apps, because only they know which rows the chat view
   shows. `fixtures/chat-pages.json` is the shared contract for web and Android.
+  **The page card on the web (T857, "Unfold").** `chat/PageCard.svelte` stands at a page's time in coordinator and
+  background job chats, in both views. The words fold and open it, the picture opens `ArtifactDialog` at that version.
+  It is open until the owner writes again. His own choice is kept on the device while it differs from the chat's.
+  `ChatPageFeed` (`chat/page-feed.svelte.ts`) belongs to the mounted `ProjectChat`, so a kept chat follows pushes and
+  asks nothing when it is shown again. It first asks after the messages are drawn, then only for older history, and for
+  the whole range after a reconnect. The transcript never waits for it.
+  `placePageCards` (`chat/page-cards.ts`) runs after folding, so a card never splits a fold. Cards are grouped by the
+  Clean rows in both views and keep one key. The full view leaves out what the chat's own coordinator saved, and a job
+  notice's strip leaves out what a card shows. `fixtures/chat-page-rows.json` is the contract for placement.
+  Pictures ask for an address only near the screen in a chat that is shown. A loaded address is reused, also by the
+  folded card. The 16:9 box has its size from the start and keeps it when the picture turns out not to exist. A page
+  known to have none shows its headings, or its file icon, in a box as tall as they need.
   The full viewer still renders pages under its own policy.
 - **The Files section of a task** shows pages first, **Media** (images, videos, audio and PDFs) as a carousel, and **other files**
   (text, audio, anything else) as the simple row list under it, opening `ArtifactDialog` as before. Media
@@ -10998,6 +11010,9 @@ in that conversation. This is a display rule, not the outside-model approval cou
   after the network wait or a later animation frame. Removing the exhausted-history spinner row is anchored too.
   This preserves scrolling during the request and avoids double compensation by the browser. Tail-only growth keeps
   the existing bottom-follow path, scroll-to-bottom control, waiting messages and composers/drafts.
+  Away from the bottom, `TranscriptColumn` also holds the first row that begins on the screen through every other change
+  of size (T857): a card that folds, a late line above, a deletion. After a press it holds the pressed control's row.
+  Its size observer measures only that one row, and nothing while the chat follows the bottom.
   Android's shared `ChatScreen` anchors a fresh watch at the latest message after its first window loads. Position
   belongs to the live watch, so a new project cannot restore an index from history it has not loaded. Nested scroll
   deltas toward older messages within six rows of the boundary can request one page per gesture, including its fling.
