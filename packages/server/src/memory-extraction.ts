@@ -1,4 +1,5 @@
 import { isWorkerOnlyModel } from "./official-agents/provider.ts";
+import { backgroundPause } from "./event-loop.ts";
 /**
  * Extracting memories after a coordinator compaction.
  *
@@ -95,6 +96,7 @@ export class MemoryExtractionStore {
 	readonly #log: (message: string) => void;
 	readonly #cache = new Map<string, ExtractionRecord>();
 	#queue: Promise<unknown> = Promise.resolve();
+	readonly #scans = new Map<string, Promise<unknown>>();
 
 	constructor(options: MemoryExtractionStoreOptions) {
 		this.#projects = options.projects;
@@ -166,6 +168,16 @@ export class MemoryExtractionStore {
 	async #save(projectId: string, next: ExtractionRecord): Promise<void> {
 		await writeJsonFile(this.fileOf(projectId), { version: 1, lastProcessedEntryId: next.main, threads: next.threads, failures: next.failures });
 		this.#cache.set(projectId, next);
+	}
+
+	/**
+	 * Run one scan at a time per project. Opening a project wakes every chat's service at once, and a chat that never had a
+	 * summary is read whole: together they would come before the chat the user is waiting for.
+	 */
+	oneScan<T>(projectId: string, scan: () => Promise<T>): Promise<T> {
+		const run = (this.#scans.get(projectId) ?? Promise.resolve()).then(scan);
+		this.#scans.set(projectId, run.catch(() => undefined));
+		return run;
 	}
 
 	/** Record that a compaction entry was handled. Only moves forward, so a late write cannot rewind it. */
@@ -359,7 +371,7 @@ export class MemoryExtractionService {
 
 	async #drain(): Promise<void> {
 		while (!this.#stopped) {
-			const entry = await this.#nextCompaction();
+			const entry = await this.#options.store.oneScan(this.#options.project().id, () => this.#nextCompaction());
 			if (entry === undefined) return;
 			const projectId = this.#options.project().id;
 			const previous = await this.#options.store.failure(projectId, this.#trackedConversation);
@@ -384,6 +396,10 @@ export class MemoryExtractionService {
 		let cursor: Cursor | undefined;
 		let scanned = 0;
 		while (scanned < SCAN_MAX_ENTRIES) {
+			// Checked on both sides: closing the project must not wait for the scans still in line.
+			if (this.#stopped) return undefined;
+			await backgroundPause();
+			if (this.#stopped) return undefined;
 			const page = await this.#options.conversation.entries(
 				{ minEntryId: (last + 1) as EntryId, order: "ascending" },
 				SCAN_PAGE_ENTRIES,

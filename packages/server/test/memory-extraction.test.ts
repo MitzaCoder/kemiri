@@ -275,6 +275,25 @@ describe("extraction after a compaction", () => {
 	}, 30_000);
 });
 
+describe("looking for missed compactions", () => {
+	it("scans one chat of a project at a time, and goes on after a scan that failed", async () => {
+		const root = await mkdtemp(join(tmpdir(), "extraction-scans-"));
+		cleanups.push(() => rm(root, { recursive: true, force: true }));
+		const store = new MemoryExtractionStore({ projects: new ProjectStore(root) });
+		const order: string[] = [];
+		let release: () => void = () => undefined;
+		const held = new Promise<void>(resolve => { release = resolve; });
+		const first = store.oneScan("p", async () => { order.push("first"); await held; throw new Error("unreadable"); });
+		const failed = first.catch((error: Error) => error.message);
+		const second = store.oneScan("p", async () => { order.push("second"); return 2; });
+		await store.oneScan("other", async () => { order.push("other project"); });
+		expect(order).toEqual(["first", "other project"]);
+		release();
+		expect(await failed).toBe("unreadable");
+		expect(await second).toBe(2);
+	});
+});
+
 describe("the progress file", () => {
 	it("keeps main's and each background thread's last extracted compaction apart, across a restart", async () => {
 		const root = await mkdtemp(join(tmpdir(), "extraction-store-"));

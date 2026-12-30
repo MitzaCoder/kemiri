@@ -1,4 +1,5 @@
 import { agentCodeLinkSource, validateAgentCodeLinks } from "./agent-code-links.ts";
+import { eventLoopTurn } from "./event-loop.ts";
 import { linkOverviewHistory, OverviewRecordsDoc, recordOverviewStatus, recordOverviewStepsWait, type OverviewRecords } from "./overview-records.ts";
 import { enqueueCoordinatorNotes, type PendingCoordinatorNote } from "./coordinator-notes.ts";
 import { AnswerStore, answerMatchesQuery, answerTitle, isOwnerQuestion, ownerQuestion, shouldFileAnswer, taskDescriptionFromAnswer, type OwnerQuestion } from "./answers.ts";
@@ -3365,10 +3366,11 @@ export class BoardService {
     }
    }
 		}, BACKGROUND_CONTEXT);
-		await this.reconcileActivity();
-  await this.checkWaiting();
-  await this.checkPaused();
-		await this.checkReports();
+		// Each of these reads or commits the whole board; requests of other projects run in between.
+		for (const check of [() => this.reconcileActivity(), () => this.checkWaiting(), () => this.checkPaused(), () => this.checkReports()]) {
+			await eventLoopTurn();
+			await check();
+		}
 	}
 
 	/** The board; a task whose 7 days passed is archived in storage on the way. */

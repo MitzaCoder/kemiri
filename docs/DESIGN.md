@@ -7244,6 +7244,11 @@ persisted worker records and durable transcript run control reconcile sources: i
 finished transcripts cannot claim working. Missing transcripts become unknown. Legacy Now
 is never a phase; existing historical snapshots keep their original prose.
 
+Awaiting storage does not let anything else run: SQLite answers in the server's own thread, so a chain of reads and
+commits holds every project and connection until it ends. Long chains call `eventLoopTurn()` (`event-loop.ts`) between
+steps that are complete in themselves: `#openRuntime`, the checks of `BoardService.ensureDocument()` and the pages of
+the first context count. A new step in opening a project needs one too when it walks the board or a transcript.
+
 `BoardService.sharedState()` is the usual way to look something up on the board. It returns one normalized, deeply frozen
 copy per stored version: the store never changes a version it handed out, so the copy is keyed weakly by that object, a
 read after any commit copies again and an old copy cannot be served. A caller that tries to change it throws. It leaves
@@ -10077,6 +10082,9 @@ builds its context from only the parts relevant to the task.
   `memory-extraction.json` keeps attempt counts and the latest failure per conversation; only success or giving up
   after three failed attempts advances its progress mark. Giving up retains the reason and is logged, including
   across a restart between the final failure and the progress write. Old progress files still load.
+  Looking for missed compactions reads a chat that never had one from its first entry, on every start. So a project's
+  chats are scanned one at a time (`MemoryExtractionStore.oneScan`) with a short pause before each page: nobody waits for
+  this scan, and it must not come before the chat being opened.
   Each extraction gets one opaque provider session ID, shared by every part and tool round. The web app shows each commit
   with an undo.
 

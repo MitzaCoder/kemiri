@@ -109,6 +109,7 @@ import { createFolderContextExtension } from "./folder-context.ts";
 import { resolveAgentDir, resolveClaudeDir, resolveConfigDir } from "./data-dir.ts";
 import { LowDiskSpaceError, ServerError, errorMessage } from "./errors.ts";
 import { MemoryExtractionService, MemoryExtractionStore } from "./memory-extraction.ts";
+import { eventLoopTurn } from "./event-loop.ts";
 import type { MemoryMaintenanceService } from "./memory-maintenance.ts";
 import { MemoryStore, type MemoryCommit } from "./memory.ts";
 import { MemoryService } from "./memory-tools.ts";
@@ -2290,7 +2291,9 @@ export class ProjectManager {
 			for (const id of removal?.retiredChats ?? []) coordinators.removedConversations.add(id);
 			for (const row of removal?.cleanup ?? []) for (const id of row.threadIds) coordinators.deleting.add(id);
 			await workers.migrateLegacyWorkerModels();
+			await eventLoopTurn();
 			await board.ensureDocument();
+			await eventLoopTurn();
 			await board.answers?.repairTitles(message => this.#log(`project ${project.id}: ${message}`));
    // Migrate existing conversations too: old children predate role-specific MCP selection.
    for (const place of coordinators.places()) {
@@ -2346,6 +2349,7 @@ export class ProjectManager {
 			startupRestartLimit = startupRecovery.requiredRestartLimit;
 		}
 
+		await eventLoopTurn();
 		await this.#attentionStore.read(project.id);
 		const updateAttention = (patch: Partial<import("@kemiri/protocol").ProjectAttention>, legacyPatch?: Partial<import("@kemiri/protocol").ProjectAttention>, pendingLaterAt?: string | null) => {
 			if (this.#attentionStore.update(project.id, patch, legacyPatch, pendingLaterAt)) void this.#emitProject(project.id);
@@ -2408,6 +2412,7 @@ export class ProjectManager {
 			log: (message) => this.#log(`project ${project.id}: ${message}`),
 		});
 		mainActivity = activity;
+		await eventLoopTurn();
 		await activity.start();
 
 		// The thread list is pushed when it differs from the last one pushed; many changes in a row cost one read.
@@ -2468,6 +2473,7 @@ export class ProjectManager {
 		entry.stopThreads = () => threads.stop();
 		let finishedWorkers = "";
   let closedTasks = "";
+		await eventLoopTurn();
   entry.stopWorkersWatch = await workers
 			.watch((list, defaults) => {
     const finished = JSON.stringify(list.filter(worker => worker.workspacePath && worker.status !== "running").map(worker => [worker.workspacePath, worker.status, worker.taskId]).sort());
