@@ -47,6 +47,7 @@
 	import type { TaskViewDesignProps } from '#lib/task-view/designs.js';
 	import { showTaskReview, titleAboveBody } from '#lib/task-view/header.js';
 	import { activityFact, checksFact, deliveryFact, linkedTasksFact, nextAsOneLine, notesFact, reportHeading, taskPageSections, taskPageStage, timeFact } from '#lib/task-view/page-sections.js';
+	import { citedArtifactIds } from '#lib/task-files.js';
 	import { rememberReadingPlace } from '#lib/task-view/reading-place.js';
 	import { waitingSummary } from '#lib/task-waiting.js';
 	import { latestEndedWorker, minutesWords, workerReason } from '#lib/task-workers.js';
@@ -154,12 +155,17 @@
 	$effect(() => reply && model.registerReply(reply));
 
 	// A board push can move parts and whole sections. Hold on to what the reader sees, also where the browser does not.
+	function keepReadingPlace(change: () => void): void {
+		const restore = taskBody && rememberReadingPlace(taskBody);
+		change();
+		if (restore) void tick().then(() => restore(new Set()));
+	}
 	let shown: { viewKey: string; sections: string; standings: Map<string, string> } | undefined;
 	$effect.pre(() => {
 		const viewKey = model.viewTaskKey;
 		const sections = taskPageSections(stage).join();
 		const standings = new Map(parts.map(part => [`row:${part.id}`, part.standing]));
-		void [task, needsYou, work];
+		void [task, needsYou, work, artifacts];
 		const before = shown;
 		shown = { viewKey, sections, standings };
 		if (!taskBody || !before || before.viewKey !== viewKey) return;
@@ -469,10 +475,10 @@
 									backendId={backend.id} {projectId} projectWorkers={model.projectWorkers} workerHref={model.workerTranscriptHref} taskHref={model.taskHref} />
 							{:else if section === 'apps'}<TaskApps {backend} {projectId} taskId={task.id} />
 							{:else if section === 'files' && artifacts.length > 0}
-								<section class="task-section" aria-labelledby="task-files-heading" data-reading-block="files">
-									<header class="task-section-header"><h2 id="task-files-heading">Files</h2><span class="task-section-fact">{artifacts.length}</span></header>
-									<TaskFiles {artifacts} {partLabel} client={backend.client} {projectId} onupdatetags={model.supportsArtifactTags ? model.updateArtifactTags : undefined} />
-								</section>
+								{#key task.id}
+									<TaskFiles {artifacts} cited={citedArtifactIds(task.report)} finished={stage === 'finished'} {partLabel} client={backend.client} {projectId}
+										onupdatetags={model.supportsArtifactTags ? model.updateArtifactTags : undefined} {keepReadingPlace} />
+								{/key}
 							{:else if section === 'report'}{@render report()}
 							{:else if section === 'notDone' && (fields?.hasNotDone || derivedNotDone.length)}
 								<section class="task-section" aria-labelledby="task-not-done-heading" data-reading-block="notDone">

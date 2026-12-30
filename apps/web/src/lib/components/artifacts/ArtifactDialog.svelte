@@ -49,6 +49,7 @@
 		open = $bindable(false),
 		version,
 		autoplay = true,
+		partName,
 		ondeleted,
 		ondiscuss
 	}: {
@@ -58,6 +59,8 @@
 		/** The version to open at; the newest when it is not given. */
 		version?: number;
 		autoplay?: boolean;
+		/** The part of a request it was made for. */
+		partName?: string;
 		/** After the backend deleted it. */
 		ondeleted?: (artifactId: string) => void;
 		ondiscuss?: () => void;
@@ -217,7 +220,10 @@
 		{#if index > 0}<span aria-hidden="true">·</span>{/if}
 		<span>{fact}</span>
 	{/each}
-	{#if item.taskId}
+	{#if partName}
+		<span aria-hidden="true">·</span>
+		<span>from “{partName}”</span>
+	{:else if item.taskId}
 		<span aria-hidden="true">·</span>
 		<span>for <span class="font-mono">{item.taskId}</span></span>
 	{/if}
@@ -278,6 +284,7 @@
 			<Dialog.Description class="sr-only">Sandboxed HTML page. Use Artifact actions for source, versions, printing and closing.</Dialog.Description>
 				<ArtifactText {artifact} {client} roomy fullSpace onclose={() => open = false}>
 					{#snippet menuActions()}
+						{#if partName}<div class="max-w-64 px-3 py-1 text-xs text-(--chat-fg-muted)">From “{partName}”</div>{/if}
 						{#if versions.length > 1}
 							<DropdownMenu.Item disabled={versionIndex <= 0} onSelect={() => selectedVersion = versions[versionIndex - 1]?.version}>Previous version</DropdownMenu.Item>
 							<DropdownMenu.Item disabled={versionIndex >= versions.length - 1} onSelect={() => selectedVersion = versions[versionIndex + 1]?.version}>Next version</DropdownMenu.Item>

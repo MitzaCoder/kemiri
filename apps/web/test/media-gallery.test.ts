@@ -4,22 +4,17 @@ import {
 	addTags,
 	clampPercent,
 	comparePairs,
-	mediaSlides,
-	mediaSlideLabel,
 	containedRect,
 	dividerAfterKey,
 	dividerAtPointer,
-	filterByTag,
 	flightTransform,
 	isMedia,
-	keepIndex,
 	loadsFull,
 	nearestSlide,
+	pictureSubject,
+	tagsOfOtherHalf,
 	projectTags,
 	removeTag,
-	resolveTagFilter,
-	slideLabel,
-	slideLook,
 	MEDIA_MOTION,
 	easeOut,
 	scrollPosition,
@@ -70,7 +65,7 @@ describe("splitMedia", () => {
 	});
 });
 
-describe("tags: counts, filter and fallback", () => {
+describe("tag counts", () => {
 	const items = [
 		artifact({ tags: ["web", "phone", "dark"] }),
 		artifact({ tags: ["web", "desktop"] }),
@@ -90,26 +85,6 @@ describe("tags: counts, filter and fallback", () => {
 		expect(tagCounts([])).toEqual([]);
 	});
 
-	it("filters by one tag, or keeps everything for null", () => {
-		expect(filterByTag(items, "phone")).toHaveLength(2);
-		expect(filterByTag(items, "nope")).toHaveLength(0);
-		expect(filterByTag(items, null)).toHaveLength(4);
-		expect(filterByTag(items, null)).not.toBe(items);
-	});
-
-	it("lets go of a tag nothing carries any more", () => {
-		const counts = tagCounts(items);
-		expect(resolveTagFilter(counts, "web")).toBe("web");
-		expect(resolveTagFilter(counts, "gone")).toBeNull();
-		expect(resolveTagFilter(counts, null)).toBeNull();
-	});
-});
-
-describe("slideLabel", () => {
-	it("says the kind, the position among the shown media and the title or name", () => {
-		expect(slideLabel(artifact({ title: "Checkout" }), 2, 8)).toBe("Screenshot 3 of 8: Checkout");
-		expect(slideLabel(artifact({ kind: "video", name: "run.webm" }), 0, 1)).toBe("Video 1 of 1: run.webm");
-	});
 });
 
 describe("carousel position", () => {
@@ -134,26 +109,10 @@ describe("carousel position", () => {
 		expect(stepIndex(0, 0, "ArrowRight")).toBeUndefined();
 	});
 
-	it("keeps the same artifact in view when the list changes", () => {
-		const [a, b, c, d] = [artifact(), artifact(), artifact(), artifact()] as [Artifact, Artifact, Artifact, Artifact];
-		expect(keepIndex([a, b, c], 1, [a, b, c, d])).toBe(1);
-		expect(keepIndex([a, b, c], 2, [c, a, b])).toBe(0);
-		// The shown one went away: the nearest position, clamped.
-		expect(keepIndex([a, b, c], 2, [a, b])).toBe(1);
-		expect(keepIndex([a, b, c], 1, [])).toBe(0);
-	});
-
 	it("loads full images only near the active slide", () => {
 		expect([-2, -1, 0, 1, 2].map(loadsFull)).toEqual([false, true, true, true, false]);
 	});
 
-	it("dims and shrinks slides beside the middle, no further than one step", () => {
-		expect(slideLook(0)).toEqual({ scale: 1, opacity: 1 });
-		expect(slideLook(1).scale).toBeLessThan(1);
-		expect(slideLook(-1)).toEqual(slideLook(1));
-		expect(slideLook(3)).toEqual(slideLook(1));
-		expect(slideLook(0.5).opacity).toBeGreaterThan(slideLook(1).opacity);
-	});
 });
 
 describe("comparePairs", () => {
@@ -182,16 +141,40 @@ describe("comparePairs", () => {
 		expect(comparePairs([before, after]).get(before.id)?.after).toBe(after);
 	});
 
-	it("pairs several of a kind in order of save time and leaves the extra one out", () => {
+	it("pairs several of a kind by file name, then by title, in any order", () => {
+		const tags = (state: string) => ["web", "phone", state];
+		const cart = [artifact({ name: "cart--web-phone-before.png", tags: tags("before") }), artifact({ name: "cart--web-phone-after.png", tags: tags("after") })] as const;
+		const plain = [artifact({ name: "phone-list-before.png", tags: tags("before") }), artifact({ name: "after-list-phone.png", tags: tags("after") })] as const;
+		const titled = [artifact({ title: "The door, before", tags: tags("before") }), artifact({ title: "The door, after", tags: tags("after") })] as const;
+		const pairs = comparePairs([titled[1], cart[1], plain[0], titled[0], plain[1], cart[0]]);
+		for (const [before, after] of [cart, plain, titled]) expect(pairs.get(before.id)).toEqual({ before, after });
+		expect(pairs.size).toBe(6);
+	});
+
+	it("does not guess between several leftovers", () => {
 		const b1 = artifact({ tags: ["web", "before"] });
 		const b2 = artifact({ tags: ["web", "before"] });
 		const a1 = artifact({ tags: ["web", "after"] });
-		const a2 = artifact({ tags: ["web", "after"] });
-		const b3 = artifact({ tags: ["web", "before"] });
-		const pairs = comparePairs([a2, b3, a1, b2, b1]);
-		expect(pairs.get(b1.id)?.after).toBe(a1);
-		expect(pairs.get(b2.id)?.after).toBe(a2);
-		expect(pairs.has(b3.id)).toBe(false);
+		expect(comparePairs([b1, b2, a1]).size).toBe(0);
+		expect(comparePairs([b1, a1]).size).toBe(2);
+	});
+
+	it("stays a pair when the tags of one half change", () => {
+		const before = { tags: ["web", "before"] };
+		expect(tagsOfOtherHalf(before, ["web", "after"], ["web", "after", "checkout"])).toEqual(["web", "before", "checkout"]);
+		expect(tagsOfOtherHalf(before, ["web", "after"], ["after"])).toEqual(["before"]);
+		// Taking the mark off is how a pair is undone, and the other half keeps its own.
+		expect(tagsOfOtherHalf(before, ["web", "after"], ["web"])).toEqual(["web", "before"]);
+	});
+
+	it("does not pair pictures of two tasks", () => {
+		expect(comparePairs([artifact({ taskId: "T2", tags: ["before"] }), artifact({ taskId: "T3", tags: ["after"] })]).size).toBe(0);
+	});
+
+	it("reads the subject from a file name", () => {
+		expect(pictureSubject({ name: "order-form--web-dark-after.png", tags: ["web", "dark", "after"] })).toBe("order-form");
+		expect(pictureSubject({ name: "order-form-dark-after.png", tags: ["dark", "after"] })).toBe("order-form");
+		expect(pictureSubject({ name: "after.png", tags: ["after"] })).toBe("after");
 	});
 
 	it("ignores videos, items with both tags, and untagged items", () => {
@@ -203,13 +186,6 @@ describe("comparePairs", () => {
 			artifact(),
 		];
 		expect(comparePairs(items).size).toBe(0);
-	});
-
-	it("needs both members in the list it is given", () => {
-		const before = artifact({ tags: ["web", "before"] });
-		const after = artifact({ tags: ["web", "after"] });
-		expect(comparePairs(filterByTag([before, after], "before")).size).toBe(0);
-		expect(comparePairs(filterByTag([before, after], "web")).size).toBe(2);
 	});
 });
 
@@ -295,7 +271,6 @@ describe("the shared-element flight", () => {
 describe("carousel motion", () => {
 	it("the timings are short", () => {
 		expect(MEDIA_MOTION.slideMs).toBeLessThanOrEqual(240);
-		expect(MEDIA_MOTION.captionMs).toBeLessThanOrEqual(120);
 		expect(MEDIA_MOTION.viewerOpenMs).toBeLessThanOrEqual(280);
 		expect(MEDIA_MOTION.viewerCloseMs).toBeLessThanOrEqual(220);
 	});
@@ -324,49 +299,3 @@ describe("carousel motion", () => {
 	});
 });
 
-
-describe("mediaSlides", () => {
-	it("moves a pair ahead of singles when its before image gets a new version, even under a filter", () => {
-		const before = artifact({ tags: ["web", "before"] });
-		const after = artifact({ tags: ["web", "after"] });
-		const solo = artifact({ tags: ["web"] });
-		const revised = { ...before, version: 2, createdAt: artifact().createdAt };
-		const { media } = splitMedia([after, solo, revised, artifact()]);
-		const web = filterByTag(media, "web");
-		expect(web).toEqual([revised, solo, after]);
-		expect(mediaSlides(web)).toEqual([{ artifact: after, pair: { before: revised, after } }, { artifact: solo }]);
-	});
-	it("collapses a pair at its newest position with the after thumbnail and one count", () => {
-		const before = artifact({ tags: ["web", "before"] });
-		const video = artifact({ kind: "video" });
-		const after = artifact({ tags: ["after", "web"], title: "Checkout" });
-		const slides = mediaSlides(splitMedia([before, video, after]).media);
-		expect(slides.map((slide) => slide.artifact.id)).toEqual([after.id, video.id]);
-		expect(slides[0]?.pair).toEqual({ before, after });
-		expect(mediaSlideLabel(slides[0]!, 0, slides.length)).toBe("Before and after: Checkout");
-		expect(mediaSlideLabel(slides[1]!, 1, slides.length)).toStartWith("Video 2 of 2:");
-	});
-	it("preserves order when after arrives first and pairs repeated tag sets in save order", () => {
-		const after1 = artifact({ tags: ["after"] });
-		const before1 = artifact({ tags: ["before"] });
-		const before2 = artifact({ tags: ["before"] });
-		const after2 = artifact({ tags: ["after"] });
-		const solo = artifact();
-		const slides = mediaSlides([after1, before1, before2, solo, after2]);
-		expect(slides.map((slide) => slide.artifact.id)).toEqual([after1.id, after2.id, solo.id]);
-		expect(slides.map((slide) => slide.pair?.before.id)).toEqual([before1.id, before2.id, undefined]);
-	});
-	it("pairs only within the filter and restores individual pages in separate mode", () => {
-		const before = artifact({ tags: ["web", "before"] });
-		const after = artifact({ tags: ["web", "after"] });
-		const items = [before, after];
-		expect(mediaSlides(filterByTag(items, "before"))).toEqual([{ artifact: before }]);
-		expect(mediaSlides(filterByTag(items, "web"))).toHaveLength(1);
-		expect(mediaSlides(items, true)).toEqual(items.map((artifact) => ({ artifact })));
-	});
-	it("leaves unpaired, ambiguous and video media alone, including empty lists", () => {
-		const items = [artifact({ tags: ["before"] }), artifact({ tags: ["before", "after"] }), artifact({ kind: "video", tags: ["after"] })];
-		expect(mediaSlides(items)).toEqual(items.map((artifact) => ({ artifact })));
-		expect(mediaSlides([])).toEqual([]);
-	});
-});

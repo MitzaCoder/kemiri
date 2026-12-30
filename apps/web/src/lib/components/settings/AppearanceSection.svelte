@@ -14,7 +14,6 @@
 	import FontSizeStepper from './FontSizeStepper.svelte';
 	import { codeWrap } from '#lib/code-wrap.svelte.js';
 	import { timelineOrder } from '#lib/timeline-order.svelte.js';
-	import { mediaDisplay } from '#lib/media-display.svelte.js';
 	import SettingsGroup from '#lib/components/settings/SettingsGroup.svelte';
 	import SettingsRow from '#lib/components/settings/SettingsRow.svelte';
 	import SettingsSection from '#lib/components/settings/SettingsSection.svelte';
@@ -35,7 +34,6 @@
 	function resetReadingChoices(): void {
 		codeWrap.reset();
 		timelineOrder.reset();
-		mediaDisplay.setSeparate(false);
 	}
 
 	function onkeydown(event: KeyboardEvent): void {
@@ -147,9 +145,6 @@
 		</SettingsRow>
 		<SettingsRow label="Timeline order" control="auto">
 			<span class="text-sm text-muted-foreground">{timelineOrder.order === 'newest' ? 'Newest first' : 'Oldest first'}</span>
-		</SettingsRow>
-		<SettingsRow label="Image compare" control="auto">
-			<span class="text-sm text-muted-foreground">{mediaDisplay.separate ? 'Show singly' : 'Compare pairs'}</span>
 		</SettingsRow>
 		<div class="px-4 py-3 sm:px-5"><Button variant="outline" onclick={resetReadingChoices}>Reset reading choices</Button></div>
 	</SettingsGroup>

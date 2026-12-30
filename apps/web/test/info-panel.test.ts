@@ -17,5 +17,5 @@ test('main, thread and worker Info panels show context without an Artifacts sect
 test('artifacts remain available in project panels, task sheets and transcripts', async () => {
 	expect(await component('ProjectChat')).toContain('<ArtifactStrip');
 	expect(await component('BoardTaskEditor')).toContain('<ArtifactList');
-	expect(await component('artifacts/TaskFiles')).toContain('<MediaGallery');
+	expect(await component('task-view/OnePageTaskView')).toContain('<TaskFiles');
 });

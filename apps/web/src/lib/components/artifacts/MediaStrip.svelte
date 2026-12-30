@@ -1,29 +1,25 @@
 <script lang="ts">
 	import ArrowLeftRightIcon from '@lucide/svelte/icons/arrow-left-right';
 	import type { HarnessClient } from '@kemiri/client';
-	import type { Artifact } from '@kemiri/protocol';
+	import type { TaskFile } from '#lib/task-files.js';
 	import { onDestroy, tick } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { MEDIA_MOTION, scrollPosition, stepIndex } from '#lib/media-gallery.js';
-	import { artifactTitle } from '#lib/artifacts.js';
 	import ArtifactThumb from './ArtifactThumb.svelte';
 
 	/**
-	 * The row of small pictures under the carousel: one per slide, the current one outlined and kept in view, a tap jumps to
-	 * it. One tab stop (the current one); ←/→ move along it. A small mark shows the items that have a before/after partner.
+	 * The row of small pictures under the viewer: one per slide, the current one outlined and kept in view, a tap jumps to
+	 * it. One tab stop (the current one); ←/→ move along it. A small mark shows a before and its after.
 	 */
 	let {
-		items,
+		files,
 		index,
 		client,
-		paired,
 		onselect
 	}: {
-		items: readonly Artifact[];
+		files: readonly TaskFile[];
 		index: number;
 		client: HarnessClient;
-		/** IDs of the items that are half of a compare pair. */
-		paired: ReadonlySet<string>;
 		onselect: (index: number) => void;
 	} = $props();
 
@@ -60,7 +56,7 @@
 	});
 
 	async function onkeydown(event: KeyboardEvent): Promise<void> {
-		const next = stepIndex(index, items.length, event.key);
+		const next = stepIndex(index, files.length, event.key);
 		if (next === undefined || event.key === 'PageUp' || event.key === 'PageDown') return;
 		event.preventDefault();
 		event.stopPropagation();
@@ -77,22 +73,22 @@
 	aria-label="Thumbnails"
 	data-media-strip
 >
-	{#each items as item, at (item.id)}
+	{#each files as file, at (file.id)}
 		<button
 			type="button"
 			class="thumb relative shrink-0 overflow-hidden rounded-lg"
 			class:current={at === index}
 			data-thumb={at}
 			tabindex={at === index ? 0 : -1}
-			aria-label="Go to {at + 1} of {items.length}: {artifactTitle(item)}"
+			aria-label="Go to {at + 1} of {files.length}: {file.title}"
 			aria-current={at === index ? 'true' : undefined}
-			title={artifactTitle(item)}
+			title={file.title}
 			{onkeydown}
 			onclick={() => onselect(at)}
 		>
-			<ArtifactThumb artifact={item} {client} class="h-full w-full" duration={false} play={false} />
-			{#if paired.has(item.id)}
-				<span class="pair absolute top-0.5 left-0.5 grid size-4 place-items-center rounded-full" title="Has a before/after partner" aria-hidden="true">
+			<ArtifactThumb artifact={file.artifact} {client} class="h-full w-full" duration={false} play={false} />
+			{#if file.before}
+				<span class="pair absolute top-0.5 left-0.5 grid size-4 place-items-center rounded-full" aria-hidden="true">
 					<ArrowLeftRightIcon class="size-2.5" />
 				</span>
 			{/if}

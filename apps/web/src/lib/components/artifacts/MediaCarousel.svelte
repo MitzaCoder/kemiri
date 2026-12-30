@@ -3,15 +3,12 @@
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { MEDIA_MOTION, nearestSlide, scrollPosition, slideLook, stepIndex } from '#lib/media-gallery.js';
+	import { MEDIA_MOTION, nearestSlide, scrollPosition } from '#lib/media-gallery.js';
 
 	/**
-	 * A row of slides, one at a time, the neighbours peeking: the generic part of the media carousel, used inline in a task
-	 * and full screen in the viewer (`variant`). It is a native scroll-snap row, so a touch swipe has the platform's
-	 * momentum and snapping; arrows, ←/→, Home and End (while it has focus) move by one. `index` follows the slide nearest the
-	 * middle as it scrolls and moves the row when changed from outside. Slides look dimmer and a little smaller beside the
-	 * middle, following the scroll; with reduced motion they only differ by a fixed dimming. What a slide shows is the
-	 * `slide` snippet's.
+	 * The viewer's row of slides, one per screen width. It is a native scroll-snap row, so a touch swipe has the platform's
+	 * momentum and snapping. `index` follows the slide nearest the middle as it scrolls and moves the row when changed from
+	 * outside; the viewer handles the keys. What a slide shows is the `slide` snippet's.
 	 */
 	let {
 		count,
@@ -19,11 +16,7 @@
 		labels,
 		label,
 		index = $bindable(0),
-		variant = 'inline',
-		root = $bindable<HTMLElement | undefined>(undefined),
-		instant = false,
-		slide,
-		onsettle
+		slide
 	}: {
 		count: number;
 		/** One stable key per slide. */
@@ -33,13 +26,7 @@
 		/** The carousel's own accessible name. */
 		label: string;
 		index?: number;
-		variant?: 'inline' | 'viewer';
-		root?: HTMLElement | undefined;
-		/** Moves from outside jump instead of scrolling: the row is covered (the viewer is open). */
-		instant?: boolean;
 		slide: Snippet<[index: number, active: boolean]>;
-		/** The row stopped moving at the slide `index`. */
-		onsettle?: (index: number) => void;
 	} = $props();
 
 	let track = $state<HTMLDivElement>();
@@ -54,7 +41,6 @@
 	/** The frame callback of our own scroll animation, while one runs. */
 	let moveFrame = 0;
 	let settleTimer: ReturnType<typeof setTimeout> | undefined;
-	const touched = new Set<number>();
 
 	function slides(): HTMLElement[] {
 		return !track ? [] : [...track.children].filter((child): child is HTMLElement => child instanceof HTMLElement && child.dataset.slide !== undefined);
@@ -67,34 +53,9 @@
 		return second === undefined ? first.offsetWidth : second.offsetLeft - first.offsetLeft;
 	}
 
-	function applyLook(position: number): void {
-		if (variant === 'viewer' || reduced.current) return;
-		const items = slides();
-		const low = Math.max(0, Math.floor(position) - 1);
-		const high = Math.min(count - 1, Math.ceil(position) + 1);
-		for (const at of touched) {
-			if (at >= low && at <= high) continue;
-			const element = items[at];
-			if (element !== undefined) {
-				element.style.removeProperty('transform');
-				element.style.removeProperty('opacity');
-			}
-			touched.delete(at);
-		}
-		for (let at = low; at <= high; at += 1) {
-			const element = items[at];
-			if (element === undefined) continue;
-			const look = slideLook(at - position);
-			element.style.transform = `scale(${look.scale})`;
-			element.style.opacity = String(look.opacity);
-			touched.add(at);
-		}
-	}
-
 	function update(): void {
 		if (!track) return;
 		const step = pitch();
-		applyLook(step > 0 ? track.scrollLeft / step : 0);
 		// Scrolling nobody asked for (the browser re-snapping, an ancestor re-parenting the row) must not change the slide.
 		if (programmatic) return;
 		if (performance.now() > userUntil) {
@@ -127,8 +88,6 @@
 		const step = (now: number): void => {
 			const elapsed = now - started;
 			row.scrollLeft = scrollPosition(from, left, elapsed, MEDIA_MOTION.slideMs);
-			const size = pitch();
-			applyLook(size > 0 ? row.scrollLeft / size : 0);
 			if (elapsed < MEDIA_MOTION.slideMs) {
 				moveFrame = requestAnimationFrame(step);
 				return;
@@ -151,7 +110,6 @@
 		programmatic = false;
 		target = undefined;
 		update();
-		onsettle?.(index);
 	}
 
 	function onscroll(): void {
@@ -175,16 +133,15 @@
 		userUntil = performance.now() + 1200;
 	}
 
-	/** Move to a slide: a short animation, unless the reader asked for reduced motion or `instant`. */
-	export function goTo(slideAt: number, options: { instant?: boolean } = {}): void {
+	/** Move to a slide: a short animation, unless the reader asked for reduced motion. */
+	export function goTo(slideAt: number): void {
 		if (!track || count === 0) return;
 		const at = Math.min(count - 1, Math.max(0, slideAt));
-		const jump = options.instant === true || reduced.current;
 		programmatic = true;
 		index = at;
 		target = at * pitch();
 		clearTimeout(settleTimer);
-		if (jump) {
+		if (reduced.current) {
 			stopMove();
 			track.scrollTo({ left: target, behavior: 'auto' });
 			settleTimer = setTimeout(settle, 60);
@@ -195,11 +152,6 @@
 		settleTimer = setTimeout(settle, MEDIA_MOTION.slideMs + 300);
 	}
 
-	/** A slide's element, for a flight that starts or ends on it. */
-	export function slideElement(at: number): HTMLElement | undefined {
-		return slides()[at];
-	}
-
 	// A change of `index` from outside moves the row; the row's own scrolling already agrees with it.
 	$effect(() => {
 		const wanted = index;
@@ -207,46 +159,29 @@
 			if (!track || count === 0) return;
 			const step = pitch();
 			if (nearestSlide(track.scrollLeft, step, count) === wanted) return;
-			goTo(wanted, { instant });
+			goTo(wanted);
 		});
 	});
 
-	// A new set of slides (a filter changed) starts again at the same index, and slides get their look.
+	// A new set of slides starts again at the same index.
 	$effect(() => {
 		void keys;
 		void count;
 		untrack(() => {
-			touched.clear();
 			if (!track) return;
 			const at = Math.min(Math.max(0, index), Math.max(0, count - 1));
 			if (at !== index) index = at;
 			track.scrollLeft = at * pitch();
-			applyLook(at);
-		});
-	});
-
-	$effect(() => {
-		void reduced.current;
-		untrack(() => {
-			for (const at of touched) {
-				const element = slides()[at];
-				element?.style.removeProperty('transform');
-				element?.style.removeProperty('opacity');
-			}
-			touched.clear();
-			if (track && pitch() > 0) applyLook(track.scrollLeft / pitch());
 		});
 	});
 
 	onMount(() => {
 		if (!track) return;
 		track.scrollLeft = index * pitch();
-		applyLook(index);
 		// A new width changes the pitch: stay on the same slide.
 		const observer = new ResizeObserver(() => {
 			if (!track || programmatic) return;
 			track.scrollLeft = index * pitch();
-			applyLook(index);
 		});
 		observer.observe(track);
 		return () => {
@@ -256,40 +191,11 @@
 			if (frame !== 0) cancelAnimationFrame(frame);
 		};
 	});
-
-	function onkeydown(event: KeyboardEvent): void {
-		if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
-		const target = event.target as HTMLElement;
-		if (target !== root && target.closest('[data-carousel-nav]') === null) return;
-		const next = stepIndex(index, count, event.key);
-		if (next === undefined) return;
-		event.preventDefault();
-		if (next !== index) goTo(next);
-	}
-
-	function onslideclick(event: MouseEvent, at: number): void {
-		if (at === index) return;
-		// A tap on a neighbour brings it to the middle instead of acting on what it shows.
-		event.preventDefault();
-		event.stopPropagation();
-		goTo(at);
-	}
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-<div
-	bind:this={root}
-	class="carousel group/carousel relative"
-	class:viewer={variant === 'viewer'}
-	role="region"
-	aria-roledescription="carousel"
-	aria-label={label}
-	tabindex={variant === 'viewer' ? -1 : 0}
-	onkeydown={variant === 'viewer' ? undefined : onkeydown}
-	data-media-carousel
->
+<div class="carousel relative" role="region" aria-roledescription="carousel" aria-label={label} tabindex="-1" data-media-carousel>
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div bind:this={track} class="track" {onscroll} onpointerdown={takeOver} onwheel={takeOver} data-carousel-track>
+	<div bind:this={track} class="track" {onscroll} onpointerdown={takeOver} onwheel={takeOver} tabindex="-1" data-carousel-track>
 		{#each keys as key, at (key)}
 			<div
 				class="slide"
@@ -298,8 +204,7 @@
 				aria-label={labels[at]}
 				data-slide={at}
 				data-active={at === index}
-				onclickcapture={(event) => onslideclick(event, at)}
-				onfocusin={() => at !== index && goTo(at)}
+				inert={at !== index}
 			>
 				{@render slide(at, at === index)}
 			</div>
@@ -310,7 +215,6 @@
 		<button
 			type="button"
 			class="nav prev"
-			data-carousel-nav
 			aria-label="Previous"
 			title="Previous (←)"
 			disabled={index <= 0}
@@ -321,7 +225,6 @@
 		<button
 			type="button"
 			class="nav next"
-			data-carousel-nav
 			aria-label="Next"
 			title="Next (→)"
 			disabled={index >= count - 1}
@@ -334,31 +237,11 @@
 </div>
 
 <style>
-	.carousel {
-		container-type: inline-size;
-		--slide-w: 84cqw;
-		--slide-h: min(max(18rem, 48cqw), 60dvh, var(--inline-media-slide-height-limit, 100dvh));
-		--slide-gap: 0.75rem;
-		border-radius: 1rem;
-		outline: none;
-	}
-	.carousel.viewer {
-		--slide-w: 100cqw;
-		--slide-h: 100%;
-		--slide-gap: 0rem;
-		height: 100%;
-		border-radius: 0;
-	}
-	.carousel:not(.viewer):focus-visible {
-		outline: 2px solid var(--accent-2);
-		outline-offset: 2px;
-	}
+	.carousel { container-type: inline-size; height: 100%; outline: none; }
 	.track {
 		display: flex;
-		gap: var(--slide-gap);
 		overflow-x: auto;
 		overflow-y: hidden;
-		padding-inline: calc((100cqw - var(--slide-w)) / 2);
 		scroll-snap-type: x mandatory;
 		overscroll-behavior-x: contain;
 		scrollbar-width: none;
@@ -370,35 +253,10 @@
 	.slide {
 		position: relative;
 		flex: none;
-		width: var(--slide-w);
-		height: var(--slide-h);
+		width: 100cqw;
+		height: 100%;
 		scroll-snap-align: center;
 		scroll-snap-stop: always;
-		/* What the look function leaves alone: the slides further away. */
-		transform: scale(0.93);
-		opacity: 0.55;
-		transform-origin: center;
-		will-change: transform, opacity;
-	}
-	.viewer .slide {
-		transform: none;
-		opacity: 1;
-		will-change: auto;
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.slide {
-			transform: none;
-			opacity: 0.6;
-		}
-		.slide[data-active='true'] {
-			opacity: 1;
-		}
-		.viewer .slide {
-			opacity: 1;
-		}
-		.track {
-			scroll-behavior: auto;
-		}
 	}
 	.nav {
 		position: absolute;

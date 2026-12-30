@@ -16,7 +16,7 @@ test('page prominence is a stable partition, including MIME-only pages; input is
 test('HTML list previews lazy-load an immutable image and never mount an iframe', async () => {
 	const source = await Bun.file(new URL('../src/lib/components/artifacts/ArtifactPageThumb.svelte', import.meta.url)).text();
 	expect(source).toContain('use:inView');
-	expect(source).toContain('url.searchParams.set(\'preview\', \'1\')');
+	expect(source).toContain("? 'large' : '1')");
 	expect(source).toContain('artifact.id}~${artifact.version}');
 	expect(source).toContain('<img ');
 	expect(source).not.toContain('<iframe');

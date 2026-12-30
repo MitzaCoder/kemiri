@@ -1,9 +1,11 @@
 /**
  * Synthetic backend for the task page: an invented bakery with one task in every state the page draws, including several
- * workers on one request, twenty parts, two workers on one task and an old Markdown report. Quiet workers turn quiet two minutes after the start. Run from the repository root
- * with Bun. DEMO_ORIGINS lists the web origins allowed to use it, DEMO_PICTURES a folder of PNG and WebM files to attach.
- * SIGUSR1 finishes the part "Print the pick-up list"; SIGUSR2 ticks a plan step of the web shop part.
+ * workers on one request, twenty parts, two workers on one task and an old Markdown report. Quiet workers turn quiet two minutes after the
+ * start. Run from the repository root with Bun. DEMO_ORIGINS lists the web origins allowed to use it, DEMO_PICTURES a folder of PNG and WebM files to attach.
+ * SIGUSR1 finishes the part "Print the pick-up list"; SIGUSR2 ticks a plan step of the web shop part; SIGHUP saves a
+ * picture for the Android part.
  */
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai/providers/faux';
@@ -176,7 +178,7 @@ async function seedOrderAhead(suffix: string, androidWorks: boolean) {
 		settleQuestion(board, { questionId: question.id, answer: 'Fifteen minutes. Ten was too tight for the counter.', now: at(80), actor: 'user' });
 		addDecision(board, { text: 'One time takes twelve orders.', why: 'The counter can pack twelve bags in fifteen minutes.', taskId: request, threadId: 'main', now: at(70) });
 	});
-	return { request, web };
+	return { request, web, android };
 }
 const crew = await seedOrderAhead('', true);
 const needs = await seedOrderAhead('-2', false);
@@ -291,11 +293,72 @@ const markdownReport = await addTask({ title: 'Find out why the flour runs out o
 await report(markdownReport, { sections: { results: '**Cause:** the Friday order is counted on Wednesday, before the café adds its own.\n\n- The café orders on Thursday.\n- The mill delivers once a week.\n\nThe order now closes on Thursday evening.', notDone: 'The café has not seen the new time yet.' } });
 await setStatus(markdownReport, { status: 'done' });
 
+/** Tasks that differ only in their files. */
+const saveFile = async (taskId: string, name: string, content: string, title: string | null, tags: string[] = []) => {
+	const sourcePath = join(setup.projectDir, name);
+	await Bun.write(sourcePath, content);
+	return (await setup.server.artifacts.save({ projectId, sourcePath, title, note: null, tags, threadId: 'main', workerId: null, taskId })).id;
+};
+const page = (title: string, colour: string) => `<!doctype html><title>${title}</title><body style="margin:0;font:28px system-ui;background:#fffaf2;color:#2b1a10"><h1 style="padding:48px 64px;margin:0;background:${colour};color:white">${title}</h1><p style="padding:24px 64px">The Friday order is counted on Wednesday, before the cafe adds its own.</p><p style="padding:0 64px">Move the count to Thursday evening.</p></body>`;
+const finishedTask = async (title: string, results = 'It is finished.') => {
+	const id = await addTask({ title, description: title, status: 'in_progress' });
+	await report(id, { sections: { results } });
+	return id;
+};
+const pageFirst = await finishedTask('Study why the flour runs out on Fridays', 'The order is counted too early. The page shows the days.');
+await saveFile(pageFirst, 'old-idea.html', page('A first idea', '#7a4a1c'), 'A first idea for the flour count');
+await attach(pageFirst, [
+	['shop-b.png', 'The order form before', '', ['web', 'light', 'before']],
+	['shop-a.png', 'The order form after', '', ['web', 'light', 'after']],
+	['jump.webm', 'Counting on Thursday', '', ['web', 'after']],
+	['tall-a.png', 'The count on a phone', '', ['android', 'phone', 'after']],
+]);
+await saveFile(pageFirst, 'flour.html', page('Why the flour runs out', '#b5542a'), 'Why the flour runs out on Fridays, with the days compared');
+await saveFile(pageFirst, 'mill-orders.csv', 'day,sacks\nWednesday,12\nFriday,19\n', 'What the mill sent in March');
+await saveFile(pageFirst, 'count.log', 'Wednesday 18:00 counted 12 sacks\n'.repeat(40), 'The count of one week');
+await saveFile(pageFirst, 'notes.md', '# Notes\n\nThe cafe orders on Thursday.', null);
+const citedPictures = await finishedTask('Put the prices on the shelf cards');
+await attach(citedPictures, [
+	['card-a.png', 'The first shelf card', '', ['paper']],
+	['shop-b.png', 'The shelf in the shop', '', ['web', 'before']],
+	['shop-a.png', 'The shelf in the shop', '', ['web', 'after']],
+	['tall-a.png', 'The shelf card on a phone', '', ['phone', 'after']],
+]);
+const cardFile = async (title: string) => (await setup.server.artifacts.list(projectId, { taskId: citedPictures })).find(row => row.title === title && !row.tags?.includes('before'))!.id;
+await report(citedPictures, { blocks: { results: [
+	{ kind: 'outcome', text: 'Every shelf card shows its price.' },
+	{ kind: 'proof', text: 'The card on a phone.', artifactRef: { artifactId: await cardFile('The shelf card on a phone') } },
+	{ kind: 'proof', text: 'The first card, printed.', artifactRef: { artifactId: await cardFile('The first shelf card') } },
+] } });
+const onePicture = await finishedTask('Paint the sign above the door');
+await attach(onePicture, [['card-a.png', 'The sign in the evening light', 'Painted twice, so it lasts the winter.', []]]);
+const twoPictures = await finishedTask('Show the opening hours on a phone');
+await attach(twoPictures, [['tall-b.png', 'Opening hours on a phone', '', ['phone', 'before']], ['tall-a.png', 'Opening hours on a phone', '', ['phone', 'after']], ['shop-a.png', 'Opening hours in the web shop', '', ['web', 'after']]]);
+const onlyRecording = await finishedTask('Make the order list calm');
+await attach(onlyRecording, [['jump.webm', 'The list stays still while orders arrive', '', ['web', 'after']]]);
+const longPicture = await finishedTask('Print the whole price list');
+await attach(longPicture, [['long-a.png', 'The whole price list on one page', '', ['web', 'after']]]);
+const onlyLog = await finishedTask('Move the orders to the new computer');
+await saveFile(onlyLog, 'move.log', '12:00 moved 400 orders\n'.repeat(300), 'The move, minute by minute');
+const lostFile = await finishedTask('Find the old price list');
+await attach(lostFile, [['list-a.png', 'The price list of last year', '', ['after']], ['full-a.png', 'The price list of this year', '', ['after']], ['remind-a.png', 'The note on the back', '', []]]);
+for (const row of await setup.server.artifacts.list(projectId, { taskId: lostFile })) if (row.title !== 'The price list of this year') await rm(join(setup.dataDir, 'projects', projectId, 'artifacts', row.id), { recursive: true });
+const manyFiles = await finishedTask('Rebuild every page of the shop');
+await attach(manyFiles, Array.from({ length: 40 }, (_, index): [string, string, string, string[]][] => (['light', 'dark'] as const).flatMap((theme): [string, string, string, string[]][] => [
+	['shop-b.png', `Page ${index + 1} of the shop`, '', ['web', theme, `page-${index + 1}`, 'before']], ['shop-a.png', `Page ${index + 1} of the shop`, '', ['web', theme, `page-${index + 1}`, 'after']],
+])).flat().slice(0, 150));
+await attach(manyFiles, [['jump.webm', 'A walk through all pages', '', ['web', 'after']], ...Array.from({ length: 10 }, (_, index): [string, string, string, string[]] => ['tall-a.png', `Page ${index + 1} on a phone`, '', ['phone', 'after']])]);
+await saveFile(manyFiles, 'pages.html', page('Every page, before and after', '#b5542a'), 'Every page of the shop, before and after');
+await saveFile(manyFiles, 'build.log', 'built page\n'.repeat(80), 'The build of all pages');
+await saveFile(manyFiles, 'pages.md', '# Pages', 'What changed on each page');
+for (const id of [pageFirst, citedPictures, longPicture, onePicture, twoPictures, onlyRecording, onlyLog, lostFile, manyFiles]) await setStatus(id, { status: 'done' });
+
+process.on('SIGHUP', () => { void attach(crew.android, [['full-a.png', 'A full morning in the app', '', ['android', 'light', 'after']]]); });
 process.on('SIGUSR1', () => { void finishWorker('malt', 'The counter gets its list at six, with allergy notes on top.'); });
 let ticked = 3;
 process.on('SIGUSR2', () => { void report(crew.web, { planUpdate: { tick: [++ticked] } }, workerWriter('main', 'rye')); });
 process.on('SIGTERM', async () => { client.close(); await setup.cleanup(); process.exit(0); });
-const tasks = { crew: crew.request, part: crew.web, solo, pair, needs: needs.request, mixed, review, done, blocked, failed, fresh, empty, many, markdownReport };
+const tasks = { crew: crew.request, part: crew.web, solo, pair, needs: needs.request, mixed, review, done, blocked, failed, fresh, empty, many, markdownReport, pageFirst, citedPictures, longPicture, onePicture, twoPictures, onlyRecording, onlyLog, lostFile, manyFiles };
 await Bun.write(process.env.DEMO_OUTPUT ?? '/tmp/task-page-demo.json', JSON.stringify({ url: setup.server.url, projectId, tasks, pid: process.pid }));
 console.log(`Task page demo ready: ${setup.server.url}`);
 await new Promise(() => {});

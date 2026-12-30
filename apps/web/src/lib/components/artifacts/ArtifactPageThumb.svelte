@@ -6,7 +6,7 @@
 	import { useArtifactSource } from '#lib/artifacts.svelte.js';
 	import { inView } from '#lib/in-view.js';
 
-	let { artifact, client, class: className = 'aspect-video w-full', fit = 'cover' }: { artifact: Artifact; client: HarnessClient; class?: string; fit?: 'cover' | 'contain' } = $props();
+	let { artifact, client, class: className = 'aspect-video w-full', fit = 'cover', large = false }: { artifact: Artifact; client: HarnessClient; class?: string; fit?: 'cover' | 'contain'; large?: boolean } = $props();
 	let visible = $state(false);
 	let loadedUrl = $state<string>();
 	let failedUrl = $state<string>();
@@ -15,7 +15,8 @@
 	const preview = $derived.by(() => {
 		if (!source.current?.url) return undefined;
 		const url = new URL(source.current.url, window.location.origin);
-		url.searchParams.set('preview', '1');
+		// Without `chat-pages` a backend answers `large` with the page itself.
+		url.searchParams.set('preview', large && client.state.features?.includes('chat-pages') ? 'large' : '1');
 		return url.href;
 	});
 </script>

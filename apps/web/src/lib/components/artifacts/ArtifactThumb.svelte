@@ -19,7 +19,11 @@
 		class: className = '',
 		duration = true,
 		fit = 'cover',
-		play = true
+		play = true,
+		top = false,
+		large = false,
+		onratio,
+		onmissing
 	}: {
 		artifact: Artifact;
 		client: HarnessClient;
@@ -29,10 +33,20 @@
 		fit?: 'cover' | 'contain';
 		/** A play glyph over a video. */
 		play?: boolean;
+		/** Show the top of a picture that is taller than its frame, not its middle. */
+		top?: boolean;
+		/** Shown large: a page asks for its sharper picture. */
+		large?: boolean;
+		/** The picture's width divided by its height, once it is known. */
+		onratio?: (ratio: number) => void;
+		/** The backend answers, but not with this file. */
+		onmissing?: () => void;
 	} = $props();
 
 	let visible = $state(false);
 	let failures = $state(0);
+	/** A fresh address can be the same one, so each try needs a new element. */
+	let attempt = $state(0);
 	let ready = $state(false);
 	const pictured = $derived(artifact.kind === 'image' || artifact.kind === 'video' || artifact.mimeType === 'application/pdf');
 	const source = useArtifactSource(() =>
@@ -43,14 +57,22 @@
 
 	async function failed(): Promise<void> {
 		ready = false;
-		if (failures >= MEDIA_RETRY_LIMIT) return;
+		if (failures >= MEDIA_RETRY_LIMIT) {
+			if (client.connected) onmissing?.();
+			return;
+		}
 		failures += 1;
 		await source.current?.recover();
+		attempt += 1;
 	}
+	// The address itself was refused. A lost connection leaves no error.
+	$effect(() => {
+		if (source.current?.error && !source.current.url && client.connected) onmissing?.();
+	});
 </script>
 
 {#if isHtmlArtifact(artifact)}
-	<ArtifactPageThumb {artifact} {client} {fit} class={className} />
+	<ArtifactPageThumb {artifact} {client} {fit} {large} class={className} />
 {:else}
 <span
 	class="artifact-thumb relative grid shrink-0 place-items-center overflow-hidden {className}"
@@ -61,22 +83,27 @@
 		<ArtifactKindIcon kind={artifact.kind} class="size-[38%] max-h-7 max-w-7 min-h-3.5 min-w-3.5 opacity-80" />
 	{/if}
 	{#if url !== undefined && artifact.kind !== 'video'}
+		{#key attempt}
 		<img
 			src={url}
 			alt=""
 			loading="lazy"
 			decoding="async"
 			draggable="false"
-			class="absolute inset-0 size-full {fit === 'contain' ? 'object-contain' : 'object-cover'} transition-opacity duration-300"
+			class="absolute inset-0 size-full {fit === 'contain' ? 'object-contain' : 'object-cover'} {top ? 'object-top' : ''} transition-opacity duration-300"
 			class:opacity-0={!ready}
-			onload={() => {
+			onload={event => {
+				const { naturalWidth, naturalHeight } = event.currentTarget as HTMLImageElement;
+				if (naturalHeight) onratio?.(naturalWidth / naturalHeight);
 				ready = true;
 				failures = 0;
 			}}
 			onerror={failed}
 		/>
+		{/key}
 	{:else if url !== undefined && artifact.kind === 'video'}
 		<!-- A fragment start makes mobile browsers paint the first frame instead of black. -->
+		{#key attempt}
 		<video
 			src="{url}#t=0.1"
 			preload="metadata"
@@ -88,12 +115,15 @@
 			aria-hidden="true"
 			class="pointer-events-none absolute inset-0 size-full {fit === 'contain' ? 'object-contain' : 'object-cover'} transition-opacity duration-300"
 			class:opacity-0={!ready}
-			onloadeddata={() => {
+			onloadeddata={event => {
+				const { videoWidth, videoHeight } = event.currentTarget as HTMLVideoElement;
+				if (videoHeight) onratio?.(videoWidth / videoHeight);
 				ready = true;
 				failures = 0;
 			}}
 			onerror={failed}
 		></video>
+		{/key}
 	{/if}
 	{#if artifact.kind === 'video' && play}
 		<span class="play-glyph absolute grid place-items-center rounded-full"><PlayIcon class="size-[55%] translate-x-[6%] fill-current" /></span>

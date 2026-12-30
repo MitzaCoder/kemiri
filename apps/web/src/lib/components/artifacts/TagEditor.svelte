@@ -90,7 +90,7 @@
 		{#each tags as tag (tag)}
 			<span class="tag-chip removable inline-flex items-center gap-0.5 rounded-full py-0.5 pr-0.5 pl-2 text-xs font-medium">
 				{tag}
-				<button type="button" class="remove grid size-5 place-items-center rounded-full" aria-label="Remove the tag {tag}" onclick={() => onchange(removeTag(tags, tag))}>
+				<button type="button" class="remove grid size-5 place-items-center rounded-full" aria-label="Remove the tag {tag}" onclick={() => { onchange(removeTag(tags, tag)); input?.focus({ preventScroll: true }); }}>
 					<XIcon class="size-3" />
 				</button>
 			</span>

@@ -1,11 +1,9 @@
 /**
- * The logic behind a task's media carousel, outside the components so it can be tested and ported: which artifacts are
- * media, the tag chips and their counts, filtering, the before/after pairing, slide labels, the keyboard and scroll
- * state of the carousel, the compare divider, and tag completion. Design: docs/DESIGN.md "Artifact tags and the task
- * media carousel".
+ * The logic behind the picture viewer, outside the components so it can be tested and ported: which artifacts are
+ * media, the before/after pairing, the keyboard and scroll state of the carousel, the compare divider, and tag
+ * completion. Design: docs/DESIGN.md "Artifact tags and the picture viewer". What a task's page shows: `task-files.ts`.
  */
 import { normalizeTag, normalizeTags, SUGGESTED_ARTIFACT_TAGS, type Artifact } from "@kemiri/protocol";
-import { artifactTitle } from "./artifacts.ts";
 
 type Tagged = Pick<Artifact, "tags">;
 
@@ -25,9 +23,7 @@ export const MEDIA_MOTION = {
 	slideMs: 220,
 	/** The thumbnail strip following the current slide. */
 	stripMs: 180,
-	/** The caption's cross-fade. */
-	captionMs: 110,
-	/** The picture flying from its place in the task to full screen. */
+	/** The picture flying from its place on the page to full screen. */
 	viewerOpenMs: 260,
 	/** And back. */
 	viewerCloseMs: 210,
@@ -51,7 +47,7 @@ export function tagsOf(artifact: Tagged): readonly string[] {
 	return artifact.tags ?? [];
 }
 
-/** Photos, videos, audio and PDFs are shown in the carousel; everything else is a plain file. */
+/** Photos, videos, audio and PDFs have a player or a picture; everything else is a plain file. */
 export function isMedia(artifact: Pick<Artifact, "kind"> & Partial<Pick<Artifact, "mimeType">>): boolean {
 	return artifact.kind === "image" || artifact.kind === "video" || artifact.kind === "audio" || artifact.mimeType === "application/pdf";
 }
@@ -78,22 +74,6 @@ export function tagCounts(items: readonly Tagged[]): TagCount[] {
 	return [...counts.entries()].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 }
 
-/** The items carrying `tag`, or all of them for `null`. */
-export function filterByTag<T extends Tagged>(items: readonly T[], tag: string | null): T[] {
-	return tag === null ? [...items] : items.filter((item) => tagsOf(item).includes(tag));
-}
-
-/** The chosen tag if some item still carries it, else all (`null`): a filter whose last item went away lets go. */
-export function resolveTagFilter(counts: readonly TagCount[], tag: string | null): string | null {
-	return tag !== null && counts.some((entry) => entry.tag === tag) ? tag : null;
-}
-
-/** "Screenshot 3 of 8: Checkout" for a slide; videos are "Video". The position counts the filtered media. */
-export function slideLabel(artifact: Pick<Artifact, "kind" | "title" | "name">, index: number, total: number): string {
-	const noun = artifact.kind === "video" ? "Video" : artifact.kind === "audio" ? "Audio" : artifact.kind === "file" ? "PDF" : "Screenshot";
-	return `${noun} ${index + 1} of ${total}: ${artifactTitle(artifact)}`;
-}
-
 // --- the carousel's position ---------------------------------------------------------------------------------------
 
 /** The slide nearest the middle of the viewport for a scroll offset, where slides repeat every `pitch` pixels. */
@@ -113,52 +93,29 @@ export function stepIndex(index: number, count: number, key: string): number | u
 	return undefined;
 }
 
-/** The index to show after the list changed: the same artifact if it is still there, else the nearest position. */
-export function keepIndex(previous: readonly Pick<Artifact, "id">[], index: number, next: readonly Pick<Artifact, "id">[]): number {
-	if (next.length === 0) return 0;
-	const id = previous[index]?.id;
-	const found = id === undefined ? -1 : next.findIndex((item) => item.id === id);
-	return found >= 0 ? found : Math.min(index, next.length - 1);
-}
-
 /** Whether a slide, `distance` steps from the active one, loads its full image or mounts a player. */
 export function loadsFull(distance: number): boolean {
 	return Math.abs(distance) <= SLIDE_LOAD_RADIUS;
-}
-
-/**
- * How a slide looks at `offset` slides from the middle (fractional while scrolling): full size and brightness in the
- * middle, a little smaller and dimmer beside it, never beyond one step's worth.
- */
-export function slideLook(offset: number): { scale: number; opacity: number } {
-	const distance = Math.min(1, Math.abs(offset));
-	return { scale: 1 - 0.07 * distance, opacity: 1 - 0.45 * distance };
 }
 
 // --- before and after ----------------------------------------------------------------------------------------------
 
 export type ComparePair<T> = { before: T; after: T };
 
-export type MediaSlide<T> = { artifact: T; pair?: ComparePair<T> };
-
-/** Collapse each filtered pair at its newest member's position, using the after image for its thumbnail/caption. */
-export function mediaSlides<T extends Pick<Artifact, "id" | "kind" | "createdAt" | "tags">>(items: readonly T[], separate = false): MediaSlide<T>[] {
-	const pairs = comparePairs(items);
-	const seen = new Set<string>();
-	const slides: MediaSlide<T>[] = [];
-	for (const item of items) {
-		const pair = separate ? undefined : pairs.get(item.id);
-		if (pair === undefined) slides.push({ artifact: item });
-		else if (!seen.has(pair.after.id)) {
-			seen.add(pair.after.id);
-			slides.push({ artifact: pair.after, pair });
-		}
-	}
-	return slides;
+/** What a picture shows by its file name, without the tags in it: "cart--web-phone-after.png" is "cart". */
+export function pictureSubject(item: Pick<Artifact, "name" | "tags">): string {
+	const stem = item.name.replace(/\.[^.]*$/, "");
+	const [subject = "", ...rest] = stem.split("--");
+	if (rest.length > 0 && subject !== "") return subject;
+	const tags = new Set([...tagsOf(item), BEFORE_TAG, AFTER_TAG]);
+	const words = stem.split(/[-_\s]+/).filter((word) => !tags.has(word.toLowerCase()));
+	return words.join("-") || stem;
 }
 
-export function mediaSlideLabel(slide: MediaSlide<Pick<Artifact, "kind" | "title" | "name">>, index: number, total: number): string {
-	return slide.pair === undefined ? slideLabel(slide.artifact, index, total) : `Before and after: ${artifactTitle(slide.artifact)}`;
+/** What a picture shows by its title, without the tags in it; empty without a title. */
+export function titleSubject(item: Pick<Artifact, "title" | "tags">): string {
+	const tags = new Set([...tagsOf(item), BEFORE_TAG, AFTER_TAG]);
+	return (item.title ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word !== "" && !tags.has(word)).join(" ");
 }
 
 /** The tags besides before and after, sorted: what two items must share to be a pair. */
@@ -171,11 +128,11 @@ function otherTagsKey(item: Tagged): string {
 
 /**
  * The before/after pairs among `items`, by artifact ID (both members of a pair map to it). Only images are paired. A
- * `before` and an `after` are a pair when their other tags are the same set; several with the same other tags pair in
- * order (the first before with the first after, by save time). An item with both tags, or whose other tags have no
- * partner, is unpaired. Give the items as filtered: a pair needs both of them in the list.
+ * `before` and an `after` of one task are a pair when their other tags are the same set. Several with the same other
+ * tags pair by file name, then by title, in save order. What is left pairs only when it is one of each. An item with
+ * both tags, or without a partner, is unpaired.
  */
-export function comparePairs<T extends Pick<Artifact, "id" | "kind" | "createdAt" | "tags">>(items: readonly T[]): Map<string, ComparePair<T>> {
+export function comparePairs<T extends Pick<Artifact, "id" | "name" | "title" | "kind" | "createdAt" | "tags"> & Partial<Pick<Artifact, "taskId">>>(items: readonly T[]): Map<string, ComparePair<T>> {
 	const groups = new Map<string, { befores: T[]; afters: T[] }>();
 	for (const item of [...items].sort(byTimeThenId)) {
 		if (item.kind !== "image") continue;
@@ -183,20 +140,40 @@ export function comparePairs<T extends Pick<Artifact, "id" | "kind" | "createdAt
 		const before = tags.includes(BEFORE_TAG);
 		const after = tags.includes(AFTER_TAG);
 		if (before === after) continue;
-		const key = otherTagsKey(item);
+		const key = `${item.taskId ?? ""}\u0000${otherTagsKey(item)}`;
 		const group = groups.get(key) ?? { befores: [], afters: [] };
 		groups.set(key, group);
 		(before ? group.befores : group.afters).push(item);
 	}
 	const pairs = new Map<string, ComparePair<T>>();
 	for (const { befores, afters } of groups.values()) {
-		for (let index = 0; index < Math.min(befores.length, afters.length); index += 1) {
-			const pair = { before: befores[index] as T, after: afters[index] as T };
-			pairs.set(pair.before.id, pair);
-			pairs.set(pair.after.id, pair);
+		const join = (before: T, after: T): void => {
+			const pair = { before, after };
+			pairs.set(before.id, pair).set(after.id, pair);
+		};
+		const unpaired = (list: readonly T[]) => list.filter((item) => !pairs.has(item.id));
+		for (const nameOf of [pictureSubject, titleSubject]) {
+			for (const after of unpaired(afters)) {
+				const before = unpaired(befores).find((item) => nameOf(item) !== "" && nameOf(item) === nameOf(after));
+				if (before !== undefined) join(before, after);
+			}
 		}
+		// Different names can still be one view, but only when there is no choice.
+		const [before, ...moreBefores] = unpaired(befores);
+		const [after, ...moreAfters] = unpaired(afters);
+		if (before && after && moreBefores.length + moreAfters.length === 0) join(before, after);
 	}
 	return pairs;
+}
+
+/**
+ * The tags of the other half of a pair after one half's tags changed from `previous` to `next`. A pair needs the same tags
+ * on both halves, so both take the change, except for the marks that say which half is which.
+ */
+export function tagsOfOtherHalf(other: Tagged, previous: readonly string[], next: readonly string[]): string[] {
+	const isMark = (tag: string) => tag === BEFORE_TAG || tag === AFTER_TAG;
+	const kept = tagsOf(other).filter((tag) => isMark(tag) || next.includes(tag) || !previous.includes(tag));
+	return [...kept, ...next.filter((tag) => !isMark(tag) && !previous.includes(tag) && !kept.includes(tag))];
 }
 
 /** The share of the width the divider sits at, 0 to 100. */

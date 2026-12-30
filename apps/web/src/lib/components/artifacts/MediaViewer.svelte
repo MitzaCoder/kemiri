@@ -1,5 +1,4 @@
 <script lang="ts">
-	import ArrowLeftRightIcon from '@lucide/svelte/icons/arrow-left-right';
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import MaximizeIcon from '@lucide/svelte/icons/maximize';
 	import XIcon from '@lucide/svelte/icons/x';
@@ -8,71 +7,49 @@
 	import type { HarnessClient } from '@kemiri/client';
 	import type { Artifact } from '@kemiri/protocol';
 	import { Dialog as DialogPrimitive } from 'bits-ui';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { artifactTitle, ZOOM_FIT, ZOOM_MAX, ZOOM_MIN, type Zoom } from '#lib/artifacts.js';
-	import { downloadArtifact } from '#lib/artifacts.svelte.js';
+	import { ZOOM_FIT, ZOOM_MAX, ZOOM_MIN, type Zoom } from '#lib/artifacts.js';
+	import { downloadArtifact, useArtifactFeed } from '#lib/artifacts.svelte.js';
 	import { artifactVersions, selectedArtifactVersion } from '#lib/artifact-versions.js';
 	import { exactTime, relativeTime } from '#lib/relative-time.js';
-	import { flightTransform, loadsFull, MEDIA_MOTION, stepIndex, type ComparePair, type Rect } from '#lib/media-gallery.js';
+	import { flightTransform, loadsFull, MEDIA_MOTION, projectTags, stepIndex, tagsOf, tagsOfOtherHalf, type Rect } from '#lib/media-gallery.js';
+	import { fileKindWords, type TaskFile } from '#lib/task-files.js';
 	import CompareSlider from './CompareSlider.svelte';
 	import MediaCaption from './MediaCaption.svelte';
 	import MediaCarousel from './MediaCarousel.svelte';
 	import MediaStrip from './MediaStrip.svelte';
-	import ArtifactPlayer from './ArtifactPlayer.svelte';
 	import MediaVideoSlide from './MediaVideoSlide.svelte';
 	import MediaZoomImage from './MediaZoomImage.svelte';
 	import type ZoomPane from './ZoomPane.svelte';
 
 	/**
-	 * The media carousel full screen (design: docs/DESIGN.md "Artifact tags and the task media carousel"): one slide per
-	 * screen width, an image zoomed and panned (`ZoomPane`), a video playing, a before/after compare, a caption with the
-	 * tags (editable) and the thumbnail strip. It opens with a shared-element flight: the picture grows from where it was in
-	 * the slide (`originRect`) to its fitted place, and goes back there on close: Escape, the close button, a click beside the
-	 * image, or a swipe down at fit, which carries the picture on from where the finger let go. The slide index is shared
-	 * with the carousel behind, so closing lands on the slide the viewer ended on. With reduced motion it only fades.
+	 * A task's pictures and recordings full screen (docs/DESIGN.md "Artifact tags and the picture viewer"): one per screen
+	 * width, an image zoomed and panned (`ZoomPane`), a recording playing, a pair compared or each half alone, the caption
+	 * with the details and tags, and the thumbnail strip. It opens with a shared-element flight: the picture grows from
+	 * where it was (`originRect`) to its fitted place, and goes back there on close: Escape, the close button, a click
+	 * beside the image, or a swipe down at fit. With reduced motion it only fades.
 	 */
-	let {
-		items,
-		index = $bindable(0),
-		client,
-		keys,
-		labels,
-		pairs,
-		comparing,
-		autoplay = false,
-		task,
-		project,
-		canEdit = false,
-		busy = false,
-		problem,
-		originRect,
-		ontogglecompare,
-		onedit,
-		onstartedit,
-		onclose
-	}: {
-		items: readonly Artifact[];
-		index?: number;
+	let { files: latestFiles, startId, client, projectId, partLabel, onupdatetags, originRect, onmissing, onclose }: {
+		files: readonly TaskFile[];
+		startId: string;
 		client: HarnessClient;
-		keys: readonly string[];
-		labels: readonly string[];
-		pairs: ReadonlyMap<string, ComparePair<Artifact>>;
-		comparing: ReadonlySet<string>;
-		/** The slide's video was playing: carry on in the viewer. */
-		autoplay?: boolean;
-		task: readonly string[];
-		project: readonly string[];
-		canEdit?: boolean;
-		busy?: boolean;
-		problem?: string | undefined;
-		/** Where the artifact's picture is on screen behind the viewer, if it is. */
-		originRect: (artifactId: string) => Rect | undefined;
-		ontogglecompare: (artifactId: string) => void;
-		onedit: (artifact: Artifact, tags: string[]) => void;
-		onstartedit?: () => void;
+		projectId: string;
+		partLabel?: (artifact: Artifact) => string | undefined;
+		/** Given only when the backend can change tags. */
+		onupdatetags?: (artifact: Artifact, tags: string[]) => Promise<void>;
+		/** Where the file's picture is on screen behind the viewer, if it is. */
+		originRect: (fileId: string) => Rect | undefined;
+		onmissing: (artifact: Artifact) => void;
 		onclose: () => void;
 	} = $props();
+
+	/** What was shown when a change began. Both halves of a pair change one after the other, and it stays a pair meanwhile. */
+	let heldFiles = $state.raw<readonly TaskFile[]>();
+	const files = $derived(heldFiles ?? latestFiles);
+
+	type PairView = 'before' | 'compare' | 'after';
+	const pairViews: { view: PairView; label: string }[] = [{ view: 'before', label: 'Before' }, { view: 'compare', label: 'Compare' }, { view: 'after', label: 'After' }];
 
 	const reduced = new MediaQuery('(prefers-reduced-motion: reduce)');
 	let content = $state<HTMLElement | null>(null);
@@ -83,24 +60,69 @@
 	let revealed = $state(false);
 	let closing = $state(false);
 	let flownIn = false;
-	/** The slide the viewer opened on, the only one whose video may carry on playing. */
 	// svelte-ignore state_referenced_locally
-	const startIndex = index;
-
+	let index = $state(Math.max(0, files.findIndex(file => file.id === startId)));
+	// svelte-ignore state_referenced_locally
+	/** The picture in view: of a pair, the half that stands alone, else the after. */
+	let currentId = startId;
+	let pairView = $state<Record<string, PairView | undefined>>({});
+	// A file that joins or leaves the list does not move the reader to another one, not even for one frame.
+	$effect.pre(() => {
+		const at = files.findIndex(file => file.id === currentId || file.before?.id === currentId);
+		// A picture that became the before of a pair is still the one in view.
+		const file = files[at];
+		untrack(() => { if (file?.before?.id === currentId) pairView[file.id] = 'before'; if (at >= 0 && at !== index) index = at; else if (at < 0) index = Math.min(index, files.length - 1); });
+	});
+	const viewOf = (file: TaskFile): PairView | undefined => file.before && (pairView[file.id] ?? 'compare');
+	/** Shapes of the compared pictures, so the slider is as large as they are. */
+	let ratios = $state<Record<string, number | undefined>>({});
 	let selectedVersions = $state<Record<string, number | undefined>>({});
-	const viewedItems = $derived(items.map((item) => selectedArtifactVersion(item, selectedVersions[item.id])));
-	const latestCurrent = $derived(items[index]);
-	const current = $derived(viewedItems[index]);
-	const versions = $derived(latestCurrent === undefined ? [] : artifactVersions(latestCurrent));
+	/** The artifact itself, or the half of a pair that stands alone. */
+	const rootOf = (file: TaskFile): Artifact => viewOf(file) === 'before' ? file.before! : file.artifact;
+	const shownOf = (file: TaskFile): Artifact => viewOf(file) === 'compare' ? file.artifact : selectedArtifactVersion(rootOf(file), selectedVersions[rootOf(file).id]);
+
+	const file = $derived(files[index]);
+	const latestCurrent = $derived(file && rootOf(file));
+	const current = $derived(file && shownOf(file));
+	$effect(() => { currentId = latestCurrent?.id ?? currentId; });
+	const inCompare = $derived(!!file && viewOf(file) === 'compare');
+	const versions = $derived(latestCurrent === undefined || inCompare ? [] : artifactVersions(latestCurrent));
 	const versionIndex = $derived(versions.findIndex((snapshot) => snapshot.id === current?.id));
 	const viewingLatest = $derived(current?.version === latestCurrent?.version);
+	const keys = $derived(files.map(file => file.id));
+	const labels = $derived(files.map((file, at) => `${fileKindWords(file)} ${at + 1} of ${files.length}: ${file.title}`));
 
 	function selectVersion(version: number | undefined): void {
 		if (latestCurrent !== undefined) selectedVersions[latestCurrent.id] = version;
 	}
+
+	let detailsOpen = $state(false);
+	let busy = $state(false);
+	let problem = $state<string>();
+	let tagsWanted = $state(false);
+	const projectFeed = useArtifactFeed(() => (tagsWanted ? { client, projectId, limit: 100 } : undefined));
+	const taskTags = $derived(projectTags(files.flatMap(file => file.before ? [file.artifact, file.before] : [file.artifact])));
+	$effect(() => { void index; problem = undefined; });
+	async function change(action: () => Promise<unknown>): Promise<void> {
+		busy = true;
+		problem = undefined;
+		heldFiles = files;
+		try { await action(); }
+		catch (error) { problem = error instanceof Error ? error.message : String(error); }
+		finally { busy = false; heldFiles = undefined; }
+	}
+	async function changeTags(artifact: Artifact, tags: string[]): Promise<void> {
+		const other = file?.before && (artifact.id === file.before.id ? file.artifact : file.before);
+		const otherTags = other && tagsOfOtherHalf(other, tagsOf(artifact), tags);
+		await onupdatetags?.(artifact, tags);
+		if (other && otherTags && otherTags.join() !== tagsOf(other).join()) await onupdatetags?.(other, otherTags);
+	}
+	async function remove(artifact: Artifact): Promise<void> {
+		await client.deleteArtifact(artifact.projectId, artifact.id);
+		// The button that was pressed is gone with the file.
+		content?.focus({ preventScroll: true });
+	}
 	const zoom = $derived(zooms[index] ?? ZOOM_FIT);
-	const pair = $derived(latestCurrent === undefined || !viewingLatest ? undefined : pairs.get(latestCurrent.id));
-	const inCompare = $derived(latestCurrent !== undefined && pair !== undefined && comparing.has(latestCurrent.id));
 	const zoomable = $derived(current?.kind === 'image' && !inCompare);
 
 	function rectOf(element: Element): Rect {
@@ -129,7 +151,7 @@
 		if (flownIn || current === undefined) return;
 		flownIn = true;
 		await tick();
-		const from = originRect(latestCurrent?.id ?? current.id);
+		const from = originRect(file!.id);
 		const target = flightTarget();
 		if (reduced.current || from === undefined || target === undefined) {
 			revealed = true;
@@ -151,7 +173,7 @@
 		closing = true;
 		await tick();
 		const item = current;
-		const from = item === undefined ? undefined : originRect(latestCurrent?.id ?? item.id);
+		const from = item === undefined ? undefined : originRect(file!.id);
 		const target = flightTarget();
 		if (reduced.current || from === undefined || target === undefined) {
 			setTimeout(onclose, reduced.current ? 0 : 160);
@@ -186,7 +208,7 @@
 		const target = event.target as HTMLElement | null;
 		if (target?.closest('input, textarea, select, [role="slider"], [role="menu"], [data-artifact-video], [contenteditable="true"]')) return;
 		// A focused button takes Enter and Space; arrows are still ours.
-		const next = stepIndex(index, items.length, event.key);
+		const next = stepIndex(index, files.length, event.key);
 		if (next === undefined || event.key === 'PageUp' || event.key === 'PageDown') return;
 		event.preventDefault();
 		if (next !== index) carousel?.goTo(next);
@@ -217,26 +239,19 @@
 		>
 			<div class="backdrop" aria-hidden="true"></div>
 			<DialogPrimitive.Description class="sr-only">
-				Photos and videos of the task: swipe or use the arrow keys to move, swipe down or press Escape to close.
+				Pictures and recordings of the task: swipe or use the arrow keys to move, swipe down or press Escape to close.
 			</DialogPrimitive.Description>
 			<div class="chrome bar relative z-10 flex items-center gap-1 px-2 py-2 sm:px-3" style="padding-top: max(0.5rem, env(safe-area-inset-top))">
 				<DialogPrimitive.Title class="min-w-0 flex-1 truncate px-2 text-sm font-medium">
-					{current === undefined ? 'Media' : artifactTitle(current)}
-					<span class="ml-1 font-mono text-xs font-normal tabular-nums opacity-60 max-sm:sr-only">{index + 1} / {items.length}</span>
+					{#if files.length > 1}<span class="font-normal tabular-nums opacity-70">{index + 1} of {files.length}</span>{/if}<span class="sr-only">{file?.title}</span>
 				</DialogPrimitive.Title>
-				{#if current !== undefined && pair !== undefined}
-					<button
-						type="button"
-						class="bar-text"
-						aria-pressed={inCompare}
-						onclick={() => latestCurrent && ontogglecompare(latestCurrent.id)}
-						title="Compare before and after"
-						data-compare-toggle
-					>
-						<ArrowLeftRightIcon class="size-4" />
-						<span class="hidden sm:inline">{inCompare ? 'Show singly' : 'Compare pairs'}</span>
-						<span class="sr-only sm:hidden">{inCompare ? 'Show singly' : 'Compare pairs'}</span>
-					</button>
+				{#if file?.before}
+					{@const shownFile = file}
+					<div class="pair-views" role="group" aria-label="Show">
+						{#each pairViews as { view, label } (view)}
+							<button type="button" class="bar-text" aria-pressed={viewOf(shownFile) === view} onclick={() => { pairView[shownFile.id] = view; }} data-pair-view={view}>{label}</button>
+						{/each}
+					</div>
 				{/if}
 				{#if zoomable}
 					<span class="hidden w-12 text-center font-mono text-xs tabular-nums opacity-70 sm:inline" aria-live="polite">{percent}%</span>
@@ -267,34 +282,32 @@
 			{/if}
 
 			<div class="deck relative min-h-0 flex-1">
-				<MediaCarousel bind:this={carousel} bind:index count={items.length} {keys} {labels} label="Photos and videos, full screen" variant="viewer">
+				<MediaCarousel bind:this={carousel} bind:index count={files.length} {keys} {labels} label="Pictures and recordings">
 					{#snippet slide(at, active)}
-						{@const item = viewedItems[at]}
-						{#if item !== undefined}
-							{@const near = loadsFull(at - index)}
-							{@const root = items[at]!}
-							{@const slidePair = item.version === root.version ? pairs.get(root.id) : undefined}
+						{@const shown = files[at]}
+						{#if shown !== undefined && loadsFull(at - index)}
+							{@const item = shownOf(shown)}
 							<div class="vstage" data-slide-stage>
-								{#if item.kind === 'audio' || item.mimeType === 'application/pdf'}
-						{#if active}<ArtifactPlayer artifact={item} {client} />{/if}
-					{:else if item.kind === 'video'}
+								{#if item.kind === 'video'}
 									<div class="video-stage">
-										<MediaVideoSlide artifact={item} {client} {active} {near} autoplay={autoplay && at === startIndex} />
+										<MediaVideoSlide artifact={item} {client} {active} near autoplay={shown.id === startId} />
 									</div>
-								{:else if slidePair !== undefined && comparing.has(root.id)}
-									{#if near}<div class="compare-stage"><CompareSlider before={slidePair.before} after={slidePair.after} {client} /></div>{/if}
-								{:else if near}
-									<MediaZoomImage
-										artifact={item}
-										{client}
-										{near}
-										{active}
-										bind:pull
-										onzoom={(next) => (zooms[at] = next)}
-										onpane={(next) => (panes[at] = next)}
-										onready={() => at === index && void flyIn()}
-										ondismiss={() => void close()}
-									/>
+								{:else if shown.before && viewOf(shown) === 'compare'}
+									<div class="compare-stage"><div class="compare-frame" style:--ratio={ratios[shown.id] ?? 16 / 9}><CompareSlider before={shown.before} after={shown.artifact} {client} onratio={ratio => (ratios[shown.id] = ratio)} {onmissing} /></div></div>
+								{:else}
+									{#key item.id}
+										<MediaZoomImage
+											artifact={item}
+											{client}
+											near
+											{active}
+											bind:pull
+											onzoom={(next) => (zooms[at] = next)}
+											onpane={(next) => (panes[at] = next)}
+											onready={() => at === index && void flyIn()}
+											ondismiss={() => void close()}
+										/>
+									{/key}
 								{/if}
 							</div>
 						{/if}
@@ -303,11 +316,17 @@
 			</div>
 
 			<div class="chrome foot flex flex-col gap-1 px-3 pt-2 sm:px-4" style="padding-bottom: max(0.5rem, env(safe-area-inset-bottom))">
-				<div class="caption-box min-h-0 overflow-y-auto overscroll-contain">
-					<MediaCaption artifact={current} {task} {project} canEdit={canEdit && viewingLatest} {busy} {problem} onedit={(_, tags) => latestCurrent && onedit(latestCurrent, tags)} {onstartedit} />
-				</div>
-				{#if items.length > 1}
-					<MediaStrip {items} {index} {client} paired={new Set(pairs.keys())} onselect={(at) => (index = at)} />
+				{#if file !== undefined && current !== undefined && latestCurrent !== undefined}
+					{@const root = latestCurrent}
+					<div class="caption-box min-h-0 overflow-y-auto overscroll-contain">
+						<MediaCaption {file} artifact={current} half={file.before && (viewOf(file) === 'before' ? 'before' : 'after')} {client} partName={partLabel?.(file.artifact)} {taskTags} projectTags={projectTags(projectFeed.current?.artifacts ?? [])}
+							canEditTags={onupdatetags !== undefined && viewingLatest} {busy} {problem} bind:detailsOpen
+							onedit={tags => void change(() => changeTags(root, tags))} onstartedit={() => (tagsWanted = true)}
+							ondelete={() => void change(() => remove(root))} ondiscuss={onclose} />
+					</div>
+				{/if}
+				{#if files.length > 1}
+					<div class="mx-auto w-full max-w-[60rem]"><MediaStrip {files} {index} {client} onselect={(at) => (index = at)} /></div>
 				{/if}
 			</div>
 		</DialogPrimitive.Content>
@@ -331,7 +350,7 @@
 	.backdrop {
 		position: absolute;
 		inset: 0;
-		background: rgb(8 8 10 / calc(0.95 - min(var(--pull), 300) / 300 * 0.5));
+		background: rgb(8 8 10 / calc(1 - min(var(--pull), 300) / 300 * 0.5));
 		animation: viewer-in 180ms ease-out;
 		transition: background-color 120ms linear;
 	}
@@ -358,11 +377,12 @@
 	}
 	.foot {
 		background: linear-gradient(to top, rgb(0 0 0 / 0.5), transparent);
-		max-height: 44dvh;
+		max-height: 60dvh;
 	}
 	.caption-box {
-		max-height: 24dvh;
+		max-height: 40dvh;
 	}
+	.pair-views { display: flex; border-radius: 9999px; background: rgb(255 255 255 / 0.12); }
 	.bar-button,
 	.bar-text {
 		display: inline-grid;
@@ -382,7 +402,8 @@
 		font-weight: 600;
 	}
 	.bar-text[aria-pressed='true'] {
-		background: var(--accent-2);
+		background: white;
+		color: #18181b;
 	}
 	.bar-button:hover:not(:disabled),
 	.bar-text:hover,
@@ -393,8 +414,11 @@
 	}
 	.bar-text[aria-pressed='true']:hover,
 	.bar-text[aria-pressed='true']:focus-visible {
-		background: var(--accent-2);
-		outline: 2px solid white;
+		background: white;
+	}
+	.bar-button:focus-visible,
+	.bar-text:focus-visible {
+		outline: 2px solid var(--accent-2);
 		outline-offset: 1px;
 	}
 	.bar-button:disabled {
@@ -416,7 +440,15 @@
 	.compare-stage {
 		position: absolute;
 		inset: 0.5rem;
-		border-radius: 0.75rem;
+		container-type: size;
+		display: grid;
+		place-items: center;
+	}
+	.compare-frame {
+		position: relative;
+		width: min(100cqw, 100cqh * var(--ratio));
+		aspect-ratio: var(--ratio);
+		border-radius: 0.5rem;
 		overflow: hidden;
 	}
 </style>

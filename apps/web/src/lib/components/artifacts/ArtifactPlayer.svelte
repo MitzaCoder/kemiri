@@ -127,9 +127,7 @@
 <style>
 	.image-frame {
 		max-height: min(70dvh, 40rem);
-		background:
-			repeating-conic-gradient(color-mix(in oklab, var(--chat-fg) 5%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px,
-			var(--chat-surface-2);
+		background: var(--chat-surface-2);
 		box-shadow: 0 0 0 1px var(--chat-border);
 		cursor: zoom-in;
 	}

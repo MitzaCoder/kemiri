@@ -5385,12 +5385,13 @@ errors are logged, reminder delivery errors fall back to the original answer, an
 Explicitly stopped/forgotten workers are not restarted for a reminder. The harness never saves or deletes proof on
 this path, and the coordinator receives only the final answer plus remaining names, not the intervening transcript.
 
-### Artifact tags and the task media carousel
+### Artifact tags and the picture viewer
 
 Decided with the user on 2026-11-08. Contract in `packages/protocol/src/artifacts.ts` (`Artifact.tags`,
 `artifacts.update`, the tag helpers), feature `artifact-tags`. Web code: `apps/web/src/lib/media-gallery.ts` (pure logic,
-tests in `apps/web/test/media-gallery.test.ts`) and `apps/web/src/lib/components/artifacts/Media*.svelte`. Android ports it
-later from this section.
+tests in `apps/web/test/media-gallery.test.ts`) and `apps/web/src/lib/components/artifacts/Media*.svelte`. Android has
+its own port. The web task page shows files by the rules in "The files of a task" (T866). The inline carousel, its tag
+filter and the choice to show pairs singly, described below, are what Android still has until T869.
 
 - **Tags are free-form short words.** `Artifact.tags` is optional (a row saved before tags, or by an older server, reads as
   none; a row with no tags has no key). The server normalises with `normalizeTags` from the protocol package, so every
@@ -5419,7 +5420,7 @@ later from this section.
   put pages first, labelled **Page**, with a scaled 800×450, non-interactive render instead of a text-file icon.
   Their kind filters place **Page** immediately after All (Pages for more than one); **Text** counts only non-HTML
   text. The UI category reuses the same HTML predicate for counts and filtering, without changing the stored kind.
-  Task Files puts page cards before the media carousel and ordinary file rows; page groups initially show four.
+  Android's task Files puts page cards before the media carousel and ordinary file rows; page groups initially show four.
   Opening a page still uses the ordinary artifact dialog/Android route, preserving Page/Source and review actions.
   **Static HTML previews (F112).** The project tab, library shelves, chat cards and task lists share one static
   thumbnail component on each platform. Only cells near the viewport ask for an image. A missing preview shows the
@@ -5512,7 +5513,43 @@ later from this section.
   `rowToHold` names the row he reads when `LazyColumn` would not keep it by itself: a line above a card that is being
   read, a card that folds under the top edge or goes away, or history that arrives under the "earlier messages" line.
   An automatic fold only moves while the chat follows its end.
-- **The Files section of a task** shows pages first, **Media** (images, videos, audio and PDFs) as a carousel, and **other files**
+- **The files of a task (T866, web; binding for Android).** `lib/task-files.ts` decides, `task-files.test.ts` holds the
+  examples. A `before` picture and its `after` are one thing with the after's ID, also in every count. The page shows
+  one large picture, up to three small ones and up to three documents by name (four, if that is all of them). “See all
+  N” opens the rest. The order has these steps, and the first file leads:
+  1. Files that a block in Summary, Results or Not done names, in that order.
+  2. HTML pages saved after the first `after` file, or any page when there is none. The first save of the after counts.
+  3. What shows the state now: pairs and files tagged `after`.
+  4. HTML pages saved before the first `after` file. They were a plan or a study.
+  5. Files with neither tag.
+  6. Pages held back from the chat (`showInChat: false`), because they only feed another page.
+  7. Files tagged only `before`, then files that no longer exist.
+
+  Inside a step, files of the task itself come before those of its parts (`partIds`), then page, pair, recording,
+  picture, then titled before untitled, then the latest round of saving. A round ends after ten minutes without a save,
+  and its files keep the order they were saved in. At last each subject comes once before any repeats, so one view in
+  light, dark and phone does not fill the row, and a wide picture stands for its subject before one tagged `phone`. The
+  subject is the title without the file's tags, else the file name before `--`. Documents have the same order.
+  In 633 tasks of one real project this gives a pair as the lead in 395, a page in 80 and a recording in 78.
+  The task's stage does not change the order. It decides when to choose again: while the section is in view the row keeps
+  its files, and a new one takes only a free place. It is chosen again when the section leaves the view or the task finishes.
+  - **Names.** The title, else the file name in words. Files of one name get the tags that tell them apart. A pair drops
+    “before” and “after” at the end of its title.
+  - **Pairs.** `comparePairs` joins pictures of one task whose other tags are equal: first by the subject in the file name,
+    then by title, and what is left only when it is one before and one after. Android still pairs leftovers by save time.
+  - **Looks (`TaskFiles`, `LeadTaskFile`, `TaskFileTile`, `FileFrame`, `TaskDocumentList`).** The large picture's height is
+    reserved before it loads: 16:9, or upright for the tag `phone`. The frame then takes the picture's own shape, so nothing
+    empty stands around it. An upright one has its name beside it. Small pictures are 16:10 from the top. A page and a
+    recording say what they are. Logs and other files are rows by name. A file the backend no longer has says so.
+  - **See all (`AllTaskFiles`)** is a layer over the page, which keeps its place and focus. Filters by kind appear from 13
+    files. Pictures ask for their address when they come near the view. The section reads nothing more than the one task feed.
+  - **Viewer (`MediaViewer`).** Pictures, recordings and pairs, in the order of the place it was opened from. A pair opens in
+    Compare, with Before and After beside it, where each can be zoomed. Below stand the name, the note, the part
+    it is from and Discuss. “Details and tags” holds the saving time, author, size, file name, tag editor and Delete.
+    A pair needs equal tags on both halves, so a tag changed on one half changes on the other too (`tagsOfOtherHalf`),
+    except `before` and `after`. Delete takes one half and says which. The other half stays in the viewer.
+    Pages and documents open in `ArtifactDialog`, which names the part too.
+- **The Files section of a task on Android** shows pages first, **Media** (images, videos, audio and PDFs) as a carousel, and **other files**
   (text, audio, anything else) as the simple row list under it, opening `ArtifactDialog` as before. Media
   opens **newest save first** on web and Android. The strip, tag filters and automatic report previews use that
   same order. A new version updates `createdAt` on the stable artifact. Live updates preserve the selected slide.
@@ -5612,7 +5649,7 @@ later from this section.
   "Before" and "After" labels. The strip uses the after image with a split badge; slide positions and the strip count the
   pair once (filter chip counts still count source artifacts). A **Show singly / Compare pairs** toggle in the slide and
   viewer switches all pairs to ordinary individual pages, keeping access to either image, its tags and download. The choice
-  is stored per device (`aiki.media-separate.v1` on web, `DeviceSettings.mediaSeparate` in Android DataStore);
+  is stored per device (`DeviceSettings.mediaSeparate` in Android DataStore);
   compare is the default. The after image supplies the pair caption; its accessible slide name is
   "Before and after: <caption>". Opening a pair by tap or expand opens compare in the viewer too. Compare retains its
   existing fit-only view (zoom/pan are available on the individual pages). Divider drags start only at the handle; swipes
@@ -5628,7 +5665,7 @@ later from this section.
   strip, a viewer in its own `Dialog` with a hand-made shared-element flight (the slide's picture rectangle is read with
   `positionOnScreen`, the viewer animates a top-left-origin transform from it, `flightTransform`), zoom/pan/pull-down in
   `pointerInput`, and a compare slider whose divider drags only from its handle strip. Motion numbers are `MediaMotion`
-  (`slideMs`, `captionMs`, `viewerOpenMs`, `viewerCloseMs`), the same names and values as the web's `MEDIA_MOTION`.
+  (`slideMs`, `captionMs`, `viewerOpenMs`, `viewerCloseMs`), with the values of the web's `MEDIA_MOTION`.
 
 ## Tasks as the place to read
 
@@ -11378,10 +11415,8 @@ in that conversation. This is a display rule, not the outside-model approval cou
   On web the board's note count can reveal the section, but only a pending timeline read shows Loading notes.
   An empty read shows No notes to show; a failed read shows its error. Addressed and dismissed entries start
   folded and can be reopened; active entries can be dismissed.
-- **Files.** On Android the section stands directly after What you get, on web where the stage puts it (see above). The existing Files view shows HTML page cards, the media gallery
-  (including before/after comparison and tag editing), and rows for Markdown, text and other files.
-  On web the inline preview is capped to the available body height, leaving room for the gallery
-  controls in short sheets. Full-screen media keeps its own layout. All open the existing viewers.
+- **Files.** On Android the section stands directly after What you get, on web where the stage puts it (see above).
+  What it shows and in which order: "The files of a task" above. Files of the parts belong to the request.
   The task feed requests all files linked to that task, without a date or
   type filter. The default project feed and explicit list limits still cap their results.
 - **The record.** On Android the request comes first and starts open (D104); web uses the details rows above. “Done when” renders flat semicolon- or
@@ -11425,6 +11460,7 @@ in that conversation. This is a display rule, not the outside-model approval cou
 Web code: `TaskSheet.svelte`, `task-view/OnePageTaskView.svelte`, `TaskWorkSection.svelte`, `WorkRow.svelte`,
 `WorkerDetails.svelte`, `DetailsRow.svelte`, `TaskReply.svelte`, `TaskFeedback.svelte`, `TaskRelations.svelte`,
 `lib/task-workers.ts`, `lib/task-part-rows.ts`, `lib/task-view/`, `lib/task-sheet.css` and `lib/task-details.ts`.
+`artifacts/TaskFiles.svelte` and `lib/task-files.ts` hold the files.
 `task-page.test.ts` covers the order in each stage, counts, words, old reports and the reading place, and
 `task-details.test.ts` the state, details row and acceptance rules. `packages/server/scripts/task-page-demo.ts` serves
 made-up tasks in every state.

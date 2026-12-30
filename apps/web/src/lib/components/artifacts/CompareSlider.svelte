@@ -13,18 +13,27 @@
 	 * Two images of the same thing, one over the other, with a divider to drag: the before on the left of it, the after on
 	 * the right. Dragging starts only on the handle's strip, so a swipe elsewhere still changes
 	 * slide. The handle is a slider (←/→, Shift for bigger steps, Home and End). On opening the divider sweeps from the
-	 * right edge to the middle, unless motion is reduced. It fills its parent.
+	 * right edge to the middle, unless motion is reduced or it stands on a page (`cover`). It fills its parent.
 	 */
 	let {
 		before,
 		after,
 		client,
-		onopen
+		cover = false,
+		onopen,
+		onratio,
+		onmissing
 	}: {
 		before: Artifact;
 		after: Artifact;
 		client: HarnessClient;
+		/** Fill the frame from the top instead of showing both pictures whole. */
+		cover?: boolean;
 		onopen?: () => void;
+		/** Width divided by height of the after picture, once it is known. */
+		onratio?: (ratio: number) => void;
+		/** The backend answers, but not with one of the two files. */
+		onmissing?: (artifact: Artifact) => void;
 	} = $props();
 
 	const beforeSource = useArtifactSource(() => ({ client, projectId: before.projectId, artifactId: before.id }));
@@ -38,10 +47,12 @@
 	let sweeping = $state(true);
 	let loaded = $state({ before: false, after: false });
 	let failures = 0;
+	/** A fresh address can be the same one, so each try needs a new element. */
+	let attempt = $state(0);
 
 	onMount(() => {
 		const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-		if (reduced) {
+		if (reduced || cover) {
 			sweeping = false;
 			position = 50;
 			return;
@@ -56,10 +67,21 @@
 
 	async function failed(which: 'before' | 'after'): Promise<void> {
 		loaded[which] = false;
-		if (failures >= MEDIA_RETRY_LIMIT) return;
+		if (failures >= MEDIA_RETRY_LIMIT) {
+			if (client.connected) onmissing?.(which === 'before' ? before : after);
+			return;
+		}
 		failures += 1;
 		await (which === 'before' ? beforeSource : afterSource).current?.recover();
+		attempt += 1;
 	}
+
+	// The address itself was refused. A lost connection leaves no error.
+	$effect(() => {
+		if (!client.connected) return;
+		if (beforeSource.current?.error && !beforeUrl) onmissing?.(before);
+		if (afterSource.current?.error && !afterUrl) onmissing?.(after);
+	});
 
 	let tapStart: { x: number; y: number } | undefined;
 	function onpointerdown(event: PointerEvent): void {
@@ -106,6 +128,7 @@
 <div
 	bind:this={box}
 	class="compare absolute inset-0 overflow-hidden rounded-[inherit] select-none"
+	class:cover
 	class:sweeping
 	class:dragging
 	style="--position: {position}%"
@@ -117,11 +140,13 @@
 	onpointercancel={() => { dragging = false; tapStart = undefined; }}
 	data-compare
 >
+	{#key attempt}
 	{#if beforeUrl !== undefined}
 		<img
 			src={beforeUrl}
 			alt="Before: {artifactTitle(before)}"
-			class="layer"
+			class="layer before"
+			class:loading={!loaded.before}
 			draggable="false"
 			decoding="async"
 			onload={() => ((loaded.before = true), (failures = 0))}
@@ -133,14 +158,21 @@
 			src={afterUrl}
 			alt="After: {artifactTitle(after)}"
 			class="layer after"
+			class:loading={!loaded.after}
 			draggable="false"
 			decoding="async"
-			onload={() => ((loaded.after = true), (failures = 0))}
+			onload={event => {
+				const { naturalWidth, naturalHeight } = event.currentTarget as HTMLImageElement;
+				if (naturalHeight) onratio?.(naturalWidth / naturalHeight);
+				loaded.after = true;
+				failures = 0;
+			}}
 			onerror={() => failed('after')}
 		/>
 	{/if}
+	{/key}
 	{#if !ready}
-		<span class="absolute inset-0 grid place-items-center text-white/70" role="status" aria-label="Loading the images">
+		<span class="absolute inset-0 grid place-items-center text-(--chat-fg-muted)" role="status" aria-label="Loading the images">
 			<LoaderCircleIcon class="size-5 animate-spin" />
 		</span>
 	{/if}
@@ -170,9 +202,6 @@
 
 <style>
 	.compare {
-		background:
-			repeating-conic-gradient(color-mix(in oklab, var(--chat-fg) 5%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px,
-			var(--chat-surface-2);
 		touch-action: pan-x pan-y;
 		cursor: ew-resize;
 	}
@@ -183,6 +212,17 @@
 		height: 100%;
 		object-fit: contain;
 		pointer-events: none;
+	}
+	/* Until it is here a browser draws a broken picture and the alternative text. */
+	.layer.loading {
+		opacity: 0;
+	}
+	.cover .layer {
+		object-fit: cover;
+		object-position: top;
+	}
+	.before {
+		clip-path: inset(0 calc(100% - var(--position)) 0 0);
 	}
 	.after {
 		clip-path: inset(0 0 0 var(--position));
@@ -232,7 +272,7 @@
 	}
 	.pill {
 		position: absolute;
-		top: 0.5rem;
+		bottom: 0.5rem;
 		padding: 0.125rem 0.5rem;
 		border-radius: 9999px;
 		font-size: 0.6875rem;
@@ -247,22 +287,21 @@
 	.pill-before {
 		left: 0.5rem;
 	}
-	/* The carousel's expand button sits in the top right corner: it sets how far in the label goes. */
 	.pill-after {
-		right: var(--compare-pill-inset, 0.5rem);
+		right: 0.5rem;
 	}
 	.pill.faded {
 		opacity: 0;
 	}
 	/* The opening sweep, and a short ease for keyboard steps; dragging follows the pointer exactly. */
-	.compare:not(.dragging) .after,
+	.compare:not(.dragging) .layer,
 	.compare:not(.dragging) .divider,
 	.compare:not(.dragging) .grip-strip {
 		transition:
 			clip-path 90ms ease-out,
 			left 90ms ease-out;
 	}
-	.compare.sweeping .after,
+	.compare.sweeping .layer,
 	.compare.sweeping .divider,
 	.compare.sweeping .grip-strip {
 		transition:
